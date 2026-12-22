@@ -5,6 +5,7 @@ import { extractRefPath, isPureRef } from '../util/variable-ref';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { matchTextSafe } from '@/services/encryption/unreadableBuilder';
+import type { UnreadableString } from '@xyne/spec';
 
 const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -187,13 +188,22 @@ function evaluateLeaf(leaf: LeafCondition, context: AutomationContext, answered?
   return applyOperator(leaf.operator, resolveVariable(leaf.variable, context), resolveOperand(leaf.value, context));
 }
 
-/** The trigger email's text fields: UnreadableStrings, never in the payload (null there). */
-const UNREADABLE_EMAIL_FIELDS: Record<string, 'subject' | 'body'> = {
-  'trigger.email.subject': 'subject',
-  'trigger.email.body': 'body',
+/**
+ * The trigger's sealed text fields: UnreadableStrings, never in the payload (null there). Per
+ * variable path, the row it is read from (its id at `idPath` in the trigger) and the column.
+ */
+type UnreadableTextField =
+  | { model: 'email'; idPath: readonly string[]; column: 'subject' | 'body' }
+  | { model: 'ticket'; idPath: readonly string[]; column: 'title' };
+
+const UNREADABLE_TEXT_FIELDS: Record<string, UnreadableTextField> = {
+  'trigger.email.subject': { model: 'email', idPath: ['email', 'id'], column: 'subject' },
+  'trigger.email.body': { model: 'email', idPath: ['email', 'id'], column: 'body' },
+  'trigger.ticket.title': { model: 'ticket', idPath: ['ticket', 'id'], column: 'title' },
+  'trigger.parentTicket.title': { model: 'ticket', idPath: ['parentTicket', 'id'], column: 'title' },
 };
 
-/** Per condition leaf on the email's text, its answer (asked of the encryption service). */
+/** Per condition leaf on sealed text, its answer (asked of the encryption service). */
 export type UnreadableTextAnswers = WeakMap<LeafCondition, boolean>;
 
 /** The text operators the encryption service can answer on an UnreadableString, as its match mode. */
@@ -204,43 +214,67 @@ const TEXT_MATCH_MODES: Partial<Record<ConditionOperator, { mode: 'contains' | '
   [ConditionOperator.STARTS_WITH]: { mode: 'startsWith' },
 };
 
+/** The id at `path` in the trigger payload, if it is a string. */
+function triggerId(context: AutomationContext, path: readonly string[]): string | null {
+  let value: unknown = context.trigger;
+  for (const key of path) value = value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined;
+  return typeof value === 'string' ? value : null;
+}
+
+/** The sealed value a field names, read by its row's id; null when there is no such row. */
+async function readUnreadableText(field: UnreadableTextField, id: string): Promise<UnreadableString | null> {
+  if (field.model === 'email') {
+    const email = await db.email.findUnique({ where: { id }, select: { subject: true, body: true } });
+    return email ? email[field.column] : null;
+  }
+  const ticket = await db.ticket.findUnique({ where: { id }, select: { title: true } });
+  return ticket?.title ?? null;
+}
+
 /**
- * The answers to the conditions on the trigger email's subject / body (contains, equals, not
- * equals, starts with). They are UnreadableStrings, so the encryption service checks them
- * (matchTextSafe, case-sensitive like the operators). Any other operator on them stays false, as
- * for a missing value.
+ * The answers to the conditions on the trigger's sealed text (the email's subject / body, the
+ * ticket's title): contains, equals, not equals, starts with. They are UnreadableStrings, so the
+ * encryption service checks them (matchTextSafe, case-sensitive like the operators). Any other
+ * operator on them stays false, as for a missing value.
  */
 export async function answerUnreadableTextConditions(
   conditions: readonly Condition[],
   context: AutomationContext,
 ): Promise<UnreadableTextAnswers> {
   const answers: UnreadableTextAnswers = new WeakMap();
-  const leaves: { leaf: LeafCondition; field: 'subject' | 'body'; needle: string; match: { mode: 'contains' | 'equals' | 'startsWith'; negate?: boolean } }[] = [];
+  const leaves: { leaf: LeafCondition; path: string; needle: string; match: { mode: 'contains' | 'equals' | 'startsWith'; negate?: boolean } }[] = [];
   const walk = (condition: Condition): void => {
     if ('all' in condition) condition.all.forEach(walk);
     else if ('any' in condition) condition.any.forEach(walk);
     else {
       const path = extractRefPath(condition.variable);
-      const field = path ? UNREADABLE_EMAIL_FIELDS[path] : undefined;
       const needle = resolveOperand(condition.value, context);
       const match = TEXT_MATCH_MODES[condition.operator];
-      if (field && match && (typeof needle === 'string' || typeof needle === 'number')) {
-        leaves.push({ leaf: condition, field, needle: String(needle), match });
+      if (path && UNREADABLE_TEXT_FIELDS[path] && match && (typeof needle === 'string' || typeof needle === 'number')) {
+        leaves.push({ leaf: condition, path, needle: String(needle), match });
       }
     }
   };
   conditions.forEach(walk);
   if (leaves.length === 0) return answers;
 
-  const emailId = (context.trigger as unknown as { email?: { id?: unknown } }).email?.id;
-  const email =
-    typeof emailId === 'string'
-      ? await db.email.findUnique({ where: { id: emailId }, select: { subject: true, body: true } })
-      : null;
+  // One read per field path.
+  const texts = new Map<string, Promise<UnreadableString | null>>();
+  const textOf = (path: string): Promise<UnreadableString | null> => {
+    let text = texts.get(path);
+    if (!text) {
+      const field = UNREADABLE_TEXT_FIELDS[path];
+      const id = triggerId(context, field.idPath);
+      text = id ? readUnreadableText(field, id) : Promise.resolve(null);
+      texts.set(path, text);
+    }
+    return text;
+  };
   await Promise.all(
-    leaves.map(async ({ leaf, field, needle, match }) => {
-      const matched = email
-        ? (await matchTextSafe(email[field], [needle], { workspaceId: context.automation.workspaceId, caseSensitive: true, mode: match.mode })).length > 0
+    leaves.map(async ({ leaf, path, needle, match }) => {
+      const text = await textOf(path);
+      const matched = text
+        ? (await matchTextSafe(text, [needle], { workspaceId: context.automation.workspaceId, caseSensitive: true, mode: match.mode })).length > 0
         : false;
       answers.set(leaf, match.negate ? !matched : matched);
     }),

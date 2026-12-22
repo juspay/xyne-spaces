@@ -21,6 +21,11 @@ function isCanvasPermissionsUpdate(job: IndexJob): boolean {
 /** An update with fields is mapped as a feed would be; the pipeline keeps just those fields, as the file worker does. */
 export async function fetchFile(job: IndexJob): Promise<DocFields | null> {
   if (isCanvasPermissionsUpdate(job)) {
+    // The canvas row is read first: the access list is that of a canvas of the job's workspace.
+    const canvas = await fetchDataBySchema(fileSchema, job.docId, SubApp.CANVAS);
+    if (!canvas) {
+      return null;
+    }
     const permissions = await computeCanvasPermissions(job.docId);
     const parts: FileParts = { doc: { permissions } as unknown as VespaFileDocument };
     return parts as unknown as DocFields;

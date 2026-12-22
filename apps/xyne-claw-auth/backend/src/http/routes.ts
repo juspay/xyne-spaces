@@ -63,7 +63,7 @@ import { artifactAppAgentsRouter } from "../routes/artifact-app-agents.js";
 // import { artifactAppStorageRouter, storageBearerAuthBridge } from "../routes/artifact-app-storage.js";
 import { designSharesRouter, publicDesignSharesRouter } from "../routes/design-shares.js";
 import { conversationArtifactsRouter } from "../routes/conversation-artifacts.js";
-import { sessionsArchiveRouter } from "../routes/sessions-archive.js";
+import { sessionLocksRouter } from "../routes/session-locks.js";
 import { surfaceInternalRouter } from "../routes/surface-internal.js";
 import { pagePanelRouter } from "../routes/page-panel.js";
 import { connectorsInternalRouter } from "../routes/connectors-internal.js";
@@ -86,7 +86,7 @@ import { memoryInternalRouter, memoryRouter, twinMemoryOnly } from "../routes/me
 import { agentIndexRouter } from "../routes/agent-index.js";
 import { toolIndexRouter } from "../routes/tool-index.js";
 import { digitalTwinRouter } from "../routes/digital-twin.js";
-import { controlCenterRouter } from "../routes/control-center.js";
+import { twinReplyMetricsRouter } from "../routes/control-center-twin-metrics.js";
 // import { evalsRouter } from "../routes/evals/index.js"; // disabled below: not org-scoped
 import { searchEvalsRouter } from "../routes/search-evals/index.js";
 // import { entityExtractionRouter } from "../routes/entity-extraction.js"; // disabled below: not org-scoped
@@ -224,7 +224,7 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/internal/model-credentials`, modelCredentialsInternalRouter); // data plane → store a model credential it re-sealed after an OAuth refresh (data plane service assertion, in the router)
   app.use(`${BASE}/internal/mcp-credentials`, mcpCredentialsInternalRouter); // data plane → store a connection it re-sealed after an OAuth refresh (data plane service assertion, in the router)
   app.use(`${BASE}/internal/surface`, requireAgentRun, surfaceInternalRouter);      // app-control calls from a run → its user's desktop window (the run's token)
-  app.use(`${BASE}/internal/sessions`, requireRuntime, sessionsArchiveRouter);     // archive/restore session JSONLs to GCS — runtime only (transcripts)
+  app.use(`${BASE}/internal/sessions`, requireRuntime, sessionLocksRouter);     // a run's lock on its own session (the run's token)
   // Spaces → org/workspace/user provisioning. The Spaces provisioning worker
   // authenticates with a Spaces service assertion and drives the
   // org/workspace/user upserts — see services/clawSpacesSyncClient.ts in Spaces.
@@ -232,12 +232,12 @@ function mountCoreApi(app: Express): void {
   // Off: Spaces thread mentions only (2026-11-12).
   // app.use(`${BASE}/internal/experiments`, requireRuntime, experimentsInternalRouter);
   app.use(`${BASE}/internal/tts`, requireAnyService, ttsRouter);
-  app.use(`${BASE}/internal/sandbox-repos`, requireRuntime, sandboxReposInternalRouter);
+  app.use(`${BASE}/internal/sandbox-repos`, requireAgentRun, sandboxReposInternalRouter); // the sandbox profiles of a run's org and workspace (the run's token)
   app.use(`${BASE}/internal/sandbox-profiles`, requireSpacesService, sandboxProfilesInternalRouter); // Spaces → sandbox profile editor
   app.use(`${BASE}/internal/connectors`, requireAgentRun, connectorsInternalRouter); // connector availability for a run's user and agent (the run's token)
   app.use(`${BASE}/internal/providers`, requireAgentRun, providersInternalRouter); // AI provider availability for a run's user (the run's token)
   app.use(`${BASE}/internal/llm-usage`, requireRuntime, usageInternalRouter); // claw runtime's LLM usage reports (runtime only)
-  app.use(`${BASE}/internal/agent-create`, requireRuntime, agentCreateCheckRouter);
+  app.use(`${BASE}/internal/agent-create`, requireAgentRun, agentCreateCheckRouter); // create-agent draft check for a run's user (the run's token)
   // A running agent acting for its user: every route here is guarded by
   // requireAgentRun (runtime assertion + the run's token). Mounted before the
   // catch-all `${BASE}/internal` run router (mountRunAndWebhooks).
@@ -314,7 +314,7 @@ function mountWorkspace(app: Express): void {
   app.use(`${BASE}/agent-index`, requireAuth, agentIndexRouter);
   app.use(`${BASE}/tool-index`, requireAuth, toolIndexRouter);
   app.use(`${BASE}/digital-twin`, requireUserAuth, digitalTwinRouter);
-  app.use(`${BASE}/control-center`, requireAuth, controlCenterRouter);
+  app.use(`${BASE}/control-center`, requireAuth, twinReplyMetricsRouter);
   app.use(`${BASE}/research-agent`, requireAuth, researchAgentRouter);
   // Disabled: not org-scoped (eval folders, conversations and judges have no org column, shared by every org). Re-enable per org or for platform operators.
   // app.use(`${BASE}/evals`, requireAuth, requireOrgAdmin, evalsRouter);

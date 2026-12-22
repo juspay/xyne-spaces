@@ -26,7 +26,7 @@ import { z } from "zod";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
 import { prisma } from "../db.js";
-import { CardClick, TransitKey, type RunClient } from "./transit.js";
+import { CardClick, INTAKE_KEY_CHANGED, TASK_SEAL_REFUSED, TransitKey, type RunClient, type SealedTask } from "./transit.js";
 import { createLogger } from "../logger.js";
 import type { RunFile } from "./run-files.js";
 import { errMsg } from "./errors.js";
@@ -160,6 +160,20 @@ export class DataPlaneError extends Error {
     super(message);
     this.name = "DataPlaneError";
   }
+}
+
+/**
+ * prepareRun's answer (start-run.ts) when the data plane refused a turn the browser sealed (lib/transit.ts): the
+ * intake key changed, or the device signature doesn't name this box, this intake key or this command.
+ * Undefined for any other refusal, which keeps its own answer.
+ */
+export function sealedTaskRefusal(err: unknown): { status: number; error: string } | undefined {
+  if (!(err instanceof DataPlaneError)) return undefined;
+  if (err.status === 409 && err.reason === INTAKE_KEY_CHANGED) return { status: 409, error: INTAKE_KEY_CHANGED };
+  if (err.status === 403 && (["signature-wrong-task", "signature-wrong-intake-key", "signature-wrong-command"].includes(err.reason ?? ""))) {
+    return { status: 403, error: TASK_SEAL_REFUSED };
+  }
+  return undefined;
 }
 
 /** History opens carry up to 500 texts. */
@@ -454,6 +468,8 @@ interface DataPlaneRunInput {
   approval?: RunApproval | undefined;
   /** The task text the device signature names (runStartText), sent instead of `task`. */
   signedTask?: string | undefined;
+  /** The task as the browser sealed it (lib/transit.ts), sent in place of any text. */
+  sealedTask?: SealedTask | undefined;
   /** The command the runtime expands for this run, when claw-auth names it (runStartText). */
   command?: string | undefined;
   /** The thread message a mention run replies to (TaskMeta `message`). */
@@ -500,13 +516,14 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
   const continuation = !!input.approval && "continues" in input.approval;
   const context = !continuation && input.context?.trim() ? input.context : undefined;
   const cardClick = !!input.approval && "card" in input.approval && !!input.approval.card;
-  const start = runStartText(input);
+  // A sealed task has no text here: its command is the one the browser sent beside it and signed.
+  const start = input.sealedTask ? runStartText({ task: "", command: input.command }) : runStartText(input);
   // Everything the run starts from is sealed at the data plane here: the task, the context
   // and what the user attached (run-files.ts). claw gets references and names.
   const { runId, streamKeys, task, context: sealedContext, files } = await call(
     "/v1/runs/start",
     {
-      ...(continuation || cardClick ? {} : { task: start.task }),
+      ...(continuation || cardClick ? {} : input.sealedTask ? { sealedTask: input.sealedTask, ...(input.command ? { command: input.command } : {}) } : { task: start.task }),
       ...(context ? { context } : {}),
       ...(!continuation && input.files?.length ? { files: input.files } : {}),
       ...(transit ? { transitKeys: [transit.key] } : {}),

@@ -23,7 +23,6 @@ const state = vi.hoisted(() => ({
     spacesInternalUrl: "http://spaces.local",
     encryptionKey: Buffer.from("00".repeat(32), "hex"),
     sessionSigningKey: Buffer.from("11".repeat(32), "hex"),
-    legacySessionSigningKey: Buffer.from("22".repeat(32), "hex"),
     spacesDelegationPublicKeys: {} as Record<string, string>,
   },
 }));
@@ -39,7 +38,7 @@ vi.mock("../lib/users-jit.js", () => ({
   userIdAliasesFor: vi.fn(async (id: string) => [id]),
 }));
 vi.mock("../db.js", () => ({
-  prisma: { user: { findUnique: vi.fn() }, orgMember: { findUnique: vi.fn() }, agent: { findUnique: vi.fn() } },
+  prisma: { user: { findUnique: vi.fn() }, orgMember: { findUnique: vi.fn() }, agent: { findUnique: vi.fn() }, agentRun: { findUnique: vi.fn(async () => null) } },
 }));
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() }),

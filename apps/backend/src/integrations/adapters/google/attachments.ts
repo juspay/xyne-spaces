@@ -1,24 +1,23 @@
 /**
- * Gmail attachment pre-fetch.
+ * Gmail attachment pre-fetch, sealed.
  *
- * `parseEmailData().attachments` returns a unified list — entries with
- * `attachmentId` need a Gmail API call to get bytes, entries with `data`
- * already have the bytes inline (small `cid:` images). We resolve every
- * entry to a buffer, then hand the lot to the existing
- * `downloadAttachmentsForSource` for the validate + GCS upload pipeline.
+ * The message is held only sealed, with its attachments as facts (fact `gmailMessage`: mime type, size,
+ * Content-ID, extension, attachment id; never a name or bytes). Each attachment is stored as the
+ * workspace's storage container without the backend opening it: an `attachmentId` part through the
+ * gateway's file answer (GoogleService.getAttachment), a small inline (`cid:`) part from the sealed
+ * message (compose `gmailMessageText` part `attachmentData`). Its name stays sealed (part
+ * `attachmentName`). The lot goes to `downloadAttachmentsForSource` for the storage pipeline.
  */
 
+import { gmailMessageTextTemplate, type GmailAttachmentFacts, type UnreadableString } from '@xyne/spec';
 import { GoogleService, getHttpStatus, isRetryableGmailError } from '@/services/googleService';
 import {
   ExternalAttachmentService,
   ExternalAttachment,
   DownloadedAttachment,
 } from '@/services/externalAttachmentService';
+import { composeBatch } from '@/services/encryption/unreadableBuilder';
 import { logger } from '@/utils/logger';
-
-function base64UrlToBuffer(data: string): Buffer {
-  return Buffer.from(data, 'base64url');
-}
 
 const ATTACHMENT_CONCURRENCY = 3;
 
@@ -43,43 +42,76 @@ async function mapWithLimit<T, R>(
   return results;
 }
 
+/** Each attachment's sealed name, and an inline one's sealed bytes, in one compose call. */
+async function sealedParts(
+  message: UnreadableString,
+  parts: GmailAttachmentFacts[],
+  workspaceId: string,
+): Promise<Array<{ name: UnreadableString; data: UnreadableString | null }>> {
+  const requests = parts.flatMap(att => [
+    { template: gmailMessageTextTemplate, inputs: { message, part: 'attachmentName' as const, index: att.index } },
+    ...(att.inline ? [{ template: gmailMessageTextTemplate, inputs: { message, part: 'attachmentData' as const, index: att.index } }] : []),
+  ]);
+  const results = await composeBatch(requests, { workspaceId });
+  let at = 0;
+  const value = (i: number): UnreadableString => {
+    const result = results[i];
+    if (!result || result.unchanged) throw new Error('compose answered no attachment part');
+    return result.value;
+  };
+  return parts.map(att => {
+    const name = value(at++);
+    const data = att.inline ? value(at++) : null;
+    return { name, data };
+  });
+}
+
+/** The egress gateway's file answer cap (transit-proxy MAX_FILE_BYTES). */
+const MAX_SEALED_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+
 export async function preDownloadGmailAttachments(params: {
   googleService: GoogleService;
   messageId: string;
-  messageData: Parameters<GoogleService['parseEmailData']>[0];
+  /** The whole message, sealed (GoogleService.getMessageById). */
+  message: UnreadableString;
+  /** Fact `gmailMessage`'s attachments. */
+  attachments: GmailAttachmentFacts[];
+  workspaceId: string;
   sourceName: string;
 }): Promise<DownloadedAttachment[]> {
-  const { googleService, messageId, messageData, sourceName } = params;
+  const { googleService, messageId, message, attachments: parts, workspaceId, sourceName } = params;
+  const wanted = parts.filter(att => {
+    if (!att.inline && !att.attachmentId) return false;
+    // The gateway answers a file up to 25 MB (Gmail's own limit): a larger one is not fetched, sealed or uploaded.
+    if (att.size > MAX_SEALED_ATTACHMENT_BYTES) {
+      logger.warn(`[GoogleAttachments] attachment ${att.index} is ${att.size} bytes, over ${MAX_SEALED_ATTACHMENT_BYTES}: ingesting without it`);
+      return false;
+    }
+    return true;
+  });
+  if (wanted.length === 0) return [];
 
-  const parts = googleService.parseEmailData(messageData).attachments ?? [];
+  const sealed = await sealedParts(message, wanted, workspaceId);
 
   const results = await mapWithLimit(
-    parts,
+    wanted.map((att, i) => ({ att, ...sealed[i]! })),
     ATTACHMENT_CONCURRENCY,
-    async (att): Promise<ExternalAttachment | null> => {
-      // Inline part — bytes already on the payload.
-      if (att.data) {
-        return {
-          fileName: att.filename,
-          buffer: att.data,
-          mimeType: att.mimeType,
-          ...(att.contentId && { contentId: att.contentId }),
-          metadata: { isInline: true },
-        };
-      }
-      // attachmentId part — one Gmail API call per attachment.
-      if (att.attachmentId) {
-        const base64url = await googleService.getAttachment(messageId, att.attachmentId);
-        if (!base64url) return null;
-        return {
-          fileName: att.filename,
-          buffer: base64UrlToBuffer(base64url),
-          mimeType: att.mimeType,
-          ...(att.contentId && { contentId: att.contentId }),
-          metadata: { gmailAttachmentId: att.attachmentId },
-        };
-      }
-      return null;
+    async ({ att, name, data }): Promise<ExternalAttachment | null> => {
+      const file = data
+        ? { kind: 'value' as const, value: data }
+        : att.attachmentId
+          ? await googleService.getAttachment(messageId, att.attachmentId)
+          : null;
+      if (!file) return null;
+      return {
+        // Not read for a sealed file (its name is `sealed.name`); what logs show.
+        fileName: `attachment ${att.index}`,
+        mimeType: att.mimeType,
+        size: att.size,
+        ...(att.contentId && { contentId: att.contentId }),
+        sealed: { file, name, extension: att.extension, workspaceId },
+        metadata: data ? { isInline: true } : { gmailAttachmentId: att.attachmentId },
+      };
     },
   );
 
@@ -93,7 +125,7 @@ export async function preDownloadGmailAttachments(params: {
   const attachments = results.flatMap((r, i) => {
     if (r.status === 'fulfilled') return r.value ? [r.value] : [];
     logger.warn(
-      `[GoogleAttachments] ${parts[i]?.filename} unavailable (status ${getHttpStatus(r.reason) ?? 'unknown'}) — ingesting without it`,
+      `[GoogleAttachments] attachment ${wanted[i]?.index} unavailable (status ${getHttpStatus(r.reason) ?? 'unknown'}) — ingesting without it`,
     );
     return [];
   });

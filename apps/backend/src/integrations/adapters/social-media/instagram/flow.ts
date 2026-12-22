@@ -1,4 +1,4 @@
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { BaseFlow } from '@/integrations/core/baseFlow';
 import type { TestPayloadResult } from '@/integrations/core/types';
 import { verifyMetaWebhookSubscription } from '../shared/metaWebhookVerification';
@@ -48,7 +48,7 @@ function _isCommentDuplicate(sourceId: string, senderId: string): boolean {
 export class InstagramFlow extends BaseFlow {
   async preprocess(
     rawPayload: unknown,
-    source?: ExternalSource
+    source?: DbExternalSource
   ): Promise<(InstagramWebhookMessaging | InstagramWebhookComment)[]> {
     const payload = rawPayload as Partial<InstagramWebhookPayload>;
 

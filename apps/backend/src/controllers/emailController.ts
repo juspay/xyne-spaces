@@ -371,10 +371,7 @@ export class EmailController {
           ...(fileAttachments.length > 0 && { attachments: fileAttachments }),
         });
       } else if (externalSource.sourceType === ExternalSourcePlatform.GOOGLE) {
-        const sender = GoogleService.createEmailSender(
-          externalSource.credentials,
-          externalSource.id
-        );
+        const sender = GoogleService.createEmailSender(externalSource);
         try {
           result = await sender.replyToConversation({
             content: outboundBody,
@@ -755,7 +752,7 @@ export class EmailController {
 
       let contacts: Array<{ name: UnreadableString | null; email: string }> = [];
       if (externalSource.sourceType === ExternalSourcePlatform.GOOGLE) {
-        contacts = await GoogleService.listContacts(externalSource.credentials, externalSource.id);
+        contacts = await GoogleService.listContacts(externalSource);
       } else if (externalSource.sourceType === ExternalSourcePlatform.MICROSOFT) {
         // Microsoft's names are read directly (not through the gateway): boxed as the route marks them.
         contacts = (await MicrosoftDeskService.listContacts(externalSource.credentials, externalSource.id)).map(contact => ({

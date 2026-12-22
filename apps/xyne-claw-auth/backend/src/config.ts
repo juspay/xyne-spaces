@@ -1,4 +1,3 @@
-import { createHmac } from "node:crypto";
 import { derivePurposeKey, registerDecryptionFallback } from "./crypto.js";
 
 const requiredEnv = (name: string): string => {
@@ -12,7 +11,6 @@ interface EncryptionKeys {
   data: Buffer;
   actionSigning: Buffer;
   sessionSigning: Buffer;
-  legacySessionSigning: Buffer;
 }
 
 let derived: EncryptionKeys | undefined;
@@ -37,7 +35,6 @@ export function encryptionKeys(): EncryptionKeys {
     data,
     actionSigning: derivePurposeKey(root, "action-approval/hmac-sha256/v1"),
     sessionSigning: derivePurposeKey(root, "session-token/hmac-sha256/v1"),
-    legacySessionSigning: createHmac("sha256", root).update("xyne-claw-auth/session-token/v1").digest(),
   };
   return derived;
 }
@@ -88,9 +85,6 @@ export const CONFIG = {
   },
   get legacyActionSigningKey(): Buffer {
     return encryptionKeys().root;
-  },
-  get legacySessionSigningKey(): Buffer {
-    return encryptionKeys().legacySessionSigning;
   },
   xyneClawUrl: process.env["XYNE_CLAW_URL"] ?? "http://localhost:3002",
   // Public base URL of the claw SPA, used for post-OAuth browser redirects.

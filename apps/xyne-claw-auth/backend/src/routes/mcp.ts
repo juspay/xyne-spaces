@@ -1,5 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { EXTRA_CONNECTORS } from "../mcp/extra-connectors.js";
+import { isAgentRunUser } from "../lib/agent-owned-run.js";
+import { isBotSend } from "../lib/bot-send.js";
 import { errMsg } from "../lib/errors.js";
 import { sdlcRunChannelId, withSdlcRunTools } from "../lib/sdlc-run-tools.js";
 import crypto from "node:crypto";
@@ -477,6 +479,7 @@ export type WriteActionCore = {
   params: Record<string, unknown>;
   userId: string;
   subagentId?: string;
+  queuedBy?: string;
 };
 
 /** The fields a pending write action's HMAC covers — mint and every verifier
@@ -484,6 +487,8 @@ export type WriteActionCore = {
  *  decided the call (EffectiveCredentials.viaSubagent): approval re-resolves
  *  that identity from it, so it must be tamper-proof, and a surface that drops
  *  it then fails verification instead of running on the parent's account.
+ *  `queuedBy` is bound only when an agent the run called queued the write: the approval uses that
+ *  agent's connection, not the caller's.
  *  Every other action keeps the four-field payload it was always signed over. */
 export function writeActionPayload(action: {
   serverType: string;
@@ -491,6 +496,7 @@ export function writeActionPayload(action: {
   params: Record<string, unknown>;
   userId: string;
   subagentId?: unknown;
+  queuedBy?: unknown;
 }): WriteActionCore {
   return {
     serverType: action.serverType,
@@ -498,6 +504,7 @@ export function writeActionPayload(action: {
     params: action.params,
     userId: action.userId,
     ...(typeof action.subagentId === "string" && action.subagentId ? { subagentId: action.subagentId } : {}),
+    ...(typeof action.queuedBy === "string" && action.queuedBy ? { queuedBy: action.queuedBy } : {}),
   };
 }
 
@@ -2334,6 +2341,12 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
 
     if (effectivePermission === "ask") {
       // The approval card shows the arguments, and the approved write runs them.
+      // No approval can run these, so no card: the Slack bot of the run's own workspace is known only
+      // during the run, and app-tools' other writes need a person's token no card brings.
+      if (effective.connectionId.startsWith("slack-surface:") || (serverType === "xyne-spaces-app-tools" && !isBotSend(serverType, tool))) {
+        res.json({ success: true, data: { content: `Not run: ${tool} needs approval, and it can't be approved from this run. Tell the person what you would have done instead.` } });
+        return;
+      }
       if (withheld) {
         needArgs("approval");
         return;
@@ -2357,6 +2370,7 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
         params: callParams,
         userId,
         subagentId: effective.viaSubagent,
+        queuedBy: req.session!.callee ? agentSlug : undefined,
       });
       const signature = signAction(action);
       res.json({
@@ -2443,7 +2457,7 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
         params?: Record<string, unknown>;
         userId?: string;
         signature?: string;
-        subagentId?: string;
+        subagentId?: string; queuedBy?: string;
       };
       // Initial-signing shape (2026-07-15): claw's custom-tool write wrapper
       // (custom-tools.ts signWriteAction) sends the bare action — it CANNOT
@@ -2468,6 +2482,7 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
     // fresh signature binds whatever the resolver reports below.
     let subagentId = body.subagentId;
     let signedSubagentId: string | undefined;
+    let queuedBy: string | undefined = req.session!.callee ? req.session!.agentSlug : undefined;
 
     if (body.pendingAction && typeof body.pendingAction === "object") {
       // Re-sign shape: verify the existing signature before re-issuing.
@@ -2489,6 +2504,7 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
         params: actionParams,
         userId: pendingUserId,
         subagentId: body.pendingAction.subagentId,
+        queuedBy: body.pendingAction.queuedBy,
       });
       if (!verifyActionSignature(action, signature)) {
         res.status(400).json({ success: false, error: "Invalid pendingAction signature" });
@@ -2496,6 +2512,7 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
       }
       subagentId = action.subagentId;
       signedSubagentId = action.subagentId;
+      queuedBy = action.queuedBy;
       serverType = st;
       tool = t;
     } else if (typeof body.serverType === "string" && typeof body.tool === "string") {
@@ -2591,6 +2608,11 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
         (ct) => ct.source === `custom:${serverType}` && ct.slug === tool && ct.isWriteTool === true,
       );
       if (customWriteTool) {
+        // These are made as the approver's own agents, skills and apps: an agent's own run has nobody to own them.
+        if (isAgentRunUser(userId)) {
+          res.status(400).json({ success: false, error: `${tool} needs a person to approve it as their own, and this run has none.` });
+          return;
+        }
         // Registry match is the validation; fall through to signing.
         if (tool === "create-skill") {
           // Signed with the action, so the approval links the skill to the hub it was proposed in.
@@ -2638,7 +2660,7 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
       }
     }
 
-    const signedAction = writeActionPayload({ serverType, tool, params: actionParams, userId, subagentId: signedSubagentId });
+    const signedAction = writeActionPayload({ serverType, tool, params: actionParams, userId, subagentId: signedSubagentId, queuedBy });
     const signedSignature = signAction(signedAction);
 
     log.info(`[actions/sign] Signed write action: user=${userId} server=${serverType} tool=${tool}`);

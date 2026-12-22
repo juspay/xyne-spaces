@@ -186,7 +186,7 @@ sandboxProfilesInternalRouter.put(
       if (!SANDBOX_REPO_KEY_PATTERN.test(key)) {
         throw badRequest("key must be lowercase letters, digits, '.', '_' or '-' (max 64 chars)");
       }
-      // The runtime's cache holds every org's workspace profiles in one map, so a key is still taken
+      // The all-orgs template list holds every org's workspace profiles in one map, so a key is still taken
       // when any org has it; it may belong to another workspace or org.
       const taken = conflict(`sandbox profile key "${key}" is already taken`, "sandbox_profile_exists");
       // a shared read-only sandbox's key is never a workspace's own profile, built-in yet or not

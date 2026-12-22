@@ -5,7 +5,7 @@ import type { Principal } from "../principal.js";
 const m = vi.hoisted(() => ({
   agents: [] as Array<{ id: string; orgId: string; slug: string; spacesAppId?: string; config: unknown; delegationTier: string | null }>,
   subagents: [] as Array<{ id: string; orgId: string; name: string; enabled: boolean }>,
-  runs: new Map<string, { canvasConversationId: string | null }>(),
+  runs: new Map<string, { canvasConversationId: string | null; conversationId?: string; agentSlug?: string }>(),
   questions: new Map<string, { userId: string }>(),
 }));
 
@@ -25,7 +25,10 @@ vi.mock("../../db.js", () => ({
 }));
 vi.mock("../../lib/pending-questions.js", () => ({ getQuestion: vi.fn(async (id: string) => m.questions.get(id) ?? null) }));
 
-const { canvasRun, ownQuestion, ownSubagent, self } = await import("./runtime.js");
+const CALL = vi.hoisted(() => "a2a_0b0c2f5e-7d1a-4c3b-9e8f-1a2b3c4d5e6f");
+vi.mock("./conversation.js", () => ({ write: vi.fn(async (p: { userId: string }, id: string) => id.startsWith("a2a_") && p.userId !== "user-b") }));
+
+const { canvasRun, ownQuestion, ownSession, ownSubagent, self } = await import("./runtime.js");
 
 const userA: Principal = { kind: "user", userId: "user-a", ids: ["user-a", "spaces-a"], orgId: "org-1" };
 const userB: Principal = { kind: "user", userId: "user-b", ids: ["user-b"], orgId: "org-1" };
@@ -101,5 +104,49 @@ describe("canvasRun", () => {
     expect(await canvasRun(run({ sessionId: "s-retry" }), "cv-1")).toBe(true);
     expect(await canvasRun(run({ sessionId: "s-missing" }), "cv-1")).toBe(false);
     expect(await canvasRun(userA, "cv-1")).toBe(false);
+  });
+});
+
+describe("ownSession", () => {
+  const from = (sessionConversationId?: string) => ({ session: { sessionConversationId } }) as unknown as Request;
+
+  it("is the session its token names, under its own agent", async () => {
+    expect(await ownSession(run(), "conv-1_helper", from("conv-1"))).toBe(true);
+    expect(await ownSession(run(), "conv-1__branch__m-1_helper", from("conv-1__branch__m-1"))).toBe(true);
+    for (const key of ["conv-2_helper", "conv-1_other", "conv-1", "conv-1__branch__m-1_helper", `${CALL}_helper`]) {
+      expect(await ownSession(run(), key, from("conv-1"))).toBe(false);
+    }
+  });
+
+  it("keeps a twin's session to its person", async () => {
+    const twin = run({ agentSlug: "digital-twin" });
+    expect(await ownSession(twin, "conv-1-usera_digital-twin", from("conv-1"))).toBe(true);
+    expect(await ownSession(twin, "conv-1-userb_digital-twin", from("conv-1"))).toBe(false);
+  });
+
+  it("lets a callee use an a2a conversation its person may write in", async () => {
+    expect(await ownSession(run(), `${CALL}_helper`, from())).toBe(true);
+    expect(await ownSession(run({ agentSlug: "digital-twin" }), `${CALL}-usera_digital-twin`, from())).toBe(true);
+    expect(await ownSession(run({ userId: "user-b", ids: ["user-b"] }), `${CALL}_helper`, from())).toBe(false);
+    expect(await ownSession(run(), `${CALL}_other`, from())).toBe(false);
+  });
+
+  it("never takes another agent's key for its own, however the two are named", async () => {
+    expect(await ownSession(run({ agentSlug: "bar" }), `${CALL}_foo_bar`, from())).toBe(false);
+    expect(await ownSession(run({ agentSlug: "foo_bar" }), `${CALL}_foo_bar`, from())).toBe(true);
+    expect(await ownSession(run({ agentSlug: "bar" }), "a2a_not-a-uuid_bar", from())).toBe(false);
+    for (const key of [CALL, `${CALL}_helper`]) expect(await ownSession(run({ agentSlug: undefined }), key, from())).toBe(false);
+  });
+
+  it("takes an older token's session from its run's row, never for a callee of that run", async () => {
+    m.runs.set("s-1", { canvasConversationId: null, conversationId: "conv-1", agentSlug: "helper" });
+    expect(await ownSession(run(), "conv-1_helper", from())).toBe(true);
+    expect(await ownSession(run(), "conv-2_helper", from())).toBe(false);
+    expect(await ownSession(run({ agentSlug: "other" }), "conv-1_other", from())).toBe(false);
+  });
+
+  it("is nobody's but a run's", async () => {
+    expect(await ownSession(service, "conv-1_helper", from("conv-1"))).toBe(false);
+    expect(await ownSession(userA, "conv-1_helper", from("conv-1"))).toBe(false);
   });
 });

@@ -1,4 +1,4 @@
-import { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { WebClient } from '@slack/web-api';
 import { SlackDeskTriggerMode, ExternalEntityType } from '@xyne/shared';
 import { BaseFlow } from '../../core/baseFlow';
@@ -26,7 +26,7 @@ export class SlackDeskFlow extends BaseFlow {
     return channelId ? buildSlackDeskSourceName(channelId) : undefined;
   }
 
-  async preprocess(payload: any, source?: ExternalSource): Promise<any> {
+  async preprocess(payload: any, source?: DbExternalSource): Promise<any> {
     try {
       if (!source) {
         return payload;
@@ -89,7 +89,7 @@ export class SlackDeskFlow extends BaseFlow {
    * Release the backfill lock when the triggering mention failed to sync, so Slack's retry can backfill
    * again. The lock is only consulted while nothing in the thread is ticketed, which implies the trigger failed.
    */
-  async onIngestFailures(source: ExternalSource, failedExternalIds: string[]): Promise<void> {
+  async onIngestFailures(source: DbExternalSource, failedExternalIds: string[]): Promise<void> {
     await Promise.all(failedExternalIds.map(ts => redisService.del(backfillLockKey(source.id, ts))));
   }
 

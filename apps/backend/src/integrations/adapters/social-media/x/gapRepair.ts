@@ -15,7 +15,7 @@
  * - a flag while a repair is polling, so a manual fetch of that account does not read the same
  *   data at the same time (see repairFlag.ts).
  */
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { isXCreditsDepleted, XApiError } from './client';
@@ -247,7 +247,7 @@ export async function repairSourceGap(
   { gap, parts, chatsRead }: XRepairWork,
   enqueue: XEnqueue,
 ): Promise<XRepairOutcome> {
-  const source = (await db.externalSource.findUnique({ where: { id: sourceId } })) as ExternalSource | null;
+  const source = (await db.externalSource.findUnique({ where: { id: sourceId } })) as DbExternalSource | null;
   if (!source?.isActive) return 'abandoned';
 
   const window = {

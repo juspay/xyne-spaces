@@ -27,11 +27,14 @@ test("returns the server's refusal for a taken name", async () => {
     json: async () => ({ known: true, error: "An agent called **Cricket Scores** already exists here.", notGranted: [] }),
   });
 
-  expect(await checkCreateAgent("u1", { name: "Cricket Scores" })).toEqual({
+  expect(await checkCreateAgent("run-token", { name: "Cricket Scores" })).toEqual({
     refusal: "An agent called **Cricket Scores** already exists here.",
     notGranted: [],
   });
   expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/internal/agent-create/check");
+  const init = fetchMock.mock.calls[0]?.[1] as { headers: Record<string, string>; body: string };
+  expect(init.headers["x-session-token"]).toBe("run-token");
+  expect(JSON.parse(init.body)).toEqual({ params: { name: "Cricket Scores" } });
 });
 
 test("reports tools that do not exist", async () => {
@@ -40,7 +43,7 @@ test("reports tools that do not exist", async () => {
     json: async () => ({ known: true, error: null, notGranted: ["sandbox-run-command", 7, ""] }),
   });
 
-  expect(await checkCreateAgent("u1", { name: "Web Scraper" })).toEqual({
+  expect(await checkCreateAgent("run-token", { name: "Web Scraper" })).toEqual({
     refusal: null,
     notGranted: ["sandbox-run-command"],
   });
@@ -49,10 +52,10 @@ test("reports tools that do not exist", async () => {
 test("fails open when the check is unavailable", async () => {
   const pass = { refusal: null, notGranted: [] };
   mockCheck({ ok: false, json: async () => ({}) });
-  expect(await checkCreateAgent("u1", { name: "Weather" })).toEqual(pass);
+  expect(await checkCreateAgent("run-token", { name: "Weather" })).toEqual(pass);
 
   vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("timeout"); }));
-  expect(await checkCreateAgent("u1", { name: "Weather" })).toEqual(pass);
+  expect(await checkCreateAgent("run-token", { name: "Weather" })).toEqual(pass);
 
   expect(await checkCreateAgent("", { name: "Weather" })).toEqual(pass);
 });

@@ -131,9 +131,13 @@ export function getChannelIdFromStreamThreadId(threadId: string): string | null 
   }
 }
 
+/**
+ * The slot a new chat streams in until its session is named. A first turn that fails before that
+ * leaves it as the chat's id, so it has the form claw-auth takes for a new chat (`chat-<uuid>`).
+ */
 export function newStreamSlotKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
+    return `chat-${crypto.randomUUID()}`;
   }
   return `draft-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
 }

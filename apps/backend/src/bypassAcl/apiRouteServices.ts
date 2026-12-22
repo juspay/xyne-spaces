@@ -9,7 +9,7 @@ import crypto from 'crypto';
 import { Prisma } from '@prisma/client';
 import { OAuth2Client } from 'google-auth-library';
 import type { z } from 'zod';
-import { AppIncomingWebhookType, AuthProvider, UserStatus, WorkflowEventType } from '@xyne/shared';
+import { AppIncomingWebhookType, WorkflowEventType } from '@xyne/shared';
 import { api, UnreadableString } from '@xyne/spec';
 import { isEncryptedBlob, type CanvasBlob, type CanvasStoredContent } from '@xyne/shared/crypto/canvasBlob';
 import { canvasContentRev, checkCanvasContentWrite, isCanvasMigrating } from '@xyne/shared/zero/mutators';
@@ -116,8 +116,6 @@ import { sdlcWikiPageStore, type PageAction } from '@/sdlc/wiki/SdlcWikiPageStor
 import { addReactionAsUser } from '@/services/reactionService';
 import { createTwinReplyDraft, destinationNameLookup } from '@/services/twinReplyDraftService';
 import { workspaceJoinRequestService } from '@/services/workspaceJoinRequestService';
-import { providerFromAuthProvider, persistUserContactsCredentials } from '@/services/userContactsService';
-import type { ContactsOAuthState } from '@/services/contactsOAuthStateService';
 import { buildRouteRequest, packageRoute, routeFailure, sendRouteResponse } from '@/workflowsV2/router';
 import type { XyneCtx } from '@/workflowsV2/types';
 
@@ -2135,67 +2133,6 @@ export async function validateYSweetAccessForNamedUser(body: unknown): Promise<{
     "ysweet validate: check the named user's access to a canvas, in their workspace",
     typeof userId === 'string' && workspaceId ? { userId, workspaceId } : null,
     async () => await validateYSweetAccess(body),
-  );
-}
-
-// ---------------------------------------------------------------------------
-// user-contacts
-// ---------------------------------------------------------------------------
-
-async function loadActiveContactsWorkspaceUser(userId: string, workspaceId: string | undefined) {
-  const user = await repositories.users.findById(userId);
-  if (
-    !user ||
-    user.status !== UserStatus.ACTIVE ||
-    user.leftAt !== null ||
-    user.workspaceId !== workspaceId
-  ) {
-    return null;
-  }
-  return user;
-}
-
-function normalizeContactsEmail(email: string): string {
-  return email.trim().toLowerCase();
-}
-
-/**
- * Relocated from api/user-contacts/user-contacts.controller.ts (validateBoundUser in inStateWorkspace).
- * Runs in the workspace, and as the user, that started the contacts authorization (both stored in the
- * state), to check the bound user.
- */
-export function validateContactsOAuthBoundUserInStateWorkspace(state: ContactsOAuthState) {
-  return inWorkspace(
-    ['User', 'ExternalSource'],
-    'contacts oauth callback: check the bound user and store the credentials, in the workspace that started it',
-    { userId: state.ownerUserId, workspaceId: state.workspaceId },
-    async () => {
-      const user = await loadActiveContactsWorkspaceUser(state.ownerUserId, state.workspaceId);
-      if (
-        !user ||
-        normalizeContactsEmail(user.email) !== normalizeContactsEmail(state.expectedEmail) ||
-        providerFromAuthProvider(user.authProvider as AuthProvider) !== state.provider
-      ) {
-        throw new Error('The contacts authorization no longer matches the active workspace user');
-      }
-      return user;
-    },
-  );
-}
-
-/**
- * Relocated from api/user-contacts/user-contacts.controller.ts (persistUserContactsCredentials in
- * inStateWorkspace). Stores the credentials in the workspace, as the user, that started the authorization.
- */
-export function persistUserContactsCredentialsInStateWorkspace(
-  state: ContactsOAuthState,
-  params: Parameters<typeof persistUserContactsCredentials>[0],
-) {
-  return inWorkspace(
-    ['User', 'ExternalSource'],
-    'contacts oauth callback: check the bound user and store the credentials, in the workspace that started it',
-    { userId: state.ownerUserId, workspaceId: state.workspaceId },
-    async () => await persistUserContactsCredentials(params),
   );
 }
 

@@ -3,7 +3,6 @@ import type { SealedJson } from "xyne-claw-shared";
 import { recordChatCompletion, withUsageScope } from "../llm-usage.js";
 import { platformProviderConfig, holdDataPlaneRun, requireRun, withDataPlaneRun } from "../data-plane.js";
 import { SAVED_RESULT_GREP, SAVED_RESULT_READ } from "../saved-result-tools.js";
-import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,6 +51,7 @@ import { parseReplyFormat,
   openPaletteModeFromTools,
 } from "xyne-claw-shared";
 import { SessionLockedError } from "../session-lock.js";
+import { runDelegation } from "../subagent-followup.js";
 import { matchesDirectPick } from "../tool-resolution.js";
 import { describeFetchError } from "../run-deadline.js";
 import { SandboxUnavailableError } from "../sandbox-unavailable.js";
@@ -177,6 +177,7 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import {
   parseToolsConfig,
   resolveAgentToolsConfig,
+  getRepoConfigs,
   getRepoConfigsFor,
   getSandboxSession,
   probeSession,
@@ -1594,6 +1595,10 @@ async function processBoundTask(
   // (signed pendingActions, plans, cards, briefs would otherwise drop silently).
   let customToolsResult: ReturnType<typeof loadCustomTools> | undefined;
   let mcpGetPendingActions: (() => Array<Record<string, unknown>>) | undefined;
+  // Writes the agents this run called queued for approval: their cards go out with this run's.
+  // Read when the run ends, so one still working then (or timed out) loses none it queued.
+  const calleePendingActions: Array<() => Array<Record<string, unknown>>> = [];
+  const delegatedPendingActions = () => calleePendingActions.flatMap((get) => get());
   let mcpGetAttachments: (() => Array<Attachment | SealedJson>) | undefined;
   let pendingGoalSuggestion: PendingGoalSuggestion | null = null;
   const proposePlanRef: ProposePlanRef = {};
@@ -2397,6 +2402,7 @@ async function processBoundTask(
         undefined,
         userId,
       );
+      calleePendingActions.push(calleeMcp.getPendingActions);
       try {
         const calleeCustom = loadCustomTools(calleeConfig, calleeMeta, {
           onAttachment: (att) => pushAttachment(progressUrl, sessionId, att),
@@ -2407,6 +2413,7 @@ async function processBoundTask(
           providerConfig: platformProviderConfig(),
           emitUiWidget: emitUiWidgetForCustom,
         });
+        calleePendingActions.push(calleeCustom.getPendingActions);
         const calleeGroupsWithoutKb = calleeMcp.groups.filter((g) => g.serverType !== "knowledge-base");
         const calleeKbTools = calleeMcp.groups.find((g) => g.serverType === "knowledge-base")?.tools ?? [];
         const calleeGroups = calleeGroupsWithoutKb;
@@ -2485,10 +2492,6 @@ async function processBoundTask(
         // it would point at a thread holding none of its messages. `a2a_` marks
         // it machine-initiated the way `app_` marks artifact-app threads: real
         // and openable, but kept out of the chat sidebar.
-        const calleeFollowUpId = followUpId ?? randomUUID();
-        const calleeChatConversationId = `a2a_${calleeFollowUpId}`;
-        const calleeConversationId =
-          buildSandboxStoreKey(userId, calleeChatConversationId, spec.slug) ?? calleeChatConversationId;
 
         // File the callee's trace inside the CALLER's run, so reading the
         // parent's trace already contains the delegated session.
@@ -2527,18 +2530,19 @@ async function processBoundTask(
         );
 
         const calleeStartedAt = Date.now();
-        await reportDelegatedRunStart({
-          sessionId: calleeSessionId,
-          userId,
-          agentSlug: spec.slug,
-          task: question,
-          conversationId: calleeChatConversationId,
-          parentSessionId: sessionId,
-          ...(agentSlug ? { parentAgentSlug: agentSlug } : {}),
-          parentToolCallId: toolCallId,
-        });
-        try {
-          const result = await runTask({
+        const runCallee = async (handle: string) => {
+          const chatConversationId = `a2a_${handle}`;
+          await reportDelegatedRunStart({
+            sessionId: calleeSessionId,
+            userId,
+            agentSlug: spec.slug,
+            task: question,
+            conversationId: chatConversationId,
+            parentSessionId: sessionId,
+            ...(agentSlug ? { parentAgentSlug: agentSlug } : {}),
+            parentToolCallId: toolCallId,
+          });
+          return runTask({
             userId,
             task: question,
             userName,
@@ -2549,7 +2553,7 @@ async function processBoundTask(
             provider: spec.provider,
             providerConfig,
             progressUrl: undefined,
-            conversationId: calleeConversationId,
+            conversationId: buildSandboxStoreKey(userId, chatConversationId, spec.slug) ?? chatConversationId,
             sessionId: calleeSessionId,
             skills: spec.skills,
             abortSignal: signal,
@@ -2560,6 +2564,9 @@ async function processBoundTask(
               agentSlug: spec.slug,
             },
           });
+        };
+        try {
+          const { result, handle: calleeFollowUpId } = await runDelegation(followUpId, runCallee);
           if (calleeInnerTools.length > 0) {
             subagentInnerTools.push(...calleeInnerTools.map((toolName) => `${spec.slug}.${toolName}`));
           }
@@ -3890,6 +3897,8 @@ async function processBoundTask(
       : experiment
       ? loopGuides(experiment)[resolveLoop(experiment).key]
       : "";
+    // the prompt's profile list reads this run's profiles synchronously: load them first
+    if (trustedSdlcContext) await getRepoConfigs();
     const authoritativeSdlcContext = trustedSdlcContext
       ? buildSdlcRunContextSection(trustedSdlcContext)
       : typeof agentConfig?.["sdlcContextError"] === "string"
@@ -4137,7 +4146,7 @@ async function processBoundTask(
           text: r.text,
           attachments: getAttachments().length,
           pendingResponses: getPendingResponses().length,
-          pendingActions: getPendingActions().length + getCustomPendingActions().length,
+          pendingActions: getPendingActions().length + getCustomPendingActions().length + delegatedPendingActions().length,
           pendingQuestions: getPendingQuestions(),
         }),
       // Auth failures walk the fallback chain like quota: a PRESENT-but-bad
@@ -4354,6 +4363,7 @@ async function processBoundTask(
     const pendingActions = [
       ...getPendingActions(),
       ...getCustomPendingActions(),
+      ...delegatedPendingActions(),
     ];
     const dedupedPendingActions = dedupePendingActions(pendingActions);
     const pendingResponses = getPendingResponses();
@@ -4836,6 +4846,7 @@ async function processBoundTask(
     const pendingActionsAtError = [
       ...(mcpGetPendingActions?.() ?? []),
       ...(customToolsResult?.getPendingActions() ?? []),
+      ...delegatedPendingActions(),
     ];
     const dedupedPendingActionsAtError = dedupePendingActions(pendingActionsAtError);
     // An explicit user stop wins over a just-generated answer. Without this, a

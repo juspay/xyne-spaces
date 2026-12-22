@@ -23,6 +23,14 @@ export function isNewChatId(id: string): boolean {
   return id.startsWith("chat-") && UUID.test(id.slice("chat-".length));
 }
 
+/**
+ * The id of a delegation's own conversation: `a2a_` and a UUID, with nothing after it. When agent A
+ * calls agent B, the runtime runs B (the "callee") in a new conversation with an id like this.
+ */
+export function isCalleeConversationId(id: string): boolean {
+  return id.startsWith("a2a_") && UUID.test(id.slice("a2a_".length));
+}
+
 export type ConversationKind = "direct" | "app" | "a2a" | "scheduled" | "automation" | "agent" | "thread" | "other";
 
 /**

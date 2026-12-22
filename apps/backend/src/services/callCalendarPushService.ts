@@ -147,6 +147,7 @@ async function removePushedEvent(
   // also email a cancellation for a call that was cancelled inside Xyne.
   await deleteGoogleEvent(resolved.credentials.accessToken, pushState.eventId, {
     sendUpdates: 'none',
+    workspaceId: resolved.credentials.workspaceId,
   });
   await repositories.calls.setGoogleCalendarPushState(callId, null);
 

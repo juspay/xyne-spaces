@@ -5,14 +5,16 @@ import {
   connectionSignatureHeaders,
   credentialSignature,
   deviceClient,
+  forgetTaskIntake,
   HttpError,
   sealConnectorFields,
+  isSealedText,
+  prepareChatTurn,
   sealTypedKey,
   type IntakeBox,
   shareSignature,
   type AgentGrant,
   type CredentialIntake,
-  runSignatureHeaders,
   spacesVouch,
   toolSignature,
   type ConnectionDelegation,
@@ -2386,119 +2388,6 @@ export async function listPendingRequests(userId: string, orgScope?: AdminOrgSco
   return data.data;
 }
 
-// ── Control Center Approvals ─────────────────────────────────────────
-
-export interface Approval {
-  id: string;
-  agentSlug: string;
-  agentName: string;
-  sessionId: string;
-  /** Null unless the run is the viewer's own (or the agent's own, e.g. scheduled). */
-  action: string | null;
-  targetSystem: string;
-  status: "pending" | "approved" | "rejected";
-  createdAt: string;
-  minutesAgo: number;
-}
-
-export interface ControlCenterMetrics {
-  activeSessions: number;
-  runningAgents: number;
-  pendingApprovals: number;
-  toolCallsToday: number;
-}
-
-export interface ControlCenterAgent {
-  id: string;
-  sessionId: string;
-  name: string;
-  initials: string;
-  avatarBg: string;
-  avatarText: string;
-  agentSlug: string;
-  /** Null unless the run is the viewer's own. */
-  task: string | null;
-  status: "running" | "waiting" | "blocked" | "completed" | "failed";
-  integration: string;
-  startedAt: string;
-  minutesAgo: number;
-  error?: string;
-  progress?: number;
-  deepLink?: string;
-}
-
-export interface ControlCenterFailure {
-  sessionId: string;
-  agentSlug: string;
-  agentName: string;
-  /** Null unless the run is the viewer's own. */
-  task: string | null;
-  error: { message: string; recoveryActions: string[] };
-  failedAt: string;
-  deepLink?: string;
-}
-
-export async function listPendingApprovals(): Promise<Approval[]> {
-  const data = await request<{ success: boolean; data: Approval[] }>(
-    `${AUTH_API_URL}/api/v1/control-center/approvals`,
-  );
-  return data.data ?? [];
-}
-
-export async function listControlCenterApprovals(): Promise<Approval[]> {
-  return listPendingApprovals();
-}
-
-export async function getControlCenterMetrics(): Promise<ControlCenterMetrics> {
-  const data = await request<{ success: boolean; data: ControlCenterMetrics }>(
-    `${AUTH_API_URL}/api/v1/control-center/metrics`,
-  );
-  return data.data;
-}
-
-export async function getControlCenterAgents(limit = 50): Promise<ControlCenterAgent[]> {
-  const data = await request<{ success: boolean; data: ControlCenterAgent[] }>(
-    `${AUTH_API_URL}/api/v1/control-center/agents?limit=${limit}`,
-  );
-  return data.data;
-}
-
-export async function getControlCenterFailures(limit = 10): Promise<ControlCenterFailure[]> {
-  const data = await request<{ success: boolean; data: ControlCenterFailure[] }>(
-    `${AUTH_API_URL}/api/v1/control-center/failures?limit=${limit}`,
-  );
-  return data.data ?? [];
-}
-
-export async function approveControlCenterAction(id: string): Promise<void> {
-  await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/control-center/approvals/${id}/approve`,
-    { method: "POST" },
-  );
-}
-
-export async function rejectControlCenterAction(id: string): Promise<void> {
-  await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/control-center/approvals/${id}/reject`,
-    { method: "POST" },
-  );
-}
-
-export async function retryControlCenterRun(sessionId: string): Promise<{ agentSlug: string; task: string }> {
-  const data = await request<{ success: boolean; data: { agentSlug: string; task: string } }>(
-    `${AUTH_API_URL}/api/v1/control-center/runs/${encodeURIComponent(sessionId)}/retry`,
-    { method: "POST" },
-  );
-  return data.data;
-}
-
-export async function resolveControlCenterRun(sessionId: string): Promise<void> {
-  await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/control-center/runs/${encodeURIComponent(sessionId)}/resolve`,
-    { method: "POST" },
-  );
-}
-
 export async function approveRequest(requestId: string, userId: string): Promise<void> {
   await request<{ success: boolean }>(
     `${AUTH_API_URL}/api/v1/agents/requests/${requestId}/approve`,
@@ -2866,6 +2755,9 @@ export interface ChatMsg {
   agentSlug?: string;
   attachments?: ChatAttachmentMeta[];
   contextItems?: AttachedContextRef[];
+  /** A question whose text this browser doesn't have (`content` is a label for it): it can't be
+   *  sent again or edited. */
+  textUnavailable?: boolean;
 }
 
 /** `conversation` = every agent's turns in a direct chat, for a window that
@@ -3411,11 +3303,22 @@ const DoneAnswer = TransitAnswer.partial({ citationTokens: true });
  * the agent (`agent`: the chat's slug), the message exactly as sent (claw-auth starts the run with it unchanged) and the key the reply
  * is encrypted to. The first time, and every 7 days, that asks for the user's passkey (sending is
  * the user action WebAuthn needs). Required: rejects when this browser can't be approved, and the
- * message isn't sent.
+ * message isn't sent. When claw-auth names an intake key, the message is sealed for the data
+ * plane and `sealedTask` is sent in its place, with its command in the open (prepareChatTurn).
  */
-async function runApprovalHeaders(userId: string, conversationId: string, agent: string, message: string, transitKey: string | undefined, attached?: AttachedContextRef[]): Promise<Record<string, string>> {
+async function runApproval(userId: string, conversationId: string, agent: string, message: string, transitKey: string | undefined, attached?: AttachedContextRef[], command?: string, localProvider?: string): ReturnType<typeof prepareChatTurn> {
   await devices.ensure({ name: userId });
-  return runSignatureHeaders(conversationId, agent, message, transitKey, attached);
+  return prepareChatTurn({
+    clawApiBase: AUTH_API_URL,
+    slug: agent,
+    conversationId,
+    text: message,
+    transitKey,
+    attached,
+    command,
+    localProvider,
+    fetch: (url, init) => fetch(url, { ...init, headers: { ...init?.headers, "x-user-id": userId } }),
+  });
 }
 
 export type { DeviceList } from "./device";
@@ -3608,6 +3511,8 @@ export async function sendChatMessage(
   const transitHeader = await transitHeaders();
   // A new chat names its conversation here, so the device can sign the run for it.
   const chatId = conversationId ?? `chat-${crypto.randomUUID()}`;
+  // A studio turn is the /design command, whatever its text says.
+  const turn = await runApproval(userId, chatId, slug, message, transitHeader["x-claw-transit-key"], attachedContext, requestOptions?.studioMode ? "/design" : undefined, requestOptions?.providerOverride?.provider === "local-harness" ? requestOptions.providerOverride.model : undefined);
   const res = await fetch(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat`, {
     method: "POST",
     credentials: "include",
@@ -3615,10 +3520,10 @@ export async function sendChatMessage(
       "Content-Type": "application/json",
       "x-user-id": userId,
       ...transitHeader,
-      ...(await runApprovalHeaders(userId, chatId, slug, message, transitHeader["x-claw-transit-key"], attachedContext)),
+      ...turn.headers,
     },
     body: JSON.stringify({
-      message,
+      ...(turn.sealedTask ? { sealedTask: turn.sealedTask, ...(turn.command ? { command: turn.command } : {}) } : { message }),
       conversationId: chatId,
       userId,
       ...(attachmentIds?.length ? { attachmentIds } : {}),
@@ -3645,7 +3550,13 @@ export async function sendChatMessage(
     ...(requestSignal ? { signal: requestSignal } : {}),
   });
 
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) {
+    const error = ((await res.json().catch(() => null)) as { error?: unknown } | null)?.error;
+    forgetTaskIntake();
+    // An out-of-date page (xyne-claw-auth transit.ts REFRESH_REQUIRED).
+    if (typeof error === "string" && error.startsWith("refresh-required: ")) throw new Error(error.slice("refresh-required: ".length));
+    throw new Error(`HTTP ${res.status}`);
+  }
 
   const reader = res.body?.getReader();
   if (!reader) throw new Error("No response body");
@@ -3665,6 +3576,8 @@ export async function sendChatMessage(
     dataLines = [];
     try {
       const data = JSON.parse(dataStr);
+      // The turn failed, maybe on a changed intake key: the next one asks claw-auth for it again.
+      if (data?.status === "failed" || data?.errorCode) forgetTaskIntake();
       if (currentEvent === "meta" && data.conversationId) {
         convId = data.conversationId;
         if (cb.onConversationId) cb.onConversationId(String(data.conversationId));
@@ -3914,14 +3827,26 @@ export async function pollChatMessages(
 async function openTransitHistory<
   T extends { data: ChatMsg[]; invocationsByMsgId?: Record<string, ToolInvocation[]>; citationTokensByMsgId?: Record<string, string[]> },
 >(slug: string, conversationId: string, history: T): Promise<T> {
-  if (!JSON.stringify(history).includes("⟦ref:")) return history;
+  const unsent = (m: ChatMsg) => m.role === "user" && m.status === "failed" && !m.content;
+  if (!JSON.stringify(history).includes("⟦ref:") && !history.data.some(unsent)) return history;
   const transit = new TransitReader(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat`, {});
   const opened = await transit.openMarkers(conversationId, history).catch((err: unknown) => {
     console.warn(`[transit] history not opened: ${String(err)}`);
     return history;
   });
   const answers = checkedAnswers(opened);
-  return { ...opened, data: opened.data.map((m) => (answers.has(m.id) ? { ...m, content: answers.get(m.id)! } : m)) };
+  return {
+    ...opened,
+    data: opened.data.map((m) =>
+      answers.has(m.id)
+        ? { ...m, content: answers.get(m.id)! }
+        : m.role === "user" && isSealedText(m.content)
+          ? { ...m, content: "Encrypted message", textUnavailable: true }
+          : unsent(m)
+            ? { ...m, content: "Message not sent", textUnavailable: true }
+            : m,
+    ),
+  };
 }
 
 export interface LiveStreamCallbacks {

@@ -17,6 +17,7 @@ import {
   requireAuth,
   requireResultToken,
   requireAgentRun,
+  requireAgentRunOrEnded,
 } from "../middleware/require-auth.js";
 import { addRunCredentials, claimTicketFor, DataPlaneError, progressTargetFor } from "../lib/data-plane.js";
 import { endReplyStream, forwardReplyDeltas, markReplyStreaming, ReplyDelta } from "../lib/data-plane-reply.js";
@@ -99,6 +100,8 @@ internalRouter.get("/callable-agent-spec", requireAgentRun, guard({ who: ["run"]
           userId,
           agentSlug: resolvedSpec.spec.slug,
           ...(resolvedSpec.spec.spacesAppId ? { spacesAppId: resolvedSpec.spec.spacesAppId } : {}),
+          callee: true,
+          runIssuedAt: req.session?.runIssuedAt,
           ttlSeconds: 6 * 60 * 60,
         }),
       },
@@ -263,7 +266,7 @@ const DelegatedRunFinishBody = z.looseObject({
   toolsUsed: z.array(Id).max(1000).optional(),
 });
 
-internalRouter.post("/delegated-run/finish", requireAgentRun, guard({ who: ["run"] }), openSealedBody, async (req: Request, res: Response) => {
+internalRouter.post("/delegated-run/finish", requireAgentRunOrEnded, guard({ who: ["run"] }), openSealedBody, async (req: Request, res: Response) => {
   try {
     const parsed = DelegatedRunFinishBody.safeParse(req.body ?? {});
     if (!parsed.success) {
