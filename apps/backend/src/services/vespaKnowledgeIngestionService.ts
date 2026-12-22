@@ -50,27 +50,19 @@ function chunkContent(content: string): string[] {
 }
 
 /**
- * Get all existing memory documents for a session
+ * Get a session's memory documents: the user's own (MY) or their whole workspace's (ALL).
+ * Vespa tokenizes `sessionId`, so part of an id matches too: only exact matches are kept.
  */
-async function getAllDocumentsForSession(sessionId: string): Promise<VespaMemoryDocument[]> {
-  const result = await searchMemory(
-    {
-      query: '',
-      scope: MemoryScope.ALL,
-      limit: 400,
-      offset: 0,
-      sessionId,
-    },
-    '',
-  );
-  return result.documents;
+async function getDocumentsForSession(sessionId: string, userId: string, scope: MemoryScope): Promise<VespaMemoryDocument[]> {
+  const result = await searchMemory({ query: '', scope, limit: 400, offset: 0, sessionId }, userId);
+  return result.documents.filter((doc) => doc.sessionId === sessionId);
 }
 
 /**
- * Delete all memory documents for a session
+ * Delete a session's memory documents within `scope`
  */
-async function deleteAllForSession(sessionId: string): Promise<void> {
-  const existingDocs = await getAllDocumentsForSession(sessionId);
+async function deleteAllForSession(sessionId: string, userId: string, scope: MemoryScope): Promise<void> {
+  const existingDocs = await getDocumentsForSession(sessionId, userId, scope);
   
   if (existingDocs.length === 0) {
     logger.info(`[VESPA-KNOWLEDGE] No existing documents to delete for session=${sessionId}`);
@@ -104,25 +96,32 @@ export interface ReplaceSessionDoc {
 
 export class VespaKnowledgeIngestionService {
   /**
-   * Publicly exposed helper — deletes all Vespa memory documents for a session.
+   * Deletes a session's memory documents, of every owner in the user's workspace.
    */
-  async deleteSession(sessionId: string): Promise<void> {
-    await deleteAllForSession(sessionId);
+  async deleteSession(sessionId: string, userId: string): Promise<void> {
+    await deleteAllForSession(sessionId, userId, MemoryScope.ALL);
+  }
+
+  /** One of the user's own documents for a session, if any. */
+  async getOwnSessionDoc(sessionId: string, userId: string): Promise<VespaMemoryDocument | undefined> {
+    const [doc] = await getDocumentsForSession(sessionId, userId, MemoryScope.MY);
+    return doc;
   }
 
   /**
-   * Replace all SOPs and Facts for a session atomically.
-   * Deletes all existing docs for the session, then inserts the provided docs.
+   * Replace the owner's SOPs and Facts for a session.
+   * Deletes the owner's existing docs for the session, then inserts the provided docs.
+   * Other users' docs for the same session are left alone.
    * repoUrl/commitId/ticketId should be fetched by the caller from an existing doc.
    */
   async replaceSession(
     sessionId: string,
-    userId: string,
+    owner: { id: string; email: string },
     docs: ReplaceSessionDoc[],
   ): Promise<void> {
     logger.info(`[VESPA-KNOWLEDGE] replaceSession start session=${sessionId} docs=${docs.length}`);
 
-    await deleteAllForSession(sessionId);
+    await deleteAllForSession(sessionId, owner.id, MemoryScope.MY);
 
     const now = Date.now();
     for (const doc of docs) {
@@ -131,7 +130,7 @@ export class VespaKnowledgeIngestionService {
       const vespaDoc: VespaMemoryDocument = {
         docId:        randomUUID(),
         docType:      doc.docType === 'sop' ? VespaDocType.SOP : VespaDocType.FACT,
-        userId,
+        userId:       owner.email,
         sessionId,
         repoUrl:      doc.repoUrl,
         commitId:     doc.commitId,
