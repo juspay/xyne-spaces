@@ -1,4 +1,4 @@
-import { createBuilder, defineQueries, type Query } from '@rocicorp/zero';
+import { createBuilder, defineQueries, type ExpressionBuilder, type Query } from '@rocicorp/zero';
 import { BaseTicketType, ChannelPublishedEntityType } from './types.js';
 import { flowStepVisibilitySchemaShape } from '../tickets/flow.js';
 import { defineQuery } from './acl/define-query.js';
@@ -885,6 +885,10 @@ const withSdlcTargetItems = (
     .related('targetLink', link => visibleSdlcLinks(link, userId))
     .related('targetFile', file => sdlcHubFiles(file, channelId))
     .related('targetCanvas', canvas => canvas.related('folder'));
+
+/** For an activity's message: not one that is for someone else (`visibleTo`). */
+const forViewer = (userId: string) => (eb: ExpressionBuilder<'messages', typeof schema>) =>
+  eb.or(eb.cmp('visibleTo', 'IS', null), eb.cmp('visibleTo', '=', userId));
 
 /**
  * A conversation's DISCUSSION link alone (no joined item): which canvas or track an activity's
@@ -3324,11 +3328,11 @@ export const queries = defineQueries({
     return zql.recurring_call_series.where('id', seriesId).one();
   }),
 
-  userActivities: defineQuery(() => {
+  userActivities: defineQuery(({ ctx }) => {
     return zql.activities
       .orderBy('updatedAt', 'desc')
       .related('message', m =>
-        m
+        m.where(forViewer(ctx.userID))
           .related('conversation')
           .related('reactions')
           .related('reactionCounts')
@@ -3338,10 +3342,10 @@ export const queries = defineQueries({
       .related('canvas')
       .related('ticket');
   }),
-  userActivitiesV2: defineQuery(() => {
+  userActivitiesV2: defineQuery(({ ctx }) => {
     return zql.activities
       .orderBy('updatedAt', 'desc')
-      .related('message', m => m.related('conversation').related('attachments'))
+      .related('message', m => m.where(forViewer(ctx.userID)).related('conversation').related('attachments'))
       .related('reaction')
       .related('canvas', c => c.related('sdlcArtifact'))
       .related('savedView')
@@ -3356,7 +3360,7 @@ export const queries = defineQueries({
       types: z.array(z.string()),
       classification: z.array(z.nativeEnum(ActivityClassification)).optional(),
     }),
-    ({ args: { limit, start, types, classification } }) => {
+    ({ ctx, args: { limit, start, types, classification } }) => {
       let query = zql.activities;
 
       if (types.length > 0) {
@@ -3380,7 +3384,7 @@ export const queries = defineQueries({
       return query
         .limit(limit)
         .related('message', m =>
-          m
+          m.where(forViewer(ctx.userID))
             .related('conversation')
             .related('reactions')
             .related('reactionCounts')
@@ -3403,6 +3407,7 @@ export const queries = defineQueries({
       channelIds: z.array(z.string()).optional(),
     }),
     ({
+      ctx,
       args: { limit, start, types, classification, isRead, actorTypes, actorId, channelIds },
     }) => {
       let query = zql.activities;
@@ -3447,7 +3452,7 @@ export const queries = defineQueries({
 
       return query
         .limit(limit)
-        .related('message', m => m.related('conversation').related('attachments'))
+        .related('message', m => m.where(forViewer(ctx.userID)).related('conversation').related('attachments'))
         .related('reaction')
         .related('canvas', c => c.related('sdlcArtifact'))
         .related('savedView')
@@ -5248,7 +5253,7 @@ export const queries = defineQueries({
       }
       return query
         .limit(limit)
-        .related('message', message => message.related('conversation').related('attachments'))
+        .related('message', message => message.where(forViewer(ctx.userID)).related('conversation').related('attachments'))
         .related('reaction')
         .related('canvas', c => c.related('sdlcArtifact'))
         .related('call')

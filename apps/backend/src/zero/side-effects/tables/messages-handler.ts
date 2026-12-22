@@ -1383,12 +1383,22 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     });
     if (!conversation?.channelId) return;
     const { channelId, channel } = conversation;
-    const [sender, viewer, preview] = await Promise.all([
+    const isGroupDm = channel?.scopeType === ChannelScopeType.GROUP_DM;
+    const isDm = channel?.scopeType === ChannelScopeType.DM;
+    const [sender, viewer, preview, members] = await Promise.all([
       db.user.findUnique({ where: { id: senderId }, select: { name: true, displayName: true, picture: true } }),
       db.user.findUnique({ where: { id: viewerId }, select: { email: true } }),
       composeNotificationPreview({ content, msgType, hasAttachment }, this.ctx.workspaceId),
+      isDm || isGroupDm ? db.channelParticipant.findMany({ where: { channelId }, select: { userId: true } }) : [],
     ]);
-    const channelName = channel?.name || 'Unknown Channel';
+    // A DM's own name is its member ids.
+    const memberIds = members.map(m => m.userId).filter(id => isGroupDm || id !== senderId);
+    const memberUsers = memberIds.length > 0
+      ? await db.user.findMany({ where: { id: { in: memberIds } }, select: { name: true } })
+      : [];
+    const channelName = isDm || isGroupDm
+      ? formatDmChannelName(memberUsers.map(u => u.name || 'Unknown'))
+      : channel?.name || 'Unknown Channel';
     const senderName = sender?.displayName || sender?.name || 'Someone';
     await activityService.upsertReplyActivityV2({
       conversationId,
@@ -1399,7 +1409,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
       latestReplyMessageId: messageId,
       workspaceId: this.ctx.workspaceId,
     });
-    const { deliveredUserIds } = await notificationService.createThreadReplyNotifications(
+    const delivered = await notificationService.createThreadReplyNotifications(
       [viewerId],
       messageId,
       conversationId,
@@ -1409,13 +1419,16 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
       senderName,
       getNotificationPreviewContent(content, msgType, hasAttachment),
       this.ctx.workspaceId,
-      channel?.scopeType === ChannelScopeType.DM,
+      isDm,
       sender?.picture ?? '',
       undefined,
-      channel?.scopeType === ChannelScopeType.GROUP_DM,
+      isGroupDm,
       preview,
-    );
-    if (viewer?.email && !deliveredUserIds.includes(viewerId)) {
+    ).then(r => r.deliveredUserIds.includes(viewerId), error => {
+      logger.error('[MessagesSideEffect] Notification for a one-person message failed; sending Slack', { messageId, error });
+      return false;
+    });
+    if (viewer?.email && !delivered) {
       await slackService.sendThreadReplyNotifications([viewer.email], senderName, channelName, channelId, conversationId, messageId);
     }
   }
@@ -2174,6 +2187,8 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
         conversationId: previousValue.conversationId,
         isDeleted: false,
         messageId: { not: conversation.initialMessageId },
+        // The latest reply is written to every subscriber's activity.
+        visibleTo: null,
       },
       select: { messageId: true, senderId: true, createdAt: true },
       orderBy: { createdAt: 'asc' },

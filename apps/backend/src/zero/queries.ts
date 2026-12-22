@@ -3,6 +3,7 @@ import {
   defineQueries,
   type AnyQueryRegistry,
   type AnyQueryDefinition,
+  type ExpressionBuilder,
   type Query,
   type QueryRegistry,
 } from '@rocicorp/zero';
@@ -934,6 +935,10 @@ const withSdlcTargetItems = (
     .related('targetLink', link => visibleSdlcLinks(link, userId))
     .related('targetFile', file => sdlcHubFiles(file, channelId))
     .related('targetCanvas', canvas => canvas.related('folder'));
+
+/** For an activity's message: not one that is for someone else (`visibleTo`). */
+const forViewer = (userId: string) => (eb: ExpressionBuilder<'messages', typeof schema>) =>
+  eb.or(eb.cmp('visibleTo', 'IS', null), eb.cmp('visibleTo', '=', userId));
 
 /**
  * A conversation's DISCUSSION link alone (no joined item): which canvas or track an activity's
@@ -3985,11 +3990,11 @@ export const queries: AnyQueryRegistry = defineQueries({
     },
   ),
 
-  userActivities: defineQuery(() => {
+  userActivities: defineQuery(({ ctx }) => {
     return zql.activities
       .orderBy('updatedAt', 'desc')
       .related('message', (m) =>
-        m
+        m.where(forViewer(ctx.userID))
           .related('conversation')
           .related('reactions')
           .related('reactionCounts')
@@ -3999,10 +4004,10 @@ export const queries: AnyQueryRegistry = defineQueries({
       .related('canvas')
       .related('ticket');
   }),
-  userActivitiesV2: defineQuery(() => {
+  userActivitiesV2: defineQuery(({ ctx }) => {
     return zql.activities
       .orderBy('updatedAt', 'desc')
-      .related('message', (m) => m.related('conversation').related('attachments'))
+      .related('message', (m) => m.where(forViewer(ctx.userID)).related('conversation').related('attachments'))
       .related('reaction')
       .related('canvas', (c) => c.related('sdlcArtifact'))
       .related('savedView')
@@ -4033,7 +4038,7 @@ export const queries: AnyQueryRegistry = defineQueries({
       types: z.array(z.string()),
       classification: z.array(z.nativeEnum(ActivityClassification)).optional(),
     }),
-    ({ args: { limit, start, types, classification } }) => {
+    ({ ctx, args: { limit, start, types, classification } }) => {
       let query = zql.activities;
 
       if (types.length > 0) {
@@ -4057,7 +4062,7 @@ export const queries: AnyQueryRegistry = defineQueries({
       return query
         .limit(limit)
         .related('message', (m) =>
-          m
+          m.where(forViewer(ctx.userID))
             .related('conversation')
             .related('reactions')
             .related('reactionCounts')
@@ -4080,6 +4085,7 @@ export const queries: AnyQueryRegistry = defineQueries({
       channelIds: z.array(z.string()).optional(),
     }),
     ({
+      ctx,
       args: { limit, start, types, classification, isRead, actorTypes, actorId, channelIds },
     }) => {
       let query = zql.activities;
@@ -4124,7 +4130,7 @@ export const queries: AnyQueryRegistry = defineQueries({
 
       return query
         .limit(limit)
-        .related('message', (m) => m.related('conversation').related('attachments'))
+        .related('message', (m) => m.where(forViewer(ctx.userID)).related('conversation').related('attachments'))
         .related('reaction')
         .related('canvas', (c) => c.related('sdlcArtifact'))
         .related('savedView')
@@ -5951,7 +5957,7 @@ dmChannelsLatestMessagesPaginated: defineQuery(
       }
       return query
         .limit(limit)
-        .related('message', message => message.related('conversation').related('attachments'))
+        .related('message', message => message.where(forViewer(ctx.userID)).related('conversation').related('attachments'))
         .related('reaction')
         .related('canvas', c => c.related('sdlcArtifact'))
         .related('call')

@@ -56,13 +56,13 @@ type AppsChatAgentProgressBody = z.output<typeof appsChatAgentProgressBodySchema
 type AppsChatAgentProgressResponse = z.output<typeof appsChatAgentProgressResponseSchema>;
 
 /** A card for one person goes only to someone of the workspace who can open its thread. */
-async function assertSeesThread(userId: string, conversationId: string | undefined, workspaceId: string): Promise<void> {
+async function assertSeesThread(userId: string, conversationId: string | undefined, channelId: string, workspaceId: string): Promise<void> {
   const [viewer, conversation] = await Promise.all([
     repositories.users.findById(userId),
     conversationId ? repositories.conversations.findById(conversationId) : null,
   ]);
   const channel = conversation ? await repositories.channels.findById(conversation.channelId) : null;
-  if (viewer && channel && viewer.workspaceId === workspaceId && channel.workspaceId === workspaceId) {
+  if (viewer && channel?.id === channelId && viewer.workspaceId === workspaceId && channel.workspaceId === workspaceId) {
     const isDm = channel.scopeType === ChannelScopeType.DM || channel.scopeType === ChannelScopeType.GROUP_DM;
     if (channel.visibility === 'PUBLIC' && !isDm && viewer.role !== 'GUEST') return;
     if (await repositories.channelParticipants.isParticipant(channel.id, userId)) return;
@@ -215,7 +215,7 @@ export class ChatController {
       const workspaceId =
         input.workspaceId ?? (await repositories.channels.findById(resolvedChannelId))?.workspaceId ?? config.defaultWorkspaceId;
 
-      if (input.visibleTo) await assertSeesThread(input.visibleTo, conversationId, workspaceId);
+      if (input.visibleTo) await assertSeesThread(input.visibleTo, conversationId, resolvedChannelId, workspaceId);
 
       let content: string | UnreadableString;
       /** Facts of `content`, for the insert side effects (they never parse it). */

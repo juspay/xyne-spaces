@@ -54,12 +54,13 @@ export async function postAgentDraftCard(args: {
   const { spec, ctx, runOwnerId, log } = args;
   const { agentOrgId: orgId, requesterId, bot } = ctx;
 
+  let place: { channelId: string; conversationId: string; visibleTo?: string } = { channelId: ctx.channelId, conversationId: ctx.conversationId };
   const postPlain = async (markdownText: string): Promise<void> => {
     await postAgentMessage(
       { spacesAppUserId: ctx.spacesAppUserId, bot },
       {
-        channelId: ctx.channelId,
-        conversationId: ctx.conversationId,
+        channelId: place.channelId,
+        conversationId: place.conversationId,
         markdownText,
         metadata: { contentFormat: "markdown" },
       },
@@ -68,7 +69,7 @@ export async function postAgentDraftCard(args: {
 
   try {
     // Only the requester can answer it.
-    const place = await cardPlaceFor(requesterId, ctx, bot);
+    place = await cardPlaceFor(requesterId, ctx, bot);
     const prepared = await prepareAgentDraftCard(spec, {
       agentSlug: ctx.agentSlug,
       orgId,

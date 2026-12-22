@@ -1444,7 +1444,7 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
   // Deterministic tagging for scheduled results: bare `@Name` / `@email` / `@dotted.handle`
   // shorthand is looked up as the job's agent in the job's workspace, then expanded to the HTML
   // span. Degrades gracefully: no workspace → bracketed forms still expand; misses stay as text.
-  let resultText = payload.result || (hasCards ? "This job wants to do something that needs approval." : "");
+  let resultText = payload.result || (hasCards ? "This job wants to do something that needs its owner's approval." : "");
   if (effectiveWorkspaceId) {
     try {
       resultText = await resolveUnboundMentions(

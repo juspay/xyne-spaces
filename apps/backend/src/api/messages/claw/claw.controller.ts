@@ -40,11 +40,14 @@ function messageWhere(q: MessageFilters): Prisma.MessageWhereInput {
 
 const answerMessage = <M extends { createdAt: Date }>({ createdAt, ...rest }: M) => ({ ...rest, createdAt: createdAt.toISOString() });
 
+/** Public messages and those for the caller. A bot also has its own cards for one person, which are not for its answers. */
+const forCaller = (userId: string | undefined): Prisma.MessageWhereInput => ({ OR: [{ visibleTo: null }, ...(userId ? [{ visibleTo: userId }] : [])] });
+
 /** GET /messages/claw: one page of the matching messages, by time then id (a stable page order). */
 export const clawMessages = controller(api.messages.claw.list, { encryptAnswer: true }, async ({ query, user }) => {
   const reader = clawReader(user);
   const rows = await reader.db.message.findMany({
-    where: await reader.scope('message', messageWhere(query)),
+    where: await reader.scope('message', { ...messageWhere(query), ...forCaller(user?.id) }),
     select: messageFields,
     orderBy: [{ createdAt: query.sort }, { messageId: query.sort }],
     take: query.limit,
@@ -56,14 +59,14 @@ export const clawMessages = controller(api.messages.claw.list, { encryptAnswer: 
 /** GET /messages/claw/count */
 export const clawMessageCount = controller(api.messages.claw.count, async ({ query, user }) => {
   const reader = clawReader(user);
-  return { count: await reader.db.message.count({ where: await reader.scope('message', messageWhere(query)) }) };
+  return { count: await reader.db.message.count({ where: await reader.scope('message', { ...messageWhere(query), ...forCaller(user?.id) }) }) };
 });
 
 /** GET /messages/claw/:messageId */
 export const clawMessage = controller(api.messages.claw.get, { encryptAnswer: true }, async ({ params, user }) => {
   const reader = clawReader(user);
   const row = await reader.db.message.findFirst({
-    where: await reader.scope('message', { messageId: params.messageId, isDeleted: false }),
+    where: await reader.scope('message', { messageId: params.messageId, isDeleted: false, ...forCaller(user?.id) }),
     select: messageFields,
   });
   if (!row) throw new ContractError(404, { error: 'Message not found' });

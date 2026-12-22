@@ -903,8 +903,6 @@ async function postWriteApprovalAction(args: {
     clog.warn(`[agent-card] create-agent params were not a usable draft; falling back to the write card`);
   }
 
-  const actionDesc = formatActionDescription(action["tool"] as string, params, targetValidation);
-
   // The pending-action signature is minted before the Spaces delivery target is
   // known. Verify it, then bind the trusted session agent to the card signature
   // so flow-action cannot be replayed with another org's app credentials.
@@ -920,25 +918,6 @@ async function postWriteApprovalAction(args: {
     visibleTo = place.visibleTo;
     ctx = { ...ctx, channelId: place.channelId, conversationId: place.conversationId };
   }
-  const agentSlug = ctx.agentSlug ?? "";
-  const spacesAppId = ctx.spacesAppId ?? "";
-  const cardAction = await mintWriteCardAction(pendingWriteAction, {
-    agentSlug,
-    spacesAppId,
-    channelId: ctx.channelId,
-    conversationId: ctx.conversationId,
-  });
-
-  // The rich `ticket` FlowUI component is only rendered by newer Spaces
-  // backends; older deployments reject it. Track when we used it so a flow-
-  // schema rejection can fall back to the generic approval card below.
-  const { flow: cardFlow, usedRichCard } = await buildWriteApprovalCardFlow(
-    cardAction,
-    actionDesc,
-    ctx.agentOrgId,
-  );
-  const writeFlow = withSpacesAppId(cardFlow, spacesAppId);
-
   // Any attachment is a SEPARATE post from the card. `/files/filesUpload`
   // (filesController.uploadFiles) has no flow handling at all — a `flow` field
   // sent with an upload is silently dropped, so the Approve/Decline card never
@@ -949,6 +928,7 @@ async function postWriteApprovalAction(args: {
   // spaces-create-bulk-tickets deliberately posts NO file: the batch renders
   // inline in the approval card itself (formatActionDescription), same as
   // spaces-create-ticket. One message, one Approve button, nothing to open.
+  let fileNote: string | undefined;
   if (action["tool"] === "spaces-memory-create" && params?.["content"]) {
     const memContent = params["content"] as string;
     const memDocType = (params["docType"] as string) ?? "fact";
@@ -964,47 +944,78 @@ async function postWriteApprovalAction(args: {
         markdown: memContent,
         summary: "",
       });
+      fileNote = visibleTo ? "The full content is in the file sent to your DM." : "The full content is in the file sent with this card.";
     } catch (err) {
+      fileNote = "The file with the full content could not be sent, so this card does not show all of it.";
       clog.warn("[webhook/result] memory attachment upload failed; posting approval card without attachment", {
         error: errMsg(err),
       });
     }
   }
+  const actionDesc = formatActionDescription(action["tool"] as string, params, { ...targetValidation, ...(fileNote ? { fileNote } : {}) });
 
-  const postCard = (flow: unknown): Promise<unknown> =>
-    spacesAppFetch("/chat/postMessage", {
+  const postIn = async (ctx: ApprovalCardTarget, visibleTo: string | undefined): Promise<void> => {
+    const agentSlug = ctx.agentSlug ?? "";
+    const spacesAppId = ctx.spacesAppId ?? "";
+    const cardAction = await mintWriteCardAction(pendingWriteAction, {
+      agentSlug,
+      spacesAppId,
       channelId: ctx.channelId,
-      // Same empty-conversationId guard as the result post: an API/event-triggered
-      // run has no thread, so posting the approval card with conversationId: ""
-      // 400s in Spaces' channel-validation middleware and the card silently never
-      // appears. Omit when empty → the card posts as a top-level channel message.
-      ...(ctx.conversationId ? { conversationId: ctx.conversationId } : {}),
-      flow,
-      userId: ctx.spacesAppUserId,
-      ...(visibleTo ? { visibleTo } : {}),
-    }, token);
+      conversationId: ctx.conversationId,
+    });
+
+    // The rich `ticket` FlowUI component is only rendered by newer Spaces
+    // backends; older deployments reject it. Track when we used it so a flow-
+    // schema rejection can fall back to the generic approval card below.
+    const { flow: cardFlow, usedRichCard } = await buildWriteApprovalCardFlow(
+      cardAction,
+      actionDesc,
+      ctx.agentOrgId,
+    );
+    const writeFlow = withSpacesAppId(cardFlow, spacesAppId);
+
+    const postCard = (flow: unknown): Promise<unknown> =>
+      spacesAppFetch("/chat/postMessage", {
+        channelId: ctx.channelId,
+        // Same empty-conversationId guard as the result post: an API/event-triggered
+        // run has no thread, so posting the approval card with conversationId: ""
+        // 400s in Spaces' channel-validation middleware and the card silently never
+        // appears. Omit when empty → the card posts as a top-level channel message.
+        ...(ctx.conversationId ? { conversationId: ctx.conversationId } : {}),
+        flow,
+        userId: ctx.spacesAppUserId,
+        ...(visibleTo ? { visibleTo } : {}),
+      }, token);
+
+    try {
+      await postCard(writeFlow);
+    } catch (err) {
+      // The rich `ticket` component isn't rendered by every deployed Spaces
+      // backend; when it isn't, /chat/postMessage rejects the ENTIRE card with a
+      // 400 "Invalid flowJSON" (unknown component discriminator) and the approval
+      // never appears (prod 2026-08-24, arya-doctor spaces-create-ticket). Degrade
+      // to the generic approve/decline card, which uses only universally-supported
+      // component types and carries the identical signed action, so the write can
+      // still be approved. ONLY a flow-schema 400 triggers this — any other error
+      // (auth, channel validation, network) re-throws so the caller's skip/target
+      // logic is unaffected. Once Spaces ships `ticket`, the rich card works again
+      // with no code change.
+      if (!usedRichCard || !isFlowSchemaRejection(err)) throw err;
+      clog.warn(
+        `[webhook/result] rich approval card rejected by Spaces flow schema; falling back to generic approval card tool=${cardAction.tool} channelId=${ctx.channelId} conversationId=${ctx.conversationId ?? ""}`,
+      );
+      await postCard(withSpacesAppId(buildWriteApprovalFlow(actionDesc, cardAction, { canContinue: !isAgentRunUser(cardAction.userId) }), spacesAppId));
+    }
+  };
 
   try {
-    await postCard(writeFlow);
-    return true;
+    await postIn(ctx, visibleTo);
   } catch (err) {
-    // The rich `ticket` component isn't rendered by every deployed Spaces
-    // backend; when it isn't, /chat/postMessage rejects the ENTIRE card with a
-    // 400 "Invalid flowJSON" (unknown component discriminator) and the approval
-    // never appears (prod 2026-08-24, arya-doctor spaces-create-ticket). Degrade
-    // to the generic approve/decline card, which uses only universally-supported
-    // component types and carries the identical signed action, so the write can
-    // still be approved. ONLY a flow-schema 400 triggers this — any other error
-    // (auth, channel validation, network) re-throws so the caller's skip/target
-    // logic is unaffected. Once Spaces ships `ticket`, the rich card works again
-    // with no code change.
-    if (!usedRichCard || !isFlowSchemaRejection(err)) throw err;
-    clog.warn(
-      `[webhook/result] rich approval card rejected by Spaces flow schema; falling back to generic approval card tool=${cardAction.tool} channelId=${ctx.channelId} conversationId=${ctx.conversationId ?? ""}`,
-    );
-    await postCard(withSpacesAppId(buildWriteApprovalFlow(actionDesc, cardAction, { canContinue: !isAgentRunUser(cardAction.userId) }), spacesAppId));
-    return true;
+    // They can't open the thread: the card goes to their DM.
+    if (!visibleTo || !(err instanceof SpacesApiError) || err.status !== 403) throw err;
+    await postIn({ ...ctx, channelId: await openDmWith(visibleTo, ctx.workspaceId ?? token.workspaceId, token), conversationId: "" }, undefined);
   }
+  return true;
 }
 
 // ── POST /webhook and /webhook/:agentSlug — receive events from Xyne Spaces ──
@@ -3544,8 +3555,12 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
     if (queued.length > 0 && !ctx.slackDelivery && (!ctx.resultForwardUrl || isAutomationCallback(ctx.resultForwardUrl))) {
       const names = [...new Set(queued.map(toolOf))].slice(0, 6).map((t) => `\`${t}\``);
       const noun = queued.length === 1 ? "action is" : "actions are";
+      const cards = `card${queued.length === 1 ? "" : "s"}`;
+      // A person's own cards are shown to them alone; an agent's own are for the whole thread.
       lines.push(
-        `${queued.length} write ${noun} queued and awaiting your approval — nothing has run yet: ${names.join(", ")}. Approve the card${queued.length === 1 ? "" : "s"} to execute.`,
+        isAgentRunUser(ctx.senderId)
+          ? `${queued.length} write ${noun} queued and awaiting your approval — nothing has run yet: ${names.join(", ")}. Approve the ${cards} to execute.`
+          : `${queued.length} write ${noun} waiting for approval by the person who asked — nothing has run yet: ${names.join(", ")}. Only they see the ${cards}${ctx.conversationId ? "" : ", in their DM"}.`,
       );
     }
     for (const action of rejected) {
@@ -5323,8 +5338,11 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
             continue;
           }
 
-          await postWriteApprovalAction({ action, ctx, token, targetValidation, runOwnerId });
-          copilotApprovalCardsSent += 1;
+          try {
+            if (await postWriteApprovalAction({ action, ctx, token, targetValidation, runOwnerId })) copilotApprovalCardsSent += 1;
+          } catch (err) {
+            log.error(`[webhook/result] approval card not posted tool=${String(action["tool"] ?? "")}`, { error: errMsg(err) });
+          }
         }
         log.info(`Copilot: posted ${copilotApprovalCardsSent}/${copilotPendingActions.length} write action approval(s)`);
       }
@@ -5687,8 +5705,11 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
           continue;
         }
 
-        await postWriteApprovalAction({ action, ctx, token, targetValidation, runOwnerId });
-        approvalCardsSent += 1;
+        try {
+          if (await postWriteApprovalAction({ action, ctx, token, targetValidation, runOwnerId })) approvalCardsSent += 1;
+        } catch (err) {
+          log.error(`[webhook/result] approval card not posted tool=${String(action["tool"] ?? "")}`, { error: errMsg(err) });
+        }
       }
 
       log.info(`Sent ${approvalCardsSent}/${pendingActionsPayload.length} write action approval(s) to ${ctx.senderId}`);

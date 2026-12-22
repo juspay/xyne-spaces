@@ -162,6 +162,7 @@ async function handleMessageDelete(
       .where('conversationId', message.conversationId)
       .where('isDeleted', false)
       .where('messageId', '!=', conversation.initialMessageId)
+      .where('visibleTo', 'IS', null)
       .orderBy('createdAt', 'asc')
   );
 

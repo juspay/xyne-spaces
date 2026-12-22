@@ -30,7 +30,7 @@ export async function resolveAuthorizedSdlcLinkedContext(
         case 'CONVERSATION': {
           const value = await prisma.conversation.findUnique({
             where: { conversationId: link.targetId },
-            include: { messages: { orderBy: { createdAt: 'asc' }, take: 200 } },
+            include: { messages: { where: { OR: [{ visibleTo: null }, { visibleTo: userId }] }, orderBy: { createdAt: 'asc' }, take: 200 } },
           });
           if (!value) return null;
           const lines: UnreadablePart[] = value.messages.flatMap((item, index) => (index === 0 ? [item.content] : ['\n', item.content]));

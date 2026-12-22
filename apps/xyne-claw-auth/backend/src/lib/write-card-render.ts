@@ -83,7 +83,7 @@ function fieldList(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-export function formatActionDescription(tool: string, params: Record<string, unknown>, options?: { channelName?: string }): string {
+export function formatActionDescription(tool: string, params: Record<string, unknown>, options?: { channelName?: string; fileNote?: string }): string {
   if (tool === "user-send-message") {
     const fullContent = mentionShorthandToText(params["content"] as string ?? "");
     const content = fullContent.slice(0, 300);
@@ -224,7 +224,7 @@ export function formatActionDescription(tool: string, params: Record<string, unk
     const lines = [`**Save to Knowledge Base (${docType})**`];
     if (query) lines.push(``, `**Summary:** ${query}`);
     if (tags.length > 0) lines.push(`**Tags:** ${tags.join(", ")}`);
-    lines.push(``, `_The full content is in the file sent with this card (in your DM when the card is in a thread)._`);
+    lines.push(``, `_${options?.fileNote ?? "See attached file for full content."}_`);
     return lines.join("\n");
   }
 

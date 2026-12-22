@@ -6,7 +6,7 @@ import { chatMessageRepository } from "../repositories/chatMessageRepository.js"
 import { errMsg } from "./errors.js";
 import { publishLiveEvent } from "./live-conversation-bus.js";
 import { spacesAppFetch } from "../surfaces/spaces/client.js";
-import type { BotRef } from "./spaces-bot.js";
+import { getAgentBotAuth, type BotRef } from "./spaces-bot.js";
 import { spacesUserIdForClawUser } from "./users-jit.js";
 
 const log = createLogger("flow-card");
@@ -30,7 +30,8 @@ export async function cardPlaceFor(
   at: { channelId: string; conversationId: string; workspaceId?: string | null | undefined },
   bot: BotRef,
 ): Promise<{ channelId: string; conversationId: string; visibleTo?: string }> {
-  const workspaceId = at.workspaceId ?? bot.workspaceId;
+  // With no workspace named, the bot posts in the only one the agent is in.
+  const workspaceId = at.workspaceId || bot.workspaceId || (await getAgentBotAuth(bot.clawAgentId))?.workspaceId;
   const spacesUserId = await spacesUserIdForClawUser(clawUserId, workspaceId);
   if (at.conversationId) return { channelId: at.channelId, conversationId: at.conversationId, visibleTo: spacesUserId };
   return { channelId: await openDmWith(spacesUserId, workspaceId, bot), conversationId: "" };

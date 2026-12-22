@@ -1218,12 +1218,14 @@ export class ConversationService {
     }
 
     // Push Vespa job for message update indexing
-    this.pushVespaJobForMessage(updatedMessage.messageId, message.senderId, channel?.workspaceId, updatedMessage.createdAt).catch((error) => {
-      logger.error(
-        `[ConversationService] Error pushing Vespa job for message ${updatedMessage.messageId}:`,
-        error
-      );
-    });
+    if (!message.visibleTo) {
+      this.pushVespaJobForMessage(updatedMessage.messageId, message.senderId, channel?.workspaceId, updatedMessage.createdAt).catch((error) => {
+        logger.error(
+          `[ConversationService] Error pushing Vespa job for message ${updatedMessage.messageId}:`,
+          error
+        );
+      });
+    }
 
     // 7. Get sender info
     const senderInfo = await this.getUserInfo(message.senderId);

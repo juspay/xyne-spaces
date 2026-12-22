@@ -39,7 +39,8 @@ export async function postGeneratedMarkdownFile(args: {
     form.append("files", new Blob(extraBody, { type: extra.mimeType ?? "text/markdown" }), extra.filename);
   }
   form.append("channelId", args.channelId);
-  form.append("conversationId", args.conversationId);
+  // Spaces refuses an empty id; without one the file starts its own thread.
+  if (args.conversationId) form.append("conversationId", args.conversationId);
   form.append("userId", args.userId);
   if (args.workspaceId) form.append("workspaceId", args.workspaceId);
   form.append("markdownText", args.summary);

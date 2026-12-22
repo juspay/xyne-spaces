@@ -28,7 +28,7 @@ const SCHEMA_ROWS: Record<string, RowLookup> = {
   [messageSchema]: {
     table: 'Message',
     find: async (messageId) => {
-      const row = await db.message.findFirst({ where: { messageId, isDeleted: false }, select: { messageId: true } });
+      const row = await db.message.findFirst({ where: { messageId, isDeleted: false, visibleTo: null }, select: { messageId: true } });
       return row ? { id: row.messageId } : null;
     },
   },
