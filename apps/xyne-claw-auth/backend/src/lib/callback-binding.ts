@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { CONFIG } from "../config.js";
+import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { userIdAliasesFor } from "./users-jit.js";
@@ -80,4 +81,21 @@ export async function boundRun(streamId: string, sid: string, hint?: string): Pr
   recent.set(streamId, { run, at: Date.now() });
   if (recent.size > 5000) recent.delete(recent.keys().next().value!);
   return run;
+}
+
+const DESK_CANVAS_PREFIX = "desk-canvas-";
+
+/** The desk canvas a conversation id names (`desk-canvas-<canvasId>`), if it names one. */
+export function deskCanvasOf(conversationId: string | null | undefined): string | undefined {
+  return conversationId?.startsWith(DESK_CANVAS_PREFIX) ? conversationId.slice(DESK_CANVAS_PREFIX.length) || undefined : undefined;
+}
+
+/**
+ * Whether run `sid` generates desk canvas `canvasId`: its AgentRun row's binding, written before
+ * it was dispatched (a retry's copied from its root). An agent's own run has a conversation of its
+ * own (lib/agent-owned-run.ts), so its conversation can't say.
+ */
+export async function isCanvasRun(sid: string, canvasId: string): Promise<boolean> {
+  const run = await prisma.agentRun.findUnique({ where: { sessionId: sid }, select: { canvasConversationId: true } });
+  return deskCanvasOf(run?.canvasConversationId) === canvasId;
 }

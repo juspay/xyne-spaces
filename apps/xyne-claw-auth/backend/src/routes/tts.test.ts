@@ -25,11 +25,12 @@ const state = vi.hoisted(() => ({
 
 vi.mock("../config.js", () => ({ CONFIG: state.config }));
 
-async function postTts(body: Record<string, unknown>): Promise<{
+async function postTts(body: Record<string, unknown>, as: "xyne-spaces" | "xyne-claw-data-plane" = "xyne-spaces"): Promise<{
   status: number;
   body: Record<string, unknown>;
 }> {
   const { ttsRouter } = await import("./tts.js");
+  const { runAs } = await import("../acl/principal.js");
   return await new Promise((resolve, reject) => {
     let statusCode = 200;
     const req = {
@@ -50,14 +51,17 @@ async function postTts(body: Record<string, unknown>): Promise<{
         return this;
       },
     } as unknown as Response;
-    (
-      ttsRouter as unknown as {
-        handle: (request: Request, response: Response, next: (error?: unknown) => void) => void;
-      }
-    ).handle(req, res, (error?: unknown) => {
-      if (error) reject(error);
-      else resolve({ status: 404, body: {} });
-    });
+    // As Spaces' service call (the mount's requireAnyService sets it).
+    runAs({ kind: "service", name: as }, () =>
+      (
+        ttsRouter as unknown as {
+          handle: (request: Request, response: Response, next: (error?: unknown) => void) => void;
+        }
+      ).handle(req, res, (error?: unknown) => {
+        if (error) reject(error);
+        else resolve({ status: 404, body: {} });
+      }),
+    );
   });
 }
 
@@ -142,5 +146,11 @@ describe("POST /internal/tts", () => {
       status: 502,
       body: { success: false, error: "Azure TTS request failed with status 429." },
     });
+  });
+
+  it("refuses a service that may not call it", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    expect((await postTts({ text: "hi" }, "xyne-claw-data-plane")).status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

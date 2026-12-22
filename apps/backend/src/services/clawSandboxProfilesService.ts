@@ -5,6 +5,7 @@
 import type { SandboxProfileConfig } from '@xyne/shared';
 import { config } from '@/config/env';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
+import { workspaceQuery } from '@/claw/workspaceFacts';
 import { AppError } from '@/middleware/errorHandler';
 
 export interface ClawSandboxProfile {
@@ -48,8 +49,8 @@ async function call<T>(method: 'GET' | 'PUT' | 'POST', path: string, body?: unkn
   return json.data as T;
 }
 
-export const listClawSandboxProfiles = (workspaceId: string): Promise<ClawSandboxProfile[]> =>
-  call('GET', `?workspaceId=${encodeURIComponent(workspaceId)}`);
+export const listClawSandboxProfiles = async (workspaceId: string): Promise<ClawSandboxProfile[]> =>
+  call('GET', `?${await workspaceQuery(workspaceId)}`);
 
 export const listClawSandboxTemplates = (): Promise<string[]> => call('GET', '/templates');
 

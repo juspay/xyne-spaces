@@ -1,8 +1,11 @@
-import { Router, type Request, type Response } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
 import { executeTwinApprovalDelivery, type TwinDeliveryContext } from "../lib/twin-approval-delivery.js";
 import { recordTwinApprovalOutcome } from "../services/twinResponseFeedback.js";
 import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
 import { createLogger } from "../logger.js";
+import { guard } from "../acl/guard.js";
+import { enterAs } from "../acl/principal.js";
+import { userPrincipal } from "../acl/identity.js";
 
 const log = createLogger("twin-draft");
 
@@ -15,9 +18,26 @@ const log = createLogger("twin-draft");
  *
  * The delivery-execution context comes from the SERVER-SIDE Redis draft (Spaces
  * reads it, not the client), so the reply's destination can't be tampered with.
- * We still re-check `actorUserId === draft.mentionedUserId` as defense in depth.
+ * We still re-check `actorUserId === draft.mentionedUserId` as defense in depth, and the
+ * delivery and feedback run as that person.
  */
 export const twinDraftInternalRouter = Router();
+
+/** When Spaces names the draft's own owner as the actor, the rest runs as them; else the handler refuses. */
+async function actAsDraftOwner(req: Request, _res: Response, next: NextFunction): Promise<void> {
+  try {
+    const body = (req.body ?? {}) as { actorUserId?: unknown; draft?: ForwardedDraft };
+    const ownerId = body.draft?.mentionedUserId ?? body.draft?.ownerUserId ?? "";
+    if (!ownerId || body.actorUserId !== ownerId) {
+      next();
+      return;
+    }
+    const owner = await resolveCanonicalUserIdOrSelf(ownerId, body.draft?.workspaceId);
+    enterAs(req, await userPrincipal(owner, undefined, [ownerId]), next);
+  } catch (err) {
+    next(err);
+  }
+}
 
 /** The draft shape Spaces forwards (mirrors its TwinReplyDraft). */
 interface ForwardedDraft {
@@ -39,7 +59,7 @@ interface ForwardedDraft {
   incomingTask?: string;
 }
 
-twinDraftInternalRouter.post("/action", async (req: Request, res: Response) => {
+twinDraftInternalRouter.post("/action", guard({ who: ["service:xyne-spaces"] }), actAsDraftOwner, async (req: Request, res: Response) => {
   const body = (req.body ?? {}) as {
     action?: unknown;
     actorUserId?: unknown;

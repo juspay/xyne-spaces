@@ -15,6 +15,7 @@ import {
   userProviderCredentialsRepository,
   userAgentInstructionRepository,
 } from "../repositories/index.js";
+import type { StartRunInput as RunRowInput } from "../repositories/agentRunRepository.js";
 import { resolveBriefAgentSlug } from "../services/dailyBrief.js";
 import { buildAgentCatalog } from "../services/agentCatalogService.js";
 import {
@@ -432,6 +433,9 @@ export interface StartRunInput {
    * the text's place; a throw stops the run.
    */
   onTaskSealed?: ((marker: string) => Promise<void>) | undefined;
+  /** The desk canvas the run generates (`desk-canvas-<id>`): its row, which binds the canvas, is
+   *  written before the run is dispatched. */
+  canvasConversationId?: string | undefined;
 }
 
 export type StartRunResult =
@@ -461,29 +465,46 @@ export interface PreparedRun {
   projectName: string | undefined;
   externalResultCallback: ExternalResultCallbackConfig | undefined;
   sdlcAgentRunContext: ReturnType<typeof parseSdlcAgentRunContext>;
+  /** The workspace the run is in (its token's `ws`). */
+  workspaceId: string | undefined;
+  canvasConversationId: string | undefined;
 }
 
 export type PrepareRunResult =
   | { ok: true; prepared: PreparedRun }
   | { ok: false; status: number; code?: string; error: string };
 
+/** The run's AgentRun row; a detached run's metadata also keeps its SDLC context. */
+function runRow(prepared: PreparedRun, sessionId: string): RunRowInput {
+  const sdlcContext = prepared.detached ? prepared.sdlcAgentRunContext : undefined;
+  return {
+    sessionId,
+    userId: prepared.userId,
+    agentSlug: prepared.agentSlug || "assistant",
+    orgId: prepared.orgId,
+    triggerSource: prepared.defaultTriggerSource,
+    task: prepared.task,
+    ...(prepared.conversationId ? { conversationId: prepared.conversationId } : {}),
+    ...(prepared.effectiveChannelId ? { channelId: prepared.effectiveChannelId } : {}),
+    ...(prepared.projectId ? { projectId: prepared.projectId } : {}),
+    ...(prepared.projectName ? { projectName: prepared.projectName } : {}),
+    ...(prepared.externalResultCallback || sdlcContext
+      ? {
+          metadata: {
+            ...(prepared.externalResultCallback ? { externalResultCallback: prepared.externalResultCallback } : {}),
+            ...(sdlcContext ? { sdlcContext } : {}),
+          },
+        }
+      : {}),
+    fastMode: prepared.effectiveFastMode,
+    ...(prepared.workspaceId ? { workspaceId: prepared.workspaceId } : {}),
+    ...(prepared.canvasConversationId ? { canvasConversationId: prepared.canvasConversationId } : {}),
+  };
+}
+
 export async function persistRunStart(prepared: PreparedRun, rowSessionId?: string): Promise<void> {
   const sessionId = rowSessionId ?? prepared.sessionId;
-  const {
-    body,
-    conversationId,
-    agentSlug,
-    userId,
-    orgId,
-    task,
-    defaultTriggerSource,
-    effectiveChannelId,
-    projectId,
-    projectName,
-    externalResultCallback,
-    effectiveFastMode,
-    eventType,
-  } = prepared;
+  const { body, conversationId, agentSlug, userId, orgId, task, defaultTriggerSource, eventType } = prepared;
   const persistedByCaller = (body as { __persistedByCaller?: boolean }).__persistedByCaller;
   const skipUserMessagePersist =
     (body as { __skipUserMessagePersist?: boolean }).__skipUserMessagePersist === true;
@@ -506,20 +527,7 @@ export async function persistRunStart(prepared: PreparedRun, rowSessionId?: stri
     !persistedByCaller
   ) {
     agentRunRepository
-      .start({
-        sessionId,
-        userId,
-        agentSlug: agentSlug || "assistant",
-        orgId,
-        triggerSource: defaultTriggerSource,
-        task,
-        ...(conversationId ? { conversationId } : {}),
-        ...(effectiveChannelId ? { channelId: effectiveChannelId } : {}),
-        ...(projectId ? { projectId } : {}),
-        ...(projectName ? { projectName } : {}),
-        ...(externalResultCallback ? { metadata: { externalResultCallback } } : {}),
-        fastMode: effectiveFastMode,
-      })
+      .start(runRow(prepared, sessionId))
       .catch((e) => log.warn("[run] AgentRun.start failed:", e instanceof Error ? e.message : e));
     redisService
       .getConnection()
@@ -536,29 +544,7 @@ async function persistDetachedRunStart(prepared: PreparedRun): Promise<void> {
     .__persistedByCaller;
   if (detachedPersistedByCaller) return;
   await agentRunRepository
-    .start({
-      sessionId: prepared.sessionId,
-      userId: prepared.userId,
-      agentSlug: prepared.agentSlug || "assistant",
-      orgId: prepared.orgId,
-      triggerSource: prepared.defaultTriggerSource,
-      task: prepared.task,
-      ...(prepared.conversationId ? { conversationId: prepared.conversationId } : {}),
-      ...(prepared.effectiveChannelId ? { channelId: prepared.effectiveChannelId } : {}),
-      ...(prepared.projectId ? { projectId: prepared.projectId } : {}),
-      ...(prepared.projectName ? { projectName: prepared.projectName } : {}),
-      ...(prepared.externalResultCallback || prepared.sdlcAgentRunContext
-        ? {
-            metadata: {
-              ...(prepared.externalResultCallback
-                ? { externalResultCallback: prepared.externalResultCallback }
-                : {}),
-              ...(prepared.sdlcAgentRunContext ? { sdlcContext: prepared.sdlcAgentRunContext } : {}),
-            },
-          }
-        : {}),
-      fastMode: prepared.effectiveFastMode,
-    })
+    .start(runRow(prepared, prepared.sessionId))
     .catch((e) => log.warn("[run] AgentRun.start failed (detached):", e instanceof Error ? e.message : e));
   redisService
     .getConnection()
@@ -1080,11 +1066,19 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         ? requestedIdempotencyKey.trim()
         : undefined;
     const idempotencyKey = isInternalRun ? (bodyIdempotencyKey ?? sessionId) : randomUUID();
+    // The workspace the run is in, recorded once here: its token carries it (workspace-scoped access,
+    // acl/policies) and its sandbox tools see that workspace's profiles. The dispatch's workspace
+    // when it names one (an automation's, a queued run's); an agent's own run has only that.
+    const dispatchedWorkspaceId = typeof body["workspaceId"] === "string" && body["workspaceId"].trim() ? body["workspaceId"].trim() : undefined;
+    const runWorkspaceId = isAgentRunUser(resolved.userId)
+      ? (dispatchedWorkspaceId ?? null)
+      : await getWorkspaceIdForUser(resolved.userId, "start-run", dispatchedWorkspaceId).catch(() => null);
     const sessionToken = mintSessionToken({
       sessionId,
       userId: resolved.userId,
       ...(agentSlug ? { agentSlug } : {}),
       ...(agent.spacesAppId ? { spacesAppId: agent.spacesAppId } : {}),
+      ...(runWorkspaceId ? { workspaceId: runWorkspaceId } : {}),
       ttlSeconds: 6 * 60 * 60,
     });
     if (normalizedRecordingRefs.length > 0) {
@@ -1468,7 +1462,6 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     mergedAgentConfig = toolUsageRank.length > 0 ? { ...agentConfigWithoutRank, toolUsageRank } : agentConfigWithoutRank;
     // Sandbox tools see built-in profiles plus this workspace's own. Set last so a caller can't pick another.
     const { workspaceId: _suppliedWorkspaceId, spacesUserId: _suppliedSpacesUserId, ...agentConfigWithoutWorkspace } = mergedAgentConfig;
-    const runWorkspaceId = await getWorkspaceIdForUser(resolved.userId, "start-run").catch(() => null);
     const runSpacesUserId = runWorkspaceId
       ? await spacesUserIdForClawUser(resolved.userId, runWorkspaceId).catch(() => null)
       : null;
@@ -1589,6 +1582,8 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         projectName,
         externalResultCallback,
         sdlcAgentRunContext,
+        workspaceId: runWorkspaceId ?? undefined,
+        canvasConversationId: input.canvasConversationId,
       },
     };
   }
@@ -1645,6 +1640,17 @@ export async function startRun(input: StartRunInput): Promise<StartRunResult> {
     const preparation = await prepareRun(input);
     if (!preparation.ok) return preparation;
     const prepared = preparation.prepared;
+
+    // A desk canvas's run: its row binds the canvas (acl/policies/runtime.ts canvasRun), so it is
+    // written before the run can call back. No row, no run.
+    if (prepared.canvasConversationId) {
+      try {
+        await agentRunRepository.start(runRow(prepared, prepared.sessionId));
+      } catch (err) {
+        log.error(`[run] could not record desk canvas run session=${prepared.sessionId}: ${errMsg(err)}`);
+        return { ok: false, status: 503, error: "try again" };
+      }
+    }
 
     const dispatched = await dispatchRun(prepared.forwardBody, {
       onEnqueued: async () => {

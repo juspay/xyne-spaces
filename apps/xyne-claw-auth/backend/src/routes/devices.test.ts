@@ -22,19 +22,27 @@ vi.mock("../lib/spaces-agent-client.js", () => ({
   },
   bindClawUserInSpaces: mocks.bindClawUserInSpaces,
 }));
+vi.mock("../db.js", () => ({
+  prisma: {
+    agent: {
+      findFirst: vi.fn(async ({ where }: { where: { id: string; orgId: string } }) =>
+        where.id === "agent-5" && where.orgId === "org-1" ? { id: "agent-5" } : null),
+    },
+  },
+}));
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
 
 import { devicesRouter } from "./devices.js";
 import { SpacesAgentError } from "../lib/spaces-agent-client.js";
+import { runAs, type Principal } from "../acl/principal.js";
 
-type RouterLayer = {
-  route?: { path: string; stack: Array<{ handle: (req: Request, res: Response, next: NextFunction) => unknown }> };
-};
-const handler = (devicesRouter as unknown as { stack: RouterLayer[] }).stack.find((l) => l.route?.path === "/:op")!.route!.stack.at(-1)!
-  .handle;
+type Handle = (req: Request, res: Response, next: NextFunction) => unknown;
+type RouterLayer = { route?: { path: string; stack: Array<{ handle: Handle }> } };
+const handles = (devicesRouter as unknown as { stack: RouterLayer[] }).stack.find((l) => l.route?.path === "/:op")!.route!.stack.map((l) => l.handle);
 
+/** The route's whole stack (guard, then handler), as the principal its auth gate would set for `user`. */
 async function call(op: string, body: unknown, user: VerifiedUser | undefined, headers: Record<string, string> = {}) {
   mocks.verifiedUser.mockReturnValue(user);
   const status = vi.fn();
@@ -43,7 +51,22 @@ async function call(op: string, body: unknown, user: VerifiedUser | undefined, h
   status.mockReturnValue(res);
   json.mockReturnValue(res);
   // A header the caller chose: the route must not read the user from it.
-  await handler({ params: { op }, headers: { "x-user-id": "victim", ...headers }, body } as unknown as Request, res, vi.fn());
+  const req = { method: "POST", params: { op }, query: {}, headers: { "x-user-id": "victim", ...headers }, body } as unknown as Request;
+  const principal: Principal | undefined = !user
+    ? undefined
+    : user.via === "run-token"
+      ? { kind: "run", userId: user.userId, ids: [user.userId], orgId: user.orgId, sessionId: "s", agentSlug: undefined }
+      : { kind: "user", userId: user.userId, ids: [user.userId], orgId: user.orgId };
+  const stack = async () => {
+    for (const handle of handles) {
+      let next = false;
+      await handle(req, res, () => {
+        next = true;
+      });
+      if (!next) break;
+    }
+  };
+  await (principal ? runAs(principal, stack) : stack());
   return { status: status.mock.calls[0]?.[0] ?? 200, body: json.mock.calls[0]?.[0] };
 }
 
@@ -60,20 +83,39 @@ describe("devices router callers", () => {
   });
 
   it("lets a Spaces delegation token revoke, and nothing else", async () => {
-    const spaces: VerifiedUser = { userId: "user-1", via: "delegation" };
+    const spaces: VerifiedUser = { userId: "user-1", orgId: "org-1", via: "delegation" };
     expect((await call("revoke", { all: true }, spaces)).status).toBe(200);
-    expect(mocks.deviceCall).toHaveBeenCalledWith("revoke", { orgId: "-", userId: "user-1" }, { all: true });
+    expect(mocks.deviceCall).toHaveBeenCalledWith("revoke", { orgId: "org-1", userId: "user-1" }, { all: true });
     for (const op of ["list", "challenge", "delegate"]) {
-      expect((await call(op, {}, spaces)).status, op).toBe(403);
+      expect((await call(op, {}, spaces)).status, op).toBe(404);
     }
     expect(mocks.deviceCall).toHaveBeenCalledOnce();
   });
 
   it("refuses a run token, even for revoke", async () => {
     for (const via of ["run-token"] as const) {
-      const out = await call("revoke", { all: true }, { userId: "user-1", via });
-      expect(out, via).toEqual({ status: 403, body: { success: false, error: "browser-session-required" } });
+      const out = await call("revoke", { all: true }, { userId: "user-1", orgId: "org-1", via });
+      expect(out, via).toEqual({ status: 403, body: { success: false, error: "Not allowed" } });
     }
+    expect(mocks.deviceCall).not.toHaveBeenCalled();
+  });
+
+  it("refuses a person with no org", async () => {
+    expect((await call("revoke", { all: true }, { userId: "user-1", via: "session" })).status).toBe(404);
+    expect(mocks.deviceCall).not.toHaveBeenCalled();
+  });
+
+  it("names only the caller's own user and org, never the body's, for whose device or delegation", async () => {
+    const userB: VerifiedUser = { userId: "user-b", orgId: "org-1", via: "session" };
+    const out = await call("revoke", { deviceId: "user-a-device", userId: "user-a", orgId: "org-2" }, userB);
+    expect(out.status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenCalledWith("revoke", { orgId: "org-1", userId: "user-b" }, { deviceId: "user-a-device" });
+  });
+
+  it("refuses an agent of another org for agent grants (or none at all)", async () => {
+    const userC: VerifiedUser = { userId: "user-c", orgId: "org-2", via: "session" };
+    expect((await call("agent-grants", { agent: "agent-5" }, userC)).status).toBe(404);
+    expect((await call("agent-grants", { agent: "agent-missing" }, { userId: "user-1", orgId: "org-1", via: "session" })).status).toBe(404);
     expect(mocks.deviceCall).not.toHaveBeenCalled();
   });
 
@@ -98,7 +140,7 @@ describe("devices router callers", () => {
     expect(mocks.deviceCall).toHaveBeenLastCalledWith("admins-change", { orgId: "org-1", userId: "user-1" }, change);
     expect((await call("admins-change", { ...change, action: "org-admin-promote" }, user)).status).toBe(400);
     expect((await call("challenge", { purpose: "org-admin", action: "org-admin-add", target: "claw-user-2" }, user)).status).toBe(200);
-    expect((await call("admins-change", change, { userId: "user-1", via: "delegation" })).status).toBe(403);
+    expect((await call("admins-change", change, { userId: "user-1", orgId: "org-1", via: "delegation" })).status).toBe(404);
   });
 
   it("relays grants of others' credentials: the list, and a passkey-approved change, for the session's user and org", async () => {
@@ -113,11 +155,11 @@ describe("devices router callers", () => {
     expect((await call("challenge", { purpose: "agent-grant", action: "agent-grant-add", agent: "agent-5", grants }, user)).status).toBe(200);
     expect((await call("agent-grants-change", { ...change, grants: [] }, user)).status).toBe(400);
     expect((await call("agent-grants-change", { ...change, action: "agent-grant-all" }, user)).status).toBe(400);
-    expect((await call("agent-grants-change", change, { userId: "user-1", via: "delegation" })).status).toBe(403);
+    expect((await call("agent-grants-change", change, { userId: "user-1", orgId: "org-1", via: "delegation" })).status).toBe(404);
   });
 
   it("refuses a request that names no verified user, whatever its headers say", async () => {
-    expect((await call("list", {}, undefined)).status).toBe(401);
+    expect((await call("list", {}, undefined)).status).toBe(403);
     expect(mocks.deviceCall).not.toHaveBeenCalled();
   });
 });

@@ -37,6 +37,10 @@ export interface BeginChatRunInput {
   orgId: string;
   task: string;
   conversationId: string;
+  /** The channel the turn was asked in (Ask AI opened in a channel), if any. */
+  channelId?: string | undefined;
+  /** The Spaces workspace the run is in (its token's), if any. */
+  workspaceId?: string | undefined;
 }
 
 /** Mint the session id for a chat turn. Must satisfy prepareRun's
@@ -70,6 +74,8 @@ export async function beginChatRun(input: BeginChatRunInput): Promise<void> {
     triggerSource: "chat",
     task: input.task,
     conversationId: input.conversationId,
+    ...(input.channelId ? { channelId: input.channelId } : {}),
+    ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
   });
   publishCc({ type: "agent_start", sessionId: input.sessionId, agentSlug: input.agentSlug });
 }

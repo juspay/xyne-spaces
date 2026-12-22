@@ -7,8 +7,11 @@ import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
 import { internalFetch } from "../lib/safe-fetch.js";
-import { getRequesterId, getOrgId } from "../middleware/agent-acl.js";
+import { getRequesterId } from "../middleware/agent-acl.js";
 import { requestWorkspaceHint } from "../lib/spaces-db.js";
+import { guard } from "../acl/guard.js";
+import { isPerson, principalOf, type Principal } from "../acl/principal.js";
+import { invoke } from "../acl/policies/agent.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("spaces");
@@ -55,18 +58,20 @@ async function resolveUserSpacesAuth(
 
 /**
  * The org's agent (by slug, or the default agent) as a bot reference in the
- * request's workspace, or null when it isn't added to that Spaces workspace.
+ * request's workspace, or null when it isn't added to that Spaces workspace or
+ * the caller may not use it.
  */
-async function resolveAgentBot(orgId: string | undefined, agentSlug: string | undefined, workspaceId: string | null): Promise<BotRef | null> {
+async function resolveAgentBot(p: Principal, orgId: string | undefined, agentSlug: string | undefined, workspaceId: string | null): Promise<BotRef | null> {
   if (!orgId) {
     log.error(`[spaces] orgId is required; refusing global agent lookup agentSlug=${agentSlug ?? "none"}`);
     return null;
   }
   const agent = await prisma.agent.findFirst({
     where: agentSlug ? { orgId, slug: agentSlug } : { orgId, isDefault: true },
-    select: { id: true },
+    select: { id: true, slug: true },
   });
-  if (!agent) return null;
+  // The bot lists what it can see, so only an agent the caller may call lends it.
+  if (!agent || !(await invoke(p, agent.slug))) return null;
   const bot: BotRef = { clawAgentId: agent.id, workspaceId };
   return (await getAgentBotAuth(agent.id, workspaceId)) ? bot : null;
 }
@@ -78,7 +83,7 @@ async function resolveAgentBot(orgId: string | undefined, agentSlug: string | un
 //      (ACL-scoped to what they can see).
 //   2. No user session → as the agent's bot, GET /api/apps/channel/list
 //      (agent token, no user session needed).
-router.get("/channels", async (req: Request, res: Response) => {
+router.get("/channels", guard({ who: ["user"], query: { agentSlug: invoke } }), async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "x-user-id required" });
@@ -86,8 +91,8 @@ router.get("/channels", async (req: Request, res: Response) => {
   }
 
   const agentSlug = typeof req.query["agentSlug"] === "string" ? req.query["agentSlug"].trim() : undefined;
-  const orgId = getOrgId(req)
-    ?? (await prisma.user.findUnique({ where: { id: requesterId }, select: { orgId: true } }))?.orgId;
+  const p = principalOf(req)!;
+  const orgId = isPerson(p) ? p.orgId : undefined;
   const q = typeof req.query["q"] === "string" ? req.query["q"].trim() : "";
   const scopeType =
     typeof req.query["scopeType"] === "string" ? req.query["scopeType"] : "DEFAULT";
@@ -148,7 +153,7 @@ router.get("/channels", async (req: Request, res: Response) => {
 
   // Path 2: no user session — list channels as the agent's bot (/api/apps/channel/list)
   const workspaceHint = requestWorkspaceHint(req);
-  const bot = await resolveAgentBot(orgId, agentSlug, workspaceHint ?? null).catch((err) => {
+  const bot = await resolveAgentBot(p, orgId, agentSlug, workspaceHint ?? null).catch((err) => {
     log.error("[spaces/channels] failed to resolve the agent bot:", err);
     return null;
   });
@@ -215,7 +220,7 @@ router.get("/channels", async (req: Request, res: Response) => {
 });
 
 // GET /api/v1/spaces/projects?q=&limit=
-router.get("/projects", async (req: Request, res: Response) => {
+router.get("/projects", guard({ who: ["user"] }), async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "x-user-id required" });
@@ -260,7 +265,7 @@ router.get("/projects", async (req: Request, res: Response) => {
 });
 
 // GET /api/v1/spaces/boards?q=&limit=&projectId=
-router.get("/boards", async (req: Request, res: Response) => {
+router.get("/boards", guard({ who: ["user"] }), async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "x-user-id required" });
@@ -309,7 +314,7 @@ router.get("/boards", async (req: Request, res: Response) => {
 
 // GET /api/v1/spaces/automations-schema/triggers
 // Proxies to Spaces GET /api/automations/schema/triggers using the user's stored Spaces token.
-router.get("/automations-schema/triggers", async (req: Request, res: Response) => {
+router.get("/automations-schema/triggers", guard({ who: ["user"] }), async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "x-user-id required" });
@@ -348,7 +353,7 @@ router.get("/automations-schema/triggers", async (req: Request, res: Response) =
 
 // GET /api/v1/spaces/automations-schema/triggers/:type
 // Proxies to Spaces GET /api/automations/schema/triggers/:type using the user's stored Spaces token.
-router.get("/automations-schema/triggers/:type", async (req: Request, res: Response) => {
+router.get("/automations-schema/triggers/:type", guard({ who: ["user"] }), async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "x-user-id required" });

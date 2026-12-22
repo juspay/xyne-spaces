@@ -114,7 +114,6 @@ import {
   LinksACL,
   LookupValuesACL,
   MerchantsACL,
-  ModelsACL,
   ProactiveNudgesACL,
   QueriesACL,
   RcasACL,
@@ -199,8 +198,6 @@ export class QueryACLFactory {
         return new ConversationsACL(ctx) as BaseQueryACL<TTable>;
       case 'message_attachments':
         return new MessageAttachmentsACL(ctx) as BaseQueryACL<TTable>;
-      case 'models':
-        return new ModelsACL(ctx) as BaseQueryACL<TTable>;
       case 'messages':
         return new MessagesACL(ctx) as BaseQueryACL<TTable>;
       case 'message_artifacts':

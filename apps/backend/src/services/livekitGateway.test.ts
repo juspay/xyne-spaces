@@ -3,7 +3,7 @@ import { AgentDispatchClient, EgressClient, RoomServiceClient, TwirpError } from
 const LIVEKIT = 'wss://livekit.example.com';
 const mockConfig = {
   livekit: { url: LIVEKIT, apiKey: 'key', apiSecret: 'secret' },
-  enc: { apiClientEncryptionEnabled: true },
+  enc: { enableDbEncryption: true },
   internal: { transitProxyEgressUrl: 'http://egress:3021', transitProxyEgressKeyVersion: 3, transitProxyEgressTimeoutMs: 15000 },
 };
 const mockSealEvent = jest.fn(async (input: unknown) => ({ sealed: JSON.stringify(input) }));
@@ -33,7 +33,7 @@ describe('createLiveKitClient', () => {
     fetchMock.mockReset();
     global.fetch = fetchMock;
     mockConfig.internal.transitProxyEgressUrl = 'http://egress:3021';
-    mockConfig.enc.apiClientEncryptionEnabled = true;
+    mockConfig.enc.enableDbEncryption = true;
     mockConfig.livekit.url = LIVEKIT;
   });
   afterAll(() => {
@@ -98,7 +98,7 @@ describe('createLiveKitClient', () => {
 
   it.each([
     ['the gateway is off', () => (mockConfig.internal.transitProxyEgressUrl = '')],
-    ['its answers cannot be opened', () => (mockConfig.enc.apiClientEncryptionEnabled = false)],
+    ['its answers cannot be opened', () => (mockConfig.enc.enableDbEncryption = false)],
     ['LiveKit is local', () => (mockConfig.livekit.url = 'ws://localhost:7880')],
   ])('stays direct when %s', async (_case, arrange) => {
     arrange();

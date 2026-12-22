@@ -2437,14 +2437,14 @@ export const mutatorContracts = {
   }),
 
   /**
-   * Clients send `description` only when it changed (they compare the plaintext), so the server
-   * treats "sent" as "changed".
+   * Clients send `title` and `description` only when they changed (they compare the plaintext), so
+   * the server treats "sent" as "changed".
    */
   'ticket.update': defineRequestContract({
-    sourceToDerived: { description: {} },
+    sourceToDerived: { title: {}, description: {} },
     schema: z.object({
       id: z.string(),
-      title: z.string().optional(),
+      title: unreadableString().optional(),
       description: unreadableString().optional(),
       statusV2: z.string().optional(),
       priority: z.string().optional(),
@@ -2601,6 +2601,7 @@ export const mutatorContracts = {
       reassignOnUnavailable: z.boolean().optional(),
       maxWorkload: z.number().int().positive().nullable().optional(),
       capOverflowPriority: z.enum([TicketPriority.CRITICAL, TicketPriority.HIGH]).nullable().optional(),
+      easeInNewMembers: z.boolean().optional(),
       userResponsibilityUpdates: z
         .record(z.string(), z.nativeEnum(UserResponsibility))
         .optional(),

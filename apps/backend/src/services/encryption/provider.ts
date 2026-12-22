@@ -59,7 +59,7 @@ function unsupported(operation: string): never {
 
 const provider: EncryptionProvider = {
   async getClientConfig(): Promise<ClientEncryptionConfig> {
-    if (!config.enc.clientEncryptionEnabled && !config.enc.apiClientEncryptionEnabled) {
+    if (!config.enc.enableDbEncryption) {
       return {
         encryptedFields: {},
         clientEncryptionEnabled: false,
@@ -70,7 +70,7 @@ const provider: EncryptionProvider = {
   },
 
   async getEncryptedFieldsConfig(): Promise<Record<string, EncryptedFieldConfig>> {
-    if (!config.enc.enableDbEncryption && !config.enc.enableDbDecryption) return {};
+    if (!config.enc.enableDbEncryption) return {};
     return unsupported('getEncryptedFieldsConfig');
   },
 
@@ -100,12 +100,12 @@ const provider: EncryptionProvider = {
   },
 
   async transitClientKey(_owner: TransitKeyOwner): Promise<string | undefined> {
-    if (!config.enc.clientEncryptionEnabled && !config.enc.apiClientEncryptionEnabled) return undefined;
+    if (!config.enc.enableDbEncryption) return undefined;
     return unsupported('transitClientKey');
   },
 
   async deleteTransitClientKeys(ids: { workspaceAccessIds: string[]; sessionIds: string[] }): Promise<void> {
-    if (!config.enc.clientEncryptionEnabled && !config.enc.apiClientEncryptionEnabled) return;
+    if (!config.enc.enableDbEncryption) return;
     if (ids.workspaceAccessIds.length === 0 && ids.sessionIds.length === 0) return;
     return unsupported('deleteTransitClientKeys');
   },
@@ -121,18 +121,13 @@ const provider: EncryptionProvider = {
   //   return unsupported('decryptBatch');
   // },
 
-  async encryptResponse<T>(body: T, _caller: TransitCaller): Promise<TransitEncryptResult<T>> {
-    if (!config.enc.apiClientEncryptionEnabled) return { body };
-    return unsupported('encryptResponse');
-  },
-
   async decryptRequest<T>(body: T, _caller: TransitCaller): Promise<T> {
-    if (!config.enc.apiClientEncryptionEnabled) return body;
+    if (!config.enc.enableDbEncryption) return body;
     return unsupported('decryptRequest');
   },
 
   async transformRequest<T>(input: TransformRequestInput<T>): Promise<TransformRequestResult<T>> {
-    if (!config.enc.apiClientEncryptionEnabled) return { body: input.body };
+    if (!config.enc.enableDbEncryption) return { body: input.body };
     return unsupported('transformRequest');
   },
 
@@ -157,7 +152,7 @@ const provider: EncryptionProvider = {
   },
 
   async transformResponse<T>(body: T, _caller: TransitCaller, _workspaceId: string | undefined): Promise<TransitEncryptResult<T>> {
-    if (!config.enc.apiClientEncryptionEnabled) return { body };
+    if (!config.enc.enableDbEncryption) return { body };
     return unsupported('transformResponse');
   },
 
@@ -253,7 +248,7 @@ const provider: EncryptionProvider = {
   async getTransitClientManifest(
     _params: { tag: string } & TransitCaller,
   ): Promise<{ clientManifest: string } | null> {
-    if (!config.enc.apiClientEncryptionEnabled) return null;
+    if (!config.enc.enableDbEncryption) return null;
     return unsupported('getTransitClientManifest');
   },
 };

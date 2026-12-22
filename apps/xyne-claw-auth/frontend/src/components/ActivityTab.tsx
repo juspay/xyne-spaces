@@ -725,17 +725,19 @@ function SessionDetailDrawer({ session, userId, onClose, onSelectRun, onRated }:
   const agentColor = colorForAgent(session.agentSlug);
   const lastActivity = session.latest.completedAt ?? session.latest.startedAt;
   const conversationId = session.latest.conversationId;
+  const inChat = session.latest.opensInChat;
   const [messages, setMessages] = useState<ChatMsg[] | null>(null);
   const [fetchErr, setFetchErr] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!conversationId) { setMessages([]); return; }
+    // A run's own conversation (a brief, an automation, …) is no one's chat: no transcript to read.
+    if (!inChat || !conversationId) { setMessages([]); return; }
     let cancelled = false;
     pollChatMessages(session.agentSlug, conversationId)
       .then(({ messages: msgs }) => { if (!cancelled) setMessages(msgs); })
       .catch((e) => { if (!cancelled) setFetchErr(e instanceof Error ? e.message : "Failed to load transcript"); });
     return () => { cancelled = true; };
-  }, [session.agentSlug, conversationId, session.runs.length]);
+  }, [session.agentSlug, conversationId, inChat, session.runs.length]);
 
   // Per-assistant-message metadata — pair assistant messages with the AgentRun that produced them
   // by their startedAt/createdAt proximity (simple chronological pairing).
@@ -783,7 +785,7 @@ function SessionDetailDrawer({ session, userId, onClose, onSelectRun, onRated }:
             </div>
             <div className="flex items-center gap-2">
               <OpenSessionButton session={session} />
-              {conversationId && <ExportMenu conversationId={conversationId} agentSlug={session.agentSlug} />}
+              {inChat && conversationId && <ExportMenu conversationId={conversationId} agentSlug={session.agentSlug} />}
               <button onClick={onClose} className="text-zinc-500 hover:text-zinc-200">✕</button>
             </div>
           </div>

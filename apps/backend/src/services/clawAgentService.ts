@@ -9,6 +9,7 @@ import { clawUserTokenHeader } from '@/services/clawUserToken';
 import { logger } from '@/utils/logger';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import { spacesCanSign } from '@/claw/jwt';
+import { isWorkspaceUnmapped, workspaceFacts, workspaceQuery } from '@/claw/workspaceFacts';
 import { clawDelegationHeaders } from '@/services/clawDelegationToken';
 import { db } from '@/database/client';
 import type { Response } from 'express';
@@ -17,8 +18,6 @@ import { sendWebhookNotification } from '@/apps/core/eventSubscriptionUtils';
 import { attachXyneAiFlowToken } from '@/apps/core/flowToken';
 import { BaseAppEvent, AppEventType } from '@/apps/types';
 import { decrypt } from '@/services/encryptionService';
-import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
-import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
 import { Agent } from 'undici';
 import { z } from 'zod';
 import { approvedActionInstructions, type ClawApprovedAction } from '@/services/clawApprovedAction';
@@ -524,9 +523,9 @@ const DelegationFor = z.object({ userId: z.string(), workspaceId: z.string().opt
  * token for this exact request (method, path, body), which claw-auth accepts once.
  * Without Spaces' signing key Claw isn't called at all (fail closed).
  */
-function clawFetch(url: string, init: RequestInit = {}): Promise<globalThis.Response> {
+async function clawFetch(url: string, init: RequestInit = {}): Promise<globalThis.Response> {
   if (!spacesCanSign()) {
-    return Promise.reject(new Error('Spaces signing key not configured (CLAW_DELEGATION_PRIVATE_KEY); cannot call xyne-claw-auth'));
+    throw new Error('Spaces signing key not configured (CLAW_DELEGATION_PRIVATE_KEY); cannot call xyne-claw-auth');
   }
   const headers = { ...((init.headers ?? {}) as Record<string, string>) };
   const pending = headers[DELEGATION_FOR];
@@ -539,7 +538,11 @@ function clawFetch(url: string, init: RequestInit = {}): Promise<globalThis.Resp
   }
   Object.assign(
     headers,
-    clawDelegationHeaders(userId, { method: init.method ?? 'GET', url, body }, workspaceId)
+    clawDelegationHeaders(
+      userId,
+      { method: init.method ?? 'GET', url, body },
+      { workspaceId, workspace: workspaceId ? await workspaceFacts(workspaceId) : undefined }
+    )
   );
   return fetch(url, { ...init, headers });
 }
@@ -1257,11 +1260,10 @@ export async function listAccessibleClawAgents(req: {
  *    off that key's own /v1/models. Picks from this list pin provider
  *    "litellm" (they ride the agent credential). The key is never exposed.
  * 2. When the agent has no such credential (the normal production case — Ask
- *    AI runs on the keyless platform "spaces" provider), fall back to the
- *    workspace's allowed model list: the `models` table rows synced daily from
- *    LiteLLM (modelSyncService), with the org LLM credential's defaultModel as
- *    the "Recommended" label. Picks from this list pin provider "spaces",
- *    which claw-auth applies through the agent's modelSettings.model.
+ *    AI runs on the keyless platform "spaces" provider), claw-auth's own
+ *    platform list serves, and its picks pin provider "spaces", which
+ *    claw-auth applies through the agent's modelSettings.model. There is no
+ *    Spaces-side fallback list any more (nothing reads the `models` table).
  *
  * `pinProvider` tells the composer which providerOverride.provider a pick must
  * be sent with — a "litellm" pin silently no-ops for agents without the
@@ -1288,8 +1290,7 @@ export async function warmClawAgent(
 
 export async function listClawAgentModels(
   req: { headers?: { cookie?: string }; userId: string },
-  agentSlug?: string,
-  workspaceId?: string
+  agentSlug?: string
 ): Promise<{
   success: boolean;
   data: ClawAgentModel[];
@@ -1334,8 +1335,8 @@ export async function listClawAgentModels(
       }
       if (result.success) {
         // Deliberate empty answer (no credential AND no platform list on the
-        // claw side) — the workspace's synced allowed list may still serve.
-        return listWorkspaceAllowedModels(workspaceId);
+        // claw side): nothing to offer, so the picker hides.
+        return { success: true, data: [], defaultModel: null, pinProvider: 'spaces' };
       }
     } else {
       const errorText = await response.text();
@@ -1348,48 +1349,6 @@ export async function listClawAgentModels(
   // LiteLLM credential, so offering the platform list here would let a pick
   // bypass that key ("spaces" pins outrank it). Hide the picker instead.
   return { success: true, data: [], defaultModel: null, pinProvider: 'litellm' };
-}
-
-/**
- * Platform fallback for the model picker: the workspace's allowed LiteLLM
- * models from the `models` table (synced daily by modelSyncService) plus the
- * org LLM credential's defaultModel. Fail-soft — a missing sync or credential
- * yields an empty list / null default, and the picker simply hides.
- */
-async function listWorkspaceAllowedModels(workspaceId?: string): Promise<{
-  success: boolean;
-  data: ClawAgentModel[];
-  defaultModel: string | null;
-  pinProvider: 'spaces';
-}> {
-  let data: ClawAgentModel[] = [];
-  let defaultModel: string | null = null;
-  const effectiveWorkspaceId = workspaceId ?? config.defaultWorkspaceId;
-  try {
-    const rows = await db.model.findMany({
-      // The models table is workspace-scoped; without the filter this would
-      // leak another workspace's allowed list.
-      where: { provider: 'litellm-api', workspaceId: effectiveWorkspaceId },
-      select: { name: true },
-      orderBy: { name: 'asc' },
-    });
-    data = rows.map((r) => ({ id: r.name, name: r.name }));
-  } catch (err) {
-    logger.error('[ClawAgentService] listWorkspaceAllowedModels db error:', err);
-  }
-  try {
-    const credential = await orgLLMCredentialService.getCredentialByWorkspaceId(
-      effectiveWorkspaceId,
-      OrgLLMServiceAccountPurpose.DEFAULT,
-    );
-    // The sync strips claude/gemini from the table; a default naming a model
-    // that is not in the menu could never be re-selected once un-picked.
-    const candidate = credential?.defaultModel ?? null;
-    defaultModel = candidate && data.some((m) => m.id === candidate) ? candidate : null;
-  } catch (err) {
-    logger.error('[ClawAgentService] listWorkspaceAllowedModels credential error:', err);
-  }
-  return { success: true, data, defaultModel, pinProvider: 'spaces' };
 }
 
 export interface ClawConversationListQuery {
@@ -2207,9 +2166,52 @@ export function agentSlugFromWebhookUrl(url: string | null | undefined): string 
   return null;
 }
 
-/** List enabled Claw agents via S2S (used by email auto-draft agent picker). */
-export async function listS2SClawAgents(): Promise<S2SClawAgent[]> {
-  const url = `${getClawBaseUrl()}/claw/api/v1/agents`;
+/**
+ * A workspace's agent list, reused for a minute: it is read on every dispatch (repair re-runs
+ * included) and every routed message, and agent settings change rarely. Bounded: the oldest
+ * workspace's is dropped first. An entry past its minute stays as the last good list.
+ */
+const AGENT_LIST_TTL_MS = 60_000;
+const AGENT_LIST_MAX = 1_000;
+const agentLists = new Map<string, { at: number; agents: S2SClawAgent[] }>();
+
+/**
+ * The enabled Claw agents added to `workspaceId`, via S2S, for callers acting in a workspace with
+ * no person (dispatch, pickers, proactivity), cached a minute. Each carries the app and bot of its
+ * install in this workspace. A workspace claw-auth has no org for (its 404 `workspace_unmapped`)
+ * has none. `lastGoodOnError`: when claw-auth can't answer (network error, 5xx), the workspace's
+ * last list, if any; never on a refusal (a 4xx, e.g. 409 for a workspace mapped elsewhere).
+ */
+export async function listS2SClawAgents(workspaceId: string, opts: { lastGoodOnError?: boolean } = {}): Promise<S2SClawAgent[]> {
+  const hit = agentLists.get(workspaceId);
+  if (hit && Date.now() - hit.at < AGENT_LIST_TTL_MS) return hit.agents;
+  let agents: S2SClawAgent[];
+  try {
+    agents = await fetchS2SClawAgents(workspaceId);
+  } catch (err) {
+    // Only while claw-auth can't answer (network, 5xx): a refusal (409, …) is its answer.
+    const refused = err instanceof ClawAgentsHttpError && err.status < 500;
+    if (opts.lastGoodOnError && hit && !refused) return hit.agents;
+    throw err;
+  }
+  agentLists.delete(workspaceId);
+  agentLists.set(workspaceId, { at: Date.now(), agents });
+  if (agentLists.size > AGENT_LIST_MAX) agentLists.delete(agentLists.keys().next().value!);
+  return agents;
+}
+
+/** claw-auth answered /installed with an error status. */
+class ClawAgentsHttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
+async function fetchS2SClawAgents(workspaceId: string): Promise<S2SClawAgent[]> {
+  const url = `${getClawBaseUrl()}/claw/api/v1/internal/agents/installed?${await workspaceQuery(workspaceId)}`;
   let res: globalThis.Response;
   try {
     res = await clawFetch(url, {
@@ -2223,9 +2225,11 @@ export async function listS2SClawAgents(): Promise<S2SClawAgent[]> {
     );
   }
 
+  // A workspace claw-auth has no org for has no agents; any other 404 is an error.
+  if (await isWorkspaceUnmapped(res)) return [];
   if (!res.ok) {
     const body = await safeReadText(res);
-    throw new Error(`[ClawAgentService] listS2SClawAgents: HTTP ${res.status} — ${body}`);
+    throw new ClawAgentsHttpError(res.status, `[ClawAgentService] listS2SClawAgents: HTTP ${res.status} — ${body}`);
   }
 
   const json = (await res.json()) as { success: boolean; data?: S2SClawAgent[]; error?: string };
@@ -2276,8 +2280,8 @@ export class ClawAgentLookupError extends Error {
 /**
  * Whether a Claw agent is published as this Spaces app. Asks claw-auth, which
  * owns the agent↔app link, via its internal by-spaces-app lookup — unfiltered by
- * visibility/org/enabled, unlike listS2SClawAgents (which would miss personal and
- * disabled agents). Authenticated with Spaces' signed service assertion.
+ * visibility/org/enabled, unlike listS2SClawAgents (which lists only a workspace's
+ * enabled global agents). Authenticated with Spaces' signed service assertion.
  * Returns true/false only on a well-formed answer; every other outcome throws
  * ClawAgentLookupError. With Claw off (XYNE_CLAW_ENABLED=false: a stack with no
  * claw-auth) no app can be a Claw agent, so the answer is false without asking.
@@ -2351,18 +2355,16 @@ export interface ScopedClawIdentity {
 /**
  * Agents this specific user can reach, rather than every agent that exists.
  *
- * The difference from `listS2SClawAgents` is one query parameter, and it is the
- * whole point: `?userId=` makes claw-auth's `listVisible` return global ∪ owned
- * ∪ shared for that user, so private agents appear and other orgs' agents do
- * not. Without it the caller gets the unscoped roster — the same agent repeated
- * once per org, and dispatches that fail later because the chosen agent has no
- * app installed in the caller's workspace.
+ * Unlike `listS2SClawAgents` (a workspace's installed global agents, no person),
+ * this rides the user's delegation token: claw-auth's `listVisible` returns
+ * global ∪ owned ∪ shared for that user in their org, so private agents appear
+ * and other orgs' agents do not.
  *
  * `x-org-id` completes the narrowing. The dashboard gets it for free because it
  * forwards a session cookie and claw-auth's `requireAuth` derives the org from
  * it; a bearer-authenticated caller has no cookie, so the org is sent directly.
  *
- * Returns the same `S2SClawAgent` shape as the unscoped list — claw-auth's
+ * Returns the same `S2SClawAgent` shape as the workspace list — claw-auth's
  * default `light` projection carries `spacesAppId` and `spacesAppUserId`, so a
  * dispatch can still resolve its install from this result.
  */
@@ -2425,7 +2427,11 @@ export async function runScopedClawAgent(
 
 /** Run a claw agent via S2S (non-streaming, callback-based). Mirrors legacy clawClient.runAgent(). */
 export async function runS2SClawAgent(req: S2SRunAgentRequest): Promise<S2SRunAgentResponse> {
-  const agent = (await listS2SClawAgents()).find((candidate) => candidate.slug === req.agentSlug);
+  const workspaceId = req.workspaceId ?? req.spacesWorkspaceId;
+  if (!workspaceId) {
+    throw new Error(`[ClawAgentService] runS2SClawAgent: a workspace is required to run agent "${req.agentSlug}"`);
+  }
+  const agent = (await listS2SClawAgents(workspaceId)).find((candidate) => candidate.slug === req.agentSlug);
   if (!agent?.spacesAppId) {
     throw new Error(
       `[ClawAgentService] runS2SClawAgent: agent "${req.agentSlug}" has no registered Spaces app`
@@ -2625,7 +2631,7 @@ export async function runClawAgent(req: AppMentionAgentRequest): Promise<{ dispa
   // /webhook/<agentSlug> URL was removed from the installation flow, so the
   // webhook cannot be resolved from its URL suffix anymore. Resolve the agent
   // first and use its Spaces app user id to find the corresponding install.
-  const agents = await listS2SClawAgents();
+  const agents = await listS2SClawAgents(req.workspaceId);
   const agent = agents.find((candidate) => candidate.slug === req.agentSlug);
 
   let installedApp = agent?.spacesAppUserId

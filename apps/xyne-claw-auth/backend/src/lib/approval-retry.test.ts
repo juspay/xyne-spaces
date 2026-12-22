@@ -25,22 +25,27 @@ describe("approval retry", () => {
 
   it("hands the kept mention to its sender once", async () => {
     const token = await keepApprovalRetry(mention);
-    expect(await takeApprovalRetry(token, "claw-user-1")).toEqual({ retry: mention });
-    expect(await takeApprovalRetry(token, "claw-user-1")).toBeUndefined();
+    expect(await takeApprovalRetry(token, ["claw-user-1"])).toEqual({ retry: mention });
+    expect(await takeApprovalRetry(token, ["claw-user-1"])).toBeUndefined();
   });
 
   it("never to someone else, and leaves it for the sender", async () => {
     const token = await keepApprovalRetry(mention);
-    expect(await takeApprovalRetry(token, "claw-user-2")).toBeUndefined();
-    expect(await takeApprovalRetry(token, "claw-user-1")).toEqual({ retry: mention });
+    expect(await takeApprovalRetry(token, ["claw-user-2", "spaces-user-2"])).toBeUndefined();
+    expect(await takeApprovalRetry(token, ["claw-user-1"])).toEqual({ retry: mention });
+  });
+
+  it("matches the sender by any of their ids", async () => {
+    const token = await keepApprovalRetry(mention);
+    expect(await takeApprovalRetry(token, ["spaces-user-1", "claw-user-1"])).toEqual({ retry: mention });
   });
 
   it("can be put back when the run couldn't start", async () => {
     const context = { senderId: "claw-user-1", channelId: "ch", conversationId: "c-1" } as unknown as SessionContext;
     const token = await keepApprovalRetry(mention, context);
-    const taken = await takeApprovalRetry(token, "claw-user-1");
+    const taken = await takeApprovalRetry(token, ["claw-user-1"]);
     await returnApprovalRetry(token, taken!);
-    expect(await takeApprovalRetry(token, "claw-user-1")).toEqual({ retry: mention, context });
+    expect(await takeApprovalRetry(token, ["claw-user-1"])).toEqual({ retry: mention, context });
   });
 });
 

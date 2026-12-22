@@ -116,6 +116,7 @@ import { requireAgentRun, requireAuth, requireUserAuth } from "../middleware/req
 import { requireOrgAdmin, requireSearchEvalAccess } from "../middleware/agent-acl.js";
 import { apiLimiter, oauthLimiter, sampleClientIp, isUnlimitedSpacesCall } from "../middleware/rate-limiters.js";
 import { requireAnyService, requireRuntime, requireSpacesService } from "../lib/service-assertion.js";
+import { guard } from "../acl/guard.js";
 
 const SIGNED_INGRESS_PREFIXES = ["/webhook"] as const;
 
@@ -137,22 +138,25 @@ function mountRequestContext(app: Express): void {
     next();
   });
 
-  app.get("/claw/health", (_req: Request, res: Response) => {
+  app.get("/claw/health", guard({ who: ["public"] }), (_req: Request, res: Response) => {
     res.json({ status: "ok", service: "xyne-claw-auth", uptime: process.uptime() });
   });
 
-  app.use(BASE, (req: Request, res: Response, next: NextFunction) => {
-    if (SIGNED_INGRESS_PREFIXES.some((prefix) => req.path === prefix || req.path.startsWith(`${prefix}/`))) {
-      next();
-      return;
-    }
-    sampleClientIp(req);
-    if (isUnlimitedSpacesCall(req)) {
-      next();
-      return;
-    }
-    apiLimiter(req, res, next);
-  });
+  app.use(BASE, limitApi);
+}
+
+/** The API rate limit, except for signed ingress and Spaces' unlimited calls. */
+function limitApi(req: Request, res: Response, next: NextFunction): void {
+  if (SIGNED_INGRESS_PREFIXES.some((prefix) => req.path === prefix || req.path.startsWith(`${prefix}/`))) {
+    next();
+    return;
+  }
+  sampleClientIp(req);
+  if (isUnlimitedSpacesCall(req)) {
+    next();
+    return;
+  }
+  apiLimiter(req, res, next);
 }
 
 function mountCoreApi(app: Express): void {
@@ -272,7 +276,7 @@ function mountOAuthProviders(app: Express): void {
   // Every provider's callback ends here, for the signed-in person who started it.
   app.use(BASE, oauthFinishRouter);
   // The desktop app finishing a sign-in its system browser handed back.
-  app.post(`${BASE}/oauth/finish/:id`, oauthLimiter, requireAuth, asyncHandler(finishFromApp));
+  app.post(`${BASE}/oauth/finish/:id`, oauthLimiter, requireAuth, guard({ who: ["user"] }), asyncHandler(finishFromApp));
   app.use(`${BASE}/users`, requireAuth, googleOAuthRouter);
   app.use(BASE, googleCallbackRouter);
   app.use(`${BASE}/users`, requireAuth, microsoftOAuthRouter);

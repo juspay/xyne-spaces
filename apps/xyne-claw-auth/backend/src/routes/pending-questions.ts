@@ -4,52 +4,29 @@
  * POST /pending-questions  — store a question (called by ask-user-question tool)
  * GET  /pending-questions/:id — retrieve a question (called by flow-action)
  *
- * Auth: runtime / claw-auth service assertion only (also enforced at the mount). Questions
- * carry another user's prompt context, and the question ID is the only lookup
- * key — the old requireS2S cookie fallback let any logged-in user who learned
- * an ID read or overwrite someone else's pending question.
+ * Auth: the runtime's service assertion (also enforced at the mount) and the run's token: a run
+ * stores questions for its own person only, and reads back only its person's. Questions carry
+ * another user's prompt context, and the question ID is the only lookup key.
  */
 
 import { Router, type Request, type Response } from "express";
 import { asyncHandler, ok, badRequest, notFound } from "../lib/http.js";
 import { redisService } from "../redis.js";
 import { requireRuntime } from "../lib/service-assertion.js";
+import { requireAgentRun } from "../middleware/require-auth.js";
+import { guard } from "../acl/guard.js";
+import { ownQuestion, self } from "../acl/policies/runtime.js";
+import { principalOf, type PersonPrincipal } from "../acl/principal.js";
 import type { UserQuestion } from "xyne-claw-shared";
+import { PENDING_QUESTION_PREFIX, PENDING_QUESTION_TTL, getQuestion, type StoredQuestion } from "../lib/pending-questions.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("pending-questions");
 
 const router = Router();
-const PREFIX = "pending-question:";
-const TTL = 86400; // 24 hours
-
-export interface StoredQuestion {
-  questionId: string;
-  userId: string;
-  agentSlug: string;
-  channelId: string;
-  conversationId: string;
-  questions: UserQuestion[];
-}
-
-export async function getQuestion(questionId: string): Promise<StoredQuestion | null> {
-  const redis = redisService.getConnection();
-  const raw = await redis.get(`${PREFIX}${questionId}`);
-  if (!raw) return null;
-  return JSON.parse(raw) as StoredQuestion;
-}
-
-/** Atomically fetch-and-remove a pending question (getdel). Used by the
- *  answer path so a question can't be consumed twice. */
-export async function consumeQuestion(questionId: string): Promise<StoredQuestion | null> {
-  const redis = redisService.getConnection();
-  const raw = await redis.getdel(`${PREFIX}${questionId}`);
-  if (!raw) return null;
-  return JSON.parse(raw) as StoredQuestion;
-}
 
 // POST / — store a pending question
-router.post("/", requireRuntime, asyncHandler(async (req: Request, res: Response) => {
+router.post("/", requireRuntime, requireAgentRun, guard({ who: ["run"], body: { userId: self } }), asyncHandler(async (req: Request, res: Response) => {
   const { questionId, userId, agentSlug, channelId, conversationId, questions } = req.body as {
     questionId?: string;
     userId?: string;
@@ -65,7 +42,8 @@ router.post("/", requireRuntime, asyncHandler(async (req: Request, res: Response
 
   const data: StoredQuestion = {
     questionId,
-    userId: userId ?? "",
+    // the run's person, in the form the run named them (the answer card carries the same id)
+    userId: userId ?? (principalOf(req) as PersonPrincipal).userId,
     agentSlug: agentSlug ?? "",
     channelId: channelId ?? "",
     conversationId: conversationId ?? "",
@@ -73,14 +51,14 @@ router.post("/", requireRuntime, asyncHandler(async (req: Request, res: Response
   };
 
   const redis = redisService.getConnection();
-  await redis.set(`${PREFIX}${questionId}`, JSON.stringify(data), "EX", TTL);
+  await redis.set(`${PENDING_QUESTION_PREFIX}${questionId}`, JSON.stringify(data), "EX", PENDING_QUESTION_TTL);
 
   log.info(`[pending-questions] Stored question set ${questionId} (${questions.length} questions)`);
   ok(res);
 }));
 
 // GET /:id — retrieve a pending question
-router.get("/:id", requireRuntime, asyncHandler(async (req: Request, res: Response) => {
+router.get("/:id", requireRuntime, requireAgentRun, guard({ who: ["run"], params: { id: ownQuestion } }), asyncHandler(async (req: Request, res: Response) => {
   const questionId = (req.params as { id: string }).id;
   const data = await getQuestion(questionId);
   if (!data) {

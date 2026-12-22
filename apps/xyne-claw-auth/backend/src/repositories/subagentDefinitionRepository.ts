@@ -11,16 +11,16 @@ const includeSkills = {
 } as const;
 
 export const subagentDefinitionRepository = {
-  listAll: (orgId?: string) =>
+  listAll: (orgId: string) =>
     prisma.subagentDefinition.findMany({
-      ...(orgId ? { where: { orgId } } : {}),
+      where: { orgId },
       include: includeSkills,
       orderBy: { name: "asc" },
     }),
 
-  listEnabled: (orgId?: string) =>
+  listEnabled: (orgId: string) =>
     prisma.subagentDefinition.findMany({
-      where: orgId ? { enabled: true, orgId } : { enabled: true },
+      where: { enabled: true, orgId },
       include: includeSkills,
       orderBy: { name: "asc" },
     }),
@@ -36,11 +36,11 @@ export const subagentDefinitionRepository = {
     });
   },
 
-  findByNames: (names: string[]) =>
+  findByNames: (names: string[], orgId: string) =>
     names.length === 0
       ? Promise.resolve([])
       : prisma.subagentDefinition.findMany({
-          where: { name: { in: names }, enabled: true },
+          where: { name: { in: names }, enabled: true, orgId },
           include: includeSkills,
         }),
 

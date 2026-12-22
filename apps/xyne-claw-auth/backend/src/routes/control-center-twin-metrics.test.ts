@@ -412,9 +412,9 @@ afterAll(() => {
 });
 
 describe("GET /twin-reply-metrics mounting", () => {
-  it("is a GET route behind requireOrgAdmin with the handler last", () => {
+  it("is a GET route behind requireOrgAdmin and a guard() with the handler last", () => {
     expect(route).toBeDefined();
-    expect(route!.stack).toHaveLength(2);
+    expect(route!.stack).toHaveLength(3);
     expect(route!.stack[0]!.handle).toBe(requireOrgAdmin);
   });
 });

@@ -70,6 +70,7 @@ import { fetchSourceRecords } from "../services/twinSourceRecords.js";
 import { recordPipelineEvent } from "../services/digitalTwinPipelineEvents.js";
 import { curateRecordsInBatches } from "../services/userMemoryCuratorClient.js";
 import { digitalTwinRouter } from "./digital-twin.js";
+import * as guardModule from "../acl/guard.js";
 
 type Handler = (req: Request, res: Response) => Promise<void>;
 type Route = { path: string; methods: Record<string, boolean>; stack: Array<{ handle: Handler }> };
@@ -127,10 +128,12 @@ describe("digital twin router", () => {
     for (const k of Object.keys(m.memory)) delete m.memory[k];
   });
 
-  it("registers the same routes in order, each behind requireUserAuth + one handler", () => {
+  it("registers the same routes in order, each behind requireUserAuth + guard() + one handler", () => {
     expect(routes.map((r) => `${Object.keys(r.methods).join(",")} ${r.path} ${r.stack.length}`)).toEqual(
-      ROUTES.map(([method, path]) => `${method} ${path} 2`),
+      ROUTES.map(([method, path]) => `${method} ${path} 3`),
     );
+    const { GUARDED } = guardModule;
+    expect(routes.every((r) => GUARDED in (r.stack[1]!.handle as object))).toBe(true);
   });
 
   it.each(ROUTES)("%s %s answers 401 without x-user-id", async (method, path) => {

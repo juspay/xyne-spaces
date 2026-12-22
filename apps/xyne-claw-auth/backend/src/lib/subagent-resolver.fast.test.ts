@@ -140,3 +140,43 @@ describe("screenshot samples and templates", () => {
     expect(v.checks?.length).toBe(t.defaults.checks.length);
   });
 });
+
+describe("skillIds", () => {
+  // A skill of the caller's org that is global or their own; a personal skill of someone else
+  // and another org's skill are unknown to them.
+  const skills = [
+    { id: "s-global", orgId: "org1", scope: "global", ownerUserId: null },
+    { id: "s-mine", orgId: "org1", scope: "personal", ownerUserId: "u-a" },
+    { id: "s-theirs", orgId: "org1", scope: "personal", ownerUserId: "u-b" },
+    { id: "s-other-org", orgId: "org2", scope: "global", ownerUserId: null },
+  ];
+  type Where = { id: { in: string[] }; orgId: string; OR: Array<{ scope?: string; ownerUserId?: { in: string[] } }> };
+  const withSkills = {
+    subagentDefinition: { findUnique: async () => null },
+    skill: {
+      findMany: async ({ where }: { where: Where }) =>
+        skills.filter((s) => where.id.in.includes(s.id) && s.orgId === where.orgId
+          && where.OR.some((o) => (o.scope ? s.scope === o.scope : !!s.ownerUserId && !!o.ownerUserId?.in.includes(s.ownerUserId)))),
+    },
+  } as unknown as AppPrismaClient;
+
+  it("takes the org's global skills and the caller's own, and refuses the rest as unknown", async () => {
+    const { runAs } = await import("../acl/principal.js");
+    const A = { kind: "user" as const, userId: "u-a", ids: ["u-a"], orgId: "org1" };
+    const check = (ids: string[]) => runAs(A, () => validateSubagentInput(withSkills, { ...base, skillIds: ids } as Parameters<typeof validateSubagentInput>[1], { isCreate: false, orgId: "org1" }));
+    expect((await check(["s-global", "s-mine"])).skillIds).toEqual(["s-global", "s-mine"]);
+    await expect(check(["s-theirs"])).rejects.toThrow(/unknown skill ID\(s\): s-theirs/);
+    await expect(check(["s-other-org"])).rejects.toThrow(/unknown skill ID\(s\): s-other-org/);
+  });
+
+  it("keeps skills already linked to the subagent being updated or forked; only newly added ones are checked", async () => {
+    const { runAs } = await import("../acl/principal.js");
+    const A = { kind: "user" as const, userId: "u-a", ids: ["u-a"], orgId: "org1" };
+    // s-theirs was linked by its owner (u-b); u-a edits the subagent and keeps it.
+    const check = (ids: string[], linkedSkillIds: string[]) =>
+      runAs(A, () => validateSubagentInput(withSkills, { ...base, skillIds: ids } as Parameters<typeof validateSubagentInput>[1], { isCreate: false, orgId: "org1", linkedSkillIds }));
+    expect((await check(["s-theirs", "s-mine"], ["s-theirs"])).skillIds).toEqual(["s-theirs", "s-mine"]);
+    // Adding someone else's personal skill is still refused.
+    await expect(check(["s-theirs"], [])).rejects.toThrow(/unknown skill ID\(s\): s-theirs/);
+  });
+});

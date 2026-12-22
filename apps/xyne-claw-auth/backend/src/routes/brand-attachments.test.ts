@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
+import { runAs, type Principal } from "../acl/principal.js";
 
 /**
  * The ACL and the validation boundary on the brand-extraction attachment
@@ -17,6 +18,11 @@ const state = vi.hoisted(() => ({
   users: [] as Array<Record<string, any>>,
 }));
 
+/** The attachment policy's lookup (acl/policies/attachment.ts): the row of that id uploaded by one of the ids. */
+function uploadedBy(where: { id: string; uploaderUserId: { in: string[] } }): Record<string, any> | null {
+  return state.attachments.find((a) => a["id"] === where.id && where.uploaderUserId.in.includes(a["uploaderUserId"])) ?? null;
+}
+
 vi.mock("../db.js", () => ({
   prisma: {
     user: {
@@ -25,6 +31,7 @@ vi.mock("../db.js", () => ({
       ),
     },
     chatAttachment: {
+      findFirst: vi.fn(async (args: any) => uploadedBy(args.where)),
       update: vi.fn(async (args: any) => {
         state.updates.push({ id: args.where.id, metadata: args.data.metadata });
         const row = state.attachments.find((a) => a["id"] === args.where.id);
@@ -56,16 +63,6 @@ vi.mock("../services/storageService.js", () => ({
   },
 }));
 
-vi.mock("../middleware/agent-acl.js", () => ({
-  getRequesterId: (req: Request) => req.headers["x-user-id"],
-  getOrgId: (req: Request) => req.headers["x-org-id"],
-  isOrgAdmin: vi.fn(async (id: string, orgId: string | null | undefined) =>
-    state.admins.has(id) && state.users.some((u) => u["id"] === id && u["orgId"] === orgId)),
-}));
-
-vi.mock("../middleware/pin-user-id-param.js", () => ({
-  matchesAuthenticatedUserId: (req: Request, id: string) => req.headers["x-user-id"] === id,
-}));
 
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
@@ -101,18 +98,24 @@ async function call(
     if (opts.orgId !== null) headers["x-org-id"] = opts.orgId ?? ORG;
 
     const req = { method, url, originalUrl: url, headers, body: opts.body ?? {}, query: {} } as unknown as Request;
+    // The principal the auth gate would set (acl/principal.ts).
+    const principal: Principal | undefined = opts.userId === null
+      ? undefined
+      : { kind: "user", userId: opts.userId ?? OWNER, ids: [opts.userId ?? OWNER], orgId: (opts.orgId ?? ORG) ?? undefined };
     const res = {
       status(code: number) { statusCode = code; return this; },
       setHeader() { return this; },
       json(payload: Record<string, any>) { resolve({ status: statusCode, body: payload }); return this; },
     } as unknown as Response;
 
-    (brandAttachmentsRouter as unknown as {
+    const handle = () => (brandAttachmentsRouter as unknown as {
       handle: (req: Request, res: Response, next: (err?: unknown) => void) => void;
     }).handle(req, res, (err?: unknown) => {
       if (err) reject(err);
       else resolve({ status: 404, body: { success: false, error: "no route" } });
     });
+    if (principal) runAs(principal, handle);
+    else handle();
   });
 }
 
@@ -125,10 +128,10 @@ beforeEach(() => {
     ["gcs/gaps-string.json", JSON.stringify({ ...JSON.parse(VALID_SUMMARY), gaps: "none" })],
   ]);
   state.attachments = [
-    { id: "att-valid", uploaderUserId: OWNER, url: "gcs/valid.json", originalFilename: "brand.json", mimeType: "application/json", size: Buffer.byteLength(VALID_SUMMARY), metadata: null },
-    { id: "att-invalid", uploaderUserId: OWNER, url: "gcs/invalid.json", originalFilename: "brand.json", mimeType: "application/json", size: 40, metadata: null },
-    { id: "att-gaps", uploaderUserId: OWNER, url: "gcs/gaps-string.json", originalFilename: "brand.json", mimeType: "application/json", size: null, metadata: null },
-    { id: "att-huge", uploaderUserId: OWNER, url: "gcs/valid.json", originalFilename: "brand.json", mimeType: "application/json", size: 900_000, metadata: null },
+    { id: "att-valid", uploaderUserId: OWNER, orgId: ORG, url: "gcs/valid.json", originalFilename: "brand.json", mimeType: "application/json", size: Buffer.byteLength(VALID_SUMMARY), metadata: null },
+    { id: "att-invalid", uploaderUserId: OWNER, orgId: ORG, url: "gcs/invalid.json", originalFilename: "brand.json", mimeType: "application/json", size: 40, metadata: null },
+    { id: "att-gaps", uploaderUserId: OWNER, orgId: ORG, url: "gcs/gaps-string.json", originalFilename: "brand.json", mimeType: "application/json", size: null, metadata: null },
+    { id: "att-huge", uploaderUserId: OWNER, orgId: ORG, url: "gcs/valid.json", originalFilename: "brand.json", mimeType: "application/json", size: 900_000, metadata: null },
   ];
   state.admins = new Set([ADMIN, OTHER_ORG_ADMIN]);
   state.updates = [];
@@ -136,16 +139,16 @@ beforeEach(() => {
 });
 
 describe("GET /attachments/:id/brand-summary", () => {
-  it("requires an authenticated user", async () => {
-    expect((await call("GET", "/attachments/att-valid/brand-summary", { userId: null })).status).toBe(401);
+  it("requires a signed-in person", async () => {
+    expect((await call("GET", "/attachments/att-valid/brand-summary", { userId: null })).status).toBe(403);
   });
 
   it("404s an attachment that does not exist", async () => {
     expect((await call("GET", "/attachments/nope/brand-summary")).status).toBe(404);
   });
 
-  it("403s a caller who is not the uploader", async () => {
-    expect((await call("GET", "/attachments/att-valid/brand-summary", { userId: STRANGER })).status).toBe(403);
+  it("404s a caller in the same org who is not the uploader", async () => {
+    expect((await call("GET", "/attachments/att-valid/brand-summary", { userId: STRANGER })).status).toBe(404);
   });
 
   it("lets the uploader read it", async () => {
@@ -154,12 +157,12 @@ describe("GET /attachments/:id/brand-summary", () => {
     expect(res.body["data"]).toMatchObject({ name: "Stripe", source: "url" });
   });
 
-  it("403s an admin of the uploader's org: no admin reads another person's attachment", async () => {
-    expect((await call("GET", "/attachments/att-valid/brand-summary", { userId: ADMIN })).status).toBe(403);
+  it("404s an admin of the uploader's org: no admin reads another person's attachment", async () => {
+    expect((await call("GET", "/attachments/att-valid/brand-summary", { userId: ADMIN })).status).toBe(404);
   });
 
-  it("403s an admin of another org", async () => {
-    expect((await call("GET", "/attachments/att-valid/brand-summary", { userId: OTHER_ORG_ADMIN, orgId: "org-2" })).status).toBe(403);
+  it("404s an admin of another org", async () => {
+    expect((await call("GET", "/attachments/att-valid/brand-summary", { userId: OTHER_ORG_ADMIN, orgId: "org-2" })).status).toBe(404);
   });
 
   it("422s a payload that is not a brand summary", async () => {
@@ -198,8 +201,8 @@ describe("GET /attachments/:id/brand-summary", () => {
 });
 
 describe("POST /attachments/:id/brand-saved", () => {
-  it("requires an authenticated user", async () => {
-    expect((await call("POST", "/attachments/att-valid/brand-saved", { userId: null, body: { designSystemId: "ds-1" } })).status).toBe(401);
+  it("requires a signed-in person", async () => {
+    expect((await call("POST", "/attachments/att-valid/brand-saved", { userId: null, body: { designSystemId: "ds-1" } })).status).toBe(403);
   });
 
   it("400s without a designSystemId", async () => {
@@ -207,9 +210,11 @@ describe("POST /attachments/:id/brand-saved", () => {
     expect((await call("POST", "/attachments/att-valid/brand-saved", { body: { designSystemId: "  " } })).status).toBe(400);
   });
 
-  it("403s a stranger", async () => {
-    const res = await call("POST", "/attachments/att-valid/brand-saved", { userId: STRANGER, body: { designSystemId: "ds-1" } });
-    expect(res.status).toBe(403);
+  it("404s a stranger in the same org and one in another org, changing nothing", async () => {
+    for (const [userId, orgId] of [[STRANGER, ORG], [OTHER_ORG_ADMIN, "org-2"]] as const) {
+      const res = await call("POST", "/attachments/att-valid/brand-saved", { userId, orgId, body: { designSystemId: "ds-1" } });
+      expect(res.status).toBe(404);
+    }
     expect(state.updates).toHaveLength(0);
   });
 

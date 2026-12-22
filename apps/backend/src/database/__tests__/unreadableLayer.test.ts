@@ -1,7 +1,7 @@
 import { Prisma, PrismaClient } from '@prisma/client';
 import { UnreadableString, UnreadableStringMisuse, redactUnreadable } from '@xyne/spec';
 
-jest.mock('@/config/env', () => ({ config: { enc: { enableDbEncryption: false, enableDbDecryption: false }, otel: { serviceName: 'test' } } }));
+jest.mock('@/config/env', () => ({ config: { enc: { enableDbEncryption: false }, otel: { serviceName: 'test' } } }));
 jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() } }));
 jest.mock('@/services/encryption', () => ({ getEncryptionProvider: jest.fn() }));
 

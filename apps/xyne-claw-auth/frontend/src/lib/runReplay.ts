@@ -14,17 +14,21 @@
 export interface ReplayableRun {
   agentSlug: string;
   conversationId: string | null;
+  /** The backend's answer (backend src/lib/conversation-kind.ts isChatConversation): a chat or a
+   *  Spaces thread opens in the chat page; a run's own conversation is no one's chat. */
+  opensInChat: boolean;
 }
 
 /**
- * In-app replay path, or null when the run has no conversation to open
- * (API and scheduled runs), which callers use to leave the row unclickable.
+ * In-app replay path, or null when the run has no conversation a person can open in the chat page
+ * (API, scheduled, automation and other runs' own conversations), which callers use to leave the
+ * row unclickable.
  *
  * `allRuns` opts the chat view into the cross-user read path; the backend still
  * gates that on admin, so passing it is a request, not a grant.
  */
 export function runReplayPath(run: ReplayableRun, opts: { allRuns?: boolean } = {}): string | null {
-  if (!run.conversationId) return null;
+  if (!run.opensInChat || !run.conversationId) return null;
   const qs = new URLSearchParams({
     agent: run.agentSlug,
     conversation: run.conversationId,

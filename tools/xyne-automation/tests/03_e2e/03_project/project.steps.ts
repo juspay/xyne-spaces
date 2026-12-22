@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import type { APIResponse, Page } from '@playwright/test';
 import { Step } from 'gauge-ts';
 import { config } from '@/config';
 import {
   assertNetNewChannelAlias,
+  baselineChannelFor,
   isBaselineChannelKey,
   isBaselineProjectKey,
   loadBaselineFixtureRegistry,
@@ -23,6 +25,18 @@ interface AuthResponseUser {
   name?: unknown;
   profilePictureUrl?: unknown;
   workspaceId?: unknown;
+}
+
+function postTestLogin(
+  page: Page,
+  params: URLSearchParams,
+  deviceKey: string
+): Promise<APIResponse> {
+  return page.request.post(`${config.dashboard.baseUrl}/api/test/auth/login?${params.toString()}`, {
+    data: {},
+    timeout: 60000,
+    headers: { 'x-device-id': deviceKey },
+  });
 }
 
 function assertString(value: unknown, label: string): asserts value is string {
@@ -76,10 +90,13 @@ export default class ProjectSteps {
     // session cookie lands in this browser context, same as the UI flow.
     // The backend binds the login session to x-device-id; the dashboard reuses it from localStorage `xd`.
     const deviceKey = randomUUID();
-    const response = await page.request.post(
-      `${config.dashboard.baseUrl}/api/test/auth/login?${params.toString()}`,
-      { data: {}, timeout: 60000, headers: { 'x-device-id': deviceKey } }
-    );
+    // A 5xx is the backend timing out its login transaction while the test database is busy;
+    // the same request succeeds a moment later. Logging in again on one device replaces its session.
+    let response = await postTestLogin(page, params, deviceKey);
+    for (let attempt = 2; attempt <= 3 && response.status() >= 500; attempt++) {
+      await page.waitForTimeout(2000);
+      response = await postTestLogin(page, params, deviceKey);
+    }
     assert.equal(
       response.ok(),
       true,
@@ -252,11 +269,12 @@ export default class ProjectSteps {
     }
 
     if (isBaselineChannelKey(channelAlias)) {
-      const registry = await loadBaselineFixtureRegistry();
+      const baselineChannel = baselineChannelFor(await loadBaselineFixtureRegistry(), channelAlias);
+      assert.ok(baselineChannel, `Baseline fixture registry has no ${channelAlias}.`);
       user.channels[channelAlias] = {
-        id: registry.channel.id,
-        name: registry.channel.name,
-        url: registry.channel.url,
+        id: baselineChannel.id,
+        name: baselineChannel.name,
+        url: baselineChannel.url,
         messages: {},
       };
       return;
@@ -298,6 +316,77 @@ export default class ProjectSteps {
     storedChannel.url = page.url();
   }
 
+  // The request the new-channel form sends, with the members added in the same call, for
+  // scenarios that need a channel but do not test creating one. Members must be logged in
+  // first so their ids are stored. Leaves the channel open, like the form does.
+  @Step(
+    'creating <visibility> channel <channelAlias> via API for user <userAlias> in project <projectAlias> with members <memberAliases>'
+  )
+  public async createChannelViaApi(
+    visibility: string,
+    channelAlias: string,
+    userAlias: string,
+    projectAlias: string,
+    memberAliases: string
+  ): Promise<void> {
+    assert.ok(
+      visibility === 'private' || visibility === 'public',
+      `Channel visibility must be "private" or "public". Got: ${visibility}`
+    );
+    assertValidChannelAlias(channelAlias);
+    assertValidUserAlias(userAlias);
+    assertValidProjectAlias(projectAlias);
+    await this.ensureProjectExistsInFixture(projectAlias, userAlias);
+    this.buildNetNewChannelFixture(userAlias, channelAlias);
+
+    const user = getStoredUser(userAlias);
+    const project = user.projects[projectAlias];
+    assert.ok(project?.id, `Expected stored project "${projectAlias}" to have an id.`);
+    const participants = memberAliases
+      .split(',')
+      .map((alias) => alias.trim())
+      .filter(Boolean)
+      .map((alias) => {
+        assertValidUserAlias(alias);
+        const member = getStoredUser(alias);
+        assert.ok(member.id, `Log in "${alias}" before adding them to a channel.`);
+        return member.id;
+      });
+
+    const channel = user.channels[channelAlias];
+    const page = testContext.activePage;
+    const response = await page.request.post(`${config.dashboard.baseUrl}/api/channels`, {
+      data: {
+        name: channel.name,
+        scopeType: 'DEFAULT',
+        type: 'DEFAULT',
+        description: '',
+        visibility: visibility.toUpperCase(),
+        projectId: project.id,
+        participants,
+      },
+      timeout: 60000,
+    });
+    assert.equal(
+      response.ok(),
+      true,
+      `Expected channel creation to succeed, got ${response.status()}: ${await response.text()}`
+    );
+    const body = (await response.json()) as { id?: string };
+    assert.ok(
+      body.id,
+      `Expected channel creation response to contain id, got ${JSON.stringify(body)}.`
+    );
+
+    channel.id = body.id;
+    channel.url = `${config.dashboard.baseUrl}/${user.workspaceId}/chat/dir/${body.id}`;
+    await page.goto(channel.url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await page
+      .locator("[data-testid='message-input']")
+      .first()
+      .waitFor({ state: 'visible', timeout: 60000 });
+  }
+
   @Step('clicking on stored channel <channelAlias> name for user <userAlias>')
   public async clickStoredChannelName(channelAlias: string, userAlias: string): Promise<void> {
     assertValidChannelAlias(channelAlias);
@@ -310,6 +399,18 @@ export default class ProjectSteps {
 
     const page = testContext.activePage;
     await page.getByText(channel.name, { exact: false }).first().click();
+
+    // The first text match is not always the sidebar entry, and then the channel never opens.
+    // When the channel's url is known, check the route and open it directly if the click missed.
+    const { id, url } = channel;
+    if (!id || !url) return;
+    const opened = await page
+      .waitForURL((current) => current.pathname.includes(`/chat/dir/${id}`), { timeout: 5000 })
+      .then(() => true)
+      .catch(() => false);
+    if (!opened) {
+      await page.goto(url);
+    }
   }
 
   // Channel info "About" tab must be open. Stores the new name so later steps check against it.

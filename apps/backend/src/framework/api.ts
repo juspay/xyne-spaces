@@ -859,7 +859,7 @@ function requestRuleGate(contract: AnyRouteContract, auth: MountAuth, name: stri
       const rules = await getEncryptionProvider().getRequestRules();
       if (!rules) {
         (req as GatedRequest)[RUN_ENCRYPTION_STEPS] = encrypted;
-        if (!encrypted) recordEncTransformSkipped({ kind: 'api', name, reason: 'client_encryption_off' });
+        if (!encrypted) recordEncTransformSkipped({ kind: 'api', name, reason: 'encryption_off' });
         return next();
       }
       const rule = rules.get(tag)?.rules.get(name);

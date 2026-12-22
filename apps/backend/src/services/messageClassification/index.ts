@@ -7,7 +7,7 @@ import {
   type ThreadTypeEntry,
 } from '@xyne/shared';
 import { type ThreadTypeCitation } from '@xyne/transform';
-import { derive } from '@xyne/spec';
+import { derive, type UnreadableString } from '@xyne/spec';
 import { readFacts } from '@/database/readFacts';
 import { chatCompletionFacts } from '@/services/llm/llmTransport';
 import { unreadableJson, shaped, type ShapedUnreadable } from '@/services/llm/unreadablePrompt';
@@ -529,7 +529,7 @@ interface ClassifierInput {
    */
   preceding_messages?: Omit<ClassifierMessage, 'id'>[];
   /** Present when the thread was turned into a ticket. */
-  ticket?: { title: string; description: ShapedUnreadable };
+  ticket?: { title: UnreadableString; description: ShapedUnreadable };
 }
 
 /** One thread type the model returned, with the messages it says justify it. */

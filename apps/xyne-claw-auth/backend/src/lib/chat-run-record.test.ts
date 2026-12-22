@@ -1,12 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("../redis.js", () => ({ redisService: { publish: vi.fn() } }));
+vi.mock("../redis.js", () => ({ redisService: { publish: vi.fn(), getConnection: () => ({ publish: async () => 1 }) } }));
 const partialParts = vi.fn();
+const started: Array<Record<string, unknown>> = [];
 const setTask = vi.fn(async (_sessionId: string, _task: string) => 1);
 const updateMessage = vi.fn(async (_id: string, _data: Record<string, unknown>) => ({}));
 const setUnsentText = vi.fn(async (_id: string, _content: string) => ({ count: 1 }));
 vi.mock("../repositories/index.js", () => ({
-  agentRunRepository: { setTask: (id: string, task: string) => setTask(id, task) },
+  agentRunRepository: {
+    start: async (input: Record<string, unknown>) => { started.push(input); return input; },
+    setTask: (id: string, task: string) => setTask(id, task),
+  },
   chatMessageRepository: {
     partialParts: (id: string) => partialParts(id),
     update: (id: string, data: Record<string, unknown>) => updateMessage(id, data),
@@ -16,6 +20,7 @@ vi.mock("../repositories/index.js", () => ({
 
 const {
   alignPartsWithAnswer,
+  beginChatRun,
   applyPartDelta,
   applyToolPart,
   finalTurnFields,
@@ -136,5 +141,12 @@ describe("finalTurnFields", () => {
     partialParts.mockResolvedValueOnce(parts);
     expect(await finalTurnFields({ status: "cancelled", modelAnswer: "", storedAnswer: "", callbackParts: null, callbackReasoning: null, assistantMessageId: "m1" })).toEqual({ parts: null, reasoning: "Think." });
     expect(partialParts).toHaveBeenCalledWith("m1");
+  });
+});
+
+describe("beginChatRun", () => {
+  it("records the turn's channel and workspace on its run's row", async () => {
+    await beginChatRun({ sessionId: "s-1", userId: "u-1", agentSlug: "assistant", orgId: "org-1", task: "hi", conversationId: "c-1", channelId: "chan-1", workspaceId: "ws-1" });
+    expect(started.at(-1)).toMatchObject({ sessionId: "s-1", channelId: "chan-1", workspaceId: "ws-1" });
   });
 });

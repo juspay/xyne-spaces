@@ -24,13 +24,17 @@ import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
 import { scanKeys } from "../lib/redis-scan.js";
-import { requireAgentAdmin, isAgentAdmin, isRequestAgentAdmin, getRequesterId, getOrgId, requireRequester } from "../middleware/agent-acl.js";
+import { isAgentAdmin, getRequesterId, getOrgId, requireRequester } from "../middleware/agent-acl.js";
 import { getRequesterAliases } from "../middleware/pin-user-id-param.js";
 import { isAgentOwnedRun } from "../lib/agent-owned-runs.js";
 import { requireRuntime } from "../lib/service-assertion.js";
 import { getAdminOrgScope, getOrgNameMap, withOrgLabel } from "../lib/admin-org-scope.js";
 import { twinReplyMetricsRouter } from "./control-center-twin-metrics.js";
 import { normalizeError } from "../mcp/adapters/fleet-stats.js";
+import { guard } from "../acl/guard.js";
+import { isPerson, principalOf } from "../acl/principal.js";
+import { orgRun, orgView } from "../acl/policies/agent-run.js";
+import { member } from "../acl/policies/org.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("control-center");
@@ -60,25 +64,28 @@ async function ensureCCSubscriber(): Promise<void> {
   sub.on("message", (_ch: string, msg: string) => ccBus.emit("cc", msg));
 }
 
-/** sessionId → its AgentRun's org, for org-filtering events and approvals. */
-const sessionOrgCache = new Map<string, Promise<string | null>>();
+/** sessionId → its AgentRun's org and person, for org-filtering events and approvals. */
+const sessionRunCache = new Map<string, Promise<{ orgId: string; userId: string } | null>>();
 const SESSION_ORG_CACHE_MAX = 10_000;
 
-function orgOfSession(sessionId: string): Promise<string | null> {
-  const cached = sessionOrgCache.get(sessionId);
+function runOfSession(sessionId: string): Promise<{ orgId: string; userId: string } | null> {
+  const cached = sessionRunCache.get(sessionId);
   if (cached) return cached;
-  if (sessionOrgCache.size >= SESSION_ORG_CACHE_MAX) {
-    const oldest = sessionOrgCache.keys().next().value;
-    if (oldest !== undefined) sessionOrgCache.delete(oldest);
+  if (sessionRunCache.size >= SESSION_ORG_CACHE_MAX) {
+    const oldest = sessionRunCache.keys().next().value;
+    if (oldest !== undefined) sessionRunCache.delete(oldest);
   }
   const lookup = prisma.agentRun
-    .findUnique({ where: { sessionId }, select: { orgId: true } })
-    .then((run) => run?.orgId ?? null)
+    .findUnique({ where: { sessionId }, select: { orgId: true, userId: true } })
     .catch(() => null);
-  sessionOrgCache.set(sessionId, lookup);
+  sessionRunCache.set(sessionId, lookup);
   // Cache only hits: a cc:events start signal can arrive before its run row is written.
-  void lookup.then((orgId) => { if (!orgId) sessionOrgCache.delete(sessionId); });
+  void lookup.then((run) => { if (!run) sessionRunCache.delete(sessionId); });
   return lookup;
+}
+
+async function orgOfSession(sessionId: string): Promise<string | null> {
+  return (await runOfSession(sessionId))?.orgId ?? null;
 }
 
 /* ─────────────────────────────────────────────────────────────────────
@@ -194,14 +201,15 @@ async function getAllApprovals(): Promise<ControlCenterApproval[]> {
  * treated as a person's.
  */
 async function canResolveApproval(req: Request, sessionId: string, orgId: string): Promise<boolean> {
+  const requesterId = getRequesterId(req);
+  const admin = !!requesterId && (await isAgentAdmin(requesterId, orgId));
   const run = await prisma.agentRun.findUnique({
     where: { sessionId },
-    select: { userId: true, triggerSource: true },
+    select: { userId: true, triggerSource: true, orgId: true },
   });
-  if (!run) return false;
+  if (!run || run.orgId !== orgId) return false;
   if (run.userId && getRequesterAliases(req).includes(run.userId)) return true;
-  const requesterId = getRequesterId(req);
-  return isAgentOwnedRun(run.triggerSource) && !!requesterId && (await isAgentAdmin(requesterId, orgId));
+  return isAgentOwnedRun(run.triggerSource) && admin;
 }
 
 async function resolveApproval(
@@ -239,7 +247,7 @@ async function resolveApproval(
    GET /metrics
    ───────────────────────────────────────────────────────────────────── */
 
-router.get("/metrics", requireAgentAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/metrics", guard({ who: ["user"], check: orgView }), asyncHandler(async (req: Request, res: Response) => {
   const scope = getAdminOrgScope(req, "/control-center/metrics");
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
@@ -280,7 +288,7 @@ router.get("/metrics", requireAgentAdmin, asyncHandler(async (req: Request, res:
    GET /agents — live activity feed
    ───────────────────────────────────────────────────────────────────── */
 
-router.get("/agents", requireAgentAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/agents", guard({ who: ["user"], check: orgView }), asyncHandler(async (req: Request, res: Response) => {
   const scope = getAdminOrgScope(req, "/control-center/agents");
   const limit = Math.min(parseInt((req.query["limit"] as string) || "50", 10), 200);
   const statusFilter =
@@ -353,7 +361,7 @@ router.get("/agents", requireAgentAdmin, asyncHandler(async (req: Request, res: 
    GET /failures
    ───────────────────────────────────────────────────────────────────── */
 
-router.get("/failures", requireAgentAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/failures", guard({ who: ["user"], check: orgView }), asyncHandler(async (req: Request, res: Response) => {
   const scope = getAdminOrgScope(req, "/control-center/failures");
   const limit = Math.min(parseInt((req.query["limit"] as string) || "20", 10), 100);
 
@@ -401,14 +409,15 @@ router.get("/failures", requireAgentAdmin, asyncHandler(async (req: Request, res
 // No admin gate: the run's person resolves their own approvals, so they must be able to list them.
 // An agent admin sees the session org's queue; the action text of a person-owned run that is not
 // theirs is withheld (it quotes the tool's arguments). Anyone else sees their own pending ones only.
-router.get("/approvals", asyncHandler(async (req: Request, res: Response) => {
+router.get("/approvals", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   requireRequester(req);
   const orgId = getOrgId(req);
   if (!orgId) {
     ok(res, []);
     return;
   }
-  const admin = await isRequestAgentAdmin(req);
+  // An agent admin reads the org's runs to list the queue; anyone else only their own.
+  const admin = await orgView(principalOf(req)!);
   const aliases = getRequesterAliases(req);
   const all = await getAllApprovals();
   const runs = all.length === 0
@@ -437,7 +446,7 @@ router.get("/approvals", asyncHandler(async (req: Request, res: Response) => {
    POST /approvals — agents write approval requests here (internal/S2S)
    ───────────────────────────────────────────────────────────────────── */
 
-router.post("/approvals", requireRuntime, asyncHandler(async (req: Request, res: Response) => {
+router.post("/approvals", requireRuntime, guard({ who: ["service:xyne-claw"] }), asyncHandler(async (req: Request, res: Response) => {
   const { agentSlug, agentName, sessionId, action, targetSystem } = req.body as {
     agentSlug?: string;
     agentName?: string;
@@ -485,6 +494,7 @@ router.post("/approvals", requireRuntime, asyncHandler(async (req: Request, res:
 
 router.post(
   "/approvals/:id/approve",
+  guard({ who: ["user"], check: member }),
   async (req: Request<{ id: string }>, res: Response) => {
     try {
       const userId = getRequesterId(req);
@@ -515,6 +525,7 @@ router.post(
 
 router.post(
   "/approvals/:id/reject",
+  guard({ who: ["user"], check: member }),
   async (req: Request<{ id: string }>, res: Response) => {
     try {
       const userId = getRequesterId(req);
@@ -552,7 +563,7 @@ router.post(
 
 router.post(
   "/runs/:sessionId/retry",
-  requireAgentAdmin,
+  guard({ who: ["user"], params: { sessionId: orgRun } }),
   async (req: Request<{ sessionId: string }>, res: Response) => {
     try {
       const scope = getAdminOrgScope(req, "/control-center/runs/:sessionId/retry");
@@ -611,7 +622,7 @@ router.post(
 
 router.post(
   "/runs/:sessionId/resolve",
-  requireAgentAdmin,
+  guard({ who: ["user"], params: { sessionId: orgRun } }),
   async (req: Request<{ sessionId: string }>, res: Response) => {
     try {
       const scope = getAdminOrgScope(req, "/control-center/runs/:sessionId/resolve");
@@ -654,7 +665,7 @@ router.post(
 
 router.get(
   "/tasks/:sessionId/deep-link",
-  requireAgentAdmin,
+  guard({ who: ["user"], params: { sessionId: orgRun } }),
   async (req: Request<{ sessionId: string }>, res: Response) => {
     try {
       const scope = getAdminOrgScope(req, "/control-center/tasks/:sessionId/deep-link");
@@ -695,7 +706,7 @@ router.get(
    to get the authoritative DB snapshot.
    ───────────────────────────────────────────────────────────────────── */
 
-router.get("/events", requireAgentAdmin, async (req: Request, res: Response) => {
+router.get("/events", guard({ who: ["user"], check: orgView }), async (req: Request, res: Response) => {
   await ensureCCSubscriber();
 
   res.setHeader("Content-Type", "text/event-stream");
@@ -705,14 +716,24 @@ router.get("/events", requireAgentAdmin, async (req: Request, res: Response) => 
 
   // Keepalive ping every 25s to prevent proxy/load-balancer timeouts.
   const keepalive = setInterval(() => res.write(":ping\n\n"), 25_000);
-  // Events name a sessionId only; forward the ones whose run is in the admin's org.
+  // Events name a sessionId only; forward the ones whose run is in the admin's org. A tool label
+  // can quote the tool's arguments, so it goes only to the run's own person (as in GET /agents).
   const orgId = getOrgId(req);
+  const p = principalOf(req)!;
+  const ids = isPerson(p) ? p.ids : [];
   const listener = (msg: string) => {
-    let sessionId: unknown;
-    try { sessionId = (JSON.parse(msg) as { sessionId?: unknown }).sessionId; } catch { return; }
+    let event: Record<string, unknown>;
+    try { event = JSON.parse(msg) as Record<string, unknown>; } catch { return; }
+    const sessionId = event["sessionId"];
     if (typeof sessionId !== "string" || !orgId) return;
-    void orgOfSession(sessionId).then((runOrgId) => {
-      if (runOrgId === orgId && !res.writableEnded) res.write(`data: ${msg}\n\n`);
+    void runOfSession(sessionId).then((run) => {
+      if (run?.orgId !== orgId || res.writableEnded) return;
+      if ("toolLabel" in event && !ids.includes(run.userId)) {
+        const { toolLabel: _withheld, ...rest } = event;
+        res.write(`data: ${JSON.stringify(rest)}\n\n`);
+        return;
+      }
+      res.write(`data: ${msg}\n\n`);
     });
   };
   ccBus.on("cc", listener);
