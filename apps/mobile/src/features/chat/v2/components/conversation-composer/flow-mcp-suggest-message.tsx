@@ -22,7 +22,6 @@ import {
   mcpRequiresCredentials,
   startMcpOAuth,
 } from '@/src/services/claw/clawMcpService';
-import type { McpServer } from '@/src/services/claw/clawMcpTypes';
 import type { FlowComponentLike } from '@/src/utils/flowJsonMarkdown';
 import {
   createMcpSuggestViewModel,
@@ -32,7 +31,6 @@ import {
 } from '@/src/utils/flowMcpSuggestUtils';
 
 import { FlowCardBody } from './flow-card';
-import { McpConnectSheet } from './mcp-connect-sheet';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -192,7 +190,6 @@ const FlowMcpSuggestMessageComponent = ({
 
   const [busyType, setBusyType] = useState<string | null>(null);
   const [errorType, setErrorType] = useState<string | null>(null);
-  const [credentialsFor, setCredentialsFor] = useState<McpServer | null>(null);
 
   const viewModel = createMcpSuggestViewModel(component);
 
@@ -214,7 +211,8 @@ const FlowMcpSuggestMessageComponent = ({
       setErrorType(null);
 
       if (mcpRequiresCredentials(server, await ensureFieldsFor(server))) {
-        setCredentialsFor(server);
+        // Typed on the dashboard, which encrypts them; coming back refetches.
+        openLibraryUrl(`/ai/library/mcp/${encodeURIComponent(server.type)}`);
         return;
       }
 
@@ -243,7 +241,7 @@ const FlowMcpSuggestMessageComponent = ({
         setBusyType(null);
       }
     },
-    [ensureFieldsFor, refetch, serverFor, userId],
+    [ensureFieldsFor, openLibraryUrl, refetch, serverFor, userId],
   );
 
   if (!viewModel) return null;
@@ -312,18 +310,6 @@ const FlowMcpSuggestMessageComponent = ({
           />
         ) : null}
       </View>
-
-      {userId ? (
-        <McpConnectSheet
-          server={credentialsFor}
-          userId={userId}
-          isOpen={Boolean(credentialsFor)}
-          onOpenChange={open => {
-            if (!open) setCredentialsFor(null);
-          }}
-          onConnected={refetch}
-        />
-      ) : null}
     </FlowCardBody>
   );
 };

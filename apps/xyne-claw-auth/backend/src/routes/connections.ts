@@ -1,19 +1,15 @@
 import { Router, type Request, type Response } from "express";
-import { sealedMcpCredential, sealMcpCredentials } from "../lib/mcp-credential-vault.js";
-import { asyncHandler, ok, badRequest, notFound, HttpError, unauthorized } from "../lib/http.js";
+import { sealedMcpCredential } from "../lib/mcp-credential-vault.js";
+import { asyncHandler, ok, badRequest, notFound, unauthorized } from "../lib/http.js";
 import { isUsableInOrg, isVisibleInOrg, userOrgId } from "../lib/connector-visibility.js";
 import { prisma } from "../db.js";
-import { CONFIG } from "../config.js";
-import { validateCredentials } from "../validation.js";
-import { verifyMcpCredentials } from "../lib/mcp-credential-verify.js";
+import { connectorBox, connectorIntake, sealTypedConnector } from "../lib/connector-credentials.js";
 import { availabilityForServerIds } from "../lib/connector-availability.js";
 import { evictSession } from "../mcp/runner.js";
 import { recordServerTools } from "../tool-sync.js";
 import { DataPlaneError } from "../lib/data-plane.js";
 import { deviceSignatureOf, storedConnectionHealth, storedConnectionTools, type StoredConnection } from "../lib/mcp-connection-relay.js";
 import { getCanonicalRequesterId } from "../middleware/pin-user-id-param.js";
-import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
-import { verifiedUser } from "../middleware/require-auth.js";
 import { guard } from "../acl/guard.js";
 import { isPerson, principalOf, type Principal } from "../acl/principal.js";
 import { mayPruneCatalog } from "../lib/catalog-prune.js";
@@ -72,62 +68,43 @@ router.get("/:userId/connections/availability", guard({ who: ["user"], params: {
   );
 }));
 
+/** A connector this person may connect. */
+async function connectableServer(userId: string, mcpServerId: unknown) {
+  if (typeof mcpServerId !== "string" || !mcpServerId) throw badRequest("mcpServerId is required");
+  const server = await prisma.mcpServer.findUnique({ where: { id: mcpServerId }, include: { custom: { select: { orgId: true, status: true } } } });
+  const orgId = await userOrgId(userId);
+  if (!server || !isVisibleInOrg(server, orgId)) throw notFound("MCP server not found");
+  if (!isUsableInOrg(server, orgId)) throw badRequest("This MCP server is waiting for an org admin's approval");
+  return server;
+}
+
+// GET /:userId/connections/intake?mcpServerId=: what the browser encrypts the typed credentials to.
+router.get("/:userId/connections/intake", guard({ who: ["user"], params: { userId: userAcl.self } }), asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
+  const userId = canonicalUserId(req);
+  const server = await connectableServer(userId, req.query["mcpServerId"]);
+  ok(res, await connectorIntake({ kind: "user", userId, mcpServerId: server.id }, server.type));
+}));
+
+// The typed credentials come as a box only the data plane opens (lib/connector-credentials.ts).
 router.post("/:userId/connections", guard({ who: ["user"], params: { userId: userAcl.self } }), asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
   const userId = canonicalUserId(req);
-  const { mcpServerId, credentials } = req.body as {
-    mcpServerId?: string;
-    credentials?: Record<string, unknown>;
-  };
-
-  if (!mcpServerId || typeof mcpServerId !== "string") {
-    throw badRequest("mcpServerId is required");
-  }
-
-  if (!credentials || typeof credentials !== "object") {
-    throw badRequest("credentials is required and must be an object");
-  }
-
-  const serverExists = await prisma.mcpServer.findUnique({ where: { id: mcpServerId }, include: { custom: { select: { orgId: true, status: true } } } });
-  const orgId = await userOrgId(userId);
-  if (!serverExists || !isVisibleInOrg(serverExists, orgId)) {
-    throw notFound("MCP server not found");
-  }
-  if (!isUsableInOrg(serverExists, orgId)) {
-    throw badRequest("This MCP server is waiting for an org admin's approval");
-  }
-
-  const validation = await validateCredentials(serverExists.type, orgId, credentials);
-  if (!validation.valid) {
-    throw badRequest(validation.error);
-  }
-
-  await evictSession(userId, serverExists.type).catch(() => {});
-  const verification = await verifyMcpCredentials({
-    sessionKey: userId,
-    serverType: serverExists.type,
-    orgId,
-    serverName: serverExists.name,
-    credentials: credentials as Record<string, unknown>,
-  });
-  if (!verification.ok) {
-    throw new HttpError(verification.kind === "rejected" ? 400 : 502, verification.message);
-  }
-
-  const sealed = await sealMcpCredentials({ kind: "user", userId, mcpServerId }, credentials as Record<string, unknown>);
+  const { mcpServerId } = req.body as { mcpServerId?: string };
+  const box = connectorBox(req.body);
+  const server = await connectableServer(userId, mcpServerId);
+  const sealed = await sealTypedConnector({ actorUserId: userId, ref: { kind: "user", userId, mcpServerId: server.id }, server, box });
 
   const connection = await prisma.userMcpConnection.upsert({
-    where: { userId_mcpServerId: { userId, mcpServerId } },
-    create: { userId, mcpServerId, ...sealed },
+    where: { userId_mcpServerId: { userId, mcpServerId: server.id } },
+    create: { userId, mcpServerId: server.id, ...sealed },
     update: sealed,
     include: { mcpServer: true },
   });
 
   // Evict any cached MCP session for this user+server: it was started with
   // the old credentials. The tool catalog is filled from the connect screen's
-  // signed list (POST …/tools) or the first run's listing: nothing here uses
-  // the credentials after sealing them.
-  await evictSession(userId, serverExists.type).catch((err) => {
-    log.error(`[connections] evictSession failed for ${serverExists.type}:`, err);
+  // signed list (POST …/tools) or the first run's listing.
+  await evictSession(userId, server.type).catch((err) => {
+    log.error(`[connections] evictSession failed for ${server.type}:`, err);
   });
 
   res.status(201).json({
@@ -246,40 +223,10 @@ router.post("/:userId/connections/:id/tools", guard({ who: ["user"], params: { u
   }
 });
 
+// Marks Spaces as connected. The row holds no credential: a run acts in Spaces with tokens Spaces
+// gives its agent (lib/credentials-loader.ts), never with the person's session.
 router.post("/:userId/connections/auto-connect-spaces", guard({ who: ["user"], params: { userId: userAcl.self } }), asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
   const userId = canonicalUserId(req);
-  const { spacesToken: bodyToken } = req.body as { spacesToken?: string };
-
-  // Accept token from body OR from httpOnly cookie (forwarded by proxy).
-  // Spaces authV2 puts the JWT in `xyne_ws_<workspaceId>_token` (picked via
-  // `xyne_last_workspace`). The legacy `google_access_token` cookie is a
-  // fallback — only use it if it looks like a JWT, since during the
-  // pending-auth window it holds a JSON blob.
-  const cookie = req.headers.cookie ?? "";
-  const readCookie = (name: string): string | undefined => {
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const m = cookie.match(new RegExp(`(?:^|;[ \t]*)${escaped}=([^;]*)`));
-    return m?.[1] ? decodeURIComponent(m[1]) : undefined;
-  };
-  const lastWorkspace = readCookie("xyne_last_workspace");
-  const workspaceToken = lastWorkspace ? readCookie(`xyne_ws_${lastWorkspace}_token`) : undefined;
-  const legacyRaw = readCookie("google_access_token");
-  const legacyJwt = legacyRaw && legacyRaw.split(".").length === 3 ? legacyRaw : undefined;
-  const cookieToken = workspaceToken ?? legacyJwt;
-  const sessionId = readCookie("user_session_id");
-
-  // Only the caller's own token is stored: the cookie Spaces just verified as this person
-  // (requireAuth's session branch). A body token is taken only when it is that same token, so a
-  // caller can't file someone else's Spaces JWT under their own connection.
-  const ownSession = verifiedUser(req)?.via === "session";
-  if (!ownSession || !cookieToken) {
-    throw badRequest("a Spaces session cookie is required");
-  }
-  if (bodyToken && bodyToken !== cookieToken) {
-    throw badRequest("spacesToken must be the signed-in session's own token");
-  }
-  const spacesToken = cookieToken;
-
   const serverType = "xyne-spaces";
   let server = await prisma.mcpServer.findFirst({ where: { type: serverType } });
   if (!server) {
@@ -288,18 +235,7 @@ router.post("/:userId/connections/auto-connect-spaces", guard({ who: ["user"], p
     });
   }
 
-  const credentials: Record<string, string> = { url: CONFIG.spacesInternalUrl, token: spacesToken };
-  if (sessionId) credentials["sessionId"] = sessionId;
-  // workspaceId is required by Spaces' legacy auth.ts middleware: it only
-  // looks at `req.cookies.xyne_session` *after* confirming `workspaceId` is
-  // present (header or `xyne_last_workspace` cookie). Without it the
-  // session-refresh path is skipped entirely → 401 once the JWT expires.
-  const resolvedWorkspaceId = lastWorkspace
-    ?? await getWorkspaceIdForUser(userId, "require-auth", requestWorkspaceHint(req)).catch(() => null);
-  if (resolvedWorkspaceId) credentials["workspaceId"] = resolvedWorkspaceId;
-  // TEMP [sid-debug] — remove after verifying
-  log.info(`[sid-debug] auto-connect-spaces storing credentials keys=[${Object.keys(credentials).join(",")}] (no values)`);
-  const sealed = await sealMcpCredentials({ kind: "user", userId, mcpServerId: server.id }, credentials);
+  const sealed = await sealTypedConnector({ actorUserId: userId, ref: { kind: "user", userId, mcpServerId: server.id }, server, box: undefined });
 
   const connection = await prisma.userMcpConnection.upsert({
     where: { userId_mcpServerId: { userId, mcpServerId: server.id } },
@@ -308,11 +244,6 @@ router.post("/:userId/connections/auto-connect-spaces", guard({ who: ["user"], p
     include: { mcpServer: true },
   });
 
-  // Evict the cached MCP child so its baked-in env (XYNE_SPACES_SESSION_ID,
-  // XYNE_SPACES_TOKEN) is replaced with the freshly stored creds on the
-  // next mcp/call. Without this, the child keeps its original env forever
-  // and Spaces 401s once the original token expires (sessionId never gets
-  // sent because the child was spawned with an empty/stale one).
   await evictSession(userId, serverType).catch((err) => {
     log.error(`[connections] evictSession failed for ${serverType}:`, err);
   });

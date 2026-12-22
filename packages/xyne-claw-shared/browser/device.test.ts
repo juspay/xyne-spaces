@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { argsHash, boundChallenge, canonicalJson, ownChallenge, sha256Hex } from "./device";
+import { argsHash, boundChallenge, canonicalJson, ownChallenge, sealConnectorFields, sha256Hex } from "./device";
 import { aesOpen, aesSeal, openingKey, sealingKey } from "./sealed-box";
-import { enc } from "./util";
+import { b64url, enc, unb64url } from "./util";
 
 // The same vectors as the data plane's and claw-auth's tests: the browser signs argsHash, the
 // data plane hashes the argsJson bytes claw-auth sends, so they must agree byte for byte.
@@ -39,6 +39,17 @@ describe("sealed box", () => {
     expect(await open("claw-test/v1", "claw-test/v1|a")).toBe("sealed-box");
     await expect(open("claw-other/v1", "claw-test/v1|a")).rejects.toThrow();
     await expect(open("claw-test/v1", "claw-test/v1|b")).rejects.toThrow();
+  });
+});
+
+describe("sealConnectorFields", () => {
+  it("seals the typed fields for the row and server the intake names", async () => {
+    const recipient = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"])) as CryptoKeyPair;
+    const point = new Uint8Array(await crypto.subtle.exportKey("raw", recipient.publicKey));
+    const box = await sealConnectorFields({ keyId: "k1", publicKey: b64url(point), org: "o", user: "u", path: "creds/mcp/user/s", kind: "mcp:asana" }, { token: "typed" });
+    const key = await openingKey(recipient.privateKey, point, unb64url(box.epk), "claw-credential/v1");
+    const text = new TextDecoder().decode(await aesOpen(key, "claw-credential/v1|k1|o|u||creds/mcp/user/s|mcp:asana", unb64url(box.sealed)));
+    expect(JSON.parse(text)).toEqual({ fields: { token: "typed" } });
   });
 });
 

@@ -70,26 +70,7 @@ import { connectorsInternalRouter } from "../routes/connectors-internal.js";
 import { providersInternalRouter } from "../routes/providers-internal.js";
 import { agentCreateCheckRouter } from "../routes/agent-create-check.js";
 import { finishFromApp, oauthFinishRouter } from "../lib/oauth-state.js";
-import { googleOAuthRouter, googleCallbackRouter } from "../routes/google-oauth.js";
-import { microsoftOAuthRouter, microsoftCallbackRouter } from "../routes/microsoft-oauth.js";
-import { calendlyOAuthRouter, calendlyCallbackRouter } from "../routes/calendly-oauth.js";
-import { jotformOAuthRouter, jotformCallbackRouter } from "../routes/jotform-oauth.js";
-import { docusignOAuthRouter, docusignCallbackRouter } from "../routes/docusign-oauth.js";
-import { egnyteOAuthRouter, egnyteCallbackRouter } from "../routes/egnyte-oauth.js";
-import { miroOAuthRouter, miroCallbackRouter } from "../routes/miro-oauth.js";
-import { webflowOAuthRouter, webflowCallbackRouter } from "../routes/webflow-oauth.js";
-import { clickupOAuthRouter, clickupCallbackRouter } from "../routes/clickup-oauth.js";
-import { wixOAuthRouter, wixCallbackRouter } from "../routes/wix-oauth.js";
-import { attioOAuthRouter, attioCallbackRouter } from "../routes/attio-oauth.js";
-import { mailerliteOAuthRouter, mailerliteCallbackRouter } from "../routes/mailerlite-oauth.js";
-import { honeycombOAuthRouter, honeycombCallbackRouter } from "../routes/honeycomb-oauth.js";
-import { customerioOAuthRouter, customerioCallbackRouter } from "../routes/customerio-oauth.js";
-import { notionRemoteOAuthRouter, notionRemoteCallbackRouter } from "../routes/notion-remote-oauth.js";
-import { sentryRemoteOAuthRouter, sentryRemoteCallbackRouter } from "../routes/sentry-remote-oauth.js";
-import { mixpanelRemoteOAuthRouter, mixpanelRemoteCallbackRouter } from "../routes/mixpanel-remote-oauth.js";
-import { firefliesRemoteOAuthRouter, firefliesRemoteCallbackRouter } from "../routes/fireflies-remote-oauth.js";
-import { atlassianRemoteOAuthRouter, atlassianRemoteCallbackRouter } from "../routes/atlassian-remote-oauth.js";
-import { rapidApiLinkedInRouter } from "../routes/rapidapi-linkedin.js";
+import { OAUTH_CONNECTORS } from "../routes/oauth-token.js";
 import { dailyBriefRouter } from "../routes/daily-brief.js";
 // Disabled: the Gmail inbox is off (see the mounts below).
 // import { proactiveInboxRouter, gmailPushRouter } from "../routes/proactive-inbox.js";
@@ -277,53 +258,13 @@ function mountOAuthProviders(app: Express): void {
   app.use(BASE, oauthFinishRouter);
   // The desktop app finishing a sign-in its system browser handed back.
   app.post(`${BASE}/oauth/finish/:id`, oauthLimiter, requireAuth, guard({ who: ["user"] }), asyncHandler(finishFromApp));
-  app.use(`${BASE}/users`, requireAuth, googleOAuthRouter);
-  app.use(BASE, googleCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, microsoftOAuthRouter);
-  app.use(BASE, microsoftCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, calendlyOAuthRouter);
-  app.use(BASE, calendlyCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, jotformOAuthRouter);
-  app.use(BASE, jotformCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, docusignOAuthRouter);
-  app.use(BASE, docusignCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, egnyteOAuthRouter);
-  app.use(BASE, egnyteCallbackRouter);
-  // requireAuth on every `/users/...` OAuth initiation router so an
-  // unauthenticated request can't enumerate userIds and either start an
-  // OAuth flow on someone else's behalf or hit the `/:userId/oauth/*/token`
-  // endpoint to exfiltrate a stored access token. Matches the docusign /
-  // egnyte / calendly / jotform pattern above. The corresponding `/callback`
-  // routers stay unauthenticated: the browser arrives from the provider's site,
-  // so Spaces' SameSite=Strict cookie isn't sent. They only park the code;
+  // Starting a sign-in needs a session. The callbacks don't: the browser arrives from the
+  // provider's site without Spaces' SameSite=Strict cookie. They only park the code;
   // /oauth/finish stores it for the signed-in user (lib/oauth-state.ts).
-  app.use(`${BASE}/users`, requireAuth, miroOAuthRouter);
-  app.use(BASE, miroCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, webflowOAuthRouter);
-  app.use(BASE, webflowCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, clickupOAuthRouter);
-  app.use(BASE, clickupCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, wixOAuthRouter);
-  app.use(BASE, wixCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, attioOAuthRouter);
-  app.use(BASE, attioCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, mailerliteOAuthRouter);
-  app.use(BASE, mailerliteCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, honeycombOAuthRouter);
-  app.use(BASE, honeycombCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, customerioOAuthRouter);
-  app.use(BASE, customerioCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, notionRemoteOAuthRouter);
-  app.use(BASE, notionRemoteCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, sentryRemoteOAuthRouter);
-  app.use(BASE, sentryRemoteCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, mixpanelRemoteOAuthRouter);
-  app.use(BASE, mixpanelRemoteCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, firefliesRemoteOAuthRouter);
-  app.use(BASE, firefliesRemoteCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, atlassianRemoteOAuthRouter);
-  app.use(BASE, atlassianRemoteCallbackRouter);
-  app.use(`${BASE}/users`, requireAuth, rapidApiLinkedInRouter);
+  for (const { router, callbackRouter } of OAUTH_CONNECTORS.values()) {
+    app.use(`${BASE}/users`, requireAuth, router);
+    app.use(BASE, callbackRouter);
+  }
 }
 
 function mountRunAndWebhooks(app: Express): void {

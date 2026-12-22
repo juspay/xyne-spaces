@@ -14,14 +14,12 @@
  *    unambiguous.
  */
 
-import { sealMcpCredentials } from "../lib/mcp-credential-vault.js";
 import { Router, type Request, type Response } from "express";
 import { Prisma } from "@prisma/client";
 import { asyncHandler, ok, badRequest, unauthorized, notFound, HttpError } from "../lib/http.js";
 import { prisma } from "../db.js";
 import { writeAuditLog } from "../lib/audit.js";
-import { verifyMcpCredentials } from "../lib/mcp-credential-verify.js";
-import { validateCredentials } from "../validation.js";
+import { connectorBox, connectorIntake, sealTypedConnector } from "../lib/connector-credentials.js";
 import {
   subagentDefinitionRepository,
   subagentShareRepository,
@@ -758,24 +756,31 @@ router.get("/:name/mcp/connections", guard({ who: ["user"], params: { name: suba
   })));
 }));
 
+// What the browser encrypts a pinned instance's credentials to (?mcpServerType=&slug=).
+router.get("/:name/mcp/connections/intake", guard({ who: ["user"], params: { name: subagent.edit } }), asyncHandler(async (req: Request, res: Response) => {
+  const definition = await resolveEditableSubagent(req);
+  const { mcpServerType, slug = "default" } = req.query;
+  if (typeof mcpServerType !== "string" || typeof slug !== "string" || !isValidInstanceSlug(slug)) throw badRequest("mcpServerType and a valid slug are required");
+  const server = await prisma.mcpServer.findUnique({ where: { type: mcpServerType } });
+  if (!server) throw notFound(`Unknown mcpServerType: ${mcpServerType}`);
+  ok(res, await connectorIntake({ kind: "subagent", subagentDefinitionId: definition.id, mcpServerId: server.id, slug }, server.type));
+}));
+
 // POST /:name/mcp/connections — create or update a pinned instance in place.
 // Identified by (subagent, serverType, slug). slug defaults to 'default'.
 router.post("/:name/mcp/connections", guard({ who: ["user"], params: { name: subagent.edit } }), asyncHandler(async (req: Request, res: Response) => {
   const subagent = await resolveEditableSubagent(req);
   const requesterId = getRequesterId(req)!;
-  const { mcpServerType, slug: rawSlug, displayName, credentials, nonOverridable } = req.body as {
+  const { mcpServerType, slug: rawSlug, displayName, nonOverridable } = req.body as {
     mcpServerType?: string;
     slug?: string;
     displayName?: string;
-    credentials?: Record<string, unknown>;
     nonOverridable?: boolean;
   };
   if (!mcpServerType || typeof mcpServerType !== "string") {
     throw badRequest("mcpServerType is required");
   }
-  if (!credentials || typeof credentials !== "object") {
-    throw badRequest("credentials object is required");
-  }
+  const box = connectorBox(req.body);
   const instanceSlug = rawSlug ?? "default";
   if (!isValidInstanceSlug(instanceSlug)) {
     throw badRequest("slug must be lowercase alphanumeric + hyphen, 1-32 chars");
@@ -786,24 +791,12 @@ router.post("/:name/mcp/connections", guard({ who: ["user"], params: { name: sub
   const server = await prisma.mcpServer.findUnique({ where: { type: mcpServerType } });
   if (!server) throw notFound(`Unknown mcpServerType: ${mcpServerType}`);
 
-  const shape = await validateCredentials(server.type, subagent.orgId, credentials as Record<string, unknown>);
-  if (!shape.valid) throw badRequest(shape.error);
-
-  const verification = await verifyMcpCredentials({
-    sessionKey: `subagent:${subagent.id}:${instanceSlug}`,
-    serverType: server.type,
-    orgId: subagent.orgId,
-    serverName: server.name,
-    credentials: credentials as Record<string, unknown>,
+  const sealed = await sealTypedConnector({
+    actorUserId: requesterId,
+    ref: { kind: "subagent", subagentDefinitionId: subagent.id, mcpServerId: server.id, slug: instanceSlug },
+    server,
+    box,
   });
-  if (!verification.ok) {
-    throw new HttpError(verification.kind === "rejected" ? 400 : 502, verification.message);
-  }
-
-  const sealed = await sealMcpCredentials(
-    { kind: "subagent", subagentDefinitionId: subagent.id, mcpServerId: server.id, slug: instanceSlug },
-    credentials as Record<string, unknown>,
-  );
   const cleanDisplayName = typeof displayName === "string" && displayName.trim().length > 0
     ? displayName.trim()
     : null;

@@ -40,14 +40,14 @@ export async function startMcpOAuth(
   return data.authUrl;
 }
 
-export function createMcpConnection(
-  userId: string,
-  mcpServerId: string,
-  credentials: Record<string, string> = {},
-): Promise<UserConnection> {
+/**
+ * Connect a connector with nothing to type. One that needs credentials is connected on the
+ * dashboard: they are encrypted and signed by an approved browser, which this app isn't.
+ */
+export function createMcpConnection(userId: string, mcpServerId: string): Promise<UserConnection> {
   return clawApiRequest<UserConnection>(`/users/${encodeURIComponent(userId)}/connections`, {
     method: 'POST',
-    body: { mcpServerId, credentials },
+    body: { mcpServerId },
     userId,
   });
 }
@@ -93,7 +93,7 @@ export function mcpCredentialFields(server: McpServer): CredentialField[] {
 }
 
 /**
- * True when Connect must open a credentials form first.
+ * True when connecting needs credentials typed on the dashboard.
  * Do not decide from DB columns alone — pass registry-resolved fields.
  */
 export function mcpRequiresCredentials(

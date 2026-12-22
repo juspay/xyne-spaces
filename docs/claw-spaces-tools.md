@@ -259,12 +259,12 @@ forward `routes/attachments.ts` uses.
 | MCP service | `XYNE_CLAW_AUTH_URL` | new here | claw-auth's internal URL, for the host relay (default `http://localhost:3003`) |
 | MCP service | `PUBLIC_SPACES_URL` | newly needed | the public Spaces URL for links in tool output; without it links fall back to the internal `SPACES_BACKEND_URL` |
 | MCP service | `SPACES_BACKEND_URL` | now required | the only Spaces origin the tools call; a dispatch can't choose another |
-| MCP service | `CLAW_DATA_PLANE_PUBLIC_KEYS`, `CLAW_SERVICE_PUBLIC_KEYS` | unchanged | verify the data plane (calls) and claw-auth (listing) |
+| MCP service | `CLAW_DATA_PLANE_PUBLIC_KEYS`, `CLAW_SERVICE_PUBLIC_KEYS` | unchanged | verify the data plane, its only caller |
 | MCP service | `VESPA_QUERY_ENDPOINT` | optional | only the benchmark lane's `onyx-bench-search`; the Vespa tools need no Vespa settings |
 | MCP service | `BRAIN_SEARCH` | new, optional | lists the `spaces-brain-*` tools; set it the same on claw-auth (the tool catalog) |
 | backend | `ENABLE_BRAIN_SEARCH` | new, optional | serves `/api/vespaSearch/claw/brain/*` (404 when off); needs the gateway's brain embed route (EMBED_ROUTES) and a gateway that honours `X-Vespa-Summaries` |
 | MCP service | `CLAW_SPACES_TRANSIT_VERSION` | no longer read | the lane now comes in the call record |
-| claw-auth | `CLAW_MCP_URL`, `CLAW_DATA_PLANE_URL`, `CLAW_ENCRYPTION_URL` | unchanged, now required for Spaces | listing goes to the MCP service; approved writes go to `/v1/mcp/execute` |
+| claw-auth | `CLAW_DATA_PLANE_URL`, `CLAW_ENCRYPTION_URL` | unchanged, now required for Spaces | listing and approved writes go to `/v1/mcp/execute` |
 | claw-auth | `CLAW_SPACES_TRANSIT_VERSION` | no longer read | keep it set until the cleanup, for a rolled-back claw-auth |
 | data plane | `CLAW_MCP_URL` and the Spaces transit key settings | unchanged | the loop uses the existing dispatch path and keys |
 
@@ -318,6 +318,6 @@ sends to claw-auth, and claw-auth's `CLAW_SPACES_TRANSIT_VERSION`.
   2-round read, a 3-round write sent once, the no-progress failure, an unknown token, two differing
   user tokens, a leftover token, `spaces` from claw-auth, and an execute with `spacesUser`.
 - Locally, run the MCP service with `pnpm -C apps/xyne-claw-mcp-service dev`. Point the data plane's
-  and claw-auth's `CLAW_MCP_URL` at it, and give it `XYNE_CLAW_AUTH_URL`, `SPACES_BACKEND_URL` and
-  the two caller key sets. The data plane's audit lines show the rounds, tokens opened and bodies
+  `CLAW_MCP_URL` at it, and give it `XYNE_CLAW_AUTH_URL`, `SPACES_BACKEND_URL` and
+  the data plane's public keys. The data plane's audit lines show the rounds, tokens opened and bodies
   sealed of every Spaces call.

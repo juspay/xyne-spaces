@@ -17,7 +17,6 @@ const state = vi.hoisted(() => ({
   connections: [] as Row[],
   servers: [] as Row[],
   tools: [] as Row[],
-  sessionVerified: true,
 }));
 
 const fn = vi.hoisted(() => ({
@@ -28,6 +27,7 @@ const fn = vi.hoisted(() => ({
   skillDelete: vi.fn(async () => ({})),
   agentRequestCreate: vi.fn(),
   userUpdate: vi.fn(async () => ({})),
+  sealTypedConnector: vi.fn(async () => ({ encryptedCreds: "ct", iv: null, authTag: null })),
   connectionUpsert: vi.fn(async () => ({ id: "conn-new", mcpServer: {} })),
   agentCredFindUnique: vi.fn(async () => null),
   recordServerTools: vi.fn(async () => undefined),
@@ -103,7 +103,7 @@ vi.mock("../middleware/agent-acl.js", () => {
 });
 vi.mock("../middleware/require-auth.js", () => ({
   requireAgentRun: (_req: Request, _res: Response, next: () => void) => next(),
-  verifiedUser: () => (state.sessionVerified ? { userId: "user-a", via: "session" } : undefined),
+  verifiedUser: () => ({ userId: "user-a", via: "session" }),
 }));
 vi.mock("../lib/users-jit.js", () => ({
   ensureUserExists: vi.fn(async () => true),
@@ -114,8 +114,12 @@ vi.mock("../lib/users-jit.js", () => ({
   userIdAliasesFor: vi.fn(async (id: string) => [id]),
 }));
 vi.mock("../lib/mcp-credential-vault.js", () => ({
-  sealMcpCredentials: vi.fn(async () => ({ sealedCredentials: "sealed" })),
   sealedMcpCredential: vi.fn(async () => "sealed"),
+}));
+vi.mock("../lib/connector-credentials.js", () => ({
+  connectorBox: vi.fn(),
+  connectorIntake: vi.fn(async () => ({})),
+  sealTypedConnector: fn.sealTypedConnector,
 }));
 vi.mock("../lib/mcp-connection-relay.js", () => ({
   deviceSignatureOf: () => "sig",
@@ -183,7 +187,6 @@ beforeEach(() => {
     { id: "srv-acme", type: "acme-crm", enabled: true, custom: { orgId: "org-1", status: "approved" } },
   ];
   state.tools = [{ slug: "gh-1", name: "list_issues", source: "mcp:github" }, { slug: "acme-1", name: "find_deal", source: "mcp:acme-crm" }];
-  state.sessionVerified = true;
 });
 
 describe("subagents", () => {
@@ -255,14 +258,11 @@ describe("users", () => {
 describe("connections", () => {
   const cookie = "xyne_last_workspace=ws-1; xyne_ws_ws-1_token=own.jwt.token";
 
-  it("stores only the signed-in session's own Spaces token", async () => {
-    expect((await call(connectionsRouter, A, "POST", "/user-a/connections/auto-connect-spaces", { cookie, body: { spacesToken: "someone.elses.jwt" } })).status).toBe(400);
-    state.sessionVerified = false;
-    expect((await call(connectionsRouter, A, "POST", "/user-a/connections/auto-connect-spaces", { body: { spacesToken: "someone.elses.jwt" } })).status).toBe(400);
-    expect(fn.connectionUpsert).not.toHaveBeenCalled();
-    state.sessionVerified = true;
-    expect((await call(connectionsRouter, A, "POST", "/user-a/connections/auto-connect-spaces", { cookie })).status).toBe(200);
+  it("connects Spaces without storing the session's token", async () => {
+    expect((await call(connectionsRouter, A, "POST", "/user-a/connections/auto-connect-spaces", { cookie, body: { spacesToken: "any.jwt" } })).status).toBe(200);
     expect(fn.connectionUpsert).toHaveBeenCalledTimes(1);
+    expect(fn.sealTypedConnector).toHaveBeenCalledWith(expect.objectContaining({ box: undefined }));
+    expect(JSON.stringify([fn.sealTypedConnector.mock.calls, fn.connectionUpsert.mock.calls])).not.toContain("jwt");
   });
 
   it("refuses another person's connection routes", async () => {

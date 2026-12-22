@@ -1,3 +1,4 @@
+import { connectorCredentialsBody } from './clawMcpService';
 import { CLAW_API_BASE, ClawApiError, clawApiRequest, clawRequest } from './clawRequest';
 import { clawAdminPasskeyHeaders } from './clawDevice';
 import type {
@@ -235,10 +236,9 @@ export async function setMcpGlobalCredentials(
   type: string,
   credentials: Record<string, string>,
 ): Promise<void> {
-  await clawApiRequest<unknown>(
-    `/admin/mcp-servers/${encodeURIComponent(type)}/global-credentials`,
-    { userId, method: 'PUT', body: JSON.stringify({ credentials }) },
-  );
+  const path = `/admin/mcp-servers/${encodeURIComponent(type)}/global-credentials`;
+  const box = await connectorCredentialsBody(`${path}/intake`, userId, credentials);
+  await clawApiRequest<unknown>(path, { userId, method: 'PUT', body: JSON.stringify(box) });
 }
 
 export async function deleteMcpGlobalCredentials(userId: string, type: string): Promise<void> {

@@ -113,6 +113,8 @@ const ClawMcpDetailV2 = (): ReactElement => {
   // Only connectors with fields have anything to re-enter; an OAuth connector
   // is re-authorised by connecting again, not by editing a form.
   const canEditCredentials = credentialFields.length > 0;
+  const signsIn =
+    !!server && (server.oauth || server.type === 'google' || server.type === 'microsoft');
   const health = useMcpHealth(connected ? connection?.id : undefined, {
     serverType: server?.type,
   });
@@ -204,7 +206,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
       if (server.type === 'xyne-spaces') {
         await autoConnectSpaces(user.id);
         refetch();
-      } else if (server.oauth || server.type === 'google' || server.type === 'microsoft') {
+      } else if (signsIn) {
         openOAuthConsent(await startMcpOAuth(user.id, server.type));
         return;
       } else {
@@ -397,7 +399,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
             {connected && connection && (
               <div className='flex w-full flex-wrap items-center gap-2 text-xs text-muted-foreground'>
                 {health.isFetching ? (
-                  <span>Checking connection…</span>
+                  <span>Connected, checking…</span>
                 ) : healthNeedsApproval ? (
                   <span>Approve this browser to check this connection.</span>
                 ) : health.isError ? (
@@ -406,7 +408,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
                   <span className={health.data.healthy ? undefined : 'text-destructive'}>
                     {health.data.healthy
                       ? `Healthy · ${health.data.latencyMs} ms`
-                      : `Not working: ${health.data.message}`}
+                      : `Needs attention: ${health.data.message}`}
                     {' · checked '}
                     {formatDistanceToNow(health.dataUpdatedAt, { addSuffix: true })}
                   </span>
@@ -431,6 +433,18 @@ const ClawMcpDetailV2 = (): ReactElement => {
                     data-track-name='FixMcpCredentials'
                   >
                     Update credentials
+                  </Button>
+                )}
+                {health.data?.healthy === false && signsIn && (
+                  <Button
+                    size='sm'
+                    variant='outline'
+                    onClick={(): void => void handleConnect()}
+                    disabled={connecting}
+                    data-track-category='Claw MCP'
+                    data-track-name='ReconnectMcp'
+                  >
+                    Reconnect
                   </Button>
                 )}
               </div>

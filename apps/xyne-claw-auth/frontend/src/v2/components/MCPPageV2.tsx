@@ -10,8 +10,7 @@ import {
   createServer,
   getCredentialFields,
   autoConnectSpaces,
-  connectGoogle,
-  connectMicrosoft,
+  connectOAuth,
   hasGoogleConnection,
   hasMicrosoftConnection,
 } from "../../lib/api";
@@ -227,14 +226,14 @@ export function MCPPageV2({ userId }: Props) {
       if (server?.type === "google") {
         setShowAdd(false);
         setEditServerId(undefined);
-        const authUrl = await connectGoogle(userId);
+        const authUrl = await connectOAuth(userId, "google");
         window.location.href = authUrl;
         return;
       }
       if (server?.type === "microsoft") {
         setShowAdd(false);
         setEditServerId(undefined);
-        const authUrl = await connectMicrosoft(userId);
+        const authUrl = await connectOAuth(userId, "microsoft");
         window.location.href = authUrl;
         return;
       }
@@ -327,7 +326,7 @@ export function MCPPageV2({ userId }: Props) {
               onClick={async () => {
                 setConnectingGoogle(true);
                 try {
-                  const url = await connectGoogle(userId);
+                  const url = await connectOAuth(userId, "google");
                   window.location.href = url;
                 } catch {
                   setConnectingGoogle(false);
@@ -347,7 +346,7 @@ export function MCPPageV2({ userId }: Props) {
               onClick={async () => {
                 setConnectingMicrosoft(true);
                 try {
-                  const url = await connectMicrosoft(userId);
+                  const url = await connectOAuth(userId, "microsoft");
                   window.location.href = url;
                 } catch {
                   setConnectingMicrosoft(false);

@@ -2,7 +2,6 @@ import { memo, useCallback, useEffect, type ReactElement } from 'react';
 import { AppState, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 
-import { McpConnectSheet } from '@/src/components/chat/mcp-connect-sheet';
 import { DASHBOARD_ORIGIN } from '@/src/config';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useMcpCatalog } from '@/src/hooks/useMcpCatalog';
@@ -13,7 +12,6 @@ import {
   mcpRequiresCredentials,
   startMcpOAuth,
 } from '@/src/services/claw/clawMcpService';
-import type { McpServer } from '@/src/services/claw/clawMcpTypes';
 import type { FlowComponentLike } from '@/src/utils/flowJsonMarkdown';
 import { createMcpSuggestViewModel } from '@/src/utils/flowMcpSuggestUtils';
 
@@ -57,10 +55,6 @@ export const FlowMcpSuggestCard = memo(function FlowMcpSuggestCard({
     `${recyclingKey}:mcp-error`,
     null,
   );
-  const [credentialsFor, setCredentialsFor] = useRecyclingState<McpServer | null>(
-    `${recyclingKey}:mcp-credentials`,
-    null,
-  );
   const viewModel = createMcpSuggestViewModel(component);
 
   useEffect(() => {
@@ -84,7 +78,8 @@ export const FlowMcpSuggestCard = memo(function FlowMcpSuggestCard({
 
       void (async (): Promise<void> => {
         if (mcpRequiresCredentials(server, await ensureFieldsFor(server))) {
-          setCredentialsFor(server);
+          // Typed on the dashboard, which encrypts them; coming back refetches.
+          openLibraryUrl(`/ai/library/mcp/${encodeURIComponent(server.type)}`);
           return;
         }
 
@@ -113,7 +108,7 @@ export const FlowMcpSuggestCard = memo(function FlowMcpSuggestCard({
         }
       })();
     },
-    [ensureFieldsFor, refetch, serverFor, setBusyType, setCredentialsFor, setErrorType, userId],
+    [ensureFieldsFor, openLibraryUrl, refetch, serverFor, setBusyType, setErrorType, userId],
   );
 
   if (!viewModel) return null;
@@ -180,17 +175,6 @@ export const FlowMcpSuggestCard = memo(function FlowMcpSuggestCard({
           />
         ) : null}
       </View>
-      {userId ? (
-        <McpConnectSheet
-          server={credentialsFor}
-          userId={userId}
-          isOpen={Boolean(credentialsFor)}
-          onOpenChange={open => {
-            if (!open) setCredentialsFor(null);
-          }}
-          onConnected={refetch}
-        />
-      ) : null}
     </FlowCardBody>
   );
 });

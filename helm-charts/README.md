@@ -254,9 +254,7 @@ kubectl -n xyne create secret generic xyne-claw-auth-secrets \
   --from-file=CLAW_SERVICE_PRIVATE_KEY=claw-auth.key \
   --from-literal=SPACES_DELEGATION_PUBLIC_KEYS="$(jq -cn --rawfile k spaces.pub '{"spaces-1": $k}')" \
   --from-literal=CLAW_RUNTIME_PUBLIC_KEYS="$(jq -cn --rawfile k claw-runtime.pub '{"runtime-1": $k}')" \
-  --from-literal=REDIS_PASSWORD="${REDIS_PASSWORD}" \
-  --from-literal=GOOGLE_CLIENT_ID="<oauth client id>" \
-  --from-literal=GOOGLE_CLIENT_SECRET="<oauth client secret>"
+  --from-literal=REDIS_PASSWORD="${REDIS_PASSWORD}"
 
 kubectl -n xyne create secret generic xyne-transcription-agent-secrets \
   --from-literal=LIVEKIT_API_KEY="<livekit api key>" \

@@ -8,7 +8,9 @@ import {
   cardRunSignature,
   connectionSignatureHeaders,
   credentialSignature,
+  sealConnectorFields,
   sealTypedKey,
+  type IntakeBox,
   shareSignature,
   type CredentialIntake,
   currentDevice,
@@ -221,8 +223,24 @@ export async function clawTypedKeyBox(
   intake: CredentialIntake,
   typed: { value: string; baseUrl?: string | undefined },
   user: ClawPasskeyUser = signedInPasskeyUser(),
-): Promise<{ keyId: string; epk: string; sealed: string; deviceSignature: string }> {
-  const box = await sealTypedKey(intake, typed);
+): Promise<IntakeBox & { deviceSignature: string }> {
+  return signedBox(intake, await sealTypedKey(intake, typed), user);
+}
+
+/** The same for the fields a user typed for a connector (`intake` from its intake endpoint). */
+export async function clawConnectorBox(
+  intake: CredentialIntake,
+  fields: Record<string, string>,
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<IntakeBox & { deviceSignature: string }> {
+  return signedBox(intake, await sealConnectorFields(intake, fields), user);
+}
+
+async function signedBox(
+  intake: CredentialIntake,
+  box: IntakeBox,
+  user: ClawPasskeyUser,
+): Promise<IntakeBox & { deviceSignature: string }> {
   const deviceSignature = await signWithClawDevice(
     () =>
       credentialSignature({

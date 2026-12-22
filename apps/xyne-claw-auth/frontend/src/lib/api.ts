@@ -6,7 +6,9 @@ import {
   credentialSignature,
   deviceClient,
   HttpError,
+  sealConnectorFields,
   sealTypedKey,
+  type IntakeBox,
   shareSignature,
   type AgentGrant,
   type CredentialIntake,
@@ -295,10 +297,10 @@ export async function createConnection(
   userId: string,
   payload: { mcpServerId: string; credentials: Record<string, string> },
 ): Promise<UserConnection> {
-  const data = await request<{ success: boolean; data: UserConnection }>(
-    `${AUTH_API_URL}/api/v1/users/${userId}/connections`,
-    { method: "POST", body: JSON.stringify(payload) },
-  );
+  const url = `${AUTH_API_URL}/api/v1/users/${userId}/connections`;
+  const { mcpServerId, credentials } = payload;
+  const box = await connectorCredentialsBody(`${url}/intake?mcpServerId=${encodeURIComponent(mcpServerId)}`, userId, credentials);
+  const data = await request<{ success: boolean; data: UserConnection }>(url, { method: "POST", body: JSON.stringify({ mcpServerId, ...box }) });
   void syncConnectionTools(userId, data.data.id, data.data.mcpServer.type);
   return data.data;
 }
@@ -1564,39 +1566,19 @@ export async function registerAgentApp(slug: string): Promise<void> {
 }
 
 export async function autoConnectSpaces(userId: string): Promise<void> {
-  // Token is sent automatically via httpOnly cookie through the proxy
-  // Also try reading from JS cookie as fallback (non-httpOnly setups)
-  const token = getGoogleToken();
   await request<{ success: boolean }>(
     `${AUTH_API_URL}/api/v1/users/${userId}/connections/auto-connect-spaces`,
-    { method: "POST", body: JSON.stringify(token ? { spacesToken: token } : {}) },
-  );
-}
-
-// ── Google OAuth ──────────────────────────────────────────────────────
-
-/** Start the Google OAuth flow — returns the consent URL to redirect the user to. */
-export async function connectGoogle(userId: string): Promise<string> {
-  const data = await request<{ success: boolean; data: { authUrl: string } }>(
-    `${AUTH_API_URL}/api/v1/users/${userId}/oauth/google/authorize`,
     { method: "POST", body: JSON.stringify({}) },
   );
-  return data.data.authUrl;
 }
 
-/**
- * Generic OAuth connect for any connector the backend flags `oauth: true`
- * (attio, honeycomb, … and any DB connector with connectorMeta.authMethod=
- * "oauth"). All OAuth routes share the path `/oauth/<type>/authorize` and
- * return `{ authUrl }`; the caller redirects the browser there. google/microsoft
- * keep their dedicated helpers (extra callback handling), so they aren't routed
- * through here.
- */
+/** Start a connector's OAuth sign-in: the consent URL (https) to redirect the browser to. */
 export async function connectOAuth(userId: string, serverType: string): Promise<string> {
   const data = await request<{ success: boolean; data: { authUrl: string } }>(
     `${AUTH_API_URL}/api/v1/users/${userId}/oauth/${encodeURIComponent(serverType)}/authorize`,
     { method: "POST", body: JSON.stringify({}) },
   );
+  if (!/^https:\/\//i.test(data.data.authUrl)) throw new Error("This connector's sign-in link isn't valid.");
   return data.data.authUrl;
 }
 
@@ -1605,164 +1587,16 @@ export function hasGoogleConnection(connections: UserConnection[]): boolean {
   return connections.some((c) => c.mcpServer.type === "google");
 }
 
-// ── Microsoft OAuth ──────────────────────────────────────────────────
-
-/** Start the Microsoft OAuth flow — returns the consent URL to redirect the user to. */
-export async function connectMicrosoft(userId: string): Promise<string> {
-  const data = await request<{ success: boolean; data: { authUrl: string } }>(
-    `${AUTH_API_URL}/api/v1/users/${userId}/oauth/microsoft/authorize`,
-    { method: "POST", body: JSON.stringify({}) },
-  );
-  return data.data.authUrl;
-}
-
 /** Check if a user has a Microsoft connection. */
 export function hasMicrosoftConnection(connections: UserConnection[]): boolean {
   return connections.some((c) => c.mcpServer.type === "microsoft");
 }
 
-// ── Calendly OAuth ─────────────────────────────────────────────────────
-
-/** Start the Calendly OAuth flow (DCR + PKCE) — returns the consent URL. */
-export async function connectCalendly(userId: string): Promise<string> {
-  const data = await request<{ success: boolean; data: { authUrl: string } }>(
-    `${AUTH_API_URL}/api/v1/users/${userId}/oauth/calendly/authorize`,
-    { method: "POST", body: JSON.stringify({}) },
-  );
-  return data.data.authUrl;
-}
-
-// ── JotForm OAuth ──────────────────────────────────────────────────────
-
-/** Start the JotForm OAuth flow (DCR + PKCE) — returns the consent URL. */
-export async function connectJotForm(userId: string): Promise<string> {
-  const data = await request<{ success: boolean; data: { authUrl: string } }>(
-    `${AUTH_API_URL}/api/v1/users/${userId}/oauth/jotform/authorize`,
-    { method: "POST", body: JSON.stringify({}) },
-  );
-  return data.data.authUrl;
-}
-
-// ── DocuSign OAuth ──────────────────────────────────────────────
-
-/** Start the DocuSign OAuth flow — returns the consent URL. */
-export async function connectDocuSign(userId: string): Promise<string> {
-  const data = await request<{ success: boolean; data: { authUrl: string } }>(
-    `${AUTH_API_URL}/api/v1/users/${userId}/oauth/docusign/authorize`,
-    { method: "POST", body: JSON.stringify({}) },
-  );
-  return data.data.authUrl;
-}
-
-// ── Egnyte OAuth ───────────────────────────────────────────────────────────────
-
-/** Start the Egnyte OAuth flow — domain is read from EGNYTE_DOMAIN on the server. */
-export async function connectEgnyte(userId: string): Promise<string> {
-  const data = await request<{ success: boolean; data: { authUrl: string } }>(
-    `${AUTH_API_URL}/api/v1/users/${userId}/oauth/egnyte/authorize`,
-    { method: "POST", body: JSON.stringify({}) },
-  );
-  return data.data.authUrl;
-}
-
-// ── Miro OAuth ────────────────────────────────────────────────────────────────
-
-/** Start the Miro OAuth flow (DCR + PKCE, confidential client) — returns the consent URL. */
-export async function connectMiro(userId: string): Promise<string> {
-  const data = await request<{ success: boolean; data: { authUrl: string } }>(
-    `${AUTH_API_URL}/api/v1/users/${userId}/oauth/miro/authorize`,
-    { method: "POST", body: JSON.stringify({}) },
-  );
-  return data.data.authUrl;
-}
-
-// ── Webflow OAuth ──────────────────────────────────────────────────────────
-
-/** Start the Webflow OAuth flow (DCR + PKCE, public client) — returns the consent URL. */
-export async function connectWebflow(userId: string): Promise<string> {
-  const data = await request<{ success: boolean; data: { authUrl: string } }>(
-    `${AUTH_API_URL}/api/v1/users/${userId}/oauth/webflow/authorize`,
-    { method: "POST", body: JSON.stringify({}) },
-  );
-  return data.data.authUrl;
-}
-
-// ── ClickUp OAuth ──────────────────────────────────────────────────────────
-
-/** Start the ClickUp OAuth flow (DCR + PKCE, public client) — returns the consent URL. */
-export async function connectClickUp(userId: string): Promise<string> {
-  const data = await request<{ success: boolean; data: { authUrl: string } }>(
-    `${AUTH_API_URL}/api/v1/users/${userId}/oauth/clickup/authorize`,
-    { method: "POST", body: JSON.stringify({}) },
-  );
-  return data.data.authUrl;
-}
-
-// ── Wix OAuth ────────────────────────────────────────────────────────────────
-
-/** Start the Wix OAuth flow (DCR + PKCE, public client) — returns the consent URL. */
-export async function connectWix(userId: string): Promise<string> {
-  const data = await request<{ success: boolean; data: { authUrl: string } }>(
-    `${AUTH_API_URL}/api/v1/users/${userId}/oauth/wix/authorize`,
-    { method: "POST", body: JSON.stringify({}) },
-  );
-  return data.data.authUrl;
-}
-
-// ── Attio OAuth ──────────────────────────────────────────────────────────────
-
-/** Start the Attio OAuth flow (DCR + PKCE, public client) — returns the consent URL. */
-export async function connectAttio(userId: string): Promise<string> {
-  const data = await request<{ success: boolean; data: { authUrl: string } }>(
-    `${AUTH_API_URL}/api/v1/users/${userId}/oauth/attio/authorize`,
-    { method: "POST", body: JSON.stringify({}) },
-  );
-  return data.data.authUrl;
-}
-
-export async function connectMailerLite(userId: string): Promise<string> {
-  const data = await request<{ success: boolean; data: { authUrl: string } }>(
-    `${AUTH_API_URL}/api/v1/users/${userId}/oauth/mailerlite/authorize`,
-    { method: "POST", body: JSON.stringify({}) },
-  );
-  return data.data.authUrl;
-}
-
-// ── Honeycomb OAuth ────────────────────────────────────────────────────────────
-
-/** Start the Honeycomb OAuth flow (DCR + PKCE) — returns the consent URL. */
-export async function connectHoneycomb(userId: string): Promise<string> {
-  const data = await request<{ success: boolean; data: { authUrl: string } }>(
-    `${AUTH_API_URL}/api/v1/users/${userId}/oauth/honeycomb/authorize`,
-    { method: "POST", body: JSON.stringify({}) },
-  );
-  return data.data.authUrl;
-}
-
-// ── Customer.io OAuth ─────────────────────────────────────────────────────────
-/** Start the Customer.io OAuth flow (DCR + PKCE) — returns the consent URL. */
-export async function connectCustomerio(userId: string): Promise<string> {
-  const data = await request<{ success: boolean; data: { authUrl: string } }>(
-    `${AUTH_API_URL}/api/v1/users/${userId}/oauth/customerio/authorize`,
-    { method: "POST", body: JSON.stringify({}) },
-  );
-  return data.data.authUrl;
-}
-
-// ── LinkedIn via RapidAPI (API key) ───────────────────────────────────────
-
-/**
- * Sends the user's X-RapidAPI-Key to the backend for validation and storage.
- * Returns the success message (no redirect needed — this is not an OAuth flow).
- */
-export async function connectLinkedInRapidApi(
-  userId: string,
-  apiKey: string,
-): Promise<void> {
-  await request<{ success: boolean; data: { message: string } }>(
-    `${AUTH_API_URL}/api/v1/users/${userId}/oauth/rapidapi-linkedin/connect`,
-    { method: "POST", body: JSON.stringify({ apiKey }) },
-  );
+/** Connect a connector whose only field is an API key. */
+export async function connectWithApiKey(userId: string, serverType: string, apiKey: string): Promise<void> {
+  const server = (await listServers(userId)).find((s) => s.type === serverType);
+  if (!server) throw new Error("This connector isn't available.");
+  await createConnection(userId, { mcpServerId: server.id, credentials: { apiKey } });
 }
 
 /**
@@ -2438,10 +2272,9 @@ export async function setAdminMcpGlobalCreds(
   type: string,
   credentials: Record<string, unknown>,
 ): Promise<void> {
-  await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/admin/mcp-servers/${encodeURIComponent(type)}/global-credentials`,
-    { method: "PUT", headers: { "x-user-id": userId }, body: JSON.stringify({ credentials }) },
-  );
+  const url = `${AUTH_API_URL}/api/v1/admin/mcp-servers/${encodeURIComponent(type)}/global-credentials`;
+  const box = await connectorCredentialsBody(`${url}/intake`, userId, credentials);
+  await request<{ success: boolean }>(url, { method: "PUT", headers: { "x-user-id": userId }, body: JSON.stringify(box) });
 }
 
 export async function deleteAdminMcpGlobalCreds(userId: string, type: string): Promise<void> {
@@ -2832,14 +2665,17 @@ export async function upsertAgentMcpConnection(
   credentials: Record<string, unknown>,
   instance?: { slug?: string; displayName?: string },
 ): Promise<AgentMcpConnectionMeta> {
+  const url = `${AUTH_API_URL}/api/v1/agents/${slug}/mcp/connections`;
+  const query = new URLSearchParams({ mcpServerType, slug: instance?.slug ?? "default" });
+  const box = await connectorCredentialsBody(`${url}/intake?${query.toString()}`, requesterId, credentials);
   const data = await request<{ success: boolean; data: AgentMcpConnectionMeta }>(
-    `${AUTH_API_URL}/api/v1/agents/${slug}/mcp/connections`,
+    url,
     {
       method: "POST",
       headers: { "x-user-id": requesterId, "Content-Type": "application/json" },
       body: JSON.stringify({
         mcpServerType,
-        credentials,
+        ...box,
         ...(instance?.slug ? { slug: instance.slug } : {}),
         ...(instance?.displayName ? { displayName: instance.displayName } : {}),
       }),
@@ -2921,14 +2757,17 @@ export async function upsertSubagentMcpConnection(
   credentials: Record<string, string>,
   opts?: { slug?: string; displayName?: string; nonOverridable?: boolean },
 ): Promise<SubagentMcpConnectionMeta> {
+  const url = `${AUTH_API_URL}/api/v1/subagents/${encodeURIComponent(name)}/mcp/connections`;
+  const query = new URLSearchParams({ mcpServerType, slug: opts?.slug ?? "default" });
+  const box = await connectorCredentialsBody(`${url}/intake?${query.toString()}`, requesterId, credentials);
   const data = await request<{ success: boolean; data: SubagentMcpConnectionMeta }>(
-    `${AUTH_API_URL}/api/v1/subagents/${encodeURIComponent(name)}/mcp/connections`,
+    url,
     {
       method: "POST",
       headers: { "x-user-id": requesterId, "Content-Type": "application/json" },
       body: JSON.stringify({
         mcpServerType,
-        credentials,
+        ...box,
         ...(opts?.slug ? { slug: opts.slug } : {}),
         ...(opts?.displayName ? { displayName: opts.displayName } : {}),
         ...(opts?.nonOverridable !== undefined ? { nonOverridable: opts.nonOverridable } : {}),
@@ -3513,9 +3352,23 @@ async function signApproved(sign: () => Promise<string>, userId = ""): Promise<s
  */
 async function typedKeyBox(intakeUrl: string, headers: Record<string, string>, value: string, baseUrl: string | undefined, userId = "") {
   const intake = await request<{ success: boolean; data: CredentialIntake }>(intakeUrl, { headers });
-  const box = await sealTypedKey(intake.data, { value, ...(baseUrl ? { baseUrl } : {}) });
-  const deviceSignature = await signApproved(() => credentialSignature({ path: intake.data.path, kind: intake.data.kind, agent: intake.data.agent, box: box.sealed }), userId);
+  return signedBox(intake.data, await sealTypedKey(intake.data, { value, ...(baseUrl ? { baseUrl } : {}) }), userId);
+}
+
+async function signedBox(intake: CredentialIntake, box: IntakeBox, userId: string) {
+  const deviceSignature = await signApproved(() => credentialSignature({ path: intake.path, kind: intake.kind, agent: intake.agent, box: box.sealed }), userId);
   return { ...box, deviceSignature };
+}
+
+/**
+ * What a save sends for a connector's typed fields: `{ box }`, encrypted here for the data plane
+ * and signed by this device; `{}` when nothing was typed. claw-auth never sees the values.
+ */
+async function connectorCredentialsBody(intakeUrl: string, userId: string, credentials: Record<string, unknown>) {
+  const typed = Object.fromEntries(Object.entries(credentials).flatMap(([k, v]) => (typeof v === "string" && v.trim() !== "" ? [[k, v]] : [])));
+  if (Object.keys(typed).length === 0) return {};
+  const intake = await request<{ success: boolean; data: CredentialIntake }>(intakeUrl, { headers: { "x-user-id": userId } });
+  return { box: await signedBox(intake.data, await sealConnectorFields(intake.data, typed), userId) };
 }
 
 /** What to sign to finish connecting an account, kept between start and finish (by flow, or per device flow). */

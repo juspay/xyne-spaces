@@ -6,9 +6,30 @@ import type {
   UserConnection,
 } from './clawMcpTypes';
 import { clawApiRequest } from './clawRequest';
-import { clawConnectionHeaders, signedInPasskeyUser } from './clawDevice';
+import {
+  clawConnectionHeaders,
+  clawConnectorBox,
+  signedInPasskeyUser,
+  type CredentialIntake,
+} from './clawDevice';
 import { currentOAuthReturnTo } from '../../routes/AIScreen/library/shared/pickers/mcp/oauthReturnTo';
 import { appHandback } from './clawOAuthHandback';
+
+/**
+ * What a save sends for a connector's typed fields: `{ box }`, encrypted in this browser for the
+ * data plane (`intakePath` names the row it is for) and signed by its device; `{}` when nothing was
+ * typed. claw-auth never sees the values.
+ */
+export async function connectorCredentialsBody(
+  intakePath: string,
+  userId: string,
+  credentials: Record<string, string>,
+): Promise<{ box?: Awaited<ReturnType<typeof clawConnectorBox>> }> {
+  const typed = Object.fromEntries(Object.entries(credentials).filter(([, v]) => v.trim() !== ''));
+  if (Object.keys(typed).length === 0) return {};
+  const intake = await clawApiRequest<CredentialIntake>(intakePath, { userId });
+  return { box: await clawConnectorBox(intake, typed) };
+}
 
 /** All registered MCP servers/connectors (the catalog). */
 export function listMcpServers(): Promise<McpServer[]> {
@@ -160,15 +181,23 @@ export interface AgentMcpConnectionInput {
 }
 
 /** Creates or replaces one agent-pinned instance; the server verifies the credentials first. */
-export function upsertAgentMcpConnection(
+export async function upsertAgentMcpConnection(
   slug: string,
   requesterId: string,
-  { instanceSlug, ...input }: AgentMcpConnectionInput,
+  { instanceSlug, credentials, ...input }: AgentMcpConnectionInput,
 ): Promise<AgentMcpConnectionMeta> {
-  return clawApiRequest<AgentMcpConnectionMeta>(
-    `/agents/${encodeURIComponent(slug)}/mcp/connections`,
-    { method: 'POST', body: JSON.stringify({ ...input, slug: instanceSlug }), userId: requesterId },
+  const path = `/agents/${encodeURIComponent(slug)}/mcp/connections`;
+  const query = new URLSearchParams({ mcpServerType: input.mcpServerType, slug: instanceSlug });
+  const box = await connectorCredentialsBody(
+    `${path}/intake?${query.toString()}`,
+    requesterId,
+    credentials,
   );
+  return clawApiRequest<AgentMcpConnectionMeta>(path, {
+    method: 'POST',
+    body: JSON.stringify({ ...input, ...box, slug: instanceSlug }),
+    userId: requesterId,
+  });
 }
 
 /** Live check of one agent-pinned connection; probes under an isolated session key, so it never touches the caller's own session. */
@@ -212,7 +241,8 @@ export async function startMcpOAuth(userId: string, serverType: string): Promise
 
 /**
  * Create (or replace) a connection. `credentials` is empty for connectors that need none and
- * carries the connector's own fields (url, token, …) for the ones that do. Then syncs its tools
+ * carries the connector's own fields (url, token, …) for the ones that do, encrypted before they
+ * leave the browser (connectorCredentialsBody). Then syncs its tools
  * into the catalog (syncMcpConnectionTools: silent, best-effort, not awaited).
  */
 export async function createMcpConnection(
@@ -220,10 +250,17 @@ export async function createMcpConnection(
   mcpServerId: string,
   credentials: Record<string, string> = {},
 ): Promise<UserConnection> {
-  const connection = await clawApiRequest<UserConnection>(
-    `/users/${encodeURIComponent(userId)}/connections`,
-    { method: 'POST', body: JSON.stringify({ mcpServerId, credentials }), userId },
+  const path = `/users/${encodeURIComponent(userId)}/connections`;
+  const box = await connectorCredentialsBody(
+    `${path}/intake?mcpServerId=${encodeURIComponent(mcpServerId)}`,
+    userId,
+    credentials,
   );
+  const connection = await clawApiRequest<UserConnection>(path, {
+    method: 'POST',
+    body: JSON.stringify({ mcpServerId, ...box }),
+    userId,
+  });
   void syncMcpConnectionTools(userId, {
     id: connection.id,
     serverType: connection.mcpServer.type,

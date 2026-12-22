@@ -7,7 +7,7 @@
  * The runtime carries the token for the run's lifetime; it holds no key.
  *
  * A run's token also lists the stored provider credentials its model calls may use (`creds`,
- * provider-credential-vault.ts) and which platform key its platform model calls use (`plat`):
+ * provider-credential-scope.ts) and which platform key its platform model calls use (`plat`):
  * the data plane has the vault open only those.
  */
 

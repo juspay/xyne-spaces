@@ -60,12 +60,7 @@ env:
   OTEL_SERVICE_NAME: xyne-claw-mcp-service
 
 secretEnv:
-  # Public keys of the callers, {"<kid>": "<SPKI PEM>"}.
-  # claw-auth: tool listing, health checks, approved writes.
-  CLAW_SERVICE_PUBLIC_KEYS:
-    name: xyne-claw-mcp-service-secrets
-    key: CLAW_SERVICE_PUBLIC_KEYS
-  # The data plane: a run's tool calls (/v1/tools/dispatch).
+  # Public keys of the data plane, the only caller, {"<kid>": "<SPKI PEM>"}.
   CLAW_DATA_PLANE_PUBLIC_KEYS:
     name: xyne-claw-mcp-service-secrets
     key: CLAW_DATA_PLANE_PUBLIC_KEYS

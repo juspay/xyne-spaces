@@ -829,6 +829,48 @@ export async function revokeConnectionDelegation(
   });
 }
 
+// ── Connecting (the data plane's plane/connect.rs) ─────────────────────────────────────────────
+// claw-auth relays what the browser encrypted, or an OAuth code, and stores the ciphertext. What
+// it lists or calls with credentials it issued, and the sessions it closes, go through here too.
+
+const Ciphertext = z.object({ ciphertext: z.string().min(1) });
+
+/** A connector's typed fields opened, tried (`check`) and sealed; a refusal (422) seals nothing. `box` unset: no fields. */
+export async function obtainConnectorCredential(
+  actor: ConnectionActor,
+  credential: CredentialScope,
+  input: { serverType: string; httpTemplate: DispatchRequest["connector"]["httpTemplate"]; box: TypedKeyBox | undefined; required: string[]; check: { name: string; params: Record<string, unknown> } | undefined },
+): Promise<string> {
+  return (await call("/v1/mcp/credentials/obtain", { credential: credentialClaim(credential), ...input }, Ciphertext, scoped(actor, [credential], ["encrypt"]), CONNECT_TIMEOUT_MS)).ciphertext;
+}
+
+/** Longer than the data plane's own limits for a check (45 s for the tool, 45 s for a listing after it). */
+const CONNECT_TIMEOUT_MS = 120_000;
+
+/** Start a connector's OAuth sign-in: the consent URL, and the flow that finishes it. */
+export async function startConnectorGrant(actor: ConnectionActor, credential: CredentialScope, input: { serverType: string; redirectUri: string; state: string }): Promise<{ flow: string; url: string }> {
+  return call("/v1/mcp/grant/start", { credential: credentialClaim(credential), ...input }, z.object({ flow: z.string().min(1), url: z.string().min(1) }), scoped(actor, [credential], ["encrypt"]), CONNECT_TIMEOUT_MS);
+}
+
+/** Exchange the code the provider sent back: the sealed tokens. */
+export async function finishConnectorGrant(actor: ConnectionActor, credential: CredentialScope, input: { serverType: string; flow: string; code: string }): Promise<string> {
+  return (await call("/v1/mcp/grant/finish", { credential: credentialClaim(credential), ...input }, Ciphertext, scoped(actor, [credential], ["encrypt"]), CONNECT_TIMEOUT_MS)).ciphertext;
+}
+
+/** A list or call with credentials claw-auth issued itself (`inline`); never a stored connection's. */
+export async function dispatchIssued<S extends z.ZodType>(actor: ConnectionActor, dispatch: DispatchRequest, result: S): Promise<z.output<S>> {
+  const headers = { [ENCRYPTION_SCOPE_TOKEN_HEADER]: connectionScopeToken(actor, undefined) };
+  const reply = await call("/v1/mcp/issued", { dispatch }, z.object({ result: z.unknown() }), headers, MCP_TIMEOUT_MS);
+  const parsed = result.safeParse(reply.result);
+  if (!parsed.success) throw new DataPlaneError(502, "data plane: bad /v1/mcp/issued reply");
+  return parsed.data;
+}
+
+/** Close live MCP sessions, by key, or a server type's (`"*"`: all). → how many. */
+export async function closeMcpSessions(which: { scopedKeys: string[] } | { serverType: string }): Promise<number> {
+  return (await call("/v1/mcp/sessions/close", which, z.object({ closed: z.number().catch(0) }))).closed;
+}
+
 // ── Stored model credentials (the data plane's plane/credentials.rs) ────────────────────────
 // claw-auth never opens a model key: it relays what the browser encrypted and signed, names
 // stored keys by scope, and keeps the ciphertext and non-secret facts the data plane returns.
