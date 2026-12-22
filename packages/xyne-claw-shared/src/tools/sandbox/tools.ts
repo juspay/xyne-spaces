@@ -752,6 +752,9 @@ export interface RepoSetupConfig {
   /** Omit for a no-repo profile (e.g. "Browser (no repo)"): no clone happens,
    *  the sandbox is just provisioned on `template`. */
   repoUrl?: string;
+  /** Branches a sandbox may push, by repo: { "github.com/acme/app": ["dev", "fix/*"] }. For that repo they replace
+   *  the default, which is the conversation's claw/<tag>/* only. Never main, master or the default branch. git-gateway enforces it (git-scope/push-branches.ts). */
+  pushBranches?: Record<string, string[]>;
   defaultBranch: string;
   cloneDepth?: number;
   cloneTimeoutMs?: number;
@@ -2028,6 +2031,16 @@ async function configureGitIdentity(
 }
 
 /**
+ * What an agent has to know before it names a branch: git-gateway refuses a push to any other. `prefix` is
+ * the run's branchPrefix (git-scope/push-branches.ts); without it the note points at the run's instructions.
+ */
+export function pushBranchesNote(config: Pick<RepoSetupConfig, "pushBranches">, prefix?: string): string {
+  const named = Object.entries(config.pushBranches ?? {}).map(([repo, branches]) => `in ${repo}: ${branches.join(", ")}`);
+  const fallback = prefix ? `${prefix}<short-name>` : "claw/<tag>/<short-name>, with the tag your instructions give";
+  return `Branches you can push: ${named.length > 0 ? `${named.join("; ")}; in any other repository: ${fallback}` : fallback}.`;
+}
+
+/**
  * `profileKey` is the key of `config` in the run's profile map. Every sandbox
  * this tool creates gets the signed git scope for that profile, and a cached
  * sandbox is reused only when it was created for the same profile.
@@ -2039,7 +2052,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
   const inputProperties: Record<string, unknown> = {
     branchName: {
       type: "string",
-      description: `New branch name to cut (e.g. feat/my-feature). Cut from baseBranch, which defaults to ${config.defaultBranch}.`,
+      description: `New branch name to cut (e.g. claw/<tag>/my-feature). Cut from baseBranch, which defaults to ${config.defaultBranch}. ${pushBranchesNote(config)}`,
     },
     baseBranch: {
       type: "string",
@@ -2920,7 +2933,7 @@ export const sandboxRepoSetup: ToolDefinition = {
       },
       branchName: {
         type: "string",
-        description: "Branch to create/checkout. Required only when write=true.",
+        description: "Branch to create/checkout. Required only when write=true. Name a new branch claw/<tag>/<short-name> with the tag your instructions give, unless the profile allows pushing others.",
       },
       sessionDurationMs: {
         type: "number",

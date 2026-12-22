@@ -162,7 +162,6 @@ const FileViewerLayout = lazy(() =>
   })),
 );
 const AnalyticsScreen = lazy(() => import('./AnalyticsScreen/AnalyticsScreen'));
-const SecretsScreen = lazy(() => import('./SecretsScreen/SecretsScreen'));
 const ProjectsScreen = lazy(() => import('./ProjectsScreen/ProjectsScreen'));
 const UserGroupsScreen = lazy(() => import('./UserGroupsScreen/UserGroupsScreen'));
 const ProjectDetailScreen = lazy(() => import('./ProjectDetailScreen/ProjectDetailScreen'));
@@ -1600,14 +1599,6 @@ export const router = createBrowserRouter([
                 element: (
                   <ResourceProtectedRoute resourceName='ANALYTICS'>
                     <AnalyticsScreen />
-                  </ResourceProtectedRoute>
-                ),
-              },
-              {
-                path: 'secrets',
-                element: (
-                  <ResourceProtectedRoute resourceName='SECRETS'>
-                    <SecretsScreen />
                   </ResourceProtectedRoute>
                 ),
               },

@@ -201,7 +201,7 @@ const loaders: Record<string, Loader> = {
     const channelOfConversation = new Map(conversations.map((c) => [c.conversationId, c.channelId]));
     const [channelNames, rcaTickets, collectionAttachments] = await Promise.all([
       rawChannelNames(ids([...conversations.map((c) => c.channelId), ...canvases.map((c) => c.channelId)])),
-      rcas.length ? db.ticket.findMany({ where: { id: { in: ids(rcas.map((r) => r.ticketId)) } }, select: { id: true, title: true } }) : [],
+      rcas.length ? db.ticket.findMany({ where: { id: { in: ids(rcas.map((r) => r.ticketId)) } }, select: { id: true, xyneId: true } }) : [],
       items.length ? db.messageAttachment.findMany({ where: { entityId: { in: items.map((i) => i.id) }, entityType: AttachmentEntityType.COLLECTION }, select: { entityId: true, url: true } }) : [],
     ]);
 
@@ -224,9 +224,9 @@ const loaders: Record<string, Loader> = {
     for (const c of calls) {      // mapTranscript (mapper.ts:1017)
       out.set(c.id, { fileName: c.title ?? 'Transcript', description: c.aiSummary ?? '', urlInternal: c.transcript || '', urlOriginal: c.transcript || '' });
     }
-    const ticketTitle = new Map(rcaTickets.map((t) => [t.id, t.title]));
-    for (const r of rcas) {       // mapRCA (mapper.ts:1208); getRCAById adds the ticket's title
-      const name = ticketTitle.get(r.ticketId) || r.ticketId;
+    const ticketXyneId = new Map(rcaTickets.map((t) => [t.id, t.xyneId]));
+    for (const r of rcas) {       // mapRCA (mapper.ts:1208); getRCAById adds the ticket's xyneId
+      const name = ticketXyneId.get(r.ticketId) || r.ticketId;
       out.set(r.id, {
         fileName: `RCA-${name}`,
         description: r.summary ?? `Root Cause Analysis for ticket ${name}`,

@@ -1,7 +1,7 @@
 /**
- * A ticket's DESCRIPTION activity. The description is an UnreadableString, so the activity carries
- * no text: its value is plain `{ field: 'description' }` (the log shows "updated the description").
- * Whether it changed is decided on the two descriptions' digests, never on the text.
+ * A ticket's TITLE or DESCRIPTION activity. Both are UnreadableStrings, so the activity carries no
+ * text: its value is plain `{ field }` (the log shows "updated the title / description"). Whether
+ * it changed is decided on the two texts' digests, never on the text.
  */
 import { UnreadableString, derive } from '@xyne/spec';
 import { readFacts } from '@/database/readFacts';
@@ -20,14 +20,15 @@ export async function sameUnreadableText(before: UnreadableString | null, after:
 }
 
 /**
- * The DESCRIPTION activity value for a change from `previous` to `next`, or null when the text is
- * the same (equal digests).
+ * The TITLE / DESCRIPTION activity value for a change of `field` from `previous` to `next`, or null
+ * when the text is the same (equal digests).
  */
-export async function descriptionActivityValue(
+export async function textActivityValue<F extends 'title' | 'description'>(
+  field: F,
   previous: Text,
   next: Text,
   workspaceId: string,
-): Promise<{ field: 'description' } | null> {
+): Promise<{ field: F } | null> {
   if (await sameUnreadableText(asUnreadable(previous), asUnreadable(next), workspaceId)) return null;
-  return { field: 'description' };
+  return { field };
 }

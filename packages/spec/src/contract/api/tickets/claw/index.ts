@@ -6,8 +6,8 @@ import { flowStepVisibilitySchemaShape } from '../../../types.js';
 import { clawPage, dateish, queryFlag } from '../../claw-query.js';
 
 // ── Tickets for the Claw MCP (/tickets/claw): the dashboard's ticket routes, app login ──
-// Ticket titles, tag names, board names and custom-field values are plaintext by policy; only the
-// create's and the update's description is encrypted.
+// Tag names, board names and custom-field values are plaintext by policy; ticket titles are sealed
+// in answers, and the create's and the update's description is encrypted.
 
 const ticketId = z.object({ ticketId: z.string().min(1) });
 const flowGroup = z.object({ ticketId: z.string().min(1), groupId: z.string().min(1) });
@@ -108,7 +108,7 @@ const flowRunExportRow = z.object({
 
 const flowGroupCounts = { createdCount: z.number(), movedCount: z.number(), unchangedCount: z.number() };
 
-const ticketSummary = { id: z.string(), title: z.string(), xyneId: z.string() };
+const ticketSummary = { id: z.string(), title: unreadableString(), xyneId: z.string() };
 
 const boardField = z.object({
   fieldName: z.string(),
@@ -125,11 +125,11 @@ const oneOrMany = z
   .transform((value) => (Array.isArray(value) ? value : [value]));
 
 /**
- * The created ticket, passed through whole. Its `description` is the request's own, echoed back:
- * sealed (UnreadableString), so the response marks it; the framework opens it and the answer step
- * re-encrypts it for the caller.
+ * The created ticket, passed through whole. Its `title` and `description` are sealed
+ * (UnreadableString), so the response marks them; the framework opens them and the answer step
+ * re-encrypts them for the caller.
  */
-export const ticketCreateAnswer = z.object({ description: unreadableString() }).catchall(z.unknown());
+export const ticketCreateAnswer = z.object({ title: unreadableString(), description: unreadableString() }).catchall(z.unknown());
 
 /**
  * A ticket create's body, JSON or multipart (`files`; there `fileMetadata`, `dynamicFields` and
@@ -216,7 +216,7 @@ const ticketPerson = z.object({ id: z.string(), name: z.string(), email: z.strin
 const clawTicket = z.object({
   id: z.string(),
   xyneId: z.string(),
-  title: z.string(),
+  title: unreadableString(),
   statusV2: z.string(),
   priority: z.string(),
   stageName: z.string(),
@@ -263,7 +263,7 @@ const clawTicket = z.object({
 const ticketRef = z.object({
   id: z.string(),
   xyneId: z.string(),
-  title: z.string(),
+  title: unreadableString(),
   channelId: z.string(),
   conversationId: z.string(),
   boardId: z.string(),
@@ -288,7 +288,7 @@ export const claw = route('/claw', {
    * The caller's tickets matching every filter given (lists are comma-separated, any value
    * matches), newest `orderBy` first by default. People filters take user ids or emails;
    * `unresolved` lists the emails no user matched (a filter none of whose values matched answers
-   * no tickets). `search` matches the title or the xyneId. `description` only with `withDescription`.
+   * no tickets). `search` matches the xyneId (the title is sealed). `description` only with `withDescription`.
    */
   list: {
     method: 'GET',

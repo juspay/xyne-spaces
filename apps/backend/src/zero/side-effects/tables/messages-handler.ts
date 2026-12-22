@@ -1245,7 +1245,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     if (!channel) return false;
 
     // The linked message's content, its link preview, its attachments' names and its ticket's
-    // description are sealed: the preview is composed (messagePreviewMd) from them, with every
+    // title and description are sealed: the preview is composed (messagePreviewMd) from them, with every
     // other field plain. Long content (over 300 visible characters) is cut to 600, as before.
     const targetFacts = await readRowFacts(
       'Message',
@@ -1290,7 +1290,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
 
     const previewData: Omit<MessagePreviewData, 'content' | 'attachments' | 'ticket'> & {
       attachments?: typeof attachments;
-      ticket?: Omit<TicketPreviewSnapshot, 'description'>;
+      ticket?: Omit<TicketPreviewSnapshot, 'title' | 'description'>;
     } = {
       url: rawUrl,
       messageId: targetMessage.messageId,
@@ -1308,7 +1308,6 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
       nestedLinkPreview: legacyNestedLinkPreview ?? undefined,
       ticket: ticket ? {
         id: ticket.id,
-        title: ticket.title,
         statusV2: ticket.statusV2,
         priority: ticket.priority,
         xyneId: ticket.xyneId,
@@ -1334,6 +1333,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
           content: targetMessage.content,
           ...(contentMaxLength ? { contentMaxLength } : {}),
           attachmentNames: messageAttachments.map((att) => att.originalFilename),
+          ticketTitle: ticket?.title ?? null,
           ticketDescription: ticket?.description ?? null,
           nestedLinkPreviewMd: targetMessage.link_preview_md ?? null,
         },

@@ -46,13 +46,23 @@ LiveKit ── encrypted audio ──► call-agent-backend ── encrypted cap
 | `SECRETS_KMS_KEY_NAME` | none | on the cluster: the KMS key of the secrets (the API keys and the token above), each a file of ciphertext in `/etc/secrets/kms` |
 | `PORT` | `8080` | `/health`: 200 only while registered with LiveKit |
 
-Network out: LiveKit (through `HTTPS_PROXY` where one is set; its media over UDP), the four services
-above, GCS, KMS and the metadata server.
+Network out: LiveKit (only `/agent` and `/rtc`, through `HTTPS_PROXY` where one is set; its media over
+UDP), the four services above, GCS, KMS and the metadata server.
 
 ```
 go vet ./... && go test ./...
 docker build -f apps/call-agent-backend/Dockerfile .   # from the repo root
 ```
+
+## Layout
+
+- `main.go`, `worker.go`, `secrets.go`: what any agent needs. The settings, `/health`, and the
+  LiveKit worker, which registers, accepts calls and hands each to the agent.
+- `transcriber/`: xyne-transcriber, all of it.
+
+Another agent is another package beside `transcriber/` with a `Run` like its own, given to the worker
+in `main.go`. Run it as its own deployment, so that neither can take the other down and each holds
+only the secrets and permissions it needs.
 
 ## Run it locally
 

@@ -10,20 +10,22 @@ import (
 	"sync/atomic"
 	"time"
 
-	"cloud.google.com/go/storage"
 	"github.com/gorilla/websocket"
 	"github.com/livekit/protocol/auth"
 	"github.com/livekit/protocol/livekit"
 	"google.golang.org/protobuf/proto"
 )
 
+// runCall works on the job's call until it is over, the server ends the job (`ended`) or the worker
+// shuts down (`shutdown`). It is what one agent does; everything else here is the same for any.
+type runCall func(shutdown context.Context, url, token string, job *livekit.Job, ended <-chan struct{}) error
+
 // worker is a LiveKit agent worker (the protocol livekit-agents speaks): LiveKit offers it the
 // jobs the backend dispatches to its agent name, so the backend's dispatch, claim checks and
 // redispatch work for it as for the Python agent. Each accepted job is one call.
 type worker struct {
 	cfg        config
-	services   *services
-	bucket     *storage.BucketHandle
+	runCall    runCall
 	registered atomic.Bool
 	mu         sync.Mutex
 	conn       *websocket.Conn
@@ -134,7 +136,7 @@ func (w *worker) start(ctx context.Context, a *livekit.JobAssignment) {
 	w.reportStatus()
 	w.running.Go(func() {
 		status, reason := livekit.JobStatus_JS_SUCCESS, ""
-		if err := runCall(ctx, w.cfg, w.services, w.bucket, url, a.Token, job, ended); err != nil {
+		if err := w.runCall(ctx, url, a.Token, job, ended); err != nil {
 			status, reason = livekit.JobStatus_JS_FAILED, err.Error()
 			slog.Error("call_failed", "room", job.Room.GetName(), "job_id", job.Id, "error", err)
 		}

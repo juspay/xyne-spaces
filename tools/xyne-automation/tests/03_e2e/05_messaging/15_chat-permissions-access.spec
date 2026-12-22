@@ -8,7 +8,7 @@
 * Using browser
 * Logging in user "user-8" on temp browser "outsider-browser-1"
 * Ensuring user "user-6" is logged in
-* Creating channel "channel-prm-01" for user "user-6" in project "project-1"
+* creating "private" channel "channel-prm-01" via API for user "user-6" in project "project-1" with members ""
 * switching to temp browser "outsider-browser-1"
 * sending sync mutation "conversations.send" with args "channelId=user:user-6.channels.channel-prm-01.id, content=Outsider post, type=USER, conversationId=$uuid, messageId=$uuid, timestamp=$now"
 * verifying sync mutation was rejected with "participant"
@@ -17,7 +17,7 @@
 * Using browser
 * Logging in user "user-8" on temp browser "outsider-browser-2"
 * Ensuring user "user-6" is logged in
-* Creating channel "channel-prm-02" for user "user-6" in project "project-1"
+* creating "private" channel "channel-prm-02" via API for user "user-6" in project "project-1" with members ""
 * generating net-new message details "message-secret" with text "Private channel secret" in channel "channel-prm-02" for user "user-6"
 * Sending stored message "message-secret" in channel "channel-prm-02" for user "user-6"
 * switching to temp browser "outsider-browser-2"
@@ -31,8 +31,7 @@
 * Using browser
 * Logging in user "user-7" on temp browser "member-browser-3"
 * Ensuring user "user-6" is logged in
-* Creating channel "channel-prm-03" for user "user-6" in project "project-1"
-* Adding user "user-7" to the open channel
+* creating "private" channel "channel-prm-03" via API for user "user-6" in project "project-1" with members "user-7"
 * switching to temp browser "member-browser-3"
 * sending sync mutation "conversations.send" with args "channelId=user:user-6.channels.channel-prm-03.id, content=Member post before archive, type=USER, conversationId=$uuid, messageId=$uuid, timestamp=$now"
 * verifying sync mutation succeeded
@@ -51,8 +50,7 @@
 * Using browser
 * Logging in user "user-7" on temp browser "member-browser-10"
 * Ensuring user "user-6" is logged in
-* Creating public channel "channel-prm-10" for user "user-6" in project "project-1"
-* Adding user "user-7" to the open channel
+* creating "public" channel "channel-prm-10" via API for user "user-6" in project "project-1" with members "user-7"
 * switching to temp browser "member-browser-10"
 * opening stored path "user-6.channels.channel-prm-10.url"
 * waiting for "[data-testid='message-input']" to appear
@@ -67,8 +65,7 @@
 * Using browser
 * Logging in user "user-7" on temp browser "member-browser-11"
 * Ensuring user "user-6" is logged in
-* Creating channel "channel-prm-11" for user "user-6" in project "project-1"
-* Adding user "user-7" to the open channel
+* creating "private" channel "channel-prm-11" via API for user "user-6" in project "project-1" with members "user-7"
 * switching to temp browser "member-browser-11"
 * sending sync mutation "conversations.send" with args "channelId=user:user-6.channels.channel-prm-11.id, content=Member post before leaving, type=USER, conversationId=$uuid, messageId=$uuid, timestamp=$now"
 * verifying sync mutation succeeded
@@ -81,8 +78,7 @@
 * Using browser
 * Logging in user "user-7" on temp browser "member-browser-18"
 * Ensuring user "user-6" is logged in
-* Creating channel "channel-prm-18" for user "user-6" in project "project-1"
-* Adding user "user-7" to the open channel
+* creating "private" channel "channel-prm-18" via API for user "user-6" in project "project-1" with members "user-7"
 * clicking on "[data-testid='channel-info-trigger']"
 * clicking on "[data-testid='channel-info-members-tab']"
 * verifying "[data-testid^='channel-member-actions']" is visible in "[data-testid^='channel-member-']" for stored user "user-7"

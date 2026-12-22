@@ -18,6 +18,7 @@
  */
 import { createPrivateKey, createPublicKey, sign, verify, type KeyObject } from "node:crypto";
 import { TextDecoder } from "node:util";
+import { isPushBranchPattern } from "./push-branches.js";
 import { GitScopeError, isCanonicalGitScopeRepo } from "./repos.js";
 
 export const GIT_SCOPE_TYP = "xyne-git-scope+jwt";
@@ -45,6 +46,8 @@ export interface GitScopeRepo {
   readonly repo: string;
   /** "rw" = fetch and push, "r" = fetch only. */
   readonly access: GitScopeAccess;
+  /** "rw" only: the branches a push may touch. Absent = DEFAULT_PUSH_BRANCHES. See push-branches.ts. */
+  readonly push?: readonly string[];
 }
 
 export interface GitScopePayload {
@@ -111,6 +114,7 @@ const PAYLOAD_KEYS = ["v", "claim", "ns", "tpl", "profile", "iat", "exp", "repos
 const NAME_KEYS = ["claim", "ns", "tpl", "profile"] as const;
 const HEADER_KEYS = ["alg", "typ", "kid"] as const;
 const REPO_KEYS = ["repo", "access"] as const;
+const REPO_KEYS_WITH_PUSH = ["repo", "access", "push"] as const;
 
 const B64URL_RE = /^[A-Za-z0-9_-]+$/;
 const CONTROL_RE = /[\u0000-\u001f\u007f]/;
@@ -189,9 +193,11 @@ function checkPayload(value: unknown): PayloadCheck {
   const seen = new Set<string>();
   for (let i = 0; i < repos.length; i++) {
     const entry: unknown = repos[i];
-    // each entry is exactly { repo, access }
-    if (!isRecord(entry) || !hasExactlyKeys(entry, REPO_KEYS)) return bad(`repos[${i}] must have exactly the members repo, access`);
-    const { repo, access } = entry;
+    // each entry is exactly { repo, access }, or { repo, access, push }
+    if (!isRecord(entry) || !(hasExactlyKeys(entry, REPO_KEYS) || hasExactlyKeys(entry, REPO_KEYS_WITH_PUSH))) {
+      return bad(`repos[${i}] must have exactly the members repo, access, and optionally push`);
+    }
+    const { repo, access, push } = entry;
     // repo in the standard form (see repos.ts)
     if (!isCanonicalGitScopeRepo(repo)) return bad(`repos[${i}].repo is not a canonical host/path`);
     // rw = fetch and push, r = fetch only
@@ -199,7 +205,16 @@ function checkPayload(value: unknown): PayloadCheck {
     // no repo twice
     if (seen.has(repo)) return bad(`repos[${i}].repo is listed twice`);
     seen.add(repo);
-    entries.push({ repo, access });
+    if (!Object.hasOwn(entry, "push")) {
+      entries.push({ repo, access });
+      continue;
+    }
+    // push: which branches, so only where pushing is allowed at all
+    if (access !== "rw") return bad(`repos[${i}].push is only for access "rw"`);
+    if (!Array.isArray(push) || push.length === 0 || !push.every(isPushBranchPattern) || new Set(push).size !== push.length) {
+      return bad(`repos[${i}].push must be one or more branch patterns, none twice`);
+    }
+    entries.push({ repo, access, push: [...push] });
   }
 
   return {
@@ -325,7 +340,7 @@ function lookupKey(keys: GitScopeKeys, kid: string): KeyObject | null {
 }
 
 function freezeScope(payload: GitScopePayload): VerifiedGitScope {
-  const repos = Object.freeze(payload.repos.map((entry) => Object.freeze({ ...entry })));
+  const repos = Object.freeze(payload.repos.map((entry) => Object.freeze(entry.push ? { ...entry, push: Object.freeze([...entry.push]) } : { ...entry })));
   return Object.freeze({ ...payload, repos }) as VerifiedGitScope;
 }
 

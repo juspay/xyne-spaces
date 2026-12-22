@@ -1,11 +1,11 @@
 import type { Transaction } from '@rocicorp/zero';
-import { Schema, updateParentSubTicketsMdFromZero } from '@xyne/shared';
+import { Schema } from '@xyne/shared';
 import { ticketMdTemplate } from '@xyne/spec';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { zql } from '../../queries';
 import { unreadableTransaction } from '../../unreadableTransaction';
 import { BaseMutationSyncHandler } from '../base-handler';
-import { syncTicketRelatives } from '../conversationMd';
+import { composeParentSubTicketsMd, syncTicketRelatives } from '../conversationMd';
 
 type TicketArgs = {
   id?: string;
@@ -15,6 +15,7 @@ type TicketArgs = {
 type TicketPreviousValue = {
   id?: string;
   conversationId?: string;
+  workspaceId?: string;
 } | undefined;
 
 export class TicketsMutationSyncHandler extends BaseMutationSyncHandler {
@@ -40,8 +41,8 @@ export class TicketsMutationSyncHandler extends BaseMutationSyncHandler {
       ticket_md: null,
     });
 
-    if (previous?.id) {
-      await updateParentSubTicketsMdFromZero(tx, zql, previous.id);
+    if (previous?.id && previous.workspaceId) {
+      await composeParentSubTicketsMd(unreadableTransaction(tx, previous.workspaceId), previous.id);
     }
   }
 }
@@ -97,5 +98,5 @@ const updateTicketMd = async (args: unknown, tx: Transaction<Schema>): Promise<v
     });
   }
 
-  await syncTicketRelatives(tx, ticket.id);
+  await syncTicketRelatives(sealedTx, ticket.id);
 };

@@ -31,7 +31,6 @@ import {
   SendPlaneSlant,
   // Disabled (LLM)
   // ListAiGenerated,
-  KeySlant,
 } from '@xyne/icons';
 import { AudioLines, Store } from 'lucide-react';
 
@@ -382,14 +381,6 @@ export const NAVIGATION_ITEMS: NavigationItem[] = [
   // icon: Atom,
   // popout: true,
   // },
-  {
-    path: '/secrets',
-    label: 'Secrets',
-    description: 'Service-to-service credentials, also called the secrets vault',
-    icon: KeySlant,
-    iconSize: 18,
-    popout: true,
-  },
 ];
 
 // Rail items that were folded into a combined screen. A toolbar pin stored on

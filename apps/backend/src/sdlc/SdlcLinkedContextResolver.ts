@@ -43,7 +43,8 @@ export async function resolveAuthorizedSdlcLinkedContext(
         }
         case 'TICKET': {
           const value = await prisma.ticket.findUnique({ where: { id: link.targetId } });
-          return value ? [`Ticket ${value.xyneId} ${value.title}:\n`, value.description] : null;
+          // Title and description are sealed: kept apart as parts.
+          return value ? [`Ticket ${value.xyneId} `, value.title, ':\n', value.description] : null;
         }
         case 'CANVAS': {
           const value = await prisma.canvas.findUnique({ where: { id: link.targetId } });
