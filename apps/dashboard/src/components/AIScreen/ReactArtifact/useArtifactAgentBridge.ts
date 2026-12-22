@@ -19,6 +19,7 @@ import {
   type HostAgentStateMessage,
 } from './artifactData.constants';
 import type { PreviewClientRef } from './useArtifactDataBridge';
+import { pollRunUntilSettled } from './pollRunUntilSettled';
 
 interface AgentBridgeArgs {
   /** Which app this is. Both fields may be absent for a preview that has not
@@ -202,12 +203,40 @@ export function useArtifactAgentBridge({
           if (cancelled) return;
           handleLiveEvent(key, name as LiveKind, data);
         },
-      }).then(() => {
+      }).then(end => {
+        if (cancelled || state.watchClosed || state.watcher !== controller) return;
+        // No live stream for this viewer: the run may still be going, so wait
+        // for its row to settle rather than report a half-written answer.
+        if (end === 'unavailable') {
+          void pollUntilSettled(key, controller);
+          return;
+        }
         // The stream ended without a terminal event (transport died, retries
         // exhausted). Never leave the app spinning — reconcile against the row,
         // which the callback has by now written whatever actually happened to.
-        if (!cancelled && !state.watchClosed) void finalize(key);
+        void finalize(key);
       });
+    }
+
+    /**
+     * Poll the run's row until it leaves pending/running, then finalize. Stops
+     * when the app goes away or another watch takes over the key; gives up into
+     * finalize after the run-recovery horizon so the app never spins forever.
+     */
+    async function pollUntilSettled(key: string, controller: AbortController): Promise<void> {
+      const state = stateFor(key);
+      const runId = state.runId;
+      if (!runId) {
+        void finalize(key);
+        return;
+      }
+      const watching = (): boolean =>
+        !cancelled && state.watcher === controller && !state.watchClosed && state.runId === runId;
+      const outcome = await pollRunUntilSettled({
+        status: async () => (await getArtifactAppAgentRun(runId)).run.status,
+        watching,
+      });
+      if (outcome !== 'stopped') void finalize(key);
     }
 
     function handleLiveEvent(key: string, name: LiveKind, data: Record<string, unknown>): void {

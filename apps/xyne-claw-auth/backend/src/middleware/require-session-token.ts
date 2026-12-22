@@ -1,5 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
 import { verifySessionToken, type SessionTokenPayload } from "../lib/session-tokens.js";
+import { enterAs } from "../acl/principal.js";
+import { runPrincipal } from "../acl/identity.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("require-session-token");
@@ -8,7 +10,7 @@ declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace Express {
     interface Request {
-      session?: { userId: string; sessionId: string; agentSlug?: string; spacesAppId?: string };
+      session?: { userId: string; sessionId: string; agentSlug?: string; spacesAppId?: string; sessionConversationId?: string };
     }
   }
 }
@@ -42,5 +44,5 @@ export function requireSessionToken(req: Request, res: Response, next: NextFunct
     ...(session.aslug ? { agentSlug: session.aslug } : {}),
     ...(session.appid ? { spacesAppId: session.appid } : {}),
   };
-  next();
+  runPrincipal(session).then((p) => enterAs(req, p, next), next);
 }

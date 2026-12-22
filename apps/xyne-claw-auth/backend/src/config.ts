@@ -70,8 +70,9 @@ export const CONFIG = {
    */
   trustedProxyHops: Number(process.env["TRUSTED_PROXY_HOPS"] ?? 1),
   selfUrl: process.env["AUTH_SERVICE_URL"] ?? `http://localhost:${process.env["AUTH_SERVICE_PORT"] ?? 3003}`,
-  // Cluster-internal URL used for service-to-service callbacks (claw → claw-auth)
-  // and self-dispatch (claw-auth → its own /run). Setting this to the in-cluster
+  // Cluster-internal URL used for service-to-service callbacks (claw → claw-auth).
+  // claw-auth never calls it itself: its own callbacks are function calls (lib/run-callbacks.ts).
+  // Setting this to the in-cluster
   // K8s service DNS keeps the high-volume /webhook/progress + /webhook/result
   // traffic off the public ingress (~100k+ progress events/day in prod).
   // Falls back to `selfUrl` so single-node / dev deployments keep working.

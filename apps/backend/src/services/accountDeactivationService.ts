@@ -3,6 +3,7 @@ import { fcmPushService } from '@/services/fcmService';
 import { mtlsCertificateService } from '@/services/mtlsCertificateService';
 import { revokeClawDevices } from '@/services/clawAgentService';
 import { logger } from '@/utils/logger';
+import { sameEmail } from '@/utils/sameEmail';
 import { db } from '@/database/client';
 import { UserStatus } from '@xyne/shared';
 import { userActivationService } from '@/services/userActivationService';
@@ -50,7 +51,7 @@ class AccountDeactivationService {
    */
   async handleDeactivatedEmail(email: string): Promise<UserDeactivationResult[]> {
     const users = await db.user.findMany({
-      where: { email: { equals: email, mode: 'insensitive' } },
+      where: { email: sameEmail(email) },
       select: { id: true, email: true, workspaceId: true },
     });
 
@@ -103,7 +104,15 @@ class AccountDeactivationService {
 
     const steps: Array<{ name: string; run: () => Promise<unknown> }> = [
       // Revoke any mTLS certificates issued to the user (s2s call).
-      { name: 'revokeCertificates', run: () => mtlsCertificateService.revokeUserCertificates(email) },
+      // deactivateUser never throws: a false result must still fail the step.
+      {
+        name: 'revokeCertificates',
+        run: async () => {
+          if (!(await mtlsCertificateService.deactivateUser(email))) {
+            throw new Error('Certificate revocation incomplete');
+          }
+        },
+      },
       // Revoke every session so the user cannot refresh into a new token.
       { name: 'revokeSessions', run: () => this.revokeAuthSessions(userId) },
       // Stop notifications: clear mobile push tokens and browser subscriptions.

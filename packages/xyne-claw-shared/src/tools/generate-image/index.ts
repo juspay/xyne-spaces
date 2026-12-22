@@ -3,55 +3,27 @@
  * Creates images from text prompts and returns them as attachments.
  */
 
-import https from "node:https";
 import type { ToolDefinition, ToolExecutionContext } from "../types.js";
 
 import { createLogger } from "../../logger.js";
+import { publicFetch, serviceFetch } from "../../mcp/outbound.js";
 const log = createLogger("index");
+
+const IMAGE_DOWNLOAD_TIMEOUT_MS = 60_000;
 
 // ─── HTTP helpers ─────────────────────────────────────────────────────────────
 
-/** POST JSON using native https */
-function httpsPost(
-  url: string,
-  body: string,
-  headers: Record<string, string>,
-): Promise<{ status: number; text: string }> {
-  return new Promise((resolve, reject) => {
-    const parsed = new URL(url);
-    const req = https.request(
-      {
-        hostname: parsed.hostname,
-        path: parsed.pathname + parsed.search,
-        method: "POST",
-        headers: { ...headers, "Content-Length": Buffer.byteLength(body) },
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (c: Buffer) => chunks.push(c));
-        res.on("end", () =>
-          resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8") }),
-        );
-      },
-    );
-    req.on("error", reject);
-    req.write(body);
-    req.end();
-  });
-}
-
-function fetchBuffer(url: string): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    https.get(url, (res) => {
-      if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        fetchBuffer(res.headers.location).then(resolve, reject);
-        return;
-      }
-      const chunks: Buffer[] = [];
-      res.on("data", (c: Buffer) => chunks.push(c));
-      res.on("end", () => resolve(Buffer.concat(chunks)));
-    }).on("error", reject);
-  });
+/**
+ * Download the image the endpoint named. Its answer picks this URL, so it must be public https,
+ * unless it is on the configured endpoint itself.
+ */
+async function fetchImage(url: string, endpoint: string): Promise<Buffer> {
+  const init = { signal: AbortSignal.timeout(IMAGE_DOWNLOAD_TIMEOUT_MS) };
+  const res = new URL(url).origin === new URL(endpoint).origin
+    ? await serviceFetch(endpoint, url, init)
+    : await publicFetch(url, init);
+  if (!res.ok) throw new Error(`Image download failed: ${res.status}`);
+  return Buffer.from(await res.arrayBuffer());
 }
 
 // ─── Config schema ────────────────────────────────────────────────────────────
@@ -151,20 +123,21 @@ export const generateImageTool: ToolDefinition = {
 
     try {
       // Call image generation API
-      const imgRes = await httpsPost(
-        imageEndpoint,
-        JSON.stringify({ model: imageModel, prompt, height, width }),
-        {
+      const imgRes = await serviceFetch(imageEndpoint, imageEndpoint, {
+        method: "POST",
+        headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${apiKey}`,
         },
-      );
+        body: JSON.stringify({ model: imageModel, prompt, height, width }),
+      });
+      const imgText = await imgRes.text();
 
       if (imgRes.status < 200 || imgRes.status >= 300) {
-        throw new Error(`Image generation failed: ${imgRes.status} — ${imgRes.text.slice(0, 300)}`);
+        throw new Error(`Image generation failed: ${imgRes.status} — ${imgText.slice(0, 300)}`);
       }
 
-      const imgData = JSON.parse(imgRes.text) as {
+      const imgData = JSON.parse(imgText) as {
         data?: Array<{ b64_json?: string; url?: string }>;
       };
 
@@ -187,7 +160,7 @@ export const generateImageTool: ToolDefinition = {
           mimeType = "image/webp";
           ext = "webp";
         }
-        imageBuffer = await fetchBuffer(item.url);
+        imageBuffer = await fetchImage(item.url, imageEndpoint);
       } else {
         throw new Error("Response contained neither b64_json nor url");
       }

@@ -152,7 +152,6 @@ kubectl -n xyne-apps logs <pod> --previous --tail=50   # why the last container 
 | A sandbox has AWS credentials | it runs as a ServiceAccount with a cloud role | sandboxes run as `xyne-sandbox`; delete sandboxes created before that |
 | No sandbox template or warm pool exists | `template.image` resolves empty (no `image_tag`) | set `image_tag`, or `template.image` |
 | The sandbox node never joins (AWS) | not a `.metal` type, or not offered in the zones | the doctor checks; pick another `.metal` type |
-| `/claw-preview/…` shows the dashboard | the preview route is missing | it exists when both the sandbox addon and `xyne-claw` are on |
 
 ## Memory (Hindsight)
 

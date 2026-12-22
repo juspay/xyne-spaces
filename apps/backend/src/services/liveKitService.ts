@@ -6,6 +6,7 @@ import {
   TwirpError,
   type ParticipantInfo,
 } from 'livekit-server-sdk';
+import { createLiveKitClient } from './livekitGateway';
 import { isHumanParticipant, isTranscriptionAgentParticipant, isVoiceAgentIdentity } from './livekitParticipants';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
@@ -76,6 +77,8 @@ const redispatchCooldownKey = (roomName: string) => `livekit:agent-redispatch:co
 
 /** A dispatched agent claims its call session within seconds; the record only has to outlive that. */
 const AGENT_DISPATCH_RECORD_TTL_SECONDS = 60 * 60;
+/** The split pipeline's call agent (apps/call-agent-backend): its dispatches never get it a call key. */
+const KEYLESS_TRANSCRIPTION_AGENT = 'xyne-transcriber';
 
 /** How long after createDispatch we check whether any worker actually claimed the job. */
 const DISPATCH_CLAIM_CHECK_DELAY_MS = 9 * 1000;
@@ -196,18 +199,10 @@ export class LiveKitService {
     this.clientUrl = config.livekit.clientUrl;
 
     // Initialize room service client
-    this.roomService = new RoomServiceClient(
-      this.livekitUrl,
-      this.apiKey,
-      this.apiSecret,
-    );
+    this.roomService = createLiveKitClient(RoomServiceClient);
 
     // Explicit agent dispatch client (routes the transcription agent into rooms)
-    this.agentDispatch = new AgentDispatchClient(
-      this.livekitUrl,
-      this.apiKey,
-      this.apiSecret,
-    );
+    this.agentDispatch = createLiveKitClient(AgentDispatchClient);
 
     logger.info('LiveKit Service initialized', {
       serverUrl: this.serverUrl,
@@ -383,7 +378,7 @@ export class LiveKitService {
       logger.info(`[${roomName}] transcription_agent_dispatched | dispatch_id=${dispatch.id}, agent=${agentName}`);
       // The agent's /session call must name a dispatch recorded here; LiveKit can't invent one.
       // An unrecorded dispatch would be refused forever, so it counts as a failed dispatch.
-      if (!(await this.recordDispatch(roomName, dispatch.id))) {
+      if (!(await this.recordDispatch(roomName, dispatch.id, agentName === KEYLESS_TRANSCRIPTION_AGENT ? 'media' : 'transcription'))) {
         await this.agentDispatch.deleteDispatch(dispatch.id, roomName).catch(() => undefined);
         return null;
       }

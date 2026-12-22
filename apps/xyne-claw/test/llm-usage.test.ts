@@ -122,6 +122,14 @@ describe("usage scope sources", () => {
     const [e] = await drain();
     expect(e).toMatchObject({ runId: "run-q", userId: "u-q", agentSlug: "bot", conversationId: "c-q", ticketId: "T-1", purpose: "video" });
   });
+
+  it("carries the proof claw-auth attributes by: the signed scope it sent, else the run's token", async () => {
+    expect(await scopeOf({ "x-usage-user-id": "me", "x-usage-scope": "us1.signed" }, {})).toMatchObject({ proof: "us1.signed" });
+    expect(await scopeOf({}, { userId: "u9" })).not.toHaveProperty("proof");
+    await executeRunFromPayload({ sessionId: "run-p", sessionToken: "run-p-token", userId: "u-p" });
+    const [e] = await drain();
+    expect(e).toMatchObject({ runId: "run-p", proof: "run-p-token" });
+  });
 });
 
 describe("recordChatCompletion", () => {

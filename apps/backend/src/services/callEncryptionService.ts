@@ -266,6 +266,17 @@ class CallEncryptionService {
     return keyVersion === undefined ? undefined : this.credentials(call, keyVersion, { meetBotKeyVersion });
   }
 
+  /**
+   * Whether the encryption service keys this call, settling it as a first join does. Only then can
+   * it open the call for the split transcription pipeline: it does not know keys the backend derives.
+   */
+  async isServiceKeyedForJoin(
+    call: KeyedCall,
+    pinKeyVersion: (callId: string, keyVersion: number) => Promise<number | null>,
+  ): Promise<boolean> {
+    return (await this.keyVersionForJoin(call, pinKeyVersion)) === SERVICE_KEY_VERSION;
+  }
+
   private async keyVersionForJoin(
     call: KeyedCall,
     pinKeyVersion: (callId: string, keyVersion: number) => Promise<number | null>,

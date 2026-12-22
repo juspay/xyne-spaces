@@ -89,7 +89,7 @@ async function buildItem(deps: BuildDeps, item: BuildItem): Promise<IndexItemRes
  * its key the orchestrator would fail every document, so it refuses to start instead.
  */
 function assertEncryptionConfig(): void {
-  if (!config.enc.apiClientEncryptionEnabled) {
+  if (!config.enc.enableDbEncryption) {
     return;
   }
   if (!config.vespa.gatewayUrl) {

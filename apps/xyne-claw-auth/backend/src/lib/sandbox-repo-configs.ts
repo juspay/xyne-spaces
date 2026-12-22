@@ -7,6 +7,8 @@ import {
   gitScopeReposForProfile,
   repoAddressProblem,
   templateRuleProblem,
+  isPushBranchPattern,
+  PUSH_BRANCH_PATTERN_HELP,
   type RepoConfigMap,
   type RepoConfigOverride,
   type RepoSetupConfig,
@@ -51,6 +53,9 @@ const setupStepSchema = z.discriminatedUnion("type", [
   }),
 ]);
 
+/** Branches a sandbox may push, by repo (host/path); left out = claw/* only (xyne-claw-shared git-scope/push-branches.ts). */
+const pushBranchesSchema = z.record(z.string(), z.array(z.string().refine(isPushBranchPattern, `must be ${PUSH_BRANCH_PATTERN_HELP}`)).min(1));
+
 const auxRepoSchema = z.looseObject({
   name: z.string().min(1),
   url: z.string().min(1),
@@ -63,6 +68,7 @@ export const repoSetupConfigSchema = z.looseObject({
   name: z.string().min(1),
   description: z.string(),
   repoUrl: z.string().min(1).optional(),
+  pushBranches: pushBranchesSchema.optional(),
   defaultBranch: z.string(),
   cloneDepth: z.number().int().nonnegative().optional(),
   cloneTimeoutMs: positiveMs.optional(),

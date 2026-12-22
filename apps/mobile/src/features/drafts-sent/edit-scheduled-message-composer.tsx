@@ -1,6 +1,6 @@
 import { format } from 'date-fns';
 import { Clock } from 'lucide-react-native';
-import { useCallback, useEffect, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
 import { Alert, Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
 import { KeyboardStickyView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -26,6 +26,75 @@ type EditScheduledMessageComposerProps = {
   onOpenChange: (open: boolean) => void;
 };
 
+/** How an edit went, for the editor to say in its own way. */
+export type ScheduledEditFeedback = {
+  saved: () => void;
+  /** Nothing left to send: the message stays as it was. */
+  empty: () => void;
+  failed: (message: string) => void;
+};
+
+/**
+ * Saving an edited scheduled message, for either editor: the message the
+ * composer edits, and its Send. `feedback` should be stable.
+ */
+export function useScheduledMessageEdit(
+  row: DelayedMessageRow | null,
+  feedback: ScheduledEditFeedback,
+): { editingMessage: ChatInputEditingMessage | null; handleSend: ChatInputSendHandler } {
+  const zero = useZero();
+
+  const handleSend = useCallback<ChatInputSendHandler>(
+    async (payload, restore) => {
+      if (!row) {
+        restore();
+        return;
+      }
+
+      const content = buildComposerContentForSend(payload.text, payload.html);
+      if (!content) {
+        feedback.empty();
+        restore();
+        return;
+      }
+
+      try {
+        const result = await zero.mutate(
+          mutators.delayedMessages.edit({
+            id: row.id,
+            content: content.trim(),
+            updatedAt: row.updatedAt,
+          }),
+        ).client;
+        if (result.type === 'error') throw new Error(result.error.message);
+        feedback.saved();
+      } catch (error: unknown) {
+        restore();
+        feedback.failed(error instanceof Error ? error.message : 'Please try again.');
+      }
+    },
+    [feedback, row, zero],
+  );
+
+  // Built once per edit target: the composer starts a fresh edit session (and remounts) whenever
+  // this object's identity changes, which would drop what the user has typed so far.
+  const rowId = row?.id;
+  const rowConversationId = row?.conversationId;
+  const rowChannelId = row?.channelId;
+  const rowContent = row?.content;
+  const editingMessage = useMemo((): ChatInputEditingMessage | null => {
+    if (rowId === undefined || rowChannelId === undefined || rowContent === undefined) return null;
+    return {
+      messageId: rowId,
+      conversationId: rowConversationId ?? rowChannelId,
+      channelId: rowChannelId,
+      content: rowContent,
+    };
+  }, [rowChannelId, rowContent, rowConversationId, rowId]);
+
+  return { editingMessage, handleSend };
+}
+
 /**
  * Edit a scheduled message with the same ConversationInput dock used in chat.
  */
@@ -34,7 +103,6 @@ export function EditScheduledMessageComposer({
   row,
   onOpenChange,
 }: EditScheduledMessageComposerProps): ReactElement | null {
-  const zero = useZero();
   const insets = useSafeAreaInsets();
   const stickyOffset = getChatKeyboardStickyOffset(insets.bottom);
   const foreground = useCSSVariable('--color-foreground') as string;
@@ -56,52 +124,23 @@ export function EditScheduledMessageComposer({
     onOpenChange(false);
   }, [onOpenChange]);
 
-  const handleSend = useCallback<ChatInputSendHandler>(
-    async (payload, restore) => {
-      if (!activeRow) {
-        restore();
-        return;
-      }
-
-      const content = buildComposerContentForSend(payload.text, payload.html);
-      if (!content) {
-        Alert.alert('Nothing to save', 'Add a message before updating.');
-        restore();
-        return;
-      }
-
-      try {
-        const result = await zero.mutate(
-          mutators.delayedMessages.edit({
-            id: activeRow.id,
-            content: content.trim(),
-            updatedAt: activeRow.updatedAt,
-          }),
-        ).client;
-        if (result.type === 'error') throw new Error(result.error.message);
+  const feedback = useMemo(
+    (): ScheduledEditFeedback => ({
+      saved: (): void => {
         void haptics.success();
         showMessageToast('Scheduled message updated', 'success');
         close();
-      } catch (error: unknown) {
-        restore();
-        Alert.alert(
-          'Could not update',
-          error instanceof Error ? error.message : 'Please try again.',
-        );
-      }
-    },
-    [activeRow, close, zero],
+      },
+      empty: () => Alert.alert('Nothing to save', 'Add a message before updating.'),
+      failed: message => Alert.alert('Could not update', message),
+    }),
+    [close],
   );
+  const { editingMessage, handleSend } = useScheduledMessageEdit(activeRow, feedback);
 
   if (!isOpen || !activeRow) return null;
 
   const scheduledLabel = format(activeRow.scheduledFor, 'MMM d, yyyy h:mm a');
-  const editingMessage: ChatInputEditingMessage = {
-    messageId: activeRow.id,
-    conversationId: activeRow.conversationId ?? activeRow.channelId,
-    channelId: activeRow.channelId,
-    content: activeRow.content,
-  };
 
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents='box-none'>
@@ -138,7 +177,7 @@ export function EditScheduledMessageComposer({
             editingMessage={editingMessage}
             onCancelEdit={close}
             onSend={handleSend}
-            placeholder='Edit scheduled message…'
+            editPlaceholder='Edit scheduled message…'
             includeBottomSafeArea
           />
         </View>

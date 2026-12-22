@@ -1,7 +1,7 @@
 import { ActivityType, FormFieldType } from '@xyne/shared';
 import { UnreadableString } from '@xyne/spec';
 
-jest.mock('@/config/env', () => ({ config: { enc: { apiClientEncryptionEnabled: false }, otel: { serviceName: 'test' } } }));
+jest.mock('@/config/env', () => ({ config: { enc: { enableDbEncryption: false }, otel: { serviceName: 'test' } } }));
 jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() } }));
 jest.mock('@/services/encryption/provider', () => ({ getEncryptionProvider: jest.fn() }));
 const create = jest.fn();

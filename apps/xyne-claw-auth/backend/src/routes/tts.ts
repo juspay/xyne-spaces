@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { synthesizeSpeech, TtsServiceError } from "../lib/azure-tts.js";
+import { guard } from "../acl/guard.js";
 
 const MAX_TEXT_LENGTH = 2_000;
 
@@ -10,7 +11,7 @@ interface TtsBody {
   voice?: unknown;
 }
 
-ttsRouter.post("/", async (req: Request, res: Response) => {
+ttsRouter.post("/", guard({ who: ["service:xyne-spaces", "service:xyne-claw"] }), async (req: Request, res: Response) => {
   const body = req.body as TtsBody;
   if (
     typeof body.text !== "string" ||

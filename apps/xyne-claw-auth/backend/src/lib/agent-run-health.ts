@@ -1,4 +1,6 @@
 import { prisma } from "../db.js";
+import { currentPrincipal } from "../acl/principal.js";
+import { openChildren } from "../acl/policies/agent-run.js";
 import { withoutRunText } from "./metric-sessions.js";
 import { redisService } from "../redis.js";
 
@@ -87,7 +89,7 @@ export function runSource(run: { sessionId: string; parentSessionId: string | nu
     case "reflex":
     case "heartbeat":
     case "awakening":
-    // Answering without a mention: unattended like a wake, not a person's request.
+    // Answering without a mention: unattended, not a person's request.
     case "proactivity":
       return "awakening";
     default:
@@ -326,6 +328,10 @@ export async function agentRunHealth(agentSlug: string, orgId: string, windowDay
 export async function agentRunDetail(agentSlug: string, orgId: string, sessionId: string, viewer: ReadonlySet<string>): Promise<AgentRunDetail | null> {
   const run = await prisma.agentRun.findUnique({ where: { sessionId } });
   if (!run || run.agentSlug !== agentSlug || run.orgId !== orgId) return null;
+  // The runs it delegated to are part of it, whichever agent ran them: their metadata opens
+  // (text stays its own person's, below).
+  const p = currentPrincipal();
+  if (p) openChildren(p, sessionId);
   const [requester, children, inflight] = await Promise.all([
     prisma.user.findUnique({ where: { id: run.userId }, select: { id: true, name: true, email: true } }),
     prisma.agentRun.findMany({

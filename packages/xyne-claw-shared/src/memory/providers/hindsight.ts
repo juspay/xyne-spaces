@@ -34,6 +34,7 @@ import type {
 } from "../types.js";
 
 import { createLogger } from "../../logger.js";
+import { serviceFetch } from "../../mcp/outbound.js";
 const log = createLogger("hindsight");
 
 export interface HindsightProviderConfig {
@@ -166,7 +167,7 @@ export class HindsightProvider implements MemoryProvider {
     try {
       // NOTE: 0.6.2 answers 405 to GET /banks/:id, so the exists-probe always
       // falls through to create-or-409 — harmless, kept for newer versions.
-      const res = await fetch(`${this.baseUrl}/v1/${this.tenant}/banks/${bankId}`, {
+      const res = await serviceFetch(this.baseUrl, `${this.baseUrl}/v1/${this.tenant}/banks/${bankId}`, {
         method: "GET",
         headers: this.headers,
         signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS.ensure),
@@ -182,14 +183,14 @@ export class HindsightProvider implements MemoryProvider {
       // the fallback a 405 skips applyBankTuning entirely and the bank runs on
       // defaults, which is how banks end up unconfigured despite a clean boot.
       const mission = opts.mission ?? `Memory bank ${bankId}`;
-      let createRes = await fetch(`${this.baseUrl}/v1/${this.tenant}/banks/${bankId}`, {
+      let createRes = await serviceFetch(this.baseUrl, `${this.baseUrl}/v1/${this.tenant}/banks/${bankId}`, {
         method: "PUT",
         headers: this.headers,
         body: JSON.stringify({ mission }),
         signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS.ensure),
       });
       if (createRes.status === 405) {
-        createRes = await fetch(`${this.baseUrl}/v1/${this.tenant}/banks`, {
+        createRes = await serviceFetch(this.baseUrl, `${this.baseUrl}/v1/${this.tenant}/banks`, {
           method: "POST",
           headers: this.headers,
           body: JSON.stringify({ id: bankId, mission }),
@@ -255,7 +256,7 @@ export class HindsightProvider implements MemoryProvider {
     const desired = this.desiredTuning(opts);
     try {
       for (let attempt = 1; attempt <= 3; attempt++) {
-        await fetch(this.bankPath(bankId, "/config"), {
+        await serviceFetch(this.baseUrl, this.bankPath(bankId, "/config"), {
           method: "PATCH",
           headers: this.headers,
           body: JSON.stringify({ updates: desired }),
@@ -269,7 +270,7 @@ export class HindsightProvider implements MemoryProvider {
         // row into existence; the throwaway content extracts to nothing useful
         // and is tagged for later cleanup.
         if (attempt === 1) {
-          await fetch(this.bankPath(bankId, "/memories"), {
+          await serviceFetch(this.baseUrl, this.bankPath(bankId, "/memories"), {
             method: "POST",
             headers: this.headers,
             body: JSON.stringify({
@@ -293,7 +294,7 @@ export class HindsightProvider implements MemoryProvider {
    *  assuming the tuning stuck. */
   async getBankConfig(bankId: string): Promise<{ config: Record<string, unknown>; overrides: Record<string, unknown> }> {
     if (!this.enabled) return { config: {}, overrides: {} };
-    const res = await fetch(this.bankPath(bankId, "/config"), {
+    const res = await serviceFetch(this.baseUrl, this.bankPath(bankId, "/config"), {
       method: "GET",
       headers: this.headers,
       signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS.ensure),
@@ -305,7 +306,7 @@ export class HindsightProvider implements MemoryProvider {
 
   private async tuningPersisted(bankId: string, desired: Record<string, unknown>): Promise<boolean> {
     try {
-      const res = await fetch(this.bankPath(bankId, "/config"), {
+      const res = await serviceFetch(this.baseUrl, this.bankPath(bankId, "/config"), {
         method: "GET",
         headers: this.headers,
         signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS.ensure),
@@ -346,7 +347,7 @@ export class HindsightProvider implements MemoryProvider {
     };
 
     // Hindsight's retain endpoint is POST /memories (not /memories/retain).
-    const res = await fetch(this.bankPath(bankId, "/memories"), {
+    const res = await serviceFetch(this.baseUrl, this.bankPath(bankId, "/memories"), {
       method: "POST",
       headers: this.headers,
       body: JSON.stringify(body),
@@ -385,7 +386,7 @@ export class HindsightProvider implements MemoryProvider {
       ...(opts.queryTimestamp ? { query_timestamp: opts.queryTimestamp } : {}),
     };
 
-    const res = await fetch(this.bankPath(bankId, "/memories/recall"), {
+    const res = await serviceFetch(this.baseUrl, this.bankPath(bankId, "/memories/recall"), {
       method: "POST",
       headers: this.headers,
       body: JSON.stringify(body),
@@ -432,7 +433,7 @@ export class HindsightProvider implements MemoryProvider {
     params.set("limit", String(hasTagFilter ? Math.max(requestedLimit * 10, 200) : requestedLimit));
 
     const path = `/memories/list?${params.toString()}`;
-    const res = await fetch(this.bankPath(bankId, path), {
+    const res = await serviceFetch(this.baseUrl, this.bankPath(bankId, path), {
       method: "GET",
       headers: this.headers,
       signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS.list),
@@ -470,7 +471,7 @@ export class HindsightProvider implements MemoryProvider {
 
   async getMemory(bankId: string, memoryId: string): Promise<Memory | null> {
     if (!this.enabled) return null;
-    const res = await fetch(this.bankPath(bankId, `/memories/${memoryId}`), {
+    const res = await serviceFetch(this.baseUrl, this.bankPath(bankId, `/memories/${memoryId}`), {
       method: "GET",
       headers: this.headers,
       signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS.list),
@@ -492,7 +493,7 @@ export class HindsightProvider implements MemoryProvider {
     // memory to state=invalidated, which soft-retires it (excluded from recall).
     // We also filter invalidated out of listMemories, so from the app's POV it
     // is gone. 404 → already gone (idempotent).
-    const res = await fetch(this.bankPath(bankId, `/memories/${memoryId}`), {
+    const res = await serviceFetch(this.baseUrl, this.bankPath(bankId, `/memories/${memoryId}`), {
       method: "PATCH",
       headers: this.headers,
       body: JSON.stringify({ state: "invalidated", reason: "Deleted by user" }),
@@ -558,7 +559,8 @@ export class HindsightProvider implements MemoryProvider {
     const PAGE = 500;
     const ids: string[] = [];
     for (let offset = 0; ; offset += PAGE) {
-      const res = await fetch(
+      const res = await serviceFetch(
+        this.baseUrl,
         this.bankPath(bankId, `/memories/list?limit=${PAGE}&offset=${offset}`),
         { method: "GET", headers: this.headers, signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS.list) },
       );
@@ -599,7 +601,7 @@ export class HindsightProvider implements MemoryProvider {
    */
   async getEntityGraph(bankId: string): Promise<EntityGraph> {
     if (!this.enabled) return { nodes: [], edges: [] };
-    const res = await fetch(this.bankPath(bankId, "/entities/graph"), {
+    const res = await serviceFetch(this.baseUrl, this.bankPath(bankId, "/entities/graph"), {
       method: "GET",
       headers: this.headers,
       signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS.list),
@@ -662,7 +664,8 @@ export class HindsightProvider implements MemoryProvider {
    */
   async getMemoryHistory(bankId: string, memoryId: string): Promise<MemoryHistoryEntry[]> {
     if (!this.enabled) return [];
-    const res = await fetch(
+    const res = await serviceFetch(
+      this.baseUrl,
       this.bankPath(bankId, `/memories/${encodeURIComponent(memoryId)}/history`),
       { method: "GET", headers: this.headers, signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS.list) },
     );
@@ -708,7 +711,7 @@ export class HindsightProvider implements MemoryProvider {
     opts?: { observationScopes?: string[][] },
   ): Promise<{ operationId: string; deduplicated: boolean }> {
     if (!this.enabled) return { operationId: "", deduplicated: false };
-    const res = await fetch(this.bankPath(bankId, "/consolidate"), {
+    const res = await serviceFetch(this.baseUrl, this.bankPath(bankId, "/consolidate"), {
       method: "POST",
       headers: this.headers,
       body: JSON.stringify(
@@ -733,7 +736,7 @@ export class HindsightProvider implements MemoryProvider {
     for (const t of opts?.tags ?? []) params.append("tags", t);
     if (opts?.tags?.length) params.set("tags_match", "all_strict");
     params.set("limit", String(opts?.limit ?? 2000));
-    const res = await fetch(this.bankPath(bankId, `/graph?${params.toString()}`), {
+    const res = await serviceFetch(this.baseUrl, this.bankPath(bankId, `/graph?${params.toString()}`), {
       method: "GET",
       headers: this.headers,
       signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS.list),
@@ -795,7 +798,7 @@ export class HindsightProvider implements MemoryProvider {
 
   async reflect(bankId: string, query: string): Promise<ReflectResult> {
     if (!this.enabled) return { text: "" };
-    const res = await fetch(this.bankPath(bankId, "/reflect"), {
+    const res = await serviceFetch(this.baseUrl, this.bankPath(bankId, "/reflect"), {
       method: "POST",
       headers: this.headers,
       body: JSON.stringify({ query }),

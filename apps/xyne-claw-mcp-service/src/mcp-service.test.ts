@@ -11,6 +11,9 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 // Spaces rounds are stubbed per test; everything else in the module is real.
+// Servers start directly here: this host has no bubblewrap (child-sandbox.test.ts covers it).
+vi.mock("./child-sandbox.js", () => ({ sandboxed: (command: string, args: string[]) => ({ command, args }) }));
+
 vi.mock("xyne-claw-shared/mcp/spaces-tools/servers", async (importOriginal) => {
   const real = await importOriginal<typeof import("xyne-claw-shared/mcp/spaces-tools/servers")>();
   return { ...real, callSpacesTool: vi.fn(real.callSpacesTool) };
@@ -251,6 +254,65 @@ describe("xyne-claw-mcp service", () => {
     expect(status).toBe(200);
     const result = json["result"] as { content: string };
     expect(JSON.parse(result.content)).toMatchObject({ text: "hello", token: "issued", leaked: [] });
+  });
+
+  it("never lets claw-auth reach a session the data plane started, whatever key and fingerprint it names", async () => {
+    const dp = { iss: "xyne-claw-data-plane", kid: "dp-1" };
+    const d = MCP_SERVICE_PATHS.dispatch;
+    const asDataPlane = async () => {
+      const body = JSON.stringify(dispatchBody("u30:echo", "victim", { text: "dp" }));
+      const { status, json } = await rawPostJson(d, body, signedBy(dp, ENC_PRIVATE_PEM, d, body));
+      expect(status).toBe(200);
+      return JSON.parse((json["result"] as { content: string }).content) as Record<string, unknown>;
+    };
+    const theirs = await asDataPlane();
+    expect(theirs["token"]).toBe("victim");
+    // claw-auth names the same key, with an empty fingerprint ("empty matched any session" before)
+    const executor = mcpExecutor();
+    for (const fingerprint of ["", "tok:victim"]) {
+      const mine = text(await executor.callTool({ ...req("u30:echo", "mine"), session: { key: "u30:echo", serverType: "echo", fingerprint } }));
+      expect(mine["token"]).toBe("mine");
+      expect(mine["pid"]).not.toBe(theirs["pid"]);
+    }
+    // and the data plane's session is still the one it started
+    expect((await asDataPlane())["pid"]).toBe(theirs["pid"]);
+  });
+
+  it("reuses a session only for the same credentials, whatever key and fingerprint a dispatch names", async () => {
+    const dp = { iss: "xyne-claw-data-plane", kid: "dp-1" };
+    const d = MCP_SERVICE_PATHS.dispatch;
+    const asDataPlane = async (token: string) => {
+      // claw-auth writes the dispatch: the same key and fingerprint for two people's credentials
+      const body = JSON.stringify({ ...dispatchBody("u31:echo", "same", { text: token }), connector: { serverType: "echo", credentials: { opened: { token } } } });
+      const { status, json } = await rawPostJson(d, body, signedBy(dp, ENC_PRIVATE_PEM, d, body));
+      expect(status).toBe(200);
+      return JSON.parse((json["result"] as { content: string }).content) as Record<string, unknown>;
+    };
+    const b = await asDataPlane("person-b");
+    const a = await asDataPlane("person-a");
+    expect(a["token"]).toBe("person-a");
+    expect(a["pid"]).not.toBe(b["pid"]);
+    // the same for claw-auth's own: an empty fingerprint with another token is another session
+    const executor = mcpExecutor();
+    const one = text(await executor.callTool({ ...req("u32:echo", "one"), session: { key: "u32:echo", serverType: "echo", fingerprint: "" } }));
+    const two = text(await executor.callTool({ ...req("u32:echo", "two"), session: { key: "u32:echo", serverType: "echo", fingerprint: "" } }));
+    expect([one["token"], two["token"]]).toEqual(["one", "two"]);
+    expect(two["pid"]).not.toBe(one["pid"]);
+    const again = text(await executor.callTool({ ...req("u32:echo", "two"), session: { key: "u32:echo", serverType: "echo", fingerprint: "" } }));
+    expect(again["pid"]).toBe(two["pid"]);
+  });
+
+  it("evicts the sessions of every caller under a key", async () => {
+    const dp = { iss: "xyne-claw-data-plane", kid: "dp-1" };
+    const d = MCP_SERVICE_PATHS.dispatch;
+    const body = JSON.stringify(dispatchBody("u33:echo:ws:w1", "stored", {}));
+    const dataPlanePid = async () => JSON.parse(((await rawPostJson(d, body, signedBy(dp, ENC_PRIVATE_PEM, d, body))).json["result"] as { content: string }).content)["pid"];
+    const executor = mcpExecutor();
+    const before = [await dataPlanePid(), text(await executor.callTool(req("u33:echo:ws:w1", "issued")))["pid"]];
+    await executor.evict({ scopedKeys: ["u33:echo"] });
+    const after = [await dataPlanePid(), text(await executor.callTool(req("u33:echo:ws:w1", "issued")))["pid"]];
+    expect(after[0]).not.toBe(before[0]);
+    expect(after[1]).not.toBe(before[1]);
   });
 
   it("lists a connection's tools for the data plane", async () => {

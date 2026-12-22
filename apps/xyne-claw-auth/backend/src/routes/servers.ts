@@ -21,6 +21,9 @@ import type { CredentialField } from "../mcp/types.js";
 import { getCredentialFieldsByServerType } from "../mcp/connector-definitions.js";
 import { getOrgId, getRequesterId, isOrgAdmin } from "../middleware/agent-acl.js";
 import { writeAuditLog } from "../lib/audit.js";
+import { guard } from "../acl/guard.js";
+import * as org from "../acl/policies/org.js";
+import * as connector from "../acl/policies/connector.js";
 import { assertSafeOutboundUrl } from "../lib/safe-fetch.js";
 import { isOAuthConnector } from "./oauth-token.js";
 import { isBuiltInConnector, isVisibleInOrg } from "../lib/connector-visibility.js";
@@ -115,12 +118,12 @@ async function customInOrg(id: string, orgId: string): Promise<ServerWithCustom 
   return server as ServerWithCustom & { custom: NonNullable<ServerWithCustom["custom"]> };
 }
 
-router.get("/credential-fields", asyncHandler(async (req: Request, res: Response) => {
+router.get("/credential-fields", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
   const data: Record<string, readonly CredentialField[]> = await getCredentialFieldsByServerType(getOrgId(req) ?? null);
   ok(res, data);
 }));
 
-router.get("/", asyncHandler(async (req: Request, res: Response) => {
+router.get("/", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
   const orgId = getOrgId(req) ?? null;
   const requesterId = getRequesterId(req);
   const servers = await prisma.mcpServer.findMany({ include: { custom: true }, orderBy: { name: "asc" } });
@@ -133,7 +136,7 @@ router.get("/", asyncHandler(async (req: Request, res: Response) => {
   ok(res, listed.map(catalogRow));
 }));
 
-router.post("/", asyncHandler(async (req: Request, res: Response) => {
+router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
   const { requesterId, orgId } = requesterInOrg(req);
   const { name, type, url, description, transport, credentialForm, launchConfigTemplate, httpConfigTemplate, healthcheckSpec, writeToolPolicy } = req.body as {
     name?: string;
@@ -227,10 +230,9 @@ router.post("/", asyncHandler(async (req: Request, res: Response) => {
   res.status(201).json({ success: true, data: catalogRow(server) });
 }));
 
-router.post("/:id/request-publish", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+router.post("/:id/request-publish", guard({ who: ["user"], params: { id: connector.customOwn } }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const { requesterId, orgId } = requesterInOrg(req);
   const server = await customInOrg(req.params.id, orgId);
-  if (server.custom.ownerUserId !== requesterId) throw forbidden("Only the connector's author can ask for review");
   if (server.custom.status !== "rejected") throw badRequest(`Connector is ${server.custom.status}`);
   const updated = await prisma.mcpServer.update({
     where: { id: server.id },
@@ -246,7 +248,7 @@ router.post("/:id/request-publish", asyncHandler(async (req: Request<{ id: strin
   ok(res, catalogRow(updated));
 }));
 
-router.get("/publish-requests", asyncHandler(async (req: Request, res: Response) => {
+router.get("/publish-requests", guard({ who: ["user"], check: org.admin }), asyncHandler(async (req: Request, res: Response) => {
   const { requesterId, orgId } = requesterInOrg(req);
   if (!(await isOrgAdmin(requesterId, orgId))) throw forbidden("Organization admin required");
   const servers = await prisma.mcpServer.findMany({
@@ -266,7 +268,7 @@ async function reviewable(req: Request<{ id: string }>) {
   return { requesterId, orgId, server };
 }
 
-router.post("/publish-requests/:id/approve", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+router.post("/publish-requests/:id/approve", guard({ who: ["user"], params: { id: connector.custom }, check: org.admin }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const { requesterId, orgId, server } = await reviewable(req);
   // The URLs it will reach must be public https (templated ones are checked by the MCP service
   // when it connects).
@@ -303,7 +305,7 @@ router.post("/publish-requests/:id/approve", asyncHandler(async (req: Request<{ 
   ok(res, catalogRow(updated));
 }));
 
-router.post("/publish-requests/:id/reject", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+router.post("/publish-requests/:id/reject", guard({ who: ["user"], params: { id: connector.custom }, check: org.admin }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const { requesterId, orgId, server } = await reviewable(req);
   const { note } = req.body as { note?: string };
   const updated = await prisma.mcpServer.update({
@@ -320,12 +322,9 @@ router.post("/publish-requests/:id/reject", asyncHandler(async (req: Request<{ i
   ok(res, catalogRow(updated));
 }));
 
-router.delete("/:id", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+router.delete("/:id", guard({ who: ["user"], params: { id: connector.customEdit } }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const { requesterId, orgId } = requesterInOrg(req);
   const server = await customInOrg(req.params.id, orgId);
-  if (server.custom.ownerUserId !== requesterId && !(await isOrgAdmin(requesterId, orgId))) {
-    throw forbidden("Only the connector's author or an org admin can delete it");
-  }
   await prisma.mcpServer.delete({ where: { id: server.id } });
   // The definition as it was, so a deleted connector can be restored from the audit log.
   await writeAuditLog({

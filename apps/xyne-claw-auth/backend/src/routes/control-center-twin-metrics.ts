@@ -22,6 +22,8 @@ import { Router, type Request, type Response } from "express";
 import { asyncHandler, ok } from "../lib/http.js";
 import { prisma } from "../db.js";
 import { requireOrgAdmin } from "../middleware/agent-acl.js";
+import { guard } from "../acl/guard.js";
+import * as twin from "../acl/policies/digital-twin.js";
 import { getAdminOrgScope, type AdminOrgScope } from "../lib/admin-org-scope.js";
 import {
   computeReplyAgg,
@@ -76,7 +78,8 @@ function twinMetricsResponse(scope: AdminOrgScope, userCount: number, win: Retur
   };
 }
 
-router.get("/twin-reply-metrics", requireOrgAdmin, asyncHandler(async (req: Request, res: Response) => {
+// The guard opens the org's people's twin rows to its admin (acl/policies/digital-twin.ts).
+router.get("/twin-reply-metrics", requireOrgAdmin, guard({ who: ["user"], check: twin.orgReplyMetrics }), asyncHandler(async (req: Request, res: Response) => {
   const scope = getAdminOrgScope(req, "/control-center/twin-reply-metrics");
   const win = parseWindow(req);
   const { since, until, prevSince, prevUntil } = win;

@@ -20,6 +20,9 @@ import { forgetOrgAdmins, getRequesterId, isOrgAdmin, isOrgOwner, orgAdmins } fr
 import { prisma } from "../db.js";
 import { findUserByAnyId, resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
 
+import { guard } from "../acl/guard.js";
+import * as org from "../acl/policies/org.js";
+import * as userAcl from "../acl/policies/user.js";
 import { createLogger } from "../logger.js";
 const log = createLogger("organizations");
 
@@ -75,7 +78,7 @@ export async function isOrgMember(userId: string, orgId: string): Promise<boolea
  * GET /organizations
  * Orgs the caller currently belongs to (with roles).
  */
-router.get("/", asyncHandler(async (req: Request, res: Response) => {
+router.get("/", guard({ who: ["user"] }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     throw unauthorized();
@@ -100,7 +103,7 @@ router.get("/", asyncHandler(async (req: Request, res: Response) => {
  * GET /organizations/:id/surfaces
  * Connected surfaces for an org. Gated OWNER/ADMIN.
  */
-router.get("/:id/surfaces", async (req: Request, res: Response) => {
+router.get("/:id/surfaces", guard({ who: ["user"], params: { id: org.ownOrg }, check: org.admin }), async (req: Request, res: Response) => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) {
@@ -154,7 +157,7 @@ router.get("/:id/surfaces", async (req: Request, res: Response) => {
  * GET /organizations/:id
  * Org details + members. Gated: caller must be a member.
  */
-router.get("/:id", asyncHandler(async (req: Request, res: Response) => {
+router.get("/:id", guard({ who: ["user"], params: { id: org.ownOrg } }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     throw unauthorized();
@@ -203,7 +206,7 @@ router.get("/:id", asyncHandler(async (req: Request, res: Response) => {
  * Phase 1 has no invitations/email — the target user must already exist
  * (JIT-mirrored). Body: { userIdOrEmail: string, role?: "ADMIN" | "MEMBER" }.
  */
-router.post("/:id/members", asyncHandler(async (req: Request, res: Response) => {
+router.post("/:id/members", guard({ who: ["user"], params: { id: org.ownOrg }, check: org.admin }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     throw unauthorized();
@@ -257,7 +260,7 @@ router.post("/:id/members", asyncHandler(async (req: Request, res: Response) => 
  * PATCH /organizations/:id/members/:userId
  * Change a member's role. Gated OWNER/ADMIN. Body: { role: "OWNER"|"ADMIN"|"MEMBER" }.
  */
-router.patch("/:id/members/:userId", asyncHandler(async (req: Request, res: Response) => {
+router.patch("/:id/members/:userId", guard({ who: ["user"], params: { id: org.ownOrg, userId: userAcl.sameOrg } }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     throw unauthorized();
@@ -323,7 +326,7 @@ router.patch("/:id/members/:userId", asyncHandler(async (req: Request, res: Resp
  * Make a member an agent admin (runs all the org's agents; middleware/agent-acl.ts isAgentAdmin),
  * or stop them being one. Org admins only: an agent admin can't make another.
  */
-router.put("/:id/members/:userId/agent-admin", asyncHandler(async (req: Request, res: Response) => {
+router.put("/:id/members/:userId/agent-admin", guard({ who: ["user"], params: { id: org.ownOrg, userId: userAcl.sameOrg } }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     throw unauthorized();
@@ -357,7 +360,7 @@ router.put("/:id/members/:userId/agent-admin", asyncHandler(async (req: Request,
  * Remove a member (soft — sets leftAt). Gated OWNER/ADMIN. Cannot remove the
  * last OWNER (org would be orphaned).
  */
-router.delete("/:id/members/:userId", asyncHandler(async (req: Request, res: Response) => {
+router.delete("/:id/members/:userId", guard({ who: ["user"], params: { id: org.ownOrg, userId: userAcl.sameOrg } }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     throw unauthorized();

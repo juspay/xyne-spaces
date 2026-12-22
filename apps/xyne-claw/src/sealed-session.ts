@@ -17,14 +17,13 @@
  * the session is archived. Nothing is written in plaintext.
  */
 
-import { appendFile, readdir, readFile, rename, stat, unlink, writeFile, mkdir } from "node:fs/promises";
+import { appendFile, readdir, readFile, rename, stat, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
   CURRENT_SESSION_VERSION,
   SessionManager,
   migrateSessionEntries,
-  parseSessionEntries,
   type FileEntry,
 } from "@earendil-works/pi-coding-agent";
 import { z } from "zod";
@@ -35,7 +34,6 @@ import { createLogger } from "./logger.js";
 const log = createLogger("sealed-session");
 
 export const SEALED_SESSION_EXT = ".jsonl.enc";
-const PLAIN_SESSION_EXT = ".jsonl";
 
 /** A line's shape. Keys in metaOf's order: a line read and written back is unchanged. */
 const LineMeta = z.object({ i: z.string(), t: z.string(), p: z.string().nullable().optional(), r: z.string().optional(), f: z.array(z.string()).optional() });
@@ -113,7 +111,7 @@ async function openLines(lines: SealedLine[], sessionId: string | undefined): Pr
 
 /** The most recently modified file in `dir` with `ext`, or undefined. */
 async function newest(dir: string, ext: string): Promise<string | undefined> {
-  const names = (await readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(ext) && !(ext === PLAIN_SESSION_EXT && n.endsWith(SEALED_SESSION_EXT)));
+  const names = (await readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(ext));
   let best: { path: string; mtime: number } | undefined;
   for (const name of names) {
     const path = join(dir, name);
@@ -145,12 +143,11 @@ export class SealedTranscript {
     });
   }
 
-  /** Replace the whole file (pi rewrites on migration). `then` runs after it is in place. */
-  rewrite(entries: FileEntry[], then?: () => Promise<void>): void {
+  /** Replace the whole file (pi rewrites on migration). */
+  rewrite(entries: FileEntry[]): void {
     const all = [...entries];
     this.enqueue(async () => {
       await replaceFile(this.absPath, (await sealLines(all, this.sessionId)).join("\n") + "\n");
-      await then?.();
     });
   }
 
@@ -186,8 +183,8 @@ export interface SealedSession {
 
 /**
  * Open (resume) or create the sealed transcript in `sessionDirPath` for the current run.
- * On resume, the newest sealed transcript is opened; a plaintext `.jsonl` left from before
- * encryption was turned on is loaded, resealed, and then deleted. Throws when a transcript
+ * On resume, the newest sealed transcript is opened; a plaintext `.jsonl` is never loaded
+ * (nothing was written before sealing, so one there was put there). Throws when a transcript
  * exists but can't be opened (another scope, service down): the caller must not start a
  * new one over it.
  */
@@ -200,16 +197,10 @@ export async function openSealedSession(
   await mkdir(sessionDirPath, { recursive: true });
   let entries: FileEntry[] | undefined;
   let path: string | undefined;
-  let plaintextSource: string | undefined;
 
   if (resume) {
     path = await newest(sessionDirPath, SEALED_SESSION_EXT);
-    if (path) {
-      entries = await openLines(await readSealedLines(path), sessionId);
-    } else {
-      plaintextSource = await newest(sessionDirPath, PLAIN_SESSION_EXT);
-      if (plaintextSource) entries = parseSessionEntries(await readFile(plaintextSource, "utf8"));
-    }
+    if (path) entries = await openLines(await readSealedLines(path), sessionId);
   }
 
   const sessionManager = SessionManager.inMemory(cwd);
@@ -228,7 +219,7 @@ export async function openSealedSession(
   path ??= transcriptPath(sessionDirPath, loaded ? pi.sessionId : sessionManager.getSessionId());
 
   const transcript = new SealedTranscript(path, sessionId);
-  let written = loaded && !migrated && !plaintextSource ? pi.fileEntries.length : 0;
+  let written = loaded && !migrated ? pi.fileEntries.length : 0;
   pi._persist = () => {
     const all = pi.fileEntries;
     if (written < all.length) {
@@ -242,15 +233,18 @@ export async function openSealedSession(
   };
   sessionManager.isPersisted = () => true;
 
-  if (loaded && (migrated || plaintextSource)) {
-    const source = plaintextSource;
-    transcript.rewrite(pi.fileEntries, source ? () => unlink(source) : undefined);
+  if (loaded && migrated) {
+    transcript.rewrite(pi.fileEntries);
     written = pi.fileEntries.length;
-    if (source) log.info(`[sealed-session] resealing plaintext transcript ${source} → ${path}`);
   } else if (!loaded) {
     pi._persist();
   }
   return { sessionManager, transcript };
+}
+
+/** The transcript a resume of `dir` opens, if there is one. */
+export function currentTranscript(dir: string): Promise<string | undefined> {
+  return newest(dir, SEALED_SESSION_EXT);
 }
 
 /** True when `dir` holds a sealed transcript. */

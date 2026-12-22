@@ -43,7 +43,7 @@ RUN apk upgrade --no-cache ca-certificates-bundle \
 # --- nginx -------------------------------------------------------------------
 FROM nginx:1.30.7-trixie AS nginx
 
-FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:39c66687298417dbf3ff2fb8b6012c20554494e16414ef7afd07b9abbb45b501 AS distroless
+FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:985b7a195968208e02e7af9713e0941b395b71a0cc861f218991076a73a28533 AS distroless
 FROM debian:trixie-slim AS rootfs
 COPY --from=nginx /usr/sbin/nginx /usr/sbin/nginx
 COPY --from=nginx /var/lib/dpkg/status /nginx-dpkg/status

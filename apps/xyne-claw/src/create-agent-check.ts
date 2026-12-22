@@ -1,6 +1,7 @@
 import { SERVER } from "./config.js";
 import { createLogger } from "./logger.js";
 import { clawAuthHeaders } from "./run-credentials.js";
+import { internalFetch } from "./safe-fetch.js";
 
 const log = createLogger("create-agent-check");
 
@@ -23,7 +24,7 @@ export async function checkCreateAgent(
   try {
     const base = SERVER.authServiceUrl.replace(/\/$/, "");
     const url = `${base}/claw/api/v1/internal/agent-create/check`;
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...clawAuthHeaders("POST", url) },
       body: JSON.stringify({ userId, params }),

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { TransitKeyring, generateTransitKeyPair, toBase64 } from '../dist/crypto/keyring.js';
 import { encryptField } from '../dist/crypto/field-decrypt.js';
-import { decryptPokeMessage, createDecryptingWebSocket } from '../dist/crypto/sync-decrypt.js';
+import { decryptPokeMessage, createDecryptingWebSocket, mapUnreadable, nestedPathsOf } from '../dist/crypto/sync-decrypt.js';
 
 const ECDH = { name: 'ECDH', namedCurve: 'P-256' };
 const SYNC_URL = 'wss://zero.example/sync/v51/connect?clientID=c1';
@@ -53,6 +53,64 @@ test('decryptPokeMessage decrypts put and update rows, leaves the rest as they a
   assert.deepEqual(out[1].rowsPatch[1].merge, { textValue: 'Mumbai' });
   assert.deepEqual(out[1].rowsPatch[2], message[1].rowsPatch[2]);
   assert.deepEqual(out[1].rowsPatch[3], message[1].rowsPatch[3]);
+});
+
+const NUDGES = { nudges: { fields: ['actions[].label', 'actions[].deep[]', 'tags[]'], workspaceIds: 'all' } };
+
+test('decryptPokeMessage opens the text at the configured paths inside a json column, nothing else in it', async () => {
+  const ring = await keyring();
+  const plain = { kept: ['x'] };
+  const other = await encryptField('not configured', ring);
+  const value = {
+    id: 'n1',
+    actions: [{ id: 'a1', n: 1, label: await encryptField('Approve', ring), deep: [await encryptField('two', ring), null], note: other }],
+    tags: [await encryptField('t', ring)],
+    plain,
+    title: await encryptField('a column', ring),
+  };
+  const out = await decryptPokeMessage(['pokePart', { rowsPatch: [{ op: 'put', tableName: 'nudges', value: { ...value, __tableName: 'nudges' } }] }], ring, NUDGES);
+  const row = out[1].rowsPatch[0].value;
+  assert.deepEqual(row, {
+    id: 'n1',
+    actions: [{ id: 'a1', n: 1, label: 'Approve', deep: ['two', null], note: other }],
+    tags: ['t'],
+    plain,
+    title: 'a column',
+  });
+  assert.equal(row.plain, plain);
+});
+
+test('without config only a column\'s own value is opened', async () => {
+  const ring = await keyring();
+  const label = await encryptField('Approve', ring);
+  const out = await decryptPokeMessage(['pokePart', { rowsPatch: [
+    { op: 'put', tableName: 'nudges', value: { title: await encryptField('a column', ring), actions: [{ label }] } },
+  ] }], ring);
+  assert.deepEqual(out[1].rowsPatch[0].value, { title: 'a column', actions: [{ label }] });
+});
+
+test('text at a configured path that fails to decrypt stays encrypted; the rest of the column still decrypts', async () => {
+  const ring = await keyring();
+  const out = await decryptPokeMessage(['pokePart', { rowsPatch: [
+    { op: 'put', tableName: 'nudges', value: { actions: [{ label: FORGED }, { label: await encryptField('ok', ring) }] } },
+  ] }], ring, NUDGES);
+  assert.deepEqual(out[1].rowsPatch[0].value.actions, [{ label: FORGED }, { label: 'ok' }]);
+  assert.equal(out[1].rowsPatch[0].value.__tableName, 'nudges');
+});
+
+test('mapUnreadable opens what it is given a plaintext for at the configured paths, and keeps the rest', async () => {
+  const ring = await keyring();
+  const [known, unknown] = [await encryptField('Approve', ring), await encryptField('later', ring)];
+  const paths = nestedPathsOf(NUDGES, 'nudges');
+  const value = [{ id: 'a1', label: known, note: known }, { label: unknown }];
+  const open = (ciphertext) => (ciphertext === known ? 'Approve' : undefined);
+  assert.deepEqual(mapUnreadable(paths, 'actions', value, open), [{ id: 'a1', label: 'Approve', note: known }, { label: unknown }]);
+  assert.equal(mapUnreadable(paths, 'actions', JSON.stringify(value), open), JSON.stringify(value));
+  assert.equal(mapUnreadable(paths, 'title', known, open), 'Approve');
+  const untouched = [{ label: unknown }];
+  assert.equal(mapUnreadable(paths, 'actions', untouched, open), untouched);
+  const unconfigured = { label: known };
+  assert.equal(mapUnreadable(paths, 'other', unconfigured, open), unconfigured);
 });
 
 test('decryptPokeMessage returns null when there is nothing to decrypt', async () => {

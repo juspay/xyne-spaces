@@ -32,6 +32,7 @@ import { fetchUser } from './fetchUser';
 import { fetchApp, fetchCall, fetchEmail, fetchProject } from './plainSchemas';
 import { messageFollowUps, syncThread, THREAD_SCHEMA } from './syncThread';
 import { fetchFile } from './fetchFile';
+import { indexDeleteSkipReason } from '@/bypassAcl/indexDeleteServices';
 import { processIndexJobInWorkspace, setIndexJobStatusInWorkspace } from '@/bypassAcl/indexingOrchestratorServices';
 import { documentBuildDeps } from './documentBuild';
 import vespaClient from '@/vespa/client';
@@ -141,6 +142,11 @@ function builder(): Builder {
 }
 
 async function removeFromVespa(job: IndexJob): Promise<void> {
+  const skipReason = await indexDeleteSkipReason(job);
+  if (skipReason) {
+    logger.warn(`[ORCHESTRATOR] Skipping delete: ${skipReason}`);
+    return;
+  }
   await orchestratorWrites.delete(job.docId, job.schema as VespaSchema);
 }
 
@@ -203,7 +209,7 @@ export function startIndexingOrchestrator(): void {
   }
   // With client encryption on, every document carries ciphertext only the gateway can open: without its key, the
   // Vespa workers keep indexing as before. Documents built by the orchestrator are sealed there, with its key.
-  if (config.enc.apiClientEncryptionEnabled && !buildsInOrchestrator() && !indexesBehindEncryption()) {
+  if (config.enc.enableDbEncryption && !buildsInOrchestrator() && !indexesBehindEncryption()) {
     logger.error('[ORCHESTRATOR] Not started: client encryption is on and VESPA_GATEWAY_TRANSIT_KEY_VERSION is not set');
     return;
   }

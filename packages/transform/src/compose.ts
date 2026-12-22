@@ -5,7 +5,7 @@
  * unreadable fields as plain strings and must be pure: same inputs, same output.
  */
 import { buildTelephonyCallBody, deskEmailTagContext, replyQuoteHtml, stripReplyPrefix, telephonyCallSummary } from './utils/deskEmail.js';
-import { addReplyToData, buildInitialMessageMd, parseInitialMessageMd, parseRepliesMd, serializeParentMessageMd, serializeRepliesMd, serializeTicketMd, type ConversationAnchorType, type TicketCardSummary } from './utils/activityMetadataParser.js';
+import { addReplyToData, buildInitialMessageMd, parseInitialMessageMd, parseRepliesMd, serializeParentMessageMd, serializeRepliesMd, serializeSubTicketsMd, serializeTicketMd, type ConversationAnchorType, type TicketCardSummary } from './utils/activityMetadataParser.js';
 import { renderCallInvitationHtml } from './utils/callInvitation.js';
 import { buildForwardedMessageContent, createForwardedMessageXml, parseForwardedMessageXml } from './utils/forwardedMessage.js';
 import { parseLinkPreviewMd, serializeLinkPreviewMd, serializeMessagePreviewMd, type MessagePreviewData } from './utils/linkPreviewParser.js';
@@ -162,6 +162,11 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     if (md === null) throw new Error('ticketMd: no ticket id');
     return md;
   },
+  subTicketsMd: ({ total, items }) => {
+    const md = serializeSubTicketsMd(total, items as unknown as TicketCardSummary[]);
+    if (md === null) throw new Error('subTicketsMd: no sub-tickets');
+    return md;
+  },
   jsonText: ({ json, key }) => {
     const texts = JSON.parse(json) as Record<string, unknown>;
     const text = Object.hasOwn(texts, key) ? texts[key] : undefined;
@@ -193,7 +198,15 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
       ...preview,
       content: inputs.contentMaxLength ? content.slice(0, inputs.contentMaxLength) : content,
       ...(preview.attachments ? { attachments: preview.attachments.map((a, i) => ({ ...a, originalFilename: names[i] ?? '' })) } : {}),
-      ...(preview.ticket ? { ticket: { ...preview.ticket, description: (inputs.ticketDescription as unknown as string | null) ?? '' } } : {}),
+      ...(preview.ticket
+        ? {
+            ticket: {
+              ...preview.ticket,
+              title: (inputs.ticketTitle as unknown as string | null) ?? '',
+              description: (inputs.ticketDescription as unknown as string | null) ?? '',
+            },
+          }
+        : {}),
       ...(nested ? { nestedLinkPreview: nested as unknown as Record<string, unknown> } : {}),
     });
     if (md === null) throw new Error('messagePreviewMd: no messageId or url');

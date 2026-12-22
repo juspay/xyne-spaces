@@ -1,4 +1,3 @@
-import { useSelector } from '@xstate/react';
 import {
   Bookmark,
   Check,
@@ -7,39 +6,24 @@ import {
   AlarmClock,
   MessageSquareText,
 } from 'lucide-react-native';
-import { BookmarkEntityType, ChannelScopeType, type Bookmark as BookmarkRow } from '@xyne/shared';
-import { type ReactElement, useCallback, useMemo } from 'react';
+import { BookmarkEntityType, type Bookmark as BookmarkRow } from '@xyne/shared';
+import { type ReactElement, useCallback } from 'react';
 import { Pressable, Text, View, type GestureResponderEvent } from 'react-native';
-import { useRouter } from 'expo-router';
 import { useCSSVariable } from 'uniwind';
 
 import Avatar from '@/src/components/ui/avatar';
-import type { MessageItem } from '@/src/components/message-composer/message-composer.types';
 import { ListRowPressable } from '@/src/components/ui/list-row-pressable';
 import { ListRowDivider } from '@/src/components/ui/settings-list';
 import { PresenceDot } from '@/src/components/ui/presence-dot';
+import type { MessageActionsTarget } from '@/src/features/chat/v2/components/message-actions-sheet';
 import {
-  createChatOpenIntent,
-  executeChatOpenIntent,
-} from '@/src/features/chat/navigation/chatOpenIntent';
-import {
-  messageItemToActionsTarget,
-  type MessageActionsTarget,
-} from '@/src/features/chat/v2/components/message-actions-sheet';
-import {
-  buildReminderMessagePreview,
   getPendingReminderFromMetadata,
   getReminderDueInLabel,
 } from '@/src/features/chat/v3/model/reminder';
-import { getChannelDisplayName } from '@/src/hooks/useChannels';
-import { useQuery } from '@/src/hooks/useQuery';
 import { useZero } from '@/src/hooks/useZero';
-import { stateMachineActor } from '@/src/machines/appStateMachine';
-import { getDmAvatarUserIds } from '@/src/utils/channel-utils';
 import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
 import { mutators } from '@/src/zero/mutators';
-import { queries } from '@/src/zero/queries';
 import { useBubbleAccent } from '@/src/theme/useBubbleAccent';
 
 import {
@@ -47,13 +31,9 @@ import {
   formatReminderFallbackLabel,
   getCompletionTimestamp,
   getReminderTimestamp,
-  normalizeScopeType,
-  readReminderRecord,
-  resolveBookmarkChatOpenTarget,
-  truncateBookmarkPreview,
   type BookmarkTab,
-  type HydratedBookmarkMessage,
 } from '../bookmark-utils';
+import { useBookmarkMessage } from '../hooks/use-bookmark-message';
 
 type BookmarkListItemProps = {
   activeTab: BookmarkTab;
@@ -70,46 +50,24 @@ export const BookmarkListItem = ({
   isTarget,
   onRemind,
 }: BookmarkListItemProps): ReactElement => {
-  const router = useRouter();
   const { accentSoft } = useBubbleAccent();
   const zero = useZero();
   const foregroundColor = useCSSVariable('--color-foreground') as string;
-  const users = useSelector(stateMachineActor, state => state.context.users);
-  const channels = useSelector(stateMachineActor, state => state.context.allChannels);
-  const visibleChannels = useSelector(stateMachineActor, state => state.context.visibleChannels);
-  const [liveMessage] = useQuery(
-    queries.getMessageForActivityV2({ messageId: bookmark.entityId }),
-    {
-      enabled: bookmark.entityType === BookmarkEntityType.MESSAGE,
-    },
-  );
-
-  const hydratedMessage = liveMessage as HydratedBookmarkMessage | null | undefined;
-  const reminder = readReminderRecord(bookmark.metadata);
+  const {
+    hasLiveMessage,
+    hydratedMessage,
+    reminder,
+    channelId,
+    channelName,
+    preview,
+    avatarUserIds,
+    avatarFallbackUsers,
+    presenceUserId,
+    open: handleOpen,
+    actionsTarget,
+  } = useBookmarkMessage(bookmark, currentUserId);
   const pendingReminder = getPendingReminderFromMetadata(bookmark.metadata);
 
-  const channelId = reminder?.channelId ?? hydratedMessage?.conversation?.channelId ?? '';
-  const channel =
-    channels.find(entry => entry.id === channelId) ??
-    visibleChannels.find(entry => entry.id === channelId);
-  const scopeType = normalizeScopeType(reminder?.channelScopeType ?? channel?.scopeType);
-  const conversationId =
-    reminder?.conversationId ??
-    hydratedMessage?.conversation?.conversationId ??
-    hydratedMessage?.conversationId;
-  const channelName =
-    reminder?.channelName ??
-    (channel ? getChannelDisplayName(channel, currentUserId, users) : undefined) ??
-    'Conversation';
-  const preview = truncateBookmarkPreview(
-    reminder?.messagePreview ??
-      (hydratedMessage?.isDeleted
-        ? 'Message deleted'
-        : buildReminderMessagePreview(
-            hydratedMessage?.content,
-            !!hydratedMessage?.hasAttachment || !!hydratedMessage?.attachments?.length,
-          )),
-  );
   const statusLabel = pendingReminder
     ? getReminderDueInLabel(pendingReminder)
     : reminder
@@ -129,63 +87,6 @@ export const BookmarkListItem = ({
     reminder?.status !== 'DISMISSED';
   const chipLabel = isOverdue ? 'Overdue' : statusLabel;
   const canOpen = !!channelId;
-  const avatarUserIds = useMemo(() => {
-    if (
-      !channel ||
-      (scopeType !== ChannelScopeType.DM && scopeType !== ChannelScopeType.GROUP_DM)
-    ) {
-      return [];
-    }
-    return getDmAvatarUserIds({ name: channel.name, scopeType }, currentUserId);
-  }, [channel, currentUserId, scopeType]);
-  const avatarFallbackUsers = useMemo(() => {
-    const identities = avatarUserIds
-      .map(id => {
-        const user = users.find(entry => entry.id === id);
-        if (!user) return null;
-
-        return {
-          id,
-          ...(user.name ? { name: user.name } : {}),
-          ...(user.displayName ? { displayName: user.displayName } : {}),
-          ...(user.picture !== undefined ? { picture: user.picture } : {}),
-        };
-      })
-      .filter((identity): identity is NonNullable<typeof identity> => identity !== null);
-
-    return identities.length > 0 ? identities : undefined;
-  }, [avatarUserIds, users]);
-  const presenceUserId = scopeType === ChannelScopeType.DM ? avatarUserIds[0] : undefined;
-
-  const handleOpen = useCallback((): void => {
-    const target = resolveBookmarkChatOpenTarget({
-      bookmarkEntityId: bookmark.entityId,
-      channelId,
-      conversationId,
-      scopeType,
-      reminder,
-      hydratedMessage,
-    });
-    if (!target) return;
-
-    const intent = createChatOpenIntent(
-      {
-        channelId: target.channelId,
-        ...(target.threadId ? { threadId: target.threadId } : {}),
-        ...(target.conversationId ? { origin: target.conversationId } : {}),
-        messageId: target.messageId,
-        ...(target.createdAt !== undefined ? { createdAt: target.createdAt } : {}),
-        surface: target.surface,
-        ...(target.scopeType ? { scopeType: target.scopeType } : {}),
-        openStartedAtMs: Date.now(),
-      },
-      'activity',
-    );
-
-    if (intent) {
-      executeChatOpenIntent(router, intent);
-    }
-  }, [bookmark.entityId, channelId, conversationId, hydratedMessage, reminder, router, scopeType]);
 
   const handleMarkDone = useCallback(
     (event: GestureResponderEvent): void => {
@@ -206,37 +107,12 @@ export const BookmarkListItem = ({
   const handleRemind = useCallback(
     (event: GestureResponderEvent): void => {
       event.stopPropagation();
-      if (!channelId || !onRemind) return;
-
-      const initialMessageId =
-        reminder?.initialMessageId ?? hydratedMessage?.conversation?.initialMessageId;
-      const threadId =
-        reminder?.threadId ??
-        (initialMessageId && initialMessageId !== bookmark.entityId ? conversationId : undefined);
-      const target = messageItemToActionsTarget(
-        (liveMessage ?? null) as unknown as MessageItem | null,
-        {
-          channelId,
-          ...(threadId ? { threadId } : {}),
-          ...(scopeType ? { channelScopeType: scopeType } : {}),
-          ...(channelName ? { channelName } : {}),
-        },
-      );
+      if (!onRemind) return;
+      const target = actionsTarget();
       if (!target) return;
       onRemind(target);
     },
-    [
-      bookmark.entityId,
-      channelId,
-      channelName,
-      conversationId,
-      hydratedMessage?.conversation?.initialMessageId,
-      liveMessage,
-      onRemind,
-      reminder?.initialMessageId,
-      reminder?.threadId,
-      scopeType,
-    ],
+    [actionsTarget, onRemind],
   );
 
   return (
@@ -335,7 +211,7 @@ export const BookmarkListItem = ({
                 accessibilityRole='button'
                 accessibilityLabel='Remind me'
                 hitSlop={10}
-                disabled={!channelId || !liveMessage}
+                disabled={!channelId || !hasLiveMessage}
                 onPress={handleRemind}
                 className='size-8 items-center justify-center rounded-full bg-muted/10 active:opacity-75'
               >

@@ -1,6 +1,7 @@
 /**
- * In-memory MCP service for runner tests: one session per key, restarted when
- * both fingerprints are set and differ; concurrent starts share one launch.
+ * In-memory MCP service for runner tests: one session per key, reused only for the
+ * same connector and credentials (the real service fingerprints the launch it builds,
+ * never the dispatch's own fingerprint); concurrent starts share one launch.
  * `connect` builds the MCP client for a dispatch's connector; a call's result is
  * shaped as the service shapes it.
  */
@@ -19,9 +20,9 @@ export function createFakeMcpService(connect: (connector: DispatchRequest["conne
   const starting = new Map<string, Promise<FakeMcpClient>>();
 
   async function session(req: DispatchRequest): Promise<FakeMcpClient> {
-    const ref = req.session;
+    const ref = { ...req.session, fingerprint: JSON.stringify(req.connector) };
     const live = sessions.get(ref.key);
-    if (live && !(live.fingerprint && ref.fingerprint && live.fingerprint !== ref.fingerprint)) return live.client;
+    if (live && live.fingerprint === ref.fingerprint) return live.client;
     if (live) {
       sessions.delete(ref.key);
       await live.client.close();

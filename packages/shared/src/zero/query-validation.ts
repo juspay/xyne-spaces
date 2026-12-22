@@ -20,8 +20,11 @@ export type EncryptedWorkspaceScope = 'all' | string[] | null;
 
 /** Per-table encrypted-fields config, as served by the backend's /transit/config. */
 export interface EncryptedTableConfig {
+  /**
+   * What is encrypted: a column's name (the column whole), or a path to the strings inside a Json
+   * or text[] column (`actions[].label`, `tags[]`), whose first name is the column.
+   */
   fields: string[];
-  enforceClientEncryption: boolean;
   workspaceIds: EncryptedWorkspaceScope;
 }
 
@@ -70,11 +73,15 @@ export function validateQueryWhereClause(
 
   const tableConfig = encryptedFields[table];
 
-  if (!tableConfig || tableConfig.fields.length === 0) {
+  if (!tableConfig) {
     return;
   }
 
-  const fields = tableConfig.fields;
+  // A column with encrypted strings inside counts too: ZQL compares the whole column, ciphertext included.
+  const fields = tableConfig.fields.map((field) => field.split(/[.[]/, 1)[0]!);
+  if (fields.length === 0) {
+    return;
+  }
 
   function walkCondition(condition: Condition): void {
     if (!condition || typeof condition !== 'object') {

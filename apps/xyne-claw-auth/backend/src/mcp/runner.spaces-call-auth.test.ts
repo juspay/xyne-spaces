@@ -63,7 +63,7 @@ vi.mock("../lib/spaces-request-auth.js", () => ({
     state.tokenLookups.push(args);
     return state.userToken;
   }),
-  mintSpacesHostToken: (scope: Record<string, string>) => `host:${scope["user"]}:${scope["ws"]}:${scope["server"]}`,
+  mintSpacesHostToken: (scope: Record<string, string>) => `host:${scope["user"]}:${scope["ws"]}:${scope["server"]}${scope["run"] ? `:${scope["run"]}` : ""}`,
 }));
 vi.mock("../db.js", () => ({
   prisma: { agent: { findFirst: vi.fn(async () => null) } },
@@ -108,6 +108,8 @@ describe("xyne-spaces per-call auth", () => {
       [{ orgId: "o1", userId: user }, '{"q":"b"}', { xyneSpacesAuth: { agentToken: "tok-2", clawUserToken: "user-jwt" } }],
     ]);
     expect(state.executed[0]?.dispatch).toMatchObject({
+      // `run-1` here is where the user token is kept, not a run's session: the host token names
+      // no run, so the relay acts as the token's person (an approved Flow card's write).
       connector: { credentials: { inline: { clawUserToken: "user-jwt", hostToken: "host:spaces-user:ws-1:xyne-spaces" } } },
     });
   });
@@ -138,6 +140,8 @@ describe("xyne-spaces per-call auth", () => {
     state.userToken = "user-jwt";
     const d = await prepareDispatch(`u-${run}`, "xyne-spaces", { credentials: CREDS }, "spaces-search", {}, undefined, undefined, {}, {}, "run-1");
     expect(d.meta).toEqual({ xyneSpacesAuth: { agentToken: "tok-1", clawUserToken: "user-jwt" } });
+    // The verified run session (/sessions/:sessionId/mcp/call): its host token names the run.
+    expect(d.connector.credentials).toMatchObject({ inline: { hostToken: "host:spaces-user:ws-1:xyne-spaces:run-1" } });
     state.live = null;
     state.bot = { token: "app-tok", botUserId: `u-${run}`, workspaceId: "ws-1" };
     const bot = await prepareDispatch(`u-${run}`, "xyne-spaces", { credentials: CREDS }, "spaces-search", {}, undefined, undefined, {}, {}, "run-1");

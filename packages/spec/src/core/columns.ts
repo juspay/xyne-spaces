@@ -1,3 +1,5 @@
+import type { z } from 'zod';
+
 /**
  * Which columns are unreadable: their value is carried as an `UnreadableString`, never read as
  * text. One list per table, used by both maps below, so the Zero side and the Prisma side cannot
@@ -18,7 +20,7 @@ const canvasCommentThread = ['anchorText'] as const;
 const channel = ['callSummaryPrompt'] as const;
 const channelUserStatus = ['customRecapPrompt'] as const;
 const coe = ['action'] as const;
-const conversation = ['initial_message_md', 'parent_message_md', 'ticket_md'] as const;
+const conversation = ['initial_message_md', 'parent_message_md', 'ticket_md', 'sub_tickets_md'] as const;
 // The recap's JSON, built from the summariser's reply by compose (recapSummary).
 const recap = ['summary'] as const;
 // A nudge's title and description (model text). Its `actions` JSON still holds the model's
@@ -45,7 +47,7 @@ const sdlcItemComment = ['body', 'anchorQuote'] as const;
 const summaryTemplate = ['systemPrompt', 'autoTriggerPrompt'] as const;
 const tag = ['reason'] as const;
 const subTicket = ['title', 'description'] as const;
-const ticket = ['description'] as const;
+const ticket = ['title', 'description'] as const;
 const ticketDescription = ['description'] as const;
 const user = ['statusContent'] as const;
 const userPreference = ['askai_custom_instruction'] as const;
@@ -146,3 +148,22 @@ export const UNREADABLE_PRISMA_COLUMNS = {
   UserPresence: userPresence,
 } as const;
 
+/**
+ * Per Prisma model, its Json and text[] columns with unreadable strings inside, as one object
+ * schema: a field per column, unreadableString() at each leaf that may be encrypted at rest
+ * (core/stored-json.ts). Each such leaf is a path, as a request rule names fields:
+ *
+ *   SurfaceNudge: z.object({ actions: z.array(z.object({ id: z.string(), label: unreadableString() })).nullable() })
+ *   → actions[].label        (a text[] column: tags: z.array(unreadableString()) → tags[])
+ *
+ * The backend reads those leaves as `UnreadableString` and its types say so (the schema's output
+ * type); every other value in the column keeps its type and is read as it is. Which of the paths
+ * are encrypted at rest is the encryption config's, by the same paths; a path it lists must be
+ * one declared here. Only Json / Json? and String[] columns can be listed (backend
+ * database/unreadablePrismaColumns.ts checks the names when it compiles). A model that is a Zero
+ * table too has the same schema in UNREADABLE_ZERO_JSON_COLUMNS.
+ */
+export const UNREADABLE_PRISMA_JSON_COLUMNS = {} as const satisfies Readonly<Record<string, z.ZodObject>>;
+
+/** UNREADABLE_PRISMA_JSON_COLUMNS for the Zero tables, by table: write a schema once and use it in both. */
+export const UNREADABLE_ZERO_JSON_COLUMNS = {} as const satisfies Readonly<Record<string, z.ZodObject>>;

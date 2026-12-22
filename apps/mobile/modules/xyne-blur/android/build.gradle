@@ -1,0 +1,20 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.xyne.spaces'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.xyneblur"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}
+
+dependencies {
+  // A target tells React Native's touch handling to look past it.
+  implementation 'com.facebook.react:react-android'
+}

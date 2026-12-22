@@ -3,10 +3,6 @@ import { extension } from "../http/extension.js";
 import { initEvalSweeper, closeEvalSweeper } from "../queue/eval-sweeper.js";
 import { initFastDriftSweeper, closeFastDriftSweeper } from "../queue/fast-drift-sweeper.js";
 import { connectDb } from "../db.js";
-import { closeAwakeningQueues } from "../queue/awakening-queue.js";
-import { closeAwakeningTickWorker } from "../queue/awakening-tick-worker.js";
-import { closeAwakeningWindowWorker } from "../queue/awakening-window-worker.js";
-import { closeAwakeningReflexWorker } from "../queue/awakening-reflex-worker.js";
 import { initScheduledJobsWorker, closeWorker } from "../queue/scheduled-jobs-worker.js";
 import { closeQueue } from "../queue/scheduled-jobs-queue.js";
 import { initDailyBriefWorker, closeDailyBriefWorker } from "../queue/daily-brief-worker.js";
@@ -17,7 +13,8 @@ import { initAgentRunQueue, closeAgentRunQueue } from "../lib/agent-run-queue.js
 import { initProviderRetryWorker, closeProviderRetryWorker } from "../queue/provider-retry-worker.js";
 import { closeExperimentSupervisor } from "../queue/experiment-supervisor.js";
 import { initDigitalTwinBackfillWorker } from "../queue/digital-twin-backfill-worker.js";
-import { initAgentBackfillWorker, closeAgentBackfillWorker } from "../queue/agent-backfill-worker.js";
+// Disabled: shared agent memory is off.
+// import { initAgentBackfillWorker, closeAgentBackfillWorker } from "../queue/agent-backfill-worker.js";
 import { closeAgentBackfillQueue } from "../queue/agent-backfill-queue.js";
 import { closeEvalImportWorker } from "../queue/eval-import-worker.js";
 import { initEvalGenerationWorker, closeEvalGenerationWorker } from "../queue/eval-generation-worker.js";
@@ -36,7 +33,8 @@ import { initLocalHarnessExpirySweep } from "../services/localHarnessExpiry.js";
 // Disabled: the Gmail inbox is off.
 // import { initProactiveWorkers, closeProactiveWorkers } from "../queue/proactive-workers.js";
 import { closeProactiveQueues } from "../queue/proactive-queue.js";
-import { initMemoryCron } from "../services/memoryCronService.js";
+// Disabled: shared agent memory is off.
+// import { initMemoryCron } from "../services/memoryCronService.js";
 import { initSlackConfigTokenCron } from "../surfaces/slack/config-token-cron.js";
 // Disabled: WhatsApp is off.
 // import { initMessagingAccountManager, closeMessagingAccountManager } from "../surfaces/messaging/bootstrap.js";
@@ -73,7 +71,8 @@ const WORKERS: WorkerEntry[] = [
     closeSync: closeExperimentSupervisor },
   { name: "digital-twin-backfill-worker", init: initDigitalTwinBackfillWorker },
   { name: "digital-twin-backfill-queue", close: closeBackfillQueue },
-  { name: "agent-backfill-worker", init: initAgentBackfillWorker, close: closeAgentBackfillWorker },
+  // Disabled: shared agent memory is off.
+  // { name: "agent-backfill-worker", init: initAgentBackfillWorker, close: closeAgentBackfillWorker },
   { name: "agent-backfill-queue", close: closeAgentBackfillQueue },
   { name: "eval-import-worker", /* off: Spaces thread mentions only (2026-11-12) */ // init: initEvalImportWorker,
     close: closeEvalImportWorker },
@@ -82,7 +81,8 @@ const WORKERS: WorkerEntry[] = [
   { name: "search-eval-run-worker", init: initSearchEvalRunWorker, close: closeSearchEvalRunWorker },
   { name: "entity-extraction-worker", init: initEntityExtractionWorker, close: closeEntityExtractionWorker },
   { name: "entity-extraction-queue", close: closeEntityExtractionQueue },
-  { name: "memory-cron", init: initMemoryCron },
+  // Disabled: shared agent memory is off.
+  // { name: "memory-cron", init: initMemoryCron },
   { name: "slack-config-token-cron", init: initSlackConfigTokenCron },
   // Messaging channels: leases + sockets for WhatsApp/Telegram accounts. Must
   // stop early on shutdown so the lease release and socket close reach Redis
@@ -103,17 +103,6 @@ const WORKERS: WorkerEntry[] = [
   { name: "usage-pattern-worker", init: initUsagePatternWorker, close: closeUsagePatternWorker },
   { name: "usage-pattern-queue", close: closeUsagePatternQueue },
   { name: "usage-pattern-cron", init: initUsagePatternCron, closeSync: closeUsagePatternCron },
-  // Awakened agents: one fleet-wide tick fans out to per-agent window jobs.
-  // ensureTickScheduler is idempotent, so every pod calling it converges on
-  // a single scheduler — which is also what makes a Redis wipe self-heal on
-  // the next boot instead of silently stopping every awakened agent.
-  { name: "awakening-tick-worker", /* off: Spaces thread mentions only (2026-11-12) */ // init: initAwakeningTickWorker,
-    close: closeAwakeningTickWorker },
-  { name: "awakening-window-worker", /* off: Spaces thread mentions only (2026-11-12) */ // init: initAwakeningWindowWorker,
-    close: closeAwakeningWindowWorker },
-  { name: "awakening-reflex-worker", /* off: Spaces thread mentions only (2026-11-12) */ // init: initAwakeningReflexWorker,
-    close: closeAwakeningReflexWorker },
-  { name: "awakening-queues", close: closeAwakeningQueues },
   { name: "local-harness-expiry", init: initLocalHarnessExpirySweep },
   // Disabled: the Gmail inbox is off.
   // { name: "proactive-workers", init: initProactiveWorkers, close: closeProactiveWorkers },
@@ -138,17 +127,13 @@ const SHUTDOWN_SEQUENCE: string[] = [
   "usage-pattern-cron",
   "usage-pattern-worker",
   "usage-pattern-queue",
-  "awakening-tick-worker",
-  "awakening-window-worker",
-  "awakening-reflex-worker",
-  "awakening-queues",
   // "proactive-workers", // Disabled: the Gmail inbox is off.
   "proactive-queues",
   "scheduled-jobs-queue",
   "daily-brief-worker",
   "daily-brief-queue",
   "digital-twin-backfill-queue",
-  "agent-backfill-worker",
+  // "agent-backfill-worker", // Disabled: shared agent memory is off.
   "agent-backfill-queue",
 ];
 
@@ -179,11 +164,6 @@ export function bootWorkers(): void {
 
   startMcpRestartListener();
 
-  // Off: Spaces thread mentions only (2026-11-12). Awakening reads Spaces as the
-  // agent itself, which has no read path yet.
-  // void ensureTickScheduler().catch((err) =>
-  //   log.error("[boot] awakening tick scheduler registration failed:", err),
-  // );
   // Upsert custom tools from the shared registry so newly added tools (e.g.
   // google-sheets-create, google-forms-create) show up in the agent UI on
   // restart without needing a manual POST /tools/sync call.

@@ -15,6 +15,10 @@ const m = vi.hoisted(() => ({
 vi.mock("../config.js", () => ({ CONFIG: { xyneClawUrl: "http://claw.local" } }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../db.js", () => ({ prisma: { agentRun: { findFirst: m.findFirst } } }));
+// A worker's run acts as its person (lib/act-as.ts); the principal is built without a user lookup here.
+vi.mock("../acl/identity.js", () => ({
+  userPrincipal: async (userId: string) => ({ kind: "user", userId, ids: [userId], orgId: "org-1" }),
+}));
 vi.mock("./start-run.js", () => ({ startRun: m.startRun, prepareRun: m.prepareRun, persistRunStart: m.persistRunStart }));
 vi.mock("./claw-fetch.js", () => ({ fetchClawRunWithRetry: m.fetchClawRunWithRetry }));
 vi.mock("./safe-fetch.js", () => ({ internalFetch: m.internalFetch }));
@@ -45,7 +49,7 @@ describe("run-control", () => {
 
   it("runFor starts the run for the named user, as claw-auth itself", async () => {
     m.startRun.mockResolvedValue({ ok: true, sessionId: "s1" });
-    await expect(runFor({ task: "hi", userId: "someone-else" }, { userId: "u1" })).resolves.toEqual({ ok: true, sessionId: "s1" });
+    await expect(runFor({ task: "hi", userId: "someone-else" }, { userId: "u1", background: true })).resolves.toEqual({ ok: true, sessionId: "s1" });
     expect(m.startRun).toHaveBeenCalledWith({
       body: { task: "hi", userId: "u1" },
       isInternalRun: true,
@@ -54,10 +58,53 @@ describe("run-control", () => {
     });
   });
 
+  it("runFor runs as the named person, and refuses to switch persons inside a request", async () => {
+    const { currentPrincipal, runAs } = await import("../acl/principal.js");
+    m.startRun.mockImplementation(async () => ({ ok: true, sessionId: (currentPrincipal() as { userId: string }).userId }));
+    await expect(runFor({ task: "hi" }, { userId: "u1", background: true })).resolves.toEqual({ ok: true, sessionId: "u1" });
+    // No principal and not a worker's run (a request that lost its context): refused.
+    await expect(runFor({ task: "hi" }, { userId: "u1" })).rejects.toThrow(/only background work/);
+    const other = { kind: "user" as const, userId: "u2", ids: ["u2"], orgId: "org-1" };
+    await expect(runAs(other, () => runFor({ task: "hi" }, { userId: "u1" }))).rejects.toThrow(/may not act as another person/);
+  });
+
+  it("an agent-owned run starts only from that agent's own run principal", async () => {
+    const { currentPrincipal, runAs } = await import("../acl/principal.js");
+    m.startRun.mockImplementation(async () => ({ ok: true, sessionId: (currentPrincipal() as { agentSlug?: string }).agentSlug ?? "?" }));
+    const helperRun = { kind: "run" as const, userId: "agent", ids: ["agent"], orgId: "org-1", sessionId: "s-h", agentSlug: "helper" };
+    await expect(runAs(helperRun, () => runFor({ task: "hi", agentSlug: "helper" }, { userId: "agent" }))).resolves.toEqual({ ok: true, sessionId: "helper" });
+    // Another agent's slug, a person, or a worker with no principal: never a person principal named "agent".
+    await expect(runAs(helperRun, () => runFor({ task: "hi", agentSlug: "other" }, { userId: "agent" }))).rejects.toThrow(/agent's own run/);
+    const person = { kind: "user" as const, userId: "u1", ids: ["u1"], orgId: "org-1" };
+    await expect(runAs(person, () => runFor({ task: "hi", agentSlug: "helper" }, { userId: "agent" }))).rejects.toThrow(/agent's own run/);
+    await expect(runFor({ task: "hi", agentSlug: "helper" }, { userId: "agent" })).rejects.toThrow(/agent's own run/);
+    expect(m.startRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("another member's approval runs the card owner's continuation as the owner, only on their signed click, in their org", async () => {
+    const { currentPrincipal, runAs } = await import("../acl/principal.js");
+    m.startRun.mockImplementation(async () => ({ ok: true, sessionId: (currentPrincipal() as { userId: string }).userId }));
+    const approver = { kind: "user" as const, userId: "dave", ids: ["dave"], orgId: "org-1" };
+    const click = { deviceSignature: "dev.payload.sig", signed: { message: "msg-1", card: { action: "approve-write", values: {} } } };
+    await expect(runAs(approver, () => runFor({ task: "continue" }, { userId: "carol", browser: click, ownerCardApproved: true })))
+      .resolves.toEqual({ ok: true, sessionId: "carol" });
+    // No signed click on the card, or not flagged as an approval: refused, nothing starts.
+    await expect(runAs(approver, () => runFor({ task: "continue" }, { userId: "carol", browser: { deviceSignature: "dev.payload.sig" }, ownerCardApproved: true })))
+      .rejects.toThrow(/signed click/);
+    await expect(runAs(approver, () => runFor({ task: "continue" }, { userId: "carol", browser: click }))).rejects.toThrow(/may not act as another person/);
+    // An approver in another org than the owner's.
+    const outsider = { ...approver, orgId: "org-2" };
+    await expect(runAs(outsider, () => runFor({ task: "continue" }, { userId: "carol", browser: click, ownerCardApproved: true }))).rejects.toThrow(/approver's org/);
+    // A run principal never approves for someone else.
+    const run = { kind: "run" as const, userId: "dave", ids: ["dave"], orgId: "org-1", sessionId: "s", agentSlug: "x" };
+    await expect(runAs(run, () => runFor({ task: "continue" }, { userId: "carol", browser: click, ownerCardApproved: true }))).rejects.toThrow(/signed-in person/);
+    expect(m.startRun).toHaveBeenCalledTimes(1);
+  });
+
   it("runFor passes the browser's key and signature beside the body, never inside it", async () => {
     m.startRun.mockResolvedValue({ ok: true, sessionId: "s1" });
     const browser = { transitKey: { id: "k", publicKey: "p" }, deviceSignature: "d.p.s" };
-    await runFor({ task: "hi" }, { userId: "u1", browser });
+    await runFor({ task: "hi" }, { userId: "u1", browser, background: true });
     expect(m.startRun.mock.calls[0]![0]).toMatchObject({ body: { task: "hi", userId: "u1" }, browser });
   });
 
@@ -85,7 +132,7 @@ describe("run-control", () => {
   it("openRunStream relays the runtime's stream and records the run; a done frame needs no follow-up", async () => {
     m.prepareRun.mockResolvedValue(prepared());
     m.fetchClawRunWithRetry.mockResolvedValue(new Response(sse("event: started\ndata: {}\n\n", "event: done\ndata: {}\n\n")));
-    const opened = await openRunStream({ task: "hi" }, { userId: "u1" });
+    const opened = await openRunStream({ task: "hi" }, { userId: "u1", background: true });
     if (!opened.ok) throw new Error("expected ok");
     expect(await drain(opened.stream)).toContain("event: done");
     expect(m.persistRunStart).toHaveBeenCalledOnce();

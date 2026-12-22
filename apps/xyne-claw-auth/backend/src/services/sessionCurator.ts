@@ -19,6 +19,7 @@ import { errMsg } from "../lib/errors.js";
 import { createLogger, createTraceId } from "../logger.js";
 import type { MemoryProvider, SessionTranscriptForCurator, SubsystemUpdate } from "xyne-claw-shared";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
+import { usageHeaders } from "../lib/http.js";
 import { internalFetch } from "../lib/safe-fetch.js";
 
 const logger = createLogger("session-curator-client", createTraceId());
@@ -34,10 +35,12 @@ export interface ClassifySessionSubsystemArgs {
   task: string;
   transcript: string;
   taxonomy: Array<{ name: string; memoryCount: number }>;
+  /** For an uploaded session, which is no run: who uploaded it, so its call is billed to them. */
+  uploadedBy?: string;
 }
 
 /** One cheap claw-side curator call. Any failure returns null (ingest proceeds). */
-export async function classifySessionSubsystem(args: ClassifySessionSubsystemArgs): Promise<string | null> {
+export async function classifySessionSubsystem({ uploadedBy, ...args }: ClassifySessionSubsystemArgs): Promise<string | null> {
   const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/internal/curator/classify-subsystem`;
   if (!serviceCallsConfigured()) {
     logger.warn("[curator-client] CLAW_SERVICE_PRIVATE_KEY not set — subsystem classification skipped", { sessionId: args.sessionId });
@@ -46,7 +49,11 @@ export async function classifySessionSubsystem(args: ClassifySessionSubsystemArg
   try {
     const res = await internalFetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url) },
+      headers: {
+        "Content-Type": "application/json",
+        ...runtimeAuthHeaders("POST", url),
+        ...usageHeaders(uploadedBy ? { userId: uploadedBy, agentSlug: args.agentSlug } : { runId: args.sessionId, agentSlug: args.agentSlug }),
+      },
       body: JSON.stringify({ ...args, transcript: args.transcript.slice(0, 4_000) }),
       signal: AbortSignal.timeout(Math.min(CURATE_TIMEOUT_MS, 60_000)),
     });
@@ -121,7 +128,8 @@ export async function classifySessionSubsystemForBank(
  * POST transcript to claw's /internal/curator/distill and return the
  * SubsystemUpdate candidates. Returns [] on any failure.
  */
-export async function distillSession(t: SessionTranscriptForCurator): Promise<SubsystemUpdate[]> {
+/** `bankId` is the agent's bank in its org (bankIdForAgentOrg); claw reads its known subsystems from it. */
+export async function distillSession(t: SessionTranscriptForCurator, bankId: string): Promise<SubsystemUpdate[]> {
   const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/internal/curator/distill`;
 
   if (!serviceCallsConfigured()) {
@@ -137,8 +145,9 @@ export async function distillSession(t: SessionTranscriptForCurator): Promise<Su
       headers: {
         "Content-Type": "application/json",
         ...runtimeAuthHeaders("POST", url),
+        ...usageHeaders({ runId: t.sessionId, userId: t.userId, agentSlug: t.agentSlug }),
       },
-      body: JSON.stringify(t),
+      body: JSON.stringify({ ...t, bankId }),
       signal: AbortSignal.timeout(CURATE_TIMEOUT_MS),
     });
 
@@ -185,6 +194,8 @@ export interface DistillSessionFileArgs {
   source?: "claude" | "opencode" | "codex" | (string & {});
   /** Raw uploaded Claude/OpenCode/Codex export. */
   rawSession: string;
+  /** The agent's bank in its org (bankIdForAgentOrg). */
+  bankId: string;
 }
 
 /**
@@ -215,7 +226,7 @@ export async function parseSessionFile(
   try {
     const res = await internalFetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url) },
+      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url), ...usageHeaders({ userId: args.userId, agentSlug: args.agentSlug }) },
       body: JSON.stringify({ ...args, parseOnly: true }),
       signal: AbortSignal.timeout(CURATE_TIMEOUT_MS),
     });
@@ -252,6 +263,8 @@ export async function distillSessionFile(args: DistillSessionFileArgs): Promise<
       headers: {
         "Content-Type": "application/json",
         ...runtimeAuthHeaders("POST", url),
+        // An uploaded session is no run: billed to its uploader.
+        ...usageHeaders({ userId: args.userId, agentSlug: args.agentSlug }),
       },
       body: JSON.stringify(args),
       signal: AbortSignal.timeout(CURATE_TIMEOUT_MS),

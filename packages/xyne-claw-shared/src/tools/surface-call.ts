@@ -1,5 +1,6 @@
 import type { ToolExecutionContext } from "./types.js";
 import { clawAuthUrl } from "./claw-auth-url.js";
+import { serviceFetch } from "../mcp/outbound.js";
 
 const SURFACE_TIMEOUT_MS = 20_000;
 
@@ -23,7 +24,7 @@ export async function requestSurfaceCall(
   }
   try {
     const url = `${clawAuthUrl()}/claw/api/v1/internal/surface/call`;
-    const res = await fetch(url, {
+    const res = await serviceFetch(clawAuthUrl(), url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

@@ -1,8 +1,24 @@
-import { format, formatDistanceToNow, isToday, isTomorrow, isYesterday } from 'date-fns';
+import {
+  addDays,
+  differenceInCalendarDays,
+  format,
+  formatDistanceToNow,
+  isToday,
+  isTomorrow,
+  isYesterday,
+  startOfDay,
+} from 'date-fns';
 import type { QueryResultType } from '@rocicorp/zero';
 
+import {
+  dayMonthYearOf,
+  formatShortRelative,
+} from '@/src/features/conversation/model/message-time';
+import { groupByDay, type DaySection } from '@/src/features/conversation/model/day-sections';
 import { queries } from '@/src/zero/queries';
 import { decodeEntitySet, stripHtmlTags } from '@/src/utils/htmlText';
+
+import type { TwinReplyDraftView } from './twin-draft-utils';
 
 export type DraftsSentTab = 'drafts' | 'scheduled' | 'sent' | 'twin';
 
@@ -53,6 +69,11 @@ export const draftPreviewText = (
   if (hasAttachment) return attachmentFallback;
   return emptyFallback;
 };
+
+export const hasAttachments = (row: {
+  hasAttachment?: boolean | null;
+  attachments?: readonly unknown[] | null;
+}): boolean => !!(row.hasAttachment || row.attachments?.length);
 
 export const canSendDraft = (content: string, hasAttachment: boolean): boolean =>
   stripDraftHtml(content).length > 0 || hasAttachment;
@@ -150,4 +171,99 @@ export const parseDraftsSentTab = (value: string | undefined): DraftsSentTab => 
     return value;
   }
   return 'drafts';
+};
+
+/** The new screen's tabs; Twin's suggestions sit at the top of Drafts. */
+export type DraftsSentView = 'drafts' | 'scheduled' | 'sent';
+
+/** The `tab` param; "twin" opens Drafts. */
+export const parseDraftsSentView = (value: string | undefined): DraftsSentView =>
+  value === 'scheduled' || value === 'sent' ? value : 'drafts';
+
+/** A card on Drafts: one of Twin's suggested replies, or a draft of the user's own. */
+export type DraftItem =
+  | { kind: 'twin'; id: string; twin: TwinReplyDraftView }
+  | { kind: 'draft'; id: string; draft: DraftMessageRow };
+
+export type DraftsGroup = 'twin' | 'today' | 'thisWeek' | 'earlier';
+export type ScheduledGroup = 'pastDue' | 'today' | 'tomorrow' | 'later';
+
+export type Section<G extends string, T> = { group: G; items: T[] };
+
+/** "This week" is today and the six days before it. */
+const WEEK_DAYS = 7;
+
+/** Sorted items into their groups, in `order`, leaving out the empty ones. */
+const sectionsOf = <G extends string, T>(
+  items: readonly T[],
+  groupOf: (item: T) => G,
+  order: readonly G[],
+): Section<G, T>[] =>
+  order
+    .map(group => ({ group, items: items.filter(item => groupOf(item) === group) }))
+    .filter(section => section.items.length > 0);
+
+/**
+ * Drafts: Twin's suggestions first, newest first, then the user's own drafts
+ * (already sorted, newest edit first) by when they were last edited.
+ */
+export const groupDrafts = (
+  twins: readonly TwinReplyDraftView[],
+  drafts: readonly DraftMessageRow[],
+  now: number,
+): Section<DraftsGroup, DraftItem>[] => {
+  const midnight = startOfDay(now);
+  const today = midnight.getTime();
+  const weekStart = addDays(midnight, 1 - WEEK_DAYS).getTime();
+  const items: DraftItem[] = [
+    ...twins.map((twin): DraftItem => ({ kind: 'twin', id: twin.id, twin })),
+    ...drafts.map((draft): DraftItem => ({ kind: 'draft', id: draft.id, draft })),
+  ];
+  return sectionsOf(
+    items,
+    item => {
+      if (item.kind === 'twin') return 'twin';
+      const at = item.draft.updatedAt;
+      if (at >= today) return 'today';
+      return at >= weekStart ? 'thisWeek' : 'earlier';
+    },
+    ['twin', 'today', 'thisWeek', 'earlier'],
+  );
+};
+
+/**
+ * Scheduled (already sorted, soonest first) by the day it sends. One whose
+ * time has passed but that has not gone yet is past due, on top: it is the
+ * one the user has to act on.
+ */
+export const groupScheduled = (
+  rows: readonly DelayedMessageRow[],
+  now: number,
+): Section<ScheduledGroup, DelayedMessageRow>[] =>
+  sectionsOf(
+    rows,
+    row => {
+      if (row.scheduledFor <= now) return 'pastDue';
+      const days = differenceInCalendarDays(row.scheduledFor, now);
+      if (days <= 0) return 'today';
+      return days === 1 ? 'tomorrow' : 'later';
+    },
+    ['pastDue', 'today', 'tomorrow', 'later'],
+  );
+
+/** Sent (already sorted, newest first) by the day it went: "Today", "Yesterday", "Mon 14 Dec". */
+export const groupSent = (
+  rows: readonly SentMessageRow[],
+  now: number,
+): DaySection<SentMessageRow>[] => groupByDay(rows, row => row.createdAt, now);
+
+/** A draft's last edit: "Edited 2h ago" today, "Edited Tue" this week, then "Edited 9 Dec". */
+export const editedLabel = (updatedAt: number, now: number): string => {
+  const days = differenceInCalendarDays(now, updatedAt);
+  if (days <= 0) {
+    const ago = formatShortRelative(updatedAt, now);
+    return ago === 'now' ? 'Edited just now' : `Edited ${ago}`;
+  }
+  if (days < WEEK_DAYS) return `Edited ${format(updatedAt, 'EEE')}`;
+  return `Edited ${dayMonthYearOf(new Date(updatedAt), new Date(now))}`;
 };

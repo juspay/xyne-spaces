@@ -1,5 +1,7 @@
 import { z } from 'zod';
-import { DEFAULT_CLAW_AGENT_SLUG } from '@xyne/shared';
+// The constants entry, not the @xyne/shared index: the index loads a markdown parser whose
+// browser build needs `document`, which a worker doesn't have.
+import { DEFAULT_CLAW_AGENT_SLUG } from '@xyne/shared/ai/constants';
 import type { DesignSelectionPayload } from '../../components/AIScreen/Workspace/design/designStudioContext';
 import type { PageSelectionPayload } from '../../components/AIScreen/Workspace/pageSelectionContext';
 import type { ApprovedActionPayload } from '../../components/Chat/XyneAISidebar/utils/XyneAITypes';

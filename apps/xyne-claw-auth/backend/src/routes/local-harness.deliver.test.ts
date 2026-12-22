@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   run: null as LocalHarnessRun | null,
   redis: new Map<string, string>(),
   relayed: [] as Array<Record<string, unknown>>,
+  relayedTo: [] as string[],
 }));
 
 vi.mock("../lib/service-assertion.js", async (orig) => ({
@@ -14,6 +15,15 @@ vi.mock("../lib/service-assertion.js", async (orig) => ({
   serviceAuthHeaders: () => ({ "x-service-assertion": "test-assertion" }),
 }));
 vi.mock("../lib/run-control.js", () => ({ runFor: vi.fn() }));
+// The run's callback is claw-auth's own function, called as the run (lib/run-callbacks.ts).
+vi.mock("../lib/run-callbacks.js", () => ({
+  postOwnCallback: vi.fn(async (_run: unknown, url: string, body: Record<string, unknown>) => {
+    state.relayedTo.push(url);
+    state.relayed.push(body);
+    return { ok: true, status: 200, body: { success: true }, text: async () => "" };
+  }),
+  sessionMcpTools: vi.fn(),
+}));
 vi.mock("../config.js", () => ({
   CONFIG: { localHarnessEnabled: true, localHarnessPollTimeoutMs: 1000, internalUrl: "http://auth.local", localHarnessRunTimeoutMs: 600000 },
 }));
@@ -89,8 +99,8 @@ function makeRun(): LocalHarnessRun {
     status: "running",
     deviceId: "device-1",
     envelope: { conversationId: "conv-1" },
-    callbackUrl: "http://auth.local/callback",
-    progressUrl: "http://auth.local/progress",
+    callbackUrl: "http://auth.local/claw/api/v1/webhook/result",
+    progressUrl: "http://auth.local/claw/api/v1/webhook/progress",
     pendingAction: null,
     pendingActionId: null,
   } as unknown as LocalHarnessRun;
@@ -175,10 +185,8 @@ describe("local harness deliver bridge route", () => {
     state.run = makeRun();
     state.redis = new Map();
     state.relayed = [];
-    vi.stubGlobal("fetch", vi.fn(async (_input: unknown, init?: RequestInit) => {
-      if (typeof init?.body === "string") state.relayed.push(JSON.parse(init.body) as Record<string, unknown>);
-      return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
-    }));
+    state.relayedTo = [];
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("no request to claw-auth itself"); }));
   });
 
   it("stashes delivered files and appends on a second call", async () => {
@@ -223,6 +231,7 @@ describe("local harness deliver bridge route", () => {
 
     await vi.waitFor(() => expect(state.relayed.length).toBeGreaterThan(0));
     const callback = state.relayed[state.relayed.length - 1]!;
+    expect(state.relayedTo[state.relayedTo.length - 1]).toBe("http://auth.local/claw/api/v1/webhook/result");
     expect(callback["status"]).toBe("completed");
     const attachments = callback["attachments"] as Array<{ fileName: string }>;
     expect(attachments).toHaveLength(1);

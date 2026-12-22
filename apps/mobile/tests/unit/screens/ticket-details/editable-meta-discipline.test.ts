@@ -57,7 +57,10 @@ describe('ticket-details editable meta pickers', () => {
   });
 
   it('TicketDetailsScreen composes pickers and editors modules', () => {
-    const screen = withoutComments(readSource('src/screens/TicketDetailsScreen.tsx'));
+    const screen = withoutComments(
+      readSource('src/screens/TicketDetailsScreen.tsx') +
+        readSource('src/screens/ticket-details/use-ticket-details-controller.ts'),
+    );
     const editors = withoutComments(
       readSource('src/screens/ticket-details/use-ticket-details-editors.ts'),
     );
@@ -91,7 +94,10 @@ describe('ticket-details editable meta pickers', () => {
   });
 
   it('TicketDetailsScreen wires Due Date and Status Deadline editors', () => {
-    const screen = withoutComments(readSource('src/screens/TicketDetailsScreen.tsx'));
+    const screen = withoutComments(
+      readSource('src/screens/TicketDetailsScreen.tsx') +
+        readSource('src/screens/ticket-details/use-ticket-details-controller.ts'),
+    );
     const editors = withoutComments(
       readSource('src/screens/ticket-details/use-ticket-details-editors.ts'),
     );
@@ -144,7 +150,10 @@ describe('ticket-details editable meta pickers', () => {
   });
 
   it('TicketDetailsScreen wires editable User Group without assignee fallthrough', () => {
-    const screen = withoutComments(readSource('src/screens/TicketDetailsScreen.tsx'));
+    const screen = withoutComments(
+      readSource('src/screens/TicketDetailsScreen.tsx') +
+        readSource('src/screens/ticket-details/use-ticket-details-controller.ts'),
+    );
     const overview = withoutComments(
       readSource('src/screens/ticket-details/editable-ticket-overview.tsx'),
     );

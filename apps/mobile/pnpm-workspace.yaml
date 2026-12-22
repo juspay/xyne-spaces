@@ -78,16 +78,18 @@ overrides:
   'uuid@7': 11.1.1
   'uuid@8': 11.1.1
   'uuid@9': 11.1.1
-  websocket-driver: 0.8.0
+  websocket-driver: 0.8.3
   'zod@4': 4.6.6
-  'ws@6': 6.2.6
-  'ws@7': 7.5.13
-  'ws@8': 8.21.1
+  'ws@6': 6.2.7
+  'ws@7': 7.5.14
+  'ws@8': 8.23.0
 
 patchedDependencies:
   '@react-native-cookies/cookies@6.2.1': 'patches/@react-native-cookies+cookies+6.2.1.patch'
+  'expo-modules-core@57.0.25': 'patches/expo-modules-core+57.0.25.patch'
+  'expo-video@57.0.2': 'patches/expo-video+57.0.2.patch'
   'react-native-callkeep@4.3.16': 'patches/react-native-callkeep+4.3.16.patch'
+  'react-native-enriched-html@1.3.0': 'patches/react-native-enriched-html+1.3.0.patch'
   'react-native-enriched-markdown@0.7.4': 'patches/react-native-enriched-markdown+0.7.4.patch'
-  'react-native-enriched@0.8.1': 'patches/react-native-enriched+0.8.1.patch'
   'react-native-notify-kit@10.5.0': 'patches/react-native-notify-kit+10.5.0.patch'
   'react-native-webview@13.16.1': 'patches/react-native-webview+13.16.1.patch'

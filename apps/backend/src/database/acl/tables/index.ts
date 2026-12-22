@@ -64,7 +64,6 @@ export { DraftMessagesACL, ScheduledMessagesACL, EmailDraftsACL } from './drafts
 export { WorkflowStepsACL } from './workflow-steps-acl'
 export { AgentStepsACL } from './agent-steps-acl'
 export { AgentsACL } from './agents-acl'
-export { ModelsACL } from './models-acl'
 export { ToolsACL } from './tools-acl'
 export { AgentToolsMappingsACL } from './agent-tools-mappings-acl'
 export { ChannelUserStatusACL } from './channel-user-status-acl'

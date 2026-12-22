@@ -2453,6 +2453,7 @@ export function toRunListItem(row: MetricSessionRow): AgentRunListItem {
     status: row.status as AgentRunListItem["status"],
     task: row.restricted ? PRIVATE_TASK : (row.task ?? ""),
     conversationId: row.restricted ? null : row.conversationId,
+    opensInChat: !row.restricted && row.opensInChat,
     channelId: row.channelId,
     startedAt: row.startedAt,
     completedAt: row.completedAt,

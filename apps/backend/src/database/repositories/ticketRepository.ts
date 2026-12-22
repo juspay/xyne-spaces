@@ -44,7 +44,7 @@ import {
 import { createTicketTx, createTicketWithClient } from '@/bypassAcl/transactions/ticketRepository';
 import { updateTicketStageTx, updateTicketStageFlowGuardedTx } from '@/bypassAcl/transactions/ticketRepository';
 import type { Db, DbTx } from '@/database/db';
-import { descriptionActivityValue } from '@/utils/descriptionActivity';
+import { textActivityValue } from '@/utils/descriptionActivity';
 
 //import { queueTicketIngestion } from '@/queues/vespaQueue';
 
@@ -828,7 +828,7 @@ export class TicketRepository {
 
     let prevSnapshot: {
       statusV2: TicketStatusV2 | null;
-      title: string | null;
+      title: UnreadableString | null;
       description: UnreadableString | null;
       priority: TicketPriority | null;
       eta: Date | null;
@@ -908,18 +908,19 @@ export class TicketRepository {
         changes.statusV2 = { previousValue: previousStatus, newValue: fields.statusV2 };
       }
 
-      if (fields.title !== undefined && prevSnapshot.title !== fields.title) {
-        activities.push({
-          activityType: ActivityType.TITLE,
-          value: { field: 'title', oldValue: prevSnapshot.title, newValue: fields.title },
-        });
-        changes.title = { previousValue: prevSnapshot.title, newValue: fields.title };
+      if (fields.title !== undefined) {
+        // Like the description: decided on digests, and neither the activity nor the automation change carries text.
+        const titleActivity = await textActivityValue('title', prevSnapshot.title, fields.title, updatedTicket.workspaceId);
+        if (titleActivity) {
+          activities.push({ activityType: ActivityType.TITLE, value: titleActivity });
+          changes.title = {};
+        }
       }
 
       if (fields.description !== undefined) {
         // An UnreadableString: changed-or-not is decided on digests, and the activity carries no
         // text (descriptionActivity). The automation change carries no text either.
-        const descriptionActivity = await descriptionActivityValue(prevSnapshot.description, fields.description, updatedTicket.workspaceId);
+        const descriptionActivity = await textActivityValue('description', prevSnapshot.description, fields.description, updatedTicket.workspaceId);
         if (descriptionActivity) {
           activities.push({ activityType: ActivityType.DESCRIPTION, value: descriptionActivity });
           changes.description = {};

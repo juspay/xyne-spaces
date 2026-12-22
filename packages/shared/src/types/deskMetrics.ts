@@ -47,7 +47,7 @@ export interface DeskMetricsTicketRow<Text = string> {
   ticketId: string;
   xyneId: string | null;
   channelId: string;
-  title: string | null;
+  title: Text | null;
   createdAt: number; // epoch ms
   priority: string;
   stageName: string | null;

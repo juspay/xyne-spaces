@@ -1,3 +1,4 @@
+import { mintUsageScope } from "./session-tokens.js";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
@@ -59,15 +60,22 @@ export function errorMiddleware(err: unknown, req: Request, res: Response, next:
 }
 
 export interface UsageScope {
+  /** A run the call is for: its row gives the org. */
+  runId?: string | undefined;
   userId?: string | undefined;
   agentSlug?: string | undefined;
   conversationId?: string | undefined;
   orgId?: string | undefined;
 }
 
-/** Headers xyne-claw reads to attribute LLM calls made inside its S2S helper endpoints. */
+/**
+ * Headers xyne-claw reads to attribute LLM calls made inside its S2S helper endpoints. Usage is
+ * stored by the signed x-usage-scope alone (lib/llm-usage.ts); the rest are labels.
+ */
 export function usageHeaders(scope: UsageScope): Record<string, string> {
   const out: Record<string, string> = {};
+  if (scope.runId || scope.userId || scope.orgId) out["x-usage-scope"] = mintUsageScope(scope);
+  if (scope.runId) out["x-usage-run-id"] = scope.runId;
   if (scope.userId) out["x-usage-user-id"] = scope.userId;
   if (scope.agentSlug) out["x-usage-agent-slug"] = scope.agentSlug;
   if (scope.conversationId) out["x-usage-conversation-id"] = scope.conversationId;

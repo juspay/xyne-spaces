@@ -10,10 +10,6 @@
  *   MCP_HTTP_ONLY_LISTED        "true": http launches only to MCP_ALLOWED_HTTP_HOSTS
  *   MCP_MAX_SESSIONS            optional cap on live sessions
  *   MCP_NPM_DIR / MCP_PY_DIR    installed npm / Python MCP servers
- *   MCP_CHILD_SANDBOX           "bwrap": each stdio MCP server in its own bubblewrap sandbox
- *                               (child-sandbox.ts); unset or "off": run directly
- *   MCP_BWRAP_PATH              the bwrap binary (default /usr/bin/bwrap)
- *   MCP_CHILD_TMPFS_MB          each sandboxed server's tmpfs size (default 256)
  *   XYNE_CLAW_AUTH_URL          claw-auth, for the Spaces tools' canvas and attachment ingest relay
  *                               (default http://localhost:3003)
  *   SPACES_BACKEND_URL          the only Spaces origin the Spaces tools call (this process only;
@@ -29,7 +25,7 @@ import { clawAuthUrl } from "xyne-claw-shared/tools/claw-auth-url";
 import { AssertionVerifier, callerKeysFromEnv } from "./auth.js";
 import { createMcpServiceApp } from "./app.js";
 import { poolCloseAll } from "./pool.js";
-import { checkChildSandbox, childSandboxFromEnv } from "./child-sandbox.js";
+import { checkChildSandbox } from "./child-sandbox.js";
 import { childBaseEnv } from "./child-env.js";
 
 const log = createLogger("mcp-service");
@@ -72,8 +68,8 @@ setMcpServersHost({
 });
 
 const port = Number(process.env["CLAW_MCP_PORT"] ?? 3010);
-// MCP_CHILD_SANDBOX=bwrap: a sandbox must start here, or no MCP server could (child-sandbox.ts).
-checkChildSandbox(childSandboxFromEnv(), childBaseEnv());
+// Every stdio MCP server runs in a bubblewrap sandbox: one must start here, or none could.
+checkChildSandbox(childBaseEnv());
 
 const server = createMcpServiceApp(verifier).listen(port, () => {
   log.info(`[mcp-service] listening on :${port}`);

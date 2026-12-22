@@ -13,6 +13,8 @@
  * alternatives can implement this interface and register via the registry.
  */
 
+import { createHash } from "node:crypto";
+
 export interface ProviderCapabilities {
   /** Provider can synthesise higher-order memories from raw ones (e.g., Hindsight Reflect → Mental Models). */
   reflect: boolean;
@@ -378,7 +380,11 @@ export function isDigitalTwinAgent(agentSlug: string | null | undefined): boolea
   return !!agentSlug && bankIdForAgent(agentSlug) === DIGITAL_TWIN_BANK_ID;
 }
 
-/** Org-scoped bank id: `xyne-<org8>-<slug>`. org8 = first 8 lowercased alphanumeric chars of orgId. Multi-org fix (2026-07-17): slug-only bank ids made same-slug agents in different orgs share one memory bank. */
+/**
+ * Org-scoped bank id: `xyne-<org>-<slug>`, where `<org>` is the first 12 hex chars of sha256(orgId).
+ * A hash of the whole id, not a prefix: cuid prefixes are timestamps, so orgs created close together
+ * would share a prefix and so a bank.
+ */
 export function bankIdForAgentOrg(agentSlug: string, orgId: string): string {
   const sanitized = agentSlug
     .toLowerCase()
@@ -386,6 +392,6 @@ export function bankIdForAgentOrg(agentSlug: string, orgId: string): string {
     .replace(/-{2,}/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 44);
-  const org8 = orgId.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8);
-  return `xyne-${org8}-${sanitized}`;
+  const org = createHash("sha256").update(orgId, "utf8").digest("hex").slice(0, 12);
+  return `xyne-${org}-${sanitized}`;
 }

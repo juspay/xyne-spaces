@@ -16,6 +16,7 @@
  * so offset pages would drift.
  */
 
+import { isChatConversation } from "./conversation-kind.js";
 import { Prisma } from "@prisma/client";
 import { WALL_MS, runAnalytics, statsWindowPredicate, windowPredicate, type AnalyticsWindow } from "./metrics-core.js";
 import { MetricsBadRequestError, fetchToolStatsCoverage } from "./tool-analytics.js";
@@ -95,6 +96,8 @@ export interface MetricSessionRow {
   rating: string | null;
   /** Ran under the owner's personal credentials and the viewer is not the owner: text withheld. */
   restricted: boolean;
+  /** Its conversation opens in the chat page (lib/conversation-kind.ts isChatConversation). */
+  opensInChat: boolean;
   tool?: { c: number; e: number; rec: number; unrec: number; d: number; dup: number; z: number; ci: number; nf: number; ms: number };
   sample?: string | null;
   error?: string | null;
@@ -356,6 +359,7 @@ export function shapeSessionRow(r: RawSessionRow, kind: SessionKind, viewer: Met
     id: r.id,
     sessionId: r.sessionId,
     conversationId: restricted ? null : r.conversationId,
+    opensInChat: !restricted && isChatConversation(r.conversationId),
     channelId: r.channelId,
     agentSlug: r.agentSlug,
     userId: r.userId,

@@ -21,6 +21,7 @@ import { Portal } from '@/src/components/primitives/portal';
 import { TAB_OVERLAY_PORTAL_HOST } from '@/src/components/tab-pager/tab-overlay-portal';
 import { useTabPageIsFocused } from '@/src/hooks/useTabPageFocus';
 import { useAuth } from '@/src/contexts/AuthContext';
+import { openNewMessageScreen } from '@/src/features/new-message/open-new-message';
 import { useStarredDms } from '@/src/hooks/useStarredDms';
 import { useCloseOnScreenBlur } from '@/src/hooks/useCloseOnScreenBlur';
 import { useOverlayPresence, useSafeTimeout } from '@/src/hooks/useOverlayPresence';
@@ -150,9 +151,11 @@ export const DmListFloatingActions = (): ReactElement => {
   const handleCreateDm = useCallback(() => {
     void haptics.buttonTap();
     closeFan();
-    // Let the fan collapse before the sheet presents over the same corner.
+    // The full-screen flow when it is on in Beta. Otherwise the sheet, once
+    // the fan has collapsed, since it presents over the same corner.
+    if (openNewMessageScreen(router)) return;
     scheduleTimeout(() => setIsCreateDmOpen(true), CLOSE_DURATION);
-  }, [closeFan, scheduleTimeout]);
+  }, [closeFan, router, scheduleTimeout]);
 
   // Same 45° the channels fab uses for its open state — a rotated plus is
   // the close ✕, so the two buttons never drift apart visually.

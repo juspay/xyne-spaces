@@ -10,7 +10,7 @@ import type { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validatio
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { childBaseEnv } from "./child-env.js";
-import { childSandboxFromEnv, sandboxed } from "./child-sandbox.js";
+import { sandboxed } from "./child-sandbox.js";
 import { resolveStdioCommand } from "./installed.js";
 import { createLogger } from "xyne-claw-shared";
 import { BUNDLED, builtinServerPath } from "./servers/index.js";
@@ -56,6 +56,9 @@ const MAX_SESSIONS = Number(process.env["MCP_MAX_SESSIONS"] ?? 0);
 interface PoolSession {
   client: Client;
   transport: StdioClientTransport | StreamableHTTPClientTransport;
+  /** The session key the caller named, and the caller that started it (app.ts CALLER_ROUTES). */
+  key: string;
+  owner: string;
   serverType: string;
   fingerprint: string;
   lastUsedAt: number;
@@ -110,23 +113,30 @@ function logStderr(stream: Stream | null, key: string): void {
 
 /** The service has no usable session for this key and needs the launch spec. */
 
+/**
+ * Sessions by the caller that started them and the key it named: one caller's call never reaches a
+ * session another started, whatever key it names. So claw-auth can't drive a session the data plane
+ * started with a person's opened credentials.
+ */
 const sessions = new Map<string, PoolSession>();
-// Starts in progress, by session key, with the fingerprint they started with.
+// Starts in progress, by slot, with the fingerprint they started with.
 const inflight = new Map<string, { fingerprint: string; start: Promise<PoolSession> }>();
 
-function closeSession(key: string, session: PoolSession, reason: string): Promise<void> {
-  if (sessions.get(key) === session) sessions.delete(key);
-  log.info(`[mcp-pool] closing ${key} (${reason})`);
+const slotOf = (owner: string, key: string) => `${owner}\n${key}`;
+
+function closeSession(slot: string, session: PoolSession, reason: string): Promise<void> {
+  if (sessions.get(slot) === session) sessions.delete(slot);
+  log.info(`[mcp-pool] closing ${session.key} of ${session.owner} (${reason})`);
   return session.transport.close().catch(() => {}).finally(() => removeDir(session.filesDir));
 }
 
 function sweepIdleSessions(): void {
   const now = Date.now();
   let evicted = 0;
-  for (const [key, session] of sessions) {
+  for (const [slot, session] of sessions) {
     if (now - session.lastUsedAt <= SESSION_IDLE_TTL_MS) continue;
     evicted++;
-    void closeSession(key, session, "idle");
+    void closeSession(slot, session, "idle");
   }
   if (evicted > 0) log.info(`[mcp-pool] idle sweep: evicted ${evicted} session(s) (${sessions.size} cached)`);
 }
@@ -149,17 +159,14 @@ function enforceCap(): void {
  * Hosts in MCP_ALLOWED_HTTP_HOSTS are trusted, as in the launch policy.
  */
 const httpFetch = createStreamingFetch({ allowHosts: policyFromEnv().httpHosts });
-/** How stdio servers are started: each in its own bubblewrap sandbox, or directly (child-sandbox.ts). */
-const childSandbox = childSandboxFromEnv();
-log.info(`[mcp-pool] stdio servers sandbox: ${childSandbox.mode}`);
 
-async function startSession(target: SessionTarget, launch: LaunchSpec): Promise<PoolSession> {
+async function startSession(target: SessionTarget, owner: string, launch: LaunchSpec): Promise<PoolSession> {
   let transport: StdioClientTransport | StreamableHTTPClientTransport;
   let filesDir: string | undefined;
   if (launch.transport === "http") {
     if (!launch.url) throw new Error(`Missing HTTP URL for ${target.serverType}`);
     transport = new StreamableHTTPClientTransport(new URL(launch.url), { fetch: httpFetch, requestInit: { headers: launch.headers } });
-    log.info(`[mcp-pool] connecting HTTP session for ${target.key}`);
+    log.info(`[mcp-pool] connecting HTTP session for ${target.key} of ${owner}`);
   } else {
     if (!launch.cmd) throw new Error(`Missing stdio command for ${target.serverType}`);
     const prepared = materialiseFiles(launch);
@@ -181,11 +188,12 @@ async function startSession(target: SessionTarget, launch: LaunchSpec): Promise<
     }
     // Only harmless parent variables, then the server's own.
     const env = { ...childBaseEnv(), ...prepared.env, ...(builtin ? { LOG_STREAM: "stderr" } : {}) };
-    const run = sandboxed(childSandbox, started.command, started.args, { env, filesDir });
+    // Each in its own bubblewrap sandbox (child-sandbox.ts).
+    const run = sandboxed(started.command, started.args, { env, filesDir });
     transport = new StdioClientTransport({ command: run.command, args: run.args, env, cwd: "/tmp", stderr: "pipe" });
     // The server's stderr, line by line under its session: it can't write lines of its own here.
-    logStderr(transport.stderr, target.key);
-    log.info(`[mcp-pool] spawning stdio session for ${target.key}`);
+    logStderr(transport.stderr, `${target.key} of ${owner}`);
+    log.info(`[mcp-pool] spawning stdio session for ${target.key} of ${owner}`);
   }
 
   const client = new Client(
@@ -202,19 +210,22 @@ async function startSession(target: SessionTarget, launch: LaunchSpec): Promise<
   }
 
   enforceCap();
+  const slot = slotOf(owner, target.key);
   const session: PoolSession = {
     client,
     transport,
+    key: target.key,
+    owner,
     serverType: target.serverType,
     fingerprint: target.fingerprint,
     lastUsedAt: Date.now(),
     ...(filesDir ? { filesDir } : {}),
   };
   transport.onclose = () => {
-    if (sessions.get(target.key) === session) sessions.delete(target.key);
+    if (sessions.get(slot) === session) sessions.delete(slot);
     removeDir(session.filesDir);
   };
-  sessions.set(target.key, session);
+  sessions.set(slot, session);
   return session;
 }
 
@@ -222,38 +233,39 @@ async function startSession(target: SessionTarget, launch: LaunchSpec): Promise<
  * Live session for `target`, started from `target.launch` when needed.
  * Throws LaunchRequiredError when a start is needed and no launch was sent.
  */
-async function getSession(target: SessionTarget): Promise<PoolSession> {
-  const existing = sessions.get(target.key);
-  if (existing) {
-    const stale = Boolean(target.fingerprint && existing.fingerprint && existing.fingerprint !== target.fingerprint);
-    if (!stale) {
-      existing.lastUsedAt = Date.now();
-      return existing;
-    }
+async function getSession(target: SessionTarget, owner: string): Promise<PoolSession> {
+  const slot = slotOf(owner, target.key);
+  const existing = sessions.get(slot);
+  // reused only with the very credentials it runs with: an empty fingerprint is a session with
+  // none, never "any session"
+  if (existing && existing.fingerprint === target.fingerprint) {
+    existing.lastUsedAt = Date.now();
+    return existing;
   }
 
-  const pending = inflight.get(target.key);
+  const pending = inflight.get(slot);
   if (pending) {
     // Joins a start with the same fingerprint; waits out one with another
     // fingerprint, then looks the session up again.
-    if (!(target.fingerprint && pending.fingerprint && pending.fingerprint !== target.fingerprint)) return pending.start;
+    if (pending.fingerprint === target.fingerprint) return pending.start;
     await pending.start.catch(() => undefined);
-    return getSession(target);
+    return getSession(target, owner);
   }
   if (!target.launch) throw new LaunchRequiredError(target.key);
 
   // Registers the start, which first closes a stale session, before any await.
   const launch = target.launch;
   const start = (async () => {
-    if (existing) await closeSession(target.key, existing, "credentials changed");
-    return startSession(target, launch);
-  })().finally(() => inflight.delete(target.key));
-  inflight.set(target.key, { fingerprint: target.fingerprint, start });
+    if (existing) await closeSession(slot, existing, "credentials changed");
+    return startSession(target, owner, launch);
+  })().finally(() => inflight.delete(slot));
+  inflight.set(slot, { fingerprint: target.fingerprint, start });
   return start;
 }
 
-export async function poolListTools(target: SessionTarget): Promise<ToolDescriptor[]> {
-  const { client } = await getSession(target);
+/** `owner`: the caller (app.ts), whose sessions alone this may use or start. */
+export async function poolListTools(target: SessionTarget, owner: string): Promise<ToolDescriptor[]> {
+  const { client } = await getSession(target, owner);
   // Sets both timeout and signal; the SDK default timeout is 60 s.
   const result = await client.listTools(undefined, {
     timeout: MCP_REQUEST_TIMEOUT_MS,
@@ -302,18 +314,19 @@ async function invokeToolCall(
 /** Raw MCP tools/call result; the caller interprets content, isError and _meta. */
 export async function poolCallTool(
   target: SessionTarget,
+  owner: string,
   tool: string,
   args: Record<string, unknown>,
   meta?: Record<string, unknown>,
 ): Promise<PoolCallResult> {
-  const { client } = await getSession(target);
+  const { client } = await getSession(target, owner);
   return invokeToolCall(client, target.serverType, { name: tool, arguments: args, ...(meta ? { _meta: meta } : {}) });
 }
 
 export async function poolEvict(req: EvictRequest): Promise<number> {
   const closing: Promise<void>[] = [];
-  for (const [key, session] of [...sessions]) {
-    if (evictMatches(key, req)) closing.push(closeSession(key, session, "evicted"));
+  for (const [slot, session] of [...sessions]) {
+    if (evictMatches(session.key, req)) closing.push(closeSession(slot, session, "evicted"));
   }
   await Promise.all(closing);
   return closing.length;
@@ -321,9 +334,9 @@ export async function poolEvict(req: EvictRequest): Promise<number> {
 
 export async function poolRestart(serverType?: string): Promise<number> {
   const closing: Promise<void>[] = [];
-  for (const [key, session] of [...sessions]) {
+  for (const [slot, session] of [...sessions]) {
     if (serverType && session.serverType !== serverType) continue;
-    closing.push(closeSession(key, session, "restart"));
+    closing.push(closeSession(slot, session, "restart"));
   }
   await Promise.all(closing);
   return closing.length;

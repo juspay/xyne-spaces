@@ -1294,6 +1294,15 @@ model AgentRun {
   /// The `call-agent` tool call that spawned this run, lining a child row up
   /// with its row in the caller's trace.
   parentToolCallId String?
+  // What the run is bound to, recorded when its row is written (before dispatch where a callback
+  // depends on it). A recovery or capacity retry copies its root's.
+  /// The first run of its retry chain: its own sessionId, or a retry's root's.
+  rootSessionId    String?
+  /// The desk canvas the run generates (`desk-canvas-<id>`), when it does: its canvas callback is
+  /// this run's (acl/policies/runtime.ts canvasRun). An agent's own run's conversation is its own.
+  canvasConversationId String?
+  /// The Spaces workspace the run started in (its token's `ws`).
+  workspaceId      String?
   judgeBackend     String?
   judgeCalls       Int?
   judgeFailed      Int?
@@ -1470,6 +1479,8 @@ model ChatAttachment {
   id               String   @id @default(cuid())
   chatMessageId    String?
   uploaderUserId   String
+  /// The uploader's org (acl/models/conversation.ts). A row without one is readable by no one.
+  orgId            String?
   storageProvider  String   @default("gcs")
   url              String // GCS object path (bucket-relative)
   thumbnailUrl     String?
@@ -1486,6 +1497,7 @@ model ChatAttachment {
 
   @@index([chatMessageId])
   @@index([uploaderUserId, createdAt])
+  @@index([orgId])
   @@map("chat_attachments")
 }
 
@@ -1514,6 +1526,25 @@ model ChatConversationMeta {
   @@index([userId, agentSlug])
   @@index([orgId])
   @@map("chat_conversation_meta")
+}
+
+/// Who a conversation belongs to (acl/policies/conversation.ts). The first person to write to an
+/// id owns it. A chat's later writes must come from that owner. For a Spaces thread, Spaces is
+/// asked each time whether the person may access it; this row decides only when it can't answer.
+model Conversation {
+  id          String   @id
+  orgId       String
+  ownerUserId String
+  /// Stored when the row is written: the id's form (lib/conversation-kind.ts conversationKind):
+  /// direct (chat-), app (app_), a2a (a2a_), scheduled (scheduled_), automation (automation-),
+  /// agent (agent-), thread (a Spaces thread id), other.
+  kind        String
+  /// The agent whose own runs hold it, when the owner is "agent" (an agent-owned run's); null for a person's.
+  agentSlug   String?
+  createdAt   DateTime @default(now())
+
+  @@index([orgId, ownerUserId])
+  @@map("conversations")
 }
 
 /// A chat artifact the user chose to keep: a generated React project promoted out
@@ -2384,7 +2415,7 @@ model PendingBatchReview {
   updatedAt          DateTime @updatedAt
   orgId              String
 
-  @@unique([agentSlug, reviewDate])
+  @@unique([orgId, agentSlug, reviewDate])
   @@index([status])
   @@index([agentSlug, status])
   @@index([orgId])
@@ -3007,115 +3038,6 @@ model EntityExtractionRun {
   @@index([workspaceId, channelId, status])
   @@index([workspaceId, status])
   @@map("entity_extraction_runs")
-}
-
-/// Scheduler state for an awakened agent — an agent that wakes on its own
-/// (periodic heartbeat, or a reflex fired by accumulated events) instead of
-/// waiting for a human to trigger it.
-///
-/// This table holds ONLY what the tick loop must index-scan. Every tunable
-/// knob lives in `agents.config.awakening` (JSON) instead, so the existing
-/// PUT /agents/:slug write path, its ACL and its audit diff keep working
-/// unchanged. The split matters: Postgres cannot index-scan JSON, and the
-/// claim query below runs every tick for every org.
-///
-/// `watermarkAt` is the exactly-once seam. It advances only after a window is
-/// successfully sealed, never rewinds (see awakening/cursor.ts), and is the
-/// sole source of truth for "what has this agent already seen".
-model AgentAwakeningState {
-  id      String @id @default(cuid())
-  agentId String @unique
-  orgId   String
-
-  enabled    Boolean   @default(false)
-  /// Wall-clock the tick loop compares against. Claimed with FOR UPDATE SKIP
-  /// LOCKED so N pods can run the same tick without double-firing an agent.
-  nextDueAt  DateTime
-  lastTickAt DateTime?
-
-  /// Exclusive upper bound of the last sealed window. The next window is
-  /// (watermarkAt, now - replicaSafetyMs].
-  watermarkAt        DateTime
-  /// Tie-breaker for events sharing watermarkAt to the millisecond.
-  watermarkMessageId String?
-
-  /// Backoff state. A failed window increments this and pushes nextDueAt out
-  /// exponentially; the first success resets it. This is the whole circuit
-  /// breaker — no separate state machine.
-  consecutiveFailures Int     @default(0)
-  consecutiveSkips    Int     @default(0)
-  lastError           String? @db.Text
-
-  /// Reflex cadence, tracked separately from the heartbeat.
-  ///
-  /// A reflex checks far more often than a heartbeat (a cheap COUNT, not a
-  /// window collect) and fires only once enough events have piled up. It keeps
-  /// its OWN watermark on purpose: the two wake kinds are meant to see the same
-  /// events for different reasons — the reflex reacts fast and shallow, the
-  /// heartbeat later synthesises the whole period AND reads what the reflexes
-  /// already did (requirement 7). Sharing one watermark would let a reflex
-  /// consume events the heartbeat then never sees.
-  reflexNextCheckAt DateTime?
-  reflexWatermarkAt DateTime?
-  /// Last time a reflex actually dispatched — enforces the minimum gap between
-  /// reflex runs so a busy channel cannot fire one every check.
-  reflexLastRunAt   DateTime?
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  /// The only hot query: the per-tick claim scan.
-  @@index([enabled, nextDueAt])
-  /// The reflex claim scan — same shape, different cadence.
-  @@index([enabled, reflexNextCheckAt])
-  @@index([orgId])
-  @@map("agent_awakening_state")
-}
-
-/// One row per wake attempt, whether or not it dispatched a run.
-///
-/// Serves three jobs at once: the idempotency guard (`idempotencyKey`), the
-/// admin health view (outcome/skipReason/signals), and requirement 7 — a
-/// heartbeat reads the reflex runs whose window OVERLAPS its own so it does
-/// not redo work that already happened. Overlap, not containment: a reflex
-/// that started before the window and ran into it consumed events this
-/// heartbeat is about to see.
-model AgentAwakeningRun {
-  id      String @id @default(cuid())
-  agentId String
-  orgId   String
-
-  /// "heartbeat" | "reflex". Plain String — Postgres enums are frozen
-  /// repo-wide (scripts/validate-no-new-enums.sh).
-  kind String
-
-  /// Window bounds as epoch millis. BigInt so a JS Date round-trip cannot
-  /// silently lose precision on the overlap query.
-  windowStartMs BigInt
-  windowEndMs   BigInt
-
-  /// "ran" | "skipped" | "failed" | "shadow"
-  outcome    String
-  /// Populated when outcome = "skipped": which gate rule fired.
-  skipReason String?
-
-  eventCount Int   @default(0)
-  /// Denormalized signal counts the gate decided on — what an operator needs
-  /// to answer "why did/didn't it wake" without re-deriving the window.
-  signals    Json?
-
-  sessionId      String?
-  idempotencyKey String  @unique
-  artifactUri    String?
-  injectionsUsed Int     @default(0)
-
-  startedAt   DateTime  @default(now())
-  completedAt DateTime?
-
-  /// Requirement 7: overlap lookup for a heartbeat reading prior reflexes.
-  @@index([agentId, windowStartMs])
-  @@index([orgId, startedAt])
-  @@map("agent_awakening_runs")
 }
 
 model ConversationArtifact {

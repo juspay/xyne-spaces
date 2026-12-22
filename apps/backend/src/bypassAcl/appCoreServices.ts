@@ -93,16 +93,6 @@ export function getLastWorkspaceAccessForRefreshData(sessionId: string) {
   );
 }
 
-/** Relocated from controllers/authV2Controller.ts electron exchange. The user's org role, in the workspace being logged into. */
-export function getElectronExchangeOrgRoleData(userId: string, workspaceId: string, orgMemberId: string) {
-  return inWorkspace(
-    ['OrgMember'],
-    "electron exchange: the user's org role, in the workspace being logged into",
-    { userId, workspaceId },
-    async () => await userService().getOrgRole(orgMemberId),
-  );
-}
-
 /** What loginToWorkspaceData answers with: the member's user is inactive (caller refuses with a 403), or the login's results. */
 export type LoginToWorkspaceResult =
   | { kind: 'inactive' }
@@ -117,9 +107,10 @@ export type LoginToWorkspaceResult =
     };
 
 /**
- * Relocated from controllers/authV2Controller.ts loginWorkspace. The workspace is chosen
- * (workspaceId from the request): create or load the member's user in it and issue the session,
- * all inside that workspace's scope.
+ * Relocated from controllers/authV2Controller.ts loginWorkspace. The workspace is known (picked
+ * through login-workspace, or the member's only one in the OAuth exchange's auto-login): create or
+ * load the member's user in it and issue the session, all inside that workspace's scope.
+ * `cookieOptions` overrides the access and onboarding cookies (native mobile needs sameSite none).
  */
 export function loginToWorkspaceData(args: {
   req: Parameters<typeof completeLogin>[0];
@@ -132,10 +123,11 @@ export function loginToWorkspaceData(args: {
   pendingRefreshToken: string | undefined;
   pendingAccessToken: string | undefined;
   pendingAccessTokenExpiry: Date | undefined;
+  cookieOptions?: Parameters<typeof completeLogin>[2]['cookieOptions'];
 }): Promise<LoginToWorkspaceResult> {
-  const { req, res, workspaceId, platform, provider, isAutoLogin, oauthUserData, pendingRefreshToken, pendingAccessToken, pendingAccessTokenExpiry } = args;
+  const { req, res, workspaceId, platform, provider, isAutoLogin, oauthUserData, pendingRefreshToken, pendingAccessToken, pendingAccessTokenExpiry, cookieOptions } = args;
   return asService(
-    ['User', 'UserPresence', 'Channel', 'AuthSession', 'OrgMember'],
+    ['User', 'Workspace', 'Invitation', 'UserPresence', 'Channel', 'AuthSession', 'OrgMember'],
     'login-workspace: create or load the member\'s user in the chosen workspace and issue the session',
     'login-workspace',
     workspaceId,
@@ -171,12 +163,13 @@ export function loginToWorkspaceData(args: {
           accessToken: pendingAccessToken,
           accessTokenExpiry: pendingAccessTokenExpiry,
         },
+        cookieOptions,
       });
 
       const isProduction = config.env === 'production';
       setOnboardingCookie(res, isNewUser, {
-        secure: isProduction,
-        sameSite: 'strict' as const,
+        secure: cookieOptions?.secure ?? isProduction,
+        sameSite: cookieOptions?.sameSite ?? ('strict' as const),
       });
       if (isNewUser) {
         logger.info(`[LOGIN-WORKSPACE] Set is_new_user cookie for new user: ${workspaceUser.email}`);
@@ -449,12 +442,14 @@ export async function renewExpiringWatchesInEveryWorkspaceData(
 // ─── tags/pipeline.ts ──────────────────────────────────────────────────────────
 
 /** Relocated from tags/pipeline.ts. Generates tags for one item, in the tagged item's own workspace. */
-export function generateTagsJobInWorkspaceData(job: Bull.Job<TagGenerationJobData>) {
+export async function generateTagsJobInWorkspaceData(job: Bull.Job<TagGenerationJobData>) {
+  // The workspace is the one of the email row the job points at.
+  const workspaceId = await resolveWorkspaceIdFromModel(db, 'email', { id: job.data.sourceId });
   return asService(
     ['Tag', 'Message', 'Conversation', 'Ticket'],
     'tag pipeline: generate tags for one item in its workspace',
     'tag-pipeline',
-    job.data.workspaceId,
+    workspaceId,
     async () => await tagGenerationPipeline.processGenerateTagsJob(job),
   );
 }

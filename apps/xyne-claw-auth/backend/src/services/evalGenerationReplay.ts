@@ -41,7 +41,8 @@ export async function replayTurn(
       ...(providerOverride ? { providerOverride } : {}),
       ...(switches.optimizations ? { optimizations: switches.optimizations } : {}),
     },
-    { userId },
+    // Called from the eval worker, which has no request: the replay is this person's run.
+    { userId, background: true },
     {
       signal,
       handlers: {

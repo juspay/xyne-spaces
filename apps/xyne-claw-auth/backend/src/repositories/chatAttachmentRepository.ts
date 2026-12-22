@@ -3,6 +3,8 @@ import { prisma } from "../db.js";
 export interface CreateChatAttachmentInput {
   chatMessageId?: string | null;
   uploaderUserId: string;
+  /** The uploader's org; the ACL scopes every read by it. */
+  orgId: string;
   url: string;
   thumbnailUrl?: string | null;
   originalFilename: string;
@@ -19,6 +21,7 @@ export const chatAttachmentRepository = {
       data: {
         chatMessageId: data.chatMessageId ?? null,
         uploaderUserId: data.uploaderUserId,
+        orgId: data.orgId,
         url: data.url,
         thumbnailUrl: data.thumbnailUrl ?? null,
         originalFilename: data.originalFilename,
@@ -30,7 +33,8 @@ export const chatAttachmentRepository = {
       },
     }),
 
-  findById: (id: string) => prisma.chatAttachment.findUnique({ where: { id } }),
+  /** One of the acting person's attachments (the ChatAttachment scope, acl/models). */
+  findOwned: (id: string) => prisma.chatAttachment.findUnique({ where: { id } }),
 
   linkToMessage: (attachmentIds: string[], chatMessageId: string, uploaderUserId: string) =>
     prisma.chatAttachment.updateMany({

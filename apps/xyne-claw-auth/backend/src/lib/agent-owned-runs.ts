@@ -5,12 +5,15 @@
  * an admin inspects a run they do not own, because a tool result carries that
  * user's private Spaces data — their DMs, their private-channel text.
  *
- * That rationale does not apply to an awakened run. Nobody triggered it, it is
- * owned by the agent's own bot identity, and every tool it called ran under the
- * agent's app token against the channels an admin explicitly configured it to
- * watch. There is no human whose privacy the redaction protects — only an admin
- * who cannot see what the agent they configured actually did, which is the one
- * thing they need in order to trust it enough to take it out of shadow mode.
+ * That rationale does not apply to a run the agent started by itself. Nobody
+ * triggered it, it is owned by the agent's own bot identity, and every tool it
+ * called ran under the agent's app token against the channels an admin
+ * explicitly configured it to watch. There is no human whose privacy the
+ * redaction protects — only an admin who cannot see what the agent they
+ * configured actually did.
+ *
+ * These trigger sources appear only on stored runs; nothing starts a run with
+ * them.
  *
  * Deliberately keyed on triggerSource rather than on "is this a bot user", so a
  * human-triggered run stays redacted even when an agent identity happens to own

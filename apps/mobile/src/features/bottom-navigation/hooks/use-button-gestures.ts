@@ -9,11 +9,13 @@ import {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { DURATION } from '@/src/design-system';
 import { haptics } from '@/src/utils/haptics';
 
-import { PILL_HEIGHT, SEARCH_BUTTON_SIZE, SPRING_BOUNCY } from '../constants';
+import { PILL_HEIGHT, ACTION_BUTTON_SIZE, SPRING_BOUNCY } from '../constants';
 
-export function useButtonGestures(onToggleSearch: () => void): {
+/** Press, drag-stretch and glow for the round glass button beside the pill. */
+export function useButtonGestures(onPress: () => void): {
   pressed: SharedValue<number>;
   overflowX: SharedValue<number>;
   overflowY: SharedValue<number>;
@@ -25,7 +27,7 @@ export function useButtonGestures(onToggleSearch: () => void): {
   const pressed = useSharedValue(0);
   const overflowX = useSharedValue(0);
   const overflowY = useSharedValue(0);
-  const touchX = useSharedValue(SEARCH_BUTTON_SIZE / 2);
+  const touchX = useSharedValue(ACTION_BUTTON_SIZE / 2);
   const touchY = useSharedValue(PILL_HEIGHT / 2);
   const glowProgress = useSharedValue(0);
 
@@ -37,21 +39,21 @@ export function useButtonGestures(onToggleSearch: () => void): {
     () =>
       Gesture.Tap()
         .onBegin(() => {
-          touchX.set(SEARCH_BUTTON_SIZE / 2);
+          touchX.set(ACTION_BUTTON_SIZE / 2);
           touchY.set(PILL_HEIGHT / 2);
-          pressed.set(withTiming(1, { duration: 80 }));
+          pressed.set(withTiming(1, { duration: DURATION.instant }));
           cancelAnimation(glowProgress);
           glowProgress.set(1);
         })
         .onFinalize(() => {
-          pressed.set(withTiming(0, { duration: 150 }));
-          glowProgress.set(withTiming(2, { duration: 300 }));
+          pressed.set(withTiming(0, { duration: DURATION.fast }));
+          glowProgress.set(withTiming(2, { duration: DURATION.slow }));
         })
         .onEnd(() => {
           scheduleOnRN(triggerHaptic);
-          scheduleOnRN(onToggleSearch);
+          scheduleOnRN(onPress);
         }),
-    [glowProgress, onToggleSearch, pressed, touchX, touchY, triggerHaptic],
+    [glowProgress, onPress, pressed, touchX, touchY, triggerHaptic],
   );
 
   const panGesture = useMemo(
@@ -64,22 +66,22 @@ export function useButtonGestures(onToggleSearch: () => void): {
           cancelAnimation(glowProgress);
           touchX.set(event.x);
           touchY.set(event.y);
-          pressed.set(withTiming(1, { duration: 80 }));
+          pressed.set(withTiming(1, { duration: DURATION.instant }));
           glowProgress.set(1);
         })
         .onUpdate(event => {
           touchX.set(event.x);
           touchY.set(event.y);
           const nextOverflowX =
-            event.x < 0 ? event.x : event.x > SEARCH_BUTTON_SIZE ? event.x - SEARCH_BUTTON_SIZE : 0;
+            event.x < 0 ? event.x : event.x > ACTION_BUTTON_SIZE ? event.x - ACTION_BUTTON_SIZE : 0;
           const nextOverflowY =
             event.y < 0 ? event.y : event.y > PILL_HEIGHT ? event.y - PILL_HEIGHT : 0;
           overflowX.set(nextOverflowX);
           overflowY.set(nextOverflowY);
         })
         .onEnd(() => {
-          pressed.set(withTiming(0, { duration: 150 }));
-          glowProgress.set(withTiming(2, { duration: 300 }));
+          pressed.set(withTiming(0, { duration: DURATION.fast }));
+          glowProgress.set(withTiming(2, { duration: DURATION.slow }));
           overflowX.set(withSpring(0, SPRING_BOUNCY));
           overflowY.set(withSpring(0, SPRING_BOUNCY));
         }),

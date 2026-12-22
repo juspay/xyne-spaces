@@ -11,7 +11,7 @@ import traceback
 import httpx
 import websockets
 from fastapi import FastAPI, Request, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import StreamingResponse, RedirectResponse
+from fastapi.responses import StreamingResponse
 
 app = FastAPI()
 
@@ -19,14 +19,6 @@ DEFAULT_SANDBOX_PORT = 8888
 DEFAULT_NAMESPACE = "default"
 DEFAULT_PROXY_TIMEOUT = 180.0
 
-# Path mode for human-driven preview. When a request's :path starts with
-# /claw-preview/<sandboxId>/<rest>, route to the noVNC port on that sandbox
-# instead of consulting X-Sandbox-* headers (the browser can't set custom
-# headers on a navigation). Header mode below is unchanged — Playwright/MCP
-# keeps using --cdp-header X-Sandbox-* exactly as before.
-CLAW_PREVIEW_PREFIX = "/claw-preview/"
-CLAW_PREVIEW_NAMESPACE = os.environ.get("CLAW_PREVIEW_NAMESPACE", "xyne-apps")
-CLAW_PREVIEW_DEFAULT_PORT = 6080
 
 
 def _get_proxy_timeout() -> float:
@@ -55,182 +47,6 @@ print(f"Sandbox router (WS-capable) configured with proxy timeout: {proxy_timeou
 @app.get("/healthz")
 async def health_check():
     return {"status": "ok"}
-
-
-# ── /claw-preview/<sandboxId>/<rest> — human-driven preview via noVNC ──
-# Registered BEFORE the catch-all proxy_request below so FastAPI matches
-# this more-specific path first. The existing X-Sandbox-* header path
-# (used by Playwright/MCP) is byte-identical to what shipped in v17.
-@app.api_route(
-    "/claw-preview/{sandbox_path:path}",
-    methods=['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
-)
-async def proxy_claw_preview_http(request: Request, sandbox_path: str):
-    parts = sandbox_path.split("/", 1)
-    sandbox_id = parts[0]
-    rest = parts[1] if len(parts) > 1 else ""
-
-    if not sandbox_id:
-        raise HTTPException(status_code=400, detail="claw-preview path requires a sandboxId")
-    if not sandbox_id.replace("-", "").isalnum():
-        raise HTTPException(status_code=400, detail="Invalid claw-preview sandboxId")
-
-    # On the bare prefix (no path past sandboxId), redirect into vnc.html
-    # with auto-connect so the user lands directly on the live screen.
-    # websockify's --web mount has no index.html, so without this the user
-    # would get a 404 and have to type /vnc.html themselves.
-    if rest == "":
-        # noVNC's `path` setting is anchored at host root (NOT relative to the
-        # vnc.html URL), so we must override it explicitly. Default is just
-        # "websockify" which would resolve to wss://host/websockify and fall
-        # through to whatever else owns / on this domain — the dashboard, in
-        # our case. Pass the full prefix so noVNC dials wss://host/claw-preview/<id>/websockify.
-        #
-        # quality=9 (max JPEG) + compression=0 (no zlib): trades ~3× bandwidth
-        # for noticeably lower input-to-update latency — the zlib pass on
-        # both client and server adds 5-15ms per frame which is the largest
-        # client-side contribution.
-        return RedirectResponse(
-            url=(
-                f"/claw-preview/{sandbox_id}/vnc.html"
-                f"?autoconnect=true&resize=remote"
-                f"&path=claw-preview/{sandbox_id}/websockify"
-                f"&quality=9&compression=0"
-            ),
-            status_code=302,
-        )
-
-    namespace = CLAW_PREVIEW_NAMESPACE
-    port = CLAW_PREVIEW_DEFAULT_PORT
-    target_host = f"{sandbox_id}.{namespace}.svc.cluster.local"
-    upstream_path = "/" + rest
-    target_url = str(
-        request.url.replace(
-            scheme="http", hostname=target_host, port=port, path=upstream_path,
-        )
-    )
-
-    print(f"[claw-preview] '{sandbox_id}' -> {target_url}")
-
-    try:
-        headers = {k: v for (k, v) in request.headers.items() if k.lower() != 'host'}
-        # Same loopback-Host trick as proxy_request — keeps DNS-rebinding
-        # checks happy on anything served behind 127.0.0.1.
-        headers["host"] = f"127.0.0.1:{port}"
-
-        req = client.build_request(
-            method=request.method,
-            url=target_url,
-            headers=headers,
-            content=await request.body(),
-        )
-        resp = await client.send(req, stream=True)
-        return StreamingResponse(
-            content=resp.aiter_bytes(),
-            status_code=resp.status_code,
-            headers=resp.headers,
-        )
-    except httpx.ConnectError as e:
-        print(f"ERROR: claw-preview connect to {target_url} failed: {e}")
-        raise HTTPException(
-            status_code=502, detail=f"Could not reach sandbox {sandbox_id}",
-        )
-    except Exception as e:
-        print(f"ERROR: claw-preview unexpected {type(e).__name__}: {e}")
-        traceback.print_exc()
-        raise HTTPException(
-            status_code=500,
-            detail=f"Internal error in claw-preview proxy: {type(e).__name__}: {e}",
-        )
-
-
-@app.websocket("/claw-preview/{sandbox_path:path}")
-async def proxy_claw_preview_ws(websocket: WebSocket, sandbox_path: str):
-    parts = sandbox_path.split("/", 1)
-    sandbox_id = parts[0]
-    rest = parts[1] if len(parts) > 1 else ""
-
-    if not sandbox_id or not sandbox_id.replace("-", "").isalnum():
-        await websocket.close(code=1008, reason="invalid claw-preview sandboxId")
-        return
-
-    namespace = CLAW_PREVIEW_NAMESPACE
-    port = CLAW_PREVIEW_DEFAULT_PORT
-    target_host = f"{sandbox_id}.{namespace}.svc.cluster.local"
-
-    upstream_path = "/" + rest
-    if websocket.url.query:
-        upstream_path += f"?{websocket.url.query}"
-    target = f"ws://{target_host}:{port}{upstream_path}"
-
-    print(f"[claw-preview WS] '{sandbox_id}' -> {target}")
-    await websocket.accept()
-
-    skip = {b"host", b"connection", b"upgrade", b"origin",
-            b"sec-websocket-key", b"sec-websocket-version",
-            b"sec-websocket-extensions", b"sec-websocket-accept",
-            b"sec-websocket-protocol"}
-    forward_headers = [
-        (k.decode("ascii", "replace"), v.decode("latin-1", "replace"))
-        for (k, v) in websocket.headers.raw
-        if k.lower() not in skip
-    ]
-    # Mirror header-mode's loopback-Origin spoof. websockify doesn't enforce
-    # Origin by default but matching the rest of the router's posture costs
-    # nothing.
-    forward_headers.append(("Origin", f"http://127.0.0.1:{port}"))
-
-    connect_kwargs = dict(max_size=None, ping_interval=None,
-                          open_timeout=10, close_timeout=10)
-    upstream_ctx = websockets.connect(
-        target, extra_headers=forward_headers, **connect_kwargs)
-
-    try:
-        async with upstream_ctx as upstream:
-            async def client_to_upstream():
-                try:
-                    while True:
-                        msg = await websocket.receive()
-                        if msg.get("type") == "websocket.disconnect":
-                            return
-                        if msg.get("bytes") is not None:
-                            await upstream.send(msg["bytes"])
-                        elif msg.get("text") is not None:
-                            await upstream.send(msg["text"])
-                except WebSocketDisconnect:
-                    return
-                except Exception as e:
-                    print(f"[claw-preview WS] c2u error '{sandbox_id}': {e}")
-
-            async def upstream_to_client():
-                try:
-                    async for frame in upstream:
-                        if isinstance(frame, (bytes, bytearray)):
-                            await websocket.send_bytes(bytes(frame))
-                        else:
-                            await websocket.send_text(frame)
-                except websockets.ConnectionClosed:
-                    return
-                except Exception as e:
-                    print(f"[claw-preview WS] u2c error '{sandbox_id}': {e}")
-
-            await asyncio.gather(
-                client_to_upstream(),
-                upstream_to_client(),
-                return_exceptions=True,
-            )
-
-    except websockets.InvalidHandshake as e:
-        print(f"[claw-preview WS] upstream handshake failed '{sandbox_id}': {e}")
-    except (OSError, asyncio.TimeoutError) as e:
-        print(f"[claw-preview WS] upstream connect failed '{sandbox_id}': {e}")
-    except Exception as e:
-        print(f"[claw-preview WS] unexpected error '{sandbox_id}': {e}")
-    finally:
-        try:
-            await websocket.close()
-        except Exception:
-            pass
 
 
 @app.api_route("/{full_path:path}", methods=['GET', 'POST', 'PUT', 'DELETE', 'PATCH'])

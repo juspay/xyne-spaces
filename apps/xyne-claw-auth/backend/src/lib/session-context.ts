@@ -28,6 +28,8 @@ export interface SessionContext {
   runApproval?: string;
   /** The Spaces message `runApproval` names (a thread or DM run is bound to it), sent with it again. */
   runMessage?: string;
+  /** Spaces' signed word for which agent that message went to (lib/transit.ts RunSigned), sent with it again. */
+  spacesAgent?: string;
   /**
    * The RUN OWNER — the userId the AgentRun + `user` ChatMessage are persisted
    * under (run.ts uses the dispatch `userId`). For a twin USER_MENTIONED run
@@ -149,7 +151,7 @@ export interface SessionContext {
   channelDelivery?: ChannelDeliveryTarget;
   /** Surface that dispatched this run. Used by MCP tool filtering to apply
    *  surface-scoped default tools without mutating the stored agent config. */
-  triggerSource?: "spaces" | "scheduled" | "chat" | "api" | "automation" | "slack" | "heartbeat" | "reflex" | "proactivity" | MessagingChannelKey;
+  triggerSource?: "spaces" | "scheduled" | "chat" | "api" | "automation" | "slack" | "proactivity" | MessagingChannelKey;
   /**
    * When true, the result-forward branch resolves the agent's plain `@Name`
    * mentions into clickable/notifying Spaces mentions (name→userId via

@@ -37,20 +37,12 @@ describe("webhook signature replay guard", () => {
     // re-clicked/retried approval must not be replay-rejected as a duplicate.
     const guard = src.slice(src.indexOf("const isFlowAction"), src.indexOf("next();"));
     expect(guard).toContain('req.headers["x-xyne-event"] === "flow_action"');
-    expect(guard).toContain("if (!isInternalReverify && !isFlowAction)");
+    expect(guard).toContain("if (!isFlowAction)");
   });
 
-  it("skips the replay dedup for claw-auth's own re-verification (the proxy hop)", () => {
-    // A single approval is signature-verified twice in one chain: /webhook edge
-    // (external) then /flow/action (claw-auth's own signed proxy hop). The
-    // replay set must record only the edge check, or the proxied re-verify of
-    // the SAME signature is rejected as "duplicate signature" and every Spaces
-    // flow-action approval 401s. Gate: replay runs only when NOT claw-auth itself.
-    const guard = src.slice(src.indexOf("const isInternalReverify"), src.indexOf("next();"));
-    expect(guard).toContain('callerService(req) === "xyne-claw-auth"');
-    expect(guard).toContain("!isInternalReverify");
-    // The HMAC authenticity check must NOT be inside the skip — only the replay
-    // record/check is gated. (The match comparison lives above this slice.)
+  it("runs the replay dedup for every caller but a flow action (no claw-auth re-verification hop)", () => {
+    const guard = src.slice(src.indexOf("const isFlowAction"), src.indexOf("next();"));
+    expect(src).not.toContain("isInternalReverify");
     expect(guard).toContain("checkSignatureReplayRedis");
   });
 

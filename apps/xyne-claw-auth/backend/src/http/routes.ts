@@ -6,6 +6,7 @@ import { serversRouter } from "../routes/servers.js";
 import { connectionsRouter } from "../routes/connections.js";
 import { mcpRouter } from "../routes/mcp.js";
 import { gitScopeRouter } from "../routes/git-scope.js";
+import { runTokenRouter } from "../routes/run-token.js";
 import { agentProactivityRouter } from "../routes/agent-proactivity.js";
 import { internalRunRouter, runRouter } from "../routes/run.js";
 import { runStreamRouter, runStreamInternalRouter } from "../routes/run-stream.js";
@@ -62,7 +63,7 @@ import { artifactAppAgentsRouter } from "../routes/artifact-app-agents.js";
 // import { artifactAppStorageRouter, storageBearerAuthBridge } from "../routes/artifact-app-storage.js";
 import { designSharesRouter, publicDesignSharesRouter } from "../routes/design-shares.js";
 import { conversationArtifactsRouter } from "../routes/conversation-artifacts.js";
-import { sessionsArchiveRouter } from "../routes/sessions-archive.js";
+import { sessionLocksRouter } from "../routes/session-locks.js";
 import { surfaceInternalRouter } from "../routes/surface-internal.js";
 import { pagePanelRouter } from "../routes/page-panel.js";
 import { connectorsInternalRouter } from "../routes/connectors-internal.js";
@@ -100,7 +101,7 @@ import { runsInternalRouter, runsRouter } from "../routes/runs.js";
 import { metricsRouter } from "../routes/metrics.js";
 import { metricsToolsRouter } from "../routes/metrics-tools.js";
 import { usageRouter, usageInternalRouter } from "../routes/usage.js";
-import { memoryInternalRouter, memoryRouter } from "../routes/memory.js";
+import { memoryInternalRouter, memoryRouter, twinMemoryOnly } from "../routes/memory.js";
 import { agentIndexRouter } from "../routes/agent-index.js";
 import { toolIndexRouter } from "../routes/tool-index.js";
 import { digitalTwinRouter } from "../routes/digital-twin.js";
@@ -115,6 +116,7 @@ import { requireAgentRun, requireAuth, requireUserAuth } from "../middleware/req
 import { requireOrgAdmin, requireSearchEvalAccess } from "../middleware/agent-acl.js";
 import { apiLimiter, oauthLimiter, sampleClientIp, isUnlimitedSpacesCall } from "../middleware/rate-limiters.js";
 import { requireAnyService, requireRuntime, requireSpacesService } from "../lib/service-assertion.js";
+import { guard } from "../acl/guard.js";
 
 const SIGNED_INGRESS_PREFIXES = ["/webhook"] as const;
 
@@ -136,22 +138,25 @@ function mountRequestContext(app: Express): void {
     next();
   });
 
-  app.get("/claw/health", (_req: Request, res: Response) => {
+  app.get("/claw/health", guard({ who: ["public"] }), (_req: Request, res: Response) => {
     res.json({ status: "ok", service: "xyne-claw-auth", uptime: process.uptime() });
   });
 
-  app.use(BASE, (req: Request, res: Response, next: NextFunction) => {
-    if (SIGNED_INGRESS_PREFIXES.some((prefix) => req.path === prefix || req.path.startsWith(`${prefix}/`))) {
-      next();
-      return;
-    }
-    sampleClientIp(req);
-    if (isUnlimitedSpacesCall(req)) {
-      next();
-      return;
-    }
-    apiLimiter(req, res, next);
-  });
+  app.use(BASE, limitApi);
+}
+
+/** The API rate limit, except for signed ingress and Spaces' unlimited calls. */
+function limitApi(req: Request, res: Response, next: NextFunction): void {
+  if (SIGNED_INGRESS_PREFIXES.some((prefix) => req.path === prefix || req.path.startsWith(`${prefix}/`))) {
+    next();
+    return;
+  }
+  sampleClientIp(req);
+  if (isUnlimitedSpacesCall(req)) {
+    next();
+    return;
+  }
+  apiLimiter(req, res, next);
 }
 
 function mountCoreApi(app: Express): void {
@@ -175,6 +180,7 @@ function mountCoreApi(app: Express): void {
   // session token is the credential, not a user identity. Add guards inside the router.
   app.use(`${BASE}/sessions`, mcpRouter);
   app.use(`${BASE}/sessions`, gitScopeRouter); // sandbox git scope signer: runtime proof + session token, inside the router
+  app.use(`${BASE}/sessions`, runTokenRouter); // a queued run's token, refreshed: runtime proof + the run's token, inside the router
   // Disabled: not org-scoped (one gateway registry, no org column, shared by every org). Re-enable per org or for platform operators.
   // app.use(`${BASE}/gateways`, requireAuth, requireOrgAdmin, gatewaysRouter);
   app.use(`${BASE}/agents`, requireAuth, agentsRouter);
@@ -197,7 +203,7 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/knowledge-base`, requireAuth, knowledgeBaseRouter);
   app.use(`${BASE}/subagents`, requireAuth, subagentsRouter);
   app.use(`${BASE}/loop-commands`, requireAuth, loopCommandsRouter);
-  app.use(`${BASE}/sandbox-access`, requireUserAuth, sandboxAccessRouter); // sandbox-router → may this Spaces session open /claw-preview|code|term/<sandboxId>?
+  app.use(`${BASE}/sandbox-access`, requireUserAuth, sandboxAccessRouter); // may this Spaces session open a sandbox (owner, or a member of its conversation)?
   app.use(`${BASE}/sandbox`, requireAuth, sandboxRouter);
   app.use(`${BASE}/organizations`, requireAuth, organizationsRouter);
   app.use(`${BASE}/admin/digital-twin`, requireAuth, requireOrgAdmin, adminDigitalTwinRouter);
@@ -237,7 +243,7 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/internal/model-credentials`, modelCredentialsInternalRouter); // data plane → store a model credential it re-sealed after an OAuth refresh (data plane service assertion, in the router)
   app.use(`${BASE}/internal/mcp-credentials`, mcpCredentialsInternalRouter); // data plane → store a connection it re-sealed after an OAuth refresh (data plane service assertion, in the router)
   app.use(`${BASE}/internal/surface`, requireAgentRun, surfaceInternalRouter);      // app-control calls from a run → its user's desktop window (the run's token)
-  app.use(`${BASE}/internal/sessions`, requireRuntime, sessionsArchiveRouter);     // archive/restore session JSONLs to GCS — runtime only (transcripts)
+  app.use(`${BASE}/internal/sessions`, requireRuntime, sessionLocksRouter);     // a run's lock on its own session (the run's token)
   // Spaces → org/workspace/user provisioning. The Spaces provisioning worker
   // authenticates with a Spaces service assertion and drives the
   // org/workspace/user upserts — see services/clawSpacesSyncClient.ts in Spaces.
@@ -270,7 +276,7 @@ function mountOAuthProviders(app: Express): void {
   // Every provider's callback ends here, for the signed-in person who started it.
   app.use(BASE, oauthFinishRouter);
   // The desktop app finishing a sign-in its system browser handed back.
-  app.post(`${BASE}/oauth/finish/:id`, oauthLimiter, requireAuth, asyncHandler(finishFromApp));
+  app.post(`${BASE}/oauth/finish/:id`, oauthLimiter, requireAuth, guard({ who: ["user"] }), asyncHandler(finishFromApp));
   app.use(`${BASE}/users`, requireAuth, googleOAuthRouter);
   app.use(BASE, googleCallbackRouter);
   app.use(`${BASE}/users`, requireAuth, microsoftOAuthRouter);
@@ -325,10 +331,6 @@ function mountRunAndWebhooks(app: Express): void {
   app.use(`${BASE}/run/stream`, runStreamRouter);
   app.use(`${BASE}/internal/run-stream`, requireRuntime, runStreamInternalRouter);
   app.use(BASE, runRouter);
-  // Awakening: the result callback self-protects with requireRuntime and the
-  // status route carries its own admin gate, so no mount-level auth here.
-  // Off: Spaces thread mentions only (2026-11-12).
-  // app.use(BASE, awakeningRouter);
   app.use(BASE, agentProactivityRouter);
   // No mount-level auth on /webhook by design: it mixes auth schemes per route.
   // /result and /progress are runtime callbacks (service assertion + run token);
@@ -336,9 +338,8 @@ function mountRunAndWebhooks(app: Express): void {
   // Spaces and self-protects with its signed event token. Any new route added to
   // webhookRouter MUST carry its own auth middleware explicitly.
   app.use(`${BASE}/webhook`, webhookRouter);
-  // Flow UI action webhook. Reached only through claw-auth's own signed proxy hop;
-  // requireRuntime keeps it unreachable by external/browser callers, and the
-  // route re-verifies the forwarded Spaces signature (see flow-action.ts) so the
+  // Flow UI action webhook. requireRuntime keeps it unreachable by external/browser
+  // callers, and the route re-verifies the forwarded Spaces signature (see flow-action.ts) so the
   // body-supplied userId is bound to a payload Spaces signed.
   // Clicks on cards a Claw agent posted: Spaces calls this directly with a
   // signed, single-use event token (flow-action.ts verifyAgentFlowClick).
@@ -367,7 +368,8 @@ function mountWorkspace(app: Express): void {
   // future route that forgets it must still fail closed at the mount. The
   // runtime's memory calls are under /internal/memory (requireAgentRun).
   // The per-request memoization in require-auth.ts makes the second layer free.
-  app.use(`${BASE}/memory`, requireAuth, memoryRouter);
+  // Disabled: shared agent memory is off (twinMemoryOnly).
+  app.use(`${BASE}/memory`, requireAuth, twinMemoryOnly, memoryRouter);
   app.use(`${BASE}/agent-index`, requireAuth, agentIndexRouter);
   app.use(`${BASE}/tool-index`, requireAuth, toolIndexRouter);
   app.use(`${BASE}/digital-twin`, requireUserAuth, digitalTwinRouter);

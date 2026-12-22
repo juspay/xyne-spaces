@@ -35,6 +35,7 @@ import {
 } from "./digitalTwinPipelineEvents.js";
 import { ensureTwinBank, retainTwinMemory, subsystemOfTags } from "./twinMemoryBank.js";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
+import { usageHeaders } from "../lib/http.js";
 import { internalFetch } from "../lib/safe-fetch.js";
 
 const logger = createLogger("user-memory-curator-client", createTraceId());
@@ -104,6 +105,7 @@ async function distillUserMemoryViaClaw(
         headers: {
           "Content-Type": "application/json",
           ...runtimeAuthHeaders("POST", url),
+          ...usageHeaders({ userId: req.userId }),
         },
         body: JSON.stringify({ ...req, includeTrace: true }),
         signal: AbortSignal.timeout(DISTILL_TIMEOUT_MS),

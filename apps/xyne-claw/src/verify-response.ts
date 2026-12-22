@@ -36,6 +36,7 @@ import { optEnabled } from "./optimizations.js";
 import { recordJudgeOutcome } from "./judge-trace.js";
 import { holdErrors, holdThreshold, passThreshold, precheckEnabled, runPrecheck, type PrecheckAsk } from "./verify-prefilter.js";
 import { recordChatCompletion } from "./llm-usage.js";
+import { internalFetch } from "./safe-fetch.js";
 const log = createLogger("verify-response");
 
 // Same rationale as the goal judge: LiteLLM can be slow under load and a
@@ -272,7 +273,7 @@ async function llmVerify(input: VerifyResponseInput): Promise<ResponseVerdict | 
 
   try {
     const startedAt = Date.now();
-    const res = await fetch(endpoint.url, {
+    const res = await internalFetch(endpoint.url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

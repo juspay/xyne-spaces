@@ -44,10 +44,10 @@ vi.mock("../db.js", () => ({
   },
 }));
 
-const { canReadConversation, detectLinkProvider, normalizeExternalUrl, recordConversationArtifact, toOpenRef } = await import(
+const { detectLinkProvider, normalizeExternalUrl, recordConversationArtifact, toOpenRef } = await import(
   "./conversation-artifacts.js"
 );
-const { ingestArtifactSignals, ingestSandboxPreviewSignals } = await import("./conversation-artifact-signals.js");
+const { ingestArtifactSignals } = await import("./conversation-artifact-signals.js");
 
 const CTX = { conversationId: "conv_1", userId: "user_1", orgId: "org_1", runId: "run_1" };
 
@@ -335,94 +335,5 @@ describe("ingestArtifactSignals", () => {
     await expect(
       ingestArtifactSignals({ ...CTX, toolName: "spaces-create-canvas", toolResult: null }),
     ).resolves.toBeUndefined();
-  });
-
-  it("maps sandbox preview payloads to DIFF and PREVIEW rows", async () => {
-    await ingestSandboxPreviewSignals(CTX, {
-      sandboxId: "sbx_3",
-      sandboxPreviewUrl: "https://p.example/claw-preview/sbx_3/",
-      sandboxCodePreviewUrl: "https://p.example/claw-code/sbx_3",
-    });
-    expect(state.upserts.map((u) => u.create["kind"])).toEqual(["DIFF", "PREVIEW"]);
-    expect(state.upserts[0]?.create).toMatchObject({
-      refService: "CLAW",
-      refId: "sbx_3",
-      url: "https://p.example/claw-code/sbx_3",
-      latestVersionRef: "run_1",
-    });
-  });
-
-  it("skips sandbox previews with no sandbox id", async () => {
-    const result = await ingestSandboxPreviewSignals(CTX, { sandboxPreviewUrl: "https://p.example/x" });
-    expect(state.upserts).toHaveLength(0);
-    expect(result).toEqual({ recorded: false, reason: "missing-input" });
-  });
-
-  it("reports recorded when the ownership row is written (XYNE-66341)", async () => {
-    const result = await ingestSandboxPreviewSignals(CTX, {
-      sandboxId: "sbx_4",
-      sandboxPreviewUrl: "https://p.example/claw-preview/sbx_4/",
-    });
-    expect(result).toEqual({ recorded: true });
-  });
-
-  it("reports record-failed when no row is written without throwing (XYNE-66341)", async () => {
-    const prev = state.fallbackOrgId;
-    state.fallbackOrgId = undefined;
-    try {
-      const result = await ingestSandboxPreviewSignals(
-        { ...CTX, orgId: null },
-        { sandboxId: "sbx_5", sandboxPreviewUrl: "https://p.example/claw-preview/sbx_5/" },
-      );
-      expect(state.upserts).toHaveLength(0);
-      expect(result).toEqual({ recorded: false, reason: "record-failed" });
-    } finally {
-      state.fallbackOrgId = prev;
-    }
-  });
-
-  it("reports record-failed when the upsert throws (XYNE-66341)", async () => {
-    const { prisma } = await import("../db.js");
-    vi.mocked(prisma.conversationArtifact.upsert).mockRejectedValueOnce(new Error("db down"));
-    const result = await ingestSandboxPreviewSignals(CTX, {
-      sandboxId: "sbx_6",
-      sandboxPreviewUrl: "https://p.example/claw-preview/sbx_6/",
-    });
-    expect(result).toEqual({ recorded: false, reason: "record-failed" });
-  });
-});
-
-describe("canReadConversation (XYNE-66344)", () => {
-  beforeEach(() => {
-    state.postedBy = [];
-    state.accessVerdict = "denied";
-    state.accessChecks = [];
-  });
-
-  it("grants a poster without asking Spaces", async () => {
-    state.postedBy = ["claw_d"];
-    expect(await canReadConversation("thread_1", ["claw_d", "spaces_d"], "spaces_d")).toBe(true);
-    expect(state.accessChecks).toEqual([]);
-  });
-
-  it("grants a non-poster Spaces says can access the thread, checked by base id and Spaces id", async () => {
-    state.accessVerdict = "ok";
-    expect(
-      await canReadConversation("thread_1__branch__msg_9", ["claw_d", "spaces_d"], "spaces_d"),
-    ).toBe(true);
-    expect(state.accessChecks).toEqual([{ conversationId: "thread_1", userId: "spaces_d" }]);
-  });
-
-  it("does not widen access on a denied or unknown verdict", async () => {
-    expect(await canReadConversation("thread_1", ["claw_d"], "spaces_d")).toBe(false);
-    state.accessVerdict = "unknown";
-    expect(await canReadConversation("thread_1", ["claw_d"], "spaces_d")).toBe(false);
-  });
-
-  it("never consults Spaces for direct chats or callers without a Spaces id", async () => {
-    state.accessVerdict = "ok";
-    expect(await canReadConversation("chat-abc", ["claw_d"], "spaces_d")).toBe(false);
-    expect(await canReadConversation("thread_1", ["claw_d"])).toBe(false);
-    expect(state.accessChecks).toEqual([]);
   });
 });

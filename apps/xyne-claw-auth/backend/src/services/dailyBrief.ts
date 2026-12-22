@@ -18,6 +18,7 @@
  * the provider (per-worker BullMQ concurrency alone would be per-pod).
  */
 
+import { asPerson } from "../lib/act-as.js";
 import { prisma } from "../db.js";
 import { errMsg } from "../lib/errors.js";
 import { CONFIG } from "../config.js";
@@ -124,18 +125,27 @@ export interface GenerateBriefResult {
  * @param onProgress optional coarse progress callback (used by the SSE regenerate
  *   route to stream "generating…" labels to the dashboard).
  * @param trigger which path asked for this brief — only labels the OTel counter.
+ *
+ * Runs as the brief's person (the scheduled worker has no request principal).
  */
 export async function generateDailyBrief(
   userId: string,
-  opts: {
-    onProgress?: (label: string) => void;
-    signal?: AbortSignal;
-    trigger?: DailyBriefTrigger;
-    attempt?: number;
-    /** The run's id, minted by the caller (the regenerate route keeps the user's token under it). */
-    sessionId?: string;
-  } = {},
+  opts: GenerateBriefOptions = {},
 ): Promise<GenerateBriefResult | null> {
+  // Only the scheduled worker runs with no principal; the regenerate route is the person's own.
+  return asPerson(userId, undefined, () => generateBriefAsUser(userId, opts), { background: (opts.trigger ?? "scheduled") === "scheduled" });
+}
+
+interface GenerateBriefOptions {
+  onProgress?: (label: string) => void;
+  signal?: AbortSignal;
+  trigger?: DailyBriefTrigger;
+  attempt?: number;
+  /** The run's id, minted by the caller (the regenerate route keeps the user's token under it). */
+  sessionId?: string;
+}
+
+async function generateBriefAsUser(userId: string, opts: GenerateBriefOptions): Promise<GenerateBriefResult | null> {
   const trigger = opts.trigger ?? "scheduled";
   const attempt = opts.attempt ?? 1;
   const startedAt = Date.now();

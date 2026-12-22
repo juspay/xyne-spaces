@@ -7,11 +7,13 @@
 import type { Request } from "express";
 import { Prisma, type LlmModelPrice } from "@prisma/client";
 import { prisma } from "../db.js";
+import { addGrant } from "../acl/principal.js";
 import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { runAnalytics } from "./metrics-sql.js";
 import { writeAuditLog } from "./audit.js";
 import { parseTz } from "./metrics-core.js";
 import { createLogger } from "../logger.js";
+import { RESULT_GRACE_SECONDS, verifySessionToken, verifyUsageScope } from "./session-tokens.js";
 
 const log = createLogger("llm-usage");
 
@@ -27,6 +29,8 @@ const MAX_SESSION_CALLS = 5_000;
 /** Wire shape posted by xyne-claw (src/llm-usage.ts). */
 export interface LlmCallEventInput {
   id: string;
+  /** Its run's token, or a usage scope claw-auth signed: the only source of who it is for. */
+  proof?: string;
   runId?: string;
   userId?: string;
   agentSlug?: string;
@@ -88,19 +92,43 @@ export function parseLlmCallEvent(raw: unknown): LlmCallEventInput | null {
     input: input!, output: output!, cacheRead: cacheRead!, cacheWrite: cacheWrite!, toolNames,
     ...opt("runId", 100), ...opt("userId", 100), ...opt("orgId", 100), ...opt("agentSlug", 100), ...opt("conversationId", 200),
     ...opt("ticketId", 100), ...opt("subagent", 100), ...opt("servedModel"), ...opt("serviceTier", 20), ...opt("responseId"),
+    ...opt("proof", 4096),
   } as LlmCallEventInput;
 }
 
 /**
- * Stores a batch. Org, user, agent, conversation and trigger come from the run
- * row when the call belongs to one; otherwise the org is the user's, then the
- * agent's (unique per org slug only when unambiguous). Calls with no resolvable
- * org are dropped and counted.
+ * Who an event is for, from its proof alone: its run's token (the run's session, user and
+ * agent), or a usage scope claw-auth signed for a helper call (lib/http.ts usageHeaders).
+ * Null for anything else: the runtime's own word names no one.
+ */
+function provenScope(proof: string | undefined): { runId?: string; userId?: string; orgId?: string; agentSlug?: string; conversationId?: string } | null {
+  const run = verifySessionToken(proof, RESULT_GRACE_SECONDS);
+  if (typeof run !== "string") return { runId: run.sid, userId: run.uid, ...(run.aslug ? { agentSlug: run.aslug } : {}) };
+  const scope = verifyUsageScope(proof);
+  if (!scope) return null;
+  return { ...(scope.run ? { runId: scope.run } : {}), ...(scope.uid ? { userId: scope.uid } : {}), ...(scope.org ? { orgId: scope.org } : {}), ...(scope.aslug ? { agentSlug: scope.aslug } : {}), ...(scope.conv ? { conversationId: scope.conv } : {}) };
+}
+
+/**
+ * Stores a batch. Each call's run, user, agent and conversation come from its proof
+ * (provenScope), and its org, agent, conversation and trigger from the run's row when it has
+ * one; otherwise the org is the user's, then the one claw-auth signed. Calls without a proof or
+ * an org are dropped and counted.
  */
 export async function ingestLlmCalls(raw: unknown[]): Promise<{ inserted: number; dropped: number }> {
   const events = raw.slice(0, MAX_BATCH).map(parseLlmCallEvent);
   let dropped = raw.length - events.length + events.filter((e) => !e).length;
-  const valid = events.filter((e): e is LlmCallEventInput => !!e);
+  // Each call's identity from its proof alone (provenScope); a call without one is dropped.
+  const valid = events.flatMap((e) => {
+    if (!e) return [];
+    const { runId: _r, userId: _u, orgId: _o, agentSlug: _a, conversationId: _c, proof, ...call } = e;
+    const proven = provenScope(proof);
+    return proven ? [{ ...call, ...proven }] : [];
+  });
+  const unproven = events.filter((e) => !!e).length - valid.length;
+  // Calls no proof names anyone for (a runtime that predates proofs, or a forged call): counted apart.
+  if (unproven > 0) log.warn(`dropped ${unproven} call(s) without a valid proof`);
+  dropped += unproven;
   if (valid.length === 0) return { inserted: 0, dropped };
 
   const runIds = [...new Set(valid.map((e) => e.runId).filter((v): v is string => !!v))];
@@ -114,17 +142,12 @@ export async function ingestLlmCalls(raw: unknown[]): Promise<{ inserted: number
   const userIds = [...new Set(valid.filter((e) => !(e.runId && runById.has(e.runId))).map((e) => e.userId).filter((v): v is string => !!v))];
   const users = userIds.length ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, orgId: true } }) : [];
   const orgByUser = new Map(users.map((u) => [u.id, u.orgId]));
-  const slugs = [...new Set(valid.filter((e) => !(e.runId && runById.has(e.runId)) && !(e.userId && orgByUser.has(e.userId)) && !e.orgId).map((e) => e.agentSlug).filter((v): v is string => !!v))];
-  const agents = slugs.length ? await prisma.agent.findMany({ where: { slug: { in: slugs } }, select: { slug: true, orgId: true } }) : [];
-  const orgsBySlug = new Map<string, Set<string>>();
-  for (const a of agents) orgsBySlug.set(a.slug, (orgsBySlug.get(a.slug) ?? new Set()).add(a.orgId));
   const prices = await loadPrices();
 
   const rows: Prisma.LlmCallUsageCreateManyInput[] = [];
   for (const e of valid) {
     const run = e.runId ? runById.get(e.runId) : undefined;
-    const slugOrgs = e.agentSlug ? orgsBySlug.get(e.agentSlug) : undefined;
-    const orgId = run?.orgId ?? (e.userId ? orgByUser.get(e.userId) : undefined) ?? e.orgId ?? (slugOrgs?.size === 1 ? [...slugOrgs][0] : undefined);
+    const orgId = run?.orgId ?? (e.userId ? orgByUser.get(e.userId) : undefined) ?? e.orgId;
     if (!orgId) {
       dropped++;
       continue;
@@ -766,7 +789,7 @@ function fallbackLabel(groupBy: GroupBy, key: string): string {
   return key;
 }
 
-async function labelsFor(q: Pick<UsageQuery, "orgId" | "workspaceId">, groupBy: GroupBy, keys: string[]): Promise<Map<string, { label: string; sublabel?: string; spacesUserId?: string }>> {
+async function labelsFor(q: Pick<UsageQuery, "orgId" | "workspaceId" | "requesterId" | "isAdmin" | "tz">, groupBy: GroupBy, keys: string[]): Promise<Map<string, { label: string; sublabel?: string; spacesUserId?: string }>> {
   const { orgId } = q;
   const ids = keys.filter((k) => k !== "");
   const out = new Map<string, { label: string; sublabel?: string; spacesUserId?: string }>();
@@ -784,18 +807,34 @@ async function labelsFor(q: Pick<UsageQuery, "orgId" | "workspaceId">, groupBy: 
     for (const i of identities) if (i.userId && !spaces.has(i.userId)) spaces.set(i.userId, i.surfaceUserId);
     for (const u of users) out.set(u.id, { label: u.name || u.email, sublabel: u.email, ...(spaces.get(u.id) ? { spacesUserId: spaces.get(u.id)! } : {}) });
   } else if (groupBy === "session") {
-    const metas = await prisma.chatConversationMeta.findMany({ where: { orgId, conversationId: { in: ids } }, select: { conversationId: true, title: true } });
+    // The viewer's own title for a session. Any other session is named by its agent, whose it
+    // is and when it started, never by what was asked in it.
+    const metas = await prisma.chatConversationMeta.findMany({
+      where: { orgId, conversationId: { in: ids }, userId: q.requesterId, title: { not: null } },
+      select: { conversationId: true, title: true },
+    });
     for (const m of metas) if (m.title && !out.has(m.conversationId)) out.set(m.conversationId, { label: m.title });
-    // Untitled sessions fall back to their first message, as the chat sidebar does.
     const untitled = ids.filter((id) => !out.has(id));
     if (untitled.length > 0) {
+      // An agent admin's view (resolveUsageQuery checked it) lists the org's sessions: their runs open
+      // for the request, for the agent, person and start time only. Anyone else sees only their own here.
+      if (q.isAdmin) addGrant("AgentRun", { orgId, conversationId: { in: untitled } }, { read: true });
       const firsts = await prisma.agentRun.findMany({
         where: { orgId, conversationId: { in: untitled } },
         distinct: ["conversationId"],
         orderBy: [{ conversationId: "asc" }, { startedAt: "asc" }],
-        select: { conversationId: true, task: true },
+        select: { conversationId: true, agentSlug: true, userId: true, startedAt: true },
       });
-      for (const r of firsts) if (r.conversationId && r.task.trim()) out.set(r.conversationId, { label: r.task.trim().replace(/\s+/g, " ").slice(0, 80) });
+      const [agents, users] = await Promise.all([
+        labelsFor(q, "agent", [...new Set(firsts.map((r) => r.agentSlug))]),
+        labelsFor(q, "user", [...new Set(firsts.map((r) => r.userId))]),
+      ]);
+      const started = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: q.tz });
+      for (const r of firsts) {
+        if (!r.conversationId) continue;
+        const parts = [agents.get(r.agentSlug)?.label ?? r.agentSlug, users.get(r.userId)?.label, started.format(r.startedAt)];
+        out.set(r.conversationId, { label: parts.filter(Boolean).join(" · ") });
+      }
     }
   }
   return out;
@@ -848,14 +887,16 @@ export async function fetchSessionTimeline(q: UsageQuery, conversationId: string
   if (rows.length === 0) return null;
   const truncated = rows.length > MAX_SESSION_CALLS;
   const kept = rows.slice(0, MAX_SESSION_CALLS);
-  const [runs, meta] = await Promise.all([
+  // As in labelsFor: an agent admin reads which runs the conversation had.
+  if (q.isAdmin) addGrant("AgentRun", { orgId: q.orgId, conversationId }, { read: true });
+  const [runs, labels] = await Promise.all([
     prisma.agentRun.findMany({
       where: { orgId: q.orgId, conversationId, ...(q.isAdmin ? {} : { userId: q.requesterId }) },
       select: { sessionId: true, agentSlug: true },
       orderBy: { startedAt: "asc" },
       take: 1000,
     }),
-    prisma.chatConversationMeta.findFirst({ where: { orgId: q.orgId, conversationId, title: { not: null } }, select: { title: true } }),
+    labelsFor(q, "session", [conversationId]),
   ]);
   const calls = withCumulativeCost(kept.map((c) => ({
     id: c.id,
@@ -892,7 +933,7 @@ export async function fetchSessionTimeline(q: UsageQuery, conversationId: string
   };
   return {
     conversationId,
-    label: meta?.title ?? null,
+    label: labels.get(conversationId)?.label ?? null,
     totals: withTotal(totalsRow),
     runs: runs.map((r) => ({ runId: r.sessionId, agentSlug: r.agentSlug })),
     calls,

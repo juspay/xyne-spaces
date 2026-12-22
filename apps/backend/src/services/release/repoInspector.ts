@@ -4,7 +4,6 @@
 
 import { config } from '@/config/env';
 import { sendExternalForFacts } from '@/services/callAi/gatewayLlm';
-import { resolveSecret } from '@/config/secretResolver';
 import { parseGitHubRepoUrl, parseBitbucketRepoUrl } from '@/utils/repoUrlParser';
 // import { GitHubService } from '@/services/githubService';
 // import { BitbucketService } from '@/services/bitbucketService';
@@ -48,7 +47,7 @@ export async function testRepoConnection(opts: {
     if (!parsed) {
       return { ok: false, message: `URL doesn't look like a GitHub repo URL` };
     }
-    const token = await resolveSecret('github-token', config.github?.token);
+    const token = config.github?.token;
     const apiUrl = config.github?.apiUrl ?? 'https://api.github.com';
     const headers: Record<string, string> = { Accept: 'application/vnd.github+json' };
     if (token) headers.Authorization = `Bearer ${token}`;
@@ -149,7 +148,7 @@ export async function testRepoConnection(opts: {
 //     throw new Error(conn.message);
 //   }
 //   const github = new GitHubService({
-//     token: await resolveSecret('github-token', config.github?.token),
+//     token: config.github?.token,
 //     apiUrl: config.github?.apiUrl,
 //   });
 //   return github.listRepoTree(parsed.owner, parsed.repo, conn.defaultBranch);

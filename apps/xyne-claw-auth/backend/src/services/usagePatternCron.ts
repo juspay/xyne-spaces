@@ -24,6 +24,8 @@ import { CONFIG } from "../config.js";
 import { acquireCronLeaderLock, releaseCronLeaderLock } from "../lib/cron-leader-lock.js";
 import { enqueueUsagePatternSync } from "../queue/usage-pattern-queue.js";
 import { prisma } from "../db.js";
+import { runAs } from "../acl/principal.js";
+import { servicePrincipal } from "../acl/identity.js";
 import { activeAgents } from "./usage-patterns/roster.js";
 import { isWeeklySlotDue, weekBucket } from "./usage-patterns/schedule.js";
 
@@ -115,7 +117,8 @@ async function checkOnce(): Promise<void> {
     if (!(await acquireCronLeaderLock("usage-patterns", LOCK_TTL_MS, bucket))) return;
 
     try {
-      await enqueueWeeklySync(bucket);
+      // Every org's runs, to pick which agents are due; each pass then runs in its own job.
+      await runAs(servicePrincipal("scheduler"), () => enqueueWeeklySync(bucket));
     } catch (err) {
       // The lock covers a whole week, so holding it after a failed enqueue would
       // cost the week. Give it back and let the next check retry.

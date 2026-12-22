@@ -16,6 +16,8 @@ import { errMsg } from "../lib/errors.js";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
 import { createLogger, createTraceId } from "../logger.js";
+import { runAs } from "../acl/principal.js";
+import { userPrincipal } from "../acl/identity.js";
 import { fetchSourceRecords } from "../services/twinSourceRecords.js";
 import { curateRecordsInBatches } from "../services/userMemoryCuratorClient.js";
 import { recordPipelineEvent } from "../services/digitalTwinPipelineEvents.js";
@@ -177,7 +179,8 @@ async function recoverIncompleteBackfills(): Promise<number> {
 export function initDigitalTwinBackfillWorker(): Worker<BackfillJobData> {
   const worker = new Worker<BackfillJobData>(
     DIGITAL_TWIN_BACKFILL_QUEUE_NAME,
-    async (job: Job<BackfillJobData>) => {
+    // A job is one person's backfill and runs as them: what it writes are their twin rows.
+    async (job: Job<BackfillJobData>) => runAs(await userPrincipal(job.data.userId, undefined), async () => {
       const { userId, source } = job.data;
       const from = new Date(job.data.from);
       const to = new Date(job.data.to);
@@ -278,7 +281,7 @@ export function initDigitalTwinBackfillWorker(): Worker<BackfillJobData> {
         totalRecords,
       });
       return { candidates: totalCandidates, records: totalRecords, status: "complete" };
-    },
+    }),
     {
       connection: redisService.getConnection(),
       concurrency: Number(process.env["DIGITAL_TWIN_BACKFILL_CONCURRENCY"] ?? 2),

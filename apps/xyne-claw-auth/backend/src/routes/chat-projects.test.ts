@@ -3,9 +3,10 @@ import type { Request, Response } from "express";
 import { Prisma } from "@prisma/client";
 
 /**
- * Drives the real chatProjectRepository against an in-memory prisma, so the
- * owner check these routes depend on is genuinely exercised rather than stubbed
- * out. Only `../db.js` and the identity middleware are faked.
+ * Drives the real chatProjectRepository against an in-memory prisma that runs
+ * the real ACL backstop (acl/memory-db.testkit.ts), so the owner and org scope
+ * these routes depend on is genuinely exercised rather than stubbed out. Each
+ * request runs as a user principal, the way requireAuth sets it.
  *
  * `../repositories/index.js` is replaced with just the one repository: the real
  * barrel pulls ~30 modules, some of which reach config.ts and die on a missing
@@ -16,174 +17,32 @@ const state = vi.hoisted(() => ({
   projects: [] as Array<Record<string, any>>,
   items: [] as Array<Record<string, any>>,
   messages: [] as Array<Record<string, any>>,
-  users: [] as Array<Record<string, any>>,
   knowledge: [] as Array<Record<string, any>>,
   attachments: [] as Array<Record<string, any>>,
 }));
 
-const matches = (filter: unknown, value: string): boolean => {
-  if (filter === undefined) return true;
-  if (typeof filter === "string") return filter === value;
-  const asIn = filter as { in?: string[] };
-  return Array.isArray(asIn.in) ? asIn.in.includes(value) : false;
-};
-
-const projectWhere = (where: Record<string, any> = {}) => (row: Record<string, any>) =>
-  (where["id"] === undefined || row["id"] === where["id"]) &&
-  (where["orgId"] === undefined || row["orgId"] === where["orgId"]) &&
-  matches(where["ownerUserId"], row["ownerUserId"]);
-
-const itemWhere = (where: Record<string, any> = {}) => (row: Record<string, any>) =>
-  (where["conversationId"] === undefined ||
-    (typeof where["conversationId"] === "string"
-      ? row["conversationId"] === where["conversationId"]
-      : (where["conversationId"].in as string[]).includes(row["conversationId"]))) &&
-  (where["projectId"] === undefined || row["projectId"] === where["projectId"]) &&
-  (where["orgId"] === undefined || row["orgId"] === where["orgId"]) &&
-  matches(where["userId"], row["userId"]);
-
-vi.mock("../db.js", () => ({
-  prisma: {
-    user: {
-      findFirst: vi.fn(async (args: any) => {
-        const ids = args?.where?.id?.in ?? [];
-        return state.users.find((u) => ids.includes(u["id"])) ?? null;
-      }),
-    },
-    chatProject: {
-      findMany: vi.fn(async (args: any) => {
-        const hits = state.projects.filter(projectWhere(args?.where));
-        return [...hits].sort((a, b) => a["sortOrder"] - b["sortOrder"]);
-      }),
-      findFirst: vi.fn(async (args: any) => {
-        const hits = state.projects.filter(projectWhere(args?.where));
-        if (args?.orderBy?.sortOrder === "desc") {
-          return [...hits].sort((a, b) => b["sortOrder"] - a["sortOrder"])[0] ?? null;
-        }
-        return hits[0] ?? null;
-      }),
-      findUnique: vi.fn(async (args: any) =>
-        state.projects.find((p) => p["id"] === args.where.id) ?? null,
-      ),
-      create: vi.fn(async (args: any) => {
-        const row = { id: `proj-${state.projects.length + 1}`, instructionsEnabled: true, ...args.data };
-        state.projects.push(row);
-        return row;
-      }),
-      update: vi.fn(async (args: any) => {
-        const row = state.projects.find((p) => p["id"] === args.where.id);
-        if (!row) throw new Error("not found");
-        Object.assign(row, args.data);
-        return row;
-      }),
-      updateMany: vi.fn(async (args: any) => {
-        const hits = state.projects.filter(projectWhere(args?.where));
-        hits.forEach((row) => Object.assign(row, args.data));
-        return { count: hits.length };
-      }),
-      deleteMany: vi.fn(async (args: any) => {
-        const hits = state.projects.filter(projectWhere(args?.where));
-        const ids = new Set(hits.map((p) => p["id"]));
-        state.projects = state.projects.filter((p) => !ids.has(p["id"]));
-        state.items = state.items.filter((i) => !ids.has(i["projectId"])); // FK cascade
-        return { count: hits.length };
-      }),
-    },
-    chatProjectItem: {
-      findFirst: vi.fn(async (args: any) => state.items.filter(itemWhere(args?.where))[0] ?? null),
-      findMany: vi.fn(async (args: any) => state.items.filter(itemWhere(args?.where))),
-      upsert: vi.fn(async (args: any) => {
-        const { conversationId, userId } = args.where.conversationId_userId;
-        const existing = state.items.find(
-          (i) => i["conversationId"] === conversationId && i["userId"] === userId,
-        );
-        if (existing) {
-          Object.assign(existing, args.update);
-          return existing;
-        }
-        const row = { ...args.create };
-        state.items.push(row);
-        return row;
-      }),
-      deleteMany: vi.fn(async (args: any) => {
-        const hits = state.items.filter(itemWhere(args?.where));
-        state.items = state.items.filter((i) => !hits.includes(i));
-        return { count: hits.length };
-      }),
-      groupBy: vi.fn(async (args: any) => {
-        const hits = state.items.filter(itemWhere(args?.where));
-        const counts = new Map<string, number>();
-        hits.forEach((i) => counts.set(i["projectId"], (counts.get(i["projectId"]) ?? 0) + 1));
-        return [...counts].map(([projectId, count]) => ({ projectId, _count: { projectId: count } }));
-      }),
-    },
-    chatProjectKnowledge: {
-      findMany: vi.fn(async (args: any) => {
-        const where = args?.where ?? {};
-        return state.knowledge.filter(
-          (row) =>
-            (where["projectId"] === undefined || row["projectId"] === where["projectId"]) &&
-            (where["orgId"] === undefined || row["orgId"] === where["orgId"]),
-        );
-      }),
-      create: vi.fn(async (args: any) => {
-        const data = args.data;
-        // Stands in for the [projectId, type, refId] unique index, which is
-        // what turns a second attach into a 409 instead of a duplicate row.
-        const clash = state.knowledge.some(
-          (row) =>
-            row["projectId"] === data.projectId &&
-            row["type"] === data.type &&
-            row["refId"] === data.refId,
-        );
-        if (clash) {
-          // A real instance, not a shaped object: the repository identifies a
-          // duplicate with `instanceof Prisma.PrismaClientKnownRequestError`,
-          // which a look-alike from another import path would fail.
-          throw new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
-            code: "P2002",
-            clientVersion: "test",
-          });
-        }
-        const row = {
-          id: `know-${state.knowledge.length + 1}`,
-          storagePath: null,
-          mimeType: null,
-          size: null,
-          metadata: null,
-          createdAt: new Date(),
-          ...data,
-        };
-        state.knowledge.push(row);
-        return row;
-      }),
-      deleteMany: vi.fn(async (args: any) => {
-        const where = args?.where ?? {};
-        const hits = state.knowledge.filter(
-          (row) =>
-            (where["id"] === undefined || row["id"] === where["id"]) &&
-            (where["projectId"] === undefined || row["projectId"] === where["projectId"]) &&
-            (where["orgId"] === undefined || row["orgId"] === where["orgId"]),
-        );
-        state.knowledge = state.knowledge.filter((row) => !hits.includes(row));
-        return { count: hits.length };
-      }),
-    },
-    chatAttachment: {
-      findFirst: vi.fn(async (args: any) => {
-        const where = args?.where ?? {};
-        const owners = where["uploaderUserId"]?.in ?? [where["uploaderUserId"]];
-        return (
-          state.attachments.find(
-            (row) => row["id"] === where["id"] && owners.includes(row["uploaderUserId"]),
-          ) ?? null
-        );
-      }),
-    },
-    chatMessage: { deleteMany: vi.fn(async () => ({ count: 0 })) },
-    $transaction: vi.fn(async (ops: Array<Promise<unknown>>) => Promise.all(ops)),
-  },
+// The memory db reads and writes these arrays, so tests seed and inspect them directly.
+const tables = vi.hoisted(() => ({
+  get ChatProject() { return state.projects; },
+  set ChatProject(v) { state.projects = v; },
+  get ChatProjectItem() { return state.items; },
+  set ChatProjectItem(v) { state.items = v; },
+  get ChatMessage() { return state.messages; },
+  set ChatMessage(v) { state.messages = v; },
+  get ChatProjectKnowledge() { return state.knowledge; },
+  set ChatProjectKnowledge(v) { state.knowledge = v; },
+  get ChatAttachment() { return state.attachments; },
+  set ChatAttachment(v) { state.attachments = v; },
 }));
+
+vi.mock("../db.js", async () => {
+  const { memoryDb } = await import("../acl/memory-db.testkit.js");
+  const db = memoryDb(tables as never, {
+    ChatProjectItem: [["conversationId", "userId"]],
+    ChatProjectKnowledge: [["projectId", "type", "refId"]],
+  }, { ChatProject: [["ChatProjectItem", "projectId"]] });
+  return { prisma: db.client };
+});
 
 vi.mock("../repositories/index.js", async () => {
   const actual = await vi.importActual<typeof import("../repositories/chatProjectRepository.js")>(
@@ -205,23 +64,11 @@ vi.mock("../repositories/index.js", async () => {
   };
 });
 
-vi.mock("../middleware/agent-acl.js", () => ({
-  getRequesterId: (req: Request) => req.headers["x-user-id"],
-  getOrgId: (req: Request) => req.headers["x-org-id"],
-}));
-
-vi.mock("../middleware/pin-user-id-param.js", () => ({
-  getRequesterAliases: (req: Request) =>
-    [req.headers["x-user-id"], req.headers["x-spaces-user-id"]].filter(
-      (v): v is string => typeof v === "string" && !!v,
-    ),
-}));
-
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 
-import { prisma } from "../db.js";
+import { runAs, type Principal } from "../acl/principal.js";
 
 const CANONICAL = "user-canonical";
 const SPACES_ALIAS = "user-spaces-alias";
@@ -234,6 +81,17 @@ interface CallOptions {
   body?: Record<string, unknown>;
 }
 
+/** The principal requireAuth would set: the person's ids and their org. */
+function principalFor(options: CallOptions): Principal | undefined {
+  if (options.userId === null) return undefined;
+  const userId = options.userId ?? CANONICAL;
+  const ids = [userId, ...(options.spacesUserId ? [options.spacesUserId] : [])];
+  return { kind: "user", userId, ids, orgId: options.orgId === null ? undefined : options.orgId ?? ORG };
+}
+
+/** Run outside a request as the default caller, for the exported helpers. */
+const asCaller = <T>(fn: () => Promise<T>): Promise<T> => runAs(principalFor({ spacesUserId: SPACES_ALIAS })!, fn);
+
 async function requestJson(
   method: string,
   url: string,
@@ -241,18 +99,13 @@ async function requestJson(
 ): Promise<{ status: number; body: Record<string, any> }> {
   const { chatProjectsRouter } = await import("./chat-projects.js");
 
-  return await new Promise((resolve, reject) => {
+  const send = () => new Promise<{ status: number; body: Record<string, any> }>((resolve, reject) => {
     let statusCode = 200;
-    const headers: Record<string, string> = {};
-    if (options.userId !== null) headers["x-user-id"] = options.userId ?? CANONICAL;
-    if (options.spacesUserId) headers["x-spaces-user-id"] = options.spacesUserId;
-    if (options.orgId !== null) headers["x-org-id"] = options.orgId ?? ORG;
-
     const req = {
       method,
       url,
       originalUrl: url,
-      headers,
+      headers: {},
       body: options.body ?? {},
       query: {},
     } as unknown as Request;
@@ -273,6 +126,8 @@ async function requestJson(
       else resolve({ status: 404, body: { success: false, error: "no route" } });
     });
   });
+  const principal = principalFor(options);
+  return principal ? runAs(principal, send) : send();
 }
 
 describe("chat project routes", () => {
@@ -286,11 +141,10 @@ describe("chat project routes", () => {
       { conversationId: "conv-1", userId: CANONICAL, agentSlug: "assistant" },
       { conversationId: "conv-1", userId: CANONICAL, agentSlug: "researcher" },
     ];
-    state.users = [{ id: CANONICAL, orgId: ORG }];
     state.knowledge = [];
     state.attachments = [
-      { id: "att-1", uploaderUserId: CANONICAL, url: "chat-attachments/org-1/att-1.pdf", mimeType: "application/pdf", size: 2048, originalFilename: "Spec.pdf" },
-      { id: "att-theirs", uploaderUserId: "user-other", url: "chat-attachments/org-1/att-theirs.pdf", mimeType: "application/pdf", size: 99, originalFilename: "Theirs.pdf" },
+      { id: "att-1", uploaderUserId: CANONICAL, orgId: ORG, url: "chat-attachments/org-1/att-1.pdf", mimeType: "application/pdf", size: 2048, originalFilename: "Spec.pdf" },
+      { id: "att-theirs", uploaderUserId: "user-other", orgId: ORG, url: "chat-attachments/org-1/att-theirs.pdf", mimeType: "application/pdf", size: 99, originalFilename: "Theirs.pdf" },
     ];
     vi.clearAllMocks();
   });
@@ -557,7 +411,32 @@ describe("chat project routes", () => {
     it("returns 404, not 403, when reading another user's project", async () => {
       const got = await requestJson("GET", "/chat/projects/proj-theirs");
       expect(got.status).toBe(404);
-      expect(got.body["error"]).toBe("Project not found");
+      expect(got.body["error"]).toBe("Not found");
+    });
+
+    it("lets neither a same-org user nor another org's user touch A's project knowledge", async () => {
+      state.projects.push({ id: "proj-a", ownerUserId: CANONICAL, orgId: ORG, name: "A", sortOrder: 0 });
+      state.knowledge.push({ id: "know-a", projectId: "proj-a", orgId: ORG, type: "file", refId: "att-1", title: "Spec.pdf" });
+      for (const intruder of [{ userId: "user-b" }, { userId: "user-c", orgId: "org-2" }]) {
+        expect((await requestJson("GET", "/chat/projects/proj-a/knowledge", intruder)).status).toBe(404);
+        const added = await requestJson("POST", "/chat/projects/proj-a/knowledge", {
+          ...intruder,
+          body: { type: "channel", refId: "ch-1", title: "Channel" },
+        });
+        expect(added.status).toBe(404);
+        expect((await requestJson("DELETE", "/chat/projects/proj-a/knowledge/know-a", intruder)).status).toBe(404);
+      }
+      expect(state.knowledge.map((k) => k["id"])).toEqual(["know-a"]);
+    });
+
+    it("refuses filing another person's attachment into one's own project", async () => {
+      state.projects.push({ id: "proj-b", ownerUserId: "user-b", orgId: ORG, name: "B", sortOrder: 0 });
+      const got = await requestJson("POST", "/chat/projects/proj-b/knowledge", {
+        userId: "user-b",
+        body: { type: "file", refId: "att-1", title: "A's file" },
+      });
+      expect(got.status).toBe(404);
+      expect(state.knowledge).toEqual([]);
     });
 
     it("returns 404, not 403, when patching another user's project", async () => {
@@ -603,7 +482,6 @@ describe("chat project routes", () => {
       expect(state.items.some((i) => i["projectId"] === id)).toBe(false);
       // The chat itself survives and falls back to the main list.
       expect(state.messages.filter((m) => m["conversationId"] === "conv-1")).toHaveLength(2);
-      expect(prisma.chatMessage.deleteMany).not.toHaveBeenCalled();
     });
   });
 
@@ -640,17 +518,11 @@ describe("chat project routes", () => {
   });
 
   describe("identity and org context", () => {
-    it("rejects a request carrying no verified id", async () => {
-      expect((await requestJson("GET", "/chat/projects", { userId: null })).status).toBe(401);
+    it("refuses a request with no principal", async () => {
+      expect((await requestJson("GET", "/chat/projects", { userId: null })).status).toBe(403);
     });
 
-    it("falls back to the caller's own org when the header is absent", async () => {
-      const got = await requestJson("GET", "/chat/projects", { orgId: null });
-      expect(got.status).toBe(200);
-    });
-
-    it("refuses when neither header nor user record yields an org", async () => {
-      state.users = [];
+    it("refuses a person with no org", async () => {
       expect((await requestJson("GET", "/chat/projects", { orgId: null })).status).toBe(400);
     });
   });
@@ -722,11 +594,13 @@ describe("prepareProjectMove", () => {
     projectId: string | null;
   }) => {
     const { prepareProjectMove } = await load();
-    const move = await prepareProjectMove(args);
-    if (move.status === "ok") {
-      await move.apply();
-    }
-    return move;
+    return asCaller(async () => {
+      const move = await prepareProjectMove(args);
+      if (move.status === "ok") {
+        await move.apply();
+      }
+      return move;
+    });
   };
 
   beforeEach(() => {
@@ -754,10 +628,10 @@ describe("prepareProjectMove", () => {
 
   it("writes nothing until apply is called", async () => {
     const { prepareProjectMove } = await load();
-    const move = await prepareProjectMove({
+    const move = await asCaller(() => prepareProjectMove({
       conversationId: "conv-1", ownerUserId: CANONICAL, ownerOrgId: ORG,
       aliases: ALIASES, projectId: "proj-mine",
-    });
+    }));
 
     expect(move.status).toBe("ok");
     // The route runs the title and pin writes between prepare and apply. If
@@ -766,7 +640,7 @@ describe("prepareProjectMove", () => {
     expect(state.items).toHaveLength(0);
 
     if (move.status === "ok") {
-      await move.apply();
+      await asCaller(() => move.apply());
     }
     expect(state.items).toHaveLength(1);
   });
@@ -846,13 +720,13 @@ describe("resolveProjectScope", () => {
 
   it("does not filter when no project is requested", async () => {
     const { resolveProjectScope } = await load();
-    const got = await resolveProjectScope({ projectParam: undefined, userIds: ALIASES, orgId: ORG });
+    const got = await asCaller(() => resolveProjectScope({ projectParam: undefined, userIds: ALIASES, orgId: ORG }));
     expect(got).toEqual({ status: "ok", scope: undefined });
   });
 
   it("narrows to the project's chats, across both aliases", async () => {
     const { resolveProjectScope } = await load();
-    const got = await resolveProjectScope({ projectParam: "proj-mine", userIds: ALIASES, orgId: ORG });
+    const got = await asCaller(() => resolveProjectScope({ projectParam: "proj-mine", userIds: ALIASES, orgId: ORG }));
 
     expect(got.status).toBe("ok");
     const only = got.status === "ok" ? got.scope?.only ?? [] : [];
@@ -861,7 +735,7 @@ describe("resolveProjectScope", () => {
 
   it("returns an EMPTY only-set for an empty project, never undefined", async () => {
     const { resolveProjectScope } = await load();
-    const got = await resolveProjectScope({ projectParam: "proj-empty", userIds: ALIASES, orgId: ORG });
+    const got = await asCaller(() => resolveProjectScope({ projectParam: "proj-empty", userIds: ALIASES, orgId: ORG }));
 
     expect(got).toEqual({ status: "ok", scope: { only: [] } });
     // The distinction that matters: an empty project lists nothing, whereas
@@ -872,7 +746,7 @@ describe("resolveProjectScope", () => {
 
   it("excludes every filed chat for ?projectId=none", async () => {
     const { resolveProjectScope } = await load();
-    const got = await resolveProjectScope({ projectParam: "none", userIds: ALIASES, orgId: ORG });
+    const got = await asCaller(() => resolveProjectScope({ projectParam: "none", userIds: ALIASES, orgId: ORG }));
 
     expect(got.status).toBe("ok");
     const exclude = got.status === "ok" ? got.scope?.exclude ?? [] : [];
@@ -882,19 +756,19 @@ describe("resolveProjectScope", () => {
   it("excludes nothing for ?projectId=none when the user has filed nothing", async () => {
     state.items = [];
     const { resolveProjectScope } = await load();
-    const got = await resolveProjectScope({ projectParam: "none", userIds: ALIASES, orgId: ORG });
+    const got = await asCaller(() => resolveProjectScope({ projectParam: "none", userIds: ALIASES, orgId: ORG }));
     expect(got).toEqual({ status: "ok", scope: { exclude: [] } });
   });
 
   it("refuses another user's project id", async () => {
     const { resolveProjectScope } = await load();
-    const got = await resolveProjectScope({ projectParam: "proj-theirs", userIds: ALIASES, orgId: ORG });
+    const got = await asCaller(() => resolveProjectScope({ projectParam: "proj-theirs", userIds: ALIASES, orgId: ORG }));
     expect(got).toEqual({ status: "project-not-found" });
   });
 
   it("refuses when no org could be resolved", async () => {
     const { resolveProjectScope } = await load();
-    const got = await resolveProjectScope({ projectParam: "proj-mine", userIds: ALIASES, orgId: undefined });
+    const got = await asCaller(() => resolveProjectScope({ projectParam: "proj-mine", userIds: ALIASES, orgId: undefined }));
     expect(got).toEqual({ status: "project-not-found" });
   });
 });

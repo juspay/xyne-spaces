@@ -10,13 +10,14 @@
  *   - is bound to one request: `htm` (method) and `htu` (path) must match.
  *
  * Header `x-service-assertion: <JWT>`, typ "xyne-service+jwt", ES256, kid.
- * Claims { iss <service>, aud <service>, iat, exp, jti, htm, htu }.
+ * Claims { iss <service>, aud <service>, iat, exp, jti, htm, htu, qh }: `qh` (SHA-256 hex of the
+ * query string) binds a query when the request has one, so facts sent in it are signed.
  *
  * It proves only which service is calling. It never names a user: user-scoped
  * work goes through agent app tokens (claw/agentApps.ts) or delegation tokens.
  */
 
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import type { Request, Response, NextFunction } from 'express';
 import type { KeyObject } from 'crypto';
 import { redisService } from '@/services/redisService';
@@ -127,18 +128,32 @@ export function authenticateService(...allow: ServiceName[]) {
 /** claw-auth only (agent app tokens, registration, directory). */
 export const authenticateClawService = authenticateService('xyne-claw-auth');
 
-/** A one-shot assertion from Spaces to `aud`, or undefined when Spaces has no signing key. */
+/**
+ * A one-shot assertion from Spaces to `aud`, or undefined when Spaces has no signing key. `path`
+ * may carry a query: it is bound by its hash (`qh`), the path without it (`htu`).
+ */
 export function signServiceAssertion(aud: ServiceName, method: string, path: string): string | undefined {
   const now = Math.floor(Date.now() / 1000);
+  const at = path.indexOf('?');
+  const query = at === -1 ? '' : path.slice(at + 1);
   return signSpacesJwt(
-    { iss: SELF, aud, iat: now, exp: now + LIFETIME_SECONDS, jti: randomUUID(), htm: method.toUpperCase(), htu: path.split('?')[0] },
+    {
+      iss: SELF,
+      aud,
+      iat: now,
+      exp: now + LIFETIME_SECONDS,
+      jti: randomUUID(),
+      htm: method.toUpperCase(),
+      htu: at === -1 ? path : path.slice(0, at),
+      ...(query ? { qh: createHash('sha256').update(query).digest('hex') } : {}),
+    },
     SERVICE_ASSERTION_TYP
   );
 }
 
-/** Headers proving Spaces is calling `url` with `method`. Throws when Spaces can't sign (fail closed). */
+/** Headers proving Spaces is calling `url` (its path and query) with `method`. Throws when Spaces can't sign (fail closed). */
 export function serviceAuthHeaders(aud: ServiceName, method: string, url: string): Record<string, string> {
-  const path = /^https?:\/\//i.test(url) ? new URL(url).pathname : (url.split('?')[0] ?? url);
+  const path = /^https?:\/\//i.test(url) ? (({ pathname, search }) => `${pathname}${search}`)(new URL(url)) : url;
   const token = signServiceAssertion(aud, method, path);
   if (!token) throw new Error('Spaces signing key not configured (CLAW_DELEGATION_PRIVATE_KEY); cannot call ' + aud);
   return { [SERVICE_ASSERTION_HEADER]: token };

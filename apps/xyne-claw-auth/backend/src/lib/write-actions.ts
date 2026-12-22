@@ -24,6 +24,7 @@ import { GATEWAY_KEY_PREFIX, parseGatewayCatalogSource } from "../mcpgateway/key
 import { AMBIENT_USER_CREDENTIAL_SERVER_TYPES } from "./credentials-loader.js";
 import type { ConnectionProof } from "./data-plane.js";
 import { classifyToolError } from "./flow-action-error.js";
+import { isBotSend, sendAsBot } from "./bot-send.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("write-actions");
@@ -174,6 +175,13 @@ export async function executeWriteAction(
         if (!outcome.ok) return { ok: false, content: "", error: outcome.error };
         return { ok: true, content: outcome.message };
       }
+    }
+
+    // 2b-iv. The bot's own send: posts with the bot's token, not as the person. The caller has
+    // checked that this agent queued it.
+    if (isBotSend(serverType, tool)) {
+      if (!agentContext.clawAgentId) return { ok: false, content: "", error: "This agent can't post in Spaces." };
+      return { ok: true, content: await sendAsBot({ clawAgentId: agentContext.clawAgentId, workspaceId: agentContext.workspaceId }, params) };
     }
 
     // 2c. MCP-based adapters (xyne-spaces, bitbucket, github, google, microsoft, ...)

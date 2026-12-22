@@ -59,6 +59,19 @@ describe("parseRepoSetupConfigForSave", () => {
     expect(parseRepoSetupConfigForSave({ ...base, repoUrl: "https://github.com/acme/app.git?token=x" }, "p", NOTHING_ON_RECORD)).toMatchObject({ ok: false });
   });
 
+  it("takes the branches a sandbox may push, by repo, and refuses bad ones and ones covering the default branch", () => {
+    const APP = "github.com/acme/app";
+    const save = (pushBranches: unknown, over: object = {}) => parseRepoSetupConfigForSave({ ...base, ...over, pushBranches }, "p", NOTHING_ON_RECORD);
+    expect(save({ [APP]: ["fix/*"] })).toMatchObject({ ok: true, config: { pushBranches: { [APP]: ["fix/*"] } } });
+    for (const bad of [[], ["refs/heads/dev"], ["a*b"], ["*"], ["main"], ["m*"], "dev"]) {
+      const refused = save({ [APP]: bad });
+      expect(refused).toMatchObject({ ok: false });
+      expect(JSON.stringify(refused)).toContain("pushBranches");
+    }
+    expect(save({ "github.com/acme/other": ["dev"] })).toMatchObject({ ok: false });
+    expect(JSON.stringify(save({ [APP]: ["release"] }, { defaultBranch: "release" }))).toContain("default branch");
+  });
+
   it("still applies the shape rules first", () => {
     expect(parseRepoSetupConfigForSave({ ...base, template: "" }, "p", NOTHING_ON_RECORD)).toMatchObject({ ok: false });
   });

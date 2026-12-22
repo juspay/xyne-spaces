@@ -32,6 +32,7 @@ import { openForSocket, websocketService } from './websocketService';
 import { readRowFacts } from '@/database/readFacts';
 import { createHash, randomUUID } from 'node:crypto';
 import { redisService } from './redisService';
+import { registerAutoDraftRun } from './autoDraftRunStore';
 import {
   clearConversationAgentProgress,
   listConversationAgentProgress,
@@ -60,7 +61,7 @@ import {
   AutoDraftMode,
 } from '@xyne/shared';
 import { derive, joinTextTemplate, UnreadableString } from '@xyne/spec';
-import { composeSafe } from '@/services/encryption/unreadableBuilder';
+import { composeSafe, matchKeywordsSafe } from '@/services/encryption/unreadableBuilder';
 import { unreadableTextValue, shapedText } from '@/services/llm/unreadablePrompt';
 import { UploadedFileResult } from './fileUploadService';
 import { config } from '@/config/env';
@@ -221,11 +222,8 @@ export interface UpdateExternalInteractionParams {
 export interface CreateConversationFromEmailParams {
   channelId: string;
   userId: string;
-  /**
-   * The new ticket's title. The email's subject is sealed (read from the database), and
-   * tickets.title is plain: the caller passes a title it holds as text (demerge: the source ticket's).
-   */
-  ticketTitle: string;
+  /** The new ticket's title (demerge: the source ticket's stored title, sealed). */
+  ticketTitle: UnreadableString;
   /** The demerged email's stored subject and body (sealed). */
   emailSubject: UnreadableString;
   emailBody: UnreadableString;
@@ -306,6 +304,19 @@ export function derivePriorityFromSubject(subject: string): TicketPriority {
   }
 
   return TicketPriority.LOW;
+}
+
+/** derivePriorityFromSubject's keywords, highest priority first. */
+const PRIORITY_KEYWORDS = new Map<string, string[]>([
+  [TicketPriority.CRITICAL, ['critical', 'sev0', 'p0']],
+  [TicketPriority.HIGH, ['urgent', 'high', 'sev1', 'p1']],
+  [TicketPriority.MEDIUM, ['medium', 'normal', 'sev2', 'p2']],
+]);
+
+/** derivePriorityFromSubject for a sealed subject: its keywords matched without reading it. */
+export async function derivePriorityFromSealedSubject(subject: UnreadableString, workspaceId: string): Promise<TicketPriority> {
+  const matches = await matchKeywordsSafe(subject, PRIORITY_KEYWORDS, { workspaceId });
+  return ([...PRIORITY_KEYWORDS.keys()].find((priority) => matches.has(priority)) as TicketPriority | undefined) ?? TicketPriority.LOW;
 }
 
 export class EmailService {
@@ -517,15 +528,15 @@ export class EmailService {
       clientVersionName: params.clientVersionName ?? null,
       clientVersionCode: params.clientVersionCode ?? null,
     });
-    // The description is sealed: whether the new body differs is decided on digests.
-    const currentDescriptionDigest = currentTicket
-      ? (await readRowFacts('Ticket', currentTicket, { description: { textDigest: derive.textDigest } }, currentTicket.workspaceId))
-          .description?.textDigest
+    // The title and the description are sealed: whether the new subject / body differs is decided on digests.
+    const currentTicketFacts = currentTicket
+      ? await readRowFacts('Ticket', currentTicket, { title: { textDigest: derive.textDigest }, description: { textDigest: derive.textDigest } }, currentTicket.workspaceId)
       : undefined;
+    const titleChanged =
+      !!currentTicket && params.subject !== undefined && currentTicketFacts?.title?.textDigest !== plainTextDigest(params.subject);
     const descriptionChanged =
-      !!currentTicket && currentDescriptionDigest !== createHash('sha256').update(params.body, 'utf8').digest('hex');
-    const ticketChanged =
-      !!currentTicket && ((params.subject !== undefined && currentTicket.title !== params.subject) || descriptionChanged);
+      !!currentTicket && currentTicketFacts?.description?.textDigest !== createHash('sha256').update(params.body, 'utf8').digest('hex');
+    const ticketChanged = titleChanged || descriptionChanged;
 
     if (!emailChanged && !ticketChanged) return currentEmail;
 
@@ -566,13 +577,8 @@ export class EmailService {
       void emitTicketUpdated({
         ticket: result.ticket as TicketLike,
         changes: {
-          ...(currentTicket.title !== result.ticket.title && {
-            title: {
-              previousValue: currentTicket.title,
-              newValue: result.ticket.title,
-            },
-          }),
-          // Sealed: the change is reported without the text (the automation re-reads the ticket).
+          // Sealed: the changes are reported without the text (the automation re-reads the ticket).
+          ...(titleChanged && { title: {} }),
           ...(descriptionChanged && { description: {} }),
         },
         performedById: params.updatedBy ?? null,
@@ -822,7 +828,8 @@ export class EmailService {
             conversationId,
           });
       const clawTask = await unreadableTextValue(clawTaskText, { workspaceId });
-      const callbackUrl = `${config.backendUrl.replace(/\/$/, '')}/api/internal/email/autodraft-callback/${encodeURIComponent(conversationId)}/${encodeURIComponent(channelId)}`;
+      // The callback is accepted only for this run, so an unrecorded run is not dispatched.
+      const callbackUrl = `${config.backendUrl.replace(/\/$/, '')}${await registerAutoDraftRun(conversationId, channelId)}`;
       const dispatched = await clawClient.runAgentForAutomation({
         sessionId: randomUUID(),
         agentSlug: effectiveAgentSlug,
@@ -947,7 +954,8 @@ export class EmailService {
     ticketId: string;
     conversationId: string;
     channelId: string;
-    title: string;
+    /** The ticket's stored (sealed) title. */
+    title: UnreadableString;
     description: string;
   }): Promise<void> {
     // Cheapest gate first: almost every ticket in the workspace is created on
@@ -984,12 +992,21 @@ export class EmailService {
    * inbound email on the ticket's conversation and delegates to triggerAutoDraft.
    * No-ops when ticket / email / autodraft config is missing.
    */
-  async retriggerAutoDraftForTicket(ticketId: string): Promise<boolean> {
+  async retriggerAutoDraftForTicket(ticketId: string, jobChannelId?: string): Promise<boolean> {
     const ticket = await this.prisma.ticket.findUnique({
       where: { id: ticketId },
       select: { id: true, conversationId: true, channelId: true },
     });
     if (!ticket) return false;
+    // A job names the channel it was queued for: a ticket that is not in that channel is left alone.
+    if (jobChannelId && ticket.channelId !== jobChannelId) {
+      logger.warn('[AutoDraft] ticket is not in the channel the job names, skipping', {
+        ticketId,
+        ticketChannelId: ticket.channelId,
+        jobChannelId,
+      });
+      return false;
+    }
 
     const email = await this.prisma.email.findFirst({
       where: { conversationId: ticket.conversationId },
@@ -1767,10 +1784,8 @@ export class EmailService {
     const conversation = await this.conversationRepository.create(conversationData);
 
     // Step 2: Create ticket in a transaction.
-    // Derive priority + SLA deadline outside the transaction so a slow policy
-    // lookup never holds an open DB transaction.
-    // From the title, which the caller holds as text (the subject is sealed).
-    const ticketPriority = derivePriorityFromSubject(ticketTitle);
+    // Priority and SLA deadline outside the transaction so a slow lookup never holds an open DB transaction.
+    const ticketPriority = await derivePriorityFromSealedSubject(ticketTitle, channel.workspaceId);
     const slaResolutionDue = await this.getSlaResolutionDue(boardId, ticketPriority, new Date());
     const ticket = await createConversationFromEmailTx(this, projectId, ticketTitle, emailBody, userId, conversation, channelId, channel, boardId, stageName, ticketPriority, slaResolutionDue, userGroupId, ticketMetadata);
 

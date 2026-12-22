@@ -128,8 +128,13 @@ export class DatabaseClient {
     // fails because of, the encryption service. Fails boot loudly if it is unreachable.
     await getEncryptionProvider().getEncryptedFieldsConfig();
     // Same for the client manifests' REQUEST rules, which gate every typed route (framework/api.ts):
-    // with API client encryption on, boot fails loudly if the encryption service is unreachable.
+    // with encryption on, boot fails loudly if the encryption service is unreachable.
     await getEncryptionProvider().getRequestRules();
+    // Encrypted at rest means clients read through their transit keys: an encryption service that
+    // does not hand them out (no transit keys, or ENABLE_DB_ENCRYPTION off there) stops boot.
+    if (config.enc.enableDbEncryption && !(await getEncryptionProvider().getClientConfig()).apiClientEncryptionEnabled) {
+      throw new Error('ENABLE_DB_ENCRYPTION is on, but the encryption service gives clients no transit keys (TRANSIT_SERVER_KEYS, or its ENABLE_DB_ENCRYPTION)');
+    }
 
     // DISABLED for now: the boot check that every column the encryption service encrypts, and
     // every one the Zero mutators treat as unreadable, is sealed for `db` too

@@ -1,5 +1,6 @@
 import log from 'electron-log/main';
 import { exec, execFile } from 'child_process';
+import { X509Certificate } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -12,6 +13,7 @@ import { app } from 'electron';
 import { IKeychain } from './IKeychain';
 import { config } from '../app/config';
 import { deviceCaCommonName, isIssuedByDeviceCa } from './deviceCa';
+import { execWithStdin } from './execWithStdin';
 
 const execAsync = promisify(exec);
 // Shell-free variant (argument array, no /bin/sh) for commands that must handle values parsed
@@ -81,19 +83,8 @@ class MacKeychainService implements IKeychain {
 
         log.info(`Generating CSR for ${commonName}...`);
 
-        const keyPath = path.join(os.tmpdir(), `key_${Date.now()}.pem`);
-        await writeFileAsync(keyPath, this.privateKeyPem);
-
-        try {
-            // openssl req -new -key key.pem -subj "/CN=..." -sha384
-            const cmd = `${OPENSSL} req -new -key "${keyPath}" -subj "/CN=${commonName}" -sha384`;
-            const { stdout } = await execAsync(cmd);
-            return stdout;
-        } catch (error) {
-            throw error;
-        } finally {
-            try { await unlinkAsync(keyPath); } catch { }
-        }
+        const args = ['req', '-new', '-key', '/dev/stdin', '-subj', `/CN=${commonName}`, '-sha384'];
+        return (await execWithStdin(OPENSSL, args, this.privateKeyPem)).toString();
     }
 
     async importCertificate(certPem: string): Promise<void> {
@@ -103,21 +94,7 @@ class MacKeychainService implements IKeychain {
 
         Logger.info(EnrollmentEvent.CERTIFICATE_IMPORT_START, { label: this.label });
         
-        const keyPath = path.join(os.tmpdir(), `key_${Date.now()}.pem`);
-        const certPath = path.join(os.tmpdir(), `cert_${Date.now()}.pem`);
-        const p12Path = path.join(os.tmpdir(), `identity_${Date.now()}.p12`);
-
-        await writeFileAsync(keyPath, this.privateKeyPem);
-        await writeFileAsync(certPath, certPem);
-
         try {
-            // The bundle is a per-call temp file in os.tmpdir(), imported immediately and removed
-            // in the finally below. The passphrase is fixed so the export and import agree; use a
-            // random one per enrollment if the bundle is ever persisted or moved off-host.
-            // openssl pkcs12 -export -in cert.pem -inkey key.pem -out identity.p12 -passout pass:changeit -name "label"
-            const p12Cmd = `${OPENSSL} pkcs12 -export -in "${certPath}" -inkey "${keyPath}" -out "${p12Path}" -passout pass:changeit -name "${this.label}"`;
-            await execAsync(p12Cmd);
-
             // Define list of applications to trust
             const appPaths = [
                 process.execPath,
@@ -159,12 +136,23 @@ class MacKeychainService implements IKeychain {
                 .filter(({ valid }) => valid)
                 .map(({ appPath }) => appPath);
 
-            const trustFlags = validApps.map(appPath => `-T "${appPath}"`).join(' ');
+            const trustArgs = validApps.flatMap(appPath => ['-T', appPath]);
+            const { stdout: loginKeychain } = await execAsync(`${SECURITY} login-keychain | xargs`);
+            const keychainPath = loginKeychain.trim();
+            const importArgs = ['import', '/dev/stdin', '-k', keychainPath];
 
-            // Import into Keychain
-            const importCmd = `${SECURITY} import "${p12Path}" -k "$(${SECURITY} login-keychain | xargs)" -f pkcs12 -P "changeit" -x ${trustFlags}`;
-            await execAsync(importCmd);
-            
+            // The key is imported on its own: `security import` ignores -x (non-extractable) for a
+            // key inside a PKCS#12 bundle.
+            await execWithStdin(SECURITY, [...importArgs, '-t', 'cert', '-f', 'pemseq'], certPem);
+            try {
+                await execWithStdin(SECURITY, [...importArgs, '-t', 'priv', '-f', 'openssl', '-x', ...trustArgs], this.privateKeyPem);
+            } catch (keyError) {
+                // Leave no certificate without its key behind.
+                const sha1 = new X509Certificate(certPem).fingerprint.replace(/:/g, '');
+                await execFileAsync(SECURITY, ['delete-certificate', '-Z', sha1, keychainPath]).catch(() => undefined);
+                throw keyError;
+            }
+
             safeRecordMetric(() => {
                 devicePasswordPopup.add(1, { 
                     success: 'true',
@@ -184,11 +172,6 @@ class MacKeychainService implements IKeychain {
             });
             throw new Error(`Keychain Import Failed: ${e.stderr || e.message}`);
         } finally {
-            // Cleanup
-            try { await unlinkAsync(keyPath); } catch { }
-            try { await unlinkAsync(certPath); } catch { }
-            try { await unlinkAsync(p12Path); } catch { }
-
             // Clear memory
             this.privateKeyPem = null;
         }

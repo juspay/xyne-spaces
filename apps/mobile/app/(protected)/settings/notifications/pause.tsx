@@ -1,11 +1,12 @@
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { Fragment, useCallback, useMemo, useState, type ReactElement } from 'react';
-import { Alert, Platform, Pressable, ScrollView, Text, View } from 'react-native';
-import { SafeAreaView } from '@/src/components/ui/safe-area-view';
-import { Stack, useRouter } from 'expo-router';
-import { HeaderBackButton } from '@/src/components/ui/header-icon-button';
+import { Alert, Platform, Pressable, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import { Check } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
 
+import { SettingsScreen } from '@/src/features/settings/settings-screen';
+import { GlassIconButton, useGlassColors } from '@/src/ui/glass-button';
 import { usePauseNotifications } from '@/src/hooks/usePauseNotifications';
 import {
   canSavePauseSelection,
@@ -109,120 +110,97 @@ export default function PauseNotificationsScreen(): ReactElement {
     }
   }, [isSaving, router, setPausedUntil]);
 
-  return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} edges={['top', 'bottom']}>
-      <Stack.Screen
-        options={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}
-      />
+  const glass = useGlassColors();
 
-      <View
-        className='min-h-14 flex-row items-center gap-2 border-b px-2'
-        style={{ borderColor: colors.divider }}
-      >
-        <HeaderBackButton liquidGlass onPress={() => router.back()} iconColor={colors.label} />
-        <Text
-          className='flex-1 text-[20px] font-semibold'
-          style={{ color: colors.label }}
-          numberOfLines={1}
-        >
-          Pause Notifications
-        </Text>
-        <Pressable
+  return (
+    <SettingsScreen
+      title='Pause notifications'
+      trailing={
+        <GlassIconButton
+          accessibilityLabel='Save pause notifications'
+          disabled={!canSave}
           onPress={() => {
             void save();
           }}
-          disabled={!canSave}
-          accessibilityRole='button'
-          accessibilityLabel='Save pause notifications'
-          accessibilityState={{ disabled: !canSave }}
-          hitSlop={8}
-          style={{ paddingHorizontal: 10, paddingVertical: 8, opacity: canSave ? 1 : 0.4 }}
         >
-          <Text
-            className='text-[17px] font-semibold'
-            style={{ color: canSave ? colors.blue : colors.description }}
-          >
-            Save
+          <Check size={24} color={glass.foreground} strokeWidth={2.4} />
+        </GlassIconButton>
+      }
+    >
+      {isPaused && pausedUntil ? (
+        <View className='px-4 pb-1 pt-4'>
+          <Text className='text-[13px]' style={{ color: colors.description }}>
+            Currently paused. {formatPauseUntilLabel(pausedUntil)}
+          </Text>
+        </View>
+      ) : null}
+
+      {PAUSE_NOTIFICATION_OPTIONS.map(option => {
+        const selected = selectedOption === option.id;
+        const showIosCustomSummary = Platform.OS === 'ios' && option.id === 'custom' && selected;
+        return (
+          <Fragment key={option.id}>
+            <Pressable
+              onPress={() => {
+                if (!selected) void haptics.selection();
+                setSelectedOption(option.id);
+                if (option.id !== 'custom') setPickerMode(null);
+              }}
+              accessibilityRole='radio'
+              accessibilityState={{ checked: selected }}
+              accessibilityLabel={option.label}
+              android_ripple={{ color: colors.divider }}
+              style={({ pressed }) => ({ opacity: pressed ? 0.58 : 1 })}
+            >
+              <View className='min-h-[52px] flex-row items-center px-4'>
+                <View className='min-w-0 flex-1 py-3'>
+                  <Text className='text-[17px]' style={{ color: colors.label }}>
+                    {option.label}
+                  </Text>
+                  {showIosCustomSummary ? (
+                    <Text className='mt-0.5 text-[15px]' style={{ color: colors.description }}>
+                      {formatPauseCustomSummary(customDateTime)}
+                    </Text>
+                  ) : null}
+                </View>
+                <RadioMark
+                  selected={selected}
+                  color={colors.blue}
+                  borderColor={colors.description}
+                />
+              </View>
+            </Pressable>
+
+            {option.id === 'custom' && selectedOption === 'custom' ? (
+              <PauseCustomDateTimePicker
+                value={customDateTime}
+                onChange={setCustomDateTime}
+                labelColor={colors.label}
+                descriptionColor={colors.description}
+                dividerColor={colors.divider}
+                onPressDate={() => setPickerMode(current => (current === 'date' ? null : 'date'))}
+                onPressTime={() => setPickerMode(current => (current === 'time' ? null : 'time'))}
+              />
+            ) : null}
+          </Fragment>
+        );
+      })}
+
+      {isPaused ? (
+        <Pressable
+          onPress={() => {
+            void resume();
+          }}
+          disabled={isSaving}
+          accessibilityRole='button'
+          accessibilityLabel='Resume notifications'
+          className='mt-6 items-center py-3'
+        >
+          <Text className='text-[17px] font-medium' style={{ color: colors.blue }}>
+            Resume notifications
           </Text>
         </Pressable>
-      </View>
-
-      <ScrollView showsVerticalScrollIndicator={false}>
-        {isPaused && pausedUntil ? (
-          <View className='px-4 pb-1 pt-4'>
-            <Text className='text-[13px]' style={{ color: colors.description }}>
-              Currently paused. {formatPauseUntilLabel(pausedUntil)}
-            </Text>
-          </View>
-        ) : null}
-
-        {PAUSE_NOTIFICATION_OPTIONS.map(option => {
-          const selected = selectedOption === option.id;
-          const showIosCustomSummary = Platform.OS === 'ios' && option.id === 'custom' && selected;
-          return (
-            <Fragment key={option.id}>
-              <Pressable
-                onPress={() => {
-                  if (!selected) void haptics.selection();
-                  setSelectedOption(option.id);
-                  if (option.id !== 'custom') setPickerMode(null);
-                }}
-                accessibilityRole='radio'
-                accessibilityState={{ checked: selected }}
-                accessibilityLabel={option.label}
-                android_ripple={{ color: colors.divider }}
-                style={({ pressed }) => ({ opacity: pressed ? 0.58 : 1 })}
-              >
-                <View className='min-h-[52px] flex-row items-center px-4'>
-                  <View className='min-w-0 flex-1 py-3'>
-                    <Text className='text-[17px]' style={{ color: colors.label }}>
-                      {option.label}
-                    </Text>
-                    {showIosCustomSummary ? (
-                      <Text className='mt-0.5 text-[15px]' style={{ color: colors.description }}>
-                        {formatPauseCustomSummary(customDateTime)}
-                      </Text>
-                    ) : null}
-                  </View>
-                  <RadioMark
-                    selected={selected}
-                    color={colors.blue}
-                    borderColor={colors.description}
-                  />
-                </View>
-              </Pressable>
-
-              {option.id === 'custom' && selectedOption === 'custom' ? (
-                <PauseCustomDateTimePicker
-                  value={customDateTime}
-                  onChange={setCustomDateTime}
-                  labelColor={colors.label}
-                  descriptionColor={colors.description}
-                  dividerColor={colors.divider}
-                  onPressDate={() => setPickerMode(current => (current === 'date' ? null : 'date'))}
-                  onPressTime={() => setPickerMode(current => (current === 'time' ? null : 'time'))}
-                />
-              ) : null}
-            </Fragment>
-          );
-        })}
-
-        {isPaused ? (
-          <Pressable
-            onPress={() => {
-              void resume();
-            }}
-            disabled={isSaving}
-            accessibilityRole='button'
-            accessibilityLabel='Resume notifications'
-            className='mt-6 items-center py-3'
-          >
-            <Text className='text-[17px] font-medium' style={{ color: colors.blue }}>
-              Resume notifications
-            </Text>
-          </Pressable>
-        ) : null}
-      </ScrollView>
+      ) : null}
 
       {pickerMode === 'date' && Platform.OS === 'android' ? (
         <DateTimePicker
@@ -242,7 +220,7 @@ export default function PauseNotificationsScreen(): ReactElement {
           onChange={handleAndroidPickerChange}
         />
       ) : null}
-    </SafeAreaView>
+    </SettingsScreen>
   );
 }
 
