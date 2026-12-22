@@ -20,6 +20,26 @@ export type MessageAttachment = {
   previewUri?: string | null;
 };
 
+/** An attachment as a message query returns it, its optional fields nullable. */
+export type QueryAttachment = {
+  readonly id: string;
+  readonly mimetype?: string | null;
+  readonly originalFilename?: string | null;
+  readonly size?: number | null;
+  readonly metadata?: unknown;
+};
+
+/** A queried attachment as a message preview shows it, empty fields left out. */
+export function toMessageAttachment(attachment: QueryAttachment): MessageAttachment {
+  return {
+    id: attachment.id,
+    mimetype: attachment.mimetype ?? 'application/octet-stream',
+    ...(attachment.originalFilename ? { originalFilename: attachment.originalFilename } : {}),
+    ...(attachment.size !== null && attachment.size !== undefined ? { size: attachment.size } : {}),
+    ...(attachment.metadata ? { metadata: attachment.metadata as { duration?: number } } : {}),
+  };
+}
+
 export type MessagePreview = {
   messageId: string;
   senderId: string;
@@ -71,13 +91,7 @@ function buildMessagePreview(
         senderId: string;
         content: string;
         createdAt: number;
-        attachments?: ReadonlyArray<{
-          readonly id: string;
-          readonly mimetype?: string | null;
-          readonly originalFilename?: string | null;
-          readonly size?: number | null;
-          readonly metadata?: unknown;
-        }> | null;
+        attachments?: ReadonlyArray<QueryAttachment> | null;
       }
     | null
     | undefined,
@@ -85,13 +99,7 @@ function buildMessagePreview(
 ): MessagePreview | null {
   if (!msg) return null;
   const text = normalizeActivityPreviewMarkdown(htmlToMD(msg.content ?? ''));
-  const attachments: MessageAttachment[] = (msg.attachments ?? []).map(a => ({
-    id: a.id,
-    mimetype: a.mimetype ?? 'application/octet-stream',
-    ...(a.originalFilename ? { originalFilename: a.originalFilename } : {}),
-    ...(a.size !== null && a.size !== undefined ? { size: a.size } : {}),
-    ...(a.metadata ? { metadata: a.metadata as { duration?: number } } : {}),
-  }));
+  const attachments = (msg.attachments ?? []).map(toMessageAttachment);
 
   return {
     messageId: msg.messageId,

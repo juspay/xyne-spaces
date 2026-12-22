@@ -1,0 +1,109 @@
+import { queries } from '@xyne/shared/zero/queries';
+import { useCallback, useRef } from 'react';
+import { v4 as uuidv4 } from 'uuid';
+
+import { findZeroDraftForComposer } from '@/src/components/input-composer/utils/drafts';
+import { getZeroDraftFlushContent } from '@/src/components/input-composer/utils/flushComposerDraft';
+import { composerDraftLookupId } from '@/src/features/drafts-sent/drafts-sent-utils';
+import { useQuery } from '@/src/hooks/useQuery';
+import { useZero } from '@/src/hooks/useZero';
+import { toast } from '@/src/ui/toast';
+import { awaitMutation } from '@/src/zero/awaitMutation';
+import { mutators } from '@/src/zero/mutators';
+import type { ConversationParticipantRow } from '@/src/utils/threadsSnapshotCache';
+
+export type ThreadActions = {
+  markRead: (channelId: string, conversationId: string) => void;
+  unfollow: (row: ConversationParticipantRow) => void;
+};
+
+type ThreadRows = {
+  removeRow: (conversationId: string) => void;
+  restoreRow: (row: ConversationParticipantRow) => void;
+};
+
+/**
+ * What a thread card's menu does, shared by every card on the screen.
+ *
+ * Mark read is the call the thread screen makes when you leave a thread. It
+ * also saves that thread's draft, and an empty one deletes it, so the draft in
+ * progress goes along with it untouched.
+ *
+ * Unfollow takes the thread out of the list and its saved snapshot, since the
+ * list's live page only ever adds rows. Undo follows it again and puts it back.
+ * A thread unfollowed or followed again anywhere else is the card's to show or
+ * hide: it goes by the live subscription (see `useThreadCard`).
+ */
+export function useThreadActions({ removeRow, restoreRow }: ThreadRows): ThreadActions {
+  const zero = useZero();
+  const [drafts] = useQuery(queries.userDrafts());
+  const draftsRef = useRef(drafts);
+  draftsRef.current = drafts;
+
+  const markRead = useCallback(
+    (channelId: string, conversationId: string): void => {
+      const saved =
+        findZeroDraftForComposer(draftsRef.current ?? [], channelId, conversationId)?.content ?? '';
+      const mutation = zero.mutate(
+        mutators.activities.markThreadActivitiesAsReadV2({
+          conversationId,
+          timestamp: Date.now(),
+          draftMessageId: uuidv4(),
+          draftMessage: getZeroDraftFlushContent(
+            composerDraftLookupId(channelId, conversationId),
+            saved,
+          ),
+          participantId: uuidv4(),
+        }),
+      );
+      void awaitMutation(mutation).catch(() => {
+        toast.error({ id: 'threads-mark-read', title: 'Couldn’t mark the thread read' });
+      });
+    },
+    [zero],
+  );
+
+  const follow = useCallback(
+    (row: ConversationParticipantRow): void => {
+      restoreRow(row);
+      const mutation = zero.mutate(
+        mutators.conversations.subscribeToConversation({
+          conversationId: row.conversationId,
+          timestamp: Date.now(),
+          participantId: uuidv4(),
+        }),
+      );
+      void awaitMutation(mutation).catch(() => {
+        removeRow(row.conversationId);
+        toast.error({ id: 'threads-follow', title: 'Couldn’t follow the thread again' });
+      });
+    },
+    [removeRow, restoreRow, zero],
+  );
+
+  const unfollow = useCallback(
+    (row: ConversationParticipantRow): void => {
+      removeRow(row.conversationId);
+      const mutation = zero.mutate(
+        mutators.conversations.unsubscribeFromConversation({ conversationId: row.conversationId }),
+      );
+      awaitMutation(mutation).then(
+        () => {
+          toast.success({
+            id: 'threads-unfollow',
+            title: 'Unfollowed thread',
+            description: 'You won’t get its replies any more.',
+            action: { label: 'Undo', onPress: () => follow(row) },
+          });
+        },
+        () => {
+          restoreRow(row);
+          toast.error({ id: 'threads-unfollow', title: 'Couldn’t unfollow the thread' });
+        },
+      );
+    },
+    [follow, removeRow, restoreRow, zero],
+  );
+
+  return { markRead, unfollow };
+}

@@ -69,8 +69,11 @@ const SHADOW_EASING = Easing.bezier(0.23, 1, 0.32, 1);
 
 type ScreenHeaderProps = {
   title: string;
-  /** The category search opens on, matching what this screen lists. */
-  searchTab: GlobalSearchTab;
+  /**
+   * The category search opens on, matching what this screen lists. Left out
+   * when search has no category for it, and then the header has no search.
+   */
+  searchTab?: GlobalSearchTab;
   /** The page colour the header frosts over. A screen of grouped cards passes `background-secondary`. */
   background?: SemanticRole;
   /**
@@ -142,7 +145,7 @@ export function ScreenHeader({
         </View>
         <View className='flex-row items-center gap-4'>
           <LiveSyncStatus />
-          <SearchButton tab={searchTab} />
+          {searchTab ? <SearchButton tab={searchTab} /> : null}
           <UserProfile />
         </View>
       </View>

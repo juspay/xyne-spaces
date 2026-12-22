@@ -219,10 +219,11 @@ const getActivityIconType = (activity: ActivityWithRelated): ActivityIconType =>
 };
 
 /**
- * Check if message content contains a mention of the user
- * Mentions are stored as HTML with data-mention-type="user" and data-user-id="..."
+ * Check if message content contains a mention of the user (by name, not a
+ * group or @here). Mentions are stored as HTML with data-mention-type="user"
+ * and data-user-id="..."
  */
-const containsMention = (content: string | null | undefined, userId: string): boolean => {
+export const containsMention = (content: string | null | undefined, userId: string): boolean => {
   if (!content || !userId) return false;
   // Check for data-user-id attribute in the content
   return (

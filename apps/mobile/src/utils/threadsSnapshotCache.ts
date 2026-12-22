@@ -45,7 +45,9 @@ export function persistThreadsSnapshot(
   nextCursor: ThreadCursor | null,
   hasMore: boolean,
 ): void {
-  if (!userId || rows.length === 0) return;
+  // An empty list is saved too, so the last thread leaving clears the snapshot
+  // instead of leaving it behind; reading treats it as no snapshot.
+  if (!userId) return;
   setJson(snapshotKey(userId), {
     version: VERSION,
     rows,
