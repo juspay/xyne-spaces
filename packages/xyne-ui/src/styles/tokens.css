@@ -42,6 +42,11 @@
   --warning: hsl(32 95% 44%);
   --warning-foreground: hsl(0 0% 100%);
 
+  /* Status */
+  --status-success: #16a34a;
+  --status-scheduled: #2563eb;
+  --status-failure: #dc2626;
+
   /* Lines and focus */
   --border: hsl(240 5.9% 90%);
   --input: hsl(240 5.9% 90%);
@@ -88,6 +93,11 @@
   --destructive-foreground: hsl(0 0% 98%);
   --warning: hsl(32 95% 44%);
   --warning-foreground: hsl(0 0% 100%);
+
+  /* Status */
+  --status-success: #16a34a;
+  --status-scheduled: #2563eb;
+  --status-failure: #dc2626;
 
   /* Lines and focus */
   --border: hsl(240 5.9% 90%);
@@ -136,6 +146,11 @@
   --warning: hsl(43 96% 56%);
   --warning-foreground: hsl(26 83% 14%);
 
+  /* Status */
+  --status-success: #4ade80;
+  --status-scheduled: #60a5fa;
+  --status-failure: #f87171;
+
   /* Lines and focus */
   --border: hsl(233 8% 23%);
   --input: hsl(231 5% 26%);
@@ -179,6 +194,9 @@
   --color-destructive-foreground: var(--destructive-foreground);
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
+  --color-status-success: var(--status-success);
+  --color-status-scheduled: var(--status-scheduled);
+  --color-status-failure: var(--status-failure);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
