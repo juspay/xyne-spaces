@@ -8,6 +8,7 @@ import { cn } from '../../utils/classNames';
 import { getApiErrorMessage } from '../../utils/apiError';
 import { apiInstance } from '../../services/clients/apiClient';
 import { canvasLabelsApi } from '../../api/canvasLabelsApi';
+import Input from '../ui/Input/Input';
 
 type ThreadCanvasScope = 'both' | 'chat' | 'email';
 
@@ -192,7 +193,8 @@ export const AddThreadToCanvasDialog = ({
               ))}
             </div>
           )}
-          <input
+          <Input
+            size='xl'
             type='text'
             value={labelInput}
             onChange={e => setLabelInput(e.target.value)}
@@ -205,7 +207,6 @@ export const AddThreadToCanvasDialog = ({
             maxLength={MAX_LABEL_LENGTH}
             disabled={labels.length >= MAX_LABELS}
             placeholder='Type a label and press Enter'
-            className='w-full rounded-[10px] border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground outline-hidden focus:border-primary'
             data-track-category='Support'
             data-track-name='AddThreadToCanvasLabelInput'
           />

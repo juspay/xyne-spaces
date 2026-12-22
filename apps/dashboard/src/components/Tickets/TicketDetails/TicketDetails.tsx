@@ -173,6 +173,7 @@ import { resolveDisplayFormFields } from '../../../utils/board/resolveDisplayFor
 import { ThreadNavigationContext } from '../../Chat/ThreadNavigationContext';
 import { Kbd } from '@xyne/ui/components/kbd';
 import { formatShortcut } from '../../../shortcuts';
+import Input from '../../ui/Input/Input';
 
 type SubTicketTreeMapping = QueryResultType<typeof queries.subTicketMappingsForTickets>[number];
 type SubTicketTreeSubTicket = NonNullable<SubTicketTreeMapping['subTicket']>;
@@ -4758,12 +4759,13 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
               </div>
               {showAcknowledgeInput && (
                 <div className='mt-2 flex items-center gap-2'>
-                  <input
+                  <Input
+                    size='default'
                     type='text'
                     value={acknowledgeReason}
                     onChange={e => setAcknowledgeReason(e.target.value)}
                     placeholder='Reason for keeping the current dates...'
-                    className='flex-1 text-sm bg-background border border-input rounded px-2 py-1 outline-hidden focus:border-border'
+                    className='flex-1'
                     data-testid='acknowledge-eta-risk-reason'
                     data-track-category='TicketDetails'
                     data-track-name='AcknowledgeEtaRiskReasonInput'

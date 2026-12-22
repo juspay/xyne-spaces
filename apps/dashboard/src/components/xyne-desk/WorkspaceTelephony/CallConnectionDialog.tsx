@@ -18,6 +18,7 @@ import { getApiErrorMessage } from '../../../utils/apiError';
 import { Dialog } from '../../ui/Dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/Select';
 import { Button } from '@/components/ui/Button';
+import Input from '../../ui/Input/Input';
 
 const inputClass =
   'w-full rounded-[10px] border border-border bg-background px-3 py-1.5 text-sm text-foreground shadow-xs focus:outline-hidden focus-visible:ring-1 focus-visible:ring-desk-accent';
@@ -250,13 +251,13 @@ export const CallConnectionDialog = ({
                     help='Shown when a desk picks its connection, e.g. "Ozonetel Bangalore".'
                     error={fieldErrors['name']?.[0]}
                   >
-                    <input
+                    <Input
+                      size='lg'
                       value={name}
                       onChange={e => setName(e.target.value)}
                       maxLength={80}
                       data-track-category='workspace-telephony'
                       data-track-name='EditConnectionName'
-                      className={inputClass}
                     />
                   </Field>
 
@@ -269,7 +270,8 @@ export const CallConnectionDialog = ({
                         help={keepsSaved ? 'Leave blank to keep the current value.' : field.help}
                         error={fieldErrors[field.key]?.[0]}
                       >
-                        <input
+                        <Input
+                          size='lg'
                           type={field.type === 'secret' ? 'password' : 'text'}
                           value={values[field.key] ?? ''}
                           onChange={e =>
@@ -279,7 +281,6 @@ export const CallConnectionDialog = ({
                           autoComplete={field.type === 'secret' ? 'new-password' : 'off'}
                           data-track-category='workspace-telephony'
                           data-track-name={`EditField_${field.key}`}
-                          className={inputClass}
                         />
                       </Field>
                     );

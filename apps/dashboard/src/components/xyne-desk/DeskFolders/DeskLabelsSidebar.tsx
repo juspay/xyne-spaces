@@ -23,6 +23,7 @@ import {
   useLabelUnreadCounts,
 } from './useLabelUnreadCounts';
 import { Button } from '@/components/ui/Button';
+import Input from '../../ui/Input/Input';
 
 /**
  * Gmail-style "Labels" section for the desk sidebar. The "Labels" heading is not
@@ -281,7 +282,8 @@ export const DeskLabelsSidebar = ({
             <label htmlFor='new-label-name' className='block text-sm text-muted-foreground mb-1.5'>
               Please enter a new label name:
             </label>
-            <input
+            <Input
+              size='xl'
               id='new-label-name'
               autoFocus
               value={newName}
@@ -293,7 +295,6 @@ export const DeskLabelsSidebar = ({
                 }
               }}
               placeholder='Label name'
-              className='w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground outline-hidden focus:ring-2 focus:ring-ring'
               data-track-category='Support'
               data-track-name='NewLabelNameInput'
             />

@@ -16,6 +16,7 @@ import {
   SelectValue,
 } from '../../ui/Select/Select';
 import { Button } from '@/components/ui/Button';
+import Input from '../../ui/Input/Input';
 
 interface UserGroupOption {
   id: string;
@@ -226,9 +227,9 @@ export const AIClassificationPanel: React.FC<AIClassificationPanelProps> = ({
                       </SelectContent>
                     </Select>
                   ) : (
-                    <input
+                    <Input
+                      size='default'
                       id='ai-edit-category'
-                      className='w-full rounded border border-border bg-background px-2 py-1 text-sm'
                       value={editCategory}
                       onChange={e => {
                         setEditCategory(e.target.value);
@@ -265,9 +266,9 @@ export const AIClassificationPanel: React.FC<AIClassificationPanelProps> = ({
                       </SelectContent>
                     </Select>
                   ) : (
-                    <input
+                    <Input
+                      size='default'
                       id='ai-edit-subcategory'
-                      className='w-full rounded border border-border bg-background px-2 py-1 text-sm'
                       value={editSubCategory}
                       onChange={e => setEditSubCategory(e.target.value)}
                       placeholder='optional'
@@ -322,9 +323,10 @@ export const AIClassificationPanel: React.FC<AIClassificationPanelProps> = ({
                   <span className='text-muted-foreground py-1'>{key}</span>
                   {editingField === key ? (
                     <div className='flex items-center gap-1 py-0.5'>
-                      <input
+                      <Input
+                        size='sm'
                         autoFocus
-                        className='flex-1 rounded border border-border bg-background px-2 py-0.5 text-sm'
+                        className='flex-1'
                         value={editingFieldValue}
                         onChange={e => setEditingFieldValue(e.target.value)}
                         onKeyDown={e => {

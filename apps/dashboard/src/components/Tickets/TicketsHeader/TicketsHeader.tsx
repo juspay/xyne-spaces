@@ -22,6 +22,7 @@ import { TicketFilterChips } from './TicketFilterChips';
 import { groupByLabel, optionKey, splitGroupByChoices } from './groupBy';
 import { useTicketNoun } from '../../../contexts/TicketNounContext';
 import type { TicketsHeaderProps } from './TicketsHeader.types';
+import Input from '../../ui/Input/Input';
 
 const menuClass = 'p-[5px] outline-hidden';
 
@@ -265,7 +266,7 @@ export const TicketsHeader = (props: TicketsHeaderProps): ReactElement => {
                 >
                   <div className='flex flex-col gap-2'>
                     <span className='text-[13px] font-medium text-foreground'>Name this view</span>
-                    <input
+                    <Input
                       autoFocus
                       value={viewSave.nameDraft}
                       onChange={e => viewSave.onNameDraftChange(e.target.value)}
@@ -275,11 +276,6 @@ export const TicketsHeader = (props: TicketsHeaderProps): ReactElement => {
                       placeholder='e.g. My open PRs'
                       data-track-category='Projects'
                       data-track-name='SaveViewNameInput'
-                      className={cn(
-                        'h-8 px-2 rounded-md border border-input bg-background text-[13px]',
-                        'text-foreground outline-hidden placeholder:text-muted-foreground',
-                        'focus-visible:ring-[3px] focus-visible:ring-ring/50',
-                      )}
                     />
                     <div className='flex justify-end gap-2 pt-1'>
                       <Button

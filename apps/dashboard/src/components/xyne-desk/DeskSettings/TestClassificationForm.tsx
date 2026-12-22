@@ -1,6 +1,7 @@
 import { Play } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
+import Input from '../../ui/Input/Input';
 
 export interface TestClassificationFormProps {
   title: string;
@@ -50,13 +51,13 @@ export const TestClassificationForm: React.FC<TestClassificationFormProps> = ({
         <label htmlFor={`test-classification-subject-${title}`} className='text-desk-label'>
           {subjectLabel}
         </label>
-        <input
+        <Input
+          size='xl'
           id={`test-classification-subject-${title}`}
           type='text'
           value={subjectValue}
           onChange={e => onSubjectChange(e.target.value)}
           placeholder={subjectPlaceholder}
-          className='w-full rounded-[10px] border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-desk-helper focus:outline-hidden focus:ring-1 focus:ring-desk-accent'
           data-track-category={trackCategory}
           data-track-name={subjectTrackName}
         />

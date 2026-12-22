@@ -23,11 +23,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Switch } from '../../../ui/Switch';
 import type { useDeskSettingsForm } from '../useDeskSettingsForm';
 import { Button } from '@/components/ui/Button';
+import Input from '../../../ui/Input/Input';
 
 type DeskSettingsForm = ReturnType<typeof useDeskSettingsForm>;
-
-const inputClass =
-  'w-full max-w-[400px] rounded-[10px] border border-border bg-background px-3 py-1.5 text-sm text-foreground shadow-xs focus:outline-hidden focus-visible:ring-1 focus-visible:ring-desk-accent';
 
 interface Draft {
   connectionId: string;
@@ -349,12 +347,13 @@ export const TelephonyTab: React.FC<{ form: DeskSettingsForm }> = ({ form }) => 
             title='Ticket subject template'
             help='Placeholders: {callType}, {agentId}, {monitorUcid}, {ucid}, {callerId}.'
           >
-            <input
+            <Input
+              size='lg'
               value={draft.subjectTemplate}
               onChange={e => setDraft(current => ({ ...current, subjectTemplate: e.target.value }))}
               placeholder='{callType} call from {callerId} ({monitorUcid})'
               maxLength={300}
-              className={inputClass}
+              className='max-w-[400px]'
               data-track-category='DeskSettings'
               data-track-name='EditCallSubjectTemplate'
             />
@@ -370,7 +369,8 @@ export const TelephonyTab: React.FC<{ form: DeskSettingsForm }> = ({ form }) => 
           <div className='flex w-full max-w-[400px] flex-col gap-2'>
             {draft.phoneFieldNames.map((fieldName, index) => (
               <div key={index} className='flex items-center gap-2'>
-                <input
+                <Input
+                  size='lg'
                   value={fieldName}
                   onChange={e =>
                     setDraft(current => ({
@@ -381,7 +381,7 @@ export const TelephonyTab: React.FC<{ form: DeskSettingsForm }> = ({ form }) => 
                     }))
                   }
                   placeholder='Customer Phone'
-                  className={inputClass}
+                  className='max-w-[400px]'
                   data-track-category='DeskSettings'
                   data-track-name='EditPhoneFieldName'
                 />

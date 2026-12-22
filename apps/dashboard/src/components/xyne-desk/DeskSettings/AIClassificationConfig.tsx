@@ -14,6 +14,7 @@ import type {
   ClassificationPreviewResult,
 } from '../../../types/classification';
 import { Button } from '@/components/ui/Button';
+import Input from '../../ui/Input/Input';
 
 export interface AIClassificationConfigProps {
   canManage: boolean;
@@ -167,7 +168,8 @@ export const AIClassificationConfig: React.FC<AIClassificationConfigProps> = ({
         <label htmlFor='classification-category-field' className='text-desk-label'>
           Category field name <span className='text-red-500'>*</span>
         </label>
-        <input
+        <Input
+          size='xl'
           id='classification-category-field'
           type='text'
           value={categoryField}
@@ -175,7 +177,7 @@ export const AIClassificationConfig: React.FC<AIClassificationConfigProps> = ({
           placeholder='eg. Query Type'
           readOnly={fieldDisabled}
           disabled={fieldDisabled}
-          className='w-full max-w-[300px] rounded-[10px] border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-desk-helper focus:outline-hidden focus:ring-1 focus:ring-desk-accent disabled:opacity-50 read-only:bg-muted/40 read-only:cursor-default read-only:focus:ring-0'
+          className='max-w-[300px] read-only:cursor-default'
           data-track-category='DeskSettings'
           data-track-name='CategoryFieldName'
         />
@@ -185,7 +187,8 @@ export const AIClassificationConfig: React.FC<AIClassificationConfigProps> = ({
         <label htmlFor='classification-subcategory-field' className='text-desk-label'>
           Sub-category field name <span className='text-desk-helper'>(optional)</span>
         </label>
-        <input
+        <Input
+          size='xl'
           id='classification-subcategory-field'
           type='text'
           value={subCategoryField}
@@ -193,7 +196,7 @@ export const AIClassificationConfig: React.FC<AIClassificationConfigProps> = ({
           placeholder='eg. Feature Request Type'
           readOnly={fieldDisabled}
           disabled={fieldDisabled}
-          className='w-full max-w-[300px] rounded-[10px] border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-desk-helper focus:outline-hidden focus:ring-1 focus:ring-desk-accent disabled:opacity-50 read-only:bg-muted/40 read-only:cursor-default read-only:focus:ring-0'
+          className='max-w-[300px] read-only:cursor-default'
           data-track-category='DeskSettings'
           data-track-name='SubCategoryFieldName'
         />
@@ -363,21 +366,21 @@ export const AIClassificationConfig: React.FC<AIClassificationConfigProps> = ({
                   key={mapping.id}
                   className='grid grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(72px,100px)] gap-x-4 min-w-lg px-4 py-2 rounded-[10px] bg-muted/30 dark:bg-muted/20 items-center'
                 >
-                  <input
+                  <Input
+                    size='xl'
                     type='text'
                     value={editCategory}
                     onChange={e => setEditCategory(e.target.value)}
                     placeholder='eg. Feature Request'
-                    className='w-full rounded-[10px] border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-desk-accent'
                     data-track-category='DeskSettings'
                     data-track-name='EditRuleCategory'
                   />
-                  <input
+                  <Input
+                    size='xl'
                     type='text'
                     value={editSubCategory}
                     onChange={e => setEditSubCategory(e.target.value)}
                     placeholder='eg. UPI (empty = catch all)'
-                    className='w-full rounded-[10px] border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-desk-accent'
                     data-track-category='DeskSettings'
                     data-track-name='EditRuleSubCategory'
                   />
@@ -482,13 +485,13 @@ export const AIClassificationConfig: React.FC<AIClassificationConfigProps> = ({
                 <label htmlFor='new-rule-category' className='text-sm text-foreground'>
                   Category<span className='text-red-500'>*</span>
                 </label>
-                <input
+                <Input
+                  size='xl'
                   id='new-rule-category'
                   type='text'
                   value={newCategory}
                   onChange={e => setNewCategory(e.target.value)}
                   placeholder='eg. Feature Request'
-                  className='w-full rounded-[10px] border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-desk-accent'
                   data-track-category='DeskSettings'
                   data-track-name='NewRuleCategory'
                 />
@@ -521,13 +524,13 @@ export const AIClassificationConfig: React.FC<AIClassificationConfigProps> = ({
                 Sub-category field name{' '}
                 <span className='text-muted-foreground'>(optional, empty = catch all)</span>
               </label>
-              <input
+              <Input
+                size='xl'
                 id='new-rule-subcategory'
                 type='text'
                 value={newSubCategory}
                 onChange={e => setNewSubCategory(e.target.value)}
                 placeholder='eg. UPI, mWeb Intent, UPI QR'
-                className='w-full rounded-[10px] border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-desk-accent'
                 data-track-category='DeskSettings'
                 data-track-name='NewRuleSubCategory'
               />

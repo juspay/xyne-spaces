@@ -20,6 +20,7 @@ import type { DeskTicketSavedView } from '../../hooks/useDeskTicketSavedViews';
 import type { TicketFilters } from '../Tickets/TicketFilters/types';
 import type { ResolvedDisplayFormField } from '../../utils/board/resolveDisplayFormFields';
 import { Button } from '@/components/ui/Button';
+import Input from '../ui/Input/Input';
 
 interface DeskSavedViewsControlsProps {
   savedViews: DeskTicketSavedView[];
@@ -478,7 +479,8 @@ export function DeskSavedViewsControls({
           {showSaveForm && !showUpdateConfirm && (
             <div className='px-4 pt-4 pb-3 border-b border-border flex flex-col gap-2'>
               <span className='text-[13px] font-medium text-foreground'>Save as new view</span>
-              <input
+              <Input
+                size='default'
                 autoFocus
                 type='text'
                 placeholder='e.g. Open urgent bugs'
@@ -492,7 +494,6 @@ export function DeskSavedViewsControls({
                 }}
                 data-track-category={trackCategory}
                 data-track-name='DeskSaveViewNameInput'
-                className='h-8 px-2 rounded-md border border-input bg-background text-[13px] text-foreground outline-hidden placeholder:text-muted-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50'
               />
               {saveError && <p className='text-xs text-destructive'>{saveError}</p>}
               {isChannelAdmin && (

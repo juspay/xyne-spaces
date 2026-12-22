@@ -46,6 +46,7 @@ import {
 } from '../../../ui/Select/SelectLegacy';
 import SignatureIcon from '../../../icons/SignatureIcon';
 import { Button } from '@/components/ui/Button';
+import Input from '@/components/ui/Input/Input';
 
 type DeskSettingsForm = ReturnType<typeof useDeskSettingsForm>;
 
@@ -383,7 +384,8 @@ export const InboxTab: React.FC<InboxTabProps> = ({ channelId, form, signatures 
               )}
             </div>
           </div>
-          <input
+          <Input
+            size='lg'
             type='text'
             value={sendAsAlias}
             onChange={e => setSendAsAlias(e.target.value)}
@@ -391,11 +393,7 @@ export const InboxTab: React.FC<InboxTabProps> = ({ channelId, form, signatures 
             readOnly={!canManage}
             disabled={!canManage}
             aria-invalid={!!sendAsAliasError}
-            className={`h-[36px] w-full max-w-[300px] rounded-[10px] border bg-background px-[14px] py-[10px] text-sm text-foreground placeholder:text-muted-foreground shadow-xs focus:outline-hidden focus:ring-1 disabled:cursor-not-allowed disabled:opacity-50 read-only:cursor-default read-only:bg-muted/40 read-only:focus:ring-0 ${
-              sendAsAliasError
-                ? 'border-red-500 focus:ring-red-500'
-                : 'border-border focus:ring-desk-accent'
-            }`}
+            className='max-w-[300px] read-only:cursor-default'
             data-track-category='DeskSettings'
             data-track-name='SendAsAliasInput'
           />

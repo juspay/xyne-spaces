@@ -22,6 +22,7 @@ import type {
 import { TestClassificationForm } from './TestClassificationForm';
 import { TagChip, CategoryLabel } from '../../tags/TagsBadge';
 import { Button } from '@/components/ui/Button';
+import Input from '../../ui/Input/Input';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -418,7 +419,8 @@ export const TagGenerationConfig: React.FC<TagGenerationConfigProps> = ({
                 Category name <span className='text-red-500'>*</span>
               </label>
               <div className='relative w-full max-w-[300px]'>
-                <input
+                <Input
+                  size='xl'
                   id='tag-category-name'
                   type='text'
                   value={form.name}
@@ -437,7 +439,7 @@ export const TagGenerationConfig: React.FC<TagGenerationConfigProps> = ({
                   placeholder='eg. topic'
                   disabled={fieldDisabled}
                   autoComplete='off'
-                  className='w-full max-w-[300px] rounded-[10px] border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-desk-helper focus:outline-hidden focus:ring-1 focus:ring-desk-accent disabled:opacity-50'
+                  className='max-w-[300px]'
                   data-track-category='DeskSettings'
                   data-track-name='TagCategoryName'
                 />

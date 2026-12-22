@@ -21,6 +21,7 @@ import { useAuth } from '../../../hooks/useAuth';
 import { queries } from '../../../zero/queries';
 import type { ResolvedDisplayFormField } from '../../../utils/board/resolveDisplayFormFields';
 import { Button } from '@/components/ui/Button';
+import Input from '../../ui/Input/Input';
 
 export type StageFormDocLocalChange = { file: File } | { removed: true };
 type FormEntityValueForRender = FormEntityValues & {
@@ -197,12 +198,13 @@ export const StageFormFields = ({
               )}
 
               {field.fieldType === FormFieldType.STRING && (
-                <input
+                <Input
+                  size='xl'
                   type='text'
                   value={fieldValue[0] ?? ''}
                   onChange={event => updateFieldValue(field.id, [event.target.value])}
                   disabled={disabled}
-                  className={stageFormControlClassName}
+                  className='dark:scheme-dark'
                   data-track-category='Tickets'
                   data-track-name={`${trackNamePrefix}StringInput`}
                   data-track-metadata={trackMetadata}
@@ -340,13 +342,14 @@ export const StageFormFields = ({
               )}
 
               {field.fieldType === FormFieldType.USER && (
-                <input
+                <Input
+                  size='xl'
                   type='text'
                   placeholder='User ID'
                   value={fieldValue[0] ?? ''}
                   onChange={event => updateFieldValue(field.id, [event.target.value])}
                   disabled={disabled}
-                  className={stageFormControlClassName}
+                  className='dark:scheme-dark'
                   data-track-category='Tickets'
                   data-track-name={`${trackNamePrefix}UserInput`}
                   data-track-metadata={trackMetadata}

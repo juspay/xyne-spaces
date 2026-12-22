@@ -100,6 +100,7 @@ import {
   isUndecryptableMessage,
   UNDECRYPTABLE_MESSAGE_TEXT,
 } from '../../utils/undecryptableMessage';
+import Input from '../ui/Input/Input';
 
 type RadarTab = 'all' | 'pending' | 'waiting';
 
@@ -3145,9 +3146,9 @@ const RadarPanel = (): ReactElement => {
           <div className='text-[10px] font-bold uppercase tracking-wide text-muted-foreground mb-1.5'>
             Team name
           </div>
-          <input
+          <Input
+            size='xl'
             autoFocus
-            className='w-full px-3 py-2 rounded-lg border border-border bg-background text-sm text-foreground'
             placeholder='e.g. Platform Pod'
             data-track-category='RADAR'
             data-track-name='TEAM_NAME'
@@ -3539,8 +3540,9 @@ const RadarPanel = (): ReactElement => {
             </span>
             <span className='flex items-center gap-1.5'>
               <Bug className='size-3.5 text-muted-foreground' />
-              <input
-                className='w-56 px-2.5 py-1 rounded-lg border border-border bg-card text-xs text-foreground placeholder:text-muted-foreground'
+              <Input
+                size='sm'
+                className='w-56'
                 data-track-category='RADAR'
                 data-track-name='DEBUG_THREAD_LOOKUP'
                 placeholder='Debug a thread id… ⏎'
