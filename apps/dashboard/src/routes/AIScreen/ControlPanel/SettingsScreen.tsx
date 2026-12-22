@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft, DeleteDustbin01, PencilEdit, PlusDefault } from '@xyne/icons';
 import { toast } from '@/utils/toast';
 import { Button } from '@/components/ui/Button';
-import { Badge } from '@/components/ui/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import { Dialog } from '@/components/ui/Dialog';
 import { Input } from '@/components/ui/Input';
 import { Field } from '@/components/ui/Field/Field';
@@ -630,9 +630,7 @@ const ControlPanelSettingsScreen = (): ReactElement => {
               {effectiveText(v as string)}
             </span>
             {r.status !== 'current' && (
-              <Badge variant='outline' className='text-muted-foreground'>
-                {r.status === 'scheduled' ? 'Scheduled' : 'Earlier'}
-              </Badge>
+              <Badge variant='outline'>{r.status === 'scheduled' ? 'Scheduled' : 'Earlier'}</Badge>
             )}
           </div>
         ),

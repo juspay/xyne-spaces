@@ -14,7 +14,7 @@ import {
   PluginAddonDefault,
 } from '@xyne/icons';
 import { cn } from '@/utils/classNames';
-import { Badge } from '@/components/ui/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import Tooltip from '@/components/ui/Tooltip';

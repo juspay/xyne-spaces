@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactElement } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from '@/utils/toast';
 import { Bot, CheckTickCircle, DeleteDustbin01, UserDefault } from '@xyne/icons';
-import { Badge } from '@/components/ui/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import { Skeleton } from '@xyne/ui/components/skeleton';

@@ -9,7 +9,7 @@ import {
 import { toast } from '@/utils/toast';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
-import { Badge } from '@/components/ui/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import { Table, type ColumnDef, type SortState } from '@/components/ui/Table';
 import { MetricsCard } from '@/components/ClawAgents/metrics/MetricsCard';
 import UserAvatar, { AvatarShape, AvatarSize } from '@/components/UserAvatar/UserAvatar';

@@ -16,7 +16,7 @@ import {
 } from '../shared/components/LibraryTabShell';
 import { LibraryToolbarPortal } from '../shared/components/LibraryToolbarSlot';
 import { useCategoryFilter } from '../shared/hooks/useCategoryFilter';
-import { Badge } from '@/components/ui/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 
 const SLOW_MS = 2000;
 
@@ -144,13 +144,7 @@ const McpV2 = ({ query }: { query: string }): ReactElement => {
                   ) : undefined
                 }
                 description={server.description ?? undefined}
-                meta={
-                  server.oauth ? (
-                    <Badge variant='secondary' className='px-1.5 py-0 text-[10px] leading-tight'>
-                      OAuth
-                    </Badge>
-                  ) : undefined
-                }
+                meta={server.oauth ? <Badge variant='secondary'>OAuth</Badge> : undefined}
               />
             );
           }),

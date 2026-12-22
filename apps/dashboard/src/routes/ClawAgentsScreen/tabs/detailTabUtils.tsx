@@ -1,5 +1,4 @@
 import { ReactElement, ReactNode } from 'react';
-import { Badge } from '@/components/ui/Badge';
 
 export const formatDateTime = (iso: string | null | undefined): string => {
   if (!iso) return 'Not set';
@@ -60,15 +59,5 @@ export const InfoRow = ({ label, value }: { label: string; value: ReactNode }): 
   <div className='flex items-center justify-between gap-4 py-2 text-sm'>
     <span className='shrink-0 text-muted-foreground'>{label}</span>
     <span className='min-w-0 truncate text-right text-foreground'>{value}</span>
-  </div>
-);
-
-export const ChipList = ({ values }: { values: string[] }): ReactElement => (
-  <div className='flex flex-wrap gap-1.5'>
-    {values.map(value => (
-      <Badge key={value} variant='outline' title={value}>
-        {humanizeKey(value)}
-      </Badge>
-    ))}
   </div>
 );

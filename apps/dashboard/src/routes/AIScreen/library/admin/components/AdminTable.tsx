@@ -1,7 +1,7 @@
 import type { ReactElement, ReactNode } from 'react';
 import { ArrowLeft, ArrowRight } from '@xyne/icons';
 import { cn } from '@/utils/classNames';
-import { Badge } from '@/components/ui/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import { Button } from '@/components/ui/Button';
 
 export function AdminTable({
