@@ -510,6 +510,7 @@ export async function requireAgentRun(req: Request, res: Response, next: NextFun
     sessionId: run.sid,
     ...(run.aslug ? { agentSlug: run.aslug } : {}),
     ...(run.appid ? { spacesAppId: run.appid } : {}),
+    ...(run.conv ? { sessionConversationId: run.conv } : {}),
   };
   const orgId = await attachOrgContext(req, run.uid);
   rememberUser(req, run.uid, orgId, "run-token");

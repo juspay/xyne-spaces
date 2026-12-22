@@ -16,6 +16,9 @@ export interface SessionTokenPayload {
   /** The Spaces workspace the run started in (start-run.ts): its workspace-scoped access is this
    *  one's, never the person's current one. A run without it gets none. */
   ws?: string;
+  /** The conversation the run's session is kept under (a branch's or an /eval arm's own, else the
+   *  run's): the only session it may lock (acl/policies/runtime.ts ownSession). */
+  conv?: string;
 }
 
 function b64url(input: Buffer | string): string {
@@ -44,7 +47,7 @@ function encodeToken(payload: SessionTokenPayload): string {
 }
 
 export function mintSessionToken(
-  args: { sessionId: string; userId: string; agentSlug?: string; spacesAppId?: string; workspaceId?: string; ttlSeconds: number },
+  args: { sessionId: string; userId: string; agentSlug?: string; spacesAppId?: string; workspaceId?: string; sessionConversationId?: string; ttlSeconds: number },
 ): string {
   const now = Math.floor(Date.now() / 1000);
   const payload: SessionTokenPayload = {
@@ -54,6 +57,7 @@ export function mintSessionToken(
     ...(args.agentSlug ? { aslug: args.agentSlug } : {}),
     ...(args.spacesAppId ? { appid: args.spacesAppId } : {}),
     ...(args.workspaceId ? { ws: args.workspaceId } : {}),
+    ...(args.sessionConversationId ? { conv: args.sessionConversationId } : {}),
     iat: now,
     exp: now + Math.max(60, Math.floor(args.ttlSeconds)),
   };

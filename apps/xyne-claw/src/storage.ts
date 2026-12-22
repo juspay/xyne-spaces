@@ -1,24 +1,19 @@
 /**
  * Direct object-storage access for session archive/restore.
  *
- * Why this exists: session archive/restore normally round-trips through
- * claw-auth's S2S endpoint (`/internal/sessions/archive` + `/restore`). During a
- * claw-auth rollout that endpoint is unreachable (`503 no healthy upstream`), so
- * archiving fails exactly when runs are being SIGTERM-killed and need to be
- * checkpointed for recovery (prod incident 2026-06-09T08:14–08:22). This module
- * lets xyne-claw read/write the store DIRECTLY so the critical path no longer
- * depends on claw-auth being up. `session-store.ts` uses it as the PRIMARY path
- * and falls back to the claw-auth round-trip when it's unavailable.
+ * The runtime archives and restores sessions here itself, never through claw-auth: a
+ * claw-auth rollout must not stop SIGTERM'd runs from being checkpointed (prod incident
+ * 2026-06-09), and no claw-auth route hands one pod another conversation's session files.
  *
  * Storage goes through the shared @xyne/storage provider factory — GCS or S3
  * selected by STORAGE.provider (STORAGE_PROVIDER env), same as claw-auth and
  * the Spaces backend. GCS auth: Application Default Credentials — Workload
  * Identity on GKE, `gcloud auth application-default login` / service-account
  * JSON locally. When no credentials are resolvable at all, every function
- * degrades (returns false/null) and callers ride the claw-auth fallback; the
+ * degrades (returns false/null) and sessions are neither archived nor restored; the
  * failure is sticky so we don't pay a probe timeout on every archive.
  *
- * Object layout MUST stay byte-identical to claw-auth's sessions-archive.ts:
+ * Object layout:
  *   {bucket}/claw-sessions/{conversationId}/{relativePath}
  */
 
@@ -46,10 +41,9 @@ setStorageLogger({
 });
 
 const BUCKET = STORAGE.provider === "s3" ? STORAGE.s3BucketName : GCS.bucketName;
-// MUST equal SESSION_PREFIX in claw-auth/routes/sessions-archive.ts.
 const SESSION_PREFIX = "claw-sessions";
 // Per-run debugger snapshots live OUTSIDE the session prefix on purpose:
-// gcsRestoreSession pulls everything under claw-sessions/{id}/ back onto the
+// gcsRestoreSessionToDisk pulls everything under claw-sessions/{id}/ back onto the
 // PVC, and these snapshots are exactly the unbounded O(turns²) growth that
 // filled a pod's disk (prod ENOSPC incident 2026-06-12). They are written
 // straight to GCS after each run and read back only by the debug route.
@@ -63,7 +57,7 @@ const DEBUG_RUN_PREFIX = "claw-debug-runs";
 const RESULT_MARKER_PREFIX = "claw-results";
 
 // Per-request write timeout. SIGTERM drain gives the pod ~30s; a hung upload
-// must fail fast enough for the claw-auth fallback to still run within it.
+// must fail fast enough for its retry to still run within it.
 const STORAGE_TIMEOUT_MS = 15_000;
 
 export interface SessionFile {
@@ -125,7 +119,7 @@ function getStorage(): StorageService | null {
 /**
  * ADC resolution failures (no metadata server, no gcloud login, no key file)
  * mean direct storage can never work in this process — disable it so callers
- * stop paying the probe cost and go straight to the claw-auth fallback.
+ * stop paying the probe cost and fail straight away.
  * Anything else (network blip, 5xx, IAM denial) stays retryable per call.
  */
 function noteIfCredsError(err: unknown): void {
@@ -133,7 +127,7 @@ function noteIfCredsError(err: unknown): void {
   if (/could not load the default credentials|unable to detect.*project|metadata|Could not load credentials/i.test(msg)) {
     credentialsUnavailable = true;
     credentialsDisabledAt = Date.now();
-    log.warn(`[gcs] no application default credentials — direct storage disabled for ${CREDS_RETRY_MS}ms (using claw-auth fallback)`);
+    log.warn(`[gcs] no application default credentials — direct storage disabled for ${CREDS_RETRY_MS}ms: sessions are not archived or restored`);
   }
 }
 
@@ -684,7 +678,7 @@ export async function gcsDeleteSession(conversationId: string): Promise<"deleted
  * List + stream every session file directly from storage into `destDir`. Returns:
  *   - "restored" when at least one file was downloaded and size-verified
  *   - "missing" when storage is reachable and no archive exists
- *   - null on error/disabled — the caller falls back to claw-auth/PVC
+ *   - null on error/disabled — the caller fails the restore
  */
 export async function gcsRestoreSessionToDisk(
   conversationId: string,
@@ -725,35 +719,6 @@ export async function gcsRestoreSessionToDisk(
       await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
       throw err;
     }
-  } catch (err) {
-    noteIfCredsError(err);
-    log.warn(`[gcs] direct restore failed for ${conversationId}:`, err instanceof Error ? err.message : String(err));
-    return null;
-  }
-}
-
-/**
- * Legacy direct restore helper. Kept for call sites that still need the
- * base64 manifest shape; runtime restore uses gcsRestoreSessionToDisk().
- *
- * List + download every session file directly from storage. Returns:
- *   - an array (possibly EMPTY = no archive exists) on success
- *   - null on error/disabled — the caller falls back to claw-auth
- */
-export async function gcsRestoreSession(conversationId: string): Promise<SessionFile[] | null> {
-  const client = getStorage();
-  if (!client) return null;
-  const prefix = sessionPrefix(conversationId);
-  try {
-    const files = await client.listFiles(prefix);
-    const out: SessionFile[] = [];
-    for (const f of files) {
-      const rel = f.name.slice(prefix.length);
-      if (!rel) continue; // the prefix placeholder object, if any
-      const buf = await client.getFileBuffer(f.name);
-      out.push({ path: rel, contentBase64: buf.toString("base64") });
-    }
-    return out;
   } catch (err) {
     noteIfCredsError(err);
     log.warn(`[gcs] direct restore failed for ${conversationId}:`, err instanceof Error ? err.message : String(err));

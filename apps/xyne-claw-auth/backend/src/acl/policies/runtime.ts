@@ -5,11 +5,13 @@
  *   → ownSubagent(p, "subagent-1", req)   may this run use this subagent?
  */
 import type { Request } from "express";
-import { resolveAgentToolsConfig } from "xyne-claw-shared";
+import { buildSandboxStoreKey, resolveAgentToolsConfig } from "xyne-claw-shared";
 import { prisma } from "../../db.js";
 import { getQuestion } from "../../lib/pending-questions.js";
 import { isCanvasRun } from "../../lib/callback-binding.js";
 import { isPerson, isSelf, type Principal } from "../principal.js";
+import type { Verdict } from "../guard.js";
+import { write as writeConversation } from "./conversation.js";
 
 /** Is this one of the caller's own ids (Claw, Spaces or workspace)? */
 export function self(p: Principal, userId: string): boolean {
@@ -55,4 +57,25 @@ export async function ownQuestion(p: Principal, questionId: string): Promise<boo
 /** Is this the run that is generating this canvas? */
 export async function canvasRun(p: Principal, canvasId: string): Promise<boolean> {
   return p.kind === "run" && isCanvasRun(p.sessionId, canvasId);
+}
+
+/**
+ * Is this the session the run keeps its transcript in? Its key is built as the runtime builds it
+ * (buildSandboxStoreKey), from the ids in the run's token. A callee's token names no conversation:
+ * it runs in an `a2a_` one of its own, which must be one its person may write in.
+ */
+export async function ownSession(p: Principal, key: string, req: Request): Promise<Verdict> {
+  if (p.kind !== "run") return false;
+  const keyOf = (conversationId: string) => buildSandboxStoreKey(p.userId, conversationId, p.agentSlug) ?? conversationId;
+  const signed = req.session?.sessionConversationId;
+  if (signed) return keyOf(signed) === key;
+  if (key.startsWith("a2a_")) {
+    // What the key adds to its conversation: `_<slug>`, or `-<person>_<slug>` for the twin.
+    const suffix = keyOf("c").slice(1);
+    return key.endsWith(suffix) && writeConversation(p, key.slice(0, key.length - suffix.length));
+  }
+  // A run dispatched before its token named its session: by its row. Its agent's only, as a
+  // callee's token carries its caller's session id.
+  const run = await prisma.agentRun.findUnique({ where: { sessionId: p.sessionId }, select: { conversationId: true, agentSlug: true } });
+  return !!run?.conversationId && run.agentSlug === p.agentSlug && keyOf(run.conversationId) === key;
 }

@@ -3,8 +3,8 @@
  *
  * With replicas > 1, two pods must not run the same conversation's session
  * concurrently (both would restore the same JSONL from GCS and corrupt it).
- * The lock lives in Redis on claw-auth (claw holds no Redis client); we
- * acquire / refresh / release it over the same S2S boundary as archive/restore.
+ * The lock lives in Redis behind claw-auth, which lets a run lock only its own
+ * session: each call carries the run's token (clawAuthHeaders).
  *
  * Design choices:
  *  - Holder token is per-process (POD_ID) so only this pod can refresh/release

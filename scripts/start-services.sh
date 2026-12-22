@@ -833,9 +833,7 @@ fi
 
 # Point claw-auth at fake-gcs. Left empty, its GCS client falls back to real GCS
 # through Application Default Credentials; a missing or expired ADC token makes
-# the session archive endpoints fail with "invalid_grant", and xyne-claw reads
-# that as "restore failed" and refuses to open the chat at all rather than fork a
-# session that may exist in the archive.
+# its storage calls fail with "invalid_grant".
 if [ "$ENABLE_STORAGE" = "1" ] && [ -f "apps/xyne-claw-auth/backend/.env" ]; then
     if grep -q "^FAKE_GCS_HOST=[[:space:]]*$" apps/xyne-claw-auth/backend/.env 2>/dev/null; then
         sed -i.bak 's|^FAKE_GCS_HOST=[[:space:]]*$|FAKE_GCS_HOST=localhost:4443|' apps/xyne-claw-auth/backend/.env
@@ -892,6 +890,14 @@ if [ ! -f "apps/xyne-claw/.env" ]; then
     cp apps/xyne-claw/.env.example apps/xyne-claw/.env
     echo -e "${GREEN}✓ Created apps/xyne-claw/.env${NC}"
     echo -e "${YELLOW}   Please review and update values as needed.${NC}"
+fi
+
+# Point xyne-claw at fake-gcs too: it archives and restores sessions itself, and refuses to
+# open a chat when it can't reach the archive, rather than fork a session that may exist there.
+if [ "$ENABLE_STORAGE" = "1" ] && ! grep -q "^FAKE_GCS_HOST=[^[:space:]]" apps/xyne-claw/.env 2>/dev/null; then
+    sed -i.bak '/^FAKE_GCS_HOST=/d' apps/xyne-claw/.env && rm -f apps/xyne-claw/.env.bak
+    printf '\nFAKE_GCS_HOST=localhost:4443\n' >> apps/xyne-claw/.env
+    echo -e "${GREEN}  Pointed xyne-claw at fake-gcs (FAKE_GCS_HOST=localhost:4443)${NC}"
 fi
 
 if [ -d "apps/xyne-claw" ]; then
