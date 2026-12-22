@@ -7,7 +7,7 @@ import type { Prisma } from '@prisma/client';
 import { pageDocId, type BrainPageFields, type BrainTaskFields } from '@xyne/brain-core';
 import type { UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
-import { nameKeys } from './brainRelated';
+import { nameColumns, personKeyOf, personKeyOfName, type SealedName } from './brainPersonKeys';
 
 export async function savePageRow(args: {
   ownerId: string;
@@ -18,12 +18,18 @@ export async function savePageRow(args: {
   slug: string;
   type: string;
   fields: BrainPageFields;
+  /** Digests of an event's participants, or of a person's other names. */
+  people: string[];
+  owner: SealedName;
   /** Workspace ciphertext, stored as it is. */
   title: UnreadableString | null;
   oneLiner: UnreadableString | null;
 }): Promise<{ pageId: string }> {
   const { ownerId, slug, fields } = args;
   const pageId = pageDocId(ownerId, slug);
+  const owner = nameColumns(ownerId, args.owner);
+  // A person's own names: their page's name, which is readable, and the sealed other ones.
+  const own = fields.kind === 'person' ? personKeyOfName(ownerId, slug) : null;
   const row = {
     workspaceId: args.workspaceId,
     pageId,
@@ -38,20 +44,19 @@ export async function savePageRow(args: {
     supersedes: fields.supersedes,
     links: fields.links,
     sourceIds: fields.sourceIds,
-    participants: fields.participants,
-    participantKeys: nameKeys(fields.participants),
+    personKeys: [...new Set([...(own ? [own] : []), ...args.people.map((digest) => personKeyOf(ownerId, digest))])],
     title: args.title,
     oneLiner: args.oneLiner,
     state: fields.state || null,
-    owner: fields.owner || null,
-    aliases: fields.aliases,
+    owner: owner.name,
+    ownerKey: owner.key,
     pageUpdatedAt: fields.updatedAt || null,
   };
   await saveRow(ownerId, slug, row);
   return { pageId };
 }
 
-type SealedColumn = 'title' | 'oneLiner' | 'taskText';
+type SealedColumn = 'title' | 'oneLiner' | 'taskText' | 'owner' | 'taskFor';
 /** A row's columns; the sealed ones are boxed, as `db` takes them. */
 type RowData = Omit<Prisma.BrainPageUncheckedCreateInput, 'ownerUserId' | 'slug' | SealedColumn> & { fileId: string; fileVersion: number } & Partial<
     Record<SealedColumn, UnreadableString | null>
@@ -87,11 +92,15 @@ export async function saveTaskRow(args: {
   fileVersion: number;
   taskId: string;
   fields: BrainTaskFields;
+  owner: SealedName;
+  for: SealedName;
   /** Workspace ciphertext, stored as it is. */
   taskText: UnreadableString | null;
 }): Promise<{ pageId: string }> {
   const { ownerId, taskId, fields } = args;
   const pageId = pageDocId(ownerId, taskId);
+  const owner = nameColumns(ownerId, args.owner);
+  const taskFor = nameColumns(ownerId, args.for);
   const row = {
     workspaceId: args.workspaceId,
     pageId,
@@ -106,12 +115,13 @@ export async function saveTaskRow(args: {
     supersedes: [],
     links: [],
     sourceIds: fields.sourceIds,
-    participants: [fields.owner, fields.for].filter(Boolean),
-    participantKeys: nameKeys([fields.owner, fields.for]),
+    personKeys: [...new Set([owner.key, taskFor.key].filter((key): key is string => key !== null))],
     taskText: args.taskText,
     state: fields.state || null,
-    owner: fields.owner || null,
-    taskFor: fields.for || null,
+    owner: owner.name,
+    ownerKey: owner.key,
+    taskFor: taskFor.name,
+    taskForKey: taskFor.key,
     pageUpdatedAt: fields.updatedAt || null,
     due: fields.due || null,
     ticket: fields.ticket || null,

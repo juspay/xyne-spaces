@@ -58,6 +58,7 @@ export const EXTRACTORS = [
   'duplicateVerdict',
   'messageRef',
   'envVarNameDigests',
+  'nameDigests',
   'imgCids',
   'subjectPriority',
   'xchatPlaceholder',
@@ -221,6 +222,12 @@ export interface ExtractorOutput {
   messageRef: string | null;
   /** SHA-256 of each environment variable name an env file sets (`NAME=…`, `NAME: …`), each once: for counting them. */
   envVarNameDigests: string[];
+  /**
+   * A digest of each person's name in a text with one name per line (a Brain row's names), in that order, each once;
+   * spellings that differ only in case and punctuation give the same one. Names are easy to guess: store a keyed
+   * hash of a digest, never the digest.
+   */
+  nameDigests: string[];
   /** Every `cid:<value>` an `<img>` tag of an email's HTML references (the images of a quoted trail). */
   imgCids: string[];
   /** A ticket's priority from keywords in its email subject (critical/sev0/p0, urgent/high/…). */
@@ -403,6 +410,7 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   duplicateVerdict: z.object({ isDuplicate: z.boolean(), duplicateTicketId: z.string().nullable(), confidence: z.number() }).nullable().optional(),
   messageRef: z.string().nullable().optional(),
   envVarNameDigests: z.array(z.string()).optional(),
+  nameDigests: z.array(z.string()).optional(),
   imgCids: z.array(z.string()).optional(),
   subjectPriority: z.enum(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']).optional(),
   xchatPlaceholder: z.boolean().optional(),

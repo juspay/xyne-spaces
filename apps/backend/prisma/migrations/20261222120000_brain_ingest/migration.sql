@@ -40,15 +40,15 @@ CREATE TABLE "non_zero"."brain_pages" (
     "supersedes" TEXT[],
     "links" TEXT[],
     "sourceIds" TEXT[],
-    "participants" TEXT[],
-    "participantKeys" TEXT[] DEFAULT ARRAY[]::TEXT[],
+    "personKeys" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "title" TEXT,
     "oneLiner" TEXT,
     "taskText" TEXT,
     "state" TEXT,
     "owner" TEXT,
+    "ownerKey" TEXT,
     "taskFor" TEXT,
-    "aliases" TEXT[] DEFAULT ARRAY[]::TEXT[],
+    "taskForKey" TEXT,
     "pageUpdatedAt" TEXT,
     "due" TEXT,
     "ticket" TEXT,
@@ -97,4 +97,4 @@ CREATE INDEX "brain_pages_ownerUserId_causedBy_idx" ON "non_zero"."brain_pages" 
 CREATE INDEX "brain_pages_ownerUserId_supersedes_idx" ON "non_zero"."brain_pages" USING GIN ("ownerUserId", "supersedes");
 
 -- CreateIndex
-CREATE INDEX "brain_pages_ownerUserId_participantKeys_idx" ON "non_zero"."brain_pages" USING GIN ("ownerUserId", "participantKeys");
+CREATE INDEX "brain_pages_ownerUserId_personKeys_idx" ON "non_zero"."brain_pages" USING GIN ("ownerUserId", "personKeys");

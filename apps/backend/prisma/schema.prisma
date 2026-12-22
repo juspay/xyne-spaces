@@ -5706,22 +5706,21 @@ model BrainPage {
   links       String[]
   /// The sources its footnotes cite (sourceIdOf(fileId, version)).
   sourceIds   String[]
-  /// An event's participants (slugs, or plain names until their page exists): whose person pages it changes.
-  participants String[]
-  /// The same names as searched: lower case, letters and digits only (a task's: who does it, who it is for).
-  participantKeys String[] @default([])
+  /// The people it names, as keyed hashes (services/brain/brainPersonKeys.ts), no name readable: an event's
+  /// participants, a task's two people, a person page's own names.
+  personKeys  String[] @default([])
   /// Sealed (workspace ciphertext, never read here): the page's title and one-liner, a task's text.
   title       String?
   oneLiner    String?
   taskText    String?
   /// A status event's or a task's state.
   state       String?
-  /// A track's owner, or who a task is assigned to (a name or a person slug).
+  /// Sealed: the one name shown for it (a track's owner, an event's first participant, who does a task), and its hash.
   owner       String?
-  /// Who a task is for.
+  ownerKey    String?
+  /// Sealed: who a task is for, and its hash.
   taskFor     String?
-  /// A person's other names (matched against participants).
-  aliases     String[] @default([])
+  taskForKey  String?
   /// The page's or task's own updatedAt (YYYY-MM-DD), as written in the file.
   pageUpdatedAt String?
   /// Task only: due date, ticket, the source it came from, its first source and last history date.
@@ -5742,7 +5741,7 @@ model BrainPage {
   @@index([ownerUserId(ops: raw("text_ops")), affects], type: Gin)
   @@index([ownerUserId(ops: raw("text_ops")), causedBy], type: Gin)
   @@index([ownerUserId(ops: raw("text_ops")), supersedes], type: Gin)
-  @@index([ownerUserId(ops: raw("text_ops")), participantKeys], type: Gin)
+  @@index([ownerUserId(ops: raw("text_ops")), personKeys], type: Gin)
   @@map("brain_pages")
   @@schema("non_zero")
 }

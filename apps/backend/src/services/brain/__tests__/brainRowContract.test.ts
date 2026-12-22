@@ -1,4 +1,4 @@
-import { api } from '@xyne/spec';
+import { api, requestPathsOf } from '@xyne/spec';
 import { EVENT_KINDS, ROW_LIMITS, THING_KINDS } from '@xyne/brain-core';
 
 const pageFields = api.vespaSearch.claw.brainPageWrite.body.shape.fields;
@@ -7,7 +7,7 @@ const S1 = 's_0123456789ab';
 
 const page = (over: Record<string, unknown> = {}) => ({
   kind: 'track', date: '', partOf: '', affects: [], causedBy: [], supersedes: [], links: [], sourceIds: [S1],
-  participants: [], state: '', owner: '', aliases: [], updatedAt: '2026-12-07', ...over,
+  state: '', updatedAt: '2026-12-07', ...over,
 });
 
 /** The contract keeps its own copy of brain-core's values (it can't import it): these keep the two the same. */
@@ -29,12 +29,19 @@ describe('the row fields a Brain write may send', () => {
     const { shape } = pageFields;
     const most: [keyof typeof shape, number, string][] = [
       ['affects', ROW_LIMITS.refs, 'a'], ['causedBy', ROW_LIMITS.refs, 'a'], ['supersedes', ROW_LIMITS.refs, 'a'],
-      ['participants', ROW_LIMITS.participants, 'Asha'], ['aliases', ROW_LIMITS.aliases, 'Asha'],
       ['links', ROW_LIMITS.links, 'a'], ['sourceIds', ROW_LIMITS.sourceIds, S1],
     ];
     for (const [field, limit, value] of most) {
       expect([field, shape[field].safeParse(Array(limit).fill(value)).success]).toEqual([field, true]);
       expect([field, shape[field].safeParse(Array(limit + 1).fill(value)).success]).toEqual([field, false]);
     }
+  });
+
+  it('has no readable place for a name: names are sealed fields of their own', () => {
+    for (const { shape } of [pageFields, taskFields]) {
+      for (const field of ['participants', 'people', 'owner', 'for', 'aliases']) expect(Object.keys(shape)).not.toContain(field);
+    }
+    expect(requestPathsOf(api.vespaSearch.claw.brainPageWrite.body).unreadable).toEqual(expect.arrayContaining(['people', 'owner']));
+    expect(requestPathsOf(api.vespaSearch.claw.brainTaskWrite.body).unreadable).toEqual(expect.arrayContaining(['owner', 'for']));
   });
 });

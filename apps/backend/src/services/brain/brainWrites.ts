@@ -39,6 +39,7 @@ import {
 } from './brainBuildLock';
 import { readLastRun, recordRunPage, saveLastRun } from './brainCardStatus';
 import { savePageRow, saveTaskRow } from './brainPageRow';
+import type { SealedName } from './brainPersonKeys';
 import { findSources } from './brainSourceLookup';
 
 export class BrainWriteError extends Error {
@@ -316,6 +317,8 @@ export async function writeTask(args: {
   taskId: string;
   markdown: UnreadableString;
   taskText: UnreadableString;
+  owner: SealedName;
+  for: SealedName;
   fields: BrainTaskFields;
   baseVersion?: number;
 }): Promise<{ taskId: string; version: number }> {
@@ -340,6 +343,8 @@ export async function writeTask(args: {
       fileVersion: written.version,
       taskId: args.taskId,
       fields: args.fields,
+      owner: args.owner,
+      for: args.for,
       taskText: args.taskText,
     }),
   );
@@ -374,6 +379,9 @@ export async function writePage(args: {
   markdown: UnreadableString;
   title: UnreadableString;
   oneLiner: UnreadableString;
+  /** Digests of the people the page names (brainPageRow.ts savePageRow). */
+  people: string[];
+  owner: SealedName;
   fields: BrainPageFields;
   baseVersion?: number;
 }): Promise<{ pageId: string; fileId: string; version: number }> {
@@ -409,6 +417,8 @@ export async function writePage(args: {
       slug: args.slug,
       type: args.type,
       fields: args.fields,
+      people: args.people,
+      owner: args.owner,
       title: args.title,
       oneLiner: args.oneLiner,
     }),

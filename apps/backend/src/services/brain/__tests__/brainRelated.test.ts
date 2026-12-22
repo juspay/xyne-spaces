@@ -35,9 +35,9 @@ import { MAX_EVENTS, relatedRows } from '../brainRelated';
 
 const box = (v: string) => UnreadableString.make(v);
 const row = (over: Partial<BrainPageRow> & { slug: string }) => ({
-  ownerUserId: 'u1', workspaceId: 'w1', participantKeys: [],
-  pageId: `p_${over.slug}`, type: 'thing', kind: 'track', date: null, partOf: null, affects: [], causedBy: [], supersedes: [], participants: [],
-  title: box(over.slug), oneLiner: box(over.slug), taskText: null, state: null, owner: null, taskFor: null, aliases: [], pageUpdatedAt: null,
+  ownerUserId: 'u1', workspaceId: 'w1', personKeys: [],
+  pageId: `p_${over.slug}`, type: 'thing', kind: 'track', date: null, partOf: null, affects: [], causedBy: [], supersedes: [],
+  title: box(over.slug), oneLiner: box(over.slug), taskText: null, state: null, owner: null, ownerKey: null, taskFor: null, taskForKey: null, pageUpdatedAt: null,
   due: null, ticket: null, createdFrom: null, firstSourceId: null, lastDate: null, ...over,
 });
 const status = (slug: string, date: string, state: string, affects: string) => row({ slug, type: 'event', kind: 'status', date, state, affects: [affects] });

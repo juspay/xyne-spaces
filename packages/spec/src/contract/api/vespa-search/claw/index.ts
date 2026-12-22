@@ -1,4 +1,5 @@
 import { route } from '../../../../core/api-route.js';
+import { derive } from '../../../../core/extractors.js';
 import { unreadableString } from '../../../../core/unreadable-string.js';
 import { z } from 'zod';
 import { searchAnswerSchema } from '../hits.js';
@@ -14,17 +15,15 @@ const text = z.union([z.string(), z.array(z.string())]);
 const brainFailureReason = z.enum(['empty', 'unreadable', 'pages-refused', 'out-of-time', 'other']);
 
 /**
- * Row fields are stored readable, so those that aren't a name or a slug take only their fixed shape: a date, a
- * state or a key, never free text (@xyne/brain-core leaves anything else out before it is sent).
+ * Row fields are stored readable, so each takes only its fixed shape: a slug, a date, a state or a key, never a
+ * name or free text (@xyne/brain-core leaves anything else out before it is sent). People's names are sealed
+ * fields of their own (`people`, `owner`, `for`): the backend matches by their digests.
  */
 const dayOrEmpty = z.string().regex(/^(\d{4}-\d{2}-\d{2})?$/);
 const sourceId = z.string().regex(/^s_[0-9a-f]{12}$/);
 const sourceIdOrEmpty = z.string().regex(/^(s_[0-9a-f]{12})?$/);
 const slug = z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/);
 const slugOrEmpty = z.string().regex(/^([a-z0-9][a-z0-9-]{0,99})?$/);
-/** A person's name: one line of at most 100 characters (@xyne/brain-core NAME_MAX). */
-const name = z.string().min(1).max(100).regex(/^\P{Cc}*$/u);
-const nameOrEmpty = z.string().max(100).regex(/^\P{Cc}*$/u);
 
 /** Every kind of thing and event page (@xyne/brain-core THING_KINDS and EVENT_KINDS). */
 const pageKind = z.enum([
@@ -45,18 +44,13 @@ const brainPageRowFields = z.object({
   supersedes: z.array(slug).max(200),
   links: z.array(slug).max(2000),
   sourceIds: z.array(sourceId).max(2000),
-  participants: z.array(name).max(200),
   state: z.enum(['', 'not-started', 'in-progress', 'blocked', 'in-review', 'done', 'dropped']),
-  owner: nameOrEmpty,
-  aliases: z.array(name).max(100),
   updatedAt: dayOrEmpty,
 });
 const when = z.union([z.number(), z.string()]);
 
 /** A brain task's row fields, as @xyne/brain-core `taskFieldsOf` reads them from the task. */
 const brainTaskRowFields = z.object({
-  owner: nameOrEmpty,
-  for: nameOrEmpty,
   due: dayOrEmpty,
   state: z.enum(['requested', 'committed', 'done', 'dropped', 'moved-to-ticket']),
   track: slugOrEmpty,
@@ -526,11 +520,14 @@ export const claw = route('/claw', {
       markdown: unreadableString(),
       // The task's index row, as brainPageWrite's.
       taskText: unreadableString(),
+      /** Who does it, and who it is for; empty for no one. Stored sealed, matched by digest. */
+      owner: unreadableString(),
+      for: unreadableString(),
       fields: brainTaskRowFields,
       baseVersion: z.number().int().min(1).optional(),
     }),
     // Nothing is derived from the text: it is stored as a file without being read.
-    sourceToDerived: { markdown: {}, taskText: {} },
+    sourceToDerived: { markdown: {}, taskText: {}, owner: { nameDigests: derive.nameDigests }, for: { nameDigests: derive.nameDigests } },
     response: z.object({ success: z.literal(true), taskId: z.string(), version: z.number() }),
   },
   /** The current version of each of these tasks that exists. */
@@ -583,10 +580,14 @@ export const claw = route('/claw', {
       // can't read the markdown. The file job writes the same values again from the stored file.
       title: unreadableString(),
       oneLiner: unreadableString(),
+      /** An event's participants, or a person's other names, one per line. Only their digests are used. */
+      people: unreadableString(),
+      /** The one name shown for the page: a track's owner, an event's first participant; empty for none. */
+      owner: unreadableString(),
       fields: brainPageRowFields,
       baseVersion: z.number().int().min(1).optional(),
     }),
-    sourceToDerived: { markdown: {}, title: {}, oneLiner: {} },
+    sourceToDerived: { markdown: {}, title: {}, oneLiner: {}, people: { nameDigests: derive.nameDigests }, owner: { nameDigests: derive.nameDigests } },
     response: z.object({ success: z.literal(true), pageId: z.string(), fileId: z.string(), version: z.number() }),
   },
   /**

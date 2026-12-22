@@ -1,9 +1,9 @@
 // A Brain file's index data, built next to its plaintext (the transformer, behind the encryption
 // service), so the backend that stores and links it never reads the file. `plain` is what the backend
-// may read (ids, slugs, links, enums, dates, names), and only in those shapes: the encryption service refuses
+// may read (ids, slugs, links, enums, dates, and digests of people's names), and only in those shapes: the encryption service refuses
 // an answer with anything else in it (apps/encryption-rust brain_plain.rs, which must know the same fields); `sealed` is the written text, which the
 // encryption service encrypts before the result leaves it, as it does `chunks`.
-import { isName, normalizeName, SOURCE_ID_RE } from "./ids.js";
+import { isName, nameDigest, normalizeName, SOURCE_ID_RE } from "./ids.js";
 import { dayOf, embedText, EVENT_KINDS, parsePage, SLUG_RE, stripGenerated, THING_KINDS, type Footnote, type Page } from "./pages.js";
 import { chunkSource, sourceIdentifiers, titleFor } from "./sources.js";
 import { parseTask, TASK_ID_RE, TASK_STATES, TICKET_KEY_RE, type Task } from "./tasks.js";
@@ -17,7 +17,7 @@ export function isBrainExtractProfile(profile: unknown): profile is BrainExtract
 }
 
 /** Values the encryption service seals: a string, or a list of strings. */
-export type SealedValues = Record<string, string | string[]>;
+export type SealedValues = Record<string, string | string[] | null>;
 
 export interface BrainPagePlain {
   slug: string;
@@ -28,13 +28,14 @@ export interface BrainPagePlain {
   affects: string[];
   causedBy: string[];
   supersedes: string[];
-  participants: string[];
+  /** Digests of the people it names (PageNames.people). */
+  people: string[];
+  /** Digest of the name it shows (PageNames.owner), "" for none. */
+  ownerDigest: string;
   /** Reference number → target slug. */
   links: Record<string, string>;
   state: string;
   status: string;
-  owner: string;
-  aliases: string[];
   updatedAt: string;
   footnotes: Footnote[];
   sourceIds: string[];
@@ -54,13 +55,44 @@ export interface BrainPageFields {
   /** The slugs its links go to, each once. */
   links: string[];
   sourceIds: string[];
-  participants: string[];
   state: string;
-  owner: string;
-  /** A person's other names, to match them in events and tasks. Empty for any other page: there they are titles. */
-  aliases: string[];
   updatedAt: string;
 }
+
+/** The names of a page's row. They travel sealed: the backend gets digests to match by, and stores `owner` as ciphertext. */
+export interface PageNames {
+  /** An event's participants, or a person's other names, each person once. Empty for any other page. */
+  people: string[];
+  /** The one name shown for it: a track's owner, an event's first participant. "" for none. */
+  owner: string;
+}
+
+/** `values` that can be a person's name, each person once, at most `limit`. */
+function peopleOf(values: string[], limit: number): string[] {
+  const byDigest = new Map<string, string>();
+  for (const value of values) {
+    const digest = isName(value) ? nameDigest(value) : "";
+    if (digest && !byDigest.has(digest)) byDigest.set(digest, value.trim());
+  }
+  return [...byDigest.values()].slice(0, limit);
+}
+
+/** A page's names, from the parsed page (the write tools and the file job alike). */
+export function pageNamesOf(page: Page): PageNames {
+  if (page.type === "event") {
+    const people = peopleOf(page.participants, ROW_LIMITS.participants);
+    return { people, owner: people[0] ?? "" };
+  }
+  return { people: page.kind === "person" ? peopleOf(page.aliases, ROW_LIMITS.aliases) : [], owner: peopleOf([page.owner], 1)[0] ?? "" };
+}
+
+/** A task's names: who does it, and who it is for ("" for none). */
+export function taskNamesOf(task: Task): { owner: string; for: string } {
+  return { owner: peopleOf([task.owner], 1)[0] ?? "", for: peopleOf([task.for], 1)[0] ?? "" };
+}
+
+/** A name as the search index stores it (hashed by its gateway): lower-cased and trimmed, as a search asks for it. */
+const searchName = (name: string): string => name.trim().toLowerCase();
 
 /**
  * How many entries a row field may have, as the backend's contract (brainPageRowFields in @xyne/spec) and the
@@ -68,7 +100,7 @@ export interface BrainPageFields {
  */
 export const ROW_LIMITS = { refs: 200, participants: 200, aliases: 100, links: 2000, sourceIds: 2000 } as const;
 
-/** The names and slugs of a page that may be readable: anything else in their place (free text) is left out. */
+/** The slugs of a page that may be readable: anything else in their place (free text) is left out. */
 function readableOf(page: Page | BrainPagePlain) {
   const slugs = (values: string[]): string[] => values.filter((value) => SLUG_RE.test(value)).slice(0, ROW_LIMITS.refs);
   return {
@@ -76,9 +108,6 @@ function readableOf(page: Page | BrainPagePlain) {
     affects: slugs(page.affects),
     causedBy: slugs(page.causedBy),
     supersedes: slugs(page.supersedes),
-    participants: page.participants.filter(isName).slice(0, ROW_LIMITS.participants),
-    owner: isName(page.owner) ? page.owner : "",
-    aliases: page.kind === "person" ? page.aliases.filter(isName).slice(0, ROW_LIMITS.aliases) : [],
   };
 }
 
@@ -95,7 +124,7 @@ export function pageFieldsOf(page: Page | BrainPagePlain): BrainPageFields {
   };
 }
 
-/** title, oneLiner, body (the agent's prose, no generated block), embedText, aliases, identifiers, nameKeys, file (the whole file). */
+/** title, oneLiner, body (the agent's prose, no generated block), embedText, aliases, identifiers, nameKeys, file (the whole file), and the row's names: owner, people (as searched). */
 export interface BrainPageExtract {
   chunks: string[];
   brain: { plain: BrainPagePlain; sealed: SealedValues };
@@ -113,8 +142,6 @@ export interface BrainSourceExtract {
 
 /** What a task's index row (brain_pages) keeps of it, besides its id and sealed text. */
 export interface BrainTaskFields {
-  owner: string;
-  for: string;
   due: string;
   state: string;
   track: string;
@@ -130,6 +157,9 @@ export interface BrainTaskFields {
 
 export interface BrainTaskPlain extends BrainTaskFields {
   taskId: string;
+  /** Digests of who does it and who it is for, "" for none. */
+  ownerDigest: string;
+  forDigest: string;
 }
 
 /**
@@ -140,8 +170,6 @@ export function taskFieldsOf(task: Task): BrainTaskFields {
   const first = task.history[0];
   const only = (pattern: RegExp, value: string): string => (pattern.test(value) ? value : "");
   return {
-    owner: isName(task.owner) ? task.owner : "",
-    for: isName(task.for) ? task.for : "",
     due: dayOf(task.due),
     state: TASK_STATES.includes(task.state) ? task.state : "requested",
     track: only(SLUG_RE, task.track),
@@ -155,7 +183,7 @@ export function taskFieldsOf(task: Task): BrainTaskFields {
   };
 }
 
-/** taskText, body (the whole task file). */
+/** taskText, body (the whole task file), owner and for as written, ownerName and forName as searched. */
 export interface BrainTaskExtract {
   chunks: string[];
   brain: { plain: BrainTaskPlain; sealed: SealedValues };
@@ -190,12 +218,15 @@ function extractPage(folder: "thing" | "event", fileName: string, text: string):
   // The names the page is found by: its title, aliases and slug, normalised.
   const nameKeys = [...new Set([page.title, ...page.aliases, page.slug.replace(/-/g, " ")].map(normalizeName).filter(Boolean))];
   const identifiers = [...new Set(page.identifiers.map((identifier) => identifier.toLowerCase()))];
+  const names = pageNamesOf(page);
 
   return {
     chunks: [],
     brain: {
       plain: {
         ...readableOf(page),
+        people: names.people.map(nameDigest),
+        ownerDigest: nameDigest(names.owner),
         slug: page.slug,
         type: page.type,
         kind: page.kind,
@@ -218,6 +249,8 @@ function extractPage(folder: "thing" | "event", fileName: string, text: string):
         identifiers,
         nameKeys,
         file: text,
+        owner: names.owner || null,
+        people: names.people.map(searchName),
       },
     },
   };
@@ -238,14 +271,25 @@ function extractSource(fileName: string, text: string): BrainSourceExtract {
 function extractTask(text: string): BrainTaskExtract {
   const task = parseTask(text);
   if (!TASK_ID_RE.test(task.taskId)) throw new Error("brain: the file is not a task");
+  const names = taskNamesOf(task);
   return {
     chunks: [],
     brain: {
       plain: {
         taskId: task.taskId,
         ...taskFieldsOf(task),
+        ownerDigest: nameDigest(names.owner),
+        forDigest: nameDigest(names.for),
       },
-      sealed: { taskText: task.task, body: text },
+      sealed: {
+        taskText: task.task,
+        body: text,
+        owner: names.owner || null,
+        for: names.for || null,
+        // As the search index stores them.
+        ownerName: searchName(names.owner) || null,
+        forName: searchName(names.for) || null,
+      },
     },
   };
 }

@@ -36,7 +36,17 @@ export function normalizeName(name: string): string {
     .trim();
 }
 
-/** The longest name of a person: names are stored readable, so a longer text is not taken for one. */
+/**
+ * A name's digest as it leaves the encryption service: the same for every spelling `normalizeName` makes equal,
+ * "" for one with no letter or digit. A name is easy to guess, so a digest is never stored: the backend stores its
+ * keyed hash. @xyne/transform's `nameDigests` must give the same.
+ */
+export function nameDigest(name: string): string {
+  const normalized = normalizeName(name);
+  return normalized ? sha256(normalized) : "";
+}
+
+/** The longest name of a person: a longer text is not taken for one. */
 export const NAME_MAX = 100;
 
 /** Whether `text` can be a person's name: one line of at most NAME_MAX characters. */

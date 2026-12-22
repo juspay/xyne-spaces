@@ -93,6 +93,8 @@ export interface DeriveContext {
   tasks?: Task[] | undefined;
   /** `pages` has only the newest events about this page: older ones exist. */
   cut?: boolean | undefined;
+  /** The person page of an `ownerKey`, where names are sealed (the backend). */
+  personOf?: ((key: string) => Page | undefined) | undefined;
 }
 
 /** The first TABLE_LIMIT rows, then a line saying how many were left out. */
@@ -208,6 +210,20 @@ function isAmong(participant: string, names: Set<string>): boolean {
   return Boolean(participant) && (names.has(participant) || names.has(normalizeName(participant)));
 }
 
+/** What a task's people are matched by: the key beside a sealed name, else the name. */
+const ownerKeyOf = (task: Task): string => task.ownerKey ?? task.owner;
+const forKeyOf = (task: Task): string => task.forKey ?? task.for;
+
+/** A track's owner in its table row, or the first participant of its last event: a link to their page when they have one, else the name. */
+function trackOwner(track: Page, last: Page | undefined, pages: Map<string, Page>, ctx: DeriveContext): string {
+  const from = track.owner ? track : last;
+  if (!from) return "";
+  const name = track.owner || (last?.ownerKey ? last.owner : last?.participants[0]) || "";
+  if (!name) return "";
+  const page = from.ownerKey ? ctx.personOf?.(from.ownerKey) : pages.get(name);
+  return page ? cellLink(page) : cell(name);
+}
+
 /**
  * The generated sections for one page, or "" when it has none. `pages`: the brain's pages by slug, at
  * least every one that bears on this page (backend services/brain/brainRelated.ts reads just those).
@@ -233,8 +249,7 @@ export function generatedFor(page: Page, pages: Map<string, Page>, asOf = today(
         }
         const { state, since } = trackState(t, events);
         const stale = last && daysBetween(last.date, asOf) > STALE_DAYS ? " (stale)" : !last ? " (no updates)" : "";
-        const ownerSlug = t.owner || last?.participants[0] || "";
-        const owner = ownerSlug ? (pages.get(ownerSlug) ? cellLink(pages.get(ownerSlug)!) : cell(ownerSlug)) : "";
+        const owner = trackOwner(t, last, pages, ctx);
         const lastText = last ? `${last.date} — ${cell(last.title)}` : "";
         out.push(`| ${cellLink(t)} | ${state}${stale} | ${since} | ${owner} | ${lastText} |`);
       }
@@ -258,14 +273,15 @@ export function generatedFor(page: Page, pages: Map<string, Page>, asOf = today(
       const isOwnersPage = [...names].some((name) => ownerNames.has(name));
       if (!isOwnersPage) {
         between = openTasks.filter(
-          (task) => (isAmong(task.owner, names) && isAmong(task.for, ownerNames)) || (isAmong(task.owner, ownerNames) && isAmong(task.for, names)),
+          (task) =>
+            (isAmong(ownerKeyOf(task), names) && isAmong(forKeyOf(task), ownerNames)) || (isAmong(ownerKeyOf(task), ownerNames) && isAmong(forKeyOf(task), names)),
         );
         out.push(...openTaskSections(`Open between you and ${ctx.owner.name}`, between, asOf));
       }
     }
 
     // The rest of what they have to do (on the owner's own page, all of it).
-    const theirTasks = openTasks.filter((task) => isAmong(task.owner, names) && !between.includes(task));
+    const theirTasks = openTasks.filter((task) => isAmong(ownerKeyOf(task), names) && !between.includes(task));
     out.push(...personTaskSection(page, theirTasks, pages, asOf));
 
     // Everything else they took part in (the meetings above aren't repeated).

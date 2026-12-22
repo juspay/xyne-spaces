@@ -68,6 +68,8 @@ export interface Page {
   // thing
   partOf: string;
   owner: string;
+  /** What `owner` is matched by, where names are sealed (the backend): then `participants` and a person's `aliases` hold such keys too. */
+  ownerKey?: string;
   url: string;
   // event
   date: string;

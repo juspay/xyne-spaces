@@ -292,7 +292,6 @@ function pageFields(
   plain: BrainPagePlain,
   sealed: Record<string, SealedValue | undefined>,
   sources: Map<string, string[]>,
-  knownSlugs: Set<string>,
 ): Record<string, unknown> {
   const ref = (slug: string) => pageDocId(ctx.ownerId, slug);
 
@@ -320,9 +319,8 @@ function pageFields(
     kind: plain.kind,
     identifiers: forIndex(sealed.identifiers),
     affects: plain.affects.map(ref),
-    // People are plain names until their page exists.
-    // Plain names are stored lower-cased and trimmed, the way search's participant filter asks for them.
-    participants: plain.participants.map((p) => (knownSlugs.has(p) ? ref(p) : nameKey(p))),
+    // Sealed, lower-cased and trimmed, the way search's participant filter asks for them (the gateway hashes them).
+    participants: plain.type === 'event' ? forIndex(sealed.people) : [],
     causedBy: plain.causedBy.map(ref),
     supersedes: plain.supersedes.map(ref),
     partOf: plain.partOf ? ref(plain.partOf) : '',
@@ -364,17 +362,16 @@ async function indexPage(ctx: BrainCtx, item: Item): Promise<void> {
     slug: plain.slug,
     type: plain.type,
     fields: pageFieldsOf(plain),
+    people: plain.people,
+    owner: { digest: plain.ownerDigest, name: single(sealed.owner) },
     title: single(sealed.title),
     oneLiner: single(sealed.oneLiner),
   });
 
-  // Only what this page names: which of its people have a page, and which of its sources still exist.
-  const [known, sources] = await Promise.all([
-    db.brainPage.findMany({ where: { ownerUserId: ctx.ownerId, slug: { in: plain.participants } }, select: { slug: true } }),
-    sourceFoldersOf(ctx.loc.root.id, plain.footnotes.map((footnote) => footnote.sourceId)),
-  ]);
+  // Which of the sources it cites still exist.
+  const sources = await sourceFoldersOf(ctx.loc.root.id, plain.footnotes.map((footnote) => footnote.sourceId));
   if (!(await isStillLatest(item))) return;
-  await put(PAGE_SCHEMA, ctx, pageId, pageFields(ctx, plain, sealed, sources, new Set(known.map((k) => k.slug))));
+  await put(PAGE_SCHEMA, ctx, pageId, pageFields(ctx, plain, sealed, sources));
 }
 
 // ─── tasks ────────────────────────────────────────────────────────────────
@@ -386,7 +383,6 @@ async function indexPage(ctx: BrainCtx, item: Item): Promise<void> {
 async function indexTask(ctx: BrainCtx, item: Item): Promise<void> {
   const { plain, sealed } = await extractItem<BrainTaskPlain>(item, ctx.workspaceId, 'brain-task');
   if (!(await isStillLatest(item))) return;
-  const people = [plain.owner, plain.for].filter(Boolean);
   const created = plain.firstDate || plain.updatedAt;
 
   const { pageId } = await saveTaskRow({
@@ -396,6 +392,8 @@ async function indexTask(ctx: BrainCtx, item: Item): Promise<void> {
     fileVersion: item.versionNumber,
     taskId: plain.taskId,
     fields: plain,
+    owner: { digest: plain.ownerDigest, name: single(sealed.owner) },
+    for: { digest: plain.forDigest, name: single(sealed.for) },
     taskText: single(sealed.taskText),
   });
 
@@ -415,9 +413,9 @@ async function indexTask(ctx: BrainCtx, item: Item): Promise<void> {
     embedText: forIndex(sealed.taskText),
     state: plain.state,
     partOf: plain.track ? ref(plain.track) : '',
-    owner: nameKey(plain.owner),
-    for: nameKey(plain.for),
-    participants: people.map(nameKey),
+    owner: forIndex(sealed.ownerName),
+    for: forIndex(sealed.forName),
+    participants: [sealed.ownerName, sealed.forName].flatMap((name) => (name ? forIndex(name) : [])),
     due: dayMs(plain.due),
     identifiers: plain.ticket ? [plain.ticket.toLowerCase()] : [],
     sources: plain.sourceIds.map((sourceId) => ({ sourceId, span: '' })),
@@ -472,11 +470,6 @@ async function deletePage(ctx: BrainCtx, item: Item): Promise<void> {
   if (!row) return;
   await remove(PAGE_SCHEMA, ctx, row.pageId);
   await db.brainPage.delete({ where: { id: row.id } });
-}
-
-/** A person's name as the search index stores it (hashed by the gateway): lower-cased and trimmed. */
-function nameKey(name: string): string {
-  return name.trim().toLowerCase();
 }
 
 /** A folder of the Brain was renamed or deleted: its documents, and those of the folders inside it, follow. */

@@ -19,6 +19,7 @@ import {
   newPersonPage,
   OPEN_TASK_STATES,
   pageFieldsOf,
+  pageNamesOf,
   parsePage,
   parsePersonPage,
   parseTask,
@@ -29,6 +30,8 @@ import {
   SLUG_RE,
   TASK_STATES,
   taskFieldsOf,
+  taskNamesOf,
+  type Page,
   type PersonPage,
   type Task,
   type TaskChange,
@@ -42,6 +45,12 @@ const ok = (text: string): ToolResult => ({ content: [{ type: "text", text }] })
 const err = (text: string): ToolResult => ({ content: [{ type: "text", text }], isError: true });
 const strArg = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 const today = () => new Date().toISOString().slice(0, 10);
+
+/** A page's names as its write sends them: sealed fields beside `fields`, never in it (that is stored readable). */
+export function sealedNamesOf(page: Page): { people: string; owner: string } {
+  const { people, owner } = pageNamesOf(page);
+  return { people: people.join("\n"), owner };
+}
 
 // ─── Person pages ──────────────────────────────────────────────────────────
 
@@ -67,6 +76,7 @@ async function savePersonPage(page: PersonPage, baseVersion: number | null): Pro
     markdown,
     title: parsed.title,
     oneLiner: parsed.oneLiner,
+    ...sealedNamesOf(parsed),
     fields: pageFieldsOf(parsed),
     ...(baseVersion !== null ? { baseVersion } : {}),
   });
@@ -294,12 +304,14 @@ export const spacesBrainNoteTask: ToolDef = {
       if (!next) return err(`No task ${taskId}: find it with spaces-brain-find-task, or use op 'create'.`);
 
       const markdown = renderTask(next);
+      // Read back from the file's text, as the file job will.
+      const written = parseTask(markdown);
       const saved = await brainFetch<{ version: number }>("/task", {
         taskId,
         markdown,
         taskText: next.task,
-        // Read back from the file's text, as the file job will.
-        fields: taskFieldsOf(parseTask(markdown)),
+        ...taskNamesOf(written),
+        fields: taskFieldsOf(written),
         ...(current ? { baseVersion: current.version } : {}),
       });
       const verb = current ? "Updated" : "Created";

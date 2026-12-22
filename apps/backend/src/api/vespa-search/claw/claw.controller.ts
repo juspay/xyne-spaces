@@ -669,6 +669,7 @@ export const clawBrainTaskSearch = controller(
 export const clawBrainTaskWrite = controller(api.vespaSearch.claw.brainTaskWrite, async (ctx) => {
   const owner = brainWriterOf(ctx);
   const { taskId, markdown, taskText, fields, baseVersion } = ctx.body;
+  const digests = ctx.derived?.fields;
   return brainWrite(async () => {
     const saved = await writeTask({
       userId: owner.userId,
@@ -676,6 +677,8 @@ export const clawBrainTaskWrite = controller(api.vespaSearch.claw.brainTaskWrite
       taskId,
       markdown,
       taskText,
+      owner: { digest: digests?.owner?.nameDigests?.[0] ?? '', name: ctx.body.owner },
+      for: { digest: digests?.for?.nameDigests?.[0] ?? '', name: ctx.body.for },
       fields,
       ...(baseVersion !== undefined ? { baseVersion } : {}),
     });
@@ -719,6 +722,7 @@ export const clawBrainCallSource = controller(api.vespaSearch.claw.brainCallSour
 /** POST /vespaSearch/claw/brain/page */
 export const clawBrainPageWrite = controller(api.vespaSearch.claw.brainPageWrite, async (ctx) => {
   const { body } = ctx;
+  const digests = ctx.derived?.fields;
   const p = brainWriterOf(ctx);
   return brainWrite(async () => ({
     success: true as const,
@@ -730,6 +734,8 @@ export const clawBrainPageWrite = controller(api.vespaSearch.claw.brainPageWrite
       markdown: body.markdown,
       title: body.title,
       oneLiner: body.oneLiner,
+      people: digests?.people?.nameDigests ?? [],
+      owner: { digest: digests?.owner?.nameDigests?.[0] ?? '', name: body.owner },
       fields: body.fields,
       ...(body.baseVersion !== undefined ? { baseVersion: body.baseVersion } : {}),
     })),

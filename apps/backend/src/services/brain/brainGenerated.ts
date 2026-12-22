@@ -4,13 +4,14 @@
  * and their "as of", "stale" and "overdue" went out of date until the next change of the Brain.
  *
  * They come from the person's brain_pages rows alone, and only the ones each page needs (brainRelated.ts): no file is read. Other pages' titles and
- * one-liners and the tasks' text are sealed there, so the block is built with `{{v:N}}` placeholders and filled in
+ * one-liners, the tasks' text and people's names are sealed there (people are matched by their keys, brainPersonKeys.ts), so the block is built with `{{v:N}}` placeholders and filled in
  * behind encryption (the brainGenerated template); this process never reads them.
  */
 import { generatedFor, type BrainOwner, type Page, type Task, type TaskState } from '@xyne/brain-core';
 import { brainGeneratedTemplate, UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
 import { composeBatch } from '@/services/encryption/unreadableBuilder';
+import { personKeyOfName } from './brainPersonKeys';
 import { relatedRows, ROW_FIELDS, type BrainPageRow } from './brainRelated';
 
 export type { BrainPageRow };
@@ -28,17 +29,18 @@ function rowToPage(row: BrainPageRow, token: Token): Page {
     title: row.title ? token(row.title) : row.slug,
     type: row.type as Page['type'],
     kind: row.kind,
-    aliases: (row.aliases ?? []).map(plainText),
+    aliases: row.kind === 'person' ? row.personKeys : [],
     oneLiner: row.oneLiner ? token(row.oneLiner) : '',
     identifiers: [],
     status: '',
     updatedAt: row.pageUpdatedAt ?? '',
     partOf: row.partOf ?? '',
-    owner: plainText(row.owner),
+    owner: row.owner ? token(row.owner) : '',
+    ownerKey: row.ownerKey ?? undefined,
     url: '',
     date: row.date ?? '',
     affects: row.affects,
-    participants: (row.participants ?? []).map(plainText),
+    participants: row.type === 'event' ? row.personKeys : [],
     causedBy: row.causedBy,
     supersedes: row.supersedes,
     state: row.state ?? '',
@@ -60,8 +62,10 @@ function rowToTask(row: BrainPageRow, token: Token): Task {
   return {
     taskId: row.slug,
     task: row.taskText ? token(row.taskText) : '',
-    owner: plainText(row.owner),
-    for: plainText(row.taskFor),
+    owner: row.owner ? token(row.owner) : '',
+    ownerKey: row.ownerKey ?? '',
+    for: row.taskFor ? token(row.taskFor) : '',
+    forKey: row.taskForKey ?? '',
     due: row.due ?? '',
     state,
     track: row.partOf ?? '',
@@ -103,21 +107,26 @@ export function generatedBlocks(
   const pages = new Map(pageRows.map((row) => [row.slug, rowToPage(row, token)]));
   const tasks = rows.filter((row) => row.type === 'task').map((row) => rowToTask(row, token));
 
+  const people = new Map([...pages.values()].filter((page) => page.kind === 'person').flatMap((page) => page.aliases.map((key) => [key, page] as const)));
+
+  const shownOwner = owner && { ...owner, name: plainText(owner.name) };
+
   const wanted = new Set(docIds);
   const blocks = new Map<string, { block: string; values: UnreadableString[] }>();
   for (const row of pageRows) {
     if (!wanted.has(row.pageId)) continue;
-    const block = generatedFor(pages.get(row.slug)!, pages, asOf, { owner, tasks, cut });
+    const block = generatedFor(pages.get(row.slug)!, pages, asOf, { owner: shownOwner, tasks, cut, personOf: (key) => people.get(key) });
     if (block) blocks.set(row.pageId, localize(block, values));
   }
   return blocks;
 }
 
-/** The Brain's owner, by name, for "Meetings with <owner>"; undefined when the name can't be read here (sealed). */
+/** The Brain's owner, by name, for "Meetings with <owner>", with their person key as the other name they are matched by; undefined when the name can't be read here (sealed). */
 async function brainOwnerOf(userId: string): Promise<BrainOwner | undefined> {
   const user = await db.user.findUnique({ where: { id: userId }, select: { name: true } }).catch(() => null);
   const name = typeof user?.name === 'string' ? user.name.trim() : '';
-  return name ? { name, aliases: [] } : undefined;
+  const key = name ? personKeyOfName(userId, name) : null;
+  return key ? { name, aliases: [key] } : undefined;
 }
 
 /** Each page's block and the sealed values it names, by docId, from the rows that page needs. */

@@ -34,10 +34,12 @@ describe("writing a page or a task sends its row fields with it", () => {
     const body = calls.find((c) => c.path === "/page")!.body;
     expect(body).toMatchObject({
       title: "Moved brain search to Vespa",
-      fields: { kind: "decision", date: "2026-12-07", affects: ["vespa"], links: ["vespa"], sourceIds: [S1], participants: ["Asha K"] },
+      fields: { kind: "decision", date: "2026-12-07", affects: ["vespa"], links: ["vespa"], sourceIds: [S1] },
+      people: "Asha K",
+      owner: "Asha K",
     });
     expect(body["oneLiner"]).toMatch(/Postgres to Vespa/);
-    expect(JSON.stringify(body["fields"])).not.toMatch(/Moved|Postgres/);
+    expect(JSON.stringify(body["fields"])).not.toMatch(/Moved|Postgres|Asha/);
   });
 
   it("spaces-brain-note-person: the person page's row goes with it too", async () => {
@@ -56,8 +58,8 @@ describe("writing a page or a task sends its row fields with it", () => {
     );
     expect(out.isError).toBeFalsy();
     const body = calls.find((c) => c.path === "/task")!.body;
-    expect(body).toMatchObject({ taskText: "Wire the compaction alert", fields: { owner: "Asha K", for: "Ravi", due: "2026-12-27", state: "committed", track: "vespa", firstSourceId: S1, sourceIds: [S1] } });
-    expect(JSON.stringify(body["fields"])).not.toMatch(/Wire|agreed/);
+    expect(body).toMatchObject({ taskText: "Wire the compaction alert", owner: "Asha K", for: "Ravi", fields: { due: "2026-12-27", state: "committed", track: "vespa", firstSourceId: S1, sourceIds: [S1] } });
+    expect(JSON.stringify(body["fields"])).not.toMatch(/Wire|agreed|Asha|Ravi/);
   });
 
   it("spaces-brain-note-task: the track must be a thing page that exists; its docId is turned into its slug", async () => {

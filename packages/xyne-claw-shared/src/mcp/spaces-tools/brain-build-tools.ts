@@ -17,7 +17,7 @@ import { BUILD_FAILURE_REASONS, buildCallSource, callSourceFileName, pageFieldsO
 import { spacesFetch } from "../xyne-spaces-client.js";
 import { errMsg } from "../errors.js";
 import { brainFetch } from "./brain-tools.js";
-import { brainPeopleTaskTools } from "./brain-people-task-tools.js";
+import { brainPeopleTaskTools, sealedNamesOf } from "./brain-people-task-tools.js";
 import type { ToolDef } from "./xyne-spaces-tools.js";
 
 type ToolResult = Awaited<ReturnType<ToolDef["handler"]>>;
@@ -213,6 +213,7 @@ export const spacesBrainWritePage: ToolDef = {
         markdown,
         title: page.title,
         oneLiner: page.oneLiner,
+        ...sealedNamesOf(page),
         fields: pageFieldsOf(page),
         ...(current ? { baseVersion: current.version } : {}),
       });

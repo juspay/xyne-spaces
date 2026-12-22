@@ -49,6 +49,9 @@ export interface Task {
   createdFrom: string;
   updatedAt: string;
   history: TaskEntry[];
+  /** What `owner` and `for` are matched by, where the names themselves are sealed (the backend). */
+  ownerKey?: string;
+  forKey?: string;
 }
 
 /** One change the build agent makes to a task (spaces-brain-note-task). */

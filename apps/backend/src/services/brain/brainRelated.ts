@@ -6,14 +6,14 @@
  *   partOf                    → its tasks, parts and tickets; a product's tracks, level by level
  *   affects                   → its events
  *   causedBy, supersedes      → what an event led to, and what replaced it
- *   participantKeys           → a person's events and tasks
+ *   personKeys                → a person's events and tasks; the page of a person a table shows
  *   type, date                → any of the event lists, when so many match that the newest are found first
  *
  * What it returns gives the same sections as every row of the Brain would. Only past MAX_EVENTS is anything
  * left out: the newest are kept, and `cut` says that older ones exist.
  */
 import type { BrainPage, Prisma } from '@prisma/client';
-import { normalizeName, OPEN_TASK_STATES, type BrainOwner } from '@xyne/brain-core';
+import { OPEN_TASK_STATES, type BrainOwner } from '@xyne/brain-core';
 import pLimit from 'p-limit';
 import type { UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
@@ -29,14 +29,15 @@ export const ROW_FIELDS = {
   affects: true,
   causedBy: true,
   supersedes: true,
-  participants: true,
+  personKeys: true,
   title: true,
   oneLiner: true,
   taskText: true,
   state: true,
   owner: true,
+  ownerKey: true,
   taskFor: true,
-  aliases: true,
+  taskForKey: true,
   pageUpdatedAt: true,
   due: true,
   ticket: true,
@@ -45,7 +46,7 @@ export const ROW_FIELDS = {
   lastDate: true,
 } as const;
 
-type SealedField = 'title' | 'oneLiner' | 'taskText';
+type SealedField = 'title' | 'oneLiner' | 'taskText' | 'owner' | 'taskFor';
 /** A row as `db` reads it: the sealed columns are boxed. */
 export type BrainPageRow = Omit<Pick<BrainPage, keyof typeof ROW_FIELDS>, SealedField> & Record<SealedField, UnreadableString | null>;
 
@@ -75,22 +76,22 @@ export interface RelatedRows {
   cut: boolean;
 }
 
-/** Names as `participantKeys` holds them. */
-export function nameKeys(names: readonly (string | null | undefined)[]): string[] {
-  return [...new Set(names.map((name) => normalizeName(name ?? '')).filter(Boolean))];
-}
-
-/** The rows `page`'s generated sections need, itself included. */
+/** The rows `page`'s generated sections need, itself included. `brainOwner.aliases`: the owner's person keys. */
 export async function relatedRows(owner: Owner, page: BrainPageRow, brainOwner: BrainOwner | undefined): Promise<RelatedRows> {
   const mine = { ownerUserId: owner.userId, workspaceId: owner.workspaceId };
   const read = async (where: Prisma.BrainPageWhereInput, rest: { orderBy?: Prisma.BrainPageOrderByWithRelationInput[]; take?: number } = {}) =>
     (await db.brainPage.findMany({ where: { ...mine, ...where }, select: ROW_FIELDS, ...rest })) as BrainPageRow[];
   /** Events, newest first, at most MAX_EVENTS. */
   const events = (where: Prisma.BrainPageWhereInput, take = MAX_EVENTS + 1) => read({ type: 'event', ...where }, { orderBy: [{ date: 'desc' }, { slug: 'desc' }], take });
-  /** The pages these slugs name (a track's owner, a task's track), for their titles. */
+  /** The pages these slugs name (a track, a task's track), for their titles. */
   const named = (slugs: readonly (string | null | undefined)[]) => {
     const wanted = [...new Set(slugs.filter((slug): slug is string => !!slug))];
     return wanted.length > 0 ? read({ slug: { in: wanted }, type: { not: 'task' } }) : Promise.resolve([]);
+  };
+  /** The person pages of these keys (a track's owner, an event's first participant), for their titles. */
+  const peopleBy = (keys: readonly (string | null | undefined)[]) => {
+    const wanted = [...new Set(keys.filter((key): key is string => !!key))];
+    return wanted.length > 0 ? read({ type: 'thing', kind: 'person', personKeys: { hasSome: wanted } }) : Promise.resolve([]);
   };
   const result = (cut: boolean, ...groups: BrainPageRow[][]): RelatedRows => {
     const bySlug = new Map([page, ...groups.flat()].map((row) => [row.slug, row]));
@@ -104,14 +105,14 @@ export async function relatedRows(owner: Owner, page: BrainPageRow, brainOwner: 
   }
 
   if (page.kind === 'person') {
-    const names = nameKeys([...(page.aliases ?? []), page.slug]);
+    const names = page.personKeys;
     const [theirs, tasks] = await Promise.all([
-      events({ OR: [{ participantKeys: { hasSome: names } }, { affects: { has: page.slug } }] }),
-      read({ type: 'task', state: { in: OPEN_STATES }, participantKeys: { hasSome: names } }, { orderBy: [{ pageUpdatedAt: 'desc' }], take: MAX_CHILDREN }),
+      events({ OR: [{ personKeys: { hasSome: names } }, { affects: { has: page.slug } }] }),
+      read({ type: 'task', state: { in: OPEN_STATES }, personKeys: { hasSome: names } }, { orderBy: [{ pageUpdatedAt: 'desc' }], take: MAX_CHILDREN }),
     ]);
     // "decided:" under each meeting listed: the newest ones they and the Brain's owner were both in.
-    const isIn = (event: BrainPageRow, keys: string[]) => nameKeys(event.participants).some((key) => keys.includes(key));
-    const ownerNames = brainOwner ? nameKeys([brainOwner.name, ...brainOwner.aliases]) : [];
+    const isIn = (event: BrainPageRow, keys: string[]) => event.personKeys.some((key) => keys.includes(key));
+    const ownerNames = brainOwner?.aliases ?? [];
     const meetings = theirs
       .filter((event) => event.kind === 'meeting' && isIn(event, names) && isIn(event, ownerNames))
       .slice(0, MEETINGS_SHOWN)
@@ -142,8 +143,11 @@ export async function relatedRows(owner: Owner, page: BrainPageRow, brainOwner: 
   const about = await events({ affects: { hasSome: [page.slug, ...tree.map((row) => row.slug)] } });
   const cut = about.length > MAX_EVENTS;
   const own = await trackEvents(read, shown, tree, about, cut);
-  const titles = await named([...shown.map((track) => track.slug), ...shown.map((track) => track.owner), ...[...about, ...own].map((event) => event.participants[0])]);
-  return result(cut, tree, about, own, titles);
+  const [titles, people] = await Promise.all([
+    named(shown.map((track) => track.slug)),
+    peopleBy([...shown, ...about, ...own].map((row) => row.ownerKey)),
+  ]);
+  return result(cut, tree, about, own, titles, people);
 }
 
 /** Every thing below `root` in the partOf tree, by its links and dates (its title is read for the tracks alone). */
@@ -154,13 +158,13 @@ async function thingsUnder(mine: { ownerUserId: string; workspaceId: string }, r
   while (level.length > 0 && out.length < MAX_TREE) {
     const rows = await db.brainPage.findMany({
       where: { ...mine, type: 'thing', partOf: { in: level } },
-      select: { ...ROW_FIELDS, title: false, oneLiner: false, taskText: false },
+      select: { ...ROW_FIELDS, title: false, oneLiner: false, taskText: false, taskFor: false },
       orderBy: [{ pageUpdatedAt: 'desc' }],
       take: MAX_TREE - out.length,
     });
     const next = rows.filter((row) => !seen.has(row.slug));
     for (const row of next) seen.add(row.slug);
-    out.push(...next.map((row) => ({ ...row, title: null, oneLiner: null, taskText: null }) as BrainPageRow));
+    out.push(...next.map((row) => ({ ...row, title: null, oneLiner: null, taskText: null, taskFor: null }) as BrainPageRow));
     level = next.map((row) => row.slug);
   }
   return out;

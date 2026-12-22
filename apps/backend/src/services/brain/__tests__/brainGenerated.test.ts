@@ -6,8 +6,8 @@ jest.mock('@/services/encryption/unreadableBuilder', () => ({ composeBatch: jest
 
 const box = (v: string) => UnreadableString.make(v);
 const row = (over: Partial<BrainPageRow> & { slug: string }): BrainPageRow => ({
-  pageId: `p_${over.slug}`, type: 'thing', kind: 'track', date: null, partOf: null, affects: [], causedBy: [], supersedes: [], participants: [],
-  title: box(`T-${over.slug}`), oneLiner: box(`O-${over.slug}`), taskText: null, state: null, owner: null, taskFor: null, aliases: [], pageUpdatedAt: null,
+  pageId: `p_${over.slug}`, type: 'thing', kind: 'track', date: null, partOf: null, affects: [], causedBy: [], supersedes: [], personKeys: [],
+  title: box(`T-${over.slug}`), oneLiner: box(`O-${over.slug}`), taskText: null, state: null, owner: null, ownerKey: null, taskFor: null, taskForKey: null, pageUpdatedAt: null,
   due: null, ticket: null, createdFrom: null, firstSourceId: null, lastDate: null, ...over,
 });
 const task = (over: Partial<BrainPageRow> & { slug: string }) => row({ type: 'task', kind: 'task', title: null, oneLiner: null, taskText: box('Write the runbook'), state: 'committed', ...over });
@@ -15,7 +15,7 @@ const task = (over: Partial<BrainPageRow> & { slug: string }) => row({ type: 'ta
 const brain = [
   row({ slug: 'pay' }),
   row({ slug: 'cutover', type: 'event', kind: 'status', date: '2026-12-03', state: 'done', affects: ['pay'] }),
-  task({ slug: 't_1', partOf: 'pay', owner: 'Asha {{v:0}}', date: '2026-12-01', due: '2026-12-26', pageUpdatedAt: '2026-12-20' }),
+  task({ slug: 't_1', partOf: 'pay', owner: box('Asha K'), ownerKey: 'k-asha', date: '2026-12-01', due: '2026-12-26', pageUpdatedAt: '2026-12-20' }),
 ];
 
 describe('generatedBlocks', () => {
@@ -30,7 +30,29 @@ describe('generatedBlocks', () => {
   });
 
   it('never lets plain text read as a placeholder', () => {
-    expect(generatedBlocks(brain, ['p_pay'], undefined, '2026-12-22').get('p_pay')!.block).toContain('Asha { {v:0}}');
+    const rows = [row({ slug: 'asha-k', kind: 'person', personKeys: ['k-asha'] }), task({ slug: 't_2', ownerKey: 'k-asha', owner: box('Asha K'), taskForKey: 'k-me', taskFor: box('Ravi') })];
+    const { block } = generatedBlocks(rows, ['p_asha-k'], { name: 'Ravi {{v:0}}', aliases: ['k-me'] }, '2026-12-22').get('p_asha-k')!;
+    expect(block).toContain('Open between you and Ravi { {v:0}}');
+  });
+
+  it("matches people by key and shows their names as placeholders: a person's page has their tasks, a track links to its owner", () => {
+    const rows = [
+      row({ slug: 'prod', kind: 'product' }),
+      row({ slug: 'pay', partOf: 'prod', owner: box('Asha K'), ownerKey: 'k-asha' }),
+      row({ slug: 'sync', partOf: 'prod', owner: box('Meera'), ownerKey: 'k-meera' }),
+      row({ slug: 'asha-k', kind: 'person', personKeys: ['k-asha', 'k-ash'] }),
+      row({ slug: 'sync-up', type: 'event', kind: 'meeting', date: '2026-12-05', affects: ['sync'], personKeys: ['k-ash', 'k-me'] }),
+      task({ slug: 't_1', owner: box('Ash'), ownerKey: 'k-ash', state: 'committed' }),
+      task({ slug: 't_2', owner: box('Meera'), ownerKey: 'k-meera' }),
+    ];
+    const blocks = generatedBlocks(rows, ['p_prod', 'p_asha-k'], { name: 'Ravi', aliases: ['k-me'] }, '2026-12-22');
+    const person = blocks.get('p_asha-k')!.block;
+    expect(person).toContain('## Meetings with Ravi');
+    expect(person.match(/Write|{{v:\d+}} \|  \|/g)).toHaveLength(1);
+    const tracks = blocks.get('p_prod')!.block.split('\n').filter((line) => line.startsWith('| [['));
+    expect(tracks[0]).toMatch(/^\| \[\[pay.*\[\[asha-k/);
+    expect(tracks[1]).toMatch(/^\| \[\[sync.*\| \{\{v:\d+\}\} \|/);
+    for (const { block } of blocks.values()) expect(block).not.toMatch(/k-asha|k-ash\b|k-me|Asha K|Meera/);
   });
 
   it('is as of the day it is opened: a task turns overdue with no change to the Brain', () => {

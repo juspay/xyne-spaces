@@ -103,6 +103,7 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
   duplicateVerdict: g => extractDuplicateVerdict(g.raw),
   messageRef: g => extractMessageRef(g.raw),
   envVarNameDigests: g => extractEnvVarNameDigests(g.raw),
+  nameDigests: g => extractNameDigests(g.raw),
   imgCids: g => imgCids(g.raw),
   subjectPriority: g => subjectPriority(g.raw),
   xchatPlaceholder: g => isXChatPlaceholder(g.raw),
@@ -546,6 +547,12 @@ export function extractTitleKeyDigest(text: string): string {
 export function extractEnvVarNameDigests(text: string): string[] {
   const names = [...text.matchAll(/^\s*([A-Za-z][A-Za-z0-9_]*)\s*[=:]/gm)].map(match => match[1]!);
   return [...new Set(names)].map(sha256Hex);
+}
+
+/** Digest of each name in a text with one name per line, each once: lower case, letters and digits only (@xyne/brain-core nameDigest). */
+export function extractNameDigests(text: string): string[] {
+  const names = text.split('\n').map((name) => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim());
+  return [...new Set(names.filter(Boolean))].map(sha256Hex);
 }
 
 /** `data-flow-appid="…"` of a message's flow card; null when there is none. */
