@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore, type ReactEleme
 import { ChevronDown, RefreshCw } from 'lucide-react';
 import { toast } from '@/utils/toast';
 import { Button } from '../../ui/Button/Button';
+import Input from '../../ui/Input/Input';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -376,7 +377,7 @@ function HomePageCard(): ReactElement {
           save();
         }}
       >
-        <input
+        <Input
           value={draft}
           onChange={event => {
             setInvalid(false);
@@ -385,10 +386,7 @@ function HomePageCard(): ReactElement {
           aria-label='Home page'
           aria-invalid={invalid}
           spellCheck={false}
-          className={cn(
-            'h-8 min-w-0 flex-1 rounded-md border bg-background px-2.5 text-sm text-foreground outline-hidden focus:ring-1',
-            invalid ? 'border-destructive focus:ring-destructive' : 'border-border focus:ring-ring',
-          )}
+          className='flex-1'
           data-track-category='PREFERENCES'
           data-track-name='BrowserHomePageTyped'
         />

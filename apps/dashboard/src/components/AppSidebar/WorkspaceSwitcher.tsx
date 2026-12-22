@@ -17,6 +17,7 @@ import { useCanCreateWorkspace } from '../../hooks/usePermissions';
 import { confirmInterrupt } from '../InterruptGuard/InterruptGuard';
 import { useUnreadActivitiesCount } from '../../hooks/useUnreadActivitiesCount';
 import { Button } from '@/components/ui/Button';
+import Input from '../ui/Input/Input';
 
 type CreateWorkspaceType = (typeof WorkspaceType)[keyof typeof WorkspaceType];
 
@@ -496,14 +497,14 @@ export const WorkspaceSwitcher: React.FC = () => {
               >
                 {error && <p className='text-xs text-red-500'>{error}</p>}
                 <p className='text-xs font-medium text-foreground'>{createLabel}</p>
-                <input
+                <Input
+                  size='lg'
                   type='text'
                   placeholder='Workspace name'
                   value={workspaceName}
                   onChange={e => setWorkspaceName(e.target.value)}
                   data-track-category='Workspace_Switcher'
                   data-track-name='Workspace_Name_Input'
-                  className='w-full px-2 py-1.5 text-sm border border-border rounded-md bg-background focus:outline-hidden focus:ring-1 focus:ring-ring'
                   required
                   // eslint-disable-next-line jsx-a11y/no-autofocus
                   autoFocus

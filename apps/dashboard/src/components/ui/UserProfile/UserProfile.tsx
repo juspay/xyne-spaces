@@ -46,6 +46,7 @@ import { queryClient } from '../../../services/clients/queryClient';
 import { usePlatform } from '../../../hooks/usePlatform';
 import { useMettleEmployeeDetails } from '../../../hooks/useMettleEmployeeDetails';
 import { PhoneDefault } from '@xyne/icons';
+import Input from '../Input/Input';
 
 interface UserProfileProps {
   userId: string;
@@ -417,7 +418,8 @@ export const UserProfile: React.FC<UserProfileProps> = ({
           {editingField === 'team' && isOwnProfile ? (
             <div className='mt-2 space-y-1'>
               <div className='flex items-center gap-2'>
-                <input
+                <Input
+                  size='xl'
                   type='text'
                   value={editValue}
                   onChange={e => setEditValue(e.target.value)}
@@ -427,7 +429,7 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                   }}
                   placeholder='Enter team name'
                   maxLength={20}
-                  className='flex-1 px-2 py-1 text-lg border border-input rounded focus:outline-hidden focus:border-ring bg-background text-foreground'
+                  className='flex-1'
                   autoFocus={!isMobile}
                 />
                 <Button
@@ -780,7 +782,8 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                 {editingField === 'displayName' && isOwnProfile ? (
                   <div className='mt-1 space-y-1'>
                     <div className='flex items-center gap-2'>
-                      <input
+                      <Input
+                        size='default'
                         type='text'
                         value={editValue}
                         onChange={e => setEditValue(e.target.value)}
@@ -790,7 +793,7 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                         }}
                         placeholder='Enter display name'
                         maxLength={50}
-                        className='flex-1 px-2 py-1 text-sm text-foreground bg-background border border-input rounded focus:outline-hidden focus:border-ring'
+                        className='flex-1'
                         autoFocus={!isMobile}
                       />
                       <Button
@@ -865,7 +868,8 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                 {editingField === 'phoneNumber' && isOwnProfile ? (
                   <div className='mt-1 space-y-1'>
                     <div className='flex items-center gap-2'>
-                      <input
+                      <Input
+                        size='default'
                         type='tel'
                         value={editValue}
                         onChange={e => setEditValue(e.target.value)}
@@ -875,7 +879,7 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                         }}
                         placeholder='Enter phone number'
                         maxLength={15}
-                        className='flex-1 px-2 py-1 text-sm text-foreground bg-background border border-input rounded focus:outline-hidden focus:border-ring'
+                        className='flex-1'
                         autoFocus={!isMobile}
                       />
                       <Button

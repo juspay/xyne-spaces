@@ -15,6 +15,7 @@ import { reactNativeBridge } from '../../utils/reactNativeBridge';
 import { usePlatform } from '../../hooks/usePlatform';
 import { getPendingSdkSso, clearPendingSdkSso } from '../../utils/pendingSdkSso';
 import { Button } from '@/components/ui/Button';
+import Input from '../../components/ui/Input/Input';
 
 /**
  * AuthScreen - Mobile-Responsive Login Page with Modern Design
@@ -691,7 +692,8 @@ const AuthScreen = (): ReactElement | null => {
                       >
                         Organization Name
                       </label>
-                      <input
+                      <Input
+                        size='xl'
                         id='orgName'
                         type='text'
                         value={orgName}
@@ -703,11 +705,11 @@ const AuthScreen = (): ReactElement | null => {
                           }
                         }}
                         placeholder='Juspay Inc'
-                        className={`w-full px-3 py-2 border rounded-lg focus:outline-hidden focus:ring-2 bg-background text-foreground ${
+                        className={
                           isOrganizationNameTakenError
-                            ? 'border-amber-400 focus:ring-amber-500'
-                            : 'border-border focus:ring-blue-500'
-                        }`}
+                            ? 'border-amber-400 focus-visible:border-amber-400 focus-visible:ring-amber-500/20'
+                            : undefined
+                        }
                         required
                         data-track-category='Auth'
                         data-track-name='OrgNameInput'
@@ -726,13 +728,13 @@ const AuthScreen = (): ReactElement | null => {
                       >
                         Workspace Name
                       </label>
-                      <input
+                      <Input
+                        size='xl'
                         id='workspaceName'
                         type='text'
                         value={workspaceName}
                         onChange={e => setWorkspaceName(e.target.value)}
                         placeholder='Engineering'
-                        className='w-full px-3 py-2 border border-border rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-500 bg-background text-foreground'
                         required
                         data-track-category='Auth'
                         data-track-name='WorkspaceNameInput'
@@ -838,13 +840,13 @@ const AuthScreen = (): ReactElement | null => {
                               <p className='text-xs text-muted-foreground'>
                                 Enter your email to receive a reset code.
                               </p>
-                              <input
+                              <Input
+                                size='xl'
                                 type='email'
                                 value={fpEmail}
                                 onChange={e => setFpEmail(e.target.value)}
                                 placeholder='Email address'
                                 required
-                                className='w-full px-3 py-2 border border-border rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-500 bg-background text-foreground text-sm'
                                 data-track-category='Auth'
                                 data-track-name='ForgotPasswordEmailInput'
                               />
@@ -874,7 +876,8 @@ const AuthScreen = (): ReactElement | null => {
                               <p className='text-xs text-muted-foreground'>
                                 We sent a 6-digit code to {fpEmail}
                               </p>
-                              <input
+                              <Input
+                                size='xl'
                                 type='text'
                                 value={fpCode}
                                 onChange={e =>
@@ -885,27 +888,27 @@ const AuthScreen = (): ReactElement | null => {
                                 pattern='[0-9]{6}'
                                 inputMode='numeric'
                                 required
-                                className='w-full px-3 py-2 border border-border rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-500 bg-background text-foreground text-sm tracking-widest text-center'
+                                className='tracking-widest text-center'
                                 data-track-category='Auth'
                                 data-track-name='ResetCodeInput'
                               />
-                              <input
+                              <Input
+                                size='xl'
                                 type='password'
                                 value={fpNewPassword}
                                 onChange={e => setFpNewPassword(e.target.value)}
                                 placeholder='New password (min 8 chars)'
                                 required
-                                className='w-full px-3 py-2 border border-border rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-500 bg-background text-foreground text-sm'
                                 data-track-category='Auth'
                                 data-track-name='ResetNewPasswordInput'
                               />
-                              <input
+                              <Input
+                                size='xl'
                                 type='password'
                                 value={fpConfirmPassword}
                                 onChange={e => setFpConfirmPassword(e.target.value)}
                                 placeholder='Confirm new password'
                                 required
-                                className='w-full px-3 py-2 border border-border rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-500 bg-background text-foreground text-sm'
                                 data-track-category='Auth'
                                 data-track-name='ResetConfirmPasswordInput'
                               />
@@ -962,24 +965,24 @@ const AuthScreen = (): ReactElement | null => {
                           }}
                           className='w-full max-w-[280px] md:max-w-[320px] flex flex-col gap-3'
                         >
-                          <input
+                          <Input
+                            size='xl'
                             type='email'
                             value={email}
                             onChange={e => setEmail(e.target.value)}
                             placeholder='Email address'
                             required
                             autoComplete='off'
-                            className='w-full px-3 py-2 border border-border rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-500 bg-background text-foreground text-sm'
                             data-track-category='Auth'
                             data-track-name='EmailInput'
                           />
-                          <input
+                          <Input
+                            size='xl'
                             type='password'
                             value={password}
                             onChange={e => setPassword(e.target.value)}
                             placeholder='Password'
                             required
-                            className='w-full px-3 py-2 border border-border rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-500 bg-background text-foreground text-sm'
                             data-track-category='Auth'
                             data-track-name='PasswordInput'
                           />

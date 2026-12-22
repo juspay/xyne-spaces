@@ -354,7 +354,8 @@ const NotificationKeywordsCard: FC = () => {
         </div>
       )}
 
-      <input
+      <Input
+        size='default'
         type='text'
         value={draft}
         onChange={e => {
@@ -368,7 +369,6 @@ const NotificationKeywordsCard: FC = () => {
           }
         }}
         placeholder='Add a keyword and press Enter'
-        className='w-full px-2 py-1.5 text-xs rounded-md border border-border bg-background text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-ring'
         data-track-category='PREFERENCES'
         data-track-name='AddNotificationKeyword'
       />
