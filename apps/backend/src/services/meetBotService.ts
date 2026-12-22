@@ -15,6 +15,7 @@ import {
   findOpenMeetBotCarriers,
   findUserEmails,
   findXyneAutomaticUserId,
+  meetBotCallCredentials,
   mirrorMeetBotOnLinkCalls,
   updateMeetBotCarrier,
   type MeetBotCalendarCall,
@@ -27,7 +28,6 @@ import { resolveCallSttRouting } from '@/services/callSttRouting';
 import { LIVEKIT_ROOM_MAX_PARTICIPANTS, livekitService } from '@/services/liveKitService';
 import type { SealedTranscript, TranscriptEntry } from '@/services/transcriptService';
 import { setMeetBotTranscriptSource } from '@/bypassAcl/meetBotTranscriptSource';
-import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
 import { callEncryptionService, type SealedCallKey } from '@/services/callEncryptionService';
 import { acquireLock, releaseLock } from '@/utils/distributedLock';
 import { logger } from '@/utils/logger';
@@ -767,7 +767,7 @@ class MeetBotService {
   ): Promise<{ encryptedKey: string } | { sealedKey: SealedCallKey }> {
     let credentials;
     try {
-      credentials = await callEncryptionService.credentialsForMeetBot(carrier, pinCallEncryptionKeyVersion, keyRequest.transitKeyVersion);
+      credentials = await meetBotCallCredentials(carrier, keyRequest.transitKeyVersion);
     } catch (error) {
       // The service refused the bot's key version, or no version was sent for a service-issued key.
       logger.error('[MEET-BOT] call_key_unavailable', { callId: carrier.externalId, transitKeyVersion: keyRequest.transitKeyVersion ?? null, error });

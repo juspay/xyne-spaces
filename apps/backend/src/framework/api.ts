@@ -40,7 +40,7 @@ import { requireYSweetServerToken } from '@/middleware/ysweetServerAuth';
 import { verifyTranscriptionAgent } from '@/middleware/transcriptionAgentAuth';
 import { validateS2SKey } from '@/middleware/validateS2SKey';
 import { authenticateClawService } from '@/claw/serviceAuth';
-import { typedRouteWorkspaceScope } from '@/bypassAcl/requestAuthServices';
+import { typedRouteGuestCallWorkspace, typedRouteWorkspaceScope } from '@/bypassAcl/requestAuthServices';
 import { clawDoorTransform, encryptedRoute } from '@/middleware/encryptedRoute';
 import { getEncryptionProvider } from '@/services/encryption';
 import { recordEncTransformRefused, recordEncTransformSkipped } from '@/services/otel/transformRequestMetrics';
@@ -1189,6 +1189,7 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl, ruleNam
     ...(impl.upload ? [impl.upload] : []),
     validate(contract, impl.invalidRequest),
     ...(impl.checks && Object.keys(impl.checks).length > 0 ? [runAccess(impl.checks, contract)] : []),
+    ...(auth === 'guest' ? [typedRouteGuestCallWorkspace(contract.key)] : []),
     ...requestRuleGate(contract, auth, ruleName, steps),
     ...(impl.encryptAnswer ? answerSteps(contract, auth, impl.encryptAnswer === true ? [] : impl.encryptAnswer.seal) : []),
     respond(contract, impl),

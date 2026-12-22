@@ -18,18 +18,18 @@ import {
   findChannelForSocketData,
   findConversationForSocketData,
   isChannelParticipantForSocketData,
+  notificationPreviewForSocket,
   loadSocketUserWithWorkspaceData,
   saveSocketActivityEventData,
+  transformPushForSocket,
   type SocketScope,
 } from '@/bypassAcl/websocketServices';
 import { authSessionService } from './authSessionService';
 import { eventForWire } from '@/framework/unreadableEvent';
-import { previewForWorkspaceLogin } from '@/services/encryption/unreadableBuilder';
 import { config } from '@/config/env';
 import { readAgentProgress, type AgentProgressEntry } from './agentProgressService';
 import {
   containsServerCiphertext,
-  transformPayloadForClient,
   type TransitCaller,
 } from '@/services/encryption';
 
@@ -65,7 +65,7 @@ interface AuthenticatedSocket extends Socket {
   authSessionId?: string;
 }
 
-type TransitKeyedSocket = Socket & { authToken?: string; workspaceId?: string };
+type TransitKeyedSocket = Socket & { authToken?: string; workspaceId?: string; userId?: string };
 
 // interface JoinSessionData {
 //   sessionId: string; // This will be channelId or conversationId
@@ -1491,7 +1491,7 @@ class WebSocketService {
 
       // For Web/Electron, create a specific notification entry at the edge
       
-      const preview = await previewForWorkspaceLogin(event.data.preview, workspaceLoginId, { channel: 'socket', notificationId: event.data.id });
+      const preview = await notificationPreviewForSocket({ userId, workspaceId }, event.data.preview, workspaceLoginId, { channel: 'socket', notificationId: event.data.id });
       const notification = { ...event.data, preview };
       const notificationData: NotificationData = {
         title: notification.title,
@@ -1695,7 +1695,11 @@ class WebSocketService {
             logger.warn(`[WS-ENC] Socket ${socketId} has no transit key; not sending ${event} with storage ciphertext`);
             return;
           }
-          const { body } = await transformPayloadForClient(data, caller, socket.workspaceId);
+          if (!socket.workspaceId) {
+            logger.warn(`[WS-ENC] Socket ${socketId} has no workspace; not sending ${event} with storage ciphertext`);
+            return;
+          }
+          const { body } = await transformPushForSocket({ userId: socket.userId ?? socketId, workspaceId: socket.workspaceId }, data, caller);
           socket.emit(event, wrap(body));
         } catch (error) {
           logger.warn(`[WS-ENC] DEK to transit transform failed for socket ${socketId}; not sending ${event}`, {

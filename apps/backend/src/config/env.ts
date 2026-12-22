@@ -645,6 +645,7 @@ const envSchema = Joi.object({
   // fetch is routed through it instead of connecting directly. Empty = direct (default).
   LINK_PREVIEW_EGRESS_PROXY_URL: Joi.string().allow('').default(''),
   ENC_S2S_KEY: Joi.string().allow(''),
+  ENC_SCOPE_SIGNING_KEY: Joi.string().allow('').pattern(/^[1-9][0-9]*:[0-9a-fA-F]{64}$/).default(''),
   ENCRYPTION_SERVICE_URL: Joi.string().uri().default('http://localhost:3012'),
   ENCRYPTION_REQUEST_TIMEOUT_MS: Joi.number().integer().min(1).default(5000),
   // The transit proxies (and the encryption service) are deployed. true:
@@ -1613,6 +1614,7 @@ export const config = {
   },
   internal: {
     encryptionS2sKey: envVars.ENC_S2S_KEY as string,
+    encryptionScopeSigningKey: envVars.ENC_SCOPE_SIGNING_KEY as string,
     encryptionServiceUrl: envVars.ENCRYPTION_SERVICE_URL as string,
     transitProxyEnabled: envVars.TRANSIT_PROXY_ENABLED as boolean,
     transcriptSealingEnabled: envVars.TRANSCRIPT_SEALING_ENABLED as boolean,

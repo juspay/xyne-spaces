@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { isEncryptedBlob, stateHash, type CanvasBlob, type CanvasMigratingMarker } from '@xyne/shared/crypto/canvasBlob';
 import { canvasContentRev, isCanvasMigrating } from '@xyne/shared/zero/mutators';
 import {
+  composeMigrationCanvas,
   countCanvasMigrationLeft,
   deleteCanvasMigrationVersion,
   readCanvasMigrationPage,
@@ -171,15 +172,14 @@ async function verify(row: CanvasRow, legacySv: Uint8Array | null, intended: { b
   const state = await ysweetGetAsUpdate(row.id);
   const doc = docOf(state);
   if (legacySv && liveItemsBelow(doc, legacySv).length > 0) throw new Error('plaintext items are still alive in the doc');
-  const enc = getEncryptionProvider();
   const ids = { workspaceId: row.workspaceId, canvasId: row.id };
   const rendered = async (s: Uint8Array) => {
-    const { content } = await enc.composeCanvas({ ...ids, template: 'canvasSealedYsweetDoc', inputs: { doc: b64(s) } });
+    const { content } = await composeMigrationCanvas({ ...ids, template: 'canvasSealedYsweetDoc', inputs: { doc: b64(s) } });
     return { render: envelope(content), hash: content.contentHash };
   };
   const wantedHash = async () =>
     'blocks' in intended
-      ? (await enc.composeCanvas({ ...ids, template: 'canvasPlainBlockNote', returnType: 'blob', inputs: { blocks: editorShape(intended.blocks) } })).content.contentHash
+      ? (await composeMigrationCanvas({ ...ids, template: 'canvasPlainBlockNote', returnType: 'blob', inputs: { blocks: editorShape(intended.blocks) } })).content.contentHash
       : intended.contentHash;
   const [live, wanted] = await Promise.all([rendered(state), wantedHash()]);
   const liveHash = await stateHash(doc);
@@ -233,7 +233,7 @@ async function migrateLegacy(kind: M1State, row: CanvasRow, step: Step) {
   const ids = { workspaceId: row.workspaceId, canvasId: row.id };
   await enc.provisionEntity({ entityId: row.workspaceId, orgId: await canvasKeyOrgId(row.workspaceId), entityType: 'WORKSPACE_CANVAS', canvasId: row.id });
   // the pinned plain snapshot goes to Enc as is; a clone copies its body, else `blocks` take its place.
-  const { update } = await enc.composeCanvas({
+  const { update } = await composeMigrationCanvas({
     ...ids,
     template: 'canvasPlainYsweetDoc',
     inputs: { doc: b64(state), ...(source.clone ? {} : { blocks: source.blocks }) },
@@ -268,7 +268,6 @@ async function finishKeyed(row: CanvasRow, doc: Y.Doc, step: Step) {
  * The blob goes in only while the doc is empty, so nothing else can be lost.
  */
 async function fillEmptyDoc(kind: 'L5' | 'L6', row: CanvasRow, step: Step) {
-  const enc = getEncryptionProvider();
   const ids = { workspaceId: row.workspaceId, canvasId: row.id };
   step.name = kind;
   // The browser's applied tag is sealed in the doc and the backend cannot open it, so a non-empty doc stays manual.
@@ -279,28 +278,27 @@ async function fillEmptyDoc(kind: 'L5' | 'L6', row: CanvasRow, step: Step) {
       step.name = 'manual';
       throw new Error('the doc has content the blob would replace: check by hand');
     }
-    const { update } = await enc.composeCanvas({ ...ids, template: 'canvasSealedMarkdown', inputs: { content: envelope(row.content as CanvasBlob), doc: b64(state) } });
+    const { update } = await composeMigrationCanvas({ ...ids, template: 'canvasSealedMarkdown', inputs: { content: envelope(row.content as CanvasBlob), doc: b64(state) } });
     await ysweetUpdateDoc(row.id, update);
     return update;
   });
   step.name = 'verify';
   // The blob's blocks are sealed, so the editor round trip only happens in Enc: check the doc against a render of
   // our own update (markdown also parses to new random block ids each time).
-  const { content } = await enc.composeCanvas({ ...ids, template: 'canvasSealedYsweetDoc', inputs: { doc: b64(update) } });
+  const { content } = await composeMigrationCanvas({ ...ids, template: 'canvasSealedYsweetDoc', inputs: { doc: b64(update) } });
   if (!content.contentHash) throw new Error('Enc returned no contentHash');
   return { ...(await verify(row, null, { contentHash: content.contentHash }, docOf(update))), baseRev: canvasContentRev(row.content as never) };
 }
 
 /** L4: each plaintext version, oldest first. A hash clash keeps the row already there and deletes this one. */
 async function resealVersions(row: CanvasRow, versions: VersionRow[], failures: M1Failure[]): Promise<void> {
-  const enc = getEncryptionProvider();
   for (const v of versions) {
     if (isEncryptedBlob(v.content)) continue;
     if (!Array.isArray(v.content)) {
       failures.push({ canvasId: row.id, step: 'L4', error: `version ${v.id}: content is neither blocks nor a blob` });
       continue;
     }
-    const { content } = await enc.composeCanvas({ workspaceId: row.workspaceId, canvasId: row.id, template: 'canvasPlainBlockNote', returnType: 'blob', inputs: { blocks: v.content as unknown[] } });
+    const { content } = await composeMigrationCanvas({ workspaceId: row.workspaceId, canvasId: row.id, template: 'canvasPlainBlockNote', returnType: 'blob', inputs: { blocks: v.content as unknown[] } });
     if (!content.contentHash) throw new Error(`version ${v.id}: Enc returned no contentHash`);
     try {
       await syncCanvasVersionObject(row.workspaceId, row.id, v.id, content);

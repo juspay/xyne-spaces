@@ -7,6 +7,7 @@ import { setupUserSessionLogging } from './middleware/userSessionLogging';
 import { encryptionExtension } from '@/database/prisma-encryption-extension';
 import { auditExtension } from '@/database/audit-extension';
 import { getEncryptionProvider } from '@/services/encryption/provider';
+import { scopeSigningKey } from '@/services/encryption/scopeToken';
 import { setupMessageMetadataSync } from './middleware/messageMetadataSync';
 import { withAclExtension } from './tenant/acl-extension';
 import { withWorkspaceStamp } from './tenant/stamp';
@@ -132,6 +133,10 @@ export class DatabaseClient {
     await getEncryptionProvider().getRequestRules();
     // Encrypted at rest means clients read through their transit keys: an encryption service that
     // does not hand them out (no transit keys, or ENABLE_DB_ENCRYPTION off there) stops boot.
+    // Every call to the encryption service carries a scope token this key signs (services/encryption/scopeToken.ts).
+    if (config.enc.enableDbEncryption && !scopeSigningKey()) {
+      throw new Error('ENABLE_DB_ENCRYPTION is on, but ENC_SCOPE_SIGNING_KEY is not set');
+    }
     if (config.enc.enableDbEncryption && !(await getEncryptionProvider().getClientConfig()).apiClientEncryptionEnabled) {
       throw new Error('ENABLE_DB_ENCRYPTION is on, but the encryption service gives clients no transit keys (TRANSIT_SERVER_KEYS, or its ENABLE_DB_ENCRYPTION)');
     }
