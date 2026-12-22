@@ -133,15 +133,17 @@ const SHARED_SESSIONS = new Map<string, string>();
 // the read-only command allowlist below; write/destroy are rejected outright.
 const READONLY_SESSIONS = new Set<string>();
 
-// Binaries that are read-only REGARDLESS of their arguments (no write/exec
-// capability; redirection + command-chaining are blocked separately below).
-// Deliberately EXCLUDES find/sed/awk/git/xargs/interpreters — agents use the
-// dedicated read/grep/find tools, and `git-read` for any git (its own allowlist).
+// Programs that can neither write a file nor run another program, whatever their arguments: only
+// the shell's own redirection, chaining and substitution could, and those are blocked below. A
+// program with any option that writes or runs something is not here, because options are not
+// checked: sort (-o, --compress-program), uniq (its second file is written), rg (--pre,
+// --hostname-bin, -z), tree (-o), yq (-i), file (-C), and find/sed/awk/git/xargs and interpreters.
+// Agents read and search with the dedicated read/grep/find tools, and `git-read` for any git (its
+// own allowlist).
 const READONLY_CMD_ALLOW = new Set([
-  "cat", "ls", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "nl", "tac",
-  "rev", "grep", "egrep", "fgrep", "rg", "diff", "comm", "column", "basename",
-  "dirname", "pwd", "echo", "printf", "file", "stat", "tree", "jq", "yq",
-  "readlink", "realpath",
+  "cat", "ls", "head", "tail", "wc", "cut", "tr", "nl", "tac", "rev", "grep",
+  "egrep", "fgrep", "diff", "comm", "column", "basename", "dirname", "pwd",
+  "echo", "printf", "stat", "jq", "readlink", "realpath",
 ]);
 // Block redirection (`>`), pipes (`|`), chaining (`;`/`&&`), and subshells
 // (`$(`/backtick) so a single whitelisted binary can't be turned into a write.
