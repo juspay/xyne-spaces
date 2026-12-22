@@ -170,7 +170,7 @@ import { useChannelSubscription } from '../../hooks/useChannelSubscription';
 import JoinChannel from '../../components/Chat/JoinChannel/JoinChannel';
 import { mutators } from '../../zero/mutators';
 import { Button } from '../../components/ui/Button/Button';
-import { Badge } from '../../components/ui/Badge/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import { useAuth, useAuthContextValues } from '../../hooks/useAuth';
 import { usePlatform } from '../../hooks/usePlatform';
 import { TicketListView, type PageCursor } from '../../components/Tickets/TicketListView';
@@ -3313,13 +3313,7 @@ const SupportScreen = (): ReactElement => {
           >
             {c.name?.trim() || 'Unnamed Channel'}
           </span>
-          <Badge
-            variant='secondary'
-            className={cn(
-              'shrink-0 border-transparent px-1.5 py-0 text-[10px] font-medium leading-tight',
-              deskSource.className,
-            )}
-          >
+          <Badge variant='secondary' className={cn('shrink-0', deskSource.className)}>
             {deskSource.label}
           </Badge>
         </div>

@@ -2,7 +2,7 @@ import { ReactElement, useState } from 'react';
 import { ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
 import { toast } from '@/utils/toast';
 import { Button } from '@/components/ui/Button';
-import { Badge } from '@/components/ui/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import { Skeleton } from '@xyne/ui/components/skeleton';
 import { useClawPromptVersions } from '@/hooks/useClawPromptVersions';
 

@@ -8,7 +8,7 @@ import { useZero } from '../../../hooks/useZero';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { useConfirmDialog } from '../../../hooks/useConfirmDialog';
 import { Button } from '../../../components/ui/Button';
-import { Badge } from '../../../components/ui/Badge/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import { EntitySelector } from '../../ui/EntitySelector/EntitySelector';
 import type { SelectorOption } from '../../ui/EntitySelector/EntitySelector.types';
 import { apiInstance } from '../../../services/clients/apiClient';

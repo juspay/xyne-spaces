@@ -5,7 +5,7 @@ import { queries } from '../../../zero/queries';
 import { mutators } from '../../../zero/mutators';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { Button } from '../../../components/ui/Button';
-import { Badge } from '../../../components/ui/Badge/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import { Switch } from '../../../components/ui/Switch';
 import { EntitySelector } from '../../ui/EntitySelector/EntitySelector';
 import type { SelectorOption } from '../../ui/EntitySelector/EntitySelector.types';

@@ -1,5 +1,5 @@
 import { ReactElement, useEffect, useRef, useState } from 'react';
-import Badge from '../../ui/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import { cn } from '../../../utils/classNames';
 
 export interface DatePillProps {

@@ -13,7 +13,7 @@ import {
   formatIncomingReferenceLabel,
   formatReferenceLabel,
 } from '../../hooks/useTicketReferences';
-import { Badge } from '../../components/ui/Badge/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import { Button } from '@/components/ui/Button';
 
 interface DuplicateTicketsBannerProps {

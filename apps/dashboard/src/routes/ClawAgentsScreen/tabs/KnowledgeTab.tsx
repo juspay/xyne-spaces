@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { toast } from '@/utils/toast';
 import { Loader2, Search } from 'lucide-react';
 import { cn } from '@/utils/classNames';
-import { Badge } from '@/components/ui/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { SegmentedToggle } from '@/components/ui/SegmentedToggle';
