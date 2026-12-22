@@ -8,6 +8,7 @@ import { Button } from '../../ui/Button';
 import { EditorToolbar } from '../../ui/EditorToolbar/EditorToolbar';
 import { renderCallInvitationHtml } from '@xyne/shared';
 import { isValidDate } from './dateTime';
+import Input from '../../ui/Input/Input';
 
 export interface InvitationPreviewData {
   title: string;
@@ -339,7 +340,8 @@ const LabeledInput: React.FC<{
     <span className='text-[10px] tracking-[0.14em] uppercase text-muted-foreground/80'>
       {label}
     </span>
-    <input
+    <Input
+      size='default'
       type='text'
       inputMode={inputMode}
       value={value}
@@ -347,7 +349,6 @@ const LabeledInput: React.FC<{
       placeholder={placeholder}
       data-track-category='CALLS'
       data-track-name='edit-invitation-field'
-      className='h-8 px-2.5 text-[13px] border border-border rounded-md bg-background focus:outline-hidden focus:ring-1 focus:ring-foreground/40'
     />
   </label>
 );

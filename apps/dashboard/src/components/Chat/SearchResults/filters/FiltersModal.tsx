@@ -39,6 +39,7 @@ import {
   describeDateBounds,
   type DateMode,
 } from './DateModeDialog';
+import Input from '@/components/ui/Input/Input';
 
 /**
  * "Filter by" — every filter that isn't a standalone bar chip, in one flat modal.
@@ -233,7 +234,8 @@ export function FiltersModal({
         );
       case 'text':
         return (
-          <input
+          <Input
+            size='lg'
             id={`filter-${entry.id}`}
             value={textDrafts[entry.id] ?? list.join(', ')}
             onChange={e => setTextDrafts(prev => ({ ...prev, [entry.id]: e.target.value }))}
@@ -245,7 +247,6 @@ export function FiltersModal({
               }
             }}
             placeholder={control.placeholder}
-            className={FIELD_BOX}
             data-track-category='SEARCH_FILTERS'
             data-track-name={`${entry.id.toUpperCase()}_INPUT`}
           />

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { cn } from '../../../utils/classNames';
 import { Button } from '@/components/ui/Button';
+import Input from '@/components/ui/Input/Input';
 
 export interface DateTimePickerProps {
   value: Date | null;
@@ -251,7 +252,8 @@ export const DateTimePicker: React.FC<DateTimePickerProps> = ({
               >
                 Hrs
               </label>
-              <input
+              <Input
+                size='xl'
                 id='time-hours'
                 type='text'
                 inputMode='numeric'
@@ -268,10 +270,8 @@ export const DateTimePicker: React.FC<DateTimePickerProps> = ({
                   }
                   updateDateTime(value || new Date(), finalHour, minute, period);
                 }}
-                className={cn(
-                  'w-full border rounded-md py-2 text-center text-sm font-medium focus:ring-1 focus:ring-black outline-hidden transition-colors',
-                  isPast ? 'border-red-300 bg-red-50 text-red-900' : 'border-border bg-background',
-                )}
+                aria-invalid={isPast || undefined}
+                className='text-center font-medium'
                 maxLength={2}
               />
             </div>
@@ -282,7 +282,8 @@ export const DateTimePicker: React.FC<DateTimePickerProps> = ({
               >
                 Min
               </label>
-              <input
+              <Input
+                size='xl'
                 id='time-minutes'
                 type='text'
                 inputMode='numeric'
@@ -293,10 +294,8 @@ export const DateTimePicker: React.FC<DateTimePickerProps> = ({
                   setMinute(finalMinute);
                   updateDateTime(value || new Date(), hour, finalMinute, period);
                 }}
-                className={cn(
-                  'w-full border rounded-md py-2 text-center text-sm font-medium focus:ring-1 focus:ring-black outline-hidden transition-colors',
-                  isPast ? 'border-red-300 bg-red-50 text-red-900' : 'border-border bg-background',
-                )}
+                aria-invalid={isPast || undefined}
+                className='text-center font-medium'
                 maxLength={2}
               />
             </div>

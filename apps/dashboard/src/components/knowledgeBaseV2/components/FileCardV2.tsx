@@ -9,6 +9,7 @@ import { useInlineEdit } from './useInlineEdit';
 import { XyneAIStar } from '../../icons/xyne-ai';
 import { FileFailedBadgeV2 } from './FileFailedBadgeV2';
 import { Button } from '@/components/ui/Button';
+import Input from '@/components/ui/Input/Input';
 
 interface FileCardV2Props {
   file: CollectionChild;
@@ -43,7 +44,8 @@ const InlineName: React.FC<InlineNameProps> = ({ initial, onCommit, onCancel, cl
     onCancel,
   });
   return (
-    <input
+    <Input
+      size='xs'
       ref={inputRef}
       value={value}
       onChange={e => setValue(e.target.value)}
@@ -53,10 +55,7 @@ const InlineName: React.FC<InlineNameProps> = ({ initial, onCommit, onCancel, cl
       aria-label='Rename'
       data-track-category='knowledge-base'
       data-track-name='rename-card-inline'
-      className={cn(
-        'h-6 w-full min-w-0 rounded-md border border-border bg-background px-1.5 text-[13.5px] font-medium text-foreground focus:border-ring focus:outline-hidden focus:ring-1 focus:ring-ring',
-        className,
-      )}
+      className={className}
     />
   );
 };

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/Button';
+import Input from '../../ui/Input/Input';
 
 interface NameDialogV2Props {
   open: boolean;
@@ -79,13 +80,14 @@ export const NameDialogV2: React.FC<NameDialogV2Props> = ({
           className='mt-4'
         >
           <label className='block text-sm font-medium text-foreground'>{label}</label>
-          <input
+          <Input
+            size='xl'
             ref={inputRef}
             type='text'
             value={name}
             onChange={e => setName(e.target.value)}
             placeholder={placeholder}
-            className='mt-1 block w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-hidden focus:ring-1 focus:ring-ring'
+            className='mt-1'
             disabled={submitting}
             data-track-category='knowledge-base'
             data-track-name='name-dialog-input'

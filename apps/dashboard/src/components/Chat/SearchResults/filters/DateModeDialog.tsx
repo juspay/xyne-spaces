@@ -5,11 +5,10 @@
 import { ReactElement, useState } from 'react';
 import { X } from 'lucide-react';
 import { Button } from '../../../ui/Button';
-import { cn } from '../../../../utils/classNames';
-import { FIELD_BOX } from './styles';
 import { Dialog } from '../../../ui/Dialog';
 import { Calendar } from '../../../ui/Calendar';
 import { type SearchResultsFilters } from '../../../../hooks/useSearchResultsScreen';
+import Input from '@/components/ui/Input/Input';
 
 // Keywords `parseSearchFilters` already understands, so a preset here and a typed
 // `range:last 7 days` mean exactly the same thing to the backend.
@@ -99,7 +98,8 @@ export function DateModeDialog({
   ): ReactElement => (
     <div className={isRange ? 'flex-1' : ''}>
       {isRange && <span className='block pb-1 text-xs text-muted-foreground'>{label}</span>}
-      <input
+      <Input
+        size='lg'
         autoFocus={autoFocus}
         value={value}
         onChange={e => setValue(e.target.value)}
@@ -111,7 +111,6 @@ export function DateModeDialog({
         }}
         placeholder='E.g. 2026-08-25'
         aria-label={isRange ? label : title}
-        className={cn(FIELD_BOX, 'focus:border-primary')}
         data-track-category='SEARCH_FILTERS'
         data-track-name='DATE_MODE_INPUT'
       />

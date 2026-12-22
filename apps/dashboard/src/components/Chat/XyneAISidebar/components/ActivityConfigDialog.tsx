@@ -2,6 +2,7 @@
 import { ReactElement, useState, useCallback, useEffect } from 'react';
 import { X, AlertTriangle, Pencil } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
+import Input from '../../../ui/Input/Input';
 
 interface ActivityConfigDialogProps {
   isOpen: boolean;
@@ -167,13 +168,13 @@ export const ActivityConfigDialog = ({
                   >
                     New Display Name
                   </label>
-                  <input
+                  <Input
+                    size='xl'
                     type='text'
                     id='newName'
                     value={newEventName}
                     onChange={e => setNewEventName(e.target.value)}
                     placeholder='Enter display name'
-                    className='w-full px-3 py-2 bg-background border border-border rounded-lg text-sm text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-2 focus:ring-ring/20 focus:border-ring transition-all'
                   />
                 </div>
 
@@ -184,13 +185,13 @@ export const ActivityConfigDialog = ({
                   >
                     New Display Category
                   </label>
-                  <input
+                  <Input
+                    size='xl'
                     type='text'
                     id='newCategory'
                     value={newEventCategory}
                     onChange={e => setNewEventCategory(e.target.value)}
                     placeholder='Enter display category'
-                    className='w-full px-3 py-2 bg-background border border-border rounded-lg text-sm text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-2 focus:ring-ring/20 focus:border-ring transition-all'
                   />
                 </div>
               </div>

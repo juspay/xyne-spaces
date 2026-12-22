@@ -6,6 +6,7 @@ import { Popover } from '../ui/Popover/Popover';
 import { useTagEditor, useEntityTags } from '../../hooks/useSourceTags';
 import type { TagGroup } from '../../api/tagsApi';
 import { Button } from '@/components/ui/Button';
+import Input from '../ui/Input/Input';
 
 const safeColor = (c?: string): string => (c && /^#[0-9a-fA-F]{6}$/.test(c) ? c : '#6b7280');
 
@@ -240,7 +241,8 @@ export const TagEditorContent = ({
 
                         {opts?.isNewTagAllowed && (
                           <div className='px-2 pt-1 pb-1.5 border-t border-border mt-1'>
-                            <input
+                            <Input
+                              size='sm'
                               autoFocus
                               type='text'
                               placeholder='custom-tag'
@@ -267,7 +269,7 @@ export const TagEditorContent = ({
                                 }
                                 if (e.key === 'Escape') setOpenDropdown(null);
                               }}
-                              className='w-full text-xs bg-background border border-border rounded px-2 py-1 focus:outline-hidden focus:ring-1 focus:ring-desk-accent font-mono'
+                              className='font-mono'
                             />
                             <p className='text-[10px] text-muted-foreground mt-1'>Enter to add</p>
                           </div>

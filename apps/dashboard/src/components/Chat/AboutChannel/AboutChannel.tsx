@@ -21,6 +21,7 @@ import { channelService } from '../../../services/Chat/channelService';
 import { toast } from '@/utils/toast';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useRouteContext } from '../../../hooks/useRouteContext';
+import Input from '../../ui/Input/Input';
 
 export interface AboutChannelProps {
   channel: Channel;
@@ -247,13 +248,14 @@ const AboutChannel = ({
               </div>
               {isEditingName ? (
                 <div>
-                  <input
+                  <Input
+                    size='xl'
                     ref={nameInputRef}
                     type='text'
                     value={editName}
                     onChange={handleNameChange}
                     onKeyDown={handleNameKeyDown}
-                    className='w-full mt-1 p-2 text-sm border border-border rounded-[8px] bg-background text-foreground focus:outline-hidden focus:ring-1 focus:ring-primary focus:border-transparent'
+                    className='mt-1'
                     placeholder='channel-name'
                     data-testid='channel-rename-input'
                     maxLength={80}

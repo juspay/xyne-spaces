@@ -29,6 +29,7 @@ import { useMountedStylesheet } from '../../hooks/useMountedStylesheet';
 import { useFileSearchContext } from './search';
 import { MIN_QUERY_LENGTH } from './search';
 import { Button } from '@/components/ui/Button';
+import Input from '../ui/Input/Input';
 
 // Worker is copied to /pdfjs/pdf.worker.min.js by vite-plugin-static-copy
 // (see dashboard/vite.config.ts). Assigned at module import and re-asserted
@@ -507,7 +508,8 @@ export const PdfViewer: React.FC<BaseViewerProps> = ({
             {/* Page display */}
             <div className='flex items-center gap-2'>
               <span className='text-sm text-muted-foreground dark:text-muted-foreground'>Page</span>
-              <input
+              <Input
+                size='default'
                 type='text'
                 inputMode='numeric'
                 value={pageInput}
@@ -532,7 +534,7 @@ export const PdfViewer: React.FC<BaseViewerProps> = ({
                 disabled={numPages === 0}
                 data-track-category='FileViewer'
                 data-track-name='SELECT_PDF_PAGE_INPUT'
-                className='w-16 px-2 py-1 text-sm text-center bg-background dark:bg-gray-600 border border-input dark:border-gray-500 rounded text-foreground dark:text-gray-200 focus:outline-hidden focus:border-muted-foreground dark:focus:border-muted-foreground'
+                className='w-16 text-center'
               />
               <span className='text-sm text-muted-foreground dark:text-muted-foreground'>
                 of {numPages || '—'}

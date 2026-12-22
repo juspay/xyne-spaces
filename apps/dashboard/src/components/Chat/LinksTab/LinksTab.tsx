@@ -16,6 +16,7 @@ import { useAuthContextValues } from '../../../hooks/useAuth';
 import { isElectronApp } from '../../../utils/electronApp';
 import { openLink, getLinkOpenExternalDefault } from '../../../utils/openLink';
 import { Button } from '@/components/ui/Button';
+import Input from '../../ui/Input/Input';
 
 interface LinksTabProps {
   channelId: string;
@@ -267,7 +268,8 @@ const LinksTab: React.FC<LinksTabProps> = ({ channelId }) => {
                 >
                   URL <span className='text-red-500'>*</span>
                 </label>
-                <input
+                <Input
+                  size='xl'
                   id='link-url'
                   type='url'
                   value={formData.url}
@@ -275,7 +277,6 @@ const LinksTab: React.FC<LinksTabProps> = ({ channelId }) => {
                   placeholder='https://example.com'
                   required
                   disabled={!!linkToEdit}
-                  className='w-full px-3 py-2 bg-background border border-border rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm text-foreground disabled:bg-muted disabled:cursor-not-allowed'
                   data-track-category='CHANNEL_LINKS'
                   data-track-name='EditLinkUrl'
                   data-track-metadata={JSON.stringify({
@@ -296,14 +297,14 @@ const LinksTab: React.FC<LinksTabProps> = ({ channelId }) => {
                 >
                   Title <span className='text-red-500'>*</span>
                 </label>
-                <input
+                <Input
+                  size='xl'
                   id='link-title'
                   type='text'
                   value={formData.title}
                   onChange={e => setFormData({ ...formData, title: e.target.value })}
                   placeholder='Link title'
                   required
-                  className='w-full px-3 py-2 bg-background border border-border rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm text-foreground'
                   data-track-category='CHANNEL_LINKS'
                   data-track-name='EditLinkTitle'
                   data-track-metadata={JSON.stringify({

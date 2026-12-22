@@ -9,6 +9,7 @@ import { XyneAIStar } from '../../icons/xyne-ai';
 import { CollectionStatusBadgeV2 } from './CollectionStatusBadgeV2';
 import { FileFailedBadgeV2 } from './FileFailedBadgeV2';
 import { Button } from '@/components/ui/Button';
+import Input from '../../ui/Input/Input';
 
 export interface ColumnDef {
   key: string;
@@ -62,7 +63,8 @@ const InlineNameCell: React.FC<{
     onCancel,
   });
   return (
-    <input
+    <Input
+      size='xs'
       ref={inputRef}
       value={value}
       onChange={e => setValue(e.target.value)}
@@ -72,7 +74,6 @@ const InlineNameCell: React.FC<{
       aria-label='Rename'
       data-track-category='knowledge-base'
       data-track-name='rename-entry-inline'
-      className='h-6 w-full min-w-0 rounded-md border border-border bg-background px-1.5 text-[13.5px] font-medium text-foreground focus:border-ring focus:outline-hidden focus:ring-1 focus:ring-ring'
     />
   );
 };

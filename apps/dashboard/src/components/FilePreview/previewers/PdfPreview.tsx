@@ -44,6 +44,7 @@ import { createPdfFinder, PDF_CURRENT, PDF_MATCHES, type PdfFinder } from './pdf
 import { openPdf, type PdfSource } from './pdf/pdfjs';
 import { PdfThumbnails } from './pdf/PdfThumbnails';
 import { Button } from '@/components/ui/Button';
+import Input from '@/components/ui/Input/Input';
 
 /**
  * The pages as cards on the pane, and find's marks as tints: the text layer lies over
@@ -117,7 +118,8 @@ function PasswordPrompt(props: {
           This PDF is password protected
         </h3>
         <p className='mt-1 text-[13px] text-muted-foreground'>Enter its password to open it.</p>
-        <input
+        <Input
+          size='lg'
           ref={inputRef}
           type='password'
           value={password}
@@ -127,12 +129,7 @@ function PasswordPrompt(props: {
           data-track-category='FilePreview'
           data-track-name='PdfPasswordTyped'
           aria-invalid={props.wrong}
-          className={cn(
-            'mt-4 h-9 w-full rounded-lg border bg-background px-3 text-[13px] text-foreground outline-hidden placeholder:text-muted-foreground focus:ring-1',
-            props.wrong
-              ? 'border-destructive focus:ring-destructive'
-              : 'border-border focus:ring-ring',
-          )}
+          className='mt-4'
         />
         {props.wrong && (
           <p role='alert' className='mt-2 text-xs text-destructive'>

@@ -6,6 +6,7 @@ import { type PulseItem, type PulseMerchant } from '../../../utils/parsePulseMar
 import { SearchUser } from '../SearchUser/SearchUser';
 import { useUsers } from '../../../hooks/useUsers';
 import type { User } from '@xyne/shared';
+import Input from '../Input/Input';
 
 export type { PulseItem };
 
@@ -316,14 +317,14 @@ export const PulseCreateActionableModal: React.FC<PulseCreateActionableModalProp
             >
               Title <span className='text-destructive'>*</span>
             </label>
-            <input
+            <Input
+              size='xl'
               id='pulse-title'
               type='text'
               value={title}
               onChange={e => setTitle(e.target.value)}
               disabled={submitting}
               required
-              className='border border-border rounded-lg px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent transition disabled:opacity-60'
               placeholder='Actionable title'
             />
           </div>

@@ -11,6 +11,7 @@ import { useTheme } from '../../../hooks/useTheme';
 import { OverlayPortal } from '../OverlayPortal';
 import { EmojiPickerPreview } from '../../EmojiPickerPreview/EmojiPickerPreview';
 import { Button } from '@/components/ui/Button';
+import Input from '../Input/Input';
 
 type AddCustomEmojiModalProps = {
   open: boolean;
@@ -125,11 +126,11 @@ export const AddCustomEmojiModal: React.FC<AddCustomEmojiModalProps> = ({
           {/* Name */}
           <div className='space-y-2'>
             <p className='font-medium'>2. Give it a name</p>
-            <input
+            <Input
+              size='xl'
               value={name}
               onChange={e => setName(e.target.value)}
               placeholder=':party_parrot:'
-              className='w-full bg-background rounded border px-3 py-2 outline-hidden focus:border-ring'
             />
             <p className='text-xs text-muted-foreground'>Letters, numbers, and underscores only</p>
           </div>

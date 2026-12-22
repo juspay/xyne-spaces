@@ -4,6 +4,7 @@ import { MultipleCrossCancelDefault } from '@xyne/icons';
 import Dialog from '../Dialog';
 import Button from '../Button';
 import type { LinkDialogProps, LinkDialogState } from './EditorToolbar.types';
+import Input from '../Input/Input';
 
 export const useLinkDialog = (editor: Editor | null): LinkDialogState => {
   const [linkUrl, setLinkUrl] = useState('');
@@ -136,24 +137,24 @@ export const LinkDialog: React.FC<LinkDialogProps> = ({
       </div>
 
       <div>
-        <input
+        <Input
+          size='xl'
           type='text'
           value={linkText}
           onChange={e => setLinkText(e.target.value)}
           placeholder='Link text'
           autoFocus // eslint-disable-line jsx-a11y/no-autofocus
-          className='w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-2 focus:ring-ring'
         />
       </div>
 
       <div>
-        <input
+        <Input
+          size='xl'
           type='url'
           value={linkUrl}
           onChange={e => setLinkUrl(e.target.value)}
           onKeyDown={e => e.key === 'Enter' && applyLink()}
           placeholder='https://example.com'
-          className='w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-2 focus:ring-ring'
         />
       </div>
 

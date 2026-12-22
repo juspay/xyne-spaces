@@ -6,6 +6,7 @@ import { usePlatform } from '../../../../hooks/usePlatform';
 import { useConfirmDialog } from '../../../../hooks/useConfirmDialog';
 import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { Button } from '@/components/ui/Button';
+import Input from '../../../ui/Input/Input';
 
 interface Skill {
   name: string;
@@ -437,12 +438,13 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps): ReactEle
                 >
                   Name
                 </label>
-                <input
+                <Input
+                  size='xl'
                   id='preview-skill-name'
                   type='text'
                   value={previewingSkill.name}
                   readOnly
-                  className='w-full px-3 py-2 border border-border rounded-lg text-sm bg-muted text-muted-foreground cursor-default'
+                  className='cursor-default bg-muted text-muted-foreground'
                   data-track-category='XyneAI'
                   data-track-name='PreviewSkillName'
                 />
@@ -493,18 +495,15 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps): ReactEle
                 >
                   Name
                 </label>
-                <input
+                <Input
+                  size='xl'
                   id='skill-name'
                   type='text'
                   value={skillName}
                   autoFocus={!isMobile}
                   onChange={e => handleNameChange(e.target.value.slice(0, MAX_NAME_LENGTH))}
                   placeholder='Enter skill name'
-                  className={`w-full bg-background px-3 py-2 border rounded-lg text-sm text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-2 disabled:bg-muted disabled:text-muted-foreground ${
-                    nameError
-                      ? 'border-destructive focus:ring-destructive/20'
-                      : 'border-border focus:ring-ring'
-                  }`}
+                  aria-invalid={nameError ? true : undefined}
                   disabled={isSavingSkill || !!editingSkillName}
                   title={editingSkillName ? 'Skill name cannot be changed after creation' : ''}
                   data-track-category='XyneAI'

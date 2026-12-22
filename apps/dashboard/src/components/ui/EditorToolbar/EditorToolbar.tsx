@@ -21,6 +21,7 @@ import { LinkDialog, useLinkDialog } from './LinkDialog';
 import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { Button } from '@/components/ui/Button';
 import { Toggle } from '@/components/ui/Toggle';
+import Input from '../Input/Input';
 
 export const EditorToolbar: React.FC<EditorToolbarProps> = ({
   editor,
@@ -429,14 +430,14 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
                       </Button>
                     ) : (
                       <div className='space-y-2'>
-                        <input
+                        <Input
+                          size='default'
                           type='url'
                           value={imageUrl}
                           onChange={e => setImageUrl(e.target.value)}
                           onKeyDown={e => e.key === 'Enter' && insertImageFromUrl()}
                           placeholder='https://example.com/image.png'
                           autoFocus // eslint-disable-line jsx-a11y/no-autofocus
-                          className='w-full px-2.5 py-1.5 text-xs border border-input rounded-lg focus:outline-hidden focus:ring-2 focus:ring-ring'
                         />
                         <Button
                           variant='default'
