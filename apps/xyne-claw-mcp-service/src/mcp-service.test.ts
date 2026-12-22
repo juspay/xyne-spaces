@@ -9,6 +9,7 @@ import type { Server } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { SharedState } from "./shared-state.js";
 
 // Spaces rounds are stubbed per test; everything else in the module is real.
 // Servers start directly here: this host has no bubblewrap (child-sandbox.test.ts covers it).
@@ -31,6 +32,7 @@ process.env["DATABASE_URL"] = "postgres://must-not-reach-children";
 
 const { AssertionVerifier, callerKeysFromEnv, parsePublicKeys, SERVICE_ASSERTION_HEADER } = await import("./auth.js");
 const { createMcpServiceApp } = await import("./app.js");
+const { localSharedState } = await import("./shared-state.js");
 const { checkLaunch } = await import("xyne-claw-mcp-common/launch-policy");
 const { bodyHash, MCP_SERVICE_PATHS } = await import("xyne-claw-shared/mcp/protocol");
 const { poolCloseAll, poolStats } = await import("./pool.js");
@@ -67,19 +69,22 @@ let server: Server;
 let baseUrl = "";
 let client: ReturnType<typeof createMcpServiceClient>;
 const mcpExecutor = () => client;
+/** What this pod shares with others: a pod of its own, unless a test says otherwise. */
+const shared = { ...localSharedState(), onClose: vi.fn<SharedState["onClose"]>() };
 
 beforeAll(async () => {
   const verifier = new AssertionVerifier(
     new Map([
       ["xyne-claw-data-plane", parsePublicKeys(JSON.stringify({ "dp-1": ENC_PUBLIC_PEM }))],
     ]),
+    (id, ttlMs) => shared.claimOnce(id, ttlMs),
   );
   // The fixture servers are not installed servers; everything else goes through the real policy.
   const allowFixture = (spec: Parameters<typeof checkLaunch>[0], policy: Parameters<typeof checkLaunch>[1]) =>
     spec.transport === "stdio" && spec.cmd === process.execPath && path.dirname(spec.args[0] ?? "") === path.dirname(FIXTURE)
       ? null
       : checkLaunch(spec, policy);
-  server = createMcpServiceApp(verifier, undefined, allowFixture).listen(0);
+  server = createMcpServiceApp(verifier, undefined, allowFixture, shared).listen(0);
   await new Promise<void>((resolve) => server.once("listening", () => resolve()));
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   client = createMcpServiceClient({
@@ -220,6 +225,36 @@ describe("xyne-claw-mcp service", () => {
     const good = assertion({ htu: p, bh: bodyHash(body) });
     expect(await rawPost(p, body, { [SERVICE_ASSERTION_HEADER]: good })).toBe(200);
     expect(await rawPost(p, body, { [SERVICE_ASSERTION_HEADER]: good })).toBe(401);
+  });
+
+  it("answers 503 when it can't tell whether an assertion was used", async () => {
+    const claim = vi.spyOn(shared, "claimOnce").mockResolvedValueOnce("unavailable");
+    const p = MCP_SERVICE_PATHS.restart;
+    const body = JSON.stringify({ serverType: "none" });
+    expect(await rawPost(p, body, { [SERVICE_ASSERTION_HEADER]: assertion({ htu: p, bh: bodyHash(body) }) })).toBe(503);
+    claim.mockRestore();
+  });
+
+  it("tells the other pods what it closes, and closes what they announce", async () => {
+    const executor = mcpExecutor();
+    const announce = vi.spyOn(shared, "announceClose");
+    const pid = async () => text(await executor.callTool(req("u20:echo", "t")))["pid"];
+    const first = await pid();
+    await executor.evict({ scopedKeys: ["u21:echo"], prefixes: ["p:"] });
+    expect(announce).toHaveBeenLastCalledWith({ evict: { scopedKeys: ["u21:echo"], prefixes: ["p:"] } });
+    expect(await pid()).toBe(first);
+
+    const close = shared.onClose.mock.calls[0]![0];
+    await close({ evict: { scopedKeys: ["u20:echo"], prefixes: [] } });
+    const second = await pid();
+    expect(second).not.toBe(first);
+    await close({ restart: { serverType: "echo" } });
+    expect(await pid()).not.toBe(second);
+
+    announce.mockRejectedValueOnce(new Error("down"));
+    const body = JSON.stringify({ scopedKeys: ["u20:echo"] });
+    expect(await rawPost(MCP_SERVICE_PATHS.evict, body, { [SERVICE_ASSERTION_HEADER]: assertion({ htu: MCP_SERVICE_PATHS.evict, bh: bodyHash(body) }) })).toBe(503);
+    announce.mockRestore();
   });
 
   it("refuses launches outside the allowlist, even when correctly signed", async () => {

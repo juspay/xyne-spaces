@@ -24,6 +24,7 @@ import {
   poolRestart,
   poolStats,
 } from "./pool.js";
+import { localSharedState, type CloseMessage, type SharedState } from "./shared-state.js";
 import { shapeCallResult, ToolResultError, withExtraCitations } from "xyne-claw-shared/mcp/shape";
 import { callBitbucketThrottled } from "./bitbucket-throttle.js";
 import { buildConnectorLaunch, connectorCredentials, type ConnectorSpec, type HttpTemplate } from "xyne-claw-shared/mcp/connectors/launch";
@@ -221,11 +222,17 @@ async function launchRefused(res: Response, req: Request, target: SessionTarget,
   return true;
 }
 
+const closeSessions = (message: CloseMessage): Promise<number> =>
+  "evict" in message ? poolEvict(message.evict) : poolRestart(message.restart.serverType);
+
 export function createMcpServiceApp(
   verifier: AssertionVerifier,
   policy: LaunchPolicy = policyFromEnv(),
   check: LaunchCheck = checkLaunch,
+  shared: Pick<SharedState, "announceClose" | "onClose"> = localSharedState(),
 ): express.Express {
+  shared.onClose(closeSessions);
+
   const app = express();
   app.disable("x-powered-by");
 
@@ -243,12 +250,22 @@ export function createMcpServiceApp(
     }),
   );
 
-  app.use((req: Request, res: Response, next: NextFunction) => {
-    const result = verifier.verify(req.headers[SERVICE_ASSERTION_HEADER], {
-      method: req.method,
-      path: req.path,
-      body: (req as RawRequest).rawBody ?? Buffer.alloc(0),
-    });
+  app.use(async (req: Request, res: Response, next: NextFunction) => {
+    const result = await verifier
+      .verify(req.headers[SERVICE_ASSERTION_HEADER], {
+        method: req.method,
+        path: req.path,
+        body: (req as RawRequest).rawBody ?? Buffer.alloc(0),
+      })
+      .catch((err: unknown) => {
+        next(err);
+        return null;
+      });
+    if (!result) return;
+    if (result === "unavailable") {
+      send(res, 503, { ok: false, code: "unavailable", error: "Service authentication unavailable" });
+      return;
+    }
     if (typeof result === "string") {
       log.warn(`[mcp-service] rejected ${req.method} ${req.path} (${result})`);
       send(res, 401, { ok: false, code: "unauthorized", error: "Unauthorized" });
@@ -377,17 +394,29 @@ export function createMcpServiceApp(
     }
   });
 
+  /** Here first, then on the other pods. `closed` counts this pod's own. */
+  const closeEverywhere = async (res: Response, message: CloseMessage): Promise<void> => {
+    const closed = await closeSessions(message);
+    try {
+      await shared.announceClose(message);
+    } catch (err) {
+      log.error(`[mcp-service] other pods not told to close sessions: ${errMsg(err)}`);
+      return send(res, 503, { ok: false, code: "unavailable", error: "sessions closed on one pod only" });
+    }
+    send(res, 200, { ok: true, result: { closed } });
+  };
+
   app.post(MCP_SERVICE_PATHS.evict, async (req, res) => {
     const body = req.body as EvictRequest;
     const scopedKeys = Array.isArray(body.scopedKeys) ? body.scopedKeys.filter((k): k is string => typeof k === "string" && !!k) : [];
     const prefixes = Array.isArray(body.prefixes) ? body.prefixes.filter((k): k is string => typeof k === "string" && !!k) : [];
-    send(res, 200, { ok: true, result: { closed: await poolEvict({ scopedKeys, prefixes }) } });
+    await closeEverywhere(res, { evict: { scopedKeys, prefixes } });
   });
 
   app.post(MCP_SERVICE_PATHS.restart, async (req, res) => {
     const body = req.body as RestartRequest;
     const serverType = typeof body.serverType === "string" && body.serverType ? body.serverType : undefined;
-    send(res, 200, { ok: true, result: { closed: await poolRestart(serverType) } });
+    await closeEverywhere(res, { restart: serverType ? { serverType } : {} });
   });
 
   return app;
