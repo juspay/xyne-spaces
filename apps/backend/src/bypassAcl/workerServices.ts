@@ -73,7 +73,6 @@ import { isCallProviderSourceType } from '@/services/telephony/callProviderIds';
 import { userActivityStatusService } from '@/services/userActivityStatusService';
 import { pickSamTranscriptFields } from '@/services/vespaSamTranscriptTransformer';
 import { getTicketBotActorId, getUsersToNotifyForTicket, calculateDaysOverdueMidnight, OPEN_STATUSES, type TicketWithStageInfo } from '@/utils/etaNotificationUtils';
-import { isScheduleDue, type MonthlyMode } from '@/utils/cronUtils';
 import { logger } from '@/utils/logger';
 import { fileSchema, samTranscriptSchema, SubApp, type InsertDocument, type VespaSchema } from '@/vespa/src/types';
 import { TicketsSideEffectHandler } from '@/zero/side-effects/tables/tickets-handler';
@@ -1330,7 +1329,6 @@ async function processDelayedMessageJob(
   type Preflight =
     | { kind: 'missing' }
     | { kind: 'terminal'; status: string }
-    | { kind: 'not_due'; scheduledFor: number }
     | { kind: 'delivery_blocked'; failureReason: string; log: string; channelId: string; senderId: string }
     | {
         kind: 'ready';
@@ -1355,13 +1353,6 @@ async function processDelayedMessageJob(
   if (preflight.kind === 'terminal') {
     logger.info(
       `[DelayedMessageWorker] delayedMessageId=${delayedMessageId} already ${preflight.status}, skipping`
-    );
-    return;
-  }
-
-  if (preflight.kind === 'not_due') {
-    logger.warn(
-      `[DelayedMessageWorker] delayedMessageId=${delayedMessageId} is scheduled for ${new Date(preflight.scheduledFor).toISOString()}, which has not come, skipping`
     );
     return;
   }
@@ -2191,9 +2182,6 @@ export function sweepRunLogsInEachWorkspace(cutoff: Date): Promise<number[]> {
 
 // ========== scheduledMessageWorker ==========
 
-/** A run is accepted up to a minute before its scheduled time and up to an hour after it (a worker catching up). */
-const SCHEDULED_MESSAGE_RUN_WINDOW = { earlyMs: 60_000, lateMs: 60 * 60_000 };
-
 async function processScheduledMessageJob(data: ScheduledMessageJobData, jobId: Bull.JobId): Promise<void> {
   const { messageId } = data;
   logger.info(`[SCHEDULED-MESSAGE-WORKER] Processing job ${jobId} — message ${messageId}`);
@@ -2206,24 +2194,6 @@ async function processScheduledMessageJob(data: ScheduledMessageJobData, jobId: 
   if (!scheduledMessage || !scheduledMessage.isActive) {
     logger.info(
       `[SCHEDULED-MESSAGE-WORKER] Message ${messageId} inactive or not found — skipping`,
-    );
-    return;
-  }
-
-  // The row's own schedule says when it posts. A run away from every scheduled time is skipped.
-  const due = isScheduleDue(
-    {
-      scheduledTime: scheduledMessage.scheduledTime,
-      daysOfWeek: scheduledMessage.daysOfWeek,
-      monthlyMode: scheduledMessage.monthlyMode as MonthlyMode | null,
-      monthlyValue: scheduledMessage.monthlyValue,
-    },
-    new Date(),
-    SCHEDULED_MESSAGE_RUN_WINDOW,
-  );
-  if (!due) {
-    logger.warn(
-      `[SCHEDULED-MESSAGE-WORKER] Message ${messageId} is not scheduled for this time (${scheduledMessage.daysOfWeek} ${scheduledMessage.scheduledTime} UTC) — skipping`,
     );
     return;
   }

@@ -49,36 +49,18 @@ import { reassignTicketAwayFrom } from '@/utils/ticketReassignment';
  * live in a closure inside the queue file named in its JSDoc.
  */
 
-/** How far ahead of the worker's clock a pause's end may be and still be acted on: timer and clock drift. */
-const REACTIVATION_EARLY_TOLERANCE_MS = 60_000;
-
 /**
  * Moved from queues/assignmentReactivationQueue.ts. Assignment reactivation: make one user
  * available for assignment again, in their workspace (the job has no ambient tenant context).
- * Resolves false when the user's pause has not ended and nothing was changed.
  */
-export function setUserAvailableForAssignmentInWorkspace(userId: string, workspaceId: string): Promise<boolean> {
+export function setUserAvailableForAssignmentInWorkspace(userId: string, workspaceId: string): Promise<void> {
   return asService(
     ['UserAssignmentState', 'User'],
     'assignment reactivation: make one user available for assignment again, in their workspace',
     'assignment-reactivation-queue',
     workspaceId,
     async () => {
-      // The pause ends at the time on the user's presence row. No time there, or one that has not come
-      // (the pause was ended or extended since this job was scheduled), leaves the user as they are.
-      const presence = await db.userPresence.findUnique({
-        where: { userId },
-        select: { assignmentUnavailableUntil: true },
-      });
-      const unavailableUntil = presence?.assignmentUnavailableUntil ?? null;
-      if (!unavailableUntil || unavailableUntil.getTime() > Date.now() + REACTIVATION_EARLY_TOLERANCE_MS) {
-        logger.warn(
-          `[ASSIGNMENT-REACTIVATION] User ${userId} is not due to become available (unavailable until ${unavailableUntil?.toISOString() ?? 'not set'}); skipping`,
-        );
-        return false;
-      }
       await userAssignmentStateService.setAvailableForAssignment(userId);
-      return true;
     },
   );
 }
