@@ -12,6 +12,7 @@ vi.mock("../src/service-assertion.js", () => ({
 
 const { acquireSessionLock, refreshSessionLock, SessionLockedError, SessionLockRefusedError } = await import("../src/session-lock.js");
 const { withRunSessionToken } = await import("../src/run-credentials.js");
+const REFUSED = { success: false, error: "Not found" }; // claw-auth's acl/guard.ts
 const reply = (status: number, body: unknown = {}) => new Response(JSON.stringify(body), { status });
 
 beforeEach(() => vi.clearAllMocks());
@@ -26,11 +27,16 @@ describe("session lock client", () => {
   });
 
   it("fails at once, not as a locked session to wait for, when the session isn't the run's", async () => {
-    m.fetch.mockResolvedValue(reply(404));
+    m.fetch.mockResolvedValue(reply(404, REFUSED));
     const err = await acquireSessionLock("conv-2_helper").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SessionLockRefusedError);
     expect(err).not.toBeInstanceOf(SessionLockedError);
     expect(m.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("tries again after a 404 that isn't claw-auth's refusal", async () => {
+    m.fetch.mockResolvedValueOnce(new Response("<h1>no route</h1>", { status: 404 })).mockResolvedValueOnce(reply(200, { acquired: true }));
+    expect(await acquireSessionLock("conv-1_helper")).toBe(true);
   });
 
   it("waits for a lock another pod holds", async () => {

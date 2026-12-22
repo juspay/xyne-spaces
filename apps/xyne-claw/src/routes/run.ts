@@ -3,7 +3,6 @@ import type { SealedJson } from "xyne-claw-shared";
 import { recordChatCompletion, withUsageScope } from "../llm-usage.js";
 import { platformProviderConfig, holdDataPlaneRun, requireRun, withDataPlaneRun } from "../data-plane.js";
 import { SAVED_RESULT_GREP, SAVED_RESULT_READ } from "../saved-result-tools.js";
-import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,8 +50,8 @@ import { parseReplyFormat,
   openPaletteMode,
   openPaletteModeFromTools,
 } from "xyne-claw-shared";
-import { SessionLockedError, SessionLockRefusedError } from "../session-lock.js";
-import { isDelegationHandle } from "../subagent-followup.js";
+import { SessionLockedError } from "../session-lock.js";
+import { runDelegation } from "../subagent-followup.js";
 import { matchesDirectPick } from "../tool-resolution.js";
 import { describeFetchError } from "../run-deadline.js";
 import { SandboxUnavailableError } from "../sandbox-unavailable.js";
@@ -2486,8 +2485,6 @@ async function processBoundTask(
         // it would point at a thread holding none of its messages. `a2a_` marks
         // it machine-initiated the way `app_` marks artifact-app threads: real
         // and openable, but kept out of the chat sidebar.
-        const resumed = isDelegationHandle(followUpId);
-        let calleeFollowUpId = resumed ? followUpId : randomUUID();
 
         // File the callee's trace inside the CALLER's run, so reading the
         // parent's trace already contains the delegated session.
@@ -2562,13 +2559,7 @@ async function processBoundTask(
           });
         };
         try {
-          const result = await runCallee(calleeFollowUpId).catch((err: unknown) => {
-            // The handle is someone else's: nothing ran, so start over in a session of its own.
-            if (!resumed || !(err instanceof SessionLockRefusedError)) throw err;
-            log(`A2A callee ${spec.slug}: session ${calleeFollowUpId} isn't this run's, starting a fresh one`);
-            calleeFollowUpId = randomUUID();
-            return runCallee(calleeFollowUpId);
-          });
+          const { result, handle: calleeFollowUpId } = await runDelegation(followUpId, runCallee);
           if (calleeInnerTools.length > 0) {
             subagentInnerTools.push(...calleeInnerTools.map((toolName) => `${spec.slug}.${toolName}`));
           }

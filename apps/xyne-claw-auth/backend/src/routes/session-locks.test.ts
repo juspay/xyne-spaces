@@ -5,13 +5,20 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Principal } from "../acl/principal.js";
 
-const locks = vi.hoisted(() => new Map<string, string>());
+const { locks, evals } = vi.hoisted(() => ({ locks: new Map<string, string>(), evals: [] as unknown[][] }));
 vi.mock("../redis.js", () => ({
   redisService: {
     getConnection: () => ({
-      set: async (k: string, v: string) => (locks.has(k) ? null : (locks.set(k, v), "OK")),
-      eval: async (script: string, _n: number, k: string, holder: string) => {
-        if (locks.get(k) !== holder) return 0;
+      set: async (k: string, v: string, px: string, ttl: number, nx: string) => {
+        if (px !== "PX" || !(ttl > 0)) throw new Error("a lock must expire");
+        if (nx === "NX" && locks.has(k)) return null;
+        locks.set(k, v);
+        return "OK";
+      },
+      eval: async (script: string, _n: number, k: string, holder: string, ...more: unknown[]) => {
+        evals.push([holder, ...more]);
+        // As the script does: the holder is checked only if it compares them.
+        if (script.includes("redis.call('get', KEYS[1]) == ARGV[1]") && locks.get(k) !== holder) return 0;
         if (script.includes("'del'")) locks.delete(k);
         return 1;
       },
@@ -54,7 +61,10 @@ const OWN = "/lock/conv-one-0001_helper";
 const OTHER = "/lock/conv-two-0002_helper";
 const held = { holder: "pod-1", ttlMs: 90_000 };
 
-beforeEach(() => locks.clear());
+beforeEach(() => {
+  locks.clear();
+  evals.length = 0;
+});
 
 describe("session locks", () => {
   it("lets a run take, extend and free its own session's lock", async () => {
@@ -63,6 +73,24 @@ describe("session locks", () => {
     expect((await call(run, "POST", `${OWN}/refresh`, held)).json).toMatchObject({ refreshed: true });
     expect((await call(run, "DELETE", OWN, held)).json).toMatchObject({ released: true });
     expect(locks.size).toBe(0);
+  });
+
+  it("lets only the holder extend or free a lock, for at most 30 minutes", async () => {
+    await call(run, "POST", OWN, held);
+    const other = { ...held, holder: "pod-2" };
+    expect((await call(run, "POST", `${OWN}/refresh`, other)).json).toMatchObject({ refreshed: false });
+    expect((await call(run, "DELETE", OWN, other)).json).toMatchObject({ released: false });
+    expect(locks.size).toBe(1);
+    evals.length = 0;
+    await call(run, "POST", `${OWN}/refresh`, { ...held, ttlMs: 1e12 });
+    expect(evals).toEqual([["pod-1", String(30 * 60_000)]]);
+  });
+
+  it("refuses a holder that isn't text: a list would pass Redis a TTL of its own", async () => {
+    for (const [method, suffix] of [["POST", ""], ["POST", "/refresh"], ["DELETE", ""]] as const) {
+      expect((await call(run, method, OWN + suffix, { ...held, holder: ["pod-1", "99999999999"] })).status).toBe(400);
+    }
+    expect(evals).toEqual([]);
   });
 
   it("refuses another session's lock, and the runtime without a run", async () => {

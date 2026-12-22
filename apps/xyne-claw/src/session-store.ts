@@ -24,7 +24,7 @@ import { indexObjectName, listRunDirs, packRun, packedRunObjectName, readRun, ru
 import { metric } from "./metrics.js";
 
 import { createLogger } from "./logger.js";
-import { branchSealedSession, hasSealedSession, readSealedLines, SEALED_SESSION_EXT } from "./sealed-session.js";
+import { branchSealedSession, currentTranscript, hasSealedSession, readSealedLines, SEALED_SESSION_EXT } from "./sealed-session.js";
 import { findSealedSessionFiles, resealSessionDir } from "./sealed-transfer.js";
 const log = createLogger("session-store");
 
@@ -348,7 +348,15 @@ async function archiveSessionDirToGcs(
   }
   if (diskFiles.length === 0) return true; // empty session dir, nothing to archive
 
-  if (await gcsUploadSessionFromDisk(conversationId, diskFiles, options.createOnly ? { createOnly: true } : {})) {
+  // The transcript goes first, alone, and the rest only once it is saved. ensureFreshSession takes an
+  // archive newer than the local copy for another pod's: small files saved without the transcript
+  // would make the next turn restore the old transcript over the unsaved one.
+  const transcript = await currentTranscript(dir);
+  const first = diskFiles.filter((f) => f.absPath === transcript);
+  const rest = diskFiles.filter((f) => f.absPath !== transcript);
+  const upload = (files: SessionDiskFile[]): Promise<boolean> =>
+    gcsUploadSessionFromDisk(conversationId, files, options.createOnly ? { createOnly: true } : {});
+  if ((first.length === 0 || (await upload(first))) && (rest.length === 0 || (await upload(rest)))) {
     metric.count("session_archive", { result: "ok", path: "gcs" });
     metric.observe("session_archive_duration_ms", Date.now() - started, {
       result: "ok",

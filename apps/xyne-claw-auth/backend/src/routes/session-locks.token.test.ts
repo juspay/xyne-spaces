@@ -1,5 +1,5 @@
 /**
- * A lock call from a real run token to Redis: the token as start-run.ts mints it, the run gate
+ * A lock call from a real run token to Redis: a token with the claims start-run.ts gives it (start-run.conversation.test.ts), the run gate
  * (requireAgentRun), the guard and the database rules (acl/backstop.ts), none of them stubbed.
  */
 import { randomBytes, randomUUID } from "node:crypto";

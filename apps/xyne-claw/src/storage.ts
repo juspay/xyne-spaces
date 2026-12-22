@@ -129,6 +129,12 @@ function noteIfCredsError(err: unknown): void {
   }
 }
 
+/** A listing came back, so the credentials work: ends a pause that began while it was under way. */
+function noteStorageWorked(): void {
+  storageWorked = true;
+  credentialsDisabledAt = null;
+}
+
 function isMissingFile(err: unknown): boolean {
   return (err as NodeJS.ErrnoException | null)?.code === "ENOENT";
 }
@@ -594,7 +600,7 @@ export async function gcsSessionUpdatedAt(conversationId: string): Promise<numbe
   if (!client) return null;
   try {
     const files = await client.listFiles(sessionPrefix(conversationId));
-    storageWorked = true;
+    noteStorageWorked();
     let newest = 0;
     for (const f of files) {
       const t = f.updated?.getTime() ?? NaN;
@@ -688,7 +694,7 @@ export async function gcsRestoreSessionToDisk(
   const prefix = sessionPrefix(conversationId);
   try {
     const files = await client.listFiles(prefix);
-    storageWorked = true;
+    noteStorageWorked();
     const sessionFiles = files.filter((f) => f.name.slice(prefix.length));
     if (sessionFiles.length === 0) return "missing";
 

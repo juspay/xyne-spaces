@@ -13,6 +13,9 @@
  *   2. a per-handle async lock — two concurrent resumes of the same child
  *      session would interleave appends to one JSONL and corrupt it.
  */
+import { randomUUID } from "node:crypto";
+import { SessionLockRefusedError } from "./session-lock.js";
+
 
 /**
  * A follow-up handle is a single, safe path segment. We mint them as
@@ -27,12 +30,32 @@ export function isValidFollowUpHandle(value: unknown): value is string {
   return typeof value === "string" && SAFE_FOLLOWUP_HANDLE_RE.test(value);
 }
 
-const DELEGATION_HANDLE_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+/** claw-auth's own UUID form (lib/conversation-kind.ts): a handle only one side accepts splits the run's records. */
+const DELEGATION_HANDLE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /** True for a handle an agent-to-agent call returned: always a UUID, the only form claw-auth lets a
  *  callee lock (its acl/policies/runtime.ts ownSession). Anything else starts a fresh session. */
 export function isDelegationHandle(value: unknown): value is string {
   return typeof value === "string" && DELEGATION_HANDLE_RE.test(value);
+}
+
+/**
+ * Run a delegation in the session `followUpId` names, or in a fresh one when it names none or
+ * claw-auth says it is someone else's (nothing ran there). Returns the handle it did run under.
+ */
+export async function runDelegation<T>(
+  followUpId: unknown,
+  run: (handle: string) => Promise<T>,
+): Promise<{ result: T; handle: string }> {
+  if (isDelegationHandle(followUpId)) {
+    try {
+      return { result: await run(followUpId), handle: followUpId };
+    } catch (err) {
+      if (!(err instanceof SessionLockRefusedError)) throw err;
+    }
+  }
+  const handle = randomUUID();
+  return { result: await run(handle), handle };
 }
 
 // Serializes concurrent follow-up resumes on the SAME persisted child session

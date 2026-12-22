@@ -8,12 +8,13 @@ process.env["XYNE_CLAW_DATA_DIR"] = mkdtempSync(path.join(tmpdir(), "claw-restor
 process.env["GCS_BUCKET_NAME"] = "test-bucket";
 process.env["SESSION_RESTORE_RETRY_BACKOFF_MS"] = "0";
 const METADATA_DOWN = "request to http://metadata/computeMetadata/v1/instance failed, reason: ECONNREFUSED";
-const s = vi.hoisted(() => ({ calls: 0, failures: 0, error: "" }));
+const s = vi.hoisted(() => ({ calls: 0, failures: 0, error: "", gate: undefined as Promise<void> | undefined }));
 vi.mock("@xyne/storage", async (original) => ({
   ...(await original<object>()),
   createStorageService: () => ({
     listFiles: async () => {
       s.calls++;
+      if (s.gate) return s.gate.then(() => []);
       if (s.failures-- > 0) throw new Error(s.error);
       return [];
     },
@@ -45,6 +46,21 @@ describe("restoring a session", () => {
     expect(await open()).toBe("SessionRestoreFailedError");
     expect(s.calls).toBe(3);
     expect(await open()).toBe("fresh-start");
+  });
+
+  it("ends a pause as soon as a listing under way comes back", async () => {
+    const { gcsSessionUpdatedAt, gcsDirectConfigured } = await import("../src/storage.js");
+    failNext(0, "");
+    let answer!: () => void;
+    s.gate = new Promise<void>((r) => (answer = r));
+    const slow = gcsSessionUpdatedAt("conv-slow");
+    s.gate = undefined;
+    failNext(3, METADATA_DOWN);
+    await open();
+    expect(gcsDirectConfigured()).toBe(false);
+    answer();
+    expect(await slow).toBe(0);
+    expect(gcsDirectConfigured()).toBe(true);
   });
 
   it("stops asking when the credentials never worked", async () => {

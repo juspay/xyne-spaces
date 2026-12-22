@@ -57,6 +57,13 @@ function holderToken(conversationId: string): string {
   return `${POD_ID}:${conversationId}`;
 }
 
+/** claw-auth's own refusal (its acl/guard.ts), not a 404 from a proxy or a missing route. */
+async function isRefusal(res: Response): Promise<boolean> {
+  if (res.status !== 404) return false;
+  const body = (await res.json().catch(() => null)) as { success?: unknown; error?: unknown } | null;
+  return body?.success === false && body.error === "Not found";
+}
+
 /**
  * Try to acquire the lock for `conversationId`. Returns true if this pod now
  * owns it, false if another pod owns it or the lock service failed while
@@ -73,10 +80,10 @@ async function tryAcquireSessionLock(conversationId: string, timeoutMs = LOCK_CA
       body: JSON.stringify({ holder: holderToken(conversationId), ttlMs: SESSION_LOCK_TTL_MS }),
       signal: AbortSignal.timeout(Math.max(1, timeoutMs)),
     });
-    if (res.status === 404 && SESSION_LOCK_REQUIRED) {
+    if (SESSION_LOCK_REQUIRED && (await isRefusal(res))) {
       metric.count("session_lock_failclosed", { reason: "refused" });
       log.warn(`[session-lock] claw-auth refused the lock of ${conversationId}: not this run's session`);
-      throw new SessionLockRefusedError(conversationId);
+      throw new SessionLockRefusedError();
     }
     if (!res.ok) {
       metric.count(SESSION_LOCK_REQUIRED ? "session_lock_failclosed" : "session_lock_failopen", { reason: `http_${res.status}` });
@@ -184,11 +191,12 @@ export class SessionLockedError extends Error {
 
 /**
  * claw-auth refused the lock: the session isn't one this run may use. Not a SessionLockedError:
- * there is no holder to wait for, so the run fails as any other does.
+ * there is no holder to wait for, so the run fails as any other does. People see the message;
+ * the session is in the log.
  */
 export class SessionLockRefusedError extends Error {
-  constructor(conversationId: string) {
-    super(`Session ${conversationId} is not this run's to use`);
+  constructor() {
+    super("This conversation couldn't be opened. Please try again.");
     this.name = "SessionLockRefusedError";
   }
 }

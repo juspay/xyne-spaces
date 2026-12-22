@@ -39,6 +39,11 @@ export function isSafeConversationId(id: string): boolean {
   return /^[A-Za-z0-9_-]{8,128}$/.test(id);
 }
 
+/** Text only: Redis takes a list as extra arguments, so one could put its own TTL past LOCK_TTL_MAX_MS. */
+function isHolder(holder: unknown): holder is string {
+  return typeof holder === "string" && holder.length > 0;
+}
+
 export const sessionLocksRouter = Router();
 
 /**
@@ -48,8 +53,8 @@ export const sessionLocksRouter = Router();
  */
 sessionLocksRouter.post("/lock/:conversationId", requireAgentRun, guard({ who: ["run"], params: { conversationId: ownSession } }), async (req: Request<{ conversationId: string }>, res: Response) => {
   const { conversationId } = req.params;
-  const { holder, ttlMs } = (req.body ?? {}) as { holder?: string; ttlMs?: number };
-  if (!isSafeConversationId(conversationId) || !holder) {
+  const { holder, ttlMs } = (req.body ?? {}) as { holder?: unknown; ttlMs?: number };
+  if (!isSafeConversationId(conversationId) || !isHolder(holder)) {
     res.status(400).json({ success: false, error: "conversationId and holder required" });
     return;
   }
@@ -73,8 +78,8 @@ sessionLocksRouter.post("/lock/:conversationId", requireAgentRun, guard({ who: [
  */
 sessionLocksRouter.post("/lock/:conversationId/refresh", requireAgentRun, guard({ who: ["run"], params: { conversationId: ownSession } }), async (req: Request<{ conversationId: string }>, res: Response) => {
   const { conversationId } = req.params;
-  const { holder, ttlMs } = (req.body ?? {}) as { holder?: string; ttlMs?: number };
-  if (!isSafeConversationId(conversationId) || !holder) {
+  const { holder, ttlMs } = (req.body ?? {}) as { holder?: unknown; ttlMs?: number };
+  if (!isSafeConversationId(conversationId) || !isHolder(holder)) {
     res.status(400).json({ success: false, error: "conversationId and holder required" });
     return;
   }
@@ -103,8 +108,8 @@ sessionLocksRouter.post("/lock/:conversationId/refresh", requireAgentRun, guard(
  */
 sessionLocksRouter.delete("/lock/:conversationId", requireAgentRun, guard({ who: ["run"], params: { conversationId: ownSession } }), async (req: Request<{ conversationId: string }>, res: Response) => {
   const { conversationId } = req.params;
-  const { holder } = (req.body ?? {}) as { holder?: string };
-  if (!isSafeConversationId(conversationId) || !holder) {
+  const { holder } = (req.body ?? {}) as { holder?: unknown };
+  if (!isSafeConversationId(conversationId) || !isHolder(holder)) {
     res.status(400).json({ success: false, error: "conversationId and holder required" });
     return;
   }
