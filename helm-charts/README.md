@@ -130,7 +130,7 @@ bucket per purpose; the variable names are historical and apply to all three pro
 | session recordings | `GCS_SESSION_RECORDING_BUCKET_NAME` | `xyne-recordings` |
 | transcriptions | `TRANSCRIPTION_BUCKET_NAME` | `xyne-transcription` |
 | dashboard bundles (served by `xyne-dashboard-edge`) | `GCS_BUNDLE_BUCKET_NAME` | `xyne-bundles` |
-| agent chat attachments (`xyne-claw-auth`) and agent sessions (`xyne-claw`) | `S3_BUCKET_NAME` / `GCS_BUCKET_NAME` on **both** charts, the same bucket; S3 or GCS only | `xyne-claw` |
+| agent chat attachments (`xyne-claw-auth`) | `S3_BUCKET_NAME` / `GCS_BUCKET_NAME` / `AZURE_STORAGE_CONTAINER` on that chart | `xyne-claw` |
 
 For S3 set `AWS_REGION`, and `S3_ENDPOINT` when the endpoint is not the provider default (an
 on-premises S3-compatible store). Credentials are either static keys (`AWS_ACCESS_KEY_ID` /

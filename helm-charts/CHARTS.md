@@ -480,7 +480,7 @@ put in tool or sandbox env), `CLAW_SERVICE_PUBLIC_KEYS`, `LITELLM_API_KEY` (requ
 | `REDIS_HOST`, `REDIS_PORT` | `redis`, `"6379"` | the run queue |
 | `XYNE_CLAW_DATA_DIR`, `XYNE_PGM_DATA_PATH` | `/repo/apps/xyne-claw/data`, `.../data/pgm` | session data |
 | `LITELLM_URL`, `LITELLM_MODEL` | `http://litellm:4000`, `claude-sonnet-4-20250514` | the LLM gateway; the URL is a placeholder |
-| `STORAGE_PROVIDER`, `S3_BUCKET_NAME`, `GCS_BUCKET_NAME` | `s3`, `xyne-claw-chat-attachments`, `xyne-claw-chat-attachments` | agent sessions; `s3` or `gcs`. Set the same provider and bucket as `xyne-claw-auth`, plus `AWS_REGION` and `S3_ENDPOINT` as there. The pod reads and writes the bucket itself: without access, new chats do not start and sessions are not saved |
+| `STORAGE_PROVIDER` | `s3` | attachments; `s3`, `gcs` or `azure` |
 | `KATA_ROUTER_URL` | `""` | the sandbox router (`http://xyne-sandbox-router:8080`); empty means the sandbox tools fail closed |
 | `KATA_NAMESPACE` | `{{ .Release.Namespace }}` | where sandboxes live; sent to the router |
 | `KATA_TEMPLATE` | `kata-workspace-template` | the SandboxTemplate name |
@@ -504,7 +504,7 @@ ClusterRoleBinding `<fullname>-sandboxclaims` (`templates/rbac.yaml`): full acce
 `sandboxclaims.extensions.agents.x-k8s.io`, read on `sandboxes.agents.x-k8s.io`. It needs the
 sandbox controller's CRDs and `serviceAccount.automount: true`.
 
-**Talks to.** `xyne-claw-auth`, `xyne-backend`, Redis, object storage, the LLM gateway, `xyne-sandbox-router`.
+**Talks to.** `xyne-claw-auth`, `xyne-backend`, Redis, the LLM gateway, `xyne-sandbox-router`.
 
 **Networking defaults.** Ingress host `claw.example.com`, path `/`; Istio VirtualService
 `timeout: 3600s`.
@@ -540,7 +540,7 @@ BullMQ workers in front of `xyne-claw`. Everything it serves lives under `/claw`
 | `REDIS_HOST`, `REDIS_PORT` | `redis`, `"6379"` | BullMQ, SSE pub/sub, cron locks |
 | `DEFAULT_AGENT_SLUG` | `digital-twin` | |
 | `CLAW_ADMIN_EMAILS` | `""` | comma-separated admin users |
-| `STORAGE_PROVIDER`, `S3_BUCKET_NAME`, `GCS_PROJECT_ID`, `GCS_BUCKET_NAME` | `s3`, `xyne-claw-chat-attachments`, `""`, `xyne-claw-chat-attachments` | chat attachments; `s3` or `gcs`. Set the same bucket on `xyne-claw` |
+| `STORAGE_PROVIDER`, `S3_BUCKET_NAME`, `GCS_PROJECT_ID`, `GCS_BUCKET_NAME` | `s3`, `xyne-claw-chat-attachments`, `""`, `xyne-claw-chat-attachments` | chat attachments; with `azure` use `AZURE_STORAGE_ACCOUNT` and `AZURE_STORAGE_CONTAINER` |
 | `RUN_RECOVERY_MAX_RETRIES`, `RUN_RECOVERY_TIMEOUT_MS`, `RUN_RECOVERY_BACKOFF_MS` | `"3"`, `"900000"`, `"30000"` | run recovery |
 | `ENABLE_OTEL_METRICS`, `OTEL_SERVICE_NAME` | `"false"`, `xyne-claw-auth` | |
 
