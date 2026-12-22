@@ -10,8 +10,8 @@
  * the Spaces backend. GCS auth: Application Default Credentials — Workload
  * Identity on GKE, `gcloud auth application-default login` / service-account
  * JSON locally. When no credentials are resolvable at all, every function
- * degrades (returns false/null) and sessions are neither archived nor restored; the
- * failure is sticky so we don't pay a probe timeout on every archive.
+ * degrades (returns false/null) and sessions are neither archived nor restored; after a
+ * few such failures storage is off for a while (CREDS_RETRY_MS), so not every call pays a probe.
  *
  * Object layout:
  *   {bucket}/claw-sessions/{conversationId}/{relativePath}
@@ -66,28 +66,25 @@ export interface SessionArchiveObject {
   updatedMs: number;
 }
 
-// Once we learn there are no usable credentials (local dev without ADC), stop
-// trying — mirrors the old metadata-server probe behavior. NOT permanently
-// sticky: a transient ADC hiccup during pod startup used to disable direct
-// storage for the whole process lifetime, which silently cost every later run
-// its GCS debug artifact. Re-probe after a cooldown instead.
-// Nor on one failed call: only after CREDS_FAILURE_LIMIT in a row, and never once
-// storage has worked, when a credentials error is a blip that must fail that call only.
-let credentialsUnavailable = false;
+// Without usable credentials (local dev without ADC), stop trying for a while rather
+// than pay the probe on every call. Not for good: a brief ADC failure at pod startup
+// once turned direct storage off for the process's whole life. And only after
+// CREDS_FAILURE_LIMIT failures, never once a session listing has worked: from then on
+// a credentials error is a blip that fails its own call only.
+let credentialsDisabledAt: number | null = null;
 let credentialsFailures = 0;
 let storageWorked = false;
 const CREDS_FAILURE_LIMIT = 3;
-let credentialsDisabledAt = 0;
 const CREDS_RETRY_MS = Number(process.env["STORAGE_CREDS_RETRY_MS"] ?? 300_000);
 let storage: StorageService | null = null;
 
 export function gcsDirectConfigured(): boolean {
-  if (credentialsUnavailable && Date.now() - credentialsDisabledAt >= CREDS_RETRY_MS) {
-    credentialsUnavailable = false;
+  if (credentialsDisabledAt !== null && Date.now() - credentialsDisabledAt >= CREDS_RETRY_MS) {
+    credentialsDisabledAt = null;
     credentialsFailures = 0;
     log.info("[gcs] credential cooldown elapsed — re-enabling direct storage probe");
   }
-  return BUCKET.length > 0 && !credentialsUnavailable;
+  return BUCKET.length > 0 && credentialsDisabledAt === null;
 }
 
 function getStorage(): StorageService | null {
@@ -127,15 +124,9 @@ function noteIfCredsError(err: unknown): void {
   const msg = err instanceof Error ? err.message : String(err);
   if (/could not load the default credentials|unable to detect.*project|metadata|Could not load credentials/i.test(msg)) {
     if (storageWorked || ++credentialsFailures < CREDS_FAILURE_LIMIT) return;
-    credentialsUnavailable = true;
     credentialsDisabledAt = Date.now();
     log.warn(`[gcs] no application default credentials — direct storage disabled for ${CREDS_RETRY_MS}ms: sessions are not archived or restored`);
   }
-}
-
-/** A listing came back: the credentials work. */
-function noteStorageWorked(): void {
-  storageWorked = true;
 }
 
 function isMissingFile(err: unknown): boolean {
@@ -603,7 +594,7 @@ export async function gcsSessionUpdatedAt(conversationId: string): Promise<numbe
   if (!client) return null;
   try {
     const files = await client.listFiles(sessionPrefix(conversationId));
-    noteStorageWorked();
+    storageWorked = true;
     let newest = 0;
     for (const f of files) {
       const t = f.updated?.getTime() ?? NaN;
@@ -697,7 +688,7 @@ export async function gcsRestoreSessionToDisk(
   const prefix = sessionPrefix(conversationId);
   try {
     const files = await client.listFiles(prefix);
-    noteStorageWorked();
+    storageWorked = true;
     const sessionFiles = files.filter((f) => f.name.slice(prefix.length));
     if (sessionFiles.length === 0) return "missing";
 

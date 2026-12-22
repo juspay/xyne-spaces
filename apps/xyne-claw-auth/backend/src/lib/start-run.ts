@@ -1068,7 +1068,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       ...(agentSlug ? { agentSlug } : {}),
       ...(agent.spacesAppId ? { spacesAppId: agent.spacesAppId } : {}),
       ...(runWorkspaceId ? { workspaceId: runWorkspaceId } : {}),
-      ...((piSessionConversationId ?? conversationId) ? { sessionConversationId: piSessionConversationId ?? conversationId } : {}),
+      sessionConversationId: piSessionConversationId ?? conversationId,
       ttlSeconds: 6 * 60 * 60,
     });
     if (normalizedRecordingRefs.length > 0) {

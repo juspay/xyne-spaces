@@ -10,6 +10,7 @@ import { prisma } from "../../db.js";
 import { getQuestion } from "../../lib/pending-questions.js";
 import { isCanvasRun } from "../../lib/callback-binding.js";
 import { isAgentRunUser } from "../../lib/agent-owned-run.js";
+import { isCalleeConversationId } from "../../lib/conversation-kind.js";
 import { agentPrincipal, storedRunPrincipal } from "../identity.js";
 import { isPerson, isSelf, runAs, type Principal } from "../principal.js";
 import type { Verdict } from "../guard.js";
@@ -60,12 +61,6 @@ export async function ownQuestion(p: Principal, questionId: string): Promise<boo
 export async function canvasRun(p: Principal, canvasId: string): Promise<boolean> {
   return p.kind === "run" && isCanvasRun(p.sessionId, canvasId);
 }
-
-/**
- * The id of a delegation's own conversation: `a2a_` and a UUID, with nothing after it.
- * When agent A calls agent B, B (the "callee") runs in a new conversation with an id like this.
- */
-const CALLEE_CONVERSATION = /^a2a_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /**
  * May this callee write in `conversationId`?
@@ -143,7 +138,7 @@ export async function ownSession(p: Principal, key: string, req: Request): Promi
     //   2. the rest is exactly `a2a_<uuid>`. Without this, agent `bar` would pass for
     //      `a2a_<uuid>_foo_bar`, which is agent `foo_bar`'s: it ends in `_bar` too;
     //   3. this callee may write in that conversation: it is its own, or nobody's yet.
-    return key.endsWith(suffix) && CALLEE_CONVERSATION.test(conversationId) && calleeMayWrite(p, conversationId);
+    return key.endsWith(suffix) && isCalleeConversationId(conversationId) && calleeMayWrite(p, conversationId);
   }
 
   // Case 3, an older token, from before tokens named the conversation (a run already queued when this

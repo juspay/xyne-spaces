@@ -12,6 +12,7 @@ import { redisService } from "../redis.js";
 import { guard } from "../acl/guard.js";
 import { ownSession } from "../acl/policies/runtime.js";
 import { requireAgentRun } from "../middleware/require-auth.js";
+import { errMsg } from "../lib/errors.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("session-locks");
@@ -61,7 +62,7 @@ sessionLocksRouter.post("/lock/:conversationId", requireAgentRun, guard({ who: [
     // Fail-open: if Redis is unreachable, don't block runs — report acquired so
     // claw proceeds. The lock is an anti-corruption optimization, not a gate
     // that should take the whole fleet down during a Redis blip.
-    log.warn(`[session-locks] lock acquire error for ${conversationId}:`, err instanceof Error ? err.message : err);
+    log.warn(`[session-locks] lock acquire error for ${conversationId}:`, errMsg(err));
     res.json({ success: true, acquired: true, degraded: true });
   }
 });
@@ -91,7 +92,7 @@ sessionLocksRouter.post("/lock/:conversationId/refresh", requireAgentRun, guard(
     );
     res.json({ success: true, refreshed: refreshed === 1 });
   } catch (err) {
-    log.warn(`[session-locks] lock refresh error for ${conversationId}:`, err instanceof Error ? err.message : err);
+    log.warn(`[session-locks] lock refresh error for ${conversationId}:`, errMsg(err));
     res.json({ success: true, refreshed: false, degraded: true });
   }
 });
@@ -117,7 +118,7 @@ sessionLocksRouter.delete("/lock/:conversationId", requireAgentRun, guard({ who:
     );
     res.json({ success: true, released: released === 1 });
   } catch (err) {
-    log.warn(`[session-locks] lock release error for ${conversationId}:`, err instanceof Error ? err.message : err);
+    log.warn(`[session-locks] lock release error for ${conversationId}:`, errMsg(err));
     res.json({ success: true, released: false, degraded: true });
   }
 });

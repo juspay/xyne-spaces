@@ -182,11 +182,13 @@ export class SessionLockedError extends Error {
   }
 }
 
-/** claw-auth refused the lock: the session isn't one this run may use. */
-export class SessionLockRefusedError extends SessionLockedError {
+/**
+ * claw-auth refused the lock: the session isn't one this run may use. Not a SessionLockedError:
+ * there is no holder to wait for, so the run fails as any other does.
+ */
+export class SessionLockRefusedError extends Error {
   constructor(conversationId: string) {
-    super(conversationId);
+    super(`Session ${conversationId} is not this run's to use`);
     this.name = "SessionLockRefusedError";
-    this.message = `Conversation ${conversationId} is not this run's to use`;
   }
 }

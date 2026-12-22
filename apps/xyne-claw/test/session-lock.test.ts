@@ -25,11 +25,11 @@ describe("session lock client", () => {
     expect(init.headers).toMatchObject({ "x-session-token": "tok-1" });
   });
 
-  it("fails at once, as a locked session, when the session isn't the run's", async () => {
+  it("fails at once, not as a locked session to wait for, when the session isn't the run's", async () => {
     m.fetch.mockResolvedValue(reply(404));
     const err = await acquireSessionLock("conv-2_helper").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SessionLockRefusedError);
-    expect(err).toBeInstanceOf(SessionLockedError);
+    expect(err).not.toBeInstanceOf(SessionLockedError);
     expect(m.fetch).toHaveBeenCalledTimes(1);
   });
 
