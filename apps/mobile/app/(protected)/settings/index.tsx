@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
+import { isAssignmentOfflineUntil } from '@xyne/shared';
 
 import Avatar from '@/src/components/ui/avatar';
 import { PresenceDot } from '@/src/components/ui/presence-dot';
@@ -61,7 +62,6 @@ import { DropdownMenu } from '@/src/ui/dropdown-menu';
 import { GlassIconButton } from '@/src/ui/glass-button';
 import { GlassHeader, useGlassHeaderHeight, useGlassHeaderReveal } from '@/src/ui/glass-header';
 
-import { isAssignmentOfflineUntil } from '@xyne/shared';
 import { formatDateTime, resolveAssignmentUnavailableUntil } from './utils';
 
 export default function AccountSettingsScreen(): ReactElement {
