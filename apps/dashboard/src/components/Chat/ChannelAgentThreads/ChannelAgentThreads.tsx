@@ -137,7 +137,9 @@ function AgentThreadItem({ row, channelId, isActive }: AgentThreadItemProps): Re
           ROW_CLASS,
           isActive
             ? 'border-sidebar-border bg-sidebar-accent font-medium text-sidebar-accent-foreground'
-            : 'text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
+            : menuOpen
+              ? 'bg-sidebar-accent text-sidebar-accent-foreground'
+              : 'text-sidebar-foreground group-hover:bg-sidebar-accent group-hover:text-sidebar-accent-foreground',
           row.isUnread && !isActive && 'font-semibold text-sidebar-accent-foreground',
         )}
         data-track-category='CHAT_SIDEBAR'

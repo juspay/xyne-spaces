@@ -103,7 +103,7 @@ export const ThreadTitle = memo(function ThreadTitle({
         <PencilEdit
           size={14}
           aria-hidden='true'
-          className='shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100'
+          className='hidden shrink-0 text-muted-foreground group-hover:block group-focus-visible:block'
         />
       </button>
     </h3>
