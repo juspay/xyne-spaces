@@ -6,6 +6,7 @@ import type { DbTx } from '@/database/db';
 import { recordTicketTimelineEvent } from '@/services/ticketTimelineEventService';
 import type { TicketPreviousValue } from '@/zero/side-effects/types';
 import { logger } from '@/utils/logger';
+import { config } from '@/config/env';
 import { AssignmentType, clearCapacityAlert, evaluateAssignmentRule, notifyGroupAtCapacity } from '@/utils/assignmentEngine';
 import { countWeightedOpenLoad, syncUserWorkload, syncUserWorkloadAllBoards } from '@/utils/workloadUtils';
 import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
@@ -38,6 +39,7 @@ const REBUILT_KEY = 'autoassign:rebuilt';
 const REBUILD_LOCK_KEY = 'lock:autoassign:rebuild';
 const REBUILD_LOCK_TTL_SECONDS = 300;
 const REBUILD_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const KEEP_MISSING_MS = 30 * 24 * 60 * 60 * 1000;
 const DROP_CONTEXT_SCRIPT = "if redis.call('ZSCORE', KEYS[1], ARGV[1]) then return 0 end return redis.call('HDEL', KEYS[2], ARGV[1])";
 
 export type AutoAssignSource =
@@ -253,7 +255,13 @@ export async function queueTicketForAutoAssign(params: QueueTicketParams): Promi
 export async function queueTicketAndAssignNow(params: QueueTicketParams): Promise<string | null> {
   const workspaceId = await queueTicketForAutoAssign(params);
   try {
-    if (workspaceId) await drainGroup(params.userGroupId, workspaceId, { maxClaims: INLINE_MAX_CLAIMS, budgetMs: INLINE_DRAIN_BUDGET_MS });
+    if (workspaceId) {
+      await drainGroup(params.userGroupId, workspaceId, {
+        maxClaims: INLINE_MAX_CLAIMS,
+        budgetMs: INLINE_DRAIN_BUDGET_MS,
+        onlyTicketId: config.enableAssignmentDrainWorker ? params.ticketId : undefined,
+      });
+    }
   } catch (error) {
     logger.error(`${TAG} Inline drain failed for group ${params.userGroupId}; ticket ${params.ticketId} stays queued`, error);
   }
@@ -290,10 +298,19 @@ export async function clearAutoAssignQueue(ticketId: string, userGroupId: string
   }
 }
 
-async function dropGroupQueue(userGroupId: string): Promise<void> {
+const isMissingTooLong = (context: AutoAssignContext, score: number): boolean => {
+  const createdAt = ((score % PRIORITY_BAND_MS) + PRIORITY_BAND_MS) % PRIORITY_BAND_MS;
+  return Date.now() - (context.enqueuedAt ?? createdAt) >= KEEP_MISSING_MS;
+};
+
+async function dropExpiredEntries(userGroupId: string): Promise<number> {
   const client = redisService.getClient();
-  await client.del(queueKey(userGroupId), contextKey(userGroupId));
-  await client.hdel(GROUPS_KEY, userGroupId);
+  const raw = await client.zrange(queueKey(userGroupId), 0, -1, 'WITHSCORES');
+  const contexts = await client.hgetall(contextKey(userGroupId));
+  for (let i = 0; i < raw.length; i += 2) {
+    if (isMissingTooLong(readAutoAssignContext(contexts[raw[i]]), Number(raw[i + 1]))) await removeQueueEntry(userGroupId, raw[i]);
+  }
+  return client.zcard(queueKey(userGroupId));
 }
 
 export async function listQueuedGroups(): Promise<Array<{ groupId: string; workspaceId: string }>> {
@@ -349,14 +366,14 @@ export async function listAutoAssignQueue(
 export function drainGroup(
   userGroupId: string,
   workspaceId: string,
-  opts?: { maxClaims?: number; budgetMs?: number },
+  opts?: { maxClaims?: number; budgetMs?: number; onlyTicketId?: string },
 ): Promise<DrainResult> {
   return drainGroupInWorkspace(userGroupId, workspaceId, opts ?? {});
 }
 
 export async function drainGroupInScope(
   userGroupId: string,
-  opts: { maxClaims?: number; budgetMs?: number },
+  opts: { maxClaims?: number; budgetMs?: number; onlyTicketId?: string },
 ): Promise<DrainResult> {
   const group = await prisma.userGroup.findUnique({
     where: { id: userGroupId },
@@ -370,9 +387,9 @@ export async function drainGroupInScope(
       logger.warn(`${TAG} Group ${userGroupId} is not in this workspace; draining it in ${realWorkspaceId}`);
       return { claimed: [], remaining: 0 };
     }
-    await dropGroupQueue(userGroupId);
-    logger.warn(`${TAG} Group ${userGroupId} not found; dropped its queue`);
-    return { claimed: [], remaining: 0 };
+    const remaining = await dropExpiredEntries(userGroupId);
+    logger.warn(`${TAG} Group ${userGroupId} not found in this database; kept ${remaining} queued ticket(s)`);
+    return { claimed: [], remaining };
   }
   const maxClaims = opts.maxClaims ?? DEFAULT_MAX_CLAIMS;
   const budgetMs = opts.budgetMs ?? DEFAULT_BUDGET_MS;
@@ -469,6 +486,7 @@ export async function drainGroupInScope(
     || (await usesRoleSlots(ticket.boardId));
 
   let offset = 0;
+  let missing = 0;
   let stoppedEarly = false;
   let rescored = false;
   let overCapacity = false;
@@ -495,6 +513,14 @@ export async function drainGroupInScope(
 
       try {
         let ticket = await readTicket(ticketId);
+        if (!ticket && !isMissingTooLong(context, score)) {
+          missing++;
+          continue;
+        }
+        if (opts.onlyTicketId && ticketId !== opts.onlyTicketId) {
+          stoppedEarly = true;
+          break;
+        }
         if (await isDropped(ticket)) {
           await client.zrem(key, ticketId);
           ticket = await readTicket(ticketId);
@@ -616,6 +642,7 @@ export async function drainGroupInScope(
     hasMorePages = page.length === PAGE_SIZE;
   }
 
+  if (missing > 0) logger.warn(`${TAG} Group ${group.id}: ${missing} queued ticket(s) not found in this database; kept them`);
   const remaining = await client.zcard(key);
   if (remaining === 0) {
     await clearCapacityAlert(group.id);

@@ -84,11 +84,17 @@ class AssignmentDrainQueue {
       });
 
       queue.process(SAFETY_NET_JOB, 1, async () => {
-        const { listQueuedGroups, retryFailedAutoAssignEnqueues } = await import('@/services/assignmentDrainService');
+        const { drainGroup, listQueuedGroups, retryFailedAutoAssignEnqueues } = await import('@/services/assignmentDrainService');
         await retryFailedAutoAssignEnqueues();
         const groups = await listQueuedGroups();
         for (const { groupId, workspaceId } of groups) {
-          requestGroupDrain(groupId, workspaceId, 'safety-net');
+          if (Math.random() < 0.5) {
+            requestGroupDrain(groupId, workspaceId, 'safety-net');
+            continue;
+          }
+          await drainGroup(groupId, workspaceId).catch((error) =>
+            logger.error(`${TAG} Safety-net drain of group ${groupId} failed:`, error),
+          );
         }
       });
 

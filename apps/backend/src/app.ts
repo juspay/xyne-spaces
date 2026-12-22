@@ -196,6 +196,7 @@ export class App {
           await ticketReassignmentQueue.initialize();
         })(),
         (async () => {
+          if (config.enableAssignmentDrainWorker) return;
           logger.info('Initializing assignment drain queue...');
           await assignmentDrainQueue.initialize();
         })(),
@@ -259,8 +260,10 @@ export class App {
       logger.info('Initializing ticket reassignment queue...');
       await ticketReassignmentQueue.initialize();
 
-      logger.info('Initializing assignment drain queue...');
-      await assignmentDrainQueue.initialize();
+      if (!config.enableAssignmentDrainWorker) {
+        logger.info('Initializing assignment drain queue...');
+        await assignmentDrainQueue.initialize();
+      }
 
       logger.info('Initializing on-call rotation queue...');
       await onCallRotationQueue.initialize();
