@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactElement,
+} from 'react';
 import { View } from 'react-native';
 import { SafeAreaView } from '@/src/components/ui/safe-area-view';
 import { Stack, useLocalSearchParams, useRouter, type Href } from 'expo-router';
@@ -6,6 +14,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { useCSSVariable } from 'uniwind';
 import { useCanReadTicket } from '@xyne/shared/hooks';
 
+import { useFlag } from '@/src/flags';
 import { recordScreenView } from '@/src/services/metrics';
 import { haptics } from '@/src/utils/haptics';
 import { showMessageToast } from '@/src/utils/toast';
@@ -23,6 +32,14 @@ import { armGuideReturn } from '../guide-return-store';
 import { USER_GUIDES } from '../guides';
 import type { MobileGuide } from '../types';
 
+// Loaded only when the redesign is on, so a classic start never evaluates it.
+const HelpFrame = lazy(() =>
+  import('../components/help/help-frame').then(m => ({ default: m.HelpFrame })),
+);
+const HelpGuideView = lazy(() =>
+  import('../components/help/help-guide-view').then(m => ({ default: m.HelpGuideView })),
+);
+
 /**
  * Container for one guide: resolves it from the route, gathers position and
  * related guides, owns feedback storage, the return-bar hand-off, metrics and
@@ -34,6 +51,7 @@ export default function UserGuideDetailScreen(): ReactElement {
   const guideId = Array.isArray(guideIdParam) ? guideIdParam[0] : guideIdParam;
   const canReadTickets = useCanReadTicket();
   const screenBg = useCSSVariable('--color-settings-bg') as string;
+  const isRedesign = useFlag('ui.shell');
 
   const accessibleGuides = useMemo(
     () => filterGuidesForAccess(USER_GUIDES, { canReadTickets }),
@@ -62,6 +80,11 @@ export default function UserGuideDetailScreen(): ReactElement {
 
   const goToHub = useCallback((): void => {
     router.replace('/(protected)/guide' as Href);
+  }, [router]);
+
+  // Back down the stack to the topics, not a second copy of them on top.
+  const goToAllGuides = useCallback((): void => {
+    router.dismissTo('/(protected)/guide' as Href);
   }, [router]);
 
   const openGuide = useCallback(
@@ -102,23 +125,38 @@ export default function UserGuideDetailScreen(): ReactElement {
     router.push('/report-issue' as Href);
   }, [router]);
 
+  const viewProps = {
+    guide,
+    position,
+    related,
+    feedback,
+    onTryIt: handleTryIt,
+    onWatchVideo: handleWatchVideo,
+    onOpenGuide: openGuide,
+    onFeedback: handleFeedback,
+    onReportIssue: openReportIssue,
+    onBrowseAll: goToHub,
+  };
+
+  if (isRedesign) {
+    return (
+      <>
+        <Stack.Screen options={{ headerShown: false }} />
+        <Suspense fallback={null}>
+          <HelpFrame title={guide?.title ?? 'Help'} onAllGuides={goToAllGuides}>
+            <HelpGuideView {...viewProps} />
+          </HelpFrame>
+        </Suspense>
+      </>
+    );
+  }
+
   return (
     <View className='flex-1' style={{ backgroundColor: screenBg }}>
       <Stack.Screen options={{ headerShown: false }} />
       <SafeAreaView style={{ flex: 1 }} edges={['top']}>
         <GuideScreenHeader />
-        <UserGuideDetailView
-          guide={guide}
-          position={position}
-          related={related}
-          feedback={feedback}
-          onTryIt={handleTryIt}
-          onWatchVideo={handleWatchVideo}
-          onOpenGuide={openGuide}
-          onFeedback={handleFeedback}
-          onReportIssue={openReportIssue}
-          onBrowseAll={goToHub}
-        />
+        <UserGuideDetailView {...viewProps} />
       </SafeAreaView>
     </View>
   );
