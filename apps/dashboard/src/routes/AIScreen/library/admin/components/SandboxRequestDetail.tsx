@@ -25,7 +25,10 @@ import {
   type CommandWarning,
 } from '../../../../../../../../packages/xyne-claw-shared/src/sandbox-env/command-warnings';
 import { environmentFieldProblems } from '../../../../../../../../packages/xyne-claw-shared/src/sandbox-env/environment-approval';
-import { visible } from '../../../../../../../../packages/xyne-claw-shared/src/sandbox-env/hidden-characters';
+import {
+  holdsHiddenCharacter,
+  visible,
+} from '../../../../../../../../packages/xyne-claw-shared/src/sandbox-env/hidden-characters';
 import {
   addedRepos,
   isBroughtStep,
@@ -37,7 +40,9 @@ import {
 // word: the git orgs, the commands to look at twice, whether "Now" is the stored profile. A text goes through visible()
 // first, so a character nobody would see is written as its number. What can't be drawn in full says so, and the service
 // (approveSandboxEnvironmentRequest) then refuses to approve it. Each repository's access is drawn with it, and one its
-// sandboxes may push to (read and write) is marked, so the approver sees which ones those are.
+// sandboxes may push to (read and write) is marked, so the approver sees which ones those are. A yellow box on top lists
+// every warning of the request in one place (warningsOf), worked out the same way as what is drawn below: it only
+// informs, and the marks below stay as they are.
 
 function Entry({ label, children }: { label: string; children: ReactNode }): ReactElement {
   return (
@@ -199,6 +204,10 @@ const ORG_STATE_TEXT: Record<SandboxOrgState['state'], string> = {
 };
 /* eslint-enable @typescript-eslint/naming-convention */
 
+/** New by claw-auth's word, or by what this browser sees itself: their first token comes with the request. */
+const isNewOrg = (entry: SandboxOrgState, warnings: SandboxApprovalWarnings | null): boolean =>
+  entry.state === 'new-token' || warnings?.isNew?.orgs.includes(entry.org) === true;
+
 function GitOrgs({
   orgs,
   orgTokens,
@@ -214,9 +223,7 @@ function GitOrgs({
 }): ReactElement | null {
   if (!orgs) return <Problems problems={['The git orgs of its repositories cannot be read.']} />;
   if (orgs.length === 0) return null;
-  // new by claw-auth's word, or by what this browser sees itself: their first token comes with the request
-  const isNew = (entry: SandboxOrgState): boolean =>
-    entry.state === 'new-token' || warnings?.isNew?.orgs.includes(entry.org) === true;
+  const isNew = (entry: SandboxOrgState): boolean => isNewOrg(entry, warnings);
   const added = orgs.filter(isNew).map(({ org }) => org);
   return (
     <>
@@ -299,6 +306,9 @@ function Workspace({
   );
 }
 
+const NOT_COMPARED_TEXT =
+  'Could not compare this request with the approved environments: what is new is not marked.';
+
 /** The settings of a new environment, all of them. Any that are missing, odd or unknown are drawn as they came. */
 function Settings({ detail }: { detail: SandboxEnvironmentRequestDetail }): ReactElement {
   const { warnings, orgTokens } = detail;
@@ -323,7 +333,7 @@ function Settings({ detail }: { detail: SandboxEnvironmentRequestDetail }): Reac
         <span className='text-xs text-muted-foreground'>
           {warnings.isNew
             ? 'New marks what your organization has not used yet.'
-            : 'Could not compare this request with the approved environments: what is new is not marked.'}
+            : NOT_COMPARED_TEXT}
         </span>
       )}
       <div className='grid grid-cols-1 gap-3 md:grid-cols-2'>
@@ -406,13 +416,14 @@ function Settings({ detail }: { detail: SandboxEnvironmentRequestDetail }): Reac
   );
 }
 
+/** The red heading of what stops an approval; the box on top names it with the same words. */
+const CANNOT_APPROVE_TEXT = 'This request cannot be approved as it stands';
+
 function Problems({ problems }: { problems: string[] }): ReactElement | null {
   if (problems.length === 0) return null;
   return (
     <div role='alert' className='flex flex-col gap-1'>
-      <span className='text-xs font-medium text-destructive'>
-        This request cannot be approved as it stands
-      </span>
+      <span className='text-xs font-medium text-destructive'>{CANNOT_APPROVE_TEXT}</span>
       <ul className='list-disc pl-5 text-xs text-destructive'>
         {problems.map((problem, index) => (
           <li key={index}>{problem}</li>
@@ -522,6 +533,27 @@ function editedProfiles(
 }
 
 /**
+ * The lines of a change's boot steps to check. A step the profile has already is not checked again, unless it isn't
+ * sure that it has it (`isStored` false).
+ */
+function editCommandWarnings(
+  { before, after }: { before: Record<string, unknown>; after: Record<string, unknown> },
+  isStored: boolean,
+): CommandWarning[] {
+  const steps = Array.isArray(after['steps']) ? (after['steps'] as unknown[]) : [];
+  const isBrought = isStored ? isBroughtStep(before['steps']) : (): boolean => true;
+  return commandWarnings(
+    {
+      steps: steps.map(step =>
+        isRecord(step) ? { ...step, type: String(step['type']) } : { type: String(step) },
+      ),
+      env: [],
+    },
+    index => isBrought(steps[index]),
+  );
+}
+
+/**
  * A change of an existing profile: each field it changes, as it is now and as it will be. `isStored`: whether "Now" was
  * found to be the stored profile the approval names; when not, the whole new profile is drawn.
  */
@@ -551,18 +583,7 @@ function ProfileEdit({
   const { workspaceId } = edit;
   const changes = profileChanges(before, after);
   const added = addedRepos(before['auxRepos'], after['auxRepos']) ?? [];
-  const steps = Array.isArray(after['steps']) ? (after['steps'] as unknown[]) : [];
-  // a step the profile has already is not checked again, unless it isn't sure that it has it
-  const isBrought = isStored ? isBroughtStep(before['steps']) : (): boolean => true;
-  const commands = commandWarnings(
-    {
-      steps: steps.map(step =>
-        isRecord(step) ? { ...step, type: String(step['type']) } : { type: String(step) },
-      ),
-      env: [],
-    },
-    index => isBrought(steps[index]),
-  );
+  const commands = editCommandWarnings(profiles, isStored);
   return (
     <>
       <span className='text-xs text-muted-foreground'>
@@ -644,6 +665,157 @@ function NewToken({ detail }: { detail: SandboxEnvironmentRequestDetail }): Reac
 }
 
 /**
+ * What of a request's settings is drawn below, for the box on top: a new environment's, when they all read; a change's,
+ * when it can be shown. Null when none are drawn: a git org's new token, a change approved already, or settings that are
+ * drawn as a problem (in red) instead.
+ */
+function drawnSettings(
+  detail: SandboxEnvironmentRequestDetail,
+  isStored: boolean,
+): {
+  workspaceId: string | null;
+  /** The repositories the git orgs come from: all of an environment's, the ones a change adds. */
+  repos: Array<{ url: string; access: SandboxRepoAccess }>;
+  commands: CommandWarning[];
+  /** Whether what is new matters: always for an environment, for a change only when it adds a repository. */
+  compares: boolean;
+  newImage: string | null;
+  notStored: boolean;
+} | null {
+  if (detail.kind === 'environment') {
+    if (environmentFieldProblems(detail.fields).length > 0) return null;
+    const { fields, warnings } = detail;
+    return {
+      workspaceId: fields.workspaceId,
+      repos: fields.repos,
+      commands: commandWarnings(fields),
+      compares: true,
+      newImage: warnings?.isNew?.image ? fields.image : null,
+      notStored: false,
+    };
+  }
+  if (detail.kind !== 'profile-edit' || detail.alreadyApproved) return null;
+  const profiles = editedProfiles(detail.edit);
+  if (!detail.edit?.proposal || !profiles) return null;
+  const added = addedRepos(profiles.before['auxRepos'], profiles.after['auxRepos']) ?? [];
+  return {
+    workspaceId: detail.edit.workspaceId,
+    repos: added,
+    commands: editCommandWarnings(profiles, isStored),
+    compares: added.length > 0,
+    newImage: null,
+    notStored: !isStored,
+  };
+}
+
+/**
+ * Every warning of a request, in the order they are drawn below, each in one line. The same facts as the marks below,
+ * worked out the same way: only to read; nothing here stops an approval.
+ */
+function warningsOf(detail: SandboxEnvironmentRequestDetail, isStored: boolean): string[] {
+  const { kind, warnings } = detail;
+  const list: string[] = [];
+  if (!warnings) {
+    list.push(
+      'Some hints are missing: Claw did not say who this person is in the workspace, or what is new in this request.',
+    );
+  } else {
+    const { place, otherPending } = warnings.requester;
+    // a git org's new token belongs to no workspace
+    if (kind !== 'org-token') {
+      if (!place) list.push('The role of the person who asked is not known.');
+      if (place && !place.member) list.push('The person who asked is not in this workspace.');
+      if (place && !place.role) list.push('The person who asked is not in its organization.');
+    }
+    if (otherPending === null) {
+      list.push('Could not count the other requests of the person who asked.');
+    } else if (otherPending > 0) {
+      list.push(
+        `The person who asked has ${counted(otherPending, 'other request waiting', 'other requests waiting')}.`,
+      );
+    }
+  }
+  const settings = drawnSettings(detail, isStored);
+  if (settings) {
+    const { workspaceId, repos, commands, compares, newImage, notStored } = settings;
+    if (warnings && workspaceId && !warnings.workspace) {
+      list.push(`Unknown workspace: ${workspaceId}`);
+    }
+    if (warnings && compares && !warnings.isNew) list.push(NOT_COMPARED_TEXT);
+    // null: an address can't be read, which is drawn below as a problem
+    const orgs = shownOrgs(
+      repos.map(repo => repo.url),
+      detail,
+    );
+    const added = (orgs ?? []).filter(entry => isNewOrg(entry, warnings)).map(({ org }) => org);
+    if (added.length > 0) list.push(`New for your organization: ${added.join(', ')}`);
+    if (newImage) list.push(`New image for your organization: ${newImage}`);
+    if (orgs && orgs.length > 1) {
+      list.push(
+        `The repositories are in ${orgs.length} git orgs: ${orgs.map(({ org }) => org).join(', ')}`,
+      );
+    }
+    const pushed = repos.filter(repo => repo.access === 'rw').map(repo => repo.url);
+    if (pushed.length > 0) {
+      list.push(
+        `Read and write, so its sandboxes can push to ${pushed.length === 1 ? 'it' : 'them'}: ${pushed.join(', ')}`,
+      );
+    }
+    if (commands.length > 0) {
+      list.push(
+        commands.length === 1
+          ? 'One line of its commands to check: it is listed below with why.'
+          : `${commands.length} lines of its commands to check: they are listed below with why.`,
+      );
+    }
+    if (notStored) {
+      list.push(
+        'The values under "Now" are not exactly the stored profile: read the whole profile after approval, drawn below.',
+      );
+    }
+  }
+  if (holdsHiddenCharacter(detail)) {
+    list.push(
+      'Some text of this request holds a character nobody would see. Each one is written as its number, in the form [U+XXXX].',
+    );
+  }
+  return list;
+}
+
+/** All of a request's warnings in one place, at the top. It only informs: what stops an approval is decided elsewhere. */
+function WarningsBox({ warnings }: { warnings: string[] }): ReactElement {
+  if (warnings.length === 0) {
+    return (
+      <span role='status' className='text-xs text-muted-foreground'>
+        No warnings for this request.
+      </span>
+    );
+  }
+  return (
+    <Notice
+      title={
+        warnings.length === 1
+          ? 'One warning, before you approve'
+          : `${warnings.length} warnings, before you approve`
+      }
+    >
+      <ul className='list-disc pl-5 text-xs text-muted-foreground'>
+        {/* each kind of warning comes once, so no text comes twice */}
+        {warnings.map(warning => (
+          <li key={warning} className='whitespace-pre-wrap wrap-break-word'>
+            {warning}
+          </li>
+        ))}
+      </ul>
+      {/* a hidden character in the request's fields is in red below too; a person who left the workspace is refused at approval */}
+      <span className='text-xs text-muted-foreground'>
+        {`This box only lists warnings. What stops an approval is listed below in red, under "${CANNOT_APPROVE_TEXT}", or in the message you get when you approve.`}
+      </span>
+    </Notice>
+  );
+}
+
+/**
  * What a reviewer reads before approving a sandbox environment request. Loaded when the row is opened. `onShown` gets
  * the request as it is drawn here, and null while it is read, when that fails and when the row closes: an approval is
  * for that and for nothing else (sandboxApproval.ts).
@@ -694,6 +866,10 @@ export function SandboxRequestDetail({
       )}
       {detail.data && (
         <>
+          {/* drawn when all below is: a change's stored profile is checked first */}
+          {!(profiles && !stored.isFetched) && (
+            <WarningsBox warnings={visible(warningsOf(detail.data, stored.data === true))} />
+          )}
           <Requester
             request={visible(detail.data)}
             warnings={detail.data.warnings ? visible(detail.data.warnings) : null}
