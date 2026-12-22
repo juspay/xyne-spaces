@@ -86,6 +86,15 @@ export const FLAGS = {
     // Same reason as the DMs screen: search lives in the new bottom bar.
     requires: 'ui.shell',
   },
+  'ui.threads': {
+    label: 'New Threads screen',
+    description:
+      'Threads as cards with their first message and newest replies, what is new since you last read set apart.',
+    default: false,
+    removeBy: '2027-03-31',
+    // Same reason as the DMs screen: search lives in the new bottom bar.
+    requires: 'ui.shell',
+  },
   'ui.draftsSent': {
     label: 'New Drafts & Sent screen',
     description:
