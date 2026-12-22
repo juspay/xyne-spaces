@@ -18,12 +18,16 @@ const BUCKET_MS = 300;
 const ENQUEUE_TIMEOUT_MS = 5_000;
 const DRAIN_CONCURRENCY = 4;
 const REBUILD_CHECK_EVERY_MS = 60_000;
+const CONSUMER_CHECK_EVERY_MS = 60_000;
+const LOCAL_DRAIN_BUDGET_MS = 5_000;
 
 class AssignmentDrainQueue {
   private queue: Bull.Queue<AssignmentDrainJobData> | null = null;
   private isProcessing = false;
   private safetyNetRetryTimer: NodeJS.Timeout | undefined;
   private rebuildTimer: NodeJS.Timeout | undefined;
+  private consumerCheckTimer: NodeJS.Timeout | undefined;
+  private localDrain: Promise<void> | undefined;
 
   private ensureQueue(): Bull.Queue<AssignmentDrainJobData> {
     if (this.queue) return this.queue;
@@ -102,11 +106,44 @@ class AssignmentDrainQueue {
 
       await this.registerSafetyNet(queue);
       void this.rebuildIfLost(queue);
-      this.rebuildTimer = setInterval(() => void this.rebuildIfLost(queue), REBUILD_CHECK_EVERY_MS);
+      this.rebuildTimer = setInterval(() => {
+        void this.rebuildIfLost(queue);
+        this.localDrain ??= this.drainQueuedGroupsLocally().finally(() => {
+          this.localDrain = undefined;
+        });
+      }, REBUILD_CHECK_EVERY_MS);
       this.rebuildTimer.unref();
     } catch (error) {
       logger.error(`${TAG} Failed to initialize queue:`, error);
       this.isProcessing = false;
+    }
+  }
+
+  watchForConsumer(): void {
+    if (this.consumerCheckTimer) return;
+    const queue = this.ensureQueue();
+    this.consumerCheckTimer = setInterval(async () => {
+      try {
+        if ((await queue.getWorkers()).length > 0) return;
+        logger.error(`${TAG} Nothing is processing the assignment queue; set ENABLE_ASSIGNMENT_DRAIN_WORKER on the worker too`);
+      } catch (error) {
+        logger.warn(`${TAG} Could not check whether anything is processing the assignment queue:`, error);
+      }
+    }, CONSUMER_CHECK_EVERY_MS);
+    this.consumerCheckTimer.unref();
+  }
+
+  private async drainQueuedGroupsLocally(): Promise<void> {
+    try {
+      const { drainGroup, listQueuedGroups } = await import('@/services/assignmentDrainService');
+      for (const { groupId, workspaceId } of await listQueuedGroups()) {
+        if (!this.isProcessing) return;
+        await drainGroup(groupId, workspaceId, { budgetMs: LOCAL_DRAIN_BUDGET_MS }).catch((error) =>
+          logger.error(`${TAG} Local drain of group ${groupId} failed:`, error),
+        );
+      }
+    } catch (error) {
+      logger.error(`${TAG} Local drain failed:`, error);
     }
   }
 
@@ -142,13 +179,15 @@ class AssignmentDrainQueue {
 
   async close(): Promise<void> {
     if (this.queue) {
-      await this.queue.close();
+      this.isProcessing = false;
+      clearInterval(this.consumerCheckTimer);
+      this.consumerCheckTimer = undefined;
+      await Promise.all([this.queue.close(), this.localDrain]);
       clearTimeout(this.safetyNetRetryTimer);
       this.safetyNetRetryTimer = undefined;
       clearInterval(this.rebuildTimer);
       this.rebuildTimer = undefined;
       this.queue = null;
-      this.isProcessing = false;
       logger.info(`🛑 ${TAG} Queue closed`);
     }
   }

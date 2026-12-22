@@ -125,6 +125,7 @@ const envSchema = Joi.object({
 
   DESK_TICKET_DEBUG: Joi.boolean().default(false),
   ENABLE_EMAIL_CLASSIFICATION_WORKER: Joi.boolean().default(false),
+  ENABLE_ASSIGNMENT_DRAIN_WORKER: Joi.boolean().default(false),
   // One switch for the whole feature, read by both processes: the API gates
   // its producer on it, the worker gates its drain loop on it. A separate
   // worker flag only bought states that are a no-op or actively bad (enqueuing
@@ -1131,6 +1132,7 @@ export const config = {
   X_AUTHORIZE_URL: envVars.X_AUTHORIZE_URL as string,
   deskTicketDebug: envVars.DESK_TICKET_DEBUG as boolean,
   enableEmailClassificationWorker: envVars.ENABLE_EMAIL_CLASSIFICATION_WORKER,
+  enableAssignmentDrainWorker: envVars.ENABLE_ASSIGNMENT_DRAIN_WORKER as boolean,
   // Radar execution engine. Two switches: enqueue on message insert, and run
   // the drain worker. A gated window always goes to the parser and a valid
   // transition is always applied — there is no separate dry-run mode.
