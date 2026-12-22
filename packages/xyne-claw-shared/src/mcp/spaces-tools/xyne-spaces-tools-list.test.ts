@@ -1340,21 +1340,30 @@ describe("flow tools", () => {
     expect(r.content[0]?.text).toContain(`when ${JSON.stringify(when)}`);
   });
 
-  it("answers a conversation turn as text, every choice with its id", async () => {
-    mocks.spacesFetch.mockResolvedValueOnce({
+  it("starts a conversation only through the approved run tool, and reads its turns without one", async () => {
+    const turn = {
       conversationId: "c1",
       turnId: "t1",
       status: "awaiting_reply",
       messages: [{ role: "assistant", source: "flow", text: "How can I help?" }],
       reply: { options: [{ id: "o1", label: "Billing", kind: "next" }], text: { allowed: true } },
       events: [],
-    });
-    const r = (await call("spaces-flow-converse", { workflowId: "w1" })).content[0]?.text ?? "";
+    };
+    mocks.spacesFetch.mockResolvedValue(turn);
+    // The start answers an approved call with the conversation's id alone.
+    const started = await call("spaces-workflow-run", { action: "start-conversation", workflowId: "w1", context: { plan: "pro" } });
+    expect(started._meta).toEqual({ facts: { id: "c1", kind: "workflow-conversation" } });
+    expect(JSON.parse(mocks.spacesFetch.mock.calls[0]?.[1].body)).toEqual({ stream: false, workflowId: "w1", context: { plan: "pro" } });
+    // Reading the open turn: the conversation's id and nothing else.
+    const r = (await call("spaces-flow-converse", { conversationId: "c1" })).content[0]?.text ?? "";
     expect(r).toContain("conversation c1 [awaiting_reply] turnId=t1");
     expect(r).toContain("choice o1 — Billing");
-    // An answer without its turn would be ignored by the backend: refused here instead.
+    expect(JSON.parse(mocks.spacesFetch.mock.calls[1]?.[1].body)).toEqual({ stream: false, conversationId: "c1" });
+    // Converse cannot start one, and an answer without its turn would be ignored by the backend: both refused here.
+    expect((await call("spaces-flow-converse", { workflowId: "w1" })).isError).toBe(true);
     expect((await call("spaces-flow-converse", { conversationId: "c1", choice: "o1" })).isError).toBe(true);
-    expect(mocks.spacesFetch).toHaveBeenCalledTimes(1);
+    expect(mocks.spacesFetch).toHaveBeenCalledTimes(2);
+    mocks.spacesFetch.mockReset();
   });
 
   it("refuses a workflow that is not a conversational flow, saving nothing", async () => {
