@@ -5,8 +5,10 @@ import { getRequesterId, getOrgId, requireRequester } from "../middleware/agent-
 import { asyncHandler, ok, badRequest, unauthorized } from "../lib/http.js";
 import { createLogger } from "../logger.js";
 import { CONFIG } from "../config.js";
+import { TextInput, textSource } from "./texts.js";
 import { clawUserTokenFromRequest, rememberRunClawUserToken } from "../lib/spaces-request-auth.js";
 import {
+  agentRunRepository,
   userAgentInstructionRepository,
   generatedContentRepository,
   DAILY_BRIEF_KIND,
@@ -90,22 +92,18 @@ router.put("/config", guard({ who: ["user"], check: member }), asyncHandler(asyn
   }
 
   if (body.instructions !== undefined || body.instructionsEnabled !== undefined) {
-    if (
-      body.instructions !== undefined &&
-      body.instructions !== null &&
-      typeof body.instructions !== "string"
-    ) {
-      throw badRequest("instructions must be a string or null");
+    const input = body.instructions === undefined || body.instructions === null ? undefined : TextInput.safeParse(body.instructions);
+    if (input && !input.success) throw badRequest("instructions must be a string, a sealed text or null");
+    // Absent instructionsEnabled keeps the historical write-enables behaviour.
+    const enabled = typeof body.instructionsEnabled === "boolean" ? body.instructionsEnabled : true;
+    const text = input?.data;
+    if (text === undefined || text === "") {
+      // null or "" clears the text.
+      await userAgentInstructionRepository.upsert(userId, orgId, DAILY_BRIEF_SLUG, { enabled, ...(body.instructions !== undefined ? { instructions: "" } : {}) });
+    } else {
+      const { source, base } = textSource(req, typeof text === "string" ? text.slice(0, MAX_INSTRUCTIONS) : text);
+      await userAgentInstructionRepository.putInstructions({ orgId, userId }, DAILY_BRIEF_SLUG, source, base, enabled);
     }
-    const data: { instructions?: string; enabled?: boolean } = {
-      // Absent instructionsEnabled keeps the historical write-enables behaviour.
-      enabled: typeof body.instructionsEnabled === "boolean" ? body.instructionsEnabled : true,
-    };
-    if (body.instructions !== undefined) {
-      data.instructions =
-        typeof body.instructions === "string" ? body.instructions.slice(0, MAX_INSTRUCTIONS) : "";
-    }
-    await userAgentInstructionRepository.upsert(userId, orgId, DAILY_BRIEF_SLUG, data);
   }
 
   const [user, instruction] = await Promise.all([
@@ -139,6 +137,7 @@ router.get("/latest", guard({ who: ["user"], check: member }), asyncHandler(asyn
     data: row.data,
     generatedAt: row.generatedAt,
     isToday: row.dateBucket === today,
+    open: (await agentRunRepository.withOpenScope([row]))[0]!.open,
   });
 }));
 
@@ -148,13 +147,14 @@ router.get("/history", guard({ who: ["user"], check: member }), asyncHandler(asy
   const limitRaw = Number(req.query.limit);
   const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.trunc(limitRaw), 1), 100) : 30;
   const rows = await generatedContentRepository.findHistory(userId, DAILY_BRIEF_KIND, limit);
-  ok(res, rows.map((row) => ({
+  ok(res, (await agentRunRepository.withOpenScope(rows)).map((row) => ({
     date: row.dateBucket,
     status: row.status,
     content: row.content,
     data: row.data,
     agentSlug: row.agentSlug,
     generatedAt: row.generatedAt,
+    open: row.open,
   })));
 }));
 
@@ -187,6 +187,7 @@ router.get("/by-date/:date", guard({ who: ["user"], check: member }), asyncHandl
     agentSlug: row.agentSlug,
     generatedAt: row.generatedAt,
     isToday: row.dateBucket === briefDateBucket(),
+    open: (await agentRunRepository.withOpenScope([row]))[0]!.open,
   });
 }));
 

@@ -132,7 +132,7 @@ export const agentRequestRepository = {
     orgId: string;
     proposedContent: string;
     baseContentHash: string;
-    proposedContentHash: string;
+    proposedContentHash: string | null;
     requestNote?: string | null;
   }) =>
     prisma.$transaction(async (tx) => {

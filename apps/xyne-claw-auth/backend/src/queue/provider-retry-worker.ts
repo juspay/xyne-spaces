@@ -24,7 +24,8 @@ import { CONFIG } from "../config.js";
 import { agentRepository, agentRunRepository } from "../repositories/index.js";
 import { buildCapacityRetryFlow } from "xyne-claw-shared";
 import { createLogger } from "../logger.js";
-import { getAgentBotAuth, spacesBotUrl } from "../lib/spaces-bot.js";
+import { getAgentBotAuth } from "../lib/spaces-bot.js";
+import { spacesBot } from "../surfaces/spaces/client.js";
 import { runFor } from "../lib/run-control.js";
 import { isAgentRunUser, retrySession } from "../lib/agent-owned-run.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
@@ -321,18 +322,16 @@ async function updateCard(job: ProviderRetryJob, phase: "retrying" | "exhausted"
     phase,
   }));
   try {
-    await internalFetch(spacesBotUrl("/chat/updateMessage"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${botAuth.token}` },
-      body: JSON.stringify({
+    await spacesBot("chat/updateMessage", {
+      body: {
         messageId: job.card.messageId,
         flowJSON: flow,
         userId: botAuth.botUserId,
         ...(job.card.spacesAppId ? { appId: job.card.spacesAppId } : {}),
         conversationId: job.redispatch.conversationId,
-      }),
-      signal: AbortSignal.timeout(10_000),
-    });
+      },
+      quick: true,
+    }, { clawAgentId: agent.id, workspaceId: null });
   } catch (err) {
     log.warn(`[capacity-retry] card update failed token=${job.retryToken}: ${errMsg(err)}`);
   }

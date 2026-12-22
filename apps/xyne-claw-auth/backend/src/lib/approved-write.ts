@@ -164,7 +164,7 @@ export async function executeApprovedWrite(input: {
       subagentId: bare.subagentId,
       proof: { delegation: { feature: "whatsapp" } },
     });
-    log.info(`[approved-write] executed tool=${tool} user=${userId} → ${result.content.slice(0, 100)}`);
+    log.info(`[approved-write] executed tool=${tool} user=${userId} chars=${result.content.length}`);
     return { ok: true, message: `Done — ${tool} ran.`, resultText: result.content };
   } catch (err) {
     if (err instanceof NoConnectionError) {

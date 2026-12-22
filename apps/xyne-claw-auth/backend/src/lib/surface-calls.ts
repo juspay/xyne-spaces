@@ -184,9 +184,9 @@ export async function callSurfaceTool(input: {
     }
   }
 
-  await prisma.surfaceCall
-    .update({ where: { id: call.id }, data: { status: "EXPIRED" } })
-    .catch(() => undefined);
+  // The row is a mailbox (G4): its args and result live only until the call is answered or expires,
+  // and rows other calls left behind go with it.
+  await prisma.surfaceCall.deleteMany({ where: { OR: [{ id: call.id }, { expiresAt: { lt: new Date() } }] } }).catch(() => undefined);
   log.warn(`[surface-calls] ${toolName} expired device=${picked.device.id}`);
   return {
     ok: false,

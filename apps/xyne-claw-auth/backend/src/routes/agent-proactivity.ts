@@ -12,13 +12,11 @@
 import { randomUUID } from "crypto";
 import { Router, type Request, type Response } from "express";
 import { prisma } from "../db.js";
-import { CONFIG } from "../config.js";
 import { asyncHandler } from "../lib/http.js";
 import { requireSpacesService } from "../lib/service-assertion.js";
 import { runFor } from "../lib/run-control.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { setSession } from "../lib/session-context.js";
-import { fetchConversationHistory, threadAwarenessContext } from "./webhook.js";
 import { ensureUserExists } from "../lib/users-jit.js";
 import { resolveAgentProviderConfigs } from "../lib/agent-provider-config.js";
 import { resolveAgentIdentity, AgentIdentityError } from "../agent-proactivity/identity.js";
@@ -109,13 +107,11 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
   // answered, that it only adds.
   const senderName = str(body.senderName);
   const channelName = str(body.channelName);
-  const history = await fetchConversationHistory(conversationId, identity.bot, identity.spacesAppUserId);
   const context = [
     `Channel: #${channelName ?? channelId} (id ${channelId})`,
     body.onlyAdd === true
       ? "## Already answered\nSomeone has already answered this in the thread. Reply only with what that answer leaves out, without repeating any of it. If it leaves nothing out, reply with nothing."
       : "",
-    history ? threadAwarenessContext(history) : "",
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -145,6 +141,7 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
     userId: identity.spacesAppUserId,
     task,
     context,
+    spacesHistory: { conversationId, ...(identity.bot.workspaceId ? { workspaceId: identity.bot.workspaceId } : {}) },
     ...(senderName ? { senderName } : {}),
     ...(channelName ? { channelName } : {}),
     agentSlug: agent.slug,

@@ -12,11 +12,8 @@ import { writeAuditLog } from "../lib/audit.js";
 import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { findUserByAnyId, spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { CONFIG } from "../config.js";
-import { spacesAppFetch } from "../lib/spaces-api.js";
+import { spacesAppFetch, spacesBot } from "../surfaces/spaces/client.js";
 import {
-  normalizeSkillContent,
-  hashSkillContent,
-  computeSkillDiff,
   type SkillDiff,
   resolveSkillUpdateApprover,
   authorizeSkillUpdateApproval,
@@ -37,6 +34,10 @@ import {
   topSkillsSh,
 } from "../lib/skill-import.js";
 import { asyncHandler, ok, badRequest, notFound, conflict, HttpError } from "../lib/http.js";
+import { TEXT_AGENT, activateText, ensureText, rejectText } from "../lib/data-plane.js";
+import { TextInput, textSource } from "./texts.js";
+import type { SkillFileInput } from "../repositories/skillRepository.js";
+import { isTextMarker, parseTextMarker, textMarker } from "xyne-claw-shared/text-refs";
 
 import { createLogger } from "../logger.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
@@ -177,7 +178,8 @@ router.post("/import", guard({ who: ["user"], check: org.member }), asyncHandler
         slug,
         name: slug.split("-").map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(" "),
         description: skill.description,
-        content: slug === skill.name ? skill.content : renameSkillContent(skill.content, slug),
+        // The body is put at the data plane below (reason skill-import).
+        content: "",
         source: skillSourceKey(ref.owner, ref.repo, path, sha),
         scope: "personal",
         owner: { connect: { id: ctx.requesterId } },
@@ -191,7 +193,10 @@ router.post("/import", guard({ who: ["user"], check: org.member }), asyncHandler
       throw err;
     }
     try {
-      await skillRepository.replaceFiles(created.id, files);
+      const actor = { orgId: ctx.orgId, userId: ctx.requesterId };
+      const body = slug === skill.name ? skill.content : renameSkillContent(skill.content, slug);
+      created = await skillRepository.putBody(actor, created, { plain: body, reason: "skill-import" });
+      await skillRepository.replaceFiles(actor, created, files.map((f) => ({ ...f, content: { plain: f.content, reason: "skill-import" as const } })));
     } catch (err) {
       await skillRepository.delete(slug, ctx.orgId);
       fail(errMsg(err));
@@ -216,17 +221,24 @@ router.get("/:slug", guard({ who: ["user"], params: { slug: skillAcl.read } }), 
 
 // Create a new skill (personal by default, admins can create global)
 router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
-  const { slug, name, description, content, source } = req.body as {
+  const { id: sealedRowId, slug, name, description, content, source } = req.body as {
+    /** A sealed body's row id (texts/intake with create): the skill is made with it. */
+    id?: unknown;
     slug?: string;
     name?: string;
     description?: string;
-    content?: string;
+    content?: unknown; // TextInput
     source?: string;
   };
 
-  if (!slug || !content) {
+  const contentInput = TextInput.safeParse(typeof content === "string" ? content.trim() : content);
+  if (!slug || !contentInput.success || contentInput.data === "") {
     throw badRequest("slug and content are required");
   }
+  if (typeof contentInput.data !== "string" && (typeof sealedRowId !== "string" || !/^c[0-9a-f]{24}$/.test(sealedRowId))) {
+    throw badRequest("id (the intake's rowId) is required with a sealed content");
+  }
+  const contentSource = textSource(req, contentInput.data);
   const cleanSlug = slug.trim();
   if (!/^[a-z0-9-]+$/.test(cleanSlug) || cleanSlug.startsWith("-") || cleanSlug.endsWith("-") || cleanSlug.includes("--")) {
     throw badRequest("slug must match ^[a-z0-9-]+$ (no leading/trailing/consecutive hyphens)");
@@ -255,11 +267,13 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
   const resolvedName = name?.trim()
     || cleanSlug.split("-").map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(" ");
 
-  const skill = await skillRepository.create({
+  const created = await skillRepository.create({
+    ...(typeof contentInput.data !== "string" ? { id: sealedRowId as string } : {}),
     slug: cleanSlug,
     name: resolvedName,
     description: description?.trim() ?? "",
-    content: content.trim(),
+    // The body is put at the data plane below; the column holds its marker.
+    content: "",
     source: source?.trim() ?? "user-created",
     // Always create at personal scope. Previously admins got a silent
     // auto-promotion to "global" on create — that bypassed the
@@ -273,6 +287,13 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
     // Phase-2: stamp the creating org.
     org: { connect: { id: orgId } },
   });
+  let skill;
+  try {
+    skill = await skillRepository.putBody({ orgId, userId: requesterId ?? TEXT_AGENT }, created, contentSource.source);
+  } catch (err) {
+    await skillRepository.delete(cleanSlug, orgId).catch(() => {});
+    throw err;
+  }
 
   ok(res, skill);
 }));
@@ -288,15 +309,21 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: skillAcl.edit } }), 
   const { name, description, content, enabled } = req.body as {
     name?: string;
     description?: string;
-    content?: string;
+    content?: unknown; // TextInput
     enabled?: boolean;
   };
 
   const data: Record<string, unknown> = {};
   if (name !== undefined) data.name = name.trim();
   if (description !== undefined) data.description = description.trim();
-  if (content !== undefined) data.content = content.trim();
   if (enabled !== undefined) data.enabled = enabled;
+  // A legacy client resends an unchanged legacy body with every save: no new version for it.
+  const contentInput = content === undefined ? undefined : TextInput.safeParse(typeof content === "string" ? content.trim() : content);
+  if (contentInput && !contentInput.success) throw badRequest("content must be text or a sealed text");
+  if (contentInput?.success && contentInput.data !== existing.content) {
+    const { source, base } = textSource(req, contentInput.data);
+    await skillRepository.putBody({ orgId: existing.orgId, userId: getRequesterId(req) ?? TEXT_AGENT }, existing, source, base);
+  }
 
   const skill = await skillRepository.update(req.params.slug, existing.orgId, data);
   ok(res, skill);
@@ -487,24 +514,24 @@ router.put("/:slug/files", guard({ who: ["user"], params: { slug: skillAcl.edit 
   }
   // ACL: the skill's own owner (personal OR global), OR an agent admin of the skill's org (the guard).
 
-  const body = req.body as { files?: Array<{ relativePath?: string; content?: string; contentType?: string }> };
+  const body = req.body as { files?: Array<{ relativePath?: string; content?: unknown; contentType?: string }> };
   const rawFiles = Array.isArray(body.files) ? body.files : [];
 
-  // Validate before touching the DB so a bad payload doesn't half-replace.
+  // Validate before touching the DB so a bad payload doesn't half-replace. Each file's content is
+  // a TextInput, or the marker it already holds (kept as it is).
   let totalBytes = 0;
-  const sanitized: Array<{ relativePath: string; content: string; contentType?: string }> = [];
+  const sanitized: SkillFileInput[] = [];
   for (const f of rawFiles) {
-    if (typeof f?.content !== "string") {
-      throw badRequest("each file must have a string `content`");
-    }
-    const bytes = Buffer.byteLength(f.content, "utf8");
+    const input = isTextMarker(f?.content) ? undefined : TextInput.safeParse(f?.content);
+    if (input && !input.success) throw badRequest("each file's `content` must be text, a sealed text or the marker it holds");
+    const bytes = typeof f.content === "string" ? Buffer.byteLength(f.content, "utf8") : input?.success && typeof input.data !== "string" ? input.data.box.sealed.length * 0.75 : 0;
     if (bytes > MAX_FILE_BYTES) {
       throw new HttpError(413, `${f.relativePath ?? "(file)"} exceeds the ${MAX_FILE_BYTES}-byte per-file limit`);
     }
     totalBytes += bytes;
     sanitized.push({
       relativePath: String(f.relativePath ?? ""),
-      content: f.content,
+      content: input?.success ? textSource(req, input.data).source : { marker: f.content as string },
       ...(f.contentType ? { contentType: String(f.contentType) } : {}),
     });
   }
@@ -513,7 +540,7 @@ router.put("/:slug/files", guard({ who: ["user"], params: { slug: skillAcl.edit 
   }
 
   try {
-    await skillRepository.replaceFiles(skill.id, sanitized);
+    await skillRepository.replaceFiles({ orgId: skill.orgId, userId: requesterId }, skill, sanitized);
   } catch (err) {
     throw badRequest(errMsg(err));
   }
@@ -545,7 +572,6 @@ async function notifyApproverOfSkillUpdateInSpaces(args: {
   skillName: string;
   proposerName: string;
   diff: SkillDiff;
-  summary?: string | null;
   // R1: a pre-validated agent object resolved from TRUSTED context by the
   // caller (org-scoped + authorization-checked). Never re-looked-up from a
   // body-supplied slug in here — mirrors notifyOwnerOfCloneRequestInSpaces,
@@ -584,21 +610,40 @@ async function notifyApproverOfSkillUpdateInSpaces(args: {
       skillName: args.skillName,
       proposerName: args.proposerName,
       diff: args.diff,
-      ...(args.summary ? { summary: args.summary } : {}),
       agentSlug: agent.slug,
       spacesAppId: agent.spacesAppId ?? "",
       spacesBaseUrl: CONFIG.spacesAppUrl,
     });
 
-    await spacesAppFetch("/chat/postMessage", {
+    await spacesBot("chat/postMessage", { body: {
       channelId: dm.channelId,
       flow,
       userId: botAuth.botUserId,
-    }, bot);
+    } }, bot);
     log.info(`[skills/propose-update] sent skill-update DM to approver ${args.approverUserId} for ${args.skillSlug}`);
   } catch (err) {
     log.warn(`[skills/propose-update] owner DM failed for ${args.skillSlug}:`, errMsg(err));
   }
+}
+
+type SkillProposal = { proposedContent: string; baseContentHash: string; proposedContentHash: string | null; diff: SkillDiff };
+
+/**
+ * A proposal the data plane made (texts/propose) as a version of the skill's stored text: its
+ * marker, the version it was made on and line counts. claw-auth never sees its text.
+ */
+function sealedSkillProposal(current: string, body: { proposal?: unknown; base?: unknown; diff?: unknown }): SkillProposal {
+  const head = parseTextMarker(current);
+  if (!head || head.version !== undefined) throw conflict("This skill is not a stored text yet — propose again.");
+  const made = parseTextMarker(body.proposal);
+  if (!made?.version || made.id !== head.id) throw badRequest("proposal must be a version of this skill's stored text");
+  const base = body.base;
+  if (typeof base !== "number" || !Number.isInteger(base) || base < 1 || base >= made.version) throw badRequest("base must be the version the proposal was made on");
+  const { added, removed } = (body.diff ?? {}) as { added?: unknown; removed?: unknown };
+  const count = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0;
+  if (!count(added) || !count(removed)) throw badRequest("diff must give the added and removed line counts");
+  // The plane's base check on activate replaces the content hashes.
+  return { proposedContent: textMarker(made.id, made.version), baseContentHash: `v:${base}`, proposedContentHash: null, diff: { unified: "", hunks: [], added, removed, hasChanges: true } };
 }
 
 // POST /internal/skills/:slug/propose-update — the update-skill tool proposes a full
@@ -612,62 +657,24 @@ internalRouter.post("/:slug/propose-update", requireAgentRun, guard({ who: ["run
   const requesterId = run.userId;
   const orgId = run.orgId;
 
-  const { content: rawContent, edits, summary, agentSlug } = req.body as {
-    content?: string;
-    edits?: Array<{ oldText?: string; newText?: string }>;
-    summary?: string;
+  const { agentSlug, prepare, proposal } = req.body as {
     agentSlug?: string;
+    prepare?: unknown;
+    proposal?: unknown;
   };
 
   const skill = await skillRepository.findBySlug(req.params.slug, orgId);
   if (!skill) throw notFound("Skill not found");
 
-  // ── Construct the proposed content ────────────────────────────────────
-  // PATCH MODE (preferred, 2026-07-15): anchored {oldText,newText} edits
-  // applied server-side to the CURRENT content. Tool arguments then scale
-  // with the CHANGE, not the file — a full body does NOT survive as one
-  // LLM tool argument (output-token truncation silently destroyed a
-  // 318-rule skill today). Full-replacement `content` stays only for small
-  // skills, where truncation cannot occur.
-  const FULL_REPLACEMENT_MAX_CHARS = 8_000;
-  let content: string;
-  if (Array.isArray(edits) && edits.length > 0) {
-    let working = normalizeSkillContent(skill.content);
-    for (const [i, e] of edits.entries()) {
-      const oldText = typeof e?.oldText === "string" ? e.oldText : "";
-      const newText = typeof e?.newText === "string" ? e.newText : "";
-      if (!oldText) throw badRequest(`edits[${i}].oldText is required`);
-      const first = working.indexOf(oldText);
-      if (first === -1) {
-        throw badRequest(`edits[${i}].oldText not found in the current skill — copy it EXACTLY (read the skill first; it may have changed since you read it).`);
-      }
-      if (working.indexOf(oldText, first + 1) !== -1) {
-        throw badRequest(`edits[${i}].oldText matches more than once — include more surrounding context to make it unique.`);
-      }
-      working = working.slice(0, first) + newText + working.slice(first + oldText.length);
-    }
-    content = working;
-  } else if (rawContent && rawContent.trim()) {
-    if (normalizeSkillContent(skill.content).length > FULL_REPLACEMENT_MAX_CHARS) {
-      throw badRequest(
-        `This skill is ${skill.content.length} chars — too large for full-replacement mode (tool arguments get truncated and would destroy it). Use \`edits\` ({oldText, newText} anchored replacements) instead.`,
-      );
-    }
-    content = rawContent;
-  } else {
-    throw badRequest("Provide `edits` (preferred) or `content`.");
+  // The runtime's first call for a stored skill text: the text to propose against (a legacy body is imported first).
+  if (prepare === true) {
+    const text = await ensureText("skill-body", { orgId, skillId: skill.id });
+    ok(res, { text: text?.id ?? null });
+    return;
   }
-
-  // Hard shrink guard: a proposal that deletes most of the skill is almost
-  // always a truncated "full replacement", never an intentional edit —
-  // reject rather than warn (the card also warns for smaller shrinks).
-  const baseLen = normalizeSkillContent(skill.content).length;
-  const newLen = normalizeSkillContent(content).length;
-  if (baseLen > 2_000 && newLen < baseLen * 0.6) {
-    throw badRequest(
-      `Proposed content is ${newLen} chars vs the current ${baseLen} — it removes over 40% of the skill. If this is intentional, make the deletions via explicit \`edits\` so the diff shows exactly what is removed.`,
-    );
-  }
+  // A proposal is always the data plane's (texts/propose): the runtime prepares a legacy body first.
+  if (proposal === undefined) throw badRequest("proposal (the data plane's version marker) is required: prepare first");
+  const { proposedContent, baseContentHash, proposedContentHash, diff } = sealedSkillProposal(skill.content, req.body as { proposal?: unknown; base?: unknown; diff?: unknown });
 
   // Route the approval: personal → owner, global → admin (notify owner/promoter).
   const approver = resolveSkillUpdateApprover({
@@ -678,15 +685,6 @@ internalRouter.post("/:slug/propose-update", requireAgentRun, guard({ who: ["run
   if (!approver.ok || !approver.approverUserId) {
     throw conflict("This skill has no owner or admin to approve an update.");
   }
-
-  // No-op guard: reject an update identical to the current content (409).
-  const diff = computeSkillDiff(skill.content, content);
-  if (!diff.hasChanges) {
-    throw conflict("Your update is identical to the current skill — nothing to propose.");
-  }
-
-  const baseContentHash = hashSkillContent(skill.content);
-  const proposedContentHash = hashSkillContent(content);
 
   // One pending proposal per (skill, proposer) — enforced by the partial
   // unique index `agent_requests_pending_skill_update_uniq`. A re-propose
@@ -703,10 +701,11 @@ internalRouter.post("/:slug/propose-update", requireAgentRun, guard({ who: ["run
       skillSlug: skill.slug,
       requesterId,
       orgId,
-      proposedContent: normalizeSkillContent(content),
+      proposedContent,
       baseContentHash,
       proposedContentHash,
-      requestNote: summary?.trim() || null,
+      // The model's summary is run text: not stored (the screen shows the diff counts).
+      requestNote: null,
     });
     request = outcome.request;
     supersededCount = outcome.supersededCount;
@@ -751,7 +750,6 @@ internalRouter.post("/:slug/propose-update", requireAgentRun, guard({ who: ["run
         skillName: skill.name,
         proposerName,
         diff,
-        summary: summary?.trim() || null,
         agent: access.agent,
       });
     } else {
@@ -782,6 +780,8 @@ export async function resolveSkillUpdateRequest(
   requestId: string,
   callerUserId: string,
   decision: "approve" | "reject",
+  /** The approver's device signature (op text-activate / text-reject): the data plane decides the version on it. */
+  deviceSignature: string | undefined,
 ): Promise<
   | { ok: true; status: "approved" | "rejected"; alreadyResolved?: boolean }
   | { ok: false; code: 400 | 403 | 404 | 409; error: string }
@@ -807,8 +807,6 @@ export async function resolveSkillUpdateRequest(
     callerUserId,
     // Agent admin of the skill's own org only.
     callerIsAdmin: await isAgentAdmin(callerUserId, skill.orgId),
-    currentContentHash: hashSkillContent(skill.content),
-    baseContentHash: request.baseContentHash ?? "",
   });
   if (!authz.ok) {
     return { ok: false, code: authz.code, error: authz.reason };
@@ -819,6 +817,12 @@ export async function resolveSkillUpdateRequest(
     return { ok: true, status: request.status === "approved" ? "approved" : "rejected", alreadyResolved: true };
   }
 
+  // The proposal is a version of the skill's stored text; only the approver's device decides it.
+  const proposal = parseTextMarker(request.proposedContent);
+  if (!proposal?.version) return { ok: false, code: 409, error: "This proposal is not a stored text version: propose the update again." };
+  if (!deviceSignature) return { ok: false, code: 409, error: "Approve or decline this skill update in Claw on the web." };
+  const actor = { orgId: skill.orgId, userId: callerUserId };
+
   const alreadyResolved = async () => {
     const fresh = await agentRequestRepository.findById(request.id);
     return { ok: true as const, status: (fresh?.status === "approved" ? "approved" : "rejected") as "approved" | "rejected", alreadyResolved: true };
@@ -827,6 +831,12 @@ export async function resolveSkillUpdateRequest(
   if (decision === "reject") {
     const claim = await agentRequestRepository.claimPendingSkillUpdate(request.id, "rejected", callerUserId);
     if (claim.count === 0) return alreadyResolved();
+    try {
+      await rejectText(actor, { id: proposal.id, version: proposal.version, deviceSignature });
+    } catch (err) {
+      await agentRequestRepository.revertSkillUpdateToPending(request.id).catch(() => {});
+      throw err;
+    }
     await writeAuditLog({ actorUserId: callerUserId, eventType: "REQUEST_REJECTED", targetId: skill.id, description: `Rejected skill update of "${skill.name}"` });
     return { ok: true, status: "rejected" };
   }
@@ -836,13 +846,11 @@ export async function resolveSkillUpdateRequest(
   if (claim.count === 0) return alreadyResolved();
 
   try {
-    // Integrity: the stored proposal must hash to what was reviewed.
-    const proposed = request.proposedContent ?? "";
-    if (hashSkillContent(proposed) !== (request.proposedContentHash ?? "")) {
-      await agentRequestRepository.revertSkillUpdateToPending(request.id).catch(() => {});
-      return { ok: false, code: 409, error: "Proposed content failed integrity check" };
-    }
-    await skillRepository.update(skill.slug, skill.orgId, { content: normalizeSkillContent(proposed) });
+    // The plane refuses a proposal made on a version that is no longer active (drift).
+    const base = Number(/^v:(\d+)$/.exec(request.baseContentHash ?? "")?.[1]) || undefined;
+    await activateText(actor, { id: proposal.id, version: proposal.version, base, deviceSignature });
+    // The column keeps the unpinned marker: the activated version is what every run reads.
+    await skillRepository.update(skill.slug, skill.orgId, { content: textMarker(proposal.id) });
   } catch (err) {
     await agentRequestRepository.revertSkillUpdateToPending(request.id).catch(() => {});
     throw err;
@@ -852,18 +860,23 @@ export async function resolveSkillUpdateRequest(
   return { ok: true, status: "approved" };
 }
 
+const deviceSignatureIn = (req: Request): string | undefined => {
+  const sig = (req.body as { deviceSignature?: unknown } | undefined)?.deviceSignature;
+  return typeof sig === "string" && sig ? sig : undefined;
+};
+
 // REST parity endpoints (used by tests / non-card callers). The card path in
 // flow-action.ts calls resolveSkillUpdateRequest directly.
 router.post("/skill-update-requests/:requestId/approve", guard({ who: ["user"], params: { requestId: skillAcl.updateRequest } }), asyncHandler(async (req: Request<{ requestId: string }>, res: Response) => {
   const callerUserId = requireRequester(req, "x-user-id required");
-  const result = await resolveSkillUpdateRequest(req.params.requestId, callerUserId, "approve");
+  const result = await resolveSkillUpdateRequest(req.params.requestId, callerUserId, "approve", deviceSignatureIn(req));
   if (!result.ok) throw new HttpError(result.code, result.error);
   ok(res, { alreadyResolved: result.alreadyResolved ?? false });
 }));
 
 router.post("/skill-update-requests/:requestId/reject", guard({ who: ["user"], params: { requestId: skillAcl.updateRequest } }), asyncHandler(async (req: Request<{ requestId: string }>, res: Response) => {
   const callerUserId = requireRequester(req, "x-user-id required");
-  const result = await resolveSkillUpdateRequest(req.params.requestId, callerUserId, "reject");
+  const result = await resolveSkillUpdateRequest(req.params.requestId, callerUserId, "reject", deviceSignatureIn(req));
   if (!result.ok) throw new HttpError(result.code, result.error);
   ok(res, { alreadyResolved: result.alreadyResolved ?? false });
 }));

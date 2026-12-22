@@ -2475,13 +2475,12 @@ async function deliverRunStreamCallback(sessionId: string, streamId: string, met
     // attachments all point at the same row.
     // The turn's ordered parts (or, without them, its whole reasoning) — the
     // same value is stored and sent on `done`.
-    const turn = await finalTurnFields({
+    const turn = finalTurnFields({
       status,
       modelAnswer: rawResult,
       storedAnswer: content,
       callbackParts: body["parts"],
       callbackReasoning: body["reasoning"],
-      assistantMessageId,
     });
 
     if (meta?.conversationId && meta.userId) {
@@ -2824,11 +2823,9 @@ internalRouter.post(
       conversationMessageCount,
       agentContextProvided,
       agentContextName,
-      agentContextDescription,
       generationSource,
       generationModel,
       failureCode,
-      failureMessage,
       httpStatus,
     } = parsed.data;
     const invocations = buildLateFollowUpInvocations({
@@ -2842,11 +2839,9 @@ internalRouter.post(
       ...(conversationMessageCount !== undefined ? { conversationMessageCount } : {}),
       ...(agentContextProvided !== undefined ? { agentContextProvided } : {}),
       ...(agentContextName !== undefined ? { agentContextName } : {}),
-      ...(agentContextDescription !== undefined ? { agentContextDescription } : {}),
       ...(generationSource !== undefined ? { generationSource } : {}),
       ...(generationModel !== undefined ? { generationModel } : {}),
       ...(failureCode !== undefined ? { failureCode } : {}),
-      ...(failureMessage !== undefined ? { failureMessage } : {}),
       ...(httpStatus !== undefined ? { httpStatus } : {}),
     });
 
@@ -2952,7 +2947,7 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
         // reads (same convId + slug as this run — no separate viewer bus needed).
         if (CONFIG.liveToolCallsEnabled && !internalFollowUp) {
           // The call's place in the turn's timeline, then the call itself.
-          pushToolPart(sessionId, convId, slug, assistantMessageId, toolInvocation as Record<string, unknown>, userId);
+          pushToolPart(sessionId, convId, slug, toolInvocation as Record<string, unknown>, userId);
           publishLiveEvent(convId, { type: "invocation", conversationId: convId, agentSlug: slug, userId, toolInvocation, ts: Date.now() });
         }
       },
@@ -2960,12 +2955,12 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
         if (!delta) return;
         stream.sendEvent("reasoning", { delta, ...(partId ? { partId } : {}) });
         // Coalesce reasoning → live bus + partial persist (viewers stream it).
-        if (CONFIG.liveToolCallsEnabled && sid) pushDelta(sid, convId, slug, assistantMessageId, undefined, delta, userId, partId);
+        if (CONFIG.liveToolCallsEnabled && sid) pushDelta(sid, convId, slug, undefined, delta, userId, partId);
       },
       onTextDelta: (sid, delta, partId) => {
         if (!delta) return;
         stream.sendEvent("delta", { content: delta, ...(partId ? { partId } : {}) });
-        if (CONFIG.liveToolCallsEnabled && sid) pushDelta(sid, convId, slug, assistantMessageId, delta, undefined, userId, partId);
+        if (CONFIG.liveToolCallsEnabled && sid) pushDelta(sid, convId, slug, delta, undefined, userId, partId);
       },
       onAttachment: (_sid, attachment) => {
         stream.sendEvent("attachment", attachment);

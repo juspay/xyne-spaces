@@ -15,7 +15,7 @@ const findUnique = vi.fn(async (_args: unknown): Promise<unknown> => ({ id: "age
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => redis } }));
 vi.mock("../db.js", () => ({ prisma: { agent: { findUnique } } }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
-vi.mock("../surfaces/spaces/client.js", () => ({ spacesAppFetch }));
+vi.mock("../surfaces/spaces/client.js", () => ({ spacesBot: (route: string, input: { body: Record<string, unknown> }, bot?: unknown) => spacesAppFetch(`/${route}`, input.body, bot) }));
 vi.mock("./message-queue.js", () => ({ QUEUE_CAP: 10 }));
 
 const {
@@ -90,7 +90,7 @@ describe("publishQueueNotice", () => {
     await publishQueueNotice(target, { kind: "queued", depth: 3 });
 
     expect(calls("/chat/postMessage")).toHaveLength(1);
-    expect(calls("/chat/postMessage")[0]![1]).toMatchObject({ channelId: "ch-1", conversationId: "conv-1", userId: "bot-1" });
+    expect(calls("/chat/postMessage")[0]![1]).toMatchObject({ channelId: "ch-1", conversationId: "conv-1" });
     const edits = calls("/chat/updateMessage");
     expect(edits).toHaveLength(2);
     expect(edits[1]![1]).toMatchObject({ messageId: "notice-1", channelId: "ch-1", userId: "bot-1" });
@@ -164,7 +164,7 @@ describe("postDroppedNotice", () => {
   it("posts a separate, explicit notice for dropped messages", async () => {
     await postDroppedNotice(target, 1, "It could not be started after the previous reply finished.");
     const post = calls("/chat/postMessage")[0]!;
-    expect(post[1]).toMatchObject({ channelId: "ch-1", conversationId: "conv-1", userId: "bot-1" });
+    expect(post[1]).toMatchObject({ channelId: "ch-1", conversationId: "conv-1" });
     expect(String(post[1]["markdownText"])).toContain("A queued message was dropped.");
   });
 

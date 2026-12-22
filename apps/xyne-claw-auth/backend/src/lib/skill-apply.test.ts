@@ -21,6 +21,9 @@ vi.mock("../repositories/index.js", () => ({
       state.created.push(data);
       return { id: "skill-1" };
     }),
+    // The approved body goes to the data plane, never into the row.
+    putBody: vi.fn(async () => ({ id: "skill-1" })),
+    delete: vi.fn(async () => ({})),
   },
 }));
 
@@ -56,6 +59,7 @@ describe("applyCreateSkill", () => {
       name: "Deploy Runbook",
       source: "agent-authored",
       scope: "personal",
+      content: "",
       owner: { connect: { id: "user-1" } },
       org: { connect: { id: "org-1" } },
     });

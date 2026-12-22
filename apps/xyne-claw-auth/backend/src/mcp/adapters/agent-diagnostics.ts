@@ -82,7 +82,6 @@ export interface DiagRun {
   tokensOut: number | null;
   tokensCacheRead: number | null;
   rating: string | null;
-  ratingComment: string | null;
   toolsUsed: string[];
   parentSessionId: string | null;
 }
@@ -106,7 +105,9 @@ export function accumulateInvocations(into: Map<string, ToolAgg>, invocations: u
     if (typeof o["durationMs"] === "number" && Number.isFinite(o["durationMs"])) t.durations.push(o["durationMs"] as number);
     if (o["isError"] === true) {
       t.errors += 1;
-      const raw = typeof o["result"] === "string" ? o["result"] : JSON.stringify(o["result"] ?? "");
+      // The runtime's closed-set class (facts); a legacy row's result text otherwise.
+      const errorClass = (o["facts"] as { errorClass?: unknown } | undefined)?.errorClass;
+      const raw = typeof errorClass === "string" ? errorClass : typeof o["result"] === "string" ? o["result"] : JSON.stringify(o["result"] ?? "");
       const text = `${name} ${raw}`;
       const c = classify(text);
       // Classified only: the tool result text is the run's person's, so no sample leaves this function.
@@ -210,7 +211,6 @@ export function buildAgentDiagnostics(input: {
     ratings: {
       up: runs.filter((r) => r.rating === "up").length,
       down: runs.filter((r) => r.rating === "down").length,
-      comments: runs.filter((r) => r.ratingComment).slice(0, 5).map((r) => ({ rating: r.rating, comment: String(r.ratingComment).slice(0, 200), sessionId: r.sessionId })),
     },
     slowestSessions: [...completed].sort((a, b) => (dur(b) ?? 0) - (dur(a) ?? 0)).slice(0, 3).map(describe),
     heaviestContextSessions: [...completed].sort((a, b) => (b.tokensIn ?? 0) - (a.tokensIn ?? 0)).slice(0, 3).map(describe),
@@ -254,7 +254,7 @@ export async function handleGetAgentDiagnostics(
     select: {
       sessionId: true, status: true, provider: true, model: true, triggerSource: true, startedAt: true, completedAt: true,
       totalMs: true, llmTotalMs: true, toolMs: true, llmTurns: true, llmRetries: true, lastRetryReason: true, error: true,
-      tokensIn: true, tokensOut: true, tokensCacheRead: true, rating: true, ratingComment: true, toolsUsed: true, parentSessionId: true,
+      tokensIn: true, tokensOut: true, tokensCacheRead: true, rating: true, toolsUsed: true, parentSessionId: true,
     },
   });
 

@@ -2,6 +2,8 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { getDefaultOrgId } from "./users-jit.js";
+import { copyStoredText } from "./data-plane.js";
+import { agentRepository } from "../repositories/index.js";
 
 const log = createLogger("provision-org-agents");
 
@@ -53,7 +55,8 @@ export async function provisionDefaultAgents(orgId: string): Promise<void> {
         orgId,
         name: source.name,
         description: source.description,
-        systemPrompt: source.systemPrompt,
+        // The copy of the source's text, below: a new agent's prompt starts at the data plane.
+        systemPrompt: "",
         scope: source.scope,
         color: source.color,
         config: (source.config ?? {}) as Prisma.InputJsonValue,
@@ -63,6 +66,10 @@ export async function provisionDefaultAgents(orgId: string): Promise<void> {
       },
       update: {},
     });
+    if (newAgent.systemPrompt === "") {
+      const put = await copyStoredText("agent-prompt", { orgId: source.orgId, agentId: source.id }, { orgId, agentId: newAgent.id }, "provision");
+      if (put) await agentRepository.createAndActivatePromptVersion({ agentId: newAgent.id, put });
+    }
 
     for (const agentSkill of source.skills) {
       const sk = agentSkill.skill;
@@ -73,13 +80,17 @@ export async function provisionDefaultAgents(orgId: string): Promise<void> {
           orgId,
           name: sk.name,
           description: sk.description,
-          content: sk.content,
+          content: "",
           source: sk.source,
           scope: sk.scope,
           enabled: sk.enabled,
         },
         update: {},
       });
+      if (newSkill.content === "") {
+        const put = await copyStoredText("skill-body", { orgId: sk.orgId, skillId: sk.id }, { orgId, skillId: newSkill.id }, "provision");
+        if (put) await prisma.skill.update({ where: { id: newSkill.id }, data: { content: put.marker } });
+      }
       await prisma.agentSkill.upsert({
         where: { agentId_skillId: { agentId: newAgent.id, skillId: newSkill.id } },
         create: { agentId: newAgent.id, skillId: newSkill.id },

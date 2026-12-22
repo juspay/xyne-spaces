@@ -23,6 +23,7 @@ import {
   type AgentSkill,
 } from "xyne-claw-shared";
 import { errMsg } from "./errors.js";
+import { copyText, ensureText, storeText, textTarget } from "./data-plane.js";
 import type { AvailableToolsCatalog, Integration, IntegrationToolEntry } from "../routes/tools.js";
 import { agentRepository, agentRequestRepository, skillRepository } from "../repositories/index.js";
 import { availableServerTypesSafe } from "./connector-availability.js";
@@ -938,7 +939,8 @@ export async function resolveAgentDraft(
       slug: draft.slug,
       name: draft.name,
       description: draft.description ?? "",
-      systemPrompt: draft.systemPrompt,
+      // The draft's text is copied at the data plane below (or the approver's edit is put).
+      systemPrompt: "",
       scope: effectiveScope,
       kbScope: effectiveKbScope,
       color: draft.color?.trim() || "#6366f1",
@@ -950,6 +952,13 @@ export async function resolveAgentDraft(
       owner: { connect: { id: request.requesterId } },
       org: { connect: { id: request.orgId } },
     });
+
+    const draftRow = { orgId: request.orgId, requestId, requesterId: request.requesterId };
+    const draftText = draft.systemPrompt === spec.systemPrompt ? await ensureText("draft", draftRow) : undefined;
+    const put = draftText
+      ? await copyText({ orgId: request.orgId, userId: callerUserId }, { from: draftText.id, to: textTarget("agent-prompt", { orgId: request.orgId, agentId: created.id }), reason: "adopt-draft" })
+      : await storeText({ orgId: request.orgId, userId: callerUserId }, "agent-prompt", { orgId: request.orgId, agentId: created.id }, { plain: draft.systemPrompt, reason: "agent-builder" });
+    await agentRepository.createAndActivatePromptVersion({ agentId: created.id, put, createdByUserId: request.requesterId });
 
     // Skills were resolved to ids when the draft was built; attach them the same
     // way the REST route does. A failure here must not undo the agent, so each

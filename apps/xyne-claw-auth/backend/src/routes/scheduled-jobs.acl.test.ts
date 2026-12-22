@@ -56,7 +56,7 @@ vi.mock("../queue/scheduled-jobs-queue.js", () => ({
   cancelCronJob: vi.fn(async () => undefined),
 }));
 vi.mock("../queue/run-recovery-worker.js", () => ({ handleRunCompletion: vi.fn() }));
-vi.mock("../repositories/index.js", () => ({ agentRunRepository: {}, chatMessageRepository: {} }));
+vi.mock("../repositories/index.js", () => ({ agentRunRepository: { withOpenScope: async (rows: unknown) => rows }, chatMessageRepository: {} }));
 vi.mock("../repositories/agentRunRepository.js", () => ({ clawMetricsFields: () => ({}) }));
 vi.mock("../lib/spaces-api.js", () => ({ spacesAppFetch: vi.fn(), spacesAppFetchMultipart: vi.fn() }));
 // The channel check asks Spaces as the delivering agent's bot (acl/policies/spaces-target.ts).

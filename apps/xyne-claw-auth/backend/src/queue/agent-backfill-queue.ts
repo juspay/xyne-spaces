@@ -42,7 +42,7 @@ export function getAgentBackfillQueue(): Queue<AgentBackfillJobData> {
         attempts: 3,
         backoff: { type: "exponential", delay: 30_000 },
         removeOnComplete: 100,
-        removeOnFail: 100,
+        removeOnFail: { age: 86_400 },
       },
     });
   }

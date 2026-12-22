@@ -1,6 +1,7 @@
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { sealedMcpCredential } from "../lib/mcp-credential-vault.js";
-import { DataPlaneError, deviceCall, type ConnectionActor } from "../lib/data-plane.js";
+import { DataPlaneError, TEXT_AGENT, activateText, copyStoredText, deviceCall, ensureText, storeText, type ConnectionActor } from "../lib/data-plane.js";
+import { TextInput, textSource } from "./texts.js";
 import { deviceSignatureOf, storedConnectionHealth, storedConnectionTools, type StoredConnection } from "../lib/mcp-connection-relay.js";
 import { recordServerTools } from "../tool-sync.js";
 import { mayPruneCatalog } from "../lib/catalog-prune.js";
@@ -23,9 +24,11 @@ import crypto from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { agentRepository, agentShareRepository, agentRequestRepository, userRepository, userAgentConfigRepository, userProviderCredentialsRepository, agentProviderCredentialsRepository, sharedProviderCredentialRepository, skillRepository, designSystemRepository } from "../repositories/index.js";
 import { validateSubagentInput, ValidationError as SubagentValidationError } from "../lib/subagent-resolver.js";
-import { getSubagentDefinition, buildCloneApprovalFlow, isAgentInvocableBy, normalizeAgentPrivacy, parseAgentPrivacy, OPTIMIZATION_GROUPS, OPTIMIZATION_TIER_DEFAULTS, optimizationCatalog, hashSkillContent } from "xyne-claw-shared";
+import { getSubagentDefinition, buildCloneApprovalFlow, isAgentInvocableBy, normalizeAgentPrivacy, parseAgentPrivacy, OPTIMIZATION_GROUPS, OPTIMIZATION_TIER_DEFAULTS, optimizationCatalog } from "xyne-claw-shared";
 import { draftSpecFromCreateAgentParams, createAgentQueueError, createAgentNotGranted } from "../lib/agent-draft-card.js";
-import { spacesAppFetch } from "../lib/spaces-api.js";
+import { createAgentDraftRequest } from "../lib/agent-card-render.js";
+import { spacesAppFetch, spacesBot } from "../surfaces/spaces/client.js";
+import { postAgentMessage } from "../surfaces/spaces/post-message.js";
 import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { LOCAL_HARNESS_PROVIDERS } from "../lib/local-harness.js";
 import { prisma } from "../db.js";
@@ -561,14 +564,7 @@ router.post("/draft-requests", guard({ who: ["user"], check: member }), asyncHan
   // decides, and unmatched tools are dropped when the agent is created.
   const unmatchedCapabilities = await createAgentNotGranted(params, orgId, requesterId);
 
-  const proposedContent = JSON.stringify(spec);
-  const outcome = await agentRequestRepository.supersedeAndCreateAgentCreate({
-    agentSlug: spec.slug,
-    requesterId,
-    orgId,
-    proposedContent,
-    proposedContentHash: hashSkillContent(proposedContent),
-  });
+  const outcome = await createAgentDraftRequest(spec, requesterId, orgId);
 
   log.info(`[agents/draft-requests] queued agent_create slug=${spec.slug} request=${outcome.request.id} requester=${requesterId} org=${orgId}`);
   res.status(201);
@@ -673,11 +669,13 @@ router.get("/:slug", guard({ who: ["user"], params: { slug: see } }), asyncHandl
 }));
 
 router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
-  const { slug, name, description, systemPrompt, scope, ownerUserId, color, modelId, config, skills, knowledgeBase, kbScope } = req.body as {
+  const { id: sealedRowId, slug, name, description, systemPrompt, scope, ownerUserId, color, modelId, config, skills, knowledgeBase, kbScope } = req.body as {
+    /** A sealed prompt's row id (texts/intake with create): the agent is made with it. */
+    id?: unknown;
     slug?: string;
     name?: string;
     description?: string;
-    systemPrompt?: string;
+    systemPrompt?: unknown; // TextInput
     scope?: string;
     ownerUserId?: string;
     color?: string;
@@ -698,9 +696,15 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
     throw badRequest("name is required");
   }
 
-  if (!systemPrompt || typeof systemPrompt !== "string" || systemPrompt.trim().length === 0) {
+  const promptInput = TextInput.safeParse(typeof systemPrompt === "string" ? systemPrompt.trim() : systemPrompt);
+  if (!promptInput.success || promptInput.data === "") {
     throw badRequest("systemPrompt is required");
   }
+  // A sealed prompt was sealed to the row id the intake named; a string needs none.
+  if (typeof promptInput.data !== "string" && (typeof sealedRowId !== "string" || !/^c[0-9a-f]{24}$/.test(sealedRowId))) {
+    throw badRequest("id (the intake's rowId) is required with a sealed systemPrompt");
+  }
+  const promptSource = textSource(req, promptInput.data);
 
   const configCheck = validateAgentModelConfig(config);
   if (!configCheck.ok) {
@@ -753,10 +757,12 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
   }
 
   const data: Prisma.AgentCreateInput = {
+    ...(typeof promptInput.data !== "string" ? { id: sealedRowId as string } : {}),
     slug: slug.trim(),
     name: name.trim(),
     description: description?.trim() ?? "",
-    systemPrompt: systemPrompt.trim(),
+    // Filled with the marker once the data plane holds the text (below).
+    systemPrompt: "",
     scope: effectiveScope,
     color: color ?? "#6366f1",
     modelId: modelId ?? "",
@@ -774,6 +780,16 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
       throw conflict(`Handle "${data.slug}" is already taken.`, "SLUG_TAKEN");
     }
+    throw e;
+  }
+
+  // The prompt is the agent's first text: version 1 at the data plane. A failed put leaves no agent.
+  try {
+    const put = await storeText({ orgId: createOrgId, userId: requesterId ?? TEXT_AGENT }, "agent-prompt", { orgId: createOrgId, agentId: agent.id }, promptSource.source);
+    await agentRepository.createAndActivatePromptVersion({ agentId: agent.id, put, createdByUserId: requesterId ?? null });
+    agent = { ...agent, systemPrompt: put.marker };
+  } catch (e) {
+    await prisma.agent.delete({ where: { id: agent.id } }).catch(() => {});
     throw e;
   }
 
@@ -946,8 +962,8 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
       slug?: string;
       name?: string;
       description?: string;
-      systemPrompt?: string;
-      promptNote?: string; // optional changelog note for the new prompt version
+      systemPrompt?: unknown; // TextInput: a browser's sealed box, or a service's or mobile's string
+      promptNote?: unknown; // TextInput: optional changelog note for the new prompt version
       enabled?: boolean;
       color?: string;
       modelId?: string;
@@ -1082,13 +1098,26 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     // immutable version and makes it active (sets agent.systemPrompt +
     // active pointers). Done before the generic update so the row the update
     // returns reflects the new prompt.
-    if (systemPrompt !== undefined && systemPrompt.trim() !== existing.systemPrompt) {
-      await agentRepository.createAndActivatePromptVersion({
-        agentId: existing.id,
-        systemPrompt: systemPrompt.trim(),
-        note: typeof promptNote === "string" ? (promptNote.trim() || null) : null,
-        createdByUserId: requesterId ?? null,
-      });
+    // The text goes to the data plane (a legacy prompt is imported first); the version number is the plane's.
+    let promptChanged = false;
+    const promptInput = systemPrompt === undefined ? undefined : TextInput.safeParse(typeof systemPrompt === "string" ? systemPrompt.trim() : systemPrompt);
+    if (promptInput && (!promptInput.success || promptInput.data === "")) {
+      res.status(400).json({ success: false, error: "systemPrompt must be text or a sealed text" });
+      return;
+    }
+    // A legacy client resends an unchanged legacy prompt with every save: no new version for it.
+    if (promptInput?.success && promptInput.data !== existing.systemPrompt) {
+      const actor = { orgId: existing.orgId, userId: requesterId ?? TEXT_AGENT };
+      const { source, base } = textSource(req, promptInput.data);
+      const put = await storeText(actor, "agent-prompt", { orgId: existing.orgId, agentId: existing.id }, source, { base });
+      promptChanged = put.changed;
+      if (put.changed) {
+        const noteInput = promptNote === undefined || promptNote === "" ? undefined : TextInput.safeParse(promptNote);
+        const note = noteInput?.success
+          ? (await storeText(actor, "prompt-note", { orgId: existing.orgId, agentId: existing.id, version: put.version }, textSource(req, noteInput.data).source)).marker
+          : null;
+        await agentRepository.createAndActivatePromptVersion({ agentId: existing.id, put, note, createdByUserId: requesterId ?? null });
+      }
     }
 
     const agent = await agentRepository.update(req.params.slug, existing.orgId, data);
@@ -1131,7 +1160,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     if (modelId !== undefined && modelId !== existing.modelId) changedFields.push("model");
     if (enabled !== undefined && enabled !== existing.enabled) changedFields.push("enabled");
     if (delegationTier !== undefined && delegationTier !== existing.delegationTier) changedFields.push("delegationTier");
-    if (systemPrompt !== undefined && systemPrompt.trim() !== existing.systemPrompt) changedFields.push("prompt");
+    if (promptChanged) changedFields.push("prompt");
     const beforePrivacy = parseAgentPrivacy(existing.config as Record<string, unknown> | null);
     const afterPrivacy = parseAgentPrivacy(normalizedConfig ?? null);
     const privacyChanged =
@@ -1191,6 +1220,12 @@ router.post(
       logAgentScopedMiss(req, "agents/activate-prompt-version", req.params.slug);
       throw notFound("Agent not found");
     }
+    // The data plane activates the version on the person's device signature (op text-activate).
+    const deviceSignature = (req.body as { deviceSignature?: unknown } | undefined)?.deviceSignature;
+    if (typeof deviceSignature !== "string" || !deviceSignature) throw badRequest("deviceSignature is required", "device-signature-required");
+    const text = await ensureText("agent-prompt", { orgId: agent.orgId, agentId: agent.id });
+    if (!text) throw notFound("This agent has no prompt");
+    await activateText({ orgId: agent.orgId, userId: getRequesterId(req)! }, { id: text.id, version, deviceSignature });
     const activated = await agentRepository.activatePromptVersion(agent.id, version);
     if (!activated) {
       throw notFound(`Version ${version} not found for this agent`);
@@ -1236,13 +1271,7 @@ async function postDelegationDmWithCalleeIdentity(args: {
     workspaceId,
   }, bot)) as { channelId: string };
 
-  await spacesAppFetch("/chat/postMessage", {
-    channelId: dm.channelId,
-    markdownText: text,
-    userId: botAuth.botUserId,
-    workspaceId,
-    metadata: { contentFormat: "markdown" },
-  }, bot);
+  await postAgentMessage(bot, { channelId: dm.channelId, markdownText: text, metadata: { contentFormat: "markdown" } });
 }
 
 async function notifyOwnerOfDelegationRequestInSpaces(args: {
@@ -2065,11 +2094,11 @@ async function notifyOwnerOfCloneRequestInSpaces(args: {
       spacesBaseUrl: CONFIG.spacesAppUrl,
     });
 
-    await spacesAppFetch("/chat/postMessage", {
+    await spacesBot("chat/postMessage", { body: {
       channelId: dm.channelId,
       flow,
       userId: botAuth.botUserId,
-    }, bot);
+    } }, bot);
 
     log.info(`[agents/clone] sent clone-approval DM to owner ${agent.ownerUserId} for agent ${agent.slug}`);
   } catch (err) {
@@ -3797,7 +3826,8 @@ router.post("/:slug/fork-subagent", guard({ who: ["user"], params: { slug: edit 
           name: validated.name,
           description: validated.description,
           progressLabels: validated.progressLabels,
-          systemPrompt: validated.systemPrompt,
+          // The source's text, copied at the data plane below.
+          systemPrompt: "",
           paramName: validated.paramName,
           paramDescription: validated.paramDescription,
           tools: validated.tools as Prisma.InputJsonValue,
@@ -3833,6 +3863,14 @@ router.post("/:slug/fork-subagent", guard({ who: ["user"], params: { slug: edit 
       }
       return { created: createdRow, updatedAgent: nextAgent };
     });
+    const toRow = { orgId, subagentId: created.id };
+    const promptPut = customSource
+      ? await copyStoredText("subagent-prompt", { orgId, subagentId: customSource.id }, toRow, "fork")
+      : await storeText({ orgId, userId: requesterId ?? TEXT_AGENT }, "subagent-prompt", toRow, { plain: source.systemPrompt, reason: "fork" });
+    if (promptPut) {
+      await prisma.subagentDefinition.update({ where: { id: created.id }, data: { systemPrompt: promptPut.marker } });
+      created.systemPrompt = promptPut.marker;
+    }
 
     await writeAuditLog({
       ...(requesterId ? { actorUserId: requesterId } : {}),
