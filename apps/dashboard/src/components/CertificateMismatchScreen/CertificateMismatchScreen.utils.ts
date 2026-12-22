@@ -4,6 +4,8 @@ import { API_BASE_URL } from '../../config';
 /** The enrollment site sits beside the mTLS app host: app.<domain> -> auth.<domain>. Null elsewhere. */
 export function enrollmentUrl(): string | null {
   const { protocol, hostname } = window.location;
+  // The second app host has no enrollment site of its own.
+  if (hostname === 'app.spaces.xyne.juspay.net') return 'https://auth.juspay.spaces.xyne.ai';
   return hostname.startsWith('app.') ? `${protocol}//auth.${hostname.slice(4)}` : null;
 }
 

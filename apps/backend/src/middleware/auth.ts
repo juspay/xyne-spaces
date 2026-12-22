@@ -65,7 +65,8 @@ const wwwAuthenticateFor = (code: AuthFailureCode, message: string): string => {
 export const classifyTokenError = (error: unknown): Exclude<AuthFailureCode, 'TOKEN_MISSING'> =>
   error instanceof Error && error.message === 'JWT token has expired' ? 'TOKEN_EXPIRED' : 'TOKEN_INVALID';
 
-const LOGOUT_PATH = /\/auth\/logout(?:[?#]|$)/;
+// Anchored: a query string that contains the path must not match.
+const LOGOUT_PATH = /^\/api\/(?:v2\/)?auth\/logout(?:\?|$)/;
 
 export class AuthMiddleware {
   private reject(res: Response, code: AuthFailureCode, message: string, error = 'Authentication required'): void {

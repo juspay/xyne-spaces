@@ -24,6 +24,8 @@ export function CertificateMismatchScreen(): ReactElement | null {
   const enrolled = mismatch.certificateEmail;
   const current = mismatch.userEmail ?? 'this account';
   const webEnrollUrl = isElectron ? null : enrollmentUrl();
+  // Older Electron builds don't have the re-enroll call.
+  const canReEnroll = isElectron ? !!window.electronAPI?.reEnrollDevice : !!webEnrollUrl;
 
   // The 403 on /auth/validate leaves the auth machine signed out, where it ignores a plain LOGOUT.
   const handleSignIn = async (): Promise<void> => {
@@ -44,7 +46,7 @@ export function CertificateMismatchScreen(): ReactElement | null {
       data-slot='certificate-mismatch-screen'
       role='alertdialog'
       aria-labelledby='certificate-mismatch-title'
-      className='fixed inset-0 z-2000 flex flex-col overflow-hidden bg-background'
+      className='fixed inset-0 z-99999 flex flex-col overflow-hidden bg-background'
     >
       <header className='flex w-full shrink-0 items-center py-4 pl-4 pr-3'>
         <img src='/svgs/xyne.svg' alt='Xyne' className='h-3.5 w-auto' draggable='false' />
@@ -82,7 +84,7 @@ export function CertificateMismatchScreen(): ReactElement | null {
                 ? `Sign in as ${enrolled}`
                 : 'Sign in with the account that enrolled this device'}
             </Button>
-            {(isElectron || webEnrollUrl) && (
+            {canReEnroll && (
               <Button
                 variant='outline'
                 trackAction={handleReEnroll}

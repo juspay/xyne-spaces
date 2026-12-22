@@ -185,12 +185,9 @@ class WebSocketService {
           ...socket.handshake.headers
         };
 
-        // Add auth data from socket.handshake.auth to headers (for dev mode)
-        Object.keys(socket.handshake.auth).forEach(key => {
-          if (key !== 'token') {
-            headers[key.toLowerCase()] = socket.handshake.auth[key];
-          }
-        });
+        // Only this key: handshake.auth is client data and must not override Envoy's x-xyne-* headers.
+        const workspaceId = socket.handshake.auth['x-workspace-id'];
+        if (workspaceId) headers['x-workspace-id'] = workspaceId;
 
         // Parse cookies from socket handshake (cookie-parser not available for socket.io)
         const cookies: Record<string, string> = {};
