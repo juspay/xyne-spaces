@@ -150,6 +150,27 @@ type MutatorFn<N extends MutatorName> = (options: {
   facts: MutatorFacts<N>;
 }) => Promise<void>;
 
+/** The args a client fills from its own clock to say "now". */
+const CLOCK_ARGS = ['timestamp', 'updatedAt', 'createdAt'] as const;
+
+/**
+ * `args` with its "now" fields set from this server's clock, so every row a mutator writes is stamped by one clock
+ * whichever device sent the mutation. A field the caller left out stays out.
+ */
+export function withServerClock<T>(args: T, now: number = Date.now()): T {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) {
+    return args;
+  }
+  const source = args as Record<string, unknown>;
+  const stamped: Record<string, unknown> = {};
+  for (const field of CLOCK_ARGS) {
+    if (typeof source[field] === 'number') {
+      stamped[field] = now;
+    }
+  }
+  return Object.keys(stamped).length > 0 ? ({ ...source, ...stamped } as T) : args;
+}
+
 /**
  * The mutator `name` of mutatorContracts: Zero validates its args with the contract's schema, and
  * the mutator gets them with its `facts`. Its reads are unreadable too: `tx.run` returns the
@@ -174,7 +195,7 @@ export function defineContractMutator<N extends MutatorName>(
     return mutator({
       tx: unreadableTransaction(tx, ctx.workspaceId),
       ctx,
-      args: args as never,
+      args: withServerClock(args) as never,
       facts: (mutationDerivedContext.getStore()?.fields ?? {}) as never,
     });
   }) as never;
