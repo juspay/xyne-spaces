@@ -28,7 +28,8 @@
     "fixtures/**/*.ts",
     "lib/**/*.ts",
     "tests/**/*.ts",
-    "scripts/**/*.ts"
+    "scripts/**/*.ts",
+    "mock-server/**/*.ts"
   ],
   "exclude": ["node_modules", "dist"]
 }

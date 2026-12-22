@@ -26,6 +26,7 @@ import {
 } from '@/integrations/core/deskSources';
 import { decrypt, encrypt } from '@/services/encryptionService';
 import { redisService } from '@/services/redisService';
+import { slackApiUrl, slackWebClientOptions } from '@/services/slackApiEndpoints';
 import { ContractError, controller } from '@/framework/api';
 
 const TAG = '[SlackDesk]';
@@ -56,7 +57,7 @@ export const listSlackChannels = controller(api.integrations.slackDesk.channels,
         limit: '200',
       });
 
-      const response = await fetch(`https://slack.com/api/users.conversations?${params}`, {
+      const response = await fetch(`${slackApiUrl('users.conversations')}?${params}`, {
         headers: { Authorization: `Bearer ${botToken}` },
       });
 
@@ -244,7 +245,7 @@ export const listSlackUsers = controller(api.integrations.slackDesk.users, async
         throw new ContractError(503, { error: 'Slack bot token not found' });
       }
 
-      const client = new WebClient(botToken);
+      const client = new WebClient(botToken, slackWebClientOptions());
       const users: SlackUserItem[] = [];
       let cursor: string | undefined;
 

@@ -34,6 +34,7 @@ export const RELEASE_MODULES: ReleaseModule[] = [
   { key: 'user-groups', label: 'User groups', folders: ['tests/03_e2e/09_user-groups'] },
   { key: 'navigation', label: 'Navigation', folders: ['tests/02_ui/02_navigation'] },
   { key: 'api', label: 'API health', folders: ['tests/01_api/01_health'] },
+  { key: 'desk', label: 'Xyne Desk', folders: ['tests/03_e2e/11_xyne-desk'] },
 ];
 
 /**

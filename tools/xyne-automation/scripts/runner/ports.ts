@@ -11,6 +11,7 @@ const PORT_NAMES = [
   'LIVEKIT_HTTPS_BIND_PORT',
   'LIVEKIT_UDP_BIND_PORT',
   'FAKE_GCS_BIND_PORT',
+  'DESK_MOCK_SERVER_BIND_PORT',
   'MINIO_API_BIND_PORT',
   'MINIO_CONSOLE_BIND_PORT',
   'SYNC_ENGINE_BIND_PORT',
@@ -98,4 +99,58 @@ async function findAvailableUDPPort(): Promise<number> {
     });
     socket.on('error', reject);
   });
+}
+
+// Headed runs (--headed) run Gauge and a visible browser on the host. The dashboard bundle and the
+// stack's URLs name the compose services (http://backend:3001, http://sync-engine:4848...), so
+// each service the browser or the tests reach is published on its own container port, and
+// lib/host-map.ts resolves these names to 127.0.0.1.
+const HEADED_HOST_PORTS: Record<string, number> = {
+  BACKEND_BIND_PORT: 3001,
+  DASHBOARD_BIND_PORT: 5173,
+  SYNC_ENGINE_BIND_PORT: 4848,
+  DESK_MOCK_SERVER_BIND_PORT: 4010,
+  OTEL_HTTP_BIND_PORT: 4318,
+  YSWEET_BIND_PORT: 8080,
+  FAKE_GCS_BIND_PORT: 4443,
+  MINIO_API_BIND_PORT: 9000,
+  LIVEKIT_HTTP_BIND_PORT: 7880,
+  LIVEKIT_HTTPS_BIND_PORT: 7881,
+  LIVEKIT_UDP_BIND_PORT: 7882,
+};
+
+/** The compose service names a headed run resolves to the host (XYNE_HOST_MAP). */
+export const HEADED_HOST_NAMES = [
+  'backend',
+  'dashboard',
+  'sync-engine',
+  'desk-mock-server',
+  'otel-collector',
+  'ysweet',
+  'fake-gcs',
+  'minio',
+  'livekit',
+];
+
+/** The port map with the headed services on their container ports. */
+export function withHeadedPorts(portMap: Record<string, number>): Record<string, number> {
+  return { ...portMap, ...HEADED_HOST_PORTS };
+}
+
+/** The headed ports something on the host already listens on (a headed run needs them free). */
+export async function busyHeadedPorts(): Promise<number[]> {
+  const tcpPorts = Object.entries(HEADED_HOST_PORTS)
+    .filter(([name]) => name !== UDP_PORT_NAME)
+    .map(([, port]) => port);
+  const busy = await Promise.all(
+    tcpPorts.map(
+      (port) =>
+        new Promise<number | null>((resolve) => {
+          const server = net.createServer();
+          server.once('error', () => resolve(port));
+          server.listen(port, '0.0.0.0', () => server.close(() => resolve(null)));
+        })
+    )
+  );
+  return busy.filter((port): port is number => port !== null);
 }

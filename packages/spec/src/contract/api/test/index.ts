@@ -1,6 +1,7 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
 import { LOGIN_COOKIES } from '../auth/cookies.js';
+import { desk } from './desk.js';
 
 // Test-only login and fixtures (mounted only in tests, or with dev auth in development). Each
 // handler also refuses (403) outside those environments.
@@ -58,4 +59,6 @@ export const test = route('/test', {
       added: z.array(z.object({ userId: z.string(), email: z.string() })),
     }),
   },
+  /** Mock Desk fixtures (desk.ts). */
+  desk,
 });

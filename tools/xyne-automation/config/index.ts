@@ -9,6 +9,13 @@ export interface ServiceConfig {
   baseUrl: string;
 }
 
+export interface DeskConfig {
+  mockDlEmail: string;
+  mockSharedMailbox: string;
+  // The Desk mock server (mock-server/): the fake Gmail API the backend sends Desk mail to.
+  mockServerUrl: string;
+}
+
 export interface Config {
   backend: ServiceConfig;
   dashboard: ServiceConfig;
@@ -23,6 +30,7 @@ export interface Config {
   // Milliseconds to pause after each Gauge step, to follow a headed run step by step.
   stepDelay: number;
   testProgressFile?: string;
+  desk: DeskConfig;
 }
 
 export function getEnvironment(): Environment {
@@ -159,6 +167,18 @@ function getStepDelay(): number {
   return Number.isNaN(parsed) || parsed < 0 ? 0 : parsed;
 }
 
+// Mock Desk addresses: mailboxes on the Desk mock server, so any domain works.
+function getDeskConfig(): DeskConfig {
+  return {
+    mockDlEmail: process.env.DESK_MOCK_DL_EMAIL || 'support-dl@desk-mock.xyne.test',
+    mockSharedMailbox: process.env.DESK_MOCK_SHARED_MAILBOX || 'support@desk-mock.xyne.test',
+    mockServerUrl: (process.env.DESK_MOCK_SERVER_URL || 'http://desk-mock-server:4010').replace(
+      /\/+$/,
+      ''
+    ),
+  };
+}
+
 function getConfigForEnv(env: Environment): Config {
   return {
     backend: {
@@ -176,6 +196,7 @@ function getConfigForEnv(env: Environment): Config {
     recordVideo: getRecordVideo(),
     stepDelay: getStepDelay(),
     testProgressFile: process.env.XYNE_TEST_PROGRESS_FILE || undefined,
+    desk: getDeskConfig(),
   };
 }
 

@@ -153,6 +153,85 @@ export async function runTests(
   return { ...result, id: 'run-tests', title: 'Run Gauge tests' };
 }
 
+/**
+ * Headed run: Gauge and one visible Chromium on the host, against the Docker stack. The stack's
+ * service names resolve to the host (XYNE_HOST_MAP, lib/host-map.ts) and no step pause is added,
+ * so the run takes about as long as in Docker with one runner.
+ */
+export async function runHeadedTests(
+  automationDir: string,
+  commitHash: string,
+  targets: string[],
+  parallel: number,
+  hostNames: string[],
+  artifactDir: string,
+  renderer: OutputRenderer
+): Promise<StepEntry> {
+  const quoted = targets.map((t) => JSON.stringify(t)).join(' ');
+  const result = await exec(
+    './node_modules/.bin/ts-node',
+    ['--project', 'tsconfig.json', 'scripts/run-gauge.ts', quoted],
+    {
+      cwd: automationDir,
+      env: {
+        PATH: `${path.join(automationDir, 'node_modules', '.bin')}:${process.env.PATH ?? ''}`,
+        TEST_ENV: 'test',
+        HEADLESS: 'false',
+        BROWSER: 'chromium',
+        PARALLEL: String(parallel),
+        STEP_DELAY: process.env.STEP_DELAY ?? '0',
+        BACKEND_URL: 'http://backend:3001',
+        DASHBOARD_URL: 'http://dashboard:5173',
+        DESK_MOCK_SERVER_URL: 'http://desk-mock-server:4010',
+        XYNE_HOST_MAP: hostNames.join(','),
+        COMMIT_HASH: commitHash,
+      },
+      logFile: path.join(artifactDir, 'docker-logs', 'exec.log'),
+    },
+    renderer
+  );
+  return { ...result, id: 'run-tests', title: 'Run Gauge tests (headed)' };
+}
+
+/** Moves the newest host run's report (reports/<commit>-<n>) into the runner's artifact folder. */
+export function collectHostReports(
+  automationDir: string,
+  commitHash: string,
+  artifactDir: string
+): StepEntry {
+  const startTime = Date.now();
+  const reportsRoot = path.join(automationDir, 'reports');
+  const prefix = `${commitHash}-`;
+  const latest = fs
+    .readdirSync(reportsRoot, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && /^\d+$/.test(e.name.slice(prefix.length)))
+    .filter((e) => e.name.startsWith(prefix))
+    .map((e) => e.name)
+    .sort((a, b) => Number(b.slice(prefix.length)) - Number(a.slice(prefix.length)))[0];
+  if (!latest) {
+    return {
+      id: 'copy-reports',
+      title: 'Copy test reports',
+      status: 'failed',
+      duration: Date.now() - startTime,
+      error: `No ${prefix}<n> report under ${reportsRoot}`,
+    };
+  }
+  const runDirPath = path.join(reportsRoot, latest);
+  for (const entry of fs.readdirSync(runDirPath)) {
+    const dest = path.join(artifactDir, entry);
+    fs.rmSync(dest, { recursive: true, force: true });
+    fs.renameSync(path.join(runDirPath, entry), dest);
+  }
+  fs.rmSync(runDirPath, { recursive: true, force: true });
+  return {
+    id: 'copy-reports',
+    title: 'Copy test reports',
+    status: 'passed',
+    duration: Date.now() - startTime,
+  };
+}
+
 export function copyReports(
   composeProjectName: string,
   artifactDir: string,

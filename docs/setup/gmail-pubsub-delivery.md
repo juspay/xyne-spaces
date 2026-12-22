@@ -37,7 +37,7 @@ subscriber access can read the subscription.
 | `GOOGLE_PUBSUB_PULL_MAX_MESSAGES` | `16` | worker | Messages one worker holds unacknowledged at a time |
 | `ENABLE_GMAIL_PULL_WORKER` | `false` | worker | Starts the subscriber. It starts only when this is `true` **and** the mode is `pull` |
 | `ENABLE_GMAIL_POLL_WORKER` | `false` | worker | Starts the poller. It starts only when this is `true` **and** the mode is `poll` |
-| `GMAIL_POLL_INTERVAL_SECONDS` | `30` | worker | Poll mode: time between polls of a mailbox |
+| `GMAIL_POLL_INTERVAL_SECONDS` | `30` | worker | Poll mode: time between polls of a mailbox (2–3600) |
 | `GMAIL_POLL_CONCURRENCY` | `5` | worker | Poll mode: mailboxes one worker syncs at a time |
 | `GOOGLE_PUBSUB_SERVICE_ACCOUNT_BASE64` | empty | API, worker | Service-account key. Push needs it for the OIDC token. In pull mode, leave it empty to use Application Default Credentials (Workload Identity) |
 | `GOOGLE_PUBSUB_PUSH_SUBSCRIPTION`, `GOOGLE_PUBSUB_PUSH_SERVICE_ACCOUNT_EMAIL` | empty | API | Push only: used to verify the push request |

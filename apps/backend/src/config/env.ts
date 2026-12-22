@@ -838,7 +838,9 @@ const envSchema = Joi.object({
   // over an outbound StreamingPull connection (no public endpoint needed).
   // poll: a worker reads each mailbox's history on an interval; no Pub/Sub at all.
   GOOGLE_PUBSUB_DELIVERY_MODE: Joi.string().empty('').valid('push', 'pull', 'poll').default('push'),
-  GMAIL_POLL_INTERVAL_SECONDS: Joi.number().integer().empty('').min(10).max(3600).default(30),
+  // Seconds between polls of each mailbox. Production keeps the default; the automation stack
+  // polls every 2 seconds so its Desk tests do not wait on the poller.
+  GMAIL_POLL_INTERVAL_SECONDS: Joi.number().integer().empty('').min(2).max(3600).default(30),
   // Mailboxes one poll worker syncs at a time.
   GMAIL_POLL_CONCURRENCY: Joi.number().integer().empty('').min(1).max(50).default(5),
   // Pull subscription name; empty means gmail-google-shared-<env>-pull.
@@ -848,6 +850,15 @@ const envSchema = Joi.object({
   GOOGLE_PUBSUB_MAX_DELIVERY_ATTEMPTS: Joi.number().integer().min(5).max(100).default(10),
   // Messages one subscriber holds unacked at a time.
   GOOGLE_PUBSUB_PULL_MAX_MESSAGES: Joi.number().integer().min(1).max(1000).default(16),
+  // Gmail API root for Desk mailboxes. Empty means Google's own (https://gmail.googleapis.com/).
+  // The test stack points it at the Desk mock server (tools/xyne-automation/mock-server).
+  GMAIL_API_BASE_URL: Joi.string().uri().allow('').default(''),
+  // Google OAuth (sign-in page, token, revoke) for Desk mailbox connects. Empty means Google's
+  // own (accounts.google.com, oauth2.googleapis.com). The test stack points it at the Desk mock server.
+  GOOGLE_OAUTH_BASE_URL: Joi.string().uri().allow('').default(''),
+  // Slack Web API root for Slack Desk (events, replies, users). Empty means Slack's own
+  // (https://slack.com/api/). The test stack points it at the Desk mock server.
+  SLACK_API_BASE_URL: Joi.string().uri().allow('').default(''),
   // Notion OAuth app for "Import my Notion" (Migrations → Notion). Unset: that button reports
   // "not set up"; the integration-token import works without it.
   NOTION_CLIENT_ID: Joi.string().allow('').default(''),
@@ -1219,6 +1230,7 @@ export const config = {
   META_IG_REDIRECT_URI: envVars.META_IG_REDIRECT_URI as string,
   enableInstagramTokenRefreshWorker: envVars.ENABLE_INSTAGRAM_REFRESH_WORKER as boolean,
   slackSigningSecret: envVars.SLACK_SIGNING_SECRET,
+  slackApiBaseUrl: envVars.SLACK_API_BASE_URL as string,
   slackMigrationApprovals: envVars.SLACK_MIGRATION_APPROVALS
     ? envVars.SLACK_MIGRATION_APPROVALS.split(',')
         .map((id: string) => id.trim())
@@ -1735,6 +1747,12 @@ export const config = {
   deepResearchBaseUrl: envVars.DEEP_RESEARCH_BASE_URL as string,
   // ── Formerly read straight from process.env ──
   enableDevAuth: envVars.ENABLE_DEV_AUTH as boolean,
+  /**
+   * The test-only API (/api/test/*: test login, fixtures, the mock Desk) is on: in tests, or with
+   * dev auth in development. Never in production.
+   */
+  testRoutesEnabled:
+    envVars.NODE_ENV === 'test' || (envVars.ENABLE_DEV_AUTH === true && envVars.NODE_ENV === 'development'),
   enableOrgCreation: envVars.ENABLE_ORG_CREATION as boolean,
   allowedRedirectOrigins: envVars.ALLOWED_REDIRECT_ORIGINS as string,
   defaultAdminEmail: envVars.DEFAULT_ADMIN_EMAIL as string,
@@ -1758,6 +1776,8 @@ export const config = {
     pubsubDeadLetterTopic: envVars.GOOGLE_PUBSUB_DEAD_LETTER_TOPIC as string,
     pubsubMaxDeliveryAttempts: envVars.GOOGLE_PUBSUB_MAX_DELIVERY_ATTEMPTS as number,
     pubsubPullMaxMessages: envVars.GOOGLE_PUBSUB_PULL_MAX_MESSAGES as number,
+    gmailApiBaseUrl: envVars.GMAIL_API_BASE_URL as string,
+    oauthBaseUrl: envVars.GOOGLE_OAUTH_BASE_URL as string,
   },
   notion: {
     clientId: envVars.NOTION_CLIENT_ID as string,

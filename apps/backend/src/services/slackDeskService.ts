@@ -8,6 +8,7 @@ import { DatabaseClient } from '@/database/client';
 import { ConversationRepository } from '@/database/repositories/conversationRepository';
 import { EmailRepository } from '@/database/repositories/emailRepository';
 import { decrypt } from '@/services/encryptionService';
+import { slackApiUrl } from '@/services/slackApiEndpoints';
 import { syncTicketEmailCount } from '@/database/syncTicketEmailCount';
 import { extractSlackChannelId } from '@/integrations/core/deskSources';
 import { dispatchEmailEventForEmailId } from '@/apps/core/emailUtils';
@@ -125,7 +126,7 @@ export class SlackDeskService {
 
     if (hasText) {
       const postMessage = async (token: string) => {
-        const slackResponse = await fetch('https://slack.com/api/chat.postMessage', {
+        const slackResponse = await fetch(slackApiUrl('chat.postMessage'), {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${token}`,
@@ -300,7 +301,7 @@ export class SlackDeskService {
       const plainName = typeof att.name === 'string' ? att.name : null;
       const uploadName = plainName ?? `attachment${GENERIC_EXTENSIONS[att.contentType] ?? ''}`;
 
-      const getResp = await fetch('https://slack.com/api/files.getUploadURLExternal', {
+      const getResp = await fetch(slackApiUrl('files.getUploadURLExternal'), {
         method: 'POST',
         headers: { Authorization: `Bearer ${botToken}`, 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({ filename: uploadName, length: String(buffer.length) }),
@@ -319,7 +320,7 @@ export class SlackDeskService {
 
       const authorization = `Bearer ${botToken}`;
       const completeResp = await sendExternal({
-        direct: { url: 'https://slack.com/api/files.completeUploadExternal', headers: { Authorization: authorization } },
+        direct: { url: slackApiUrl('files.completeUploadExternal'), headers: { Authorization: authorization } },
         body: {
           files: [{ id: getData.file_id, title: att.name }],
           channel_id: slackChannelId,

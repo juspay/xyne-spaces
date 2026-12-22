@@ -15,6 +15,9 @@ services:
       backend-migrate:
         condition: service_completed_successfully
         required: true
+      desk-mock-server:
+        condition: service_healthy
+        required: true
       fake-gcs:
         condition: service_healthy
         required: true
@@ -32,8 +35,15 @@ services:
         required: true
     # CI proxies must bypass in-stack hosts; clients read either variable casing.
     environment:
-      NO_PROXY: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,ysweet,superposition,host.docker.internal
-      no_proxy: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,ysweet,superposition,host.docker.internal
+      NO_PROXY: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,desk-mock-server,ysweet,superposition,host.docker.internal
+      no_proxy: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,desk-mock-server,ysweet,superposition,host.docker.internal
+      # Desk mailboxes connect, read and send through the fake Google (desk-mock-server):
+      # its OAuth pages and Gmail API. Poll mode: backend-worker reads new mail with the
+      # Gmail API, so no Pub/Sub is needed. Slack Desk calls its fake Slack Web API.
+      GMAIL_API_BASE_URL: http://desk-mock-server:4010/
+      GOOGLE_OAUTH_BASE_URL: http://desk-mock-server:4010
+      GOOGLE_PUBSUB_DELIVERY_MODE: poll
+      SLACK_API_BASE_URL: http://desk-mock-server:4010/slack/api/
       # The server_token of ysweet's test-only `y-sweet gen-auth` pair below.
       Y_SWEET_SERVER_TOKEN: AAAghMOh3hLgYRq6pZVKPW0HkdaDRpHUoRz3G3ECgkFxW7o
     healthcheck:
@@ -78,6 +88,37 @@ services:
     networks:
       default: null
     restart: 'no'
+  # The backend's worker process with only the Gmail poller on: it reads Desk mailboxes on
+  # the fake Gmail API (desk-mock-server) and ingests new mail like production poll mode.
+  backend-worker:
+    build:
+      context: .
+      dockerfile: apps/backend/Dockerfile.test
+    command: sh -c "pnpm exec dotenv -e .env.local -- sh -c 'NODE_ENV=test tsx src/worker.ts'"
+    container_name: ${COMPOSE_PROJECT_NAME:-xyne}-backend-worker
+    depends_on:
+      backend:
+        condition: service_healthy
+        required: true
+    env_file:
+      - path: ./apps/backend/.env.test
+        required: true
+    environment:
+      # As on production's generic worker: ingesting mail queues an email classification job,
+      # and that queue is set up only when this worker runs.
+      ENABLE_EMAIL_CLASSIFICATION_WORKER: 'true'
+      ENABLE_GMAIL_POLL_WORKER: 'true'
+      GMAIL_API_BASE_URL: http://desk-mock-server:4010/
+      GMAIL_POLL_CONCURRENCY: 20
+      # The shortest interval the backend accepts, so Desk tests barely wait on the poller.
+      GMAIL_POLL_INTERVAL_SECONDS: 2
+      GOOGLE_OAUTH_BASE_URL: http://desk-mock-server:4010
+      GOOGLE_PUBSUB_DELIVERY_MODE: poll
+      SLACK_API_BASE_URL: http://desk-mock-server:4010/slack/api/
+      NO_PROXY: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,desk-mock-server,ysweet,superposition,host.docker.internal
+      no_proxy: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,desk-mock-server,ysweet,superposition,host.docker.internal
+    networks:
+      default: null
   dashboard:
     build:
       context: .
@@ -91,8 +132,8 @@ services:
       - path: ./apps/dashboard/.env.test
         required: true
     environment:
-      NO_PROXY: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,ysweet,superposition,host.docker.internal
-      no_proxy: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,ysweet,superposition,host.docker.internal
+      NO_PROXY: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,desk-mock-server,ysweet,superposition,host.docker.internal
+      no_proxy: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,desk-mock-server,ysweet,superposition,host.docker.internal
     healthcheck:
       interval: 5s
       retries: 24
@@ -109,6 +150,35 @@ services:
       default: null
     ports:
       - ${DASHBOARD_BIND_PORT:-0}:5173
+  # Fake Google (OAuth + Gmail API) and Slack Web API for the Desk suite
+  # (tools/xyne-automation/mock-server); the backend's GMAIL_API_BASE_URL, GOOGLE_OAUTH_BASE_URL
+  # and SLACK_API_BASE_URL point here, so Desk never reaches Google or Slack.
+  desk-mock-server:
+    command:
+      - node
+      - desk-mock-server.ts
+    container_name: ${COMPOSE_PROJECT_NAME:-xyne}-desk-mock-server
+    healthcheck:
+      interval: 5s
+      retries: 10
+      start_period: 10s
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://localhost:4010/__mock/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      timeout: 3s
+    image: mirror.gcr.io/library/node:22.23.4-slim
+    networks:
+      default: null
+    ports:
+      - ${DESK_MOCK_SERVER_BIND_PORT:-0}:4010
+    volumes:
+      - read_only: true
+        source: ./tools/xyne-automation/mock-server
+        target: /app
+        type: bind
+    working_dir: /app
   fake-gcs:
     command:
       - -scheme
@@ -214,8 +284,8 @@ services:
     environment:
       - LIVEKIT_API_KEY=localdevkey
       - LIVEKIT_API_SECRET=localdevsecret
-      - NO_PROXY=localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,ysweet,superposition,host.docker.internal
-      - no_proxy=localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,ysweet,superposition,host.docker.internal
+      - NO_PROXY=localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,desk-mock-server,ysweet,superposition,host.docker.internal
+      - no_proxy=localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,desk-mock-server,ysweet,superposition,host.docker.internal
     healthcheck:
       interval: 5s
       retries: 5
@@ -544,13 +614,14 @@ services:
       CI: true
       COREPACK_ENABLE_DOWNLOAD_PROMPT: 0
       DASHBOARD_URL: http://dashboard:5173
-      NO_PROXY: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,ysweet,superposition,host.docker.internal
+      DESK_MOCK_SERVER_URL: http://desk-mock-server:4010
+      NO_PROXY: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,desk-mock-server,ysweet,superposition,host.docker.internal
       NODE_NO_WARNINGS: 1
       NPM_CONFIG_CONFIRM_MODULES_PURGE: false
       NPM_CONFIG_LOGLEVEL: error
       NPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: false
       TEST_ENV: test
-      no_proxy: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,ysweet,superposition,host.docker.internal
+      no_proxy: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,desk-mock-server,ysweet,superposition,host.docker.internal
     networks:
       default: null
     profiles:
