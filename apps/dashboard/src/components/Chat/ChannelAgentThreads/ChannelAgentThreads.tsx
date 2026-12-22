@@ -10,7 +10,7 @@ import {
   DropdownMenuTrigger,
 } from '../../ui/dropdown-menu';
 import { cn } from '../../../utils/classNames';
-import { formatRelativeTime } from '../../../utils/dateUtils';
+import { formatElapsedTime } from '../../../utils/dateUtils';
 import { standaloneNavigate } from '../../../utils/electronApp';
 import { useRouterSelector, useStableNavigate } from '../../../hooks/useStableRouter';
 import { useInlineEdit } from '../../../hooks/useInlineEdit';
@@ -155,7 +155,7 @@ function AgentThreadItem({ row, channelId, isActive }: AgentThreadItemProps): Re
               (menuOpen ? 'invisible' : 'group-hover:invisible group-focus-within:invisible'),
           )}
         >
-          {formatRelativeTime(row.lastActivityAt)}
+          {formatElapsedTime(row.lastActivityAt)}
         </time>
       </Link>
       {row.isTicket ? null : (
