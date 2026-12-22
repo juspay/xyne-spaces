@@ -1,42 +1,69 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const rows = vi.fn(async (_ids: string[], _userIds: string | string[]): Promise<Array<{ title: string | null }>> => []);
+const rows = vi.fn(async (_ids: string[], _userIds: string | string[]): Promise<Array<{ agentSlug: string; title: string | null }>> => []);
 const fill = vi.fn(async (_args: Record<string, unknown>) => true);
+const find = vi.fn(async (_key: Record<string, unknown>): Promise<{ title: string | null } | null> => null);
+const sealedTitleOf = vi.fn(async (_sessionId: string): Promise<string | undefined> => undefined);
+const forConversation = vi.fn(async () => []);
 vi.mock("../repositories/index.js", () => ({
   chatConversationMetaRepository: {
+    find: (key: Record<string, unknown>) => find(key),
     forConversationsAnyAgent: (ids: string[], userIds: string | string[]) => rows(ids, userIds),
-    metaAgentSlug: async () => "home-agent",
+    metaAgentSlug: async (id: string, slug: string) => (id.startsWith("chat-") ? "home-agent" : slug),
     fillTitleIfEmpty: (args: Record<string, unknown>) => fill(args),
   },
-  chatMessageRepository: {},
+  chatMessageRepository: { forConversation: () => forConversation() },
 }));
+vi.mock("../lib/data-plane.js", () => ({ sealedTitleOf: (sessionId: string) => sealedTitleOf(sessionId) }));
 
-const { chatIsUntitled, recordSealedTitle } = await import("./chatTitleClient.js");
-const chat = "chat-0b0c6a52-6f0f-4f39-9c5a-0d0f3a7c1e11";
+const { chatIsUntitled, maybeGenerateConversationTitle } = await import("./chatTitleClient.js");
+const uuid = "0b0c6a52-6f0f-4f39-9c5a-0d0f3a7c1e11";
+const chat = `chat-${uuid}`;
 
 beforeEach(() => vi.clearAllMocks());
 
 describe("chatIsUntitled", () => {
-  it("is true until the caller's row has a title, under any of their ids", async () => {
-    expect(await chatIsUntitled(chat, ["u1", "u1-spaces"])).toBe(true);
+  it("is true until the chat's row has a title, under any of the caller's ids", async () => {
+    expect(await chatIsUntitled(chat, "other", ["u1", "u1-spaces"])).toBe(true);
     expect(rows).toHaveBeenCalledWith([chat], ["u1", "u1-spaces"]);
-    rows.mockResolvedValueOnce([{ title: null }]);
-    expect(await chatIsUntitled(chat, ["u1"])).toBe(true);
-    rows.mockResolvedValueOnce([{ title: "Launch plan" }]);
-    expect(await chatIsUntitled(chat, ["u1"])).toBe(false);
+    rows.mockResolvedValueOnce([{ agentSlug: "home-agent", title: null }]);
+    expect(await chatIsUntitled(chat, "other", ["u1"])).toBe(true);
+    rows.mockResolvedValueOnce([{ agentSlug: "home-agent", title: "Launch plan" }]);
+    expect(await chatIsUntitled(chat, "other", ["u1"])).toBe(false);
+  });
+
+  it("asks for each agent of a Spaces thread", async () => {
+    rows.mockResolvedValue([{ agentSlug: "agent-a", title: "Launch plan" }]);
+    expect(await chatIsUntitled(uuid, "agent-a", ["u1"])).toBe(false);
+    expect(await chatIsUntitled(uuid, "agent-b", ["u1"])).toBe(true);
+    rows.mockResolvedValue([]);
+  });
+
+  it("is false for a conversation that gets no title, or when the title can't be read", async () => {
+    expect(await chatIsUntitled(`scheduled_${uuid}`, "agent-a", ["u1"])).toBe(false);
+    rows.mockRejectedValueOnce(new Error("db down"));
+    expect(await chatIsUntitled(chat, "agent-a", ["u1"])).toBe(false);
   });
 });
 
-describe("recordSealedTitle", () => {
+describe("a completed run's sealed title", () => {
   const marker = `⟦ref:r_${"a".repeat(24)}⟧`;
+  const done = { conversationId: chat, agentSlug: "other", userId: "u1", orgId: "o1", sessionId: "s1" };
 
-  it("fills an empty title on the chat's home agent's row", async () => {
-    await recordSealedTitle({ conversationId: chat, agentSlug: "other", userId: "u1", orgId: "o1" }, marker);
+  it("is kept on the chat's home agent's row", async () => {
+    sealedTitleOf.mockResolvedValueOnce(marker);
+    await maybeGenerateConversationTitle(done);
+    expect(sealedTitleOf).toHaveBeenCalledWith("s1");
     expect(fill).toHaveBeenCalledWith({ conversationId: chat, agentSlug: "home-agent", userId: "u1", orgId: "o1", title: marker });
+    expect(forConversation).not.toHaveBeenCalled();
   });
 
-  it("doesn't fail the turn when the title can't be kept", async () => {
-    fill.mockRejectedValueOnce(new Error("db down"));
-    await expect(recordSealedTitle({ conversationId: chat, agentSlug: "a", userId: "u1", orgId: "o1" }, marker)).resolves.toBeUndefined();
+  it("leaves a title the chat has, and a run that asked for none", async () => {
+    find.mockResolvedValueOnce({ title: "Launch plan" });
+    sealedTitleOf.mockResolvedValue(marker);
+    await maybeGenerateConversationTitle(done);
+    sealedTitleOf.mockResolvedValue(undefined);
+    await maybeGenerateConversationTitle(done);
+    expect(fill).not.toHaveBeenCalled();
   });
 });

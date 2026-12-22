@@ -28,19 +28,19 @@ describe("a sealed chat turn", () => {
 
   it("is a body with sealedTask in place of the text; without it the body is unchanged", () => {
     expect(sealedTaskFromBody({ message: "hi" }, "hi", "message")).toEqual({ ok: true });
-    expect(sealedTaskFromBody({ sealedTask: box }, undefined, "message")).toEqual({ ok: true, sealedTask: box });
+    expect(sealedTaskFromBody({ sealedTask: box }, undefined, "message")).toEqual({ ok: true, sealedTask: box, signed: { sealedTask: box } });
     expect(sealedTaskFromBody({ sealedTask: box, message: "hi" }, "hi", "message")).toEqual({ ok: false, error: "send message or sealedTask, not both" });
   });
 
   it("carries one known command in the open", () => {
-    expect(sealedTaskFromBody({ sealedTask: box, command: "/design" }, undefined, "task")).toEqual({ ok: true, sealedTask: box, command: "/design" });
+    expect(sealedTaskFromBody({ sealedTask: box, command: "/design" }, undefined, "task")).toEqual({ ok: true, sealedTask: box, command: "/design", signed: { sealedTask: box, command: "/design" } });
     for (const command of ["/goal fix the report", "/unknown", "design", "", 1]) {
       expect(sealedTaskFromBody({ sealedTask: box, command }, undefined, "task").ok).toBe(false);
     }
   });
 
   it("asks for the chat's title with title: true only", () => {
-    expect(sealedTaskFromBody({ sealedTask: box, title: true, command: "/goal" }, undefined, "task")).toEqual({ ok: true, sealedTask: box, title: true, command: "/goal" });
+    expect(sealedTaskFromBody({ sealedTask: box, title: true, command: "/goal" }, undefined, "task")).toMatchObject({ ok: true, signed: { sealedTask: box, title: true, command: "/goal" } });
     for (const title of [false, "yes", 1]) expect(sealedTaskFromBody({ sealedTask: box, title }, undefined, "task").ok).toBe(false);
   });
 

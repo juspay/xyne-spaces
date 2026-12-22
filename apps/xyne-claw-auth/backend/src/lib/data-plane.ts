@@ -126,6 +126,8 @@ const StoredRun = z.object({
   progress: ProgressTarget.optional(),
   token: RunTokenScope.optional(),
   task: TaskMeta.optional(),
+  /** The marker of the chat's title, when the run was asked for one (sealedTitleOf). */
+  title: z.string().optional(),
 });
 type StoredRun = z.infer<typeof StoredRun>;
 
@@ -269,6 +271,14 @@ const StartReply = z.object({
 export async function streamKeysForRun(runId: string, userIds: readonly string[]): Promise<unknown[] | null> {
   const record = fromJson(TransitRunRecord, await redisService.getConnection().get(transitRunKey(runId)));
   return record && userIds.includes(record.userId) ? record.streamKeys : null;
+}
+
+/**
+ * The marker of the chat title the session's run was asked for. The title is made beside the run's
+ * first model call, so there may be none behind the marker until the run has completed.
+ */
+export async function sealedTitleOf(sessionId: string): Promise<string | undefined> {
+  return (await storedRun(sessionId))?.title;
 }
 
 /** The session's run is a transit run: its answer and cards stay markers (lib/transit.ts). */
@@ -498,8 +508,6 @@ export interface DataPlaneRun {
   /** See TaskMeta. */
   taskMeta: TaskMeta;
   context?: SealedText;
-  /** The marker of the chat's title, when one was asked for. */
-  titleMarker?: string;
   providerConfigs?: Record<string, ProviderConfig>;
   /** The platform model's ("spaces") key: the data plane's own (PLATFORM_CREDENTIAL). */
   platformCredentialRef: string;
@@ -565,13 +573,13 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
     ...(input.progress ? { progress: input.progress } : {}),
     token: input.tokenScope,
     task: taskMeta,
+    ...(title ? { title: title.marker } : {}),
   });
   return {
     runId,
     task,
     taskMeta,
     ...(sealedContext ? { context: sealedContext } : {}),
-    ...(title ? { titleMarker: title.marker } : {}),
     ...(files?.length ? { files } : {}),
     ...(providerConfigs ? { providerConfigs } : {}),
     platformCredentialRef: PLATFORM_CREDENTIAL,

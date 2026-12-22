@@ -37,7 +37,7 @@ vi.mock("./encryption-scope-token.js", () => ({
 }));
 
 const { credentialHandle } = await import("./provider-credential-scope.js");
-const { addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, runStartText, approvedRunIn } = await import("./data-plane.js");
+const { addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, runStartText, approvedRunIn } = await import("./data-plane.js");
 const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
 
 describe("taskCommandName", () => {
@@ -299,14 +299,14 @@ describe("run approvals", () => {
     });
     expect(calls[0]!.body).toEqual({ sealedTask, deviceSignature: "dev_1.p.s" });
     expect(plain.taskMeta).not.toHaveProperty("command");
-    expect(plain).not.toHaveProperty("titleMarker");
+    expect(await sealedTitleOf("s6")).toBeUndefined();
     calls = [];
-    const titled = await prepareDataPlaneRun({
+    await prepareDataPlaneRun({
       sessionId: "s7", scopeToken: "t", tokenScope: convScope(), task: "", sealedTask, title: true,
       context: undefined, providerConfigs: undefined, approval: { deviceSignature: "dev_1.p.s" },
     });
     expect(calls[0]!.body).toEqual({ sealedTask, title: true, deviceSignature: "dev_1.p.s" });
-    expect(titled.titleMarker).toBe("⟦ref:r_title⟧");
+    expect(await sealedTitleOf("s7")).toBe("⟦ref:r_title⟧");
   });
 
   it("a thread message's run names the message", async () => {

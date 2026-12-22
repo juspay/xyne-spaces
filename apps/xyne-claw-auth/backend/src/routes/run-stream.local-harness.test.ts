@@ -333,13 +333,13 @@ describe("run/stream local harness", () => {
       await vi.waitFor(() => expect(state.dispatchArgs).toHaveLength(1));
     });
 
-    it("takes a sealed turn's command from the field beside the box", async () => {
+    it("starts a sealed turn with the command and title request beside the box", async () => {
       const { runFor } = await import("../lib/run-control.js");
       const { runStreamRouter } = await import("./run-stream.js");
-      handle(runStreamRouter, signed({ ...sealedBody, command: "/compact" }), makeResponse().res);
+      handle(runStreamRouter, signed({ ...sealedBody, command: "/compact", title: true }), makeResponse().res);
       await vi.waitFor(() => expect(state.fetchBodies).toHaveLength(1));
       expect(state.fetchBodies[0]).toMatchObject({ task: "", compactBeforeRun: true });
-      expect(vi.mocked(runFor).mock.lastCall?.[1]).toMatchObject({ browser: { signed: { sealedTask: sealedBody.sealedTask, command: "/compact" } } });
+      expect(vi.mocked(runFor).mock.lastCall?.[1]).toMatchObject({ browser: { signed: { sealedTask: sealedBody.sealedTask, command: "/compact", title: true } } });
 
       const { res } = makeResponse();
       handle(runStreamRouter, signed({ ...sealedBody, command: "/compact the salary report" }), res);

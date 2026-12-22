@@ -159,8 +159,10 @@ describe("prepareChatTurn", () => {
     }
   });
 
-  it("asks for a title once, with the first message that names an untitled chat", async () => {
-    const fetch = intakeFetch(200, { untitled: true });
+  it("asks for a title with each message that names a chat claw-auth calls untitled", async () => {
+    const untitled = intakeFetch(200, { untitled: true });
+    const titled = intakeFetch(200);
+    let fetch = untitled;
     const asked = async (text: string, more: { title?: false } = {}) => {
       const { headers, title } = await turn("untitled", text, fetch, more);
       expect((await opened(headers["x-claw-device-signature"]!))["title"], text).toBe(title);
@@ -169,10 +171,13 @@ describe("prepareChatTurn", () => {
     expect(await asked("/compact")).toBeUndefined();
     expect(await asked("a draft", { title: false })).toBeUndefined();
     expect(await asked("plan the launch")).toBe(true);
-    expect(await asked("and the budget")).toBeUndefined();
-    forgetTaskIntake(); // the turn failed
+    // The send was lost or its run failed: still untitled, asked again with nothing to forget.
     expect(await asked("plan the launch")).toBe(true);
-    expect((await turn("titled", "hello", intakeFetch(200))).title).toBeUndefined();
+    expect(untitled).toHaveBeenCalledTimes(4);
+    fetch = titled;
+    expect(await asked("and the budget")).toBeUndefined();
+    expect(await asked("and the team")).toBeUndefined();
+    expect(titled).toHaveBeenCalledTimes(1); // kept once titled
   });
 
   it("signs the text as sent for a blank message, a local folder or plainOnly", async () => {

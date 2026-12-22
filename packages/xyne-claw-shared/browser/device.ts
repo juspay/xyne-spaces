@@ -725,7 +725,8 @@ async function taskIntake(url: string, fetchFn: typeof fetch): Promise<TaskIntak
   const reply = res?.status === 200 ? TaskIntakeReply.safeParse(await res.json().catch(() => undefined)).data : undefined;
   if (!reply) throw new TaskIntakeError(res?.status ?? 0);
   if ("plainOnly" in reply.data) return undefined;
-  intakes.set(url, reply.data);
+  // Not kept for an untitled chat: claw-auth says on each turn whether it has a title by now.
+  if (!reply.data.untitled) intakes.set(url, reply.data);
   return reply.data;
 }
 
@@ -747,7 +748,7 @@ export function isSealedText(s: unknown): boolean {
  * claw-auth says so (`plainOnly`; `localProvider` is the local model picked for this turn).
  * Otherwise a turn that can't be sealed rejects.
  *
- * The first sealed message of a chat claw-auth calls `untitled` also asks for the chat's title
+ * A sealed message in a chat claw-auth calls `untitled` also asks for the chat's title
  * (`title`, sent beside the box and signed), unless the caller passes `title: false` or the message
  * is a command that names nothing (`/stop`, `/compact`).
  */
@@ -774,8 +775,6 @@ export async function prepareChatTurn(input: {
   const command = input.command ?? chatCommand(text);
   const title = intake.untitled === true && input.title !== false && !UNTITLED_COMMANDS.has(command ?? "");
   const headers = await sealedRunSignatureHeaders(conversationId, slug, sealedTask.sealed, intake.publicKey, transitKey, attached, command, title);
-  // Asked once: the kept intake no longer calls the chat untitled, unless this turn fails (forgetTaskIntake).
-  if (title) intake.untitled = false;
   return { headers, sealedTask, ...(command ? { command } : {}), ...(title ? { title } : {}) };
 }
 

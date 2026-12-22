@@ -295,7 +295,7 @@ async function executeStream(
     // except cmd+K's answer agent: Spaces searches with its query.
     const agentSlug = requestBody.agentSlug || DEFAULT_CLAW_AGENT_SLUG;
     const transitKey = transitKeyHeader['x-claw-transit-key'];
-    const turn = await (
+    const { headers: turnHeaders, ...sealedTurn } = await (
       agentSlug === CMDK_ANSWER_AGENT
         ? runSignatureHeaders(
             sessionId,
@@ -334,18 +334,15 @@ async function executeStream(
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
         ...transitKeyHeader,
-        ...turn.headers,
+        ...turnHeaders,
       },
       credentials: 'include',
       // eslint-disable-next-line @typescript-eslint/naming-convention
       body: JSON.stringify({
-        // A sealed turn sends its box, its command in the open, and no text.
-        ...(turn.sealedTask
-          ? {
-              sealedTask: turn.sealedTask,
-              ...(turn.command && { command: turn.command }),
-              ...(turn.title && { title: true }),
-            }
+        // A sealed turn sends its box, and in the open what else it signed (its command and
+        // whether it asks for the chat's title); no text.
+        ...(sealedTurn.sealedTask
+          ? sealedTurn
           : {
               query: requestBody.query,
               ...(requestBody.displayQuery && { display_query: requestBody.displayQuery }),

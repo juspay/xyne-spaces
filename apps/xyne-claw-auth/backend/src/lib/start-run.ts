@@ -429,11 +429,10 @@ export interface StartRunInput {
   resolveSpacesAuth?: ((userId: string) => Promise<SpacesAuthContext | undefined>) | undefined;
   /**
    * For a turn the browser sealed: called once the data plane has started the run and before it
-   * is dispatched, with the marker the text is kept under, and the chat title's when the browser
-   * asked for one. The caller writes it where it wrote
+   * is dispatched, with the marker the text is kept under. The caller writes it where it wrote
    * the text's place; a throw stops the run.
    */
-  onTaskSealed?: ((marker: string, titleMarker?: string) => Promise<void>) | undefined;
+  onTaskSealed?: ((marker: string) => Promise<void>) | undefined;
   /** The desk canvas the run generates (`desk-canvas-<id>`): its row, which binds the canvas, is
    *  written before the run is dispatched. */
   canvasConversationId?: string | undefined;
@@ -1288,7 +1287,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     if (sealedTask) {
       try {
         if (!input.onTaskSealed) throw new Error("no rows to record the sealed task in");
-        await input.onTaskSealed(dataPlaneRun.task.marker, dataPlaneRun.titleMarker);
+        await input.onTaskSealed(dataPlaneRun.task.marker);
       } catch (err) {
         log.error(`[run] sealed task not recorded session=${sessionId}: ${errMsg(err)}`);
         await cancelDataPlaneRun(sessionId);

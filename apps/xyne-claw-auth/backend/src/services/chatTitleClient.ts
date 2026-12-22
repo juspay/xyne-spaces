@@ -1,5 +1,6 @@
 import { CONFIG } from "../config.js";
 import { isChatConversation } from "../lib/conversation-kind.js";
+import { sealedTitleOf } from "../lib/data-plane.js";
 import { errMsg } from "../lib/errors.js";
 import { createLogger, createTraceId } from "../logger.js";
 import {
@@ -58,6 +59,8 @@ export async function maybeGenerateConversationTitle(args: {
   userId: string;
   orgId: string;
   assistantReply?: string;
+  /** The completed run: its title, when the data plane was asked for one, is the chat's. */
+  sessionId?: string;
   generateTitle?: boolean;
 }): Promise<void> {
   if (!CONFIG.chatTitleGenerationEnabled) return;
@@ -71,6 +74,12 @@ export async function maybeGenerateConversationTitle(args: {
   };
   const existing = await chatConversationMetaRepository.find(key);
   if (existing?.title) return;
+
+  const sealedTitle = args.sessionId ? await sealedTitleOf(args.sessionId) : undefined;
+  if (sealedTitle) {
+    await chatConversationMetaRepository.fillTitleIfEmpty({ ...key, orgId: args.orgId, title: sealedTitle });
+    return;
+  }
 
   const messages = await chatMessageRepository.forConversation(args.conversationId);
   const firstUserMessage =
@@ -103,25 +112,19 @@ export async function maybeGenerateConversationTitle(args: {
   });
 }
 
-/** Whether the caller (`userIds`, their ids) has no title yet for a chat that gets a generated one. */
-export async function chatIsUntitled(conversationId: string, userIds: string[]): Promise<boolean> {
-  if (!CONFIG.chatTitleGenerationEnabled || !isChatConversation(conversationId)) return false;
-  const rows = await chatConversationMetaRepository.forConversationsAnyAgent([conversationId], userIds);
-  return !rows.some((row) => row.title);
-}
-
 /**
- * Keep the marker of the title the data plane makes for a chat, unless the chat has one. Best
- * effort: a chat whose title isn't kept stays untitled and its run goes on.
+ * Whether the caller (`userIds`, their ids) has no title yet for their chat with `requestSlug`, of
+ * the kind that gets a generated one. When that can't be read the answer is false: the turn goes
+ * on without asking for a title.
  */
-export async function recordSealedTitle(
-  chat: { conversationId: string; agentSlug: string; userId: string; orgId: string },
-  marker: string,
-): Promise<void> {
+export async function chatIsUntitled(conversationId: string, requestSlug: string, userIds: string[]): Promise<boolean> {
+  if (!CONFIG.chatTitleGenerationEnabled || !isChatConversation(conversationId)) return false;
   try {
-    const agentSlug = await chatConversationMetaRepository.metaAgentSlug(chat.conversationId, chat.agentSlug);
-    await chatConversationMetaRepository.fillTitleIfEmpty({ ...chat, agentSlug, title: marker });
+    const agentSlug = await chatConversationMetaRepository.metaAgentSlug(conversationId, requestSlug);
+    const rows = await chatConversationMetaRepository.forConversationsAnyAgent([conversationId], userIds);
+    return !rows.some((row) => row.agentSlug === agentSlug && row.title);
   } catch (err) {
-    logger.warn("[chat-title-client] sealed title not kept", { err: errMsg(err) });
+    logger.warn("[chat-title-client] title lookup failed", { err: errMsg(err) });
+    return false;
   }
 }
