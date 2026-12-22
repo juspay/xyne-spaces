@@ -51,23 +51,32 @@ export async function buildDeskEmailContext(sourceId: string): Promise<Unreadabl
   const emailIndex = emails.findIndex((e) => e.id === sourceId);
   const thread = emailIndex === -1 ? emails : emails.slice(0, emailIndex + 1);
 
-  // Subject and bodies are sealed: the deskEmailTagContext template builds the text (and strips
-  // each body to its own new text) where it can be read.
+  return composeDeskEmailContext(
+    email.subject,
+    thread.map((e, i) => ({
+      label: i === thread.length - 1 ? '[Latest email]' : '[Previous conversation]',
+      from: e.from,
+      date: e.createdAt.toISOString(),
+      body: e.body,
+    })),
+    email.workspaceId,
+  );
+}
+
+/**
+ * The tag-generation context for a subject and its emails (oldest first, the last labelled
+ * `[Latest email]`). Subject and bodies are sealed: the deskEmailTagContext template builds the
+ * text (and strips each body to its own new text) where it can be read. Shared by the live
+ * context builder and the config preview, so both send the model the same format.
+ */
+export async function composeDeskEmailContext(
+  subject: UnreadableString,
+  emails: { label: string; from: string; date: string; body: UnreadableString }[],
+  workspaceId: string,
+): Promise<UnreadableString> {
   const context = await composeSafe(
-    {
-      template: deskEmailTagContextTemplate,
-      inputs: {
-        subject: email.subject,
-        emails: thread.map((e, i) => ({
-          label: i === thread.length - 1 ? '[Latest email]' : '[Previous conversation]',
-          from: e.from,
-          date: e.createdAt.toISOString(),
-          body: e.body,
-        })),
-      },
-      current: null,
-    },
-    { workspaceId: email.workspaceId },
+    { template: deskEmailTagContextTemplate, inputs: { subject, emails }, current: null },
+    { workspaceId },
   );
   if (context.unchanged) throw new Error('[TAG-FRAMEWORK] desk-email context: compose returned unchanged without a current value');
   return context.value;
