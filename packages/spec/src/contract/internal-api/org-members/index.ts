@@ -16,6 +16,7 @@ export const orgMembers = route('/org-members', {
       memberId: z.string().optional(),
       orgId: z.string().optional(),
       orgName: z.string().optional(),
+      orgRole: z.string().optional(),
     }),
   },
   /** People who left or were deactivated since `since` (ISO date) and are not active anywhere now. */
