@@ -31,7 +31,12 @@ describe("session archive identifiers", () => {
 describe("session archive: transcripts are sealed only", () => {
   async function call(method: "GET" | "POST", path: string, body?: unknown): Promise<{ status: number; json: Record<string, unknown> }> {
     const { sessionsArchiveRouter } = await import("./sessions-archive.js");
-    const app = express().use(express.json()).use(sessionsArchiveRouter);
+    const { enterAs } = await import("../acl/principal.js");
+    // As the runtime, as requireRuntime enters it at the mount (http/routes.ts).
+    const app = express()
+      .use(express.json())
+      .use((req, _res, next) => enterAs(req, { kind: "service", name: "xyne-claw" }, next))
+      .use(sessionsArchiveRouter);
     const server = createServer(app);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {

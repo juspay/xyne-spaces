@@ -86,6 +86,8 @@ import {
 import { keywordQueryWords, listTools, searchToolsWithFallback } from "../services/tool-index/index.js";
 import { botBearer, getAgentBotAuth, spacesBotUrl, type BotRef } from "../lib/spaces-bot.js";
 import { spacesDbAvailable } from "../lib/spaces-db.js";
+import { guard } from "../acl/guard.js";
+import { ownSubagent } from "../acl/policies/runtime.js";
 
 const log = createLogger("mcp");
 
@@ -1093,7 +1095,8 @@ const router = Router();
 // which 401'd "Bearer token required" on every delivery: claw callbacks send
 // a service assertion + x-session-token, never a Bearer. Found 2026-07-16 when a drain
 // dropped ~50 handoff callbacks; the route had never worked.
-router.use("/:sessionId/mcp", requireService("xyne-claw", "xyne-claw-data-plane"), mcpCallerGate, requireSessionToken);
+const requireRuntimeOrDataPlane = requireService("xyne-claw", "xyne-claw-data-plane");
+router.use("/:sessionId/mcp", requireRuntimeOrDataPlane, mcpCallerGate, requireSessionToken);
 router.use("/:sessionId/actions", requireRuntime, requireSessionToken);
 
 /**
@@ -1563,7 +1566,7 @@ async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId
   };
 }
 
-router.get("/:sessionId/mcp/tools", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.get("/:sessionId/mcp/tools", guard({ who: ["run"] }), async (req: Request<{ sessionId: string }>, res: Response) => {
   try {
     const listed = await listSessionMcpTools({
       userId: req.session!.userId,
@@ -1845,7 +1848,7 @@ const queuedForApproval = (tool: string) =>
   `ends, and it runs only if they approve. Do not call ${tool} again for this action; finish your reply and say ` +
   `it is waiting for their approval.`;
 
-router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ownSubagent } }), async (req: Request<{ sessionId: string }>, res: Response) => {
   const startedAt = Date.now();
   try {
     const userId = req.session!.userId;
@@ -2414,7 +2417,7 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
   }
 });
 
-router.post("/:sessionId/actions/sign", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId: ownSubagent } }), async (req: Request<{ sessionId: string }>, res: Response) => {
   try {
     const userId = req.session!.userId;
     const agentSlug = req.session?.agentSlug;
@@ -2643,7 +2646,7 @@ router.post("/:sessionId/actions/sign", async (req: Request<{ sessionId: string 
  * Must stay nested under `/mcp/`: `requireRuntime` + `requireSessionToken`
  * are registered on that prefix — a sibling path would be unauthenticated.
  */
-router.get("/:sessionId/mcp/tools/search", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.get("/:sessionId/mcp/tools/search", guard({ who: ["run"] }), async (req: Request<{ sessionId: string }>, res: Response) => {
   try {
     const userId = req.session!.userId;
     const orgId = await resolveSessionAgentOrgId(userId, req.session?.spacesAppId);

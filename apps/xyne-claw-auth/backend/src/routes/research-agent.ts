@@ -1,6 +1,8 @@
 import { Router, type Response } from "express";
 import { CONFIG } from "../config.js";
 import { internalFetch } from "../lib/safe-fetch.js";
+import { guard } from "../acl/guard.js";
+import { member } from "../acl/policies/org.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("research-agent");
@@ -61,7 +63,9 @@ async function proxyOptions(path: string, res: Response): Promise<void> {
   }
 }
 
-router.get("/products", (_req, res) => { void proxyOptions("/api/crud/products", res); });
-router.get("/repositories", (_req, res) => { void proxyOptions("/api/crud/repositories", res); });
+// The Research Agent is one deployment-wide service with no org of its own: its option lists are
+// for people in an org, never for a service caller or a person with no org.
+router.get("/products", guard({ who: ["user"], check: member }), (_req, res) => { void proxyOptions("/api/crud/products", res); });
+router.get("/repositories", guard({ who: ["user"], check: member }), (_req, res) => { void proxyOptions("/api/crud/repositories", res); });
 
 export { router as researchAgentRouter };

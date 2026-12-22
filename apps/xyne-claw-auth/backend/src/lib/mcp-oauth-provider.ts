@@ -6,7 +6,8 @@ import { evictSession } from "../mcp/runner.js";
 import { type OAuthAuthorizeOptions, type OAuthTokenProvider } from "./oauth-token-endpoint.js";
 import { oauthCallback, onOAuthFinish, startOAuth } from "./oauth-state.js";
 import { oauthLimiter } from "../middleware/rate-limiters.js";
-import { pinUserIdParam } from "../middleware/pin-user-id-param.js";
+import { guard } from "../acl/guard.js";
+import { self } from "../acl/policies/user.js";
 import { asyncHandler, ok } from "./http.js";
 import { createLogger } from "../logger.js";
 import { safeFetch } from "./safe-fetch.js";
@@ -184,16 +185,17 @@ export function createMcpOAuthProvider(config: McpOAuthConfig): McpOAuthProvider
   };
 
   const router = Router();
-  router.use("/:userId", pinUserIdParam);
 
-  router.post(`/:userId/oauth/${type}/authorize`, oauthLimiter, asyncHandler(async (req, res) => {
+  // A person starts only their own sign-in.
+  router.post(`/:userId/oauth/${type}/authorize`, guard({ who: ["user"], params: { userId: self } }), oauthLimiter, asyncHandler(async (req, res) => {
     const { userId } = req.params as { userId: string };
     const { scope, returnTo, app } = req.body as { scope?: string; returnTo?: string; app?: unknown };
     ok(res, { authUrl: await authorize(userId, { scope, returnTo, app }) });
   }));
 
   const callbackRouter = Router();
-  callbackRouter.get(`/${type}/callback`, oauthCallback(type));
+  // The provider redirects the browser here; the one-time OAuth state names the person.
+  callbackRouter.get(`/${type}/callback`, guard({ who: ["public"] }), oauthCallback(type));
 
   return { router, callbackRouter, provider };
 }

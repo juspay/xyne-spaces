@@ -16,6 +16,8 @@
  *   aud  "xyne-claw-auth"
  *   sub  Spaces user id the call is for
  *   ws   Spaces workspace id (optional)
+ *   sorg / wss / sorgn  that workspace's Spaces org id, status and org name, from Spaces' own database (with ws):
+ *        claw-auth registers or confirms the workspace's mapping from them (lib/spaces-mapping.ts)
  *   prp  what the call is for, e.g. "agent-chat:messages" (logged, not enforced yet)
  *   iat / exp  at most MAX_LIFETIME_SECONDS apart
  *   jti  unique id; accepted once (the caller claims it)
@@ -38,6 +40,8 @@ const CLOCK_TOLERANCE_SECONDS = 30;
 export interface SpacesDelegation {
   spacesUserId: string;
   workspaceId?: string;
+  /** What Spaces says about workspaceId (its org and status), when the token carries it. */
+  workspace?: { spacesOrgId: string; status: string | undefined; spacesOrgName?: string | undefined };
   purpose?: string;
   /** The caller claims it once: the token is for this one request. */
   jti: string;
@@ -100,6 +104,9 @@ const Lifetime = z.object({ iat: z.number(), exp: z.number() });
 const DelegationClaims = Lifetime.extend({
   sub: z.string().trim().min(1),
   ws: z.string().trim().min(1).optional().catch(undefined),
+  sorg: z.string().trim().min(1).optional().catch(undefined),
+  wss: z.string().trim().min(1).optional().catch(undefined),
+  sorgn: z.string().trim().min(1).optional().catch(undefined),
   prp: z.string().optional().catch(undefined),
   jti: z.string().optional().catch(undefined),
 });
@@ -147,6 +154,7 @@ export async function verifySpacesDelegation(raw: unknown, req: ReceivedRequest)
     return {
       spacesUserId: claims.sub,
       ...(claims.ws ? { workspaceId: claims.ws } : {}),
+      ...(claims.ws && claims.sorg ? { workspace: { spacesOrgId: claims.sorg, status: claims.wss, ...(claims.sorgn ? { spacesOrgName: claims.sorgn } : {}) } } : {}),
       ...(claims.prp !== undefined ? { purpose: claims.prp } : {}),
       jti: binding.data.jti,
       keyId: kid,

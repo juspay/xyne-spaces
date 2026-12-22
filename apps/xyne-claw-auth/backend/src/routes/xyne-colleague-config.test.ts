@@ -37,7 +37,10 @@ beforeAll(async () => {
     else res.status(403).json({ success: false, error: "admin required" });
   };
   app.use("/admin/xyne-colleague", adminOnly, adminXyneColleagueRouter);
-  app.use("/internal/xyne-colleague", internalXyneColleagueRouter);
+  // Stand-in for requireSpacesService: the Spaces service's principal.
+  const { enterAs } = await import("../acl/principal.js");
+  const asSpaces: express.RequestHandler = (req, _res, next) => enterAs(req, { kind: "service", name: "xyne-spaces" }, next);
+  app.use("/internal/xyne-colleague", asSpaces, internalXyneColleagueRouter);
   app.use(errorMiddleware);
   server = app.listen(0);
   await new Promise<void>((resolve) => server.once("listening", () => resolve()));

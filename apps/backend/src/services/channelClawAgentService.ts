@@ -15,7 +15,8 @@ export interface ChannelClawAgent {
 
 export async function listClawAgentsInChannel(
   channelId: string,
-  requesterUserId: string
+  requesterUserId: string,
+  workspaceId: string
 ): Promise<ChannelClawAgent[]> {
   const requester = await db.channelParticipant.findFirst({
     where: { channelId, userId: requesterUserId },
@@ -32,7 +33,7 @@ export async function listClawAgentsInChannel(
 
   let agents: S2SClawAgent[] = [];
   try {
-    agents = await listS2SClawAgents();
+    agents = await listS2SClawAgents(workspaceId);
   } catch {
     logger.warn('[ChannelClawAgentService] Falling back to legacy agent resolution');
   }

@@ -5,6 +5,7 @@
  */
 import { Router, type Request, type Response } from "express";
 import { CONFIG } from "../../../config.js";
+import { guard } from "../../../acl/guard.js";
 import { prisma } from "../../../db.js";
 import { createLogger } from "../../../logger.js";
 import { encryptSurfaceSecret, decryptSurfaceSecret } from "../../../lib/surface-resolver.js";
@@ -34,7 +35,8 @@ function frontendOrganizationUrl(param: SlackConnectOutcomeParam, value: string)
   return url.toString();
 }
 
-router.get("/oauth/callback", async (req: Request, res: Response) => {
+// Slack redirects the browser here; the one-time OAuth state names the install.
+router.get("/oauth/callback", guard({ who: ["public"] }), async (req: Request, res: Response) => {
   const state = await takeOAuthState(req.query["state"]);
   if (!state) {
     res.status(400).json({ success: false, error: "Invalid or expired Slack OAuth state" });

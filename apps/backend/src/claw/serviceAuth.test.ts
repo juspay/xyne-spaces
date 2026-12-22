@@ -1,4 +1,4 @@
-import { generateKeyPairSync, randomUUID, sign, type KeyExportOptions, type KeyObject } from 'crypto';
+import { createHash, generateKeyPairSync, randomUUID, sign, type KeyExportOptions, type KeyObject } from 'crypto';
 import type { Request, Response, NextFunction } from 'express';
 
 const pem = (k: KeyObject, type: 'pkcs8' | 'spki') => k.export({ type, format: 'pem' } as KeyExportOptions<'pem'>).toString();
@@ -62,5 +62,18 @@ describe('authenticateService', () => {
     const v = verifyEs256(h['x-service-assertion'], spacesPublicKey, { issuer: 'xyne-spaces', audience: 'xyne-claw-auth', typ: 'xyne-service+jwt', maxLifetimeSeconds: 120 });
     expect(typeof v).not.toBe('string');
     if (typeof v !== 'string') expect(v.payload).toMatchObject({ htm: 'POST', htu: '/claw/api/v1/internal/agents/check' });
+  });
+
+  it('binds the query by its hash, so the workspace facts in it are signed', () => {
+    const query = 'workspaceId=ws1&spacesOrgId=org1&workspaceStatus=ACTIVE&spacesOrgName=Acme';
+    const read = (url: string) => {
+      const v = verifyEs256(serviceAuthHeaders('xyne-claw-auth', 'GET', url)['x-service-assertion'], spacesPublicKey, { issuer: 'xyne-spaces', audience: 'xyne-claw-auth', typ: 'xyne-service+jwt', maxLifetimeSeconds: 120 });
+      return typeof v === 'string' ? undefined : v.payload;
+    };
+    expect(read(`http://claw-auth:3003/claw/api/v1/internal/agents/installed?${query}`)).toMatchObject({
+      htu: '/claw/api/v1/internal/agents/installed',
+      qh: createHash('sha256').update(query).digest('hex'),
+    });
+    expect(read('http://claw-auth:3003/claw/api/v1/internal/agents/installed')?.qh).toBeUndefined();
   });
 });

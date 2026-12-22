@@ -8,6 +8,7 @@ import type { Prisma } from "@prisma/client";
 import { errMsg } from "../../../lib/errors.js";
 import { Router, type Request, type Response } from "express";
 import { prisma } from "../../../db.js";
+import { guard } from "../../../acl/guard.js";
 import { createLogger } from "../../../logger.js";
 import { getSurfaceAdapter } from "../../../lib/surface-adapter.js";
 import {
@@ -148,7 +149,8 @@ async function processBoundSlackEvent(input: {
  * Slack's ":"-separated ids and "."-form timestamps must be flattened.
  */
 
-router.post("/events", async (req: Request, res: Response) => {
+// Slack signs every event (checked below with the agent's or the team's signing secret).
+router.post("/events", guard({ who: ["public"] }), async (req: Request, res: Response) => {
   let claimedEventKey: string | null = null;
   try {
     const payload = objectPayload(req.body);

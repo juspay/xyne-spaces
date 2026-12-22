@@ -34,6 +34,7 @@ import { HttpError, ok } from "./http.js";
 import { htmlPage } from "./html-page.js";
 import { defaultOAuthReturn, resolveOAuthReturn, withOAuthResult } from "./oauth-return.js";
 import { resolveCanonicalUserIdOrSelf } from "./users-jit.js";
+import { guard } from "../acl/guard.js";
 
 const log = createLogger("oauth-state");
 
@@ -165,7 +166,7 @@ function spacesSignInUrl(): string {
 export const oauthFinishRouter = Router();
 
 /** `GET /oauth/finish/:id`: stores the connection only for the signed-in person who started it. */
-oauthFinishRouter.get("/oauth/finish/:id", oauthLimiter, async (req: Request, res: Response) => {
+oauthFinishRouter.get("/oauth/finish/:id", oauthLimiter, guard({ who: ["public"] }), async (req: Request, res: Response) => {
   const id = String(req.params["id"] ?? "");
   const key = FINISH_PREFIX + id;
   const again = { href: `${FINISH_PATH}/${encodeURIComponent(id)}`, label: "Finish connecting" };

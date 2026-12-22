@@ -3,6 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   store: new Map<string, string>(),
   runFor: vi.fn(),
+  order: [] as string[],
+  startRetry: vi.fn(),
+  failIfRunning: vi.fn(async () => 1),
 }));
 
 vi.mock("bullmq", () => ({ Queue: class {}, Worker: class {} }));
@@ -18,7 +21,7 @@ vi.mock("../redis.js", () => ({
   },
 }));
 vi.mock("../config.js", () => ({ CONFIG: { internalUrl: "http://claw-auth", xyneClawUrl: "http://claw" } }));
-vi.mock("../repositories/index.js", () => ({ agentRepository: {} }));
+vi.mock("../repositories/index.js", () => ({ agentRepository: {}, agentRunRepository: { startRetry: mocks.startRetry, failIfRunning: mocks.failIfRunning } }));
 vi.mock("xyne-claw-shared", () => ({ buildCapacityRetryFlow: vi.fn() }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../lib/spaces-bot.js", () => ({ getAgentBotAuth: vi.fn(), spacesBotUrl: vi.fn() }));
@@ -60,7 +63,36 @@ describe("Retry now", () => {
 });
 
 describe("rerun", () => {
-  beforeEach(() => mocks.runFor.mockReset());
+  beforeEach(() => {
+    mocks.runFor.mockReset();
+    mocks.startRetry.mockReset();
+    mocks.order = [];
+  });
+
+  it("writes the retry's row, the failed run's binding copied, before dispatching it", async () => {
+    mocks.startRetry.mockImplementation(async () => void mocks.order.push("row"));
+    mocks.runFor.mockImplementation(async () => (mocks.order.push("dispatch"), { ok: true, sessionId: "s" }));
+    await rerun({ ...redispatch, fromSessionId: "sess-failed" });
+    const body = mocks.runFor.mock.calls[0]![0] as { sessionId: string; conversationId: string };
+    expect(mocks.startRetry).toHaveBeenCalledWith("sess-failed", body.sessionId, body.conversationId);
+    expect(mocks.order).toEqual(["row", "dispatch"]);
+  });
+
+  it("marks the retry's row failed when its start is refused", async () => {
+    mocks.startRetry.mockResolvedValue({ id: "row" });
+    mocks.failIfRunning.mockClear();
+    mocks.runFor.mockResolvedValue({ ok: false, status: 403, error: "signature-expired" });
+    const started = await rerun({ ...redispatch, fromSessionId: "sess-failed" });
+    expect(started.ok).toBe(false);
+    const body = mocks.runFor.mock.calls[0]![0] as { sessionId: string };
+    expect(mocks.failIfRunning).toHaveBeenCalledWith(body.sessionId, "signature-expired");
+  });
+
+  it("dispatches nothing when the row can't be written", async () => {
+    mocks.startRetry.mockRejectedValue(new Error("db down"));
+    await expect(rerun({ ...redispatch, fromSessionId: "sess-failed" })).rejects.toThrow("db down");
+    expect(mocks.runFor).not.toHaveBeenCalled();
+  });
 
   it("starts the card's run with the signature the browser just made, for the message it names", async () => {
     mocks.runFor.mockResolvedValue({ ok: true, sessionId: "s" });
