@@ -22,16 +22,29 @@ describe("the sandbox primer's git line", () => {
     expect(line).not.toContain("create_pull_request");
   });
 
-  it("any other sandbox is told to push claw/<short-name>, never main, master or release*, and how to open the PR", () => {
-    for (const profileKey of [ENVIRONMENT, undefined]) {
+  it("an environment's sandbox is told to push claw/<short-name>, never main, master or release*, and how to open the PR", () => {
+    const line = sandboxGitPrimerLine(ENVIRONMENT);
+    expect(line).toContain("Cut your branch as `claw/<short-name>`");
+    // an environment's admins may name other branches for a repository: they replace claw/* there
+    expect(line).toContain("unless `sandbox-repo-setup`'s answer (`push`) names other branches for the repository: then use one of those");
+    expect(line).toContain("never main, master or a release* branch");
+    expect(line).toContain("to a repository this sandbox can only read (fetch only)");
+    expect(line).toContain("that answer names the repositories that are fetch only");
+    expect(line).toContain("when it says nothing can be pushed, show the user the diff and open no PR");
+    expect(line).toContain("create_pull_request");
+    expect(line).not.toMatch(TAGGED);
+    expect(line).not.toContain("built-in");
+  });
+
+  it("an agent with no profile is told nothing can be pushed, to show the diff, and to open no PR", () => {
+    for (const profileKey of [undefined, ""]) {
       const line = sandboxGitPrimerLine(profileKey);
-      expect(line).toContain("Cut your branch as `claw/<short-name>`");
-      expect(line).toContain("never main, master or a release* branch");
-      expect(line).toContain("to a repository this sandbox can only read (fetch only)");
-      expect(line).toContain("create_pull_request");
-      expect(line).not.toMatch(TAGGED);
-      expect(line).not.toContain("names other branches");
-      expect(line).not.toContain("built-in");
+      expect(line).toContain("this agent has no sandbox profile, so nothing can be pushed");
+      expect(line).toContain("show the user the diff");
+      expect(line).toContain("Do NOT push, and do NOT open a PR.");
+      expect(line).not.toContain("claw/");
+      expect(line).not.toContain("create_pull_request");
+      expect(line).not.toContain("git push");
     }
   });
 });
@@ -42,8 +55,10 @@ describe("the pinned repo's push note", () => {
     expect(BUILT_IN_NO_PUSH_NOTE).toContain("can fetch its repositories but cannot push to them");
   });
 
-  it("any other profile: claw/<short-name> only, and a read-only repository is fetch only", () => {
-    expect(pinnedRepoPushNote(ENVIRONMENT)).toBe(PUSH_BRANCHES_NOTE);
+  it("any other profile: claw/<short-name> only, and a read-only repository is fetch only, named in the answer", () => {
+    expect(pinnedRepoPushNote(ENVIRONMENT)).toBe(
+      `${PUSH_BRANCHES_NOTE} \`sandbox-repo-setup\`'s answer (\`push\`) names the repositories of this sandbox that are fetch only, and the branches of a repository whose admins named some: those replace claw/<short-name> there.`,
+    );
     expect(PUSH_BRANCHES_NOTE).toContain("Branches you can push: claw/<short-name> only");
     expect(PUSH_BRANCHES_NOTE).toContain("never main, master or a release* branch");
     expect(PUSH_BRANCHES_NOTE).toContain("can only read is fetch only");

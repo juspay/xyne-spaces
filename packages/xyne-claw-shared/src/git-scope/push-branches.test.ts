@@ -3,7 +3,9 @@ import {
   gitScopePushEntriesForProfile,
   gitScopeReposForProfile,
   isPushBranchPattern,
+  MAX_PUSH_PATTERNS,
   mayPushRef,
+  pushListProblems,
   refusedPushRef,
   type GitGatewayRequest,
   type GitScopeRepo,
@@ -89,6 +91,53 @@ describe("isPushBranchPattern", () => {
   it.each(["", "*", "main", "master", "m*", "mai*", "refs/heads/dev", "fix/", "/x", "-x", "a*b", "**", "fix/**", "a..b", "a//b", "a b", "a\n", "x".repeat(201), 5, null])("refuses %j", (p) =>
     expect(isPushBranchPattern(p)).toBe(false),
   );
+});
+
+describe("pushListProblems: one repository's branches, as claw-auth and the vault check them", () => {
+  it("takes no list, an empty one, and a list of branches on a read and write repository", () => {
+    expect(pushListProblems(undefined, "r")).toEqual([]);
+    expect(pushListProblems([], "r")).toEqual([]);
+    expect(pushListProblems([], "rw")).toEqual([]);
+    expect(pushListProblems(["claw/*", "dev", "fix/*"], "rw", "main")).toEqual([]);
+    expect(pushListProblems(Array.from({ length: MAX_PUSH_PATTERNS }, (_, i) => `team/${i}`), "rw", "main")).toEqual([]);
+  });
+
+  it.each([["*"], ["main"], ["Main"], ["master"], ["MASTER"], ["release*"], ["Release-2"], ["release/1.x"], ["refs/tags/v1"], ["refs/heads/dev"], ["v1*x"]])(
+    "refuses %s: never every branch, main, master, a release* branch or a tag, in any case",
+    (pattern) => expect(pushListProblems(["dev", pattern], "rw", "develop")).toEqual([expect.stringMatching(/^push\.1: must be /)]),
+  );
+
+  it("refuses a list on a read only repository, whatever is in it", () => {
+    expect(pushListProblems(["dev"], "r")).toEqual([expect.stringMatching(/^push: a read-only repository is never pushed to/)]);
+    expect(pushListProblems(["dev"], undefined)).toHaveLength(1);
+  });
+
+  it(`refuses more than ${MAX_PUSH_PATTERNS} branches, and one named twice`, () => {
+    expect(pushListProblems(Array.from({ length: MAX_PUSH_PATTERNS + 1 }, (_, i) => `team/${i}`), "rw")).toEqual([`push: at most ${MAX_PUSH_PATTERNS} branches`]);
+    expect(pushListProblems(["dev", "fix/*", "dev"], "rw")).toEqual(["push.2: is in the list twice"]);
+  });
+
+  it("refuses a branch that covers the repository's own, in any case: that one takes work by pull request", () => {
+    expect(pushListProblems(["develop"], "rw", "develop")).toEqual(["push.0: covers the repository's own branch, which takes work by pull request only"]);
+    expect(pushListProblems(["Dev*"], "rw", "develop")).toHaveLength(1);
+    expect(pushListProblems(["dev"], "rw", "develop")).toEqual([]);
+  });
+
+  it("refuses what is not a list of texts", () => {
+    expect(pushListProblems("dev", "rw")).toEqual(["push: must be a list of branches"]);
+    expect(pushListProblems(null, "rw")).toEqual(["push: must be a list of branches"]);
+    expect(pushListProblems([5], "rw")).toEqual([expect.stringMatching(/^push\.0: must be /)]);
+  });
+
+  it("a list replaces claw/*: the gateway takes only what it names, and never main, master, release* or a tag", () => {
+    expect(mayPushRef("refs/heads/claw/x", ["dev"])).toBe(false);
+    expect(mayPushRef("refs/heads/dev", ["dev"])).toBe(true);
+    expect(mayPushRef("refs/heads/claw/x", ["claw/*", "dev"])).toBe(true);
+    // a signed list that names them anyway does not open them
+    for (const ref of ["refs/heads/main", "refs/heads/Master", "refs/heads/release-2", "refs/tags/v1"]) {
+      expect(mayPushRef(ref, ["main", "Master", "release-2", "refs/tags/v1", "v1"])).toBe(false);
+    }
+  });
 });
 
 describe("the branches on a signed list", () => {

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { checkSealedBundle, checkVaultSetup, GitScopeSignerError, isSafeGitRef, requestSealedBundle, sealedBundleForProfile, type SealForClaimBody, type SetupUse, type VaultSetup } from "./git-scope-signer.js";
+import { checkSealedBundle, checkVaultSetup, GitScopeSignerError, isSafeGitRef, requestSealedBundle, sealedBundleForProfile, signedEntriesOf, type SealForClaimBody, type SetupUse, type VaultSetup } from "./git-scope-signer.js";
 import { isSharedSandboxProfileKey, SHARED_SANDBOX_PROFILE_KEYS } from "./shared-profile-keys.js";
 import { fakeSigner, standInBundleOf } from "./__tests__/fakes.js";
 
@@ -188,6 +188,41 @@ describe("an environment's setup in the data plane's answer", () => {
     expect(standInBundleOf(sealed)).toMatchObject({ profile: "proj-a" });
     expect(kept).toHaveLength(1);
     expect(kept[0]!.workDir).toBe("/workspace/app");
+  });
+});
+
+describe("the signed list's entries, read for what the agent is told", () => {
+  const signer = fakeSigner();
+
+  it("are the bundle's repos with their access", async () => {
+    signer.reposFor["proj-a"] = [APP, { repo: "example.test/acme/lib", access: "r" }];
+    const sealed = await requestSealedBundle(signer.sealForClaim, body, NONE);
+    expect(signedEntriesOf(sealed)).toEqual([APP, { repo: "example.test/acme/lib", access: "r" }]);
+  });
+
+  it("keep the branches the vault signed for a read and write repository", () => {
+    const bundle = (repos: unknown[]) => Buffer.from(JSON.stringify({ repos })).toString("base64");
+    expect(signedEntriesOf(bundle([{ repo: "a/b", access: "rw", push: ["dev", "fix/*"] }, { repo: "a/c", access: "r" }]))).toEqual([
+      { repo: "a/b", access: "rw", push: ["dev", "fix/*"] },
+      { repo: "a/c", access: "r" },
+    ]);
+    // what the gateway would refuse the whole bundle for: a list on "r", an empty one, a branch twice, one it never takes
+    for (const entry of [
+      { repo: "a/b", access: "r", push: ["dev"] },
+      { repo: "a/b", access: "rw", push: [] },
+      { repo: "a/b", access: "rw", push: ["dev", "dev"] },
+      { repo: "a/b", access: "rw", push: ["main"] },
+      { repo: "a/b", access: "rw", push: ["*"] },
+      { repo: "a/b", access: "rw", push: "dev" },
+    ]) {
+      expect(signedEntriesOf(bundle([entry])), JSON.stringify(entry)).toBeUndefined();
+    }
+  });
+
+  it("are none when the bundle can't be read, or holds an entry of another form", () => {
+    expect(signedEntriesOf("not base64!")).toBeUndefined();
+    expect(signedEntriesOf(Buffer.from("[]").toString("base64"))).toBeUndefined();
+    expect(signedEntriesOf(Buffer.from(JSON.stringify({ repos: [{ repo: "a/b", access: "admin" }] })).toString("base64"))).toBeUndefined();
   });
 });
 

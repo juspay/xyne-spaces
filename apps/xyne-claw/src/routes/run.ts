@@ -422,12 +422,23 @@ export function sandboxGitPrimerLine(profileKey: string | undefined): string {
   if (isBuiltInSandboxProfile(profileKey)) {
     return "- Git (any host): this agent's sandbox profile is a built-in one. Its sandbox holds no git login: git goes through the git gateway, which lets it fetch the repositories on its list and refuses every push. You can still make and commit changes in the sandbox: show the user the diff (e.g. `git diff <default branch>...HEAD`) and say it was not pushed. Do NOT push, and do NOT open a PR.";
   }
-  return "- Opening PRs (any git host): make + commit your changes in the sandbox and `git push` the branch from there (the sandbox holds no git login: git goes through the git gateway, which adds the login for the repositories on this sandbox's list and refuses any other repository). Cut your branch as `claw/<short-name>`: the gateway refuses a push to any other branch (never main, master or a release* branch), to any tag, and to a repository this sandbox can only read (fetch only); don't retry a refused push under the same name. There is NO `gh`/`glab`/host CLI — do NOT try `gh pr create`. The push only creates the branch; to OPEN the PR, hand it to the subagent that MATCHES the repo's host: for a **GitHub** repo use the **github** subagent's `create_pull_request` (`head`=<your branch>, `base`=<default branch>); for a **Bitbucket** repo use the **bitbucket** subagent's `create_pull_request` (`workspace`=<project key, e.g. XYNE>, `repository`=<repo slug>, `source_branch`=<your branch>, `destination_branch`=<default branch>). Do NOT use the github subagent for a Bitbucket repo (or vice-versa) — it hits the wrong API and fails. Only fall back to giving the user a compare URL if `create_pull_request` actually returns an error — and report that real error.";
+  if (!profileKey) {
+    // no profile: a sandbox with no repository list, or the shared read-only one, which only fetches
+    return "- Git (any host): this agent has no sandbox profile, so nothing can be pushed from a sandbox it uses: a sandbox with no profile has no list of repositories, and the shared read-only sandbox only fetches. You can still make and commit changes in a sandbox: show the user the diff (e.g. `git diff <default branch>...HEAD`) and say it was not pushed. Do NOT push, and do NOT open a PR.";
+  }
+  return "- Opening PRs (any git host): make + commit your changes in the sandbox and `git push` the branch from there (the sandbox holds no git login: git goes through the git gateway, which adds the login for the repositories on this sandbox's list and refuses any other repository). Cut your branch as `claw/<short-name>`, unless `sandbox-repo-setup`'s answer (`push`) names other branches for the repository: then use one of those. The gateway refuses a push to any other branch (never main, master or a release* branch), to any tag, and to a repository this sandbox can only read (fetch only); that answer names the repositories that are fetch only, and when it says nothing can be pushed, show the user the diff and open no PR. Don't retry a refused push under the same name. There is NO `gh`/`glab`/host CLI — do NOT try `gh pr create`. The push only creates the branch; to OPEN the PR, hand it to the subagent that MATCHES the repo's host: for a **GitHub** repo use the **github** subagent's `create_pull_request` (`head`=<your branch>, `base`=<default branch>); for a **Bitbucket** repo use the **bitbucket** subagent's `create_pull_request` (`workspace`=<project key, e.g. XYNE>, `repository`=<repo slug>, `source_branch`=<your branch>, `destination_branch`=<default branch>). Do NOT use the github subagent for a Bitbucket repo (or vice-versa) — it hits the wrong API and fails. Only fall back to giving the user a compare URL if `create_pull_request` actually returns an error — and report that real error.";
 }
+
+/**
+ * Added to PUSH_BRANCHES_NOTE in the pinned-repo note: which repositories are fetch only, and the branches an
+ * environment's admins named for one (they replace claw/*), are known once the sandbox is made.
+ */
+const FETCH_ONLY_IN_ANSWER =
+  "`sandbox-repo-setup`'s answer (`push`) names the repositories of this sandbox that are fetch only, and the branches of a repository whose admins named some: those replace claw/<short-name> there.";
 
 /** What the pinned-repo note says about pushing: nothing may be pushed from a built-in profile's sandbox. */
 export function pinnedRepoPushNote(profileKey: string): string {
-  return isBuiltInSandboxProfile(profileKey) ? BUILT_IN_NO_PUSH_NOTE : PUSH_BRANCHES_NOTE;
+  return isBuiltInSandboxProfile(profileKey) ? BUILT_IN_NO_PUSH_NOTE : `${PUSH_BRANCHES_NOTE} ${FETCH_ONLY_IN_ANSWER}`;
 }
 
 /**

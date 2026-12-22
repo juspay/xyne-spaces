@@ -13,7 +13,7 @@ import type { ToolExecutionContext } from "../types.js";
 import { setRepoConfigLoader } from "./repo-config-source.js";
 import { SHARED_SANDBOX_PROFILE_KEY } from "./shared-profile-keys.js";
 import { REPO_CONFIGS, SBX_GIT } from "./repo-configs.js";
-import { BUILT_IN_NO_PUSH_NOTE, PUSH_BRANCHES_NOTE, makeRepoSetupTool, sandboxCreate, sandboxListProfiles, sandboxRepoSetup, sandboxRun, type RepoSetupConfig } from "./tools.js";
+import { BUILT_IN_NO_PUSH_NOTE, NOTHING_TO_PUSH_NOTE, PUSH_BRANCHES_NOTE, PUSH_UNKNOWN_NOTE, makeRepoSetupTool, sandboxCreate, sandboxListProfiles, sandboxPushText, sandboxRepoSetup, sandboxRun, type RepoSetupConfig } from "./tools.js";
 import { fakeSigner, standInBundleOf, startFakeK8s, startFakeRouter, type ClaimBody, type FakeK8s, type FakeRouter, type SealForClaimBodySeen } from "./__tests__/fakes.js";
 
 /** The only annotation the gateway reads: the claim's signed bundle. */
@@ -53,6 +53,9 @@ function vaultSetupOf(config: RepoSetupConfig): Record<string, unknown> {
 // built-ins of this build (the deployed list of built-ins is not this repo's): one with no repository, one with one
 const NO_REPO_BUILT_IN = Object.keys(REPO_CONFIGS).find((key) => !REPO_CONFIGS[key]!.repoUrl)!;
 const REPO_BUILT_IN = Object.keys(REPO_CONFIGS).find((key) => REPO_CONFIGS[key]!.repoUrl)!;
+/** What claw-auth answers for this run: its org's environments, and the two built-ins above switched on for it (which
+ * built-ins a run has is claw-auth's; their setup is the runtime's own code). */
+const RUN_LIST: Record<string, RepoSetupConfig> = { ...PROFILES, [NO_REPO_BUILT_IN]: REPO_CONFIGS[NO_REPO_BUILT_IN]!, [REPO_BUILT_IN]: REPO_CONFIGS[REPO_BUILT_IN]! };
 
 let k8s: FakeK8s;
 let router: FakeRouter;
@@ -62,7 +65,7 @@ let conversation = 0;
 beforeAll(async () => {
   [k8s, router] = await Promise.all([startFakeK8s(), startFakeRouter()]);
   k8s.useAsKubeconfig();
-  setRepoConfigLoader(async () => PROFILES);
+  setRepoConfigLoader(async () => RUN_LIST);
   for (const [key, config] of Object.entries(PROFILES)) signer.setupFor[key] = vaultSetupOf(config);
   signer.setupFor["proj-named"] = vaultSetupOf(PROFILES["proj-a"]!);
   // the lists the vault stand-in signs: proj-a's and proj-named's repo can be pushed
@@ -114,7 +117,7 @@ async function withSharedSandboxBuiltIn<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } finally {
-    setRepoConfigLoader(async () => PROFILES);
+    setRepoConfigLoader(async () => RUN_LIST);
   }
 }
 
@@ -353,7 +356,7 @@ describe("sandbox-repo-setup", () => {
       expect(k8s.claimBodies.length).toBe(claimsBefore);
       expect(signer.seals.length).toBe(askedBefore);
     } finally {
-      setRepoConfigLoader(async () => PROFILES);
+      setRepoConfigLoader(async () => RUN_LIST);
     }
   });
 
@@ -426,7 +429,7 @@ describe("what a sandbox may push, in sandbox-repo-setup's answer", () => {
       expect(out.push).not.toContain("dev");
       expect(out.push).not.toContain("example.test/acme/app");
     } finally {
-      setRepoConfigLoader(async () => PROFILES);
+      setRepoConfigLoader(async () => RUN_LIST);
     }
   }, 30_000);
 
@@ -440,6 +443,86 @@ describe("what a sandbox may push, in sandbox-repo-setup's answer", () => {
     expect(out.push).not.toContain("claw/");
   }, 60_000);
 
+  it("a sandbox whose signed list has a fetch-only repository: it is named, from the list", async () => {
+    signer.reposFor["proj-aux"] = [
+      { repo: "example.test/acme/aux-app", access: "rw" },
+      { repo: "example.test/acme/lib", access: "r" },
+    ];
+    try {
+      const ctx = chat();
+      const auxSetup = () => sandboxRepoSetup.execute({ write: true, branchName: "feat/y" }, { ...ctx, meta: { ...ctx.meta!, sandboxRepo: "proj-aux" } });
+      const first = JSON.parse(await auxSetup());
+      expect(first.push).toBe(`${PUSH_BRANCHES_NOTE} Fetch only in this sandbox: example.test/acme/lib.`);
+      // a reused sandbox: the same list, so the same words
+      const again = JSON.parse(await auxSetup());
+      expect(again).toMatchObject({ sessionId: first.sessionId, reused: true, push: first.push });
+    } finally {
+      delete signer.reposFor["proj-aux"];
+    }
+  }, 60_000);
+
+  it("a sandbox whose signed list names branches: each repository with exactly its signed branches, claw/<short-name> for one that names none", async () => {
+    signer.reposFor["proj-aux"] = [
+      { repo: "example.test/acme/aux-app", access: "rw", push: ["dev", "fix/*"] },
+      { repo: "example.test/acme/lib", access: "rw" },
+    ];
+    try {
+      const ctx = chat();
+      const auxSetup = () => sandboxRepoSetup.execute({ write: true, branchName: "dev" }, { ...ctx, meta: { ...ctx.meta!, sandboxRepo: "proj-aux" } });
+      const first = JSON.parse(await auxSetup());
+      expect(first.push).toBe(
+        "Branches you can push, by repository (a name ending in * stands for any branch that starts so): example.test/acme/aux-app: dev, fix/*; example.test/acme/lib: claw/<short-name> only. " +
+          "Never main, master or a release* branch, and no tag; the git gateway refuses any other. A repository this sandbox can only read is fetch only: nothing can be pushed to it.",
+      );
+      expect(first.push).not.toMatch(TAGGED);
+      const again = JSON.parse(await auxSetup());
+      expect(again).toMatchObject({ sessionId: first.sessionId, reused: true, push: first.push });
+    } finally {
+      delete signer.reposFor["proj-aux"];
+    }
+  }, 60_000);
+
+  it("sandboxPushText: the signed branches replace claw/<short-name>, and only on a read and write repository", () => {
+    expect(sandboxPushText("proj-a", [{ repo: "a/b", access: "rw", push: ["claw/*", "dev"] }])).toContain("a/b: claw/*, dev.");
+    expect(sandboxPushText("proj-a", [{ repo: "a/b", access: "rw" }])).toBe(PUSH_BRANCHES_NOTE);
+    expect(sandboxPushText("proj-a", [{ repo: "a/b", access: "rw", push: [] }])).toBe(PUSH_BRANCHES_NOTE);
+    expect(sandboxPushText("proj-a", [{ repo: "a/b", access: "r" }])).toBe(`${NOTHING_TO_PUSH_NOTE} Fetch only in this sandbox: a/b.`);
+    const mixed = sandboxPushText("proj-a", [
+      { repo: "a/b", access: "rw", push: ["dev"] },
+      { repo: "a/c", access: "r" },
+    ]);
+    expect(mixed).toContain("a/b: dev.");
+    expect(mixed).not.toContain("a/c:");
+    expect(mixed.endsWith(" Fetch only in this sandbox: a/c.")).toBe(true);
+    expect(sandboxPushText(REPO_BUILT_IN, [{ repo: "a/b", access: "rw", push: ["dev"] }])).toBe(BUILT_IN_NO_PUSH_NOTE);
+  });
+
+  it("a sandbox whose signed list gives nothing write access: nothing can be pushed, and it is told which", async () => {
+    signer.reposFor["proj-b"] = [{ repo: "example.test/acme/app", access: "r" }];
+    try {
+      const out = JSON.parse(await setup({ sandboxRepo: "proj-b" }));
+      expect(out.push).toBe(`${NOTHING_TO_PUSH_NOTE} Fetch only in this sandbox: example.test/acme/app.`);
+      expect(out.push).toContain("open no pull request");
+      expect(out.push).not.toContain("claw/");
+    } finally {
+      delete signer.reposFor["proj-b"];
+    }
+  }, 30_000);
+
+  it("a sandbox whose signed list's entries cannot be read here: it is told which can be pushed is not known and git-gateway decides, never that it can push", async () => {
+    // an entry the runtime does not know how to read; git-gateway reads the signed list itself
+    signer.reposFor["proj-b"] = [{ repo: "example.test/acme/app", access: "admin" as "r" }];
+    try {
+      const out = JSON.parse(await setup({ sandboxRepo: "proj-b" }));
+      expect(out.push).toBe(PUSH_UNKNOWN_NOTE);
+      expect(out.push).toContain("Which repositories this sandbox can push is not known here");
+      expect(out.push).toContain("The git gateway decides");
+      expect(out.push).not.toContain("Branches you can push");
+    } finally {
+      delete signer.reposFor["proj-b"];
+    }
+  }, 30_000);
+
   it("a sandbox with no repository: nothing about pushing", async () => {
     const out = JSON.parse(await sandboxRepoSetup.execute({}, chat({ sandboxRepo: NO_REPO_BUILT_IN })));
     expect(out.status).toBe("ready");
@@ -450,7 +533,7 @@ describe("what a sandbox may push, in sandbox-repo-setup's answer", () => {
     const branchNameOf = (tool: { inputSchema: unknown }) =>
       (tool.inputSchema as { properties: Record<string, { description: string }> }).properties["branchName"]!.description;
     const generic = branchNameOf(sandboxRepoSetup);
-    expect(generic).toContain("Name a new branch claw/<short-name>.");
+    expect(generic).toContain("Name a new branch claw/<short-name>, unless the answer's `push` names other branches for the repository: then one of those.");
     expect(generic).toContain("The answer's `push` says which branches this sandbox can push (none for a built-in profile)");
     const own = branchNameOf(makeRepoSetupTool(PROFILES["proj-a"]!, "proj-a"));
     expect(own).toContain("e.g. claw/my-feature");
@@ -550,7 +633,7 @@ describe("a shared read-only sandbox's own profile is not a profile for the norm
     try {
       return await fn();
     } finally {
-      setRepoConfigLoader(async () => PROFILES);
+      setRepoConfigLoader(async () => RUN_LIST);
     }
   }
 
@@ -640,7 +723,7 @@ describe("a workspace profile's repositories that are not on the disk", () => {
     };
   });
   afterEach(() => {
-    setRepoConfigLoader(async () => PROFILES);
+    setRepoConfigLoader(async () => RUN_LIST);
     delete signer.setupFor["ws-env"];
     router.stdoutFor = null;
     rmSync(disk, { recursive: true, force: true });
