@@ -346,7 +346,7 @@ function clearUserPin(req: Request): void {
 
 // The delegation verified for this request: auth is stacked (mount level and per
 // route), and a bound token's jti may be claimed only once.
-type DelegationOutcome = Awaited<ReturnType<typeof verifySpacesDelegation>> | "replay";
+type DelegationOutcome = Awaited<ReturnType<typeof verifySpacesDelegation>> | "replay" | "unavailable";
 const verifiedDelegations = new WeakMap<Request, { raw: string; outcome: DelegationOutcome }>();
 
 async function verifiedDelegation(req: Request, raw: string): Promise<DelegationOutcome> {
@@ -358,7 +358,8 @@ async function verifiedDelegation(req: Request, raw: string): Promise<Delegation
     rawBody: (req as unknown as { rawBody?: Buffer }).rawBody ?? Buffer.alloc(0),
   });
   if (typeof outcome !== "string") {
-    outcome = (await claimDelegationJti(outcome.jti)) ? outcome : "replay";
+    const claim = await claimDelegationJti(outcome.jti);
+    if (claim !== "fresh") outcome = claim;
   }
   verifiedDelegations.set(req, { raw, outcome });
   return outcome;
@@ -381,7 +382,7 @@ async function resolveSignedIdentity(req: Request): Promise<"rejected" | "unavai
     const delegation = await verifiedDelegation(req, delegationRaw);
     if (typeof delegation === "string") {
       log.warn(`[require-auth] delegation token rejected (${delegation}) ${req.method} ${req.originalUrl ?? req.url}`);
-      return "rejected";
+      return delegation === "unavailable" ? "unavailable" : "rejected";
     }
     clearUserPin(req);
     // The token's workspace mapping is registered or confirmed from what Spaces signed into it; a

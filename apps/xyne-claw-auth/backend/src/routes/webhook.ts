@@ -6902,7 +6902,12 @@ async function verifyAppEvent(req: Request, res: Response, next: () => void): Pr
     res.status(401).json({ success: false, error: "invalid event token" });
     return;
   }
-  if (!(await claimEventJti(ev.jti))) {
+  const claim = await claimEventJti(ev.jti);
+  if (claim === "unavailable") {
+    res.status(503).json({ success: false, error: "Service authentication unavailable" });
+    return;
+  }
+  if (claim === "replay") {
     clog.warn(`[webhook/app] event replayed app=${appId} jti=${ev.jti}`);
     res.status(401).json({ success: false, error: "event replayed" });
     return;

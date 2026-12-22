@@ -16,7 +16,7 @@
 import { createHash, createPrivateKey, createPublicKey, randomUUID, sign, verify, type KeyObject } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import { CONFIG } from "../config.js";
-import { redisService } from "../redis.js";
+import { claimOnce, type Claim } from "./claim-once.js";
 import { createLogger } from "../logger.js";
 import { enterAs } from "../acl/principal.js";
 import { servicePrincipal } from "../acl/identity.js";
@@ -217,15 +217,9 @@ export function verifyServiceAssertion(
   return { iss: iss as CallerService, jti, queryBound: qh !== undefined };
 }
 
-/** Accept each assertion once (shared across replicas). Fails closed when Redis is down. */
-export async function claimAssertionJti(jti: string): Promise<"fresh" | "replay" | "unavailable"> {
-  try {
-    const set = await redisService.getConnection().set(`service-assertion:${jti}`, "1", "EX", JTI_TTL_SECONDS, "NX");
-    return set === "OK" ? "fresh" : "replay";
-  } catch (err) {
-    log.error("[service-assertion] replay check unavailable (Redis):", err instanceof Error ? err.message : err);
-    return "unavailable";
-  }
+/** Accept each assertion once (shared across replicas). "unavailable" when Redis can't say. */
+export function claimAssertionJti(jti: string): Promise<Claim> {
+  return claimOnce(`service-assertion:${jti}`, JTI_TTL_SECONDS);
 }
 
 function requestPath(req: Request): string {

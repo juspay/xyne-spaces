@@ -1,0 +1,38 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const m = vi.hoisted(() => ({ set: vi.fn(), connect: vi.fn() }));
+vi.mock("../redis.js", () => ({ redisService: { getConnection: m.connect } }));
+vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
+
+const { claimOnce, CLAIM_TIMEOUT_MS } = await import("./claim-once.js");
+
+describe("claimOnce", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    m.connect.mockReset().mockReturnValue({ set: m.set });
+    m.set.mockReset();
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("is fresh once, in one atomic call with a TTL", async () => {
+    m.set.mockResolvedValueOnce("OK").mockResolvedValueOnce(null);
+    expect(await claimOnce("k:1", 900)).toBe("fresh");
+    expect(await claimOnce("k:1", 900)).toBe("replay");
+    expect(m.set).toHaveBeenCalledWith("k:1", "1", "EX", 900, "NX");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("is unavailable, every time, when Redis errors or there is no connection", async () => {
+    m.set.mockRejectedValue(new Error("down"));
+    expect([await claimOnce("k:2", 900), await claimOnce("k:2", 900)]).toEqual(["unavailable", "unavailable"]);
+    m.connect.mockImplementation(() => { throw new Error("no redis"); });
+    expect(await claimOnce("k:2", 900)).toBe("unavailable");
+  });
+
+  it("stops waiting for a Redis that never answers", async () => {
+    m.set.mockReturnValue(new Promise(() => {}));
+    const claim = claimOnce("k:3", 900);
+    await vi.advanceTimersByTimeAsync(CLAIM_TIMEOUT_MS);
+    expect(await claim).toBe("unavailable");
+  });
+});

@@ -8,9 +8,11 @@ const mocks = vi.hoisted(() => ({
   agent: null as { id: string; signingSecret: string | null } | null,
   warn: vi.fn(),
   error: vi.fn(),
+  redisSet: vi.fn(),
 }));
 
 vi.mock("../config.js", () => ({ CONFIG: { encryptionKey: mocks.key } }));
+vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({ set: mocks.redisSet }) } }));
 vi.mock("../db.js", () => ({
   prisma: {
     agent: {
@@ -52,6 +54,7 @@ function response(): { res: Response; status: ReturnType<typeof vi.fn>; json: Re
 describe("verifySpacesSignature", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.redisSet.mockResolvedValue("OK");
     mocks.agent = { id: "agent-1", signingSecret: storedSecret("signing-secret") };
   });
 
@@ -105,5 +108,21 @@ describe("verifySpacesSignature", () => {
     expect(status).not.toHaveBeenCalled();
     expect(next).toHaveBeenCalledOnce();
     expect(mocks.warn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["used before", async () => null, 401],
+    ["that Redis can't check", async () => { throw new Error("down"); }, 503],
+  ])("refuses a valid signature %s", async (_name, set, code) => {
+    mocks.redisSet.mockImplementation(set);
+    const rawBody = Buffer.from('{"eventType":"APP_MENTIONED"}');
+    const signature = createHmac("sha256", "signing-secret").update(rawBody).digest("hex");
+    const { res, status } = response();
+    const next = vi.fn() as NextFunction;
+
+    await verifySpacesSignature(request(rawBody, signature), res, next);
+
+    expect(status).toHaveBeenCalledWith(code);
+    expect(next).not.toHaveBeenCalled();
   });
 });
