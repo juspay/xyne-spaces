@@ -860,6 +860,7 @@ const envSchema = Joi.object({
   ENABLE_VESPA_WORKER: Joi.boolean().empty('').default(false),
   ENABLE_VESPA_FILE_WORKER: Joi.boolean().empty('').default(false),
   ENABLE_PROACTIVE_NUDGE_WORKER: Joi.boolean().empty('').default(false),
+  ENABLE_USER_ACTIVITY_EVENTS: Joi.boolean().empty('').default(false),
   ENABLE_CALL_VALIDATION_WORKER: Joi.boolean().empty('').default(false),
   ENABLE_NOTIFICATION_PRODUCER: Joi.boolean().empty('').default(false),
   GMAIL_WATCH_RENEWAL_CRON: Joi.string().empty('').default('0 3 * * *'),
@@ -1772,6 +1773,7 @@ export const config = {
   vespaWorkerEnabled: envVars.ENABLE_VESPA_WORKER as boolean,
   vespaFileWorkerEnabled: envVars.ENABLE_VESPA_FILE_WORKER as boolean,
   proactiveNudgeWorkerEnabled: envVars.ENABLE_PROACTIVE_NUDGE_WORKER as boolean,
+  userActivityEventsEnabled: envVars.ENABLE_USER_ACTIVITY_EVENTS as boolean,
   callValidationWorkerEnabled: envVars.ENABLE_CALL_VALIDATION_WORKER as boolean,
   notificationProducerEnabled: envVars.ENABLE_NOTIFICATION_PRODUCER as boolean,
   cron: {
