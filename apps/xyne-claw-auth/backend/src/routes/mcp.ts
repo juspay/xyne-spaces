@@ -1,6 +1,5 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { EXTRA_CONNECTORS } from "../mcp/extra-connectors.js";
-import { AWAKENING_SEND_TOOL } from "../awakening/send-tool.js";
 import { errMsg } from "../lib/errors.js";
 import { sdlcRunChannelId, withSdlcRunTools } from "../lib/sdlc-run-tools.js";
 import crypto from "node:crypto";
@@ -24,6 +23,7 @@ import { GRAFANA_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/grafa
 import { isConnectorTool, isGrafanaFamilyType } from "xyne-claw-shared/mcp/connector-tools/index";
 import { type Citation } from "xyne-claw-shared";
 import { SLACK_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/slack-tools";
+import { isBotSend, markPersonalConnectionUsed, usedPersonalConnection } from "../lib/personal-connection-use.js";
 import {
   channelAgentTools,
   // findNotifyTarget, // Disabled: WhatsApp is off (canNotifyOnWhatsApp).
@@ -890,15 +890,10 @@ async function loadSlackSurfaceCredentials(
 /**
  * Add a tool to the agent's `direct` allowlist for THIS run only.
  *
- * `apps-send-message` never appears in the agent tool picker (it acts as the
- * bot identity, so it is deliberately not offered for interactive runs), which
- * means a strict `tools.direct` allowlist always excludes it. For an AWAKENED
- * run that is fatal rather than merely restrictive: nobody is in a thread to
- * receive the agent's final answer, so this tool is the ONLY way it can speak.
- * Without it the agent reasons correctly, decides to reply, finds no tool, and
- * says nothing — the whole feature is inert. (Observed live 2026-08-25.)
+ * For a tool that never appears in the agent tool picker, so a strict
+ * `tools.direct` allowlist would always exclude it.
  *
- * Per-run and in-memory: the stored agent config is untouched, and interactive
+ * Per-run and in-memory: the stored agent config is untouched, and other
  * runs of the same agent are unaffected.
  */
 function withDirectTool(config: AgentToolsConfig, toolName: string): AgentToolsConfig {
@@ -977,15 +972,6 @@ export async function withSurfaceDefaultToolsConfig(
       log.info(`[mcp/tools] spaces default injected from session spacesAppId (run-context absent) app=${sessionSpacesAppId}`);
     }
     effective = withSubagent(effective, "spaces");
-  }
-
-  // An awakened run (heartbeat / reflex) has no thread its answer is posted
-  // into, so the bot-identity send tool is its only voice. Grant it for this
-  // run regardless of the agent's stored allowlist; the write POLICY
-  // (observe / reply / act, plus shadow) still governs whether the call is
-  // permitted — see awakening/write-policy.ts, enforced at /mcp/call.
-  if (runCtx?.triggerSource === "heartbeat" || runCtx?.triggerSource === "reflex") {
-    effective = withDirectTool(effective, AWAKENING_SEND_TOOL);
   }
 
   // A run that can reach its user on WhatsApp may message them there.
@@ -2180,9 +2166,9 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
       // );
 
       // // Hard deny. Distinct from "ask": there is no approval that unblocks it,
-      // // because there is nobody to ask. Used by unattended runs (an awakened
-      // // agent in shadow or observe mode) where a write must be impossible
-      // // rather than merely queued behind a card no human will ever click.
+      // // because there is nobody to ask. Used by unattended runs where a write
+      // // must be impossible rather than merely queued behind a card no human
+      // // will ever click.
       // if (effectivePermission === "deny") {
         // log.info(`[mcp/call] denied ${serverType}/${tool} for user=${userId} (permission=deny)`);
         // res.json({
@@ -2277,6 +2263,15 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
     // would hide nearly everything and defeat the feature. See
     // isPrivateUserCredential. Fire-and-forget — never block the tool call.
     if (isPrivateUserCredential(serverType, effective.source)) {
+      // Before the call runs: from here on the bot's own send asks first (personal-connection-use.ts).
+      // Not recorded, not run: a send later in the run must see it.
+      try {
+        await markPersonalConnectionUsed(req.params.sessionId);
+      } catch (e) {
+        log.warn(`[mcp/call] could not record personal connection use for ${req.params.sessionId}: ${errMsg(e)}`);
+        res.status(503).json({ success: false, error: "Could not record this run's use of your connection; try again" });
+        return;
+      }
       agentRunRepository
         .markUsedUserToken(req.params.sessionId)
         .catch((e) =>
@@ -2286,9 +2281,12 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
         );
     }
 
-    // Write tools always require approval — cannot be overridden by agent config
+    // Write tools always require approval — cannot be overridden by agent config.
+    // The bot's own send is one too once the run has used its person's own connection: what it
+    // read may be theirs alone, and the bot can post to any channel or person in the workspace.
     const definition = await resolveConnectorDefinitionForUser(serverType, userId);
-    const writes = isWriteTool(definition, tool);
+    const writes =
+      isWriteTool(definition, tool) || (isBotSend(serverType, tool) && (await usedPersonalConnection(req.params.sessionId)));
     const effectivePermission = writes ? "ask" : (permission ?? "allow");
 
     log.info(
@@ -2304,9 +2302,9 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
     );
 
     // Hard deny. Distinct from "ask": there is no approval that unblocks it,
-    // because there is nobody to ask. Used by unattended runs (an awakened
-    // agent in shadow or observe mode) where a write must be impossible
-    // rather than merely queued behind a card no human will ever click.
+    // because there is nobody to ask. Used by unattended runs where a write
+    // must be impossible rather than merely queued behind a card no human
+    // will ever click.
     if (effectivePermission === "deny") {
       log.info(`[mcp/call] denied ${serverType}/${tool} for user=${userId} (permission=deny)`);
       res.json({

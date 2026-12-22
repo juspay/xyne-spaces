@@ -7,7 +7,7 @@
  * agent change clears the drill keys (`clearDrillParams`).
  */
 
-import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
@@ -39,13 +39,9 @@ import {
   applyImprovement,
   dismissImprovement,
   fetchAgentImprovements,
-  fetchAwakeningActivity,
-  fetchAwakeningRuns,
   listAgents,
   type AdminOrgScope,
   type AgentLeaderRow,
-  type AwakeningActivity,
-  type AwakeningRun,
   type DailyPoint,
   type ImprovementBucket,
   type ImprovementCandidate,
@@ -121,7 +117,6 @@ import {
   fmtTps,
   plural,
   statusFor,
-  statusText,
   useMeasure,
   useMetricsParams,
   worstStatus,
@@ -522,11 +517,6 @@ function OverviewTab({ scope, onAgent }: { scope: MetricsScopeParams; onAgent: (
         <LazyCard minHeight={400} placeholder={<CardPlaceholder title="Slowest runs" skeleton={<RowsSkeleton rows={4} />} />}>
           <SlowestRunsCard scope={scope} />
         </LazyCard>
-        {!agent && (
-          <LazyCard minHeight={56}>
-            <AwakeningActivityCard scope={scope} />
-          </LazyCard>
-        )}
       </Section>
     </div>
   );
@@ -1975,231 +1965,5 @@ function SlowestRunsCard({ scope }: { scope: MetricsScopeParams }): ReactElement
     >
       <SessionsList scope={scope} request={{ kind: "slow" }} limit={10} subject="the run completed, slowest first" />
     </MetricsCard>
-  );
-}
-
-/** Awakening rollup: renders nothing if no agent ever woke; amber only for a real failure (lastError). */
-function AwakeningActivityCard({ scope }: { scope: MetricsScopeParams }) {
-  const url = `/metrics/awakening?days=${scope.days}&orgScope=${scope.orgScope}`;
-  const state = useMetricsResource<AwakeningActivity>(scope.userId ? `${scope.userId} ${url}` : null, url, () =>
-    fetchAwakeningActivity(scope.userId, scope.days, scope.orgScope),
-  );
-  const [openRow, setOpenRow] = useState<string | null>(null);
-  const data = state.data;
-  if (state.error || !data) return null;
-  if (data.agents.length === 0 && data.totals.runs === 0) return null;
-
-  const { totals } = data;
-  const failing = data.agents.filter((a) => a.lastError);
-  const off = data.agents.filter((a) => !a.enabled && !a.lastError);
-  const offNote = off.length > 0 ? `${fmtInt(off.length)} ${plural(off.length, "agent has", "agents have")} waking switched off` : null;
-
-  if (totals.runs === 0) {
-    return (
-      <EmptyCardRow
-        title="Awakened agents"
-        message={
-          <>
-            No wakes in this window{offNote ? ` · ${offNote}` : ""}
-            {failing.length > 0 && (
-              <span className="ml-1 inline-flex items-center gap-1 font-medium text-xyne-warning-fg">
-                · <StatusGlyph status="warn" /> {fmtInt(failing.length)} failing: {failing.slice(0, 3).map((a) => a.agentSlug).join(", ")}
-              </span>
-            )}
-          </>
-        }
-      />
-    );
-  }
-
-  const th = "py-2 text-[11px] font-medium uppercase tracking-wider";
-  return (
-    <MetricsCard
-      title="Awakened agents"
-      subtitle="Runs nobody triggered: the agent woke on a heartbeat or a reflex and decided for itself whether to act."
-      busy={state.loading}
-    >
-      <KpiStrip
-        cols="grid-cols-2 @min-[560px]:grid-cols-4"
-        items={[
-          { key: "wakes", label: "Wakes", value: fmtInt(totals.runs), line: `${fmtInt(totals.events)} events collected` },
-          { key: "acted", label: "Acted", value: fmtInt(totals.ran), line: totals.shadow > 0 ? `${fmtInt(totals.shadow)} in shadow` : undefined },
-          { key: "quiet", label: "Stayed quiet", value: fmtInt(totals.skipped), line: "Gate found nothing worth doing" },
-          {
-            key: "failed",
-            label: "Failed",
-            value: totals.failed === 0 ? <span className="font-normal text-xyne-fg-muted">0</span> : fmtInt(totals.failed),
-            status: totals.failed > 0 ? "warn" : undefined,
-          },
-        ]}
-      />
-      {(failing.length > 0 || offNote) && (
-        <div className="mt-3 flex flex-col gap-1 text-[12px]">
-          {failing.map((a) => (
-            <div key={a.agentSlug} className="inline-flex items-center gap-1 text-xyne-warning-fg">
-              <StatusGlyph status="warn" />
-              <span className="font-mono">{a.agentSlug}</span> — {a.lastError}
-            </div>
-          ))}
-          {offNote && <div className="text-xyne-fg-muted">{offNote}.</div>}
-        </div>
-      )}
-      {data.byAgent.length > 0 && (
-        <table className="mt-4 w-full text-[12px]">
-          <thead className="text-xyne-fg-muted">
-            <tr className="border-b border-xyne-border text-left">
-              <th className={th}>Agent</th>
-              <th className={th}>Kind</th>
-              <th className={cn(th, "text-right")}>Wakes</th>
-              <th className={cn(th, "text-right")}>Acted</th>
-              <th className={cn(th, "text-right")}>Quiet</th>
-              <th className={cn(th, "text-right")}>Failed</th>
-              <th className={cn(th, "text-right")}>Last wake</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.byAgent.map((r) => {
-              const key = `${r.agentId}:${r.kind}`;
-              const open = openRow === key;
-              return (
-                <React.Fragment key={key}>
-                  <tr
-                    className="cursor-pointer border-b border-xyne-border-subtle hover:bg-xyne-surface-subtle"
-                    onClick={() => setOpenRow(open ? null : key)}
-                    aria-expanded={open}
-                  >
-                    <td className="py-2 font-mono text-xyne-fg-primary">
-                      <span className="mr-1 inline-flex w-3 align-middle text-xyne-fg-muted">
-                        {open ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
-                      </span>
-                      {r.agentSlug}
-                    </td>
-                    <td className="py-2 text-xyne-fg-muted">{r.kind}</td>
-                    <td className="py-2 text-right tabular-nums text-xyne-fg-primary">{fmtInt(r.runs)}</td>
-                    <td className="py-2 text-right tabular-nums text-xyne-fg-primary">{fmtInt(r.ran)}</td>
-                    <td className="py-2 text-right tabular-nums text-xyne-fg-muted">{fmtInt(r.skipped)}</td>
-                    <td className={cn("py-2 text-right tabular-nums", r.failed > 0 ? statusText("warn") : "text-xyne-fg-muted")}>{fmtInt(r.failed)}</td>
-                    <td className="py-2 text-right tabular-nums text-xyne-fg-muted">{fmtDateTime(r.lastRunAt)}</td>
-                  </tr>
-                  {open && (
-                    <tr>
-                      <td colSpan={7} className="p-0">
-                        <AwakeningRunsPanel scope={scope} agentId={r.agentId} agentSlug={r.agentSlug} kind={r.kind} />
-                      </td>
-                    </tr>
-                  )}
-                </React.Fragment>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
-      {data.skipReasons.length > 0 && (
-        <div className="mt-4">
-          <div className="mb-2 text-[12px] text-xyne-fg-muted">Why it stayed quiet — a healthy agent skips far more often than it acts.</div>
-          <div className="flex flex-wrap gap-2">
-            {data.skipReasons.map((r) => (
-              <span key={r.reason} className="rounded-full bg-xyne-surface-subtle px-3 py-1 text-[12px] text-xyne-fg-muted">
-                <span className="font-mono">{r.reason}</span> · <span className="tabular-nums">{fmtInt(r.count)}</span>
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
-    </MetricsCard>
-  );
-}
-
-const WAKES_PAGE_SIZE = 20;
-
-/** One agent's paginated wake attempts; skipped wakes carry the gate rule that fired. */
-function AwakeningRunsPanel({ scope, agentId, agentSlug, kind }: { scope: MetricsScopeParams; agentId: string; agentSlug: string; kind: string }) {
-  const [offset, setOffset] = useState(0);
-  const url = `/metrics/awakening/${encodeURIComponent(agentId)}/runs?days=${scope.days}&kind=${kind}&offset=${offset}&orgScope=${scope.orgScope}`;
-  const state = useMetricsResource(scope.userId ? `${scope.userId} ${url}` : null, url, () =>
-    fetchAwakeningRuns(scope.userId, agentId, scope.days, WAKES_PAGE_SIZE, offset, scope.orgScope, kind),
-  );
-  const page = state.data;
-  const runs: AwakeningRun[] = page?.runs ?? [];
-  const total = page?.total ?? 0;
-  const from = total === 0 ? 0 : offset + 1;
-  const to = Math.min(offset + WAKES_PAGE_SIZE, total);
-  const th = "py-1.5 font-medium";
-  return (
-    <div className="border-b border-xyne-border-subtle bg-xyne-surface-subtle px-3 py-3">
-      {state.error ? (
-        <PanelError error={state.error} onRetry={state.refetch} />
-      ) : !page ? (
-        <Skeleton className="h-[120px] w-full" />
-      ) : runs.length === 0 ? (
-        <div className="text-[12px] text-xyne-fg-muted">
-          No {kind} wakes for {agentSlug} in this window.
-        </div>
-      ) : (
-        <>
-          <table className="w-full text-[12px]">
-            <thead className="text-xyne-fg-muted">
-              <tr className="border-b border-xyne-border-subtle text-left">
-                <th className={th}>When</th>
-                <th className={th}>Outcome</th>
-                <th className={th}>Why</th>
-                <th className={cn(th, "text-right")}>Events</th>
-                <th className={cn(th, "text-right")}>Took</th>
-                <th className={cn(th, "text-right")}>Transcript</th>
-              </tr>
-            </thead>
-            <tbody className={cn(state.isPlaceholder && "opacity-60")}>
-              {runs.map((r) => (
-                <tr key={r.id} className="border-b border-xyne-border-subtle">
-                  <td className="whitespace-nowrap py-1.5 text-xyne-fg-primary">{fmtDateTime(r.startedAt)}</td>
-                  <td className={cn("py-1.5", r.outcome === "failed" ? statusText("bad") : r.outcome === "skipped" ? "text-xyne-fg-muted" : "text-xyne-fg-primary")}>
-                    {r.outcome}
-                  </td>
-                  <td className="py-1.5 font-mono text-xyne-fg-muted">{r.skipReason ?? "—"}</td>
-                  <td className="py-1.5 text-right tabular-nums text-xyne-fg-muted">{fmtInt(r.eventCount)}</td>
-                  <td className="py-1.5 text-right tabular-nums text-xyne-fg-muted">{fmtMs(r.durationMs)}</td>
-                  <td className="py-1.5 text-right">
-                    {r.conversationId ? (
-                      <Link
-                        className="text-xyne-fg-link underline underline-offset-2 hover:opacity-80"
-                        to={`/v3/chat?${new URLSearchParams({ agent: agentSlug, conversation: r.conversationId, allRuns: "1", ...(r.sessionId ? { debug: r.sessionId } : {}) }).toString()}`}
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        open
-                      </Link>
-                    ) : (
-                      <span className="text-xyne-fg-muted">—</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <div className="mt-2 flex items-center justify-between text-[12px] text-xyne-fg-muted">
-            <span className="tabular-nums">
-              {fmtInt(from)}–{fmtInt(to)} of {fmtInt(total)}
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={offset === 0 || state.loading}
-                onClick={() => setOffset(Math.max(0, offset - WAKES_PAGE_SIZE))}
-                className="rounded-md border border-xyne-border px-2 py-1 hover:text-xyne-fg-primary disabled:opacity-40"
-              >
-                Previous
-              </button>
-              <button
-                type="button"
-                disabled={to >= total || state.loading}
-                onClick={() => setOffset(offset + WAKES_PAGE_SIZE)}
-                className="rounded-md border border-xyne-border px-2 py-1 hover:text-xyne-fg-primary disabled:opacity-40"
-              >
-                Next
-              </button>
-            </div>
-          </div>
-        </>
-      )}
-    </div>
   );
 }

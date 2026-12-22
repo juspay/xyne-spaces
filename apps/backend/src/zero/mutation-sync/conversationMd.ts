@@ -1,9 +1,10 @@
 import type { Transaction } from '@rocicorp/zero';
-import { updateParentSubTicketsMdFromZero } from '@xyne/shared';
-import { initialMessageMdTemplate, parentMessageMdTemplate } from '@xyne/spec';
+import { SUB_TICKETS_MD_LIMIT } from '@xyne/shared';
+import { initialMessageMdTemplate, parentMessageMdTemplate, subTicketsMdTemplate } from '@xyne/spec';
 import { UnreadableString, derive } from '@xyne/spec';
 import type { Schema } from '@xyne/shared';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
+import { subTicketAnchorContent } from '@/utils/ticketMd';
 import { zql } from '../queries';
 import { type UnreadableTransaction, unreadableTransaction } from '../unreadableTransaction';
 
@@ -156,8 +157,7 @@ export async function composeSubTicketAnchorMd(
         conversationId: parent.conversationId,
         channelId: parent.channelId ?? null,
         senderId: parent.createdBy,
-        // New text from plain ticket fields (xyneId, title are not sealed), sealed for the md.
-        content: UnreadableString.make(`${parent.xyneId} · ${parent.title}`),
+        content: await subTicketAnchorContent(parent.xyneId, parent.title, conversation.workspaceId),
         msgType: 'SYSTEM',
         createdAt: parent.createdAt,
         anchorType: 'SUBTICKET',
@@ -174,15 +174,99 @@ export async function composeSubTicketAnchorMd(
   });
 }
 
-/** `syncTicketRelativesFromZero` on the server: the sub-ticket anchors through composeSubTicketAnchorMd. */
-export async function syncTicketRelatives(tx: Transaction<Schema>, ticketId: string): Promise<void> {
-  await updateParentSubTicketsMdFromZero(tx, zql, ticketId);
+/**
+ * `updateSubTicketsMdFromZero` on the server: parent ticket `parentTicketId`'s
+ * `conversation.sub_tickets_md`, composed (subTicketsMdTemplate) because each card carries its
+ * ticket's sealed title. Written only when it changed; null when it has no children.
+ */
+export async function composeSubTicketsMd(tx: UnreadableTransaction, parentTicketId: string): Promise<void> {
+  const parent = await tx.run(zql.tickets.where('id', parentTicketId).one());
+  if (!parent?.conversationId) return;
+
+  const mappings = await tx.run(zql.ticket_sub_ticket_mappings.where('ticketId', parentTicketId));
+  const children = [];
+  for (const mapping of mappings) {
+    const subTicket = await tx.run(zql.sub_tickets.where('id', mapping.subTicketId).one());
+    if (!subTicket?.mappedTicketId || subTicket.mappedTicketId === parentTicketId) continue;
+    const child = await tx.run(zql.tickets.where('id', subTicket.mappedTicketId).one());
+    if (child?.conversationId) children.push(child);
+  }
+  children.sort((left, right) => left.createdAt - right.createdAt);
+
+  const conversation = await tx.run(zql.conversations.where('conversationId', parent.conversationId).one());
+  if (!conversation) return;
+
+  let subTicketsMd: UnreadableString | null = null;
+  if (children.length > 0) {
+    const result = await composeSafe(
+      {
+        template: subTicketsMdTemplate,
+        inputs: {
+          total: children.length,
+          items: children.slice(0, SUB_TICKETS_MD_LIMIT).map((child) => ({
+            id: child.id,
+            title: child.title,
+            description: null,
+            statusV2: child.statusV2,
+            priority: child.priority,
+            assignedTo: child.assignedTo ?? null,
+            createdBy: child.createdBy,
+            createdAt: child.createdAt,
+            eta: child.eta ?? null,
+            xyneId: child.xyneId,
+            stageName: child.stageName,
+            ticketType: child.ticketType ?? null,
+            channelId: child.channelId,
+            conversationId: child.conversationId,
+          })),
+        },
+        current: conversation.sub_tickets_md ?? null,
+      },
+      { workspaceId: parent.workspaceId },
+    );
+    if (result.unchanged) return;
+    subTicketsMd = result.value;
+  } else if ((conversation.sub_tickets_md ?? null) === null) {
+    return;
+  }
+
+  await tx.mutate.conversations.update({
+    conversationId: parent.conversationId,
+    sub_tickets_md: subTicketsMd,
+  });
+}
+
+/** `updateParentSubTicketsMdFromZero` on the server: through composeSubTicketsMd and composeSubTicketAnchorMd. */
+export async function composeParentSubTicketsMd(tx: UnreadableTransaction, childTicketId: string): Promise<void> {
+  const subTicketRows = await tx.run(zql.sub_tickets.where('mappedTicketId', childTicketId));
+
+  const parentTicketIds = new Set<string>();
+  for (const row of subTicketRows) {
+    const mappings = await tx.run(zql.ticket_sub_ticket_mappings.where('subTicketId', row.id));
+    for (const mapping of mappings) {
+      if (mapping.ticketId !== childTicketId) parentTicketIds.add(mapping.ticketId);
+    }
+  }
+
+  for (const parentTicketId of parentTicketIds) {
+    await composeSubTicketsMd(tx, parentTicketId);
+  }
+
+  const [firstParentTicketId] = parentTicketIds;
+  if (firstParentTicketId) {
+    await composeSubTicketAnchorMd(tx, childTicketId, firstParentTicketId);
+  }
+}
+
+/** `syncTicketRelativesFromZero` on the server: sub_tickets_md and the sub-ticket anchors through compose. */
+export async function syncTicketRelatives(tx: UnreadableTransaction, ticketId: string): Promise<void> {
+  await composeParentSubTicketsMd(tx, ticketId);
 
   const childMappings = await tx.run(zql.ticket_sub_ticket_mappings.where('ticketId', ticketId));
   for (const mapping of childMappings) {
     const subTicket = await tx.run(zql.sub_tickets.where('id', mapping.subTicketId).one());
     if (subTicket?.mappedTicketId && subTicket.mappedTicketId !== ticketId) {
-      await composeSubTicketAnchorMd(unreadableTransaction(tx, subTicket.workspaceId), subTicket.mappedTicketId, ticketId);
+      await composeSubTicketAnchorMd(tx, subTicket.mappedTicketId, ticketId);
     }
   }
 }

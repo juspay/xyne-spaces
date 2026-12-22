@@ -13,3 +13,11 @@
 * clicking on "[data-track-name='Create_Canvas']"
 * waiting for "[data-testid='canvas-editor']" to appear
 * storing current path as <userAlias> field "canvas-dm-url"
+
+# Opening baseline channel canvas
+* opening stored path "user-1.channels.channel-1.canvasUrl"
+* waiting for "[data-testid='canvas-editor']" to appear
+
+# Opening baseline DM canvas
+* opening stored path "user-1.dms.dm-1.canvasUrl"
+* waiting for "[data-testid='canvas-editor']" to appear

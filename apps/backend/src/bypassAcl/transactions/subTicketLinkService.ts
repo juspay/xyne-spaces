@@ -177,7 +177,7 @@ export function unlinkSubTicketTx(requestActor: SubTicketLinkActor, mappingId: s
 
       const subTicket = await tx.subTicket.findUnique({
         where: { id: mapping.subTicketId },
-        select: { id: true, title: true, mappedTicketId: true },
+        select: { id: true, mappedTicketId: true },
       });
       // A drafted sub-ticket (mappedTicketId null) holds its own content — dropping it
       // would destroy data, so only real links are unlinkable.
@@ -230,7 +230,6 @@ export function unlinkSubTicketTx(requestActor: SubTicketLinkActor, mappingId: s
           value: {
             subTicketAction: 'unlinked',
             subTicketId: mapping.subTicketId,
-            subTicketTitle: subTicket.title || mappedTicket?.xyneId || '',
             subTicketXyneId: mappedTicket?.xyneId,
           },
           channelId: parentTicket.channelId,

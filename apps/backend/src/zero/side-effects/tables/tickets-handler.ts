@@ -110,7 +110,8 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
       const next = args[field];
       const previous = (prev as unknown as Record<string, unknown>)[field];
       if (next !== undefined && next !== previous) {
-        changes[field] = {
+        // The title is sealed: its change carries no values, as in ticketRepository.
+        changes[field] = field === 'title' ? {} : {
           previousValue: (previous as string | number | null | undefined) ?? null,
           newValue: (next as string | number | null | undefined) ?? null,
         };
@@ -423,7 +424,6 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
           await notificationService.sendTicketTitleChangeNotification(
             ticketId,
             notificationRecipients,
-            args.title as string,
             actorId,
           );
           logger.info(`[TicketsSideEffectHandler] Sent title change notification for ticket ${ticketId} to users: ${notificationRecipients.join(', ')}`);
@@ -538,8 +538,6 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
     targetTicketId: string;
     sourceXyneId: string;
     targetXyneId: string;
-    sourceTitle: string;
-    targetTitle: string;
     actorId: string;
     channelId: string | null;
   }): Promise<void> {
@@ -548,8 +546,6 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
       targetTicketId,
       sourceXyneId,
       targetXyneId,
-      sourceTitle,
-      targetTitle,
       actorId,
       channelId,
     } = params;
@@ -580,7 +576,7 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
       ]);
 
       logger.info(
-        `[TicketsSideEffectHandler] Created merge activities: ${sourceXyneId} (${sourceTitle}) → ${targetXyneId} (${targetTitle})`
+        `[TicketsSideEffectHandler] Created merge activities: ${sourceXyneId} → ${targetXyneId}`
       );
     } catch (error) {
       logger.error(`[TicketsSideEffectHandler] Failed to create merge activities:`, error);
@@ -598,8 +594,6 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
     targetTicketId: string;
     sourceXyneId: string;
     targetXyneId: string;
-    sourceTitle: string;
-    targetTitle: string;
     actorId: string;
     channelId: string | null;
   }): Promise<void> {
@@ -608,8 +602,6 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
       targetTicketId,
       sourceXyneId,
       targetXyneId,
-      sourceTitle,
-      targetTitle,
       actorId,
       channelId,
     } = params;
@@ -640,7 +632,7 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
       ]);
 
       logger.info(
-        `[TicketsSideEffectHandler] Created unmerge activities: ${sourceXyneId} (${sourceTitle}) restored from ${targetXyneId} (${targetTitle})`
+        `[TicketsSideEffectHandler] Created unmerge activities: ${sourceXyneId} restored from ${targetXyneId}`
       );
     } catch (error) {
       logger.error(`[TicketsSideEffectHandler] Failed to create unmerge activities:`, error);

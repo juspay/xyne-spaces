@@ -43,9 +43,9 @@ export function createSubTicketTx(subTicketId: string, input: CreateSubTicketInp
           updatedBy: input.createdBy,
           activityType: ActivityType.SUBTICKET_CREATED,
           workspaceId: parent.workspaceId,
+          // No title: it can be a sealed box (a linked ticket's title), as in the subTicket.create mutator.
           value: {
             subTicketId,
-            subTicketTitle: input.title,
             subTicketXyneId: input.subTicketXyneId ?? null,
           },
           timestamp: now,
@@ -54,7 +54,7 @@ export function createSubTicketTx(subTicketId: string, input: CreateSubTicketInp
           ? {
               conversationId: parent.conversationId,
               senderId: input.createdBy,
-              content: `Subticket ${displayId} created: ${input.title}`,
+              content: `Subticket ${displayId} created`,
               activityType: ActivityType.SUBTICKET_CREATED,
               workspaceId: parent.workspaceId,
               createdAt: now,

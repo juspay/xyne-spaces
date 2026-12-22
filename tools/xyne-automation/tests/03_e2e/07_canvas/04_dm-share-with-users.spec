@@ -3,9 +3,8 @@
 
 ## DM Owner opens share modal
 * Using browser
-* Logging in user "user-2" on temp browser "user2-browser-1"
 * Ensuring user "user-1" is logged in
-* Creating DM canvas for user "user-1" with user "user-2"
+* Opening baseline DM canvas
 * clicking on "[data-testid='canvas-share-button']"
 * verifying "Who has access" is visible in "[data-testid='canvas-share-modal']"
 

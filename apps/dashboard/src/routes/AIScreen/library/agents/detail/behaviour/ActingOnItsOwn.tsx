@@ -1,12 +1,10 @@
-import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
+import { useState, type ReactElement, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ChevronDown, Refresh } from '@xyne/icons';
 import { Button } from '@/components/ui/Button/index';
-import { MultiSelect } from '@/components/ui/MultiSelect';
 import { Textarea } from '@/components/ui/Textarea';
 import { clawAgentDetailKey } from '@/hooks/useClawAgentDetail';
-import { useAllVisibleChannels } from '@/hooks/useChannels';
 import { getClawAgentDetail } from '@/services/claw/clawAuthAgentsService';
 import { clawApiRequest, clawErrorText } from '@/services/claw/clawRequest';
 import type { Agent } from '@/services/claw/clawAuthAgentTypes';
@@ -15,10 +13,9 @@ import {
   DetailCard,
   DetailLockedNote,
   DetailSection,
-  DetailValue,
   ReadOnlyBadge,
 } from '../../../shared/primitives/DetailPrimitives';
-import { BehaviourRow, BehaviourSelect, BehaviourToggle } from './BehaviourRows';
+import { BehaviourRow, BehaviourToggle } from './BehaviourRows';
 
 type Persist = (config: Record<string, unknown>, message: string) => Promise<boolean>;
 
@@ -33,47 +30,6 @@ const obj = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
-const num = (value: unknown, fallback: number): number =>
-  typeof value === 'number' ? value : fallback;
-const strings = (value: unknown): string[] =>
-  Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
-
-const MIN = 60_000;
-const duration = (ms: number): string => {
-  if (ms === 0) return 'No minimum';
-  if (ms < MIN) return `${Math.round(ms / 1000)} seconds`;
-  const mins = Math.round(ms / MIN);
-  return mins < 60 ? `${mins} min` : `${mins / 60} h`;
-};
-// The server clamps and rejects out-of-range values; these only shape what we offer.
-const PERIODS = [5, 10, 15, 30, 60, 120, 240, 480, 1440].map(m => m * MIN);
-const REFLEX_GAPS = [0, 1, 5, 10, 30, 60].map(m => m * MIN);
-const RUNS_PER_HOUR = [1, 2, 4, 8, 15, 30, 60];
-const HUMAN_EVENTS = [0, 1, 2, 5, 10, 25, 50];
-const SKIPS = [0, 3, 5, 10, 25];
-const MAX_EVENTS = [100, 500, 1500, 3000, 5000];
-const INJECT_EVENTS = [1, 3, 5, 10, 25, 50];
-
-const WRITE_POLICIES = [
-  { value: 'observe', label: 'Observe only' },
-  { value: 'reply', label: 'Reply in threads' },
-  { value: 'act', label: 'Act (may start threads)' },
-];
-const TRIGGERS = [
-  { value: 'heartbeat', label: 'Heartbeat only' },
-  { value: 'reflex', label: 'Reflex only' },
-  { value: 'both', label: 'Heartbeat + reflex' },
-];
-
-/** Offer the stored value even when it is not one of the presets. */
-const withCurrent = (
-  values: number[],
-  current: number,
-  label: (n: number) => string,
-): Array<{ value: string; label: string }> =>
-  [...new Set([...values, current])]
-    .sort((a, b) => a - b)
-    .map(n => ({ value: String(n), label: label(n) }));
 
 function DisclosureButton({
   open,
@@ -101,284 +57,6 @@ function DisclosureButton({
         aria-hidden
       />
     </button>
-  );
-}
-
-function SubHeading({ children }: { children: ReactNode }): ReactElement {
-  return (
-    <div className='border-b border-border bg-muted px-4 py-1.5 text-xs font-medium text-muted-foreground'>
-      {children}
-    </div>
-  );
-}
-
-function AwakeningRows({ agent, editable, busy, persist }: GroupProps): ReactElement {
-  const [advanced, setAdvanced] = useState(false);
-  const channels = useAllVisibleChannels();
-
-  const stored = obj(agent.config['awakening']);
-  const gate = obj(stored['gate']);
-  const limits = obj(stored['limits']);
-  const reflex = obj(stored['reflex']);
-  const watched = strings(obj(stored['channels'])['include']);
-
-  const enabled = stored['enabled'] === true;
-  const shadow = stored['shadow'] !== false;
-  const kind = typeof stored['kind'] === 'string' ? stored['kind'] : 'heartbeat';
-  const hasReflex = kind !== 'heartbeat';
-  const injectEnabled = reflex['injectEnabled'] !== false;
-
-  // Merge over the stored block: the form models a subset of it and the server replaces config wholesale.
-  const save = (
-    section: 'gate' | 'limits' | 'reflex' | 'channels' | null,
-    key: string,
-    value: unknown,
-    message = 'Awakening updated',
-  ): void => {
-    const awakening = section
-      ? { ...stored, [section]: { ...obj(stored[section]), [key]: value } }
-      : { ...stored, [key]: value };
-    void persist({ ...agent.config, awakening }, message);
-  };
-  const saveNum =
-    (section: 'gate' | 'limits' | 'reflex' | null, key: string) =>
-    (next: string): void =>
-      save(section, key, Number(next));
-
-  const channelOptions = useMemo(() => {
-    const known = new Set(channels.map(c => c.id));
-    return [
-      ...channels.map(c => ({ value: c.id, label: c.name || c.id })),
-      ...watched.filter(id => !known.has(id)).map(id => ({ value: id, label: id })),
-    ];
-  }, [channels, watched]);
-
-  const period = num(stored['periodMs'], 30 * MIN);
-  const row = (
-    title: string,
-    hint: string,
-    value: number,
-    values: number[],
-    section: 'gate' | 'limits' | 'reflex' | null,
-    key: string,
-    label: (n: number) => string = String,
-  ): ReactElement => (
-    <BehaviourRow title={title} hint={hint}>
-      <BehaviourSelect
-        value={String(value)}
-        options={withCurrent(values, value, label)}
-        editable={editable}
-        disabled={busy}
-        label={title}
-        trackName={`Agent detail v2: set awakening ${key}`}
-        onChange={saveNum(section, key)}
-      />
-    </BehaviourRow>
-  );
-
-  return (
-    <>
-      <BehaviourRow
-        title='Awakening'
-        hint='Let the agent wake on its own, on a timer or when channels get busy, instead of waiting to be asked.'
-        last={!enabled}
-      >
-        <BehaviourToggle
-          checked={enabled}
-          editable={editable}
-          disabled={busy}
-          label='Awakening'
-          trackName='Agent detail v2: toggle awakening'
-          onChange={next => save(null, 'enabled', next, next ? 'Awakening on' : 'Awakening off')}
-        />
-      </BehaviourRow>
-
-      {enabled && (
-        <>
-          <BehaviourRow
-            title='Shadow mode'
-            hint='The agent works out what it would post but gets no write tools. Read a few runs before turning this off.'
-          >
-            <BehaviourToggle
-              checked={shadow}
-              editable={editable}
-              disabled={busy}
-              label='Shadow mode'
-              trackName='Agent detail v2: toggle awakening shadow'
-              onChange={next => save(null, 'shadow', next)}
-            />
-          </BehaviourRow>
-
-          <BehaviourRow
-            title='Write policy'
-            hint={
-              shadow
-                ? 'Shadow mode overrides this: nothing is posted.'
-                : 'What it may post once out of shadow mode.'
-            }
-          >
-            <BehaviourSelect
-              value={typeof stored['writePolicy'] === 'string' ? stored['writePolicy'] : 'reply'}
-              options={WRITE_POLICIES}
-              editable={editable}
-              disabled={busy || shadow}
-              label='Write policy'
-              trackName='Agent detail v2: set awakening write policy'
-              onChange={next => save(null, 'writePolicy', next)}
-            />
-          </BehaviourRow>
-
-          {kind !== 'reflex' &&
-            row(
-              'Heartbeat period',
-              'How often it wakes and reviews everything since the last wake.',
-              period,
-              PERIODS,
-              null,
-              'periodMs',
-              duration,
-            )}
-
-          <BehaviourRow
-            title='Channels'
-            hint='Channels it watches. Leave empty to watch every channel its bot is in.'
-          >
-            {editable ? (
-              <MultiSelect
-                options={channelOptions}
-                selectedValues={watched}
-                onChange={ids => save('channels', 'include', ids, 'Awakening channels updated')}
-                placeholder='All its channels'
-                disabled={busy}
-                className='w-64'
-              />
-            ) : (
-              <DetailValue>
-                {watched.length
-                  ? watched
-                      .map(id => channelOptions.find(o => o.value === id)?.label ?? id)
-                      .join(', ')
-                  : 'All its channels'}
-              </DetailValue>
-            )}
-          </BehaviourRow>
-
-          <div className='flex items-center justify-between px-4 py-3'>
-            <DisclosureButton
-              open={advanced}
-              onClick={() => setAdvanced(v => !v)}
-              trackName='Agent detail v2: toggle awakening advanced'
-            >
-              Advanced
-            </DisclosureButton>
-          </div>
-
-          {advanced && (
-            <div className='border-t border-border'>
-              <SubHeading>Trigger</SubHeading>
-              <BehaviourRow
-                title='Wake on'
-                hint='Heartbeat reviews the whole period on a timer. Reflex reacts when enough activity piles up.'
-              >
-                <BehaviourSelect
-                  value={kind}
-                  options={TRIGGERS}
-                  editable={editable}
-                  disabled={busy}
-                  label='Wake on'
-                  trackName='Agent detail v2: set awakening trigger'
-                  onChange={next => save(null, 'kind', next)}
-                />
-              </BehaviourRow>
-              {hasReflex &&
-                row(
-                  'Reflex threshold',
-                  'Wake once this many new events pile up in the watched channels.',
-                  num(reflex['threshold'], 25),
-                  [5, 10, 25, 50, 100],
-                  'reflex',
-                  'threshold',
-                )}
-
-              <SubHeading>Rate limits</SubHeading>
-              {row(
-                'Max runs per hour',
-                'A hard ceiling on real runs, whatever the triggers ask for.',
-                num(limits['maxRunsPerHour'], 4),
-                RUNS_PER_HOUR,
-                'limits',
-                'maxRunsPerHour',
-              )}
-              {row(
-                'Max events per window',
-                'A busier window is truncated before the agent sees it.',
-                num(limits['maxEvents'], 1500),
-                MAX_EVENTS,
-                'limits',
-                'maxEvents',
-              )}
-              {hasReflex &&
-                row(
-                  'Gap between reflex runs',
-                  'However busy things get, two reflex runs stay this far apart.',
-                  num(reflex['minIntervalMs'], 5 * MIN),
-                  REFLEX_GAPS,
-                  'reflex',
-                  'minIntervalMs',
-                  duration,
-                )}
-
-              <SubHeading>Quiet window</SubHeading>
-              {row(
-                'Minimum human messages',
-                'Below this many messages from people, the window is skipped without calling the model.',
-                num(gate['minHumanEvents'], 1),
-                HUMAN_EVENTS,
-                'gate',
-                'minHumanEvents',
-              )}
-              {row(
-                'Force a run after N skips',
-                'Check in anyway after this many quiet windows. 0 lets quiet stay quiet.',
-                num(gate['forceRunEveryNSkips'], 0),
-                SKIPS,
-                'gate',
-                'forceRunEveryNSkips',
-              )}
-
-              {hasReflex && (
-                <>
-                  <SubHeading>Live updates</SubHeading>
-                  <BehaviourRow
-                    title='Send live updates to a running reflex'
-                    hint='Hand new events to a run already in progress instead of making them wait for the next wake.'
-                    last={!injectEnabled}
-                  >
-                    <BehaviourToggle
-                      checked={injectEnabled}
-                      editable={editable}
-                      disabled={busy}
-                      label='Send live updates'
-                      trackName='Agent detail v2: toggle awakening live updates'
-                      onChange={next => save('reflex', 'injectEnabled', next)}
-                    />
-                  </BehaviourRow>
-                  {injectEnabled &&
-                    row(
-                      'Events per update',
-                      'How many new events must arrive before a running agent is interrupted with them.',
-                      num(reflex['injectThreshold'], 10),
-                      INJECT_EVENTS,
-                      'reflex',
-                      'injectThreshold',
-                    )}
-                </>
-              )}
-            </div>
-          )}
-        </>
-      )}
-    </>
   );
 }
 
@@ -452,7 +130,7 @@ function UnpromptedRows({ agent, editable, busy, persist }: GroupProps): ReactEl
   };
 
   return (
-    <div className='border-t border-border'>
+    <>
       <BehaviourRow
         title='Answer unprompted'
         hint='Lets this agent reply in channels that turned on unprompted answers'
@@ -566,7 +244,7 @@ function UnpromptedRows({ agent, editable, busy, persist }: GroupProps): ReactEl
           )}
         </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -583,7 +261,6 @@ export function ActingOnItsOwnSection({
     >
       <DetailCard>
         {lockNote}
-        <AwakeningRows {...props} />
         <UnpromptedRows {...props} />
       </DetailCard>
     </DetailSection>

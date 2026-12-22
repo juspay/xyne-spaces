@@ -50,7 +50,6 @@ import {
   type ProviderConfig,
 } from "./agent-provider-config.js";
 import { resolveFastMode } from "./fast-mode.js";
-import { withAwakeningSendTool } from "../awakening/send-tool.js";
 import { redisService } from "../redis.js";
 import { getDmChannelForUserAndAgent, getWorkspaceIdForUser } from "./spaces-db.js";
 import {
@@ -227,7 +226,7 @@ function isExperimentContext(value: unknown): boolean {
     typeof obj["deadlineAt"] === "string" && obj["deadlineAt"].trim() !== "";
 }
 
-export type AgentRunTriggerSource = "spaces" | "scheduled" | "chat" | "api" | "automation" | "slack" | "heartbeat" | "reflex" | "proactivity" | MessagingChannelKey;
+export type AgentRunTriggerSource = "spaces" | "scheduled" | "chat" | "api" | "automation" | "slack" | "proactivity" | MessagingChannelKey;
 
 function triggerSourceForEventType(eventType: unknown, requested: unknown): AgentRunTriggerSource {
   if (requested === "slack") return "slack";
@@ -1311,77 +1310,6 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       ? injectedCallbackUrl
       : (callbackUrl ?? injectedCallbackUrl);
 
-    // Only claw-auth's own callers start runs, so the awakening dispatcher may
-    // declare a run unattended (the block governs its write policy and live injection).
-    const awakeningBlock =
-      (body as { awakening?: unknown }).awakening &&
-      typeof (body as { awakening?: unknown }).awakening === "object"
-        ? ((body as { awakening?: Record<string, unknown> }).awakening as Record<string, unknown>)
-        : undefined;
-
-    // An AWAKENED run (heartbeat / reflex) must have its SessionContext in place
-    // BEFORE claw is dispatched: claw lists its MCP tools within milliseconds of
-    // the POST returning, and that listing reads the context to decide app-mode
-    // vs user-mode and to grant the bot-identity send tool. Writing the context
-    // after the dispatch resolves is a race the run usually loses — the agent
-    // then comes up with no way to speak at all.
-    //
-    // `awakening` is only honoured from an S2S caller (see awakeningBlock), so
-    // this cannot be used to self-declare an unattended run from a browser.
-    if (awakeningBlock) {
-      try {
-        const bot = runBotRef(agent.id, body);
-        const botUserId = (await getAgentBotAuth(bot.clawAgentId, bot.workspaceId))?.botUserId ?? "";
-        const kind = String((awakeningBlock as Record<string, unknown>)["kind"] ?? "");
-        const { setSession } = await import("../routes/webhook.js");
-        await setSession(sessionId, {
-          mentionedUserId: botUserId,
-          senderId: botUserId,
-          senderName: agentSlug || "assistant",
-          channelId: "",
-          channelName: "",
-          conversationId: conversationId ?? "",
-          task: task.trim(),
-          agentId: agent.id,
-          agentOrgId: agent.orgId,
-          agentSlug: agentSlug || "assistant",
-          responseMode: "conversation",
-          // Read by routes/mcp.ts: app-mode Spaces tools + the send tool.
-          triggerSource: kind === "reflex" ? "reflex" : "heartbeat",
-          isAutomation: true,
-          // The agent posts through tools, choosing thread and wording itself;
-          // its final answer is an operator log line, not a channel message.
-          suppressThreadReply: true,
-          bot,
-          spacesAppId: agent.spacesAppId ?? "",
-          spacesAppUserId: botUserId,
-          ...(traceId ? { traceId } : {}),
-        });
-      } catch (sessionErr) {
-        log.warn(
-          `[run] failed to store awakening session context sessionId=${sessionId}:`,
-          sessionErr instanceof Error ? sessionErr.message : sessionErr,
-        );
-      }
-    }
-
-    // Grant the bot-identity send tool for THIS run only. claw re-applies the
-    // agent's tools allowlist against the config forwarded here
-    // (applyAgentToolFilter in xyne-claw/src/routes/run.ts), so listing the
-    // tool at the claw-auth MCP boundary is not enough on its own — claw would
-    // strip it right back out of the palette. `apps-send-message` is never in
-    // the picker, so a strict allowlist always excludes it, and an awakened run
-    // has no thread its final answer is posted into: without this the agent
-    // decides to reply, finds no tool, and says nothing.
-    //
-    // Mirrors withSurfaceDefaultToolsConfig in routes/mcp.ts; both are per-run
-    // and leave the stored agent config untouched. The write POLICY
-    // (observe / reply / act, plus shadow) still governs whether a call is
-    // permitted — see awakening/write-policy.ts, enforced at /mcp/call.
-    if (awakeningBlock) {
-      mergedAgentConfig = withAwakeningSendTool(mergedAgentConfig);
-    }
-
     // Same two-gate rule for the WhatsApp notify tool (routes/mcp.ts lists and
     // gates it; claw would strip it from a stored selection that lacks it —
     // and a virtual server's tool survives claw's gate only as a direct pick).
@@ -1484,7 +1412,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     // Caller-supplied skills, merged with the agent's attached ones.
     //
     // A skill's content becomes agent instructions, so only claw-auth's own callers
-    // add them (the awakening dispatcher inlines its operating contract rather than
+    // add them (the proactivity dispatcher inlines its operating contract rather than
     // depending on a per-org seeded row); a chat route must never copy one from the browser.
     const callerSkills =
       Array.isArray(bodySkills)
@@ -1561,7 +1489,6 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       ...(dataPlaneRun.providerConfigs ? { providerConfigs: dataPlaneRun.providerConfigs } : {}),
       ...(cwd ? { cwd } : {}),
       ...(mergedSkills.length > 0 ? { skills: mergedSkills } : {}),
-      ...(awakeningBlock ? { awakening: awakeningBlock } : {}),
       ...(progressUrl ? { progressUrl } : {}),
       ...(claimAttachments?.length ? { attachments: claimAttachments } : {}),
       ...(normalizedRecordingRefs.length ? { recordingRefs: normalizedRecordingRefs } : {}),

@@ -1,7 +1,7 @@
 /**
  * What the user attached to a run, as the data plane keeps it: uploads converted to markdown
- * here (xyne-claw-shared/attachments) and the context files (tickets, threads, canvases,
- * awakening windows) as they are, each as `{ name, text }` for runs/start. The data plane seals
+ * here (xyne-claw-shared/attachments) and the context files (tickets, threads, canvases)
+ * as they are, each as `{ name, text }` for runs/start. The data plane seals
  * them and saves them by name for the conversation; claw only gets the names and reads them
  * with its saved-result tools, so it never holds the upload or the text.
  *

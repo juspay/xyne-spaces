@@ -87,7 +87,7 @@ export const encryptionManifest = controller(api.encryptionManifest.get, async (
   const subject = input.user?.sid;
   if (!input.user || !subject) throw new ContractError(401, { error: 'Unauthorized' });
 
-  if (!config.enc.apiClientEncryptionEnabled) return { clientManifest: null };
+  if (!config.enc.enableDbEncryption) return { clientManifest: null };
 
   // Only one manifest family exists today.
   const tag = 'default';
