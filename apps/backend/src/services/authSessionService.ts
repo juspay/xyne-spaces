@@ -3,7 +3,7 @@ import type { CookieWriter } from '@/framework/api';
 import type { CookieRequest } from '@/utils/publicUrls';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
-import { findLiveWorkspaceAccessRowsAcrossWorkspaces } from '@/bypassAcl/serviceLayerServices';
+import { findLiveWorkspaceAccessRowsAcrossWorkspaces, orgMembersStillActive } from '@/bypassAcl/serviceLayerServices';
 import {
   recordWorkspaceAccessTx,
   replaceActiveAuthSessionTx,
@@ -384,9 +384,10 @@ export class AuthSessionService {
 
   /**
    * Of these workspace logins and auth sessions, the ones that are no longer live: deleted
-   * (revoked), expired, or a legacy REVOKED row. The encryption service asks before deleting
-   * registered transit keys and deletes only these, so a forged delete cannot drop a live
-   * login's key. Every id not returned is live.
+   * (revoked), expired, a legacy REVOKED row, or one whose person is gone (the user of that workspace
+   * deactivated or left, the org member left; a session: no active user left). The encryption service
+   * asks before using a key it has not checked lately, and before deleting registered transit keys (it
+   * deletes only these, so a forged delete cannot drop a live login's key). Every id not returned is live.
    */
   async deadTransitKeyOwners(ids: TransitKeyOwnerIds): Promise<TransitKeyOwnerIds> {
     const workspaceAccessIds = [...new Set(ids.workspaceAccessIds)];
@@ -399,10 +400,12 @@ export class AuthSessionService {
           await findLiveWorkspaceAccessRowsAcrossWorkspaces(workspaceAccessIds, liveSession),
       sessionIds.length === 0
         ? []
-        : db.authSession.findMany({ where: { id: { in: sessionIds }, ...liveSession }, select: { id: true } }),
+        : db.authSession.findMany({ where: { id: { in: sessionIds }, ...liveSession }, select: { id: true, orgMemberId: true } }),
     ]);
     const liveAccessIds = new Set(liveAccess.map(row => row.id));
-    const liveSessionIds = new Set(liveSessions.map(row => row.id));
+    // A legacy per-session key stays live only while its member is still an active user somewhere.
+    const activeMembers = await orgMembersStillActive([...new Set(liveSessions.map(row => row.orgMemberId))]);
+    const liveSessionIds = new Set(liveSessions.filter(row => activeMembers.has(row.orgMemberId)).map(row => row.id));
     return {
       workspaceAccessIds: workspaceAccessIds.filter(id => !liveAccessIds.has(id)),
       sessionIds: sessionIds.filter(id => !liveSessionIds.has(id)),

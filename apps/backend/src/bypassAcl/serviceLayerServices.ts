@@ -196,14 +196,42 @@ export async function findLiveWorkspaceAccessRowsAcrossWorkspaces(
       ['AuthSessionWorkspaceAccess'],
       'dead transit key owners: which of these workspace logins are still live',
       'transit-key-owners',
-      async () =>
-        await db.authSessionWorkspaceAccess.findMany({
+      async () => {
+        const rows = await db.authSessionWorkspaceAccess.findMany({
           where: { id: { in: workspaceAccessIds }, status: AuthSessionStatus.ACTIVE, authSession: liveSession },
-          select: { id: true },
-        }),
+          select: { id: true, workspaceId: true, authSession: { select: { orgMemberId: true } } },
+        });
+        if (rows.length === 0) return [];
+        // The person too: a login stays live only while its user in that workspace is active and its member has not left.
+        const active = await db.user.findMany({
+          where: {
+            orgMemberId: { in: [...new Set(rows.map(row => row.authSession.orgMemberId))] },
+            status: UserStatus.ACTIVE,
+            leftAt: null,
+            orgMember: { leftAt: null },
+          },
+          select: { orgMemberId: true, workspaceId: true },
+        });
+        const activeIn = new Set(active.map(user => `${user.workspaceId}:${user.orgMemberId}`));
+        return rows.filter(row => activeIn.has(`${row.workspaceId}:${row.authSession.orgMemberId}`)).map(row => ({ id: row.id }));
+      },
       'throw',
     )
   ).flat();
+}
+
+/**
+ * Of these org members, the ones still an active user of some workspace (a user ACTIVE with no `leftAt`, the
+ * member not left): a legacy per-session transit key stays live only while its member is.
+ */
+export async function orgMembersStillActive(orgMemberIds: string[]): Promise<Set<string>> {
+  if (orgMemberIds.length === 0) return new Set();
+  const users = await asSystem(['User'], 'dead transit key owners: which org members are still active users', async () =>
+    await db.user.findMany({
+      where: { orgMemberId: { in: orgMemberIds }, status: UserStatus.ACTIVE, leftAt: null, orgMember: { leftAt: null } },
+      select: { orgMemberId: true },
+    }));
+  return new Set(users.map(user => user.orgMemberId));
 }
 
 /**
