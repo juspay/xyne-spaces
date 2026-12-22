@@ -9,7 +9,7 @@ const state = vi.hoisted(() => ({
 const evictSession = vi.fn(async () => undefined);
 
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
-vi.mock("../lib/service-assertion.js", () => ({ requireService: () => (_req: Request, _res: Response, next: NextFunction) => next() }));
+vi.mock("../lib/service-assertion.js", () => ({ requireDataPlaneSave: (_req: Request, _res: Response, next: NextFunction) => next() }));
 vi.mock("../mcp/runner.js", () => ({ evictSession }));
 vi.mock("../db.js", () => ({
   prisma: {
