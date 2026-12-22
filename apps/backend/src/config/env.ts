@@ -68,10 +68,6 @@ const envSchema = Joi.object({
   JWT_EXPIRATION_SECONDS: Joi.number().default(900), // 15 minutes; clients renew via /auth/refresh-session
   FORCE_LOGOUT_BEFORE: Joi.number().optional(), // Unix timestamp (seconds) - reject tokens issued before this time
   SESSION_EXPIRY_DAYS: Joi.number().default(180), // Session + refresh-cookie expiry in days (default 1 year); also drives the xyne_last_workspace pointer
-  // Paths the session JWT cookie (xyne_ws_<workspace>_token) is set for, comma-separated. "/" sends it on
-  // every request to the host, claw-auth's /claw/api included; "/api,/zero" keeps it to the backend and
-  // sync. Native mobile clients always get "/" (they read their cookie jar by origin).
-  SESSION_COOKIE_PATHS: Joi.string().default('/'),
   // File Storage Configuration
   STORAGE_PROVIDER: Joi.string().valid('gcs', 'local', 's3', 'azure').default('gcs'),
   // AWS S3 Configuration
@@ -1464,7 +1460,6 @@ export const config = {
   },
   session: {
     expiryDays: envVars.SESSION_EXPIRY_DAYS,
-    cookiePaths: (envVars.SESSION_COOKIE_PATHS as string).split(',').map((p) => p.trim()).filter((p) => p.startsWith('/')),
   },
   pendingOAuthTokens: {
     redisKeyPrefix: 'pendingauth:oauth:',

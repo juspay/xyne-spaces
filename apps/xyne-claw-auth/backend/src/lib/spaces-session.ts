@@ -33,6 +33,14 @@ export function clawSessionToken(req: { headers: IncomingHttpHeaders }): string 
   return workspaceId ? cookieValue(cookie, `xyne_claw_${workspaceId}_token`) : undefined;
 }
 
+/** Spaces auth for calls claw-auth makes for the user who sent this request; undefined when it names none. */
+export function requestSpacesAuth(req: { headers: IncomingHttpHeaders }): SpacesAuthContext | undefined {
+  const token = clawSessionToken(req);
+  // Set by requireAuth from the verified session; a client's own copy is stripped.
+  const workspaceId = req.headers["x-spaces-workspace-id"];
+  return token ? clawSessionSpacesAuth(token, typeof workspaceId === "string" ? workspaceId : undefined) : undefined;
+}
+
 /** Spaces auth for a call claw-auth makes for the user who sent `token`. */
 export function clawSessionSpacesAuth(token: string, workspaceId?: string | null): SpacesAuthContext {
   return {

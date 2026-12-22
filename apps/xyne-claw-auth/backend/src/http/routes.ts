@@ -60,7 +60,7 @@ import { artifactAppsInternalRouter, artifactAppsRouter } from "../routes/artifa
 import { designSystemsRouter } from "../routes/design-systems.js";
 import { artifactAppAgentsRouter } from "../routes/artifact-app-agents.js";
 // Disabled (Storage SDK)
-// import { artifactAppStorageRouter, storageBearerAuthBridge } from "../routes/artifact-app-storage.js";
+// import { artifactAppStorageRouter } from "../routes/artifact-app-storage.js";
 import { designSharesRouter, publicDesignSharesRouter } from "../routes/design-shares.js";
 import { conversationArtifactsRouter } from "../routes/conversation-artifacts.js";
 import { sessionsArchiveRouter } from "../routes/sessions-archive.js";
@@ -167,7 +167,7 @@ function mountCoreApi(app: Express): void {
   // `review_room` shares additionally require org membership in-router.
   app.use(`${BASE}/public/design-shares`, requireUserAuth, publicDesignSharesRouter);
 
-  // MCP connector CRUD. requireUserAuth verifies a real Spaces session cookie and
+  // MCP connector CRUD. requireUserAuth verifies a real Claw session token and
   // sets x-user-id from it — so a client-supplied x-user-id header is ignored and
   // can't be forged. Was previously fully unauthenticated: anyone could POST a
   // stdio connector whose launch command the gateway then spawned (RCE).
@@ -223,10 +223,7 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/design-systems`, requireAuth, designSystemsRouter);
   app.use(`${BASE}/artifact-app-agents`, requireAuth, artifactAppAgentsRouter);
   // Disabled (Storage SDK): POST /artifact-app-storage/query, /put and /delete
-  // // storageBearerAuthBridge runs first: bare-Bearer SDK calls get the token's
-  // // own workspaceId claim turned into the cookie form requireAuth expects.
-  // // Scoped to this path only — requireAuth itself is untouched.
-  // app.use(`${BASE}/artifact-app-storage`, storageBearerAuthBridge, requireAuth, artifactAppStorageRouter);
+  // app.use(`${BASE}/artifact-app-storage`, requireAuth, artifactAppStorageRouter);
   app.use(`${BASE}/design-shares`, requireAuth, designSharesRouter);
   app.use(`${BASE}/conversation-artifacts`, requireAuth, conversationArtifactsRouter);
   app.use(`${BASE}/daily-brief`, requireAuth, dailyBriefRouter);

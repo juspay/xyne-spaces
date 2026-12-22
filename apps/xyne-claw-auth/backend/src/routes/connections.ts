@@ -13,7 +13,6 @@ import { DataPlaneError } from "../lib/data-plane.js";
 import { deviceSignatureOf, storedConnectionHealth, storedConnectionTools, type StoredConnection } from "../lib/mcp-connection-relay.js";
 import { getCanonicalRequesterId } from "../middleware/pin-user-id-param.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
-import { verifiedUser } from "../middleware/require-auth.js";
 import { guard } from "../acl/guard.js";
 import { isPerson, principalOf, type Principal } from "../acl/principal.js";
 import { mayPruneCatalog } from "../lib/catalog-prune.js";

@@ -433,7 +433,7 @@ router.get("/optimizations", guard({ who: ["user"] }), (_req: Request, res: Resp
 router.get("/", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   // The caller-passed userId is honoured as a "scope" hint (lets a frontend
   // ask "what would user X see"), but the ADMIN bypass is determined from
-  // the AUTHENTICATED user — requireAuth has already verified their cookie
+  // the AUTHENTICATED user — requireAuth has already verified their session
   // and pinned the verified userId at req.headers["x-user-id"]. We never
   // trust the query string for that decision.
   const scopeUserId = (req.query["userId"] as string | undefined)?.trim() || undefined;
@@ -2732,137 +2732,10 @@ router.delete("/:slug/tools/:toolId", guard({ who: ["user"], params: { slug: edi
 
 // ── POST /:slug/register-app (manual) ────────────────────────────────
 
-function getCookieValue(req: Request, name: string): string | undefined {
-  const cookie = req.headers["cookie"] ?? "";
-  const match = cookie.match(new RegExp(`(?:^|;\\s*)${name}=([^;]*)`));
-  return match?.[1] ? decodeURIComponent(match[1]) : undefined;
-}
-
-/** Claims we care about from a Spaces authV2 workspace JWT. Payload only —
- *  this is never a trust decision, Spaces verifies the signature. We read it
- *  solely to keep the token, the workspace and the session pointing at the
- *  same identity before forwarding them. */
-interface WorkspaceTokenClaims {
-  sub?: string;
-  workspaceId?: string;
-}
-
-function decodeWorkspaceToken(token: string): WorkspaceTokenClaims | null {
-  const parts = token.split(".");
-  if (parts.length !== 3 || !parts[1]) return null;
-  try {
-    const json = Buffer.from(parts[1], "base64url").toString("utf8");
-    const claims = JSON.parse(json) as WorkspaceTokenClaims;
-    return typeof claims === "object" && claims !== null ? claims : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Every `xyne_ws_<workspaceId>_token` cookie on the request. */
-function workspaceTokenCookies(req: Request): Array<{ workspaceId: string; token: string }> {
-  const cookie = req.headers["cookie"] ?? "";
-  const out: Array<{ workspaceId: string; token: string }> = [];
-  for (const match of cookie.matchAll(/(?:^|;\s*)xyne_ws_([^=;]+)_token=([^;]*)/g)) {
-    const workspaceId = match[1];
-    const raw = match[2];
-    if (!workspaceId || !raw) continue;
-    out.push({ workspaceId, token: decodeURIComponent(raw) });
-  }
-  return out;
-}
-
-/**
- * The Spaces credentials to forward, resolved as ONE consistent triple.
- *
- * Why this is not three independent lookups: a browser holds a SEPARATE
- * `xyne_ws_<id>_token` per workspace but only ONE `user_session_id`. When the
- * same human has two Spaces user rows (observed live: one email owning both
- * `cmgjk5fcz…` and `cmqsf2vlq…`, in different orgs), picking the bearer by
- * `xyne_last_workspace` while taking the session from its own cookie forwards a
- * token for user A alongside a session for user B. Spaces then resolves an
- * inconsistent principal and `req.user.workspaceId` comes back unusable —
- * surfacing downstream as a misleading `ORG_REQUIRED`, with every workspace row
- * involved perfectly healthy.
- *
- * So: the workspace is taken FROM the chosen token's own claims (falling back
- * to the cookie name that carried it), never from an independent cookie read,
- * and a token whose `sub` disagrees with the other workspace tokens is logged
- * rather than silently forwarded.
- */
-function resolveSpacesUserAuth(req: Request): {
-  token?: string | undefined;
-  workspaceId?: string | undefined;
-  sub?: string | undefined;
-} {
-  const explicitWorkspace = typeof req.headers["x-workspace-id"] === "string" && req.headers["x-workspace-id"]
-    ? (req.headers["x-workspace-id"] as string)
-    : undefined;
-
-  // An explicitly supplied token wins — the caller has already decided.
-  const bodyToken = (req.body as { userToken?: string } | undefined)?.userToken;
-  const authHeader = req.headers["authorization"];
-  const explicitToken = bodyToken
-    ?? (authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : undefined);
-  if (explicitToken) {
-    const claims = decodeWorkspaceToken(explicitToken);
-    return {
-      token: explicitToken,
-      ...(explicitWorkspace ?? claims?.workspaceId ? { workspaceId: explicitWorkspace ?? claims?.workspaceId } : {}),
-      ...(claims?.sub ? { sub: claims.sub } : {}),
-    };
-  }
-
-  const wsTokens = workspaceTokenCookies(req);
-  if (wsTokens.length > 0) {
-    const preferred = explicitWorkspace ?? getCookieValue(req, "xyne_last_workspace");
-    const chosen = wsTokens.find((t) => t.workspaceId === preferred) ?? wsTokens[0]!;
-    const claims = decodeWorkspaceToken(chosen.token);
-
-    // Two workspace tokens for two DIFFERENT users is the ambiguity above. We
-    // cannot tell from here which one `user_session_id` belongs to, so forward
-    // the chosen one but make the situation visible instead of mysterious.
-    const subs = new Set(
-      wsTokens.map((t) => decodeWorkspaceToken(t.token)?.sub).filter((v): v is string => Boolean(v)),
-    );
-    if (subs.size > 1) {
-      log.warn(
-        `[agents] multiple Spaces identities on one request — forwarding sub=${claims?.sub ?? "unknown"} ` +
-        `for workspace=${claims?.workspaceId ?? chosen.workspaceId}; all subs=[${[...subs].join(", ")}]. ` +
-        `If Spaces rejects this (e.g. ORG_REQUIRED), the session cookie likely belongs to a different one.`,
-      );
-    }
-
-    // Workspace comes from the token we are actually sending, so the pair can
-    // never disagree — the cookie name is only a fallback for a malformed JWT.
-    return {
-      token: chosen.token,
-      workspaceId: claims?.workspaceId ?? chosen.workspaceId,
-      ...(claims?.sub ? { sub: claims.sub } : {}),
-    };
-  }
-
-  // Fall back to legacy google_access_token — but ONLY if it looks like a JWT.
-  // During the authV2 pending-auth window this cookie holds a JSON blob, which
-  // is not a valid bearer token.
-  const legacy = getCookieValue(req, "google_access_token");
-  if (legacy && legacy.split(".").length === 3) {
-    const claims = decodeWorkspaceToken(legacy);
-    return {
-      token: legacy,
-      ...(explicitWorkspace ?? claims?.workspaceId ? { workspaceId: explicitWorkspace ?? claims?.workspaceId } : {}),
-      ...(claims?.sub ? { sub: claims.sub } : {}),
-    };
-  }
-
-  return { ...(explicitWorkspace ? { workspaceId: explicitWorkspace } : {}) };
-}
-
 function extractWorkspaceId(req: Request): string | undefined {
-  // The workspace requireAuth verified for this request. Without one, derived
-  // from the SAME resolution as the bearer token, so the two can never point at
-  // different workspaces. See resolveSpacesUserAuth.
-  return requestWorkspaceHint(req) ?? resolveSpacesUserAuth(req).workspaceId ?? getCookieValue(req, "xyne_last_workspace");
+  // The workspace requireAuth verified for this request, else the one the caller names.
+  const header = req.headers["x-workspace-id"];
+  return requestWorkspaceHint(req) ?? (typeof header === "string" && header.trim() ? header.trim() : undefined);
 }
 
 // ── Add the agent to a Spaces workspace (one step) ───────────────────
@@ -2903,18 +2776,14 @@ type SpacesSession = (method: string, path: string) => Record<string, string>;
 
 /**
  * Spaces calls as the signed-in person, with the workspace hint: their Claw session token and a
- * service assertion for each call, else their Spaces session cookie.
+ * service assertion for each call. Null when the request carries no token.
  */
 function spacesSessionHeaders(req: Request<{ slug: string }>): SpacesSession | null {
   const workspaceId = extractWorkspaceId(req);
   const ws: Record<string, string> = workspaceId ? { "x-workspace-id": workspaceId } : {};
   const clawSession = clawSessionToken(req);
-  if (clawSession) {
-    return (method, path) => ({ [CLAW_SESSION_HEADER]: clawSession, ...serviceAuthHeaders("xyne-spaces", method, path), ...ws });
-  }
-  const cookie = req.headers.cookie;
-  if (!cookie) return null;
-  return () => ({ Cookie: cookie, ...ws });
+  if (!clawSession) return null;
+  return (method, path) => ({ [CLAW_SESSION_HEADER]: clawSession, ...serviceAuthHeaders("xyne-spaces", method, path), ...ws });
 }
 
 async function spacesErrorText(r: globalThis.Response): Promise<string> {

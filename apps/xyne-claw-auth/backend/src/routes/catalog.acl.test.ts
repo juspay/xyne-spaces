@@ -17,7 +17,6 @@ const state = vi.hoisted(() => ({
   connections: [] as Row[],
   servers: [] as Row[],
   tools: [] as Row[],
-  sessionVerified: true,
 }));
 
 const fn = vi.hoisted(() => ({
@@ -103,7 +102,6 @@ vi.mock("../middleware/agent-acl.js", () => {
 });
 vi.mock("../middleware/require-auth.js", () => ({
   requireAgentRun: (_req: Request, _res: Response, next: () => void) => next(),
-  verifiedUser: () => (state.sessionVerified ? { userId: "user-a", via: "session" } : undefined),
 }));
 vi.mock("../lib/users-jit.js", () => ({
   ensureUserExists: vi.fn(async () => true),
@@ -127,6 +125,7 @@ vi.mock("../mcp/runner.js", () => ({ evictSession: vi.fn(async () => undefined) 
 vi.mock("../lib/spaces-db.js", () => ({ getWorkspaceIdForUser: vi.fn(async () => "ws-1"), requestWorkspaceHint: () => undefined }));
 vi.mock("../lib/audit.js", () => ({ writeAuditLog: vi.fn(async () => undefined) }));
 
+const { sealMcpCredentials } = await import("../lib/mcp-credential-vault.js");
 const { runAs } = await import("../acl/principal.js");
 const subagentsRouter = (await import("./subagents.js")).default;
 const { skillsRouter, skillsInternalRouter } = await import("./skills.js");
@@ -146,7 +145,7 @@ const runOf = (p: Principal & { userId: string; orgId: string | undefined }): Pr
   ({ kind: "run", userId: p.userId, ids: [p.userId], orgId: p.orgId, sessionId: "sess-1", agentSlug: "helper" });
 
 interface Call { status: number; body: Row }
-function call(router: Router, p: Principal, method: string, url: string, opts: { body?: unknown; cookie?: string } = {}): Promise<Call> {
+function call(router: Router, p: Principal, method: string, url: string, opts: { body?: unknown } = {}): Promise<Call> {
   return new Promise((resolve, reject) => {
     let status = 200;
     const headers: Record<string, string> = {};
@@ -154,7 +153,6 @@ function call(router: Router, p: Principal, method: string, url: string, opts: {
       headers["x-user-id"] = p.userId;
       if (p.orgId) headers["x-org-id"] = p.orgId;
     }
-    if (opts.cookie) headers["cookie"] = opts.cookie;
     const u = new URL(url, "http://test");
     const req = { method, url, originalUrl: url, headers, body: opts.body ?? {}, query: Object.fromEntries(u.searchParams) } as unknown as Request;
     const res = {
@@ -183,7 +181,6 @@ beforeEach(() => {
     { id: "srv-acme", type: "acme-crm", enabled: true, custom: { orgId: "org-1", status: "approved" } },
   ];
   state.tools = [{ slug: "gh-1", name: "list_issues", source: "mcp:github" }, { slug: "acme-1", name: "find_deal", source: "mcp:acme-crm" }];
-  state.sessionVerified = true;
 });
 
 describe("subagents", () => {
@@ -253,20 +250,16 @@ describe("users", () => {
 });
 
 describe("connections", () => {
-  const cookie = "xyne_last_workspace=ws-1; xyne_ws_ws-1_token=own.jwt.token";
-
-  it("stores only the signed-in session's own Spaces token", async () => {
-    expect((await call(connectionsRouter, A, "POST", "/user-a/connections/auto-connect-spaces", { cookie, body: { spacesToken: "someone.elses.jwt" } })).status).toBe(400);
-    state.sessionVerified = false;
-    expect((await call(connectionsRouter, A, "POST", "/user-a/connections/auto-connect-spaces", { body: { spacesToken: "someone.elses.jwt" } })).status).toBe(400);
-    expect(fn.connectionUpsert).not.toHaveBeenCalled();
-    state.sessionVerified = true;
-    expect((await call(connectionsRouter, A, "POST", "/user-a/connections/auto-connect-spaces", { cookie })).status).toBe(200);
+  it("connects Spaces without storing any user's token", async () => {
+    const got = await call(connectionsRouter, A, "POST", "/user-a/connections/auto-connect-spaces", { body: { spacesToken: "someone.elses.jwt" } });
+    expect(got.status).toBe(200);
     expect(fn.connectionUpsert).toHaveBeenCalledTimes(1);
+    expect(sealMcpCredentials).toHaveBeenCalledTimes(1);
+    expect(Object.keys(vi.mocked(sealMcpCredentials).mock.calls[0]![1]).sort()).toEqual(["url", "workspaceId"]);
   });
 
   it("refuses another person's connection routes", async () => {
-    expect((await call(connectionsRouter, B, "POST", "/user-a/connections/auto-connect-spaces", { cookie })).status).toBe(404);
+    expect((await call(connectionsRouter, B, "POST", "/user-a/connections/auto-connect-spaces")).status).toBe(404);
     expect((await call(connectionsRouter, B, "POST", "/user-b/connections/conn-1/tools")).status).toBe(404);
     expect(fn.connectionUpsert).not.toHaveBeenCalled();
   });

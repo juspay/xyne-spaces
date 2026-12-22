@@ -728,6 +728,11 @@ export const clawSessionRoutes = [
   api.collections.accessible,
   api.automations.schemaTriggers,
   api.automations.schemaTrigger,
+  // Agent workflows with a trigger: claw-auth keeps the trigger's automation in step.
+  api.automations.create,
+  api.automations.submit,
+  api.automations.delete,
+  api.automations.issueWebhook,
   api.sdlc.listRepositoryContexts,
   api.sdlc.channelContext,
   api.sdlc.repositoryContext,

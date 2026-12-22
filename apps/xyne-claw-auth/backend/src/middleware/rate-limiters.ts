@@ -8,7 +8,7 @@ import { createLogger } from "../logger.js";
 const log = createLogger("rate-limiters");
 
 /**
- * A stable per-caller identifier taken from the session cookie.
+ * A stable per-caller identifier taken from the Claw session token.
  *
  * The limiter is mounted at the API root, which is BEFORE any auth middleware
  * runs, so `x-user-id` is not set yet: http/routes.ts strips the inbound header
@@ -16,7 +16,7 @@ const log = createLogger("rate-limiters");
  * always found nothing and fell through to the IP, and behind a load balancer
  * that is one bucket for every signed-in person in the company.
  *
- * The cookie is the one caller identity available synchronously at that point,
+ * The token is the one caller identity available synchronously at that point,
  * with no /me round trip. It is not proof of identity, and it does not need to
  * be: this only decides which counter to increment, and every route still
  * authenticates for real downstream. Hashed so a live session id never becomes
@@ -38,13 +38,6 @@ function sessionKey(req: Request): string | null {
     // Keyed on the session the token names (unverified), so the bucket outlives each token.
     const session = tokenSession(clawSession) ?? clawSession;
     return createHash("sha256").update(`${CLAW_SESSION_HEADER}:${session}`).digest("hex").slice(0, 24);
-  }
-  const raw = req.headers?.cookie;
-  if (!raw) return null;
-  for (const name of ["user_session_id", "xyne_last_workspace"]) {
-    const match = new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(raw);
-    const value = match?.[1]?.trim();
-    if (value) return createHash("sha256").update(`${name}:${value}`).digest("hex").slice(0, 24);
   }
   return null;
 }
@@ -69,8 +62,8 @@ function identityOrIpKey(req: Request): string {
 function requesterKey(req: Request): string {
   const verified = verifiedUserKey(req);
   if (verified) return verified;
-  const cookie = sessionKey(req);
-  if (cookie) return `sess:${cookie}`;
+  const session = sessionKey(req);
+  if (session) return `sess:${session}`;
   return clientIpKey(req);
 }
 
@@ -97,7 +90,7 @@ function isInternalCaller(req: Request, _res: Response): boolean {
 
 /**
  * Spaces-backend routes (Spaces service assertion) that skip apiLimiter. Those calls
- * carry no user or cookie, so the requester key falls back to the address and
+ * carry no user or session, so the requester key falls back to the address and
  * every Spaces call shares one bucket. The agent check runs inside installApp,
  * which stamps AGENT/APP once, so a 429 there fails the install. Xyne Colleague's
  * config is read once per call start; a 429 would quietly put the call on its

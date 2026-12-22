@@ -39,9 +39,9 @@ async function resolveUserSpacesAuth(
   workspaceHint: string | undefined,
   access: SpacesAccess,
 ): Promise<SpacesAuthContext | null> {
-  // The user's OWN Claw session token (or Spaces cookie) that arrived on this
-  // request — Spaces validates it itself. Neither: no Spaces auth.
-  if (!access.clawSession && !access.cookie?.trim()) return null;
+  // The user's OWN Claw session token that arrived on this request — Spaces
+  // validates it itself. None: no Spaces auth.
+  if (!access.clawSession) return null;
   return resolveSpacesAccess(userId, workspaceHint, access);
 }
 

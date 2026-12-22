@@ -25,6 +25,7 @@ import { requireAgentRun, requireResultToken, resultRun } from "../middleware/re
 import type { SessionTokenPayload } from "../lib/session-tokens.js";
 import type { CallbackOutcome } from "../lib/run-callbacks.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
+import { clawSessionToken } from "../lib/spaces-session.js";
 import { resolveAgentSpacesAuth } from "../surfaces/spaces/user-auth.js";
 import { expandSpacesMentions, resolveUnboundMentions } from "xyne-claw-shared/mcp/mention-transform";
 import { cleanSpacesAnswer, friendlyRunError } from "../lib/answer-cleanup.js";
@@ -438,12 +439,12 @@ router.post("/", guard({
     throw notFound("Agent not found");
   }
 
-  // Fallback: a browser request carrying the user's own Spaces cookie — the
+  // Fallback: a browser request carrying the user's own Claw session token — the
   // workspace requireAuth verified for it (x-spaces-workspace-id). Most
   // browser callers don't send workspaceId in the body, and the
   // `xyne_last_workspace` cookie can be absent. Without a workspace the row
   // gets workspaceId=NULL and Spaces rejects result delivery when it fires.
-  if (!workspaceId && req.headers.cookie) {
+  if (!workspaceId && clawSessionToken(req)) {
     const verifiedWorkspaceId = requestWorkspaceHint(req);
     if (verifiedWorkspaceId) {
       workspaceId = verifiedWorkspaceId;
@@ -1164,7 +1165,7 @@ router.delete("/:id", guard({ who: ["user", "run"], params: { id: job.control } 
 // ── POST /:id/result — callback from xyne-claw after scheduled run ──
 
 // Runtime-only (service assertion): this is the run-result callback from xyne-claw. The router is
-// mounted under requireAuth (which accepts a browser cookie) for job
+// mounted under requireAuth (which accepts a browser session) for job
 // management, so without this an ordinary logged-in user could POST a forged
 // result that posts a message as the agent into the job owner's channel.
 // The job is checked against the run in handleScheduledJobResult, before the ack.

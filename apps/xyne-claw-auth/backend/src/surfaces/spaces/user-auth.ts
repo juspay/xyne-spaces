@@ -58,22 +58,19 @@ export function agentSpacesAuthContext(a: SpacesAgentAuth): SpacesAuthContext {
   return { agentToken: a.agentToken, workspaceId: a.workspaceId, baseUrl: CONFIG.spacesInternalUrl };
 }
 
-/** How a lookup reaches Spaces for a user: the user's Claw session token or (until every
- *  browser sends one) their forwarded cookie, on a user-initiated request; or the run's agent
- *  as its bot. */
+/** How a lookup reaches Spaces for a user: the user's Claw session token, on a
+ *  user-initiated request; or the run's agent as its bot. */
 export interface SpacesAccess {
   clawSession?: string | undefined;
-  cookie?: string | undefined;
   clawAgentId?: string | null | undefined;
 }
 
-/** The Spaces access a user's own request carries: their Claw session token, else their cookie. */
+/** The Spaces access a user's own request carries: their Claw session token. */
 export function requestSpacesAccess(req: { headers: IncomingHttpHeaders }): SpacesAccess {
-  const clawSession = clawSessionToken(req);
-  return clawSession ? { clawSession } : { cookie: req.headers.cookie };
+  return { clawSession: clawSessionToken(req) };
 }
 
-/** SpacesAuthContext for `access`, or null (no cookie, no agent, or Spaces
+/** SpacesAuthContext for `access`, or null (no session, no agent, or Spaces
  *  refuses the agent) — callers treat null as "no Spaces auth". */
 export async function resolveSpacesAccess(
   userId: string,
@@ -82,9 +79,6 @@ export async function resolveSpacesAccess(
   caller: SpacesAuthCaller = "unknown",
 ): Promise<SpacesAuthContext | null> {
   if (access.clawSession) return clawSessionSpacesAuth(access.clawSession, workspaceId);
-  if (access.cookie) {
-    return { cookie: access.cookie, ...(workspaceId ? { workspaceId } : {}), baseUrl: CONFIG.spacesInternalUrl };
-  }
   const a = await resolveAgentSpacesAuth({ clawAgentId: access.clawAgentId, userId, workspaceId: workspaceId ?? null, caller });
   return a ? agentSpacesAuthContext(a) : null;
 }

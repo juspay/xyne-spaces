@@ -10,7 +10,7 @@ import { bindRun, boundRun, type BoundRun } from "../lib/callback-binding.js";
 import { matchesAuthenticatedUserId, getRequesterAliases } from "../middleware/pin-user-id-param.js";
 import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
-import { requestSpacesAccess, resolveSpacesAccess } from "../surfaces/spaces/user-auth.js";
+import { requestSpacesAccess } from "../surfaces/spaces/user-auth.js";
 import { resolveProjectInstructions } from "../lib/project-context.js";
 import { guard } from "../acl/guard.js";
 import { currentPrincipal, isPerson, isPersonInOrg, isSelf, type Principal } from "../acl/principal.js";
@@ -78,7 +78,8 @@ import { runStreamCallback, type CallbackOutcome } from "../lib/run-callbacks.js
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { inRootContext } from "../lib/root-context.js";
 import { cancelRun, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
-import { clawUserTokenFromRequest, rememberRunClawUserToken, spacesAuthFromHeaders } from "../lib/spaces-request-auth.js";
+import { clawUserTokenFromRequest, rememberRunClawUserToken } from "../lib/spaces-request-auth.js";
+import { requestSpacesAuth } from "../lib/spaces-session.js";
 import { revealAnswerBody, revealProgressBody } from "../lib/reveal-answer.js";
 /** /webhook/progress's handling, loaded when first needed (webhook.ts is a large module). */
 const runProgress = async (body: Record<string, unknown>) => (await import("./webhook.js")).handleRunProgress(body);
@@ -1702,8 +1703,8 @@ publicRouter.post(
     const UPSTREAM_ABORT_GRACE_MS = 3000;
     const upstreamAbort = new AbortController();
     // The run's calls to Spaces go as this user, with the credentials from this
-    // request (its Claw session token or cookie, and the verified workspace).
-    const resolveSpacesAuth = (spacesUserId: string) => spacesAuthFromHeaders(req.headers, spacesUserId);
+    // request (its Claw session token, and the verified workspace).
+    const resolveSpacesAuth = async () => requestSpacesAuth(req);
     req.on("close", () => {
       if (backendKeepalive) { clearInterval(backendKeepalive); backendKeepalive = null; }
       pendingStreams.get(streamId)?.setClosed();
@@ -1734,12 +1735,9 @@ publicRouter.post(
         const { buildAttachedContextPayload, normalizeAttachedContext } = await import(
           "../services/agentChatContextService.js"
         );
-        // The user's own Claw session token or Spaces cookie from this request (no
-        // Spaces-DB session reads). Neither → no Spaces auth → skip context resolution.
-        const access = requestSpacesAccess(req);
-        const auth = access.clawSession || access.cookie?.trim()
-          ? await resolveSpacesAccess(userId, requestWorkspaceHint(req), access)
-          : null;
+        // The user's own Claw session token from this request. None → no Spaces auth →
+        // skip context resolution.
+        const auth = requestSpacesAuth(req);
         const normalized = normalizeAttachedContext(forwardedAttachedContext);
         if (auth && normalized.items.length > 0) {
           const payload = await buildAttachedContextPayload(normalized.items, auth, { userId });

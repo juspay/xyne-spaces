@@ -65,17 +65,16 @@ export const CLAW_TOKEN_COOKIE_PATH = '/claw/api';
 export const clawTokenCookieName = (workspaceId: string): string => `xyne_claw_${workspaceId}_token`;
 
 /**
- * The paths the JWT cookie is set for on this client: SESSION_COOKIE_PATHS, except a native mobile
- * client, which reads its cookie jar by origin and so always gets "/".
+ * The paths a browser sends the JWT cookie on: the backend and sync, never claw-auth's /claw/api.
+ * A native mobile client reads its cookie jar by origin, so its cookie sits on "/".
  */
-function tokenCookiePaths(req: CookieRequest): string[] {
-  const platform = resolveDevicePlatform(req);
-  const paths = platform === 'android' || platform === 'ios' ? [] : config.session.cookiePaths;
-  return paths.length > 0 ? paths : ['/'];
-}
+const BROWSER_TOKEN_COOKIE_PATHS = ['/api', '/zero'];
+const NATIVE_TOKEN_COOKIE_PATHS = ['/'];
 
-/** Every path a JWT cookie may sit on in a browser: the configured ones and "/" (a client from before they were narrowed). */
-const everyTokenCookiePath = (): string[] => [...new Set(['/', ...config.session.cookiePaths])];
+const tokenCookiePaths = (req: CookieRequest): string[] => {
+  const platform = resolveDevicePlatform(req);
+  return platform === 'android' || platform === 'ios' ? NATIVE_TOKEN_COOKIE_PATHS : BROWSER_TOKEN_COOKIE_PATHS;
+};
 
 /**
  * Per-flow deviations from the default strict/secure-in-prod cookie: the OAuth callback
@@ -124,10 +123,7 @@ export function setAccessCookies(
   overrides?: AccessCookieOverrides,
 ): void {
   const options = accessCookieOptions(overrides);
-  const paths = tokenCookiePaths(req);
-  // A copy left on "/" from before the paths were narrowed would still go to every path.
-  if (!paths.includes('/')) res.clearCookie(workspaceTokenCookieName(workspaceId), { path: '/' });
-  for (const path of paths) {
+  for (const path of tokenCookiePaths(req)) {
     res.cookie(workspaceTokenCookieName(workspaceId), minted.token, {
       ...options,
       path,
@@ -155,7 +151,7 @@ export function setAccessCookies(
 export function clearAccessCookies(req: CookieRequest, res: CookieWriter): void {
   for (const cookieName of Object.keys(req.cookies ?? {})) {
     if (cookieName.startsWith(WORKSPACE_TOKEN_COOKIE_PREFIX) && cookieName.endsWith('_token')) {
-      for (const path of everyTokenCookiePath()) res.clearCookie(cookieName, { path });
+      for (const path of tokenCookiePaths(req)) res.clearCookie(cookieName, { path });
       // The Claw cookie is not sent on the paths this runs on, so it is cleared by its workspace's name.
       const workspaceId = cookieName.slice(WORKSPACE_TOKEN_COOKIE_PREFIX.length, -'_token'.length);
       res.clearCookie(clawTokenCookieName(workspaceId), { path: CLAW_TOKEN_COOKIE_PATH });
@@ -201,12 +197,6 @@ export function readWorkspaceJwt(req: CookieRequest, workspaceId?: string): Work
     const expired = error instanceof Error && error.message === 'JWT token has expired';
     return { status: expired ? 'expired' : 'invalid', workspaceId: targetWorkspaceId };
   }
-}
-
-/** Clear the JWT cookie for one workspace (logout). */
-export function clearWorkspaceTokenCookie(res: CookieWriter, workspaceId: string): void {
-  for (const path of everyTokenCookiePath()) res.clearCookie(workspaceTokenCookieName(workspaceId), { path });
-  res.clearCookie(clawTokenCookieName(workspaceId), { path: CLAW_TOKEN_COOKIE_PATH });
 }
 
 /** One cookie's value out of a `Cookie` header, as sent when its percent-escapes do not decode. */
