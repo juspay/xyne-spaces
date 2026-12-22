@@ -24,13 +24,6 @@ vi.mock("../../db.js", async () => {
     get: (_t, model: string) => state.tables[model],
     set: (_t, model: string, rows) => { state.tables[model] = rows; return true; },
   }) as never);
-  // conversationOf's SQL: the artifact's conversation, in one org.
-  db.raw = (sql) => {
-    const [id, orgId] = sql.values as string[];
-    return (state.tables["ConversationArtifact"] ?? [])
-      .filter((a) => a["id"] === id && a["orgId"] === orgId)
-      .map((a) => ({ conversationId: a["conversationId"] }));
-  };
   return { prisma: db.client };
 });
 

@@ -10,7 +10,7 @@ type Row = Record<string, any>;
 const state = vi.hoisted(() => ({
   agents: [] as Row[],
   admins: new Set<string>(),
-  queryRaw: [] as unknown[],
+  sql: [] as unknown[],
 }));
 
 /** The Agent where shapes the policies and tools use: orgId, slug, enabled, AND, OR of scope/owner/share/slug. */
@@ -29,7 +29,8 @@ function agentMatches(a: Row, where: Row | undefined): boolean {
 
 vi.mock("../../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../../db.js", () => ({
-  prisma: {
+  // Anything but these two models is one of get_agent_runs' SQL queries: keep its arguments.
+  prisma: new Proxy({
     agent: {
       findFirst: vi.fn(async ({ where }: { where: Row }) => state.agents.find((a) => agentMatches(a, where)) ?? null),
       findUnique: vi.fn(async ({ where }: { where: Row }) => {
@@ -40,8 +41,9 @@ vi.mock("../../db.js", () => ({
         state.agents.filter((a) => agentMatches(a, where)).map((a) => ({ ...a, skills: [], _count: { collections: 0 } }))),
     },
     agentRun: { findMany: vi.fn(async () => []) },
-    $queryRaw: vi.fn(async (...args: unknown[]) => { state.queryRaw.push(args); return []; }),
-  },
+  } as Record<string, unknown>, {
+    get: (models, name) => models[name as string] ?? (async (...args: unknown[]) => { state.sql.push(args); return []; }),
+  }),
 }));
 vi.mock("../../middleware/agent-acl.js", () => ({
   isAgentAdmin: vi.fn(async (userId: string, orgId: string) => state.admins.has(`${orgId}|${userId}`)),
@@ -70,7 +72,7 @@ const call = async (p: Principal, tool: string, params: Record<string, unknown> 
 const slugsOf = (out: Record<string, any>) => (out["agents"] as Row[]).map((a) => a["slug"]).sort();
 
 beforeEach(() => {
-  state.queryRaw = [];
+  state.sql = [];
   state.admins = new Set([`${ORG1}|user-m`]);
   state.agents = [
     { id: "ag-1", slug: "acme-legal", orgId: ORG1, scope: "personal", ownerUserId: "user-a", enabled: true, systemPrompt: "A's secret prompt", config: {} },
@@ -91,29 +93,29 @@ describe("agent introspection: private agents", () => {
     const b = runOf("user-b", "b-bot");
     expect((await call(b, "get_agent_config", { slug: "acme-legal" }))["error"]).toBe('No agent with slug "acme-legal"');
     expect((await call(b, "get_agent_runs", { agentSlug: "acme-legal" }))["error"]).toBe('No agent with slug "acme-legal"');
-    expect(state.queryRaw).toEqual([]);
+    expect(state.sql).toEqual([]);
     // Its owner's run, and an agent admin's, do see it.
     expect((await call(runOf("user-a", "global-bot"), "get_agent_config", { slug: "acme-legal" }))["systemPrompt"]).toBe("A's secret prompt");
     expect(slugsOf(await call(runOf("user-m", "global-bot"), "list_agents"))).toEqual(["acme-legal", "b-bot", "global-bot"]);
   });
 
   it("get_agent_runs: an editor's figures cover every run of the agent, anyone else's only their own", async () => {
-    const queried = () => state.queryRaw.flat(3).flatMap((v) => (v && typeof v === "object" && "text" in v ? [(v as { text: string }).text] : []));
+    const queried = () => state.sql.flat(3).flatMap((v) => (v && typeof v === "object" && "text" in v ? [(v as { text: string }).text] : []));
     // The agent's owner and an agent admin: their scope has the whole agent OR'd in.
     for (const p of [runOf("user-a", "acme-legal"), runOf("user-m", "global-bot")]) {
-      state.queryRaw = [];
+      state.sql = [];
       expect((await call(p, "get_agent_runs", { agentSlug: "acme-legal" }))["scope"]).toBe("all runs of this agent");
       expect(queried().some((t) => t.includes(" OR "))).toBe(true);
     }
-    state.queryRaw = [];
+    state.sql = [];
     expect((await call(runOf("user-b", "b-bot"), "get_agent_runs", { agentSlug: "global-bot" }))["scope"]).toBe("only your own runs of this agent");
     expect(queried().some((t) => t.includes(" OR "))).toBe(false);
   });
 
   it("get_agent_runs: every figure an admin gets is bound to the agent asked for, in the admin's org", async () => {
     await call(runOf("user-m", "global-bot"), "get_agent_runs", { agentSlug: "acme-legal" });
-    expect(state.queryRaw.length).toBeGreaterThan(0);
-    for (const args of state.queryRaw as unknown[][]) {
+    expect(state.sql.length).toBeGreaterThan(0);
+    for (const args of state.sql as unknown[][]) {
       const sql = (args[0] as string[]).join("?");
       expect(sql).toMatch(/"agentSlug" = \?\s+AND "orgId" = \?/);
       const at = (args[0] as string[]).findIndex((part) => part.endsWith('"agentSlug" = '));

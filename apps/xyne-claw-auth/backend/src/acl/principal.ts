@@ -156,6 +156,20 @@ export function addGrant(model: string, where: object, opts: { read?: boolean } 
   ctx.grants.set(model, list);
 }
 
+/**
+ * Run one lookup that may also read `where` rows of `model`, still as the acting principal. The rows
+ * are open to `fn` only, not to the rest of the request: a policy uses it to learn what it needs
+ * before it decides (which conversation an artifact is in). Select only that.
+ */
+export function peek<T>(model: string, where: object, fn: () => T): T {
+  const principal = currentPrincipal();
+  if (!principal) throw new Error("acl: a peek needs a principal");
+  return runAs(principal, () => {
+    addGrant(model, where, { read: true });
+    return fn();
+  });
+}
+
 /** The grants on `model` for a read, or (`write`) only those that also open writes. */
 export function grantsFor(model: string, mode: "read" | "write" = "read"): readonly object[] {
   const list = store.getStore()?.grants.get(model) ?? [];

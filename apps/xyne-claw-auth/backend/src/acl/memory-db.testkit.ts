@@ -111,8 +111,6 @@ export interface MemoryDb {
   unique: Record<string, string[][]>;
   /** Foreign keys with ON DELETE CASCADE: per model, the child model and its key field. */
   cascade: Record<string, Array<[string, string]>>;
-  /** Answers `$queryRaw`; tests set it when the code under test runs raw SQL. */
-  raw: (sql: { strings: readonly string[]; values: unknown[] }) => unknown[];
 }
 
 let ids = 0;
@@ -122,10 +120,7 @@ export function memoryDb(
   unique: Record<string, string[][]> = {},
   cascade: Record<string, Array<[string, string]>> = {},
 ): MemoryDb {
-  const db: MemoryDb = {
-    tables: seed, client: {}, unique, cascade,
-    raw: () => { throw new Error("memory-db: $queryRaw without `raw` set"); },
-  };
+  const db: MemoryDb = { tables: seed, client: {}, unique, cascade };
   const table = (model: string): Row[] => (db.tables[model] ??= []);
 
   function clashes(model: string, row: Row, except?: Row): boolean {
@@ -220,7 +215,6 @@ export function memoryDb(
       if (name === "$transaction") {
         return async (arg: unknown) => (typeof arg === "function" ? arg(db.client) : Promise.all(arg as unknown[]));
       }
-      if (name === "$queryRaw") return async (sql: { strings: readonly string[]; values: unknown[] }) => db.raw(sql);
       if (typeof name !== "string" || name.startsWith("$") || name === "then") return undefined;
       return delegate(name[0]!.toUpperCase() + name.slice(1));
     },

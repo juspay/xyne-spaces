@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { Prisma, type ConversationArtifact } from "@prisma/client";
 import { prisma } from "../db.js";
-import { addGrant, currentPrincipal, isPerson } from "../acl/principal.js";
+import { addGrant, currentPrincipal, isPerson, peek } from "../acl/principal.js";
 import { participant } from "../acl/policies/conversation-artifact.js";
 import { orgIdForSpacesUser } from "./users-jit.js";
 import { createLogger } from "../logger.js";
@@ -326,12 +326,11 @@ export async function findArtifactsByRef(
   if (!isArtifactRefService(refService) || !refId) return [];
   const p = currentPrincipal();
   if (!isPerson(p) || !p.orgId) return [];
-  // Which conversations hold the ref, in the person's org only (raw SQL: outside the backstop);
-  // each one they take part in is opened for this request.
-  const held = await prisma.$queryRaw<Array<{ conversationId: string }>>(Prisma.sql`
-    SELECT DISTINCT "conversationId" FROM "conversation_artifacts"
-    WHERE "refService" = ${refService} AND "refId" = ${refId} AND "orgId" = ${p.orgId} AND "status" <> 'DELETED'
-    LIMIT 50`);
+  // Which conversations hold the ref, in the person's org only (a peek: other people's rows stay
+  // hidden); each one they take part in is opened for this request.
+  const where = { refService, refId, orgId: p.orgId, status: { not: "DELETED" } };
+  const held = await peek("ConversationArtifact", where, () =>
+    prisma.conversationArtifact.findMany({ where, select: { conversationId: true }, distinct: ["conversationId"], take: 50 }));
   for (const { conversationId } of held) {
     if (await participant(p, conversationId)) addGrant("ConversationArtifact", { conversationId, orgId: p.orgId }, { read: true });
   }

@@ -3,8 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 
 const queries = vi.hoisted(() => [] as string[]);
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
+// Every call on the client is one of the detection's SQL queries: keep its text.
 vi.mock("../db.js", () => ({
-  prisma: { $queryRaw: vi.fn(async (sql: { sql: string }) => { queries.push(sql.sql); return []; }) },
+  prisma: new Proxy({}, { get: () => async (sql: { sql: string }) => { queries.push(sql.sql); return []; } }),
 }));
 
 const { runAs } = await import("../acl/principal.js");
