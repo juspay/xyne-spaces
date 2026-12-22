@@ -1,4 +1,4 @@
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { db } from '@/database/client';
 import { BaseFlow } from '@/integrations/core/baseFlow';
 import type { IngestionOptions } from '@/integrations/core/types';
@@ -36,7 +36,7 @@ export class AppStoreReviewsFlow extends BaseFlow {
 
   async preprocess(
     _rawPayload: unknown,
-    source?: ExternalSource,
+    source?: DbExternalSource,
     options?: IngestionOptions,
   ): Promise<unknown[]> {
     if (!source) throw new Error('App Store source is required');
@@ -105,7 +105,7 @@ export class AppStoreReviewsFlow extends BaseFlow {
    * would permanently discard every review created shortly before connect that Apple publishes
    * shortly after it — the exact loss this margin exists to prevent.
    */
-  private computeCutoff(source: ExternalSource): Date {
+  private computeCutoff(source: DbExternalSource): Date {
     const cursor = source.lastSyncCursor ? Date.parse(source.lastSyncCursor) : Number.NaN;
     const base = Number.isFinite(cursor)
       ? cursor - APP_STORE_PUBLICATION_LAG_MARGIN_MS
@@ -114,7 +114,7 @@ export class AppStoreReviewsFlow extends BaseFlow {
   }
 
   /** Nothing older than this was ever in scope for the desk. */
-  private connectFloor(source: ExternalSource): Date {
+  private connectFloor(source: DbExternalSource): Date {
     return new Date(source.createdAt.getTime() - APP_STORE_PUBLICATION_LAG_MARGIN_MS);
   }
 
@@ -124,7 +124,7 @@ export class AppStoreReviewsFlow extends BaseFlow {
    * anyway (it is recoverable only right now) and report the observed lag.
    */
   private async dropAlreadySeenStragglers(
-    source: ExternalSource,
+    source: DbExternalSource,
     reviews: NormalizedAppStoreReview[],
     cutoff: Date,
   ): Promise<NormalizedAppStoreReview[]> {
@@ -166,13 +166,13 @@ export class AppStoreReviewsFlow extends BaseFlow {
    * Called with everything that failed to sync, including the empty case, so a review that starts
    * working again has its counter cleared rather than inching toward the cap across runs.
    */
-  async onIngestFailures(source: ExternalSource, failedExternalIds: string[]): Promise<void> {
+  async onIngestFailures(source: DbExternalSource, failedExternalIds: string[]): Promise<void> {
     const attempted = this.runOutcomes.get(source.id)?.attemptedExternalIds ?? [];
     await recordIngestOutcome(source.id, attempted, failedExternalIds);
   }
 
   /** Null means "leave the cursor where it is" — the only safe answer for an uncovered window. */
-  resolveNextCursor(source: ExternalSource, syncStartedAt: Date): string | null {
+  resolveNextCursor(source: DbExternalSource, syncStartedAt: Date): string | null {
     const outcome = this.runOutcomes.get(source.id);
     this.runOutcomes.delete(source.id);
     if (!outcome || outcome.truncated) return null;

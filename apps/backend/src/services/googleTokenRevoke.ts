@@ -1,14 +1,16 @@
+import type { UnreadableString } from '@xyne/spec';
 import { sendExternal } from '@/services/encryption/egress';
 
 /**
- * Revokes a Google OAuth token (refresh or access) through the egress gateway when it is on. The
- * token goes in the JSON body, never the URL (Google's revoke endpoint reads it there too); only
- * the status is read. Throws on a non-2xx answer, as the SDK's revokeToken did.
+ * Revokes a desk mailbox's Google OAuth token (refresh or access), held sealed: it goes in the JSON body
+ * (Google's revoke endpoint reads it there), opened only inside the seal. Only the status is read.
+ * Throws on a non-2xx answer.
  */
-export async function revokeGoogleToken(token: string): Promise<void> {
+export async function revokeGoogleToken(token: UnreadableString, workspaceId: string): Promise<void> {
   const response = await sendExternal({
     direct: { url: 'https://oauth2.googleapis.com/revoke', method: 'POST' },
     body: { token },
+    workspaceId,
     timeoutMs: 15_000,
     operation: 'google-oauth.revoke',
   });

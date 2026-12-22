@@ -1,4 +1,4 @@
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { BaseFlow } from '@/integrations/core/baseFlow';
 import type { IngestionOptions } from '@/integrations/core/types';
 import { getGooglePlayReviewLastModifiedAt, googlePlayClient } from './client';
@@ -7,7 +7,7 @@ import {
   GOOGLE_PLAY_SYNC_OVERLAP_MS,
 } from './constants';
 
-function getAutomaticSyncCutoff(source: ExternalSource, now: Date): number {
+function getAutomaticSyncCutoff(source: DbExternalSource, now: Date): number {
   let cutoff = now.getTime() - GOOGLE_PLAY_INITIAL_SYNC_LOOKBACK_MS;
   const cursor = source.lastSyncCursor ? Date.parse(source.lastSyncCursor) : Number.NaN;
   if (Number.isFinite(cursor)) cutoff = cursor - GOOGLE_PLAY_SYNC_OVERLAP_MS;
@@ -19,7 +19,7 @@ function getAutomaticSyncCutoff(source: ExternalSource, now: Date): number {
 export class GooglePlayReviewsFlow extends BaseFlow {
   async preprocess(
     _rawPayload: unknown,
-    source?: ExternalSource,
+    source?: DbExternalSource,
     options?: IngestionOptions,
   ): Promise<unknown[]> {
     if (!source) throw new Error('Google Play source is required');

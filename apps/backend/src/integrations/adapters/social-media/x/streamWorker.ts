@@ -15,7 +15,7 @@
  * start) is saved here while the stream is healthy, never past a gap still being repaired.
  */
 import crypto from 'node:crypto';
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { db } from '@/database/client';
 import { ingestExternalSource } from '@/bypassAcl/webhookIngestServices';
 import { acquireLeadership, releaseLock, renewLock, type LockHandle } from '@/utils/distributedLock';
@@ -432,7 +432,7 @@ export class XStreamSupervisor {
 }
 
 async function ingestXItem(sourceId: string, item: XInboundItem): Promise<void> {
-  const source = (await db.externalSource.findUnique({ where: { id: sourceId } })) as ExternalSource | null;
+  const source = (await db.externalSource.findUnique({ where: { id: sourceId } })) as DbExternalSource | null;
   if (!source?.isActive) return;
   await ingestExternalSource(source.workspaceId, xAdapter, source.name, item, source);
 }

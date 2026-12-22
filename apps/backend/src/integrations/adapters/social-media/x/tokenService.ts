@@ -1,4 +1,4 @@
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { db } from '@/database/client';
 import { decrypt, encrypt } from '@/services/encryptionService';
 import { acquireLock, releaseLock } from '@/utils/distributedLock';
@@ -73,7 +73,7 @@ export class XTokenService {
    * dead token. The refresh runs under a per-source lock that waits, and re-reads the row after
    * acquiring it so a caller that queued behind another refresh just uses the new token.
    */
-  async getAccessToken(source: Pick<ExternalSource, 'id' | 'credentials'>, opts: { force?: boolean } = {}): Promise<string> {
+  async getAccessToken(source: Pick<DbExternalSource, 'id' | 'credentials'>, opts: { force?: boolean } = {}): Promise<string> {
     const creds = parseXCredentials(source.credentials);
     if (!opts.force && creds.tokens.expiresAt - Date.now() > X_TOKEN_REFRESH_SKEW_MS) {
       return creds.tokens.accessToken;
@@ -119,7 +119,7 @@ export class XTokenService {
   }
 
   /** Runs `fn` with a user token; on a 401 forces one refresh and retries once. */
-  async withUserToken<T>(source: Pick<ExternalSource, 'id' | 'credentials'>, fn: (token: string) => Promise<T>): Promise<T> {
+  async withUserToken<T>(source: Pick<DbExternalSource, 'id' | 'credentials'>, fn: (token: string) => Promise<T>): Promise<T> {
     const token = await this.getAccessToken(source);
     try {
       return await fn(token);
@@ -158,7 +158,7 @@ export class XTokenService {
 export const xTokenService = new XTokenService();
 
 /** The source's XChat context, or null when XChat decryption is not enabled for it. */
-export function xchatAccountFor(source: Pick<ExternalSource, 'id' | 'credentials'>, tokens: XTokenService = xTokenService): XChatAccount | null {
+export function xchatAccountFor(source: Pick<DbExternalSource, 'id' | 'credentials'>, tokens: XTokenService = xTokenService): XChatAccount | null {
   const creds = parseXCredentials(source.credentials);
   if (!creds.xchat?.keys) return null;
   return {

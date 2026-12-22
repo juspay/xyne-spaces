@@ -14,7 +14,8 @@
  * appDeskInbound, not in the generic pipeline.
  */
 
-import { ExternalSource, Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { EmailType, ExternalEntityType, isDeskChannelType } from '@xyne/shared';
 import { BaseRefetch, RefetchOptions, RefetchResult } from '../../core/baseRefetch';
 import { resolveAppDeskInstalledAppId, scopeExternalMessageIdToSource } from '../../core/deskSources';
@@ -156,7 +157,7 @@ type ResumeCursorMap = Record<string, ExportResumeCursor>;
 const windowKey = (startDate: string, endDate: string): string => `${startDate}|${endDate}`;
 
 interface IngestContext {
-  source: ExternalSource;
+  source: DbExternalSource;
   channelId: string;
   recipientEmail: string;
   installedAppId: string;
@@ -166,7 +167,7 @@ interface IngestContext {
 }
 
 export class AppDeskRefetch extends BaseRefetch {
-  async refetch(source: ExternalSource, options?: RefetchOptions): Promise<RefetchResult> {
+  async refetch(source: DbExternalSource, options?: RefetchOptions): Promise<RefetchResult> {
     if (!options?.startDate || !options?.endDate) {
       throw new AppDeskExportError(
         `${TAG} startDate and endDate are required — manual refetch is range-only`,
@@ -657,7 +658,7 @@ export class AppDeskRefetch extends BaseRefetch {
 
   /** Honor a parked cursor only when it belongs to the exact window being fetched. */
   private readResumeCursor(
-    source: ExternalSource,
+    source: DbExternalSource,
     startDate: string,
     endDate: string,
     expectedMode: 'cursor' | 'offset',

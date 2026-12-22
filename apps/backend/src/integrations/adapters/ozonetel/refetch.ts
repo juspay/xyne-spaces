@@ -1,4 +1,4 @@
-import { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { db } from '@/database/client';
 import type { OzonetelCredentials } from '@/services/ozonetel/ozonetelProvider';
 import { ozonetelService } from '@/services/ozonetel/ozonetelService';
@@ -93,7 +93,7 @@ function callIdOf(body: Record<string, unknown>): string {
 
 /** Ingests only calls we have no record of; calls that already arrived live are left untouched. */
 async function pullCalls(
-  source: ExternalSource,
+  source: DbExternalSource,
   credentials: OzonetelCredentials,
   windows: CdrWindow[],
   keep?: (body: Record<string, unknown>) => boolean,
@@ -167,7 +167,7 @@ async function pullCalls(
 }
 
 export class OzonetelRefetch extends BaseRefetch {
-  async refetch(source: ExternalSource, options?: RefetchOptions): Promise<RefetchResult> {
+  async refetch(source: DbExternalSource, options?: RefetchOptions): Promise<RefetchResult> {
     if (!options?.startDate || !options?.endDate) {
       throw new Error(`${TAG} startDate and endDate are required`);
     }

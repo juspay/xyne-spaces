@@ -1,3 +1,5 @@
+import type { SubjectPriority, UnreadableString } from '@xyne/spec';
+
 /** Google Pub/Sub push notification envelope */
 export interface GooglePubSubMessage {
   message: {
@@ -14,71 +16,37 @@ export interface GooglePubSubData {
   historyId: string;
 }
 
-/** Gmail API message resource (format: full) */
-export interface GmailMessageData {
-  id: string;
-  threadId: string;
-  labelIds?: string[];
-  snippet?: string;
-  historyId?: string;
-  internalDate?: string;
-  payload?: GmailPayload;
-  sizeEstimate?: number;
-}
-
-export interface GmailPayload {
-  partId?: string;
-  mimeType?: string;
-  filename?: string;
-  headers?: GmailHeader[];
-  body?: GmailBody;
-  parts?: GmailPayload[];
-}
-
-export interface GmailHeader {
-  name: string;
-  value: string;
-}
-
-export interface GmailBody {
-  attachmentId?: string;
-  size?: number;
-  data?: string;
-}
-
-export interface GmailAttachment {
-  attachmentId?: string;
-  /** Pre-decoded bytes when Gmail inlined the part on `body.data`. */
-  data?: Buffer;
-  filename: string;
-  mimeType: string;
-  size: number;
-  /**
-   * MIME `Content-ID` header (without angle brackets) for inline images
-   * referenced from the HTML body via `cid:<contentId>`. The renderer
-   * rewrites those `cid:` URLs to authenticated blob URLs.
-   */
-  contentId?: string;
-}
-
-/** Structured email data extracted from GmailMessageData */
-export interface ParsedEmailData {
+/**
+ * A Gmail message as the desk ingests it, sealed (readSealedEmail): its texts as sealed values built by
+ * compose `gmailMessageText`, everything the pipeline decides on as facts (fact `gmailMessage`). The
+ * backend never holds the subject, body or sender name as text.
+ */
+export interface SealedParsedEmail {
   messageId: string;
   threadId: string;
-  subject?: string;
-  from?: string;
-  to?: string[];
-  cc?: string[];
-  bcc?: string[];
-  replyTo?: string[];
-  date?: string;
-  body?: string;
-  htmlBody?: string;
-  textBody?: string;
-  attachments?: GmailAttachment[];
-  rfcMessageId?: string;
-  inReplyTo?: string;
-  references?: string[];
+  /** Null when the message has no subject. */
+  subject: UnreadableString | null;
+  /** The subject without reply / forward prefixes, for a new ticket's title; null without a subject. */
+  ticketTitle: UnreadableString | null;
+  /** The cleaned body the desk stores (HTML, else text). */
+  body: UnreadableString;
+  /** The From display name, else its address, else 'Unknown'. */
+  senderName: UnreadableString;
+  /** Addresses only (their display names stay sealed). */
+  from: string | null;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  replyTo: string[];
+  /** ISO 8601, or null when the Date header does not parse. */
+  date: string | null;
+  rfcMessageId: string | null;
+  inReplyTo: string | null;
+  references: string[];
+  subjectPriority: SubjectPriority;
+  /** Google Meet links in the stored body. */
+  meetLinks: string[];
+  attachmentCount: number;
 }
 
 /** OAuth credentials stored encrypted in ExternalSource.credentials */

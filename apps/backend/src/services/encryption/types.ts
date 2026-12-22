@@ -1,5 +1,5 @@
 import type { EncryptedTableConfig } from '@xyne/shared';
-import type { DerivedFacts, FieldFacts } from '@xyne/spec';
+import type { DerivedFacts, FieldFacts, ExtractorParams } from '@xyne/spec';
 import type { ProcessingResult } from '@/services/fileProcessor/types';
 import type { CanvasBlob } from '@xyne/shared/crypto/canvasBlob';
 
@@ -219,7 +219,8 @@ export type SealEventTarget =
       type: 'request';
       url: string;
       method?: string;
-      headers?: Record<string, string>;
+      /** `Authorization` may be parts (stored values: a sealed token among them), opened inside the seal. */
+      headers?: Record<string, string | readonly string[]>;
       timeoutSecs?: number;
       /** The answer comes back as one encrypted string, even when it is JSON. */
       replyAsText?: boolean;
@@ -423,8 +424,17 @@ export type SealFileChunksInput = TransitCaller & {
   sourceHeader?: string;
   /** Plaintext bytes per chunk, for the first call of a plaintext file. */
   chunkSize?: number;
-  chunks: FileChunk[];
-};
+} & (
+  | { chunks: FileChunk[]; sourceValue?: never }
+  | {
+      /**
+       * A whole file as one sealed workspace value (base64 / base64url text, door 4), opened only by the
+       * encryption service and cut into `chunkSize` chunks: an inline image of a desk email.
+       */
+      sourceValue: string;
+      chunks?: never;
+    }
+);
 
 export type OpenFileChunksInput = TransitCaller & {
   workspaceId: string;
@@ -509,6 +519,8 @@ export type TransformRequestInput<T> = TransitCaller & {
   mutator?: string;
   /** `{ <field>: [<fact names>] }` from the contract's sourceToDerived. */
   contractDerived?: Record<string, string[]>;
+  /** Public inputs a fact needs besides the text, by fact name (verifiedIdToken's keys, audience and issuers). */
+  extractorParams?: ExtractorParams;
   /** Owner of the row the request writes: the workspace whose DEK its fields go under. */
   entityId?: string;
   entityType?: string;
@@ -635,8 +647,6 @@ export interface EncryptionProvider {
   encryptBatch(items: EncryptBatchItem[]): Promise<string[]>;
   // Disabled 2026-12-17: the backend no longer decrypts (no callers; enc-rust's batch-decrypt route is disabled too).
   // decryptBatch(values: string[]): Promise<string[]>;
-  /** Decrypt the transit ciphertext in `body`, which the client of `caller` encrypted. */
-  decryptRequest<T>(body: T, caller: TransitCaller): Promise<T>;
   initializeOrg(orgId: string): Promise<void>;
   provisionEntity(input: ProvisionEntityInput): Promise<void>;
   backfillEntities(items: ProvisionEntityInput[]): Promise<ProvisionEntityResult[]>;
@@ -700,7 +710,7 @@ export interface EncryptionProvider {
    */
   sealEvent(input: SealEventInput): Promise<{ sealed: string }>;
   /**
-   * Rule-driven counterpart of decryptRequest. Transit-encrypted fields the rule marks
+   * Transit-encrypted fields the rule marks
    * `client: true` come back as workspace-DEK ciphertext (`transform: MASTER_DEK`, ready to
    * store as-is) or plaintext (`transform: NONE`); everything else is returned as sent, so
    * the backend never holds the plaintext of a MASTER_DEK field. `derived` carries the

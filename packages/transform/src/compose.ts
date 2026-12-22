@@ -6,6 +6,7 @@
  */
 import { buildTelephonyCallBody, deskEmailTagContext, replyQuoteHtml, stripReplyPrefix, telephonyCallSummary } from './utils/deskEmail.js';
 import { addReplyToData, buildInitialMessageMd, parseInitialMessageMd, parseRepliesMd, serializeParentMessageMd, serializeRepliesMd, serializeSubTicketsMd, serializeTicketMd, type ConversationAnchorType, type TicketCardSummary } from './utils/activityMetadataParser.js';
+import { gmailMessageText, parseGmailMessage } from './utils/gmailMessage.js';
 import { renderCallInvitationHtml } from './utils/callInvitation.js';
 import { buildForwardedMessageContent, createForwardedMessageXml, parseForwardedMessageXml } from './utils/forwardedMessage.js';
 import { parseLinkPreviewMd, serializeLinkPreviewMd, serializeMessagePreviewMd, type MessagePreviewData } from './utils/linkPreviewParser.js';
@@ -166,6 +167,17 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     const md = serializeSubTicketsMd(total, items as unknown as TicketCardSummary[]);
     if (md === null) throw new Error('subTicketsMd: no sub-tickets');
     return md;
+  },
+  gmailMessageText: ({ message, part, index }) => gmailMessageText(parseGmailMessage(message as unknown as string), part, index),
+  jsonMerge: ({ json, patch }) => {
+    let base: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = json === null ? null : JSON.parse(json as unknown as string);
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) base = parsed as Record<string, unknown>;
+    } catch {
+      // not JSON: counts as {}
+    }
+    return JSON.stringify({ ...base, ...patch });
   },
   jsonText: ({ json, key }) => {
     const texts = JSON.parse(json) as Record<string, unknown>;
