@@ -50,7 +50,7 @@ import { Tooltip } from '../../ui/Tooltip/Tooltip';
 import { useAuthContextValues } from '../../../hooks/useAuth';
 import Avatar from '../../ui/Avatar/Avatar';
 import ChannelIcon from '../ChannelIcon/ChannelIcon';
-import Badge from '../../ui/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import { DisplaySearchResult } from '../../../types/search';
 import {
   TabType,
@@ -322,11 +322,7 @@ export const ChannelCommandItem = ({
           <CheckTickSingle size={10} />
         </span>
       ) : (
-        unreadCount > 0 && (
-          <Badge variant='success' className='font-mono shrink-0 text-xs px-1.5 py-0'>
-            {unreadCount}
-          </Badge>
-        )
+        unreadCount > 0 && <Badge className='shrink-0'>{unreadCount}</Badge>
       )}
     </Command.Item>
   );

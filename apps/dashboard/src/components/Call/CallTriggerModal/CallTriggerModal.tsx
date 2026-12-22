@@ -9,7 +9,7 @@ import { ChannelScopeType } from '@xyne/shared';
 import { CallTrigger } from '../CallTrigger/CallTrigger';
 import { useSelector } from '@xstate/react';
 import { roomActor } from '../../../machines/roomMachine';
-import { Badge } from '../../ui/Badge/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import { useCallActions } from '../../../hooks/useCallActions';
 import { CallConfirmationModal } from '../CallConfirmationModal';
 import { useCallConfirmation } from '../../../hooks/useCallConfirmation';
@@ -151,9 +151,7 @@ export const CallTriggerModal: React.FC<CallTriggerModalProps> = ({
           !usesCustomTriggerStyle && (isMobile ? 'text-foreground' : 'text-background'),
         )}
       />
-      {!isMobile && hasActiveCalls && (
-        <Badge className='bg-background text-primary'>{validActiveCalls.length}</Badge>
-      )}
+      {!isMobile && hasActiveCalls && <Badge variant='secondary'>{validActiveCalls.length}</Badge>}
       {!isMobile && <div className='h-4 w-px bg-muted-foreground/50' />}
       {!isMobile && (
         <ChevronDown

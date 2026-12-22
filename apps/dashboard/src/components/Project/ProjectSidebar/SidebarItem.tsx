@@ -1,7 +1,7 @@
 import { ReactElement, ReactNode } from 'react';
 import { ChevronRight } from '@xyne/icons';
 import { cn } from '../../../utils/classNames';
-import Badge from '../../ui/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 
 interface SidebarItemProps {
   // Required props
@@ -105,11 +105,7 @@ const SidebarItem = ({
       </span>
 
       {/* Badge */}
-      {badge && (
-        <Badge className='order-last font-mono h-[18px] bg-sidebar-primary border border-sidebar-accent-ring px-1.5 text-sidebar-primary-foreground'>
-          {badge}
-        </Badge>
-      )}
+      {badge && <Badge className='order-last'>{badge}</Badge>}
     </button>
   );
 };

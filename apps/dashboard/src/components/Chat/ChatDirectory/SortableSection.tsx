@@ -22,7 +22,7 @@ import {
   DropdownMenuTrigger,
 } from '../../ui/dropdown-menu';
 import { cn } from '../../../utils/classNames';
-import Badge from '../../ui/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import { Button } from '@/components/ui/Button';
 import SortableChannelItem from './SortableChannelItem';
 import SectionSettingsMenu, { MENU_ROW } from './SectionSettingsMenu';
@@ -113,7 +113,7 @@ const SortableSection = ({
           </button>
         </Accordion.Trigger>
         {sectionUnreadCount > 0 && (
-          <Badge className='order-last mr-0.5 hidden group-data-[state=closed]/item:inline-flex font-mono h-[18px] shrink-0 bg-sidebar-primary border border-sidebar-accent-ring px-1.5 text-sidebar-primary-foreground'>
+          <Badge className='order-last mr-0.5 hidden group-data-[state=closed]/item:inline-flex shrink-0'>
             {sectionUnreadCount > 9 ? '9+' : sectionUnreadCount}
           </Badge>
         )}

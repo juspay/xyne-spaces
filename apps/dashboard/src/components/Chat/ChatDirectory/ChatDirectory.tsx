@@ -63,7 +63,7 @@ import SectionOrganizerDialog, {
 } from './SectionOrganizerDialog';
 import ManageSectionChannelsDialog from './ManageSectionChannelsDialog';
 import { AddPeopleForm } from '../AddPeopleForm/AddPeopleForm';
-import Badge from '../../ui/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import Avatar from '../../ui/Avatar/Avatar';
 import Dialog, { cn } from '../../ui/Dialog';
 
@@ -1320,12 +1320,7 @@ const ChatDirectory = ({
                       )}
                       {badgeCount > 0 && (
                         <span className='size-5 flex items-center justify-center shrink-0'>
-                          <Badge
-                            variant='success'
-                            className='text-xs h-[18px] px-[6px] py-px bg-sidebar-primary border border-sidebar-accent-ring text-sidebar-primary-foreground'
-                          >
-                            {badgeCount > 10 ? '10+' : badgeCount}
-                          </Badge>
+                          <Badge>{badgeCount > 10 ? '10+' : badgeCount}</Badge>
                         </span>
                       )}
                     </button>
@@ -1405,7 +1400,7 @@ const ChatDirectory = ({
                           </button>
                         </Accordion.Trigger>
                         {starredUnreadCount > 0 && (
-                          <Badge className='order-last hidden group-data-[state=closed]:inline-flex font-mono h-[18px] shrink-0 bg-sidebar-primary border border-sidebar-accent-ring px-1.5 text-sidebar-primary-foreground'>
+                          <Badge className='order-last hidden group-data-[state=closed]:inline-flex shrink-0'>
                             {starredUnreadCount > 9 ? '9+' : starredUnreadCount}
                           </Badge>
                         )}
@@ -1524,7 +1519,7 @@ const ChatDirectory = ({
                       </button>
                     </Accordion.Trigger>
                     {defaultUnreadCount > 0 && (
-                      <Badge className='order-last hidden group-data-[state=closed]:inline-flex font-mono h-[18px] shrink-0 bg-sidebar-primary border border-sidebar-accent-ring px-1.5 text-sidebar-primary-foreground'>
+                      <Badge className='order-last hidden group-data-[state=closed]:inline-flex shrink-0'>
                         {defaultUnreadCount > 9 ? '9+' : defaultUnreadCount}
                       </Badge>
                     )}
@@ -1661,7 +1656,7 @@ const ChatDirectory = ({
                       </button>
                     </Accordion.Trigger>
                     {dmUnreadCount > 0 && (
-                      <Badge className='order-last hidden group-data-[state=closed]:inline-flex font-mono h-[18px] shrink-0 bg-sidebar-primary border border-sidebar-accent-ring px-1.5 text-sidebar-primary-foreground'>
+                      <Badge className='order-last hidden group-data-[state=closed]:inline-flex shrink-0'>
                         {dmUnreadCount > 9 ? '9+' : dmUnreadCount}
                       </Badge>
                     )}

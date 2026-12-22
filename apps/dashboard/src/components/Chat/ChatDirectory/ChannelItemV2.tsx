@@ -25,7 +25,7 @@ import { useChannelDisplayName } from '../../../hooks/useChannelDisplayName';
 import ChatLock from '../../icons/ChatLock';
 import { useChannelHasActiveCall } from '../../../hooks/useCalls';
 import { useGetChannelUserStatus } from '../../../hooks/useChannels';
-import Badge from '../../ui/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import Avatar from '../../ui/Avatar/Avatar';
 import Tooltip from '../../ui/Tooltip';
 
@@ -242,9 +242,7 @@ const ChannelItemV2 = memo(
             </Tooltip>
           )}
           {unreadCount > 0 && !isActive && (
-            <Badge className='order-last font-mono h-[18px] bg-sidebar-primary border border-sidebar-accent-ring px-1.5 text-sidebar-primary-foreground'>
-              {unreadCount > 9 ? '9+' : unreadCount}
-            </Badge>
+            <Badge className='order-last'>{unreadCount > 9 ? '9+' : unreadCount}</Badge>
           )}
           {showSectionMenu && (
             <DropdownMenu open={sectionMenuOpen} onOpenChange={setSectionMenuOpen}>
