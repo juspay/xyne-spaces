@@ -1,47 +1,49 @@
 /**
- * MCP connectors (McpServer), by type: the built-ins, and an org's own custom connectors. Another
- * org's custom connector is not found.
+ * MCP connectors: the built-in ones, and the custom ones an org adds for itself.
  *
- *   visible     a connector the person's org can see (lib/connector-visibility.ts isVisibleInOrg)
- *   custom      a custom connector of the person's org
- *   customOwn   one they wrote
- *   customEdit  one they wrote, or any of the org's for an org admin
+ *   guard({ who: ["user"], params: { type: connector.visible } })
+ *   → visible(p, "github")   may this person's org see this connector?
+ *
+ * Another org's custom connector looks the same as one that doesn't exist. Seeing a connector doesn't
+ * mean it may be used: that also needs it switched on and approved (lib/connector-visibility.ts).
  */
 import { prisma } from "../../db.js";
 import { connectorAccessSelect, isVisibleInOrg } from "../../lib/connector-visibility.js";
 import { isOrgAdmin } from "../../middleware/agent-acl.js";
 import { isPersonInOrg, isSelf, type Principal } from "../principal.js";
 
+/** May `p` see this connector, by type? A built-in, or a custom one of their org. */
 export async function visible(p: Principal, type: string): Promise<boolean> {
   if (!isPersonInOrg(p)) return false;
   const server = await prisma.mcpServer.findUnique({ where: { type }, select: connectorAccessSelect });
   return !!server && isVisibleInOrg(server, p.orgId);
 }
 
-/** By McpServer id. */
+/** The same, by the connector's id. */
 export async function visibleById(p: Principal, id: string): Promise<boolean> {
   if (!isPersonInOrg(p)) return false;
   const server = await prisma.mcpServer.findUnique({ where: { id }, select: connectorAccessSelect });
   return !!server && isVisibleInOrg(server, p.orgId);
 }
 
+/** The custom connector, if it's their org's; else null. */
 async function customOf(p: Principal, id: string) {
   if (!isPersonInOrg(p)) return null;
   return prisma.customConnector.findFirst({ where: { mcpServerId: id, orgId: p.orgId }, select: { ownerUserId: true } });
 }
 
-/** A custom connector of the person's org, by McpServer id (an admin reviews it). */
+/** Is this a custom connector of their org? Anyone in the org passes, so an admin route adds org.admin. */
 export async function custom(p: Principal, id: string): Promise<boolean> {
   return !!(await customOf(p, id));
 }
 
-/** A custom connector of the person's org that they wrote. */
+/** Did they add this custom connector? */
 export async function customOwn(p: Principal, id: string): Promise<boolean> {
   const row = await customOf(p, id);
   return !!row && isSelf(p, row.ownerUserId);
 }
 
-/** A custom connector of the person's org that they wrote, or any of the org's for an org admin. */
+/** May `p` change this custom connector? Whoever added it, or an org admin. */
 export async function customEdit(p: Principal, id: string): Promise<boolean> {
   const row = await customOf(p, id);
   if (!row || !isPersonInOrg(p)) return false;

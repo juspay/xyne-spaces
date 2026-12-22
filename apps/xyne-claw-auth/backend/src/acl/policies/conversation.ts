@@ -1,33 +1,33 @@
 /**
- * Conversations. The owner is whoever wrote to the id first, or the run that minted it (the
- * Conversation row, which also keeps the conversation's kind); every later write must come from
- * that owner, or, for a Spaces thread, from a member Spaces says may access it. A claimed id's
- * kind is its row's; an unclaimed one's is read from the id's form (lib/conversation-kind.ts),
- * and only ids a client mints may be claimed by naming them:
+ * Who may read or write a conversation. A route names the rule and the guard calls it:
  *
- *   direct      a chat (`chat-<uuid>`; a new one in any other form is refused): claimed by its first
- *               writer, then its owner's
- *   thread      a Spaces thread: a member Spaces says "ok" for (any of the person's ids), who
- *               claims it if nobody has. Denied for every id refuses, the owner too. While Spaces
- *               can't answer, only the thread's owner keeps reading and writing; nothing is claimed.
- *   a2a         a delegation's: claimed by the run that names it first
- *   scheduled   a job's run: claimed for the job's owner when the scheduler starts it
- *               (claimAtCreation); a person reads and writes it only as that owner
- *   app         an artifact app's: claimed for the person running the app when the run starts
- *               (claimAtCreation); its owner reads it, only the app's runs write it
- *   automation, agent
- *               runs' own conversations: no person reads or writes them
+ *   guard({ who: ["user"], body: { conversationId: conversation.write } })
+ *   → write(p, "chat-6f1c…")   may this person write in this chat?
  *
- * A conversation an agent's own run holds (owner "agent") is that agent's: its row names the
- * agent, and only that agent's runs hold it.
- *   other       an id of no known kind and not a Spaces thread's: nobody claims, reads or writes it
+ * Each conversation has one owner, in its Conversation row: whoever wrote to the id first, or the
+ * person or agent whose run the server started it for. The row also keeps the kind; an id with no
+ * row yet has the kind its form says (lib/conversation-kind.ts).
  *
- * A run writes a thread as above, and any other conversation its person owns. read() is the
- * owner, or for a thread the same rule as write, and never claims. write() passes with the claim
- * to make (acl/guard.ts): the guard makes it once every check passed; a handler's own call makes
- * it with settle().
+ *   kind          example          who may use it
+ *   direct        chat-<uuid>      its owner. A new one belongs to its first writer
+ *   thread        a Spaces id      whoever Spaces says is a member. While Spaces can't answer, only
+ *                                  the owner; when it says no, not even the owner
+ *   app           app_…            its owner reads it; only the app's runs write it
+ *   scheduled     scheduled_…      the job's owner
+ *   a2a           a2a_…            runs only: the run that names it first owns it
+ *   automation    automation-…     no person
+ *   agent         agent-…          no person
+ *   other         anything else    nobody
  *
- * Ids may carry a branch suffix (`<id>__branch__<msg>`); the base id is the conversation.
+ * A run follows the thread rule for a thread, and otherwise needs the conversation to be its
+ * person's. A conversation an agent's own run holds (owner "agent") is that one agent's: the row
+ * names the agent, and no other agent's run holds it.
+ *
+ * write() may answer "allowed, and make them the owner" (a claim). It doesn't write the row itself:
+ * the guard does, once every check on the request passed. Code calling write() without a guard must
+ * wrap it in settle(), or the conversation is left with no owner. read() never claims.
+ *
+ * An id may end in `__branch__<msg>` (a branch of the chat); the part before it is the conversation.
  */
 import { prisma } from "../../db.js";
 import { baseConversationId, checkConversationAccess } from "../../lib/conversation-access.js";
@@ -36,12 +36,16 @@ import type { Claim, Verdict } from "../guard.js";
 import { isAgentRunUser } from "../../lib/agent-owned-run.js";
 import { isPersonInOrg, type PersonInOrg, type Principal } from "../principal.js";
 
-/** Runs' own conversations no person reads. */
+/** Kinds no person may read. */
 const RUNS_READ: ReadonlySet<ConversationKind> = new Set(["automation", "agent", "a2a"]);
-/** Runs' own conversations no person writes: those, and an app's (only its runs write it). */
+/** Kinds no person may write: the same, and an app's, which its owner may still read. */
 const RUNS_WRITE: ReadonlySet<ConversationKind> = new Set([...RUNS_READ, "app"]);
 
-/** Kinds an unclaimed id may have: the ones a client mints. Any other unclaimed id is "other". */
+/**
+ * Kinds an id with no row may have: the ones whose first caller names the id. Any other id with no
+ * row counts as "other" and is refused: a scheduled job's or an app's gets its row from the server,
+ * before its run starts (claimAtCreation).
+ */
 const CLIENT_MINTED: ReadonlySet<ConversationKind> = new Set(["direct", "thread", "a2a"]);
 
 interface Row {
@@ -62,20 +66,24 @@ export interface Owner {
   agentSlug?: string | undefined;
 }
 
+/** The caller as an owner, to compare with a row or to write one. */
 export function ownerOf(p: PersonInOrg): Owner {
   return { userId: p.userId, ids: p.ids, orgId: p.orgId, agentSlug: p.kind === "run" ? p.agentSlug : undefined };
 }
 
+/** The conversation's owner row, or null when nobody owns it yet. */
 function rowOf(id: string): Promise<Row | null> {
   return prisma.conversation.findUnique({ where: { id }, select: { orgId: true, ownerUserId: true, kind: true, agentSlug: true } });
 }
 
+/** The kind: the row's, or for an id with no row, the one its form says. */
 function kindOf(id: string, row: Row | null): ConversationKind {
   if (row) return row.kind as ConversationKind;
   const kind = conversationKind(id);
   return CLIENT_MINTED.has(kind) ? kind : "other";
 }
 
+/** Is this row `o`'s? Same org and one of their ids; an agent's own row also needs the same agent. */
 function held(row: Row | null, o: Owner): boolean {
   if (!row || row.orgId !== o.orgId || !o.ids.includes(row.ownerUserId)) return false;
   return !isAgentRunUser(row.ownerUserId) || (!!o.agentSlug && row.agentSlug === o.agentSlug);
@@ -106,7 +114,7 @@ async function insert(o: Owner, id: string, kind: ConversationKind): Promise<voi
   });
 }
 
-/** A member's claim on an unclaimed thread: written if still nobody has; whoever holds it, the member may write. */
+/** Record a member as the owner of a thread nobody owns. Losing the race is fine: they are still a member, so they may write. */
 function memberClaim(p: PersonInOrg, id: string): Claim {
   return {
     possible: async () => true,
@@ -117,7 +125,7 @@ function memberClaim(p: PersonInOrg, id: string): Claim {
   };
 }
 
-/** Claim the id if nobody has, then be its owner (whoever lost the race isn't). */
+/** Make the caller the owner of an id nobody owns. If someone else got there first, make() is false and the request is refused. */
 function ownerClaim(p: PersonInOrg, id: string, kind: ConversationKind): Claim {
   const o = ownerOf(p);
   return {
@@ -132,6 +140,10 @@ function ownerClaim(p: PersonInOrg, id: string, kind: ConversationKind): Claim {
   };
 }
 
+/**
+ * May `p` write in this conversation? true, false, or "yes, and make them its owner" (a claim).
+ * A new chat gets the claim; the owner's next message gets true; anyone else gets false.
+ */
 export async function write(p: Principal, rawId: string): Promise<Verdict> {
   const id = baseConversationId(rawId);
   if (!id || !isPersonInOrg(p)) return false;
@@ -139,19 +151,24 @@ export async function write(p: Principal, rawId: string): Promise<Verdict> {
   const kind = kindOf(id, row);
   if (kind === "other") return false;
   const owner = held(row, ownerOf(p));
+  // A Spaces thread: Spaces decides, by membership. The owner row counts only while it can't answer.
   if (kind === "thread") {
     const verdict = await spacesVerdict(p, id);
     if (verdict === "member") return row ? true : { ok: true, claim: memberClaim(p, id) };
     return verdict === "unanswered" && owner;
   }
+  // A run's own conversation: no person writes in it.
   if (p.kind === "user" && RUNS_WRITE.has(kind)) return false;
   if (owner) return true;
-  // Someone else's. Unclaimed: a person claims their own chat; a run, a delegation's conversation.
+  // A row here is someone else's. With no row, a person may only start a chat, and a run only an a2a.
   if (row || kind !== (p.kind === "user" ? "direct" : "a2a")) return false;
+  // A new chat's id must be `chat-` and a real UUID, so nobody can take a guessable one (`chat-1`).
   if (kind === "direct" && !isNewChatId(id)) return false;
+  // Nobody's yet: allowed, and the guard makes them the owner.
   return { ok: true, claim: ownerClaim(p, id, kind) };
 }
 
+/** May `p` read this conversation? The owner, or for a thread the same rule as write(). Never claims. */
 export async function read(p: Principal, rawId: string): Promise<boolean> {
   const id = baseConversationId(rawId);
   if (!id || !isPersonInOrg(p)) return false;
@@ -166,10 +183,9 @@ export async function read(p: Principal, rawId: string): Promise<boolean> {
 }
 
 /**
- * A conversation a server-side minter starts (a scheduled job's run, an artifact app's run, a
- * minted chat id): claimed for its owner with its kind, which must be the id's form. False when
- * someone else holds it (checked against all of the owner's ids): nothing may run or be written
- * under it.
+ * For a conversation the server starts itself (a scheduled job's run, an app's run, a chat id it
+ * made): writes the owner row before anything runs. The kind must match the id's form. False when
+ * someone else already owns the id: then nothing may run or be written under it.
  */
 export async function claimAtCreation(c: Owner & { id: string; kind: ConversationKind }): Promise<boolean> {
   if (conversationKind(c.id) !== c.kind) throw new Error(`not a ${c.kind} conversation: ${c.id}`);

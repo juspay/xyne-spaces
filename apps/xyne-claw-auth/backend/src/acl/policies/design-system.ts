@@ -1,19 +1,20 @@
 /**
- * Org design systems, by id in the principal's own org. Reads are org-wide (every agent in the
- * org may be pointed at any of them); changing one is for its creator or an agent admin.
+ * An org's design systems, by id.
  *
- *   see    a design system of the person's org
- *   edit   one they created, or any of the org's for an agent admin
+ *   guard({ who: ["user"], params: { id: designSystem.edit } })
+ *   → edit(p, "ds-1")   may this person change this design system?
  */
 import { designSystemRepository } from "../../repositories/index.js";
 import { isPersonInOrg, type Principal } from "../principal.js";
 import { agentAdmin } from "./org.js";
 
+/** May `p` see it? Anyone in its org, since any agent of the org may use it. */
 export async function see(p: Principal, id: string): Promise<boolean> {
   if (!isPersonInOrg(p)) return false;
   return !!(await designSystemRepository.findById(id, p.orgId));
 }
 
+/** May `p` change it? Whoever created it, or an agent admin. */
 export async function edit(p: Principal, id: string): Promise<boolean> {
   if (!isPersonInOrg(p)) return false;
   const row = await designSystemRepository.findById(id, p.orgId);

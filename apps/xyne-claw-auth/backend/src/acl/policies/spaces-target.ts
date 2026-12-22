@@ -1,16 +1,15 @@
 /**
- * Where an agent's bot may deliver for a person (a scheduled job's result, a shared run): Spaces
- * decides who is in a channel, claw-auth only asks it. A target that can't be checked is refused.
+ * Where an agent may post for someone: the channel, thread and workspace a job or shared run goes to.
  *
- *   channel        a person: a Spaces channel both they and the delivering agent's bot are in, as
- *                  Spaces answers it to that bot (GET /api/channels/claw with memberUserId). A run:
- *                  its own run's channel (its row's: a Spaces channel, a WhatsApp chat, a Slack
- *                  channel), where it already is; another channel as for its person, in the
- *                  workspace recorded when it started (none without one, nor for an agent's run).
- *   conversation   a run: its own run's conversation; a person: acl/policies/conversation.ts write
- *   workspace      a person: a Spaces workspace they are in: the one Spaces verified for this
- *                  request, or one they have an active Spaces identity in, in their org. A run:
- *                  only the workspace recorded when it started (its token's), none without one
+ *   guard({ …, body: { channelId: channel, conversationId: conversation, workspaceId: workspace } })
+ *   → channel(p, "channel-1", req)   may the agent post here for this person?
+ *
+ *   rule           a person passes if                          a run passes if
+ *   channel        both they and the agent's bot are in it     it's the run's own, or its person passes
+ *   conversation   conversation.write lets them                it's the run's own, or conversation.write
+ *   workspace      they are in it                              it's the one it started in
+ *
+ * Spaces knows who is in a channel, so this asks Spaces. If it can't get an answer, it refuses.
  */
 import type { Request } from "express";
 import { listChannels } from "xyne-claw-shared/mcp/spaces-api/channels";
@@ -27,7 +26,7 @@ import { jobOf } from "./scheduled-job.js";
 
 const log = createLogger("acl");
 
-/** The run's own AgentRun row, read once per request (a guard may check its channel and conversation). */
+/** The calling run's own row, for its channel and conversation. Read once per request. */
 function ownRun(p: PersonInOrg & { kind: "run" }) {
   return memoized(`ownRun:${p.sessionId}`, () => prisma.agentRun.findFirst({
     where: { sessionId: p.sessionId, orgId: p.orgId, userId: { in: [...p.ids] } },
@@ -35,7 +34,10 @@ function ownRun(p: PersonInOrg & { kind: "run" }) {
   }));
 }
 
-/** The person's Spaces id and workspace to ask about a channel: a run's, in its recorded workspace. */
+/**
+ * Who to ask Spaces about, and in which workspace. A person: their signed-in Spaces user. A run: its
+ * person, in the workspace it started in. Null when a run has no workspace or no person behind it.
+ */
 async function spacesMember(p: PersonInOrg, req: Request): Promise<{ spacesUserId: string; workspaceId: string | undefined } | null> {
   if (p.kind === "user") {
     const spacesUserId = req.headers["x-spaces-user-id"];
@@ -49,8 +51,10 @@ async function spacesMember(p: PersonInOrg, req: Request): Promise<{ spacesUserI
   return identity ? { spacesUserId: identity.surfaceUserId, workspaceId: p.workspaceId } : null;
 }
 
+/** May the agent post in this channel for `p`? */
 export async function channel(p: Principal, channelId: string, req: Request): Promise<boolean> {
   if (!isPersonInOrg(p)) return false;
+  // A run may always post where it already is (a Spaces channel, a WhatsApp chat, a Slack channel).
   if (p.kind === "run" && (await ownRun(p))?.channelId === channelId) return true;
   const member = await spacesMember(p, req);
   if (!member) return false;
@@ -69,7 +73,10 @@ export async function channel(p: Principal, channelId: string, req: Request): Pr
   }
 }
 
-/** The agent whose bot would post: an edited job's or a shared run's own; a new job's slug. */
+/**
+ * The agent whose bot would post: the one of the job or run in the URL, or else the one named in the
+ * body (a new job).
+ */
 async function deliveringAgent(req: Request): Promise<string | undefined> {
   const { id, sessionId } = req.params as { id?: string; sessionId?: string };
   if (id) return (await jobOf(id))?.agentSlug;
@@ -78,14 +85,17 @@ async function deliveringAgent(req: Request): Promise<string | undefined> {
   return typeof slug === "string" && slug ? slug : undefined;
 }
 
+/** May the agent post in this conversation for `p`? */
 export async function conversation(p: Principal, conversationId: string): Promise<Verdict> {
   if (isPersonInOrg(p) && p.kind === "run" && (await ownRun(p))?.conversationId === conversationId) return true;
   return write(p, conversationId);
 }
 
+/** May `p` use this Spaces workspace? */
 export async function workspace(p: Principal, workspaceId: string, req: Request): Promise<boolean> {
   if (!isPersonInOrg(p)) return false;
   if (p.kind === "run") return p.workspaceId === workspaceId;
+  // The workspace Spaces verified for this request, or any other they are an active member of.
   if (requestWorkspaceHint(req) === workspaceId) return true;
   const ids = [...p.ids];
   return !!(await prisma.userSurfaceIdentity.findFirst({

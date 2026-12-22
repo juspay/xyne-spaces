@@ -1,10 +1,8 @@
 /**
- * Agent lists and agents named by id: the same visibility as acl/policies/agent.ts `see`, as a
- * query, for views that list or count many agents (metrics, the agent index, pickers).
+ * Which agents a person may see, for lists and counts (metrics, the agent index, pickers). It's the
+ * rule of agent.ts `see`, as one query instead of a check per agent:
  *
- *   visibleWhere   the agents of the person's org they may see: org-global, owned or shared with
- *                  them, or (for a run) its own agent; every agent of the org for an agent admin
- *   seeById        an agent named by id, in the person's org, that they may see
+ *   prisma.agent.findMany({ where: await visibleWhere(p) })   only the agents they may see
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../../db.js";
@@ -13,7 +11,11 @@ import { isPersonInOrg, type Principal } from "../principal.js";
 import { see } from "./agent.js";
 import { agentAdmin } from "./org.js";
 
-/** Null when the principal has no person or no org: it sees no agent. */
+/**
+ * The query for the agents `p` may see: every agent of the org for an agent admin; otherwise the
+ * global ones, theirs, those shared with them and, for a run, its own agent. Null means none: a caller
+ * with no org (or a service) sees no agent.
+ */
 export async function visibleWhere(p: Principal): Promise<Prisma.AgentWhereInput | null> {
   if (!isPersonInOrg(p)) return null;
   if (await agentAdmin(p)) return { orgId: p.orgId };
@@ -28,6 +30,7 @@ export async function visibleSlugs(p: Principal): Promise<Set<string>> {
   return new Set((await prisma.agent.findMany({ where, select: { slug: true } })).map((a) => a.slug));
 }
 
+/** May `p` see this agent, named by id? Finds it in the caller's org, then asks agent.ts `see`. */
 export async function seeById(p: Principal, agentId: string): Promise<boolean> {
   if (!isPersonInOrg(p)) return false;
   const agent = await prisma.agent.findFirst({ where: { id: agentId, orgId: p.orgId }, select: { slug: true } });

@@ -1,21 +1,24 @@
 /**
- * Local harness devices and the runs queued to them. A device acts for the person who registered
- * it (routes/local-harness.ts requireDevice enters as them); a run is reached only through the
- * device it was routed to.
+ * Local harness: a person's own computers (devices) that run agent work, and the runs sent to them.
  *
- *   device      a device the person registered
- *   deviceRun   a run of the calling device (its bearer token), for the device's person
+ *   guard({ who: ["user"], params: { runId: harness.deviceRun } })
+ *   → deviceRun(p, "run-1", req)   was this run sent to the device that is calling?
+ *
+ * A device calls with its own token, and acts as the person who registered it (requireDevice in
+ * routes/local-harness.ts).
  */
 import type { Request } from "express";
 import { prisma } from "../../db.js";
 import { localHarnessRepository } from "../../repositories/localHarnessRepository.js";
 import { isPerson, type Principal } from "../principal.js";
 
+/** Did they register this device? */
 export async function device(p: Principal, id: string): Promise<boolean> {
   if (!isPerson(p)) return false;
   return !!(await prisma.localHarnessDevice.findFirst({ where: { id, userId: { in: [...p.ids] } }, select: { id: true } }));
 }
 
+/** Was this run sent to the calling device? Another device of the same person is refused too. */
 export async function deviceRun(p: Principal, runId: string, req: Request): Promise<boolean> {
   const caller = req.localHarnessDevice;
   if (!isPerson(p) || !caller || !p.ids.includes(caller.userId)) return false;
