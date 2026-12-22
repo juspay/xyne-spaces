@@ -11,7 +11,7 @@ export const AGENT_VIEW_MODELS = {
   // and it has only its own agent's runs: `agent`);
   // org and agent views open the org's runs per request (acl/policies/agent-run.ts). Sweeps that
   // read across people, as the scheduler: the nightly memory cron (each day's runs per agent), the
-  // failure curator and the usage-pattern passes (an agent's runs in its org), and the automation
+  // usage-pattern passes (an agent's runs in its org), and the automation
   // queue (whether a held slot's run has settled). Spaces reads one proactivity episode's drafts,
   // which are runs of several agents' bots (routes/agent-proactivity.ts). The runtime's LLM-call
   // telemetry batch names many runs; ingest reads each run's org, person and agent to attribute

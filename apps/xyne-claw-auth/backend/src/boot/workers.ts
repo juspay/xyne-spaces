@@ -22,7 +22,6 @@ import { initSearchEvalRunWorker, closeSearchEvalRunWorker } from "../queue/sear
 import { initEntityExtractionWorker, closeEntityExtractionWorker } from "../queue/entity-extraction-worker.js";
 import { closeEntityExtractionQueue } from "../queue/entity-extraction-queue.js";
 import { initEvalJudgeWorker, closeEvalJudgeWorker } from "../queue/eval-judge-worker.js";
-import { initFailureCuratorWorker, closeFailureCuratorWorker } from "../services/failure-curator-worker.js";
 import { initUsagePatternWorker, closeUsagePatternWorker } from "../queue/usage-pattern-worker.js";
 import { closeUsagePatternQueue } from "../queue/usage-pattern-queue.js";
 import { initUsagePatternCron, closeUsagePatternCron } from "../services/usagePatternCron.js";
@@ -96,7 +95,6 @@ const WORKERS: WorkerEntry[] = [
   { name: "daily-brief-worker", init: initDailyBriefWorker, close: closeDailyBriefWorker },
   { name: "daily-brief-queue", close: closeDailyBriefQueue },
   { name: "daily-brief-cron", init: initDailyBriefCron },
-  { name: "failure-curator-worker", init: initFailureCuratorWorker, closeSync: closeFailureCuratorWorker },
   // Usage patterns: weekly leader-locked cron enqueues one job per ACTIVE
   // agent, bounded worker drains them. Same two-stage shape as Daily Brief,
   // and the reason synthesis is no longer only whatever a human clicks.
@@ -123,7 +121,6 @@ const SHUTDOWN_SEQUENCE: string[] = [
   "search-eval-run-worker",
   "entity-extraction-worker",
   "entity-extraction-queue",
-  "failure-curator-worker",
   "usage-pattern-cron",
   "usage-pattern-worker",
   "usage-pattern-queue",

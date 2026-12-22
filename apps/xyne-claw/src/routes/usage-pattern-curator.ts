@@ -1,7 +1,7 @@
 /**
  * Internal UsagePatternCurator endpoint — called by claw-auth's daily synthesizer.
  *
- * Mirrors /internal/failure-curator/distill: claw owns the LLM call, claw-auth
+ * Claw owns the LLM call, claw-auth
  * has the DB, the redaction and the aggregation thresholds. S2S-protected.
  */
 
