@@ -1,7 +1,7 @@
 /**
  * Mention shorthand (`@Name[userId]`, `@Alias[group:…]`, `@channel`, `@here`) in message
  * content, expanded to the span the composer writes so the message notifies. An API caller
- * cannot be expected to hand-write that span, so v1 expands it here, before the mutator
+ * cannot be expected to hand-write that span, so the SDK API expands it here, before the mutator
  * runs. The patterns and markup live in `@xyne/shared` (expandMentionShorthand), shared
  * with the clients that expand a field themselves before encrypting it.
  */

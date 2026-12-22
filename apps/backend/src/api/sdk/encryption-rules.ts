@@ -26,8 +26,8 @@
 import { isMutatorName, mutatorContracts } from '@xyne/spec';
 import { config } from '@/config/env';
 import { sdkRequestRules, type SdkRequestRule } from './direct';
-import { MENTION_FIELDS } from './v1/parser';
-import type { V1Target } from './v1/types';
+import { MENTION_FIELDS } from './catalog/parser';
+import type { OperationTarget } from './catalog/types';
 
 export interface EncryptionRuleOp {
   /** The Zero mutator the operation runs: the `value` of its `MUTATOR` rule in the manifest. */
@@ -46,7 +46,7 @@ export interface EncryptionRulesResponse {
 /** The answer of GET /encryption-rules for a version's operation ids and resolver. */
 export function encryptionRules(
   operationIds: () => readonly string[],
-  resolve: (op: string) => V1Target | undefined,
+  resolve: (op: string) => OperationTarget | undefined,
 ): EncryptionRulesResponse {
   const ops: Record<string, EncryptionRuleOp> = {};
   for (const op of config.enc.enableDbEncryption ? operationIds() : []) {

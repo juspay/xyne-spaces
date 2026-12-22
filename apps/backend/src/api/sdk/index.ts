@@ -3,7 +3,7 @@
  *
  * A thin authenticated surface over machinery that already exists:
  *
- *   v1/          the operation map, argument parsers and operation calls every version builds on
+ *   catalog/     the operation map, argument parsers and operation calls every version builds on
  *   v3/          the live version, for clients that speak transit encryption; v1 and v2 are
  *                retired (retired.ts)
  *   direct.ts    every address of /api/sdk/v3: the SDK API's own routes and its copies of product

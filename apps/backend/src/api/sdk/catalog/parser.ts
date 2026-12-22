@@ -1,12 +1,12 @@
 /**
- * v1 argument parsers: SDK operation id -> arguments its target expects.
+ * Argument parsers: SDK operation id -> arguments its target expects.
  *
  * Only operations that need reshaping appear here; anything absent passes its
  * arguments through untouched. Three jobs, all of which exist so the client does
  * not have to know how Zero works:
  *
  *   1. Mint primary keys. Zero's optimistic-write model expects the writer to
- *      supply the id of a row it creates. v1 mints it and returns it, so the
+ *      supply the id of a row it creates. The SDK API mints it and returns it, so the
  *      caller gets the id without inventing it.
  *   2. Stamp timestamps. These are *server* time. Taking them from the client's
  *      clock — as the old client-side registry did — meant a skewed laptop wrote
@@ -23,7 +23,7 @@
 import { randomUUID } from 'crypto';
 import { SdkApiError } from '../errors';
 import { expandMentions } from './mentions';
-import type { V1Parsed, V1Parser } from './types';
+import type { ParsedArgs, ArgsParser } from './types';
 
 /** Server-side row id, in the same format Zero's own clients generate. */
 function newId(): string {
@@ -48,19 +48,19 @@ function newIdMap(keys: readonly string[]): Record<string, string> {
   return map;
 }
 
-export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
+export const ARG_PARSERS: Readonly<Record<string, ArgsParser>> = {
   // ----- activities -----
-  'activities.listPaginated': (args): V1Parsed => ({
+  'activities.listPaginated': (args): ParsedArgs => ({
     args: {
       limit: args.limit ?? 50,
       start: args.start ?? null,
       types: args.types ?? [],
     },
   }),
-  'activities.markAsUnread': (args): V1Parsed => ({
+  'activities.markAsUnread': (args): ParsedArgs => ({
     args: { activityId: args.activityId, timestamp: now() },
   }),
-  'activities.markThreadAsRead': (args): V1Parsed => ({
+  'activities.markThreadAsRead': (args): ParsedArgs => ({
     args: {
         conversationId: args.conversationId,
         draftMessage: args.draftMessage ?? '',
@@ -69,143 +69,143 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
         participantId: newId(),
       },
   }),
-  'activities.markMissedCallsAsRead': (_args): V1Parsed => ({
+  'activities.markMissedCallsAsRead': (_args): ParsedArgs => ({
     args: {},
   }),
-  'activities.dismissNudge': (args): V1Parsed => ({
+  'activities.dismissNudge': (args): ParsedArgs => ({
     args: { nudgeId: args.nudgeId, timestamp: now() },
   }),
-  'activities.actOnNudge': (args): V1Parsed => ({
+  'activities.actOnNudge': (args): ParsedArgs => ({
     args: {
       nudgeId: args.nudgeId,
       ...(args.actionResult !== undefined ? { actionResult: args.actionResult } : {}),
       timestamp: now(),
     },
   }),
-  'activities.markAsReadByFilter': (args): V1Parsed => ({
+  'activities.markAsReadByFilter': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
 
   // ----- admin -----
-  'admin.listAvailableOrgs': (_args): V1Parsed => ({
+  'admin.listAvailableOrgs': (_args): ParsedArgs => ({
     args: {},
   }),
-  'admin.updateWorkspace': (args): V1Parsed => ({
+  'admin.updateWorkspace': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'admin.createOrg': (args): V1Parsed => ({
+  'admin.createOrg': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'admin.addOrgToWorkspace': (args): V1Parsed => ({
+  'admin.addOrgToWorkspace': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'admin.removeOrgFromWorkspace': (args): V1Parsed => ({
+  'admin.removeOrgFromWorkspace': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'admin.addOrgMember': (args): V1Parsed => ({
+  'admin.addOrgMember': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'admin.updateOrgMemberRole': (args): V1Parsed => ({
+  'admin.updateOrgMemberRole': (args): ParsedArgs => ({
     args: { memberId: args.memberId, updates: { role: args.role } },
   }),
-  'admin.removeOrgMember': (args): V1Parsed => ({
+  'admin.removeOrgMember': (args): ParsedArgs => ({
     args: { memberId: args.memberId, timestamp: now() },
   }),
-  'admin.updateUserRole': (args): V1Parsed => ({
+  'admin.updateUserRole': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'admin.removeUser': (args): V1Parsed => ({
+  'admin.removeUser': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'admin.revokeInvitation': (args): V1Parsed => ({
+  'admin.revokeInvitation': (args): ParsedArgs => ({
     args: { invitationId: args.invitationId, timestamp: now() },
   }),
-  'admin.listRoles': (args): V1Parsed => ({
+  'admin.listRoles': (args): ParsedArgs => ({
     args: {
       ...(args?.limit !== undefined ? { limit: args.limit } : {}),
       start: args?.start ?? null,
     },
   }),
-  'admin.createRole': (args): V1Parsed => ({
+  'admin.createRole': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'admin.updateRole': (args): V1Parsed => ({
+  'admin.updateRole': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'admin.addRoleMembers': (args): V1Parsed => ({
+  'admin.addRoleMembers': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'admin.grantAccess': (args): V1Parsed => ({
+  'admin.grantAccess': (args): ParsedArgs => ({
     args: { grants: args.grants, timestamp: now() },
   }),
-  'admin.updateAccess': (args): V1Parsed => ({
+  'admin.updateAccess': (args): ParsedArgs => ({
     args: { updates: args.updates, timestamp: now() },
   }),
-  'admin.listInstalledApps': (args): V1Parsed => ({
+  'admin.listInstalledApps': (args): ParsedArgs => ({
     args: { limit: args?.limit ?? 50, start: args?.start ?? null },
   }),
-  'admin.listOrgApps': (args): V1Parsed => ({
+  'admin.listOrgApps': (args): ParsedArgs => ({
     args: {
         orgId: args.orgId,
         limit: args?.limit ?? 50,
         start: args?.start ?? null,
       },
   }),
-  'admin.listMarketplaceApps': (args): V1Parsed => ({
+  'admin.listMarketplaceApps': (args): ParsedArgs => ({
     args: { limit: args?.limit ?? 50, start: args?.start ?? null },
   }),
-  'admin.updateApp': (args): V1Parsed => ({
+  'admin.updateApp': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
 
   // ----- automations -----
-  'automations.listWorkflows': (args): V1Parsed => ({
+  'automations.listWorkflows': (args): ParsedArgs => ({
     args: { limit: args?.limit ?? 50, start: args?.start ?? null },
   }),
-  'automations.createProposal': (args): V1Parsed => ({
+  'automations.createProposal': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'automations.update': (args): V1Parsed => ({
+  'automations.update': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'automations.submitForApproval': (args): V1Parsed => ({
+  'automations.submitForApproval': (args): ParsedArgs => ({
     args: { id: args.id, timestamp: now() },
   }),
-  'automations.revoke': (args): V1Parsed => ({
+  'automations.revoke': (args): ParsedArgs => ({
     args: { id: args.id, timestamp: now() },
   }),
-  'automations.approve': (args): V1Parsed => ({
+  'automations.approve': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'automations.reject': (args): V1Parsed => ({
+  'automations.reject': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'automations.activate': (args): V1Parsed => ({
+  'automations.activate': (args): ParsedArgs => ({
     args: { id: args.id, timestamp: now() },
   }),
-  'automations.disable': (args): V1Parsed => ({
+  'automations.disable': (args): ParsedArgs => ({
     args: {
       id: args.id,
       timestamp: now(),
       ...(args.cancelQueued !== undefined ? { cancelQueued: args.cancelQueued } : {}),
     },
   }),
-  'automations.archive': (args): V1Parsed => ({
+  'automations.archive': (args): ParsedArgs => ({
     args: { id: args.id, timestamp: now() },
   }),
 
   // ----- boards -----
-  'boards.update': (args): V1Parsed => ({
+  'boards.update': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'boards.syncTransitions': (args): V1Parsed => ({
+  'boards.syncTransitions': (args): ParsedArgs => ({
     args: {
       boardId: args.boardId,
       transitions: args.transitions,
       now: now(),
     },
   }),
-  'boards.updateFlowPlan': (args): V1Parsed => ({
+  'boards.updateFlowPlan': (args): ParsedArgs => ({
     args: {
         boardId: args.boardId,
         plan: args.plan,
@@ -214,16 +214,16 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
   }),
 
   // ----- calls -----
-  'calls.listHistory': (args): V1Parsed => ({
+  'calls.listHistory': (args): ParsedArgs => ({
     args: { limit: args.limit ?? 50, start: args.start ?? null },
   }),
-  'calls.listSummaryTemplates': (_args): V1Parsed => ({
+  'calls.listSummaryTemplates': (_args): ParsedArgs => ({
     args: {},
   }),
-  'calls.listRecordings': (args): V1Parsed => ({
+  'calls.listRecordings': (args): ParsedArgs => ({
     args: { limit: args.limit ?? 50, start: args.start ?? null },
   }),
-  'calls.listCreatedRecordings': (args): V1Parsed => ({
+  'calls.listCreatedRecordings': (args): ParsedArgs => ({
     args: {
       limit: args.limit ?? 50,
       start: args.start ?? null,
@@ -232,7 +232,7 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       participantId: args.participantId ?? null,
     },
   }),
-  'calls.listSharedRecordings': (args): V1Parsed => ({
+  'calls.listSharedRecordings': (args): ParsedArgs => ({
     args: {
       limit: args.limit ?? 50,
       start: args.start ?? null,
@@ -241,10 +241,10 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       participantId: args.participantId ?? null,
     },
   }),
-  'calls.listParticipatedHistory': (args): V1Parsed => ({
+  'calls.listParticipatedHistory': (args): ParsedArgs => ({
     args: { limit: args.limit ?? 50, start: args.start ?? null },
   }),
-  'calls.getByExternalId': (args): V1Parsed => ({
+  'calls.getByExternalId': (args): ParsedArgs => ({
     // The catalog names the external id `callId`; the SDK names it for what it is.
     args: { callId: args.externalId ?? args.callId },
   }),
@@ -252,7 +252,7 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
   // provisions the room and mints its own ids. A caller-supplied callId,
   // externalId or roomLink from the old mutator has nothing left to bind to and
   // is dropped; the response carries the ids the server chose.
-  'calls.initiate': (args): V1Parsed => ({
+  'calls.initiate': (args): ParsedArgs => ({
     args: {
       channelId: args.channelId,
       callType: args.callType,
@@ -260,20 +260,20 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       ...(args.conversationId ? { conversationId: args.conversationId } : {}),
     },
   }),
-  'calls.join': (args): V1Parsed => ({
+  'calls.join': (args): ParsedArgs => ({
     // The controller resolves this as the call's external id.
     args: { callId: args.callId },
   }),
-  'calls.leave': (args): V1Parsed => ({
+  'calls.leave': (args): ParsedArgs => ({
     args: { callId: args.callId },
   }),
-  'calls.reject': (args): V1Parsed => ({
+  'calls.reject': (args): ParsedArgs => ({
     args: { callId: args.callId, timestamp: now() },
   }),
-  'calls.cancel': (args): V1Parsed => ({
+  'calls.cancel': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'calls.invite': (args): V1Parsed => ({
+  'calls.invite': (args): ParsedArgs => ({
     args: {
       callId: args.callId,
       userIds: args.userIds,
@@ -281,19 +281,19 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       participantIds: newIdMap(args.userIds),
     },
   }),
-  'calls.requestToJoin': (args): V1Parsed => ({
+  'calls.requestToJoin': (args): ParsedArgs => ({
     args: {
       callId: args.callId,
       participantId: newId(),
       timestamp: now(),
     },
   }),
-  'calls.cancelJoinRequest': (args): V1Parsed => ({
+  'calls.cancelJoinRequest': (args): ParsedArgs => ({
     args: { callId: args.callId, timestamp: now() },
   }),
 
   // ----- canvases -----
-  'canvases.list': (args): V1Parsed => ({
+  'canvases.list': (args): ParsedArgs => ({
     args: {
       limit: args.limit ?? 50,
       start: args.start ?? null,
@@ -303,14 +303,14 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       ...(args.direction ? { direction: args.direction } : {}),
     },
   }),
-  'canvases.listQuartoDocs': (args): V1Parsed => ({
+  'canvases.listQuartoDocs': (args): ParsedArgs => ({
     args: {
       limit: args.limit ?? 50,
       start: args.start ?? null,
       ...(args.direction ? { direction: args.direction } : {}),
     },
   }),
-  'canvases.listByChannel': (args): V1Parsed => ({
+  'canvases.listByChannel': (args): ParsedArgs => ({
     args: {
       channelId: args.channelId,
       limit: args.limit ?? 50,
@@ -320,20 +320,20 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
         : {}),
     },
   }),
-  'canvases.listQuartoDocsByChannel': (args): V1Parsed => ({
+  'canvases.listQuartoDocsByChannel': (args): ParsedArgs => ({
     args: {
       channelId: args.channelId,
       limit: args.limit ?? 50,
       start: args.start ?? null,
     },
   }),
-  'canvases.createFolder': (args): V1Parsed => ({
+  'canvases.createFolder': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'canvases.updateFolder': (args): V1Parsed => ({
+  'canvases.updateFolder': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'canvases.create': (args): V1Parsed => ({
+  'canvases.create': (args): ParsedArgs => ({
     args: {
       ...args,
       timestamp: now(),
@@ -343,13 +343,13 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       editAccessId: newId(),
     },
   }),
-  'canvases.update': (args): V1Parsed => ({
+  'canvases.update': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'canvases.toggleStarred': (args): V1Parsed => ({
+  'canvases.toggleStarred': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'canvases.addParticipants': (args): V1Parsed => ({
+  'canvases.addParticipants': (args): ParsedArgs => ({
     args: {
       canvasId: args.canvasId,
       userIds: args.userIds,
@@ -358,22 +358,22 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       participantIds: newIdMap(Array.isArray(args.userIds) ? args.userIds : []),
     },
   }),
-  'canvases.addGroupParticipant': (args): V1Parsed => ({
+  'canvases.addGroupParticipant': (args): ParsedArgs => ({
     args: { ...args, participantId: newId(), timestamp: now() },
   }),
-  'canvases.addChannelParticipant': (args): V1Parsed => ({
+  'canvases.addChannelParticipant': (args): ParsedArgs => ({
     args: { ...args, participantId: newId(), timestamp: now() },
   }),
-  'canvases.updateParticipantRole': (args): V1Parsed => ({
+  'canvases.updateParticipantRole': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'canvases.updateGroupParticipantRole': (args): V1Parsed => ({
+  'canvases.updateGroupParticipantRole': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'canvases.updateChannelParticipantRole': (args): V1Parsed => ({
+  'canvases.updateChannelParticipantRole': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'canvases.createCommentThread': (args): V1Parsed => ({
+  'canvases.createCommentThread': (args): ParsedArgs => ({
     args: {
       threadId: args.threadId,
       commentId: args.commentId,
@@ -385,7 +385,7 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       timestamp: now(),
     },
   }),
-  'canvases.replyToThread': (args): V1Parsed => ({
+  'canvases.replyToThread': (args): ParsedArgs => ({
     args: {
       commentId: args.commentId,
       threadId: args.threadId,
@@ -395,7 +395,7 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       timestamp: now(),
     },
   }),
-  'canvases.updateComment': (args): V1Parsed => ({
+  'canvases.updateComment': (args): ParsedArgs => ({
     args: {
       commentId: args.commentId,
       body: args.body,
@@ -403,24 +403,24 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       timestamp: now(),
     },
   }),
-  'canvases.deleteComment': (args): V1Parsed => ({
+  'canvases.deleteComment': (args): ParsedArgs => ({
     args: { commentId: args.commentId, timestamp: now() },
   }),
-  'canvases.setThreadStatus': (args): V1Parsed => ({
+  'canvases.setThreadStatus': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'canvases.saveVersion': (args): V1Parsed => ({
+  'canvases.saveVersion': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'canvases.restoreVersion': (args): V1Parsed => ({
+  'canvases.restoreVersion': (args): ParsedArgs => ({
     args: { id: args.id, timestamp: now() },
   }),
 
   // ----- channels -----
-  'channels.listAll': (args): V1Parsed => ({
+  'channels.listAll': (args): ParsedArgs => ({
     args: { updatedAt: args?.updatedAt },
   }),
-  'channels.join': (args): V1Parsed => ({
+  'channels.join': (args): ParsedArgs => ({
     args: {
       channelId: args.channelId,
       channelParticipantId: newId(),
@@ -428,10 +428,10 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       timestamp: now(),
     },
   }),
-  'channels.leave': (args): V1Parsed => ({
+  'channels.leave': (args): ParsedArgs => ({
     args: { channelId: args.channelId, updatedAt: now() },
   }),
-  'channels.addParticipants': (args): V1Parsed => ({
+  'channels.addParticipants': (args): ParsedArgs => ({
     args: {
         channelId: args.channelId,
         userIds: args.userIds,
@@ -440,14 +440,14 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
         userStatusIds: newIdMap(args.userIds),
       },
   }),
-  'channels.removeParticipant': (args): V1Parsed => ({
+  'channels.removeParticipant': (args): ParsedArgs => ({
     args: {
         channelId: args.channelId,
         targetUserId: args.userId,
         updatedAt: now(),
       },
   }),
-  'channels.updateParticipantRole': (args): V1Parsed => ({
+  'channels.updateParticipantRole': (args): ParsedArgs => ({
     args: {
       channelId: args.channelId,
       targetUserId: args.userId,
@@ -458,14 +458,14 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       conversationParticipantId: newId(),
     },
   }),
-  'channels.rename': (args): V1Parsed => ({
+  'channels.rename': (args): ParsedArgs => ({
     args: {
       channelId: args.channelId,
       name: args.name,
       timestamp: now(),
     },
   }),
-  'channels.updateDescription': (args): V1Parsed => ({
+  'channels.updateDescription': (args): ParsedArgs => ({
     args: {
         channelId: args.channelId,
         description: args.description,
@@ -475,10 +475,10 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
         conversationParticipantId: newId(),
       },
   }),
-  'channels.toggleStarred': (args): V1Parsed => ({
+  'channels.toggleStarred': (args): ParsedArgs => ({
     args: { channelId: args.channelId, updatedAt: now() },
   }),
-  'channels.markAsViewed': (args): V1Parsed => ({
+  'channels.markAsViewed': (args): ParsedArgs => ({
     args: {
       channelId: args.channelId,
       ...(args.conversationId ? { conversationId: args.conversationId } : {}),
@@ -487,7 +487,7 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       draftMessageId: newId(),
     },
   }),
-  'channels.moveToSection': (args): V1Parsed => ({
+  'channels.moveToSection': (args): ParsedArgs => ({
     args: {
       channelId: args.channelId,
       sectionId: args.sectionId,
@@ -495,7 +495,7 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       timestamp: now(),
     },
   }),
-  'channels.createSection': (args): V1Parsed => ({
+  'channels.createSection': (args): ParsedArgs => ({
     args: {
       id: args.id,
       name: args.name,
@@ -504,19 +504,19 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       timestamp: now(),
     },
   }),
-  'channels.updateSection': (args): V1Parsed => ({
+  'channels.updateSection': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'channels.removeSection': (args): V1Parsed => ({
+  'channels.removeSection': (args): ParsedArgs => ({
     args: { id: args.id, timestamp: now() },
   }),
-  'channels.closeDm': (args): V1Parsed => ({
+  'channels.closeDm': (args): ParsedArgs => ({
     args: { channelId: args.channelId, updatedAt: now() },
   }),
-  'channels.reopenDm': (args): V1Parsed => ({
+  'channels.reopenDm': (args): ParsedArgs => ({
     args: { channelId: args.channelId, updatedAt: now() },
   }),
-  'channels.promoteToChannel': (args): V1Parsed => ({
+  'channels.promoteToChannel': (args): ParsedArgs => ({
     args: {
       ...args,
       conversationId: newId(),
@@ -524,44 +524,44 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       timestamp: now(),
     },
   }),
-  'channels.markUnreadFrom': (args): V1Parsed => ({
+  'channels.markUnreadFrom': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'channels.setSelectedBoard': (args): V1Parsed => ({
+  'channels.setSelectedBoard': (args): ParsedArgs => ({
     args: { ...args, updatedAt: now() },
   }),
-  'channels.listParticipantsPaginated': (args): V1Parsed => ({
+  'channels.listParticipantsPaginated': (args): ParsedArgs => ({
     args: {
       channelId: args.channelId,
       limit: args.limit ?? 50,
       start: args.start ?? null,
     },
   }),
-  'channels.listHumanParticipants': (args): V1Parsed => ({
+  'channels.listHumanParticipants': (args): ParsedArgs => ({
     args: {
       channelId: args.channelId,
       limit: args.limit ?? 50,
       start: args.start ?? null,
     },
   }),
-  'channels.listUserStatuses': (args): V1Parsed => ({
+  'channels.listUserStatuses': (args): ParsedArgs => ({
     args: {},
     mapResult: (data) =>
       (data as Array<{ channelId: string }>).filter((row) => row.channelId === args.channelId),
   }),
-  'channels.hasBoards': (args): V1Parsed => ({
+  'channels.hasBoards': (args): ParsedArgs => ({
     args: { channelId: args.channelId },
     // The query is a one-row probe; the caller asked a yes-or-no question.
     mapResult: (data) => Array.isArray(data) ? data.length > 0 : Boolean(data),
   }),
-  'channels.listDmsWithLatestMessage': (args): V1Parsed => ({
+  'channels.listDmsWithLatestMessage': (args): ParsedArgs => ({
     args: {
       limit: args.limit ?? 50,
       start: args.start ?? null,
       ...(args.direction ? { direction: args.direction } : {}),
     },
   }),
-  'channels.linkBoards': (args): V1Parsed => {
+  'channels.linkBoards': (args): ParsedArgs => {
     // Keyed by board id, so the caller can tell which mapping is which board's.
     const mappingIds = newIdMap(Array.isArray(args.boardIds) ? args.boardIds : []);
     return {
@@ -575,36 +575,36 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
   },
 
   // ----- collections -----
-  'collections.list': (args): V1Parsed => ({
+  'collections.list': (args): ParsedArgs => ({
     args: { ...(args ?? {}) },
   }),
-  'collections.listWithItems': (args): V1Parsed => ({
+  'collections.listWithItems': (args): ParsedArgs => ({
     args: { ...(args ?? {}) },
   }),
-  'collections.create': (args): V1Parsed => ({
+  'collections.create': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'collections.update': (args): V1Parsed => ({
+  'collections.update': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'collections.delete': (args): V1Parsed => ({
+  'collections.delete': (args): ParsedArgs => ({
     args: { id: args.id, timestamp: now() },
   }),
-  'collections.createFolder': (args): V1Parsed => ({
+  'collections.createFolder': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'collections.renameItem': (args): V1Parsed => ({
+  'collections.renameItem': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'collections.deleteItem': (args): V1Parsed => ({
+  'collections.deleteItem': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'collections.grantPermission': (args): V1Parsed => ({
+  'collections.grantPermission': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
 
   // ----- conversations -----
-  'conversations.listByChannel': (args): V1Parsed => ({
+  'conversations.listByChannel': (args): ParsedArgs => ({
     args: {
       channelId: args.channelId,
       isMember: args.isMember ?? true,
@@ -613,46 +613,46 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       direction: args.direction ?? 'forward',
     },
   }),
-  'conversations.listLatestByChannel': (args): V1Parsed => ({
+  'conversations.listLatestByChannel': (args): ParsedArgs => ({
     args: {
       channelId: args.channelId,
       isMember: args.isMember ?? true,
       limit: args.limit ?? 20,
     },
   }),
-  'conversations.getWithChannel': (args): V1Parsed => ({
+  'conversations.getWithChannel': (args): ParsedArgs => ({
     args: {
       conversationId: args.conversationId,
       channelId: args.channelId,
       isMember: args.isMember ?? true,
     },
   }),
-  'conversations.getThread': (args): V1Parsed => ({
+  'conversations.getThread': (args): ParsedArgs => ({
     args: {
       conversationId: args.conversationId,
       ...(args.channelId ? { channelId: args.channelId } : {}),
       isMember: args.isMember ?? true,
     },
   }),
-  'conversations.listPinned': (args): V1Parsed => ({
+  'conversations.listPinned': (args): ParsedArgs => ({
     args: {
         channelId: args.channelId,
         isMember: args.isMember ?? true,
       },
   }),
-  'conversations.getLatest': (args): V1Parsed => ({
+  'conversations.getLatest': (args): ParsedArgs => ({
     args: {
         channelId: args.channelId,
         isMember: args.isMember ?? true,
       },
   }),
-  'conversations.listLabels': (args): V1Parsed => ({
+  'conversations.listLabels': (args): ParsedArgs => ({
     args: { isMember: true, ...args },
   }),
-  'conversations.listAppliedLabels': (args): V1Parsed => ({
+  'conversations.listAppliedLabels': (args): ParsedArgs => ({
     args: { isMember: true, ...args },
   }),
-  'conversations.create': (args): V1Parsed => ({
+  'conversations.create': (args): ParsedArgs => ({
     args: {
       channelId: args.channelId,
       content: args.content,
@@ -663,7 +663,7 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       ...(args.attachmentIds ? { attachmentIds: args.attachmentIds } : {}),
     },
   }),
-  'conversations.forwardMessage': (args): V1Parsed => ({
+  'conversations.forwardMessage': (args): ParsedArgs => ({
     args: {
       targetChannelId: args.targetChannelId,
       originalMessageId: args.originalMessageId,
@@ -674,14 +674,14 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       conversationParticipantId: newId(),
     },
   }),
-  'conversations.subscribe': (args): V1Parsed => ({
+  'conversations.subscribe': (args): ParsedArgs => ({
     args: {
         conversationId: args.conversationId,
         timestamp: now(),
         participantId: newId(),
       },
   }),
-  'conversations.markUnreadFrom': (args): V1Parsed => ({
+  'conversations.markUnreadFrom': (args): ParsedArgs => ({
     args: {
         conversationId: args.conversationId,
         messageId: args.messageId,
@@ -689,21 +689,21 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
         timestamp: now(),
       },
   }),
-  'conversations.getByTimestamp': (args): V1Parsed => ({
+  'conversations.getByTimestamp': (args): ParsedArgs => ({
     args: {
       channelId: args.channelId,
       timestamp: args.timestamp,
       isMember: args.isMember ?? true,
     },
   }),
-  'conversations.listForUser': (args): V1Parsed => ({
+  'conversations.listForUser': (args): ParsedArgs => ({
     args: {
       userId: args.userId ?? '',
       limit: args.limit ?? 50,
       start: args.start ?? null,
     },
   }),
-  'conversations.setTagTypes': (args): V1Parsed => ({
+  'conversations.setTagTypes': (args): ParsedArgs => ({
     args: {
       conversationId: args.conversationId,
       types: args.types,
@@ -713,10 +713,10 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
   }),
 
   // ----- dashboards -----
-  'dashboards.upsert': (args): V1Parsed => ({
+  'dashboards.upsert': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'dashboards.updateLayout': (args): V1Parsed => ({
+  'dashboards.updateLayout': (args): ParsedArgs => ({
     args: {
       // A tile's position is stored as its serialized grid cell, keyed by query id.
       updates: (Array.isArray(args.updates) ? args.updates : []).map(
@@ -731,29 +731,29 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       timestamp: now(),
     },
   }),
-  'dashboards.upsertQuery': (args): V1Parsed => ({
+  'dashboards.upsertQuery': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'dashboards.reorderQueries': (args): V1Parsed => ({
+  'dashboards.reorderQueries': (args): ParsedArgs => ({
     args: { orderedMappingIds: args.orderedMappingIds, timestamp: now() },
   }),
 
   // ----- email -----
-  'email.setChannelPreference': (args): V1Parsed => ({
+  'email.setChannelPreference': (args): ParsedArgs => ({
     args: {
       ...args,
       // Stored as one comma-separated string.
       ...(Array.isArray(args.defaultCc) ? { defaultCc: args.defaultCc.join(',') } : {}),
     },
   }),
-  'email.listForConversations': (args): V1Parsed => ({
+  'email.listForConversations': (args): ParsedArgs => ({
     args: {
       conversationIds: args.conversationIds,
       channelId: args.channelId,
       isMember: args.isMember ?? true,
     },
   }),
-  'email.listSent': (args): V1Parsed => ({
+  'email.listSent': (args): ParsedArgs => ({
     args: {
       channelId: args.channelId,
       limit: args.limit ?? 50,
@@ -761,100 +761,100 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       ...(args.scope ? { scope: args.scope } : {}),
     },
   }),
-  'email.listDrafts': (args): V1Parsed => ({
+  'email.listDrafts': (args): ParsedArgs => ({
     args: {
       channelId: args.channelId,
       limit: args.limit ?? 50,
       start: args.start ?? null,
     },
   }),
-  'email.getDraftForConversation': (args): V1Parsed => ({
+  'email.getDraftForConversation': (args): ParsedArgs => ({
     args: {
       conversationId: args.conversationId,
       channelId: args.channelId,
       isMember: args.isMember ?? true,
     },
   }),
-  'email.listLabels': (args): V1Parsed => ({
+  'email.listLabels': (args): ParsedArgs => ({
     args: { isMember: true, ...args },
   }),
-  'email.saveDraft': (args): V1Parsed => ({
+  'email.saveDraft': (args): ParsedArgs => ({
     args: { ...args, updatedAt: now() },
   }),
-  'email.saveComposeDraft': (args): V1Parsed => ({
+  'email.saveComposeDraft': (args): ParsedArgs => ({
     args: { ...args, updatedAt: now() },
   }),
-  'email.markAsRead': (args): V1Parsed => ({
+  'email.markAsRead': (args): ParsedArgs => ({
     args: { ...args, updatedAt: now() },
   }),
-  'email.bulkMarkAsRead': (args): V1Parsed => ({
+  'email.bulkMarkAsRead': (args): ParsedArgs => ({
     args: { items: args.items, timestamp: now() },
   }),
-  'email.createSignature': (args): V1Parsed => ({
+  'email.createSignature': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'email.updateSignature': (args): V1Parsed => ({
+  'email.updateSignature': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'email.setDefaultSignature': (args): V1Parsed => ({
+  'email.setDefaultSignature': (args): ParsedArgs => ({
     args: { id: args.id, timestamp: now() },
   }),
-  'email.createLabel': (args): V1Parsed => ({
+  'email.createLabel': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'email.applyLabel': (args): V1Parsed => ({
+  'email.applyLabel': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
 
   // ----- forms -----
-  'forms.update': (args): V1Parsed => ({
+  'forms.update': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'forms.createValue': (args): V1Parsed => ({
+  'forms.createValue': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'forms.updateValue': (args): V1Parsed => ({
+  'forms.updateValue': (args): ParsedArgs => ({
     args: { ...args, updatedAt: now() },
   }),
 
   // ----- incidents -----
-  'incidents.listRcas': (args): V1Parsed => ({
+  'incidents.listRcas': (args): ParsedArgs => ({
     args: { limit: args?.limit ?? 50, start: args?.start ?? null },
   }),
-  'incidents.listApplicationReleaseTickets': (args): V1Parsed => ({
+  'incidents.listApplicationReleaseTickets': (args): ParsedArgs => ({
     args: {
       releaseId: args.releaseId,
       ...(args.limit !== undefined ? { limit: args.limit } : {}),
     },
   }),
-  'incidents.createRca': (args): V1Parsed => ({
+  'incidents.createRca': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'incidents.updateRca': (args): V1Parsed => ({
+  'incidents.updateRca': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'incidents.createImpact': (args): V1Parsed => ({
+  'incidents.createImpact': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'incidents.createAction': (args): V1Parsed => ({
+  'incidents.createAction': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'incidents.createAttribution': (args): V1Parsed => ({
+  'incidents.createAttribution': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'incidents.updateReleaseTicketStatus': (args): V1Parsed => ({
+  'incidents.updateReleaseTicketStatus': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'incidents.setReleaseTicketTestedBy': (args): V1Parsed => ({
+  'incidents.setReleaseTicketTestedBy': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'incidents.listReleaseEvents': (args): V1Parsed => ({
+  'incidents.listReleaseEvents': (args): ParsedArgs => ({
     args: {
         releaseId: args.releaseId,
         limit: Math.min(args.limit ?? 50, 100),
       },
   }),
-  'incidents.listReleaseTicketsForBoards': (args): V1Parsed => ({
+  'incidents.listReleaseTicketsForBoards': (args): ParsedArgs => ({
     args: {
       boardIds: args.boardIds,
       limit: Math.min(args.limit ?? 100, 1000),
@@ -862,19 +862,19 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
   }),
 
   // ----- messages -----
-  'messages.getLatestInChannel': (args): V1Parsed => ({
+  'messages.getLatestInChannel': (args): ParsedArgs => ({
     args: { channelId: args.channelId, isMember: args.isMember ?? true },
     // The successor returns the latest conversation with its opening message
     // attached; the operation has always answered with the message itself.
     mapResult: (data) => (data as { initialMessage?: unknown } | null | undefined)?.initialMessage ?? null,
   }),
-  'messages.listMine': (args): V1Parsed => ({
+  'messages.listMine': (args): ParsedArgs => ({
     args: {
         limit: args.limit ?? 50,
         start: args.start ?? null,
       },
   }),
-  'messages.send': (args): V1Parsed => ({
+  'messages.send': (args): ParsedArgs => ({
     args: {
       conversationId: args.conversationId,
       content: args.content,
@@ -887,10 +887,10 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       ...(args.attachmentIds ? { attachmentIds: args.attachmentIds } : {}),
     },
   }),
-  'messages.update': (args): V1Parsed => ({
+  'messages.update': (args): ParsedArgs => ({
     args: { ...args },
   }),
-  'messages.react': (args): V1Parsed => ({
+  'messages.react': (args): ParsedArgs => ({
     args: {
       messageId: args.messageId,
       emojiName: args.emojiName,
@@ -902,7 +902,7 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       countId: newId(),
     },
   }),
-  'messages.setShowInChannel': (args): V1Parsed => ({
+  'messages.setShowInChannel': (args): ParsedArgs => ({
     args: {
         messageId: args.messageId,
         showInChannel: args.showInChannel,
@@ -910,16 +910,16 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
         timestamp: now(),
       },
   }),
-  'messages.closeSlashCommandArtifact': (args): V1Parsed => ({
+  'messages.closeSlashCommandArtifact': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'messages.editDraft': (args): V1Parsed => ({
+  'messages.editDraft': (args): ParsedArgs => ({
     args: { id: args.id, content: args.content, timestamp: now() },
   }),
-  'messages.sendDraft': (args): V1Parsed => ({
+  'messages.sendDraft': (args): ParsedArgs => ({
     args: { id: args.id, timestamp: now() },
   }),
-  'messages.schedule': (args): V1Parsed => ({
+  'messages.schedule': (args): ParsedArgs => ({
     args: {
       id: args.id,
       channelId: args.channelId,
@@ -929,26 +929,26 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       timestamp: now(),
     },
   }),
-  'messages.cancelScheduled': (args): V1Parsed => ({
+  'messages.cancelScheduled': (args): ParsedArgs => ({
     args: { id: args.id, timestamp: now() },
   }),
-  'messages.reschedule': (args): V1Parsed => ({
+  'messages.reschedule': (args): ParsedArgs => ({
     args: {
         id: args.id,
         scheduledFor: args.scheduledFor,
         timestamp: now(),
       },
   }),
-  'messages.editScheduled': (args): V1Parsed => ({
+  'messages.editScheduled': (args): ParsedArgs => ({
     args: { id: args.id, content: args.content, updatedAt: now() },
   }),
-  'messages.sendScheduledNow': (args): V1Parsed => ({
+  'messages.sendScheduledNow': (args): ParsedArgs => ({
     args: { id: args.id, timestamp: now() },
   }),
-  'messages.scheduledToDraft': (args): V1Parsed => ({
+  'messages.scheduledToDraft': (args): ParsedArgs => ({
     args: { id: args.id, timestamp: now() },
   }),
-  'messages.listChannelAttachments': (args): V1Parsed => ({
+  'messages.listChannelAttachments': (args): ParsedArgs => ({
     args: {
       channelId: args.channelId,
       limit: args.limit ?? 50,
@@ -956,37 +956,37 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       direction: args.direction ?? 'forward',
     },
   }),
-  'messages.listScheduledPaginated': (args): V1Parsed => ({
+  'messages.listScheduledPaginated': (args): ParsedArgs => ({
     args: {
       limit: args.limit ?? 50,
       ...(args.statuses ? { statuses: args.statuses } : {}),
       start: args.start ?? null,
     },
   }),
-  'messages.addDraftAttachments': (args): V1Parsed => ({
+  'messages.addDraftAttachments': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'messages.clearDraft': (args): V1Parsed => ({
+  'messages.clearDraft': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
 
   // ----- preferences -----
-  'preferences.get': (_args): V1Parsed => ({
+  'preferences.get': (_args): ParsedArgs => ({
     args: {},
   }),
-  'preferences.setNotificationSettings': (args): V1Parsed => ({
+  'preferences.setNotificationSettings': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'preferences.setNotificationKeywords': (args): V1Parsed => ({
+  'preferences.setNotificationKeywords': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'preferences.setChannelNotifications': (args): V1Parsed => ({
+  'preferences.setChannelNotifications': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'preferences.setChannelSortOrder': (args): V1Parsed => ({
+  'preferences.setChannelSortOrder': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'preferences.setSidebarGroup': (args): V1Parsed => ({
+  'preferences.setSidebarGroup': (args): ParsedArgs => ({
     args: {
       id: args.id,
       group: args.group,
@@ -995,34 +995,34 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       timestamp: now(),
     },
   }),
-  'preferences.setEnterSendsMessage': (args): V1Parsed => ({
+  'preferences.setEnterSendsMessage': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'preferences.setShowThreadTags': (args): V1Parsed => ({
+  'preferences.setShowThreadTags': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'preferences.setAllowThreadBroadcastMentions': (args): V1Parsed => ({
+  'preferences.setAllowThreadBroadcastMentions': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'preferences.updateProfile': (args): V1Parsed => ({
+  'preferences.updateProfile': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'preferences.updatePresence': (args): V1Parsed => ({
+  'preferences.updatePresence': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'preferences.addBookmark': (args): V1Parsed => ({
+  'preferences.addBookmark': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'preferences.removeBookmark': (args): V1Parsed => ({
+  'preferences.removeBookmark': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'preferences.createSavedView': (args): V1Parsed => ({
+  'preferences.createSavedView': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'preferences.updateSavedView': (args): V1Parsed => ({
+  'preferences.updateSavedView': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'preferences.shareSavedView': (args): V1Parsed => {
+  'preferences.shareSavedView': (args): ParsedArgs => {
     const accessId = newId();
     return {
       args: {
@@ -1035,34 +1035,34 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       generated: { accessId },
     };
   },
-  'preferences.unshareSavedView': (args): V1Parsed => ({
+  'preferences.unshareSavedView': (args): ParsedArgs => ({
     args: { id: args.accessId },
   }),
 
   // ----- projects -----
-  'projects.update': (args): V1Parsed => ({
+  'projects.update': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
 
   // ----- recaps -----
-  'recaps.saveSubscriptions': (args): V1Parsed => ({
+  'recaps.saveSubscriptions': (args): ParsedArgs => ({
     args: { channelIds: args.channelIds, timestamp: now() },
   }),
-  'recaps.setCustomPrompt': (args): V1Parsed => ({
+  'recaps.setCustomPrompt': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'recaps.markSeen': (args): V1Parsed => ({
+  'recaps.markSeen': (args): ParsedArgs => ({
     args: { recapDate: args.recapDate, timestamp: now() },
   }),
-  'recaps.markChannelRead': (args): V1Parsed => ({
+  'recaps.markChannelRead': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'recaps.markChannelUnread': (args): V1Parsed => ({
+  'recaps.markChannelUnread': (args): ParsedArgs => ({
     args: { channelId: args.channelId, timestamp: now() },
   }),
 
   // ----- supportTickets -----
-  'supportTickets.list': (args): V1Parsed => ({
+  'supportTickets.list': (args): ParsedArgs => ({
     args: {
       channelId: args.channelId,
       isMember: args.isMember ?? true,
@@ -1074,7 +1074,7 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       ...(args.stageName ? { stageName: args.stageName } : {}),
     },
   }),
-  'supportTickets.listFiltered': (args): V1Parsed => ({
+  'supportTickets.listFiltered': (args): ParsedArgs => ({
     args: {
       ...args,
       isMember: args.isMember ?? true,
@@ -1082,14 +1082,14 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       dynamicFieldFilters: args.dynamicFieldFilters ?? [],
     },
   }),
-  'supportTickets.get': (args): V1Parsed => ({
+  'supportTickets.get': (args): ParsedArgs => ({
     args: {
         id: args.id,
         channelId: args.channelId,
         isMember: args.isMember ?? true,
       },
   }),
-  'supportTickets.getByKey': (args): V1Parsed => ({
+  'supportTickets.getByKey': (args): ParsedArgs => ({
     args: {
       xyneId: args.xyneId,
       workspaceId: args.workspaceId,
@@ -1097,7 +1097,7 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       isMember: args.isMember ?? true,
     },
   }),
-  'supportTickets.getDetail': (args): V1Parsed => ({
+  'supportTickets.getDetail': (args): ParsedArgs => ({
     args: {
       workspaceId: args.workspaceId,
       channelId: args.channelId,
@@ -1106,13 +1106,13 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       isMember: args.isMember ?? true,
     },
   }),
-  'supportTickets.listForEmailChannels': (args): V1Parsed => ({
+  'supportTickets.listForEmailChannels': (args): ParsedArgs => ({
     args: {
       ...(args.channelId ? { channelId: args.channelId } : {}),
       ...(args.merchantMid ? { merchantMid: args.merchantMid } : {}),
     },
   }),
-  'supportTickets.listKanban': (args): V1Parsed => ({
+  'supportTickets.listKanban': (args): ParsedArgs => ({
     args: {
       ...args,
       isMember: args.isMember ?? true,
@@ -1121,7 +1121,7 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
   }),
 
   // ----- tickets -----
-  'tickets.listKanban': (args): V1Parsed => ({
+  'tickets.listKanban': (args): ParsedArgs => ({
     args: {
       viewMode: args.viewMode,
       stageName: args.stageName ?? '',
@@ -1148,14 +1148,14 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
         : {}),
     },
   }),
-  'tickets.listTable': (args): V1Parsed => ({
+  'tickets.listTable': (args): ParsedArgs => ({
     args: {
       ...args,
       limit: Math.min(args.limit ?? 50, TICKET_PAGE_MAX),
       start: args.start ?? null,
     },
   }),
-  'tickets.listByProject': (args): V1Parsed => ({
+  'tickets.listByProject': (args): ParsedArgs => ({
     // The project list is gone; the table page scoped to one project is the same
     // rows, newest first and without archived tickets. A page rather than the
     // whole project, so it takes an optional cursor.
@@ -1166,7 +1166,7 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       start: args.start ?? null,
     },
   }),
-  'tickets.listByChannelInWindow': (args): V1Parsed => ({
+  'tickets.listByChannelInWindow': (args): ParsedArgs => ({
     args: {
       channelId: args.channelId,
       createdAtStart: args.createdAtStart,
@@ -1174,17 +1174,17 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       isMember: args.isMember ?? true,
     },
   }),
-  'tickets.listActivitiesForTickets': (args): V1Parsed => ({
+  'tickets.listActivitiesForTickets': (args): ParsedArgs => ({
     args: {
       ticketIds: args.ticketIds,
       limit: args.limit ?? 50,
       start: args.start ?? null,
     },
   }),
-  'tickets.getMailbox': (args): V1Parsed => ({
+  'tickets.getMailbox': (args): ParsedArgs => ({
     args: { isMember: true, ...args },
   }),
-  'tickets.createSubTicket': (args): V1Parsed => ({
+  'tickets.createSubTicket': (args): ParsedArgs => ({
     args: {
       subTicketId: args.subTicketId,
       mappingId: args.mappingId,
@@ -1195,26 +1195,26 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       timestamp: now(),
     },
   }),
-  'tickets.updateSubTicket': (args): V1Parsed => ({
+  'tickets.updateSubTicket': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'tickets.update': (args): V1Parsed => ({
+  'tickets.update': (args): ParsedArgs => ({
     args: { ...args, updatedAt: now() },
   }),
-  'tickets.assign': (args): V1Parsed => ({
+  'tickets.assign': (args): ParsedArgs => ({
     args: {
         ticketId: args.ticketId,
         assignedTo: args.assignedTo,
         timestamp: now(),
       },
   }),
-  'tickets.archive': (args): V1Parsed => ({
+  'tickets.archive': (args): ParsedArgs => ({
     args: { id: args.id, updatedAt: now() },
   }),
-  'tickets.setStageEta': (args): V1Parsed => ({
+  'tickets.setStageEta': (args): ParsedArgs => ({
     args: { ...args, updatedAt: now() },
   }),
-  'tickets.acknowledgeEtaRisk': (args): V1Parsed => ({
+  'tickets.acknowledgeEtaRisk': (args): ParsedArgs => ({
     args: {
       ticketId: args.ticketId,
       expectedFingerprint: args.expectedFingerprint,
@@ -1222,7 +1222,7 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       clientTimestamp: now(),
     },
   }),
-  'tickets.addTag': (args): V1Parsed => ({
+  'tickets.addTag': (args): ParsedArgs => ({
     args: {
         ticketId: args.ticketId,
         projectId: args.projectId,
@@ -1232,7 +1232,7 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
         mappingId: newId(),
       },
   }),
-  'tickets.addReference': (args): V1Parsed => ({
+  'tickets.addReference': (args): ParsedArgs => ({
     args: {
       sourceTicketId: args.sourceTicketId,
       targetTicketId: args.targetTicketId,
@@ -1241,13 +1241,13 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       timestamp: now(),
     },
   }),
-  'tickets.updateReference': (args): V1Parsed => ({
+  'tickets.updateReference': (args): ParsedArgs => ({
     args: { id: args.id, relationType: args.relationType, timestamp: now() },
   }),
-  'tickets.upsertStageRequest': (args): V1Parsed => ({
+  'tickets.upsertStageRequest': (args): ParsedArgs => ({
     args: { ...args, updatedAt: now() },
   }),
-  'tickets.transitionStage': (args): V1Parsed => ({
+  'tickets.transitionStage': (args): ParsedArgs => ({
     args: {
       ticketId: args.ticketId,
       toStageName: args.toStageName,
@@ -1255,18 +1255,18 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       now: now(),
     },
   }),
-  'tickets.setMailboxState': (args): V1Parsed => ({
+  'tickets.setMailboxState': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'tickets.setMailboxStarred': (args): V1Parsed => ({
+  'tickets.setMailboxStarred': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
 
   // ----- userGroups -----
-  'userGroups.getMany': (args): V1Parsed => ({
+  'userGroups.getMany': (args): ParsedArgs => ({
     args: { groupIds: Array.isArray(args.groupIds) ? args.groupIds : [] },
   }),
-  'userGroups.search': (args): V1Parsed => {
+  'userGroups.search': (args): ParsedArgs => {
     const needle = String(args.query ?? '').trim().toLowerCase();
     const limit: number | undefined = args.limit ?? undefined;
     return {
@@ -1281,36 +1281,36 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       },
     };
   },
-  'userGroups.update': (args): V1Parsed => ({
+  'userGroups.update': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'userGroups.deactivate': (args): V1Parsed => ({
+  'userGroups.deactivate': (args): ParsedArgs => ({
     args: { userGroupId: args.userGroupId, timestamp: now() },
   }),
-  'userGroups.reactivate': (args): V1Parsed => ({
+  'userGroups.reactivate': (args): ParsedArgs => ({
     args: { userGroupId: args.userGroupId, timestamp: now() },
   }),
-  'userGroups.addUsers': (args): V1Parsed => ({
+  'userGroups.addUsers': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'userGroups.updateAssignmentConfig': (args): V1Parsed => ({
+  'userGroups.updateAssignmentConfig': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'userGroups.toggleAutoRotation': (args): V1Parsed => ({
+  'userGroups.toggleAutoRotation': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
 
   // ----- workspace -----
-  'workspace.createLink': (args): V1Parsed => ({
+  'workspace.createLink': (args): ParsedArgs => ({
     args: { ...args, createdAt: now(), updatedAt: now() },
   }),
-  'workspace.updateLink': (args): V1Parsed => ({
+  'workspace.updateLink': (args): ParsedArgs => ({
     args: { ...args, updatedAt: now() },
   }),
-  'workspace.shareLink': (args): V1Parsed => ({
+  'workspace.shareLink': (args): ParsedArgs => ({
     args: { ...args, createdAt: now() },
   }),
-  'workspace.createSdlcTrack': (args): V1Parsed => {
+  'workspace.createSdlcTrack': (args): ParsedArgs => {
     const trackId = newId();
     return {
       args: {
@@ -1324,10 +1324,10 @@ export const V1_PARSERS: Readonly<Record<string, V1Parser>> = {
       generated: { trackId },
     };
   },
-  'workspace.updateSdlcTrack': (args): V1Parsed => ({
+  'workspace.updateSdlcTrack': (args): ParsedArgs => ({
     args: { timestamp: now(), ...args },
   }),
-  'workspace.createClassificationMapping': (args): V1Parsed => ({
+  'workspace.createClassificationMapping': (args): ParsedArgs => ({
     args: { ...args, createdAt: now() },
   }),
 };
@@ -1363,9 +1363,9 @@ function withMentionsExpanded(op: string, args: Record<string, unknown>): Record
  * An operation with no parser forwards what it was given, which is the common
  * case: most catalog operations take exactly the arguments the SDK exposes.
  */
-export function parseV1Args(op: string, args: unknown): V1Parsed {
-  const parser = Object.prototype.hasOwnProperty.call(V1_PARSERS, op)
-    ? V1_PARSERS[op]
+export function parseArgs(op: string, args: unknown): ParsedArgs {
+  const parser = Object.prototype.hasOwnProperty.call(ARG_PARSERS, op)
+    ? ARG_PARSERS[op]
     : undefined;
   const input = withMentionsExpanded(op, (args ?? {}) as Record<string, unknown>);
   if (!parser) return { args: input };

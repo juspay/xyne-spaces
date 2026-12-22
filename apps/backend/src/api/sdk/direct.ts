@@ -24,7 +24,7 @@ import { canReadTicket } from '@/services/subTicketLinkService';
 import { SdkApiError } from './errors';
 import { controllerError } from './controllerError';
 import { sdkRouteSteps } from './handler';
-import { operationCallName } from './v1';
+import { operationCallName } from './catalog/run';
 import { V3 } from './v3';
 
 /**
@@ -149,7 +149,7 @@ const notificationListQuery = z.object({
 const ROUTES: readonly DirectRoute[] = [
   /**
    * The operation endpoints: an SDK operation id and its arguments, run on the Zero catalog, or on
-   * the direct route the id resolves to (v1/index.ts). The id names the call in the call log.
+   * the direct route the id resolves to (catalog/run.ts). The id names the call in the call log.
    */
   {
     method: 'post',
@@ -215,7 +215,7 @@ const ROUTES: readonly DirectRoute[] = [
    * Calls. The room is provisioned and the media token minted by the calls
    * controller, so starting, joining and leaving a call live here rather than in
    * the catalog. Also reached by operation id: `calls.initiate`, `calls.join` and
-   * `calls.leave` resolve to these routes (see v1/mapper.ts). The product's typed
+   * `calls.leave` resolve to these routes (see catalog/mapper.ts). The product's typed
    * routes serve them: join is workspace-scoped there (the call link is the
    * invitation), and the media key is encrypted to this session's transit key.
    */
@@ -588,7 +588,7 @@ const ROUTES: readonly DirectRoute[] = [
    * Edit access for uploads and label writes is checked by the controller.
    */
   {
-    // Also reached by operation id (`canvases.saveVersion`, v1/mapper.ts). The controller checks
+    // Also reached by operation id (`canvases.saveVersion`, catalog/mapper.ts). The controller checks
     // edit access; the content is the canvas's stored content, as the editor saves it.
     method: 'post',
     path: '/canvases/:canvasId/versions',

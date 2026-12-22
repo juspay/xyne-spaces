@@ -16,12 +16,12 @@ same function within a few frames of stack.
 
 | File | Owns |
 |---|---|
-| `v1/mapper.ts` | SDK operation id → catalog operation or route |
-| `v1/parser.ts` | SDK operation id → the arguments its target expects |
-| `v1/index.ts` | Running an operation call (`runOperation`) for `/query` and `/mutate`; an id that resolves to a direct route re-enters the SDK API's router (`runSdkRoute`) |
-| `v1/types.ts` | Shared types for the two above |
-| `v3/index.ts` | v3, the live version: v1's operation ids and routes (`V3`) |
-| `operations.ts` | v3's operation resolver, importable without the router (the request-body decrypt uses it) |
+| `catalog/mapper.ts` | SDK operation id → catalog operation or route (`resolveOperation`), and the Zero mutator a `/mutate` request runs (`sdkMutatorNameFor`, for the request-body decrypt; the file imports no router) |
+| `catalog/parser.ts` | SDK operation id → the arguments its target expects, and the mention fields (`MENTION_FIELDS`, `mentions.ts`) |
+| `catalog/run.ts` | Running an operation call (`runOperation`) for `/query` and `/mutate`; an id that resolves to a direct route re-enters the SDK API's router (`runSdkRoute`) |
+| `catalog/types.ts` | Shared types for the files above |
+| `catalog/exclusions.json` | The catalog operations the SDK does not expose, each with a reason |
+| `v3/index.ts` | v3, the live version: the catalog's operation ids (`V3`) |
 | `encryption-rules.ts` | The answer of `GET /encryption-rules`: operation id → client-encrypted Zero mutator and its mention fields, and SDK address → the manifest rule its request follows |
 | `retired.ts` | v1 and v2: their operation endpoints answer `503 unavailable` |
 | `claw/` | The Claw relay. Commented out until SDK 0.5.0 (see [Coming in SDK 0.5.0](#coming-in-sdk-050)) |
@@ -35,7 +35,7 @@ same function within a few frames of stack.
 | `schemas/search.ts` | The search request schema |
 | `index.ts` | `mountSdkRoutes`, called by `app.ts` when the SDK API is on |
 
-`v1/` is the half that matters. Everything else is plumbing shared with the
+`catalog/` is the half that matters. Everything else is plumbing shared with the
 product.
 
 ---
@@ -105,7 +105,7 @@ dashboard. The SDK (0.3.0 and later) does its half:
   `GET /api/sdk/v3/encryption-rules`
   (`{ ops: { [opId]: { mutator, mentionFields } } }`). It expands mention
   shorthand in a `mentionFields` field before encrypting it, since the server
-  expands those (`MENTION_FIELDS` in `v1/parser.ts`) but leaves ciphertext alone.
+  expands those (`MENTION_FIELDS` in `catalog/parser.ts`) but leaves ciphertext alone.
 - **Every other request.** Each SDK address follows a manifest `REQUEST` rule by
   name, as every typed route does (framework/api.ts `requestRuleGate`): a product
   route's copy follows the product route's rule (`tickets.update`), an SDK API
@@ -141,9 +141,9 @@ Both are mounted *before* the auth middleware on purpose, so a probe can tell
 
 ### Versions
 
-`/api/sdk/v3` is the only version served. Its operation ids, parsers and direct
-routes are v1's (the code still lives in `v1/`, which every version builds on);
-`V3_OVERRIDES` in `operations.ts` is where an id would change meaning. v3 is the
+`/api/sdk/v3` is the only version served. It serves the catalog's operation ids,
+parsers and direct routes (`catalog/`) as they are; a later version that changes
+what an id means resolves that id with its own target first. v3 is the
 version that speaks transit encryption (see [Transit encryption](#transit-encryption)).
 
 `/api/sdk/v1` (SDK 0.1.x) and `/api/sdk/v2` (SDK 0.2.x) are **retired**: they
@@ -165,7 +165,7 @@ Tables below write `v3`.
 
 This pair is the bulk of the API: **492 operation ids**, 9 of them retired. `op` is an
 **SDK operation id** — `tickets.listKanban`, `channels.join` — not the name of a
-Zero operation. `v1/mapper.ts` resolves it; `v1/parser.ts` shapes the arguments;
+Zero operation. `catalog/mapper.ts` resolves it; `catalog/parser.ts` shapes the arguments;
 the target's own zod schema validates the result.
 
 That indirection is the point of versioning the surface. A caller never names a
@@ -177,7 +177,7 @@ is a 400, not a silent read, because reads go to the replica pool and writes ope
 a transaction.
 
 `generated` carries any row id the parser minted — Zero's optimistic-write model
-expects the writer to supply primary keys, so v1 mints them server-side and hands
+expects the writer to supply primary keys, so the SDK API mints them server-side and hands
 them back rather than making a caller invent them.
 
 Two other kinds of id:
@@ -190,7 +190,7 @@ Two other kinds of id:
   route with the parsed arguments as its body, and the response is the route's.
 
 Every catalog query and mutator should be mapped here or listed in
-`v1/exclusions.json` with a reason. Nothing enforces this automatically, so a
+`catalog/exclusions.json` with a reason. Nothing enforces this automatically, so a
 change to the catalog needs a matching change to one of the two.
 
 Retargets that change what an existing id returns:
@@ -363,7 +363,7 @@ Three behaviours worth knowing:
   error is echoed too, since the mapping cannot tell them apart — give a new
   domain failure a typed error if its message should not be public.
 - **An unknown operation id is a 404**, not a 400 — whether it is missing from
-  `v1/mapper.ts` or names a catalog operation that no longer exists. Both are
+  `catalog/mapper.ts` or names a catalog operation that no longer exists. Both are
   tagged before dispatch, so neither can be confused with an operation that ran
   and refused.
 
@@ -497,12 +497,12 @@ spend their own API budget.
 
 ## Extending it
 
-**A new Zero query or mutator** needs one entry in `v1/mapper.ts` to be
-reachable, plus one in `v1/parser.ts` if its arguments need shaping. If it is
-deliberately not exposed, list it in `v1/exclusions.json` with a written reason
+**A new Zero query or mutator** needs one entry in `catalog/mapper.ts` to be
+reachable, plus one in `catalog/parser.ts` if its arguments need shaping. If it is
+deliberately not exposed, list it in `catalog/exclusions.json` with a written reason
 instead. Nothing checks this automatically, so keep the two in step by hand.
 
-`v1/exclusions.json` is the other half of `v1/mapper.ts`: between them they
+`catalog/exclusions.json` is the other half of `catalog/mapper.ts`: between them they
 partition the catalog, and every operation must be in exactly one. An entry
 carries a reason from a fixed grammar —
 `superseded-by:<name> | legacy-unused | internal | deferred:<why>` — so "not

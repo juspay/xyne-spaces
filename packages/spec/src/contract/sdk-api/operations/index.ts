@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 /**
  * An operation call: an SDK operation id (`projects.update`) and its arguments. Each operation's
- * own parser (api/sdk/v1/parser.ts) checks and shapes the arguments, and an unknown id is refused,
+ * own parser (api/sdk/catalog/parser.ts) checks and shapes the arguments, and an unknown id is refused,
  * so `args` is not described here.
  */
 export const operationCall = z.object({ op: z.string().min(1), args: z.unknown().optional() });

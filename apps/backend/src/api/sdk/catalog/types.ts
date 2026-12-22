@@ -1,13 +1,13 @@
 /**
- * Shared types for the v1 SDK surface.
+ * Shared types for the SDK operation catalog.
  *
- * v1 is a *versioned contract*, not a view onto the Zero catalog. A client names
- * an SDK operation — `projects.update` — and this layer decides what that means
+ * SDK operation ids are a *versioned contract*, not a view onto the Zero catalog. A client
+ * names an SDK operation — `projects.update` — and this layer decides what that means
  * today. The catalog can be renamed, re-keyed or re-versioned underneath without
  * the client knowing, which is the whole reason the mapping lives here rather
  * than in the published package.
  *
- * Two pieces, deliberately separate:
+ * Two pieces, deliberately separate (`run.ts` runs a call through both):
  *
  *   mapper.ts   operation id  ->  where it goes (Zero query, Zero mutator, route)
  *   parser.ts   operation id  ->  how its arguments are shaped for that target
@@ -17,12 +17,12 @@
  * all.
  */
 
-export type V1Kind = 'query' | 'mutator' | 'direct';
+export type OperationKind = 'query' | 'mutator' | 'direct';
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 /** Where an operation id resolves to. */
-export type V1Target =
+export type OperationTarget =
   | { readonly kind: 'query'; readonly name: string }
   | { readonly kind: 'mutator'; readonly name: string }
   | {
@@ -46,11 +46,11 @@ export type V1Target =
  *
  * `generated` exists because Zero's optimistic-write model makes the *caller*
  * supply the primary key of any row it creates. That is an implementation detail
- * of Zero, so v1 mints those ids here instead and returns them — the client asked
+ * of Zero, so the SDK API mints those ids here instead and returns them — the client asked
  * to send a message, not to invent a message id. Anything listed here is echoed
  * in the response so the caller still learns the id of what it just created.
  */
-export interface V1Parsed {
+export interface ParsedArgs {
   readonly args: unknown;
   readonly generated?: Readonly<Record<string, string>>;
   /**
@@ -71,7 +71,7 @@ export interface V1Parsed {
  * operation exists. Returning `generated` is what makes a minted id visible to
  * the caller; a parser that only reshapes arguments can leave it off.
  */
-export type V1Parser = (args: V1Args) => V1Parsed;
+export type ArgsParser = (args: OperationArgs) => ParsedArgs;
 
 /**
  * Arguments as they arrive from a client.
@@ -83,4 +83,4 @@ export type V1Parser = (args: V1Args) => V1Parsed;
  * second place and guarantee the two drift.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export type V1Args = Record<string, any>;
+export type OperationArgs = Record<string, any>;

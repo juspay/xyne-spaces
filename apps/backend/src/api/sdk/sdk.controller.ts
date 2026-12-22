@@ -51,12 +51,12 @@ import { logger, loggerContext } from '@/utils/logger';
 import { REQUEST_ID_HEADER, SdkApiError } from './errors';
 import { readsAvailable } from './query';
 import { encryptionRules } from './encryption-rules';
-import { resolveV3Operation, v3OperationIds } from './operations';
+import { operationIds, resolveOperation } from './catalog/mapper';
 import { retiredVersionRefusal, type RetiredSdkVersion } from './retired';
 // DISABLED: Claw (and radar and connectors, which Claw powers) comes in SDK 0.5.0. Re-enable by uncommenting.
 // import { clawApiPath, relay } from './claw/proxy';
 
-import { runOperation, type OperationAnswer } from './v1';
+import { runOperation, type OperationAnswer } from './catalog/run';
 import { V3 } from './v3';
 
 
@@ -186,14 +186,14 @@ function operationAnswer<T>(answer: OperationAnswer, json: (answer: Exclude<Oper
   return json(answer);
 }
 
-/** POST /query: an operation that reads, by its id (v1/index.ts runOperation). */
+/** POST /query: an operation that reads, by its id (catalog/run.ts runOperation). */
 export const sdkQuery = controller(sdkApi.query, async ({ body, user, transitCaller }) =>
   operationAnswer(await runOperation(V3, 'query', { op: body.op, args: body.args, user, transitCaller }), (answer) => ({
     data: answer.kind === 'data' ? answer.data : null,
   })),
 );
 
-/** POST /mutate: an operation that writes, by its id (v1/index.ts runOperation). */
+/** POST /mutate: an operation that writes, by its id (catalog/run.ts runOperation). */
 export const sdkMutate = controller(sdkApi.mutate, async ({ body, user, transitCaller }) =>
   operationAnswer(await runOperation(V3, 'mutator', { op: body.op, args: body.args, user, transitCaller }), (answer) => ({
     success: true as const,
@@ -207,7 +207,7 @@ export const sdkMutate = controller(sdkApi.mutate, async ({ body, user, transitC
  */
 export const sdkEncryptionRules = controller(sdkApi.encryptionRules, async (_input, reply) => {
   reply.header('Cache-Control', 'no-store');
-  const { ops, routes } = encryptionRules(v3OperationIds, resolveV3Operation);
+  const { ops, routes } = encryptionRules(operationIds, resolveOperation);
   return {
     ops: Object.fromEntries(Object.entries(ops).map(([op, rule]) => [op, { mutator: rule.mutator, mentionFields: [...rule.mentionFields] }])),
     routes: Object.fromEntries(Object.entries(routes).map(([address, rule]) => [address, { ...rule }])),

@@ -1,13 +1,13 @@
 /**
- * The v1 SDK router.
+ * Running an SDK operation call, for the `/query` and `/mutate` endpoints.
  *
  * A client posts an operation id and its arguments; this resolves the id through
  * `mapper.ts`, shapes the arguments through `parser.ts`, and runs the result on
  * the same code path the app's own query/mutate fallback takes.
  *
  * What a caller never sends, and never sees, is the name of the Zero operation
- * behind its request. That is the difference between this and the unversioned
- * `/api/sdk/catalog/*` surface it replaces: there, the client named the catalog
+ * behind its request. That is the difference between this and the old unversioned
+ * `/api/sdk/catalog/*` routes (gone; unrelated to this folder): there, the client named the catalog
  * operation, so every catalog rename was a breaking change for every installed
  * copy of the SDK.
  *
@@ -17,7 +17,7 @@
  * transaction.
  *
  * The endpoints are typed routes (`sdkApi.query`, `sdkApi.mutate`, sdk.controller.ts), served by
- * the SDK dispatcher behind the SDK API's login; this file is what they run.
+ * the SDK API behind its login; this file is what they run.
  */
 
 import type { Request, Response } from 'express';
@@ -30,8 +30,8 @@ import { callQuery } from '../query';
 import { callMutator } from '../mutation';
 import { runSdkRoute } from '@/framework/api';
 import { SdkApiError } from '../errors';
-import { parseV1Args } from './parser';
-import type { V1Kind, V1Target } from './types';
+import { parseArgs } from './parser';
+import type { OperationKind, OperationTarget } from './types';
 
 /** The SDK auth context for the session user (orgId is not on the session, so it is looked up). */
 async function buildAuthContext(user: AuthenticatedUser | undefined): Promise<{ ctx: Context; authData: AuthData }> {
@@ -79,7 +79,7 @@ async function buildAuthContext(user: AuthenticatedUser | undefined): Promise<{ 
  */
 export interface SdkVersion {
   readonly label: 'v3';
-  readonly resolve: (op: string) => V1Target | undefined;
+  readonly resolve: (op: string) => OperationTarget | undefined;
 }
 
 /** The call's name for the call log (`req.sdkCall`): the operation id and what it resolved to. */
@@ -113,7 +113,7 @@ export type OperationAnswer =
  */
 export async function runOperation(
   version: SdkVersion,
-  endpoint: Extract<V1Kind, 'query' | 'mutator'>,
+  endpoint: Extract<OperationKind, 'query' | 'mutator'>,
   call: OperationCall,
 ): Promise<OperationAnswer> {
   const { ctx, authData } = await buildAuthContext(call.user);
@@ -129,7 +129,7 @@ export async function runOperation(
   if (target.kind === 'direct') {
     // Accepted on either endpoint: an id that moved onto a route was shipped
     // as a query or a mutator, and the client still posts it there.
-    const parsed = parseV1Args(op, args);
+    const parsed = parseArgs(op, args);
     return { kind: 'direct', run: (req, res) => runDirect(target, parsed.args as Record<string, unknown>, req, res) };
   }
   if (target.kind !== endpoint) {
@@ -143,7 +143,7 @@ export async function runOperation(
     );
   }
 
-  const parsed = parseV1Args(op, args);
+  const parsed = parseArgs(op, args);
 
   if (endpoint === 'query') {
     const data = await callQuery(target.name, parsed.args, ctx);
@@ -168,7 +168,7 @@ export async function runOperation(
  * failed with.
  */
 function runDirect(
-  target: Extract<V1Target, { kind: 'direct' }>,
+  target: Extract<OperationTarget, { kind: 'direct' }>,
   args: Record<string, unknown>,
   req: Request,
   res: Response,
@@ -190,7 +190,3 @@ function runDirect(
     if (!runSdkRoute(req, res, target.method, path, failed)) failed();
   });
 }
-
-export { V1_MAPPER, v1OperationIds, resolveV1Operation } from './mapper';
-export { V1_PARSERS, parseV1Args } from './parser';
-export type { V1Kind, V1Target, V1Parsed, V1Parser } from './types';

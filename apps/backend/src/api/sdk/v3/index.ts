@@ -1,7 +1,7 @@
 /**
  * The v3 SDK router: v2's surface for clients that speak transit encryption.
  *
- * Operation ids and direct routes are v2's. What v3 adds is the client-encryption contract:
+ * Operation ids and direct routes are v2's (`../catalog/`). What v3 adds is the client-encryption contract:
  *
  *   - responses are transit-encrypted for the caller's registered key, and the client
  *     decrypts them (the global response encryptor; nothing route-local);
@@ -21,8 +21,12 @@
  * later call v3.
  */
 
-import { resolveV3Operation } from '../operations';
-import type { SdkVersion } from '../v1';
+import { resolveOperation } from '../catalog/mapper';
+import type { SdkVersion } from '../catalog/run';
 
-/** API v3: what its operation endpoints resolve ids with (sdk.controller.ts). */
-export const V3: SdkVersion = { label: 'v3', resolve: resolveV3Operation };
+/**
+ * API v3: what its operation endpoints resolve ids with (sdk.controller.ts). v3 serves the
+ * catalog's map as it is; a later version that changes what an id means resolves that id with
+ * its own target first.
+ */
+export const V3: SdkVersion = { label: 'v3', resolve: resolveOperation };
