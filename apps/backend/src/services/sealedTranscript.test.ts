@@ -101,23 +101,15 @@ describe('executeCallLlmWithRetry with a sealed transcript', () => {
 describe('executeStreamingLlmRequest with a sealed transcript (detailed summary)', () => {
   const sealedTranscript = { workspaceId: 'ws-1', transcript };
 
-  it('never decrypts a reply here: without replyCanvas it is refused', async () => {
-    const decryptRequest = jest.fn();
-    const provider = jest.requireMock('@/services/encryption').getEncryptionProvider;
-    jest.requireMock('@/services/encryption').getEncryptionProvider = () => ({ ...provider(), decryptRequest });
-    try {
-      const result = await executeStreamingLlmRequest({
-        userPrompt: `Summarise:\n${NUMBERED_TOKEN}`,
-        operation: 'detailed_summary_generation',
-        callId: 'room-1',
-        sealedTranscript,
-      });
-      expect(result.ok).toBe(false);
-      expect(sealEvent).not.toHaveBeenCalled();
-      expect(decryptRequest).not.toHaveBeenCalled();
-    } finally {
-      jest.requireMock('@/services/encryption').getEncryptionProvider = provider;
-    }
+  it('without replyCanvas it is refused (no reply is ever decrypted here)', async () => {
+    const result = await executeStreamingLlmRequest({
+      userPrompt: `Summarise:\n${NUMBERED_TOKEN}`,
+      operation: 'detailed_summary_generation',
+      callId: 'room-1',
+      sealedTranscript,
+    });
+    expect(result.ok).toBe(false);
+    expect(sealEvent).not.toHaveBeenCalled();
   });
 
   it('goes through the sealed summary canvas: Enc gets the object, the backend only the sealed canvas', async () => {

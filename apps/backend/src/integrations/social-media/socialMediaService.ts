@@ -1,4 +1,5 @@
-import { type ExternalSource, Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { joinTextTemplate, type UnreadableString } from '@xyne/spec';
 import type { DbEmail as Email } from '@/database/db';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
@@ -17,7 +18,7 @@ export { InteractionReplyValidationError };
 const TAG = '[SocialMediaService]';
 const SYNC_LOCK_TTL_SECONDS = 30 * 60;
 
-type SocialMediaSource = ExternalSource & {
+type SocialMediaSource = DbExternalSource & {
   channelId: string;
   workspaceId: string;
   boardId: string | null;
@@ -135,7 +136,12 @@ class SocialMediaService {
     const subject = await composeSafe(
       {
         template: joinTextTemplate,
-        inputs: { parts: [normalizedReply.emailData?.subject ?? '', { sealed: inboundEmail.subject }] },
+        inputs: {
+          parts: [
+            typeof normalizedReply.emailData?.subject === 'object' ? { sealed: normalizedReply.emailData.subject } : (normalizedReply.emailData?.subject ?? ''),
+            { sealed: inboundEmail.subject },
+          ],
+        },
         current: null,
       },
       { workspaceId: params.workspaceId },

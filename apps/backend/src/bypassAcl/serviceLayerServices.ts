@@ -1,4 +1,4 @@
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { Status, UserStatus, WorkspaceType, OrganizationDomainVerificationStatus } from '@xyne/shared';
 import type { AuthProvider } from '@xyne/shared';
 import { asSystem, asService, inWorkspace, type TableName } from '@/bypassAcl/base';
@@ -45,7 +45,7 @@ export function ingestExternalSourceInSourceWorkspace(
   adapter: ExternalSourceAdapter,
   sourceName: string,
   rawPayload: any,
-  source: ExternalSource,
+  source: DbExternalSource,
   options?: IngestionOptions,
 ): ReturnType<typeof externalSourceCore.ingestInScope> {
   return asService(
@@ -61,7 +61,7 @@ export function ingestExternalSourceInSourceWorkspace(
  * Relocated from integrations/core/externalSourceRegistry.ts's registerAllExternalSources. Read
  * each workspace's active sources in its own scope; the bot registry itself is global.
  */
-export function listActiveExternalSourcesPerWorkspace(): Promise<ExternalSource[][]> {
+export function listActiveExternalSourcesPerWorkspace(): Promise<DbExternalSource[][]> {
   const repo = new ExternalSourceRepository();
   return forEachWorkspace(
     ['ExternalSource'],
@@ -79,17 +79,17 @@ export function listActiveExternalSourcesPerWorkspace(): Promise<ExternalSource[
 export async function resolveIngestSourceForPayload(
   sourceName: string,
   payload: any,
-): Promise<{ source: ExternalSource | null; resolvedSourceName: string }> {
+): Promise<{ source: DbExternalSource | null; resolvedSourceName: string }> {
   const adapter = adapterRegistry.getAdapter(sourceName);
   const externalSourceRepository = new ExternalSourceRepository();
   let resolvedSourceName = sourceName;
   // The chain of lookups, run once per workspace to find the one that has the source, then once
   // in that workspace for the source itself.
-  const resolve = async (): Promise<ExternalSource | null> => {
+  const resolve = async (): Promise<DbExternalSource | null> => {
     resolvedSourceName = adapter.getSourceNameFromDB?.(payload) || sourceName;
     logger.info('[authenticate] Resolving source', { resolvedSourceName, routeSourceName: sourceName });
 
-    let source: ExternalSource | null = await externalSourceRepository.findByName(resolvedSourceName);
+    let source: DbExternalSource | null = await externalSourceRepository.findByName(resolvedSourceName);
 
     // Instagram fallback: if name lookup failed, try matching by externalIdentifier.
     if (!source && resolvedSourceName.startsWith('instagram-')) {

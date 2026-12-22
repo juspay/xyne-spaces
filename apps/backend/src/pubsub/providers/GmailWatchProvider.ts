@@ -10,7 +10,7 @@
  */
 
 import { BaseWatchProvider, WatchResult, SubscriptionRecord } from '../pubsubTypes';
-import { GoogleService } from '@/services/googleService';
+import { GoogleService, type GmailSourceRow } from '@/services/googleService';
 import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { disconnectDeskSourceBySystem } from '@/integrations/core/deskSourceDisconnect';
@@ -45,15 +45,8 @@ export class GmailWatchProvider extends BaseWatchProvider {
     return result;
   }
 
-  private async renewSource(source: {
-    id: string;
-    name: string;
-    credentials: string;
-  }): Promise<WatchResult> {
-    const googleService = GoogleService.fromEncryptedCredentials(
-      source.credentials,
-      source.id
-    );
+  private async renewSource(source: GmailSourceRow & { name: string }): Promise<WatchResult> {
+    const googleService = GoogleService.forSource(source);
 
     const result = await googleService.renewGmailWatch();
 

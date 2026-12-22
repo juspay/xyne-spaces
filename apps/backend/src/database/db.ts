@@ -108,6 +108,7 @@ export type DbFormEntityValues<A = object> = DbRow<'FormEntityValues', A>;
 export type DbEmailChannelPreference<A = object> = DbRow<'EmailChannelPreference', A>;
 export type DbEmailDraft<A = object> = DbRow<'EmailDraft', A>;
 export type DbEmailSignature<A = object> = DbRow<'EmailSignature', A>;
+export type DbExternalSource<A = object> = DbRow<'ExternalSource', A>;
 export type DbExecutionItem<A = object> = DbRow<'ExecutionItem', A>;
 export type DbExecutionRunLog<A = object> = DbRow<'ExecutionRunLog', A>;
 export type DbImpact<A = object> = DbRow<'Impact', A>;
@@ -139,7 +140,7 @@ type Named = {
   Channel: DbChannel; ChannelUserStatus: DbChannelUserStatus; COE: DbCOE; Collection: DbCollection;
   Conversation: DbConversation; Dashboard: DbDashboard; DynamicDashboard: DbDynamicDashboard; Recap: DbRecap; SurfaceNudge: DbSurfaceNudge; DelayedMessage: DbDelayedMessage; DraftMessage: DbDraftMessage;
   Email: DbEmail; EmailChannelPreference: DbEmailChannelPreference; EmailDraft: DbEmailDraft; EmailSignature: DbEmailSignature; FormEntityValues: DbFormEntityValues;
-  ExecutionItem: DbExecutionItem; ExecutionRunLog: DbExecutionRunLog; Impact: DbImpact; Link: DbLink; Message: DbMessage; MessageArtifact: DbMessageArtifact;
+  ExecutionItem: DbExecutionItem; ExternalSource: DbExternalSource; ExecutionRunLog: DbExecutionRunLog; Impact: DbImpact; Link: DbLink; Message: DbMessage; MessageArtifact: DbMessageArtifact;
   MessageAttachment: DbMessageAttachment; RCA: DbRCA; RecurringCallSeries: DbRecurringCallSeries; Role: DbRole; ScheduledMessage: DbScheduledMessage;
   SdlcItemComment: DbSdlcItemComment; SdlcTrack: DbSdlcTrack; SubTicket: DbSubTicket; SummaryTemplate: DbSummaryTemplate; Tag: DbTag; Ticket: DbTicket; TicketDescription: DbTicketDescription;
   User: DbUser; UserPreference: DbUserPreference; UserSkill: DbUserSkill; WorkspaceJoinRequest: DbWorkspaceJoinRequest; UserPresence: DbUserPresence; Workspace: DbWorkspace;

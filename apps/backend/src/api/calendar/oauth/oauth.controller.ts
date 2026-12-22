@@ -18,6 +18,7 @@ import {
 import { logger } from '@/utils/logger';
 import { getBackendUrl, getFrontendUrl, type UrlRequest } from '@/utils/publicUrls';
 import { config } from '@/config/env';
+import { exchangeGoogleCode } from '@/services/googleOAuth';
 import {
   persistCalendarOAuthCredentialsInStateWorkspace,
   validateCalendarOAuthBoundUserInStateWorkspace,
@@ -254,39 +255,37 @@ export const googleCallback = controller(api.calendar.oauth.googleCallback, asyn
     }
 
     const user = await validateCalendarOAuthBoundUserInStateWorkspace(state);
-    const client = createGoogleClient(input);
-    const { tokens } = await client.getToken({
+    // Through the egress gateway: the tokens come back sealed for the workspace (never as text here), the ID token as
+    // checked facts (its RS256 signature against Google's keys, issuer, audience and expiry, in the transformer).
+    const tokens = await exchangeGoogleCode({
       code,
-      redirect_uri: getGoogleRedirectUri(input),
+      redirectUri: getGoogleRedirectUri(input),
       codeVerifier: state.codeVerifier,
+      workspaceId: state.workspaceId,
     });
-    if (!tokens.id_token || !tokens.access_token || !tokens.refresh_token) {
+    if (!tokens.identity || !tokens.accessToken || !tokens.refreshToken) {
       throw new Error('Google did not return the required calendar credentials');
     }
 
-    const ticket = await client.verifyIdToken({
-      idToken: tokens.id_token,
-      audience: config.email.clientId,
-    });
-    const payload = ticket.getPayload();
+    const identity = tokens.identity;
     if (
-      !payload?.email ||
-      payload.email_verified !== true ||
-      normalizeCalendarOAuthEmail(payload.email) !==
+      !identity.email ||
+      !identity.emailVerified ||
+      normalizeCalendarOAuthEmail(identity.email) !==
         normalizeCalendarOAuthEmail(state.expectedEmail)
     ) {
       throw new Error('Google account does not match the signed-in user');
     }
 
     // Narrowed above; captured so the narrowing holds inside the scoped call.
-    const { email } = payload;
-    const { refresh_token: refreshToken, access_token: accessToken } = tokens;
+    const email = identity.email;
+    const { refreshToken, accessToken } = tokens;
     const sourceId = await persistCalendarOAuthCredentialsInStateWorkspace(state, {
       provider: AuthProvider.GOOGLE,
       email,
       refreshToken,
       accessToken,
-      accessTokenExpiry: tokens.expiry_date ? new Date(tokens.expiry_date) : undefined,
+      accessTokenExpiry: tokens.accessTokenExpiry,
       ownerUserId: user.id,
     });
     if (!sourceId) throw new Error('Failed to persist Google Calendar credentials');

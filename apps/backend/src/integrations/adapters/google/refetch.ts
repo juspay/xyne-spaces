@@ -2,10 +2,10 @@
  * Google Gmail fetch.
  */
 
-import { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { GoogleService } from '@/services/googleService';
 import { BaseRefetch, RefetchOptions, RefetchResult } from '../../core/baseRefetch';
-import { GoogleTransformer } from './transformer';
+import { GoogleTransformer, readSealedEmail } from './transformer';
 import { preDownloadGmailAttachments } from './attachments';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
@@ -36,7 +36,7 @@ const emailRepo = new EmailRepository();
 const externalMessageRepo = new ExternalMessageRepository();
 
 export class GoogleRefetch extends BaseRefetch {
-  async refetch(source: ExternalSource, options?: RefetchOptions): Promise<RefetchResult> {
+  async refetch(source: DbExternalSource, options?: RefetchOptions): Promise<RefetchResult> {
     if (!options?.startDate || !options?.endDate) {
       throw new Error(
         '[GoogleRefetch] startDate and endDate are required — manual refetch is range-only',
@@ -48,7 +48,7 @@ export class GoogleRefetch extends BaseRefetch {
       throw new Error(`[GoogleRefetch] source ${source.name} has no channel to ingest into`);
     }
 
-    const google = GoogleService.fromEncryptedCredentials(source.credentials, source.id);
+    const google = GoogleService.forSource(source);
     const preference = await preferenceRepo.findByChannelId(ingestChannelId);
     const userId = preference?.ownerUserId ?? source.displayName;
     const dlAddresses = options.dlEmail
@@ -125,33 +125,35 @@ export class GoogleRefetch extends BaseRefetch {
         let skippedMessages = 0;
         const fetched = await Promise.all(
           messageIds.map(async id => {
-            const messageData = await google.getMessageById(id);
-            if (!messageData) return null;
-            if ((messageData.labelIds ?? []).includes('DRAFT')) {
+            const sealed = await google.getMessageById(id);
+            if (!sealed) return null;
+            if (sealed.facts.labelIds.includes('DRAFT')) {
               skippedMessages += 1;
               logger.info(`${TAG} skipping Gmail draft message ${id}`, {
                 threadId,
-                labelIds: messageData.labelIds,
+                labelIds: sealed.facts.labelIds,
               });
               return null;
             }
             // The poller ingests it once the desk has had time to store its own reply.
-            if (polled && isUnsettledSent(messageData, SENT_SETTLE_MS, Date.now())) {
+            if (polled && isUnsettledSent(sealed.facts, SENT_SETTLE_MS, Date.now())) {
               skippedMessages += 1;
               return null;
             }
             logger.info(`${TAG} fetched new email for channel ${ingestChannelId}`, { messageId: id, threadId });
 
-            const parsedEmail = google.parseEmailData(messageData);
+            const parsedEmail = await readSealedEmail(sealed, source.workspaceId);
             const preDownloadedAttachments = await preDownloadGmailAttachments({
               googleService: google,
               messageId: id,
-              messageData,
+              message: sealed.message,
+              attachments: sealed.facts.attachments,
+              workspaceId: source.workspaceId,
               sourceName: source.name,
             });
 
             const parsed = await transformer.transform({
-              parsedEmail: { ...parsedEmail, attachments: [] },
+              parsedEmail,
               ...(preDownloadedAttachments.length > 0 && { preDownloadedAttachments }),
             });
             if (!parsed.success || !parsed.data) throw new Error(parsed.error);
@@ -185,6 +187,8 @@ export class GoogleRefetch extends BaseRefetch {
             rfcMessageId: d.rfcMessageId,
             subject: d.emailData!.subject ?? '',
             body: d.content,
+            ...(d.emailData!.subjectPriority && { subjectPriority: d.emailData!.subjectPriority }),
+            ...(d.metadata.meetLinks && { meetLinks: d.metadata.meetLinks }),
             from: d.emailData!.from!,
             to: d.emailData!.to ?? [],
             cc: d.emailData!.cc ?? [],
@@ -258,12 +262,11 @@ export class GoogleRefetch extends BaseRefetch {
     try {
       const rows = await Promise.all(
         messageIds.map(async id => {
-          const messageData = await google.getMessageById(id);
-          if (!messageData) return null;
-          const parsedEmail = google.parseEmailData(messageData);
+          const sealed = await google.getMessageById(id);
+          if (!sealed) return null;
           return {
             externalMessageId: id,
-            rfcMessageId: parsedEmail.rfcMessageId,
+            rfcMessageId: sealed.facts.rfcMessageId ?? undefined,
           };
         }),
       );
@@ -281,12 +284,12 @@ export class GoogleRefetch extends BaseRefetch {
 }
 
 export async function catchUpFromCursor(
-  source: ExternalSource,
+  source: DbExternalSource,
   adapter: ExternalSourceAdapter,
   startHistoryId: string,
   options: CatchUpOptions = {},
 ): Promise<CatchUpResult> {
-  const google = GoogleService.fromEncryptedCredentials(source.credentials, source.id);
+  const google = GoogleService.forSource(source);
   const { messages, historyId } = await google.listMessageRefsFromHistory(startHistoryId);
   if (options.quietWhenEmpty && messages.length === 0) {
     if (historyId) await advanceSyncCursor(source.id, historyId);
@@ -332,31 +335,33 @@ export async function catchUpFromCursor(
         return;
       }
       try {
-        const messageData = await google.getMessageById(messageId);
-        if (!messageData) {
+        const sealed = await google.getMessageById(messageId);
+        if (!sealed) {
           skipped += 1;
           continue;
         }
-        if ((messageData.labelIds ?? []).includes('DRAFT')) {
+        if (sealed.facts.labelIds.includes('DRAFT')) {
           skipped += 1;
           continue;
         }
         // The rest of the thread waits too, so a reply is never ingested before what it answers.
-        if (options.sentSettleMs && isUnsettledSent(messageData, options.sentSettleMs, Date.now())) {
+        if (options.sentSettleMs && isUnsettledSent(sealed.facts, options.sentSettleMs, Date.now())) {
           deferred += messageIds.length - index;
           return;
         }
 
-        const parsedEmail = google.parseEmailData(messageData);
+        const parsedEmail = await readSealedEmail(sealed, source.workspaceId);
         const preDownloadedAttachments = await preDownloadGmailAttachments({
           googleService: google,
           messageId,
-          messageData,
+          message: sealed.message,
+          attachments: sealed.facts.attachments,
+          workspaceId: source.workspaceId,
           sourceName: source.name,
         });
 
         const parsed = await transformer.transform({
-          parsedEmail: { ...parsedEmail, attachments: [] },
+          parsedEmail,
           ...(preDownloadedAttachments.length > 0 && { preDownloadedAttachments }),
         });
         if (!parsed.success || !parsed.data) throw new Error(parsed.error);

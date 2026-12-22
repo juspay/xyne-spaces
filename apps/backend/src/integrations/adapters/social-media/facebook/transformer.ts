@@ -1,4 +1,4 @@
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { EmailType, FormFieldType } from '@xyne/shared';
 import { BaseTransformer } from '@/integrations/core/baseTransformer';
 import type { NormalizedData, ParseResult } from '@/integrations/core/types';
@@ -32,7 +32,7 @@ export class FacebookTransformer extends BaseTransformer<unknown, NormalizedData
 
   async transform(
     payload: unknown,
-    source?: ExternalSource,
+    source?: DbExternalSource,
   ): Promise<ParseResult<NormalizedData[]>> {
     // Core writes each item right after this returns, so pacing here caps fetched writes.
     if ((payload as { fromFetch?: boolean } | undefined)?.fromFetch) await paceHistoryWrite();
@@ -126,7 +126,7 @@ export class FacebookTransformer extends BaseTransformer<unknown, NormalizedData
 
   private transformComment(
     comment: FacebookWebhookComment,
-    source?: ExternalSource,
+    source?: DbExternalSource,
   ): ParseResult<NormalizedData[]> {
     if (!source) {
       return { success: false, error: 'Missing source for comment/mention transform' };

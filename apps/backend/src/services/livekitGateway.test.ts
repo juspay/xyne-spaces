@@ -7,26 +7,34 @@ const mockConfig = {
   internal: { transitProxyEgressUrl: 'http://egress:3021', transitProxyEgressKeyVersion: 3, transitProxyEgressTimeoutMs: 15000 },
 };
 const mockSealEvent = jest.fn(async (input: unknown) => ({ sealed: JSON.stringify(input) }));
-const mockDecryptRequest = jest.fn(async (answer: { body: string }, _caller: unknown) => ({ body: answer.body.replace(/^sealed:/, '') }));
+const mockGatewayAnswerFacts = jest.fn();
+const mockGatewayAnswerUnreadable = jest.fn();
+const mockComposeSafe = jest.fn();
 
-jest.mock('@xyne/spec', () => ({ UnreadableString: class {}, openForEgress: (value: unknown) => value }));
+jest.mock('@xyne/spec', () => ({ UnreadableString: class {}, openForEgress: (value: unknown) => value, jsonMergeTemplate: { name: 'jsonMerge' } }));
 jest.mock('@/config/env', () => ({ config: mockConfig }));
 jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
 jest.mock('@/services/otel/apiMetrics', () => ({ recordApiEgress: jest.fn() }));
-jest.mock('@/services/encryption/provider', () => ({
-  getEncryptionProvider: () => ({ sealEvent: mockSealEvent, decryptRequest: mockDecryptRequest }),
+// A LiveKit answer is never decrypted here: the provider has no decrypt.
+jest.mock('@/services/encryption/provider', () => ({ getEncryptionProvider: () => ({ sealEvent: mockSealEvent }) }));
+jest.mock('@/services/callAi/gatewayLlm', () => ({
+  gatewayAnswerFacts: (...args: unknown[]) => mockGatewayAnswerFacts(...args),
+  gatewayAnswerUnreadable: (...args: unknown[]) => mockGatewayAnswerUnreadable(...args),
+  answerFact: (facts: Record<string, Record<string, unknown>>, path: string, name: string) =>
+    typeof facts[path]?.[name] === 'string' ? facts[path][name] : undefined,
 }));
+jest.mock('@/services/encryption/unreadableBuilder', () => ({ composeSafe: (...args: unknown[]) => mockComposeSafe(...args) }));
 
-import { createLiveKitClient } from './livekitGateway';
+import { createLiveKitClient, mergeRoomMetadataSealed } from './livekitGateway';
 
 const rooms = () => createLiveKitClient(RoomServiceClient);
+const target = (call: number) => (mockSealEvent.mock.calls[call][0] as { target: Record<string, unknown> }).target;
 
 describe('createLiveKitClient', () => {
   const realFetch = global.fetch;
   const fetchMock = jest.fn();
-  /** The gateway's answer: LiveKit's status, and its body as one encrypted string. */
-  const livekitAnswers = (status: number, body: string) =>
-    fetchMock.mockResolvedValue(new Response(JSON.stringify({ status, body: `sealed:${body}` })));
+  /** The gateway's answer: LiveKit's status, and its body with every string encrypted (numbers and booleans as they are). */
+  const livekitAnswers = (status: number, body: unknown) => fetchMock.mockResolvedValue(new Response(JSON.stringify({ status, body })));
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -40,60 +48,97 @@ describe('createLiveKitClient', () => {
     global.fetch = realFetch;
   });
 
-  it('seals the call to LiveKit and reads its answer', async () => {
-    livekitAnswers(200, JSON.stringify({ rooms: [{ name: 'room-1', metadata: '{"callType":"VIDEO"}', num_participants: 2 }] }));
+  it('seals the call and reads only its facts: no name or metadata comes back', async () => {
+    livekitAnswers(200, { rooms: [{ name: 'ENC:a', metadata: 'ENC:b', numParticipants: 2 }] });
+    mockGatewayAnswerFacts.mockResolvedValue({ 'rooms[0].name': { externalId: 'room-1' } });
 
     const [room] = await rooms().listRooms(['room-1']);
 
-    expect(room).toMatchObject({ name: 'room-1', metadata: '{"callType":"VIDEO"}', numParticipants: 2 });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(room).toMatchObject({ name: 'room-1', numParticipants: 2, metadata: '' });
+    expect(mockGatewayAnswerFacts.mock.calls[0][0]).toBe('livekitRooms');
     expect(fetchMock.mock.calls[0][0]).toBe('http://egress:3021/deliver');
-    expect(mockSealEvent).toHaveBeenCalledWith({
-      proxyClient: { role: 'egress', version: 3 },
-      body: JSON.stringify({ names: ['room-1'] }),
-      target: {
-        type: 'request',
-        url: 'https://livekit.example.com/twirp/livekit.RoomService/ListRooms',
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: expect.stringMatching(/^Bearer /) },
-        timeoutSecs: expect.any(Number),
-        replyAsText: true,
-      },
+    // Every string of the answer encrypted on its own, never the answer as one text.
+    expect(target(0)).toEqual({
+      type: 'request',
+      url: 'https://livekit.example.com/twirp/livekit.RoomService/ListRooms',
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: expect.stringMatching(/^Bearer /) },
+      timeoutSecs: expect.any(Number),
     });
-    expect(mockDecryptRequest.mock.calls[0][1]).toEqual({ proxyClient: { role: 'egress', version: 3 } });
   });
 
-  it('reaches agent dispatch and recording the same way', async () => {
-    livekitAnswers(200, JSON.stringify({ id: 'AD_1', room: 'room-1' }));
-    const dispatch = await createLiveKitClient(AgentDispatchClient).createDispatch('room-1', 'agent');
-    expect(dispatch.id).toBe('AD_1');
+  it('reads participants, dispatches and recordings as ids, enum names, numbers and booleans', async () => {
+    livekitAnswers(200, { participants: [{ identity: 'ENC:i', name: 'ENC:n', kind: 'ENC:k', tracks: [{ sid: 'ENC:s', source: 'ENC:src', muted: false }] }] });
+    mockGatewayAnswerFacts.mockResolvedValue({
+      'participants[0].identity': { externalId: 'user-1' },
+      'participants[0].kind': { externalId: 'STANDARD' },
+      'participants[0].tracks[0].sid': { externalId: 'TR_1' },
+      'participants[0].tracks[0].source': { externalId: 'MICROPHONE' },
+    });
+    const [participant] = await rooms().listParticipants('room-1');
+    expect(participant).toMatchObject({ identity: 'user-1', name: '', tracks: [{ sid: 'TR_1', muted: false }] });
 
-    livekitAnswers(200, JSON.stringify({ items: [] }));
+    livekitAnswers(200, { id: 'ENC:d', room: 'ENC:r' });
+    mockGatewayAnswerFacts.mockResolvedValue({ id: { externalId: 'AD_1' } });
+    expect((await createLiveKitClient(AgentDispatchClient).createDispatch('room-1', 'agent')).id).toBe('AD_1');
+
+    livekitAnswers(200, { items: [] });
+    mockGatewayAnswerFacts.mockResolvedValue({});
     await createLiveKitClient(EgressClient).listEgress({ egressId: 'EG_1' });
 
-    const urls = mockSealEvent.mock.calls.map(([input]) => (input as { target: { url: string } }).target.url);
-    expect(urls).toEqual([
-      'https://livekit.example.com/twirp/livekit.AgentDispatchService/CreateDispatch',
-      'https://livekit.example.com/twirp/livekit.Egress/ListEgress',
-    ]);
+    expect(mockGatewayAnswerFacts.mock.calls.map(([name]) => name)).toEqual(['livekitParticipants', 'livekitDispatch', 'livekitEgressList']);
   });
 
-  it("throws the SDK's error for a LiveKit error", async () => {
-    livekitAnswers(404, JSON.stringify({ code: 'not_found', msg: 'room does not exist' }));
+  it('does not read the answer of a call whose answer the backend does not use', async () => {
+    livekitAnswers(200, { sid: 'ENC:s', name: 'ENC:n', metadata: 'ENC:m' });
+    await rooms().deleteRoom('room-1');
+    expect(mockGatewayAnswerFacts).not.toHaveBeenCalled();
+  });
+
+  it("throws the SDK's error with LiveKit's code, never its message", async () => {
+    livekitAnswers(404, { code: 'ENC:c', msg: 'ENC:m' });
+    mockGatewayAnswerFacts.mockResolvedValue({ code: { externalId: 'not_found' } });
     const error = await rooms().deleteRoom('gone').catch((e: unknown) => e);
     expect(error).toBeInstanceOf(TwirpError);
-    expect(error).toMatchObject({ status: 404, code: 'not_found', message: 'room does not exist' });
+    expect(error).toMatchObject({ status: 404, code: 'not_found', message: 'LiveKit answered 404' });
+    expect(mockGatewayAnswerFacts.mock.calls[0][0]).toBe('livekitError');
   });
 
   it('keeps the status of an answer that is not LiveKit JSON', async () => {
-    livekitAnswers(403, '<html>Forbidden</html>');
+    livekitAnswers(403, 'ENC:html');
     await expect(rooms().listRooms()).rejects.toMatchObject({ status: 403 });
+    expect(mockGatewayAnswerFacts).not.toHaveBeenCalled();
   });
 
   it('fails when the gateway refuses the call, and never goes direct', async () => {
     fetchMock.mockResolvedValue(new Response('{"error":"Delivery failed (connect)"}', { status: 502 }));
     await expect(rooms().listRooms()).rejects.toThrow(/Egress gateway refused livekit.RoomService.ListRooms/);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('merges room metadata sealed: read for the workspace, merged by compose, sent back without being read', async () => {
+    const stored = { sealed: 'metadata' };
+    const merged = { sealed: 'merged' };
+    livekitAnswers(200, { rooms: [{ name: 'ENC:n', metadata: 'ENC:m' }] });
+    mockGatewayAnswerUnreadable.mockResolvedValue({ facts: { 'rooms[0].name': { externalId: 'room-1' } }, sealed: { 'rooms[0].metadata': stored } });
+    mockComposeSafe.mockResolvedValue({ value: merged });
+
+    await expect(mergeRoomMetadataSealed('room-1', 'ws-1', { hostControlsVersion: 1 })).resolves.toBe(true);
+
+    expect(mockGatewayAnswerUnreadable.mock.calls[0][0]).toBe('livekitRoomMetadata');
+    expect(mockGatewayAnswerUnreadable.mock.calls[0][2]).toBe('ws-1');
+    expect(mockComposeSafe).toHaveBeenCalledWith(
+      { template: { name: 'jsonMerge' }, inputs: { json: stored, patch: { hostControlsVersion: 1 } } },
+      { workspaceId: 'ws-1' },
+    );
+    expect(target(1).url).toBe('https://livekit.example.com/twirp/livekit.RoomService/UpdateRoomMetadata');
+  });
+
+  it('says a room does not exist when ListRooms has no room of that name', async () => {
+    livekitAnswers(200, { rooms: [] });
+    mockGatewayAnswerUnreadable.mockResolvedValue({ facts: {}, sealed: {} });
+    await expect(mergeRoomMetadataSealed('gone', 'ws-1', { a: 1 })).resolves.toBe(false);
+    expect(mockComposeSafe).not.toHaveBeenCalled();
   });
 
   it.each([
