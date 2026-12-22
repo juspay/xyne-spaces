@@ -2573,66 +2573,6 @@ model ExperimentReview {
   @@map("experiment_reviews")
 }
 
-/// Output of the FailureCurator — a structured "why this agent is
-/// failing and what to change" finding, evidenced by 2+ AgentRun
-/// sessionIds. Generated hourly by the curator worker; reviewed and
-/// applied/dismissed by the operator via the metrics page.
-///
-/// `bucket` is the user-side symptom class:
-///   agent_unable_to_do_work  — soft refusals / low-effort completions
-///   failure                  — explicit fails/cancellations/retries
-///   user_frustrated          — follow-up user messages express anger
-///
-/// `rootCause` is the actionable diagnosis the operator changes:
-///   need-memory, missing-tool, prompt-ambiguity, wrong-subagent,
-///   redundant-subagent-call, tool-misuse, ext-api-failure,
-///   permission-denied, memory-miss, identity-bleed, no-actionable
-model AgentImprovementCandidate {
-  id          String   @id @default(cuid())
-  agentSlug   String
-  bucket      String /// see enum in failure-curator.ts
-  rootCause   String /// see enum in failure-curator.ts
-  finding     String   @db.Text /// 1-2 sentence concrete description
-  evidence    Json /// string[] of agent_runs.sessionId — ≥2
-  proposedFix Json /// { type, description } — see ImprovementCandidate type
-  confidence  String   @default("medium") /// "high" | "medium" | "low"
-  status      String   @default("pending") /// "pending" | "applied" | "dismissed"
-  /// Audit metadata for dedupe + UI. Includes:
-  ///   - mergeCount: how many curator runs reinforced this candidate
-  ///   - lastEvidenceAt: max(completedAt) across all evidence sessions
-  ///   - dismissUntil: ISO timestamp; suppresses similar findings for 7d
-  ///                   after dismiss (matched on agentSlug+bucket+rootCause)
-  metadata    Json?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-  orgId       String
-
-  @@index([agentSlug, status, updatedAt])
-  @@index([status, createdAt])
-  @@index([orgId])
-  @@map("agent_improvement_candidates")
-}
-
-/// Per-agent watermark for the FailureCurator's incremental scan. The
-/// hourly worker only looks at runs with completedAt > lastProcessedAt
-/// since the last time we generated candidates, so we don't re-process
-/// the same sessions over and over.
-model AgentCuratorState {
-  agentSlug       String   @id
-  lastProcessedAt DateTime
-  lastRunAt       DateTime @default(now())
-  /// How many curator invocations have we made for this agent
-  invocationCount Int      @default(0)
-  /// How many candidates emitted total (across all invocations)
-  candidateCount  Int      @default(0)
-  updatedAt       DateTime @updatedAt
-
-  orgId String
-
-  @@index([orgId])
-  @@map("agent_curator_state")
-}
-
 /// ── Evals ───────────────────────────────────────────────────────────────
 /// A folder in the eval explorer (flat list — no nesting) holding
 /// conversations. There is intentionally NO typed "source" entity —

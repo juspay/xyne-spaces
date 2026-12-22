@@ -7,7 +7,6 @@ import { initStore } from "./store.js";
 import { runRouter, getActiveRunCount, getActiveSessionIds, cancelActiveRunsForDrain, describeActiveRuns, requestActiveRunHandoffs } from "./routes/run.js";
 import { curatorRouter } from "./routes/curator.js";
 import { userMemoryRouter } from "./routes/user-memory.js";
-import { failureCuratorRouter } from "./routes/failure-curator.js";
 import { usagePatternCuratorRouter } from "./routes/usage-pattern-curator.js";
 import { goalJudgeRouter } from "./routes/goal-judge.js";
 import { inboxRouter } from "./routes/inbox.js";
@@ -105,7 +104,6 @@ app.get("/healthz/ready", (_req, res) => {
 app.use(runRouter);
 app.use(curatorRouter);
 app.use(userMemoryRouter);
-app.use(failureCuratorRouter);
 app.use(usagePatternCuratorRouter);
 app.use(goalJudgeRouter);
 app.use(inboxRouter);
