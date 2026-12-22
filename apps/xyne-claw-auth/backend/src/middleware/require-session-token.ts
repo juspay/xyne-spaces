@@ -10,7 +10,7 @@ declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace Express {
     interface Request {
-      session?: { userId: string; sessionId: string; agentSlug?: string; spacesAppId?: string; callee?: true };
+      session?: { userId: string; sessionId: string; agentSlug?: string; spacesAppId?: string; sessionConversationId?: string; callee?: true };
     }
   }
 }

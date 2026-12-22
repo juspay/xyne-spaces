@@ -110,9 +110,25 @@ export class EmailClassificationWorker {
       return;
     }
 
+    // The ticket is read before anything is classified or stored: the job's channel and email must be the ticket's own.
+    const jobTicket = await prisma.ticket.findUnique({
+      where: { id: ticketId },
+      select: { channelId: true, conversationId: true },
+    });
+    if (!jobTicket) {
+      logger.warn(`[EMAIL-CLASSIFICATION-WORKER] Ticket ${ticketId} not found, skipping job ${job.id}`);
+      return;
+    }
+    if (jobTicket.channelId !== channelId) {
+      logger.warn(
+        `[EMAIL-CLASSIFICATION-WORKER] Ticket ${ticketId} is in channel ${jobTicket.channelId}, not the job's channel ${channelId}; skipping job ${job.id}`,
+      );
+      return;
+    }
+
     const fetchEmailRecord = () => prisma.email.findUnique({
       where: { id: emailId },
-      select: { subject: true, body: true, from: true, to: true, cc: true, bcc: true, replyTo: true, createdAt: true, type: true },
+      select: { subject: true, body: true, from: true, to: true, cc: true, bcc: true, replyTo: true, createdAt: true, type: true, conversationId: true },
     });
     let emailRecord = await fetchEmailRecord();
     for (let retry = 0; !emailRecord && retry < EMAIL_FETCH_MAX_RETRIES; retry++) {
@@ -121,6 +137,12 @@ export class EmailClassificationWorker {
     }
     if (!emailRecord) {
       logger.warn(`[EMAIL-CLASSIFICATION-WORKER] Email ${emailId} not found, skipping classification for ticket ${ticketId}`);
+      return;
+    }
+    if (emailRecord.conversationId !== jobTicket.conversationId) {
+      logger.warn(
+        `[EMAIL-CLASSIFICATION-WORKER] Email ${emailId} is not in the conversation of ticket ${ticketId}; skipping job ${job.id}`,
+      );
       return;
     }
 

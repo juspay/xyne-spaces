@@ -6,13 +6,56 @@
  * asserting `supportsFollowUp` is only enabled on read/research subagents and
  * never on stateful/action ones.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { SUBAGENT_DEFINITIONS } from "xyne-claw-shared";
+import { SessionLockRefusedError } from "../src/session-lock.js";
 import {
+  isDelegationHandle,
   isValidFollowUpHandle,
   acquireFollowUpLock,
+  runDelegation,
   SAFE_FOLLOWUP_HANDLE_RE,
 } from "../src/subagent-followup.js";
+
+describe("runDelegation", () => {
+  const HANDLE = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed";
+
+  it("resumes the session its handle names", async () => {
+    const run = vi.fn(async () => "answer");
+    expect(await runDelegation(HANDLE, run)).toEqual({ result: "answer", handle: HANDLE });
+    expect(run.mock.calls).toEqual([[HANDLE]]);
+  });
+
+  it("starts a fresh session when the handle is someone else's", async () => {
+    const run = vi.fn(async (h: string) => {
+      if (h === HANDLE) throw new SessionLockRefusedError();
+      return "answer";
+    });
+    const { result, handle } = await runDelegation(HANDLE, run);
+    expect(result).toBe("answer");
+    expect(isDelegationHandle(handle)).toBe(true);
+    expect(run.mock.calls).toEqual([[HANDLE], [handle]]);
+  });
+
+  it("starts a fresh session for no handle, or one claw-auth would refuse", async () => {
+    // The last is UUID-shaped, but its version and variant digits aren't a UUID's.
+    for (const bad of [undefined, "", "thread-1", "12345678-1234-1234-1234-123456789abc"]) {
+      const run = vi.fn(async () => "answer");
+      const { handle } = await runDelegation(bad, run);
+      expect(handle).not.toBe(bad);
+      expect(run.mock.calls).toEqual([[handle]]);
+    }
+  });
+
+  it("doesn't run again after any other failure, or a second refusal", async () => {
+    const broken = vi.fn(async () => { throw new Error("model down"); });
+    await expect(runDelegation(HANDLE, broken)).rejects.toThrow("model down");
+    expect(broken).toHaveBeenCalledTimes(1);
+    const refused = vi.fn(async () => { throw new SessionLockRefusedError(); });
+    await expect(runDelegation(HANDLE, refused)).rejects.toBeInstanceOf(SessionLockRefusedError);
+    expect(refused).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe("isValidFollowUpHandle", () => {
   it("accepts a crypto.randomUUID() handle", () => {

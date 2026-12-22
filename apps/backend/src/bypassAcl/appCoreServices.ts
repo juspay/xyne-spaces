@@ -442,12 +442,14 @@ export async function renewExpiringWatchesInEveryWorkspaceData(
 // ─── tags/pipeline.ts ──────────────────────────────────────────────────────────
 
 /** Relocated from tags/pipeline.ts. Generates tags for one item, in the tagged item's own workspace. */
-export function generateTagsJobInWorkspaceData(job: Bull.Job<TagGenerationJobData>) {
+export async function generateTagsJobInWorkspaceData(job: Bull.Job<TagGenerationJobData>) {
+  // The workspace is the one of the email row the job points at.
+  const workspaceId = await resolveWorkspaceIdFromModel(db, 'email', { id: job.data.sourceId });
   return asService(
     ['Tag', 'Message', 'Conversation', 'Ticket'],
     'tag pipeline: generate tags for one item in its workspace',
     'tag-pipeline',
-    job.data.workspaceId,
+    workspaceId,
     async () => await tagGenerationPipeline.processGenerateTagsJob(job),
   );
 }

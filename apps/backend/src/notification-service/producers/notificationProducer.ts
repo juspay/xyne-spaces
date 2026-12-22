@@ -9,10 +9,37 @@ import { currentWorkspaceId } from '@/database/tenant/context';
 import { repositories } from '@/database/repositories';
 import { v4 as uuidv4 } from 'uuid';
 
+type WorkspaceContext = { workspaceId: string; workspaceName: string; orgMemberId: string };
+
+const WORKSPACE_CONTEXT_TTL_MS = 30_000;
+const WORKSPACE_CONTEXT_CACHE_MAX = 5_000;
+
 export class NotificationProducer {
   private logger = logger.child({ module: 'NotificationProducer' });
 
+  /** Users' workspace contexts as last read from their rows, kept in this process for a short while. */
+  private workspaceContexts = new Map<string, { ctx: WorkspaceContext; expiresAt: number }>();
+
   constructor() {}
+
+  /** The user's workspace, its name and their org member id, from the user row. */
+  private async workspaceContextOf(userId: string): Promise<WorkspaceContext | null> {
+    const now = Date.now();
+    const cached = this.workspaceContexts.get(userId);
+    if (cached && cached.expiresAt > now) return cached.ctx;
+    this.workspaceContexts.delete(userId);
+
+    const user = await repositories.users.findByIdWithWorkspace(userId);
+    if (!user?.orgMemberId || !user?.workspaceId) return null;
+    const ctx: WorkspaceContext = {
+      workspaceId: user.workspaceId,
+      workspaceName: user.workspace?.name ?? '',
+      orgMemberId: user.orgMemberId,
+    };
+    if (this.workspaceContexts.size >= WORKSPACE_CONTEXT_CACHE_MAX) this.workspaceContexts.clear();
+    this.workspaceContexts.set(userId, { ctx, expiresAt: now + WORKSPACE_CONTEXT_TTL_MS });
+    return ctx;
+  }
 
   async initialize(): Promise<void> {
     try {
@@ -42,18 +69,7 @@ export class NotificationProducer {
       let workspaceName: string | undefined;
       let orgMemberId: string | undefined;
       try {
-        let ctx = await redisService.getWorkspaceContext(userId);
-        if (!ctx) {
-          const user = await repositories.users.findByIdWithWorkspace(userId);
-          if (user?.orgMemberId && user?.workspaceId) {
-            ctx = {
-              workspaceId: user.workspaceId,
-              workspaceName: user.workspace?.name ?? '',
-              orgMemberId: user.orgMemberId,
-            };
-            await redisService.setWorkspaceContext(userId, ctx);
-          }
-        }
+        const ctx = await this.workspaceContextOf(userId);
         workspaceId ??= ctx?.workspaceId;
         if (workspaceId === ctx?.workspaceId) {
           workspaceName = ctx?.workspaceName;

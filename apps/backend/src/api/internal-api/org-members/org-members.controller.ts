@@ -5,7 +5,7 @@ import { findActiveOrgMember, findEmailsDeactivatedSince } from '@/bypassAcl/aut
 /**
  * GET /internal/org-members/check?email=:email (routes/internal.ts before), internal-service login.
  * Whether an email belongs to an active organization member:
- * - 200 { isActiveMember: true, memberId, orgId, orgName } if found and active
+ * - 200 { isActiveMember: true, memberId, orgId, orgName, orgRole } if found and active
  * - 200 { isActiveMember: false } if not found, left the org, or deactivated in every workspace
  * - 400 { error: "Bad Request", message: "email required" } if email missing
  * - 503 { error: "Service Unavailable" } on database errors
@@ -36,6 +36,7 @@ export const orgMemberCheck = controller(internalApi.orgMembers.check, async ({ 
     memberId: member.memberId,
     orgId: member.orgId,
     orgName: member.organization.name,
+    orgRole: member.role,
   };
 });
 
