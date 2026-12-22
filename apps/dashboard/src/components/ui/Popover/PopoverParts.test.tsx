@@ -165,6 +165,66 @@ describe('ui/Popover/PopoverParts (Radix-shaped parts on @xyne/ui)', () => {
     expect(document.activeElement).toBe(trigger);
   });
 
+  it('a popup that never takes focus leaves no Tab stops in front of the field that opens it', async () => {
+    await mount(
+      createElement(
+        Popover.Root,
+        { open: true },
+        createElement(
+          Popover.Trigger,
+          { asChild: true },
+          createElement('div', { id: 'wrap' }, createElement('input', { id: 'field' })),
+        ),
+        createElement(
+          Popover.Content,
+          { onOpenAutoFocus: (e: Event) => e.preventDefault() },
+          createElement('button', { id: 'row' }, 'Row'),
+        ),
+      ),
+    );
+    await settle(200);
+    const wrap = document.getElementById('wrap') as HTMLElement;
+    // The wrapper is not a tab stop of its own, and neither are the guards on either side of it.
+    expect(wrap.tabIndex).toBe(-1);
+    const guards = [...document.querySelectorAll<HTMLElement>('[data-base-ui-focus-guard]')];
+    const trigger = wrap;
+    for (const guard of [trigger.previousElementSibling, trigger.nextElementSibling]) {
+      expect((guard as HTMLElement).tabIndex).toBe(-1);
+    }
+    expect(guards.length).toBeGreaterThan(0);
+  });
+
+  it('a popup that never takes focus closes when focus lands outside its field, through onInteractOutside', async () => {
+    const onInteractOutside = vi.fn();
+    const onOpenChange = vi.fn();
+    await mount(
+      createElement(
+        'div',
+        null,
+        createElement(
+          Popover.Root,
+          { open: true, onOpenChange },
+          createElement(
+            Popover.Anchor,
+            { asChild: true },
+            createElement('div', null, createElement('input', { id: 'field' })),
+          ),
+          createElement(
+            Popover.Content,
+            { onOpenAutoFocus: (e: Event) => e.preventDefault(), onInteractOutside },
+            createElement('button', { id: 'row' }, 'Row'),
+          ),
+        ),
+        createElement('button', { id: 'other' }, 'Other'),
+      ),
+    );
+    await settle(200);
+    act(() => (document.getElementById('field') as HTMLElement).focus());
+    expect(onInteractOutside).not.toHaveBeenCalled();
+    act(() => (document.getElementById('other') as HTMLElement).focus());
+    expect(onInteractOutside).toHaveBeenCalledTimes(1);
+  });
+
   it('an input inside the Trigger keeps focus when the popover closes', async () => {
     const render = (open: boolean): ReactNode =>
       createElement(

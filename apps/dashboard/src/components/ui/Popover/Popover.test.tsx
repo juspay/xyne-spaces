@@ -143,4 +143,23 @@ describe('ui/Popover on @xyne/ui', () => {
     expect(card.className).not.toContain('z-80');
     expect(card.className).toContain('w-80');
   });
+
+  it('a popup that never takes focus leaves no Tab stops beside its trigger', async () => {
+    await mount(
+      createElement(
+        Popover,
+        {
+          open: true,
+          trigger: createElement('button', { id: 't' }, 'Open'),
+          onOpenAutoFocus: (e: Event) => e.preventDefault(),
+        },
+        createElement('button', { id: 'row' }, 'Row'),
+      ),
+    );
+    await settle(200);
+    for (const guard of [trigger().previousElementSibling, trigger().nextElementSibling]) {
+      expect((guard as HTMLElement).hasAttribute('data-base-ui-focus-guard')).toBe(true);
+      expect((guard as HTMLElement).tabIndex).toBe(-1);
+    }
+  });
 });

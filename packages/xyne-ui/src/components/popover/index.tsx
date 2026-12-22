@@ -26,6 +26,7 @@ function PopoverContent({
   disableAnchorTracking,
   container,
   positionerClassName,
+  renderGuards,
   ...props
 }: PopoverPrimitive.Popup.Props &
   Pick<
@@ -47,9 +48,14 @@ function PopoverContent({
     // Temporary: lifts the Positioner (the popup's own z cannot) for hosts above z-50.
     // Removed in the same wave as Tooltip's positionerClassName/showArrow.
     positionerClassName?: string
+    // false drops the Tab guards around the portal (a popup that never takes focus, such as a list under a search field).
+    renderGuards?: boolean
   }) {
   return (
-    <PopoverPrimitive.Portal container={container}>
+    <PopoverPrimitive.Portal
+      container={container}
+      {...(renderGuards !== undefined && { renderGuards })}
+    >
       <PopoverPrimitive.Positioner
         align={align}
         alignOffset={alignOffset}

@@ -4,6 +4,7 @@ import * as PopoverPrimitive from '@radix-ui/react-popover';
 import { Popover as BasePopover } from '@base-ui/react/popover';
 import { Popover as UiPopover, PopoverContent, PopoverTrigger } from '@xyne/ui/components/popover';
 import { useOverlayFocusHandoff } from '../dropdown-menu';
+import { useTabPastPopup } from './useTabPastPopup';
 import { closeOnStoppedEscape, vetoDismissal, type OutsideEvent } from './popoverDismiss';
 
 type ContentProps = React.ComponentProps<typeof PopoverContent>;
@@ -157,11 +158,15 @@ export const Popover = ({
     onOpenChange?.(next);
   };
 
+  // A popup that never takes focus keeps Tab moving on to the next field, as Radix's did (see PopoverParts).
+  const [focusStayed, setFocusStayed] = React.useState(false);
+  useTabPastPopup(focusStayed);
   const initialFocus =
     onOpenAutoFocus || focusRef
       ? () => {
           const event = new Event('popover.openAutoFocus', { cancelable: true });
           onOpenAutoFocus?.(event);
+          setFocusStayed(event.defaultPrevented);
           if (event.defaultPrevented) return false;
           return focusRef?.current ?? true;
         }
@@ -203,6 +208,7 @@ export const Popover = ({
         sideOffset={sideOffset}
         {...(alignOffset !== undefined && { alignOffset })}
         {...(initialFocus !== undefined && { initialFocus })}
+        {...(focusStayed && { renderGuards: false })}
         finalFocus={finalFocus}
         collisionPadding={collisionPadding}
         arrowPadding={arrowPadding}

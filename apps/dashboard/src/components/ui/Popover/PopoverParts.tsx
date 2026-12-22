@@ -3,6 +3,8 @@ import { Popover as BasePopover } from '@base-ui/react/popover';
 import { Popover as UiPopover, PopoverContent, PopoverTrigger } from '@xyne/ui/components/popover';
 import { cn } from '../../../utils/classNames';
 import { useOverlayFocusHandoff } from '../dropdown-menu';
+import { PACKAGE_POPUP_SELECTOR } from '../overlayGuard';
+import { useTabPastPopup } from './useTabPastPopup';
 import {
   closeOnStoppedEscape,
   vetoDismissal,
@@ -107,13 +109,18 @@ export function Trigger({ asChild, children, ...props }: TriggerProps): React.Re
   if (asChild && React.isValidElement(children)) {
     const child = children as React.ReactElement<Record<string, unknown>>;
     const id = (child.props as { id?: string }).id;
+    const native = typeof child.type !== 'string' || child.type === 'button';
     return (
       <PopoverTrigger
         {...props}
+        // Radix left a non-button child (a div wrapping a search field) out of the tab order; Base UI would
+        // make it a tab stop of its own, in front of the field inside it.
+        {...(!native &&
+          (child.props as { tabIndex?: number }).tabIndex === undefined && { tabIndex: -1 })}
         // Base UI keys the open trigger by this id; an id only on the rendered element leaves it unmatched.
         {...(id !== undefined && { id })}
         render={child}
-        nativeButton={typeof child.type !== 'string' || child.type === 'button'}
+        nativeButton={native}
       />
     );
   }
@@ -224,6 +231,7 @@ export function Content({
   onPointerDownOutside,
   onFocusOutside,
   onInteractOutside,
+  ref: forwardedRef,
   ...props
 }: ContentProps): React.ReactElement {
   const ctx = useParts();
@@ -236,20 +244,59 @@ export function Content({
     onOpenAutoFocus,
     onCloseAutoFocus,
   };
+  // A popup that never takes focus (a list under a search field) sits outside the tab order, as Radix's did:
+  // Base UI's Tab guards would walk the user through its rows before the next field.
+  const [focusStayed, setFocusStayed] = React.useState(false);
   const initialFocus = onOpenAutoFocus
     ? (): boolean => {
         const event = new Event('popover.openAutoFocus', { cancelable: true });
         onOpenAutoFocus(event);
+        setFocusStayed(event.defaultPrevented);
         return !event.defaultPrevented;
       }
     : undefined;
+  const popupRef = React.useRef<HTMLDivElement | null>(null);
+  useTabPastPopup(focusStayed);
+  // Focus never enters a popup that stays out of the way, so Base UI never reports a focus-out. Radix closed
+  // it (through onFocusOutside / onInteractOutside) once focus landed outside the popup and its anchor.
+  React.useEffect(() => {
+    if (!focusStayed) return;
+    const onFocusIn = (event: FocusEvent): void => {
+      const target = event.target;
+      const popup = popupRef.current;
+      if (!(target instanceof Element) || !popup || popup.contains(target)) return;
+      const anchor = ctx.anchor.current;
+      if (anchor instanceof Node && anchor.contains(target)) return;
+      // The trigger keeps focus while its own popup is open (Base UI marks it).
+      if (target.closest('[data-popup-open]')) return;
+      // Focus inside another package popup (a child opened from this one) is not outside it.
+      if (target.closest(PACKAGE_POPUP_SELECTOR)) return;
+      const details = {
+        reason: 'focus-out',
+        event,
+        cancel: (): void => undefined,
+      } as unknown as BasePopover.Root.ChangeEventDetails;
+      if (vetoDismissal(details, ctx.handlers.current)) return;
+      ctx.actions.current?.close();
+      ctx.pressedOutside.current = true;
+    };
+    document.addEventListener('focusin', onFocusIn);
+    return (): void => document.removeEventListener('focusin', onFocusIn);
+  }, [focusStayed, ctx]);
   return (
     <PopoverContent
+      ref={(node: HTMLDivElement | null) => {
+        popupRef.current = node;
+        if (typeof forwardedRef === 'function') forwardedRef(node);
+        else if (forwardedRef)
+          (forwardedRef as React.MutableRefObject<HTMLDivElement | null>).current = node;
+      }}
       {...(side !== undefined && { side })}
       align={align}
       sideOffset={sideOffset}
       {...(alignOffset !== undefined && { alignOffset })}
       {...(initialFocus !== undefined && { initialFocus })}
+      {...(focusStayed && { renderGuards: false })}
       finalFocus={() => {
         const event = new Event('popover.closeAutoFocus', { cancelable: true });
         onCloseAutoFocus?.(event);
