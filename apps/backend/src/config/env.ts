@@ -963,15 +963,19 @@ function parseSuperpositionDefaults(raw: string): Readonly<Record<string, unknow
   return parsed as Record<string, unknown>;
 }
 
+const allowedEmailEntries = (envVars.ALLOWED_EMAIL_DOMAINS as string)
+  .split(',')
+  .map((entry) => entry.trim().toLowerCase().replace(/^@/, ''))
+  .filter(Boolean);
+
 export const config = {
   env: envVars.NODE_ENV,
   isTestEnv: envVars.NODE_ENV === 'test',
   isSandboxTestMode: envVars.SANDBOX_TEST_MODE === true,
   orgMemberLimit: (envVars.ORG_MEMBER_LIMIT as number | null) ?? null,
-  allowedEmailDomains: (envVars.ALLOWED_EMAIL_DOMAINS as string)
-    .split(',')
-    .map((domain) => domain.trim().toLowerCase().replace(/^@/, ''))
-    .filter(Boolean),
+  // ALLOWED_EMAIL_DOMAINS mixes domains ("xyz.com") and full addresses ("someone@abc.com").
+  allowedEmailDomains: allowedEmailEntries.filter((entry) => !entry.includes('@')),
+  allowedEmails: allowedEmailEntries.filter((entry) => entry.includes('@')),
   research_agent_url: envVars.RESEARCH_AGENT_URL,
   bitbot_base_url: envVars.BITBOT_BASE_URL,
   pythonAgentUrl: envVars.PYTHON_AGENT_URL as string,
