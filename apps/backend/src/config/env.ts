@@ -589,14 +589,13 @@ const envSchema = Joi.object({
   // them to Vespa itself (VESPA_FEED_URL / VESPA_QUERY_URL then point at Vespa, with no tokens). Unset: the gateway, if
   // any, sits in front of Vespa at those URLs.
   VESPA_GATEWAY_URL: Joi.string().uri().empty(''),
-  VESPA_GATEWAY_TOKEN: Joi.string().min(32).allow('').default(''),
   // The orchestrator, the one way into Vespa when indexing runs in its own network: a process with ORCHESTRATOR_PORT
   // (src/orchestrator.ts) builds and writes the documents the worker sends (POST /index) and runs searches (POST /search).
   // A process with ORCHESTRATOR_URL sends its searches there, and its lanes send their rows there, at most
-  // ORCHESTRATOR_PUSH_WINDOW in flight. Both sides share ORCHESTRATOR_TOKEN. Unset: indexing and searches stay in process.
+  // ORCHESTRATOR_PUSH_WINDOW in flight. No shared key: the mesh decides who may call it (Istio AuthorizationPolicy +
+  // NetworkPolicy). Unset: indexing and searches stay in process.
   ORCHESTRATOR_PORT: Joi.number().port().empty(''),
   ORCHESTRATOR_URL: Joi.string().uri().empty(''),
-  ORCHESTRATOR_TOKEN: Joi.string().min(32).allow('').default(''),
   ORCHESTRATOR_PUSH_WINDOW: Joi.number().integer().min(1).empty('').default(10),
   // Files go to the orchestrator's POST /index-files with their own window, so slow builds never hold up the normal flow.
   ORCHESTRATOR_FILE_PUSH_WINDOW: Joi.number().integer().min(1).empty('').default(10),
@@ -1796,10 +1795,8 @@ export const config = {
     queryToken: envVars.VESPA_QUERY_TOKEN as string,
     feedToken: envVars.VESPA_FEED_TOKEN as string,
     gatewayUrl: envVars.VESPA_GATEWAY_URL as string | undefined,
-    gatewayToken: envVars.VESPA_GATEWAY_TOKEN as string,
     orchestratorPort: envVars.ORCHESTRATOR_PORT as number | undefined,
     orchestratorUrl: envVars.ORCHESTRATOR_URL as string | undefined,
-    orchestratorToken: envVars.ORCHESTRATOR_TOKEN as string,
     orchestratorPushWindow: envVars.ORCHESTRATOR_PUSH_WINDOW as number,
     orchestratorFilePushWindow: envVars.ORCHESTRATOR_FILE_PUSH_WINDOW as number,
     configServerUrl: envVars.VESPA_CONFIG_SERVER_URL as string,

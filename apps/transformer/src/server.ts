@@ -2,17 +2,15 @@
 // but cannot build) from @xyne/transform on plaintext the encryption service has just decrypted
 // (its TRANSFORMER_URL), and extracts a decrypted file's text chunks for indexing (@xyne/file-extract:
 // the pure parsers only, no OCR). No DB, no outbound calls, no persistence, and request text is never logged.
+// No shared key: only the encryption service may call it, and the mesh enforces that (its Istio AuthorizationPolicy
+// names the encryption service's service account; NetworkPolicies limit who can connect).
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { timingSafeEqual, createHash } from 'node:crypto';
 import { runComposeTemplate, runExtractors } from '@xyne/transform';
 import { EXTRACTORS, isComposeTemplateName, type ExtractorName } from '@xyne/spec';
 import { extractFile } from '@xyne/file-extract';
-import type { KmsSecrets } from './kmsSecrets.js';
 
 export type TransformerConfig = {
   port: number;
-  /** Every request but /health must send it as `x-s2s-key`: the encryption service's TRANSFORMER_S2S_KEY. */
-  s2sKey: string;
 };
 
 /** Same 10 MB cap as the encryption service's JSON bodies. */
@@ -22,16 +20,13 @@ const MAX_FILE_BYTES = 128 * 1024 * 1024;
 /** `x-extract-profile: text` chunks a file as plain text whatever its type (transcripts, canvases). */
 const TEXT_PROFILE = 'text';
 
-/** `secrets`: what loadKmsSecrets() decrypted; it wins over env (plaintext env is for local runs). */
-export function loadConfig(env: NodeJS.ProcessEnv = process.env, secrets: KmsSecrets = {}): TransformerConfig {
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): TransformerConfig {
   const rawPort = env.TRANSFORMER_PORT ?? '3014';
   const port = Number(rawPort);
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error(`TRANSFORMER_PORT must be a valid port, got "${rawPort}"`);
   }
-  const s2sKey = secrets.TRANSFORMER_S2S_KEY ?? env.TRANSFORMER_S2S_KEY ?? '';
-  if (!s2sKey) throw new Error('TRANSFORMER_S2S_KEY is required');
-  return { port, s2sKey };
+  return { port };
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -42,12 +37,6 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 
 function badRequest(res: ServerResponse, message: string): void {
   sendJson(res, 400, { error: 'Bad request', message });
-}
-
-function constantTimeEquals(value: string, expected: string): boolean {
-  const a = createHash('sha256').update(value).digest();
-  const b = createHash('sha256').update(expected).digest();
-  return timingSafeEqual(a, b);
 }
 
 function readBody(req: IncomingMessage): Promise<string> {
@@ -120,12 +109,6 @@ async function handle(config: TransformerConfig, req: IncomingMessage, res: Serv
 
   if (path === '/health' && (req.method === 'GET' || req.method === 'HEAD')) {
     sendJson(res, 200, { ok: true });
-    return;
-  }
-
-  const provided = req.headers['x-s2s-key'];
-  if (typeof provided !== 'string' || !provided || !constantTimeEquals(provided, config.s2sKey)) {
-    sendJson(res, 401, { error: 'Unauthorized' });
     return;
   }
 

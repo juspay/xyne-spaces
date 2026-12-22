@@ -11,7 +11,6 @@ import type { IndexItem, IndexItemResult } from './types.js';
 export interface OrchestratorClientOptions {
   /** The orchestrator's base URL (ORCHESTRATOR_URL). */
   url: string;
-  token: string;
   /** Most documents in flight at once (ORCHESTRATOR_PUSH_WINDOW, or ORCHESTRATOR_FILE_PUSH_WINDOW for files). */
   window: number;
   /** Where the batches go: '/index' (the default, normal flow) or '/index-files'. */
@@ -52,9 +51,6 @@ function isTimeout(error: unknown): boolean {
 type Pending = { item: IndexItem; resolve: () => void; reject: (error: Error) => void };
 
 export function createOrchestratorClient(options: OrchestratorClientOptions): OrchestratorClient {
-  if (!options.token) {
-    throw new Error('the orchestrator client needs a token');
-  }
   if (!Number.isInteger(options.window) || options.window < 1) {
     throw new Error('the push window must be a positive integer');
   }
@@ -123,7 +119,7 @@ export function createOrchestratorClient(options: OrchestratorClientOptions): Or
     try {
       response = await fetch(target, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${options.token}` },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(timeoutMs),
       });
