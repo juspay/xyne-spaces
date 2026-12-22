@@ -11,7 +11,6 @@ import { memoryDb } from "../acl/memory-db.testkit.js";
 
 const m = vi.hoisted(() => ({ config: {} as Record<string, unknown>, locks: new Map<string, string>(), db: undefined as unknown }));
 m.config["sessionSigningKey"] = randomBytes(32);
-m.config["legacySessionSigningKey"] = randomBytes(32);
 
 const ACTIVE = { status: "ACTIVE" };
 const db = memoryDb({

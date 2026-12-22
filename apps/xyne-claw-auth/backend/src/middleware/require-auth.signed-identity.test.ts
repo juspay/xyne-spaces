@@ -23,7 +23,6 @@ const state = vi.hoisted(() => ({
     spacesInternalUrl: "http://spaces.local",
     encryptionKey: Buffer.from("00".repeat(32), "hex"),
     sessionSigningKey: Buffer.from("11".repeat(32), "hex"),
-    legacySessionSigningKey: Buffer.from("22".repeat(32), "hex"),
     spacesDelegationPublicKeys: {} as Record<string, string>,
   },
 }));

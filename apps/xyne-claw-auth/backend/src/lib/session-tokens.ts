@@ -36,9 +36,9 @@ function sign(payloadB64: string): string {
   return b64url(sig);
 }
 
-function signLegacy(payloadB64: string): string {
-  const sig = createHmac("sha256", CONFIG.legacySessionSigningKey).update(payloadB64).digest();
-  return b64url(sig);
+function sameSignature(given: string, expected: string): boolean {
+  const [a, b] = [fromB64url(given), fromB64url(expected)];
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 function encodeToken(payload: SessionTokenPayload): string {
@@ -127,8 +127,8 @@ export interface UsageScopeClaims {
   exp: number;
 }
 
-const usageKey = (root: Buffer) => createHmac("sha256", root).update("claw:usage-scope").digest();
-const signUsage = (payloadB64: string, root = CONFIG.sessionSigningKey) => b64url(createHmac("sha256", usageKey(root)).update(payloadB64).digest());
+const usageKey = () => createHmac("sha256", CONFIG.sessionSigningKey).update("claw:usage-scope").digest();
+const signUsage = (payloadB64: string) => b64url(createHmac("sha256", usageKey()).update(payloadB64).digest());
 
 export function mintUsageScope(scope: { runId?: string | undefined; userId?: string | undefined; orgId?: string | undefined; agentSlug?: string | undefined; conversationId?: string | undefined }): string {
   const claims: UsageScopeClaims = {
@@ -147,13 +147,7 @@ export function mintUsageScope(scope: { runId?: string | undefined; userId?: str
 export function verifyUsageScope(raw: string | undefined): UsageScopeClaims | null {
   const [tag, payloadB64 = "", sig = ""] = (raw ?? "").split(".");
   if (tag !== "us1") return null;
-  // The current key, or the legacy one a scope minted before a rotation used (as verifySessionToken).
-  const given = fromB64url(sig);
-  const matches = (root: Buffer) => {
-    const want = fromB64url(signUsage(payloadB64, root));
-    return want.length === given.length && timingSafeEqual(want, given);
-  };
-  if (!matches(CONFIG.sessionSigningKey) && !matches(CONFIG.legacySessionSigningKey)) return null;
+  if (!sameSignature(sig, signUsage(payloadB64))) return null;
   try {
     const claims = JSON.parse(fromB64url(payloadB64).toString("utf8")) as UsageScopeClaims;
     return typeof claims.exp === "number" && claims.exp + RESULT_GRACE_SECONDS > Math.floor(Date.now() / 1000) ? claims : null;
@@ -169,12 +163,7 @@ export function verifySessionToken(raw: string | undefined, graceSeconds = 0): S
   const payloadB64 = raw.slice(0, dot);
   const sigB64 = raw.slice(dot + 1);
 
-  const givenBuf = fromB64url(sigB64);
-  const expectedBuf = fromB64url(sign(payloadB64));
-  const legacyExpectedBuf = fromB64url(signLegacy(payloadB64));
-  const matchesCurrent = expectedBuf.length === givenBuf.length && timingSafeEqual(expectedBuf, givenBuf);
-  const matchesLegacy = legacyExpectedBuf.length === givenBuf.length && timingSafeEqual(legacyExpectedBuf, givenBuf);
-  if (!matchesCurrent && !matchesLegacy) return "bad-signature";
+  if (!sameSignature(sigB64, sign(payloadB64))) return "bad-signature";
 
   let payload: SessionTokenPayload;
   try {

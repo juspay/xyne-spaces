@@ -3,9 +3,8 @@ import { randomBytes } from "node:crypto";
 import { Prisma, type LlmModelPrice } from "@prisma/client";
 
 const db = vi.hoisted(() => ({}) as Record<string, unknown>);
-const keys = vi.hoisted(() => ({ sessionSigningKey: Buffer.alloc(0), legacySessionSigningKey: Buffer.alloc(0) }));
+const keys = vi.hoisted(() => ({ sessionSigningKey: Buffer.alloc(0) }));
 keys.sessionSigningKey = randomBytes(32);
-keys.legacySessionSigningKey = randomBytes(32);
 vi.mock("../db.js", () => ({ prisma: db }));
 vi.mock("../config.js", () => ({ CONFIG: keys }));
 vi.mock("../middleware/agent-acl.js", () => ({ isAgentAdmin: vi.fn() }));
@@ -179,15 +178,19 @@ describe("ingestLlmCalls: who a call is for comes from its proof alone", () => {
     expect(curated.stored[0]).toMatchObject({ runId: "run-1", orgId: "org-1", userId: "u1" });
   });
 
-  it("takes a scope signed before a key rotation, as session tokens are", async () => {
-    const { mintUsageScope } = await import("./session-tokens.js");
-    const before = mintUsageScope({ orgId: "org-3" });
-    const [current, legacy] = [keys.sessionSigningKey, keys.legacySessionSigningKey];
-    Object.assign(keys, { legacySessionSigningKey: current, sessionSigningKey: randomBytes(32) });
+  it("takes only scopes and session tokens signed with the current key", async () => {
+    const { mintSessionToken, mintUsageScope, verifySessionToken, verifyUsageScope } = await import("./session-tokens.js");
+    const scope = mintUsageScope({ orgId: "org-3" });
+    const token = mintSessionToken({ sessionId: "run-1", userId: "u1", ttlSeconds: 60 });
+    expect(verifyUsageScope(scope)).toMatchObject({ org: "org-3" });
+    expect(verifySessionToken(token)).toMatchObject({ sid: "run-1", uid: "u1" });
+    const current = keys.sessionSigningKey;
+    keys.sessionSigningKey = randomBytes(32);
     try {
-      expect((await ingest([event({ proof: before })])).stored[0]).toMatchObject({ orgId: "org-3" });
+      expect(verifyUsageScope(scope)).toBeNull();
+      expect(verifySessionToken(token)).toBe("bad-signature");
     } finally {
-      Object.assign(keys, { sessionSigningKey: current, legacySessionSigningKey: legacy });
+      keys.sessionSigningKey = current;
     }
   });
 
