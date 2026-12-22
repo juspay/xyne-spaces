@@ -1,6 +1,6 @@
 import { ClipboardCheck, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '../../../components/ui/Button';
-import { Badge } from '../../../components/ui/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import { cn } from '../../../utils/classNames';
 import type { RCASidebarProps } from '../RCAScreen.types';
 import { RCAStatus } from '@xyne/shared';
@@ -90,7 +90,7 @@ export const RCASidebar = ({
                     <p className='text-[10px] text-muted-foreground uppercase'>Status</p>
                     <Badge
                       variant={record.status === RCAStatus.DRAFT ? 'secondary' : 'success'}
-                      className='text-[10px] leading-4 mt-1'
+                      className='mt-1'
                     >
                       {record.status}
                     </Badge>
@@ -117,10 +117,7 @@ export const RCASidebar = ({
                 </p>
 
                 <div className='col-span-1'>
-                  <Badge
-                    variant={record.status === RCAStatus.DRAFT ? 'secondary' : 'success'}
-                    className='text-[10px] leading-4'
-                  >
+                  <Badge variant={record.status === RCAStatus.DRAFT ? 'secondary' : 'success'}>
                     {record.status}
                   </Badge>
                 </div>

@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/utils/classNames';
 import { Button } from '@/components/ui/Button';
-import { Badge } from '@/components/ui/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import { Dialog } from '@/components/ui/Dialog';
 import { Input } from '@/components/ui/Input';
 import { Skeleton } from '@xyne/ui/components/skeleton';
@@ -190,16 +190,16 @@ const ProviderCard = ({
           <div className='min-w-0'>
             <div className='flex min-w-0 items-center gap-2'>
               <h3 className='truncate text-sm font-semibold text-foreground'>{meta.name}</h3>
-              {isDefault && <Badge variant='primary'>Default</Badge>}
+              {isDefault && <Badge variant='info'>Default</Badge>}
             </div>
             <p className='truncate text-xs text-muted-foreground'>{meta.description}</p>
           </div>
         </div>
         {hasKey && checking && <Badge variant='secondary'>Checking…</Badge>}
-        {hasKey && !checking && isBroken && <Badge variant='destructive'>Invalid key</Badge>}
+        {hasKey && !checking && isBroken && <Badge variant='error'>Invalid key</Badge>}
         {hasKey && !checking && !isBroken && (
-          <Badge variant='success' className='gap-1'>
-            <span className='size-1.5 rounded-full bg-white' />
+          <Badge variant='success'>
+            <span className='size-1.5 rounded-full bg-current' />
             Connected
           </Badge>
         )}

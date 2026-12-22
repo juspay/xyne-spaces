@@ -3,7 +3,7 @@ import { Box, Code2, Laptop, RefreshCw, Sparkles } from 'lucide-react';
 import { toast } from '@/utils/toast';
 import { cn } from '@/utils/classNames';
 import { Button } from '@/components/ui/Button';
-import { Badge } from '@/components/ui/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import { Switch } from '@/components/ui/Switch';
 import { Skeleton } from '@xyne/ui/components/skeleton';
 import type { LocalHarnessInstallation, LocalHarnessStatus } from '@/types/electron';
@@ -92,8 +92,8 @@ const HarnessCard = ({
           </div>
         </div>
         {connected && (
-          <Badge variant='success' className='gap-1'>
-            <span className='size-1.5 rounded-full bg-white' />
+          <Badge variant='success'>
+            <span className='size-1.5 rounded-full bg-current' />
             Connected
           </Badge>
         )}

@@ -3,7 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { toast } from '@/utils/toast';
 import { RecurringCallSeriesStatus } from '@xyne/shared';
 import { CalendarCancel, CheckTickCircle } from '@xyne/icons';
-import { Badge } from '@/components/ui/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import { Button } from '@/components/ui/Button';
 import { Skeleton } from '@xyne/ui/components/skeleton';
 import Tooltip from '@/components/ui/Tooltip';
@@ -177,9 +177,7 @@ export function SeriesTab({ scope }: { scope: CallAdminListScope }): ReactElemen
             </td>
             <td className='px-4 py-3 align-top leading-5'>
               <Badge
-                variant={
-                  series.status === RecurringCallSeriesStatus.ACTIVE ? 'primary' : 'secondary'
-                }
+                variant={series.status === RecurringCallSeriesStatus.ACTIVE ? 'info' : 'secondary'}
                 className='-ml-2'
               >
                 {titleCase(series.status)}
