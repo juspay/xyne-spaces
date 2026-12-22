@@ -104,16 +104,16 @@ export default function SpacesLayout(): ReactElement {
         Paints the shell's own background, so a frame with no scene attached
         still has something to show.
 
-        `WorkspaceDrawer` styles its wrapper `#000` to give the drawer's rounded
-        corners something to cut into, assuming the content always covers it.
-        That holds in the classic shell, whose pages live in one always-mounted
-        `TabPager`. Here every tab is a detachable screen with
-        `animation: 'none'`, so the outgoing one detaches in the same commit the
-        incoming one first renders — and the only node carrying a background is
-        the scene itself, leaving one frame of bare black.
+        `WorkspaceDrawer` paints its wrapper in the drawer's colour, assuming
+        the content always covers it. That holds in the classic shell, whose
+        pages live in one always-mounted `TabPager`. Here every tab is a
+        detachable screen with `animation: 'none'`, so the outgoing one detaches
+        in the same commit the incoming one first renders — and the only node
+        carrying a background is the scene itself, leaving one frame of the
+        bare wrapper.
 
-        Inside the drawer content on purpose: this translates with the content
-        under 'slide', so the drawer's corners still reveal the wrapper.
+        Inside the drawer content on purpose: this slides with the app as the
+        drawer opens, uncovering the drawer rather than the wrapper.
       */}
       <View style={shellStyle}>
         <SpacesHeaderProvider>
