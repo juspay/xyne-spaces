@@ -84,11 +84,15 @@ export const internal = route('/internal', {
     body,
     response: z.object({ exists: z.boolean(), canAccess: z.boolean() }),
   },
-  /** Claw's result for an email auto-draft run. */
+  /**
+   * Claw's result for an email auto-draft run. `runId` is the run Spaces dispatched for this
+   * conversation and channel; `persisted` is false when no such run is waiting.
+   */
   autodraftCallback: {
     method: 'POST',
     path: '/email/autodraft-callback/:conversationId/:channelId',
     params: z.object({ conversationId: z.string(), channelId: z.string() }),
+    query: z.object({ runId: z.string().optional() }),
     body,
     response: callbackResponse,
   },

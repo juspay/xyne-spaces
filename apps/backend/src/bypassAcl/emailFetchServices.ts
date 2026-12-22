@@ -177,14 +177,14 @@ export function retriggerAutoDraft(workspaceId: string, ticketId: string): Promi
 }
 
 /**
- * Relocated from controllers/autodraftCallback.handler.ts. Unauthenticated callback — no HTTP
+ * Relocated from controllers/autodraftCallback.handler.ts. Service-authenticated callback — no user
  * session to derive the tenant from, so scope is opened explicitly off the channel's workspaceId.
  * The generation finished without a usable result, so the "generating" marker is cleared.
  */
 export function clearAutoDraftGeneratingFromCallback(workspaceId: string, conversationId: string): Promise<void> {
   return asService(
     ['Email', 'Ticket'],
-    'auto-draft callback: unauthenticated callback has no session, scope opened off the channel\'s workspaceId',
+    'auto-draft callback: service-authenticated callback has no user session, scope opened off the channel\'s workspaceId',
     'autodraft-callback',
     workspaceId,
     () => emailService.clearAutoDraftGenerating(conversationId),
@@ -201,7 +201,7 @@ export function persistAutoDraftFromCallback(
 ): ReturnType<typeof emailService.persistAutoDraft> {
   return asService(
     ['Email', 'Ticket'],
-    'auto-draft callback: unauthenticated callback has no session, scope opened off the channel\'s workspaceId',
+    'auto-draft callback: service-authenticated callback has no user session, scope opened off the channel\'s workspaceId',
     'autodraft-callback',
     workspaceId,
     () => emailService.persistAutoDraft(params),
