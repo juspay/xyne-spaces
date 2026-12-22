@@ -2119,7 +2119,7 @@ router.post(
       runBody = run.ok ? { success: true, sessionId: run.sessionId } : { success: false, error: run.error };
     }
 
-    // The run row and the cc:events start signal were written before dispatch —
+    // The run row was written before dispatch —
     // nothing to record here any more, only the id to announce. A dispatch that
     // came back under a DIFFERENT id than the one we minted would strand our row,
     // so say so loudly rather than papering over it.
@@ -2549,9 +2549,6 @@ async function sendAgentChatProgress(at: AgentChatCallbackAt, ownPlaceholder: st
 
   if (sessionId && toolLabel) {
     agentRunRepository.updateProgress(sessionId, toolLabel).catch(() => {});
-    redisService.getConnection()
-      .publish("cc:events", JSON.stringify({ type: "agent_progress", sessionId, toolLabel }))
-      .catch(() => {});
     if (CONFIG.liveToolCallsEnabled) {
       liveUserIdForSession(sessionId)
         .then((uid) => {
@@ -2673,9 +2670,6 @@ async function deliverAgentChatCallback(at: AgentChatCallbackAt, bound: BoundRun
     } catch (err) {
       log.warn("[agent-chat] finalize failed:", err instanceof Error ? err.message : err);
     }
-    redisService.getConnection()
-      .publish("cc:events", JSON.stringify({ type: "agent_done", sessionId, status: finalStatus }))
-      .catch(() => {});
   }
 
   // Live tap: tell /live viewers the turn finished so they refetch the canonical
@@ -4642,9 +4636,6 @@ async function runAgentChatViaSse(
               if (toolLabel) {
                 pendingStreams.get(callbackId)?.sendEvent("progress", { toolLabel });
                 agentRunRepository.updateProgress(sessionId, toolLabel).catch(() => {});
-                redisService.getConnection()
-                  .publish("cc:events", JSON.stringify({ type: "agent_progress", sessionId, toolLabel }))
-                  .catch(() => {});
                 if (CONFIG.liveToolCallsEnabled && liveUserId) {
                   publishLiveEvent(conversationId, { type: "label", conversationId, agentSlug: slug, userId: liveUserId, toolLabel, ts: Date.now() });
                 }

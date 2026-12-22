@@ -24,7 +24,6 @@
  */
 import { randomUUID } from "node:crypto";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
-import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 
@@ -49,13 +48,6 @@ export function mintChatSessionId(): string {
   return randomUUID();
 }
 
-function publishCc(event: Record<string, unknown>): void {
-  redisService
-    .getConnection()
-    .publish("cc:events", JSON.stringify(event))
-    .catch(() => {});
-}
-
 /**
  * Insert the run row for a chat turn, before dispatch.
  *
@@ -77,7 +69,6 @@ export async function beginChatRun(input: BeginChatRunInput): Promise<void> {
     ...(input.channelId ? { channelId: input.channelId } : {}),
     ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
   });
-  publishCc({ type: "agent_start", sessionId: input.sessionId, agentSlug: input.agentSlug });
 }
 
 /**
@@ -93,7 +84,6 @@ export async function failChatRun(sessionId: string, error: unknown): Promise<vo
     const closed = await agentRunRepository.failIfRunning(sessionId, message);
     if (closed === 0) return;
     log.info(`[chat-run-record] closed un-dispatched run ${sessionId}: ${message.slice(0, 200)}`);
-    publishCc({ type: "agent_done", sessionId, status: "failed" });
   } catch (err) {
     log.warn(`[chat-run-record] failChatRun(${sessionId}) failed: ${errMsg(err)}`);
   }
@@ -111,7 +101,6 @@ export async function failChatRun(sessionId: string, error: unknown): Promise<vo
 export async function discardChatRun(sessionId: string): Promise<void> {
   try {
     await agentRunRepository.deleteBySessionId(sessionId);
-    publishCc({ type: "agent_done", sessionId, status: "cancelled" });
   } catch (err) {
     log.warn(`[chat-run-record] discardChatRun(${sessionId}) failed: ${errMsg(err)}`);
   }

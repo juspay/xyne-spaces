@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
 import { useAuth } from "../../hooks/useAuth";
-import { useAdminStatus } from "./useAdminStatus";
 import { isCurrentUser } from "../../lib/identity";
 import type {
   AgentLight,
@@ -15,7 +14,6 @@ import {
   type UserDashboardData,
   type UserDashboardAgentRow,
   type ChainWorkflow,
-  type Approval,
   type CloneRequestItem,
   type AgentDelegationPendingRequest,
   type DigitalTwinStatus,
@@ -28,7 +26,6 @@ import {
   listRunsLight,
   getUserDashboard,
   listChainWorkflows,
-  listPendingApprovals,
   listIncomingCloneRequests,
   listPendingDelegationRequestsForMe,
   getDigitalTwinStatus,
@@ -75,7 +72,6 @@ export interface HomeData {
   dashboard1d: UserDashboardData | null;
   dashboard30d: UserDashboardData | null;
   workflows: ChainWorkflow[];
-  approvals: Approval[];
   cloneApprovals: CloneRequestItem[];
   delegationApprovals: AgentDelegationPendingRequest[];
   /** Full Digital Twin status (pendingCandidates, approvedCandidates, etc). */
@@ -134,7 +130,6 @@ export interface HomeData {
 
 export function useHomeData(): HomeData {
   const auth = useAuth();
-  const { isAgentAdmin, isAdminLoading } = useAdminStatus();
   const userId = auth.status === "authenticated" ? auth.user.id : null;
 
   const [agents, setAgents] = useState<AgentLight[]>([]);
@@ -145,7 +140,6 @@ export function useHomeData(): HomeData {
   const [dashboard1d, setDashboard1d] = useState<UserDashboardData | null>(null);
   const [dashboard30d, setDashboard30d] = useState<UserDashboardData | null>(null);
   const [workflows, setWorkflows] = useState<ChainWorkflow[]>([]);
-  const [approvals, setApprovals] = useState<Approval[]>([]);
   const [cloneApprovals, setCloneApprovals] = useState<CloneRequestItem[]>([]);
   const [delegationApprovals, setDelegationApprovals] = useState<AgentDelegationPendingRequest[]>([]);
   const [digitalTwin, setDigitalTwin] = useState<DigitalTwinStatus | null>(null);
@@ -157,7 +151,7 @@ export function useHomeData(): HomeData {
   const [attentionLoadError, setAttentionLoadError] = useState(false);
 
   const load = useCallback(async () => {
-    if (!userId || isAdminLoading) return;
+    if (!userId) return;
     setIsLoading(true);
     setError(null);
     setAttentionLoadError(false);
@@ -178,7 +172,6 @@ export function useHomeData(): HomeData {
       getUserDashboard(userId, 1),
       getUserDashboard(userId, 30),
       listChainWorkflows(),
-      isAgentAdmin ? listPendingApprovals() : Promise.resolve([]),
       listIncomingCloneRequests(userId),
       listPendingDelegationRequestsForMe(userId),
       getDigitalTwinStatus(userId),
@@ -195,7 +188,6 @@ export function useHomeData(): HomeData {
       dashboard1dRes,
       dashboard30dRes,
       workflowsRes,
-      approvalsRes,
       cloneApprovalsRes,
       delegationApprovalsRes,
       digitalTwinRes,
@@ -261,13 +253,6 @@ export function useHomeData(): HomeData {
       hasError = true;
     }
 
-    if (approvalsRes.status === "fulfilled") {
-      setApprovals(approvalsRes.value);
-    } else if (!isPermissionDenied(approvalsRes.reason)) {
-      console.error("useHomeData: failed to load approvals", approvalsRes.reason);
-      hasError = true;
-    }
-
     if (cloneApprovalsRes.status === "fulfilled") {
       setCloneApprovals(cloneApprovalsRes.value.filter((r) => r.status === "pending"));
     } else if (!isPermissionDenied(cloneApprovalsRes.reason)) {
@@ -315,7 +300,7 @@ export function useHomeData(): HomeData {
       setError("Some data failed to load. Showing available information.");
     }
     setIsLoading(false);
-  }, [userId, isAgentAdmin, isAdminLoading]);
+  }, [userId]);
 
   useEffect(() => {
     void load();
@@ -464,14 +449,6 @@ export function useHomeData(): HomeData {
       action: { label: "View agents", href: "/v3/agents" },
     });
   }
-  if (approvals.length > 0) {
-    nudges.push({
-      id: "pending-approvals",
-      priority: 1,
-      message: `${approvals.length} approval${approvals.length > 1 ? "s" : ""} pending`,
-      action: { label: "Review", href: "/v3/control-center" },
-    });
-  }
   if (cloneApprovals.length + delegationApprovals.length > 0) {
     const count = cloneApprovals.length + delegationApprovals.length;
     nudges.push({
@@ -532,7 +509,6 @@ export function useHomeData(): HomeData {
       dashboard1d: null,
       dashboard30d: null,
       workflows: [],
-      approvals: [],
       cloneApprovals: [],
       delegationApprovals: [],
       digitalTwin: null,
@@ -580,7 +556,6 @@ export function useHomeData(): HomeData {
     dashboard1d,
     dashboard30d,
     workflows,
-    approvals,
     cloneApprovals,
     delegationApprovals,
     digitalTwin,
