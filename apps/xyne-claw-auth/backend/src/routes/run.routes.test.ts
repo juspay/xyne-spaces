@@ -38,10 +38,11 @@ vi.mock("../middleware/require-auth.js", () => ({
   requireAuth: vi.fn(),
   requireResultToken: () => vi.fn(),
   requireAgentRun: vi.fn(),
+  requireAgentRunOrEnded: vi.fn(),
 }));
 
 const { internalRunRouter, runRouter } = await import("./run.js");
-const { requireAgentRun } = await import("../middleware/require-auth.js");
+const { requireAgentRun, requireAgentRunOrEnded } = await import("../middleware/require-auth.js");
 
 type Handle = (req: Request, res: Response, next: NextFunction) => unknown;
 type Layer = { route?: { path: string; stack: Array<{ handle: Handle }> } };
@@ -97,6 +98,18 @@ describe("GET /internal/callable-agent-spec", () => {
     expect((await call(internalRunRouter, "/callable-agent-spec", { query: { caller: "orch", callee: "callee" } })).status).toBe(400);
     expect((await call(internalRunRouter, "/callable-agent-spec", { query: { caller: ["a", "b"], callee: "c" }, session })).status).toBe(400);
     expect(m.mint).not.toHaveBeenCalled();
+  });
+});
+
+describe("the end of a run, for an agent it called", () => {
+  it("gives the callee's token the run's own start, so both end together", async () => {
+    m.resolve.mockResolvedValue({ spec: { slug: "callee", providerConfigs: [] } });
+    await call(internalRunRouter, "/callable-agent-spec", { query: { caller: "orch", callee: "callee" }, session: { ...session, runIssuedAt: 1234 } });
+    expect(m.mint).toHaveBeenCalledWith(expect.objectContaining({ callee: true, runIssuedAt: 1234 }));
+  });
+
+  it("takes the callee's finish also after the run ended", () => {
+    expect(routeOf(internalRunRouter, "/delegated-run/finish").stack.map((l) => l.handle)).toContain(requireAgentRunOrEnded);
   });
 });
 

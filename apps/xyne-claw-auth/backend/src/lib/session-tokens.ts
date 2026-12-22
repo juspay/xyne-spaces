@@ -11,7 +11,8 @@ export interface SessionTokenPayload {
   appid?: string;
   iat: number;
   exp: number;
-  /** When the run's first token was issued; a refreshed token keeps it (refreshRunToken). */
+  /** When the run's first token was issued; a refreshed token keeps it (refreshRunToken), and an
+   *  agent called mid-run gets it (routes/run.ts), so both are the same run's (lib/run-ended.ts). */
   oiat?: number;
   /** The Spaces workspace the run started in (start-run.ts): its workspace-scoped access is this
    *  one's, never the person's current one. A run without it gets none. */
@@ -49,7 +50,7 @@ function encodeToken(payload: SessionTokenPayload): string {
 }
 
 export function mintSessionToken(
-  args: { sessionId: string; userId: string; agentSlug?: string; spacesAppId?: string; workspaceId?: string; sessionConversationId?: string | undefined; callee?: boolean; ttlSeconds: number },
+  args: { sessionId: string; userId: string; agentSlug?: string; spacesAppId?: string; workspaceId?: string; sessionConversationId?: string | undefined; callee?: boolean; runIssuedAt?: number | undefined; ttlSeconds: number },
 ): string {
   const now = Math.floor(Date.now() / 1000);
   const payload: SessionTokenPayload = {
@@ -63,6 +64,7 @@ export function mintSessionToken(
     ...(args.sessionConversationId ? { conv: args.sessionConversationId } : {}),
     iat: now,
     exp: now + Math.max(60, Math.floor(args.ttlSeconds)),
+    ...(args.runIssuedAt ? { oiat: args.runIssuedAt } : {}),
   };
   return encodeToken(payload);
 }
