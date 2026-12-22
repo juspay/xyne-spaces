@@ -30,6 +30,7 @@ export {
   FiltersGlyph,
   HashGlyph,
   IdeaGlyph,
+  ImageGlyph,
   InfoGlyph,
   LayersUpGlyph,
   LifeBuoyGlyph,
