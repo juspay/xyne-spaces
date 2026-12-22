@@ -91,7 +91,7 @@ function value(source: unknown, key: string): string | undefined | null {
 }
 
 export function guard(spec: GuardSpec): RequestHandler {
-  const handler = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  const middleware = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const refuse = (status: 400 | 403 | 404, error: string, why?: string): void => {
       if (why) log.info(`[acl] refused ${req.method} ${req.originalUrl ?? req.url}: ${why}`);
       res.status(status).json({ success: false, error });
@@ -140,5 +140,6 @@ export function guard(spec: GuardSpec): RequestHandler {
     }
     next();
   };
-  return Object.assign(handler, { [GUARDED]: spec });
+  // Tagged, so the route check (acl/route-guards.ts) can tell a guard from any other middleware.
+  return Object.assign(middleware, { [GUARDED]: spec });
 }
