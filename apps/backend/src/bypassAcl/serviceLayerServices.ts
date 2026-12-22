@@ -195,7 +195,7 @@ export async function findLiveWorkspaceAccessRowsAcrossWorkspaces(
   liveSession: { status: AuthSessionStatus; refreshTokenExpiry: { gt: Date } },
 ): Promise<Array<{ id: string }>> {
   if (workspaceAccessIds.length === 0) return [];
-  return asSystem(['AuthSessionWorkspaceAccess', 'User'], 'dead transit key owners: which of these workspace logins are still live', async () => {
+  return asSystem(['AuthSessionWorkspaceAccess', 'User', 'OrgMember'], 'dead transit key owners: which of these workspace logins are still live', async () => {
     const rows = await db.authSessionWorkspaceAccess.findMany({
       where: { id: { in: workspaceAccessIds }, status: AuthSessionStatus.ACTIVE, authSession: liveSession },
       select: { id: true, workspaceId: true, authSession: { select: { orgMemberId: true } } },

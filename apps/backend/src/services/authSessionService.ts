@@ -404,13 +404,15 @@ export class AuthSessionService {
   }
 
   /**
-   * End an org member's logins to one workspace (a workspace deactivation): their workspace access rows and
-   * the transit keys registered under them. The sessions stay for the member's other workspaces. Returns the
-   * number of logins ended.
+   * End an org member's logins to one workspace (a workspace deactivation): their workspace access rows, the
+   * transit keys registered under them, and the open canvas sockets of those sessions (they outlive the JWT
+   * check; a canvas of another workspace reconnects with a fresh token). The sessions stay for the member's
+   * other workspaces. Returns the number of logins ended.
    */
   async revokeWorkspaceForOrgMember(orgMemberId: string, workspaceId: string, reason: AuthSessionRevokeReason): Promise<number> {
     const revoked = await revokeWorkspaceAccessForOrgMemberTx(orgMemberId, workspaceId);
     await this.deleteTransitKeys(revoked);
+    this.closeCanvasSockets(revoked.enteredSessionIds);
     logger.info('[AUTH-SESSION] Ended an org member\'s workspace logins', { orgMemberId, workspaceId, reason, ended: revoked.workspaceAccessIds.length });
     return revoked.workspaceAccessIds.length;
   }
@@ -520,8 +522,12 @@ export class AuthSessionService {
   /** Deny access JWTs carrying these sids until the longest-lived one has expired. Never throws. */
   private async markSessionsRevoked(sessionIds: string[]): Promise<void> {
     await Promise.all(sessionIds.map(sessionId => this.markSessionRevoked(sessionId)));
+    this.closeCanvasSockets(sessionIds);
+  }
+
+  /** Open canvas sockets outlive the JWT check, so y-sweet closes those of these sessions. Never throws. */
+  private closeCanvasSockets(sessionIds: string[]): void {
     if (sessionIds.length === 0) return;
-    // Open canvas sockets outlive the JWT check, so y-sweet closes them itself.
     // 404: a y-sweet without close-sessions (older image).
     ysweetCloseSessions(sessionIds).catch(error => {
       const level = error instanceof YSweetHttpError && error.status === 404 ? 'debug' : 'error';

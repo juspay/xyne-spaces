@@ -149,18 +149,22 @@ export class UserActivationService {
           requestGroupDrain(userGroupId, workspaceId, 'members removed');
         }
         if (status === UserStatus.INACTIVE) {
-          for (const user of existingUsers) await this.endWorkspaceAccess(user.id, user.orgMemberId, workspaceId);
+          await Promise.all(existingUsers.map(user => this.endWorkspaceAccess(user.id, user.orgMemberId, workspaceId)));
         }
 
         // The status change is committed by now, so a failed mTLS call is only logged. The mTLS service also polls for
         // deactivated users.
         await Promise.all(existingUsers.map(async u => {
-          // mTLS certificates are per email, not per workspace: revoke only when no workspace keeps the user active.
-          if (status === UserStatus.INACTIVE && !(await emailHasOnlyRemovedUserRows(u.email))) return;
-          const synced = status === UserStatus.ACTIVE
-            ? await mtlsCertificateService.reactivateUser(u.email)
-            : await mtlsCertificateService.deactivateUser(u.email);
-          if (!synced) logger.error(`[bulkUpdateUserStatus] mTLS service not updated to ${status} for user ${u.id}`);
+          try {
+            // mTLS certificates are per email, not per workspace: revoke only when no workspace keeps the user active.
+            if (status === UserStatus.INACTIVE && !(await emailHasOnlyRemovedUserRows(u.email))) return;
+            const synced = status === UserStatus.ACTIVE
+              ? await mtlsCertificateService.reactivateUser(u.email)
+              : await mtlsCertificateService.deactivateUser(u.email);
+            if (!synced) logger.error(`[bulkUpdateUserStatus] mTLS service not updated to ${status} for user ${u.id}`);
+          } catch (error) {
+            logger.error(`[bulkUpdateUserStatus] mTLS service not updated to ${status} for user ${u.id}`, error);
+          }
         }));
 
         result.successful.push(...batch);
@@ -189,24 +193,25 @@ export class UserActivationService {
   }
 
   /**
-   * After a user is deactivated in `workspaceId` (committed above): their logins to that workspace and the
-   * transit keys registered under them, their Claw devices there, and, when this was the member's last active
-   * workspace, every session (refresh token, every device, push tokens). Each step is best-effort: a failure is
-   * logged and never undoes the deactivation.
+   * After a user is deactivated in `workspaceId` (committed above): their logins to that workspace, the transit
+   * keys registered under them and their open canvases, and, when this was the member's last active workspace,
+   * every session (refresh token, every device, push tokens) and their Claw devices. Each step is best-effort: a
+   * failure is logged and never undoes the deactivation.
    */
   private async endWorkspaceAccess(userId: string, orgMemberId: string, workspaceId: string): Promise<void> {
     const reason = AuthSessionRevokeReason.ACCOUNT_DEACTIVATED;
     const steps: Array<{ name: string; run: () => Promise<unknown> }> = [
+      { name: 'workspaceLogins', run: () => authSessionService.revokeWorkspaceForOrgMember(orgMemberId, workspaceId, reason) },
       {
-        name: 'sessions',
+        // Sessions and Claw devices belong to the person, not the workspace: they end with the last workspace.
+        name: 'personAccess',
         run: async () => {
-          await authSessionService.revokeWorkspaceForOrgMember(orgMemberId, workspaceId, reason);
-          if (!(await orgMemberActiveElsewhereQuery(orgMemberId, workspaceId))) {
-            await authSessionService.revokeAllForOrgMember(orgMemberId, reason);
-          }
+          if (await orgMemberActiveElsewhereQuery(orgMemberId, workspaceId)) return;
+          const ended = await Promise.allSettled([authSessionService.revokeAllForOrgMember(orgMemberId, reason), revokeClawDevices(userId, workspaceId)]);
+          const failed = ended.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+          if (failed) throw failed.reason;
         },
       },
-      { name: 'clawDevices', run: () => revokeClawDevices(userId, workspaceId) },
     ];
     const results = await Promise.allSettled(steps.map(step => step.run()));
     results.forEach((r, index) => {

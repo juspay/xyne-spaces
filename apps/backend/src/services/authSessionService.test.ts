@@ -4,6 +4,7 @@ const store = {
   revokeActiveAuthSessionsTx: jest.fn(),
   revokeAuthSessionByIdTx: jest.fn(),
   revokeAuthSessionsForOrgMemberTx: jest.fn(),
+  revokeWorkspaceAccessForOrgMemberTx: jest.fn(),
   rotateAuthSessionTokenTx: jest.fn(),
 };
 const deleteTransitClientKeys = jest.fn();
@@ -13,9 +14,10 @@ const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest
 jest.mock('@/bypassAcl/transactions/authSessionStore', () => store);
 jest.mock('@/services/encryption', () => ({ getEncryptionProvider: () => ({ deleteTransitClientKeys }) }));
 jest.mock('@/services/redisService', () => ({ redisService: { set: redisSet, get: jest.fn() } }));
+const ysweetCloseSessions = jest.fn(async () => undefined);
 jest.mock('@/utils/ysweetUtils', () => ({
   YSweetHttpError: class extends Error {},
-  ysweetCloseSessions: jest.fn(async () => undefined),
+  ysweetCloseSessions,
 }));
 const db = {
   authSession: { findMany: jest.fn() },
@@ -127,6 +129,22 @@ describe('revoking sessions deletes their transit keys', () => {
     store.revokeAuthSessionsForOrgMemberTx.mockResolvedValue({ sessionIds: ['s-a', 's-b'], workspaceAccessIds: ['wa-a'] });
     await expect(authSessionService.revokeAllForOrgMember('m-1', AuthSessionRevokeReason.PASSWORD_CHANGED)).resolves.toBe(2);
     expect(deleteTransitClientKeys).toHaveBeenCalledWith({ workspaceAccessIds: ['wa-a'] });
+  });
+
+  it('revokeWorkspaceForOrgMember ends that workspace\'s logins, their keys and canvases, and keeps the sessions', async () => {
+    store.revokeWorkspaceAccessForOrgMemberTx.mockResolvedValue({ sessionIds: [], workspaceAccessIds: ['wa-a', 'wa-b'], enteredSessionIds: ['s-a'] });
+    await expect(authSessionService.revokeWorkspaceForOrgMember('m-1', 'ws-1', AuthSessionRevokeReason.ACCOUNT_DEACTIVATED)).resolves.toBe(2);
+    expect(store.revokeWorkspaceAccessForOrgMemberTx).toHaveBeenCalledWith('m-1', 'ws-1');
+    expect(deleteTransitClientKeys).toHaveBeenCalledWith({ workspaceAccessIds: ['wa-a', 'wa-b'] });
+    expect(ysweetCloseSessions).toHaveBeenCalledWith(['s-a']);
+    expect(redisSet).not.toHaveBeenCalled();
+  });
+
+  it('revokeWorkspaceForOrgMember with no logins there touches nothing', async () => {
+    store.revokeWorkspaceAccessForOrgMemberTx.mockResolvedValue({ sessionIds: [], workspaceAccessIds: [], enteredSessionIds: [] });
+    await expect(authSessionService.revokeWorkspaceForOrgMember('m-1', 'ws-1', AuthSessionRevokeReason.ACCOUNT_DEACTIVATED)).resolves.toBe(0);
+    expect(deleteTransitClientKeys).not.toHaveBeenCalled();
+    expect(ysweetCloseSessions).not.toHaveBeenCalled();
   });
 
   it('revokeOnLogout, including the token\'s own sid', async () => {

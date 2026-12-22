@@ -343,21 +343,23 @@ export function findAuthIdentityByEmailData(
 }
 
 /**
+ * Whether an org member is still an active user of a workspace other than `workspaceId`: a workspace
+ * deactivation ends the member's whole session (refresh token, every device) only when it was their last one.
+ */
+export function orgMemberActiveElsewhereQuery(orgMemberId: string, workspaceId: string): Promise<boolean> {
+  return asSystem(['User', 'OrgMember'], 'workspace deactivation: is the org member still active in another workspace', async () =>
+    (await db.user.count({
+      where: { orgMemberId, workspaceId: { not: workspaceId }, status: UserStatus.ACTIVE, leftAt: null, orgMember: { leftAt: null } },
+    })) > 0);
+}
+
+/**
  * Relocated from services/userService.ts's ensureUserPresence. Runs on the login/switch request
  * itself, before any ambient tenant context exists, for the specific user+workspace just
  * resolved. Kept in this module rather than bypassAcl/authServices.ts: that file instantiates
  * UserService at module scope, and UserService imports this function — importing it back from
  * there would be a circular import.
  */
-/**
- * Whether an org member is still an active user of a workspace other than `workspaceId`: a workspace
- * deactivation ends the member's whole session (refresh token, every device) only when it was their last one.
- */
-export function orgMemberActiveElsewhereQuery(orgMemberId: string, workspaceId: string): Promise<boolean> {
-  return asSystem(['User'], 'workspace deactivation: is the org member still active in another workspace', async () =>
-    (await db.user.count({ where: { orgMemberId, workspaceId: { not: workspaceId }, status: UserStatus.ACTIVE, leftAt: null } })) > 0);
-}
-
 export function ensureUserPresenceData(userId: string, workspaceId: string): Promise<void> {
   return asService(
     ['UserPresence'],

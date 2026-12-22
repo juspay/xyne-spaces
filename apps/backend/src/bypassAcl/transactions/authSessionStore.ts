@@ -175,11 +175,12 @@ export function revokeWorkspaceAccessForOrgMemberTx(orgMemberId: string, workspa
     async tx => {
       const rows = await tx.authSessionWorkspaceAccess.findMany({
         where: { workspaceId, authSession: { orgMemberId } },
-        select: { id: true },
+        select: { id: true, authSessionId: true },
       });
       const ids = rows.map(row => row.id);
       if (ids.length > 0) await tx.authSessionWorkspaceAccess.deleteMany({ where: { id: { in: ids } } });
-      return { sessionIds: [], workspaceAccessIds: ids } satisfies RevokedAuthSessions;
+      // The sessions stay live, so `sessionIds` names none; `enteredSessionIds` are the ones that had entered.
+      return { sessionIds: [], workspaceAccessIds: ids, enteredSessionIds: [...new Set(rows.map(row => row.authSessionId))] };
     },
   );
 }
