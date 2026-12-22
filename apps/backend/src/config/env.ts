@@ -412,6 +412,11 @@ const envSchema = Joi.object({
   // Decision evaluation: every decision is also queued for the other engines, to compare them.
   DECISION_EVAL_ENABLED: Joi.boolean().default(false),
   DECISION_EVAL_CONCURRENCY: Joi.number().integer().min(1).default(4),
+  DEEPGRAM_API_KEY: Joi.string().allow('').default(''),
+  OATS_STT_ENGINE: Joi.string().valid('deepgram', 'neurolink').default('neurolink'),
+  NEUROLINK_SERVICE_URL: Joi.string().uri({ scheme: 'https' }).default('https://neurolink.breezehq.dev'),
+  NEUROLINK_SERVICE_TOKEN: Joi.string().allow('').default(''),
+  NEUROLINK_STREAM_PROVIDER: Joi.string().default('bodhan-latin'),
   ELEVENLABS_API_KEY: Joi.string().allow('').default(''),
   ELEVENLABS_API_URL: Joi.string().uri().default('https://api.elevenlabs.io'),
   ELEVENLABS_STT_MODEL: Joi.string().default('scribe_v2_realtime'),
@@ -1318,6 +1323,17 @@ export const config = {
   decisionEval: {
     enabled: envVars.DECISION_EVAL_ENABLED,
     concurrency: envVars.DECISION_EVAL_CONCURRENCY as number,
+  },
+  deepgram: {
+    apiKey: envVars.DEEPGRAM_API_KEY as string,
+  },
+  oats: {
+    sttEngine: envVars.OATS_STT_ENGINE as 'deepgram' | 'neurolink',
+    neurolink: {
+      url: (envVars.NEUROLINK_SERVICE_URL as string).replace(/\/+$/, ''),
+      token: envVars.NEUROLINK_SERVICE_TOKEN as string,
+      provider: envVars.NEUROLINK_STREAM_PROVIDER as string,
+    },
   },
   elevenLabs: {
     apiKey: envVars.ELEVENLABS_API_KEY as string,
