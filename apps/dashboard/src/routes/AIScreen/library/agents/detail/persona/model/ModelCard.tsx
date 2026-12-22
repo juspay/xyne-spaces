@@ -36,6 +36,7 @@ import {
   type ModelCardDraft,
 } from './modelConfig';
 import { Button } from '@/components/ui/Button';
+import Input from '../../../../../../../components/ui/Input/Input';
 
 const RowSelect = <T extends string>({
   value,
@@ -102,7 +103,8 @@ const AdvancedInput = ({
   !editable ? (
     <DetailValue>{value || placeholder}</DetailValue>
   ) : (
-    <input
+    <Input
+      size='lg'
       key={value}
       defaultValue={value}
       placeholder={placeholder}
@@ -117,7 +119,7 @@ const AdvancedInput = ({
       }}
       data-track-category='Claw Agents'
       data-track-name={trackName}
-      className='h-9 w-44 rounded-[10px] border border-border bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-ring'
+      className='w-44'
     />
   );
 

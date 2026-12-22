@@ -17,9 +17,7 @@ import {
 } from './credentialForm';
 import { CredentialOauthFlow } from './CredentialOauthFlow';
 import type { CredentialScope } from './credentialScope';
-
-const FIELD =
-  'h-11 w-full rounded-lg border border-border bg-card px-4 text-sm leading-5 text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-ring';
+import Input from '../../../../../../../components/ui/Input/Input';
 
 const Field = ({
   label,
@@ -98,7 +96,8 @@ export function CredentialFormFields({
         />
       ) : (
         <Field label='API key' optional={editing}>
-          <input
+          <Input
+            size='xl'
             value={form.apiKey}
             onChange={e => set('apiKey', e.target.value)}
             type='password'
@@ -108,32 +107,31 @@ export function CredentialFormFields({
             autoFocus
             data-track-category='Claw Agents'
             data-track-name='Agent detail v2: credential api key'
-            className={FIELD}
           />
         </Field>
       )}
 
       <Field label='Model' optional>
-        <input
+        <Input
+          size='xl'
           value={form.model}
           onChange={e => set('model', e.target.value)}
           placeholder='Provider default'
           aria-label='Model'
           data-track-category='Claw Agents'
           data-track-name='Agent detail v2: credential model'
-          className={FIELD}
         />
       </Field>
 
       <Field label='Base URL' optional>
-        <input
+        <Input
+          size='xl'
           value={form.baseUrl}
           onChange={e => set('baseUrl', e.target.value)}
           placeholder={baseUrlPlaceholder(form.provider)}
           aria-label='Base URL'
           data-track-category='Claw Agents'
           data-track-name='Agent detail v2: credential base url'
-          className={FIELD}
         />
       </Field>
 

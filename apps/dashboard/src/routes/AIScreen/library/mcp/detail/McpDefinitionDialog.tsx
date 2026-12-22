@@ -16,6 +16,7 @@ import {
 import { ClawApiError } from '@/services/claw/clawRequest';
 import type { McpServer } from '@/services/claw/clawMcpTypes';
 import { V2Dialog } from '../../shared/primitives/V2Dialog';
+import Input from '../../../../../components/ui/Input/Input';
 
 /**
  * Edits a connector's own definition — what the connector IS, as opposed to the
@@ -60,9 +61,6 @@ const isHttpUrl = (value: string): boolean => {
     return false;
   }
 };
-
-const INPUT_CLASS =
-  'h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-hidden transition-colors placeholder:text-muted-foreground focus:border-primary';
 
 export const McpDefinitionDialog = ({
   server,
@@ -183,13 +181,13 @@ export const McpDefinitionDialog = ({
       <label htmlFor={`mcp-def-${key}`} className='text-sm font-medium leading-5 text-foreground'>
         {fieldLabel}
       </label>
-      <input
+      <Input
+        size='xl'
         id={`mcp-def-${key}`}
         type='text'
         value={patch[key] ?? ''}
         placeholder={placeholder}
         onChange={(e): void => setPatch(prev => ({ ...prev, [key]: e.target.value }))}
-        className={INPUT_CLASS}
         data-testid={`mcp-def-${key}`}
         data-track-category='Claw MCP'
         data-track-name='EditMcpDefinitionField'
@@ -267,12 +265,12 @@ export const McpDefinitionDialog = ({
             <label htmlFor='mcp-def-type' className='text-sm font-medium leading-5 text-foreground'>
               Key
             </label>
-            <input
+            <Input
+              size='xl'
               id='mcp-def-type'
               type='text'
               value={typeKey}
               onChange={(e): void => setTypeOverride(e.target.value)}
-              className={INPUT_CLASS}
               data-track-category='Claw MCP'
               data-track-name='EditMcpTypeKey'
             />
@@ -295,7 +293,8 @@ export const McpDefinitionDialog = ({
             </p>
             {headers.map((row, i) => (
               <div key={i} className='flex items-center gap-3'>
-                <input
+                <Input
+                  size='xl'
                   type='text'
                   value={row.name}
                   placeholder='Authorization'
@@ -305,7 +304,6 @@ export const McpDefinitionDialog = ({
                       prev.map((r, j) => (j === i ? { ...r, name: e.target.value } : r)),
                     )
                   }
-                  className={INPUT_CLASS}
                   data-track-category='Claw MCP'
                   data-track-name='EditMcpHeaderName'
                 />
@@ -361,13 +359,13 @@ export const McpDefinitionDialog = ({
                 >
                   Health-check tool
                 </label>
-                <input
+                <Input
+                  size='xl'
                   id='mcp-def-health'
                   type='text'
                   value={healthTool}
                   placeholder='ping'
                   onChange={(e): void => setHealthTool(e.target.value)}
-                  className={INPUT_CLASS}
                   data-track-category='Claw MCP'
                   data-track-name='EditMcpHealthTool'
                 />
@@ -379,13 +377,13 @@ export const McpDefinitionDialog = ({
                 >
                   Write tools
                 </label>
-                <input
+                <Input
+                  size='xl'
                   id='mcp-def-write'
                   type='text'
                   value={writeTools}
                   placeholder='create_issue, delete_issue'
                   onChange={(e): void => setWriteTools(e.target.value)}
-                  className={INPUT_CLASS}
                   data-track-category='Claw MCP'
                   data-track-name='EditMcpWriteTools'
                 />

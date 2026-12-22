@@ -2,6 +2,7 @@ import { type ReactElement } from 'react';
 import { MultipleCrossCancelDefault, PlusDefault } from '@xyne/icons';
 import { SubagentSectionLabel } from './SectionHeading';
 import { Button } from '@/components/ui/Button';
+import Input from '../../../../../components/ui/Input/Input';
 
 const MAX_LABELS = 8;
 
@@ -46,7 +47,8 @@ export function ProgressLabelsField({ labels, onChange }: ProgressLabelsFieldPro
       <div className='flex w-full flex-col gap-2'>
         {labels.map((label, index) => (
           <div key={index} className='flex w-full items-center gap-2'>
-            <input
+            <Input
+              size='xl'
               value={label}
               onChange={e =>
                 onChange(labels.map((item, i) => (i === index ? e.target.value : item)))
@@ -55,7 +57,7 @@ export function ProgressLabelsField({ labels, onChange }: ProgressLabelsFieldPro
               aria-label={`Progress label ${index + 1}`}
               data-track-category='Claw Agents'
               data-track-name='Create subagent v2: progress label'
-              className='h-11 min-w-0 flex-1 rounded-2xl border border-border bg-card px-4 text-sm leading-5 text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-ring'
+              className='flex-1'
             />
             <Button
               variant='ghost'

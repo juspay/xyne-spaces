@@ -5,6 +5,7 @@ import { ThumbsUp, ThumbsDown } from 'lucide-react';
 import { cn } from '../../utils/classNames';
 import { rateV2Message } from '../../services/XyneAI/XyneAISessionsV2Service';
 import { Button } from '@/components/ui/Button';
+import Input from '../ui/Input/Input';
 
 type FeedbackNum = 0 | 1 | 2; // 0 = none, 1 = like, 2 = dislike
 
@@ -138,7 +139,8 @@ export function AskAiRatingButtons({
       </button>
       {showComment && isDown && (
         <span className='ml-1 inline-flex items-center gap-1'>
-          <input
+          <Input
+            size='xs'
             value={commentText}
             onChange={(e): void => setCommentText(e.target.value.slice(0, MAX_COMMENT_LEN))}
             placeholder='what went wrong?'
@@ -146,7 +148,7 @@ export function AskAiRatingButtons({
             autoFocus
             data-track-category='XyneAI'
             data-track-name='RATING_COMMENT_INPUT'
-            className='h-6 w-44 rounded-md border border-border bg-background px-2 text-[11px] text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-hidden'
+            className='w-44'
             onKeyDown={(e): void => {
               if (e.key === 'Enter') {
                 void submit('down', commentText);

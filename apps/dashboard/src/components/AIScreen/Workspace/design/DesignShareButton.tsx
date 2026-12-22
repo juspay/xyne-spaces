@@ -15,6 +15,7 @@ import {
 } from '../../../../services/XyneAI/designShareService';
 import { Skeleton } from '@xyne/ui/components/skeleton';
 import { Button } from '@/components/ui/Button';
+import Input from '../../../ui/Input/Input';
 
 export function DesignShareButton({
   conversationId,
@@ -169,12 +170,13 @@ function DesignSharePanel({
       ) : share ? (
         <>
           <div className='flex items-center gap-1.5'>
-            <input
+            <Input
+              size='default'
               readOnly
               value={url}
               aria-label='Share link'
               onFocus={event => event.currentTarget.select()}
-              className='h-8 min-w-0 flex-1 rounded-md border border-border bg-muted/40 px-2 font-mono text-[11px] text-foreground'
+              className='flex-1 font-mono'
               data-testid='design-share-url'
               data-track-category='AskAI'
               data-track-name='design-share-select-link'

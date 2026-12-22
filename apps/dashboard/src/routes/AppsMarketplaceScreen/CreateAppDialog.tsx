@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react';
+import { useId, useState, type ReactElement } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, Copy, X } from 'lucide-react';
 import { toast } from '@/utils/toast';
@@ -9,6 +9,7 @@ import { createBlankArtifactApp } from '@/services/claw/artifactAppsService';
 import { copyTextToClipboard } from '@/utils/clipboardUtils';
 import { appInitCommand, appPushCommand } from '@/components/ArtifactApp/appInitCommand';
 import { CLI_NPM_PACKAGE } from '@/routes/AIScreen/library/developers/developerTools';
+import Input from '../../components/ui/Input/Input';
 
 const MAX_TITLE = 120;
 const MIN_DESCRIPTION = 5;
@@ -30,6 +31,7 @@ export const CreateAppDialog = ({
   onOpenChange: (open: boolean) => void;
 }): ReactElement => {
   const queryClient = useQueryClient();
+  const nameId = useId();
   const [icon, setIcon] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -182,9 +184,11 @@ export const CreateAppDialog = ({
               <span className='text-sm font-medium text-foreground'>Icon</span>
               <IconPopoverPicker value={icon} onChange={setIcon} />
             </div>
-            <label className='flex flex-1 flex-col gap-1.5'>
+            <label htmlFor={nameId} className='flex flex-1 flex-col gap-1.5'>
               <span className='text-sm font-medium text-foreground'>Name</span>
-              <input
+              <Input
+                id={nameId}
+                size='xl'
                 autoFocus
                 value={title}
                 onChange={e => setTitle(e.target.value)}
@@ -192,7 +196,6 @@ export const CreateAppDialog = ({
                 placeholder='Monitor Tickets'
                 data-track-category='Apps'
                 data-track-name='CreateAppName'
-                className='h-12 w-full rounded-xl border border-border bg-background px-3.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-ring'
               />
             </label>
           </div>

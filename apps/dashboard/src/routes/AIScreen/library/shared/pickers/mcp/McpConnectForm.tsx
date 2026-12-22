@@ -2,6 +2,7 @@ import { useState, type FormEvent, type ReactElement } from 'react';
 import { Loader2 } from 'lucide-react';
 import type { CredentialField } from '@/services/claw/clawMcpTypes';
 import { Button } from '@/components/ui/Button';
+import Input from '../../../../../../components/ui/Input/Input';
 
 interface McpConnectFormProps {
   fields: readonly CredentialField[];
@@ -46,7 +47,8 @@ export function McpConnectForm({
             {field.label || field.name}
             {field.optional && <span className='ml-1'>(optional)</span>}
           </label>
-          <input
+          <Input
+            size='xl'
             id={`mcp-cred-${field.name}`}
             type={field.type === 'password' ? 'password' : 'text'}
             value={values[field.name] ?? ''}
@@ -55,7 +57,6 @@ export function McpConnectForm({
             autoComplete='off'
             data-track-category='Claw Agents'
             data-track-name='Create agent v2: MCP credential input'
-            className='h-10 w-full rounded-[10px] border border-border bg-card p-3 text-sm leading-5 text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-ring'
           />
         </div>
       ))}

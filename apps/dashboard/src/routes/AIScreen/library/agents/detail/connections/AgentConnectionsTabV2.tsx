@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactElement } from 'react';
+import { useId, useMemo, useState, type ReactElement } from 'react';
 import { Loader2 } from 'lucide-react';
 import { toast } from '@/utils/toast';
 import {
@@ -14,7 +14,6 @@ import { useAuth } from '@/hooks/useAuth';
 import { useClawAgentMcpConnections } from '@/hooks/useClawAgentMcpConnections';
 import { useClawMcp } from '@/hooks/useClawMcp';
 import { checkAgentMcpHealth } from '@/services/claw/clawMcpService';
-import { cn } from '@/utils/classNames';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import type { AgentMcpConnectionMeta, HealthResult, McpServer } from '@/services/claw/clawMcpTypes';
 import { LibraryCard } from '../../../shared/components/LibraryCard';
@@ -24,9 +23,7 @@ import { McpLogo } from '../../../shared/pickers/mcp/McpLogo';
 import { useMcpCredentialFields } from '../../../shared/pickers/mcp/useMcpCredentialFields';
 import { Pill } from '../../../shared/primitives/Pill';
 import { Button } from '@/components/ui/Button';
-
-const FIELD_INPUT =
-  'h-8 w-full rounded-lg border border-border bg-card px-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-ring';
+import Input from '../../../../../../components/ui/Input/Input';
 
 /** Mirrors the backend's SLUG_RE for agent connection instances. */
 const INSTANCE_SLUG = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -134,6 +131,7 @@ function ServerConnectionsDialog({
     [pinned.data, type],
   );
   // The first connection opens straight on the form, named like v3 (`default` + server name).
+  const fieldId = useId();
   const [draft, setDraft] = useState<InstanceDraft | null>(() =>
     instances.length === 0 && server
       ? { displayName: name, instanceSlug: 'default', slugTouched: false }
@@ -278,9 +276,15 @@ function ServerConnectionsDialog({
         {draft ? (
           <div className='flex flex-col gap-3'>
             <div className='grid grid-cols-2 gap-2'>
-              <label className='flex flex-col gap-1 text-xs text-muted-foreground'>
+              <label
+                htmlFor={`${fieldId}-name`}
+                className='flex flex-col gap-1 text-xs text-muted-foreground'
+              >
                 Name
-                <input
+                <Input
+                  id={`${fieldId}-name`}
+                  className='text-foreground'
+                  size='default'
                   value={draft.displayName}
                   onChange={event => {
                     const displayName = event.target.value;
@@ -296,12 +300,15 @@ function ServerConnectionsDialog({
                   placeholder={`${name} prod`}
                   data-track-category='Claw Agents'
                   data-track-name='Agent detail v2: connection name input'
-                  className={FIELD_INPUT}
                 />
               </label>
-              <label className='flex flex-col gap-1 text-xs text-muted-foreground'>
+              <label
+                htmlFor={`${fieldId}-id`}
+                className='flex flex-col gap-1 text-xs text-muted-foreground'
+              >
                 Id
-                <input
+                <Input
+                  id={`${fieldId}-id`}
                   value={draft.instanceSlug}
                   onChange={event => {
                     const instanceSlug = event.target.value;
@@ -310,7 +317,7 @@ function ServerConnectionsDialog({
                   placeholder='prod'
                   data-track-category='Claw Agents'
                   data-track-name='Agent detail v2: connection id input'
-                  className={cn(FIELD_INPUT, 'font-mono')}
+                  className='font-mono text-foreground'
                 />
               </label>
             </div>

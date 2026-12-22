@@ -31,6 +31,7 @@ import {
   subagentNameError,
   type SubagentWizardState,
 } from './subagentWizardState';
+import Input from '../../../../../components/ui/Input/Input';
 
 interface ClawSubagentCreateV2Props {
   /** Present in edit mode — seeds the form and switches Create to Save. */
@@ -126,14 +127,15 @@ const SubagentTemplates = ({ libraryPath }: { libraryPath: string }): ReactEleme
             Name for the new subagent
           </label>
           <div className='flex items-center gap-2'>
-            <input
+            <Input
+              size='lg'
               id='subagent-template-name'
               value={name}
               onChange={e => setName(normalizeSubagentName(e.target.value))}
               aria-invalid={Boolean(nameError)}
               data-track-category='Claw Agents'
               data-track-name='Create subagent v2: template name'
-              className='h-9 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-sm leading-5 text-foreground focus:outline-hidden focus:ring-1 focus:ring-ring'
+              className='flex-1'
             />
             <Button
               variant='ghost'
@@ -280,23 +282,24 @@ const ClawSubagentCreateV2 = ({ subagent }: ClawSubagentCreateV2Props = {}): Rea
                 The single argument the parent agent passes in when it delegates.
               </p>
               <div className='grid w-full grid-cols-1 gap-3 sm:grid-cols-3'>
-                <input
+                <Input
+                  size='xl'
                   value={state.paramName}
                   onChange={e => update({ paramName: e.target.value })}
                   placeholder={DEFAULT_PARAM_NAME}
                   aria-label='Parameter name'
                   data-track-category='Claw Agents'
                   data-track-name='Create subagent v2: parameter name'
-                  className='h-11 w-full rounded-2xl border border-border bg-card px-4 text-sm leading-5 text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-ring'
                 />
-                <input
+                <Input
+                  size='xl'
                   value={state.paramDescription}
                   onChange={e => update({ paramDescription: e.target.value })}
                   placeholder='What the parent agent passes in'
                   aria-label='Parameter description'
                   data-track-category='Claw Agents'
                   data-track-name='Create subagent v2: parameter description'
-                  className='h-11 w-full rounded-2xl border border-border bg-card px-4 text-sm leading-5 text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-ring sm:col-span-2'
+                  className='sm:col-span-2'
                 />
               </div>
             </div>

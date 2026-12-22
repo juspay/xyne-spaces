@@ -11,6 +11,7 @@ import {
   type EditableScheduledJob,
   type ScheduleDraft,
 } from './scheduledJobEdit';
+import Input from '../../../../../../components/ui/Input/Input';
 
 const LABEL = 'text-sm font-medium leading-[1.2] tracking-[-0.1px] text-foreground';
 const HINT = 'text-xs font-normal leading-4 tracking-[-0.24px] text-muted-foreground';
@@ -117,14 +118,14 @@ export function EditScheduleDialog({
             <label htmlFor='edit-schedule-label' className={LABEL}>
               Name
             </label>
-            <input
+            <Input
+              size='xl'
               id='edit-schedule-label'
               value={draft.label}
               onChange={e => update({ label: e.target.value })}
               placeholder='Optional — shown in the schedules list'
               data-track-category='Claw Agents'
               data-track-name='Schedule: edit name'
-              className={`${FIELD} h-11 py-0`}
             />
           </section>
 
@@ -136,7 +137,8 @@ export function EditScheduleDialog({
               {job.type === 'cron' ? 'Repeats' : 'Runs at'}
             </label>
             {job.type === 'cron' ? (
-              <input
+              <Input
+                size='xl'
                 id='edit-schedule-cron'
                 value={draft.cron}
                 onChange={e => update({ cron: e.target.value })}
@@ -145,7 +147,7 @@ export function EditScheduleDialog({
                 placeholder='0 9 * * 1-5'
                 data-track-category='Claw Agents'
                 data-track-name='Schedule: edit cron'
-                className={`${FIELD} h-11 py-0 font-mono text-xs`}
+                className='font-mono'
               />
             ) : (
               <input

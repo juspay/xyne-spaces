@@ -13,6 +13,7 @@ import {
 } from '../../../shared/primitives/DetailPrimitives';
 import type { SkillDetailActions } from '../useSkillDetailActions';
 import { Button } from '@/components/ui/Button';
+import Input from '../../../../../../components/ui/Input/Input';
 
 const FIELD =
   'w-full rounded-lg border border-border bg-background px-3 py-2 text-sm leading-5 text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-ring';
@@ -54,14 +55,14 @@ export function SkillOverviewTabV2({
           {!canEdit && <DetailLockedNote>{LOCK_NOTE}</DetailLockedNote>}
           {editing ? (
             <div className='flex w-full flex-col gap-3 p-4'>
-              <input
+              <Input
+                size='xl'
                 value={name}
                 onChange={e => setName(e.target.value)}
                 placeholder='Skill name'
                 aria-label='Skill name'
                 data-track-category='Claw Agents'
                 data-track-name='Skill detail v2: name'
-                className={FIELD}
               />
               <textarea
                 value={description}

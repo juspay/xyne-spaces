@@ -11,6 +11,7 @@ import { V2Dialog } from '../../shared/primitives/V2Dialog';
 import { McpLogo } from '../../shared/pickers/mcp/McpLogo';
 import { buildMcpSetupPrompt } from '../../shared/pickers/mcp/mcpSetupPrompt';
 import { useMcpCredentialFields } from '../../shared/pickers/mcp/useMcpCredentialFields';
+import Input from '../../../../../components/ui/Input/Input';
 
 /**
  * Collects a connector's own credentials (url, token, api key, …) and creates
@@ -185,14 +186,14 @@ export const McpConnectDialog = ({
                 <span className='ml-1 font-normal text-muted-foreground'>(optional)</span>
               )}
             </label>
-            <input
+            <Input
+              size='xl'
               id={`mcp-cred-${field.name}`}
               type={field.type === 'password' ? 'password' : 'text'}
               value={values[field.name] ?? ''}
               placeholder={field.placeholder}
               autoComplete='off'
               onChange={(e): void => setValues(prev => ({ ...prev, [field.name]: e.target.value }))}
-              className='h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-hidden transition-colors placeholder:text-muted-foreground focus:border-primary'
               data-testid={`mcp-cred-${field.name}`}
               data-track-category='Claw MCP'
               data-track-name='EditMcpCredential'

@@ -3,9 +3,9 @@ import { KeyRound } from 'lucide-react';
 import type { FlowComponent } from '@xyne/shared';
 import { McpServerIcon } from '../../ClawAgents/McpServerIcon';
 import type { McpServer } from '@/services/claw/clawMcpTypes';
-import { cn } from '../../../utils/classNames';
 import { useFlow } from '../FlowContext';
 import { Button } from '@/components/ui/Button';
+import Input from '@/components/ui/Input/Input';
 
 interface McpConfigureNodeProps {
   node: FlowComponent;
@@ -124,7 +124,8 @@ export const McpConfigureNode: React.FC<McpConfigureNodeProps> = ({ node }) => {
                   <span className='font-normal text-muted-foreground'> optional</span>
                 ) : null}
               </span>
-              <input
+              <Input
+                size='lg'
                 type={field.type}
                 value={value}
                 placeholder={field.placeholder}
@@ -132,13 +133,7 @@ export const McpConfigureNode: React.FC<McpConfigureNodeProps> = ({ node }) => {
                 onChange={event => updateFieldValue(field.name, event.target.value)}
                 data-track-category='MCP_CONFIGURE_ARTIFACT'
                 data-track-name='MCP_CONFIGURE_FIELD_CHANGE'
-                className={cn(
-                  'h-9 rounded-lg border bg-background px-3 text-sm text-foreground outline-hidden',
-                  'placeholder:text-muted-foreground/70 focus:border-ring focus:ring-2 focus:ring-ring/25',
-                  hasError
-                    ? 'border-destructive focus:border-destructive focus:ring-destructive/20'
-                    : 'border-border',
-                )}
+                aria-invalid={hasError || undefined}
               />
               {hasError ? <span className='text-xs text-destructive'>Required</span> : null}
             </label>

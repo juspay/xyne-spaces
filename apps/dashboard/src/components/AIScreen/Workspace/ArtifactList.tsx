@@ -8,6 +8,7 @@ import type {
 } from '../../../services/XyneAI/XyneAIArtifactsService';
 import { artifactKindIcon, artifactKindLabel } from './artifactKinds';
 import { Button } from '@/components/ui/Button';
+import Input from '../../ui/Input/Input';
 
 interface ArtifactRowProps {
   artifact: ConversationArtifact;
@@ -48,7 +49,8 @@ function ArtifactRow({ artifact, onOpen, onPatch }: ArtifactRowProps): ReactElem
 
       <div className='flex min-w-0 flex-1 flex-col items-start'>
         {editing ? (
-          <input
+          <Input
+            size='sm'
             ref={inputRef}
             value={draft}
             aria-label={`Rename ${artifact.title}`}
@@ -64,7 +66,6 @@ function ArtifactRow({ artifact, onOpen, onPatch }: ArtifactRowProps): ReactElem
                 setEditing(false);
               }
             }}
-            className='w-full rounded border border-border bg-background px-1 py-0.5 text-[13px] text-foreground outline-hidden'
             data-track-category='AskAI'
             data-track-name='workspace-artifact-rename-input'
           />

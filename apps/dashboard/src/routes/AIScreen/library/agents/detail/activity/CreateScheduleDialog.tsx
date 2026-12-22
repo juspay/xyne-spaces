@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/Button/index';
 import { V2Dialog } from '../../../shared/primitives/V2Dialog';
 import { BehaviourSelect } from '../behaviour/BehaviourRows';
 import { MINUTE_MS, type NewScheduledJob } from './createScheduledJob';
+import Input from '../../../../../../components/ui/Input/Input';
 
 const LABEL = 'text-sm font-medium leading-[1.2] tracking-[-0.1px] text-foreground';
 const FIELD =
@@ -123,14 +124,14 @@ export function CreateScheduleDialog({
         <label htmlFor='schedule-label' className={LABEL}>
           Name
         </label>
-        <input
+        <Input
+          size='xl'
           id='schedule-label'
           value={label}
           onChange={e => setLabel(e.target.value)}
           placeholder='Optional — shown in the schedules list'
           data-track-category='Claw Agents'
           data-track-name='Agent detail v2: schedule label'
-          className={`${FIELD} h-11 py-0`}
         />
       </section>
 
@@ -151,7 +152,8 @@ export function CreateScheduleDialog({
 
         {type === 'cron' ? (
           <>
-            <input
+            <Input
+              size='xl'
               value={cron}
               onChange={e => {
                 setCron(e.target.value);
@@ -162,7 +164,7 @@ export function CreateScheduleDialog({
               placeholder='0 9 * * 1-5'
               data-track-category='Claw Agents'
               data-track-name='Agent detail v2: schedule cron'
-              className={`${FIELD} h-11 py-0 font-mono text-xs`}
+              className='font-mono'
             />
             <span className='text-xs font-normal leading-4 tracking-[-0.24px] text-muted-foreground'>
               Five fields: minute, hour, day of month, month, day of week. `0 9 * * 1-5` is 9am on
@@ -171,7 +173,8 @@ export function CreateScheduleDialog({
           </>
         ) : (
           <>
-            <input
+            <Input
+              size='xl'
               value={minutes}
               onChange={e => {
                 setMinutes(e.target.value);
@@ -182,7 +185,6 @@ export function CreateScheduleDialog({
               placeholder='60'
               data-track-category='Claw Agents'
               data-track-name='Agent detail v2: schedule delay'
-              className={`${FIELD} h-11 py-0`}
             />
             <span className='text-xs font-normal leading-4 tracking-[-0.24px] text-muted-foreground'>
               Minutes from now.
