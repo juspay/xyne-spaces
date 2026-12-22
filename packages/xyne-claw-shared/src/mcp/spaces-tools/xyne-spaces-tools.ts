@@ -9747,15 +9747,17 @@ const spacesFlowEdit: ToolDef = {
 const spacesWorkflowRun: ToolDef = {
   name: "spaces-workflow-run",
   description:
-    "Run a normal workflow, to test it. `action`: 'start' (default){workflowId,payload?} starts it by hand with its trigger's input ({} if none) and returns the executionId · " +
+    "Run a workflow, to test it. `action`: 'start' (default){workflowId,payload?} starts a normal workflow by hand with its trigger's input ({} if none) and returns the executionId · " +
+    "'start-conversation'{workflowId,context?} starts a conversation on a conversational flow and returns its conversationId: the flow really runs from here (its lookups and handoffs happen), so read and answer it with spaces-flow-converse · " +
     "'rerun'{executionId,fromStepId,configOverrides?} runs again from one step, as a new run · 'cancel'{executionId} stops a running or paused run. " +
-    "Follow a run with spaces-workflow-runs. Needs workflow:run on it. A conversational flow is tried with spaces-flow-converse.",
+    "Follow a run with spaces-workflow-runs. Needs workflow:run on it.",
   inputSchema: {
     type: "object",
     properties: {
-      action: { type: "string", enum: ["start", "rerun", "cancel"], default: "start" },
+      action: { type: "string", enum: ["start", "start-conversation", "rerun", "cancel"], default: "start" },
       workflowId: wfIdProp,
       payload: { type: "object", description: "start: the run's input. Default {}." },
+      context: { type: "object", description: "start-conversation: the conversation's inputs." },
       executionId: { type: "string", description: "rerun / cancel: the run." },
       fromStepId: { type: "string", description: "rerun: the step to run again from." },
       configOverrides: { type: "object", description: "rerun: replaces that step's input." },
@@ -9778,39 +9780,43 @@ const spacesWorkflowRun: ToolDef = {
       })) as { executionId: string };
       return withFacts(ok(`Started execution ${res.executionId} (a rerun of ${execId}). Read it with spaces-workflow-runs.`), { id: res.executionId, kind: "workflow-run" });
     }
-    if (action !== "start") return err("action must be one of: start, rerun, cancel");
+    if (action !== "start" && action !== "start-conversation") return err("action must be one of: start, start-conversation, rerun, cancel");
     if (!id) return err("workflowId is required");
+    if (action === "start-conversation") {
+      const turn = (await wfCall("/conversations", { stream: false, workflowId: id, ...(wfIsObj(args["context"]) ? { context: args["context"] } : {}) })) as FlowTurn;
+      return withFacts(ok(flowTurn(turn)), { id: turn.conversationId, kind: "workflow-conversation" });
+    }
     const res = (await wfCall(`/workflows/${wfEnc(id)}/trigger`, wfIsObj(args["payload"]) ? args["payload"] : {})) as { executionId: string };
     return withFacts(ok(`Started execution ${res.executionId}. Read it with spaces-workflow-runs.`), { id: res.executionId, kind: "workflow-run" });
   }),
 };
 
 // Its own tool, without approval: an approved call answers with ids alone, and a conversation is read turn by turn.
+// It cannot start one: a flow's lookups and handoffs act outside Spaces, so the start is the approved spaces-workflow-run.
 const spacesFlowConverse: ToolDef = {
   name: "spaces-flow-converse",
   description:
-    "Try a conversational flow as a person would: start a conversation (workflowId) or take its next turn (conversationId + turnId + one of choice, text or values). " +
+    "Take part in a conversation started with spaces-workflow-run action=start-conversation, as a person would: conversationId alone reads the open turn; with turnId and one of choice, text or values it answers it. " +
     "Answers with what the flow says, the choices it offers (their ids) and the turnId to answer. The flow really runs: its lookups and handoffs happen. Needs workflow:run on it.",
   inputSchema: {
     type: "object",
     properties: {
-      workflowId: { type: "string", description: "Start a conversation on this flow." },
-      conversationId: { type: "string", description: "Continue this conversation." },
+      conversationId: { type: "string", description: "The conversation (from spaces-workflow-run action=start-conversation)." },
       turnId: { type: "string", description: "The turn being answered (from the previous reply); required with an answer." },
       choice: { type: "string", description: "An option id offered by the turn." },
       text: { type: "string", description: "Typed text, when the turn allows typing." },
       values: { type: "object", description: "Field values, when the turn asks for fields." },
-      context: { type: "object", description: "Conversation inputs, on the first turn." },
       waitMs: { type: "number", description: "Wait up to this long (max 25000) for the turn to settle." },
     },
+    required: ["conversationId"],
   },
   handler: withToolErrors("Flow converse error", async (args) => {
-    if (!wfStr(args["workflowId"]) && !wfStr(args["conversationId"])) return err("Pass workflowId to start or conversationId to continue.");
+    if (!wfStr(args["conversationId"])) return err("conversationId is required: start a conversation with spaces-workflow-run action=start-conversation.");
     // The backend takes an answer only for a named turn; without one it repeats the open turn and says nothing.
     if (!wfStr(args["turnId"]) && (wfStr(args["choice"]) || wfStr(args["text"]) || wfIsObj(args["values"]))) return err("turnId is required with choice, text or values (it is in the previous reply).");
     const body: Record<string, unknown> = { stream: false };
-    for (const k of ["workflowId", "conversationId", "turnId", "choice", "text"]) if (wfStr(args[k])) body[k] = wfStr(args[k]);
-    for (const k of ["values", "context"]) if (wfIsObj(args[k])) body[k] = args[k];
+    for (const k of ["conversationId", "turnId", "choice", "text"]) if (wfStr(args[k])) body[k] = wfStr(args[k]);
+    if (wfIsObj(args["values"])) body["values"] = args["values"];
     if (typeof args["waitMs"] === "number") body["waitMs"] = Math.min(Math.max(args["waitMs"], 0), 25_000);
     return ok(flowTurn((await wfCall("/conversations", body)) as FlowTurn));
   }),
