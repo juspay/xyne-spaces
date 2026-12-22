@@ -291,27 +291,35 @@ async function op<T>(
   return out;
 }
 
-/** No claim ticket could be had, so the run never started here and no other pod holds it. */
-export class RunNotStartedError extends Error {}
+/** The run could not be claimed, so none of it ran here. `refused`: another pod has it, or it has ended. */
+export class RunNotStartedError extends Error {
+  constructor(message: string, readonly refused = false) {
+    super(message);
+  }
+}
 
-/** How long to ask again for a ticket while claw-auth answers 503, and how often. */
+const notStarted = (what: string) => (status: number, err: ErrorReply) => new RunNotStartedError(`${what}: ${status} ${err.error ?? ""}`.trim(), status < 500);
+const asNotStarted = (err: unknown) => (err instanceof RunNotStartedError ? err : new RunNotStartedError(`data plane: run not claimed: ${errorText(err)}`));
+
+/** How long to ask again for a ticket while claw-auth fails or can't be reached, and how often. Each ticket replaces the last. */
 const TICKET_WAIT_MS = 30_000;
 const TICKET_GAP_MS = 3_000;
 
-async function askForTicket(sessionToken: string): Promise<z.infer<typeof TicketReply>> {
+async function askForTicket(sessionToken: string, stop?: AbortSignal): Promise<z.infer<typeof TicketReply>> {
   const url = `${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/data-plane/ticket`;
   const until = Date.now() + TICKET_WAIT_MS;
   for (;;) {
     const headers = { "content-type": "application/json", ...clawAuthHeaders("POST", url, sessionToken) };
     try {
-      return await postJson(url, headers, "{}", TicketReply, "data plane: no claim ticket", AbortSignal.timeout(CALL_TIMEOUT_MS), (status, err) =>
-        status === 503 ? new RunNotStartedError(`data plane: no claim ticket: 503 ${err.error ?? ""}`.trim()) : undefined,
-      );
-    } catch (err) {
-      if (!(err instanceof RunNotStartedError) || Date.now() >= until) throw err;
+      const signal = AbortSignal.any([AbortSignal.timeout(CALL_TIMEOUT_MS), ...(stop ? [stop] : [])]);
+      return await postJson(url, headers, "{}", TicketReply, "data plane: no claim ticket", signal, notStarted("data plane: no claim ticket"));
+    } catch (thrown) {
+      const err = asNotStarted(thrown);
+      if (err.refused || stop?.aborted || Date.now() >= until) throw err;
       log.warn(`[data-plane] ${err.message}; asking again`);
     }
     await new Promise((resolve) => setTimeout(resolve, TICKET_GAP_MS));
+    if (stop?.aborted) throw new RunNotStartedError("data plane: stopped while waiting for a claim ticket");
   }
 }
 
@@ -319,10 +327,11 @@ async function askForTicket(sessionToken: string): Promise<z.infer<typeof Ticket
  * Bind the run to this pod: a claim ticket from claw-auth (by the run's session token),
  * then the claim at the data plane with this pod's public key.
  */
-async function claimDataPlaneRun(sessionId: string, sessionToken: string): Promise<DataPlaneRun> {
-  const ticket = await askForTicket(sessionToken);
+async function claimDataPlaneRun(sessionId: string, sessionToken: string, stop?: AbortSignal): Promise<DataPlaneRun> {
+  const ticket = await askForTicket(sessionToken, stop);
   const { runId, claimTicket, platformCredentialRef, classifierCredentialRef, task } = ticket.data;
-  await op(undefined, "/v1/runs/claim", { runId, claimTicket, podKey: POD_PUBLIC_PEM }, z.unknown());
+  await op(undefined, "/v1/runs/claim", { runId, claimTicket, podKey: POD_PUBLIC_PEM }, z.unknown(), { refused: notStarted("data plane /v1/runs/claim") })
+    .catch((err) => { throw asNotStarted(err); });
   const handle = randomBytes(16).toString("hex");
   const run: DataPlaneRun = {
     runId,
@@ -364,9 +373,9 @@ export function holdDataPlaneRun(work: Promise<unknown>): void {
   work.then(release, release);
 }
 
-/** Claim the run, run `fn` with it as the current run, then end it (after any held work). */
-export async function withDataPlaneRun<T>(sessionId: string, sessionToken: string, fn: () => Promise<T>): Promise<T> {
-  const run = await claimDataPlaneRun(sessionId, sessionToken);
+/** Claim the run (until `stop`), run `fn` with it as the current run, then end it (after any held work). */
+export async function withDataPlaneRun<T>(sessionId: string, sessionToken: string, fn: () => Promise<T>, stop?: AbortSignal): Promise<T> {
+  const run = await claimDataPlaneRun(sessionId, sessionToken, stop);
   try {
     return await current.run(run, fn);
   } finally {

@@ -34,6 +34,7 @@ import {
 import { requireRuntime, requireService } from "../lib/service-assertion.js";
 import { openSealedBody, revealAnswerBody } from "../lib/reveal-answer.js";
 import { cancelRun } from "../lib/run-control.js";
+import { runFinished } from "../lib/run-ended.js";
 import { guard } from "../acl/guard.js";
 import { currentPrincipal, isPerson, type Principal } from "../acl/principal.js";
 import * as conversation from "../acl/policies/conversation.js";
@@ -123,6 +124,7 @@ internalRouter.post("/data-plane/ticket", requireAgentRun, guard({ who: ["run"] 
     return;
   }
   try {
+    if (await runFinished(sessionId, req.session?.runIssuedAt ?? 0)) throw new DataPlaneError(409, "the run has finished");
     res.json({ success: true, data: await claimTicketFor(sessionId) });
   } catch (err) {
     const status = err instanceof DataPlaneError && [404, 409].includes(err.status) ? err.status : 503;

@@ -283,6 +283,8 @@ export interface ActiveRunControl {
    *  error" notice — recovery/handoff refires these, and announcing an infra
    *  restart as an agent failure was a recurring deploy-day false alarm. */
   drainCancelled?: boolean;
+  /** This pod gave the run up (lost ownership, or its time limit): someone else answers for it. */
+  abandoned?: boolean;
 }
 
 const activeRuns = new Map<string, ActiveRunControl>();
@@ -428,6 +430,7 @@ export function getActiveSessionIds(): string[] {
  *  a stalled-job takeover, so its in-flight copy must stop producing output. */
 export function abortRunForOwnershipLoss(sessionId: string): boolean {
   const active = activeRuns.get(sessionId);
+  if (active) active.abandoned = true;
   if (!active || active.abortController.signal.aborted) return false;
   clog.warn(`[run] ownership lost — aborting superseded run sessionId=${sessionId} agent=${active.agentSlug ?? "unknown"}`);
   active.drainCancelled = true;
@@ -1381,7 +1384,7 @@ router.post("/clone-session", requireClawAuthService, reportUndeclaredBodyKeys(c
   }
 });
 
-function buildInterruptSummary(partialResult: string, fallback?: { toolsUsed?: string[]; toolInvocations?: Array<{ toolName?: string; isError?: boolean }> }): string {
+export function buildInterruptSummary(partialResult: string, fallback?: { toolsUsed?: string[]; toolInvocations?: Array<{ toolName?: string; isError?: boolean }> }): string {
   const trimmed = partialResult.trim();
   const details: string[] = [];
   const tools = [...new Set(fallback?.toolsUsed ?? [])].slice(0, 8);
@@ -1443,7 +1446,7 @@ export function abortTelemetry(
 export async function processTask(...args: Parameters<typeof processBoundTask>): Promise<void> {
   const [sessionId, sessionToken] = args;
   // The run's token for every call to claw-auth inside it (clawAuthHeaders), on every path.
-  return withRunSessionToken(sessionToken, () => withDataPlaneRun(sessionId, sessionToken, () => processBoundTask(...args)));
+  return withRunSessionToken(sessionToken, () => withDataPlaneRun(sessionId, sessionToken, () => processBoundTask(...args), activeRuns.get(sessionId)?.abortController.signal));
 }
 
 async function processBoundTask(
@@ -5255,7 +5258,7 @@ export async function sendCallback(
     );
     return false;
   }
-  const body = JSON.stringify(payload);
+  let body = JSON.stringify(payload);
   // Retries on transient failures (network throw OR 5xx OR 408/429).
   // We never retry 4xx other than 408/429 — those are caller-shape errors and
   // re-sending won't help. Each attempt is logged so a silent drop becomes
@@ -5265,9 +5268,16 @@ export async function sendCallback(
   const maxAttempts = backoffsMs.length + 1;
   let lastErr: unknown = null;
   const unavailableUntil = Date.now() + CALLBACK_UNAVAILABLE_WAIT_MS;
+  const active = activeRuns.get(sid);
+  const abandonedBefore = active?.abandoned === true;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    // Waiting can outlast this pod's hold on the run: its new owner then sends the result.
-    if (isFencedSession(fencedSid)) return false;
+    // Waiting can outlast this pod's hold on the run, or the run's time limit: the new owner, or
+    // the time limit's own notice, is then the answer.
+    if (isFencedSession(fencedSid) || (active?.abandoned === true && !abandonedBefore)) {
+      clog.warn(`[run] no longer offering the result: this pod gave the run up session=${sid}`);
+      metric.count("run_stale_result_suppressed", { session: sid });
+      return false;
+    }
     try {
       const res = await callbackFetch(url, {
         method: "POST",
@@ -5299,6 +5309,11 @@ export async function sendCallback(
       if (refusedBeforeWork(res.status, text) && Date.now() < unavailableUntil) {
         attempt--; // not one of the attempts: the result was never looked at
         await new Promise((resolve) => setTimeout(resolve, CALLBACK_UNAVAILABLE_GAP_MS));
+        // Stopped by the user meanwhile: the stop is the answer, as when it comes before the result.
+        if (active?.userCancelled === true && payload["status"] === "completed") {
+          const { sessionId, userId, conversationId, agentSlug, fastMode } = payload;
+          body = JSON.stringify({ sessionId, userId, conversationId, agentSlug, fastMode, status: "cancelled" });
+        }
         continue;
       }
       if (!retryable || attempt === maxAttempts) return false;

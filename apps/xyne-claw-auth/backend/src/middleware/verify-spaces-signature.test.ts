@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../config.js", () => ({ CONFIG: { encryptionKey: mocks.key } }));
-vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({ set: mocks.redisSet }) } }));
+vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({ set: mocks.redisSet, get: async () => "another call's value" }) } }));
 vi.mock("../db.js", () => ({
   prisma: {
     agent: {
@@ -108,11 +108,11 @@ describe("verifySpacesSignature", () => {
     expect(status).not.toHaveBeenCalled();
     expect(next).toHaveBeenCalledOnce();
     expect(mocks.warn).not.toHaveBeenCalled();
-    expect(mocks.redisSet).toHaveBeenCalledWith(expect.stringMatching(/^spaces-sig-replay:[0-9a-f]{64}$/), "1", "EX", 600, "NX");
+    expect(mocks.redisSet).toHaveBeenCalledWith(expect.stringMatching(/^spaces-sig-replay:[0-9a-f]{64}$/), expect.any(String), "EX", 600, "NX");
 
-    // One key per signature, however its hex is written.
+    // The key comes from the computed signature.
     await verifySpacesSignature(request(rawBody, signature.toUpperCase()), response().res, vi.fn() as NextFunction);
-    expect(mocks.redisSet.mock.calls[1]).toEqual(mocks.redisSet.mock.calls[0]);
+    expect(mocks.redisSet.mock.calls[1]![0]).toBe(mocks.redisSet.mock.calls[0]![0]);
   });
 
   it.each([

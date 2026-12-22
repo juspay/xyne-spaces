@@ -25,12 +25,16 @@ const CACHE_MS = 30_000;
 const cache = new Map<string, { completedAt: number | null; at: number }>();
 
 /** When the session's run finished; null while it runs, or when it has no row (a failed write is only logged). */
+async function readFinishedAt(sessionId: string): Promise<number | null> {
+  const row = await runAs(servicePrincipal("run-lookup"), () =>
+    prisma.agentRun.findUnique({ where: { sessionId }, select: { status: true, completedAt: true } }));
+  return row && row.status !== "running" ? (row.completedAt?.getTime() ?? null) : null;
+}
+
 async function finishedAt(sessionId: string): Promise<number | null> {
   const hit = cache.get(sessionId);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.completedAt;
-  const row = await runAs(servicePrincipal("run-lookup"), () =>
-    prisma.agentRun.findUnique({ where: { sessionId }, select: { status: true, completedAt: true } }));
-  const completedAt = row && row.status !== "running" ? (row.completedAt?.getTime() ?? null) : null;
+  const completedAt = await readFinishedAt(sessionId);
   cache.delete(sessionId);
   cache.set(sessionId, { completedAt, at: Date.now() });
   if (cache.size > 5000) cache.delete(cache.keys().next().value!);
@@ -46,4 +50,14 @@ export async function runEnded(run: Pick<SessionTokenPayload, "sid" | "iat" | "o
   const completedAt = await finishedAt(run.sid);
   if (completedAt === null || Date.now() - completedAt < ENDED_GRACE_MS) return false;
   return (run.oiat ?? run.iat) * 1000 <= completedAt;
+}
+
+/**
+ * Whether the run has finished as of now, with no grace: asked before a pod may start it. A queue
+ * can deliver a job again after its result came in. `issuedAt`: when the run's token was first
+ * issued (seconds), as a later attempt under the same session id may start.
+ */
+export async function runFinished(sessionId: string, issuedAt: number): Promise<boolean> {
+  const completedAt = await readFinishedAt(sessionId);
+  return completedAt !== null && issuedAt * 1000 <= completedAt;
 }

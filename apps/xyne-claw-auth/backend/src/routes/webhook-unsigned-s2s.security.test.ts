@@ -75,13 +75,17 @@ vi.mock("../crypto.js", () => ({
   encrypt: vi.fn(() => "aa:bb:cc"),
 }));
 
-const getConnection = vi.hoisted(() => vi.fn((): { set: () => Promise<null> } => { throw new Error("no redis in test"); }));
+const getConnection = vi.hoisted(() => vi.fn((): { set: () => Promise<null>; get: () => Promise<string> } => { throw new Error("no redis in test"); }));
 vi.mock("../redis.js", () => ({
   redisService: {
     getConnection,
   },
 }));
 
+vi.mock("../lib/spaces-event-replay.js", async (original) => {
+  const actual = await original<typeof import("../lib/spaces-event-replay.js")>();
+  return { ...actual, claimEventJti: vi.fn(actual.claimEventJti) };
+});
 vi.mock("../lib/users-jit.js", () => ({
   orgIdForSpacesUser: vi.fn(async () => null),
   ensureUserExists: vi.fn(async () => null),
@@ -127,6 +131,7 @@ vi.mock("../lib/spaces-delegation.js", async (original) => {
 });
 
 import { verifySpacesEvent } from "../lib/spaces-delegation.js";
+import { claimEventJti } from "../lib/spaces-event-replay.js";
 import { webhookRouter } from "./webhook.js";
 
 let baseUrl: string;
@@ -186,13 +191,20 @@ describe("Spaces webhooks: only the signed agent-app route remains", () => {
   it("the agent route takes an event token once: 401 when used before, held while Redis can't say", async () => {
     const event = { jti: "j1", purpose: "event", spacesUserId: "u1", workspaceId: "ws-1" } as never;
     vi.mocked(verifySpacesEvent).mockResolvedValueOnce(event).mockResolvedValueOnce(event);
-    getConnection.mockReturnValueOnce({ set: async () => null });
+    getConnection.mockReturnValueOnce({ set: async () => null, get: async () => "another call's value" });
     const used = await post("/webhook/app/app-1");
     expect([used.status, await used.json()]).toEqual([401, { success: false, error: "event replayed" }]);
 
     // No Redis at first, then it answers.
-    getConnection.mockImplementationOnce(() => { throw new Error("down"); }).mockReturnValueOnce({ set: async () => null });
+    getConnection.mockImplementationOnce(() => { throw new Error("down"); }).mockReturnValueOnce({ set: async () => null, get: async () => "another call's value" });
     const held = await post("/webhook/app/app-1");
     expect([held.status, await held.json()]).toEqual([401, { success: false, error: "event replayed" }]);
+  });
+
+  it("the agent route answers 503 when Redis can't say for two minutes", async () => {
+    vi.mocked(verifySpacesEvent).mockResolvedValueOnce({ jti: "j2", purpose: "event", spacesUserId: "u1", workspaceId: "ws-1" } as never);
+    vi.mocked(claimEventJti).mockResolvedValueOnce("unavailable");
+    expect((await post("/webhook/app/app-1")).status).toBe(503);
+    expect(claimEventJti).toHaveBeenLastCalledWith("j2", 120_000);
   });
 });

@@ -32,7 +32,7 @@ import { createLogger } from "../logger.js";
 const log = createLogger("verify-spaces-signature");
 
 const MAX_TIMESTAMP_SKEW_MS = 5 * 60 * 1000;
-// A body dated ahead by the skew stays current for twice as long.
+// The whole span of timestamps accepted below.
 const SEEN_SIGNATURE_TTL_MS = 2 * MAX_TIMESTAMP_SKEW_MS;
 const SEEN_SIGNATURE_TTL_SEC = Math.ceil(SEEN_SIGNATURE_TTL_MS / 1000);
 

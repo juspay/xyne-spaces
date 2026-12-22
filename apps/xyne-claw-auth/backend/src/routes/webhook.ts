@@ -6878,17 +6878,17 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
   }
 }
 
-// ── Claw agents (Spaces apps with an AGENT bot) ─────────────────────────────
-// Spaces delivers mentions / DMs for an agent's bot user here, with an event
-// token (x-spaces-event) it signed: names the sender (sub), the agent's app
-// (app), and binds the exact body (bh). No app secret, and the user comes from
-// the token, never from the body alone.
 /**
  * How long a message waits for Redis: Spaces sends it once and stops listening after 15 seconds,
  * but its run still starts. Well inside the five minutes the sender's approval lasts.
  */
 const EVENT_CLAIM_WAIT_MS = 2 * 60_000;
 
+// ── Claw agents (Spaces apps with an AGENT bot) ─────────────────────────────
+// Spaces delivers mentions / DMs for an agent's bot user here, with an event
+// token (x-spaces-event) it signed: names the sender (sub), the agent's app
+// (app), and binds the exact body (bh). No app secret, and the user comes from
+// the token, never from the body alone.
 async function verifyAppEvent(req: Request, res: Response, next: () => void): Promise<void> {
   const appId = req.params["appId"];
   if (typeof appId !== "string" || !appId) {

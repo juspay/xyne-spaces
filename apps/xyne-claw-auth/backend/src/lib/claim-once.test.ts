@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const m = vi.hoisted(() => ({ set: vi.fn(), connect: vi.fn() }));
+const m = vi.hoisted(() => ({ set: vi.fn(), get: vi.fn(), connect: vi.fn() }));
 vi.mock("../redis.js", () => ({ redisService: { getConnection: m.connect } }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 
@@ -10,8 +10,9 @@ const { claimEventJti, claimDelegationJti } = await import("./spaces-event-repla
 describe("claimOnce", () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    m.connect.mockReset().mockReturnValue({ set: m.set });
+    m.connect.mockReset().mockReturnValue({ set: m.set, get: m.get });
     m.set.mockReset();
+    m.get.mockReset().mockResolvedValue("another call's value");
   });
   afterEach(() => { vi.useRealTimers(); });
 
@@ -19,7 +20,7 @@ describe("claimOnce", () => {
     m.set.mockResolvedValueOnce("OK").mockResolvedValueOnce(null);
     expect(await claimOnce("k:1", 900)).toBe("fresh");
     expect(await claimOnce("k:1", 900)).toBe("replay");
-    expect(m.set).toHaveBeenCalledWith("k:1", "1", "EX", 900, "NX");
+    expect(m.set).toHaveBeenCalledWith("k:1", expect.any(String), "EX", 900, "NX");
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -35,8 +36,8 @@ describe("claimOnce", () => {
     await claimEventJti("j1");
     await claimDelegationJti("j1");
     expect(m.set.mock.calls).toEqual([
-      ["spaces-event-replay:j1", "1", "EX", 900, "NX"],
-      ["spaces-delegation-replay:j1", "1", "EX", 900, "NX"],
+      ["spaces-event-replay:j1", expect.any(String), "EX", 900, "NX"],
+      ["spaces-delegation-replay:j1", expect.any(String), "EX", 900, "NX"],
     ]);
   });
 
@@ -65,5 +66,18 @@ describe("claimOnce", () => {
     const never = claimOnce("k:6", 900, 120_000);
     await vi.advanceTimersByTimeAsync(120_000);
     expect(await never).toBe("unavailable");
+  });
+
+  it("is fresh when the key holds this call's own value: its command was sent again", async () => {
+    m.set.mockResolvedValue(null);
+    m.get.mockImplementation(async () => m.set.mock.calls.at(-1)![1]);
+    expect(await claimOnce("k:7", 900)).toBe("fresh");
+
+    // Claimed, but answered with an error; the next try finds its own value.
+    m.set.mockReset().mockRejectedValueOnce(new Error("reset")).mockResolvedValue(null);
+    const claim = claimOnce("k:8", 900, 120_000);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await claim).toBe("fresh");
+    expect(m.set.mock.calls[0]![1]).toBe(m.set.mock.calls[1]![1]);
   });
 });

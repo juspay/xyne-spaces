@@ -31,7 +31,7 @@ vi.mock("../config.js", () => ({ CONFIG: state.config }));
 const seenJti = vi.hoisted(() => new Set<string>());
 const redisDown = vi.hoisted(() => ({ value: false }));
 vi.mock("../redis.js", () => ({
-  redisService: { getConnection: () => ({ set: async (k: string) => redisDown.value ? Promise.reject(new Error("down")) : (seenJti.has(k) ? null : (seenJti.add(k), "OK")) }) },
+  redisService: { getConnection: () => ({ set: async (k: string) => redisDown.value ? Promise.reject(new Error("down")) : (seenJti.has(k) ? null : (seenJti.add(k), "OK")), get: async () => "another call's value" }) },
 }));
 vi.mock("../lib/users-jit.js", () => ({
   ensureUserExists: vi.fn(async () => undefined),

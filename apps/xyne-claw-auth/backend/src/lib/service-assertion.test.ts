@@ -25,6 +25,7 @@ vi.mock("../redis.js", () => ({
         m.seen.add(k);
         return "OK";
       },
+      get: async () => "another call's value",
     }),
   },
 }));
