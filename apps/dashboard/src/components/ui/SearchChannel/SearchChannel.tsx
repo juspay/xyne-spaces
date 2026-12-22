@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Hash, MessageCircle, Search, X } from 'lucide-react';
 import * as Popover from '../Popover/PopoverParts';
 import Input from '../Input/Input';
-import { Badge } from '../Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import { cn } from '../../../utils/classNames';
 import { ChannelScopeType } from '@xyne/shared';
 import { Button } from '@/components/ui/Button';
@@ -168,7 +168,7 @@ export const SearchChannel: React.FC<SearchChannelProps> = ({
       {selectedChannels.length > 0 ? (
         <div className='flex flex-wrap gap-2 mb-2'>
           {selectedChannels.map(c => (
-            <Badge key={c.id} variant='primary' className='flex items-center gap-1.5 pr-1'>
+            <Badge key={c.id} variant='secondary' className='flex items-center gap-1.5 pr-1'>
               <span className='text-xs truncate max-w-[200px]'>{c.name}</span>
               {!disabled.value ? (
                 <Button

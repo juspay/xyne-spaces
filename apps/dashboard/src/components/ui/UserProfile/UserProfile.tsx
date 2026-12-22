@@ -628,24 +628,22 @@ export const UserProfile: React.FC<UserProfileProps> = ({
           </div>
           {editingField === 'manager' && isOwnProfile ? (
             <div className='space-y-2'>
-              <div className='[&_.bg-blue-600]:bg-gray-700 [&_.bg-blue-600]:text-white hover:[&_.hover\\:bg-blue-600\\/90]:bg-gray-600'>
-                <SearchUser
-                  excludeUserIds={[userId]}
-                  selectedUsers={selectedManagerUsers}
-                  onUsersChange={users => {
-                    // Only keep the last selected user (single manager)
-                    if (users.length > 1) {
-                      setSelectedManagerUsers([users[users.length - 1]!]);
-                    } else {
-                      setSelectedManagerUsers(users);
-                    }
-                  }}
-                  placeholder='Search for a manager...'
-                  hintText=''
-                  label=''
-                  autoFocus={!isMobile}
-                />
-              </div>
+              <SearchUser
+                excludeUserIds={[userId]}
+                selectedUsers={selectedManagerUsers}
+                onUsersChange={users => {
+                  // Only keep the last selected user (single manager)
+                  if (users.length > 1) {
+                    setSelectedManagerUsers([users[users.length - 1]!]);
+                  } else {
+                    setSelectedManagerUsers(users);
+                  }
+                }}
+                placeholder='Search for a manager...'
+                hintText=''
+                label=''
+                autoFocus={!isMobile}
+              />
               <div className='flex justify-end gap-2'>
                 <Button
                   variant='ghost'

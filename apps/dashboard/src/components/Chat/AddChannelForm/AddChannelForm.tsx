@@ -42,7 +42,7 @@ import {
 import type { XAppKeys } from '../../../services/clients/socialMediaDeskApi';
 import Textarea from '../../ui/Textarea';
 import RadioGroup, { Radio } from '../../ui/RadioGroup';
-import { Badge } from '../../ui/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import { queries } from '../../../zero/queries';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { cn } from '../../../utils/classNames';
@@ -1744,8 +1744,9 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
                 {field.state.value.map((tag, index) => (
                   <Badge
                     key={index}
+                    render={props => <button type='button' {...props} />}
                     variant='secondary'
-                    className='cursor-pointer hover:bg-secondary/80 transition-colors'
+                    className='cursor-pointer hover:bg-secondary/80'
                     onClick={() => handleTagRemove(tag)}
                     data-track-category='ADD_CHANNEL_FORM'
                     data-track-name='Remove_Topic_Tag'

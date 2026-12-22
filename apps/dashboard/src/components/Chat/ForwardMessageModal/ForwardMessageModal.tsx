@@ -2,7 +2,7 @@ import React, { useState, useMemo, useRef, useEffect, useCallback, memo } from '
 import { useForm } from '@tanstack/react-form';
 import { Button } from '../../ui/Button/Button';
 import Avatar from '../../ui/Avatar/Avatar';
-import { Badge } from '../../ui/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import { Checkbox } from '../../ui/Checkbox/Checkbox';
 import { X, Hash, Lock, Users, Loader2 } from 'lucide-react';
 import { useActiveUsers, useUser, useUsers } from '../../../hooks/useUsers';
@@ -1054,7 +1054,11 @@ export const ForwardMessageForm: React.FC<ForwardMessageFormProps> = ({
               const isGroupDM = channel?.scopeType === ChannelScopeType.GROUP_DM;
               const badgeTooltip = isGroupDM ? getGroupDMTooltip(channel) : undefined;
               return (
-                <Badge key={target.id} variant='primary' className='flex items-center gap-1.5 pr-1'>
+                <Badge
+                  key={target.id}
+                  variant='secondary'
+                  className='flex items-center gap-1.5 pr-1'
+                >
                   {target.type === 'channel' ? (
                     <span className='flex items-center gap-1'>
                       {getChannelIcon(target.id)}

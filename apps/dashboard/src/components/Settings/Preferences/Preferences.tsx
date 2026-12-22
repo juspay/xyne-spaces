@@ -69,7 +69,7 @@ import { UpdateAssignmentStatusModal } from '../../AppSidebar/UpdateAssignmentSt
 import { VoiceSignatureModal } from '../VoiceSignatureModal/VoiceSignatureModal';
 import { useGlobalNotificationSettings } from '../../../hooks/useGlobalNotificationSettings';
 import { useNotificationKeywords } from '../../../hooks/useNotificationKeywords';
-import { Badge } from '../../ui/Badge/Badge';
+import { Badge } from '@xyne/ui/components/badge';
 
 import { usePreferencesState, type PreferencesState } from '../../../hooks/usePreferencesState';
 // Disabled (LLM)
@@ -334,7 +334,7 @@ const NotificationKeywordsCard: FC = () => {
       {keywords.length > 0 && (
         <div className='flex flex-wrap gap-2'>
           {keywords.map(keyword => (
-            <Badge key={keyword} variant='primary' className='flex items-center gap-1.5 pr-1'>
+            <Badge key={keyword} variant='secondary' className='flex items-center gap-1.5 pr-1'>
               <span className='text-xs'>{keyword}</span>
               <Button
                 variant='ghost'

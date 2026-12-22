@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, X, UsersRound } from 'lucide-react';
 import * as Popover from '../Popover/PopoverParts';
 import Input from '../Input/Input';
-import { Badge } from '../Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import { cn } from '../../../utils/classNames';
 import { useUserGroupSearch } from '@xyne/shared/hooks';
 
@@ -141,7 +141,7 @@ export const SearchUserGroups: React.FC<SearchUserGroupsProps> = ({
       {selectedGroups.length > 0 ? (
         <div className='flex flex-wrap gap-2 mb-2'>
           {selectedGroups.map(g => (
-            <Badge key={g.id} variant='primary' className='flex items-center gap-1.5 pr-1'>
+            <Badge key={g.id} variant='secondary' className='flex items-center gap-1.5 pr-1'>
               <span className='text-xs truncate max-w-[200px]'>{g.name}</span>
               {!disabled.value ? (
                 <button

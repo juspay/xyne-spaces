@@ -4,7 +4,7 @@ import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { User } from '@xyne/shared';
 import Avatar from '../Avatar/Avatar';
 import Input from '../Input/Input';
-import { Badge } from '../Badge';
+import { Badge } from '@xyne/ui/components/badge';
 import { cn } from '../../../utils/classNames';
 import { Search, X } from 'lucide-react';
 import * as Popover from '../Popover/PopoverParts';
@@ -186,7 +186,7 @@ export const SearchUser: React.FC<SearchUserProps> = ({
       {selectedUsers.length > 0 && (
         <div className='flex flex-wrap gap-2 mb-2'>
           {selectedUsers.map(user => (
-            <Badge key={user.id} variant='primary' className='flex items-center gap-1.5 pr-1'>
+            <Badge key={user.id} variant='secondary' className='flex items-center gap-1.5 pr-1'>
               <span className='text-xs'>{getUserDisplayName(user)}</span>
               {!disabled.value && (
                 <Button
