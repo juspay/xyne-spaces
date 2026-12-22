@@ -72,8 +72,8 @@ export const desk = route('/desk', {
       emails: z.array(
         z.object({
           id: z.string(),
-          subject: z.string(),
-          body: z.string(),
+          subject: unreadableString(),
+          body: unreadableString(),
           from: z.string(),
           to: z.array(z.string()),
           cc: z.array(z.string()),
