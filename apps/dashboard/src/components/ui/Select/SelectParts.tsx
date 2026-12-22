@@ -3,6 +3,7 @@ import * as React from 'react';
 import { Select as BaseSelect } from '@base-ui/react/select';
 import { Select as UiSelect, SelectContent } from '@xyne/ui/components/select';
 import { useOverlayFocusHandoff } from '../dropdown-menu';
+import { useTrackedItem, useTrackedTrigger } from './selectTracking';
 
 /**
  * Radix-shaped parts (`Root`, `Trigger`, `Value`, `Icon`, `Portal`, `Content`, `Viewport`, `Item`,
@@ -110,7 +111,7 @@ export function Root({
 
 export const Trigger = (
   props: React.ComponentProps<typeof BaseSelect.Trigger>,
-): React.ReactElement => <BaseSelect.Trigger {...props} />;
+): React.ReactElement => <BaseSelect.Trigger {...useTrackedTrigger(props)} />;
 export const Value = (props: React.ComponentProps<typeof BaseSelect.Value>): React.ReactElement => (
   <BaseSelect.Value {...props} />
 );
@@ -124,7 +125,7 @@ export const ItemIndicator = (
   props: React.ComponentProps<typeof BaseSelect.ItemIndicator>,
 ): React.ReactElement => <BaseSelect.ItemIndicator {...props} />;
 export const Item = (props: React.ComponentProps<typeof BaseSelect.Item>): React.ReactElement => (
-  <BaseSelect.Item {...props} />
+  <BaseSelect.Item {...useTrackedItem(props)} />
 );
 
 /** The package content portals itself; the container the site asked for is handed to it. */

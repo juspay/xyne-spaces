@@ -12,7 +12,11 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../Select/Select';
 
 // The wrapper's page-level hooks pull in app config and stores; they are not what these tests cover.
-vi.mock('../../../machines/stateMachine', () => ({ useOverlayEffect: (): void => undefined }));
+vi.mock('../../../machines/stateMachine', () => ({
+  useOverlayEffect: (): void => undefined,
+  // ui/Select reaches the click tracker, whose auth machine sends to this actor.
+  stateMachineActor: { send: (): void => undefined },
+}));
 vi.mock('../../../shortcuts', () => ({ useScope: () => undefined }));
 // The phone sheet is replaced by a stand-in that records the props the wrapper hands it.
 const drawerProps: {

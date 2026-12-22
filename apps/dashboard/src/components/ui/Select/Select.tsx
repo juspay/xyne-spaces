@@ -3,7 +3,7 @@ import * as React from 'react';
 import {
   Select as UiSelect,
   SelectContent as UiSelectContent,
-  SelectItem,
+  SelectItem as UiSelectItem,
   SelectScrollDownButton,
   SelectScrollUpButton,
   SelectSeparator,
@@ -12,6 +12,7 @@ import {
 } from '@xyne/ui/components/select';
 
 import { useOverlayFocusHandoff } from '../dropdown-menu';
+import { useTrackedItem, useTrackedTrigger } from './selectTracking';
 
 /**
  * The dashboard's Select, drawn with `@xyne/ui`'s Select (Base UI). The package carries the look; this
@@ -116,7 +117,13 @@ type TriggerProps = Omit<React.ComponentProps<typeof UiSelectTrigger>, 'size'> &
 };
 
 function SelectTrigger({ size = 'lg', ...props }: TriggerProps) {
-  return <UiSelectTrigger size={size} {...props} />;
+  // A tracked trigger reports itself on a touch tap only, as the Radix one did (see selectTracking).
+  return <UiSelectTrigger size={size} {...useTrackedTrigger(props)} />;
+}
+
+/** A tracked row reports a real click or tap; the click Base UI makes after a drag-release is ignored. */
+function SelectItem(props: React.ComponentProps<typeof UiSelectItem>) {
+  return <UiSelectItem {...useTrackedItem(props)} />;
 }
 
 type ContentProps = React.ComponentProps<typeof UiSelectContent>;
