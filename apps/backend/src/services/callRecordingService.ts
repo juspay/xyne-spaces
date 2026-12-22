@@ -12,7 +12,6 @@ import { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
 import { sanitizeForLog } from '@/middleware/decryptionMiddleware';
 import { getStorageService } from '@/services/storage';
-import { uploadStitchedRecording } from '@/bypassAcl/callServices';
 import { livekitService } from '@/services/liveKitService';
 import { closeHlsPlaylist, stitchHlsToMp4 } from '@/utils/ffmpeg';
 import {
@@ -414,12 +413,10 @@ class CallRecordingService {
 
       const mimetype = recordingMimetype(recording.recordingType);
       const buffer = await fs.readFile(localOut);
-      // As the workspace (bypassAcl): stored under its storage key when storage encryption is on.
-      await uploadStitchedRecording({
-        startedBy: recording.startedBy,
-        workspaceId: call.workspaceId,
+      // Runs inside stitchRecordingInWorkspace's scope (the call's workspace): stored under its
+      // storage key when storage encryption is on.
+      await this.storageService.uploadFileV2(buffer, {
         path: paths.mp4Path,
-        buffer,
         contentType: mimetype,
       });
       if (!(await this.waitForFileExists(paths.mp4Path))) {

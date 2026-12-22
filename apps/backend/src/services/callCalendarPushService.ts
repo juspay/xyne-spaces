@@ -45,7 +45,6 @@ import {
 import { buildGoogleEventBody, hashEventBody, joinBlock } from '@/services/calendarEventPayload';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { normalizeCalendarOwnerEmail } from '@/services/calendarCallStore.utils';
-import { syncCallToGoogleCalendarAsCreator } from '@/bypassAcl/callServices';
 import { buildCallInviteUrl } from '@/utils/urlUtils';
 import { logger } from '@/utils/logger';
 
@@ -332,7 +331,7 @@ export async function syncCallToGoogleCalendar(
 
   if (!PUSHABLE_ORIGINS.has(call.callOrigin)) return call.updatedAt;
 
-  await syncCallToGoogleCalendarAsCreator(call);
+  await asCreator(() => pushCallToCalendar(call));
 
   return call.updatedAt;
 }

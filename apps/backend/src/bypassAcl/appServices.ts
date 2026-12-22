@@ -170,173 +170,149 @@ export function processSlackIncoming(context: WebhookContext, res: Response): Pr
 
 /**
  * Relocated from apps/controllers/incomingWebhookController.ts's handleSentinelIncoming. SentinelOne incoming webhook: creates a ticket or posts a message for the threat payload.
- * Unauthenticated webhook — no req.user, so an explicit tenant scope is opened from the validated
- * :workspaceId URL param so the workspaceId stamper fills downstream writes.
+ * Runs inside answerAppIncomingWebhook's scope (apiRouteServices.ts): the workspace the webhook URL
+ * names, so the workspaceId stamper fills downstream writes.
  */
-export function processSentinelIncoming(context: WebhookContext, res: Response): Promise<void> {
-  return asService(
-    ['Conversation', 'Message', 'Ticket', 'Channel'],
-    'unauthenticated incoming webhook: no req.user, scope opened from the validated :workspaceId URL param',
-    'incoming-webhook',
-    context.workspaceId,
-    async () => {
-      const payload = parseExactSentinelPayload(context.body);
-      const webhookAction =
-        (context.webhook.action as AppIncomingWebhookAction | undefined) ??
-        AppIncomingWebhookAction.MESSAGE;
+export async function processSentinelIncoming(context: WebhookContext, res: Response): Promise<void> {
+  const payload = parseExactSentinelPayload(context.body);
+  const webhookAction =
+    (context.webhook.action as AppIncomingWebhookAction | undefined) ??
+    AppIncomingWebhookAction.MESSAGE;
 
-      if (webhookAction === AppIncomingWebhookAction.TICKET) {
-        if (!context.webhook.boardId) {
-          logger.warn('[Incoming-Webhook] Ticket webhook missing boardId', {
-            webhookId: context.webhook.id,
-            installedAppId: context.installedApp.id,
-          });
-          res.status(400).send('invalid_payload');
-          return;
-        }
+  if (webhookAction === AppIncomingWebhookAction.TICKET) {
+    if (!context.webhook.boardId) {
+      logger.warn('[Incoming-Webhook] Ticket webhook missing boardId', {
+        webhookId: context.webhook.id,
+        installedAppId: context.installedApp.id,
+      });
+      res.status(400).send('invalid_payload');
+      return;
+    }
 
-        const board = await repositories.boards.findById(context.webhook.boardId);
-        if (!board) {
-          logger.warn('[Incoming-Webhook] Invalid board configuration for ticket webhook', {
-            webhookId: context.webhook.id,
-            boardId: context.webhook.boardId,
-            channelId: context.channelId,
-          });
-          res.status(400).send('invalid_payload');
-          return;
-        }
+    const board = await repositories.boards.findById(context.webhook.boardId);
+    if (!board) {
+      logger.warn('[Incoming-Webhook] Invalid board configuration for ticket webhook', {
+        webhookId: context.webhook.id,
+        boardId: context.webhook.boardId,
+        channelId: context.channelId,
+      });
+      res.status(400).send('invalid_payload');
+      return;
+    }
 
-        const normalizedPayload = payload ?? createEmptySentinelNormalizedPayload();
-        const result = await createTicketWithConversation({
-          title: payload ? payload.threatName || 'Unknown threat' : 'SentinelOne webhook received',
-          description: payload
-            ? formatSentinelOneTicketDescription(payload)
-            : buildSentinelRawFallbackTicketDescription(context.body),
-          projectId: board.projectId,
-          boardId: board.id,
-          channelId: context.channelId,
-          userId: context.installedApp.userId,
-          text: payload
-            ? formatSentinelOneTicketText(normalizedPayload)
-            : buildSentinelRawFallbackTicketText(),
-        });
+    const normalizedPayload = payload ?? createEmptySentinelNormalizedPayload();
+    const result = await createTicketWithConversation({
+      title: payload ? payload.threatName || 'Unknown threat' : 'SentinelOne webhook received',
+      description: payload
+        ? formatSentinelOneTicketDescription(payload)
+        : buildSentinelRawFallbackTicketDescription(context.body),
+      projectId: board.projectId,
+      boardId: board.id,
+      channelId: context.channelId,
+      userId: context.installedApp.userId,
+      text: payload
+        ? formatSentinelOneTicketText(normalizedPayload)
+        : buildSentinelRawFallbackTicketText(),
+    });
 
-        res.status(201).json(result);
-        return;
-      }
+    res.status(201).json(result);
+    return;
+  }
 
-      const content = payload
-        ? formatSentinelOneMessage(payload)
-        : buildSentinelRawFallbackMessage(
-            context.body,
-            createEmptySentinelNormalizedPayload(),
-          );
-
-      await findOrCreateConversation(
-        context.channelId,
-        context.installedApp.userId,
-        content,
-        false,
-        undefined,
-        undefined,
-        MessageType.BOT,
-        {},
+  const content = payload
+    ? formatSentinelOneMessage(payload)
+    : buildSentinelRawFallbackMessage(
+        context.body,
+        createEmptySentinelNormalizedPayload(),
       );
 
-      res.status(200).send('ok');
-    },
+  await findOrCreateConversation(
+    context.channelId,
+    context.installedApp.userId,
+    content,
+    false,
+    undefined,
+    undefined,
+    MessageType.BOT,
+    {},
   );
+
+  res.status(200).send('ok');
 }
 
 /**
  * Relocated from apps/controllers/incomingWebhookController.ts's handleAmazonSnsIncoming. Amazon SNS incoming webhook: posts the SNS notification/confirmation flow into the channel.
- * Unauthenticated webhook — no req.user, so an explicit tenant scope is opened from the validated
- * :workspaceId URL param so the workspaceId stamper fills downstream writes.
+ * Runs inside answerAppIncomingWebhook's scope (apiRouteServices.ts): the workspace the webhook URL
+ * names, so the workspaceId stamper fills downstream writes.
  */
-export function processAmazonSnsIncoming(context: WebhookContext, res: Response, envelope: SnsEnvelope): Promise<void> {
-  return asService(
-    ['Conversation', 'Message', 'Ticket', 'Channel'],
-    'unauthenticated incoming webhook: no req.user, scope opened from the validated :workspaceId URL param',
-    'incoming-webhook',
-    context.workspaceId,
-    async () => {
-      let flow: FlowDefinition;
-      switch (envelope.Type) {
-        case 'SubscriptionConfirmation':
-          // SNS delivers nothing until SubscribeURL is visited. Post the link
-          // and let an admin click it rather than fetching it server-side.
-          logger.info('[Incoming-Webhook] SNS subscription confirmation received', {
-            workspaceId: context.workspaceId,
-            topicArn: envelope.TopicArn,
-          });
-          flow = buildSubscriptionConfirmationFlow(envelope);
-          break;
-        case 'UnsubscribeConfirmation':
-          logger.info('[Incoming-Webhook] SNS unsubscribe confirmation received', {
-            workspaceId: context.workspaceId,
-            topicArn: envelope.TopicArn,
-          });
-          flow = buildUnsubscribeConfirmationFlow(envelope);
-          break;
-        default:
-          flow = buildAmazonSnsFlow(parseSnsMessage(envelope));
-          break;
-      }
+export async function processAmazonSnsIncoming(context: WebhookContext, res: Response, envelope: SnsEnvelope): Promise<void> {
+  let flow: FlowDefinition;
+  switch (envelope.Type) {
+    case 'SubscriptionConfirmation':
+      // SNS delivers nothing until SubscribeURL is visited. Post the link
+      // and let an admin click it rather than fetching it server-side.
+      logger.info('[Incoming-Webhook] SNS subscription confirmation received', {
+        workspaceId: context.workspaceId,
+        topicArn: envelope.TopicArn,
+      });
+      flow = buildSubscriptionConfirmationFlow(envelope);
+      break;
+    case 'UnsubscribeConfirmation':
+      logger.info('[Incoming-Webhook] SNS unsubscribe confirmation received', {
+        workspaceId: context.workspaceId,
+        topicArn: envelope.TopicArn,
+      });
+      flow = buildUnsubscribeConfirmationFlow(envelope);
+      break;
+    default:
+      flow = buildAmazonSnsFlow(parseSnsMessage(envelope));
+      break;
+  }
 
-      const content = encodeFlowContent(flow);
-      if (!content) {
-        res.status(400).send('invalid_payload');
-        return;
-      }
+  const content = encodeFlowContent(flow);
+  if (!content) {
+    res.status(400).send('invalid_payload');
+    return;
+  }
 
-      await findOrCreateConversation(
-        context.channelId,
-        context.installedApp.userId,
-        content,
-        false,
-        undefined,
-        undefined,
-        MessageType.BOT,
-        {},
-      );
-
-      res.status(200).send('ok');
-    },
+  await findOrCreateConversation(
+    context.channelId,
+    context.installedApp.userId,
+    content,
+    false,
+    undefined,
+    undefined,
+    MessageType.BOT,
+    {},
   );
+
+  res.status(200).send('ok');
 }
 
 /**
  * Relocated from apps/controllers/incomingWebhookController.ts's handlePingdomIncoming. Pingdom incoming webhook: posts the Pingdom check flow into the channel.
- * Unauthenticated webhook — no req.user, so an explicit tenant scope is opened from the validated
- * :workspaceId URL param so the workspaceId stamper fills downstream writes.
+ * Runs inside answerAppIncomingWebhook's scope (apiRouteServices.ts): the workspace the webhook URL
+ * names, so the workspaceId stamper fills downstream writes.
  */
-export function processPingdomIncoming(context: WebhookContext, res: Response, payload: NonNullable<ReturnType<typeof parsePingdomPayload>>): Promise<void> {
-  return asService(
-    ['Conversation', 'Message', 'Ticket', 'Channel'],
-    'unauthenticated incoming webhook: no req.user, scope opened from the validated :workspaceId URL param',
-    'incoming-webhook',
-    context.workspaceId,
-    async () => {
-      const content = encodeFlowContent(buildPingdomFlow(normalizePingdom(payload)));
-      if (!content) {
-        res.status(400).send('invalid_payload');
-        return;
-      }
+export async function processPingdomIncoming(context: WebhookContext, res: Response, payload: NonNullable<ReturnType<typeof parsePingdomPayload>>): Promise<void> {
+  const content = encodeFlowContent(buildPingdomFlow(normalizePingdom(payload)));
+  if (!content) {
+    res.status(400).send('invalid_payload');
+    return;
+  }
 
-      await findOrCreateConversation(
-        context.channelId,
-        context.installedApp.userId,
-        content,
-        false,
-        undefined,
-        undefined,
-        MessageType.BOT,
-        {},
-      );
-
-      res.status(200).send('ok');
-    },
+  await findOrCreateConversation(
+    context.channelId,
+    context.installedApp.userId,
+    content,
+    false,
+    undefined,
+    undefined,
+    MessageType.BOT,
+    {},
   );
+
+  res.status(200).send('ok');
 }
 
 /**
@@ -356,100 +332,50 @@ const hubspotPostedEvents = new CacheManager(24 * 60 * 60);
 
 /**
  * HubSpot incoming webhook: posts one card per CRM change event into the channel.
- * Unauthenticated webhook — no req.user, so an explicit tenant scope is opened from the validated
- * :workspaceId URL param so the workspaceId stamper fills downstream writes.
+ * Runs inside answerAppIncomingWebhook's scope (apiRouteServices.ts): the workspace the webhook URL
+ * names, so the workspaceId stamper fills downstream writes.
  *
  * Takes no `res`, unlike every sibling here: the caller has already replied 200
  * before this runs, because HubSpot counts a response slower than five seconds as
  * a failure. Nothing in here can change the response, so per-event failures are
  * logged and the rest of the batch continues.
  */
-export function processHubspotIncoming(
+export async function processHubspotIncoming(
   context: WebhookContext,
   events: HubspotWebhookEvent[],
 ): Promise<void> {
-  return asService(
-    ['Conversation', 'Message', 'Ticket', 'Channel'],
-    'unauthenticated incoming webhook: no req.user, scope opened from the validated :workspaceId URL param',
-    'incoming-webhook',
-    context.workspaceId,
-    async () => {
-      for (const event of events) {
-        const dedupKey = hubspotEventDedupKey(event);
-        const cacheKey = `hubspot:${context.webhook.id}:${dedupKey}`;
+  for (const event of events) {
+    const dedupKey = hubspotEventDedupKey(event);
+    const cacheKey = `hubspot:${context.webhook.id}:${dedupKey}`;
 
-        if (hubspotPostedEvents.has(cacheKey)) {
-          logger.info('[Incoming-Webhook] Skipping HubSpot event already posted', {
-            workspaceId: context.workspaceId,
-            webhookId: context.webhook.id,
-            dedupKey,
-            attemptNumber: event.attemptNumber,
-          });
-          continue;
-        }
+    if (hubspotPostedEvents.has(cacheKey)) {
+      logger.info('[Incoming-Webhook] Skipping HubSpot event already posted', {
+        workspaceId: context.workspaceId,
+        webhookId: context.webhook.id,
+        dedupKey,
+        attemptNumber: event.attemptNumber,
+      });
+      continue;
+    }
 
-        // Breeze enrichment and CSV imports fire one event per property per
-        // record, so they would bury the channel. See DEFAULT_SKIPPED_CHANGE_SOURCES.
-        if (isSkippedChangeSource(event)) {
-          logger.info('[Incoming-Webhook] Skipping HubSpot event by change source', {
-            workspaceId: context.workspaceId,
-            webhookId: context.webhook.id,
-            dedupKey,
-            changeSource: event.changeSource,
-          });
-          continue;
-        }
+    // Breeze enrichment and CSV imports fire one event per property per
+    // record, so they would bury the channel. See DEFAULT_SKIPPED_CHANGE_SOURCES.
+    if (isSkippedChangeSource(event)) {
+      logger.info('[Incoming-Webhook] Skipping HubSpot event by change source', {
+        workspaceId: context.workspaceId,
+        webhookId: context.webhook.id,
+        dedupKey,
+        changeSource: event.changeSource,
+      });
+      continue;
+    }
 
-        const content = encodeFlowContent(buildHubspotFlow(normalizeHubspotEvent(event)));
-        if (!content) {
-          continue;
-        }
+    const content = encodeFlowContent(buildHubspotFlow(normalizeHubspotEvent(event)));
+    if (!content) {
+      continue;
+    }
 
-        try {
-          await findOrCreateConversation(
-            context.channelId,
-            context.installedApp.userId,
-            content,
-            false,
-            undefined,
-            undefined,
-            MessageType.BOT,
-            {},
-          );
-          // Marked only after a successful post, so a failed one stays replayable
-          // rather than being suppressed for the next 24 hours.
-          hubspotPostedEvents.set(cacheKey, true);
-        } catch (error) {
-          logger.error('[Incoming-Webhook] Failed to post a HubSpot event; continuing the batch', {
-            workspaceId: context.workspaceId,
-            webhookId: context.webhook.id,
-            dedupKey,
-            error,
-          });
-        }
-      }
-    },
-  );
-}
-
-/**
- * Relocated from apps/controllers/incomingWebhookController.ts's handleGcpIncoming. GCP Monitoring incoming webhook: posts the incident flow into the channel.
- * Unauthenticated webhook — no req.user, so an explicit tenant scope is opened from the validated
- * :workspaceId URL param so the workspaceId stamper fills downstream writes.
- */
-export function processGcpIncoming(context: WebhookContext, res: Response, payload: NonNullable<ReturnType<typeof parseGcpPayload>>): Promise<void> {
-  return asService(
-    ['Conversation', 'Message', 'Ticket', 'Channel'],
-    'unauthenticated incoming webhook: no req.user, scope opened from the validated :workspaceId URL param',
-    'incoming-webhook',
-    context.workspaceId,
-    async () => {
-      const content = encodeFlowContent(buildGcpFlow(normalizeGcp(payload)));
-      if (!content) {
-        res.status(400).send('invalid_payload');
-        return;
-      }
-
+    try {
       await findOrCreateConversation(
         context.channelId,
         context.installedApp.userId,
@@ -460,10 +386,44 @@ export function processGcpIncoming(context: WebhookContext, res: Response, paylo
         MessageType.BOT,
         {},
       );
+      // Marked only after a successful post, so a failed one stays replayable
+      // rather than being suppressed for the next 24 hours.
+      hubspotPostedEvents.set(cacheKey, true);
+    } catch (error) {
+      logger.error('[Incoming-Webhook] Failed to post a HubSpot event; continuing the batch', {
+        workspaceId: context.workspaceId,
+        webhookId: context.webhook.id,
+        dedupKey,
+        error,
+      });
+    }
+  }
+}
 
-      res.status(200).send('ok');
-    },
+/**
+ * Relocated from apps/controllers/incomingWebhookController.ts's handleGcpIncoming. GCP Monitoring incoming webhook: posts the incident flow into the channel.
+ * Runs inside answerAppIncomingWebhook's scope (apiRouteServices.ts): the workspace the webhook URL
+ * names, so the workspaceId stamper fills downstream writes.
+ */
+export async function processGcpIncoming(context: WebhookContext, res: Response, payload: NonNullable<ReturnType<typeof parseGcpPayload>>): Promise<void> {
+  const content = encodeFlowContent(buildGcpFlow(normalizeGcp(payload)));
+  if (!content) {
+    res.status(400).send('invalid_payload');
+    return;
+  }
+
+  await findOrCreateConversation(
+    context.channelId,
+    context.installedApp.userId,
+    content,
+    false,
+    undefined,
+    undefined,
+    MessageType.BOT,
+    {},
   );
+
+  res.status(200).send('ok');
 }
 
 /**

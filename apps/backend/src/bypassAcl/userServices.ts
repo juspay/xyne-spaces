@@ -18,7 +18,8 @@ import {
   WorkspaceType,
   UserPresenceStatus,
 } from '@xyne/shared';
-import { asSystem, asService } from './base';
+import { asSystem } from './base';
+import { runInRequestContext } from '@/database/tenant/context';
 
 interface WorkspaceCreateError extends Error {
   statusCode?: number;
@@ -348,48 +349,49 @@ export function findAuthIdentityByEmailData(
  * UserService at module scope, and UserService imports this function — importing it back from
  * there would be a circular import.
  */
-export function ensureUserPresenceData(userId: string, workspaceId: string): Promise<void> {
-  return asService(
-    ['UserPresence'],
-    'post-login user-presence upsert: runs on the request that is itself creating the session, no ambient tenant context exists yet',
-    userId,
-    workspaceId,
-    async () => {
-      try {
-        const existingPresence = await db.userPresence.findUnique({
-          where: { userId },
-        });
+export async function ensureUserPresenceData(userId: string, workspaceId: string): Promise<void> {
+  // As the user, under the UserPresence ACL (their own row). One who cannot act (deactivated,
+  // left) gets no presence row: presence never blocks authentication.
+  const identity = await getUserIdentityData(userId, workspaceId);
+  if (!identity) {
+    logger.warn(`Skipping user presence for user ${userId}: cannot act in workspace ${workspaceId}`);
+    return;
+  }
+  await runInRequestContext(identityRequest(identity), async () => {
+    try {
+      const existingPresence = await db.userPresence.findUnique({
+        where: { userId },
+      });
 
-        if (!existingPresence) {
-          logger.info(`Creating user presence entry for user ${userId}`);
-          await db.userPresence.create({
-            data: {
-              userId,
-              workspaceId,
-              status: UserPresenceStatus.ONLINE,
-              lastActiveAt: new Date(),
-              lastSeenAt: new Date(),
-              isManual: false,
-            },
-          });
-          logger.info(`Successfully created user presence entry for user ${userId}`);
-        } else {
-          // Update last seen and last active timestamps on login
-          await db.userPresence.update({
-            where: { userId },
-            data: {
-              lastActiveAt: new Date(),
-              lastSeenAt: new Date(),
-            },
-          });
-          logger.debug(`Updated user presence timestamps for user ${userId}`);
-        }
-      } catch (error) {
-        logger.error(`Error ensuring user presence for user ${userId}:`, error);
-        // Don't throw - this shouldn't block authentication
+      if (!existingPresence) {
+        logger.info(`Creating user presence entry for user ${userId}`);
+        await db.userPresence.create({
+          data: {
+            userId,
+            workspaceId,
+            status: UserPresenceStatus.ONLINE,
+            lastActiveAt: new Date(),
+            lastSeenAt: new Date(),
+            isManual: false,
+          },
+        });
+        logger.info(`Successfully created user presence entry for user ${userId}`);
+      } else {
+        // Update last seen and last active timestamps on login
+        await db.userPresence.update({
+          where: { userId },
+          data: {
+            lastActiveAt: new Date(),
+            lastSeenAt: new Date(),
+          },
+        });
+        logger.debug(`Updated user presence timestamps for user ${userId}`);
       }
-    },
-  );
+    } catch (error) {
+      logger.error(`Error ensuring user presence for user ${userId}:`, error);
+      // Don't throw - this shouldn't block authentication
+    }
+  });
 }
 
 /** A member's identity as the per-table ACLs read it: the same fields auth puts on `req.user`. */

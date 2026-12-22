@@ -3,7 +3,6 @@ import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { repositories } from '@/database/repositories';
 import { db } from '@/database/client';
-import { runAutomationQueueJob } from '@/bypassAcl/automationServices';
 import { automationQueue, type AutomationJobData } from './automation.queue';
 import { automationScheduleQueue } from './automation-schedule.queue';
 import { stepRegistry } from '../steps/step-registry';
@@ -107,22 +106,8 @@ export class AutomationWorker {
       return;
     }
 
-    // Open a tenant scope so every Prisma write in this job (and the executor's
-    // step writes) gets stamped with the owning workspaceId. Background jobs have
-    // no HTTP request, so without this the stamp would leave workspaceId NULL.
-    const scopeWorkflow = await db.workflow.findUnique({
-      where: { id: execution.workflowId },
-      select: { workspaceId: true },
-    });
-    const workspaceId = scopeWorkflow?.workspaceId ?? execution.workspaceId ?? undefined;
-    if (!workspaceId) {
-      logger.warn(
-        `[AUTOMATION-WORKER] execution=${executionId} — could not resolve workspaceId, dropping`,
-      );
-      return;
-    }
-
-    await runAutomationQueueJob(this, workspaceId, job, execution);
+    // Already inside runAutomationJobInWorkspaceData's scope: the execution's workspace.
+    await this.runJob(job, execution);
   }
 
   async runJob(
