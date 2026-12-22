@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useShowChannelAgentThreads } from './useShowChannelAgentThreads';
+import { getAgentItemsOpenMode } from '../utils/agentItemsOpenMode';
 import { useQueryClient } from '@tanstack/react-query';
 import { useConversationArtifacts } from '../components/AIScreen/Workspace/useConversationArtifacts';
 import {
@@ -216,7 +217,7 @@ export function useThreadArtifacts(
       conversationId,
       ids: new Set(current.map(artifact => artifact.id)),
     };
-    if (known?.conversationId !== conversationId) {
+    if (known?.conversationId !== conversationId || getAgentItemsOpenMode() !== 'side-panel') {
       return;
     }
     for (const created of newlyCreated(current, known.ids)) {

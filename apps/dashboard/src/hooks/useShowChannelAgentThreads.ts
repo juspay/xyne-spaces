@@ -10,7 +10,7 @@ export const useShowChannelAgentThreads = (): {
   const zero = useZero();
   const userPreference = useSelector(stateMachineActor, state => state.context.userPreference);
 
-  const showChannelAgentThreads = userPreference?.showChannelAgentThreads ?? true;
+  const showChannelAgentThreads = userPreference?.showChannelAgentThreads ?? false;
 
   const setShowChannelAgentThreads = (value: boolean): void => {
     void zero.mutate(

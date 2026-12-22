@@ -8,9 +8,11 @@ const listeners = new Set<() => void>();
 
 export const getAgentItemsOpenMode = (): AgentItemsOpenMode => {
   try {
-    return localStorage.getItem(AGENT_ITEMS_OPEN_MODE_KEY) === 'dialog' ? 'dialog' : 'side-panel';
+    return localStorage.getItem(AGENT_ITEMS_OPEN_MODE_KEY) === 'side-panel'
+      ? 'side-panel'
+      : 'dialog';
   } catch {
-    return 'side-panel';
+    return 'dialog';
   }
 };
 

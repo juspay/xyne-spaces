@@ -1076,7 +1076,7 @@ model UserPreference {
   enterSendsMessage        Boolean  @default(true) // true: Enter sends, false: Shift+Enter sends
   allowThreadBroadcastMentions Boolean @default(false) // Allow @channel/@here in thread replies
   showThreadTags           Boolean  @default(false) // Render thread classification chips in chat; opt-in
-  showChannelAgentThreads  Boolean  @default(true)
+  showChannelAgentThreads  Boolean  @default(false)
   recordingDefaultSummaryTemplateId String? // Recording summaries: used instead of the LLM pick ('default' = code-backed default; null = auto-pick)
   meetTranscripts          Boolean? // Google Meet's own transcript for meetings I organise: turned on and fetched by Xyne (null/false = off)
 

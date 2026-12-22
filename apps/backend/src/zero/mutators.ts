@@ -15458,7 +15458,7 @@ export function createMutators(
               threadReplyNotificationsEnabled: true,
               channelWideMentionsEnabled: true,
               showThreadTags: false,
-              showChannelAgentThreads: true,
+              showChannelAgentThreads: false,
               ...fields,
               createdAt: timestamp,
               updatedAt: timestamp,
@@ -15491,7 +15491,7 @@ export function createMutators(
               channelWideMentionsEnabled: true,
               notificationKeywords: '[]',
               showThreadTags: false,
-              showChannelAgentThreads: true,
+              showChannelAgentThreads: false,
               createdAt: timestamp,
               updatedAt: timestamp,
             });
@@ -15523,7 +15523,7 @@ export function createMutators(
               channelWideMentionsEnabled: true,
               notificationKeywords: '[]',
               showThreadTags: false,
-              showChannelAgentThreads: true,
+              showChannelAgentThreads: false,
               createdAt: timestamp,
               updatedAt: timestamp,
             });
@@ -15555,7 +15555,7 @@ export function createMutators(
               channelWideMentionsEnabled: true,
               notificationKeywords: '[]',
               showThreadTags,
-              showChannelAgentThreads: true,
+              showChannelAgentThreads: false,
               createdAt: timestamp,
               updatedAt: timestamp,
             });
@@ -15619,7 +15619,7 @@ export function createMutators(
               channelWideMentionsEnabled: true,
               notificationKeywords: '[]',
               showThreadTags: false,
-              showChannelAgentThreads: true,
+              showChannelAgentThreads: false,
               createdAt: timestamp,
               updatedAt: timestamp,
             });
@@ -15664,7 +15664,7 @@ export function createMutators(
               channelWideMentionsEnabled: channelWideMentionsEnabled ?? true,
               notificationKeywords: '[]',
               showThreadTags: false,
-              showChannelAgentThreads: true,
+              showChannelAgentThreads: false,
               createdAt: timestamp,
               updatedAt: timestamp,
             });
@@ -15697,7 +15697,7 @@ export function createMutators(
               channelWideMentionsEnabled: true,
               notificationKeywords,
               showThreadTags: false,
-              showChannelAgentThreads: true,
+              showChannelAgentThreads: false,
               createdAt: timestamp,
               updatedAt: timestamp,
             });
@@ -15743,7 +15743,7 @@ export function createMutators(
               channelWideMentionsEnabled: true,
               notificationKeywords: '[]',
               showThreadTags: false,
-              showChannelAgentThreads: true,
+              showChannelAgentThreads: false,
               recordingDefaultSummaryTemplateId,
               createdAt: timestamp,
               updatedAt: timestamp,

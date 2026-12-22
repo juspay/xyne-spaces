@@ -2,6 +2,7 @@ import React, { useContext, useEffect, useMemo, useState } from 'react';
 import { ConversationBadgeContext } from '../../Chat/ConversationPannel/ConversationBadgeContext';
 import Tooltip from '../Tooltip/Tooltip';
 import { AvatarSize } from '../../UserAvatar/UserAvatar';
+import { isAgentSender } from '../../../utils/agentSender';
 import * as Popover from '@radix-ui/react-popover';
 import {
   MessageType,
@@ -1419,7 +1420,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                       })}
                       {...(allThreadAttachments && { allThreadAttachments })}
                       parentMessage={message}
-                      sharedByAgent={sender?.userType === UserType.AGENT}
+                      sharedByAgent={isAgentSender(sender?.userType)}
                       liveArtifacts={liveArtifacts}
                     />
                   )}

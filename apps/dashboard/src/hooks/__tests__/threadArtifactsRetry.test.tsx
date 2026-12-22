@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { AGENT_ITEMS_OPEN_MODE_KEY } from '../../utils/agentItemsOpenMode';
 import type {
   ConversationArtifact,
   PanelFocusCommand,
@@ -88,7 +89,7 @@ beforeEach(() => {
   loadFailed.mockClear();
   browser.mockClear();
   setSidebar.mockClear();
-  const stored = new Map<string, string>();
+  const stored = new Map<string, string>([[AGENT_ITEMS_OPEN_MODE_KEY, 'side-panel']]);
   Object.defineProperty(window, 'localStorage', {
     configurable: true,
     value: {
@@ -129,6 +130,18 @@ it('opens every item one refresh brings, oldest first, and leaves uploads alone'
     ['thread-1', 'earlier'],
     ['thread-1', 'later'],
   ]);
+});
+
+it('opens nothing by itself for someone who keeps agent items in a dialog', () => {
+  window.localStorage.setItem(AGENT_ITEMS_OPEN_MODE_KEY, 'dialog');
+  const existing = artifact('old', '2026-12-19T10:00:00Z');
+  render({ artifacts: [existing], isLoading: false, isError: false });
+  render({
+    artifacts: [existing, artifact('new', '2026-12-19T11:00:00Z')],
+    isLoading: false,
+    isError: false,
+  });
+  expect(announce).not.toHaveBeenCalled();
 });
 
 it('keeps what it knew when a refetch fails, so nothing reopens after it recovers', () => {
