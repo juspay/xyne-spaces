@@ -2015,6 +2015,7 @@ export const mutators = defineMutators({
         await tx.mutate.channels.update({
           id: channelId,
           isArchived: true,
+          updatedAt: Date.now(),
         });
       },
     ),
@@ -2031,6 +2032,7 @@ export const mutators = defineMutators({
         await tx.mutate.channels.update({
           id: channelId,
           isArchived: false,
+          updatedAt: Date.now(),
         });
       },
     ),

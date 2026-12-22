@@ -2446,6 +2446,7 @@ export function createMutators(
           await tx.mutate.channels.update({
             id: channelId,
             isArchived: true,
+            updatedAt: now,
           });
 
           logger.info(`✅ [ARCHIVE-CHANNEL] Channel ${channelId} archived by ${authData.sub}`);
@@ -2465,6 +2466,7 @@ export function createMutators(
           await tx.mutate.channels.update({
             id: channelId,
             isArchived: false,
+            updatedAt: Date.now(),
           });
 
           const user = await tx.run(zql.users.where('id', authData.sub).one());
