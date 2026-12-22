@@ -36,11 +36,11 @@ describe("textShouldBeSealed", () => {
   const asks = (more: Record<string, unknown> = {}) => textShouldBeSealed({ ...turn, text: "summarise this", signed: true, ...more });
 
   it("is true for a question a browser signed as text", async () => {
-    for (const text of ["summarise this", "/design a poster", "please /stop", "/Users/me/a.txt"]) expect(await asks({ text })).toBe(true);
+    for (const text of ["summarise this", "/design a poster", "please /stop", "/stop", "/Users/me/a.txt"]) expect(await asks({ text })).toBe(true);
   });
 
   it("is false for the turns browsers send as text", async () => {
-    for (const more of [{ text: "/stop" }, { text: " " }, { agentSlug: "cmdk-answer" }, { signed: false }]) {
+    for (const more of [{ text: " " }, { agentSlug: "cmdk-answer" }, { signed: false }]) {
       expect(await asks(more)).toBe(false);
     }
     found.usual = device;

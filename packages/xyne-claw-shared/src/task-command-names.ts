@@ -43,8 +43,3 @@ export function chatCommand(text: string): string | undefined {
   if (leading && CHAT_COMMANDS.has(leading)) return leading;
   return /^\/(?:stop|cancel|clear)(?=\s|$)/.exec(trimmed)?.[0] ?? /(?:^|\s)(\/(?:stop|cancel|clear))$/.exec(trimmed)?.[1];
 }
-
-/** Text a browser sends as typed, never sealed: blank, or a turn-control command and nothing else. */
-export function isPlainTurnText(text: string): boolean {
-  return /^(?:\/(?:stop|cancel|clear))?$/i.test(text.trim());
-}

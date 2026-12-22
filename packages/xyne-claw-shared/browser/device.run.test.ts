@@ -141,6 +141,7 @@ describe("prepareChatTurn", () => {
       ["/goal fix the salary report", undefined, "/goal"],
       ["  /Compact", undefined, "/compact"],
       ["please wait /cancel", undefined, "/cancel"],
+      ["/stop", undefined, "/stop"],
       ["a poster", "/design", "/design"],
       ["/ goal fix it", undefined, undefined],
       ["/Users/me/file.txt explain this", undefined, undefined],
@@ -156,14 +157,14 @@ describe("prepareChatTurn", () => {
     }
   });
 
-  it("signs the text as sent for a bare turn-control command, a local folder or plainOnly", async () => {
+  it("signs the text as sent for a blank message, a local folder or plainOnly", async () => {
     const plain = async (slug: string, text: string, fetch: typeof globalThis.fetch) => {
       const { headers, sealedTask } = await turn(slug, text, fetch);
       expect(sealedTask).toBeUndefined();
       expect(await opened(headers["x-claw-device-signature"]!)).toMatchObject({ task: await sha256Hex(text) });
     };
     const commands = intakeFetch(200);
-    for (const text of ["/stop", " /Cancel ", "   "]) await plain("commands", text, commands);
+    await plain("commands", "   ", commands);
     expect(commands).not.toHaveBeenCalled();
     const onDevice = vi.fn(async () => new Response(JSON.stringify({ success: true, data: { plainOnly: true } })));
     await plain("plain-only", "hello", onDevice);

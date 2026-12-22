@@ -27,7 +27,7 @@ import { z } from "zod";
 import { canonicalJson } from "../src/mcp/canonical-json";
 import { b64url, CryptoKeySchema, enc, fetchData, HttpError, keySlot, randomB64url, unb64url } from "./util";
 import { aesSeal, sealingKey } from "./sealed-box";
-import { chatCommand, isPlainTurnText } from "../src/task-command-names";
+import { chatCommand } from "../src/task-command-names";
 
 export { HttpError, canonicalJson };
 
@@ -740,7 +740,7 @@ export function isSealedText(s: unknown): boolean {
  * The device signature for one chat turn, and the task box in place of the text, with the
  * message's `command` beside it: `command` when the caller names one (studio mode's `/design`),
  * else the one the text has (`chatCommand`). The box holds the whole message as typed. The text
- * is signed and sent as typed only when it is blank or just a turn-control command (`isPlainTurnText`), or the turn runs on the user's own device: a local folder is attached, or
+ * is signed and sent as typed only when it is blank, or the turn runs on the user's own device: a local folder is attached, or
  * claw-auth says so (`plainOnly`; `localProvider` is the local model picked for this turn).
  * Otherwise a turn that can't be sealed rejects.
  */
@@ -758,7 +758,7 @@ export async function prepareChatTurn(input: {
   const { slug, conversationId, text, transitKey, attached, localProvider } = input;
   const plain = async () => ({ headers: await runSignatureHeaders(conversationId, slug, text, transitKey, attached) });
   // Without an approved device, signing rejects and nothing is sent.
-  if (isPlainTurnText(text) || attached?.some((item) => item.type === "local-folder") || !(await stored())) return plain();
+  if (!text.trim() || attached?.some((item) => item.type === "local-folder") || !(await stored())) return plain();
   const query = new URLSearchParams({ conversation: conversationId, ...(localProvider ? { localProvider } : {}) });
   const intake = await taskIntake(`${input.clawApiBase}/api/v1/agent-chat/${encodeURIComponent(slug)}/task-intake?${query}`, input.fetch ?? fetch);
   if (!intake) return plain();

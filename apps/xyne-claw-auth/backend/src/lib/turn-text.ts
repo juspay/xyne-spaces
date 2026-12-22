@@ -1,4 +1,4 @@
-import { isLocalHarnessProvider, isPlainTurnText } from "xyne-claw-shared";
+import { isLocalHarnessProvider } from "xyne-claw-shared";
 import { chatMessageRepository, userAgentConfigRepository } from "../repositories/index.js";
 import { isDirectChatConversation } from "./conversation-kind.js";
 import { resolveLocalHarnessTarget, resolveLocalHarnessTargetForProvider } from "./local-harness.js";
@@ -40,6 +40,6 @@ export async function turnRunsOnDevice(turn: ChatTurnTarget): Promise<boolean> {
  * Only a signed turn is asked about: the data plane refuses the rest.
  */
 export async function textShouldBeSealed(turn: ChatTurnTarget & { text: string; signed: boolean }): Promise<boolean> {
-  if (!turn.signed || turn.agentSlug === CMDK_ANSWER_AGENT || isPlainTurnText(turn.text)) return false;
+  if (!turn.signed || turn.agentSlug === CMDK_ANSWER_AGENT || !turn.text.trim()) return false;
   return !(await turnRunsOnDevice(turn));
 }
