@@ -1,6 +1,7 @@
 import { buildTicketProposalFlow, buildWriteApprovalFlow, type FlowDefinition } from "xyne-claw-shared";
 import { createLogger } from "../logger.js";
 import { buildAgentUpdateCardFlow } from "./agent-update-card.js";
+import { isAgentRunUser } from "./agent-owned-run.js";
 import { errMsg } from "./errors.js";
 import { postFlowCard, type XyneAiCardTarget } from "./flow-card-delivery.js";
 import { mentionShorthandToText } from "xyne-claw-shared/mcp/mention-transform";
@@ -345,7 +346,7 @@ export async function buildWriteApprovalCardFlow(
   const ticket = buildTicketProposalCardFlow(action);
   return ticket
     ? { flow: ticket, usedRichCard: true }
-    : { flow: buildWriteApprovalFlow(actionDesc, action), usedRichCard: false };
+    : { flow: buildWriteApprovalFlow(actionDesc, action, { canContinue: !isAgentRunUser(action.userId) }), usedRichCard: false };
 }
 
 /** Null is the fail-safe: no card, so the client suppresses nothing and the

@@ -1184,6 +1184,8 @@ export interface ScheduledJobResultPayload {
   toolInvocations?: unknown;
   tokenUsage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
   attachments?: Array<{ fileName: string; mimeType: string; data: string }>;
+  /** Writes the run queued for approval. */
+  pendingActions?: unknown;
   provider?: string;
   model?: string;
   lastTurn?: number;
@@ -1373,7 +1375,8 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
     });
     return;
   }
-  if (!payload.result && !payload.attachments?.length) {
+  const hasCards = Array.isArray(payload.pendingActions) && payload.pendingActions.length > 0;
+  if (!payload.result && !payload.attachments?.length && !hasCards) {
     // Completed with nothing to deliver — not a failure; do not alarm the thread.
     log.info(`[scheduled-jobs/result] Job ${id}: completed with empty result — nothing to post`);
     return;
@@ -1391,7 +1394,8 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
     } else {
       log.warn(`[scheduled-jobs/result] Job ${id}: WhatsApp delivery failed: ${sent.error}`);
     }
-    return;
+    // Its approval cards go to the person's Spaces DM, below.
+    if (!hasCards) return;
   }
 
   // Resolve agent's Spaces app token scoped to the job's org.
@@ -1431,7 +1435,7 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
   // Deterministic tagging for scheduled results: bare `@Name` / `@email` / `@dotted.handle`
   // shorthand is looked up as the job's agent in the job's workspace, then expanded to the HTML
   // span. Degrades gracefully: no workspace → bracketed forms still expand; misses stay as text.
-  let resultText = payload.result ?? "";
+  let resultText = payload.result || (hasCards ? "This needs your approval before it runs." : "");
   if (effectiveWorkspaceId) {
     try {
       resultText = await resolveUnboundMentions(
@@ -1459,9 +1463,13 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
       return;
     }
 
-    if (row.replyMode === "channel" && (row.targetChannelId || row.channelId)) {
+    // Where the result went: its approval cards follow it. Empty: the person's DM.
+    let cardsIn = { channelId: "", conversationId: "" };
+    if (row.replyMode === WHATSAPP_REPLY_MODE) {
+      // Already delivered above.
+    } else if (row.replyMode === "channel" && (row.targetChannelId || row.channelId)) {
       const postChannelId = row.targetChannelId ?? row.channelId!;
-      await deliverToJobThread(
+      const { conversationId } = await deliverToJobThread(
         {
           jobId: row.id,
           channelId: postChannelId,
@@ -1476,6 +1484,7 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
           ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
         },
       );
+      cardsIn = { channelId: postChannelId, conversationId };
       log.info(`[scheduled-jobs/result] Posted result to job thread in channel ${postChannelId}${row.targetChannelId ? " (override)" : ""}`);
     } else if (row.channelId && row.conversationId) {
       // Reply in the original thread (default "thread" mode)
@@ -1505,6 +1514,7 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
         }, bot);
       }
 
+      cardsIn = { channelId: row.channelId, conversationId: row.conversationId };
       log.info(`[scheduled-jobs/result] Posted result to thread ${row.conversationId}`);
     } else if (row.userId) {
       // DM the user. row.userId is Claw-canonical; Spaces keys DMs by its
@@ -1524,6 +1534,22 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
       }, bot);
 
       log.info(`[scheduled-jobs/result] DM'd result to user ${row.userId}`);
+    }
+    if (hasCards) {
+      const { postRunApprovalCards } = await import("./webhook.js");
+      await postRunApprovalCards(
+        payload.pendingActions,
+        {
+          ...cardsIn,
+          agentSlug: agent.slug,
+          agentOrgId: agent.orgId,
+          senderId: row.userId,
+          workspaceId: effectiveWorkspaceId,
+          spacesAppId: agent.spacesAppId ?? "",
+          spacesAppUserId,
+        },
+        bot,
+      );
     }
   } catch (err) {
     log.error(`[scheduled-jobs/result] Failed to deliver result for job ${id}:`, err);

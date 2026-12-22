@@ -122,6 +122,20 @@ function dedupePendingActions(actions: PendingAction[]): PendingAction[] {
   return out;
 }
 
+/**
+ * The writes still waiting for approval in a Slack conversation: Slack links here to approve them.
+ * Only there: elsewhere a write may have been approved on its Spaces card, which these rows don't say.
+ */
+function storedPendingActions(convId: string, msgs: ChatMsg[]): Map<string, PendingAction[]> {
+  const out = new Map<string, PendingAction[]>();
+  if (!convId.startsWith("slack-")) return out;
+  for (const msg of msgs) {
+    const waiting = (msg.pendingActions ?? []).filter((action) => !action.resolution);
+    if (waiting.length > 0) out.set(msg.id, dedupePendingActions(waiting));
+  }
+  return out;
+}
+
 const EMPTY_SESSION: ChatSession = {
   conversationId: undefined,
   agentSlug: null,
@@ -1143,7 +1157,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         invocationsByMsgId: invocationsByMsgId ?? new Map(),
         reasoningByMsgId: reasoningByMsgId ?? new Map(),
         branchSelection: {},
-        pendingActionsByMsgId: new Map(),
+        pendingActionsByMsgId: storedPendingActions(convId, msgs),
       });
       return next;
     });

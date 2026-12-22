@@ -4403,15 +4403,15 @@ router.post("/:slug/chat/approve-action", guard({ who: ["user"], params: { slug:
     const conversationOwned = approvedConversationId
       ? (harnessRun ? true : await userOwnsConversation(approvedConversationId, getRequesterAliases(req)))
       : false;
-    const persistResolution = (resolution: "approved" | "declined") => {
+    const persistResolution = async (resolution: "approved" | "declined"): Promise<void> => {
       if (!approvedConversationId || !conversationOwned) return;
-      chatMessageRepository
+      await chatMessageRepository
         .resolvePendingAction(approvedConversationId, action.signature!, resolution)
         .catch((err: unknown) => log.warn(`[agent-chat] pending action resolution not persisted: ${errMsg(err)}`));
     };
 
     if ((req.body as { approved?: boolean }).approved === false) {
-      persistResolution("declined");
+      void persistResolution("declined");
       if (harnessRun) {
         await resumeLocalHarnessRunForAction({
           userId: callerUserId,
@@ -4460,6 +4460,20 @@ router.post("/:slug/chat/approve-action", guard({ who: ["user"], params: { slug:
       }
     }
 
+    // A second click must not run it again: one approval at a time, and none once it ran.
+    const redis = redisService.getConnection();
+    const claimKey = `agent-chat:approve:${callerUserId}:${approvedConversationId ?? ""}:${action.signature}`;
+    const claimed = (await redis.set(claimKey, "1", "EX", 600, "NX")) === "OK";
+    const release = () => redis.del(claimKey).catch((err: unknown) => log.warn(`[agent-chat] approval not released: ${errMsg(err)}`));
+    const answered = claimed && approvedConversationId && conversationOwned
+      ? (await chatMessageRepository.findPendingAction(approvedConversationId, action.signature).catch(() => null))?.["resolution"]
+      : undefined;
+    if (!claimed || answered) {
+      if (claimed) await release();
+      res.status(409).json({ success: false, error: "This action was already approved or declined." });
+      return;
+    }
+
     // What the browser's tool signature names: exactly what the body carries.
     const deviceSignature = (req.body as { deviceSignature?: unknown }).deviceSignature;
     const signedSubagent = typeof action.subagentId === "string" && action.subagentId ? action.subagentId : undefined;
@@ -4484,9 +4498,13 @@ router.post("/:slug/chat/approve-action", guard({ who: ["user"], params: { slug:
     }, {
       ...(typeof deviceSignature === "string" && deviceSignature ? { proof: { deviceSignature } } : {}),
       claims: { conversation: signedConversation, agent: signedAgent, subagent: signedSubagent },
+    }).catch(async (err: unknown) => {
+      await release();
+      throw err;
     });
 
     if (!result.ok) {
+      await release();
       log.error(`[agent-chat] approve-action failed: ${sanitizeForLog(action.tool)} — ${sanitizeForLog(result.error)}`);
       // The browser signs again (or approves this device first) on these.
       if (result.reason && DEVICE_PROOF_REASON.test(result.reason)) {
@@ -4497,7 +4515,7 @@ router.post("/:slug/chat/approve-action", guard({ who: ["user"], params: { slug:
       return;
     }
 
-    persistResolution("approved");
+    void persistResolution("approved").then(release);
     // The sign route puts the hub into the signed params when the skill is proposed in a hub run.
     const hubChannelId = action.params?.["sdlcChannelId"];
     if (result.createdSkillId && typeof hubChannelId === "string") {

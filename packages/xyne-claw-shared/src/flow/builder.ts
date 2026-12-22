@@ -353,6 +353,8 @@ export function buildWriteApprovalFlow(
     channelId?: string;
     conversationId?: string;
   },
+  /** False for an agent's own run: it has no person to continue as. */
+  opts: { canContinue?: boolean } = {},
 ): FlowDefinition {
   return new FlowBuilder(`write-approval-${crypto.randomUUID()}`)
     .setTitle('Action Approval')
@@ -367,7 +369,9 @@ export function buildWriteApprovalFlow(
     })
     .addRow('actions', [
       FlowBuilder.button('approve', '✓  Approve', { type: 'submit', actionId: 'approve-write', successMessage: 'Approved' }, { variant: 'primary' }),
-      FlowBuilder.button('approve-continue', '✓  Approve & Continue', { type: 'submit', actionId: 'approve-continue', successMessage: 'Approved — continuing' }, { variant: 'secondary' }),
+      ...(opts.canContinue === false
+        ? []
+        : [FlowBuilder.button('approve-continue', '✓  Approve & Continue', { type: 'submit', actionId: 'approve-continue', successMessage: 'Approved — continuing' }, { variant: 'secondary' })]),
       FlowBuilder.button('decline', '✕  Decline', { type: 'submit', actionId: 'decline-write' }, { variant: 'destructive' }),
     ])
     .setData({

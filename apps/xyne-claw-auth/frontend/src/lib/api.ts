@@ -3020,6 +3020,8 @@ export interface ChatAttachmentMeta {
 }
 
 export interface ChatMsg {
+  /** Writes this message queued for approval, as stored. */
+  pendingActions?: Array<PendingAction & { resolution?: "approved" | "declined" }> | null;
   id: string;
   conversationId: string;
   role: "user" | "assistant";

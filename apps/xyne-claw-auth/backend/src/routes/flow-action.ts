@@ -85,6 +85,8 @@ import { createLogger } from "../logger.js";
 import { botBearer, getAgentBotAuth, spacesBotUrl, type BotRef } from "../lib/spaces-bot.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isBotSend, sendAsBot } from "../lib/bot-send.js";
+import { checkConversationAccess } from "../lib/conversation-access.js";
+import { isAgentRunUser } from "../lib/agent-owned-run.js";
 import { guard } from "../acl/guard.js";
 import { member } from "../acl/policies/org.js";
 import { enterAs } from "../acl/principal.js";
@@ -141,6 +143,18 @@ async function consumeLegacyWriteCard(messageId: string, actionId: string): Prom
   const key = `flow-action:legacy-write:${messageId}:${actionId}`;
   const result = await redisService.getConnection().set(key, "1", "EX", LEGACY_WRITE_CARD_TTL_SEC, "NX");
   return result === "OK";
+}
+
+/** One approval of a write card at a time, and none after it ran: a second click must not send it
+ *  again. Released when the write failed, so Retry works. */
+const writeCardKey = (card: string): string => `flow-action:write:${card}`;
+
+async function claimWriteCard(card: string): Promise<boolean> {
+  return (await redisService.getConnection().set(writeCardKey(card), "1", "EX", LEGACY_WRITE_CARD_TTL_SEC, "NX")) === "OK";
+}
+
+async function releaseWriteCard(card: string): Promise<void> {
+  await redisService.getConnection().del(writeCardKey(card)).catch((err: unknown) => log.warn(`[flow-action] write card not released: ${errMsg(err)}`));
 }
 
 async function consumeLegacyGoalCard(messageId: string): Promise<boolean> {
@@ -693,6 +707,8 @@ async function finishWriteSuccess(opts: {
   resultText: string;
   /** A Spaces write's facts (mcp/runner.ts): its card is built from these, never from its text. */
   facts?: Readonly<Record<string, string>> | undefined;
+  /** Shown on the card of an agent's own run, which anyone in the thread may approve. */
+  approvedBy?: string | undefined;
   xyneAi?: XyneAiWriteCard | undefined;
   /** Fires once the card is final, before the harness resume and continuation
    *  dispatch — those can wait out a session lock for minutes. */
@@ -705,7 +721,10 @@ async function finishWriteSuccess(opts: {
     tool: opts.tool,
     ok: true,
     heading,
-    details: opts.facts ? factDetails(opts.facts) : details,
+    details: [
+      ...(opts.facts ? factDetails(opts.facts) : details),
+      ...(opts.approvedBy ? [{ label: "Approved by", value: opts.approvedBy }] : []),
+    ],
   });
   resolveXyneAiPendingAction(opts.xyneAi, "approved");
   await deliverWriteCardUpdate({
@@ -862,6 +881,11 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
 
       const continueChannelId = data["channelId"] as string | undefined;
 
+      // An agent's own run (an automation nobody triggered): no person queued the write, so anyone
+      // who can see its thread may approve it.
+      const agentCard = isAgentRunUser(writeUserId);
+      let decidedBy: string | undefined;
+
       // A card with no channel lives on a Xyne AI message row.
       const writeChatMessageId = data["chatMessageId"] as string | undefined;
       const xyneAiCard: XyneAiWriteCard | undefined =
@@ -878,12 +902,13 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       // Spaces answers first and updates its message after; Xyne AI has to swap
       // the card first, because the client re-reads it on the response.
       const completeWriteSuccess = async (
-        args: Omit<Parameters<typeof finishWriteSuccess>[0], "afterCard" | "cardRun">,
+        args: Omit<Parameters<typeof finishWriteSuccess>[0], "afterCard" | "cardRun" | "approvedBy">,
         response: AppActionResponse,
       ): Promise<void> => {
         if (!xyneAiCard) {
           res.json(response);
-          await finishWriteSuccess({ ...args, cardRun });
+          // An agent's own run has no person to continue as.
+          await finishWriteSuccess({ ...args, approvedBy: decidedBy, cardRun: agentCard ? undefined : cardRun });
           return;
         }
         await finishWriteSuccess({ ...args, cardRun, afterCard: () => res.json(response) });
@@ -928,12 +953,25 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
 
       // Claw-owned lookups need the canonical form of the baked card id.
       const writeClawUserId = await resolveCardUserId(writeUserId);
-      const writeUser = await prisma.user.findUnique({ where: { id: writeClawUserId }, select: { orgId: true } });
+      const writeUser = agentCard
+        ? await findAgentForFlow(agentSlug, spacesAppId)
+        : await prisma.user.findUnique({ where: { id: writeClawUserId }, select: { orgId: true } });
       if (!writeUser?.orgId) {
         res.status(403).json({ type: "error", message: "Unable to resolve approving user's organization" } satisfies AppActionResponse);
         return;
       }
-      if (isAutomationCard) {
+      if (agentCard) {
+        const caller = await prisma.user.findUnique({ where: { id: callerUserId }, select: { orgId: true, name: true, email: true } });
+        // Spaces answers for the click's thread. No answer is a no.
+        const inThread = !!rawCallerUserId && !!conversationId && (await checkConversationAccess(conversationId, rawCallerUserId)) === "ok";
+        if (legacyWriteCard || caller?.orgId !== writeUser.orgId || !inThread) {
+          log.error(`[flow-action] agent write approval denied: caller ${callerUserId} tool=${tool} conversationId=${sanitizeForLog(conversationId)}`);
+          res.status(403).json({ type: "error", message: "Only people in this channel can approve this action." } satisfies AppActionResponse);
+          return;
+        }
+        decidedBy = caller.name?.trim() || caller.email;
+        log.info(`[flow-action] agent write ${actionId} by ${callerUserId} agent=${agentSlug} tool=${tool}`);
+      } else if (isAutomationCard) {
         const caller = await prisma.user.findUnique({ where: { id: callerUserId }, select: { orgId: true, name: true } });
         if (!caller?.orgId || caller.orgId !== writeUser.orgId) {
           log.error(`[flow-action] automation approval denied: caller ${callerUserId} org ${caller?.orgId ?? "(none)"} != automation org ${writeUser.orgId}`);
@@ -951,6 +989,18 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         return;
       }
 
+      const writeCard = messageId || signature;
+      if (!(await claimWriteCard(writeCard))) {
+        res.status(409).json({ type: "error", message: "This action was already approved or declined." } satisfies AppActionResponse);
+        return;
+      }
+      // Every branch below answers an unfinished write with an error: the card can be used again.
+      const answer = res.json.bind(res);
+      res.json = (body: unknown) => {
+        if (res.statusCode >= 400 || (body as AppActionResponse | undefined)?.type === "error") void releaseWriteCard(writeCard);
+        return answer(body);
+      };
+
       if (actionId === "decline-write") {
         if (xyneAiCard) {
           // Before responding: the client re-reads the card on it.
@@ -967,7 +1017,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         resp = { type: "close_screen", finalMessage: "Action declined." };
         res.json(resp);
         if (!xyneAiCard) {
-          void replaceFlowCardWithText(messageId, agentSlug, "**Action declined.**", conversationId, undefined, spacesAppId);
+          void replaceFlowCardWithText(messageId, agentSlug, decidedBy ? `**Action declined by ${decidedBy}.**` : "**Action declined.**", conversationId, undefined, spacesAppId);
         }
         void (async () => {
           const { resumeLocalHarnessRunForAction, rejectionResultText } = await import("../lib/local-harness-approval.js");
@@ -1283,14 +1333,14 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       try {
         const { result, effective } = await runApprovedMcpWrite({
           ownerUserId: writeClawUserId,
-          actorUserId: writeClawUserId,
+          actorUserId: agentCard ? callerUserId : writeClawUserId,
           serverType,
           tool,
           params,
           agentSlug,
           agentOrgId: await agentOrgIdForSpacesApp(spacesAppId),
           subagentId,
-          proof: !approvedByOwner
+          proof: !approvedByOwner && !agentCard
             ? { delegation: { feature: "automation-approve" } }
             : deviceSignature
               ? { deviceSignature }

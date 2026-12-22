@@ -104,7 +104,7 @@ import {
 } from "../lib/chain-workflow.js";
 import { persistBase64ChatAttachments } from "../services/chatAttachmentService.js";
 import { getSpacesUserWorkspaceId, getWorkspaceIdForUser } from "../lib/spaces-db.js";
-import { ensureUserExists, orgIdForSpacesUser, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
+import { ensureUserExists, orgIdForSpacesUser, resolveClawUserIdForSpacesIdentity, spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { finalizeOrphanedRun } from "../services/orphan-run-finalizer.js";
 import { requireResultToken, resultRun } from "../middleware/require-auth.js";
 import { guard } from "../acl/guard.js";
@@ -626,7 +626,7 @@ function pendingActionTargetChannelId(action: Record<string, unknown>): string |
 
 async function pendingActionTargetValidation(
   action: Record<string, unknown>,
-  ctx: SessionContext,
+  ctx: ApprovalCardTarget,
   bot: BotRef,
 ): Promise<{ error: string | null; channelName?: string }> {
   const conversationId = pendingActionTargetConversationId(action);
@@ -770,9 +770,55 @@ function rendersAgentDraftCard(action: Record<string, unknown>, ctx: SessionCont
   return draftSpecFromCreateAgentParams(params) !== null;
 }
 
+/** Where a run's approval cards go, and as which agent. */
+export type ApprovalCardTarget = Pick<
+  SessionContext,
+  "agentSlug" | "agentOrgId" | "senderId" | "channelId" | "conversationId" | "spacesAppUserId" | "spacesAppId" | "workspaceId"
+>;
+
+/**
+ * The approval cards of a run whose result isn't posted to a thread by /webhook/result
+ * (scheduled jobs, forwarded automations): in its thread or channel, else in the person's DM.
+ * Never throws: a card that can't be posted is logged, and its write never runs.
+ */
+export async function postRunApprovalCards(actions: unknown, target: ApprovalCardTarget, bot: BotRef): Promise<void> {
+  if (!Array.isArray(actions) || actions.length === 0) return;
+  let ctx = target;
+  let sent = 0;
+  try {
+    if (!ctx.channelId) {
+      // An agent's own run has no person to DM.
+      if (isAgentRunUser(ctx.senderId)) {
+        clog.warn(`[approval-cards] ${actions.length} write(s) of agent=${ctx.agentSlug} have no channel to be approved in`);
+        return;
+      }
+      const targetUserId = await spacesUserIdForClawUser(ctx.senderId, ctx.workspaceId ?? null);
+      const dm = (await spacesAppFetch("/channel/openDm", { targetUserId, ...(ctx.workspaceId ? { workspaceId: ctx.workspaceId } : {}) }, bot)) as { channelId?: string };
+      if (!dm.channelId) throw new Error("Spaces opened no DM");
+      ctx = { ...ctx, channelId: dm.channelId, conversationId: "" };
+    }
+    for (const action of actions as Array<Record<string, unknown>>) {
+      try {
+        const targetValidation = await pendingActionTargetValidation(action, ctx, bot);
+        if (targetValidation.error) {
+          clog.info(`[approval-cards] skipped tool=${String(action["tool"] ?? "")}: ${targetValidation.error}`);
+          continue;
+        }
+        await postWriteApprovalAction({ action, ctx, token: bot, targetValidation });
+        sent += 1;
+      } catch (err) {
+        clog.warn(`[approval-cards] card failed tool=${String(action["tool"] ?? "")}: ${errMsg(err)}`);
+      }
+    }
+  } catch (err) {
+    clog.warn(`[approval-cards] nowhere to post for agent=${ctx.agentSlug}: ${errMsg(err)}`);
+  }
+  clog.info(`[approval-cards] posted ${sent}/${actions.length} agent=${ctx.agentSlug} channelId=${ctx.channelId}`);
+}
+
 async function postWriteApprovalAction(args: {
   action: Record<string, unknown>;
-  ctx: SessionContext;
+  ctx: ApprovalCardTarget;
   token: BotRef;
   targetValidation: { channelName?: string };
   runOwnerId?: string | undefined;
@@ -3611,10 +3657,32 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
   // then delivered to the originating thread instead of a Spaces conversation.
   if (ctx?.slackDelivery) {
     await deleteSession(sessionId);
+    // Slack can't carry the approver's browser signature: the writes are approved in Claw chat.
+    let approveNote = "";
+    if (pendingActionList.length > 0 && ctx.conversationId && ctx.agentSlug && ctx.agentOrgId) {
+      const parentId = await chatMessageRepository.latestMessageId(ctx.conversationId, ctx.agentSlug).catch(() => null);
+      const saved = await chatMessageRepository.create({
+        conversationId: ctx.conversationId,
+        agentSlug: ctx.agentSlug,
+        userId: ctx.senderId,
+        orgId: ctx.agentOrgId,
+        ...(parentId ? { parentId } : {}),
+        role: "assistant",
+        content: resultWithCitations,
+        status: payload.status === "completed" ? "completed" : "failed",
+        pendingActions: pendingActionList,
+      }).catch((err: unknown) => {
+        clog.warn(`[webhook/result] Slack approvals not saved for session ${sessionId}: ${errMsg(err)}`);
+        return null;
+      });
+      const link = `${CONFIG.frontendUrl}v3/chat?agent=${encodeURIComponent(ctx.agentSlug)}&conversation=${encodeURIComponent(ctx.conversationId)}`;
+      if (saved) approveNote = `This needs your approval before it runs: [review it in Claw](${link})`;
+    }
     await deliverSlackResult({
       target: ctx.slackDelivery,
       status: payload.status ?? "failed",
       result: resultWithCitations,
+      ...(approveNote ? { note: approveNote } : {}),
       ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
     }).catch((err) => {
       clog.warn(`[webhook/result] Slack delivery failed for session ${sessionId}: ${errMsg(err)}`);
@@ -4033,6 +4101,8 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
       await scheduleCapacityRetryIfNeeded(ctx, payload, false).catch(() => false);
     }
     await forwardResult(ctx.resultForwardUrl, payload, forwardText);
+    // An untagged run's writes are refused, and its answer is a draft: never a card.
+    if (ctx.bot && !isProactivityRun(ctx.triggerSource)) await postRunApprovalCards((payload as { pendingActions?: unknown }).pendingActions, ctx, ctx.bot);
     return;
   }
 
