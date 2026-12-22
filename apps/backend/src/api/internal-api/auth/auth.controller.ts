@@ -1,6 +1,6 @@
 import { internalApi } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
-import { findOrgMemberForLogin, getLoginPasswordHash } from '@/bypassAcl/authServices';
+import { findActiveOrgMember, getLoginPasswordHash } from '@/bypassAcl/authServices';
 import { verifyPassword } from '@/utils/passwordUtils';
 
 type EmailLoginAnswer = {
@@ -52,9 +52,9 @@ export const emailLogin = controller(internalApi.auth.emailLogin, async ({ body 
   }
 
   try {
-    const member = await findOrgMemberForLogin(normalizedEmail);
+    const member = await findActiveOrgMember(normalizedEmail);
 
-    if (!member || member.leftAt !== null) {
+    if (!member) {
       return { success: false };
     }
 

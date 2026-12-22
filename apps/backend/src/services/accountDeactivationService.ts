@@ -3,6 +3,7 @@ import { fcmPushService } from '@/services/fcmService';
 import { mtlsCertificateService } from '@/services/mtlsCertificateService';
 import { revokeClawDevices } from '@/services/clawAgentService';
 import { logger } from '@/utils/logger';
+import { sameEmail } from '@/utils/sameEmail';
 import { db } from '@/database/client';
 import { UserStatus } from '@xyne/shared';
 import { userActivationService } from '@/services/userActivationService';
@@ -50,7 +51,7 @@ class AccountDeactivationService {
    */
   async handleDeactivatedEmail(email: string): Promise<UserDeactivationResult[]> {
     const users = await db.user.findMany({
-      where: { email: { equals: email, mode: 'insensitive' } },
+      where: { email: sameEmail(email) },
       select: { id: true, email: true, workspaceId: true },
     });
 

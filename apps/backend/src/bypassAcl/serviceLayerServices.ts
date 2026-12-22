@@ -6,6 +6,7 @@ import { forEachWorkspace, findWorkspacesWhere, resolveWorkspaceIdFromModel } fr
 import { DatabaseClient, db } from '@/database/client';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
+import { sameEmail } from '@/utils/sameEmail';
 import { repositories } from '@/database/repositories';
 import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
 import { externalSourceCore } from '@/integrations/core/core';
@@ -504,13 +505,13 @@ export function emailHasOnlyRemovedUserRows(email: string): Promise<boolean> {
     async () => {
       const userCount = await prisma.user.count({
         where: {
-          email: { equals: email, mode: 'insensitive' },
+          email: sameEmail(email),
         },
       });
 
       const activeCount = await prisma.user.count({
         where: {
-          email: { equals: email, mode: 'insensitive' },
+          email: sameEmail(email),
           status: UserStatus.ACTIVE,
           leftAt: null,
         },
