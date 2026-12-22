@@ -17,10 +17,9 @@
 
 # Setting up sub-ticket test with parent ticket <ticketAlias> for admin <adminAlias>
 * Setting up browser with user "user-2" and admin <adminAlias>
-* Creating ticket <ticketAlias> from chat for user <adminAlias>
+* opening ticket <ticketAlias> from fixture for user <adminAlias>
 
 # Updating ticket <ticketAlias> status to <status> and priority to <priority> for user <userAlias>
-* clicking on stored user <userAlias> ticket <ticketAlias> card
 * clicking on "[data-testid='ticket-detail-status-selector']"
 * clicking on text <status> in "ul[role='listbox']"
 * clicking on "[data-testid='ticket-detail-priority-selector']"

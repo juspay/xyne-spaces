@@ -33,6 +33,46 @@ const METADATA_TOOLS = new Set([
   "spaces-projects",
 ]);
 
+/** Tool permission keys are `${serverType}__${toolName}` — see xyne-claw/src/mcp.ts. */
+const permissionKey = (serverType: string, tool: string): string => `${serverType}__${tool}`;
+
+/** Spaces tools that create or change durable objects. */
+const MUTATION_TOOLS = [
+  "spaces-create-ticket",
+  "spaces-create-bulk-tickets",
+  "spaces-update-ticket",
+  "spaces-update-bulk-tickets",
+  "spaces-send-ticket-email",
+  "spaces-schedule-call",
+  "spaces-create-canvas",
+  "spaces-edit-canvas",
+  "spaces-upload-to-kb",
+  "spaces-workflow-save",
+  "spaces-flow-edit",
+  "spaces-workflow-run",
+  "spaces-flow-converse",
+  "spaces-workflow-credential-create",
+];
+
+/**
+ * The agent's tool permissions with every outbound Spaces write denied, so claw never
+ * even offers the write tools. "deny" rather than "ask": an approval card raised by a
+ * run nobody asked for has nobody to click it. Existing per-tool settings are kept
+ * unless the tool is denied here — a denial always wins.
+ */
+export function denySpacesWrites(existing: Record<string, string> = {}): Record<string, string> {
+  const permissions: Record<string, string> = { ...existing };
+  for (const key of [
+    permissionKey("xyne-spaces-app-tools", "apps-send-message"),
+    permissionKey("xyne-spaces", "apps-send-message"),
+    permissionKey("xyne-spaces", "user-send-message"),
+    ...MUTATION_TOOLS.map((tool) => permissionKey("xyne-spaces", tool)),
+  ]) {
+    permissions[key] = "deny";
+  }
+  return permissions;
+}
+
 export function isProactivityRun(triggerSource: string | undefined | null): boolean {
   return triggerSource === PROACTIVITY_TRIGGER;
 }

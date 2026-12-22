@@ -126,7 +126,7 @@ export const listBySender = controller(api.apps.ticket.listBySender, { checks: {
       };
     });
     const pagination = paginateResults(items, limit, (item): MerchantTicketsListCursor => ({ id: item.ticketId, createdAt: item.createdAt.getTime() }));
-    return { items: pagination.items as unknown as Record<string, unknown>[], nextCursor: pagination.nextCursor, hasMore: pagination.hasMore };
+    return { items: pagination.items, nextCursor: pagination.nextCursor, hasMore: pagination.hasMore };
   } catch (error) {
     if (error instanceof ContractError) throw error;
     logger.error('[TicketController] listBySender error:', error);
@@ -506,7 +506,7 @@ export const searchTickets = controller(api.apps.ticket.search, { checks: { perm
       }),
     );
 
-    return { items: pagination.items as unknown as Record<string, unknown>[], nextCursor: pagination.nextCursor, hasMore: pagination.hasMore };
+    return { items: pagination.items, nextCursor: pagination.nextCursor, hasMore: pagination.hasMore };
   } catch (error) {
     if (error instanceof ContractError) throw error;
     logger.error('[TicketController] searchTickets error:', error);

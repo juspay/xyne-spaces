@@ -92,7 +92,6 @@ import { withUsageScope } from "./llm-usage.js";
 import { LlmTurnRecorder, type LlmCallStat } from "./llm-turn-stats.js";
 import { installFastMode, isAdaptiveThinkingClaudeModel } from "./model-speed.js";
 import { installToolBudget } from "./tool-budget.js";
-import { installAwakeningInbox } from "./awakening-inbox.js";
 import { TurnParts, type TurnPart } from "./turn-parts.js";
 import type { FastToolRuntimeController } from "./tool-catalog.js";
 import { clawAuthHeaders } from "./run-credentials.js";
@@ -1775,14 +1774,6 @@ export interface RunTaskOptions {
     isRequested: () => boolean;
     registerSummaryRequest: (requestSummary: () => Promise<boolean>) => void;
   } | undefined;
-  /** Awakened run (heartbeat / reflex). Presence enables live event injection
-   *  and tells the run it was not triggered by a human. */
-  awakening?: {
-    kind: string;
-    writePolicy: string;
-    shadow: boolean;
-    injectEnabled?: boolean;
-  } | undefined;
 }
 
 const FAST_MODE_ACTIVE_TOOLS_CUSTOM_TYPE = "xyne.fastMode.activeToolSet";
@@ -1904,7 +1895,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     resumedFromHandoff,
     handoff,
     gracefulInterrupt,
-    awakening,
   } = opts;
   let lastHandoffTurn = 0;
   const recordHandoffBoundary = (turn: number): void => {
@@ -2334,13 +2324,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   const toolBudget = installToolBudget(session.agent, {
     sessionId: sessionId ?? conversationId ?? "unknown",
   });
-
-  // Awakened runs pull new events in at turn boundaries so the agent can adapt
-  // mid-task. Installed after the tool budget so both hooks chain (each wraps
-  // the previous beforeToolCall rather than replacing it).
-  if (awakening?.injectEnabled && sessionId) {
-    installAwakeningInbox(session.agent, { sessionId });
-  }
 
   // verifyResponses: wire the submit-response tool's evidence accessor to the
   // live transcript. Set BEFORE any prompt so the tool — which verifies inside

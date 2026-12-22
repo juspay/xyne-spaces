@@ -54,7 +54,6 @@ export type SpacesAuthCaller =
   | "write-action"
   | "clone-owner-dm"
   | "skill-update-owner-dm"
-  | "awakening"
   | "proactivity"
   | "artifact-apps"
   | "artifact-app-agents"

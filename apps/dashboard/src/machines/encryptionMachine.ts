@@ -4,7 +4,7 @@ import type { TransitKeyring } from '@xyne/shared';
 
 export interface EncryptionState {
   keyring: TransitKeyring | null;
-  encryptedFields: Record<string, { fields: string[]; enforceClientEncryption: boolean }>;
+  encryptedFields: Record<string, { fields: string[] }>;
   clientEncryptionEnabled: boolean;
   apiClientEncryptionEnabled: boolean;
   fileChunkSize: number;

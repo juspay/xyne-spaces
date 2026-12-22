@@ -25,7 +25,6 @@ export interface EncryptedTableConfig {
    * or text[] column (`actions[].label`, `tags[]`), whose first name is the column.
    */
   fields: string[];
-  enforceClientEncryption: boolean;
   workspaceIds: EncryptedWorkspaceScope;
 }
 

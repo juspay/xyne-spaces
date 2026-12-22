@@ -37,7 +37,7 @@ const deskMetricsResponse = z.object({
       ticketId: z.string(),
       xyneId: z.string().nullable(),
       channelId: z.string(),
-      title: z.string().nullable(),
+      title: unreadableString().nullable(),
       createdAt: z.number(),
       priority: z.string(),
       stageName: z.string().nullable(),

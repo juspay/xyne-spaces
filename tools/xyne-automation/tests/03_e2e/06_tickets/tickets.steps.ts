@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { Step } from 'gauge-ts';
 import { buildRandomSuffix, getStoredUser } from '@/fixtures/fixture-helpers';
 import { type StoredTicket, testContext } from '@/tests/shared/runtime/test-context';
@@ -49,6 +50,26 @@ export default class TicketsSteps {
     }
 
     await this.generateNetNewTicketDetails(ticketAlias, userAlias);
+  }
+
+  // Baseline tickets only (they carry a url); net-new tickets are created through the UI.
+  @Step('opening ticket <ticketAlias> from fixture for user <userAlias>')
+  public async openFixtureTicket(ticketAlias: string, userAlias: string): Promise<void> {
+    assertValidTicketAlias(ticketAlias);
+    assertValidUserAlias(userAlias);
+
+    const ticket = getStoredUser(userAlias).tickets[ticketAlias];
+    assert.ok(
+      ticket?.url,
+      `Ticket "${ticketAlias}" is not a baseline ticket of "${userAlias}". Use the create flow for net-new tickets.`
+    );
+
+    const page = testContext.activePage;
+    await page.goto(ticket.url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await page
+      .locator("[data-testid='ticket-detail-status-selector']")
+      .first()
+      .waitFor({ state: 'visible', timeout: 60000 });
   }
 
   // ===========================================

@@ -300,7 +300,7 @@ export const ticket = route('/ticket', {
       }),
     ),
     response: z.object({
-      items: z.array(z.record(z.string(), z.unknown())),
+      items: z.array(z.looseObject({ title: unreadableString() })),
       nextCursor: z.string().nullable().optional(),
       hasMore: z.boolean(),
     }),
@@ -382,7 +382,7 @@ export const ticket = route('/ticket', {
     path: '/list/search',
     body: ticketSearchBody,
     response: z.object({
-      items: z.array(z.looseObject({ customFormData: customFormData.nullish() })),
+      items: z.array(z.looseObject({ title: unreadableString().optional(), customFormData: customFormData.nullish() })),
       nextCursor: z.string().optional(),
       hasMore: z.boolean(),
     }),
@@ -437,6 +437,7 @@ export const ticket = route('/ticket', {
     params: z.object({ xyneId: z.string() }),
     query: z.object({ historyLimit: z.string().optional() }),
     response: z.looseObject({
+      title: unreadableString(),
       description: unreadableString().nullable(),
       customFormData: customFormData.nullish(),
       history: z.array(z.looseObject({ value: z.unknown(), valueText: unreadableString().optional() })),

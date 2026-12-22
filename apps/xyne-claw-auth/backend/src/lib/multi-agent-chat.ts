@@ -198,7 +198,7 @@ export function sanitizeAgentHandoff(value: unknown): AgentHandoff | null {
 // implementation, behind both GET /agent-chat/conversations and the legacy
 // per-agent GET /agent-chat/:slug/conversations. A direct chat the user
 // switched agents in is ONE row naming every agent. Anything else (a Spaces
-// thread, an awakening thread) keeps one row per agent, because those reads
+// thread) keeps one row per agent, because those reads
 // are per agent — a thread shares its id with a mentioned user's digital twin,
 // and merging them would mix the two slices.
 //
