@@ -256,7 +256,7 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/internal/connectors`, requireAgentRun, connectorsInternalRouter); // connector availability for a run's user and agent (the run's token)
   app.use(`${BASE}/internal/providers`, requireAgentRun, providersInternalRouter); // AI provider availability for a run's user (the run's token)
   app.use(`${BASE}/internal/llm-usage`, requireRuntime, usageInternalRouter); // claw runtime's LLM usage reports (runtime only)
-  app.use(`${BASE}/internal/agent-create`, requireRuntime, agentCreateCheckRouter);
+  app.use(`${BASE}/internal/agent-create`, requireAgentRun, agentCreateCheckRouter); // create-agent draft check for a run's user (the run's token)
   // A running agent acting for its user: every route here is guarded by
   // requireAgentRun (runtime assertion + the run's token). Mounted before the
   // catch-all `${BASE}/internal` run router (mountRunAndWebhooks).
