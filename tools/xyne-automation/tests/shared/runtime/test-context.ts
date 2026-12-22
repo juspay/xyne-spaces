@@ -42,6 +42,8 @@ export interface StoredConversation extends StoredEntity {
   /** Set by the channel description steps; read back via `user:<alias>.channels.<alias>.description`. */
   description?: string;
   attachments?: Record<string, StoredAttachment>;
+  /** Set for user-1's channel-1 and dm-1: the baseline canvas in that conversation. */
+  canvasUrl?: string;
 }
 
 export interface StoredProject extends StoredEntity {
@@ -62,6 +64,8 @@ export interface StoredTicket {
   status?: string;
   assigneeId?: string;
   id?: string;
+  /** Set for baseline tickets: the ticket's thread panel in its channel, opened directly. */
+  url?: string;
 }
 
 export interface StoredUser {

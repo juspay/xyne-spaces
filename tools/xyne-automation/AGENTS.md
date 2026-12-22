@@ -180,6 +180,7 @@ Baseline fixture fields available after `@BeforeScenario` rehydration; no explic
 - `admin-1.projects.project-1`, `admin-1.channels.channel-1` — owner-side references
 - `user-1.channels.channel-1` (with `messages.message-baseline`) — `user-1` is `channel-1` member
 - `user-1.dms.dm-1` (with `url` and `messages.message-baseline`) — DM between `user-1` and `user-2`
+- `admin-1.tickets.ticket-parent-1`, `admin-1.tickets.ticket-parent-2` (with `title` and `url`) — parent tickets for the sub-ticket scenarios, opened with `opening ticket <ticketAlias> from fixture for user <userAlias>`
 
 ## Test auth flow
 
@@ -212,8 +213,12 @@ Baseline fixture = shared, read-only project and channel created once per Gauge 
 **What it is**
 
 - One project (`project-1`) and one channel (`channel-1`), with `user-1` pre-added as `channel-1` member
+- One thread channel (`channel-threads`) in `project-1`, owned by `admin-1`, with `user-1` and `user-2` as members (added through the test fixture API). The thread specs (`05_messaging/06`–`11`) post their roots and replies here, so `channel-1` stays light for everything else
+- One user group (`group-1`) with `user-1` and `user-2` as members, mentionable as `user:admin-1.userGroups.group-1.alias`
 - One DM (`dm-1`) between `user-1` and `user-2`, with one seed message (`message-baseline`) sent by `user-1`
 - One seed message (`message-baseline`) sent by `admin-1` in `channel-1`
+- Two parent tickets (`ticket-parent-1`, `ticket-parent-2`) created by `admin-1` in `channel-1` through `POST /api/tickets`. Exception to the read-only rule: each belongs to one sub-ticket scenario (`06_tickets/02_sub-ticket.spec`), which changes its status and priority and adds sub-tickets. Don't use them anywhere else
+- Two canvases owned by `user-1`, one in `channel-1` and one in `dm-1`, created through `POST /api/canvas/open` (the canvas tab's create request). Open them with the `Opening baseline channel canvas` / `Opening baseline DM canvas` concepts (`07_canvas/canvas.cpt`); their urls are `user:user-1.channels.channel-1.canvasUrl` and `user:user-1.dms.dm-1.canvasUrl`. Read-only: only for scenarios that need a canvas to exist (owner role, share modal, copy link). Scenarios that type content, share or change visibility create their own canvas
 - Created during bootstrap in `run-gauge.ts` via `bootstrapBaselineFixture()` in `fixtures/baseline.ts` (admin-1 creates project/channel; user-1 creates DM)
 - Three users created during bootstrap: `admin-1` (owner), `user-1` (channel/DM owner), `user-2` (DM partner)
 - Shared across all scenarios; tests must NOT modify or delete these entities
@@ -229,6 +234,9 @@ Baseline fixture = shared, read-only project and channel created once per Gauge 
   "ownerUserAlias": "admin-1",
   "project": { "id", "name", "code", "description" },
   "channel": { "id", "name", "url?", "seedMessage": { "baseText", "text" } },
+  "threadChannel": { "id", "name", "url?" },
+  "tickets": { "<ticketAlias>": { "id", "title", "description", "url" } },
+  "canvases": { "channel": { "id", "url" }, "dm": { "id", "url" } },
   "dm": { "id", "name", "url", "ownerAlias", "partnerAlias", "seedMessage": { "baseText", "text" } }
 }
 ```
@@ -240,13 +248,14 @@ Baseline project, channel, and DM = infrastructure. Tests needing mutations must
 **Ensure vs Create semantics**
 
 - `ensuring project <projectAlias> exists in fixture for user <userAlias>` — for baseline (`project-1`), reads from registry (fail-fast if missing). For non-baseline aliases, generates synthetic project data via `generating net-new project details`.
-- `ensuring channel <channelAlias> exists in fixture for user <userAlias>` — for baseline (`channel-1`), reads from registry. For non-baseline aliases, generates unique channel names via `generating net-new channel details`.
+- `ensuring channel <channelAlias> exists in fixture for user <userAlias>` — for baseline (`channel-1`, `channel-threads`), reads from registry. For non-baseline aliases, generates unique channel names via `generating net-new channel details`.
 - Only `Creating project <projectAlias> for user <userAlias>` concept performs actual UI creation for net-new projects.
 - Only `Creating channel <channelAlias> for user <userAlias>` concept performs actual UI creation for net-new channels.
+- `creating <visibility> channel <channelAlias> via API for user <userAlias> in project <projectAlias> with members <memberAliases>` creates a net-new channel through `POST /api/channels` (the form's request) with its members in the same call, then opens it. Use it when the scenario needs a channel but isn't testing channel creation or add-people (e.g. the chat-permission specs). `visibility` is `"private"` or `"public"`; `memberAliases` is comma-separated or `""`, and those users must be logged in first.
 
 **Rehydration**
 
-`@BeforeSuite` calls `loadBaselineFixtureIntoWorkerContext()` to inject baseline data into `testContext.persistentStoredUsers`. Each `@BeforeScenario`, `resetScenarioState()` clones persistent users into `storedUsers`. Makes `user:admin-1.projects.project-1.name`, `user:admin-1.channels.channel-1.name`, `user:user-1.channels.channel-1.messages.message-baseline.text`, and `user:user-1.dms.dm-1.url` available for interpolation in every scenario. `user-2` is created on the backend during bootstrap but not rehydrated into `storedUsers` — scenarios that need `user-2` data must log them in via `Logging in user "user-2" on temp browser ...` or `Ensuring user "user-2" exists`.
+`@BeforeSuite` calls `loadBaselineFixtureIntoWorkerContext()` to inject baseline data into `testContext.persistentStoredUsers`. Each `@BeforeScenario`, `resetScenarioState()` clones persistent users into `storedUsers`. Makes `user:admin-1.projects.project-1.name`, `user:admin-1.channels.channel-1.name`, `user:admin-1.channels.channel-threads.name`, `user:user-1.channels.channel-1.messages.message-baseline.text`, and `user:user-1.dms.dm-1.url` available for interpolation in every scenario. `user-2` is created on the backend during bootstrap but not rehydrated into `storedUsers` — scenarios that need `user-2` data must log them in via `Logging in user "user-2" on temp browser ...` or `Ensuring user "user-2" exists`.
 
 **Source**
 
@@ -429,7 +438,7 @@ Enforced by `scripts/validation/validate-filename.ts`:
 | `fixtures/baseline.ts` | Shared | Baseline contract, registry, bootstrap, rehydration |
 | `tests/01_api/api-common.steps.ts` | API | API context setup, GET requests, response status/body assertions |
 | `tests/03_e2e/e2e-common.steps.ts` | E2E | Ensure not logged in, verify redirect path (supports wildcard `/*` matching) |
-| `tests/03_e2e/03_project/project.steps.ts` | E2E/Project | Login and store user, ensure/generate project and channel fixtures, capture created channel details |
+| `tests/03_e2e/03_project/project.steps.ts` | E2E/Project | Login and store user, ensure/generate project and channel fixtures, capture created channel details, create a channel via API |
 | `tests/03_e2e/05_messaging/messaging.steps.ts` | E2E/Messaging | Generate message fixtures with unique suffix in DM and channel contexts; navigate to baseline DM via stored URL (`opening baseline DM for user <userAlias>`) |
 
 ## Change checklist
