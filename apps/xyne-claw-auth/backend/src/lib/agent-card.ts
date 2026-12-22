@@ -381,12 +381,15 @@ export async function resolveDraftExtras(
 
   const requestedSkills = (spec.skills ?? []).map(trimToken).filter(Boolean);
   if (requestedSkills.length > 0) {
-    const rows = await skillRepository
-      .listVisible({
-        ...(requesterId ? { userId: requesterId } : {}),
-        ...(orgId ? { orgId } : {}),
-      })
-      .catch(() => []);
+    // Skills are per org: with no org, none are visible.
+    const rows = orgId
+      ? await skillRepository
+        .listVisible({
+          ...(requesterId ? { userId: requesterId } : {}),
+          orgId,
+        })
+        .catch(() => [])
+      : [];
     const byKey = new Map<string, { id: string; name: string; description: string }>();
     for (const row of rows) {
       byKey.set(row.name.toLowerCase(), row);
@@ -1020,7 +1023,7 @@ export async function listCallableAgentOptions(
 ): Promise<CallableAgentOption[]> {
   if (!orgId) return [];
   const rows = await agentRepository
-    .listVisible({ ...(requesterId ? { userId: requesterId } : {}), orgId })
+    .listVisible({ ...(requesterId ? { userIds: [requesterId] } : {}), orgId })
     .catch(() => []);
   return rows
     .filter((row) => row.enabled && row.slug !== excludeSlug)

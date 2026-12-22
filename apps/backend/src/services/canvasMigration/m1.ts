@@ -70,19 +70,55 @@ type Source = { clone: boolean; blocks: unknown[] };
 const liveBlocks = (doc: Y.Doc) => getServerEditor().yDocToBlocks(doc, YSWEET_XML_FRAGMENT) as unknown[];
 const hasFragment = (doc: Y.Doc) => doc.getXmlFragment(YSWEET_XML_FRAGMENT).length > 0;
 
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const lacksIds = (blocks: unknown): boolean => Array.isArray(blocks) && blocks.some(b => isObject(b) && (!b.id || lacksIds(b.children)));
+
+/** A rebuild gave the id-less blocks random ids that verify can never match: only a plain canvas, which no socket edits, is rebuilt again. */
+const rebuildsKeyed = (row: CanvasRow) => !row.isCollaborative && isCanvasMigrating(row.content) && lacksIds(row.content.legacy);
+
+/** The removed genius bot's block (an RCA report as markdown in its props). */
+async function geniusBlocks(props: Record<string, unknown>): Promise<unknown[]> {
+  const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const markdown = [
+    str(props.title) && `## ${str(props.title)}`,
+    str(props.query) && str(props.query).split('\n').map(l => `> ${l}`).join('\n'),
+    str(props.content),
+  ].filter(Boolean).join('\n\n');
+  return markdown ? ((await getServerEditor().tryParseMarkdownToBlocks(markdown)) as unknown[]) : [];
+}
+
+/** Stored blocks the editor cannot take as they are: no id (each round trip makes a new one), a genius block, rich text in a code block. */
+async function prepare(blocks: unknown[]): Promise<unknown[]> {
+  const out: unknown[] = [];
+  for (const b of blocks) {
+    if (!isObject(b)) out.push(b);
+    else if (b.type === 'genius') out.push(...(await geniusBlocks(isObject(b.props) ? b.props : {})));
+    else {
+      const richCode = b.type === 'codeBlock' && Array.isArray(b.content) && b.content.some(i => !isObject(i) || i.type !== 'text');
+      out.push({
+        ...b,
+        id: b.id || crypto.randomUUID(),
+        ...(richCode ? { content: [{ type: 'text', text: plainText(b.content).join(''), styles: {} }] } : {}),
+        ...(Array.isArray(b.children) ? { children: await prepare(b.children) } : {}),
+      });
+    }
+  }
+  return out;
+}
+
 /** What the keyed doc holds after the rebuild. A clone keeps every node exactly, as the browser's rebuildWithoutLegacy. */
-function sourceFor(state: M1State, row: CanvasRow, doc: Y.Doc, sv: Uint8Array): Source {
+async function sourceFor(state: M1State, row: CanvasRow, doc: Y.Doc, sv: Uint8Array): Promise<Source> {
   // a marker pinned over sealed items makes every later clone read cipher letters as text
-  if (hasSealedItems(doc)) throw new Error('manual: the doc already holds items sealed with the canvas key');
+  if (hasSealedItems(doc) && !rebuildsKeyed(row)) throw new Error('manual: the doc already holds items sealed with the canvas key');
   const db = (Array.isArray(row.content) ? row.content : []) as unknown[];
-  if (state === 'L3') return { clone: false, blocks: db };
+  if (state === 'L3') return { clone: false, blocks: await prepare(db) };
   if (state === 'L2') {
     const marker = row.content as CanvasMigratingMarker;
     // items past the marker's state vector came from a keyed socket: cipher letters, never cloned as text
     if (marker.legacySv === b64(sv) && hasFragment(doc)) return { clone: true, blocks: liveBlocks(doc) };
-    return { clone: false, blocks: marker.legacy as unknown[] };
+    return { clone: false, blocks: await prepare(marker.legacy as unknown[]) };
   }
-  return hasFragment(doc) ? { clone: true, blocks: liveBlocks(doc) } : { clone: false, blocks: db };
+  return hasFragment(doc) ? { clone: true, blocks: liveBlocks(doc) } : { clone: false, blocks: await prepare(db) };
 }
 
 const covers = (live: Y.Doc, ours: Y.Doc) => {
@@ -101,7 +137,8 @@ const plainText = (v: unknown): string[] =>
   Array.isArray(v) ? v.flatMap(plainText)
   : v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => (k === 'text' && typeof x === 'string' ? [x] : plainText(x)))
   : [];
-const textOf = (blocks: unknown[]) => plainText(blocks).join(' ').replace(/\s+/g, ' ').trim();
+// whitespace out: the editor merges same-style runs, so a join separator can come and go
+const textOf = (blocks: unknown[]) => plainText(blocks).join('').replace(/\s+/g, '');
 // every key=value but the text, which textOf covers (the editor merges text runs). jsonb stores an
 // undefined array item (a table's unset column width) as null, the editor gives it back as undefined.
 const valuesOf = (v: unknown, key = ''): string[] =>
@@ -161,7 +198,7 @@ type Step = { name: string };
 async function migrateLegacy(kind: M1State, row: CanvasRow, step: Step) {
   if (kind === 'L2') {
     const doc = docOf(await ysweetGetAsUpdate(row.id));
-    if (hasSealedItems(doc)) return finishKeyed(row, doc, step);
+    if (hasSealedItems(doc) && !rebuildsKeyed(row)) return finishKeyed(row, doc, step);
   }
   let rev = canvasContentRev(row.content as never);
   const marker = (legacySv: Uint8Array, legacy: unknown[]) => ({ _migrating: 'v1' as const, legacySv: b64(legacySv), legacy: legacy as never, rev: rev + 1 });
@@ -171,7 +208,7 @@ async function migrateLegacy(kind: M1State, row: CanvasRow, step: Step) {
     await withCanvasWriteLock(row.id, async () => {
       const doc = docOf(await ysweetGetAsUpdate(row.id));
       const sv = Y.encodeStateVector(doc);
-      const { blocks } = sourceFor(kind, row, doc, sv);
+      const { blocks } = await sourceFor(kind, row, doc, sv);
       checkText(blocks, step);
       await writeCanvasRowContent(row.id, marker(sv, blocks), rev);
     });
@@ -184,7 +221,7 @@ async function migrateLegacy(kind: M1State, row: CanvasRow, step: Step) {
   const state = await ysweetGetAsUpdate(row.id);
   const doc = docOf(state);
   const sv = Y.encodeStateVector(doc);
-  const source = sourceFor(kind, row, doc, sv);
+  const source = await sourceFor(kind, row, doc, sv);
   checkText(source.blocks, step);
   await writeCanvasRowContent(row.id, marker(sv, source.blocks), rev);
   rev++;

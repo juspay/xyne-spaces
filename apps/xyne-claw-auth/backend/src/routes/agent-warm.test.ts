@@ -10,13 +10,17 @@ const state = vi.hoisted(() => ({
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
-vi.mock("../middleware/agent-acl.js", () => ({
-  getRequesterId: (req: { headers: Record<string, unknown> }) => req.headers["x-user-id"] as string | undefined,
-  getOrgId: () => "org-1",
+// The real invoke policy (acl/policies/agent.ts) over the org's agents and their privacy.
+vi.mock("../middleware/agent-acl.js", () => ({ isAgentAdmin: vi.fn(async () => false) }));
+vi.mock("../db.js", () => ({
+  prisma: {
+    agent: {
+      findFirst: vi.fn(async ({ where }: { where: { slug: string } }) => state.agents.get(where.slug) ?? null),
+      findUnique: vi.fn(async () => null),
+    },
+  },
 }));
-vi.mock("../repositories/index.js", () => ({
-  agentRepository: { findBySlugVisibleTo: vi.fn(async (slug: string) => state.agents.get(slug) ?? null) },
-}));
+const { runAs } = await import("../acl/principal.js");
 const { agentWarmRouter } = await import("./agent-warm.js");
 
 let server: Server;
@@ -25,6 +29,11 @@ let base = "";
 beforeAll(async () => {
   const app = express();
   app.use(express.json());
+  app.use((req, _res, next) => {
+    const userId = req.headers["x-user-id"] as string | undefined;
+    if (!userId) return next();
+    runAs({ kind: "user", userId, ids: [userId], orgId: "org-1" }, next);
+  });
   app.use("/agent-warm", agentWarmRouter);
   server = app.listen(0);
   await new Promise<void>((resolve) => server.once("listening", () => resolve()));
@@ -57,7 +66,7 @@ describe("agent warm-up", () => {
     state.agents.set("locked", { slug: "locked", config: { privacy: { mode: "whitelist", whitelist: ["someone-else"] } } });
     expect((await warm("missing", "user-1")).status).toBe(404);
     expect((await warm("locked", "user-1")).status).toBe(404);
-    expect((await warm("missing")).status).toBe(401);
+    expect((await warm("missing")).status).toBe(403);
   });
 
 });

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Request } from "express";
+import type { Principal } from "../acl/principal.js";
 import type { AgentFile } from "./agent-file-access.js";
 
 type Message = { id: string; conversationId: string; agentSlug: string; role: string; userId: string };
@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
   items: [] as Item[],
   runs: [] as Run[],
   spacesAccess: new Map<string, "ok" | "denied" | "unknown">(),
+  files: [] as AgentFile[],
 }));
 
 vi.mock("./users-jit.js", () => ({ orgIdForSpacesUser: vi.fn(async () => null) }));
@@ -31,14 +32,15 @@ vi.mock("./conversation-access.js", () => ({
     async (conversationId: string, userId: string) => state.spacesAccess.get(`${conversationId}|${userId}`) ?? "denied",
   ),
 }));
-vi.mock("../middleware/agent-acl.js", () => ({
-  getRequesterId: (req: Request) => {
-    const id = req.headers["x-user-id"];
-    return typeof id === "string" && id.trim() ? id.trim() : undefined;
-  },
-}));
 vi.mock("../db.js", () => ({
   prisma: {
+    conversation: { findUnique: vi.fn(async () => null) },
+    chatAttachment: {
+      findFirst: vi.fn(async (args: { where: { id: string; uploaderUserId: { in: string[] } } }) =>
+        state.files.find((f) => f.id === args.where.id && args.where.uploaderUserId.in.includes(f.uploaderUserId)) ?? null,
+      ),
+      findUnique: vi.fn(async (args: { where: { id: string } }) => state.files.find((f) => f.id === args.where.id) ?? null),
+    },
     chatMessage: {
       findUnique: vi.fn(async (args: { where: { id: string } }) => state.messages.find((m) => m.id === args.where.id) ?? null),
       findFirst: vi.fn(async (args: { where: { conversationId: string; userId: { in: string[] } } }) => {
@@ -85,19 +87,19 @@ vi.mock("../db.js", () => ({
   },
 }));
 
-const THREAD = "f3a1c0de-thread";
+const THREAD = "3f1c2a7e-9b4d-4e8a-a1c2-5d6e7f8a9b0c";
+const DM = "7a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
 const OWNER = "owner-claw";
 const file: AgentFile = { id: "att-1", chatMessageId: "msg-1", uploaderUserId: OWNER };
 
-function request(userId: string, spacesUserId?: string): Request {
-  return {
-    headers: { "x-user-id": userId, ...(spacesUserId ? { "x-spaces-user-id": spacesUserId } : {}) },
-  } as unknown as Request;
+function request(userId: string, spacesUserId?: string): Principal {
+  return { kind: "user", userId, ids: [userId, ...(spacesUserId ? [spacesUserId] : [])], orgId: "org-1" };
 }
 
-async function mayRead(req: Request, target = file): Promise<boolean> {
-  const { mayReadAttachment } = await import("./agent-file-access.js");
-  return mayReadAttachment(req, target);
+async function mayRead(p: Principal, target = file): Promise<boolean> {
+  state.files = [target];
+  const { read } = await import("../acl/policies/attachment.js");
+  return read(p, target.id);
 }
 
 function postedInThread(conversationId = THREAD, overrides: Partial<Message> = {}): void {
@@ -126,6 +128,7 @@ describe("who can open an agent file", () => {
     state.items = [];
     state.runs = [];
     state.spacesAccess = new Map();
+    state.files = [];
     vi.clearAllMocks();
   });
 
@@ -213,7 +216,7 @@ describe("who can open an agent file", () => {
   });
 
   it("lets DM participants in and keeps everyone else out", async () => {
-    const dm = "dm-thread-1";
+    const dm = DM;
     postedInThread(dm);
     listedInPanel({ conversationId: dm });
     member(dm, "dm-peer-spaces");

@@ -2,6 +2,8 @@ import type { Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { CONFIG } from "../config.js";
 import { internalFetch } from "../lib/safe-fetch.js";
+import { resolveWorkspaceOrg } from "../lib/spaces-mapping.js";
+import { HttpError } from "../lib/http.js";
 import { ensureUserExists, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { authenticateCaller } from "../lib/service-assertion.js";
 import { checkResultCallbackToken, verifySessionToken, type SessionTokenPayload } from "../lib/session-tokens.js";
@@ -9,7 +11,7 @@ import { DELEGATION_HEADER, verifySpacesDelegation } from "../lib/spaces-delegat
 import { claimDelegationJti } from "../lib/spaces-event-replay.js";
 import { prisma } from "../db.js";
 import { enterAs, isPerson, principalOf, type PersonPrincipal, type Principal } from "../acl/principal.js";
-import { runPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
+import { activeOrgOfUser, runPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
 
 import { createLogger } from "../logger.js";
@@ -58,14 +60,15 @@ async function userPrincipalFor(req: Request, userId: string, orgId: string | un
 /**
  * The run's principal, as acl/identity.ts runPrincipal builds it, without repeating the lookups
  * this request already made: the org attachOrgContext read for the run's user (`orgId`), and the
- * ids of a principal a stacked gate built for them. An agent-owned run takes the agent's org.
+ * ids of a principal a stacked gate built for them. An agent-owned run takes the agent's org. A field
+ * added to a run's principal there is needed here too.
  */
 async function runPrincipalFor(req: Request, run: SessionTokenPayload, orgId?: string): Promise<Principal> {
   if (run.uid === AGENT_RUN_USER) return runPrincipal(run);
   const person = remembered(req, run.uid) ?? (orgId ? ((await userPrincipal(run.uid, orgId)) as PersonPrincipal) : undefined);
   if (!person) return remember(req, await runPrincipal(run));
   const org = orgId ?? person.orgId;
-  return remember(req, { kind: "run", userId: run.uid, ids: person.ids, orgId: org, sessionId: run.sid, agentSlug: run.aslug });
+  return remember(req, { kind: "run", userId: run.uid, ids: person.ids, orgId: org, sessionId: run.sid, agentSlug: run.aslug, ...(run.ws ? { workspaceId: run.ws } : {}) });
 }
 
 /**
@@ -100,7 +103,7 @@ async function continueAsVerifiedUser(req: Request, res: Response, next: NextFun
 
 /**
  * Attach phase-1 org context to the request as headers, right after `x-user-id`
- * is set. Read-only: looks up the user's `orgId` and their `OrgMember.role` and
+ * is set. Read-only: looks up the user's org, while it is ACTIVE, and their `OrgMember.role` and
  * stamps `x-org-id` / `x-user-role` for downstream handlers (getTenantContext).
  *
  * Non-breaking and best-effort: if the user has no org yet (should not happen
@@ -113,20 +116,17 @@ async function continueAsVerifiedUser(req: Request, res: Response, next: NextFun
  */
 async function attachOrgContext(req: Request, userId: string): Promise<string | undefined> {
   try {
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { orgId: true },
-    });
-    if (!user?.orgId) return undefined;
+    const orgId = await activeOrgOfUser(userId);
+    if (!orgId) return undefined;
 
-    req.headers["x-org-id"] = user.orgId;
+    req.headers["x-org-id"] = orgId;
 
     const member = await prisma.orgMember.findUnique({
-      where: { userId_orgId: { userId, orgId: user.orgId } },
+      where: { userId_orgId: { userId, orgId } },
       select: { role: true },
     });
     if (member?.role) req.headers["x-user-role"] = member.role;
-    return user.orgId;
+    return orgId;
   } catch (err) {
     log.warn(`[require-auth] attachOrgContext(${userId}) failed:`, err instanceof Error ? err.message : err);
     return undefined;
@@ -384,6 +384,16 @@ async function resolveSignedIdentity(req: Request): Promise<"rejected" | "unavai
       return "rejected";
     }
     clearUserPin(req);
+    // The token's workspace mapping is registered or confirmed from what Spaces signed into it; a
+    // workspace mapped to another org refuses the token.
+    if (delegation.workspaceId && delegation.workspace) {
+      try {
+        await resolveWorkspaceOrg(delegation.workspaceId, delegation.workspace);
+      } catch (err) {
+        log.warn(`[require-auth] delegation workspace ${delegation.workspaceId} not confirmed: ${err instanceof Error ? err.message : err}`);
+        return err instanceof HttpError ? "rejected" : "unavailable";
+      }
+    }
     await ensureUserExists(delegation.spacesUserId, "require-auth").catch((err) => {
       log.warn(`[require-auth] ensureUserExists(${delegation.spacesUserId}) for delegation failed:`, err instanceof Error ? err.message : err);
     });

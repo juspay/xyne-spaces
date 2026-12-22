@@ -77,20 +77,22 @@ vi.mock("../lib/spaces-db.js", () => ({
 }));
 
 vi.mock("../repositories/index.js", () => ({
-  chatAttachmentRepository: { findById: vi.fn(async () => null) },
+  chatAttachmentRepository: { findOwned: vi.fn(async () => null) },
 }));
 
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn() }),
 }));
 
-vi.mock("xyne-claw-shared/tools/react-artifact", () => ({
+vi.mock("xyne-claw-shared/tools/react-artifact", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   buildReactArtifact: vi.fn(),
 }));
 
 const { artifactAppsRouter } = await import("./artifact-apps.js");
 
-/** Pull a handler off the router's stack so it can be invoked directly. */
+/** Pull a handler off the router's stack so it can be invoked directly (the last one: the guard
+ *  in front of it is covered by acl/policies/artifact-app.test.ts). */
 function handlerFor(method: string, path: string): (req: Request, res: Response) => Promise<void> {
   type Layer = {
     route?: { path: string; methods: Record<string, boolean>; stack: Array<{ handle: unknown }> };
@@ -98,7 +100,7 @@ function handlerFor(method: string, path: string): (req: Request, res: Response)
   const stack = (artifactAppsRouter as unknown as { stack: Layer[] }).stack;
   const layer = stack.find((l) => l.route?.path === path && l.route?.methods[method]);
   if (!layer?.route) throw new Error(`no handler for ${method.toUpperCase()} ${path}`);
-  return layer.route.stack[0]!.handle as (req: Request, res: Response) => Promise<void>;
+  return layer.route.stack[layer.route.stack.length - 1]!.handle as (req: Request, res: Response) => Promise<void>;
 }
 
 function mockRes(): Response & { statusCode: number; body: unknown; headers: Record<string, string> } {

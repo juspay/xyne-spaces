@@ -2473,6 +2473,7 @@ export function createMutators(
           await tx.mutate.channels.update({
             id: channelId,
             isArchived: true,
+            updatedAt: now,
           });
 
           logger.info(`✅ [ARCHIVE-CHANNEL] Channel ${channelId} archived by ${authData.sub}`);
@@ -2492,6 +2493,7 @@ export function createMutators(
           await tx.mutate.channels.update({
             id: channelId,
             isArchived: false,
+            updatedAt: Date.now(),
           });
 
           const user = await tx.run(zql.users.where('id', authData.sub).one());
@@ -8232,6 +8234,7 @@ export function createMutators(
             reassignOnUnavailable,
             maxWorkload,
             capOverflowPriority,
+            easeInNewMembers,
             userResponsibilityUpdates,
             userRoleUpdates,
             timestamp,
@@ -8273,8 +8276,12 @@ export function createMutators(
             ...(description !== undefined && { description }),
             ...(reassignOnUnavailable !== undefined && { reassignOnUnavailable }),
             ...(maxWorkload !== undefined && { maxWorkload }),
-            ...(capOverflowPriority !== undefined && {
-              metadata: { ...((userGroup.metadata as Record<string, unknown> | undefined) ?? {}), capOverflowPriority },
+            ...((capOverflowPriority !== undefined || easeInNewMembers !== undefined) && {
+              metadata: {
+                ...((userGroup.metadata as Record<string, unknown> | undefined) ?? {}),
+                ...(capOverflowPriority !== undefined && { capOverflowPriority }),
+                ...(easeInNewMembers !== undefined && { easeInNewMembers }),
+              },
             }),
             updatedAt: timestamp,
           });
@@ -10993,28 +11000,30 @@ export function createMutators(
           }
 
           // Emit UserActivityEvent for feedback loop
-          try {
-            const { db } = await import('@/database/client');
-            await db.userActivityEvent.create({
-              data: {
-                userId: ctx.userID,
-                workspaceId: ctx.workspaceId,
-                sessionId: 'system',
-                eventCategory: 'NUDGE',
-                eventName: 'NUDGE_DISMISSED',
-                url: '',
-                triggerType: 'SYSTEM',
-                platform: Platform.WEB,
-                timestamp: new Date(timestamp),
-                contextMetadata: {
-                  nudgeId,
-                  nudgeKind: nudge.nudgeKind,
-                  sourceId: nudge.sourceId,
+          if (config.userActivityEventsEnabled) {
+            try {
+              const { db } = await import('@/database/client');
+              await db.userActivityEvent.create({
+                data: {
+                  userId: ctx.userID,
+                  workspaceId: ctx.workspaceId,
+                  sessionId: 'system',
+                  eventCategory: 'NUDGE',
+                  eventName: 'NUDGE_DISMISSED',
+                  url: '',
+                  triggerType: 'SYSTEM',
+                  platform: Platform.WEB,
+                  timestamp: new Date(timestamp),
+                  contextMetadata: {
+                    nudgeId,
+                    nudgeKind: nudge.nudgeKind,
+                    sourceId: nudge.sourceId,
+                  },
                 },
-              },
-            });
-          } catch (err) {
-            logger.warn('[Nudges.dismiss] Failed to emit activity event', { nudgeId, error: err });
+              });
+            } catch (err) {
+              logger.warn('[Nudges.dismiss] Failed to emit activity event', { nudgeId, error: err });
+            }
           }
         },
       ),

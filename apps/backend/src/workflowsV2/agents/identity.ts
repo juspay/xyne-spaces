@@ -27,35 +27,20 @@ export interface ClawRunIdentity {
   spacesOrgMemberId: string;
 }
 
-const AGENT_LIST_CACHE_TTL_MS = 60_000;
-let agentListCache: { agents: S2SClawAgent[]; fetchedAt: number } | null = null;
+/**
+ * Whether a run of `agent` can be dispatched: it needs BOTH ids. `runS2SClawAgent` needs
+ * `spacesAppId` to find the app's signing secret, and the run needs `spacesAppUserId` for its
+ * identity. An agent without them would only fail later, mid-run.
+ */
+const dispatchable = (agent: S2SClawAgent): boolean => Boolean(agent.spacesAppId) && Boolean(agent.spacesAppUserId);
 
 /**
- * Claw agents this deployment can actually dispatch to, cached briefly.
- *
- * `dispatch()` resolves an agent on every run, including every repair re-run,
- * so an uncached call would put a claw round-trip in front of each one. Same
- * TTL automations uses.
- *
- * Filtered to agents carrying BOTH ids, because an agent missing either cannot
- * be dispatched: `runS2SClawAgent` needs `spacesAppId` to find the app's
- * signing secret, and the run needs `spacesAppUserId` for its identity. An
- * agent without them would only fail later, mid-run.
+ * Claw agents this deployment can actually dispatch to. `dispatch()` resolves an agent on every
+ * run, including every repair re-run: listS2SClawAgents caches the list briefly, as for
+ * automations.
  */
-export async function listDispatchableClawAgents(): Promise<S2SClawAgent[]> {
-  if (agentListCache && Date.now() - agentListCache.fetchedAt < AGENT_LIST_CACHE_TTL_MS) {
-    return agentListCache.agents;
-  }
-  const agents = (await listS2SClawAgents()).filter(
-    (agent) => Boolean(agent.spacesAppId) && Boolean(agent.spacesAppUserId),
-  );
-  agentListCache = { agents, fetchedAt: Date.now() };
-  return agents;
-}
-
-/** Test seam — the cache is process-global and would otherwise leak between cases. */
-export function resetClawAgentCache(): void {
-  agentListCache = null;
+export async function listDispatchableClawAgents(workspaceId: string): Promise<S2SClawAgent[]> {
+  return (await listS2SClawAgents(workspaceId)).filter(dispatchable);
 }
 
 /**
@@ -73,20 +58,19 @@ export async function resolveClawRunIdentity(
   agentSlug: string,
   workspaceId: string,
 ): Promise<ClawRunIdentity> {
-  const agents = await listDispatchableClawAgents();
-  const agent = agents.find((candidate) => candidate.slug === agentSlug);
+  const named = (await listS2SClawAgents(workspaceId)).filter((candidate) => candidate.slug === agentSlug);
+  const agent = named.find(dispatchable);
 
   if (!agent) {
     // Distinguish "no such agent" from "exists but not dispatchable" — the
     // second is a claw-side publishing problem, not a typo in the workflow.
-    const known = await listS2SClawAgents();
-    const unpublished = known.find((candidate) => candidate.slug === agentSlug);
+    const unpublished = named.length > 0;
     throw new Error(
       unpublished
         ? `[workflows] claw agent "${agentSlug}" is not published as a Spaces app `
           + '(no spacesAppId/spacesAppUserId), so a workflow cannot run it'
-        : `[workflows] claw agent "${agentSlug}" not found — check the agent slug, `
-          + 'or whether the agent is enabled in claw',
+        : `[workflows] claw agent "${agentSlug}" not found in this workspace — check the agent slug, `
+          + 'or whether the agent is enabled in claw and added to the workspace',
     );
   }
 

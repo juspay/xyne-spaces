@@ -59,7 +59,7 @@ function requesterKey(req: Request): string {
 
 /**
  * True when the request carries a valid service assertion from one of `allow`
- * (signature, audience, lifetime, method + path). The limiter runs before auth
+ * (signature, audience, lifetime, method + path, and the query when it is signed). The limiter runs before auth
  * and must stay synchronous, so the single-use jti is NOT claimed here — the
  * route's own requireService / requireAuth does that and rejects a replay. A
  * replayed assertion can at most skip this counter, never reach a handler.
@@ -67,8 +67,10 @@ function requesterKey(req: Request): string {
 function hasValidServiceAssertion(req: Request, allow: readonly CallerService[]): boolean {
   const raw = req.headers?.[SERVICE_ASSERTION_HEADER];
   if (!raw) return false;
-  const path = (req.originalUrl || req.url || "").split("?")[0] ?? "";
-  return typeof verifyServiceAssertion(raw, { allow, method: req.method, path }) !== "string";
+  const url = req.originalUrl || req.url || "";
+  const at = url.indexOf("?");
+  const [path, query] = at === -1 ? [url, ""] : [url.slice(0, at), url.slice(at + 1)];
+  return typeof verifyServiceAssertion(raw, { allow, method: req.method, path, query }) !== "string";
 }
 
 /** The runtime is never limited; Spaces only on SPACES_UNLIMITED_PREFIXES. */

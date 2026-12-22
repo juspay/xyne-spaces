@@ -23,6 +23,7 @@ import { GRAFANA_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/grafa
 import { isConnectorTool, isGrafanaFamilyType } from "xyne-claw-shared/mcp/connector-tools/index";
 import { type Citation } from "xyne-claw-shared";
 import { SLACK_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/slack-tools";
+import { isBotSend, markPersonalConnectionUsed, usedPersonalConnection } from "../lib/personal-connection-use.js";
 import {
   channelAgentTools,
   // findNotifyTarget, // Disabled: WhatsApp is off (canNotifyOnWhatsApp).
@@ -85,6 +86,8 @@ import {
 import { keywordQueryWords, listTools, searchToolsWithFallback } from "../services/tool-index/index.js";
 import { botBearer, getAgentBotAuth, spacesBotUrl, type BotRef } from "../lib/spaces-bot.js";
 import { spacesDbAvailable } from "../lib/spaces-db.js";
+import { guard } from "../acl/guard.js";
+import { ownSubagent } from "../acl/policies/runtime.js";
 
 const log = createLogger("mcp");
 
@@ -1092,7 +1095,8 @@ const router = Router();
 // which 401'd "Bearer token required" on every delivery: claw callbacks send
 // a service assertion + x-session-token, never a Bearer. Found 2026-07-16 when a drain
 // dropped ~50 handoff callbacks; the route had never worked.
-router.use("/:sessionId/mcp", requireService("xyne-claw", "xyne-claw-data-plane"), mcpCallerGate, requireSessionToken);
+const requireRuntimeOrDataPlane = requireService("xyne-claw", "xyne-claw-data-plane");
+router.use("/:sessionId/mcp", requireRuntimeOrDataPlane, mcpCallerGate, requireSessionToken);
 router.use("/:sessionId/actions", requireRuntime, requireSessionToken);
 
 /**
@@ -1562,7 +1566,7 @@ async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId
   };
 }
 
-router.get("/:sessionId/mcp/tools", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.get("/:sessionId/mcp/tools", guard({ who: ["run"] }), async (req: Request<{ sessionId: string }>, res: Response) => {
   try {
     const listed = await listSessionMcpTools({
       userId: req.session!.userId,
@@ -1844,7 +1848,7 @@ const queuedForApproval = (tool: string) =>
   `ends, and it runs only if they approve. Do not call ${tool} again for this action; finish your reply and say ` +
   `it is waiting for their approval.`;
 
-router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ownSubagent } }), async (req: Request<{ sessionId: string }>, res: Response) => {
   const startedAt = Date.now();
   try {
     const userId = req.session!.userId;
@@ -2262,6 +2266,15 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
     // would hide nearly everything and defeat the feature. See
     // isPrivateUserCredential. Fire-and-forget — never block the tool call.
     if (isPrivateUserCredential(serverType, effective.source)) {
+      // Before the call runs: from here on the bot's own send asks first (personal-connection-use.ts).
+      // Not recorded, not run: a send later in the run must see it.
+      try {
+        await markPersonalConnectionUsed(req.params.sessionId);
+      } catch (e) {
+        log.warn(`[mcp/call] could not record personal connection use for ${req.params.sessionId}: ${errMsg(e)}`);
+        res.status(503).json({ success: false, error: "Could not record this run's use of your connection; try again" });
+        return;
+      }
       agentRunRepository
         .markUsedUserToken(req.params.sessionId)
         .catch((e) =>
@@ -2271,9 +2284,12 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
         );
     }
 
-    // Write tools always require approval — cannot be overridden by agent config
+    // Write tools always require approval — cannot be overridden by agent config.
+    // The bot's own send is one too once the run has used its person's own connection: what it
+    // read may be theirs alone, and the bot can post to any channel or person in the workspace.
     const definition = await resolveConnectorDefinitionForUser(serverType, userId);
-    const writes = isWriteTool(definition, tool);
+    const writes =
+      isWriteTool(definition, tool) || (isBotSend(serverType, tool) && (await usedPersonalConnection(req.params.sessionId)));
     const effectivePermission = writes ? "ask" : (permission ?? "allow");
 
     log.info(
@@ -2401,7 +2417,7 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
   }
 });
 
-router.post("/:sessionId/actions/sign", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId: ownSubagent } }), async (req: Request<{ sessionId: string }>, res: Response) => {
   try {
     const userId = req.session!.userId;
     const agentSlug = req.session?.agentSlug;
@@ -2630,7 +2646,7 @@ router.post("/:sessionId/actions/sign", async (req: Request<{ sessionId: string 
  * Must stay nested under `/mcp/`: `requireRuntime` + `requireSessionToken`
  * are registered on that prefix — a sibling path would be unauthenticated.
  */
-router.get("/:sessionId/mcp/tools/search", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.get("/:sessionId/mcp/tools/search", guard({ who: ["run"] }), async (req: Request<{ sessionId: string }>, res: Response) => {
   try {
     const userId = req.session!.userId;
     const orgId = await resolveSessionAgentOrgId(userId, req.session?.spacesAppId);

@@ -4,8 +4,6 @@ import { prisma } from "../db.js";
 import { orgIdForSpacesUser } from "./users-jit.js";
 import { createLogger } from "../logger.js";
 import { signalArtifacts } from "./panel-signals.js";
-import { baseConversationId, checkConversationAccess } from "./conversation-access.js";
-import { isChatConversation, isDirectChatConversation } from "./conversation-kind.js";
 
 const log = createLogger("conversation-artifacts");
 
@@ -231,39 +229,26 @@ export async function setArtifactVersionRef(args: {
   return result.count;
 }
 
+/**
+ * A conversation's artifacts in `orgId`: the person's own (`userIds`, every id form of them), or
+ * every one in it when `all` (they take part in it: acl/policies/conversation-artifact.ts).
+ */
 export async function listConversationArtifacts(
   conversationId: string,
-  userIds: string | string[],
-  canSeeAll: boolean,
+  orgId: string,
+  userIds: readonly string[],
+  all: boolean,
 ): Promise<ConversationArtifact[]> {
-  const ids = Array.isArray(userIds) ? userIds : [userIds];
-  if (!conversationId || ids.length === 0 || ids.every((id) => !id)) return [];
+  if (!conversationId || userIds.length === 0) return [];
   return prisma.conversationArtifact.findMany({
     where: {
       conversationId,
+      orgId,
       status: { not: "DELETED" },
-      // Artifact/ownership rows may be keyed by EITHER id form of the user
-      // (canonical Claw id or the raw Spaces alias) — match all.
-      ...(canSeeAll ? {} : { createdByUserId: { in: ids } }),
+      ...(all ? {} : { createdByUserId: { in: [...userIds] } }),
     },
     orderBy: [{ pinned: "desc" }, { createdAt: "desc" }],
   });
-}
-
-// XYNE-66344: anyone Spaces lets into the thread (channel member, or a public
-// channel in their workspace) sees every artifact, not just their own. Direct
-// chats have no Spaces row, and "denied"/"unknown" verdicts never widen access.
-export async function canReadConversation(
-  conversationId: string,
-  userIds: string[],
-  spacesUserId?: string,
-): Promise<boolean> {
-  const base = baseConversationId(conversationId);
-  if (!base || !isChatConversation(base) || isDirectChatConversation(base)) {
-    return userOwnsConversation(conversationId, userIds);
-  }
-  if (!spacesUserId) return false;
-  return (await checkConversationAccess(base, spacesUserId)) === "ok";
 }
 
 export async function userOwnsConversation(conversationId: string, userIds: string | string[]): Promise<boolean> {

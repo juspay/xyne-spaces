@@ -44,7 +44,7 @@ vi.mock("../db.js", () => ({
   },
 }));
 
-const { canReadConversation, detectLinkProvider, normalizeExternalUrl, recordConversationArtifact, toOpenRef } = await import(
+const { detectLinkProvider, normalizeExternalUrl, recordConversationArtifact, toOpenRef } = await import(
   "./conversation-artifacts.js"
 );
 const { ingestArtifactSignals } = await import("./conversation-artifact-signals.js");
@@ -335,57 +335,5 @@ describe("ingestArtifactSignals", () => {
     await expect(
       ingestArtifactSignals({ ...CTX, toolName: "spaces-create-canvas", toolResult: null }),
     ).resolves.toBeUndefined();
-  });
-});
-
-describe("canReadConversation (XYNE-66344)", () => {
-  beforeEach(() => {
-    state.postedBy = [];
-    state.accessVerdict = "denied";
-    state.accessChecks = [];
-  });
-
-  it("refuses a poster Spaces no longer lets into the thread", async () => {
-    state.postedBy = ["claw_d"];
-    expect(await canReadConversation("thread_1", ["claw_d", "spaces_d"], "spaces_d")).toBe(false);
-    expect(state.accessChecks).toEqual([{ conversationId: "thread_1", userId: "spaces_d" }]);
-  });
-
-  it("grants a poster Spaces still lets in", async () => {
-    state.postedBy = ["claw_d"];
-    state.accessVerdict = "ok";
-    expect(await canReadConversation("thread_1", ["claw_d", "spaces_d"], "spaces_d")).toBe(true);
-  });
-
-  it("keeps direct chats and non-chat runs to the people who posted in them", async () => {
-    state.accessVerdict = "ok";
-    state.postedBy = ["claw_d"];
-    expect(await canReadConversation("chat-abc", ["claw_d"], "spaces_d")).toBe(true);
-    expect(await canReadConversation("chat-abc__branch__msg_1", ["claw_d"], "spaces_d")).toBe(true);
-    expect(await canReadConversation("app_9", ["claw_d"], "spaces_d")).toBe(true);
-    expect(await canReadConversation("chat-abc", ["claw_e"], "spaces_e")).toBe(false);
-    expect(await canReadConversation("scheduled_9", ["claw_e"], "spaces_e")).toBe(false);
-    expect(state.accessChecks).toEqual([]);
-  });
-
-  it("grants a non-poster Spaces says can access the thread, checked by base id and Spaces id", async () => {
-    state.accessVerdict = "ok";
-    expect(
-      await canReadConversation("thread_1__branch__msg_9", ["claw_d", "spaces_d"], "spaces_d"),
-    ).toBe(true);
-    expect(state.accessChecks).toEqual([{ conversationId: "thread_1", userId: "spaces_d" }]);
-  });
-
-  it("does not widen access on a denied or unknown verdict", async () => {
-    expect(await canReadConversation("thread_1", ["claw_d"], "spaces_d")).toBe(false);
-    state.accessVerdict = "unknown";
-    expect(await canReadConversation("thread_1", ["claw_d"], "spaces_d")).toBe(false);
-  });
-
-  it("never consults Spaces for direct chats or callers without a Spaces id", async () => {
-    state.accessVerdict = "ok";
-    expect(await canReadConversation("chat-abc", ["claw_d"], "spaces_d")).toBe(false);
-    expect(await canReadConversation("thread_1", ["claw_d"])).toBe(false);
-    expect(state.accessChecks).toEqual([]);
   });
 });

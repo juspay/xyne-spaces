@@ -5,7 +5,7 @@ jest.mock('@xyne/shared', () => ({ UserType: { USER: 'USER' } }));
 jest.mock('@/database/client', () => ({
   db: {
     user: { findMany: (a: unknown) => mockUserFindMany(a), findUnique: (a: unknown) => mockUserFindUnique(a) },
-    workspace: { findUnique: jest.fn(async () => ({ orgId: 'org1' })) },
+    workspace: { findUnique: jest.fn(async () => ({ orgId: 'org1', status: 'ACTIVE', organization: { name: 'Acme' } })) },
     userGroup: { findMany: (a: unknown) => mockGroupFindMany(a) },
   },
 }));
@@ -46,7 +46,7 @@ describe('claw-auth directory lookups', () => {
 
   it('one user: minimal profile fields, never secrets', async () => {
     mockUserFindUnique.mockResolvedValue({ id: 'u1', email: 'a@x.io', name: 'Ada', orgMemberId: 'm1', workspaceId: 'ws1', status: 'ACTIVE' });
-    expect(await directoryUser('u1')).toEqual({ id: 'u1', email: 'a@x.io', name: 'Ada', spacesOrgMemberId: 'm1', workspaceId: 'ws1', spacesOrgId: 'org1', status: 'ACTIVE' });
+    expect(await directoryUser('u1')).toEqual({ id: 'u1', email: 'a@x.io', name: 'Ada', spacesOrgMemberId: 'm1', workspaceId: 'ws1', spacesOrgId: 'org1', workspaceStatus: 'ACTIVE', spacesOrgName: 'Acme', status: 'ACTIVE' });
     expect(Object.keys((mockUserFindUnique.mock.calls[0]![0] as Args).select).sort()).toEqual(['email', 'id', 'name', 'orgMemberId', 'status', 'workspaceId']);
   });
 });

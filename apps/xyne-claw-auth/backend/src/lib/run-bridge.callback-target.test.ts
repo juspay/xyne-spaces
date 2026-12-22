@@ -25,6 +25,11 @@ vi.mock("./reveal-answer.js", () => ({ finishAnswer: async (_sid: unknown, body:
 // claw-auth's own result function (routes/webhook.ts handleRunResult), as the run calls it.
 const { results } = vi.hoisted(() => ({ results: [] as unknown[] }));
 vi.mock("../routes/webhook.js", () => ({ handleRunResult: vi.fn(async (body: unknown) => { results.push(body); }) }));
+// The run's principal, as its route's gate builds it (lib/run-callbacks.ts acts as it).
+vi.mock("../acl/identity.js", () => ({
+  runPrincipal: async (run: { sid: string; uid: string; aslug?: string }) =>
+    ({ kind: "run", userId: run.uid, ids: [run.uid], orgId: "org-1", sessionId: run.sid, agentSlug: run.aslug }),
+}));
 
 import { CONFIG } from "../config.js";
 import { mintSessionToken } from "./session-tokens.js";

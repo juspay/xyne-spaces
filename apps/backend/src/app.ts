@@ -34,7 +34,6 @@ import { initializeAutomations } from '@/automations';
 import { initializeBotRegistry } from '@/bots/registry';
 import { botCatalog } from '@/bots/unified/index.js';
 // Disabled (LLM)
-// import { modelSyncQueue } from '@/queues/modelSyncQueue';
 import { presenceCleanupQueue } from '@/queues/presenceCleanupQueue';
 import { microsoftCalendarSyncQueue } from '@/queues/microsoftCalendarSyncQueue';
 import { googleCalendarSyncQueue } from '@/queues/googleCalendarSyncQueue';
@@ -299,22 +298,8 @@ export class App {
     logger.info('Initializing bookmark reminder service...');
     await bookmarkReminderService.initialize();
 
-    // Ensure default model and tools exist
-    await configSyncService.ensureDefaultModelAndTools();
-
-    // Initialize and start model sync queue (Bull-based scheduling)
-    // Only run when LiteLLM is configured; otherwise there is nothing to sync
-    // and we must not fire requests to LiteLLM (e.g. local `pnpm run dev`).
-    // Disabled (LLM)
-    // if (config.litellm.apiKey && config.litellm.baseUrl) {
-    //   logger.info('Initializing model sync queue...');
-    //   await modelSyncQueue.initialize();
-    //   await modelSyncQueue.runInitialSync();
-    // } else {
-    //   logger.info(
-    //     'Skipping model sync queue: LITELLM_API_KEY / LITELLM_BASE_URL not configured',
-    //   );
-    // }
+    // Ensure default tools, groups and resources exist
+    await configSyncService.ensureDefaults();
 
     // Initialize calendar sync queues as PRODUCERS only. The calendar webhook
     // routes live here and must stay here (they are the publicly reachable

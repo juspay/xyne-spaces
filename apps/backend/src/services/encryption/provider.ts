@@ -121,11 +121,6 @@ const provider: EncryptionProvider = {
   //   return unsupported('decryptBatch');
   // },
 
-  async encryptResponse<T>(body: T, _caller: TransitCaller): Promise<TransitEncryptResult<T>> {
-    if (!config.enc.enableDbEncryption) return { body };
-    return unsupported('encryptResponse');
-  },
-
   async decryptRequest<T>(body: T, _caller: TransitCaller): Promise<T> {
     if (!config.enc.enableDbEncryption) return body;
     return unsupported('decryptRequest');

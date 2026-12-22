@@ -635,12 +635,6 @@ export interface EncryptionProvider {
   encryptBatch(items: EncryptBatchItem[]): Promise<string[]>;
   // Disabled 2026-12-17: the backend no longer decrypts (no callers; enc-rust's batch-decrypt route is disabled too).
   // decryptBatch(values: string[]): Promise<string[]>;
-  /**
-   * Transit-encrypt the configured plaintext fields of `body` for the client of `caller`.
-   * Without a key the body comes back as is when it has nothing to encrypt,
-   * else the service answers 400 `TRANSIT_KEY_REQUIRED`.
-   */
-  encryptResponse<T>(body: T, caller: TransitCaller): Promise<TransitEncryptResult<T>>;
   /** Decrypt the transit ciphertext in `body`, which the client of `caller` encrypted. */
   decryptRequest<T>(body: T, caller: TransitCaller): Promise<T>;
   initializeOrg(orgId: string): Promise<void>;
@@ -735,9 +729,10 @@ export interface EncryptionProvider {
    */
   notificationPreviewForLogin(workspaceAccessId: string, preview: string): Promise<string>;
   /**
-   * DEK-to-transit counterpart of encryptResponse: storage ciphertext (ENC:v1|<dekId>|…) in
-   * `body` comes back as transit ciphertext (ENC:v1|tk-…|…) for the client of `caller`;
-   * plaintext configured fields are transit-encrypted as encryptResponse does;
+   * Storage ciphertext (ENC:v1|<dekId>|…) in `body` comes back as transit ciphertext
+   * (ENC:v1|tk-…|…) for the client of `caller`, and plaintext configured fields are
+   * transit-encrypted; without a key the body comes back as is when it has nothing to encrypt,
+   * else the service answers 400 `TRANSIT_KEY_REQUIRED`;
    * the backend never sees the plaintext.
    */
   /** Re-encrypts `body`'s stored ciphertext to `caller`'s key; only `workspaceId`'s keys (the workspace the answer is for). */

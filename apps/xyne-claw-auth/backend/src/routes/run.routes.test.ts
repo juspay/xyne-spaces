@@ -9,7 +9,6 @@ const m = vi.hoisted(() => ({
   startRun: vi.fn(async () => undefined),
   finalize: vi.fn(async () => undefined),
   createMessage: vi.fn(async () => ({ id: "msg-1" })),
-  thread: vi.fn(async (): Promise<Array<{ userId: string }>> => []),
 }));
 
 vi.mock("../config.js", () => ({ CONFIG: {} }));
@@ -18,7 +17,7 @@ vi.mock("../db.js", () => ({ prisma: { user: { findUnique: m.findUser } } }));
 vi.mock("../redis.js", () => ({ redisService: {} }));
 vi.mock("../repositories/index.js", () => ({
   agentRunRepository: { findBySessionId: m.findRun, start: m.startRun, finalize: m.finalize },
-  chatMessageRepository: { create: m.createMessage, latestMessageId: vi.fn(async () => null), findByConversationAndAgent: m.thread },
+  chatMessageRepository: { create: m.createMessage, latestMessageId: vi.fn(async () => null) },
   chatAttachmentRepository: { linkToMessage: vi.fn() },
   agentRepository: {},
 }));
@@ -133,9 +132,8 @@ describe("POST /internal/delegated-run/start", () => {
     expect(m.startRun).not.toHaveBeenCalled();
   });
 
-  it("refuses another user's thread, or one that isn't a delegation thread", async () => {
-    m.thread.mockResolvedValueOnce([{ userId: "u1" }, { userId: "victim" }]);
-    expect((await call(internalRunRouter, "/delegated-run/start", { body, session })).status).toBe(404);
+  // Another person's thread is refused by the route's guard (run.acl.test.ts).
+  it("refuses a thread that isn't a delegation thread", async () => {
     expect((await call(internalRunRouter, "/delegated-run/start", { body: { ...body, conversationId: "victims-conv" }, session })).status).toBe(400);
     expect(m.createMessage).not.toHaveBeenCalled();
   });
