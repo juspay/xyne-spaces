@@ -5728,6 +5728,8 @@ model BrainPage {
   sourceIds   String[]
   /// An event's participants (slugs, or plain names until their page exists): whose person pages it changes.
   participants String[]
+  /// The same names as searched: lower case, letters and digits only (a task's: who does it, who it is for).
+  participantKeys String[] @default([])
   /// Sealed (workspace ciphertext, never read here): the page's title and one-liner, a task's text.
   title       String?
   oneLiner    String?
@@ -5754,6 +5756,12 @@ model BrainPage {
   @@unique([ownerUserId, slug])
   @@index([ownerUserId, fileId])
   @@index([ownerUserId, partOf])
+  @@index([ownerUserId, type, date(sort: Desc)])
+  @@index([pageId])
+  @@index([affects], type: Gin)
+  @@index([causedBy], type: Gin)
+  @@index([supersedes], type: Gin)
+  @@index([participantKeys], type: Gin)
   @@map("brain_pages")
   @@schema("non_zero")
 }

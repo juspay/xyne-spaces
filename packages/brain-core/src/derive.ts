@@ -45,6 +45,8 @@ function eventLine(e: Page): string {
 const LOGBOOK_LIMIT = 50;
 const LIST_LIMIT = 30;
 const PERSON_TASK_LIMIT = 25;
+/** Rows of a Tracks or task table, and Parts. */
+const TABLE_LIMIT = 50;
 
 /** Every thing below `root` in the partOf tree (cycle-safe). */
 export function descendants(root: string, pages: Map<string, Page>): Page[] {
@@ -66,9 +68,11 @@ export function descendants(root: string, pages: Map<string, Page>): Page[] {
   return out;
 }
 
-function capped(lines: string[], limit: number, noun: string, oldest?: string): string[] {
+/** The first `limit` lines, and how many more there are (`cut`: at least that many, the caller read no further). */
+function capped(lines: string[], limit: number, noun: string, oldest?: string, cut = false): string[] {
   if (lines.length <= limit) return lines;
   const rest = lines.length - limit;
+  if (cut) return [...lines.slice(0, limit), `- … ${Math.floor(rest / 100) * 100}+ older ${noun} — search the brain by date to see them`];
   return [...lines.slice(0, limit), `- … ${rest} older ${noun}${oldest ? ` (back to ${oldest})` : ""} — search the brain by date to see them`];
 }
 
@@ -83,6 +87,14 @@ export interface DeriveContext {
   owner?: BrainOwner | undefined;
   /** The brain's tasks, for the Open work and "Open between you" tables and closed-task Timeline lines. */
   tasks?: Task[] | undefined;
+  /** `pages` has only the newest events about this page: older ones exist. */
+  cut?: boolean | undefined;
+}
+
+/** The first TABLE_LIMIT rows, then a line saying how many were left out. */
+function table(rows: string[], noun: string): string[] {
+  const rest = rows.length - TABLE_LIMIT;
+  return rest > 0 ? [...rows.slice(0, TABLE_LIMIT), "", `… ${rest} more ${noun}`] : rows;
 }
 
 /** An open task with no history line for this many days leaves Open work for the "status unknown" list. */
@@ -114,7 +126,7 @@ function openTaskSections(title: string, tasks: Task[], asOf: string): string[] 
       "",
       "| task | owner | for | state | since | due | from |",
       "|---|---|---|---|---|---|---|",
-      ...rows.map((task) => taskRow(task, asOf)),
+      ...table(rows.map((task) => taskRow(task, asOf)), "open tasks"),
       "",
     );
   }
@@ -125,9 +137,12 @@ function openTaskSections(title: string, tasks: Task[], asOf: string): string[] 
       "",
       "| task | owner | for | last mentioned | due | from |",
       "|---|---|---|---|---|---|",
-      ...rows.map(
-        (task) =>
-          `| ${cell(task.task)} | ${cell(task.owner || "unassigned")} | ${cell(task.for || "")} | ${task.updatedAt} | ${task.due || ""} | ${task.history[0]?.sourceId ?? task.createdFrom} |`,
+      ...table(
+        rows.map(
+          (task) =>
+            `| ${cell(task.task)} | ${cell(task.owner || "unassigned")} | ${cell(task.for || "")} | ${task.updatedAt} | ${task.due || ""} | ${task.history[0]?.sourceId ?? task.createdFrom} |`,
+        ),
+        "tasks",
       ),
       "",
     );
@@ -189,7 +204,10 @@ function isAmong(participant: string, names: Set<string>): boolean {
   return Boolean(participant) && (names.has(participant) || names.has(normalizeName(participant)));
 }
 
-/** The generated sections for one page, or "" when it has none. `pages` is the whole brain, by slug. */
+/**
+ * The generated sections for one page, or "" when it has none. `pages`: the brain's pages by slug, at
+ * least every one that bears on this page (backend services/brain/brainRelated.ts reads just those).
+ */
 export function generatedFor(page: Page, pages: Map<string, Page>, asOf = today(), ctx: DeriveContext = {}): string {
   const events = [...pages.values()].filter((p) => p.type === "event");
   const out: string[] = [];
@@ -198,9 +216,11 @@ export function generatedFor(page: Page, pages: Map<string, Page>, asOf = today(
     const children = [...pages.values()]
       .filter((p) => p.type === "thing" && p.partOf === page.slug && p.kind !== "ticket" && p.kind !== "document")
       .sort((a, b) => a.slug.localeCompare(b.slug));
+    // The ones worked on last, when there are too many to list.
+    const shown = new Set([...children].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.slug.localeCompare(b.slug)).slice(0, TABLE_LIMIT));
     if (children.length) {
       out.push(`## Tracks — as of ${asOf}`, "", "| track | state | since | owner | last update |", "|---|---|---|---|---|");
-      for (const t of children) {
+      for (const t of children.filter((child) => shown.has(child))) {
         const subtree = new Set([t.slug, ...descendants(t.slug, pages).map((d) => d.slug)]);
         const last = eventsAffecting(events, subtree)[0];
         if (t.kind === "product" || t.kind === "project") {
@@ -214,11 +234,12 @@ export function generatedFor(page: Page, pages: Map<string, Page>, asOf = today(
         const lastText = last ? `${last.date} — ${cell(last.title)}` : "";
         out.push(`| ${cellLink(t)} | ${state}${stale} | ${since} | ${owner} | ${lastText} |`);
       }
+      if (children.length > TABLE_LIMIT) out.push("", `… ${children.length - TABLE_LIMIT} more tracks, not updated as recently`);
       out.push("");
     }
     const slugs = new Set([page.slug, ...descendants(page.slug, pages).map((d) => d.slug)]);
     const log = eventsAffecting(events, slugs);
-    if (log.length) out.push("## Logbook", "", ...capped(log.map(eventLine), LOGBOOK_LIMIT, "events", log.at(-1)?.date), "");
+    if (log.length) out.push("## Logbook", "", ...capped(log.map(eventLine), LOGBOOK_LIMIT, "events", log.at(-1)?.date, ctx.cut), "");
   } else if (page.type === "thing" && page.kind === "person") {
     // People are plain names in events until their page exists; match on name and aliases too.
     const names = namesOf(page.title, page.aliases, page.slug);
@@ -249,13 +270,13 @@ export function generatedFor(page: Page, pages: Map<string, Page>, asOf = today(
       .filter((e) => !listed.has(e.slug))
       .filter((e) => e.participants.some((x) => isAmong(x, names)) || e.affects.includes(page.slug))
       .sort((a, b) => b.date.localeCompare(a.date) || b.slug.localeCompare(a.slug));
-    if (theirs.length) out.push("## Involved in", "", ...capped(theirs.map(eventLine), LOGBOOK_LIMIT, "events", theirs.at(-1)?.date), "");
+    if (theirs.length) out.push("## Involved in", "", ...capped(theirs.map(eventLine), LOGBOOK_LIMIT, "events", theirs.at(-1)?.date, ctx.cut), "");
   } else if (page.type === "thing") {
     // Parts: components (and other things) that set partOf to this page, so a split-off part is always reachable.
     const parts = [...pages.values()]
       .filter((p) => p.type === "thing" && p.partOf === page.slug && !PARTS_EXCLUDED_KINDS.has(p.kind))
       .sort((a, b) => a.slug.localeCompare(b.slug));
-    if (parts.length) out.push("## Parts", "", ...parts.map((p) => `- ${link(p)}${p.oneLiner ? ` — ${p.oneLiner}` : ""}`), "");
+    if (parts.length) out.push("## Parts", "", ...table(parts.map((p) => `- ${link(p)}${p.oneLiner ? ` — ${p.oneLiner}` : ""}`), "parts"), "");
 
     // Open work: the open tasks of this thing (never on products and projects, whose tracks have them).
     const tasks = (ctx.tasks ?? []).filter((task) => task.track === page.slug);
@@ -267,7 +288,7 @@ export function generatedFor(page: Page, pages: Map<string, Page>, asOf = today(
       ...tasks.filter((task) => !OPEN_TASK_STATES.has(task.state)).map((task) => ({ date: task.updatedAt, line: closedTaskLine(task) })),
     ].sort((a, b) => b.date.localeCompare(a.date) || a.line.localeCompare(b.line));
     if (timeline.length) {
-      out.push("## Timeline", "", ...capped(timeline.map((item) => item.line), LOGBOOK_LIMIT, "events", timeline.at(-1)?.date), "");
+      out.push("## Timeline", "", ...capped(timeline.map((item) => item.line), LOGBOOK_LIMIT, "events", timeline.at(-1)?.date, ctx.cut), "");
     }
     const tickets = [...pages.values()]
       .filter((p) => p.type === "thing" && p.kind === "ticket" && p.partOf === page.slug)
@@ -278,7 +299,7 @@ export function generatedFor(page: Page, pages: Map<string, Page>, asOf = today(
   } else {
     // Every list has a full order (date, then slug), so the same pages always give the same block.
     const ledTo = events.filter((e) => e.causedBy.includes(page.slug)).sort((a, b) => a.date.localeCompare(b.date) || a.slug.localeCompare(b.slug));
-    if (ledTo.length) out.push("## Led to", "", ...ledTo.map(eventLine), "");
+    if (ledTo.length) out.push("## Led to", "", ...table(ledTo.map(eventLine), "events"), "");
     const replacedBy = events.filter((e) => e.supersedes.includes(page.slug)).sort((a, b) => a.date.localeCompare(b.date) || a.slug.localeCompare(b.slug));
     if (replacedBy.length) out.push("## Superseded by", "", ...replacedBy.map(eventLine), "");
   }

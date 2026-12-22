@@ -83,3 +83,17 @@ test("person pages: notes round-trip, are kept with the prose, and pass the page
   assert.equal(back.notes.length, 2);
   assert.match(back.prose, /works on releases/);
 });
+
+test("long lists: 50 rows and how many more; at least that many when older events were not read", () => {
+  const page = (slug, more = {}) => ({ slug, title: slug, type: "thing", kind: "track", aliases: [], oneLiner: "", identifiers: [], status: "", updatedAt: "", partOf: "", owner: "", url: "", date: "", affects: [], participants: [], causedBy: [], supersedes: [], state: "", body: "", prose: "", links: {}, footnotes: {}, sourceIds: [], path: "", contentHash: "", ...more });
+  const day = (i) => `2026-0${1 + (i % 9)}-${String(1 + (i % 28)).padStart(2, "0")}`;
+  const events = Array.from({ length: 230 }, (_, i) => page(`e-${i}`, { type: "event", kind: "decision", date: day(i), affects: ["track-1"] }));
+  const tracks = Array.from({ length: 60 }, (_, i) => page(`track-${i}`, { partOf: "prod", updatedAt: day(i) }));
+  const product = page("prod", { kind: "product" });
+  const pages = new Map([product, ...tracks, ...events].map((p) => [p.slug, p]));
+  assert.match(generatedFor(pages.get("track-1"), pages, "2026-12-16"), /… 180 older events \(back to 2026-01-/);
+  assert.match(generatedFor(pages.get("track-1"), pages, "2026-12-16", { cut: true }), /… 100\+ older events —/);
+  const out = generatedFor(product, pages, "2026-12-16");
+  assert.equal(out.match(/^\| \[\[track-/gm).length, 50);
+  assert.match(out, /… 10 more tracks/);
+});

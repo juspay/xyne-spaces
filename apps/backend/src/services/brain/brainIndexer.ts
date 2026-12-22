@@ -48,6 +48,7 @@ import { brainLocationOf, type BrainLocation } from './brainCollection';
 import { sealedExtract } from './brainExtractGuard';
 import { addInboxItem, removeFileFromInbox } from './brainInbox';
 import { savePageRow, saveTaskRow } from './brainPageRow';
+import { findSources } from './brainSourceLookup';
 
 const PAGE_SCHEMA = 'brain_page';
 const SOURCE_SCHEMA = 'brain_source';
@@ -268,24 +269,14 @@ function occurredAtOf(item: Item): number {
   return dayMs(item.createdAt.toISOString().slice(0, 10));
 }
 
-/** sourceId → its folder chain, for every version of every source file in the brain. */
-async function sourceFolderMap(rootId: string): Promise<Map<string, string[]>> {
-  const { chain } = await brainFolders(rootId);
-  const items = await db.collectionItem.findMany({
-    where: { rootCollectionId: rootId, deletedAt: null },
-    select: { fileId: true, versionNumber: true, collectionId: true },
-  });
-  const sourceFolders = await db.collection.findMany({
-    where: { rootCollectionId: rootId, scopeType: 'BRAIN_SOURCES', deletedAt: null },
-    select: { id: true },
-  });
-  const sourceFolderIds = new Set(sourceFolders.map((folder) => folder.id));
-  const out = new Map<string, string[]>();
-  for (const it of items) {
-    if (!sourceFolderIds.has(it.collectionId)) continue;
-    out.set(sourceIdOf(it.fileId, it.versionNumber), chain(it.collectionId));
-  }
-  return out;
+/** sourceId → its folder chain, for those of `sourceIds` that are files of the brain. */
+async function sourceFoldersOf(rootId: string, sourceIds: Iterable<string>): Promise<Map<string, string[]>> {
+  const [{ chain }, folders] = await Promise.all([
+    brainFolders(rootId),
+    db.collection.findMany({ where: { rootCollectionId: rootId, scopeType: 'BRAIN_SOURCES', deletedAt: null }, select: { id: true } }),
+  ]);
+  const found = await findSources(rootId, folders.map((folder) => folder.id), sourceIds);
+  return new Map([...found].map(([sourceId, folderId]) => [sourceId, chain(folderId)]));
 }
 
 // ─── pages ────────────────────────────────────────────────────────────────
@@ -371,8 +362,11 @@ async function indexPage(ctx: BrainCtx, item: Item): Promise<void> {
     oneLiner: single(sealed.oneLiner),
   });
 
-  const known = await db.brainPage.findMany({ where: { ownerUserId: ctx.ownerId }, select: { slug: true } });
-  const sources = await sourceFolderMap(ctx.loc.root.id);
+  // Only what this page names: which of its people have a page, and which of its sources still exist.
+  const [known, sources] = await Promise.all([
+    db.brainPage.findMany({ where: { ownerUserId: ctx.ownerId, slug: { in: plain.participants } }, select: { slug: true } }),
+    sourceFoldersOf(ctx.loc.root.id, plain.footnotes.map((footnote) => footnote.sourceId)),
+  ]);
   await put(PAGE_SCHEMA, ctx, pageId, pageFields(ctx, plain, sealed, sources, new Set(known.map((k) => k.slug))));
 }
 

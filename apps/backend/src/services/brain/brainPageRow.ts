@@ -6,6 +6,7 @@
 import { pageDocId, type BrainPageFields, type BrainTaskFields } from '@xyne/brain-core';
 import type { UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
+import { nameKeys } from './brainRelated';
 
 export async function savePageRow(args: {
   ownerId: string;
@@ -34,6 +35,7 @@ export async function savePageRow(args: {
     links: fields.links,
     sourceIds: fields.sourceIds,
     participants: fields.participants,
+    participantKeys: nameKeys(fields.participants),
     title: args.title,
     oneLiner: args.oneLiner,
     state: fields.state || null,
@@ -74,6 +76,7 @@ export async function saveTaskRow(args: {
     links: [],
     sourceIds: fields.sourceIds,
     participants: [fields.owner, fields.for].filter(Boolean),
+    participantKeys: nameKeys([fields.owner, fields.for]),
     taskText: args.taskText,
     state: fields.state || null,
     owner: fields.owner || null,

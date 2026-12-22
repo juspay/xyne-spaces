@@ -3432,6 +3432,7 @@ export const brainPageTable = table("brain_pages")
     links: json<string[]>(),
     sourceIds: json<string[]>(),
     participants: json<string[]>(),
+    participantKeys: json<string[]>(),
     title: string().optional(),
     oneLiner: string().optional(),
     taskText: string().optional(),

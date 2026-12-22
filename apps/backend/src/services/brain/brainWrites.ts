@@ -27,7 +27,6 @@ import { storeSealedTextFile } from '@/services/encryption/sealedFile';
 import { SubApp } from '@/vespa/src/types';
 import { logger } from '@/utils/logger';
 import { ensureBrainCollection } from '@/bypassAcl/brainServices';
-import type { BrainFolders } from './brainCollection';
 import { claimPending, countNotYetBuilt, finishItem, finishRun, notifyInboxChanged } from './brainInbox';
 import {
   claimTimeOf,
@@ -40,6 +39,7 @@ import {
 } from './brainBuildLock';
 import { readLastRun, recordRunPage, saveLastRun } from './brainCardStatus';
 import { savePageRow, saveTaskRow } from './brainPageRow';
+import { findSources } from './brainSourceLookup';
 
 export class BrainWriteError extends Error {
   constructor(readonly status: number, message: string) {
@@ -450,55 +450,47 @@ export async function checkBrainPages(
   await noteActivity(userId, workspaceId, 'checking links');
   const brain = await ensureBrainCollection(userId, workspaceId);
 
-  // 1. Every page of the brain, as its row has it.
-  const rows = await db.brainPage.findMany({
-    // Pages only: tasks share brain_pages but don't link to anything.
-    where: { ownerUserId: userId, workspaceId, type: { in: ['thing', 'event'] } },
-    select: {
-      slug: true,
-      type: true,
-      partOf: true,
-      affects: true,
-      causedBy: true,
-      supersedes: true,
-      links: true,
-      sourceIds: true,
-    },
-  });
+  // A Brain can hold lakhs of pages: they are read a batch at a time, each with only what it points at.
+  const mine = { ownerUserId: userId, workspaceId };
+  const sourceFolders = Object.entries(brain.byPath)
+    .filter(([path]) => path === 'sources' || path.startsWith('sources/'))
+    .map(([, id]) => id);
+  const problems: PageGraphProblems[] = [];
+  let checked = 0;
+  let after = '';
+  for (;;) {
+    // 1. The next pages to check. Tasks share brain_pages but don't link to anything.
+    const batch: GraphRow[] = await db.brainPage.findMany({
+      where: { ...mine, type: { in: ['thing', 'event'] }, slug: { gt: after, ...(onlySlugs ? { in: onlySlugs } : {}) } },
+      select: GRAPH_FIELDS,
+      orderBy: { slug: 'asc' },
+      take: CHECK_BATCH,
+    });
+    if (batch.length === 0) break;
+    after = batch[batch.length - 1]!.slug;
+    checked += batch.length;
 
-  // 2. Every source in the brain.
-  const sourceIds = await sourceIdsOf(brain);
+    // 2. The pages they point at, and those above them (a partOf loop), and the sources they cite.
+    const pages = new Map(batch.map((row) => [row.slug, row]));
+    let wanted = batch.flatMap((row) => [...row.links, ...row.affects, ...row.causedBy, ...row.supersedes, ...(row.partOf ? [row.partOf] : [])]);
+    while ((wanted = [...new Set(wanted)].filter((slug) => !pages.has(slug))).length > 0) {
+      const found: GraphRow[] = await db.brainPage.findMany({ where: { ...mine, type: { in: ['thing', 'event'] }, slug: { in: wanted } }, select: GRAPH_FIELDS });
+      if (found.length === 0) break;
+      for (const row of found) pages.set(row.slug, row);
+      wanted = found.flatMap((row) => (row.partOf ? [row.partOf] : []));
+    }
+    const sources = await findSources(brain.root.id, sourceFolders, batch.flatMap((row) => row.sourceIds));
 
-  // 3. Check.
-  const pages = rows.map((row) => ({
-    slug: row.slug,
-    type: row.type,
-    partOf: row.partOf,
-    affects: row.affects ?? [],
-    causedBy: row.causedBy ?? [],
-    supersedes: row.supersedes ?? [],
-    links: row.links ?? [],
-    sourceIds: row.sourceIds ?? [],
-  }));
-  const problems = checkPageGraph(pages, sourceIds, onlySlugs);
+    // 3. Check.
+    problems.push(...checkPageGraph([...pages.values()], new Set(sources.keys()), batch.map((row) => row.slug)));
+    if (batch.length < CHECK_BATCH) break;
+  }
 
-  logger.info('[brain] pages checked', { userId, pages: rows.length, withProblems: problems.length });
+  logger.info('[brain] pages checked', { userId, pages: checked, withProblems: problems.length });
   return { problems };
 }
 
-/** The id of every source in the brain: each version of each file in the sources folders. */
-async function sourceIdsOf(brain: BrainFolders): Promise<Set<string>> {
-  const sourceFolderIds: string[] = [];
-  for (const [path, folderId] of Object.entries(brain.byPath)) {
-    if (path === 'sources' || path.startsWith('sources/')) sourceFolderIds.push(folderId);
-  }
-
-  const sourceFiles = await db.collectionItem.findMany({
-    where: { rootCollectionId: brain.root.id, collectionId: { in: sourceFolderIds }, deletedAt: null },
-    select: { fileId: true, versionNumber: true },
-  });
-
-  const ids = new Set<string>();
-  for (const file of sourceFiles) ids.add(sourceIdOf(file.fileId, file.versionNumber));
-  return ids;
-}
+/** What the link check reads of a page. */
+const GRAPH_FIELDS = { slug: true, type: true, partOf: true, affects: true, causedBy: true, supersedes: true, links: true, sourceIds: true } as const;
+type GraphRow = { slug: string; type: string; partOf: string | null; affects: string[]; causedBy: string[]; supersedes: string[]; links: string[]; sourceIds: string[] };
+const CHECK_BATCH = 500;
