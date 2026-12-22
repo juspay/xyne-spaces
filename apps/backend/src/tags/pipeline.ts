@@ -339,9 +339,8 @@ export class TagGenerationPipeline extends EventEmitter {
       throw new Error(`[TAG][PIPELINE] No context builder registered for sourceType "${sourceType}"`);
     }
 
-    // A desk email's workspace and config key are those of its email row; the job's copies are used for other sources.
-    const { workspaceId, configKey } =
-      sourceType === DESK_EMAIL_SOURCE_TYPE ? await deskEmailTagSource(sourceId) : job.data;
+    // The workspace and config key are those of the email row the job points at.
+    const { workspaceId, configKey } = await deskEmailTagSource(sourceId);
 
     // The config is read from the database on every job: one indexed read next to the generation it configures.
     let configShape: TagsConfigShape | null = null;
