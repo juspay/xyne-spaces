@@ -523,13 +523,6 @@ export async function persistRunStart(prepared: PreparedRun, rowSessionId?: stri
     agentRunRepository
       .start(runRow(prepared, sessionId))
       .catch((e) => log.warn("[run] AgentRun.start failed:", e instanceof Error ? e.message : e));
-    redisService
-      .getConnection()
-      .publish(
-        "cc:events",
-        JSON.stringify({ type: "agent_start", sessionId, agentSlug: agentSlug || "assistant" }),
-      )
-      .catch(() => {});
   }
 }
 
@@ -540,13 +533,6 @@ async function persistDetachedRunStart(prepared: PreparedRun): Promise<void> {
   await agentRunRepository
     .start(runRow(prepared, prepared.sessionId))
     .catch((e) => log.warn("[run] AgentRun.start failed (detached):", e instanceof Error ? e.message : e));
-  redisService
-    .getConnection()
-    .publish(
-      "cc:events",
-      JSON.stringify({ type: "agent_start", sessionId: prepared.sessionId, agentSlug: prepared.agentSlug || "assistant" }),
-    )
-    .catch(() => {});
 }
 
 export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult> {

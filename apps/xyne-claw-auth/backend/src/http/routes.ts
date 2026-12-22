@@ -105,7 +105,7 @@ import { memoryInternalRouter, memoryRouter, twinMemoryOnly } from "../routes/me
 import { agentIndexRouter } from "../routes/agent-index.js";
 import { toolIndexRouter } from "../routes/tool-index.js";
 import { digitalTwinRouter } from "../routes/digital-twin.js";
-import { controlCenterRouter } from "../routes/control-center.js";
+import { twinReplyMetricsRouter } from "../routes/control-center-twin-metrics.js";
 // import { evalsRouter } from "../routes/evals/index.js"; // disabled below: not org-scoped
 import { searchEvalsRouter } from "../routes/search-evals/index.js";
 // import { entityExtractionRouter } from "../routes/entity-extraction.js"; // disabled below: not org-scoped
@@ -373,7 +373,7 @@ function mountWorkspace(app: Express): void {
   app.use(`${BASE}/agent-index`, requireAuth, agentIndexRouter);
   app.use(`${BASE}/tool-index`, requireAuth, toolIndexRouter);
   app.use(`${BASE}/digital-twin`, requireUserAuth, digitalTwinRouter);
-  app.use(`${BASE}/control-center`, requireAuth, controlCenterRouter);
+  app.use(`${BASE}/control-center`, requireAuth, twinReplyMetricsRouter);
   app.use(`${BASE}/research-agent`, requireAuth, researchAgentRouter);
   // Disabled: not org-scoped (eval folders, conversations and judges have no org column, shared by every org). Re-enable per org or for platform operators.
   // app.use(`${BASE}/evals`, requireAuth, requireOrgAdmin, evalsRouter);

@@ -12,7 +12,7 @@
  *   - channelId + conversationId → xyne-spaces in new tab
  *   - triggerSource "scheduled"   → /v3/workflows
  *   - triggerSource "chat"        → /v3/chat?agent=…
- *   - else                        → /v3/control-center
+ *   - else                        → /v3/runs
  */
 
 import { useCallback, useMemo, useState } from "react";
