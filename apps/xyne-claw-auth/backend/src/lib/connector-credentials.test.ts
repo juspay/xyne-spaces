@@ -54,6 +54,14 @@ describe("connector credentials", () => {
     expect(plane.obtain.mock.calls[0]![2]).toMatchObject({ required: [], check: undefined });
   });
 
+  it("connects Spaces with nothing typed, though its definition has fields", async () => {
+    const { xyneSpacesAdapter } = await import("xyne-claw-shared/mcp/connectors/adapters/xyne-spaces");
+    definitions.resolve.mockResolvedValue(xyneSpacesAdapter);
+    await save({ server: { type: "xyne-spaces", name: "Xyne Spaces" }, box: undefined });
+    expect(plane.obtain.mock.calls[0]![2]).toMatchObject({ box: undefined, required: [], check: undefined });
+    expect(() => xyneSpacesAdapter.buildCommand({})).not.toThrow();
+  });
+
   it("passes on a refusal's reason, and hides a failure's", async () => {
     plane.obtain.mockRejectedValue(new DataPlaneError(403, "x", "no-passkey"));
     await expect(save()).rejects.toMatchObject({ status: 403, message: "no-passkey" });

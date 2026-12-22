@@ -19,6 +19,7 @@
  * name that target. What the runtime gets in place of a key: data-plane-credentials.ts.
  */
 
+import { isAgentRunUser } from "./agent-owned-run.js";
 import { internalFetch } from "./safe-fetch.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -631,8 +632,9 @@ export interface ConnectionActor {
   agentId?: string | undefined;
 }
 
-/** The person acting (the scope token's owner): their org and id. */
-export async function connectionActor(userId: string): Promise<ConnectionActor> {
+/** Who is acting (the scope token's owner): the person's org and id, or `agentOrgId` for a run the agent owns. */
+export async function connectionActor(userId: string, agentOrgId?: string): Promise<ConnectionActor> {
+  if (isAgentRunUser(userId) && agentOrgId) return { orgId: agentOrgId, userId };
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } });
   if (!user?.orgId) throw new Error(`no org for user ${userId}`);
   return { orgId: user.orgId, userId };

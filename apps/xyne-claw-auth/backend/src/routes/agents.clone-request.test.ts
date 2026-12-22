@@ -37,7 +37,7 @@ for (const path of [
   "../lib/admin-org-scope.js", "../lib/agent-config-validation.js", "../lib/agent-draft-card.js", "../lib/agent-grants.js",
   "../lib/agent-run-health.js", "../lib/audit.js", "../lib/claude-creds.js", "../lib/claude-models-credential.js", "../lib/codex-creds.js",
   "../lib/data-plane.js", "../lib/http.js", "../lib/llm-endpoints.js", "../lib/local-harness.js", "../lib/mcp-connection-relay.js",
-  "../lib/mcp-credential-vault.js", "../lib/mcp-credential-verify.js", "../lib/model-credential-flows.js", "../lib/model-settings-audit.js",
+  "../lib/mcp-credential-vault.js", "../lib/model-credential-flows.js", "../lib/model-settings-audit.js",
   "../lib/new-agent-tool-defaults.js", "../lib/org-scoped-slugs.js", "../lib/provider-credential-scope.js", "../lib/provider-credential-verify.js",
   "../lib/safe-fetch.js", "../lib/service-assertion.js", "../lib/spaces-agent-client.js", "../lib/spaces-api.js", "../lib/spaces-bot.js",
   "../lib/spaces-db.js", "../lib/spaces-kb.js", "../lib/subagent-resolver.js", "../lib/users-jit.js", "../logger.js",

@@ -525,7 +525,6 @@ BullMQ workers in front of `xyne-claw`. Everything it serves lives under `/claw`
 **Secrets.** `xyne-claw-auth-secrets`. Required: `DATABASE_URL` (the `claw_auth` database),
 `ENCRYPTION_KEY` (32 bytes as 64 hex characters or the process refuses to boot),
 `CLAW_SERVICE_PRIVATE_KEY`, `SPACES_DELEGATION_PUBLIC_KEYS`, `CLAW_RUNTIME_PUBLIC_KEYS`. Optional: `REDIS_PASSWORD`,
-`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`,
 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`.
 
 **Environment.**

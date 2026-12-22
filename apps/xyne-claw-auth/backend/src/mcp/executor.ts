@@ -15,8 +15,8 @@ import type { McpCallResult, McpToolInfo } from "./types.js";
 const log = createLogger("mcp-executor");
 
 export interface McpExecutor {
-  /** The server's tools, for `userId`. */
-  listTools(userId: string, dispatch: DispatchRequest): Promise<McpToolInfo[]>;
+  /** The server's tools, for `userId` (`agentOrgId`: the agent's org, for a run it owns). */
+  listTools(userId: string, dispatch: DispatchRequest, agentOrgId?: string): Promise<McpToolInfo[]>;
   /** One tool call for `userId`; throws ToolResultError when the tool failed it. */
   callTool(userId: string, dispatch: DispatchRequest): Promise<McpCallResult>;
   /** Best effort. */
@@ -36,7 +36,7 @@ export function mcpServiceConfigured(): boolean {
 }
 
 const executor: McpExecutor = {
-  listTools: async (userId, dispatch) => (await dispatchIssued(await connectionActor(userId), { ...dispatch, action: "list" }, ToolList)).tools,
+  listTools: async (userId, dispatch, agentOrgId) => (await dispatchIssued(await connectionActor(userId, agentOrgId), { ...dispatch, action: "list" }, ToolList)).tools,
   callTool: async (userId, dispatch) => {
     const { isError, ...result } = await dispatchIssued(await connectionActor(userId), { ...dispatch, action: "call" }, CallResult);
     if (isError) throw new ToolResultError(result.content || `${dispatch.tool} failed`);

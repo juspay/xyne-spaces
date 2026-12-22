@@ -259,12 +259,12 @@ forward `routes/attachments.ts` uses.
 | MCP service | `XYNE_CLAW_AUTH_URL` | new here | claw-auth's internal URL, for the host relay (default `http://localhost:3003`) |
 | MCP service | `PUBLIC_SPACES_URL` | newly needed | the public Spaces URL for links in tool output; without it links fall back to the internal `SPACES_BACKEND_URL` |
 | MCP service | `SPACES_BACKEND_URL` | now required | the only Spaces origin the tools call; a dispatch can't choose another |
-| MCP service | `CLAW_DATA_PLANE_PUBLIC_KEYS`, `CLAW_SERVICE_PUBLIC_KEYS` | unchanged | verify the data plane, its only caller |
+| MCP service | `CLAW_DATA_PLANE_PUBLIC_KEYS` | unchanged | verifies the data plane, its only caller |
 | MCP service | `VESPA_QUERY_ENDPOINT` | optional | only the benchmark lane's `onyx-bench-search`; the Vespa tools need no Vespa settings |
 | MCP service | `BRAIN_SEARCH` | new, optional | lists the `spaces-brain-*` tools; set it the same on claw-auth (the tool catalog) |
 | backend | `ENABLE_BRAIN_SEARCH` | new, optional | serves `/api/vespaSearch/claw/brain/*` (404 when off); needs the gateway's brain embed route (EMBED_ROUTES) and a gateway that honours `X-Vespa-Summaries` |
 | MCP service | `CLAW_SPACES_TRANSIT_VERSION` | no longer read | the lane now comes in the call record |
-| claw-auth | `CLAW_DATA_PLANE_URL`, `CLAW_ENCRYPTION_URL` | unchanged, now required for Spaces | listing and approved writes go to `/v1/mcp/execute` |
+| claw-auth | `CLAW_DATA_PLANE_URL`, `CLAW_ENCRYPTION_URL` | unchanged, now required for Spaces | listing goes to `/v1/mcp/issued`, approved writes to `/v1/mcp/execute` |
 | claw-auth | `CLAW_SPACES_TRANSIT_VERSION` | no longer read | keep it set until the cleanup, for a rolled-back claw-auth |
 | data plane | `CLAW_MCP_URL` and the Spaces transit key settings | unchanged | the loop uses the existing dispatch path and keys |
 
@@ -295,7 +295,6 @@ sends to claw-auth, and claw-auth's `CLAW_SPACES_TRANSIT_VERSION`.
 | `Spaces tool made no progress` | data plane | A `needs` reply asked for nothing new |
 | `Spaces data left encrypted` | data plane | A result still held a token, so it is not sent on |
 | `Spaces replay diverged after a write.` | MCP service | A replay issued a different body request than the one recorded |
-| `Spaces tools run only for the data plane` (403) | MCP service | claw-auth tried to call a Spaces tool directly |
 | `Invalid Spaces host token` (403) | claw-auth relay | A relay call without a valid, unexpired token for that op |
 
 ## Code map

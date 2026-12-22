@@ -120,7 +120,7 @@ function logStderr(stream: Stream | null, key: string): void {
  */
 const sessions = new Map<string, PoolSession>();
 // Starts in progress, by slot, with the fingerprint they started with.
-const inflight = new Map<string, { fingerprint: string; start: Promise<PoolSession> }>();
+const inflight = new Map<string, { key: string; fingerprint: string; start: Promise<PoolSession> }>();
 
 const slotOf = (owner: string, key: string) => `${owner}\n${key}`;
 
@@ -259,7 +259,7 @@ async function getSession(target: SessionTarget, owner: string): Promise<PoolSes
     if (existing) await closeSession(slot, existing, "credentials changed");
     return startSession(target, owner, launch);
   })().finally(() => inflight.delete(slot));
-  inflight.set(slot, { fingerprint: target.fingerprint, start });
+  inflight.set(slot, { key: target.key, fingerprint: target.fingerprint, start });
   return start;
 }
 
@@ -327,6 +327,10 @@ export async function poolEvict(req: EvictRequest): Promise<number> {
   const closing: Promise<void>[] = [];
   for (const [slot, session] of [...sessions]) {
     if (evictMatches(session.key, req)) closing.push(closeSession(slot, session, "evicted"));
+  }
+  // One still starting closes once it has started.
+  for (const { key, start } of inflight.values()) {
+    if (evictMatches(key, req)) void start.then(() => poolEvict(req), () => undefined);
   }
   await Promise.all(closing);
   return closing.length;

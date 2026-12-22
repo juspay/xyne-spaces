@@ -1450,7 +1450,7 @@ async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId
       ? (async () => {
           const appCreds = await getAppTokenCredentials(userId, runCtx);
           if (!appCreds) return null;
-          return await listToolsForUser(userId, "xyne-spaces", "Xyne Spaces", appCreds, undefined, { cutoff: true });
+          return await listToolsForUser(userId, "xyne-spaces", "Xyne Spaces", appCreds, undefined, { cutoff: true, agentOrgId: sessionAgentOrgId });
         })().catch((err) => {
           log.error("[mcp/tools] App token fallback failed:", err);
           return null;
@@ -1519,7 +1519,7 @@ async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId
     // surface's bot) are listed here.
     const serverTools = effective.sealed
       ? await listStoredForRun(sessionId, userId, entry.serverType, entry.serverName, effective.sealed, agentSlug, effective.instance)
-      : await listToolsForUser(userId, entry.serverType, entry.serverName, effective.credentials, agentSlug, { cutoff: true });
+      : await listToolsForUser(userId, entry.serverType, entry.serverName, effective.credentials, agentSlug, { cutoff: true, agentOrgId: sessionAgentOrgId });
     return { entry, serverTools };
   }
 

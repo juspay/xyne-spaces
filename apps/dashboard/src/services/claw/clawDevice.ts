@@ -241,16 +241,11 @@ async function signedBox(
   box: IntakeBox,
   user: ClawPasskeyUser,
 ): Promise<IntakeBox & { deviceSignature: string }> {
-  const deviceSignature = await signWithClawDevice(
-    () =>
-      credentialSignature({
-        path: intake.path,
-        kind: intake.kind,
-        agent: intake.agent,
-        box: box.sealed,
-      }),
-    user,
-  );
+  // Asks whether this browser is still approved (it can be revoked elsewhere) before signing.
+  const failed = await approveClawDevice(user);
+  if (failed) throw new ClawDeviceSigningError(failed);
+  const { path, kind, agent } = intake;
+  const deviceSignature = await credentialSignature({ path, kind, agent, box: box.sealed });
   return { ...box, deviceSignature };
 }
 

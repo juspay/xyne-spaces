@@ -53,7 +53,7 @@ env:
   # Comma list of internal hosts http MCP launches may reach.
   MCP_ALLOWED_HTTP_HOSTS: ""
   # Read by the connector adapters, which build launches here (keep in step with claw-auth):
-  # DocuSign's sandbox/production MCP URL, and the one Bitbucket server connections may reach
+  # DocuSign's sandbox/production MCP URL (as the data plane's DocuSign client), and the one Bitbucket server connections may reach
   # (required for the Bitbucket connector; not a per-connection setting).
   DOCUSIGN_ENVIRONMENT: ""
   BITBUCKET_BASE_URL: ""

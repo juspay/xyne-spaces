@@ -86,22 +86,6 @@ secretEnv:
     name: xyne-claw-auth-secrets
     key: REDIS_PASSWORD
     optional: true
-  GOOGLE_CLIENT_ID:
-    name: xyne-claw-auth-secrets
-    key: GOOGLE_CLIENT_ID
-    optional: true
-  GOOGLE_CLIENT_SECRET:
-    name: xyne-claw-auth-secrets
-    key: GOOGLE_CLIENT_SECRET
-    optional: true
-  MICROSOFT_CLIENT_ID:
-    name: xyne-claw-auth-secrets
-    key: MICROSOFT_CLIENT_ID
-    optional: true
-  MICROSOFT_CLIENT_SECRET:
-    name: xyne-claw-auth-secrets
-    key: MICROSOFT_CLIENT_SECRET
-    optional: true
   AWS_ACCESS_KEY_ID:
     name: xyne-claw-auth-secrets
     key: AWS_ACCESS_KEY_ID

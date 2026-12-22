@@ -3355,8 +3355,18 @@ async function typedKeyBox(intakeUrl: string, headers: Record<string, string>, v
   return signedBox(intake.data, await sealTypedKey(intake.data, { value, ...(baseUrl ? { baseUrl } : {}) }), userId);
 }
 
+const UNAPPROVED: Record<string, string> = {
+  "passkey-cancelled": "The passkey prompt was closed. Try again to approve this browser.",
+  "passkeys-unsupported": "This browser can't use passkeys. Use Chrome, Safari or Edge.",
+  "sign-in-again": "Sign in to Spaces again to set up your passkey, then try again.",
+};
+
 async function signedBox(intake: CredentialIntake, box: IntakeBox, userId: string) {
-  const deviceSignature = await signApproved(() => credentialSignature({ path: intake.path, kind: intake.kind, agent: intake.agent, box: box.sealed }), userId);
+  // Asks whether this browser is still approved (it can be revoked elsewhere) before signing.
+  await devices.ensure(currentPasskeyAccount(userId), { recheck: true }).catch((err: unknown) => {
+    throw err instanceof HttpError && UNAPPROVED[err.reason] ? new Error(UNAPPROVED[err.reason]) : err;
+  });
+  const deviceSignature = await credentialSignature({ path: intake.path, kind: intake.kind, agent: intake.agent, box: box.sealed });
   return { ...box, deviceSignature };
 }
 

@@ -14,7 +14,7 @@ import { createLogger } from "../logger.js";
 
 const log = createLogger("connector-credentials");
 
-/** Connectors never tried before saving: they work only inside a run. */
+/** Connectors that work only inside a run, with what the run brings: nothing to type, nothing to try. */
 const UNCHECKED = new Set(["xyne-spaces", "xyne-spaces-app-tools"]);
 
 const intakeKind = (serverType: string) => `mcp:${serverType}`;
@@ -58,7 +58,7 @@ export async function sealTypedConnector(input: {
   const scope = await scopeOf(input.ref);
   const definition = await resolveConnectorDefinition(server.type, scope.org);
   if (!definition) throw badRequest(`Unknown server type: ${server.type}`);
-  const required = definition.credentialFields.filter((f) => !f.optional).map((f) => f.name);
+  const required = UNCHECKED.has(server.type) ? [] : definition.credentialFields.filter((f) => !f.optional).map((f) => f.name);
   if (required.length > 0 && !box) throw badRequest(`${server.type} requires '${required[0]}'`);
   const { name, params } = definition.healthCheck;
   const sealed = obtainConnectorCredential(await connectionActor(input.actorUserId), scope, {
@@ -66,7 +66,7 @@ export async function sealTypedConnector(input: {
     httpTemplate: definition.httpTemplate,
     box,
     required,
-    check: required.length === 0 || UNCHECKED.has(server.type) ? undefined : { name, params },
+    check: required.length === 0 ? undefined : { name, params },
   }).catch((err: unknown) => {
     // 422: the connector didn't take them; the data plane sealed nothing.
     if (err instanceof DataPlaneError && err.status === 422) throw badRequest(`Couldn't connect ${server.name}: ${err.reason}. Nothing was saved.`);

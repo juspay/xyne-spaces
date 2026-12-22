@@ -177,6 +177,15 @@ describe("xyne-claw-mcp service", () => {
     expect(after["pid"]).not.toBe(before["pid"]);
   });
 
+  it("closes a session that was still starting when it was evicted", async () => {
+    const before = poolStats().sessions;
+    const call = mcpExecutor().callTool(req("u10:echo", "a")).catch(() => undefined);
+    await vi.waitFor(() => expect(poolStats().starting).toBe(1), { interval: 1 });
+    await mcpExecutor().evict({ scopedKeys: ["u10:echo"] });
+    await call;
+    await vi.waitFor(() => expect(poolStats()).toEqual({ sessions: before, starting: 0 }));
+  });
+
   it("surfaces a tool error with the server's message", async () => {
     const err = await mcpExecutor().callTool(req("u4:echo", "a", { tool: "nope" })).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(McpServiceError);

@@ -20,6 +20,7 @@ import {
   startMcpOAuth,
 } from '@/services/claw/clawMcpService';
 import { useMcpHealth } from '@/hooks/useClawMcp';
+import { queryClient } from '@/services/clients/queryClient';
 import {
   approveClawDevice,
   isClawDeviceNotApproved,
@@ -111,8 +112,8 @@ const ClawMcpDetailV2 = (): ReactElement => {
   const credentialFields = fieldsFor(server);
   const connection = server ? connectionsByServerId.get(server.id) : undefined;
   // Only connectors with fields have anything to re-enter; an OAuth connector
-  // is re-authorised by connecting again, not by editing a form.
-  const canEditCredentials = credentialFields.length > 0;
+  // is re-authorised by connecting again, not by editing a form, and Spaces needs none.
+  const canEditCredentials = credentialFields.length > 0 && server?.type !== 'xyne-spaces';
   const signsIn =
     !!server && (server.oauth || server.type === 'google' || server.type === 'microsoft');
   const health = useMcpHealth(connected ? connection?.id : undefined, {
@@ -591,7 +592,10 @@ const ClawMcpDetailV2 = (): ReactElement => {
           userId={user.id}
           open={credentialsOpen}
           onOpenChange={setCredentialsOpen}
-          onConnected={refetch}
+          onConnected={(): void => {
+            refetch();
+            void queryClient.invalidateQueries({ queryKey: ['claw-mcp-health'] });
+          }}
         />
       )}
 

@@ -200,9 +200,15 @@ const FlowMcpSuggestMessageComponent = ({
     return () => sub.remove();
   }, [refetch]);
 
-  const openLibraryUrl = useCallback((path: string): void => {
-    void WebBrowser.openBrowserAsync(`${DASHBOARD_ORIGIN}${path}`).catch(() => {});
-  }, []);
+  const openLibraryUrl = useCallback(
+    (path: string): void => {
+      // iOS shows it inside the app, which never leaves the foreground: refetch once it closes.
+      void WebBrowser.openBrowserAsync(`${DASHBOARD_ORIGIN}${path}`)
+        .then(() => refetch())
+        .catch(() => {});
+    },
+    [refetch],
+  );
 
   const handleConnect = useCallback(
     async (serverType: string): Promise<void> => {

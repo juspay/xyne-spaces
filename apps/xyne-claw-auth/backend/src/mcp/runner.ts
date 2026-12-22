@@ -407,11 +407,11 @@ export async function listToolsForUser(
   serverName: string,
   credentials: Record<string, unknown>,
   agentSlug?: string,
-  options: { fresh?: boolean; lane?: SessionLane; cutoff?: boolean } = {},
+  options: { fresh?: boolean; lane?: SessionLane; cutoff?: boolean; agentOrgId?: string | undefined } = {},
 ): Promise<McpServerTools> {
   const shared = SHARED_TOOL_LIST_SERVER_TYPES.has(serverType);
   const fetchTools = async () => {
-    const listed = await fetchToolsFromServer(userId, serverType, credentials, agentSlug, options.lane);
+    const listed = await fetchToolsFromServer(userId, serverType, credentials, agentSlug, options.lane, options.agentOrgId);
     // No data-plane listing ever covers a server claw-auth lists itself, so this is the only way a
     // tool it gains (e.g. the Vespa search tools) reaches the catalog the agent-config picker reads.
     if (shared) void recordServerTools(serverType, listed).catch((err: unknown) => log.warn(`[mcp/runner] catalog record failed for ${serverType}: ${errMsg(err)}`));
@@ -501,9 +501,10 @@ async function fetchToolsFromServer(
   credentials: Record<string, unknown>,
   agentSlug?: string,
   lane?: SessionLane,
+  agentOrgId?: string,
 ): Promise<McpToolInfo[]> {
   const { ref, credentials: resolved } = await resolveSession(userId, serverType, credentials, agentSlug, lane);
-  return mcpExecutor().listTools(userId, await buildDispatch(userId, ref, resolved, serverType, { credentials }, "", {}, {}));
+  return mcpExecutor().listTools(userId, await buildDispatch(userId, ref, resolved, serverType, { credentials }, "", {}, {}), agentOrgId);
 }
 
 // Servers whose tools' binary output should be forwarded to the user as a file
