@@ -3,7 +3,7 @@ import { AnimatedLegendList } from '@legendapp/list/reanimated';
 import { type LegendListRef } from '@legendapp/list/react-native';
 import { useCallback, useMemo, useRef, type ReactElement } from 'react';
 import { Text, View } from 'react-native';
-import { useSharedValue } from 'react-native-reanimated';
+import { type SharedValue } from 'react-native-reanimated';
 import { useUniwind } from 'uniwind';
 
 import type { EmptyIllustrationName } from '@/src/components/ui/empty-state';
@@ -77,9 +77,14 @@ const keyExtractor = (id: string): string => id;
 
 type DmsListProps = {
   onChannelSelect?: ((channelId: string) => void) | undefined;
+  /**
+   * How far the list has scrolled, shared with the header so it can show its
+   * shadow. Made by the screen, which owns both the list and the header.
+   */
+  scrollOffset: SharedValue<number>;
 };
 
-export function DmsList({ onChannelSelect }: DmsListProps = {}): ReactElement {
+export function DmsList({ onChannelSelect, scrollOffset }: DmsListProps): ReactElement {
   const { loadMore, hasMore, isLoading, isLoadingMore, hasLoadError, isEmpty } = useDmRows();
 
   /**
@@ -94,8 +99,7 @@ export function DmsList({ onChannelSelect }: DmsListProps = {}): ReactElement {
 
   const listRef = useRef<LegendListRef>(null);
 
-  // Written by the list on the UI thread; only the button reads it.
-  const scrollOffset = useSharedValue(0);
+  // Written by the list on the UI thread; the header and the button read it.
   const sharedValues = useMemo(() => ({ scrollOffset }), [scrollOffset]);
   const scrollToTop = useCallback(() => {
     listRef.current?.scrollToOffset?.({ offset: 0, animated: true });

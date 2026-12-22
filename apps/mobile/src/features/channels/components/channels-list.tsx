@@ -1,7 +1,11 @@
 import { useObserve, useValue } from '@legendapp/state/react';
 import { useCallback, type ReactElement } from 'react';
 import { View } from 'react-native';
-import Animated, { useAnimatedRef, useScrollOffset, useSharedValue } from 'react-native-reanimated';
+import Animated, {
+  useAnimatedRef,
+  useScrollOffset,
+  type SharedValue,
+} from 'react-native-reanimated';
 
 import type { EmptyIllustrationName } from '@/src/components/ui/empty-state';
 import { ScrollToTopButton } from '@/src/components/ui/scroll-to-top-button';
@@ -53,7 +57,11 @@ const EMPTY: Record<
  * flat items. The set is the channels a person has joined, not the unbounded
  * conversation history DMs pages through, and collapsed groups mount no rows.
  */
-export function ChannelsList(): ReactElement {
+export function ChannelsList({
+  scrollOffset,
+}: {
+  scrollOffset: SharedValue<number>;
+}): ReactElement {
   const { isEmpty } = useChannelRows();
   const filter = useValue(channelFilter$);
   const groups = useValue(channelGroups$);
@@ -63,8 +71,7 @@ export function ChannelsList(): ReactElement {
 
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
 
-  // Tracked on the UI thread; only the button reads it.
-  const scrollOffset = useSharedValue(0);
+  // Tracked on the UI thread; the header and the button read it.
   useScrollOffset(scrollRef, scrollOffset);
   const scrollToTop = useCallback(() => {
     scrollRef.current?.scrollTo({ y: 0, animated: true });
