@@ -185,7 +185,7 @@ export class AuthMiddleware {
 
   /**
    * `authenticate`, or `authenticateClawSession` when the request carries a Claw session token:
-   * for the few user routes claw-auth also calls for the user (the auth map, `session-or-claw`).
+   * for the few user routes claw-auth also calls for the user (the spec's clawSessionRoutes).
    */
   authenticateSessionOrClaw = (clawService: RequestHandler): RequestHandler => (req, res, next) => {
     if (req.headers[CLAW_SESSION_HEADER] === undefined) {

@@ -53,7 +53,10 @@ export function clawSessionClaims(token: unknown): ClawSessionClaims | 'expired'
     maxLifetimeSeconds: config.jwt.expirationSeconds,
   });
   if (typeof verified === 'string') return verified === 'expired' ? 'expired' : 'invalid';
-  const { sub, ws, om, sid, wsa } = verified.payload;
+  const { sub, ws, om, sid, wsa, iat, exp } = verified.payload;
+  // As for the session JWT (jwtService.verifyToken): no leeway past exp, and FORCE_LOGOUT_BEFORE applies.
+  const { forceLogoutBefore } = config.jwt;
+  if (Number(exp) <= Date.now() / 1000 || (forceLogoutBefore && Number(iat) < forceLogoutBefore)) return 'expired';
   const text = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
   if (!text(sub) || !text(ws) || !text(om) || !text(sid) || !text(wsa)) return 'invalid';
   return { sub, workspaceId: ws, memberId: om, sid, wsa };

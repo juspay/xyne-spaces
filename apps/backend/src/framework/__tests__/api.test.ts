@@ -32,6 +32,8 @@ jest.mock('@/middleware/auth', () => ({
       req.user = { id, workspaceId: 'ws-1' } as Request['user'];
       next();
     },
+    authenticateClawSession: (_req: Request, res: Response) => res.status(401).json({ error: 'Unauthorized' }),
+    authenticateSessionOrClaw: () => (_req: Request, res: Response) => res.status(401).json({ error: 'Unauthorized' }),
   },
 }));
 // The steps every request gets in createApp, as pass-throughs (they need Redis/DB/OTel).

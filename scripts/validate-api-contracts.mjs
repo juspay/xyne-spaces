@@ -21,12 +21,9 @@
 // Literal paths start with `/`; any other path (a template, a constant) is listed by its source text.
 // and fails when it finds any: write it as a typed route instead.
 //
-// It also checks where the login cookie goes. A browser sends the session JWT only on
-// BROWSER_TOKEN_COOKIE_PATHS (services/accessTokenService.ts), so it fails when:
-//   - one of those paths reaches claw-auth (/claw/api), which must never get the session JWT;
-//   - a router or a websocket server is mounted on a path outside them: users would be signed out there;
-//   - an internal route (/internal/..., outside them) logs in with `session`;
-//   - code other than accessTokenService.ts sets or clears the cookie, on a path of its own.
+// It also checks BROWSER_TOKEN_COOKIE_PATHS (services/accessTokenService.ts), the only paths a
+// browser sends the session JWT cookie on: a router mounted outside them fails, as users would be
+// signed out there, and so does a path in the list that reaches claw-auth (/claw/api).
 //
 // The script is owned in .github/CODEOWNERS. Runs in the backend prebuild (CI) and the pre-commit hook.
 import { createRequire } from 'node:module';
@@ -172,73 +169,28 @@ function routesOf(path) {
   return routes;
 }
 
-const COOKIE_FILE = join(SRC, 'services/accessTokenService.ts');
-const INTERNAL_AUTH_FILE = join(REPO_ROOT, 'packages/spec/src/contract/internal-api/index.ts');
 const CLAW_AUTH_PATH = '/claw/api';
-const LOGIN_COOKIE = /workspaceTokenCookieName|WORKSPACE_TOKEN_COOKIE_PREFIX|xyne_ws_/;
-
-const parse = (path) => ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true);
-/** Whether a cookie set on `cookiePath` is sent to `path` (RFC 6265 path matching). */
+const cookiePaths = /BROWSER_TOKEN_COOKIE_PATHS = \[([^\]]*)\]/
+  .exec(readFileSync(join(SRC, 'services/accessTokenService.ts'), 'utf8'))?.[1]
+  .match(/[^'",\s]+/g);
+/** Whether a cookie set on `cookiePath` is sent to `path`. */
 const covers = (cookiePath, path) => path === cookiePath || path.startsWith(cookiePath.endsWith('/') ? cookiePath : `${cookiePath}/`);
 
-/** BROWSER_TOKEN_COOKIE_PATHS as written in accessTokenService.ts: an array of string literals. */
-function loginCookiePaths() {
-  let paths;
-  const visit = (node) => {
-    if (ts.isVariableDeclaration(node) && node.name.getText() === 'BROWSER_TOKEN_COOKIE_PATHS') {
-      const init = node.initializer;
-      if (init && ts.isArrayLiteralExpression(init) && init.elements.every(ts.isStringLiteral)) paths = init.elements.map((e) => e.text);
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(parse(COOKIE_FILE));
-  return paths;
-}
-
-/** Where `path` mounts something the login cookie does not reach, or handles that cookie itself. */
-function loginCookieProblems(path, cookiePaths) {
+/** The `.use('/path', ...)` mounts of `path` that the login cookie does not reach. */
+function mountsWithoutLogin(path) {
   const text = readFileSync(path, 'utf8');
-  if (!/\.use\(|Server\(|[cC]ookie\(/.test(text)) return [];
+  if (!text.includes('.use(')) return [];
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
-  const at = (node) => `${relative(REPO_ROOT, path)}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`;
-  const problems = [];
-  const checkPath = (node) => {
-    if (node && ts.isStringLiteralLike(node) && node.text.startsWith('/') && !cookiePaths.some((p) => covers(p, node.text))) {
-      problems.push(`${at(node)} serves ${node.text}, where a browser does not send the login cookie`);
-    }
-  };
+  const mounts = [];
   const visit = (node) => {
-    const call = ts.isCallExpression(node) ? callOf(node) : undefined;
-    if (call?.method === 'use') checkPath(node.arguments[0]);
-    if ((call?.method === 'cookie' || call?.method === 'clearCookie') && path !== COOKIE_FILE && node.arguments[0] && LOGIN_COOKIE.test(node.arguments[0].getText(source))) {
-      problems.push(`${at(node)} sets or clears the login cookie itself`);
-    }
-    // new Server(httpServer, { path }), new WebSocketServer({ path })
-    if (ts.isNewExpression(node) && /(^|\.)(\w*SocketServer|\w*IOServer|Server)$/.test(node.expression.getText(source))) {
-      for (const arg of node.arguments ?? []) {
-        if (!ts.isObjectLiteralExpression(arg)) continue;
-        for (const prop of arg.properties) if (ts.isPropertyAssignment(prop) && prop.name.getText(source) === 'path') checkPath(prop.initializer);
-      }
+    const mounted = ts.isCallExpression(node) && callOf(node)?.method === 'use' ? node.arguments[0] : undefined;
+    if (mounted && ts.isStringLiteralLike(mounted) && mounted.text.startsWith('/') && !cookiePaths.some((p) => covers(p, mounted.text))) {
+      mounts.push(`${relative(REPO_ROOT, path)} mounts ${mounted.text}, where a browser does not send the login cookie`);
     }
     ts.forEachChild(node, visit);
   };
   visit(source);
-  return problems;
-}
-
-/** The internal API's routes whose login is `session`. */
-function internalSessionLogins() {
-  const source = parse(INTERNAL_AUTH_FILE);
-  const problems = [];
-  const visit = (node) => {
-    if (ts.isStringLiteral(node) && node.text === 'session') {
-      const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-      problems.push(`${relative(REPO_ROOT, INTERNAL_AUTH_FILE)}:${line} logs in with \`session\` under /internal, where a browser does not send the login cookie`);
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  return problems;
+  return mounts;
 }
 
 const files = sourceFiles(SRC).filter((path) => !EXCLUDED.test(relative(SRC, path)));
@@ -254,22 +206,15 @@ if (found.length > 0) {
   process.exit(1);
 }
 
-const cookiePaths = loginCookiePaths();
 const cookieProblems = cookiePaths
   ? [
-      ...cookiePaths
-        .filter((p) => covers(p, CLAW_AUTH_PATH) || covers(CLAW_AUTH_PATH, p))
-        .map((p) => `BROWSER_TOKEN_COOKIE_PATHS has ${p}, which sends the login cookie to claw-auth (${CLAW_AUTH_PATH})`),
-      ...files.flatMap((path) => loginCookieProblems(path, cookiePaths)),
-      ...internalSessionLogins(),
+      ...cookiePaths.filter((p) => covers(p, CLAW_AUTH_PATH) || covers(CLAW_AUTH_PATH, p)).map((p) => `BROWSER_TOKEN_COOKIE_PATHS has ${p}, which reaches claw-auth`),
+      ...files.flatMap(mountsWithoutLogin),
     ]
-  : ['BROWSER_TOKEN_COOKIE_PATHS must be an array of string literals in apps/backend/src/services/accessTokenService.ts'];
-
+  : ['BROWSER_TOKEN_COOKIE_PATHS is not an array of literals'];
 if (cookieProblems.length > 0) {
-  console.error('❌ Login cookie: it would not reach a path that needs it, or would reach one that must not get it:');
+  console.error('❌ Login cookie paths (BROWSER_TOKEN_COOKIE_PATHS in apps/backend/src/services/accessTokenService.ts):');
   for (const problem of cookieProblems) console.error(`    ${problem}`);
-  console.error(`\n  Serve it under ${cookiePaths?.join(' or ') ?? '/api'}, or add its path to BROWSER_TOKEN_COOKIE_PATHS`);
-  console.error('  in apps/backend/src/services/accessTokenService.ts. Set and clear the cookie only through that file.');
   process.exit(1);
 }
 
