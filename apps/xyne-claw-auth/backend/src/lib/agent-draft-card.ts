@@ -1,7 +1,7 @@
 import { agentRepository, chatMessageRepository } from "../repositories/index.js";
 import { postAgentMessage } from "../surfaces/spaces/post-message.js";
 import { errMsg } from "./errors.js";
-import { postFlowCard } from "./flow-card-delivery.js";
+import { cardPlaceFor, postFlowCard } from "./flow-card-delivery.js";
 import { agentDraftTranscript, prepareAgentDraftCard, resolveDraftCapabilities } from "./agent-card-render.js";
 import { isValidAgentSlug, type DraftAgentSpec } from "./agent-card.js";
 import type { BotRef } from "./spaces-bot.js";
@@ -67,12 +67,14 @@ export async function postAgentDraftCard(args: {
   };
 
   try {
+    // Only the requester can answer it.
+    const place = await cardPlaceFor(requesterId, ctx, bot);
     const prepared = await prepareAgentDraftCard(spec, {
       agentSlug: ctx.agentSlug,
       orgId,
       userId: requesterId,
-      conversationId: ctx.conversationId,
-      channelId: ctx.channelId,
+      conversationId: place.conversationId,
+      channelId: place.channelId,
       spacesAppId: ctx.spacesAppId,
     });
     if (!prepared.ok) {
@@ -91,8 +93,7 @@ export async function postAgentDraftCard(args: {
 
     await postFlowCard(flow, {
       kind: "spaces",
-      channelId: ctx.channelId,
-      conversationId: ctx.conversationId,
+      ...place,
       spacesAppUserId: ctx.spacesAppUserId,
       bot,
     });

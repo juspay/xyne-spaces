@@ -39,7 +39,12 @@ export class MessagesACL extends BaseQueryACL<
     return {
       AND: [
         {
-          OR: [{ visibleTo: null }, { visibleTo: this.ctx.userId }],
+          OR: [
+            { visibleTo: null },
+            { visibleTo: this.ctx.userId },
+            // A bot's own card for one person: it updates the card once the person has answered.
+            { senderId: this.ctx.userId, msgType: 'BOT' },
+          ],
         },
         {
           conversation: {

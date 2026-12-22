@@ -111,7 +111,16 @@ export function refineAppsChatPostMessage<S extends z.ZodObject<typeof appsChatP
     });
 }
 
-export const appsChatPostMessageBodySchema = refineAppsChatPostMessage(z.object(appsChatPostMessageFields));
+export const appsChatPostMessageBodySchema = refineAppsChatPostMessage(
+  z.object({
+    ...appsChatPostMessageFields,
+    /** The one person who sees this card (a user id): only for a `flow` posted in a thread. */
+    visibleTo: z.string().trim().min(1).optional(),
+  }),
+).refine((data) => !data.visibleTo || (!!data.flow && !!data.conversationId && !data.uploadedFiles?.length), {
+  message: 'visibleTo needs a flow and a conversationId, and takes no files',
+  path: ['visibleTo'],
+});
 
 /**
  * postEphemeral's body: postMessage's fields plus `user` (the single recipient) and

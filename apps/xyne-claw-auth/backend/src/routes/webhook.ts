@@ -74,7 +74,7 @@ import { redisService } from "../redis.js";
 import { EVENT_HEADER, FLOW_ACTION_PURPOSE, verifySpacesEvent, type SpacesEvent } from "../lib/spaces-delegation.js";
 import { claimEventJti } from "../lib/spaces-event-replay.js";
 import { publishLiveEvent } from "../lib/live-conversation-bus.js";
-import { deliverXyneAiFlow, resolveXyneAiCardTarget } from "../lib/flow-card-delivery.js";
+import { cardPlaceFor, deliverXyneAiFlow, openDmWith, resolveXyneAiCardTarget } from "../lib/flow-card-delivery.js";
 import { renderAgentProfileCard, renderAgentProfileListCard, renderAgentSummaryCard } from "../lib/agent-card-render.js";
 import { renderConnectorSuggestCard, renderProviderSuggestCard } from "../lib/connector-card-render.js";
 import { buildWriteApprovalCardFlow, formatActionDescription, mintWriteCardAction, readPendingWriteAction } from "../lib/write-card-render.js";
@@ -104,7 +104,7 @@ import {
 } from "../lib/chain-workflow.js";
 import { persistBase64ChatAttachments } from "../services/chatAttachmentService.js";
 import { getSpacesUserWorkspaceId, getWorkspaceIdForUser } from "../lib/spaces-db.js";
-import { ensureUserExists, orgIdForSpacesUser, resolveClawUserIdForSpacesIdentity, spacesUserIdForClawUser } from "../lib/users-jit.js";
+import { ensureUserExists, orgIdForSpacesUser, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { finalizeOrphanedRun } from "../services/orphan-run-finalizer.js";
 import { requireResultToken, resultRun } from "../middleware/require-auth.js";
 import { guard } from "../acl/guard.js";
@@ -798,10 +798,7 @@ export async function postRunApprovalCards(actions: unknown, target: ApprovalCar
         clog.warn(`[approval-cards] ${actions.length} write(s) of agent=${ctx.agentSlug} have no channel to be approved in`);
         return 0;
       }
-      const targetUserId = await spacesUserIdForClawUser(ctx.senderId, ctx.workspaceId ?? null);
-      const dm = (await spacesAppFetch("/channel/openDm", { targetUserId, ...(ctx.workspaceId ? { workspaceId: ctx.workspaceId } : {}) }, bot)) as { channelId?: string };
-      if (!dm.channelId) throw new Error("Spaces opened no DM");
-      ctx = { ...ctx, channelId: dm.channelId, conversationId: "" };
+      ctx = { ...ctx, ...(await cardPlaceFor(ctx.senderId, { ...ctx, conversationId: "" }, bot)) };
     }
     // Whoever can see its thread approves an agent's own write, so the card must be in one.
     if (isAgentRunUser(ctx.senderId) && !ctx.conversationId) {
@@ -876,7 +873,8 @@ async function postWriteApprovalAction(args: {
   targetValidation: { channelName?: string };
   runOwnerId?: string | undefined;
 }): Promise<boolean> {
-  const { action, ctx, token, targetValidation } = args;
+  const { action, token, targetValidation } = args;
+  let { ctx } = args;
   const params = action["params"] as Record<string, unknown>;
 
   // create-agent renders the agent draft card, not the generic write card: it
@@ -914,6 +912,14 @@ async function postWriteApprovalAction(args: {
   if (!pendingWriteAction) {
     throw new Error("Invalid pending write-action shape");
   }
+  // Only the person it runs as may approve it, so only they see it; an agent's own write is for
+  // whoever is in the thread.
+  let visibleTo: string | undefined;
+  if (!isAgentRunUser(pendingWriteAction.userId)) {
+    const place = await cardPlaceFor(pendingWriteAction.userId, ctx, token);
+    visibleTo = place.visibleTo;
+    ctx = { ...ctx, channelId: place.channelId, conversationId: place.conversationId };
+  }
   const agentSlug = ctx.agentSlug ?? "";
   const spacesAppId = ctx.spacesAppId ?? "";
   const cardAction = await mintWriteCardAction(pendingWriteAction, {
@@ -948,8 +954,9 @@ async function postWriteApprovalAction(args: {
     const memDocType = (params["docType"] as string) ?? "fact";
     try {
       await postGeneratedMarkdownFile({
-        channelId: ctx.channelId,
-        conversationId: ctx.conversationId,
+        // A file has no single viewer in a thread: it goes to their DM.
+        channelId: visibleTo ? await openDmWith(visibleTo, ctx.workspaceId ?? token.workspaceId, token) : ctx.channelId,
+        conversationId: visibleTo ? "" : ctx.conversationId,
         ...(ctx.workspaceId ? { workspaceId: ctx.workspaceId } : {}),
         userId: ctx.spacesAppUserId,
         bot: token,
@@ -974,6 +981,7 @@ async function postWriteApprovalAction(args: {
       ...(ctx.conversationId ? { conversationId: ctx.conversationId } : {}),
       flow,
       userId: ctx.spacesAppUserId,
+      ...(visibleTo ? { visibleTo } : {}),
     }, token);
 
   try {

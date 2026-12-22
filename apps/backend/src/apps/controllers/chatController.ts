@@ -5,7 +5,7 @@ import { findOrCreateConversation, updateConversation, deleteConversationMessage
 import { repositories } from '@/database/repositories';
 import { config } from '@/config/env';
 import { resolveChannelId } from '../utils/channelUtils';
-import { MessageType } from '@xyne/shared';
+import { ChannelScopeType, MessageType } from '@xyne/shared';
 import { deriveFactsFromPlaintext } from '@/services/encryption/facts';
 import { api, appsChatPostMessageFields, refineAppsChatPostMessage, copyAtPath, derivedNames, makeUnreadable, parseRequestPath, requestContractOf, type RequestContract, type RouteBody, type DerivedFacts, type FieldFacts, type appsChatPostEphemeralResponseSchema, type appsChatDeleteMessageBodySchema, type appsChatAgentProgressBodySchema, type appsChatAgentProgressResponseSchema } from '@xyne/spec';
 import { ContractError } from '@/framework/api';
@@ -47,13 +47,28 @@ const postMessageRequest = requestContractOf(api.apps.chat.postMessage) as Reque
 // The checked body. Plain or ciphertext: the typed route hands over its fields branded as
 // ciphertext (RouteBody), the internal postAsUser route plain ones; both are strings here.
 
-type AppsChatPostMessageBody = RouteBody<typeof api.apps.chat.postMessage> & { userId?: string };
+type AppsChatPostMessageBody = Omit<RouteBody<typeof api.apps.chat.postMessage>, 'visibleTo'> & { userId?: string };
 type AppsChatUpdateMessageBody = RouteBody<typeof api.apps.chat.updateMessage>;
 type AppsChatPostEphemeralBody = RouteBody<typeof api.apps.chat.postEphemeral>;
 type AppsChatPostEphemeralResponse = z.output<typeof appsChatPostEphemeralResponseSchema>;
 type AppsChatDeleteMessageBody = z.output<typeof appsChatDeleteMessageBodySchema>;
 type AppsChatAgentProgressBody = z.output<typeof appsChatAgentProgressBodySchema>;
 type AppsChatAgentProgressResponse = z.output<typeof appsChatAgentProgressResponseSchema>;
+
+/** A card for one person goes only to someone of the workspace who can open its thread. */
+async function assertSeesThread(userId: string, conversationId: string | undefined, workspaceId: string): Promise<void> {
+  const [viewer, conversation] = await Promise.all([
+    repositories.users.findById(userId),
+    conversationId ? repositories.conversations.findById(conversationId) : null,
+  ]);
+  const channel = conversation ? await repositories.channels.findById(conversation.channelId) : null;
+  if (viewer && channel && viewer.workspaceId === workspaceId && channel.workspaceId === workspaceId) {
+    const isDm = channel.scopeType === ChannelScopeType.DM || channel.scopeType === ChannelScopeType.GROUP_DM;
+    if (channel.visibility === 'PUBLIC' && !isDm && viewer.role !== 'GUEST') return;
+    if (await repositories.channelParticipants.isParticipant(channel.id, userId)) return;
+  }
+  throw new ContractError(403, { error: 'visibleTo cannot open this thread', code: 'FORBIDDEN' });
+}
 
 /**
  * postMessage's and updateMessage's error answers, as they have always been: ContractError
@@ -167,6 +182,8 @@ export class ChatController {
     /** Facts of the sealed `flow` (flowErrors). */
     flowFacts?: FieldFacts;
     isPostAsUser: boolean;
+    /** The one person who sees the card (postMessage's `visibleTo`): a flow in a thread. */
+    visibleTo?: string;
   }): Promise<ChatActionResponse> => {
     try {
       const {
@@ -197,6 +214,8 @@ export class ChatController {
       // route has no bot, so its channel's.
       const workspaceId =
         input.workspaceId ?? (await repositories.channels.findById(resolvedChannelId))?.workspaceId ?? config.defaultWorkspaceId;
+
+      if (input.visibleTo) await assertSeesThread(input.visibleTo, conversationId, workspaceId);
 
       let content: string | UnreadableString;
       /** Facts of `content`, for the insert side effects (they never parse it). */
@@ -256,6 +275,7 @@ export class ChatController {
         messageType,
         { ...(isMarkdown && { contentFormat: ContentFormat.MARKDOWN }), ...metadata },
         derived,
+        input.visibleTo,
       );
     } catch (error) {
       throw toChatContractError(error, 'Error posting message:');

@@ -166,6 +166,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
         hasAttachment: true,
         createdAt: true,
         isDeleted: true,
+        visibleTo: true,
       },
     });
 
@@ -201,6 +202,12 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
           });
         }
       }
+      return;
+    }
+
+    // For one person: nobody else, no app and no automation hears of it.
+    if (message.visibleTo) {
+      await this.notifyViewer(message, message.visibleTo);
       return;
     }
 
@@ -1363,6 +1370,56 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     await messageMetadataService.syncInitialMessageMd(conversationId);
   }
 
+  /** Tells the one person a message is visible to about it, as a reply in its thread. */
+  private async notifyViewer(
+    message: { messageId: string; senderId: string; content: UnreadableString; conversationId: string; msgType: string; hasAttachment: boolean },
+    viewerId: string,
+  ): Promise<void> {
+    const { messageId, senderId, content, conversationId, msgType, hasAttachment } = message;
+    if (viewerId === senderId) return;
+    const conversation = await db.conversation.findUnique({
+      where: { conversationId },
+      select: { channelId: true, channel: { select: { name: true, scopeType: true } } },
+    });
+    if (!conversation?.channelId) return;
+    const { channelId, channel } = conversation;
+    const [sender, viewer, preview] = await Promise.all([
+      db.user.findUnique({ where: { id: senderId }, select: { name: true, displayName: true, picture: true } }),
+      db.user.findUnique({ where: { id: viewerId }, select: { email: true } }),
+      composeNotificationPreview({ content, msgType, hasAttachment }, this.ctx.workspaceId),
+    ]);
+    const channelName = channel?.name || 'Unknown Channel';
+    const senderName = sender?.displayName || sender?.name || 'Someone';
+    await activityService.upsertReplyActivityV2({
+      conversationId,
+      parentMessageId: conversationId,
+      channelId,
+      actorId: senderId,
+      recipientUserId: viewerId,
+      latestReplyMessageId: messageId,
+      workspaceId: this.ctx.workspaceId,
+    });
+    const { deliveredUserIds } = await notificationService.createThreadReplyNotifications(
+      [viewerId],
+      messageId,
+      conversationId,
+      channelId,
+      channelName,
+      senderId,
+      senderName,
+      getNotificationPreviewContent(content, msgType, hasAttachment),
+      this.ctx.workspaceId,
+      channel?.scopeType === ChannelScopeType.DM,
+      sender?.picture ?? '',
+      undefined,
+      channel?.scopeType === ChannelScopeType.GROUP_DM,
+      preview,
+    );
+    if (viewer?.email && !deliveredUserIds.includes(viewerId)) {
+      await slackService.sendThreadReplyNotifications([viewer.email], senderName, channelName, channelId, conversationId, messageId);
+    }
+  }
+
   private async createReplyActivity(
     conversationId: string,
     replyMessageId: string,
@@ -2211,7 +2268,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     }
     const currentMessage = await db.message.findUnique({
       where: { messageId: previousValue.messageId },
-      select: { isDeleted: true, content: true, edited: true },
+      select: { isDeleted: true, content: true, edited: true, visibleTo: true },
     });
     if (!currentMessage) return;
 
@@ -2241,7 +2298,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     }
 
     // App/service rewrites never set `edited`, so key the emit off the content diff.
-    if (!currentMessage.isDeleted && contentChanged && previousValue.channelId) {
+    if (!currentMessage.isDeleted && !currentMessage.visibleTo && contentChanged && previousValue.channelId) {
       // No previous content: automation payloads carry ids, not sealed text.
       void emitMessageReceived({
         messageId: previousValue.messageId,

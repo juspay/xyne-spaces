@@ -7,6 +7,7 @@ import { errMsg } from "./errors.js";
 import { publishLiveEvent } from "./live-conversation-bus.js";
 import { spacesAppFetch } from "../surfaces/spaces/client.js";
 import type { BotRef } from "./spaces-bot.js";
+import { spacesUserIdForClawUser } from "./users-jit.js";
 
 const log = createLogger("flow-card");
 
@@ -16,6 +17,29 @@ export interface SpacesCardTarget {
   conversationId: string | undefined;
   spacesAppUserId: string | undefined;
   bot: BotRef;
+  /** The one person who sees the card (Spaces user id); needs a conversationId. */
+  visibleTo?: string | undefined;
+}
+
+/**
+ * Where a card only `clawUserId` may answer goes: its thread, shown to them alone, or their DM
+ * when there is no thread. Throws when Spaces opens no DM.
+ */
+export async function cardPlaceFor(
+  clawUserId: string,
+  at: { channelId: string; conversationId: string; workspaceId?: string | null | undefined },
+  bot: BotRef,
+): Promise<{ channelId: string; conversationId: string; visibleTo?: string }> {
+  const workspaceId = at.workspaceId ?? bot.workspaceId;
+  const spacesUserId = await spacesUserIdForClawUser(clawUserId, workspaceId);
+  if (at.conversationId) return { channelId: at.channelId, conversationId: at.conversationId, visibleTo: spacesUserId };
+  return { channelId: await openDmWith(spacesUserId, workspaceId, bot), conversationId: "" };
+}
+
+export async function openDmWith(spacesUserId: string, workspaceId: string | null | undefined, bot: BotRef): Promise<string> {
+  const dm = (await spacesAppFetch("/channel/openDm", { targetUserId: spacesUserId, ...(workspaceId ? { workspaceId } : {}) }, bot)) as { channelId?: string };
+  if (!dm.channelId) throw new Error("Spaces opened no DM");
+  return dm.channelId;
 }
 
 export interface XyneAiCardTarget {
@@ -188,6 +212,7 @@ export async function postFlowCard(
       ...(target.conversationId ? { conversationId: target.conversationId } : {}),
       flow,
       userId: target.spacesAppUserId,
+      ...(target.visibleTo ? { visibleTo: target.visibleTo } : {}),
     },
     target.bot,
   );

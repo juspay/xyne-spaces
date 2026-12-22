@@ -19,7 +19,8 @@ export async function readMessage(messageId: string) {
   if (!message) {
     return null;
   }
-  if (message.isDeleted) {
+  // A message for one person is not searchable: the index has no per-person rule.
+  if (message.isDeleted || message.visibleTo) {
     return 'deleted' as const;
   }
 

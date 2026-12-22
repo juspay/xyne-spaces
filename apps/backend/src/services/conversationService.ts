@@ -158,6 +158,8 @@ export interface AddMessageToConversationParams {
   createdAt?: Date;
   isAddingParticipant?: boolean;
   isMarkdown?: boolean;
+  /** The one person who sees it. Stored only: the thread, its counts and automations stay as they were. Takes no files. */
+  visibleTo?: string;
   /** Migration-only: advance participant read state to the imported reply timestamp. */
   markParticipantsRead?: boolean;
   /** Migration import: skip live-only side effects (TICKET_COMMENTED and MESSAGE_RECEIVED automations, meet-link extraction) so bulk-imported history never fires workflows. */
@@ -773,6 +775,7 @@ export class ConversationService {
       suppressAutomations = false,
       emitsMessageReceivedViaSideEffects = false,
       isMigrationImport = false,
+      visibleTo,
     } = params;
 
     const conversation = await this.conversationRepository.findById(conversationId);
@@ -853,6 +856,7 @@ export class ConversationService {
       childConversationId: childConversationId,
       metadata: { ...metadata, ...(isMarkdown && { contentFormat: 'markdown' }) },
       ...(createdAt && { createdAt }),
+      ...(visibleTo && { visibleTo }),
     };
 
     const message = await this.messageRepository.create(messageData);
@@ -863,6 +867,9 @@ export class ConversationService {
         ConversationParticipation.AUTHOR,
         conversation.channelId
       );
+    }
+    if (visibleTo) {
+      return { conversation, message, senderInfo: await this.getUserInfo(message.senderId), uploadedFiles: processedFiles };
     }
 
     const mentionedUserIds =

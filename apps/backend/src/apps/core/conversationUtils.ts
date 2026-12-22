@@ -65,6 +65,8 @@ export async function findOrCreateConversation(
     // Facts the encryption service extracted from encrypted content (postMessage through the
     // transit proxy): the insert side effects use them instead of parsing `content`.
     derived?: DerivedFacts,
+    /** The one person who sees it: a reply only. */
+    visibleTo?: string,
 ): Promise<ChatActionResponse> {
   try {
     // Default to USER message type if not provided
@@ -79,6 +81,7 @@ export async function findOrCreateConversation(
         content: content,
         msgType: messageType,
         isMarkdown: isMarkdown,
+        ...(visibleTo && { visibleTo }),
         metadata: metadata,
         uploadedFiles: uploadedFiles,
         emitsMessageReceivedViaSideEffects: true,
