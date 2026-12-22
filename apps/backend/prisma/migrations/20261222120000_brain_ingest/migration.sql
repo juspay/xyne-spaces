@@ -1,3 +1,5 @@
+-- Brain ingest: what waits to be built into a person's Brain (brain_inbox), and one row per page or task of it (brain_pages).
+
 -- CreateTable
 CREATE TABLE "non_zero"."brain_inbox" (
     "id" TEXT NOT NULL,
@@ -19,6 +21,7 @@ CREATE TABLE "non_zero"."brain_inbox" (
     CONSTRAINT "brain_inbox_pkey" PRIMARY KEY ("id")
 );
 
+-- "title", "oneLiner" and "taskText" hold workspace ciphertext: the backend stores them without reading them.
 -- CreateTable
 CREATE TABLE "non_zero"."brain_pages" (
     "id" TEXT NOT NULL,
@@ -37,6 +40,20 @@ CREATE TABLE "non_zero"."brain_pages" (
     "links" TEXT[],
     "sourceIds" TEXT[],
     "participants" TEXT[],
+    "participantKeys" TEXT[] DEFAULT ARRAY[]::TEXT[],
+    "title" TEXT,
+    "oneLiner" TEXT,
+    "taskText" TEXT,
+    "state" TEXT,
+    "owner" TEXT,
+    "taskFor" TEXT,
+    "aliases" TEXT[] DEFAULT ARRAY[]::TEXT[],
+    "pageUpdatedAt" TEXT,
+    "due" TEXT,
+    "ticket" TEXT,
+    "createdFrom" TEXT,
+    "firstSourceId" TEXT,
+    "lastDate" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
@@ -57,3 +74,22 @@ CREATE INDEX "brain_pages_ownerUserId_fileId_idx" ON "non_zero"."brain_pages"("o
 
 -- CreateIndex
 CREATE INDEX "brain_pages_ownerUserId_partOf_idx" ON "non_zero"."brain_pages"("ownerUserId", "partOf");
+
+-- Opening a page reads only the rows that bear on it, however large the Brain (services/brain/brainRelated.ts).
+-- CreateIndex
+CREATE INDEX "brain_pages_ownerUserId_type_date_idx" ON "non_zero"."brain_pages"("ownerUserId", "type", "date" DESC);
+
+-- CreateIndex
+CREATE INDEX "brain_pages_pageId_idx" ON "non_zero"."brain_pages"("pageId");
+
+-- CreateIndex
+CREATE INDEX "brain_pages_affects_idx" ON "non_zero"."brain_pages" USING GIN ("affects");
+
+-- CreateIndex
+CREATE INDEX "brain_pages_causedBy_idx" ON "non_zero"."brain_pages" USING GIN ("causedBy");
+
+-- CreateIndex
+CREATE INDEX "brain_pages_supersedes_idx" ON "non_zero"."brain_pages" USING GIN ("supersedes");
+
+-- CreateIndex
+CREATE INDEX "brain_pages_participantKeys_idx" ON "non_zero"."brain_pages" USING GIN ("participantKeys");
