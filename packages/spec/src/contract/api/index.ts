@@ -669,6 +669,7 @@ export const auth = defineAuth(api, {
   // @xyne/workflow-sdk's routes: the dashboard's session, except the providers' webhooks (no login;
   // the package checks each webhook's own signature over the raw body).
   workflowsV2: {
+    claw: 'session',
     workflows: 'session',
     executions: 'session',
     analytics: 'session',

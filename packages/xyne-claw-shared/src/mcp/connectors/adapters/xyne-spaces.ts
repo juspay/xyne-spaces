@@ -66,6 +66,7 @@ export const xyneSpacesAdapter: StdioMcpAdapter = {
     "spaces-workflow-get",
     "spaces-workflow-schema",
     "spaces-workflow-folders",
+    "spaces-flow-converse",
     "spaces-workflow-runs",
     "spaces-workflow-analytics",
   ],
