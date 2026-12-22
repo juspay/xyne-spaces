@@ -15,6 +15,7 @@
  */
 import type { Request } from "express";
 import { z } from "zod";
+import { chatCommand } from "xyne-claw-shared/task-command-names";
 
 const TRANSIT_KEY_HEADER = "x-claw-transit-key";
 /**
@@ -53,15 +54,79 @@ export const CardClick = z.object({ action: z.string().regex(/^[A-Za-z0-9._:-]{1
 export type CardClick = z.infer<typeof CardClick>;
 
 /**
+ * A chat turn's text as the browser sealed it to the data plane's intake key (GET
+ * /agent-chat/:slug/task-intake): only the data plane opens it. claw-auth passes it on unread and
+ * stores the marker the data plane answers with in place of the text.
+ */
+export const SealedTask = z.strictObject({
+  keyId: z.string().min(1),
+  epk: z.string().min(1),
+  sealed: z.string().min(1).max(262144),
+});
+export type SealedTask = z.infer<typeof SealedTask>;
+
+/** Whether `s` is one reference marker and nothing else (`⟦ref:r_<24 hex>⟧`). */
+export function isSealedText(s: unknown): boolean {
+  return typeof s === "string" && /^⟦ref:r_[0-9a-f]{24}⟧$/.test(s);
+}
+
+/**
+ * Why a sealed turn did not start, as its failed frame's `errorCode`:
+ *   intake-key-changed   the data plane's intake key is no longer the one the text was sealed to
+ *   task-seal-refused    the device signature doesn't name this box or this intake key
+ *   plain-task-required  the run needs the text on the user's own device (a local folder's run)
+ */
+export const INTAKE_KEY_CHANGED = "intake-key-changed";
+export const TASK_SEAL_REFUSED = "task-seal-refused";
+export const PLAIN_TASK_REQUIRED = "plain-task-required";
+
+const SEALED_TURN_MESSAGES: Record<string, string> = {
+  [INTAKE_KEY_CHANGED]: "The encryption key changed before your message was sent. Please send it again.",
+  [TASK_SEAL_REFUSED]: "Your encrypted message could not be verified. Refresh this page and send it again.",
+  [PLAIN_TASK_REQUIRED]: "This chat runs on your own device, which was not ready when your message was sent. Please send it again.",
+};
+
+/** What the user reads for one of the codes above; undefined for any other error. */
+export function sealedTurnMessage(error: unknown): string | undefined {
+  return typeof error === "string" ? SEALED_TURN_MESSAGES[error] : undefined;
+}
+
+/** The answer to a turn sent as text that this browser should have sealed: an out-of-date page. */
+export const REFRESH_REQUIRED = "refresh-required: This page is out of date. Refresh it, then send your message again.";
+
+/**
+ * A chat turn's `sealedTask`, checked. `plain` is the body's text field, named `field` in errors:
+ * a sealed turn carries none. A body without `sealedTask` is `{ ok: true }`. `command` is the
+ * sealed text's command, which the browser sends in the open and signs: all claw-auth knows of
+ * the text.
+ */
+export function sealedTaskFromBody(
+  body: Record<string, unknown>,
+  plain: unknown,
+  field: string,
+): { ok: true; sealedTask?: SealedTask; command?: string } | { ok: false; error: string } {
+  if (body["sealedTask"] === undefined) return { ok: true };
+  if (plain !== undefined && plain !== null && plain !== "") return { ok: false, error: `send ${field} or sealedTask, not both` };
+  const parsed = SealedTask.safeParse(body["sealedTask"]);
+  if (!parsed.success) return { ok: false, error: "sealedTask must be { keyId, epk, sealed }: three non-empty strings, sealed at most 262144 characters" };
+  const command = body["command"];
+  if (command === undefined) return { ok: true, sealedTask: parsed.data };
+  if (typeof command !== "string" || chatCommand(command) !== command) return { ok: false, error: "command must be one chat command, such as /design" };
+  return { ok: true, sealedTask: parsed.data, command };
+}
+
+/**
  * What the device signature names besides the conversation: the user's text exactly as sent (a
- * chat turn; the run starts with it unchanged), or the Spaces message the run answers (a thread
- * or DM message; the data plane builds the instruction from it), with `card` when the run is a
- * click on that message's card (the data plane builds the instruction from the click), and
- * `spacesAgent`: Spaces' signed word for which agent the message went to (its claw/events.ts
- * mintRunAgentToken), which the data plane checks the run's agent against.
+ * chat turn; the run starts with it unchanged), or the box the browser sealed that text in
+ * (`sealedTask`; the signature names the box and the intake key), or the Spaces message the run
+ * answers (a thread or DM message; the data plane builds the instruction from it), with `card`
+ * when the run is a click on that message's card (the data plane builds the instruction from
+ * the click), and `spacesAgent`: Spaces' signed word for which agent the message went to (its
+ * claw/events.ts mintRunAgentToken), which the data plane checks the run's agent against.
  */
 export const RunSigned = z.union([
   z.object({ task: z.string() }),
+  z.object({ sealedTask: SealedTask, command: z.string().optional() }),
   z.object({ message: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/), card: CardClick.optional(), spacesAgent: z.string().min(1).max(8192).optional() }),
 ]);
 export type RunSigned = z.infer<typeof RunSigned>;

@@ -29,7 +29,7 @@ import {
   XIcon,
   ArrowSquareOutIcon,
 } from "@phosphor-icons/react";
-import { RUN_TEXT_HIDDEN, type AgentLight } from "../../../lib/types";
+import { RUN_TEXT_HIDDEN, runTaskText, type AgentLight } from "../../../lib/types";
 import type { AgentRun } from "../../../lib/api";
 import { Skeleton } from "../ui/Skeleton";
 import { formatTimeAgo, getInitials } from "./homeUtils";
@@ -265,7 +265,7 @@ function SessionAccordionRow({
             )}
           </div>
           <span className="text-[12px] text-xyne-fg-secondary truncate">
-            {session.latest.task ?? RUN_TEXT_HIDDEN}
+            {runTaskText(session.latest.task) ?? RUN_TEXT_HIDDEN}
           </span>
         </div>
         <span className={`text-[11px] flex-shrink-0 font-medium ${statusColor}`}>
@@ -334,7 +334,7 @@ function SessionAccordionRow({
                     {i + 1}
                   </span>
                   <span className="text-[12px] text-xyne-fg-secondary truncate flex-1">
-                    {run.task ?? RUN_TEXT_HIDDEN}
+                    {runTaskText(run.task) ?? RUN_TEXT_HIDDEN}
                   </span>
                   <span className="text-[11px] text-xyne-fg-tertiary flex-shrink-0">
                     {formatTimeAgo(run.startedAt)}

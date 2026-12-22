@@ -15,7 +15,8 @@ vi.mock("./util", async (importOriginal) => ({
   }),
 }));
 
-const { cardRunSignature, cardValuesHash, delegationSignature, DELEGATION_SECONDS, messageRunSignature, runSignature, runSignatureHeaders, sha256Hex } = await import("./device");
+const { cardRunSignature, cardValuesHash, delegationSignature, DELEGATION_SECONDS, forgetTaskIntake, messageRunSignature, prepareChatTurn, runSignature, runSignatureHeaders, sealedRunSignatureHeaders, sha256Hex } =
+  await import("./device");
 
 let publicKey: CryptoKey;
 beforeAll(async () => {
@@ -89,6 +90,110 @@ describe("runSignature", () => {
 
   it("matches a known digest for a known task", async () => {
     expect(await sha256Hex("hello")).toBe("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
+  });
+});
+
+// The data plane checks claim `sealedTask` == lowercase hex SHA-256 of the box's decoded bytes,
+// and `intakeKey` == its intake public key as text (plane/devices.rs check_run_start).
+describe("sealedRunSignatureHeaders", () => {
+  it("names the SHA-256 of the box's bytes, the intake key and what was attached, and no task", async () => {
+    const bytes = crypto.getRandomValues(new Uint8Array(61));
+    const box = Buffer.from(bytes).toString("base64url");
+    const headers = await sealedRunSignatureHeaders("chat-1", "helper", box, "intake-public-key", "key.abc", [{ type: "channel", id: "ch-1" }]);
+    expect(Object.keys(headers)).toEqual(["x-claw-device-signature"]);
+    const payload = await opened(headers["x-claw-device-signature"]!);
+    const boxHash = Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("hex");
+    expect(payload).toMatchObject({ op: "run", conversation: "chat-1", agent: "helper", sealedTask: boxHash, intakeKey: "intake-public-key", transitKey: "key.abc", attached: await sha256Hex("channel\tch-1\t") });
+    expect(payload).not.toHaveProperty("task");
+  });
+});
+
+describe("prepareChatTurn", () => {
+  let intakeKey: string;
+  beforeAll(async () => {
+    // An intake key made for this test only.
+    const pair = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"])) as CryptoKeyPair;
+    intakeKey = Buffer.from(await crypto.subtle.exportKey("raw", pair.publicKey)).toString("base64url");
+  });
+  const intakeFetch = (status: number, data: Record<string, unknown> = {}) =>
+    vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify({ success: status === 200, data: { keyId: "k1", publicKey: intakeKey, org: "o", user: "u", agent: "a", ...data } }), { status }));
+  const turn = (slug: string, text: string, fetch: typeof globalThis.fetch, more: { attached?: { type: string; id: string }[]; localProvider?: string; command?: string } = {}) =>
+    prepareChatTurn({ clawApiBase: "https://claw.test", slug, conversationId: "chat-1", text, fetch, ...more });
+
+  it("seals the text and signs the box when claw-auth names an intake key, asking again only once told to forget it", async () => {
+    const fetch = intakeFetch(200);
+    const { headers, sealedTask } = await turn("sealed-agent", "summarise this", fetch);
+    expect(fetch).toHaveBeenCalledWith("https://claw.test/api/v1/agent-chat/sealed-agent/task-intake?conversation=chat-1", { credentials: "include" });
+    expect(sealedTask?.keyId).toBe("k1");
+    const payload = await opened(headers["x-claw-device-signature"]!);
+    expect(payload).toMatchObject({ intakeKey, sealedTask: Buffer.from(await crypto.subtle.digest("SHA-256", Buffer.from(sealedTask!.sealed, "base64url"))).toString("hex") });
+    expect(payload).not.toHaveProperty("task");
+    const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10 * 60_000);
+    await turn("sealed-agent", "again", fetch);
+    later.mockRestore();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    forgetTaskIntake();
+    await turn("sealed-agent", "again", fetch);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("seals a command's whole message, and sends and signs only its name", async () => {
+    const fetch = intakeFetch(200);
+    const cases: [string, string | undefined, string | undefined][] = [
+      ["/goal fix the salary report", undefined, "/goal"],
+      ["  /Compact", undefined, "/compact"],
+      ["please wait /cancel", undefined, "/cancel"],
+      ["/stop", undefined, "/stop"],
+      ["a poster", "/design", "/design"],
+      ["/ goal fix it", undefined, undefined],
+      ["/Users/me/file.txt explain this", undefined, undefined],
+      ["/unknown thing", undefined, undefined],
+    ];
+    for (const [text, named, command] of cases) {
+      const sent = await turn("commands", text, fetch, { command: named });
+      expect(sent.sealedTask, text).toBeDefined();
+      expect(sent.command, text).toBe(command);
+      const payload = await opened(sent.headers["x-claw-device-signature"]!);
+      expect(payload["command"], text).toBe(command);
+      expect(payload).not.toHaveProperty("task");
+    }
+  });
+
+  it("signs the text as sent for a blank message, a local folder or plainOnly", async () => {
+    const plain = async (slug: string, text: string, fetch: typeof globalThis.fetch) => {
+      const { headers, sealedTask } = await turn(slug, text, fetch);
+      expect(sealedTask).toBeUndefined();
+      expect(await opened(headers["x-claw-device-signature"]!)).toMatchObject({ task: await sha256Hex(text) });
+    };
+    const commands = intakeFetch(200);
+    await plain("commands", "   ", commands);
+    expect(commands).not.toHaveBeenCalled();
+    const onDevice = vi.fn(async () => new Response(JSON.stringify({ success: true, data: { plainOnly: true } })));
+    await plain("plain-only", "hello", onDevice);
+    await plain("plain-only", "hello", onDevice);
+    expect(onDevice).toHaveBeenCalledTimes(2); // only a key is kept
+    const { sealedTask } = await turn("folder", "hello", commands, { attached: [{ type: "local-folder", id: "f1" }] });
+    expect(sealedTask).toBeUndefined();
+    expect(commands).not.toHaveBeenCalled();
+  });
+
+  it("names the local model picked for the turn", async () => {
+    const fetch = intakeFetch(200);
+    await turn("picked", "hello", fetch, { localProvider: "local-harness:codex-cli" });
+    expect(String(fetch.mock.calls[0]![0])).toBe("https://claw.test/api/v1/agent-chat/picked/task-intake?conversation=chat-1&localProvider=local-harness%3Acodex-cli");
+  });
+
+  it("rejects when claw-auth gives no clear answer, and asks again on the next turn", async () => {
+    for (const status of [401, 404, 502, 503]) {
+      await expect(turn("unclear", "hello", intakeFetch(status))).rejects.toMatchObject({ name: "TaskIntakeError", status });
+    }
+    await expect(turn("unclear", "hello", vi.fn(async () => Promise.reject(new TypeError("offline"))))).rejects.toMatchObject({ status: 0 });
+    await expect(turn("unclear", "hello", vi.fn(async () => new Response("<html>")))).rejects.toMatchObject({ status: 200 });
+    expect((await turn("unclear", "hello", intakeFetch(200))).sealedTask?.keyId).toBe("k1");
+  });
+
+  it("rejects when the text cannot be sealed to the key named", async () => {
+    await expect(turn("bad-key", "hello", intakeFetch(200, { publicKey: "AAAA" }))).rejects.toThrow();
   });
 });
 

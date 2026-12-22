@@ -38,6 +38,8 @@ export interface RunFor {
   goalTurn?: StartRunInput["goalTurn"];
   /** The command the runtime expands (StartRunInput.taskCommand). */
   taskCommand?: string | undefined;
+  /** Writes a sealed turn's marker before the run is dispatched (StartRunInput.onTaskSealed). */
+  onTaskSealed?: StartRunInput["onTaskSealed"];
   /** The desk canvas the run generates (StartRunInput.canvasConversationId). */
   canvasConversationId?: string | undefined;
   /**
@@ -50,7 +52,7 @@ export interface RunFor {
   background?: boolean | undefined;
 }
 
-function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, browser, goalTurn, taskCommand, canvasConversationId }: RunFor, wantsSse: boolean): StartRunInput {
+function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, browser, goalTurn, taskCommand, onTaskSealed, canvasConversationId }: RunFor, wantsSse: boolean): StartRunInput {
   const user = userId?.trim() || undefined;
   return {
     // Through JSON, as the body used to travel: undefined fields are dropped.
@@ -62,6 +64,7 @@ function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, br
     ...(browser ? { browser } : {}),
     ...(goalTurn ? { goalTurn } : {}),
     ...(taskCommand ? { taskCommand } : {}),
+    ...(onTaskSealed ? { onTaskSealed } : {}),
     ...(canvasConversationId ? { canvasConversationId } : {}),
   };
 }

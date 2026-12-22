@@ -72,6 +72,19 @@ export async function beginChatRun(input: BeginChatRunInput): Promise<void> {
 }
 
 /**
+ * Give a sealed chat turn's rows (lib/transit.ts) the marker its text is kept under: the user's
+ * message and the run, both written before dispatch with no text. The message is the one the turn
+ * wrote, or for a regenerate the one it answers again, when an earlier send of `userId`'s left that
+ * without text; any other regenerated message stays as it is. Throws when the turn's own message or
+ * its run isn't written; start-run then stops the run (StartRunInput.onTaskSealed).
+ */
+export async function recordSealedTask(rows: { sessionId: string; userId: string; userMessageId?: string | undefined; regeneratedMessageId?: string | undefined }, marker: string): Promise<void> {
+  if (rows.userMessageId) await chatMessageRepository.update(rows.userMessageId, { content: marker, status: "completed" });
+  else if (rows.regeneratedMessageId) await chatMessageRepository.setUnsentText(rows.regeneratedMessageId, rows.userId, marker);
+  if ((await agentRunRepository.setTask(rows.sessionId, marker)) === 0) throw new Error(`no run row for session ${rows.sessionId}`);
+}
+
+/**
  * Mark a pre-created run failed because the turn never reached (or never
  * returned from) the agent. Safe to call on a session that was never inserted —
  * finalize is an updateMany under the hood, so a missing row is a no-op.

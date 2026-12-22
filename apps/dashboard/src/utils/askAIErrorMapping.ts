@@ -132,6 +132,14 @@ const ERROR_CLASS_MAPPINGS: ErrorClassMapping[] = [
     retryable: false,
   },
   {
+    // xyne-claw-auth transit.ts REFRESH_REQUIRED: this page sent text it should have sealed.
+    keywords: ['refresh-required'],
+    code: 'REFRESH_REQUIRED',
+    title: 'Refresh this page',
+    message: 'This page is out of date. Copy your message, refresh, then send it again.',
+    retryable: false,
+  },
+  {
     keywords: ['contextexceedederror', 'contextwindowexceedederror'],
     code: 'CONTEXT_LIMIT_EXCEEDED',
     title: 'Context too large',
