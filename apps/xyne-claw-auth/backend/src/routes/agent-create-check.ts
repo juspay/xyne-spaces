@@ -1,36 +1,31 @@
 import { Router, type Request, type Response } from "express";
-import { prisma } from "../db.js";
 import { createAgentNotGranted, createAgentQueueError } from "../lib/agent-draft-card.js";
 import { errMsg } from "../lib/errors.js";
 import { createLogger } from "../logger.js";
 import { guard } from "../acl/guard.js";
+import { personInOrg } from "../acl/principal.js";
 
 const log = createLogger("agent-create-check");
 
 export const agentCreateCheckRouter = Router();
 
-// The runtime asks for the run's user (body.userId): a trusted service, mounted behind requireRuntime.
-agentCreateCheckRouter.post("/check", guard({ who: ["service:xyne-claw"] }), async (req: Request, res: Response) => {
-  const body = (req.body ?? {}) as { userId?: unknown; params?: unknown };
-  const userId = typeof body.userId === "string" ? body.userId.trim() : "";
+// Checked for the run's user in their org, from its token (requireAgentRun), never the body.
+agentCreateCheckRouter.post("/check", guard({ who: ["run"] }), async (req: Request, res: Response) => {
+  const body = (req.body ?? {}) as { params?: unknown };
+  const person = personInOrg(req);
   const params =
     body.params && typeof body.params === "object" && !Array.isArray(body.params)
       ? (body.params as Record<string, unknown>)
       : null;
 
-  if (!userId || !params) {
+  if (!person || !params) {
     res.json({ success: true, known: false, error: null, notGranted: [] });
     return;
   }
 
   try {
-    const user = await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } });
-    if (!user?.orgId) {
-      res.json({ success: true, known: false, error: null, notGranted: [] });
-      return;
-    }
-    const error = await createAgentQueueError(params, user.orgId);
-    const notGranted = error ? [] : await createAgentNotGranted(params, user.orgId, userId);
+    const error = await createAgentQueueError(params, person.orgId);
+    const notGranted = error ? [] : await createAgentNotGranted(params, person.orgId, person.userId);
     res.json({ success: true, known: true, error, notGranted });
   } catch (err) {
     log.warn(`[agent-create-check] check failed: ${errMsg(err)}`);
