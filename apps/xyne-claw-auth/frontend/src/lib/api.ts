@@ -6472,7 +6472,7 @@ export async function getTwinReplyMetrics(
   return data.data;
 }
 
-// ── Metrics page: sentiment, improvements ────────────────────────────────
+// ── Metrics page: sentiment ────────────────────────────────
 
 export interface SentimentComment {
   sessionId: string;
@@ -6491,54 +6491,6 @@ export interface AgentSentiment {
   retriedRate: number;
   apologeticRate: number;
   recentComments: SentimentComment[];
-}
-
-// FailureCurator candidate types and endpoints
-export type ImprovementBucket = "agent_unable_to_do_work" | "failure" | "user_frustrated";
-export type ImprovementRootCause =
-  | "need-memory" | "missing-tool" | "prompt-ambiguity" | "wrong-subagent"
-  | "redundant-subagent-call" | "tool-misuse" | "ext-api-failure"
-  | "permission-denied" | "memory-miss" | "identity-bleed" | "no-actionable";
-export type ImprovementFixType =
-  | "prompt-edit" | "add-memory" | "add-tool" | "remove-tool"
-  | "tighten-subagent" | "investigate" | "ops";
-export interface ImprovementCandidate {
-  id: string;
-  bucket: ImprovementBucket;
-  rootCause: ImprovementRootCause;
-  finding: string;
-  evidence: string[];
-  proposedFix: { type: ImprovementFixType; description: string };
-  confidence: "high" | "medium" | "low";
-  metadata: unknown;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export async function fetchAgentImprovements(userId: string, slug: string): Promise<ImprovementCandidate[]> {
-  const data = await request<{ agentSlug: string; candidates: ImprovementCandidate[] }>(
-    `${AUTH_API_URL}/api/v1/metrics/agent/${encodeURIComponent(slug)}/improvements`,
-    { headers: { "x-user-id": userId } },
-  );
-  return data.candidates;
-}
-
-export async function applyImprovement(userId: string, id: string): Promise<void> {
-  await request<{ ok: true }>(
-    `${AUTH_API_URL}/api/v1/metrics/improvements/${encodeURIComponent(id)}/apply`,
-    { method: "POST", headers: { "x-user-id": userId } },
-  );
-}
-
-export async function dismissImprovement(userId: string, id: string, reason?: string): Promise<void> {
-  await request<{ ok: true }>(
-    `${AUTH_API_URL}/api/v1/metrics/improvements/${encodeURIComponent(id)}/dismiss`,
-    {
-      method: "POST",
-      headers: { "x-user-id": userId, "Content-Type": "application/json" },
-      ...(reason ? { body: JSON.stringify({ reason }) } : {}),
-    },
-  );
 }
 
 // ── Metrics v2 (one endpoint per card) ────────────────────────────────────

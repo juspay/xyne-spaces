@@ -40,8 +40,6 @@ const CHILD_TABLES: Array<{ table: string; userCol?: string }> = [
   { table: "active_goals", userCol: "userId" },
   { table: "agent_requests", userCol: "requesterId" },
   { table: "pending_batch_reviews" },
-  { table: "agent_improvement_candidates" },
-  { table: "agent_curator_state" },
   { table: "eval_generations" },
 ];
 
