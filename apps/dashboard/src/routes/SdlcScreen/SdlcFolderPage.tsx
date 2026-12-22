@@ -119,6 +119,7 @@ import {
 } from './sdlcItems';
 import { Button } from '@/components/ui/Button';
 import { Toggle } from '@/components/ui/Toggle';
+import Input from '@/components/ui/Input/Input';
 
 export type FolderTabKind = 'CANVAS' | 'LINK' | 'ATTACHMENT' | 'BROWSER';
 
@@ -2375,7 +2376,8 @@ function HomePageSetting(props: {
       className='mx-auto flex w-full max-w-[420px] flex-col items-center gap-1.5'
     >
       <div className='flex w-full items-center gap-1.5'>
-        <input
+        <Input
+          size='default'
           ref={inputRef}
           value={editing}
           onChange={event => {
@@ -2391,10 +2393,7 @@ function HomePageSetting(props: {
           aria-label='Home page'
           aria-invalid={invalid}
           spellCheck={false}
-          className={cn(
-            'h-8 min-w-0 flex-1 rounded-lg border bg-background px-2.5 text-[12.5px] text-foreground outline-hidden focus:ring-1',
-            invalid ? 'border-destructive focus:ring-destructive' : 'border-border focus:ring-ring',
-          )}
+          className='min-w-0 flex-1'
           data-track-category='SdlcHub'
           data-track-name='BrowserHomePageTyped'
         />

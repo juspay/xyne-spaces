@@ -58,6 +58,7 @@ import {
   type TransitionGraphLayout,
 } from './transitionGraphLayout';
 import { Button } from '@/components/ui/Button';
+import Input from '../../ui/Input/Input';
 
 export type { GraphPosition, TransitionGraphLayout } from './transitionGraphLayout';
 
@@ -575,14 +576,15 @@ const StageActionsPanel: React.FC<StageActionsPanelProps> = ({
           <p className='text-[10px] font-semibold text-muted-foreground uppercase tracking-[0.5px] mb-2'>
             Name
           </p>
-          <input
+          <Input
+            size='default'
             type='text'
             value={stage.name}
             onChange={e => onUpdate({ name: e.target.value })}
             placeholder='Stage name...'
             data-track-category='board_stage_config'
             data-track-name='input_stage_name'
-            className='w-full text-[12px] font-medium text-foreground bg-background border border-border rounded-lg px-2.5 py-1.5 focus:outline-hidden focus:ring-1 focus:ring-[#6276be]'
+            className='font-medium'
           />
         </div>
 

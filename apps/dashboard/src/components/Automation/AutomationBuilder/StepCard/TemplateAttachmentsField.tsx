@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import DOMPurify from 'dompurify';
 import {
   Code2,
@@ -29,6 +29,7 @@ import { VariablePicker } from '../VariablePicker/VariablePicker';
 import type { VariablePickerSource } from '../VariablePicker/VariablePicker.types';
 import { inlineAuthenticatedImages } from '../../../../utils/inlineAuthenticatedImages';
 import { Button } from '@/components/ui/Button';
+import Input from '../../../ui/Input/Input';
 
 const MAX_FILES = 10;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -57,6 +58,7 @@ export function TemplateAttachmentsField({
 }: TemplateAttachmentsFieldProps): React.ReactElement {
   const inputRef = useRef<HTMLInputElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
+  const fileNameId = useId();
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [editorSession, setEditorSession] = useState<EditorSession | null>(null);
@@ -358,11 +360,13 @@ export function TemplateAttachmentsField({
           <div className='flex items-center justify-between gap-3 border-b border-border bg-muted/30 px-4 py-2'>
             {editorSession?.kind === 'new' ? (
               <div className='flex min-w-0 items-center gap-3'>
-                <label className='flex min-w-0 items-center gap-2'>
+                <label htmlFor={fileNameId} className='flex min-w-0 items-center gap-2'>
                   <span className='shrink-0 text-xs font-medium text-muted-foreground'>
                     File name
                   </span>
-                  <input
+                  <Input
+                    id={fileNameId}
+                    size='default'
                     data-track-category='automation-builder'
                     data-track-name='template-editor-file-name'
                     value={getBasename(editorSession.filename)}
@@ -373,7 +377,7 @@ export function TemplateAttachmentsField({
                       })
                     }
                     spellCheck={false}
-                    className='h-8 w-80 min-w-0 rounded-md border border-border bg-background px-2.5 font-mono text-xs text-foreground outline-hidden focus:ring-2 focus:ring-foreground/20'
+                    className='w-80 font-mono'
                     aria-label='New file name'
                   />
                 </label>

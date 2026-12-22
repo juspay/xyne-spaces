@@ -21,6 +21,7 @@ import { EntityMultiSelector } from '../../../ui/EntitySelector/EntityMultiSelec
 import type { SelectorOption } from '../../../ui/EntitySelector/EntitySelector.types';
 import { getUserDisplayName } from '../../../../utils/userDisplayName';
 import { EntityKind } from './SchemaForm.utils';
+import Input from '../../../ui/Input/Input';
 
 interface EntityFieldProps {
   kind: EntityKind;
@@ -127,14 +128,14 @@ function OpaqueIdField({
   placeholder?: string;
 }): React.ReactElement {
   return (
-    <input
+    <Input
+      size='lg'
       type='text'
       value={value ?? ''}
       onChange={e => onChange(e.target.value.length > 0 ? e.target.value : undefined)}
       placeholder={placeholder}
       data-track-category='automation-builder'
       data-track-name='entity-opaque-id-input'
-      className='h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/40'
     />
   );
 }

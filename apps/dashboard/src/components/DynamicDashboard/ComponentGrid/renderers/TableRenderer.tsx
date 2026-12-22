@@ -30,6 +30,7 @@ import type { TableData } from '@xyne/shared';
 import { Popover } from '../../../ui/Popover/Popover';
 import { formatCellValue, humanize, toStr } from './utils';
 import { Button } from '@/components/ui/Button';
+import Input from '../../../ui/Input/Input';
 
 interface TableRendererProps {
   data: TableData;
@@ -454,7 +455,8 @@ const FilterEditor = ({ column, kind }: FilterEditorProps): ReactElement => {
   if (kind === 'contains') {
     const needle = typeof value === 'string' ? value : '';
     return (
-      <input
+      <Input
+        size='lg'
         type='text'
         autoFocus
         value={needle}
@@ -462,7 +464,6 @@ const FilterEditor = ({ column, kind }: FilterEditorProps): ReactElement => {
           column.setFilterValue(e.target.value.trim() === '' ? undefined : e.target.value)
         }
         placeholder='Contains…'
-        className='w-full text-sm px-2 py-1.5 bg-background border border-border rounded focus:outline-hidden focus:ring-2 focus:ring-ring'
         data-track-category='DASHBOARD_TABLE'
         data-track-name='Filter_Contains_Change'
       />

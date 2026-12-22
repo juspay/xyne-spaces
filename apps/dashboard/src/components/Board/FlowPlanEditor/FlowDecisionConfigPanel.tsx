@@ -16,6 +16,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../../ui/Select/SelectLegacy';
+import Input from '../../ui/Input/Input';
 
 const UNSELECTED_VALUE = '__unselected__';
 
@@ -144,14 +145,14 @@ export const FlowDecisionConfigPanel: React.FC<FlowDecisionConfigPanelProps> = (
                 </SelectItem>
               </SelectContent>
             </Select>
-            <input
+            <Input
+              size='lg'
               type='text'
               value={decision.comparisonValue ?? ''}
               onChange={event => onUpdate({ comparisonValue: event.target.value })}
               data-track-category='flow_plan_editor'
               data-track-name='input_decision_comparison'
               placeholder='Comparison text'
-              className='rounded-lg border border-border bg-background px-3 py-2 text-[12px] outline-hidden focus:border-amber-500'
             />
           </div>
         )}

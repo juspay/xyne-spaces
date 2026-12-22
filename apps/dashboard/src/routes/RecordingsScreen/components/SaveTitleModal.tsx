@@ -6,6 +6,7 @@
 import { ReactElement, useState, useEffect, useRef } from 'react';
 import { Loader2, AlertTriangle } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
+import Input from '../../../components/ui/Input/Input';
 
 interface SaveTitleModalProps {
   isOpen: boolean;
@@ -78,7 +79,8 @@ export function SaveTitleModal({
           Give your recording a name
         </p>
 
-        <input
+        <Input
+          size='xl'
           ref={inputRef}
           type='text'
           value={title}
@@ -86,7 +88,7 @@ export function SaveTitleModal({
           onKeyDown={handleKeyDown}
           placeholder='Recording title'
           disabled={isSaving}
-          className='w-full px-4 py-3 text-base bg-muted dark:bg-gray-900 border border-input dark:border-gray-600 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-transparent text-foreground dark:text-gray-100 placeholder-gray-400 disabled:opacity-50'
+          className='dark:text-gray-100 placeholder-gray-400'
           data-track-category='SaveTitleModal'
           data-track-name='recording_title_input'
         />

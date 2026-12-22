@@ -6,6 +6,7 @@ import { queries } from '../../../../zero/queries';
 import { Checkbox } from '../../../ui/Checkbox/Checkbox';
 import { cn } from '../../../../utils/classNames';
 import { resolveDisplayFormFields } from '../../../../utils/board/resolveDisplayFormFields';
+import Input from '../../../ui/Input/Input';
 
 type MembershipRow = FormFields & { globalField?: GlobalField | null };
 
@@ -291,14 +292,15 @@ export function TicketUpdatedFormFieldsSection({
                                 <option value='contains'>Contains</option>
                               </select>
                               {match === 'contains' && (
-                                <input
+                                <Input
+                                  size='sm'
                                   type='text'
                                   value={cond?.value ?? ''}
                                   onChange={e =>
                                     updateCondition(field.id, { value: e.target.value })
                                   }
                                   placeholder='Value contains…'
-                                  className='h-7 min-w-[140px] flex-1 rounded-md border border-border bg-background px-2 text-[11px] text-foreground placeholder:text-muted-foreground'
+                                  className='min-w-[140px] flex-1'
                                   data-track-category='automation-builder'
                                   data-track-name='form-field-contains-value'
                                 />

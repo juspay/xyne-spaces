@@ -698,7 +698,8 @@ export const FilterRuleBuilder: React.FC<FilterRuleBuilderProps> = ({
   ): React.ReactElement => {
     if (!fieldConfig) {
       return (
-        <input
+        <Input
+          size='default'
           type='text'
           value={String(condition.value)}
           onChange={e =>
@@ -707,7 +708,7 @@ export const FilterRuleBuilder: React.FC<FilterRuleBuilderProps> = ({
             })
           }
           placeholder='Value'
-          className='flex-1 px-2 py-1 text-sm border rounded'
+          className='flex-1'
           data-track-category='QueryBuilder'
           data-track-name='EnterValue'
         />
@@ -901,7 +902,8 @@ export const FilterRuleBuilder: React.FC<FilterRuleBuilderProps> = ({
 
     // Fallback for ID fields without values or other text fields
     return (
-      <input
+      <Input
+        size='default'
         type='text'
         value={String(condition.value)}
         onChange={e =>
@@ -910,7 +912,7 @@ export const FilterRuleBuilder: React.FC<FilterRuleBuilderProps> = ({
           })
         }
         placeholder='Value'
-        className='flex-1 px-2 py-1 text-sm border rounded'
+        className='flex-1'
         data-track-category='QueryBuilder'
         data-track-name='EnterValue'
       />

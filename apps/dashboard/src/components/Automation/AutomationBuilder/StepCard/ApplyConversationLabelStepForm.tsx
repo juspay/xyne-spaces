@@ -7,6 +7,7 @@ import type { VariablePickerSource } from '../VariablePicker/VariablePicker.type
 import type { ValidationIssue } from '../../Automation.types';
 import { useAuth } from '../../../../hooks/useAuth';
 import { cn } from '../../../../utils/classNames';
+import Input from '../../../ui/Input/Input';
 
 interface ApplyConversationLabelConfigShape {
   conversationId?: string;
@@ -119,7 +120,8 @@ export function ApplyConversationLabelStepForm({
         error={issuesAt.get('labelName')}
         required
       >
-        <input
+        <Input
+          size='lg'
           type='text'
           value={cfg.labelName ?? ''}
           onChange={e => {
@@ -136,7 +138,6 @@ export function ApplyConversationLabelStepForm({
           }}
           list={`apply-label-suggestions-${pathPrefix}`}
           placeholder='e.g. VIP / Refunds'
-          className='h-9 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground'
           data-track-category='automation-builder'
           data-track-name='apply-conversation-label-name'
         />

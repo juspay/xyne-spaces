@@ -22,6 +22,7 @@ import { resolveSchema } from '../SchemaForm/SchemaForm.utils';
 import type { SchemaFormProps } from '../SchemaForm/SchemaForm.types';
 import { VariableAwareInput } from '../SchemaForm/VariableAwareInput';
 import type { VariablePickerSource } from '../VariablePicker/VariablePicker.types';
+import Input from '../../../ui/Input/Input';
 
 const FORM_VALUES_KEY = 'formValues';
 
@@ -170,7 +171,8 @@ function StageFormValuesField({
                       }}
                     />
                   ) : (
-                    <input
+                    <Input
+                      size='lg'
                       type='text'
                       value={row.fieldName}
                       onChange={e => updateRow(index, { fieldName: e.target.value })}
@@ -179,7 +181,6 @@ function StageFormValuesField({
                       aria-invalid={nameError ? true : undefined}
                       data-track-category='automation-builder'
                       data-track-name='change-stage-form-field-name'
-                      className='h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/40'
                     />
                   )}
                   {nameError && <FieldError message={nameError} />}

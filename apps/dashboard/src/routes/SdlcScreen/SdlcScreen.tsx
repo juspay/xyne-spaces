@@ -4662,13 +4662,14 @@ export default function SdlcScreen(): ReactElement {
           <label htmlFor='sdlc-track-name' className='mt-5 block text-sm font-medium'>
             Name
           </label>
-          <input
+          <Input
+            size='xl'
             id='sdlc-track-name'
             autoFocus
             value={trackName}
             onChange={event => setTrackName(event.target.value)}
             maxLength={120}
-            className='mt-2 h-10 w-full rounded-md border bg-background px-3 outline-hidden focus:ring-2 focus:ring-ring'
+            className='mt-2'
             placeholder='e.g. Payments revamp'
             data-track-category='SdlcHub'
             data-track-name='TrackNameChanged'
@@ -5155,14 +5156,15 @@ export default function SdlcScreen(): ReactElement {
                   <label className='mb-1.5 block text-[12.5px] font-medium' htmlFor='sdlc-link-url'>
                     URL
                   </label>
-                  <input
+                  <Input
+                    size='lg'
                     id='sdlc-link-url'
                     autoFocus
                     value={linkUrl}
                     onChange={event => setLinkUrl(event.target.value)}
                     onBlur={event => void fetchLinkSuggestion(event.target.value)}
                     placeholder='https://'
-                    className='mb-4 h-9 w-full rounded-md border bg-background px-3 text-[13px] outline-hidden focus:ring-2 focus:ring-ring'
+                    className='mb-4'
                     data-track-category='SdlcHub'
                     data-track-name='LinkUrlEntered'
                   />
@@ -5172,12 +5174,12 @@ export default function SdlcScreen(): ReactElement {
                   >
                     Title
                   </label>
-                  <input
+                  <Input
+                    size='lg'
                     id='sdlc-link-title'
                     value={linkTitle}
                     onChange={event => setLinkTitle(event.target.value)}
                     placeholder={linkLoading ? 'Reading the page…' : 'What this link is'}
-                    className='h-9 w-full rounded-md border bg-background px-3 text-[13px] outline-hidden focus:ring-2 focus:ring-ring'
                     data-track-category='SdlcHub'
                     data-track-name='LinkTitleEdited'
                   />
@@ -5457,11 +5459,12 @@ export default function SdlcScreen(): ReactElement {
               <label htmlFor='sdlc-link-target-id' className='mt-4 block text-sm font-medium'>
                 Entity ID
               </label>
-              <input
+              <Input
+                size='xl'
                 id='sdlc-link-target-id'
                 value={linkTargetId}
                 onChange={event => setLinkTargetId(event.target.value)}
-                className='mt-2 h-10 w-full rounded-md border bg-background px-3'
+                className='mt-2'
                 placeholder='Paste stable entity ID'
                 data-track-category='SdlcHub'
                 data-track-name='LinkTargetChanged'

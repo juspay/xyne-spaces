@@ -36,6 +36,7 @@ import {
 } from './ReleaseConfigWizard.types';
 import { queries } from '../../../zero/queries';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
+import Input from '../../ui/Input/Input';
 
 type SuggestedService = {
   name: string;
@@ -45,8 +46,6 @@ type SuggestedService = {
 };
 
 // ─── Shared style tokens ─────────────────────────────────────────────────────
-const INPUT_CLASS =
-  'w-full px-2 py-1.5 border border-input rounded-md bg-background text-foreground text-sm disabled:opacity-60';
 const LABEL_CLASS = 'block text-xs font-medium mb-0.5';
 const HELP_CLASS = 'text-[11px] text-muted-foreground mt-0.5';
 
@@ -315,7 +314,8 @@ const ApplicationRow = ({
         <label className={LABEL_CLASS} htmlFor={`application-name-${app.id}`}>
           Service Name *
         </label>
-        <input
+        <Input
+          size='lg'
           id={`application-name-${app.id}`}
           type='text'
           value={app.name}
@@ -324,7 +324,6 @@ const ApplicationRow = ({
           data-track-category='Release'
           data-track-name='APPLICATION_NAME_INPUT'
           placeholder='e.g., backend'
-          className={INPUT_CLASS}
         />
       </div>
 
@@ -332,7 +331,8 @@ const ApplicationRow = ({
         <label className={LABEL_CLASS} htmlFor={`application-regex-${app.id}`}>
           Service Regex *
         </label>
-        <input
+        <Input
+          size='lg'
           id={`application-regex-${app.id}`}
           type='text'
           value={app.regex}
@@ -340,7 +340,6 @@ const ApplicationRow = ({
           data-track-category='Release'
           data-track-name='APPLICATION_REGEX_INPUT'
           placeholder='e.g., ^backend/'
-          className={INPUT_CLASS}
         />
         <p className={HELP_CLASS}>Matches commit file paths to identify this service</p>
       </div>
@@ -439,7 +438,8 @@ const Step3Applications = ({
                 Repository URL *
               </label>
               <div className='flex gap-2'>
-                <input
+                <Input
+                  size='lg'
                   id='release-repository-url'
                   type='text'
                   value={sharedRepoUrl}
@@ -447,7 +447,6 @@ const Step3Applications = ({
                   data-track-category='Release'
                   data-track-name='REPOSITORY_URL_INPUT'
                   placeholder='https://bitbucket.example.com/scm/PROJECT/repo.git'
-                  className={INPUT_CLASS}
                 />
                 <Button
                   variant='secondary'

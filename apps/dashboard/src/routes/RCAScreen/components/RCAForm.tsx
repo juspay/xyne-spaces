@@ -10,6 +10,7 @@ import { rcaSchema } from '../schemas';
 import { formatDate, renderFieldError, ReadOnlyField } from '../RCAScreen.utils.tsx';
 import { mutators } from '../../../zero/mutators';
 import type { FormControllerRef, RCAFormProps, RCAFormValues } from '../RCAScreen.types';
+import Input from '../../../components/ui/Input/Input';
 
 interface RCAFormComponentProps extends RCAFormProps {
   onSubmit: (values: RCAFormValues) => Promise<void>;
@@ -363,7 +364,8 @@ export const RCAForm = ({
             <label htmlFor='rca-title' className='block text-sm font-medium text-foreground'>
               Title *
             </label>
-            <input
+            <Input
+              size='xl'
               id='rca-title'
               type='text'
               value={formValues.title}
@@ -373,7 +375,6 @@ export const RCAForm = ({
               data-track-name='RcaTitleInput'
               placeholder='Short RCA title...'
               readOnly={!isRcaEditable}
-              className='w-full px-3 py-2 border border-input rounded-lg bg-background text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-2 focus:ring-blue-500'
             />
             {renderFieldError(getFieldError('title'), showErrors || isTouched('title'))}
           </div>

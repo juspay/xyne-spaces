@@ -41,6 +41,7 @@ import { removeRecordingsFromCache } from '../../hooks/usePaginatedRecordings';
 import { useMarkRecordingSummaryReadOnOpen } from '../../hooks/useHasUnreadRecordingSummaries';
 import { RecordingShareModal } from '../RecordingDetailV2Screen/components/RecordingShareModal';
 import { Button } from '@/components/ui/Button';
+import Input from '../../components/ui/Input/Input';
 
 interface RecordingNavState {
   recordingIds?: string[];
@@ -382,7 +383,8 @@ export default function RecordingDetailScreen(): ReactElement {
           <div className='flex items-center gap-3 mb-3'>
             {isEditingTitle ? (
               <div className='flex-1 flex items-center gap-2'>
-                <input
+                <Input
+                  size='xl'
                   type='text'
                   value={editedTitle}
                   onChange={e => setEditedTitle(e.target.value)}
@@ -392,7 +394,7 @@ export default function RecordingDetailScreen(): ReactElement {
                       void handleSaveTitle();
                     }
                   }}
-                  className='flex-1 px-3 py-2 text-2xl font-bold bg-background border border-input rounded-md focus:outline-hidden focus:ring-2 focus:ring-ring'
+                  className='flex-1 text-2xl font-bold md:text-2xl'
                   // eslint-disable-next-line jsx-a11y/no-autofocus
                   autoFocus
                   data-track-category='RecordingDetail'

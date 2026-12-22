@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { toast } from '@/utils/toast';
 import { cn } from '../../../utils/classNames';
+import Input from '../../ui/Input/Input';
 import { Button } from '../../ui/Button/Button';
 import { Dialog } from '../../ui/Dialog/Dialog';
 import Textarea from '../../ui/Textarea/Textarea';
@@ -1867,8 +1868,9 @@ function InlineEditableText({
 
   if (editing && !readOnly) {
     return (
-      <input
+      <Input
         ref={inputRef}
+        size='default'
         type='text'
         value={draft}
         onChange={e => setDraft(e.target.value)}
@@ -1889,17 +1891,9 @@ function InlineEditableText({
         }}
         placeholder={placeholder}
         aria-invalid={invalid || undefined}
-        data-slot='input'
         data-track-category='automation-builder'
         data-track-name='inline-edit-input'
-        className={cn(
-          'placeholder:text-muted-foreground w-full min-w-0 rounded-md border bg-transparent px-3 py-1 text-base text-foreground transition-[color,box-shadow] outline-hidden md:text-sm',
-          'h-8 px-2',
-          invalid
-            ? 'border-red-500 focus-visible:border-red-500 focus-visible:ring-red-500/20 focus-visible:ring-2 placeholder:text-red-500/70'
-            : 'border-input focus-visible:border-ring focus-visible:ring-ring/10 focus-visible:ring-2',
-          className,
-        )}
+        className={className}
       />
     );
   }
