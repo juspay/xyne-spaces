@@ -4,9 +4,10 @@ export const userRoleRepository = {
   findByUserAndRole: (userId: string, role: string) =>
     prisma.userRole.findUnique({ where: { userId_role: { userId, role } } }),
 
-  listByRole: (role: string) =>
+  /** The role's grants to people in `orgId` (UserRole has no org of its own). */
+  listByRole: (role: string, orgId: string) =>
     prisma.userRole.findMany({
-      where: { role },
+      where: { role, user: { orgId } },
       include: { user: { select: { id: true, name: true, email: true, orgId: true } } },
       orderBy: { createdAt: "asc" },
     }),

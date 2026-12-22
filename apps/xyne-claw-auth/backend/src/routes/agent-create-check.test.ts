@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
+import { runAs, type Principal } from "../acl/principal.js";
 
 const findUnique = vi.hoisted(() => vi.fn());
 const createAgentQueueError = vi.hoisted(() => vi.fn());
@@ -15,7 +16,9 @@ type Layer = { route?: { path: string; methods: Record<string, boolean>; stack: 
 const layer = (agentCreateCheckRouter as unknown as { stack: Layer[] }).stack.find(
   (l) => l.route?.path === "/check" && l.route?.methods["post"],
 );
-const handler = layer!.route!.stack[0]!.handle as (req: Request, res: Response) => Promise<void>;
+const stack = layer!.route!.stack;
+const gate = stack[0]!.handle as (req: Request, res: Response, next: () => void) => Promise<void>;
+const handler = stack.at(-1)!.handle as (req: Request, res: Response) => Promise<void>;
 
 async function check(body: unknown): Promise<unknown> {
   let payload: unknown;
@@ -68,5 +71,18 @@ describe("POST /internal/agent-create/check", () => {
 
     findUnique.mockRejectedValue(new Error("db down"));
     expect(await check({ userId: "u1", params: {} })).toEqual({ success: true, known: false, error: null, notGranted: [] });
+  });
+
+  it("is the runtime's: a signed-in person or another service is refused before the handler", async () => {
+    const callers: Principal[] = [
+      { kind: "user", userId: "u1", ids: ["u1"], orgId: "org-1" },
+      { kind: "service", name: "xyne-spaces" },
+    ];
+    for (const p of [...callers, { kind: "service", name: "xyne-claw" } as Principal]) {
+      const res = { status: vi.fn().mockReturnThis(), json: vi.fn().mockReturnThis() };
+      const next = vi.fn();
+      await runAs(p, () => gate({ params: {}, query: {}, body: {} } as unknown as Request, res as unknown as Response, next));
+      expect(next).toHaveBeenCalledTimes(p.kind === "service" && p.name === "xyne-claw" ? 1 : 0);
+    }
   });
 });

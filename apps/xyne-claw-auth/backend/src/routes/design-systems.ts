@@ -26,13 +26,15 @@ import { Prisma } from "@prisma/client";
 import {
   designSystemRepository,
   DESIGN_SYSTEM_SOURCES,
-  chatMessageRepository,
 } from "../repositories/index.js";
 import { DESIGN_SYSTEM_MAX_CHARS } from "../repositories/designSystemRepository.js";
-import { getOrgId, getRequesterId, isAgentAdmin } from "../middleware/agent-acl.js";
-import { getRequesterAliases } from "../middleware/pin-user-id-param.js";
+import { getOrgId, getRequesterId } from "../middleware/agent-acl.js";
 import { writeAuditLog } from "../lib/audit.js";
-import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, unauthorized, notFound } from "../lib/http.js";
+import { guard } from "../acl/guard.js";
+import * as org from "../acl/policies/org.js";
+import * as designSystem from "../acl/policies/design-system.js";
+import * as conversation from "../acl/policies/conversation.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("design-systems");
@@ -83,23 +85,16 @@ function requireCaller(req: Request): Caller {
   return { requesterId, orgId };
 }
 
-/** Creator or agent admin. See the header note on why this is
- *  the org-level analogue of the agent rule rather than the agent rule itself. */
-async function assertCanWrite(createdBy: string, caller: Caller): Promise<void> {
-  if (createdBy === caller.requesterId) return;
-  if (await isAgentAdmin(caller.requesterId, caller.orgId)) return;
-  throw forbidden("Only the design system's creator or an agent admin can modify it");
-}
 
 const toJsonInput = (assets: Record<string, unknown> | null | undefined) =>
   assets === undefined ? undefined : (assets as Prisma.InputJsonValue | null);
 
-designSystemsRouter.get("/", asyncHandler(async (req: Request, res: Response) => {
+designSystemsRouter.get("/", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
   const { orgId } = requireCaller(req);
   ok(res, await designSystemRepository.listByOrg(orgId));
 }));
 
-designSystemsRouter.post("/", asyncHandler(async (req: Request, res: Response) => {
+designSystemsRouter.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
   const caller = requireCaller(req);
   const input = parseBody(createSchema, req.body);
 
@@ -120,20 +115,20 @@ designSystemsRouter.post("/", asyncHandler(async (req: Request, res: Response) =
   ok(res, created);
 }));
 
-designSystemsRouter.get("/:id", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+designSystemsRouter.get("/:id", guard({ who: ["user"], params: { id: designSystem.see } }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const { orgId } = requireCaller(req);
   const row = await designSystemRepository.findById(req.params.id, orgId);
   if (!row) throw notFound("Design system not found");
   ok(res, row);
 }));
 
-designSystemsRouter.patch("/:id", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+// Creator or agent admin: the org-level analogue of the agent rule (see the header note).
+designSystemsRouter.patch("/:id", guard({ who: ["user"], params: { id: designSystem.edit } }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const caller = requireCaller(req);
   const input = parseBody(updateSchema, req.body);
 
   const existing = await designSystemRepository.findById(req.params.id, caller.orgId);
   if (!existing) throw notFound("Design system not found");
-  await assertCanWrite(existing.createdBy, caller);
 
   const updated = await designSystemRepository.update(existing.id, caller.orgId, {
     ...input,
@@ -152,12 +147,11 @@ designSystemsRouter.patch("/:id", asyncHandler(async (req: Request<{ id: string 
   ok(res, updated);
 }));
 
-designSystemsRouter.delete("/:id", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+designSystemsRouter.delete("/:id", guard({ who: ["user"], params: { id: designSystem.edit } }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const caller = requireCaller(req);
 
   const existing = await designSystemRepository.findById(req.params.id, caller.orgId);
   if (!existing) throw notFound("Design system not found");
-  await assertCanWrite(existing.createdBy, caller);
 
   const removed = await designSystemRepository.remove(existing.id, caller.orgId);
   if (!removed) throw notFound("Design system not found");
@@ -174,29 +168,17 @@ designSystemsRouter.delete("/:id", asyncHandler(async (req: Request<{ id: string
   ok(res, { id: existing.id });
 }));
 
-/**
- * The caller must hold a turn in the conversation. Chat rows may be keyed under
- * EITHER the canonical id or the raw Spaces id, so match the whole alias set —
- * the same rule `agent-chat.ts` applies to title and pin.
- */
-async function assertConversationAccess(req: Request, conversationId: string): Promise<void> {
-  const aliases = getRequesterAliases(req);
-  const messages = await chatMessageRepository.findByConversation(conversationId);
-  if (!messages.some((message) => aliases.includes(message.userId))) {
-    throw notFound("Conversation not found");
-  }
-}
 
+// The caller's own conversation (acl/policies/conversation.ts write), and a design system of their org.
 designSystemsRouter.put(
   "/conversations/:conversationId",
+  guard({ who: ["user"], params: { conversationId: conversation.write }, body: { designSystemId: designSystem.see }, required: ["designSystemId"] }),
   asyncHandler(async (req: Request<{ conversationId: string }>, res: Response) => {
     const caller = requireCaller(req);
     const { designSystemId } = parseBody(
       z.object({ designSystemId: z.string().min(1) }),
       req.body,
     );
-
-    await assertConversationAccess(req, req.params.conversationId);
 
     const system = await designSystemRepository.findById(designSystemId, caller.orgId);
     if (!system) throw notFound("Design system not found");
@@ -212,10 +194,10 @@ designSystemsRouter.put(
 
 designSystemsRouter.delete(
   "/conversations/:conversationId",
+  guard({ who: ["user"], params: { conversationId: conversation.write } }),
   asyncHandler(async (req: Request<{ conversationId: string }>, res: Response) => {
-    requireCaller(req);
-    await assertConversationAccess(req, req.params.conversationId);
-    const removed = await designSystemRepository.unpinConversation(req.params.conversationId);
+    const { orgId } = requireCaller(req);
+    const removed = await designSystemRepository.unpinConversation(req.params.conversationId, orgId);
     ok(res, { conversationId: req.params.conversationId, unpinned: removed });
   }),
 );

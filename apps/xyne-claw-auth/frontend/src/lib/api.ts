@@ -4606,6 +4606,8 @@ export interface AgentRun {
   /** Null (with `result`) for anyone but the run's own person: run text is theirs. */
   task: string | null;
   conversationId: string | null;
+  /** Its conversation opens in the chat page (the backend decides: lib/conversation-kind.ts). */
+  opensInChat: boolean;
   scheduledJobId: string | null;
   channelId: string | null;
   result: string | null;
@@ -4712,7 +4714,7 @@ export async function listRuns(userId: string, opts?: { status?: string; limit?:
  */
 type AgentRunLightRequired = Pick<
   AgentRun,
-  "sessionId" | "agentSlug" | "status" | "triggerSource" | "startedAt" | "completedAt" | "conversationId" | "channelId"
+  "sessionId" | "agentSlug" | "status" | "triggerSource" | "startedAt" | "completedAt" | "conversationId" | "opensInChat" | "channelId"
 >;
 
 /**
@@ -4778,6 +4780,8 @@ export interface AgentRunListItem {
    *  search isn't lying about what it matched. */
   task: string;
   conversationId: string | null;
+  /** Its conversation opens in the chat page (the backend decides: lib/conversation-kind.ts). */
+  opensInChat: boolean;
   channelId: string | null;
   startedAt: string;
   completedAt: string | null;
@@ -7276,6 +7280,9 @@ export interface MetricSessionRow {
   id: string;
   sessionId: string;
   conversationId: string | null;
+  /** Its conversation opens in the chat page (the backend decides: lib/conversation-kind.ts). */
+  opensInChat: boolean;
+
   channelId: string | null;
   agentSlug: string;
   userId: string;

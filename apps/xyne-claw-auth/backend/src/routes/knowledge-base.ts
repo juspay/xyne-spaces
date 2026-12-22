@@ -3,6 +3,7 @@ import { asyncHandler, ok, unauthorized } from "../lib/http.js";
 import { getRequesterId } from "../middleware/agent-acl.js";
 import { fetchAccessibleKb } from "../lib/spaces-kb.js";
 import { requestWorkspaceHint } from "../lib/spaces-db.js";
+import { guard } from "../acl/guard.js";
 
 const router = Router();
 
@@ -21,7 +22,7 @@ const router = Router();
  * Used by the "Knowledge Base" section in the Create/Edit-Agent UI to render
  * a per-file picker.
  */
-router.get("/tree", asyncHandler(async (req: Request, res: Response) => {
+router.get("/tree", guard({ who: ["user"] }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     throw unauthorized();

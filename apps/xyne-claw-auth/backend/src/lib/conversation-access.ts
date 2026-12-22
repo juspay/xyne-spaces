@@ -22,10 +22,9 @@ export function baseConversationId(id: string | undefined | null): string | unde
 export type ConversationAccessVerdict = "ok" | "denied" | "unknown";
 
 /**
- * Ask Spaces (the ACL owner) whether `userId` may access `conversationId`.
- * "unknown" (→ callers pass) covers a brand-new/non-existent conversation and
- * any transport failure — this is a defense-in-depth layer; userId is already
- * pinned server-side.
+ * Ask Spaces (the ACL owner) whether `userId` may access `conversationId`: "ok", "denied", or
+ * "unknown" for a conversation Spaces doesn't have (a new or non-Spaces id) and for any transport
+ * failure. The conversation policy (acl/policies/conversation.ts) decides what "unknown" means.
  */
 export async function checkConversationAccess(
   conversationId: string,
@@ -54,29 +53,4 @@ export async function checkConversationAccess(
     log.warn(`[conversation-access] spaces call failed convId=${conversationId} err=${errMsg(err)}`);
     return "unknown";
   }
-}
-
-/**
- * Returns an error string when the authenticated user may NOT access one of the
- * supplied conversation ids, else null. A "denied" verdict from any id fails;
- * "unknown" (new/non-existent conversation or Spaces unreachable) passes.
- *
- * Callers must gate this on the interactive-user path only — skip for S2S,
- * automation/scheduled, service-token and callers with no authenticated user.
- */
-export async function conversationAccessError(
-  userId: string,
-  conversationIds: ReadonlyArray<string | undefined | null>,
-): Promise<string | null> {
-  const seen = new Set<string>();
-  for (const raw of conversationIds) {
-    const base = baseConversationId(raw);
-    if (!base || seen.has(base)) continue;
-    seen.add(base);
-    const verdict = await checkConversationAccess(base, userId);
-    if (verdict === "denied") {
-      return "You don't have access to that conversation";
-    }
-  }
-  return null;
 }

@@ -165,7 +165,8 @@ async function resolveSession(
   agentSlug?: string,
   lane?: SessionLane,
   instance?: string,
-  runId?: string,
+  /** Where the Claw user token is kept (rememberRunClawUserToken). */
+  userTokenKey?: string,
 ): Promise<{ ref: McpSessionRef; credentials: Record<string, unknown> }> {
   if (SPACES_SESSION_CREDENTIAL_SERVER_TYPES.has(serverType)) {
     // A Claw user token comes only from the run (below), never from a connection's stored fields.
@@ -223,7 +224,7 @@ async function resolveSession(
         const spacesUserId = await spacesUserIdForClawUser(userId, live.workspaceId).catch(() => userId);
         // The person's own token, when Spaces gave this run one for this user and workspace:
         // the Spaces tools then call /internal/claw/user/... as them.
-        const clawUserToken = runId ? await runClawUserToken(runId, spacesUserId, live.workspaceId) : undefined;
+        const clawUserToken = userTokenKey ? await runClawUserToken(userTokenKey, spacesUserId, live.workspaceId) : undefined;
         const { token: _t, sessionId: _s, ...rest } = credentials;
         credentials = {
           ...rest,
@@ -529,10 +530,12 @@ export async function callTool(
   agentSlug?: string,
   lane?: SessionLane,
   instance?: string,
-  /** The run making the call (its session id): picks up the run's Claw user token. */
-  runId?: string,
+  /** Where the caller's Claw user token is kept (rememberRunClawUserToken), e.g. an approved
+   *  Flow card's `flow-action:<messageId>`: the call runs as that person. Not a run's session id,
+   *  so the host token names no run and the relay acts as the token's person. */
+  userTokenKey?: string,
 ): Promise<McpCallResult> {
-  const { ref, credentials: resolved } = await resolveSession(userId, serverType, credentials, agentSlug, lane, instance, runId);
+  const { ref, credentials: resolved } = await resolveSession(userId, serverType, credentials, agentSlug, lane, instance, userTokenKey);
   const forgetIfMissing = (message: string) => {
     if (MISSING_TOOL_ERROR.test(message)) forgetToolList(userId, serverType, agentSlug, credentials, lane);
   };
@@ -596,11 +599,12 @@ export async function prepareDispatch(
   instance: string | undefined,
   flags: Omit<DispatchFlags, "forwardFiles">,
   opts: { connectorTools?: boolean } = {},
-  /** The run making the call (its session id): its Claw user token rides in the dispatch. */
-  runId?: string,
+  /** The run making the call: the session /sessions/:sessionId/mcp/call verified (requireSessionToken).
+   *  Its Claw user token rides in the dispatch, and its host token names the run. */
+  runSessionId?: string,
 ): Promise<DispatchRequest> {
-  const { ref, credentials: resolved } = await resolveSession(userId, serverType, creds.credentials, agentSlug, undefined, instance, runId);
-  return buildDispatch(userId, ref, resolved, serverType, creds, tool, params, flags, opts);
+  const { ref, credentials: resolved } = await resolveSession(userId, serverType, creds.credentials, agentSlug, undefined, instance, runSessionId);
+  return buildDispatch(userId, ref, resolved, serverType, creds, tool, params, flags, opts, runSessionId);
 }
 
 async function buildDispatch(
@@ -613,6 +617,9 @@ async function buildDispatch(
   params: Record<string, unknown>,
   flags: Omit<DispatchFlags, "forwardFiles">,
   opts: { connectorTools?: boolean } = {},
+  /** A verified run session (prepareDispatch): its host token names it, so the relay acts as that
+   *  run. Without one the relay acts as the token's person. */
+  runSessionId?: string,
 ): Promise<DispatchRequest> {
   // In the person's own org: another org's custom connector has no definition here.
   const definition = await resolveConnectorDefinitionForUser(serverType, userId);
@@ -626,7 +633,7 @@ async function buildDispatch(
   // A Spaces tool call's host token: the MCP service's canvas and ingest ops go through claw-auth's relay with it.
   const inline =
     tool && isSpacesServer(serverType)
-      ? { ...resolved, hostToken: mintSpacesHostToken({ user: String(resolved["userId"] ?? ""), ws: String(resolved["workspaceId"] ?? ""), server: serverType }) }
+      ? { ...resolved, hostToken: mintSpacesHostToken({ user: String(resolved["userId"] ?? ""), ws: String(resolved["workspaceId"] ?? ""), server: serverType, ...(runSessionId ? { run: runSessionId } : {}) }) }
       : resolved;
   const connector: ConnectorSpec = {
     serverType,

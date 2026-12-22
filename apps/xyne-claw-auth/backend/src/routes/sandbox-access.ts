@@ -1,8 +1,10 @@
 import { Router, type Request, type Response } from "express";
 import { prisma } from "../db.js";
-import { getRequesterId } from "../middleware/agent-acl.js";
 import { checkConversationAccess } from "../lib/conversation-access.js";
 import { createLogger } from "../logger.js";
+import { guard } from "../acl/guard.js";
+import { member } from "../acl/policies/org.js";
+import { principalOf, type PersonPrincipal } from "../acl/principal.js";
 
 const log = createLogger("sandbox-access");
 
@@ -15,11 +17,10 @@ export type SandboxAccessReason = "invalid-sandbox" | "unknown-sandbox" | "owner
 
 export async function resolveSandboxAccess(
   sandboxId: string,
-  userId: string,
-  // Claw sandbox-owner rows are keyed by the CANONICAL id (`userId`); the Spaces
+  p: PersonPrincipal,
+  // Claw sandbox-owner rows are keyed by the person's Claw ids (`p.ids`); the Spaces
   // conversation-access check matches channel_participants by the RAW Spaces id.
-  // Pass both so a non-owner collaborator is authorized against the right id.
-  spacesUserId: string = userId,
+  spacesUserId: string = p.userId,
 ): Promise<{ allow: boolean; reason: SandboxAccessReason }> {
   if (!SANDBOX_ID_RE.test(sandboxId)) return { allow: false, reason: "invalid-sandbox" };
 
@@ -30,7 +31,7 @@ export async function resolveSandboxAccess(
     take: 200,
   });
   if (rows.length === 0) return { allow: false, reason: "unknown-sandbox" };
-  if (rows.some((row) => row.createdByUserId === userId)) return { allow: true, reason: "owner" };
+  if (rows.some((row) => p.ids.includes(row.createdByUserId))) return { allow: true, reason: "owner" };
 
   const conversationIds = [...new Set(rows.map((row) => row.conversationId))].slice(0, MAX_CONVERSATIONS_CHECKED);
   for (const conversationId of conversationIds) {
@@ -41,19 +42,15 @@ export async function resolveSandboxAccess(
   return { allow: false, reason: "denied" };
 }
 
-router.get("/", async (req: Request, res: Response) => {
-  const userId = getRequesterId(req);
+router.get("/", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
+  const p = principalOf(req) as PersonPrincipal;
   const spacesUserId = typeof req.headers["x-spaces-user-id"] === "string" && req.headers["x-spaces-user-id"]
     ? (req.headers["x-spaces-user-id"] as string)
-    : userId;
+    : p.userId;
   const sandboxId = typeof req.query["sandboxId"] === "string" ? req.query["sandboxId"].trim() : "";
-  if (!userId) {
-    res.status(401).json({ allow: false });
-    return;
-  }
   try {
-    const { allow, reason } = await resolveSandboxAccess(sandboxId, userId, spacesUserId);
-    if (!allow) log.warn(`[sandbox-access] deny sandbox=${sandboxId} user=${userId} reason=${reason}`);
+    const { allow, reason } = await resolveSandboxAccess(sandboxId, p, spacesUserId);
+    if (!allow) log.warn(`[sandbox-access] deny sandbox=${sandboxId} user=${p.userId} reason=${reason}`);
     res.status(allow ? 200 : 403).json({ allow, reason });
   } catch (err) {
     log.error(`[sandbox-access] lookup failed sandbox=${sandboxId}: ${err instanceof Error ? err.message : String(err)}`);

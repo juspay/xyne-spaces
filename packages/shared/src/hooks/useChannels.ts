@@ -109,6 +109,31 @@ export interface ChannelLookup {
   isResolving: boolean;
 }
 
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && Object.getPrototypeOf(v) === Object.prototype;
+
+const shallowEqualRecords = (a: Record<string, unknown>, b: Record<string, unknown>): boolean => {
+  const aKeys = Object.keys(a);
+  if (aKeys.length !== Object.keys(b).length) return false;
+  return aKeys.every(k => Object.prototype.hasOwnProperty.call(b, k) && Object.is(a[k], b[k]));
+};
+
+// Compares every column (so isArchived changes re-render); nested objects one level deep.
+const channelRowEqual = <T extends object>(a: T | undefined, b: T | undefined): boolean => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const ra = a as Record<string, unknown>;
+  const rb = b as Record<string, unknown>;
+  const keys = Object.keys(ra);
+  if (keys.length !== Object.keys(rb).length) return false;
+  return keys.every(k => {
+    const x = ra[k];
+    const y = rb[k];
+    if (Object.is(x, y)) return true;
+    return isPlainObject(x) && isPlainObject(y) && shallowEqualRecords(x, y);
+  });
+};
+
 /**
  * Resolves a channel by id. Reads from the shared `allChannels` / `visibleChannels`
  * sets first; only when the id is missing from a hydrated set does it fall back to a
@@ -119,26 +144,12 @@ export const useChannelLookup = (channelId: string): ChannelLookup => {
   const channel = useSelector(
     stateMachineActor,
     state => state.context.allChannels.find(c => c.id === channelId),
-    (a, b) =>
-      a?.id === b?.id &&
-      a?.name === b?.name &&
-      a?.scopeType === b?.scopeType &&
-      a?.visibility === b?.visibility &&
-      a?.description === b?.description &&
-      a?.createdAt === b?.createdAt &&
-      a?.showTicketsTabTicketsInChat === b?.showTicketsTabTicketsInChat,
+    channelRowEqual,
   );
   const visibleChannel = useSelector(
     stateMachineActor,
     state => state.context.visibleChannels.find(c => c.id === channelId),
-    (a, b) =>
-      a?.id === b?.id &&
-      a?.name === b?.name &&
-      a?.scopeType === b?.scopeType &&
-      a?.visibility === b?.visibility &&
-      a?.description === b?.description &&
-      a?.createdAt === b?.createdAt &&
-      a?.showTicketsTabTicketsInChat === b?.showTicketsTabTicketsInChat,
+    channelRowEqual,
   );
   const cachedChannel = channel || visibleChannel;
 

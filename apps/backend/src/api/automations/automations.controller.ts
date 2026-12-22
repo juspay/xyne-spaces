@@ -747,10 +747,11 @@ export const deleteAutomation = controller(api.automations.delete, async (input,
 });
 
 /** GET /automations/claw/agents */
-export const clawAgents = controller(api.automations.clawAgents, async (_input, reply) => {
+export const clawAgents = controller(api.automations.clawAgents, async (input, reply) => {
     reply.header('Cache-Control', 'no-store, max-age=0');
+  const auth = authOf(input.user);
   try {
-    const agents = await clawClient.listAgents();
+    const agents = await clawClient.listAgents(auth.workspaceId);
     return { success: true, data: agents, timestamp: new Date().toISOString() };
   } catch (err) {
     if (err instanceof ContractError) throw err;

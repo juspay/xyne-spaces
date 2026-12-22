@@ -9,21 +9,23 @@
  * Enqueue + 202 instead; a worker (agent-backfill-worker.ts) runs it async and
  * the UI polls the Pending Review counts.
  *
- * jobId is keyed off `agentSlug:from:to` so re-triggering the same range dedups
+ * jobId is keyed off `orgId:agentSlug:from:to` so re-triggering the same range dedups
  * at the queue level (BullMQ refuses a duplicate id). Mirrors the Digital Twin
- * backfill queue.
+ * backfill queue. The id is guessable; the status route checks the job's org and
+ * agent (acl/policies/memory-bank.ts backfillJob).
  */
 
 import { Queue } from "bullmq";
 import { redisService } from "../redis.js";
 
 export interface AgentBackfillJobData {
+  orgId: string;
   agentSlug: string;
   /** Inclusive range, YYYY-MM-DD. */
   from: string;
   to: string;
   /** claw_auth user id that triggered it (audit only). */
-  requestedBy?: string;
+  requestedBy: string;
 }
 
 export const AGENT_BACKFILL_QUEUE_NAME = "agent-memory-backfill";
@@ -46,12 +48,12 @@ export function getAgentBackfillQueue(): Queue<AgentBackfillJobData> {
   return queue;
 }
 
-function jobIdFor(agentSlug: string, from: string, to: string): string {
+function jobIdFor(orgId: string, agentSlug: string, from: string, to: string): string {
   // BullMQ rejects custom job ids containing ":" ("Custom Id cannot contain :")
   // — colons are its own key delimiter. This id used colons since day one, so
   // every UI backfill 500'd with "Internal error" (found 2026-07-17). Dashes
   // keep the same (agent, range) dedupe semantics.
-  return `agent-backfill_${agentSlug}_${from}_${to}`;
+  return `agent-backfill_${orgId}_${agentSlug}_${from}_${to}`;
 }
 
 /**
@@ -60,19 +62,15 @@ function jobIdFor(agentSlug: string, from: string, to: string): string {
  * is already queued/running, reuse it; a finished/failed one is replaced so a
  * re-trigger re-runs.
  */
-export async function enqueueAgentBackfill(args: {
-  agentSlug: string;
-  from: string;
-  to: string;
-  requestedBy?: string;
-}): Promise<string> {
+export async function enqueueAgentBackfill(args: AgentBackfillJobData): Promise<string> {
   const data: AgentBackfillJobData = {
+    orgId: args.orgId,
     agentSlug: args.agentSlug,
     from: args.from,
     to: args.to,
-    ...(args.requestedBy ? { requestedBy: args.requestedBy } : {}),
+    requestedBy: args.requestedBy,
   };
-  const id = jobIdFor(args.agentSlug, args.from, args.to);
+  const id = jobIdFor(args.orgId, args.agentSlug, args.from, args.to);
   const existing = await getAgentBackfillQueue().getJob(id);
   if (existing) {
     const state = await existing.getState().catch(() => "unknown");

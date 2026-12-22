@@ -191,6 +191,8 @@ const HostTokenClaims = z.object({
   user: z.string(),
   ws: z.string(),
   server: z.string(),
+  /** The run making the call (its session id): the relay acts as that run. */
+  run: z.string().optional(),
   ops: z.array(z.string()),
   exp: z.number(),
 });
@@ -200,7 +202,7 @@ const hostTokenMac = (payload: string) =>
   createHmac("sha256", CONFIG.actionSigningKey).update(`spaces-host-token.v1.${payload}`).digest("base64url");
 
 /** The host token of one Spaces tool call's dispatch: only claw-auth mints and verifies it. */
-export function mintSpacesHostToken(scope: { user: string; ws: string; server: string }): string {
+export function mintSpacesHostToken(scope: { user: string; ws: string; server: string; run?: string }): string {
   const claims: SpacesHostTokenClaims = {
     v: 1,
     call: randomUUID(),

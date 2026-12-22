@@ -27,6 +27,9 @@ import {
 } from "../lib/provider-credential-verify.js";
 import { assertSafeOutboundUrl } from "../mcpgateway/services/http-client.js";
 import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, llmEndpointStatus, memberLlmEndpointPolicy, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
+import { guard } from "../acl/guard.js";
+import { isSelf, principalOf } from "../acl/principal.js";
+import * as org from "../acl/policies/org.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("settings");
@@ -44,13 +47,13 @@ async function userOrgId(userId: string): Promise<string> {
 }
 
 // GET /settings/llm-endpoint-policy — whether the user's org allows custom LLM base URLs (lib/llm-endpoints.ts)
-router.get("/llm-endpoint-policy", asyncHandler(async (req: Request, res: Response) => {
+router.get("/llm-endpoint-policy", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
   const userId = requireRequester(req);
   ok(res, await memberLlmEndpointPolicy(await userOrgId(userId)));
 }));
 
 // GET /settings/provider-credentials — list user's credentials (without raw keys)
-router.get("/provider-credentials", asyncHandler(async (req: Request, res: Response) => {
+router.get("/provider-credentials", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
   const userId = requireRequester(req);
   const rows = await userProviderCredentialsRepository.listByUser(userId);
   const data = rows.map((r) => ({
@@ -67,7 +70,7 @@ router.get("/provider-credentials", asyncHandler(async (req: Request, res: Respo
 // PUT /settings/provider-credentials/:provider — upsert credentials for a provider
 const SaveParams = z.object({ provider: z.string().refine((p) => VALID_PROVIDERS.has(p)) });
 
-router.put("/provider-credentials/:provider", asyncHandler(async (req: Request<{ provider: string }>, res: Response) => {
+router.put("/provider-credentials/:provider", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request<{ provider: string }>, res: Response) => {
   const userId = requireRequester(req);
   const params = SaveParams.safeParse(req.params);
   if (!params.success) throw badRequest(`provider must be one of ${[...VALID_PROVIDERS].join(", ")}`);
@@ -148,7 +151,7 @@ const IntakeParams = z.object({
   provider: z.string().refine((p) => VALID_PROVIDERS.has(p) && providerNeedsKey(p), "This provider takes no key"),
 });
 
-router.get("/provider-credentials/:provider/intake", asyncHandler(async (req: Request<{ provider: string }>, res: Response) => {
+router.get("/provider-credentials/:provider/intake", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request<{ provider: string }>, res: Response) => {
   const userId = requireRequester(req);
   const params = IntakeParams.safeParse(req.params);
   if (!params.success) throw badRequest("This provider takes no key");
@@ -164,7 +167,7 @@ router.get("/provider-credentials/:provider/intake", asyncHandler(async (req: Re
 }));
 
 // POST /settings/provider-credentials/:provider/verify
-router.post("/provider-credentials/:provider/verify", asyncHandler(async (req: Request<{ provider: string }>, res: Response) => {
+router.post("/provider-credentials/:provider/verify", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request<{ provider: string }>, res: Response) => {
   const userId = requireRequester(req);
   const { provider } = req.params;
   if (!VALID_PROVIDERS.has(provider)) {
@@ -201,7 +204,7 @@ router.post("/provider-credentials/:provider/verify", asyncHandler(async (req: R
 }));
 
 // DELETE /settings/provider-credentials/:provider
-router.delete("/provider-credentials/:provider", asyncHandler(async (req: Request<{ provider: string }>, res: Response) => {
+router.delete("/provider-credentials/:provider", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request<{ provider: string }>, res: Response) => {
   const userId = requireRequester(req);
   await userProviderCredentialsRepository.delete(userId, req.params.provider);
   ok(res);
@@ -214,7 +217,7 @@ router.delete("/provider-credentials/:provider", asyncHandler(async (req: Reques
 // account invalidate each other's sessions; see SharedProviderCredential).
 // Re-calling with more agentIds reuses the existing shared credential.
 // Agents must belong to the requester (or requester is an agent admin of the agent's org).
-router.post("/provider-credentials/:provider/share", asyncHandler(async (req: Request<{ provider: string }>, res: Response) => {
+router.post("/provider-credentials/:provider/share", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request<{ provider: string }>, res: Response) => {
   const userId = requireRequester(req);
   const provider = req.params.provider;
   if (!VALID_PROVIDERS.has(provider) || provider === "spaces") {
@@ -299,7 +302,8 @@ router.post("/provider-credentials/:provider/share", asyncHandler(async (req: Re
       results.push({ agentId, ok: false, error: "Agent not found in the credential's org" });
       continue;
     }
-    if (agent.ownerUserId !== userId && !(admin && agent.orgId === user.orgId)) {
+    // Any of the requester's ids (canonical, Spaces) may be the agent's owner.
+    if (!isSelf(principalOf(req), agent.ownerUserId) && !(admin && agent.orgId === user.orgId)) {
       results.push({ agentId, ok: false, error: "You don't own this agent" });
       continue;
     }
@@ -340,7 +344,7 @@ function pastedCode(raw: string | undefined): { code?: string; flow?: string } {
 }
 
 for (const [provider, connect] of Object.entries(USER_CONNECTS)) {
-  router.post(connect.start, oauthLimiter, asyncHandler(async (req: Request, res: Response) => {
+  router.post(connect.start, guard({ who: ["user"], check: org.member }), oauthLimiter, asyncHandler(async (req: Request, res: Response) => {
     const userId = requireRequester(req);
     const orgId = await userOrgId(userId);
     const flow = await startConnect({ orgId, userId }, userCredentialScope(orgId, userId, provider), provider);
@@ -348,7 +352,7 @@ for (const [provider, connect] of Object.entries(USER_CONNECTS)) {
     ok(res, { ...flow, state: flow["flow"] });
   }));
 
-  router.post(connect.finish, oauthLimiter, asyncHandler(async (req: Request, res: Response) => {
+  router.post(connect.finish, guard({ who: ["user"], check: org.member }), oauthLimiter, asyncHandler(async (req: Request, res: Response) => {
     const userId = requireRequester(req);
     const orgId = await userOrgId(userId);
     const body = (req.body ?? {}) as { code?: string; state?: string; flow?: string; deviceSignature?: string };
@@ -371,7 +375,7 @@ for (const [provider, connect] of Object.entries(USER_CONNECTS)) {
 
 interface CopilotModel { id: string; name: string }
 
-router.get("/copilot/models", asyncHandler(async (req: Request, res: Response) => {
+router.get("/copilot/models", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
   const userId = requireRequester(req);
   const cred = await userProviderCredentialsRepository.findByUserAndProvider(userId, "copilot");
   if (!cred?.encryptedKey) {
@@ -389,7 +393,7 @@ router.get("/copilot/models", asyncHandler(async (req: Request, res: Response) =
   ok(res, models);
 }));
 
-router.get("/claude/models", asyncHandler(async (req: Request, res: Response) => {
+router.get("/claude/models", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
   const userId = requireRequester(req);
   const cred = await userProviderCredentialsRepository.findByUserAndProvider(userId, "claude");
   if (!cred?.encryptedKey) {
@@ -422,7 +426,7 @@ interface CodexBackendModel {
   priority?: number;
 }
 
-router.get("/codex/models", asyncHandler(async (req: Request, res: Response) => {
+router.get("/codex/models", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
   const userId = requireRequester(req);
   const cred = await userProviderCredentialsRepository.findByUserAndProvider(userId, "codex");
   if (!cred?.encryptedKey) {
@@ -462,7 +466,7 @@ router.get("/codex/models", asyncHandler(async (req: Request, res: Response) => 
 // POST /settings/provider-credentials/litellm/models — the models the user's saved LiteLLM/Grid
 // key may call (LiteLLM's /v1/models is scoped to the key), listed by the data plane. A key the user
 // just typed is saved first (encrypted in the browser); it is never sent here in plain text.
-router.post("/provider-credentials/litellm/models", asyncHandler(async (req: Request, res: Response) => {
+router.post("/provider-credentials/litellm/models", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
   const userId = requireRequester(req);
   if ((req.body as { apiKey?: string } | undefined)?.apiKey) throw badRequest("Save the key first; it is never sent to the server in plain text.");
   const cred = await userProviderCredentialsRepository.findByUserAndProvider(userId, "litellm");

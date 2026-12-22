@@ -435,6 +435,22 @@ describe("building the principal", () => {
     }
   });
 
+  it("carries the run token's workspace, across stacked gates", async () => {
+    const { mintSessionToken } = await import("../lib/session-tokens.js");
+    const { requireAgentRun, requireResultToken } = await import("./require-auth.js");
+    const { principalOf } = await import("../acl/principal.js");
+    const { prisma } = await import("../db.js");
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({ orgId: "org-1" } as never);
+    const token = mintSessionToken({ sessionId: "sess-1", userId: "claw-user-9", workspaceId: "ws-1", ttlSeconds: 600 });
+    const { req, res, next } = call({ "x-session-token": token, "x-service-assertion": runtimeAssertion() });
+    await requireAgentRun(req, res, next);
+    expect(principalOf(req)).toMatchObject({ kind: "run", orgId: "org-1", workspaceId: "ws-1" });
+    await requireResultToken(() => "sess-1")(req, res, next);
+    expect(next).toHaveBeenCalledTimes(2);
+    expect(principalOf(req)).toMatchObject({ kind: "run", orgId: "org-1", workspaceId: "ws-1" });
+    vi.mocked(prisma.user.findUnique).mockReset();
+  });
+
   it("reads a run's org and ids once per request, across stacked gates", async () => {
     const { mintSessionToken } = await import("../lib/session-tokens.js");
     const { requireAgentRun } = await import("./require-auth.js");

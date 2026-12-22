@@ -56,15 +56,15 @@ async function put(token: string, kept: Kept): Promise<void> {
 }
 
 /**
- * The run kept under `token`, once, for `userId` (its sender) only. Another user's call leaves it
- * in place for the sender.
+ * The run kept under `token`, once, for its sender only (`senderIds`: all of the caller's ids).
+ * Another user's call leaves it in place for the sender.
  */
-export async function takeApprovalRetry(token: string, userId: string): Promise<Kept | undefined> {
+export async function takeApprovalRetry(token: string, senderIds: readonly string[]): Promise<Kept | undefined> {
   const conn = redisService.getConnection();
   const raw = await conn.get(`${PREFIX}${token}`);
   if (!raw) return undefined;
   const kept = JSON.parse(raw) as Kept;
-  if (kept.retry.userId !== userId) return undefined;
+  if (!senderIds.includes(kept.retry.userId)) return undefined;
   // Single use: only the call that deletes it starts the run.
   return (await conn.del(`${PREFIX}${token}`)) === 1 ? kept : undefined;
 }

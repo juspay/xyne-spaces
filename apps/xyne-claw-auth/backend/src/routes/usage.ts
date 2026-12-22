@@ -16,6 +16,9 @@ import {
   resolveUsageQuery,
 } from "../lib/llm-usage.js";
 import { createLogger } from "../logger.js";
+import { guard } from "../acl/guard.js";
+import { read } from "../acl/policies/conversation.js";
+import { member } from "../acl/policies/org.js";
 
 const log = createLogger("usage-routes");
 
@@ -44,12 +47,12 @@ const handle = (route: string, fn: (req: Request) => Promise<unknown>) => async 
   }
 };
 
-usageRouter.get("/summary", handle("/summary", async (req) => fetchUsageSummary(await resolveUsageQuery(req))));
+usageRouter.get("/summary", guard({ who: ["user"], check: member }), handle("/summary", async (req) => fetchUsageSummary(await resolveUsageQuery(req))));
 
-usageRouter.get("/series", handle("/series", async (req) =>
+usageRouter.get("/series", guard({ who: ["user"], check: member }), handle("/series", async (req) =>
   fetchUsageSeries(await resolveUsageQuery(req), parseGroupBy(req.query["groupBy"], "agent"), parseIntParam(req.query["top"], 5, 1, 12), req.query["metric"] === "tokens" ? "tokens" : "cost")));
 
-usageRouter.get("/breakdown", handle("/breakdown", async (req) =>
+usageRouter.get("/breakdown", guard({ who: ["user"], check: member }), handle("/breakdown", async (req) =>
   fetchUsageBreakdown(await resolveUsageQuery(req), parseGroupBy(req.query["groupBy"], "agent"), {
     sort: typeof req.query["sort"] === "string" ? req.query["sort"] : undefined,
     dir: typeof req.query["dir"] === "string" ? req.query["dir"] : undefined,
@@ -58,12 +61,12 @@ usageRouter.get("/breakdown", handle("/breakdown", async (req) =>
     offset: parseIntParam(req.query["offset"], 0, 0, 1_000_000),
   })));
 
-usageRouter.get("/sessions/:conversationId", handle("/sessions", async (req) =>
+usageRouter.get("/sessions/:conversationId", guard({ who: ["user"], params: { conversationId: read }, check: member }), handle("/sessions", async (req) =>
   fetchSessionTimeline(await resolveUsageQuery(req), String(req.params["conversationId"]))));
 
-usageRouter.get("/tools", handle("/tools", async (req) => ({ rows: await fetchToolUsage(await resolveUsageQuery(req)) })));
+usageRouter.get("/tools", guard({ who: ["user"], check: member }), handle("/tools", async (req) => ({ rows: await fetchToolUsage(await resolveUsageQuery(req)) })));
 
-usageRouter.get("/options", handle("/options", async (req) => fetchUsageOptions(await resolveUsageQuery(req))));
+usageRouter.get("/options", guard({ who: ["user"], check: member }), handle("/options", async (req) => fetchUsageOptions(await resolveUsageQuery(req))));
 
 // Disabled: not org-scoped (the global LLM price list, shared by every org). Re-enable per org or for platform operators.
 // /** Prices are global (provider list prices and our own hosted models), so only claw admins edit them. */
@@ -75,7 +78,7 @@ usageRouter.get("/options", handle("/options", async (req) => fetchUsageOptions(
 // }
 
 // Read-only: the price edits below are disabled, so no one can edit (canEdit false).
-usageRouter.get("/prices", handle("/prices", async (req) => {
+usageRouter.get("/prices", guard({ who: ["user"], check: member }), handle("/prices", async (req) => {
   const q = await resolveUsageQuery(req);
   const [prices, unpriced, history] = await Promise.all([listPrices(), q.isAdmin ? fetchUnpricedModels(q.orgId) : null, q.isAdmin ? listPriceHistory() : null]);
   return { canEdit: false, prices, unpriced, history };
@@ -96,7 +99,7 @@ usageRouter.get("/prices", handle("/prices", async (req) => {
 //   return repriced === null ? null : { repriced };
 // }));
 
-usageInternalRouter.post("/", async (req: Request, res: Response) => {
+usageInternalRouter.post("/", guard({ who: ["service:xyne-claw"] }), async (req: Request, res: Response) => {
   const events = (req.body as { events?: unknown })?.events;
   if (!Array.isArray(events)) {
     res.status(400).json({ error: "events must be an array" });

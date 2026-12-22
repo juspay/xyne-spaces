@@ -121,8 +121,8 @@ export const designSystemRepository = {
       update: { designSystemId, setByUserId },
     }),
 
-  unpinConversation: async (conversationId: string): Promise<boolean> => {
-    const result = await prisma.chatConversationDesignSystem.deleteMany({ where: { conversationId } });
+  unpinConversation: async (conversationId: string, orgId: string): Promise<boolean> => {
+    const result = await prisma.chatConversationDesignSystem.deleteMany({ where: { conversationId, orgId } });
     return result.count === 1;
   },
 

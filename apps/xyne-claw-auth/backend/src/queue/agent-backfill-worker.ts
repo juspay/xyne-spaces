@@ -8,7 +8,7 @@
  * agent runs — one backfill at a time keeps it from starving interactive load.
  */
 
-import { Worker, type Job } from "bullmq";
+import { UnrecoverableError, Worker, type Job } from "bullmq";
 import { errMsg } from "../lib/errors.js";
 import { redisService } from "../redis.js";
 import { createLogger, createTraceId } from "../logger.js";
@@ -23,9 +23,11 @@ export function initAgentBackfillWorker(): Worker<AgentBackfillJobData> {
   worker = new Worker<AgentBackfillJobData>(
     AGENT_BACKFILL_QUEUE_NAME,
     async (job: Job<AgentBackfillJobData>) => {
-      const { agentSlug, from, to, requestedBy } = job.data;
-      logger.info("[agent-backfill] start", { agentSlug, from, to, requestedBy, jobId: job.id });
-      const summary = await backfillBatches(agentSlug, { from, to });
+      const { orgId, agentSlug, from, to, requestedBy } = job.data;
+      // A job queued before jobs carried their org can't be scoped to one: it doesn't run.
+      if (!orgId) throw new UnrecoverableError("backfill job has no orgId");
+      logger.info("[agent-backfill] start", { orgId, agentSlug, from, to, requestedBy, jobId: job.id });
+      const summary = await backfillBatches(orgId, agentSlug, { from, to });
       logger.info("[agent-backfill] done", { agentSlug, jobId: job.id, ...summary });
       return summary;
     },
