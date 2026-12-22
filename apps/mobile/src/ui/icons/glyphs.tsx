@@ -149,6 +149,100 @@ export function BellOffGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactE
   );
 }
 
+/** An office building: a block of windows with a lower wing beside it. */
+export function OfficeGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        strokeLinecap='round'
+        d='M14 8v14H8c-2.828 0-4.243 0-5.121-.879C2 20.243 2 18.828 2 16V8c0-2.828 0-4.243.879-5.121C3.757 2 5.172 2 8 2s4.243 0 5.121.879C14 3.757 14 5.172 14 8Zm-7.5 3h-1m5 0h-1m-3-4h-1m1 8h-1m5-8h-1m1 8h-1m9 0h-1m1-4h-1M14 8h4c1.886 0 2.828 0 3.414.586S22 10.114 22 12v6c0 1.886 0 2.828-.586 3.414S19.886 22 18 22h-4z'
+      />
+    </Line>
+  );
+}
+
+/** A desktop computer: a screen on a stand. */
+export function ComputerGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M14 21h2m-2 0a1.5 1.5 0 0 1-1.5-1.5V17H12m2 4h-4m0 0H8m2 0a1.5 1.5 0 0 0 1.5-1.5V17h.5m0 0v4m4-18H8c-2.828 0-4.243 0-5.121.879C2 4.757 2 6.172 2 9v2c0 2.828 0 4.243.879 5.121C3.757 17 5.172 17 8 17h8c2.828 0 4.243 0 5.121-.879C22 15.243 22 13.828 22 11V9c0-2.828 0-4.243-.879-5.121C20.243 3 18.828 3 16 3'
+      />
+    </Line>
+  );
+}
+
+/** A phone, its notch at the top. */
+export function SmartphoneGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M13.493 2h-3c-2.357 0-3.536 0-4.268.733c-.732.732-.732 1.91-.732 4.267v10c0 2.358 0 3.536.732 4.268s1.91.732 4.268.732h3c2.357 0 3.536 0 4.268-.732s.732-1.91.732-4.268V7c0-2.357 0-3.535-.732-4.267S15.85 2 13.493 2'
+      />
+      <Stroke {...ROUND} d='M13.993 2h-4l.223.448a1 1 0 0 0 .895.552h1.764a1 1 0 0 0 .894-.552z' />
+    </Line>
+  );
+}
+
+/** An @, for mentions. */
+export function AtGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        strokeLinecap='round'
+        d='M15.6 8.4v4.5a2.7 2.7 0 1 0 5.4 0V12a9 9 0 1 0-3.6 7.2M15.6 12a3.6 3.6 0 1 1-7.2 0a3.6 3.6 0 0 1 7.2 0Z'
+      />
+    </Line>
+  );
+}
+
+/** A person with a cog: who may do what. */
+export function UserCogGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M19.67 16.26c.21.365.33.788.33 1.24s-.12.875-.329 1.24A2.5 2.5 0 0 1 17.5 20m-2.17-3.74c-.21.365-.33.788-.33 1.24s.12.875.329 1.24A2.5 2.5 0 0 0 17.5 20m0 0v1.5m0-6.5c.93 0 1.74.507 2.17 1.26M17.5 15c-.93 0-1.74.507-2.17 1.26M17.5 15v-1.5m3.5 2l-1.33.76M14 19.5l1.329-.76M21 19.5l-1.329-.76M14 15.5l1.33.76M2.5 18.5v-2.03c0-1.242.56-2.46 1.69-2.975C5.568 12.866 7.222 12.5 9 12.5c1.054 0 2.065.129 3 .364'
+      />
+      <Circle cx='9' cy='6' r='3.5' fill='none' {...ROUND} />
+    </Line>
+  );
+}
+
+/** An archive box: a lid over a box with a handle. */
+export function ArchiveGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M4.5 8h15c.465 0 .697 0 .89-.038a2 2 0 0 0 1.572-1.572C22 6.197 22 5.965 22 5.5s0-.697-.038-.89a2 2 0 0 0-1.572-1.572C20.197 3 19.965 3 19.5 3h-15c-.465 0-.697 0-.89.038A2 2 0 0 0 2.038 4.61C2 4.803 2 5.035 2 5.5s0 .697.038.89A2 2 0 0 0 3.61 7.962C3.803 8 4.035 8 4.5 8m9.5 4h-4'
+      />
+      <Stroke
+        {...ROUND}
+        d='M3.5 8h17l-.574 7.46c-.202 2.628-.303 3.942-1.166 4.741c-.862.799-2.18.799-4.816.799h-3.888c-2.636 0-3.954 0-4.816-.799c-.863-.799-.964-2.113-1.166-4.74z'
+      />
+    </Line>
+  );
+}
+
+/** The archive box with a turning arrow: bring it back out. */
+export function ArchiveRestoreGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M4.5 7.5h15c.465 0 .697 0 .89-.038a2 2 0 0 0 1.572-1.572C22 5.697 22 5.465 22 5c0-.464 0-.697-.038-.89a2 2 0 0 0-1.572-1.57c-.193-.039-.425-.039-.89-.039h-15c-.465 0-.697 0-.89.039a2 2 0 0 0-1.572 1.57C2 4.303 2 4.536 2 5c0 .465 0 .697.038.89A2 2 0 0 0 3.61 7.462c.193.038.425.038.89.038m6.444 13h-.888c-2.636 0-3.954 0-4.816-.799c-.863-.798-.964-2.113-1.166-4.74L3.5 7.5h17l-.23 3'
+      />
+      <Stroke
+        {...ROUND}
+        d='M14 13.5V15c0 .943 0 1.415.293 1.707S15.057 17 16 17h1m-2.067 3c1 1 1.878 1.5 3.316 1.5a3.75 3.75 0 0 0 0-7.5c-1.633 0-2.75 1-3.75 2.5'
+      />
+    </Line>
+  );
+}
+
 /** Files, one over another. */
 export function FileGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
   return (
