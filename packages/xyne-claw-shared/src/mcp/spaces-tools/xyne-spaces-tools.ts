@@ -10035,7 +10035,7 @@ export const tools: ToolDef[] = [
     spacesAutomationWebhook,
     spacesAutomationWebhookIssue,
     spacesAutomationAgents,
-    // /api/workflows-v2/* is a session route too.
+    // The workflow tools act as a person or a Claw agent, never as an app's bot.
     spacesWorkflowsList,
     spacesWorkflowGet,
     spacesWorkflowSchema,
