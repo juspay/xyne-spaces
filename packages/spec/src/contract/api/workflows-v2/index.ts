@@ -21,9 +21,10 @@ const twins = <T extends RouteTable>(table: T): Twins<T> => table as Twins<T>;
 export const workflowsV2 = route('/workflows-v2', {
   /**
    * Claw's workflow tools (`/claw/...`): the same contracts as below, for the routes the tools call.
-   * A session route like its twin, so no bot token reaches it; Claw calls its copy as the run's
-   * user (`/internal/claw/user/workflows-v2/...`). Nothing that approves, activates, deactivates
-   * or deletes a workflow, or that changes a credential.
+   * App login, for a Claw agent only (the backend's access check): Claw calls its copy as the run's
+   * user (`/internal/claw/user/workflows-v2/...`), or, where there is no door (client encryption
+   * off), the agent calls with its own token and acts as its bot user. Nothing that approves,
+   * activates, deactivates or deletes a workflow, or that changes a credential.
    */
   claw: route(
     '/claw',

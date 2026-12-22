@@ -9147,16 +9147,17 @@ const spacesAutomationAgents: ToolDef = {
   }),
 };
 
-// ── Workflows (/api/workflows-v2/claw), normal and conversational ──────────────
+// ── Workflows (/api/workflows-v2), normal and conversational ───────────────────
 //
-// The workflow builder's routes as tools, through their Claw twins: a Claw run reaches Spaces as
-// its user only on a `/claw` route (the user door, xyne-spaces-client.ts).
+// The workflow builder's routes as tools. A Claw run (agent token) goes through their Claw twins:
+// it reaches Spaces as its user only on a `/claw` route (the user door, xyne-spaces-client.ts), and
+// without a door the agent's own token is accepted there. A user's session calls the builder's own.
 // The backend runs the package's own handler as the run's user, so what they may see and do is the
 // workflow authorizer's answer. Deliberately absent, as for automations: activate, deactivate,
 // approve, reject, resume, delete; and for credentials: update, revoke, reading a secret.
 type WfArgs = Record<string, unknown>;
 
-const WF_BASE = "/api/workflows-v2/claw";
+const WF_BASE = "/api/workflows-v2";
 const WF_MAX_JSON = 20_000;
 const WF_MAX_FLOW = 40_000;
 const WF_MAX_SCAN_PAGES = 10;
@@ -9181,7 +9182,7 @@ function wfParsed(text: unknown): unknown {
 
 async function wfCall(path: string, body?: unknown, method?: string): Promise<unknown> {
   const init = body === undefined && !method ? undefined : { method: method ?? "POST", ...(body === undefined ? {} : { body: JSON.stringify(body) }) };
-  return spacesFetch(`${WF_BASE}${path}`, init);
+  return spacesFetch(`${WF_BASE}${callEnv("XYNE_SPACES_AGENT_TOKEN") ? "/claw" : ""}${path}`, init);
 }
 
 const wfNameOf = (metadata: unknown): string => {
@@ -9367,7 +9368,7 @@ const spacesWorkflowGet: ToolDef = {
     return ok(
       `${wfNameOf(w.metadata)} (${w.id}) [${w.status}] trigger=${w.eventType} folder=${w.folderId}\n` +
         `permittedActions: ${(w.permittedActions ?? []).join(", ") || "none"}\n` +
-        `${webhook ? `webhook: POST /api/workflows-v2/webhooks/${id}(on the Spaces backend host; no login — the trigger verifies the sender)\n` : ""}` +
+        `${webhook ? `webhook: POST ${WF_BASE}/webhooks/${id} (on the Spaces backend host; no login — the trigger verifies the sender)\n` : ""}` +
         `${w.summary ? `summary: ${w.summary}\n` : ""}metadata: ${wfJson(wfParsed(w.metadata), 2000)}\n\n` +
         (flow && args["raw"] !== true ? `conversational flow:\n${flowDescribe(flow, only)}` : `config:\n${wfJson(config, flow ? WF_MAX_FLOW : Infinity)}`),
     );
