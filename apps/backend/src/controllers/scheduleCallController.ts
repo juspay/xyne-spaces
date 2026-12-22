@@ -1,6 +1,6 @@
 import type { Request } from 'express';
 import { createRecurringSeriesTx, scheduleCallTx, updateRecurringSeriesTx } from '@/bypassAcl/transactions/scheduleCallController';
-import { areUsersInWorkspace } from '@/bypassAcl/callServices';
+import { listWorkspaceUserIds } from '@/bypassAcl/workspace/api';
 import { repositories } from '@/database/repositories';
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
@@ -147,7 +147,8 @@ export class ScheduleCallController {
   /** Hand-picked invitees must be users of the caller's workspace. Call before creating anything. */
   private async assertInviteesInWorkspace(targetUserIds: string[] | undefined, user: AuthenticatedUser): Promise<void> {
     if (!targetUserIds?.length) return;
-    if (await areUsersInWorkspace(targetUserIds, { id: user.id, workspaceId: user.workspaceId! })) return;
+    const found = await listWorkspaceUserIds(targetUserIds, user.workspaceId!);
+    if (found.length === new Set(targetUserIds).size) return;
     logger.warn(`[scheduleCall] refused | reason=invitee_not_in_workspace userId=${user.id}`);
     throw new ContractError(400, { success: false, error: 'Some invitees are not in this workspace' });
   }

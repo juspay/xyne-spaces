@@ -8,7 +8,7 @@ import type { CallTranscriptionJobData } from '@/queues/callTranscriptionQueue';
 import type { CallTranscriptionService } from '@/services/ozonetel/callTranscriptionService';
 import { config } from '@/config/env';
 import { getStorageService } from '@/services/storage';
-import { asService, inWorkspace, rawQuery } from './base';
+import { asService, rawQuery } from './base';
 import { resolveWorkspaceIdFromModel } from './tenantUtils';
 
 /**
@@ -21,21 +21,6 @@ export async function findCallInItsWorkspace(externalId: string, actor: string, 
   return asService(['Call'], reason, actor, workspaceId, async () =>
     await DatabaseClient.getInstance().call.findUnique({ where: { externalId } }),
   );
-}
-
-/**
- * True when every id is a user of the caller's workspace. Read for the workspace, not as the caller:
- * a guest sees only some of its users.
- */
-export async function areUsersInWorkspace(userIds: string[], caller: { id: string; workspaceId: string }): Promise<boolean> {
-  const ids = [...new Set(userIds)];
-  const users = await inWorkspace(
-    ['User'],
-    'call invitees: checked against the whole workspace, which a guest caller sees only part of',
-    { userId: caller.id, workspaceId: caller.workspaceId },
-    () => db.user.findMany({ where: { id: { in: ids } }, select: { id: true } }),
-  );
-  return users.length === ids.length;
 }
 
 /**

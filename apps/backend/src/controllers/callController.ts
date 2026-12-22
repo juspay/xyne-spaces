@@ -27,7 +27,8 @@ import type { Readable } from 'node:stream';
 import { uploadSingle } from '@/middleware/upload';
 import { callRecordingService } from '@/services/callRecordingService';
 import { callEncryptionService } from '@/services/callEncryptionService';
-import { areUsersInWorkspace, pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
+import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
+import { listWorkspaceUserIds } from '@/bypassAcl/workspace/api';
 import { isRecording, isRecordingType } from '@/utils/callTypeUtils';
 import { isTranscriptUnlinked } from '@/utils/transcriptUnlink';
 import { config } from '@/config/env';
@@ -422,7 +423,8 @@ export class CallController {
       if (invitedUserIds?.length > 0) {
         stage = 'invitee_validation';
         const wellFormed = Array.isArray(invitedUserIds) && invitedUserIds.every((id) => typeof id === 'string');
-        if (!wellFormed || !(await areUsersInWorkspace(invitedUserIds, { id: userId, workspaceId: input.user!.workspaceId! }))) {
+        const found = wellFormed ? await listWorkspaceUserIds(invitedUserIds, input.user!.workspaceId!) : [];
+        if (!wellFormed || found.length !== new Set(invitedUserIds).size) {
           logger.warn(`[${correlationId}] initiate_refused | reason=invitee_not_in_workspace, user_id=${userId}`);
           throw new ContractError(400, { success: false, error: 'Some invitees are not in this workspace' });
         }
