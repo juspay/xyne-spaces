@@ -3,7 +3,7 @@ import type { CookieWriter } from '@/framework/api';
 import type { CookieRequest } from '@/utils/publicUrls';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
-import { findLiveWorkspaceAccessRowsAcrossWorkspaces, orgMembersStillActive } from '@/bypassAcl/serviceLayerServices';
+import { findLiveWorkspaceAccessRowsAcrossWorkspaces } from '@/bypassAcl/serviceLayerServices';
 import {
   recordWorkspaceAccessTx,
   replaceActiveAuthSessionTx,
@@ -74,10 +74,9 @@ export interface AuthSessionIdentity {
   workspaceId: string;
 }
 
-/** Transit key owners by kind: workspace logins (the JWT `wsa`) and, legacy, auth sessions (the JWT `sid`). */
+/** Transit key owners: workspace logins (the JWT `wsa`). */
 export interface TransitKeyOwnerIds {
   workspaceAccessIds: string[];
-  sessionIds: string[];
 }
 
 /**
@@ -383,33 +382,16 @@ export class AuthSessionService {
   }
 
   /**
-   * Of these workspace logins and auth sessions, the ones that are no longer live: deleted
-   * (revoked), expired, a legacy REVOKED row, or one whose person is gone (the user of that workspace
-   * deactivated or left, the org member left; a session: no active user left). The encryption service
-   * asks before using a key it has not checked lately, and before deleting registered transit keys (it
-   * deletes only these, so a forged delete cannot drop a live login's key). Every id not returned is live.
+   * Of these workspace logins, the ones that are no longer live: deleted (revoked), expired, or one whose person
+   * is gone (the user of that workspace deactivated or left, the org member left). The encryption service asks
+   * before using a key it has not checked lately, and before deleting registered transit keys (it deletes only
+   * these, so a forged delete cannot drop a live login's key). Every id not returned is live.
    */
   async deadTransitKeyOwners(ids: TransitKeyOwnerIds): Promise<TransitKeyOwnerIds> {
     const workspaceAccessIds = [...new Set(ids.workspaceAccessIds)];
-    const sessionIds = [...new Set(ids.sessionIds)];
     const liveSession = { status: AuthSessionStatus.ACTIVE, refreshTokenExpiry: { gt: new Date() } };
-    const [liveAccess, liveSessions] = await Promise.all([
-      workspaceAccessIds.length === 0
-        ? []
-        : // The ids carry no tenant, so each workspace is asked in turn (as the service) and the live rows merged.
-          await findLiveWorkspaceAccessRowsAcrossWorkspaces(workspaceAccessIds, liveSession),
-      sessionIds.length === 0
-        ? []
-        : db.authSession.findMany({ where: { id: { in: sessionIds }, ...liveSession }, select: { id: true, orgMemberId: true } }),
-    ]);
-    const liveAccessIds = new Set(liveAccess.map(row => row.id));
-    // A legacy per-session key stays live only while its member is still an active user somewhere.
-    const activeMembers = await orgMembersStillActive([...new Set(liveSessions.map(row => row.orgMemberId))]);
-    const liveSessionIds = new Set(liveSessions.filter(row => activeMembers.has(row.orgMemberId)).map(row => row.id));
-    return {
-      workspaceAccessIds: workspaceAccessIds.filter(id => !liveAccessIds.has(id)),
-      sessionIds: sessionIds.filter(id => !liveSessionIds.has(id)),
-    };
+    const live = new Set((await findLiveWorkspaceAccessRowsAcrossWorkspaces(workspaceAccessIds, liveSession)).map(row => row.id));
+    return { workspaceAccessIds: workspaceAccessIds.filter(id => !live.has(id)) };
   }
 
   /** Sign an org member out of every device (password change/reset, deactivation). Returns the revoked count. */
@@ -524,16 +506,11 @@ export class AuthSessionService {
    * logins or under the session itself. Never throws: the sessions are already revoked.
    */
   private async deleteTransitKeys(revoked: RevokedAuthSessions): Promise<void> {
-    if (revoked.sessionIds.length === 0 && revoked.workspaceAccessIds.length === 0) return;
+    if (revoked.workspaceAccessIds.length === 0) return;
     try {
-      await getEncryptionProvider().deleteTransitClientKeys({
-        workspaceAccessIds: revoked.workspaceAccessIds,
-        // Legacy (token without wsa): remove once every access token carries it.
-        sessionIds: revoked.sessionIds,
-      });
+      await getEncryptionProvider().deleteTransitClientKeys({ workspaceAccessIds: revoked.workspaceAccessIds });
     } catch (error) {
       logger.error('[AUTH-SESSION] Failed to delete transit keys of revoked sessions', {
-        sessionIds: revoked.sessionIds,
         workspaceAccessIds: revoked.workspaceAccessIds,
         error: error instanceof Error ? error.message : String(error),
       });

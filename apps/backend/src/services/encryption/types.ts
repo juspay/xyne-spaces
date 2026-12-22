@@ -631,7 +631,7 @@ export interface EncryptionProvider {
   /** The transit public key registered for `owner`; `undefined` when none. */
   transitClientKey(owner: TransitKeyOwner): Promise<string | undefined>;
   /** Forget the transit keys registered for these workspace logins and auth sessions (they were revoked). */
-  deleteTransitClientKeys(ids: { workspaceAccessIds: string[]; sessionIds: string[] }): Promise<void>;
+  deleteTransitClientKeys(ids: { workspaceAccessIds: string[] }): Promise<void>;
   encryptBatch(items: EncryptBatchItem[]): Promise<string[]>;
   // Disabled 2026-12-17: the backend no longer decrypts (no callers; enc-rust's batch-decrypt route is disabled too).
   // decryptBatch(values: string[]): Promise<string[]>;

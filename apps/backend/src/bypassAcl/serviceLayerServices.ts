@@ -217,20 +217,6 @@ export async function findLiveWorkspaceAccessRowsAcrossWorkspaces(
 }
 
 /**
- * Of these org members, the ones still an active user of some workspace (a user ACTIVE with no `leftAt`, the
- * member not left): a legacy per-session transit key stays live only while its member is.
- */
-export async function orgMembersStillActive(orgMemberIds: string[]): Promise<Set<string>> {
-  if (orgMemberIds.length === 0) return new Set();
-  const users = await asSystem(['User'], 'dead transit key owners: which org members are still active users', async () =>
-    await db.user.findMany({
-      where: { orgMemberId: { in: orgMemberIds }, status: UserStatus.ACTIVE, leftAt: null, orgMember: { leftAt: null } },
-      select: { orgMemberId: true },
-    }));
-  return new Set(users.map(user => user.orgMemberId));
-}
-
-/**
  * Relocated from services/bookmarkReminderService.ts's queue worker. The reminder's own
  * workspace, as the user who set it: deliver one user's reminder.
  */
