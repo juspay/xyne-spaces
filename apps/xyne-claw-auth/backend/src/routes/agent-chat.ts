@@ -4380,6 +4380,7 @@ router.post("/:slug/chat/approve-action", guard({ who: ["user"], params: { slug:
     const action = pendingAction as {
       serverType?: string; tool?: string; params?: Record<string, unknown>; userId?: string; signature?: string;
       subagentId?: unknown;
+      queuedBy?: unknown;
     };
     const bodyConversationId = (req.body as { conversationId?: unknown }).conversationId;
     // The action carries the Claw user it was issued (and HMAC-signed) for. A client that kept
@@ -4415,15 +4416,15 @@ router.post("/:slug/chat/approve-action", guard({ who: ["user"], params: { slug:
     const conversationOwned = approvedConversationId
       ? (harnessRun ? true : await userOwnsConversation(approvedConversationId, getRequesterAliases(req)))
       : false;
-    const persistResolution = (resolution: "approved" | "declined") => {
+    const persistResolution = async (resolution: "approved" | "declined"): Promise<void> => {
       if (!approvedConversationId || !conversationOwned) return;
-      chatMessageRepository
+      await chatMessageRepository
         .resolvePendingAction(approvedConversationId, action.signature!, resolution)
         .catch((err: unknown) => log.warn(`[agent-chat] pending action resolution not persisted: ${errMsg(err)}`));
     };
 
     if ((req.body as { approved?: boolean }).approved === false) {
-      persistResolution("declined");
+      void persistResolution("declined");
       if (harnessRun) {
         await resumeLocalHarnessRunForAction({
           userId: callerUserId,
@@ -4443,7 +4444,8 @@ router.post("/:slug/chat/approve-action", guard({ who: ["user"], params: { slug:
     // without an ownership check: the HMAC below rejects any id the action
     // was not signed with.
     let subagentId = typeof action.subagentId === "string" && action.subagentId ? action.subagentId : undefined;
-    if (!subagentId && approvedConversationId) {
+    let queuedBy = typeof action.queuedBy === "string" && action.queuedBy ? action.queuedBy : undefined;
+    if ((!subagentId || !queuedBy) && approvedConversationId) {
       const stored = await chatMessageRepository
         .findPendingAction(approvedConversationId, action.signature)
         .catch((err: unknown) => {
@@ -4452,24 +4454,41 @@ router.post("/:slug/chat/approve-action", guard({ who: ["user"], params: { slug:
         });
       const storedSubagentId = stored?.["subagentId"];
       if (typeof storedSubagentId === "string" && storedSubagentId) subagentId = storedSubagentId;
+      const storedQueuedBy = stored?.["queuedBy"];
+      if (typeof storedQueuedBy === "string" && storedQueuedBy) queuedBy = storedQueuedBy;
     }
 
     // The write runs as the agent's bot in the user's Spaces workspace.
     const approveOrgId = typeof req.headers["x-org-id"] === "string" ? req.headers["x-org-id"] : undefined;
     const { clawAgentIdForSlug } = await import("../surfaces/spaces/user-auth.js");
-    const approveAgentId = await clawAgentIdForSlug(req.params.slug, approveOrgId);
+    const approveAgentId = await clawAgentIdForSlug(queuedBy ?? req.params.slug, approveOrgId);
     const approveWorkspaceId = extractSpacesWorkspaceId(req);
 
     // The bot's send posts as this route's agent, which the action's signature doesn't name: it must
     // be the agent that queued it, in the caller's own conversation.
     if (isBotSend(action.serverType, action.tool)) {
-      const queuedBy = approvedConversationId && conversationOwned
+      const chatAgent = approvedConversationId && conversationOwned
         ? await chatMessageRepository.pendingActionAgentSlug(approvedConversationId, action.signature)
         : null;
-      if (queuedBy !== req.params.slug) {
+      if (chatAgent !== req.params.slug) {
         res.status(403).json({ success: false, error: "This message can only be approved in the chat with the agent that wrote it" });
         return;
       }
+    }
+
+    // A second click must not run it again: one approval at a time, and none once it ran.
+    const redis = redisService.getConnection();
+    const claimKey = `agent-chat:approve:${callerUserId}:${approvedConversationId ?? ""}:${action.signature}`;
+    const claimed = (await redis.set(claimKey, "1", "EX", 24 * 60 * 60, "NX")) === "OK";
+    // After it ran the claim stays: the stored answer may not have been saved.
+    const release = () => redis.del(claimKey).catch((err: unknown) => log.warn(`[agent-chat] approval not released: ${errMsg(err)}`));
+    const answered = claimed && approvedConversationId && conversationOwned
+      ? (await chatMessageRepository.findPendingAction(approvedConversationId, action.signature).catch(() => null))?.["resolution"]
+      : undefined;
+    if (!claimed || answered) {
+      if (claimed) await release();
+      res.status(409).json({ success: false, error: "This action was already approved or declined." });
+      return;
     }
 
     // What the browser's tool signature names: exactly what the body carries.
@@ -4486,19 +4505,24 @@ router.post("/:slug/chat/approve-action", guard({ who: ["user"], params: { slug:
       userId: action.userId,
       signature: action.signature,
       ...(subagentId ? { subagentId } : {}),
+      ...(queuedBy ? { queuedBy } : {}),
     }, {
       ...(approveAgentId ? { clawAgentId: approveAgentId } : {}),
       ...(approveWorkspaceId ? { workspaceId: approveWorkspaceId } : {}),
-      // The agent the write was queued for (the route's :slug, as the browser signed it), so the
-      // same connection row resolves as during the run.
-      agentSlug: req.params.slug,
+      // The agent that queued the write (the route's, or one it called), so the same connection
+      // row resolves as during the run.
+      agentSlug: queuedBy ?? req.params.slug,
       ...(approveAgentId && approveOrgId ? { agentOrgId: approveOrgId } : {}),
     }, {
       ...(typeof deviceSignature === "string" && deviceSignature ? { proof: { deviceSignature } } : {}),
       claims: { conversation: signedConversation, agent: signedAgent, subagent: signedSubagent },
+    }).catch(async (err: unknown) => {
+      await release();
+      throw err;
     });
 
     if (!result.ok) {
+      await release();
       log.error(`[agent-chat] approve-action failed: ${sanitizeForLog(action.tool)} — ${sanitizeForLog(result.error)}`);
       // The browser signs again (or approves this device first) on these.
       if (result.reason && DEVICE_PROOF_REASON.test(result.reason)) {
@@ -4509,7 +4533,7 @@ router.post("/:slug/chat/approve-action", guard({ who: ["user"], params: { slug:
       return;
     }
 
-    persistResolution("approved");
+    void persistResolution("approved");
     // The sign route puts the hub into the signed params when the skill is proposed in a hub run.
     const hubChannelId = action.params?.["sdlcChannelId"];
     if (result.createdSkillId && typeof hubChannelId === "string") {

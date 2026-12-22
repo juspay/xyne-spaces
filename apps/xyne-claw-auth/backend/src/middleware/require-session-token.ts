@@ -10,7 +10,7 @@ declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace Express {
     interface Request {
-      session?: { userId: string; sessionId: string; agentSlug?: string; spacesAppId?: string; sessionConversationId?: string };
+      session?: { userId: string; sessionId: string; agentSlug?: string; spacesAppId?: string; sessionConversationId?: string; callee?: true };
     }
   }
 }
@@ -43,6 +43,7 @@ export function requireSessionToken(req: Request, res: Response, next: NextFunct
     sessionId: session.sid,
     ...(session.aslug ? { agentSlug: session.aslug } : {}),
     ...(session.appid ? { spacesAppId: session.appid } : {}),
+    ...(session.callee ? { callee: session.callee } : {}),
   };
   runPrincipal(session).then((p) => enterAs(req, p, next), next);
 }

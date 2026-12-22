@@ -1101,6 +1101,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
               userId: resolved.userId,
               agentSlug: spec.slug,
               ...(spec.spacesAppId ? { spacesAppId: spec.spacesAppId } : {}),
+              callee: true,
               ttlSeconds: 6 * 60 * 60,
             }),
           }));

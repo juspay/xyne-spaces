@@ -1594,6 +1594,10 @@ async function processBoundTask(
   // (signed pendingActions, plans, cards, briefs would otherwise drop silently).
   let customToolsResult: ReturnType<typeof loadCustomTools> | undefined;
   let mcpGetPendingActions: (() => Array<Record<string, unknown>>) | undefined;
+  // Writes the agents this run called queued for approval: their cards go out with this run's.
+  // Read when the run ends, so one still working then (or timed out) loses none it queued.
+  const calleePendingActions: Array<() => Array<Record<string, unknown>>> = [];
+  const delegatedPendingActions = () => calleePendingActions.flatMap((get) => get());
   let mcpGetAttachments: (() => Array<Attachment | SealedJson>) | undefined;
   let pendingGoalSuggestion: PendingGoalSuggestion | null = null;
   const proposePlanRef: ProposePlanRef = {};
@@ -2397,6 +2401,7 @@ async function processBoundTask(
         undefined,
         userId,
       );
+      calleePendingActions.push(calleeMcp.getPendingActions);
       try {
         const calleeCustom = loadCustomTools(calleeConfig, calleeMeta, {
           onAttachment: (att) => pushAttachment(progressUrl, sessionId, att),
@@ -2407,6 +2412,7 @@ async function processBoundTask(
           providerConfig: platformProviderConfig(),
           emitUiWidget: emitUiWidgetForCustom,
         });
+        calleePendingActions.push(calleeCustom.getPendingActions);
         const calleeGroupsWithoutKb = calleeMcp.groups.filter((g) => g.serverType !== "knowledge-base");
         const calleeKbTools = calleeMcp.groups.find((g) => g.serverType === "knowledge-base")?.tools ?? [];
         const calleeGroups = calleeGroupsWithoutKb;
@@ -4137,7 +4143,7 @@ async function processBoundTask(
           text: r.text,
           attachments: getAttachments().length,
           pendingResponses: getPendingResponses().length,
-          pendingActions: getPendingActions().length + getCustomPendingActions().length,
+          pendingActions: getPendingActions().length + getCustomPendingActions().length + delegatedPendingActions().length,
           pendingQuestions: getPendingQuestions(),
         }),
       // Auth failures walk the fallback chain like quota: a PRESENT-but-bad
@@ -4354,6 +4360,7 @@ async function processBoundTask(
     const pendingActions = [
       ...getPendingActions(),
       ...getCustomPendingActions(),
+      ...delegatedPendingActions(),
     ];
     const dedupedPendingActions = dedupePendingActions(pendingActions);
     const pendingResponses = getPendingResponses();
@@ -4836,6 +4843,7 @@ async function processBoundTask(
     const pendingActionsAtError = [
       ...(mcpGetPendingActions?.() ?? []),
       ...(customToolsResult?.getPendingActions() ?? []),
+      ...delegatedPendingActions(),
     ];
     const dedupedPendingActionsAtError = dedupePendingActions(pendingActionsAtError);
     // An explicit user stop wins over a just-generated answer. Without this, a
