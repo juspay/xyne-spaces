@@ -99,7 +99,7 @@ const FIELDS: EnvironmentFields = {
   displayName: 'Acme web',
   description: 'The web app.',
   workspaceId: 'ws-test-only',
-  repos: [{ url: 'https://github.com/acme/web.git', branch: 'main' }],
+  repos: [{ url: 'https://github.com/acme/web.git', branch: 'main', access: 'rw' }],
   steps: [{ type: 'services', cmd: 'pg_ctl start' }],
   ports: { web: 3000 },
   sessionTimeoutMs: 3_600_000,
@@ -179,6 +179,7 @@ const EDIT: SandboxProfileEdit = {
         url: 'https://github.com/acme/api.git',
         defaultBranch: 'main',
         workDir: '/workspace/api',
+        access: 'r',
       },
     ],
   },
@@ -238,6 +239,10 @@ const CHOICES = {
 /** TEST ONLY: shaped like a fine-grained GitHub token, made up here. */
 const TOKEN = `github_pat_${'TESTONLY'.repeat(4)}`;
 const REPOS = [{ url: 'https://github.com/acme/web.git', branch: 'main' }];
+const omitAccess = ({
+  access: _gone,
+  ...entry
+}: Record<string, unknown>): Record<string, unknown> => entry;
 
 describe('sandbox environment requests in the dashboard service', () => {
   beforeEach(() => {
@@ -301,8 +306,14 @@ describe('sandbox environment requests in the dashboard service', () => {
       [{ network: 'all' }, 'network'],
       [{ token: 'TEST-ONLY' }, 'token'],
       [
-        { repos: [{ url: 'https://me:pw@github.com/acme/web.git', branch: 'main' }] },
+        { repos: [{ url: 'https://me:pw@github.com/acme/web.git', branch: 'main', access: 'r' }] },
         'repos.0.url: carries a login',
+      ],
+      // a repository's access is always given, and is one of the two
+      [{ repos: [{ url: 'https://github.com/acme/web.git', branch: 'main' }] }, 'repos'],
+      [
+        { repos: [{ url: 'https://github.com/acme/web.git', branch: 'main', access: 'w' }] },
+        'repos',
       ],
     ];
     for (const [change, named] of odd)
@@ -728,6 +739,12 @@ describe('sandbox environment requests in the dashboard service', () => {
             auxRepos: [{ ...(EDIT.config['auxRepos'] as object[])[0], hook: 'x' }],
           },
         }),
+        'an added repository without its access': otherEdit({
+          config: {
+            ...EDIT.config,
+            auxRepos: [omitAccess((EDIT.config['auxRepos'] as Array<Record<string, unknown>>)[0]!)],
+          },
+        }),
         'a member nobody knows': otherEdit({ ...proposal, hook: 'x' }),
         'another profile': otherEdit({ key: 'other' }),
         'another requester': otherEdit({ requestedBy: 'someone-else' }),
@@ -758,6 +775,15 @@ describe('sandbox environment requests in the dashboard service', () => {
         'another config': { edit: hostile },
         'one more member': { edit: { ...EDIT, hook: 'x' } },
         'another stored profile': { edit: { ...EDIT, baseHash: 'ef'.repeat(32) } },
+        'the added repository read and write, shown read only': {
+          edit: {
+            ...EDIT,
+            config: {
+              ...EDIT.config,
+              auxRepos: [{ ...(EDIT.config['auxRepos'] as object[])[0], access: 'rw' }],
+            },
+          },
+        },
         'a workspace': { edit: { ...EDIT, workspaceId: 'ws-2' } },
         'an environment': PREPARED,
         'an environment beside it': { edit: EDIT, approval: APPROVAL },

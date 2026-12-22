@@ -12,7 +12,7 @@ import {
   sandboxProfileConfigHash,
   sandboxProfileEditTarget,
 } from "./passkey-actions.js";
-import { profileChanges } from "./profile-changes.js";
+import { editedConfig, profileChanges } from "./profile-changes.js";
 import { SANDBOX_ENV_APPROVE_TARGET_CASE, SANDBOX_PROFILE_EDIT_CASE } from "./passkey-actions.cases.js";
 
 describe("sandbox environment passkey actions", () => {
@@ -61,6 +61,14 @@ describe("sandbox environment passkey actions", () => {
     expect(await sandboxProfileEditTarget("req-1", edit)).toBe(`req-1:${digest}`);
     expect(await sandboxProfileEditTarget("req-1", { ...edit, orgTokens: {} })).toBe(`req-1:${digest}`);
     expect(await sandboxProfileEditTarget("req-1", { ...edit, ...withMore })).toBe(`req-1:${digestWithMore}`);
+  });
+
+  it("an added repository is in the edit with its access, as the data plane takes it (profile_edit.rs, the same config)", async () => {
+    const { stored, edit, addRepo, configWithRepo, digestWithRepo } = SANDBOX_PROFILE_EDIT_CASE;
+    expect(editedConfig(stored, { name: edit.config.name, addRepos: [addRepo] })).toEqual(configWithRepo);
+    expect(await sandboxProfileEditTarget("req-1", { ...edit, config: configWithRepo })).toBe(`req-1:${digestWithRepo}`);
+    const readWrite = { ...configWithRepo, auxRepos: [{ ...configWithRepo.auxRepos[0]!, access: "rw" }] };
+    expect(await sandboxProfileEditTarget("req-1", { ...edit, config: readWrite })).not.toBe(`req-1:${digestWithRepo}`);
   });
 });
 

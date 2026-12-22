@@ -14,7 +14,7 @@ import {
 } from "xyne-claw-shared/sandbox-env/environment-approval";
 import { hasHiddenCharacter } from "xyne-claw-shared/sandbox-env/hidden-characters";
 import { GITHUB_HOST } from "xyne-claw-shared/sandbox-env/org-tokens";
-import { SANDBOX_NETWORKS, type SandboxEnvApprovalSettings } from "xyne-claw-shared/sandbox-env/passkey-actions";
+import { SANDBOX_NETWORKS, SANDBOX_REPO_ACCESS, type SandboxEnvApprovalSettings } from "xyne-claw-shared/sandbox-env/passkey-actions";
 import { gatewayOrgOfRepo } from "xyne-claw-shared/sandbox-env/repo-orgs";
 import { PLACEHOLDER_PATTERN, type OrgCluster, type SandboxEnvironmentLists } from "./platform.js";
 
@@ -29,6 +29,10 @@ export { BRANCH_PATTERN, ENVIRONMENT_NAME_PATTERN, FOLDER_PATTERN, resolveRepos,
  * Not in here, on purpose: the namespace, the service account, the node pool,
  * any Secret, any image outside the platform's list, any port or site of the
  * network. A person cannot set them.
+ *
+ * Each repository says what its sandboxes may do with it (`access`): "r", read
+ * only, or "rw", read and write. It has no default here: the form starts at
+ * read only, and a request without it is refused.
  */
 
 /** The port the workspace server listens on: always open, so never one a person names. */
@@ -80,6 +84,9 @@ export function isReservedEnvName(name: string): boolean {
 
 const positiveMs = z.number().int().positive();
 
+/** What a sandbox may do with a repository, always given: a request's, and one a change of a profile adds (profile-edits.ts). */
+export const REPO_ACCESS = z.enum(SANDBOX_REPO_ACCESS, { error: 'must be "r" (read only) or "rw" (read and write)' });
+
 /**
  * A boot step of a request: exactly the fields the form has, nothing more. The stored profile's own step shape
  * takes extra fields (a health check with its own command, for one); in a request those would be commands that
@@ -115,6 +122,8 @@ export const settingsShape = z.strictObject({
         branch: z.string().regex(BRANCH_PATTERN, "must be a branch name"),
         /** Folder on the disk; when left out, the repository's own name. */
         folder: z.string().regex(FOLDER_PATTERN, "must be letters, digits, '.', '_' or '-', and not start with a dot").optional(),
+        /** "r": its sandboxes only fetch it. "rw": they also push, to the branches they may push. */
+        access: REPO_ACCESS,
       }),
     )
     .min(1)

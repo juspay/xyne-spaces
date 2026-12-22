@@ -49,6 +49,19 @@ export const SANDBOX_PROFILE_EDIT_CASE = {
   /** what the person who asks for each signs (asks.ts): the same edit without `requestedBy`, worked out as above */
   askHash: "0a5ef678c792dd18d65d68fc621fc4ac0ebc8defcb73bb48a41ad2ca2cb0d6cb",
   askHashWithMore: "76d19ec646739a3203551e348eb4b8c808841b8eff3c1bfe501bd6ede9265622",
+  /**
+   * The same edit adding a repository read only: `addRepo` as the form sends it, `configWithRepo` the config it gives
+   * (profile-changes.ts editedConfig), which the vault takes (profile_edit.rs, the same config), and its digest and
+   * ask hash, worked out as above.
+   */
+  addRepo: { url: "https://github.com/acme/api.git", branch: "main", access: "r" as const },
+  configWithRepo: {
+    slug: "team-web",
+    name: "Team",
+    auxRepos: [{ name: "api", url: "https://github.com/acme/api.git", defaultBranch: "main", workDir: "/workspace/api", access: "r" }],
+  },
+  digestWithRepo: "cea671b2a0352cf8279b00db3107ce9657b7b8dbb17db18445b285715dc0b69f",
+  askHashWithRepo: "7715f2e53de36a8393e7b85e96aba553ad7f6d4bd088b1aa473b2ee063912ab3",
 };
 
 /**
@@ -64,8 +77,8 @@ export const SANDBOX_ENV_ASK_CASE = {
     description: "",
     workspaceId: "ws-test-only",
     repos: [
-      { url: "https://github.com/acme/web.git", branch: "main" },
-      { url: "https://github.com/acme/lib.git", branch: "v2", folder: "common" },
+      { url: "https://github.com/acme/web.git", branch: "main", access: "rw" as const },
+      { url: "https://github.com/acme/lib.git", branch: "v2", folder: "common", access: "r" as const },
     ],
     steps: [{ type: "run" as const, label: "migrate", cmd: "npm run migrate" }],
     ports: { web: 3000 },
@@ -78,5 +91,5 @@ export const SANDBOX_ENV_ASK_CASE = {
     network: "none" as const,
     orgTokens: { "github.com/acme": "44fd4ca1c7a01e92c8698ea8f392511e94734340240aa7706fc7314bf6687610" },
   },
-  hash: "adb50a0c21bd27300b4be9adacb778430a8cfb24e41425f43159a25ab55918a8",
+  hash: "ef0b1bb959bd2f34fd8016f2607cb871a371128d3622ff6104aa34e4ef30ca74",
 };

@@ -9,8 +9,8 @@ const FULL: EnvironmentFields = {
   description: "The web app.",
   workspaceId: "ws_1",
   repos: [
-    { url: "https://github.com/acme/web.git", branch: "main" },
-    { url: "ssh://git@ssh.git.example.net/lib/shared.git", branch: "v2", folder: "common" },
+    { url: "https://github.com/acme/web.git", branch: "main", access: "rw" },
+    { url: "ssh://git@ssh.git.example.net/lib/shared.git", branch: "v2", folder: "common", access: "r" },
   ],
   steps: [
     { type: "install", packages: ["postgres"], cmd: "" },
@@ -40,7 +40,7 @@ describe("what approving a new environment approves", () => {
         environment: "acme-web",
         workspaceId: "ws_1",
         requestId: "req-1",
-        repos: [{ repo: "git.example.net/lib/shared", access: "rw" }, { repo: "github.com/acme/web", access: "rw" }],
+        repos: [{ repo: "git.example.net/lib/shared", access: "r" }, { repo: "github.com/acme/web", access: "rw" }],
         network: "none",
         orgTokens: { "github.com/acme": HASH },
       },
@@ -80,7 +80,16 @@ describe("what approving a new environment approves", () => {
       displayName: ["", " x", null, "a\u200bb"],
       description: [null, 1, "a\u00ad"],
       workspaceId: ["", "ws 1"],
-      repos: [[], {}, [{ url: "https://github.com/a/b" }], [{ ...FULL.repos[0], also: "x" }], [{ ...FULL.repos[0], folder: "../x" }], [{ ...FULL.repos[0], branch: "a b" }]],
+      repos: [
+        [],
+        {},
+        [{ url: "https://github.com/a/b" }],
+        [{ ...FULL.repos[0], also: "x" }],
+        [{ ...FULL.repos[0], folder: "../x" }],
+        [{ ...FULL.repos[0], branch: "a b" }],
+        [{ url: "https://github.com/a/b", branch: "main" }],
+        ...["w", "RW", "R", "", null, ["r"]].map((access) => [{ ...FULL.repos[0], access }]),
+      ],
       steps: [null, [{ type: "other" }], [{ type: "constructor" }], [{ type: "services", cmd: "x", healthCheck: { cmd: "y" } }], [{ type: "run", label: "a" }], [{ type: "run", label: "a", cmd: "x\ufe0f" }]],
       ports: [[], { "web 1, api": 2 }, { web: "3000" }, { web: 1.5 }],
       sessionTimeoutMs: [0, "1", 1.5, null],
@@ -109,6 +118,17 @@ describe("what approving a new environment approves", () => {
       expect(environmentFieldProblems(rest)).toEqual([`${name}: is missing`]);
     }
     for (const fields of [null, undefined, [], "x"]) expect(environmentFieldProblems(fields)).toHaveLength(1);
+  });
+
+  it("gives each repository on the signed list the access the request gives it, and no other", () => {
+    const access = (repos: EnvironmentFields["repos"]) => approvalOf({ ...FULL, repos }).settings.repos.map((repo) => repo.access);
+    const [web, shared] = FULL.repos as [EnvironmentFields["repos"][number], EnvironmentFields["repos"][number]];
+    expect(access([{ ...web, access: "r" }, { ...shared, access: "r" }])).toEqual(["r", "r"]);
+    expect(access([{ ...web, access: "r" }, { ...shared, access: "rw" }])).toEqual(["rw", "r"]);
+    // the same repository twice, written two ways: one access, or no approval
+    const again = { url: "git@github.com:acme/web.git", branch: "dev", folder: "web2" };
+    expect(approvalOf({ ...FULL, repos: [web, { ...again, access: "rw" }] }).settings.repos).toEqual([{ repo: "github.com/acme/web", access: "rw" }]);
+    expect(() => approvalOf({ ...FULL, repos: [web, { ...again, access: "r" }] })).toThrow(ApprovalShapeError);
   });
 
   it("refuses two files under one path, one under none, and one with a character nobody sees", () => {

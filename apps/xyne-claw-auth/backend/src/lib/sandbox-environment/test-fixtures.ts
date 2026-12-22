@@ -67,8 +67,8 @@ export function testSettings(overrides: Partial<EnvironmentSettings> = {}): Envi
     description: "The Acme web app and its shared library.",
     workspaceId: "ws_1",
     repos: [
-      { url: "ssh://git@ssh.git.example.net/acme/web.git", branch: "main" },
-      { url: "https://github.com/acme-org/shared-lib.git", branch: "release/1.x", folder: "shared" },
+      { url: "ssh://git@ssh.git.example.net/acme/web.git", branch: "main", access: "rw" },
+      { url: "https://github.com/acme-org/shared-lib.git", branch: "release/1.x", folder: "shared", access: "r" },
     ],
     steps: [{ type: "run", label: "migrate", cmd: "npm run migrate" }],
     ports: { web: 3000, api: 4000 },

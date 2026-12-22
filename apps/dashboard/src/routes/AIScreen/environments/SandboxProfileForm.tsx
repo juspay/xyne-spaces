@@ -3,7 +3,8 @@
  * Human explanation of this file :
  *
  * the form that asks for a change of an existing sandbox profile (org admins only). It sends only what can change
- * without new machine files: the name, the description, the timeouts, the boot steps, and repositories to add.
+ * without new machine files: the name, the description, the timeouts, the boot steps, and repositories to add, each
+ * read only unless the person asking picks read and write for it.
  * Nothing is changed here: another admin of the org approves the request, with the values before and after in front of
  * them. Everything else of a profile needs a new environment; a built-in profile
  * changes in code. claw-auth checks all of it again (sandbox-environment/profile-edits.ts).
@@ -29,12 +30,15 @@ import { useClawUserId } from '@/hooks/useIsAgentAdmin';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import {
   getSandboxProfileToEdit,
+  NEW_SANDBOX_REPO,
+  SANDBOX_REPO_ACCESS_OPTIONS,
   sandboxAdminActionErrorText,
   sandboxOrgTokenProblem,
   sandboxProfileChanges,
   submitSandboxProfileEdit,
   type SandboxProfileForm,
   type SandboxProfileToEdit,
+  type SandboxRepoAccess,
 } from '@/services/claw/sandboxEnvironmentRequestsService';
 import { cn } from '@/utils/classNames';
 import {
@@ -681,7 +685,7 @@ function EditForm({
 
           <Section
             title='Repositories'
-            hint='You can add repositories. An added one is not on the disk: a sandbox clones it when it starts, through the git gateway.'
+            hint='You can add repositories. An added one is not on the disk: a sandbox clones it when it starts, through the git gateway. Each one is read only: its sandboxes can fetch it, never push. Choose Read and write for one they should push their branches to.'
           >
             {existing.length > 0 && (
               <ul className='flex flex-col gap-1 text-xs text-muted-foreground'>
@@ -725,6 +729,25 @@ function EditForm({
                       onChange={folder => setRepo(index, { folder })}
                     />
                   </Row>
+                  <Row label='Access'>
+                    <Select
+                      value={repo.access}
+                      onValueChange={access =>
+                        setRepo(index, { access: access as SandboxRepoAccess })
+                      }
+                    >
+                      <SelectTrigger id={`profile-edit-repo-access-${index}`}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {SANDBOX_REPO_ACCESS_OPTIONS.map(option => (
+                          <SelectItem key={option.value} value={option.value}>
+                            {option.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </Row>
                   {refusal && (
                     <p role='alert' className='text-sm text-destructive md:col-span-2'>
                       {refusal}
@@ -749,9 +772,7 @@ function EditForm({
               variant='outline'
               size='sm'
               className='self-start'
-              onClick={() =>
-                patch({ addRepos: [...addRepos, { url: '', branch: 'main', folder: '' }] })
-              }
+              onClick={() => patch({ addRepos: [...addRepos, NEW_SANDBOX_REPO] })}
               data-track-category={TRACK}
               data-track-name='Profile change: add repository'
             >

@@ -643,7 +643,7 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
     "",
     `Claw org \`${cluster.clawOrg}\`. Its disk will hold the code of these repositories, and every sandbox of this environment can read it:`,
     "",
-    ...repos.map((repo) => `- ${repo.scopeRepo}, branch \`${repo.branch}\``),
+    ...repos.map((repo, index) => `- ${repo.scopeRepo}, branch \`${repo.branch}\`, ${settings.repos[index]!.access === "rw" ? "read and write: its sandboxes can push to it" : "read only"}`),
     "",
     `The builder clones them with that organization's own key (below). Do not apply these files if a repository, or the key, belongs to another organization.`,
     "",

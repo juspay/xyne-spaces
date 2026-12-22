@@ -18,12 +18,15 @@ import { useClawUserId } from '@/hooks/useIsAgentAdmin';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import {
   getSandboxEnvironmentOptions,
+  NEW_SANDBOX_REPO,
+  SANDBOX_REPO_ACCESS_OPTIONS,
   sandboxAdminActionErrorText,
   sandboxOrgTokenProblem,
   submitSandboxEnvironmentRequest,
   type SandboxEnvironmentFields,
   type SandboxEnvironmentLists,
   type SandboxEnvironmentStep,
+  type SandboxRepoAccess,
 } from '@/services/claw/sandboxEnvironmentRequestsService';
 import { cn } from '@/utils/classNames';
 import {
@@ -46,6 +49,7 @@ interface RepoRow {
   url: string;
   branch: string;
   folder: string;
+  access: SandboxRepoAccess;
 }
 interface PortRow {
   name: string;
@@ -101,7 +105,7 @@ function initialState(lists: SandboxEnvironmentLists, workspaceId: string): Form
     displayName: '',
     description: '',
     workspaceId,
-    repos: [{ url: '', branch: 'main', folder: '' }],
+    repos: [NEW_SANDBOX_REPO],
     steps: [],
     ports: [],
     sessionMinutes: '',
@@ -239,6 +243,7 @@ function toFields(state: FormState): SandboxEnvironmentFields {
       url: repo.url.trim(),
       branch: repo.branch.trim(),
       ...(repo.folder.trim() ? { folder: repo.folder.trim() } : {}),
+      access: repo.access,
     })),
     steps: state.steps,
     ports: Object.fromEntries(state.ports.map(row => [row.name.trim(), Number(row.port)])),
@@ -712,14 +717,14 @@ function RequestForm({
 
           <Section
             title='Repositories'
-            hint='Only these are cloned onto the disk, and only these are on the list a run is given. The first one is where a run starts. All private or all public: the git gateway refuses a mix.'
+            hint='Only these are cloned onto the disk, and only these are on the list a run is given. The first one is where a run starts. All private or all public: the git gateway refuses a mix. Each one is read only: its sandboxes can fetch it, never push. Choose Read and write for one they should push their branches to.'
           >
             {state.repos.map((repo, index) => (
               <div
                 // Rows have no id of their own; the list is only ever edited in place.
                 // eslint-disable-next-line react/no-array-index-key
                 key={index}
-                className='grid grid-cols-1 items-end gap-3 md:grid-cols-[2fr_1fr_1fr_auto]'
+                className='grid grid-cols-1 items-end gap-3 md:grid-cols-[2fr_1fr_1fr_1fr_auto]'
               >
                 <Row label={index === 0 ? 'Main repository' : `Repository ${index + 1}`} required>
                   <Input
@@ -758,6 +763,21 @@ function RequestForm({
                     className={mono}
                   />
                 </Row>
+                <Row label='Access'>
+                  <Choice
+                    id={`env-request-repo-access-${index}`}
+                    value={repo.access}
+                    onChange={access =>
+                      patch({
+                        repos: setAt(state.repos, index, {
+                          ...repo,
+                          access: access as SandboxRepoAccess,
+                        }),
+                      })
+                    }
+                    options={SANDBOX_REPO_ACCESS_OPTIONS}
+                  />
+                </Row>
                 {state.repos.length > 1 ? (
                   <RemoveButton
                     what={`repository ${index + 1}`}
@@ -780,9 +800,7 @@ function RequestForm({
             })}
             <AddButton
               what='repository'
-              onClick={() =>
-                patch({ repos: [...state.repos, { url: '', branch: 'main', folder: '' }] })
-              }
+              onClick={() => patch({ repos: [...state.repos, NEW_SANDBOX_REPO] })}
             />
             <OrgTokenFields
               orgs={gitOrgs.orgs}

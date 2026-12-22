@@ -45,10 +45,13 @@ export type SandboxEnvPasskeyAction =
   | typeof SANDBOX_PROFILE_ENABLE_ACTION
   | typeof SANDBOX_PROFILE_RESET_ACTION;
 
+/** What a sandbox may do with a repository: fetch only ("r", read only) or fetch and push ("rw", read and write). */
+export const SANDBOX_REPO_ACCESS = ["r", "rw"] as const;
+
 /** One repository of an environment's list: fetch only ("r") or fetch and push ("rw"). */
 export interface SandboxEnvApprovalRepo {
   repo: string;
-  access: "rw" | "r";
+  access: (typeof SANDBOX_REPO_ACCESS)[number];
 }
 
 /** What an environment's sandboxes reach besides git: the package sites the cluster lets a workspace reach, or no site. */

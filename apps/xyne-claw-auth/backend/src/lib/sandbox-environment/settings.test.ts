@@ -32,6 +32,14 @@ describe("a request's settings", () => {
     expect(builderHostProblem("constructor", TEST_CLUSTER.builderGitHosts)).not.toBeNull();
   });
 
+  it("takes each repository read only or read and write, as the request says, and refuses one that says neither, naming it", () => {
+    const [web, shared] = testSettings().repos as [ReturnType<typeof testSettings>["repos"][number], ReturnType<typeof testSettings>["repos"][number]];
+    for (const access of ["r", "rw"]) expect(problems({ repos: [web, { ...shared, access }] }), access).toEqual([]);
+    const { access: _gone, ...without } = shared;
+    expect(problems({ repos: [web, without] })).toEqual(['repos.1.access: must be "r" (read only) or "rw" (read and write)']);
+    for (const access of ["w", "RW", "", null, ["r"], true]) expect(problems({ repos: [web, { ...shared, access }] }), String(access)).toEqual(['repos.1.access: must be "r" (read only) or "rw" (read and write)']);
+  });
+
   it("takes a request that reaches no site, and one with the package sites", () => {
     expect(problems({ network: "none" })).toEqual([]);
     expect(problems({ network: "package-sites" })).toEqual([]);

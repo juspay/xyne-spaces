@@ -31,6 +31,7 @@ vi.mock('../gitOrgTokenKey', () => ({ GIT_ORG_TOKEN_KEY: { kid: '7' } }));
 const {
   approveSandboxEnvironmentRequest,
   isStoredProfile,
+  NEW_SANDBOX_REPO,
   sandboxProfileChanges,
   SANDBOX_PROFILE_CHANGED_TEXT,
   SANDBOX_REQUEST_CHANGED_TEXT,
@@ -98,6 +99,37 @@ beforeEach(() => {
 describe('what the form sends of a changed profile', () => {
   it('is empty when nothing changed, also when the stored steps hold empty fields', () => {
     expect(sandboxProfileChanges(profile(), form())).toEqual({});
+  });
+
+  it('starts a new repository row read only, here and in the request form, and sends it so unless another is picked', () => {
+    expect(NEW_SANDBOX_REPO).toEqual({ url: '', branch: 'main', folder: '', access: 'r' });
+    const url = 'https://github.com/acme/docs.git';
+    expect(
+      sandboxProfileChanges(profile(), form({ addRepos: [{ ...NEW_SANDBOX_REPO, url }] })),
+    ).toEqual({ addRepos: [{ url, branch: 'main', access: 'r' }] });
+  });
+
+  it('sends each added repository with the access picked for it', () => {
+    const addRepos = [
+      {
+        url: ' https://github.com/acme/docs.git ',
+        branch: 'main',
+        folder: '',
+        access: 'r' as const,
+      },
+      {
+        url: 'https://github.com/acme/api.git',
+        branch: 'v2',
+        folder: 'api2',
+        access: 'rw' as const,
+      },
+    ];
+    expect(sandboxProfileChanges(profile(), form({ addRepos }))).toEqual({
+      addRepos: [
+        { url: 'https://github.com/acme/docs.git', branch: 'main', access: 'r' },
+        { url: 'https://github.com/acme/api.git', branch: 'v2', folder: 'api2', access: 'rw' },
+      ],
+    });
   });
 
   it('is only the changed fields; an emptied timeout goes back to the default', () => {
@@ -175,7 +207,9 @@ describe('sending a change', () => {
 
   it('signs an added repository and the first token of its org', async () => {
     choices([{ org: ORG, state: 'missing' }]);
-    const addRepos = [{ url: 'https://github.com/acme/docs.git', branch: 'main' }];
+    const addRepos = [
+      { url: 'https://github.com/acme/docs.git', branch: 'main', access: 'rw' as const },
+    ];
     const baseHash = await sandboxProfileConfigHash(STORED);
     const token = `github_pat_${'TESTONLY'.repeat(4)}`;
     await submitSandboxProfileEdit('u1', profile({ baseHash }), { addRepos }, { [ORG]: token });
@@ -190,6 +224,7 @@ describe('sending a change', () => {
             url: addRepos[0]!.url,
             defaultBranch: 'main',
             workDir: '/workspace/docs',
+            access: 'rw',
           },
         ],
       },

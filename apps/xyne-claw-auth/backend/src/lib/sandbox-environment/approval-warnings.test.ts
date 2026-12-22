@@ -20,7 +20,7 @@ describe("what the approval screen points out", () => {
   });
 
   it("a git org of a built-in profile is new to a Claw org that has no token for it, and one it has a token for is not", async () => {
-    const settings = testSettings({ repos: [{ url: "https://github.com/juspay/anything.git", branch: "main" }] });
+    const settings = testSettings({ repos: [{ url: "https://github.com/juspay/anything.git", branch: "main", access: "r" }] });
     expect((await approvalWarnings(sources(), request(settings))).isNew!.orgs).toEqual(["github.com/juspay"]);
     expect((await approvalWarnings(sources(), { ...request(settings), withToken: ["github.com/juspay"] })).isNew!.orgs).toEqual([]);
     // a change that adds a repository of it, alike

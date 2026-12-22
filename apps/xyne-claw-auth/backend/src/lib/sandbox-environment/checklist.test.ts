@@ -59,7 +59,7 @@ describe("security checklist for a generated set", () => {
     expect(generated().problems()).toEqual([]);
     expect(generated(testSettings({ network: "none" })).problems()).toEqual([]);
     expect(
-      generated(testSettings({ repos: [{ url: "https://github.com/acme-org/shared-lib.git", branch: "main" }], extraBuildCommands: "npm run build" })).problems(),
+      generated(testSettings({ repos: [{ url: "https://github.com/acme-org/shared-lib.git", branch: "main", access: "r" }], extraBuildCommands: "npm run build" })).problems(),
     ).toEqual([]);
   });
 
@@ -252,7 +252,7 @@ describe("security checklist for a generated set", () => {
   });
 
   it("does not refuse legal requests: odd folder names, typed dollar signs, nothing optional", () => {
-    const repo = (folder: string) => ({ url: "https://github.com/acme-org/shared-lib.git", branch: "feature/a.b-c", folder });
+    const repo = (folder: string) => ({ url: "https://github.com/acme-org/shared-lib.git", branch: "feature/a.b-c", folder, access: "r" as const });
     for (const folder of ["curl", "node-wget", "wget.js", "no", "a.b_c"]) expect(generated(testSettings({ repos: [repo(folder)] })).problems()).toEqual([]);
     const typed = "echo $$ $(id) ${HOME} 'a' \"b\"\nünï ✓";
     expect(generated(testSettings({ extraBuildCommands: typed, env: [{ name: "N", value: "$(X) $$" }] })).problems()).toEqual([]);
