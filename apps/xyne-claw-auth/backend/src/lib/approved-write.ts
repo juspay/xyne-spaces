@@ -32,6 +32,7 @@ import {
 } from "./gateway-approval.js";
 import { agentRunRepository } from "../repositories/index.js";
 import { isOAuthProvider } from "./oauth-custom-tool.js";
+import { isBotSend } from "./personal-connection-use.js";
 import { DataPlaneError } from "./data-plane.js";
 import { isSpacesUserTokenRequired, SPACES_USER_TOKEN_REQUIRED } from "./flow-action-error.js";
 
@@ -55,7 +56,7 @@ export function needsSpacesApproval(serverType: string, tool: string): boolean {
   if (serverType === "skill") return true;
   if (serverType === "agent-tools" && (AGENT_TOOL_SLUGS.has(tool) || tool === "create-skill" || tool === FORK_TO_CONVERSATION_TOOL)) return true;
   // Posting through Spaces needs the agent's bot, resolved from the card's own agent binding.
-  if (serverType === "xyne-spaces" && tool === "spaces-send-message") return true;
+  if (isBotSend(serverType, tool)) return true;
   return false;
 }
 
