@@ -199,6 +199,7 @@ export default [
       "src/lib/run-ended.ts",
       // Workers that sweep rows across people, with the rights acl/models/* lists for "scheduler".
       "src/lib/agent-run-queue.ts",
+      "src/agent-proactivity/card.ts",
       "src/otel/daily-brief-metrics.ts",
       "src/queue/fast-drift-sweeper.ts",
       "src/queue/scheduled-jobs-worker.ts",
@@ -206,7 +207,7 @@ export default [
       "src/services/localHarnessExpiry.ts",
       "src/services/memoryCronService.ts",
       "src/services/usagePatternCron.ts",
-      // Slack events and commands, after Slack's signature is checked.
+      // Slack events and commands: finding the signing secret, then the agent.
       "src/surfaces/slack/routes/commands.ts",
       "src/surfaces/slack/routes/events.ts",
     ],

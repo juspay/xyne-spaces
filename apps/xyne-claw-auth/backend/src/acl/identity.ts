@@ -2,6 +2,7 @@
  * Building principals from what an auth gate verified (middleware/require-auth.ts,
  * lib/service-assertion.ts, middleware/require-session-token.ts) and for workers (`runAs`).
  */
+import type { Agent } from "@prisma/client";
 import { prisma } from "../db.js";
 import { userIdAliasesFor } from "../lib/users-jit.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
@@ -43,6 +44,30 @@ async function personRun(run: { userId: string; sessionId: string; agentSlug: st
 }
 
 /**
+ * The agent of a Spaces app, for a gate that has checked the token naming the app (a run's token, an
+ * event or card click Spaces signed) and has no principal yet: the person or run acts from there on.
+ */
+export function agentOfSpacesApp(spacesAppId: string): Promise<Agent | null> {
+  return runAs(servicePrincipal("run-lookup"), () => prisma.agent.findUnique({ where: { spacesAppId } }));
+}
+
+/** The agent of `agentOfSpacesApp`, only while it is added to `workspaceId`. */
+export async function agentOfAppIn(spacesAppId: string, workspaceId: string): Promise<Agent | null> {
+  const agent = await agentOfSpacesApp(spacesAppId);
+  if (!agent) return null;
+  const install = await runAs(servicePrincipal("run-lookup"), () =>
+    prisma.agentSpacesInstall.findUnique({ where: { agentId_workspaceId: { agentId: agent.id, workspaceId } }, select: { agentId: true } }));
+  return install ? agent : null;
+}
+
+/** The workspace an agent's bot was added to, for a caller that has only the bot's Spaces id. */
+export async function workspaceOfBot(botUserId: string): Promise<string | null> {
+  const install = await runAs(servicePrincipal("run-lookup"), () =>
+    prisma.agentSpacesInstall.findFirst({ where: { botUserId }, select: { workspaceId: true } }));
+  return install?.workspaceId ?? null;
+}
+
+/**
  * A run, from its session token. A person's run acts as that person in their org; a run the agent
  * itself owns (user "agent", lib/agent-owned-run.ts) owns only its own agent's rows (the `agent`
  * field of acl/models.ts), in the agent's org. Its token must name the agent by both its Spaces app
@@ -50,7 +75,7 @@ async function personRun(run: { userId: string; sessionId: string; agentSlug: st
  */
 export async function runPrincipal(run: SessionTokenPayload): Promise<Principal> {
   if (run.uid !== AGENT_RUN_USER) return personRun({ userId: run.uid, sessionId: run.sid, agentSlug: run.aslug, workspaceId: run.ws });
-  const agent = run.appid ? await prisma.agent.findUnique({ where: { spacesAppId: run.appid, org: { status: "ACTIVE" } }, select: { orgId: true, slug: true } }) : null;
+  const agent = run.appid ? await agentOfSpacesApp(run.appid) : null;
   return {
     kind: "run",
     userId: run.uid,
@@ -58,7 +83,7 @@ export async function runPrincipal(run: SessionTokenPayload): Promise<Principal>
     agentSlug: run.aslug,
     ...(run.ws ? { workspaceId: run.ws } : {}),
     ids: [AGENT_RUN_USER],
-    orgId: agent && agent.slug === run.aslug ? agent.orgId : undefined,
+    orgId: agent && agent.slug === run.aslug ? await activeOrg(agent.orgId) : undefined,
   };
 }
 

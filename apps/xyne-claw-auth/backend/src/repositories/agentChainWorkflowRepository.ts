@@ -71,6 +71,7 @@ export const agentChainWorkflowRepository = {
     prisma.agentChainWorkflow.delete({ where: { id } }),
 
   upsertBinding: (
+    orgId: string,
     channelId: string,
     entryAgentSlug: string,
     workflowId: string,
@@ -79,15 +80,15 @@ export const agentChainWorkflowRepository = {
     userId: string,
   ) =>
     prisma.channelAgentChainBinding.upsert({
-      where: { channelId_entryAgentSlug_userId: { channelId, entryAgentSlug, userId } },
-      create: { channelId, entryAgentSlug, workflowId, createdByUserId, enabled, userId },
+      where: { orgId_channelId_entryAgentSlug_userId: { orgId, channelId, entryAgentSlug, userId } },
+      create: { orgId, channelId, entryAgentSlug, workflowId, createdByUserId, enabled, userId },
       update: { workflowId, enabled },
       include: { workflow: true },
     }),
 
-  getBinding: (channelId: string, entryAgentSlug: string, userId: string) =>
+  getBinding: (orgId: string, channelId: string, entryAgentSlug: string, userId: string) =>
     prisma.channelAgentChainBinding.findUnique({
-      where: { channelId_entryAgentSlug_userId: { channelId, entryAgentSlug, userId } },
+      where: { orgId_channelId_entryAgentSlug_userId: { orgId, channelId, entryAgentSlug, userId } },
       include: { workflow: true },
     }),
 
@@ -221,13 +222,15 @@ export const agentChainWorkflowRepository = {
       ...pairs.map((p) =>
         prisma.channelAgentChainBinding.upsert({
           where: {
-            channelId_entryAgentSlug_userId: {
+            orgId_channelId_entryAgentSlug_userId: {
+              orgId: reqRow.workflow.orgId,
               channelId: p.channelId,
               entryAgentSlug: p.entryAgentSlug,
               userId: "*",
             },
           },
           create: {
+            orgId: reqRow.workflow.orgId,
             channelId: p.channelId,
             entryAgentSlug: p.entryAgentSlug,
             userId: "*",

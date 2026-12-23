@@ -23,7 +23,7 @@ export type ServicePrincipalName =
   | "xyne-spaces" | "xyne-claw" | "xyne-claw-data-plane"
   /** Workers that sweep rows across people (schedulers, recovery, retention). */
   | "scheduler"
-  /** Finds whose run a session is, before there is a principal to act as (identity.ts storedRunPrincipal). */
+  /** Finds whose run a session is, or which agent a checked token names, before there is a principal to act as (identity.ts). */
   | "run-lookup"
   /** Slack events and commands, once their Slack signature is checked; they act as the linked person. */
   | "slack-ingress";
@@ -107,6 +107,12 @@ export type PersonInOrg = PersonPrincipal & { orgId: string };
 
 export function isPersonInOrg(p: Principal | undefined): p is PersonInOrg {
   return isPerson(p) && !!p.orgId;
+}
+
+/** The org of the acting person or run, for a row it creates; none for a service or outside a request. */
+export function actingOrg(): string | undefined {
+  const p = currentPrincipal();
+  return isPersonInOrg(p) ? p.orgId : undefined;
 }
 
 /** The request's principal when it is a person in an org. */

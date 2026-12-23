@@ -14,6 +14,7 @@
 import type { Request } from "express";
 import { errMsg } from "./errors.js";
 import { prisma } from "../db.js";
+import { workspaceOfBot } from "../acl/identity.js";
 import { agentCallsConfigured, agentDirectoryGet, serviceCall, SpacesAgentError, type DirectoryAuth } from "./spaces-agent-client.js";
 import { spacesAppFetch } from "../surfaces/spaces/client.js";
 
@@ -218,8 +219,8 @@ export async function getWorkspaceIdForUser(
     // An agent's bot: the workspace claw-auth added it to.
     const bot = synced?.surfaceWorkspaceId
       ? null
-      : await prisma.agentSpacesInstall.findFirst({ where: { botUserId: userId }, select: { workspaceId: true } });
-    const workspaceId = synced?.surfaceWorkspaceId || bot?.workspaceId || null;
+      : await workspaceOfBot(userId);
+    const workspaceId = synced?.surfaceWorkspaceId || bot || null;
     log.info(
       `[spaces-directory] workspace-lookup userId=${userId} caller=${caller} result=${workspaceId ? "hit" : "miss"}${workspaceId ? ` workspaceId=${workspaceId}` : ""} ms=${Date.now() - started}`,
     );
