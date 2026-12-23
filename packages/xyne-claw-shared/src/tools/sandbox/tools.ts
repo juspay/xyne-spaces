@@ -10,8 +10,10 @@ import { createReadStream } from "node:fs";
 import { resolve, join, sep } from "node:path";
 import { hasRange, sliceLines } from "./read-range.js";
 import { cleanRepoAddress, normalizeRepoUrl } from "./repo-url.js";
-// asks claw-auth for a sandbox's signed repo list
-import { gitScopeForProfile } from "./git-scope-signer.js";
+// asks the data plane for a sandbox's signed repo list (and an environment's setup)
+import { isSafeGitRef, sealedBundleForProfile, signedEntriesOf, VAULT_SETUP_MEMBERS, type SetupUse, type VaultSetup } from "./git-scope-signer.js";
+import { builtInProfile, isBuiltInProfile, isNoRepoBuiltIn } from "./repo-config-source.js";
+import type { GitScopeRepo } from "../../git-scope/token.js";
 import { isSharedSandboxProfileKey } from "./shared-profile-keys.js";
 import { isNoCodeTemplate, NO_CODE_TEMPLATES } from "../../git-scope/template-rule.js";
 import {
@@ -21,6 +23,7 @@ import {
   pickSharedSandbox,
   sharedSandboxes,
   sharedSandboxResultMessage,
+  sharedSandboxSessionKey,
 } from "./shared-sandbox.js";
 import { serviceFetch } from "../../mcp/outbound.js";
 
@@ -82,6 +85,8 @@ function withRepoSetupSingleFlight(tool: ToolDefinition, profileKey: string): To
   };
 }
 interface SessionOwner {
+  /** The run's Claw org; undefined when the run names none. Two orgs can have the same conversation id and agent name. */
+  clawOrg: string | undefined;
   userId: string;
   conversationId: string;
   agentSlug: string;
@@ -111,17 +116,23 @@ const SESSION_TEMPLATE = new Map<string, string>();
 // profile only when it was created for that same profile. Absent = no profile
 // (and no git scope).
 const SESSION_PROFILE = new Map<string, string>();
+// What the vault sent with an environment's signed list when the sandbox was made, by sandbox id: the setup a reuse
+// runs. None for a built-in (its setup is the runtime's own code) or a sandbox with no profile.
+const SESSION_SETUP = new Map<string, VaultSetup>();
+// The entries of the list the vault signed for a sandbox, by sandbox id: what it may fetch ("r") and push ("rw"). For
+// what the agent is told only; git-gateway decides from the signed list on the claim.
+const SESSION_SIGNED_REPOS = new Map<string, readonly GitScopeRepo[]>();
 // Sessions younger than this are considered "still warming up" — probe
 // failures during this window get retried/ignored instead of triggering
 // eviction. Matches the SandboxTemplate's prebake budget (~8 min).
 const SESSION_FRESH_WINDOW_MS = 8 * 60 * 1000;
 
-// Session ids that are intentionally SHARED across users/conversations and so
-// must bypass the per-conversation ownership check. Currently only the single
-// read-only sbx-git session (see resolveSbxGit). Safe because such sessions are
-// read-only: the write/exec tools are stripped from the palette for the runs
-// that use them, so cross-tenant sharing can't mutate anything.
-const SHARED_SESSIONS = new Set<string>();
+// Session ids that are intentionally SHARED across the users/conversations of ONE Claw org, with
+// that org's id, and so bypass the per-conversation ownership check. Currently only the org's
+// read-only sbx-git session (see resolveSbxGit). Read-only: the write/exec tools are stripped from
+// the palette for the runs that use them. Never shared between orgs: it holds the code its org's
+// signed list gave it.
+const SHARED_SESSIONS = new Map<string, string>();
 
 // Session ids that are READ-ONLY (sbx-git). Any exec/write against them is
 // enforced here at execution time — not only by removing the tool from the
@@ -130,15 +141,17 @@ const SHARED_SESSIONS = new Set<string>();
 // the read-only command allowlist below; write/destroy are rejected outright.
 const READONLY_SESSIONS = new Set<string>();
 
-// Binaries that are read-only REGARDLESS of their arguments (no write/exec
-// capability; redirection + command-chaining are blocked separately below).
-// Deliberately EXCLUDES find/sed/awk/git/xargs/interpreters — agents use the
-// dedicated read/grep/find tools, and `git-read` for any git (its own allowlist).
+// Programs that can neither write a file nor run another program, whatever their arguments: only
+// the shell's own redirection, chaining and substitution could, and those are blocked below. A
+// program with any option that writes or runs something is not here, because options are not
+// checked: sort (-o, --compress-program), uniq (its second file is written), rg (--pre,
+// --hostname-bin, -z), tree (-o), yq (-i), file (-C), and find/sed/awk/git/xargs and interpreters.
+// Agents read and search with the dedicated read/grep/find tools, and `git-read` for any git (its
+// own allowlist).
 const READONLY_CMD_ALLOW = new Set([
-  "cat", "ls", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "nl", "tac",
-  "rev", "grep", "egrep", "fgrep", "rg", "diff", "comm", "column", "basename",
-  "dirname", "pwd", "echo", "printf", "file", "stat", "tree", "jq", "yq",
-  "readlink", "realpath",
+  "cat", "ls", "head", "tail", "wc", "cut", "tr", "nl", "tac", "rev", "grep",
+  "egrep", "fgrep", "diff", "comm", "column", "basename", "dirname", "pwd",
+  "echo", "printf", "stat", "jq", "readlink", "realpath",
 ]);
 // Block redirection (`>`), pipes (`|`), chaining (`;`/`&&`), and subshells
 // (`$(`/backtick) so a single whitelisted binary can't be turned into a write.
@@ -277,6 +290,7 @@ function ownerFromContext(context: { meta?: Record<string, string> } | undefined
   const conversationId = sandboxConversationIdFromMeta(context?.meta);
   if (!userId || !conversationId) return undefined;
   return {
+    clawOrg: clawOrgOf(context),
     userId,
     conversationId,
     agentSlug: context?.meta?.["agentSlug"]?.trim() ?? "",
@@ -399,6 +413,7 @@ function rememberSession(
   template?: string,
   owner?: SessionOwner,
   profile?: string,
+  kept?: KeptSetup,
 ): void {
   if (storeKey) SESSION_STORE.set(storeKey, session);
   SESSION_STORE.set(session.id, session);
@@ -416,6 +431,8 @@ function rememberSession(
   // remember which profile this sandbox was made for. By sandbox id only: the profile belongs
   // to the sandbox, not to the chat, and a chat can later be pointed at another sandbox
   if (profile) SESSION_PROFILE.set(session.id, profile);
+  if (kept?.setup) SESSION_SETUP.set(session.id, kept.setup);
+  if (kept?.repos) SESSION_SIGNED_REPOS.set(session.id, kept.repos);
 }
 
 /** The profile key a cached session was created for; undefined when it has none. */
@@ -423,39 +440,83 @@ function sessionProfile(session: Session): string | undefined {
   return SESSION_PROFILE.get(session.id);
 }
 
+/** Where gitScopeOptions' hook puts what came with the signed list: an environment's setup, and the list's entries. */
+interface KeptSetup {
+  setup?: VaultSetup;
+  repos?: readonly GitScopeRepo[];
+}
+
 /**
- * createSession options that request and attach the signed git scope for `profile`.
- * claw-auth signs it; the call goes the way the SDLC repository access call does
- * (runtime service proof + this run's session token).
+ * createSession options that get and attach the claim's signed bundle for `profile`: the data plane,
+ * asked with this run's proof, has the vault check the profile and sign its list for this one claim
+ * (git-scope-signer.ts). No claim is created without it. For an environment the answer must also
+ * hold its setup, which goes to `use.kept`.
  */
-function gitScopeOptions(context: ToolExecutionContext, profile: string, use: { sharedSandbox?: true } = {}) {
+function gitScopeOptions(context: ToolExecutionContext, profile: string, use: { sharedSandbox?: true; kept?: KeptSetup } = {}) {
   // A shared read-only sandbox's list (every repo of that sandbox) is asked for only by the code
   // that claims the shared sandbox itself (resolveSbxGit). Any other path that ends up here with
   // that profile is refused, whatever led it here.
   if (isSharedSandboxProfileKey(profile) && !use.sharedSandbox) throw new Error(sharedSandboxProfileError(profile).replace(/^Error: /, ""));
+  // a built-in's setup is the runtime's own code and a shared read-only sandbox has none: the vault sends one only for
+  // an environment, and without it no claim is made
+  const setup: SetupUse =
+    isBuiltInProfile(profile) || isSharedSandboxProfileKey(profile)
+      ? { setup: "none" }
+      : {
+          setup: "required",
+          keep: (vault) => {
+            if (use.kept) use.kept.setup = vault;
+          },
+        };
+  const signed = sealedBundleForProfile(profile, context.sealForClaim, setup);
   // kata-sdk calls this hook right before it creates the claim
   return {
-    gitScope: gitScopeForProfile(profile, {
-      // where claw-auth lives: run config, then env, then the in-cluster default
-      authUrl: context.config["XYNE_CLAW_AUTH_URL"] ?? process.env["XYNE_CLAW_AUTH_URL"] ?? AUTH_URL_DEFAULT,
-      // signs the call as the runtime
-      serviceAuth: context.serviceAuth,
-      // this run's session id and token, so claw-auth can look up what this run may use
-      runSessionId: context.sessionId,
-      sessionToken: context.sessionToken,
-    }),
+    sealedBundle: async (claim: Parameters<typeof signed>[0]) => {
+      const sealed = await signed(claim);
+      const repos = signedEntriesOf(sealed);
+      if (use.kept && repos) use.kept.repos = repos;
+      return sealed;
+    },
   };
 }
 
+/**
+ * What a sandbox of `profileKey` clones and runs once its claim is made. A built-in: its own profile, the runtime's code
+ * copy, whatever `config` says. An environment: claw-auth's `config` only for what is used before the claim (template,
+ * timeouts, names), and for every member in VAULT_SETUP_MEMBERS the vault's `setup`, none of claw-auth's. Undefined: an
+ * environment whose setup from the vault was not kept.
+ */
+function sessionConfig(config: RepoSetupConfig, profileKey: string, setup: VaultSetup | undefined): RepoSetupConfig | undefined {
+  const own = builtInProfile(profileKey);
+  if (own) return own;
+  if (!setup) return undefined;
+  const beforeTheClaim: Partial<RepoSetupConfig> = { ...config };
+  for (const member of VAULT_SETUP_MEMBERS) delete beforeTheClaim[member];
+  return { ...beforeTheClaim, ...setup } as RepoSetupConfig;
+}
+
+/**
+ * The setup a cached sandbox was made with, for a tool that reads files of it (video-explainer): a built-in's code copy,
+ * an environment's as the vault sent it. Undefined for a sandbox with no profile, a shared one, or none kept.
+ */
+export function sandboxSessionSetup(session: Session): Pick<RepoSetupConfig, (typeof VAULT_SETUP_MEMBERS)[number]> | undefined {
+  const profile = SESSION_PROFILE.get(session.id);
+  if (!profile) return undefined;
+  return builtInProfile(profile) ?? SESSION_SETUP.get(session.id);
+}
+
 function isSessionOwnedByContext(session: Session, lookupKey: string | undefined, context: { meta?: Record<string, string> } | undefined): boolean {
-  // Shared read-only sessions (sbx-git) are accessible to any caller — they hold
-  // no per-tenant state and expose no mutating tools.
-  if (SHARED_SESSIONS.has(session.id)) return true;
+  // A shared read-only session (sbx-git) is for every run of the org it was claimed for, and no other org's.
+  const sharedWith = SHARED_SESSIONS.get(session.id);
+  if (sharedWith !== undefined) return sharedWith === clawOrgOf(context);
   const owner =
     (lookupKey ? SESSION_OWNER.get(lookupKey) : undefined) ??
     SESSION_OWNER.get(session.id);
   const caller = ownerFromContext(context);
   if (!owner || !caller) return false;
+  // First of all the org: an agent's name and a conversation id can both be the same in two orgs, and a sandbox holds
+  // one org's code and may use its git token. The store key has no org in it, so this is where another org is refused.
+  if (owner.clawOrg !== caller.clawOrg) return false;
   // Match the SAME identity buildSandboxStoreKey uses, or the two disagree.
   // That key deliberately EXCLUDES userId (a thread's sandbox is shared by every
   // user in that thread for the same agent), so comparing userId here locked out
@@ -471,6 +532,11 @@ function isSessionOwnedByContext(session: Session, lookupKey: string | undefined
   if (perUserAgent && owner.userId !== caller.userId) return false;
   return owner.conversationId === caller.conversationId &&
     owner.agentSlug === caller.agentSlug;
+}
+
+/** The Claw org of a run, which claw-auth's start-run sets (never the caller); undefined when it names none. */
+function clawOrgOf(context: { meta?: Record<string, string> } | undefined): string | undefined {
+  return context?.meta?.["orgId"]?.trim() || undefined;
 }
 
 function unauthorizedSessionMessage(sessionId: string): string {
@@ -496,6 +562,8 @@ function evictSession(session: Session, storeKey?: string): void {
   SESSION_OWNER.delete(session.id);
   SESSION_TEMPLATE.delete(session.id);
   SESSION_PROFILE.delete(session.id);
+  SESSION_SETUP.delete(session.id);
+  SESSION_SIGNED_REPOS.delete(session.id);
   forgetSharedSandboxSession(session.id);
   for (const [k, v] of SESSION_STORE.entries()) {
     if (v === session) {
@@ -747,6 +815,11 @@ export interface AuxRepo {
   workDir: string;       // path inside the pod
 }
 
+/**
+ * A sandbox profile, as claw-auth gives it to the runtime. A built-in's is the runtime's own code copy. For an
+ * environment's sandbox the members in VAULT_SETUP_MEMBERS (git-scope-signer.ts) come from the vault's answer, not
+ * from this copy (sessionConfig).
+ */
 export interface RepoSetupConfig {
   slug: string;
   name: string;
@@ -754,8 +827,10 @@ export interface RepoSetupConfig {
   /** Omit for a no-repo profile (e.g. "Browser (no repo)"): no clone happens,
    *  the sandbox is just provisioned on `template`. */
   repoUrl?: string;
-  /** Branches a sandbox may push, by repo: { "github.com/acme/app": ["dev", "fix/*"] }. For that repo they replace
-   *  the default, which is the conversation's claw/<tag>/* only. Never main, master or the default branch. git-gateway enforces it (git-scope/push-branches.ts). */
+  /** Branches by repo, as a claw-auth profile may carry them: { "github.com/acme/app": ["dev", "fix/*"] }. The vault
+   *  signs none of these: an environment's branches come from its approval and its approved changes (`repoAccess`,
+   *  sandbox-env/profile-changes.ts), and a built-in's repos are fetch only. git-gateway never lets main, master,
+   *  release* or a tag be pushed (git-scope/push-branches.ts). */
   pushBranches?: Record<string, string[]>;
   defaultBranch: string;
   cloneDepth?: number;
@@ -807,7 +882,7 @@ export function buildRepoCloneCommand(
 
   // every value in single quotes, so nothing a profile holds is read by the sandbox's shell as a
   // command, and "--" before the address, so git never reads the address as one of its options
-  const quoted = (value: string | number): string => `'${String(value).replace(/'/g, "'\\''")}'`;
+  const quoted = (value: string | number): string => shSingleQuote(String(value));
   return [
     "git clone",
     config.cloneDepth ? `--depth ${quoted(config.cloneDepth)}` : "",
@@ -819,6 +894,109 @@ export function buildRepoCloneCommand(
   ]
     .filter(Boolean)
     .join(" ");
+}
+
+/**
+ * In `workDir`, check out `branch`: the remote's when the remote has it (work pushed before is resumed, not cut again),
+ * else cut from the remote's `base`. `checkout -B` is idempotent on re-runs. The branch names come from the setup the
+ * sandbox runs or are checked by sandbox-repo-setup (isSafeGitRef).
+ */
+function checkoutBranchCommand(workDir: string, branch: string, base: string): string {
+  return (
+    `cd ${workDir} && ` +
+    `(if git fetch origin ${branch} 2>/dev/null; then ` +
+    `git checkout -B ${branch} FETCH_HEAD; else ` +
+    `git fetch origin ${base} && git checkout -B ${base} FETCH_HEAD && git checkout -B ${branch}; fi)`
+  );
+}
+
+/** A detached job's status once it is done, looked at every `pollIntervalMs`; null when it still runs after `timeoutMs`. */
+async function finishedJob(
+  session: ReuseStepSession,
+  jobId: string,
+  timeoutMs: number,
+  pollIntervalMs: number,
+): Promise<{ exitCode: number | null; stderr?: string | null } | null> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, pollIntervalMs));
+    const status = await session.commands.pollJob(jobId);
+    if (status.done) return status;
+  }
+  return null;
+}
+
+/** How long the fetch of an auxiliary repository that is there may take before setup goes on without it. */
+const AUX_FETCH_MS = 60_000;
+/** The same for a clone, when the profile sets no cloneTimeoutMs: what the main repository's clone gets. */
+const REPO_CLONE_MS = 5 * 60_000;
+
+interface AuxRepoSession {
+  commands: ReuseStepSession["commands"] & {
+    run(cmd: string, timeoutMs?: number): Promise<{ stdout?: string | null }>;
+  };
+}
+
+/**
+ * Brings each auxiliary repository of a profile to the requested branch (or its default). One that is there is fetched;
+ * one whose folder is missing was added to the profile after its disk was built, and is cloned. Both with the git
+ * settings the sandbox already has, so only through the git gateway and only what is on its signed list.
+ * Never stops the setup: what went wrong is in `log`, by the repository's name. Returns the folders that are there.
+ */
+export async function prepareAuxRepos(
+  session: AuxRepoSession,
+  config: RepoSetupConfig,
+  auxBranches: Readonly<Record<string, string>>,
+  log: string[],
+  pollIntervalMs = 2_000,
+): Promise<string[]> {
+  /** The job's exit code and what git printed last, or null when it still runs after `timeoutMs`. */
+  const finished = async (command: string, timeoutMs: number): Promise<{ exitCode: number | null; output: string } | null> => {
+    const jobId = await session.commands.runDetached(command);
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, pollIntervalMs));
+      const status = await session.commands.pollJob(jobId);
+      if (status.done) return { exitCode: status.exitCode, output: stepOutputTail(status.stderr) ?? "" };
+    }
+    return null;
+  };
+
+  const present: string[] = [];
+  for (const aux of config.auxRepos ?? []) {
+    const branch = auxBranches[aux.name] ?? aux.defaultBranch;
+    try {
+      const look = await session.commands.run(`test -e ${shSingleQuote(`${aux.workDir}/.git`)} && echo there || echo missing`, 5_000);
+      const missing = (look.stdout ?? "").trim() === "missing";
+      if (missing) {
+        log.push(`Aux ${aux.name}: not on this sandbox's disk, cloning ${aux.defaultBranch} into ${aux.workDir}...`);
+        const timeoutMs = config.cloneTimeoutMs ?? REPO_CLONE_MS;
+        const clone = await finished(buildRepoCloneCommand({ ...config, repoUrl: aux.url, workDir: aux.workDir }, aux.defaultBranch), timeoutMs);
+        if (!clone) {
+          log.push(`Aux ${aux.name}: WARN the clone is still running after ${timeoutMs / 1000}s; ${aux.workDir} is not complete yet.`);
+          continue;
+        }
+        if (clone.exitCode !== 0) {
+          log.push(`Aux ${aux.name}: WARN the clone failed (exit ${clone.exitCode ?? "unknown"}), so ${aux.workDir} is not there${clone.output ? `: ${clone.output}` : "."}`);
+          continue;
+        }
+        log.push(`Aux ${aux.name}: cloned, on ${aux.defaultBranch}`);
+      }
+      present.push(aux.workDir);
+      if (missing && branch === aux.defaultBranch) continue;
+
+      // Idempotent: a no-op on the worktree when the branch is already current.
+      log.push(`Aux ${aux.name}: fetching ${branch}...`);
+      const ref = shSingleQuote(branch);
+      const fetched = await finished(`cd ${shSingleQuote(aux.workDir)} && git fetch -- origin ${ref} && git checkout -B ${ref} FETCH_HEAD`, AUX_FETCH_MS);
+      if (!fetched) log.push(`Aux ${aux.name}: checkout still running after ${AUX_FETCH_MS / 1000}s; continuing.`);
+      else if (fetched.exitCode !== null && fetched.exitCode !== 0) log.push(`Aux ${aux.name}: WARN ${branch} checkout failed (exit ${fetched.exitCode}); leaving on baked default.`);
+      else log.push(`Aux ${aux.name}: on ${branch}`);
+    } catch (err) {
+      log.push(`Aux ${aux.name}: WARN error — ${redactSecrets(err instanceof Error ? err.message : String(err))}`);
+    }
+  }
+  return present;
 }
 
 export const SANDBOX_CONFIG_SCHEMA = {
@@ -931,6 +1109,39 @@ async function repoProfileFor(context: ToolExecutionContext): Promise<RepoProfil
   return config ? { key, config } : { error: `Error: This agent's sandbox profile "${key}" is unknown or disabled. Ask an admin to fix the agent's sandbox pin.` };
 }
 
+/**
+ * The folders of a workspace profile's repositories, the main one first. A workspace's environment has on its disk only
+ * the repositories its builder could clone with no login (public on GitHub); each other one is cloned by
+ * sandbox-repo-setup, through the git gateway. A built-in profile has none to report: its template clones its own.
+ * The folders are those of the setup the sandbox was made with (sessionConfig): an environment's from the vault's
+ * `setup` that came with its claim, never claw-auth's copy. None when that setup was not kept.
+ */
+function workspaceRepoFolders(byRepo: { key: string; config: RepoSetupConfig } | undefined, setup: VaultSetup | undefined): string[] {
+  if (!byRepo?.config.workspaceId) return [];
+  const made = sessionConfig(byRepo.config, byRepo.key, setup);
+  if (!made) return [];
+  return [made.workDir, ...(made.auxRepos ?? []).map((aux) => aux.workDir)];
+}
+
+/** What the probe prints for each folder with no repository in it. */
+const NOT_ON_DISK_MARK = "XYNE-SANDBOX-NOT-ON-DISK:";
+
+/** A shell command that prints NOT_ON_DISK_MARK and the folder, on stderr, for each of these folders with no repository. */
+function notOnDiskProbe(folders: readonly string[]): string {
+  return `{ for d in ${folders.map(shSingleQuote).join(" ")}; do [ -e "$d/.git" ] || printf '%s%s\\n' ${shSingleQuote(NOT_ON_DISK_MARK)} "$d"; done; } 1>&2`;
+}
+
+/** The folders the probe found empty, and what else was printed. */
+function readNotOnDisk(stderr: string | null | undefined): { missing: string[]; rest: string } {
+  const lines = (stderr ?? "").split("\n");
+  const missing = lines.filter((line) => line.startsWith(NOT_ON_DISK_MARK)).map((line) => line.slice(NOT_ON_DISK_MARK.length));
+  return { missing, rest: lines.filter((line) => !line.startsWith(NOT_ON_DISK_MARK)).join("\n") };
+}
+
+/** What a tool says of the folders that are not on its sandbox's disk. */
+const notOnDiskNote = (missing: readonly string[]): string =>
+  `Not on this sandbox's disk: ${missing.join(", ")}. Its environment's disk holds only public GitHub repositories; call sandbox-repo-setup, which clones the others through the git gateway.`;
+
 /** The refusal when a repository tool is used by an agent with no pinned profile. */
 const NO_PIN_ERROR =
   "Error: This agent has no sandbox profile. A writable repository sandbox comes only from the agent's pinned sandbox profile, set by an admin in the agent's settings; without one, pass repoName to read a repository from the shared read-only workspace.";
@@ -949,7 +1160,10 @@ export const sandboxListProfiles: ToolDefinition = {
     if (pinned && "error" in pinned) return pinned.error;
     if (!pinned) return JSON.stringify({ profiles: [] });
     const { key, config } = pinned;
-    return JSON.stringify({ profiles: [{ key, name: config.name, description: config.description, template: config.template, defaultBranch: config.defaultBranch }] });
+    // a built-in's default branch is its code copy's; an environment's comes with sandbox-repo-setup's answer, from the
+    // vault, never from claw-auth's copy
+    const own = builtInProfile(key);
+    return JSON.stringify({ profiles: [{ key, name: config.name, description: config.description, template: config.template, ...(own ? { defaultBranch: own.defaultBranch } : {}) }] });
   },
 };
 
@@ -1039,21 +1253,34 @@ export const sandboxCreate: ToolDefinition = {
 
     try {
       const client = makeClient(context.config, template);
+      const kept: KeptSetup = {};
       const session = await client.createSession({
         timeoutMs,
         idleTimeoutMs,
         ...(template ? { template } : {}),
         // a sandbox for a profile asks claw-auth for the signed list and puts it on the claim.
         // no profile = no list. if claw-auth cannot sign, createSession throws and no sandbox is made.
-        ...(profileKey ? gitScopeOptions(context, profileKey) : {}),
+        ...(profileKey ? gitScopeOptions(context, profileKey, { kept }) : {}),
       });
-      // remember the profile next to the template, so a different profile later gets a new sandbox
-      rememberSession(storeKey, session, template, ownerFromContext(context), profileKey);
+      // remember the profile next to the template, so a different profile later gets a new sandbox, and an
+      // environment's setup from the vault, which a later sandbox-repo-setup of this sandbox runs
+      rememberSession(storeKey, session, template, ownerFromContext(context), profileKey, kept);
       await reportExperimentSandboxCreated(
         context,
         session,
         template ?? context.config["KATA_TEMPLATE"] ?? "kata-workspace-template",
       );
+      // this tool clones nothing: it says which of the profile's repositories are not on the disk (an environment's
+      // folders as the vault sent them with the claim)
+      const folders = workspaceRepoFolders(byRepo, kept.setup);
+      if (folders.length > 0) {
+        try {
+          const { missing } = readNotOnDisk((await session.commands.run(notOnDiskProbe(folders), 10_000)).stderr);
+          if (missing.length > 0) return JSON.stringify({ sessionId: session.id, status: "ready", notOnDisk: missing, note: notOnDiskNote(missing) });
+        } catch {
+          // the sandbox is made; what is on its disk is only not said
+        }
+      }
       return JSON.stringify({ sessionId: session.id, status: "ready" });
     } catch (err) {
       return sandboxErr(err);
@@ -1210,15 +1437,28 @@ export const sandboxRun: ToolDefinition = {
       // the same way sandbox-create did.
       const oneShotTemplate = pinnedTemplate ? rotateTemplate(pinnedTemplate) : pinnedTemplate;
       const client = makeClient(context.config, oneShotTemplate);
-      const result = await client.exec(cmd, {
-        timeoutMs,
-        // the one-shot sandbox gets its profile's signed list too
-        ...(profileKey ? gitScopeOptions(context, profileKey) : {}),
-      });
+      // a one-shot sandbox clones nothing: for a workspace's profile, it first looks which repositories are not on the
+      // disk. An environment's folders come from the vault with the claim, so the command is put together once the
+      // claim is made.
+      const kept: KeptSetup = {};
+      let folders: string[] = [];
+      const result = await client.exec(
+        () => {
+          folders = workspaceRepoFolders(byRepo, kept.setup);
+          return folders.length > 0 ? `${notOnDiskProbe(folders)}\n${cmd}` : cmd;
+        },
+        {
+          timeoutMs,
+          // the one-shot sandbox gets its profile's signed list too, and an environment's setup with it
+          ...(profileKey ? gitScopeOptions(context, profileKey, { kept }) : {}),
+        },
+      );
+      const { missing, rest } = folders.length > 0 ? readNotOnDisk(result.stderr) : { missing: [], rest: result.stderr };
       return redactAndStringify({
         stdout: result.stdout,
-        stderr: result.stderr,
+        stderr: rest,
         exitCode: result.exitCode,
+        ...(missing.length > 0 ? { notOnDisk: missing, notOnDiskNote: notOnDiskNote(missing) } : {}),
         ...(replacedDeadSession
           ? {
               note: `Previous sandbox session ${replacedDeadSession} was dead (pod replaced); this command ran on a fresh one-shot VM from the pinned template. Repo state is the template baseline — if you need a specific branch or the services running, call sandbox-repo-setup once and reuse the session it returns.`,
@@ -2032,14 +2272,51 @@ async function configureGitIdentity(
   }
 }
 
+/** Said instead of PUSH_BRANCHES_NOTE for a built-in profile (its key in REPO_CONFIGS): the vault signs its repos fetch only. */
+export const BUILT_IN_NO_PUSH_NOTE =
+  "This is a built-in sandbox profile: its sandbox can fetch its repositories but cannot push to them. You can still commit in the sandbox; show the user the diff instead of pushing, and open no pull request.";
+
 /**
- * What an agent has to know before it names a branch: git-gateway refuses a push to any other. `prefix` is
- * the run's branchPrefix (git-scope/push-branches.ts); without it the note points at the run's instructions.
+ * What an agent has to know before it names a branch, when the signed list names no branches: git-gateway lets an "rw"
+ * repo be pushed to claw/* only (DEFAULT_PUSH_BRANCHES, git-scope/push-branches.ts) and an "r" repo not at all. When it
+ * names some, sandboxPushText names them instead.
  */
-export function pushBranchesNote(config: Pick<RepoSetupConfig, "pushBranches">, prefix?: string): string {
-  const named = Object.entries(config.pushBranches ?? {}).map(([repo, branches]) => `in ${repo}: ${branches.join(", ")}`);
-  const fallback = prefix ? `${prefix}<short-name>` : "claw/<tag>/<short-name>, with the tag your instructions give";
-  return `Branches you can push: ${named.length > 0 ? `${named.join("; ")}; in any other repository: ${fallback}` : fallback}.`;
+export const PUSH_BRANCHES_NOTE =
+  "Branches you can push: claw/<short-name> only (never main, master or a release* branch, and no tag); the git gateway refuses any other. A repository this sandbox can only read is fetch only: nothing can be pushed to it.";
+
+/** What sandboxPushText says of an "rw" repo whose signed entry names no branches. */
+const DEFAULT_PUSH_TEXT = "claw/<short-name> only";
+
+/** Said instead of PUSH_BRANCHES_NOTE when the sandbox's signed list gives no repository write access. */
+export const NOTHING_TO_PUSH_NOTE =
+  "Nothing can be pushed from this sandbox: its signed list gives every repository fetch only. You can still commit in the sandbox; show the user the diff instead of pushing, and open no pull request.";
+
+/** Said instead of PUSH_BRANCHES_NOTE when the entries of the sandbox's signed list could not be read here. */
+export const PUSH_UNKNOWN_NOTE =
+  "Which repositories this sandbox can push is not known here: the entries of its signed list could not be read. The git gateway decides from that list. " +
+  "It refuses a push to a repository the list gives fetch only, and any push to a branch the list does not give: claw/<short-name>, unless the list names other branches for the repository (never main, master or a release* branch, and no tag). " +
+  "If a push is refused, show the user the diff instead, and open no pull request.";
+
+/**
+ * What a sandbox of profile `profileKey` may push, with the repositories its signed list gives fetch only, by name
+ * (`signed`: the list's entries, from the bundle on its claim; undefined when they could not be read). A built-in's
+ * repos are all fetch only. When an "rw" entry names its branches (`push`, which replaces claw/*), each "rw" repo is
+ * named with exactly the branches its entry gives; otherwise PUSH_BRANCHES_NOTE says claw/<short-name> for all.
+ */
+export function sandboxPushText(profileKey: string, signed: readonly GitScopeRepo[] | undefined): string {
+  if (isBuiltInProfile(profileKey)) return BUILT_IN_NO_PUSH_NOTE;
+  if (!signed) return PUSH_UNKNOWN_NOTE;
+  const fetchOnly = signed.filter((entry) => entry.access !== "rw").map((entry) => entry.repo);
+  const named = fetchOnly.length > 0 ? ` Fetch only in this sandbox: ${fetchOnly.join(", ")}.` : "";
+  const pushed = signed.filter((entry) => entry.access === "rw");
+  if (pushed.length === 0) return `${NOTHING_TO_PUSH_NOTE}${named}`;
+  if (!pushed.some((entry) => entry.push && entry.push.length > 0)) return `${PUSH_BRANCHES_NOTE}${named}`;
+  const byRepo = pushed.map((entry) => `${entry.repo}: ${entry.push && entry.push.length > 0 ? entry.push.join(", ") : DEFAULT_PUSH_TEXT}`).join("; ");
+  return (
+    `Branches you can push, by repository (a name ending in * stands for any branch that starts so): ${byRepo}. ` +
+    "Never main, master or a release* branch, and no tag; the git gateway refuses any other. A repository this sandbox can only read is fetch only: nothing can be pushed to it." +
+    named
+  );
 }
 
 /**
@@ -2054,7 +2331,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
   const inputProperties: Record<string, unknown> = {
     branchName: {
       type: "string",
-      description: `New branch name to cut (e.g. claw/<tag>/my-feature). Cut from baseBranch, which defaults to ${config.defaultBranch}. ${pushBranchesNote(config)}`,
+      description: `New branch name to cut (e.g. claw/my-feature). Cut from baseBranch, which defaults to ${config.defaultBranch}. The answer's \`push\` says which branches this sandbox can push.`,
     },
     baseBranch: {
       type: "string",
@@ -2100,8 +2377,21 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       // Ensure a session exists on this profile's template (browser-only stack)
       // and return it; mirrors sandbox-create's reuse/create logic. The pin
       // routes sandbox-create / sandbox-run one-shot to the same template, so the
-      // session is consistent however it was provisioned.
-      if (!config.repoUrl) {
+      // session is consistent however it was provisioned. Only a built-in whose code
+      // copy has no repo, and with that copy: an environment always has one, from the vault.
+      const noRepo = isNoRepoBuiltIn(profileKey) ? builtInProfile(profileKey) : undefined;
+      if (noRepo) {
+        // Repositories listed beside no main one: clone or fetch them here too. Not for a shared read-only
+        // sandbox: its own clone script does that (shared-sandbox.ts).
+        const auxReport = async (session: Session): Promise<{ log?: string[]; push?: string }> => {
+          if (!noRepo.auxRepos?.length || isSharedSandboxProfileKey(profileKey)) return {};
+          const log: string[] = [];
+          const workDirs = await prepareAuxRepos(session, noRepo, (params["auxBranches"] as Record<string, string> | undefined) ?? {}, log);
+          const { userEmail, userName } = context.meta ?? {};
+          await configureGitIdentity(session, workDirs, userEmail, userName, log);
+          // a delegated agent gets no sandbox primer, so this is where it learns what it may push
+          return { log: log.map(redactSecrets), push: sandboxPushText(profileKey, SESSION_SIGNED_REPOS.get(session.id)) };
+        };
         const existing = SESSION_STORE.get(storeKey);
         if (existing) {
           if (!isSessionOwnedByContext(existing, storeKey, context)) {
@@ -2110,27 +2400,30 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
           // Reuse only a sandbox made for this profile; another profile's
           // sandbox carries another profile's git scope.
           if (sessionProfile(existing) === profileKey && await probeSession(existing, storeKey)) {
-            return JSON.stringify({ sessionId: existing.id, status: "ready", reused: true });
+            return JSON.stringify({ sessionId: existing.id, status: "ready", reused: true, ...(await auxReport(existing)) });
           }
           evictSession(existing, storeKey);
         }
-        const noRepoDuration = (params["sessionDurationMs"] as number | undefined) ?? (config.sessionTimeoutMs || 60 * 60 * 1000);
-        const client = makeClient(context.config, config.template);
+        const noRepoDuration = (params["sessionDurationMs"] as number | undefined) ?? (noRepo.sessionTimeoutMs || 60 * 60 * 1000);
+        const client = makeClient(context.config, noRepo.template);
+        const kept: KeptSetup = {};
         const session = await client.createSession({
           timeoutMs: noRepoDuration,
-          idleTimeoutMs: idleTimeoutForSessionCreation(context, undefined, config.idleTimeoutMs || 60 * 60 * 1000),
-          template: config.template,
+          idleTimeoutMs: idleTimeoutForSessionCreation(context, undefined, noRepo.idleTimeoutMs || 60 * 60 * 1000),
+          template: noRepo.template,
           // this sandbox gets the signed list for this tool's profile
-          ...gitScopeOptions(context, profileKey),
+          ...gitScopeOptions(context, profileKey, { kept }),
         });
         // remember the profile so only this profile reuses the sandbox
-        rememberSession(storeKey, session, config.template, ownerFromContext(context), profileKey);
-        await reportExperimentSandboxCreated(context, session, config.template);
-        return JSON.stringify({ sessionId: session.id, status: "ready", template: config.template, ports: config.ports || {} });
+        rememberSession(storeKey, session, noRepo.template, ownerFromContext(context), profileKey, kept);
+        await reportExperimentSandboxCreated(context, session, noRepo.template);
+        return JSON.stringify({ sessionId: session.id, status: "ready", template: noRepo.template, ports: noRepo.ports || {}, ...(await auxReport(session)) });
       }
 
-      const branchName = params["branchName"] as string;
-      const baseBranch = (params["baseBranch"] as string | undefined) ?? config.defaultBranch;
+      // The branches asked for. When none is named, the default branch of the setup the sandbox runs (below), never
+      // claw-auth's copy of it.
+      const askedBranch = params["branchName"] as string | undefined;
+      const askedBaseBranch = params["baseBranch"] as string | undefined;
       const sessionDurationMs = (params["sessionDurationMs"] as number | undefined) ?? (config.sessionTimeoutMs || 60 * 60 * 1000);
       const auxBranches = (params["auxBranches"] as Record<string, string> | undefined) ?? {};
 
@@ -2139,45 +2432,8 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       // will set git config + install the post-commit identity hook in every workdir.
       const userEmail = context.meta?.["userEmail"];
       const userName = context.meta?.["userName"];
-      const allWorkDirs = [config.workDir, ...(config.auxRepos?.map((r) => r.workDir) ?? [])];
 
       const log: string[] = [];
-
-      // Fetch + checkout each auxiliary repo onto the requested branch
-      // (or its default). Idempotent: if the branch is already current,
-      // git fetch + checkout -B is a no-op on the worktree. Failures are
-      // logged but don't abort setup — the image's baked default branch
-      // is still usable.
-      const checkoutAuxBranches = async (session: Session) => {
-        if (!config.auxRepos?.length) return;
-        for (const aux of config.auxRepos) {
-          const branch = auxBranches[aux.name] ?? aux.defaultBranch;
-          try {
-            log.push(`Aux ${aux.name}: fetching ${branch}...`);
-            const jobId = await session.commands.runDetached(
-              `cd ${aux.workDir} && git fetch origin ${branch} && git checkout -B ${branch} FETCH_HEAD`,
-            );
-            const deadline = Date.now() + 60_000;
-            let done = false;
-            while (Date.now() < deadline) {
-              await new Promise((r) => setTimeout(r, 2_000));
-              const status = await session.commands.pollJob(jobId);
-              if (status.done) {
-                done = true;
-                if (status.exitCode !== null && status.exitCode !== 0) {
-                  log.push(`Aux ${aux.name}: WARN ${branch} checkout failed (exit ${status.exitCode}); leaving on baked default.`);
-                } else {
-                  log.push(`Aux ${aux.name}: on ${branch}`);
-                }
-                break;
-              }
-            }
-            if (!done) log.push(`Aux ${aux.name}: checkout still running after 60s; continuing.`);
-          } catch (err) {
-            log.push(`Aux ${aux.name}: WARN error — ${redactSecrets(err instanceof Error ? err.message : String(err))}`);
-          }
-        }
-      };
 
       const cached = SESSION_STORE.get(storeKey);
       if (cached) {
@@ -2208,7 +2464,33 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
           // one profile, so another profile (even on this template) gets a new claim.
           const isSameProfile = sessionProfile(cached) === profileKey;
           if (isRepoTemplate && isSameProfile && await probeSession(cached, storeKey)) {
+            // the setup this sandbox was made with: a built-in's own, an environment's as the vault sent it then
+            const kept = sessionConfig(config, profileKey, SESSION_SETUP.get(cached.id));
+            if (!kept) {
+              return `Error: No setup from the vault was kept for sandbox ${cached.id} (profile "${profileKey}"), so nothing was run in it. Destroy it (sandbox-destroy) to get a new one.`;
+            }
+            const branchName = askedBranch || kept.defaultBranch;
+            const baseBranch = askedBaseBranch ?? kept.defaultBranch;
             log.push(`Reusing existing sandbox session ${cached.id}`);
+            // A workspace's environment has on its disk only the repositories its builder could clone with no login
+            // (public on GitHub), and sandbox-create clones nothing: a sandbox it made may not have the main repository
+            // yet. It is cloned here as a new sandbox's is ("No baked clone", below), through the git gateway.
+            if (config.workspaceId) {
+              const look = await cached.commands
+                .run(`test -d ${kept.workDir}/.git && echo present || echo missing`, 5_000)
+                .catch(() => ({ stdout: "" }) as { stdout: string });
+              if ((look.stdout ?? "").trim() === "missing") {
+                log.push("The repository is not on this environment's disk (only public GitHub repositories are) — cloning it through the git gateway.");
+                log.push(`No baked clone — cloning ${cleanRepoAddress(kept.repoUrl ?? "")} (${baseBranch})...`);
+                const cloneMs = kept.cloneTimeoutMs ?? REPO_CLONE_MS;
+                const clone = await finishedJob(cached, await cached.commands.runDetached(buildRepoCloneCommand(kept, baseBranch)), cloneMs, 5_000);
+                if (!clone || (clone.exitCode !== null && clone.exitCode !== 0)) {
+                  const why = clone ? `failed (exit ${clone.exitCode}): ${redactSecrets(clone.stderr ?? "")}` : `timed out after ${cloneMs / 1000}s`;
+                  return `Error: The repository could not be cloned into ${kept.workDir} of sandbox ${cached.id}: git clone ${why}. Nothing else was set up in it.`;
+                }
+                log.push("git clone done.");
+              }
+            }
             try {
               // The pod prebakes a shallow clone of the default branch.
               // branchName might be:
@@ -2218,36 +2500,37 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
               // the branch exists on remote -> checkout from FETCH_HEAD.
               // Fall back to (b): fetch baseBranch + cut new branch from
               // its tip. `checkout -B` is idempotent on re-runs.
-              const checkoutJob = await cached.commands.runDetached(
-                `cd ${config.workDir} && ` +
-                `(if git fetch origin ${branchName} 2>/dev/null; then ` +
-                `git checkout -B ${branchName} FETCH_HEAD; else ` +
-                `git fetch origin ${baseBranch} && git checkout -B ${baseBranch} FETCH_HEAD && git checkout -B ${branchName}; fi)`,
-              );
-              const deadline = Date.now() + 30_000;
-              while (Date.now() < deadline) {
-                await new Promise((r) => setTimeout(r, 1_000));
-                const status = await cached.commands.pollJob(checkoutJob);
-                if (status.done) break;
+              const checkout = await finishedJob(cached, await cached.commands.runDetached(checkoutBranchCommand(kept.workDir, branchName, baseBranch)), 30_000, 1_000);
+              if (!checkout) {
+                log.push(`Checkout of ${branchName} is still running after 30s (continuing anyway).`);
+              } else if (checkout.exitCode !== null && checkout.exitCode !== 0) {
+                // the sandbox is still returned, as before, but never said to be on a branch it is not on
+                log.push(`Checkout of ${branchName} failed (exit ${checkout.exitCode}): ${redactSecrets(checkout.stderr ?? "").trim()} — the sandbox is not on ${branchName} (continuing anyway).`);
+              } else {
+                log.push(`Checked out ${branchName} on existing session.`);
               }
-              log.push(`Checked out ${branchName} on existing session.`);
             } catch (err) {
               log.push(`Branch checkout failed: ${redactSecrets(err instanceof Error ? err.message : String(err))} (continuing anyway)`);
             }
             // Re-run aux branch checkouts even on reuse: caller may have
             // passed a different auxBranches map this turn. Idempotent if
             // already on the requested branches.
-            await checkoutAuxBranches(cached);
+            const auxWorkDirs = await prepareAuxRepos(cached, kept, auxBranches, log);
             // Refresh git identity on reuse too — the userEmail/userName in
             // meta come from the caller's /run payload, so if a different
             // user picks up the conversation we want their identity now.
-            await configureGitIdentity(cached, allWorkDirs, userEmail, userName, log);
-            await runReuseSteps(cached, config.steps, config.workDir, log);
+            await configureGitIdentity(cached, [kept.workDir, ...auxWorkDirs], userEmail, userName, log);
+            await runReuseSteps(cached, kept.steps, kept.workDir, log);
             return JSON.stringify({
               sessionId: cached.id,
               branch: branchName,
               reused: true,
-              ports: config.ports || {},
+              // the folder and default branch the sandbox really has: the run's primer does not say them for an environment
+              workDir: kept.workDir,
+              defaultBranch: kept.defaultBranch,
+              ports: kept.ports || {},
+              // a delegated agent gets no sandbox primer, so this is where it learns what it may push
+              push: sandboxPushText(profileKey, SESSION_SIGNED_REPOS.get(cached.id)),
               log: log.map(redactSecrets),
             });
           }
@@ -2271,16 +2554,28 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       // (isSameTemplateFamily) and resume find the same pod.
       const claimTemplate = rotateTemplate(config.template);
       const client = makeClient(context.config, claimTemplate);
+      const kept: KeptSetup = {};
       const session = await client.createSession({
         timeoutMs: sessionDurationMs,
         idleTimeoutMs: idleTimeoutForSessionCreation(context, undefined, config.idleTimeoutMs || 60 * 60 * 1000),
         template: claimTemplate,
         readyTimeoutMs: config.readyTimeoutMs || 10 * 60 * 1000,
-        // the new sandbox gets the signed list for this tool's profile
-        ...gitScopeOptions(context, profileKey),
+        // the new sandbox gets the signed list for this tool's profile, and an environment's setup with it
+        ...gitScopeOptions(context, profileKey, { kept }),
       });
-      // remember the profile so only this profile reuses the sandbox
-      rememberSession(storeKey, session, claimTemplate, ownerFromContext(context), profileKey);
+      // From here on, what this sandbox clones and runs: a built-in's own, an environment's from the vault.
+      const setupConfig = sessionConfig(config, profileKey, kept.setup);
+      if (!setupConfig) {
+        // for an environment the hook makes no claim without the vault's setup, so this is never reached
+        await session.destroy().catch(() => undefined);
+        return `Error: No setup from the vault was kept for profile "${profileKey}"; nothing was run, and the sandbox was removed.`;
+      }
+      const branchName = askedBranch || setupConfig.defaultBranch;
+      const baseBranch = askedBaseBranch ?? setupConfig.defaultBranch;
+      // a delegated agent gets no sandbox primer, so the answer is where it learns what it may push
+      const push = sandboxPushText(profileKey, kept.repos);
+      // remember the profile so only this profile reuses the sandbox, and the setup a reuse runs
+      rememberSession(storeKey, session, claimTemplate, ownerFromContext(context), profileKey, kept);
       await reportExperimentSandboxCreated(context, session, claimTemplate);
       log.push(`Session created: ${session.id}`);
 
@@ -2319,19 +2614,22 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       // hit it once the prebake's clone step lands (typically <60s).
       // If it really never appears (network failure on git clone), we
       // fall through to the manual-clone safety net as before.
-      log.push(config.skipBakedCloneWait ? "Generic repository; cloning immediately..." : "Waiting for baked clone to appear...");
-      const cloneWaitDeadline = config.skipBakedCloneWait ? Date.now() : Date.now() + 10 * 60_000;
+      log.push(setupConfig.skipBakedCloneWait ? "Generic repository; cloning immediately..." : "Waiting for baked clone to appear...");
+      const cloneWaitDeadline = setupConfig.skipBakedCloneWait ? Date.now() : Date.now() + 10 * 60_000;
       let bakedCloneFound = false;
       while (Date.now() < cloneWaitDeadline) {
         try {
           const probe = await session.commands.run(
-            `test -d ${config.workDir}/.git && echo present || echo missing`,
+            `test -d ${setupConfig.workDir}/.git && echo present || echo missing`,
             5_000,
           );
           if ((probe.stdout ?? "").trim() === "present") {
             bakedCloneFound = true;
             break;
           }
+          // a workspace's environment brings its disk from a snapshot, and no boot step of it clones (claw-auth's
+          // checklist C5): a repository that is not there now never will be, so it is cloned at once
+          if (config.workspaceId && (probe.stdout ?? "").trim() === "missing") break;
         } catch {
           // transient — keep polling
         }
@@ -2339,6 +2637,8 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       }
       if (bakedCloneFound) {
         log.push("Baked clone present.");
+      } else if (config.workspaceId) {
+        log.push("The repository is not on this environment's disk (only public GitHub repositories are) — cloning it through the git gateway.");
       } else {
         log.push("Baked clone not found after 10 min — falling back to manual clone.");
       }
@@ -2348,7 +2648,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
         // might be (a) an existing remote branch (resume work) or (b)
         // a new branch to cut from baseBranch. Try (a); fall back to
         // (b). `checkout -B` is idempotent across re-runs.
-        log.push(`Baked clone detected at ${config.workDir} — checking out ${branchName} (resume if exists, else cut from ${baseBranch}).`);
+        log.push(`Baked clone detected at ${setupConfig.workDir} — checking out ${branchName} (resume if exists, else cut from ${baseBranch}).`);
         // Discard any tree modifications left by the image build or the
         // in-flight boot-time prebake. The prebake runs `npm ci × 3` and
         // `nix build` in the background, and those can race ahead of this
@@ -2381,7 +2681,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
         // first keeps that honest — when the branch really has moved we take the
         // reset+checkout and the rebuild is legitimate work, not waste.
         const fetchState = await session.commands.run(
-          `cd ${config.workDir} && ` +
+          `cd ${setupConfig.workDir} && ` +
           `git fetch origin ${branchName} 2>/dev/null && ` +
           `test "$(git rev-parse HEAD 2>/dev/null)" = "$(git rev-parse FETCH_HEAD 2>/dev/null)" && ` +
           `test -z "$(git status --porcelain 2>/dev/null)" && echo current || echo stale`,
@@ -2394,7 +2694,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
           );
         } else {
           const branchJobId = await session.commands.runDetached(
-            `cd ${config.workDir} && ` +
+            `cd ${setupConfig.workDir} && ` +
             `git reset --hard HEAD 2>/dev/null; git clean -fd 2>/dev/null; ` +
             `(if git fetch origin ${branchName} 2>/dev/null; then ` +
             `git checkout -B ${branchName} FETCH_HEAD; else ` +
@@ -2509,32 +2809,33 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
         // Should never happen with the agent-workspace image (entrypoint
         // prebakes the clone), but kept as a safety net for older / bare
         // sandbox templates that haven't been migrated.
-        const cloneCmd = buildRepoCloneCommand(config, baseBranch);
-        log.push(`No baked clone — cloning ${cleanRepoAddress(config.repoUrl ?? "")} (${baseBranch})...`);
+        const cloneCmd = buildRepoCloneCommand(setupConfig, baseBranch);
+        log.push(`No baked clone — cloning ${cleanRepoAddress(setupConfig.repoUrl ?? "")} (${baseBranch})...`);
         const cloneJobId = await session.commands.runDetached(cloneCmd);
-        await pollUntilDone(cloneJobId, "git clone", config.cloneTimeoutMs ?? 5 * 60_000);
-        log.push("Cutting branch: " + branchName);
-        const branchJobId = await session.commands.runDetached(
-          `cd ${config.workDir} && (git checkout ${branchName} 2>/dev/null || git checkout -b ${branchName})`,
-        );
+        await pollUntilDone(cloneJobId, "git clone", setupConfig.cloneTimeoutMs ?? REPO_CLONE_MS);
+        // the clone has only the base branch: a branch the remote has (work pushed before) is fetched and resumed,
+        // and only one it does not have is cut from the base branch
+        log.push(`Checking out ${branchName} (the remote's when it has it, else cut from ${baseBranch})...`);
+        const branchJobId = await session.commands.runDetached(checkoutBranchCommand(setupConfig.workDir, branchName, baseBranch));
         await pollUntilDone(branchJobId, "git checkout", 30_000);
       }
 
       // Auxiliary repos: fetch + checkout user-overridable branches. The
       // prebake clones these alongside the primary; here we just refresh
-      // them to the agent's requested branch. No-op when config has no
+      // them to the agent's requested branch, and clone one that was added to
+      // the profile after its disk was built. No-op when config has no
       // auxRepos (xyne-spaces and any other single-repo template).
-      await checkoutAuxBranches(session);
+      const auxWorkDirs = await prepareAuxRepos(session, setupConfig, auxBranches, log);
 
       // Author every commit as the human who triggered this run, with
       // Xyne Spaces as committer. Runs across primary + aux workdirs.
-      await configureGitIdentity(session, allWorkDirs, userEmail, userName, log);
+      await configureGitIdentity(session, [setupConfig.workDir, ...auxWorkDirs], userEmail, userName, log);
 
       if (BACKGROUND_SETUP_ENABLED) {
         await session.commands
           .run(`echo syncing > "$HOME/.sandbox-ready"`, 5_000)
           .catch(() => undefined);
-        const orchestratorScript = buildSetupOrchestratorScript(config);
+        const orchestratorScript = buildSetupOrchestratorScript(setupConfig);
         await session.commands.runDetached(orchestratorScript);
         log.push(
           "Services are starting in the background; preview/test tools will wait for them (status: ~/.sandbox-ready).",
@@ -2543,14 +2844,17 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
           sessionId: session.id,
           branch: branchName,
           status: "syncing",
-          ports: config.ports || {},
+          workDir: setupConfig.workDir,
+          defaultBranch: setupConfig.defaultBranch,
+          ports: setupConfig.ports || {},
+          push,
           log: log.map(redactSecrets),
         });
       }
 
       const jobIds: Record<string, string> = {};
 
-      for (const step of config.steps) {
+      for (const step of setupConfig.steps) {
         switch (step.type) {
           case "install": {
             // With baked node_modules in the kata-workspace image, npm ci is
@@ -2559,7 +2863,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
             // verdaccio (in-cluster) when needed.
             for (const pkg of step.packages) {
               log.push(`npm install: ${pkg}...`);
-              const cmd = step.cmd || `cd ${config.workDir}/${pkg} && npm ci --prefer-offline --no-audit --no-fund --no-progress --loglevel=error`;
+              const cmd = step.cmd || `cd ${setupConfig.workDir}/${pkg} && npm ci --prefer-offline --no-audit --no-fund --no-progress --loglevel=error`;
               const jobId = await session.commands.runDetached(cmd);
               await pollUntilDone(jobId, `npm ci ${pkg}`, 10 * 60_000);
             }
@@ -2654,7 +2958,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
 
           case "run": {
             log.push(`Running: ${step.label}...`);
-            const cwd = step.cwd || config.workDir;
+            const cwd = step.cwd || setupConfig.workDir;
             const jobId = await session.commands.runDetached(`cd ${cwd} && ${step.cmd}`);
             const status = await pollUntilDone(jobId, step.label, step.timeoutMs || 5 * 60_000);
             const tail = stepOutputTail(status.stdout);
@@ -2670,7 +2974,10 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
         sessionId: session.id,
         branch: branchName,
         ...jobIds,
-        ports: config.ports || {},
+        workDir: setupConfig.workDir,
+        defaultBranch: setupConfig.defaultBranch,
+        ports: setupConfig.ports || {},
+        push,
         log: log.map(redactSecrets),
       });
     },
@@ -2793,9 +3100,11 @@ const SHARED_SANDBOX_CREATING = new Map<string, Promise<Session>>();
  * gets the one whose list has the repository it asked for; a repository on neither list is not
  * available in a shared sandbox and the run is told so.
  *
- * All runs share one session per shared sandbox, so there is no per-claim snapshot clone (the
- * cause of the rate-limit storm). The session is marked SHARED so the per-conversation ownership
- * check lets any caller use it, and READ-ONLY so nothing can be written or run in it.
+ * All runs of one Claw org share one session per shared sandbox, so there is no per-claim snapshot
+ * clone (the cause of the rate-limit storm). The session is marked SHARED with that org, so the
+ * per-conversation ownership check lets any of its runs use it, and READ-ONLY so nothing can be
+ * written or run in it. Another org's run gets a sandbox of its own, claimed with its own org's
+ * signed list: one org's clones are never shown to another.
  *
  * A shared sandbox starts empty: it has no key, and git-gateway serves it only once it is claimed.
  * So the clone is started HERE, right after the claim, and the run waits for the one repository
@@ -2804,7 +3113,11 @@ const SHARED_SANDBOX_CREATING = new Map<string, Promise<Session>>();
 async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContext, reason?: string): Promise<string> {
   const { SBX_GIT } = await import("./repo-configs.js");
 
-  // Every workspace shares these sandboxes, so a shared sandbox's list may only come from a profile
+  // Whose sandbox it is. Without the org there is no telling whose code it would hold.
+  const org = clawOrgOf(context);
+  if (!org) return "Error: The shared read-only sandbox is not available: this run names no organization.";
+
+  // Every workspace of the org shares these sandboxes, so a shared sandbox's list may only come from a profile
   // with NO workspace owner (one that ships in code, or an admin's row), never from a workspace's
   // own profile that carries the same key. The profiles the runtime gets from claw-auth carry
   // workspaceId on a workspace's own profile and nothing on the others. Until such a profile exists
@@ -2812,7 +3125,7 @@ async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContex
   const picked = pickSharedSandbox(requestedRepo, await runRepoConfigs(context));
   if (!picked.ok) return picked.error;
   const { sandbox, repo } = picked;
-  const key = sandbox.sessionKey;
+  const key = sharedSandboxSessionKey(sandbox.profileKey, org);
 
   // Operator-selected repo context (agent.config.sbxGitRepos → meta.sbxGitRepos,
   // JSON string array). Advisory scope surfaced to the agent in the result text.
@@ -2874,7 +3187,7 @@ async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContex
         // No owner → shared across conversations; mark it so ownership checks pass.
         // remember its profile, so it is reused only for that profile
         rememberSession(key, session, sandbox.template, undefined, sandbox.profileKey);
-        SHARED_SESSIONS.add(session.id);
+        SHARED_SESSIONS.set(session.id, org);
         READONLY_SESSIONS.add(session.id);
         await reportExperimentSandboxCreated(context, session, sandbox.template);
         return session;
@@ -2935,7 +3248,7 @@ export const sandboxRepoSetup: ToolDefinition = {
       },
       branchName: {
         type: "string",
-        description: "Branch to create/checkout. Required only when write=true. Name a new branch claw/<tag>/<short-name> with the tag your instructions give, unless the profile allows pushing others.",
+        description: "Branch to create/checkout when write=true; left out, the default branch. Name a new branch claw/<short-name>, unless the answer's `push` names other branches for the repository: then one of those. The answer's `push` says which branches this sandbox can push (none for a built-in profile).",
       },
       sessionDurationMs: {
         type: "number",
@@ -2980,7 +3293,8 @@ export const sandboxRepoSetup: ToolDefinition = {
     // (reviewer agents) still wins unconditionally. Default-off.
     const allowWriteInReadOnlyJob = context.meta?.["allowWriteInReadOnlyJob"] === "true";
     const profile = pinnedRepo ? repoConfigs[pinnedRepo] : undefined;
-    if (profile && !profile.repoUrl && context.meta?.["forceReadOnlySandbox"] !== "true") {
+    // a profile with no repo is only a built-in whose code copy has none, never what claw-auth says of an environment
+    if (profile && isNoRepoBuiltIn(pinnedRepo) && context.meta?.["forceReadOnlySandbox"] !== "true") {
       try {
         // the pinned repo name is the profile key the signed list is asked for
         return await makeRepoSetupTool(profile, pinnedRepo!).execute(
@@ -3023,12 +3337,13 @@ export const sandboxRepoSetup: ToolDefinition = {
       return `Error: Repository '${repoName}' not found. Available repos: ${availableRepos}`;
     }
     // branchName is now optional in the schema (read-first calls don't pass it).
-    // On the writable path, default a missing branch to the repo's defaultBranch
-    // so a non-read-first (legacy) repo — or a write:true call that forgot the
+    // On the writable path, a missing branch is the repo's defaultBranch, so a
+    // non-read-first (legacy) repo — or a write:true call that forgot the
     // branch — still provisions cleanly instead of erroring. The agent can cut a
-    // feature branch afterwards via sandbox-run before pushing.
-    const effectiveBranch = requestedBranchName || config.defaultBranch;
-    if (!isSafeGitRef(effectiveBranch)) {
+    // feature branch afterwards via sandbox-run before pushing. That default is
+    // the one of the setup the sandbox runs (makeRepoSetupTool): the vault's for
+    // an environment, the code's for a built-in, never claw-auth's copy.
+    if (requestedBranchName && !isSafeGitRef(requestedBranchName)) {
       return "Error: Invalid branch name.";
     }
 
@@ -3059,7 +3374,7 @@ export const sandboxRepoSetup: ToolDefinition = {
     let result: string;
     try {
       result = await repoTool.execute(
-        { branchName: effectiveBranch, ...(writeSessionMs ? { sessionDurationMs: writeSessionMs } : {}) },
+        { ...(requestedBranchName ? { branchName: requestedBranchName } : {}), ...(writeSessionMs ? { sessionDurationMs: writeSessionMs } : {}) },
         enhancedContext,
       );
     } catch (err) {
@@ -3097,11 +3412,6 @@ export const sandboxRepoSetup: ToolDefinition = {
     return result;
   },
 };
-
-function isSafeGitRef(value: string): boolean {
-  return value.length > 0 && value.length <= 255 && /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(value) &&
-    !value.includes("..") && !value.includes("//") && !value.endsWith(".") && !value.endsWith("/");
-}
 
 /**
  * Destroy a sandbox session and free its resources.

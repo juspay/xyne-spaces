@@ -6,6 +6,7 @@
 import type { Citation } from "../types/citation.js";
 import type { UiWidget, UserQuestion } from "../types/ui-widget.js";
 import type { WebEgressJudge } from "./web-egress-guard.js";
+import type { SealForClaim } from "./sandbox/git-scope-signer.js";
 
 export type { UiWidget, UserQuestion, UserQuestionType } from "../types/ui-widget.js";
 
@@ -91,6 +92,12 @@ export interface ToolExecutionContext {
   abortRun?: () => void;
   /** The runtime's Jev for web egress checks (xor-decide.ts judgeWebEgress); absent means patterns only. */
   judgeWebEgress?: WebEgressJudge;
+  /**
+   * The data plane's sandbox/seal-for-claim for this run, with its proof (the runtime's data-plane.ts): the vault's
+   * signed bundle for one sandbox claim, `{ sealed, setup? }`, with an environment's setup from the vault's row
+   * (git-scope-signer.ts). Absent: no sandbox with git can be created.
+   */
+  sealForClaim?: SealForClaim;
 }
 
 export interface ToolDefinition {

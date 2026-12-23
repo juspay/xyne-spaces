@@ -8,7 +8,7 @@ import {
 } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
   ArrowUpRight,
@@ -44,12 +44,25 @@ import { Tooltip } from '@/components/ui/Tooltip/Tooltip';
 import { Switch } from '@/components/ui/Switch';
 import { apiInstance } from '@/services/clients/apiClient';
 import { useAllVisibleChannels } from '@/hooks/useChannels';
-import { getApiErrorMessage } from '@/utils/apiError';
 import { cn } from '@/utils/classNames';
 import { ProviderIcon } from './ProviderIcon';
 import { repoUrlKey } from './repoUrlKey';
-import { useIsAgentAdmin } from '@/hooks/useIsAgentAdmin';
-import { useSandboxProfiles, useSetSandboxProfileEnabled } from './useSandboxProfiles';
+import { SandboxEnvironmentRequestsPanel } from './SandboxEnvironmentRequestsPanel';
+import { sandboxProfileEditUrl } from './sandboxPaths';
+import { useAuth } from '@/hooks/useAuth';
+import { useClawAdminAccessQuery } from '@/hooks/useClawAdminAccess';
+import { useClawUserId, useIsAgentAdmin } from '@/hooks/useIsAgentAdmin';
+import { clawErrorText } from '@/services/claw/clawRequest';
+import {
+  getSandboxProfileToEdit,
+  pushText,
+} from '@/services/claw/sandboxEnvironmentRequestsService';
+import { sandboxProfileAccessKey } from '../library/admin/hooks/adminQueryKeys';
+import {
+  profileSwitchErrorText,
+  useSandboxProfiles,
+  useSetSandboxProfileEnabled,
+} from './useSandboxProfiles';
 import { channelIcon } from '../library/shared/components/channelIcon';
 import { LibraryFilterMenu } from '../library/shared/components/LibraryFilterMenu';
 
@@ -348,19 +361,90 @@ function RawConfig({ config }: { config: ProfileConfig }): ReactElement {
   );
 }
 
+/**
+ * What each repository of an environment's sandboxes may do: read only, or read and write with the branches they may
+ * push (claw/* when none are named). Read from claw-auth, which works it out from the vault's settings and the approved
+ * changes since; the Admin Panel shows it to an org admin, and the SDLC hub does not.
+ */
+export function RepoAccessCard({ profileKey }: { profileKey: string }): ReactElement {
+  const userId = useClawUserId();
+  const profile = useQuery({
+    queryKey: sandboxProfileAccessKey(profileKey),
+    queryFn: () => getSandboxProfileToEdit(userId ?? '', profileKey),
+    enabled: Boolean(userId),
+  });
+  const repos = profile.data?.repos;
+  return (
+    <Card title='Repository access'>
+      {profile.isError ? (
+        <p role='alert' className='py-1.5 text-sm text-destructive'>
+          {clawErrorText(profile.error, 'Could not load what its sandboxes may do')}
+        </p>
+      ) : !profile.data ? (
+        <p className='py-1.5 text-sm text-muted-foreground'>Loading…</p>
+      ) : !repos ? (
+        <p role='alert' className='py-1.5 text-sm text-destructive'>
+          What its sandboxes may do with its repositories could not be read.
+        </p>
+      ) : (
+        repos.map(repo => (
+          <Field key={repo.repo} label={repo.folder || repo.repo}>
+            <Mono>{repo.repo}</Mono>
+            <span className='text-muted-foreground'>
+              {' · '}
+              {repo.access === 'rw'
+                ? 'Read and write'
+                : repo.access === 'r'
+                  ? 'Read only'
+                  : 'Access not known'}
+            </span>
+            {repo.access === 'rw' && (
+              <span className='block text-muted-foreground'>
+                Branches its sandboxes may push: <Mono>{pushText(repo.push)}</Mono>
+              </span>
+            )}
+          </Field>
+        ))
+      )}
+      <p className='py-1.5 text-xs text-muted-foreground'>
+        The git gateway never lets a sandbox push main, master, a release* branch or a tag.
+      </p>
+    </Card>
+  );
+}
+
+/**
+ * Whether a profile's panel shows what each repository's sandboxes may do (RepoAccessCard): in the Admin Panel, to an
+ * org admin, for a profile that is not built in (a built-in can only read, and names no branches). The SDLC hub's view
+ * stays as it is.
+ */
+export const showsRepoAccess = (
+  inAdmin: boolean,
+  isOrgAdmin: boolean,
+  profile: Pick<SdlcSandboxProfile, 'builtIn'>,
+): boolean => inAdmin && isOrgAdmin && !profile.builtIn;
+
 function SandboxPanel({
   url,
   profile,
   onClose,
   onEdit,
+  showAccess = false,
 }: {
   url: string | undefined;
   profile: SdlcSandboxProfile;
   onClose: () => void;
-  onEdit: () => void;
+  /** Set when the viewer may ask for a change of it. */
+  onEdit?: (() => void) | undefined;
+  /** Shows what each repository's sandboxes may do (RepoAccessCard): the Admin Panel's view, for an org admin. */
+  showAccess?: boolean;
 }): ReactElement {
   const [tab, setTab] = useState('overview');
   const setEnabled = useSetSandboxProfileEnabled();
+  const { user } = useAuth();
+  // asked before the passkey prompt: claw-auth takes "on" and "off" from an org admin only, each with their
+  // passkey, and Spaces offers the switch (canEdit) to an org admin only
+  const { isOrgAdmin: maySwitch } = useClawAdminAccessQuery(user?.id);
   // Setup commands come back only for people who can edit the profile.
   const { config } = profile;
 
@@ -377,7 +461,6 @@ function SandboxPanel({
               {profile.key}
             </code>
             {profile.builtIn && <Chip>Built-in</Chip>}
-            {profile.overridden && <OverrideBadge />}
           </div>
           {url ? (
             <a
@@ -399,15 +482,19 @@ function SandboxPanel({
               side='bottom'
               content={
                 profile.enabled
-                  ? 'Enabled: agents can pick this profile.'
-                  : 'Disabled: hidden from agents.'
+                  ? maySwitch
+                    ? 'Enabled: agents can pick this profile. Turning it off asks for your passkey.'
+                    : 'Enabled: agents can pick this profile. Only an admin of your organization can turn it off.'
+                  : maySwitch
+                    ? 'Disabled: hidden from agents. Turning it on asks for your passkey.'
+                    : 'Disabled: hidden from agents. Only an admin of your organization can turn it on again.'
               }
               className='p-2 text-xs'
             >
               <span className='flex items-center'>
                 <Switch
                   checked={profile.enabled}
-                  disabled={setEnabled.isPending}
+                  disabled={setEnabled.isPending || !maySwitch}
                   aria-label={profile.enabled ? 'Disable profile' : 'Enable profile'}
                   onCheckedChange={enabled =>
                     setEnabled.mutate(
@@ -416,7 +503,7 @@ function SandboxPanel({
                         onSuccess: () =>
                           toast.success(enabled ? 'Profile enabled' : 'Profile disabled'),
                         onError: err =>
-                          toast.error(getApiErrorMessage(err, 'Could not update the profile')),
+                          toast.error(profileSwitchErrorText(err, 'Could not update the profile')),
                       },
                     )
                   }
@@ -424,7 +511,7 @@ function SandboxPanel({
               </span>
             </Tooltip>
           )}
-          {profile.canEdit && (
+          {onEdit && (
             <Button
               variant='outline'
               size='sm'
@@ -463,7 +550,10 @@ function SandboxPanel({
       </div>
       <div className='px-6 pb-8 pt-3'>
         {tab === 'overview' ? (
-          <Overview config={config} />
+          <div className='flex flex-col gap-4'>
+            <Overview config={config} />
+            {showAccess && <RepoAccessCard profileKey={profile.key} />}
+          </div>
         ) : profile.canEdit ? (
           <RawConfig config={config} />
         ) : (
@@ -486,20 +576,6 @@ function Chip({ children, className }: { children: ReactNode; className?: string
     >
       {children}
     </span>
-  );
-}
-
-function OverrideBadge(): ReactElement {
-  return (
-    <Tooltip
-      side='bottom'
-      content='A saved copy replaces the built-in version, so code updates to this profile do not apply.'
-      className='max-w-xs p-3 text-xs'
-    >
-      <span className='shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs text-amber-500'>
-        Override
-      </span>
-    </Tooltip>
   );
 }
 
@@ -544,7 +620,6 @@ function SandboxRow({
       </span>
       <span className='flex shrink-0 items-center gap-1.5'>
         {profile.builtIn && <Chip>Built-in</Chip>}
-        {profile.overridden && <OverrideBadge />}
         {profile.enabled ? (
           <Chip className='bg-emerald-500/15 text-emerald-500'>Active</Chip>
         ) : (
@@ -561,14 +636,11 @@ function RepoGroup({
   linked,
   selectedKey,
   onSelect,
-  onAddProfile,
 }: {
   row: SdlcEnvironmentRow;
   linked: SdlcSandboxProfile[];
   selectedKey: string | null;
   onSelect: (key: string) => void;
-  /** Set when the viewer may add a profile to this repository. */
-  onAddProfile?: (() => void) | undefined;
 }): ReactElement {
   return (
     <section>
@@ -593,18 +665,6 @@ function RepoGroup({
             <ArrowUpRight className='size-3 shrink-0' />
           </a>
         </div>
-        {onAddProfile && (
-          <Button
-            variant='ghost'
-            size='sm'
-            onClick={onAddProfile}
-            data-track-category='Environments'
-            data-track-name='Add sandbox profile'
-          >
-            <Plus className='size-4' />
-            Add sandbox profile
-          </Button>
-        )}
       </header>
       <ul className='ml-7'>
         {linked.length === 0 ? (
@@ -774,17 +834,12 @@ export function EnvironmentsView({
         !(profile.config.repoUrl && repoKeys.has(repoUrlKey(profile.config.repoUrl))),
     );
   }, [profileList, rows]);
-  const canCreate = new Set(profileList?.canCreateRepoIds ?? []);
   const navigate = useNavigate();
   const { data: isAgentAdmin } = useIsAgentAdmin();
-  const location = useLocation();
+  const { user } = useAuth();
+  // sandbox environments, their changes and the git tokens are an org admin's
+  const { isOrgAdmin } = useClawAdminAccessQuery(user?.id);
   const { workspaceId } = useParams<{ workspaceId?: string }>();
-  // One form route for both the standalone page and the hub tab; Save returns here.
-  const profileFormPath = (path: string, params: Record<string, string> = {}): string =>
-    `${workspaceId ? `/${workspaceId}` : ''}/ai/environments/profile/${path}?${new URLSearchParams({
-      ...params,
-      returnTo: `${location.pathname}${location.search}`,
-    }).toString()}`;
 
   const hubOptions = useMemo(
     () =>
@@ -838,9 +893,13 @@ export function EnvironmentsView({
             url={selectedRow?.url ?? selectedProfile.config.repoUrl}
             profile={selectedProfile}
             onClose={() => setSelection(null)}
-            onEdit={() =>
-              void navigate(profileFormPath(`${encodeURIComponent(selectedProfile.key)}/edit`))
+            onEdit={
+              // a built-in changes in code; any other by a request that a second admin of the org approves
+              isOrgAdmin && !selectedProfile.builtIn
+                ? (): void => void navigate(sandboxProfileEditUrl(workspaceId, selectedProfile.key))
+                : undefined
             }
+            showAccess={showsRepoAccess(inAdmin, isOrgAdmin, selectedProfile)}
           />
         )
       }
@@ -874,6 +933,9 @@ export function EnvironmentsView({
                 </>
               )}
             </p>
+
+            {/* a new environment is asked for in the Admin Panel only, not in an SDLC hub */}
+            {inAdmin && isOrgAdmin && <SandboxEnvironmentRequestsPanel />}
 
             <div className='sticky top-0 z-10 -mx-1 flex items-center gap-3 bg-background px-1 pb-4 pt-5'>
               <div className='relative flex-1'>
@@ -985,11 +1047,6 @@ export function EnvironmentsView({
                   row={row}
                   linked={linkedFor(row)}
                   selectedKey={selection?.repoId === row.repoId ? selection.key : null}
-                  onAddProfile={
-                    canCreate.has(row.repoId)
-                      ? (): void => void navigate(profileFormPath('new', { repoId: row.repoId }))
-                      : undefined
-                  }
                   onSelect={key =>
                     setSelection(current =>
                       current?.repoId === row.repoId && current.key === key

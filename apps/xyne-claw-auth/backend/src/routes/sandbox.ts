@@ -19,10 +19,9 @@ async function callerRepoConfigs(req: Request) {
 /**
  * Catalog of sandbox repo setups for the agent-config UI (the "Sandbox
  * repository" dropdown). Source: the effective sandbox repo configs of the
- * caller's org — the static REPO_CONFIGS in xyne-claw-shared overlaid with that
- * org's rows from sandbox_repo_configs (its org admins' edits of built-ins and
- * its workspaces' profiles). The runtime gets the same for its run's org and
- * workspace (/internal/sandbox-repos).
+ * caller's org — the static REPO_CONFIGS in xyne-claw-shared without those the
+ * org switched off, plus its workspaces' profiles (lib/sandbox-profile-store.ts).
+ * The runtime gets the same for its run's org and workspace (/internal/sandbox-repos).
  *
  * GET /api/v1/sandbox/repos → { success, data: [{ key, name, description, repoUrl, defaultBranch, template, sessionTimeoutMs, idleTimeoutMs }] }
  */

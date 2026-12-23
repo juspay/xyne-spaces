@@ -3,7 +3,6 @@ import {
   DEFAULT_REPO_CONFIGS,
   GitScopeError,
   buildEffectiveRepoConfigs,
-  cleanRepoAddress,
   gitScopeReposForProfile,
   repoAddressProblem,
   templateRuleProblem,
@@ -13,7 +12,8 @@ import {
   type RepoConfigOverride,
   type RepoSetupConfig,
 } from "xyne-claw-shared";
-import { sandboxRepoConfigRepository } from "../repositories/index.js";
+import { environmentTemplate } from "xyne-claw-shared/sandbox-env/environment-approval";
+import { profileRows } from "./sandbox-profile-store.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("sandbox-repo-configs");
@@ -29,7 +29,7 @@ const healthCheckSchema = z.looseObject({
   timeoutMs: positiveMs,
 });
 
-const setupStepSchema = z.discriminatedUnion("type", [
+export const setupStepSchema = z.discriminatedUnion("type", [
   z.looseObject({ type: z.literal("install"), packages: z.array(z.string()), cmd: z.string().optional() }),
   z.looseObject({
     type: z.literal("services"),
@@ -53,7 +53,10 @@ const setupStepSchema = z.discriminatedUnion("type", [
   }),
 ]);
 
-/** Branches a sandbox may push, by repo (host/path); left out = claw/* only (xyne-claw-shared git-scope/push-branches.ts). */
+/**
+ * Branches named per repo (host/path), checked as push-branch patterns (xyne-claw-shared git-scope/push-branches.ts).
+ * The vault signs none of them: a sandbox pushes an "rw" repo to claw/* only, and an "r" repo not at all.
+ */
 const pushBranchesSchema = z.record(z.string(), z.array(z.string().refine(isPushBranchPattern, `must be ${PUSH_BRANCH_PATTERN_HELP}`)).min(1));
 
 const auxRepoSchema = z.looseObject({
@@ -102,56 +105,60 @@ export function parseRepoSetupConfig(input: unknown): RepoConfigParseResult {
 
 /**
  * The part of a stored row the profile functions below read. Each of them takes an org and reads
- * only that org's rows: an org's edit of a built-in and its workspaces' profiles are its own.
+ * only that org's rows: its switch of a built-in and its workspaces' profiles are its own.
  */
 export interface StoredRepoConfigRow {
-  orgId: string | null;
+  orgId: string;
   key: string;
   config: unknown;
   enabled: boolean;
   workspaceId: string | null;
+  /** Set only by the approval of a sandbox environment request, together with approvedConfig. */
+  approvedRequestId?: string | null;
+  /** The profile with the repositories it was approved with: what that environment's builder puts on its disk. A repository added later is not in it. */
+  approvedConfig?: unknown;
 }
 
 /**
- * What each template's disk holds for `orgId`, for the template rule: the profiles that
- * have NO workspace owner. A template holds the repos of every such profile
- * that names it. The one place that knows where that comes from; the save
- * check and the list signer both take their record from here, so they cannot
- * disagree, and nothing else reads the code's built-in list for the rule.
+ * What each template's disk holds for `orgId`, for the template rule. A template holds the repos of
+ * every profile on record that names it. The one place that knows where that comes from; nothing
+ * else reads the code's built-in list for the rule.
  *
- *  - the profiles that ship in code, while that file has any;
- *  - every row of the org with no workspace owner (its admin's), switched on or
- *    off: switching a profile off does not empty a disk;
- *  - a stored row that carries the key of a code profile is kept NEXT TO it,
- *    not instead of it, so a row can never make the record smaller.
- * A workspace's own row is never part of the record: a workspace cannot say
- * what a disk holds. With no profiles in code the record is the unowned rows.
- *
- * `exceptKey` leaves out the stored row with that key: the row a save is about
- * to replace must not be held against its own new content.
+ *  - the profiles that ship in code;
+ *  - every APPROVED sandbox environment of the org (the vault's record, read from the data plane as a
+ *    row: sandbox-profile-store.ts), switched on or off: switching it off does not empty a disk. Its
+ *    builder was generated from the approved settings, so what its disk holds is known: the profile
+ *    with the approved repositories (approvedConfig). It puts exactly one template on record, its own,
+ *    the one derived from its name, and never through its live config. So:
+ *     - an approved environment can be used, though it has a workspace owner;
+ *     - a change that dropped one of those repositories would be refused, because the record still
+ *       lists it and the disk still holds it;
+ *     - it can never put another environment's template on record.
  */
 export function templateDiskRecordFromRows(
   orgId: string | null,
   rows: readonly StoredRepoConfigRow[],
   codeProfiles: RepoConfigMap = DEFAULT_REPO_CONFIGS,
-  exceptKey?: string,
 ): RepoConfigMap {
   const record: RepoConfigMap = { ...codeProfiles };
   for (const row of ofOrg(orgId, rows)) {
-    if (row.workspaceId || row.key === exceptKey) continue;
-    const parsed = parseStoredRepoSetupConfig(row.config);
-    if (!parsed.ok) {
-      log.warn(`[sandbox-repo-configs] stored config "${row.key}" is invalid and adds nothing to its template's record: ${parsed.error}`);
-      continue;
+    if (!row.approvedRequestId) continue;
+    const approved = parseRepoSetupConfig(row.approvedConfig);
+    if (approved.ok && approved.config.template === environmentTemplate(row.key)) {
+      record[`${row.key} (approved request)`] = approved.config;
+    } else {
+      log.warn(`[sandbox-repo-configs] approved environment "${row.key}" has no usable approved record; its template is not on record`);
     }
-    record[Object.hasOwn(codeProfiles, row.key) ? `${row.key} (stored)` : row.key] = parsed.config;
   }
   return record;
 }
 
-/** templateDiskRecordFromRows over the org's rows as they are now. One read; callers load it once per request. */
-export async function templateDiskRecord(orgId: string | null, exceptKey?: string): Promise<RepoConfigMap> {
-  return templateDiskRecordFromRows(orgId, await orgRows(orgId), DEFAULT_REPO_CONFIGS, exceptKey);
+/**
+ * templateDiskRecordFromRows over the org's rows as they are now (all the vault's; profileRows refuses when the data
+ * plane can't be asked). One read; callers load it once per request.
+ */
+export async function templateDiskRecord(orgId: string | null): Promise<RepoConfigMap> {
+  return templateDiskRecordFromRows(orgId, await profileRows(orgId));
 }
 
 /** The rows of `orgId`; none without an org. */
@@ -159,12 +166,8 @@ function ofOrg<T extends StoredRepoConfigRow>(orgId: string | null, rows: readon
   return orgId ? rows.filter((row) => row.orgId === orgId) : [];
 }
 
-async function orgRows(orgId: string | null) {
-  return orgId ? sandboxRepoConfigRepository.list(orgId) : [];
-}
-
 /**
- * parseRepoSetupConfig for a profile that is about to be SAVED. On top of the
+ * parseRepoSetupConfig for a profile as an edit request would leave it. On top of the
  * shape:
  *  - no repo address may carry a login, a query or a fragment, and each must
  *    be the plain clone address of one repository (not a web page link, no
@@ -177,22 +180,16 @@ async function orgRows(orgId: string | null) {
  *    written and not later at sandbox creation.
  *  - the template rule (templateRuleProblem): the template's contents must be
  *    on record, and it must hold no code other than this profile's repos (the
- *    signer repeats it, with the same function, for rows saved before the rule).
- * Both save routes use this. Stored rows are still read with
- * parseRepoSetupConfig, so nothing already saved disappears.
+ *    vault checks a claim's list against its template's disk too, before it signs it).
+ * Edit requests use this (sandbox-environment/profile-edits.ts).
  *
  * `diskRecord` is what each template's disk holds (templateDiskRecord, loaded by
- * the caller once for the request, leaving out the row being replaced).
- * `ownerless` says the row being saved has no workspace owner. Such a profile
- * is itself part of the record, so its template is on record through it; it
- * still has to list everything the other ownerless profiles on that template
- * list. A workspace's own profile never puts a template on record.
+ * the caller once for the request).
  */
 export function parseRepoSetupConfigForSave(
   input: unknown,
   key: string,
   diskRecord: RepoConfigMap,
-  ownerless = false,
 ): RepoConfigParseResult {
   const parsed = parseRepoSetupConfig(input);
   if (!parsed.ok) return parsed;
@@ -209,36 +206,13 @@ export function parseRepoSetupConfigForSave(
   try {
     gitScopeReposForProfile(parsed.config);
     // the template rule: a sandbox must hold no code other than its profile's repos
-    const record = ownerless ? { ...diskRecord, [`${key} (this save)`]: parsed.config } : diskRecord;
-    const templateProblem = templateRuleProblem(record, parsed.config, key || parsed.config.slug);
+    const templateProblem = templateRuleProblem(diskRecord, parsed.config, key || parsed.config.slug);
     if (templateProblem) return { ok: false, error: templateProblem };
   } catch (err) {
     if (err instanceof GitScopeError) return { ok: false, error: err.message };
     throw err;
   }
   return parsed;
-}
-
-/**
- * parseRepoSetupConfig for a STORED row, with every repo address cleaned
- * (cleanRepoAddress): a login saved before the save check existed is dropped,
- * and a web page link is cut down to the repository it shows. Every reader of
- * stored rows goes through here (the runtime's profiles, the signer, the profile
- * lists shown to people and to agents), so none of them can forget to clean,
- * and an owner who opens such a profile gets an address the save check accepts.
- */
-export function parseStoredRepoSetupConfig(input: unknown): RepoConfigParseResult {
-  const parsed = parseRepoSetupConfig(input);
-  if (!parsed.ok) return parsed;
-  const { repoUrl, auxRepos, ...rest } = parsed.config;
-  return {
-    ok: true,
-    config: {
-      ...rest,
-      ...(repoUrl !== undefined ? { repoUrl: cleanRepoAddress(repoUrl) } : {}),
-      ...(auxRepos !== undefined ? { auxRepos: auxRepos.map((aux) => ({ ...aux, url: cleanRepoAddress(aux.url) })) } : {}),
-    },
-  };
 }
 
 export function repoConfigOverridesFromRows(orgId: string | null, rows: readonly StoredRepoConfigRow[]): RepoConfigOverride[] {
@@ -249,11 +223,11 @@ function overridesOf(rows: readonly StoredRepoConfigRow[]): RepoConfigOverride[]
   const overrides: RepoConfigOverride[] = [];
   for (const row of rows) {
     if (!row.enabled) {
-      // the owner goes along: a workspace's own row must never switch a built-in off for its org
+      // the owner goes along: a workspace's own row never switches a built-in off for its org
       overrides.push({ key: row.key, config: row.config as unknown as RepoSetupConfig, enabled: false, workspaceId: row.workspaceId });
       continue;
     }
-    const parsed = parseStoredRepoSetupConfig(row.config);
+    const parsed = parseRepoSetupConfig(row.config);
     if (!parsed.ok) {
       log.warn(`[sandbox-repo-configs] skipping invalid stored config "${row.key}": ${parsed.error}`);
       continue;
@@ -264,7 +238,7 @@ function overridesOf(rows: readonly StoredRepoConfigRow[]): RepoConfigOverride[]
 }
 
 export async function loadRepoConfigOverrides(orgId: string | null): Promise<RepoConfigOverride[]> {
-  return repoConfigOverridesFromRows(orgId, await orgRows(orgId));
+  return repoConfigOverridesFromRows(orgId, await profileRows(orgId));
 }
 
 /** The effective profiles of `orgId` from rows already read (see loadEffectiveRepoConfigs for `workspaceId`). */
@@ -277,28 +251,11 @@ export function effectiveRepoConfigsFromRows(
 }
 
 /**
- * The code's built-ins overlaid with the org's rows: its edits of built-ins, and its workspaces'
- * profiles. Omit workspaceId for every workspace of the org; null keeps built-ins only. No org:
- * the code's built-ins only.
+ * The code's built-ins, without those the org switched off, and the org's workspaces' profiles.
+ * Omit workspaceId for every workspace of the org; null keeps built-ins only. No org: the code's
+ * built-ins only.
  */
 export async function loadEffectiveRepoConfigs(orgId: string | null, workspaceId?: string | null): Promise<RepoConfigMap> {
-  return effectiveRepoConfigsFromRows(orgId, await orgRows(orgId), workspaceId);
+  return effectiveRepoConfigsFromRows(orgId, await profileRows(orgId), workspaceId);
 }
 
-function canonical(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, v]) => v !== undefined)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([k, v]) => [k, canonical(v)]),
-    );
-  }
-  return value;
-}
-
-/** Same config regardless of key order: tells a stored copy of a built-in from a real edit. */
-export function sameRepoConfig(a: unknown, b: unknown): boolean {
-  return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
-}

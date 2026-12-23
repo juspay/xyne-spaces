@@ -498,8 +498,6 @@ export interface SdlcSandboxProfile {
   config: SandboxProfileConfig;
   enabled: boolean;
   builtIn: boolean;
-  /** A built-in whose stored copy differs from the code version; editors can reset it. */
-  overridden: boolean;
   canEdit: boolean;
 }
 

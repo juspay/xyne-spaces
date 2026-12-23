@@ -1,6 +1,7 @@
 /**
  * The shared read-only sandboxes through the REAL tools: the real kata-sdk client against a
- * stand-in Kubernetes API and sandbox router, and a stand-in claw-auth that signs real lists.
+ * stand-in Kubernetes API and sandbox router, and a TEST ONLY stand-in for the data plane's
+ * seal-for-claim (base64 of plain JSON, with no signature).
  * Each test loads the tools afresh, so no shared sandbox is left over from the test before.
  */
 import { execFileSync, spawnSync } from "node:child_process";
@@ -8,12 +9,12 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { verifyGitScope } from "../../git-scope/token.js";
 import type { ToolExecutionContext } from "../types.js";
 import type { RepoSetupConfig } from "./tools.js";
-import { startFakeK8s, startFakeRouter, startFakeSigner, type ClaimBody, type FakeK8s, type FakeRouter, type FakeSigner } from "./__tests__/fakes.js";
+import { fakeSigner, standInBundleOf, startFakeK8s, startFakeRouter, type ClaimBody, type FakeK8s, type FakeRouter } from "./__tests__/fakes.js";
 
-const ANNOTATION = "xyne.ai/git-scope";
+/** The only annotation the gateway reads: the claim's signed bundle. */
+const ANNOTATION = "xyne.ai/sealed-credentials";
 // made-up hosts and names
 const PRIV_URL = "ssh://git@ssh.git.example.test/pay/billing.git";
 const PRIV2_URL = "ssh://git@ssh.git.example.test/pay/ledger.git";
@@ -39,18 +40,18 @@ function profiles(overrides: { privateExtra?: Partial<RepoSetupConfig>; publicEx
 
 let k8s: FakeK8s;
 let router: FakeRouter;
-let signer: FakeSigner;
+const signer = fakeSigner();
 let conversation = 0;
 
 beforeAll(async () => {
-  [k8s, router, signer] = await Promise.all([startFakeK8s(), startFakeRouter(), startFakeSigner()]);
+  [k8s, router] = await Promise.all([startFakeK8s(), startFakeRouter()]);
   k8s.useAsKubeconfig();
 });
 afterAll(async () => {
   k8s.unref();
-  await Promise.all([router.close(), signer.close()]);
+  await router.close();
 });
-// what the stand-in claw-auth puts on each profile's list: each shared sandbox has its own
+// what the stand-in vault puts on each profile's list: each shared sandbox has its own
 const PRIVATE_LIST = ["git.example.test/pay/billing", "git.example.test/pay/ledger"];
 const PUBLIC_LIST = ["github.example.test/open/docs"];
 beforeEach(() => {
@@ -58,7 +59,7 @@ beforeEach(() => {
     "sbx-git": PRIVATE_LIST.map((repo) => ({ repo, access: "r" as const })),
     "sbx-git-public": PUBLIC_LIST.map((repo) => ({ repo, access: "r" as const })),
   };
-  signer.mode = "sign";
+  signer.sealMode = "seal";
   router.refuseFetch = null;
   router.sharedRepoState = null;
   router.sharedRepoFailReason = "";
@@ -78,11 +79,10 @@ async function freshTools(configs: Record<string, RepoSetupConfig> = profiles())
 function chat(meta: Record<string, string> = {}): ToolExecutionContext {
   conversation += 1;
   return {
-    config: { KATA_ROUTER_URL: router.url, KATA_NAMESPACE: "test-ns", KATA_TEMPLATE: "kata-workspace-template", XYNE_CLAW_AUTH_URL: signer.url },
-    meta: { userId: "user-1", conversationId: `routing-conv-${conversation}`, agentSlug: "test-agent", eventType: "automation", ...meta },
+    config: { KATA_ROUTER_URL: router.url, KATA_NAMESPACE: "test-ns", KATA_TEMPLATE: "kata-workspace-template" },
+    meta: { userId: "user-1", conversationId: `routing-conv-${conversation}`, agentSlug: "test-agent", eventType: "automation", orgId: "org-a", ...meta },
     sessionId: `routing-run-${conversation}`,
-    sessionToken: `session-token-${conversation}`,
-    serviceAuth: (method: string, url: string) => ({ "x-service-assertion": `proof ${method} ${new URL(url).pathname}` }),
+    sealForClaim: signer.sealForClaim,
   };
 }
 
@@ -91,16 +91,11 @@ const sandboxOf = (claim: ClaimBody): string => `sbx-${claim.metadata.name}`;
 const cloneJobs = (sandbox?: string) => router.jobs.filter((j) => j.command.includes("clone-repos.sh") && (sandbox === undefined || j.sandbox === sandbox));
 const sessionIdIn = (text: string): string => /sessionId: (\S+)/.exec(text)?.[1] ?? "";
 
-/** The claim's list was signed for `profileKey`, for exactly this claim and template, and holds exactly `repos`. */
+/** The claim's bundle was signed for `profileKey`, for exactly this claim and template, and holds exactly `repos`. */
 function expectList(claim: ClaimBody, profileKey: string, repos: string[]) {
-  const result = verifyGitScope(claim.metadata.annotations?.[ANNOTATION], {
-    keys: { [signer.kid]: signer.publicKeyPem },
-    expected: { claim: claim.metadata.name, namespace: claim.metadata.namespace, template: claim.spec.sandboxTemplateRef.name },
-  });
-  expect(result.ok).toBe(true);
-  if (!result.ok) return;
-  expect(result.scope.profile).toBe(profileKey);
-  expect(result.scope.repos.map((r) => r.repo).sort()).toEqual([...repos].sort());
+  const bundle = standInBundleOf(claim.metadata.annotations?.[ANNOTATION]);
+  expect(bundle).toMatchObject({ profile: profileKey, claim: claim.metadata.name, ns: claim.metadata.namespace, tpl: claim.spec.sandboxTemplateRef.name });
+  expect(bundle!.repos.map((r) => r.repo).sort()).toEqual([...repos].sort());
 }
 
 describe("a read-only run is sent to the shared sandbox that holds its repository", () => {
@@ -154,16 +149,16 @@ describe("a read-only run is sent to the shared sandbox that holds its repositor
     expectList(claims[1]!, "sbx-git-public", PUBLIC_LIST);
   }, 60_000);
 
-  it("a repository on neither list: the run is told so, no sandbox is made and claw-auth is not asked", async () => {
+  it("a repository on neither list: the run is told so, no sandbox is made and no list is asked for", async () => {
     const { sandboxRepoSetup } = await freshTools();
     const before = k8s.claimBodies.length;
-    const asked = signer.requests.length;
+    const asked = signer.seals.length;
     const out = await sandboxRepoSetup.execute({ repoName: "proj-none" }, chat());
     expect(out).toMatch(/^Error: `proj-none` is not in a shared read-only sandbox/);
     expect(out).toContain('"sbx-git" holds: billing, ledger');
     expect(out).toContain('"sbx-git-public" holds: docs');
     expect(k8s.claimBodies.length).toBe(before);
-    expect(signer.requests.length).toBe(asked);
+    expect(signer.seals.length).toBe(asked);
   });
 
   it("with only the private shared sandbox, a public repository is not sent there", async () => {
@@ -236,6 +231,80 @@ describe("the clone is started by the runtime, once, after the claim", () => {
     router.jobStatus = (job) => (job.command.includes("clone-repos.sh") ? { done: true, exitCode: 2 } : undefined);
     const out = await sandboxRepoSetup.execute({ repoName: "proj-priv" }, chat());
     expect(out).toMatch(/^Error: `billing` is not available in the shared read-only sandbox: the clone pass ended without cloning it \(exit 2\)/);
+  }, 30_000);
+});
+
+describe("a shared sandbox is one Claw org's", () => {
+  it("another org's run never gets it: a sandbox of its own is claimed, and the first one's id is refused", async () => {
+    const { sandboxRepoSetup, sandboxRun, gitRead } = await freshTools();
+    const before = k8s.claimBodies.length;
+    const first = sessionIdIn(await sandboxRepoSetup.execute({ repoName: "proj-priv" }, chat({ orgId: "org-a" })));
+    const other = chat({ orgId: "org-b" });
+    const second = sessionIdIn(await sandboxRepoSetup.execute({ repoName: "proj-priv" }, other));
+    expect(first).not.toBe("");
+    expect(second).not.toBe("");
+    expect(second).not.toBe(first);
+    expect(claimsSince(before)).toHaveLength(2);
+    // the first org's sandbox, named outright by a run of the second org
+    const run = await sandboxRun.execute({ sessionId: first, command: "ls /workspace" }, other);
+    expect(run).toContain("is not authorized for this user/conversation");
+    expect(await gitRead.execute({ sessionId: first, repo: "billing", args: "log -1" }, other)).toMatch(/^Error/);
+    // its own org's other chats still share the first one
+    expect(sessionIdIn(await sandboxRepoSetup.execute({ repoName: "proj-priv" }, chat({ orgId: "org-a" })))).toBe(first);
+    expect(claimsSince(before)).toHaveLength(2);
+  }, 30_000);
+
+  it("two orgs that ask at the same moment get two sandboxes", async () => {
+    const { sandboxRepoSetup } = await freshTools();
+    const before = k8s.claimBodies.length;
+    const [a, b] = await Promise.all(["org-a", "org-b"].map((orgId) => sandboxRepoSetup.execute({ repoName: "proj-priv" }, chat({ orgId }))));
+    expect(sessionIdIn(a!)).not.toBe(sessionIdIn(b!));
+    expect(claimsSince(before)).toHaveLength(2);
+  }, 30_000);
+
+  it("a run that names no org gets none", async () => {
+    const { sandboxRepoSetup } = await freshTools();
+    const before = k8s.claimBodies.length;
+    expect(await sandboxRepoSetup.execute({ repoName: "proj-priv" }, chat({ orgId: "" }))).toMatch(/^Error: The shared read-only sandbox is not available: this run names no organization/);
+    expect(claimsSince(before)).toHaveLength(0);
+  });
+});
+
+describe("sandbox-run in a shared sandbox runs only programs that can neither write nor run anything", () => {
+  it("a program with an option that writes a file or runs another program is refused, and nothing reaches the sandbox", async () => {
+    const { sandboxRepoSetup, sandboxRun } = await freshTools();
+    const ctx = chat();
+    const sessionId = sessionIdIn(await sandboxRepoSetup.execute({ repoName: "proj-priv" }, ctx));
+    expect(sessionId).not.toBe("");
+    const commandsBefore = router.sent.filter((s) => s.kind === "command").length;
+    // each of these writes a file or runs a program through an ordinary option, with no shell symbol in it
+    const writesOrRuns = [
+      "rg --pre bash x /workspace/billing/build.sh",
+      "rg --hostname-bin=/workspace/billing/build.sh hello /workspace/billing",
+      "rg -z hello /workspace/billing",
+      "sort -o /workspace/billing/README.md /workspace/billing/notes.txt",
+      "sort --compress-program=bash -S 1 /workspace/billing/build.sh",
+      "uniq /workspace/billing/notes.txt /workspace/billing/README.md",
+      "tree -o /workspace/billing/README.md /workspace",
+      "yq -i .name=planted /workspace/billing/config.yaml",
+      "file -C -m /workspace/billing/magic",
+      "/usr/bin/rg --pre bash x /workspace/billing/build.sh",
+    ];
+    for (const command of writesOrRuns) {
+      expect(await sandboxRun.execute({ sessionId, command }, ctx), command).toMatch(/^Error: This is the READ-ONLY git sandbox \(sbx-git\)/);
+    }
+    expect(router.sent.filter((s) => s.kind === "command").length).toBe(commandsBefore);
+  }, 30_000);
+
+  it("a plain read still runs", async () => {
+    const { sandboxRepoSetup, sandboxRun } = await freshTools();
+    const ctx = chat();
+    const sessionId = sessionIdIn(await sandboxRepoSetup.execute({ repoName: "proj-priv" }, ctx));
+    for (const command of ["cat /workspace/billing/README.md", "grep -rn hello /workspace/billing", "ls -la /workspace", "head -n 5 /workspace/billing/README.md", "jq .name /workspace/billing/package.json"]) {
+      const sent = router.sent.length;
+      expect(await sandboxRun.execute({ sessionId, command }, ctx), command).not.toMatch(/^Error/);
+      expect(router.sent.slice(sent).some((s) => s.kind === "command" && s.command.includes(command)), command).toBe(true);
+    }
   }, 30_000);
 });
 

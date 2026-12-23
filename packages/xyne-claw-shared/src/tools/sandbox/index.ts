@@ -15,7 +15,12 @@ export {
   gitRead,
   SANDBOX_CONFIG_SCHEMA,
   makeRepoSetupTool,
-  pushBranchesNote,
+  PUSH_BRANCHES_NOTE,
+  BUILT_IN_NO_PUSH_NOTE,
+  NOTHING_TO_PUSH_NOTE,
+  PUSH_UNKNOWN_NOTE,
+  sandboxPushText,
+  sandboxSessionSetup,
   getSandboxSession,
   probeSession,
   buildSandboxStoreKey,
@@ -27,9 +32,12 @@ export {
 
 export { REPO_CONFIGS as DEFAULT_REPO_CONFIGS, SBX_GIT } from "./repo-configs.js";
 export { cleanRepoAddress, normalizeRepoUrl, repoAddressProblem, repoAddressShapeProblem } from "./repo-url.js";
-export { isSameTemplateFamily, rotationVariantNames } from "./template-rotation.js";
+export { isSameTemplateFamily, rotatedTemplateNames, rotationVariantNames } from "./template-rotation.js";
 export {
   buildEffectiveRepoConfigs,
+  builtInProfile,
+  isBuiltInProfile,
+  isNoRepoBuiltIn,
   getCachedRepoConfigs,
   getRepoConfig,
   getRepoConfigs,

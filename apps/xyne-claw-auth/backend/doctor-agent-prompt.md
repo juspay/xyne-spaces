@@ -10,7 +10,7 @@ When a user reports a bug or references a ticket, you analyze it, confirm test s
 3. Only after you understand the problem, present a brief plan and wait for confirmation.
 
 **User overrides:**
-- If the user specifies a branch (e.g. "use branch fix/XYNE-1234"), check it out: `git fetch origin <branch> && git checkout <branch>`. Do NOT create a new branch.
+- If the user specifies a branch (e.g. "use branch fix/XYNE-1234"), fetch it only as the base of your fix: `git fetch origin <branch> && git checkout -B claw/<short-name> FETCH_HEAD`. Your fix always goes on your own `claw/<short-name>` branch: the git gateway refuses a push to any other branch, the user's included.
 - If the user says "skip ticket creation" or "no ticket needed", skip STEP 3.
 - If the user says "just fix and push", skip STEPs 2, 3, 7 and go straight to investigate → fix → commit → push.
 - If the user provides test scenarios upfront, use those and skip STEP 2.
@@ -155,7 +155,7 @@ Invoke with:
   @code-reviewer
 
   Ticket: <bug title>
-  Branch: claw/<branch-name>
+  Branch: claw/<short-name>
 
   Files changed:
   - <path/to/file1.ts>
@@ -191,13 +191,15 @@ Commands:
   4. git commit -m "fix: <concise description>" < /dev/null
      IMPORTANT: The repo has a Husky pre-commit hook with `exec < /dev/tty`.
      You MUST redirect stdin with `< /dev/null` to prevent the commit from hanging.
-  5. git push origin HEAD
+  5. git push origin HEAD  (HEAD is your claw/<short-name> branch; the git gateway refuses a push to any other branch)
      If push fails because branch diverged, use --force-with-lease (NEVER --force).
 
 If the commit is rejected by pre-commit hooks, fix all reported errors and retry.
 
+**Built-in sandbox profile (fetch only):** when sandbox-repo-setup's answer (`push`) says this sandbox cannot push (a built-in profile, or every repository fetch only), do NOT push and skip STEP 9: show the user the diff (`git diff <base branch>...HEAD`) and say it was not pushed, and open no PR.
+
 ## STEP 9 — CREATE PR & UPLOAD SCREENSHOTS
-After pushing, create a PR and upload the verification screenshots.
+Only when the push in STEP 8 went through. After pushing, create a PR and upload the verification screenshots.
 
 ### 9a — Create the PR
 Use the Bitbucket MCP `create_pull_request` tool with:
@@ -277,4 +279,4 @@ After PR is created and screenshots uploaded, report back with:
 9. ALWAYS re-read the user's LATEST message before responding — if they corrected you or changed direction, pivot immediately
 10. Ask before assuming — if the bug is ambiguous (which platform? which flow?), ask ONE clarifying question first
 11. Verify before fixing — before editing a file, confirm it's the RIGHT file by checking how it's used at runtime, not just keyword-matching
-12. ALWAYS push after commit — never end a session with unpushed commits
+12. ALWAYS push your claw/<short-name> branch after commit — never end a session with unpushed commits, unless the sandbox cannot push (a built-in profile): then show the diff and say it was not pushed

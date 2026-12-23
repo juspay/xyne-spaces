@@ -51,6 +51,12 @@ COPY packages/xyne-claw-shared/src/mcp/canonical-json.ts packages/xyne-claw-shar
 COPY packages/xyne-claw-shared/src/task-command-names.ts packages/xyne-claw-shared/src/task-command-names.ts
 # Card-click run rule, imported by relative path from flowActionService.
 COPY packages/xyne-claw-shared/src/flow/card-runs.ts packages/xyne-claw-shared/src/flow/card-runs.ts
+# What an approver's passkey approves in a sandbox environment, and git org tokens' boxes, imported by relative path from
+# dashboard/src (they use the canonical JSON above and the sandboxes' own rules for repository addresses).
+COPY packages/xyne-claw-shared/src/sandbox-env packages/xyne-claw-shared/src/sandbox-env
+COPY packages/xyne-claw-shared/src/git-scope/repos.ts packages/xyne-claw-shared/src/git-scope/repos.ts
+COPY packages/xyne-claw-shared/src/git-scope/push-branches.ts packages/xyne-claw-shared/src/git-scope/push-branches.ts
+COPY packages/xyne-claw-shared/src/tools/sandbox/repo-url.ts packages/xyne-claw-shared/src/tools/sandbox/repo-url.ts
 
 # Copy remaining source LAST to maximise layer caching
 COPY apps/dashboard-external apps/dashboard-external

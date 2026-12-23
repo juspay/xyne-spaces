@@ -20,7 +20,7 @@ export interface JobStatus {
   exitCode: number | null;
 }
 
-/** The claim a git scope is requested for, fixed before the claim is created. */
+/** The claim a signed bundle is asked for, fixed before the claim is created. */
 export interface GitScopeClaim {
   claimName: string;
   namespace: string;
@@ -36,12 +36,14 @@ export interface CreateSessionOptions {
   readyTimeoutMs?: number;
   idleTimeoutMs?: number;
   /**
-   * Returns the signed git scope for this claim. Called once, after the claim
-   * name and end time are fixed and before the claim is created; the result is
-   * put on the claim as the `xyne.ai/git-scope` annotation. If it throws, no
-   * claim is created and the error propagates. Omit for a claim without a list.
+   * Returns this claim's signed bundle (the vault's, for the git gateway: its
+   * repository list, for this one claim). Called once, after the claim name and
+   * end time are fixed and before the claim is created; the result is put on
+   * the claim as the `xyne.ai/sealed-credentials` annotation, in the create
+   * call itself. If it throws, or returns anything but non-empty base64 of at
+   * most 64 KiB, no claim is created. Omit for a claim without git.
    */
-  gitScope?: (claim: GitScopeClaim) => Promise<string>;
+  sealedBundle?: (claim: GitScopeClaim) => Promise<string>;
 }
 
 export interface KataClientOptions {

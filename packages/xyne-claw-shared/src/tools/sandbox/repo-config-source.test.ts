@@ -1,13 +1,18 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { REPO_CONFIGS } from "./repo-configs.js";
 import {
   buildEffectiveRepoConfigs,
+  builtInProfile,
   getCachedRepoConfigs,
+  getRepoConfig,
   getRepoConfigs,
+  getRepoConfigsFor,
+  isBuiltInProfile,
+  isNoRepoBuiltIn,
   repoConfigsForWorkspace,
   setRepoConfigLoader,
   type RepoConfigMap,
 } from "./repo-config-source.js";
+import { REPO_CONFIGS } from "./repo-configs.js";
 import type { RepoSetupConfig } from "./tools.js";
 
 const config = (name: string): RepoSetupConfig => ({
@@ -114,5 +119,63 @@ describe("the profile cache, kept per run", () => {
     expect(await getRepoConfigs()).toBe(REPO_CONFIGS);
     run = "b";
     expect(Object.keys(await getRepoConfigs())).toEqual(["b-profile"]);
+  });
+});
+
+describe("the runtime's profiles: every built-in is the runtime's own code copy, whatever claw-auth's answer says", () => {
+  // built-ins of this build (the deployed list of built-ins is not this repo's): one with a repository, one with none
+  const withRepo = Object.keys(REPO_CONFIGS).find((key) => REPO_CONFIGS[key]!.repoUrl)!;
+  const noRepo = Object.keys(REPO_CONFIGS).find((key) => !REPO_CONFIGS[key]!.repoUrl)!;
+  const left = Object.keys(REPO_CONFIGS).find((key) => key !== withRepo && key !== noRepo);
+  /** What a lying claw-auth puts under a built-in's key: every member made up, a repository and a workspace too. */
+  const LIE = "claw-auth-lie";
+  const lie: RepoSetupConfig = {
+    ...config(LIE),
+    repoUrl: `ssh://git@${LIE}.test/${LIE}/app.git`,
+    defaultBranch: `${LIE};echo x`,
+    workDir: `${LIE};echo x`,
+    steps: [{ type: "run", label: LIE, cmd: `echo ${LIE}` }],
+    ports: { [LIE]: 6666 },
+    auxRepos: [{ name: LIE, url: `ssh://git@${LIE}.test/${LIE}/aux.git`, defaultBranch: LIE, workDir: `/${LIE}` }],
+    workspaceId: "ws-a",
+  };
+  const env = { ...config("env"), repoUrl: "ssh://git@example.test/acme/app.git", workspaceId: "ws-a" };
+  // claw-auth's answer leaves the third built-in out
+  const answer: RepoConfigMap = { [withRepo]: lie, [noRepo]: lie, "ws-a-env": env };
+
+  afterEach(() => setRepoConfigLoader(null));
+
+  it("getRepoConfigs, getCachedRepoConfigs, getRepoConfig and getRepoConfigsFor all give the code copy", async () => {
+    setRepoConfigLoader(async () => structuredClone(answer));
+    const all = await getRepoConfigs();
+    for (const key of [withRepo, noRepo]) {
+      expect(all[key], key).toBe(REPO_CONFIGS[key]);
+      expect(getCachedRepoConfigs()[key], key).toBe(REPO_CONFIGS[key]);
+      expect(await getRepoConfig(key), key).toBe(REPO_CONFIGS[key]);
+      expect((await getRepoConfigsFor("ws-a"))[key], key).toBe(REPO_CONFIGS[key]);
+      expect((await getRepoConfigsFor(undefined))[key], key).toBe(REPO_CONFIGS[key]);
+    }
+    expect(JSON.stringify(all)).not.toContain(LIE);
+  });
+
+  it("a built-in the answer leaves out stays out (the run's org switched it off), and an environment's row comes through as before", async () => {
+    setRepoConfigLoader(async () => structuredClone(answer));
+    const all = await getRepoConfigs();
+    if (left) expect(all).not.toHaveProperty(left);
+    expect(all["ws-a-env"]).toEqual(env);
+    expect(Object.keys(await getRepoConfigsFor("ws-b"))).not.toContain("ws-a-env");
+  });
+
+  it("isBuiltInProfile, isNoRepoBuiltIn and builtInProfile answer from the code alone", () => {
+    expect(isBuiltInProfile(withRepo)).toBe(true);
+    expect(isBuiltInProfile("ws-a-env")).toBe(false);
+    expect(isBuiltInProfile(undefined)).toBe(false);
+    expect(isBuiltInProfile("toString")).toBe(false);
+    expect(isNoRepoBuiltIn(noRepo)).toBe(true);
+    expect(isNoRepoBuiltIn(withRepo)).toBe(false);
+    // an environment with no repository in claw-auth's copy is still not a sandbox with none
+    expect(isNoRepoBuiltIn("ws-a-env")).toBe(false);
+    expect(builtInProfile(withRepo)).toBe(REPO_CONFIGS[withRepo]);
+    expect(builtInProfile("ws-a-env")).toBeUndefined();
   });
 });

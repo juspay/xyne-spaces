@@ -38,6 +38,46 @@ export const auditAgentOptionsKey = (userId: string): unknown[] => [
 
 export const mcpPublishKey = (): unknown[] => ['claw-admin-mcp-publish'];
 
+export const sandboxEnvironmentRequestsPrefix = (): unknown[] => [
+  'claw-admin-sandbox-environment-requests',
+];
+
+export const sandboxEnvironmentRequestsKey = (status: string): unknown[] => [
+  'claw-admin-sandbox-environment-requests',
+  status,
+];
+
+export const sandboxEnvironmentRequestKey = (requestId: string): unknown[] => [
+  'claw-admin-sandbox-environment-requests',
+  'detail',
+  requestId,
+];
+
+/** A profile as its change starts from; a request sent or approved changes it. */
+export const sandboxProfileToEditKey = (key: string): unknown[] => [
+  'claw-admin-sandbox-environment-requests',
+  'profile',
+  key,
+];
+
+/** What each repository of a profile's sandboxes may do (the Admin Panel's view of it); an approval changes it. */
+export const sandboxProfileAccessKey = (key: string): unknown[] => [
+  'claw-admin-sandbox-environment-requests',
+  'profile-access',
+  key,
+];
+
+/** Why typed addresses that name no git org can't be used (`repos`: one per line): no list of git tokens is read for them. */
+export const sandboxAddressRefusalsKey = (repos: string, forEdit: boolean): unknown[] => [
+  'claw-admin-sandbox-address-refusals',
+  forEdit,
+  repos,
+];
+
+export const sandboxEnvironmentOptionsKey = (): unknown[] => [
+  'claw-admin-sandbox-environment-options',
+];
+
 export const workflowRequestsKey = (scope: AdminOrgScope): unknown[] => [
   'claw-admin-workflow-requests',
   scope,

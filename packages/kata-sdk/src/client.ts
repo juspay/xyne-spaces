@@ -18,8 +18,17 @@ const ONE_SHOT_SESSION_TIMEOUT_MS = 60 * 1000;
 // throttles per-source-snapshot CreateVolume ops, so bursts trip a
 // self-sustaining retry loop. 10s spacing keeps callers under the budget.
 const DEFAULT_MIN_CREATE_SPACING_MS = 10_000;
-/** Claim annotation that carries the signed list of repositories the sandbox may use through the git-gateway. */
-export const GIT_SCOPE_ANNOTATION = "xyne.ai/git-scope";
+/**
+ * Claim annotation that carries the claim's signed bundle: the list of repositories the sandbox may use through the
+ * git gateway, signed by the vault for this one claim (its name, namespace, template and end time). The only list the
+ * gateway reads; a claim without it gets no git. It is signed, not encrypted ("sealed" in the names is from before):
+ * nothing here reads it, and a changed or copied one fails at the gateway. It is asked for before the claim is created
+ * and sent in the same create call: a claim is never changed after that.
+ */
+export const SEALED_BUNDLE_ANNOTATION = "xyne.ai/sealed-credentials";
+/** The gateway's limit on the annotation: the base64 of a bundle the vault keeps under 32 KiB. */
+const SEALED_BUNDLE_MAX_LENGTH = 64 * 1024;
+const SEALED_BUNDLE_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 
 function sleep(delayMs: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, delayMs));
@@ -116,22 +125,22 @@ export class KataClient {
 
     await this.claimCreateSlot();
 
-    // The claim's end time is worked out the same way with or without a list.
-    // A claim without a list keeps exactly the body it always had.
+    // The claim's end time is worked out the same way with or without a bundle.
+    // A claim without one keeps exactly the body it always had.
     const endTime = new Date(Date.now() + timeoutMs);
     const shutdownTime = endTime.toISOString();
     let annotations: Record<string, string> | undefined;
-    if (options.gitScope) {
+    if (options.sealedBundle) {
       // ask for the signed list now, before the claim exists. if this throws,
       // we stop here and no claim is created.
-      const token = await options.gitScope({ claimName, namespace, template, endTime });
-      // an empty answer is a failure too: never create the claim without its list
-      if (typeof token !== "string" || token.length === 0) {
-        throw new Error(`No git scope was returned for SandboxClaim ${claimName}; the claim was not created.`);
+      const sealed: unknown = await options.sealedBundle({ claimName, namespace, template, endTime });
+      // an empty or odd answer is a failure too: never create the claim without its bundle
+      if (typeof sealed !== "string" || sealed.length === 0 || sealed.length > SEALED_BUNDLE_MAX_LENGTH || !SEALED_BUNDLE_RE.test(sealed)) {
+        throw new Error(`No usable sealed bundle was returned for SandboxClaim ${claimName}; the claim was not created.`);
       }
-      // the list goes on the claim as the xyne.ai/git-scope annotation, in this
+      // the bundle goes on the claim as the xyne.ai/sealed-credentials annotation, in this
       // same create call, so the claim never exists without it
-      annotations = { [GIT_SCOPE_ANNOTATION]: token };
+      annotations = { [SEALED_BUNDLE_ANNOTATION]: sealed };
     }
 
     await this.k8sClient.createNamespacedCustomObject({
@@ -145,7 +154,7 @@ export class KataClient {
         metadata: {
           name: claimName,
           namespace,
-          // only a claim with a list gets the annotation
+          // only a claim with a bundle gets the annotation
           ...(annotations ? { annotations } : {}),
         },
         spec: {
@@ -179,7 +188,11 @@ export class KataClient {
     });
   }
 
-  async exec(cmd: string, options: CreateSessionOptions = {}): Promise<ExecResult> {
+  /**
+   * Runs one command in a new sandbox, then removes the sandbox. `cmd` may be a function: it is called once the claim
+   * is made (after the sealedBundle hook), for a command that needs what came back with the claim's bundle.
+   */
+  async exec(cmd: string | (() => string), options: CreateSessionOptions = {}): Promise<ExecResult> {
     const session = await this.createSession({
       ...options,
       timeoutMs: ONE_SHOT_SESSION_TIMEOUT_MS,
@@ -187,7 +200,7 @@ export class KataClient {
 
     try {
       await session.waitUntilReady(options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS);
-      return await session.commands.run(cmd, options.timeoutMs ?? ONE_SHOT_SESSION_TIMEOUT_MS);
+      return await session.commands.run(typeof cmd === "function" ? cmd() : cmd, options.timeoutMs ?? ONE_SHOT_SESSION_TIMEOUT_MS);
     } finally {
       await session.destroy();
     }

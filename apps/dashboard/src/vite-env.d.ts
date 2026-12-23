@@ -24,6 +24,7 @@ interface ImportMetaEnv {
   readonly VITE_TRUSTED_ORIGINS?: string;
   readonly VITE_LEGAL_CONTACT_EMAIL?: string;
   readonly VITE_PRIVACY_CONTACT_EMAIL?: string;
+  readonly VITE_GIT_ORG_TOKEN_PUBLIC_KEY?: string;
 }
 
 interface ImportMeta {

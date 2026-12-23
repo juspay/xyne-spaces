@@ -20,3 +20,16 @@ export function RequireClawAdmin({
   if (!isAgentAdmin) return <Navigate to='../chat/new' replace />;
   return <>{children}</>;
 }
+
+/**
+ * Claw org admins only: the sandbox screens. An agent admin (who may open the Admin Panel) or an
+ * agent's owner is sent away like anyone else; claw-auth refuses them those routes too.
+ */
+export function RequireClawOrgAdmin({ children }: { children: ReactNode }): ReactElement | null {
+  const { user } = useAuth();
+  const { isOrgAdmin, isLoading } = useClawAdminAccessQuery(user?.id);
+
+  if (isLoading) return null;
+  if (!isOrgAdmin) return <Navigate to='../chat/new' replace />;
+  return <>{children}</>;
+}

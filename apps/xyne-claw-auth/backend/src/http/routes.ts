@@ -5,7 +5,6 @@ import { asyncHandler, errorMiddleware } from "../lib/http.js";
 import { serversRouter } from "../routes/servers.js";
 import { connectionsRouter } from "../routes/connections.js";
 import { mcpRouter } from "../routes/mcp.js";
-import { gitScopeRouter } from "../routes/git-scope.js";
 import { runTokenRouter } from "../routes/run-token.js";
 import { agentProactivityRouter } from "../routes/agent-proactivity.js";
 import { internalRunRouter, runRouter } from "../routes/run.js";
@@ -37,7 +36,8 @@ import sandboxAccessRouter from "../routes/sandbox-access.js";
 import { adminRouter } from "../routes/admin.js";
 import { extension } from "./extension.js";
 import { adminDigitalTwinRouter } from "../routes/admin-digital-twin.js";
-// import { adminSandboxReposRouter } from "../routes/admin-sandbox-repos.js"; // disabled below: not org-scoped
+import { adminSandboxReposRouter } from "../routes/admin-sandbox-repos.js";
+import { adminSandboxEnvironmentRequestsRouter } from "../routes/admin-sandbox-environment-requests.js";
 import { internalXyneColleagueRouter } from "../routes/xyne-colleague-config.js";
 // import { adminXyneColleagueRouter } from "../routes/xyne-colleague-config.js"; // disabled below: not org-scoped
 import { sandboxReposInternalRouter } from "../routes/sandbox-repos-internal.js";
@@ -160,7 +160,6 @@ function mountCoreApi(app: Express): void {
   // runtime service assertion + requireSessionToken (routes/mcp.ts) — the run's HMAC
   // session token is the credential, not a user identity. Add guards inside the router.
   app.use(`${BASE}/sessions`, mcpRouter);
-  app.use(`${BASE}/sessions`, gitScopeRouter); // sandbox git scope signer: runtime proof + session token, inside the router
   app.use(`${BASE}/sessions`, runTokenRouter); // a queued run's token, refreshed: runtime proof + the run's token, inside the router
   // Disabled: not org-scoped (one gateway registry, no org column, shared by every org). Re-enable per org or for platform operators.
   // app.use(`${BASE}/gateways`, requireAuth, requireOrgAdmin, gatewaysRouter);
@@ -188,8 +187,9 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/sandbox`, requireAuth, sandboxRouter);
   app.use(`${BASE}/organizations`, requireAuth, organizationsRouter);
   app.use(`${BASE}/admin/digital-twin`, requireAuth, requireOrgAdmin, adminDigitalTwinRouter);
-  // Disabled: not org-scoped (sandbox repo configs keyed globally by key, shared by every org). Re-enable per org or for platform operators.
-  // app.use(`${BASE}/admin/sandbox-repos`, requireAuth, requireOrgAdmin, adminSandboxReposRouter);
+  // Both work on the session's org only: its profiles, its requests, its git tokens.
+  app.use(`${BASE}/admin/sandbox-repos`, requireAuth, requireOrgAdmin, adminSandboxReposRouter);
+  app.use(`${BASE}/admin/sandbox-environment-requests`, requireAuth, requireOrgAdmin, adminSandboxEnvironmentRequestsRouter); // request → another admin of the org approves → generated deploy files + live profile
   // Disabled: not org-scoped (one Xyne Colleague prompt config, shared by every org). Re-enable per org or for platform operators.
   // app.use(`${BASE}/admin/xyne-colleague`, requireAuth, requireOrgAdmin, adminXyneColleagueRouter);
   app.use(`${BASE}/admin`, requireAuth, adminRouter);

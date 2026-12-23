@@ -1,12 +1,25 @@
+/**
+ *
+ * Human explanation of this file :
+ *
+ * the form that asks for a change of an existing sandbox profile (org admins only). It sends only what can change
+ * without new machine files: the name, the description, the timeouts, the boot steps, repositories to add, each
+ * read only unless the person asking picks read and write for it, and for a repository the profile has, its access
+ * (read only or read and write) and the branches its sandboxes may push. A list is for read and write only, and
+ * replaces claw/*; a switch to read only leaves no list.
+ * Nothing is changed here: another admin of the org approves the request, with the values before and after in front of
+ * them. Everything else of a profile needs a new environment; a built-in profile
+ * changes in code. Whether it has a pre-built disk is shown, never asked: the vault keeps it with the approved request,
+ * which no change touches. claw-auth checks all of it again (sandbox-environment/profile-edits.ts).
+ */
 import { useState, type ReactElement, type ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import CodeMirror from '@uiw/react-codemirror';
-import { json } from '@codemirror/lang-json';
-import { ArrowDown, ArrowUp, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate, useParams } from 'react-router-dom';
+import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
-import type { SandboxProfileConfig, SandboxSetupStep, SdlcEnvironmentRow } from '@xyne/shared';
+import type { SandboxSetupStep } from '@xyne/shared';
 import { Button } from '@/components/ui/Button';
+import { Checkbox } from '@/components/ui/Checkbox/Checkbox';
 import Input from '@/components/ui/Input';
 import {
   Select,
@@ -15,26 +28,44 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/Select';
-import { Switch } from '@/components/ui/Switch';
-import { Tabs } from '@/components/ui/Tabs';
 import { TagChipInput } from '@/components/ui/TagChipInput/TagChipInput';
 import Textarea from '@/components/ui/Textarea';
-import { apiInstance } from '@/services/clients/apiClient';
-import { getApiErrorMessage } from '@/utils/apiError';
+import { useClawUserId } from '@/hooks/useIsAgentAdmin';
+import { clawErrorText } from '@/services/claw/clawRequest';
+import {
+  CHECK_REPOSITORIES_TEXT,
+  getSandboxProfileToEdit,
+  NEW_SANDBOX_REPO,
+  PUSH_BRANCHES_HINT,
+  repoAccessForm,
+  SANDBOX_REPO_ACCESS_OPTIONS,
+  sandboxAdminActionErrorText,
+  sandboxOrgTokenProblem,
+  sandboxProfileChanges,
+  submitSandboxProfileEdit,
+  type SandboxProfileForm,
+  type SandboxProfileToEdit,
+  type SandboxRepoAccess,
+} from '@/services/claw/sandboxEnvironmentRequestsService';
+import { pushBranchReasons } from '@/services/claw/sandboxPushBranches';
+import { approvedWithDisk } from '../../../../../../packages/xyne-claw-shared/src/sandbox-env/environment-approval';
 import { cn } from '@/utils/classNames';
 import {
-  useResetSandboxProfile,
-  useSandboxProfiles,
-  useSandboxTemplates,
-  useSaveSandboxProfile,
-} from './useSandboxProfiles';
+  sandboxEnvironmentRequestsPrefix,
+  sandboxProfileToEditKey,
+} from '../library/admin/hooks/adminQueryKeys';
+import {
+  CHECK_REPOSITORIES_ID,
+  orgTokenFieldId,
+  OrgTokenFields,
+  useSandboxOrgs,
+} from './SandboxOrgTokens';
+import { PushBranchReasons, WordList } from './SandboxEnvironmentRequestForm';
+import { adminSandboxTabUrl } from './sandboxPaths';
 
-const KEY_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const TRACK = 'Environments';
 
 type Step = SandboxSetupStep;
-/** Form edits may clear an optional field; clean() drops the undefined before saving. */
-type ConfigPatch = { [K in keyof SandboxProfileConfig]?: SandboxProfileConfig[K] | undefined };
-type AuxRepo = NonNullable<SandboxProfileConfig['auxRepos']>[number];
 
 const EMPTY_STEP: Record<Step['type'], Step> = {
   install: { type: 'install', packages: [] },
@@ -53,96 +84,6 @@ const STEP_LABEL: Record<Step['type'], string> = {
 function omit<T extends object, K extends keyof T>(value: T, key: K): Omit<T, K> {
   const { [key]: _omitted, ...rest } = value;
   return rest;
-}
-
-/** `trim: false` while typing, so a trailing '-' survives until the next character. */
-function slugify(value: string, trim = true): string {
-  const slug = value.toLowerCase().replace(/[^a-z0-9._-]+/g, '-');
-  return (trim ? slug.replace(/^-+|-+$/g, '') : slug.replace(/^-+/, '')).slice(0, 64);
-}
-
-/** The form reads these fields directly; a pasted value of another type would crash it. */
-function configShapeError(p: Record<string, unknown>): string | null {
-  const steps = p['steps'];
-  if (
-    steps !== undefined &&
-    !(
-      Array.isArray(steps) &&
-      steps.every(
-        step =>
-          typeof step === 'object' &&
-          step !== null &&
-          typeof (step as { type?: unknown }).type === 'string',
-      )
-    )
-  ) {
-    return 'steps must be an array of step objects with a type';
-  }
-  const auxRepos = p['auxRepos'];
-  if (
-    auxRepos !== undefined &&
-    !(Array.isArray(auxRepos) && auxRepos.every(aux => typeof aux === 'object' && aux !== null))
-  ) {
-    return 'auxRepos must be an array of objects';
-  }
-  if (
-    p['ports'] !== undefined &&
-    (typeof p['ports'] !== 'object' || p['ports'] === null || Array.isArray(p['ports']))
-  ) {
-    return 'ports must be an object';
-  }
-  for (const field of [
-    'slug',
-    'name',
-    'description',
-    'repoUrl',
-    'defaultBranch',
-    'workDir',
-    'template',
-  ]) {
-    if (p[field] !== undefined && typeof p[field] !== 'string') return `${field} must be a string`;
-  }
-  return null;
-}
-
-/** Drops empty optional values so the stored JSON stays what the person actually set. */
-function clean(config: SandboxProfileConfig): SandboxProfileConfig {
-  const out = Object.fromEntries(
-    Object.entries(config).filter(
-      // description is required but may be empty, so an empty string stays for it.
-      ([key, value]) =>
-        value !== undefined && (value !== '' || key === 'description') && !Number.isNaN(value),
-    ),
-  ) as unknown as SandboxProfileConfig;
-  if (out.ports && Object.keys(out.ports).length === 0) delete out.ports;
-  if (out.auxRepos?.length === 0) delete out.auxRepos;
-  return out;
-}
-
-/** First missing required field, as a path the server would also report. */
-function firstProblem(key: string, isNew: boolean, config: SandboxProfileConfig): string | null {
-  if (isNew && !KEY_PATTERN.test(key)) return "key: lowercase letters, digits, '.', '_' or '-'";
-  for (const field of ['slug', 'name', 'defaultBranch', 'workDir', 'template'] as const) {
-    if (!config[field]?.trim()) return `${field}: required`;
-  }
-  for (const [index, step] of config.steps.entries()) {
-    const missing =
-      step.type === 'install'
-        ? null
-        : step.type === 'services'
-          ? !step.cmd && 'cmd'
-          : step.type === 'devserver'
-            ? (!step.name && 'name') || (!step.cmd && 'cmd') || (!step.cwd && 'cwd')
-            : (!step.label && 'label') || (!step.cmd && 'cmd');
-    if (missing) return `steps.${index}.${missing}: required`;
-  }
-  for (const [index, aux] of (config.auxRepos ?? []).entries()) {
-    const missing = (['name', 'url', 'defaultBranch', 'workDir'] as const).find(
-      field => !aux[field],
-    );
-    if (missing) return `auxRepos.${index}.${missing}: required`;
-  }
-  return null;
 }
 
 function Section({
@@ -166,14 +107,12 @@ function Section({
 function Row({
   label,
   hint,
-  error,
   wide,
   required,
   children,
 }: {
   label: string;
   hint?: string;
-  error?: boolean;
   required?: boolean;
   /** Spans both columns of the grid it sits in. */
   wide?: boolean;
@@ -181,7 +120,7 @@ function Row({
 }): ReactElement {
   return (
     <label className={cn('flex flex-col gap-1.5 text-sm', wide && 'md:col-span-2')}>
-      <span className={cn('font-medium', error && 'text-destructive')}>
+      <span className='font-medium'>
         {label}
         {required && (
           <span className='ml-0.5 text-destructive' aria-hidden>
@@ -196,24 +135,24 @@ function Row({
 }
 
 function Text({
+  id,
   value,
   onChange,
   placeholder,
-  disabled,
   mono,
 }: {
+  id?: string;
   value: string | undefined;
   onChange: (value: string) => void;
   placeholder?: string;
-  disabled?: boolean;
   mono?: boolean;
 }): ReactElement {
   return (
     <Input
+      {...(id ? { id } : {})}
       value={value ?? ''}
       onChange={event => onChange(event.target.value)}
       placeholder={placeholder}
-      disabled={disabled}
       className={cn(mono && 'font-mono text-[13px]')}
     />
   );
@@ -526,114 +465,254 @@ function StepEditor({
   );
 }
 
-function Form({
-  isNew,
-  initialKey,
-  initial,
-  repoLabel,
-  onDone,
-  save,
-  onReset,
+/**
+ * The first required field that is empty, or the first branch list that would be refused, and the field to go to.
+ * Everything else claw-auth checks. `repos`: the repositories the profile has, each with its own branch.
+ */
+function firstProblem(
+  form: SandboxProfileForm,
+  repos: SandboxProfileToEdit['repos'],
+): { message: string; field?: string } | null {
+  if (!form.name.trim()) return { message: 'Profile name: required', field: 'profile-edit-name' };
+  for (const [index, step] of form.steps.entries()) {
+    const missing =
+      step.type === 'install'
+        ? null
+        : step.type === 'services'
+          ? !step.cmd && 'command'
+          : step.type === 'devserver'
+            ? (!step.name && 'name') ||
+              (!step.cwd && 'working directory') ||
+              (!step.cmd && 'command')
+            : (!step.label && 'label') || (!step.cmd && 'command');
+    if (missing) return { message: `Boot step ${index + 1}: ${missing} is required` };
+  }
+  for (const repo of repos ?? []) {
+    const set = form.repoAccess[repo.repo];
+    const [reason] = set ? pushBranchReasons(set.access, set.push, repo.branch) : [];
+    if (reason) {
+      return {
+        message: `${repo.repo}, branches to push: ${reason}`,
+        // a read only repository has no list to go to: its access does
+        field:
+          set?.access === 'rw'
+            ? `profile-edit-push-${repo.repo}`
+            : `profile-edit-access-${repo.repo}`,
+      };
+    }
+  }
+  for (const [index, repo] of form.addRepos.entries()) {
+    const field = `profile-edit-repo-url-${index}`;
+    if (!repo.url.trim())
+      return { message: `Added repository ${index + 1}: clone address is required`, field };
+    if (!repo.branch.trim())
+      return { message: `Added repository ${index + 1}: branch is required`, field };
+    const [reason] = pushBranchReasons(repo.access, repo.push, repo.branch);
+    if (reason) {
+      return {
+        message: `Added repository ${index + 1}, branches to push: ${reason}`,
+        field:
+          repo.access === 'rw'
+            ? `profile-edit-repo-push-${index}`
+            : `profile-edit-repo-access-${index}`,
+      };
+    }
+  }
+  return null;
+}
+
+const FIELD_LABELS: Array<[RegExp, string]> = [
+  [/^steps\.(\d+)\.?/, 'Boot step #: '],
+  [/^(?:changes\.)?addRepos\.(\d+)\.push(?:\.\d+)?: /, 'Added repository #, branches to push: '],
+  [/^(?:changes\.)?addRepos\.(\d+)\.?/, 'Added repository #: '],
+  // a repository the profile has is named by its place on the signed list (host/path)
+  [/^(?:changes\.)?repoAccess\.([^:]+?)\.push(?:\.\d+)?: /, '$1, branches to push: '],
+  [/^(?:changes\.)?repoAccess\.([^:]+?): /, '$1: '],
+  [/^(?:changes\.)?name: /, 'Profile name: '],
+  [/^(?:changes\.)?description: /, 'Description: '],
+  [/^(?:changes\.)?sessionTimeoutMs: /, 'Session: '],
+  [/^(?:changes\.)?idleTimeoutMs: /, 'Idle: '],
+];
+
+/** claw-auth's answer with the form's own names for the fields. */
+function problemText(problem: string): string {
+  for (const [path, label] of FIELD_LABELS) {
+    const found = path.exec(problem);
+    if (found) {
+      const named = label.includes('$1')
+        ? label.replace('$1', found[1] ?? '')
+        : label.replace('#', String(Number(found[1] ?? 0) + 1));
+      return named + problem.slice(found[0].length);
+    }
+  }
+  return problem;
+}
+
+/** A repository's access, and on read and write its branches to push, as both kinds of rows of the form show them. */
+function AccessFields({
+  id,
+  pushId,
+  label,
+  what,
+  branch,
+  access,
+  push,
+  onChange,
 }: {
-  isNew: boolean;
-  initialKey: string;
-  initial: SandboxProfileConfig;
-  repoLabel: string;
-  onDone: () => void;
-  save: (key: string, config: SandboxProfileConfig) => Promise<void>;
-  /** Set for a built-in whose saved copy differs from code: drops the copy. */
-  onReset?: (() => Promise<void>) | undefined;
+  id: string;
+  /** The id of the field its branches are typed in. */
+  pushId: string;
+  label: string;
+  /** The repository, as the form names it in a problem. */
+  what: string;
+  /** The repository's own branch, which its list may not cover. */
+  branch: string;
+  access: SandboxRepoAccess;
+  push: string[];
+  onChange: (next: { access: SandboxRepoAccess; push: string[] }) => void;
 }): ReactElement {
-  const [key, setKey] = useState(initialKey);
-  const [config, setConfig] = useState(initial);
-  const [tab, setTab] = useState('form');
-  const [jsonText, setJsonText] = useState('');
-  const [jsonError, setJsonError] = useState<string | null>(null);
-  const [showErrors, setShowErrors] = useState(false);
-  const [serverError, setServerError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const { data: templates } = useSandboxTemplates();
-  const lockedRepoUrl = initial.repoUrl;
-  // The app theme lives on <html data-theme>; midnight is the dark one.
-  const dark = document.documentElement.getAttribute('data-theme') === 'midnight';
+  return (
+    <>
+      <Row label='Access'>
+        <Select
+          value={access}
+          onValueChange={next =>
+            // a read only repository is never pushed to: its list goes with the switch
+            onChange({ access: next as SandboxRepoAccess, push: next === 'rw' ? push : [] })
+          }
+        >
+          <SelectTrigger id={id}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {SANDBOX_REPO_ACCESS_OPTIONS.map(option => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Row>
+      {access === 'rw' && (
+        <Row wide label='Branches its sandboxes may push' hint={PUSH_BRANCHES_HINT}>
+          <WordList
+            id={pushId}
+            label={label}
+            value={push}
+            onChange={next => onChange({ access, push: next })}
+            placeholder='claw/* (default)'
+          />
+        </Row>
+      )}
+      <PushBranchReasons
+        className='md:col-span-2'
+        what={what}
+        reasons={pushBranchReasons(access, push, branch)}
+      />
+    </>
+  );
+}
 
-  const patch = (next: ConfigPatch): void =>
-    setConfig(current => ({ ...current, ...next }) as SandboxProfileConfig);
-  const problem = firstProblem(key, isNew, config);
-  const invalid = (field: string): boolean => showErrors && !!problem?.startsWith(`${field}:`);
+function EditForm({
+  profile,
+  userId,
+  onDone,
+}: {
+  profile: SandboxProfileToEdit;
+  userId: string;
+  onDone: () => void;
+}): ReactElement {
+  const queryClient = useQueryClient();
+  const { config } = profile;
+  const [form, setForm] = useState<SandboxProfileForm>(() => ({
+    name: config.name,
+    description: config.description,
+    sessionTimeoutMs: config.sessionTimeoutMs,
+    idleTimeoutMs: config.idleTimeoutMs,
+    steps: config.steps,
+    addRepos: [],
+    repoAccess: repoAccessForm(profile.repos),
+  }));
+  const [problems, setProblems] = useState<string[]>([]);
+  // git org tokens as typed, by org: only here, and each is encrypted before it is sent
+  const [tokens, setTokens] = useState<Record<string, string>>({});
+  const gitOrgs = useSandboxOrgs(
+    userId,
+    form.addRepos.map(repo => repo.url),
+    true,
+  );
+  const patch = (next: Partial<SandboxProfileForm>): void =>
+    setForm(current => ({ ...current, ...next }));
+  const { steps, addRepos } = form;
+  const setRepo = (index: number, next: Partial<(typeof addRepos)[number]>): void =>
+    patch({ addRepos: addRepos.map((repo, at) => (at === index ? { ...repo, ...next } : repo)) });
 
-  const switchTab = (next: string): void => {
-    if (next === tab) return;
-    if (next === 'json') {
-      setJsonText(JSON.stringify(clean(config), null, 2));
-      setJsonError(null);
-    } else if (jsonError) {
-      return; // Fix the JSON first; the form can't show a half-parsed config.
-    }
-    setTab(next);
-  };
+  const changes = sandboxProfileChanges(profile, form);
+  const changed = Object.keys(changes).length > 0;
 
-  const onJsonChange = (text: string): void => {
-    setJsonText(text);
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch (err) {
-      setJsonError(err instanceof Error ? err.message : 'Invalid JSON');
-      return;
-    }
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      setJsonError('The config must be a JSON object');
-      return;
-    }
-    const shapeError = configShapeError(parsed as Record<string, unknown>);
-    if (shapeError) {
-      setJsonError(shapeError);
-      return;
-    }
-    const next = {
-      steps: [],
-      ...(parsed as Partial<SandboxProfileConfig>),
-    } as SandboxProfileConfig;
-    if (next.repoUrl !== lockedRepoUrl) {
-      if (next.repoUrl)
-        toast.info(`repoUrl stays ${lockedRepoUrl ?? 'empty'}: it comes from the repository.`);
-      if (lockedRepoUrl) next.repoUrl = lockedRepoUrl;
-      else delete next.repoUrl;
-    }
-    setJsonError(null);
-    setConfig(next);
-  };
-
-  const submit = async (): Promise<void> => {
-    setShowErrors(true);
-    setServerError(null);
-    if (jsonError) return;
-    if (problem) {
-      setServerError(problem);
-      return;
-    }
-    setSaving(true);
-    try {
-      await save(slugify(key), clean(config));
-      toast.success(isNew ? 'Sandbox profile created' : 'Sandbox profile saved');
+  const submit = useMutation({
+    mutationFn: () => submitSandboxProfileEdit(userId, profile, changes, tokens, gitOrgs.checked),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: sandboxEnvironmentRequestsPrefix() });
+      toast.success(`The change of "${profile.key}" was sent for review`);
       onDone();
-    } catch (err) {
-      setServerError(getApiErrorMessage(err, 'Could not save the sandbox profile'));
-    } finally {
-      setSaving(false);
+    },
+    // the form stays as typed; claw-auth's answer names each field that has to change
+    onError: error =>
+      setProblems(
+        (error instanceof TypeError
+          ? 'No answer from the server. Check your connection and try again.'
+          : sandboxAdminActionErrorText(error, 'Could not send the change')
+        )
+          .split('\n')
+          .filter(Boolean)
+          .map(problemText),
+      ),
+  });
+
+  const send = (): void => {
+    const problem = firstProblem(form, profile.repos);
+    if (problem) {
+      setProblems([problem.message]);
+      if (problem.field) document.getElementById(problem.field)?.focus();
+      return;
     }
+    if (gitOrgs.needsCheck) {
+      setProblems([CHECK_REPOSITORIES_TEXT]);
+      document.getElementById(CHECK_REPOSITORIES_ID)?.focus();
+      return;
+    }
+    for (const [index, repo] of addRepos.entries()) {
+      const refusal = gitOrgs.refusalOf(repo.url);
+      if (!refusal) continue;
+      setProblems([`Added repository ${index + 1}: ${refusal}`]);
+      document.getElementById(`profile-edit-repo-url-${index}`)?.focus();
+      return;
+    }
+    for (const { org, state } of gitOrgs.orgs) {
+      const tokenProblem =
+        state === 'missing' ? sandboxOrgTokenProblem(org, tokens[org] ?? '') : null;
+      if (!tokenProblem) continue;
+      setProblems([tokenProblem]);
+      document.getElementById(orgTokenFieldId(org))?.focus();
+      return;
+    }
+    setProblems([]);
+    submit.mutate();
   };
 
-  const steps = config.steps;
-  const setSteps = (next: Step[]): void => patch({ steps: next });
-  const ports = Object.entries(config.ports ?? {});
-  const setPorts = (next: [string, number][]): void => patch({ ports: Object.fromEntries(next) });
-  const auxRepos = config.auxRepos ?? [];
-  const setAux = (next: AuxRepo[]): void => patch({ auxRepos: next });
-  const templateOptions = [
-    ...new Set([...(templates ?? []), ...(config.template ? [config.template] : [])]),
+  const existing = [
+    ...(config.repoUrl
+      ? [{ url: config.repoUrl, branch: config.defaultBranch, workDir: config.workDir }]
+      : []),
+    ...(config.auxRepos ?? []).map(aux => ({
+      url: aux.url,
+      branch: aux.defaultBranch,
+      workDir: aux.workDir,
+    })),
   ];
+  // the repositories the profile has, as their sandboxes get them now; null when claw-auth could not read them
+  const { repos } = profile;
 
   return (
     <div className='flex h-full flex-col'>
@@ -641,382 +720,279 @@ function Form({
         <div className='max-w-ai-content mx-auto flex min-h-full flex-col gap-5 px-8 pb-8 pt-8'>
           <div>
             <h1 className='text-2xl font-semibold tracking-tight'>
-              {isNew ? 'New sandbox profile' : `Edit ${initial.name || initialKey}`}
+              Change {config.name || profile.key}
             </h1>
             <p className='mt-1.5 text-sm text-muted-foreground'>
-              How agents boot a sandbox for <span className='font-mono'>{repoLabel}</span>.
+              Another admin of your organization approves the change before anything happens. The
+              template, the ports, the branch and the repositories{' '}
+              <span className='font-mono'>{profile.key}</span> already has can&apos;t be changed or
+              removed: request a new environment for that. What its sandboxes may do with each of
+              those repositories can be changed: read only or read and write, and the branches they
+              may push.
             </p>
+            {profile.waitingRequestId && (
+              <p
+                role='status'
+                className='mt-2 rounded-lg border border-border bg-muted/50 p-3 text-xs text-foreground'
+              >
+                A change of this profile is already waiting for review. It must be approved or
+                rejected before you can send another one.
+              </p>
+            )}
           </div>
 
-          <Tabs
-            items={[
-              { id: 'form', label: 'Form' },
-              { id: 'json', label: 'JSON' },
-            ]}
-            activeId={tab}
-            onSelect={switchTab}
-            trackCategory='Environments'
-          />
+          <Section title='Basics'>
+            <Row required label='Profile name'>
+              <Text id='profile-edit-name' value={form.name} onChange={name => patch({ name })} />
+            </Row>
+            <Row label='Description' hint='Shown to agents when they pick a profile.'>
+              <Textarea
+                value={form.description}
+                onChange={event => patch({ description: event.target.value })}
+                rows={3}
+              />
+            </Row>
+          </Section>
 
-          {tab === 'json' ? (
-            <div className='flex min-h-[360px] flex-1 flex-col gap-2'>
-              <div
-                className={cn(
-                  // The parent's height is flex-derived, so % heights don't resolve; pin the editor instead.
-                  'relative min-h-0 flex-1 overflow-hidden rounded-md border',
-                  jsonError ? 'border-destructive/60' : 'border-border',
-                )}
-              >
-                <CodeMirror
-                  value={jsonText}
-                  height='100%'
-                  className='absolute inset-0'
-                  theme={dark ? 'dark' : 'light'}
-                  extensions={[json()]}
-                  onChange={onJsonChange}
-                  basicSetup={{ lineNumbers: true, foldGutter: true }}
+          <Section title='Lifetime' hint='Minutes. Empty uses the platform default.'>
+            <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
+              <Row label='Session'>
+                <NumberField
+                  scale={60_000}
+                  value={form.sessionTimeoutMs}
+                  onChange={sessionTimeoutMs => patch({ sessionTimeoutMs })}
                 />
-              </div>
-              <p
-                className={cn('text-xs', jsonError ? 'text-destructive' : 'text-muted-foreground')}
-              >
-                {jsonError ?? 'Paste a whole config here. repoUrl always stays the repository’s.'}
-              </p>
+              </Row>
+              <Row label='Idle'>
+                <NumberField
+                  scale={60_000}
+                  value={form.idleTimeoutMs}
+                  onChange={idleTimeoutMs => patch({ idleTimeoutMs })}
+                />
+              </Row>
             </div>
-          ) : (
-            <>
-              <Section title='Basics'>
-                <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
-                  <Row
-                    required
-                    label='Key'
-                    hint={
-                      isNew ? 'Agents pin this; it cannot change later.' : 'Fixed after creation.'
-                    }
-                    error={invalid('key')}
-                  >
-                    <Text
-                      mono
-                      value={key}
-                      disabled={!isNew}
-                      onChange={value => setKey(slugify(value, false))}
-                    />
-                  </Row>
-                  <Row required label='Slug' error={invalid('slug')}>
-                    <Text mono value={config.slug} onChange={slug => patch({ slug })} />
-                  </Row>
-                  <Row required label='Name' error={invalid('name')}>
-                    <Text value={config.name} onChange={name => patch({ name })} />
-                  </Row>
-                  <Row label='Repository' hint='Comes from the repository; not editable.'>
-                    <Text mono value={config.repoUrl} disabled onChange={() => undefined} />
-                  </Row>
-                </div>
-                <Row label='Description' hint='Shown to agents when they pick a profile.'>
-                  <Textarea
-                    value={config.description}
-                    onChange={event => patch({ description: event.target.value })}
-                    rows={3}
-                  />
-                </Row>
-              </Section>
+          </Section>
 
-              <Section title='Sandbox'>
-                <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
-                  <Row
-                    required
-                    label='Template'
-                    hint='A kata SandboxTemplate deployed in the cluster.'
-                    error={invalid('template')}
-                  >
-                    <Select
-                      {...(config.template ? { value: config.template } : {})}
-                      onValueChange={template => patch({ template })}
-                    >
-                      <SelectTrigger>
-                        <SelectValue placeholder='Choose a template' />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {templateOptions.map(template => (
-                          <SelectItem key={template} value={template}>
-                            <span className='font-mono text-[13px]'>{template}</span>
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </Row>
-                  <Row required label='Work directory' error={invalid('workDir')}>
-                    <Text mono value={config.workDir} onChange={workDir => patch({ workDir })} />
-                  </Row>
-                  <Row required label='Default branch' error={invalid('defaultBranch')}>
-                    <Text
-                      mono
-                      value={config.defaultBranch}
-                      onChange={defaultBranch => patch({ defaultBranch })}
-                    />
-                  </Row>
-                  <Row label='Clone depth' hint='Empty clones the full history.'>
-                    <NumberField
-                      value={config.cloneDepth}
-                      onChange={cloneDepth => patch({ cloneDepth })}
-                    />
-                  </Row>
-                  <Row label='Clone timeout (seconds)'>
-                    <NumberField
-                      scale={1000}
-                      value={config.cloneTimeoutMs}
-                      onChange={cloneTimeoutMs => patch({ cloneTimeoutMs })}
-                    />
-                  </Row>
-                  <Row
-                    label='Ready timeout (seconds)'
-                    hint='How long to wait for the sandbox to come up.'
-                  >
-                    <NumberField
-                      scale={1000}
-                      value={config.readyTimeoutMs}
-                      onChange={readyTimeoutMs => patch({ readyTimeoutMs })}
-                    />
-                  </Row>
-                </div>
-                <div className='flex items-start gap-3 text-sm'>
-                  <Switch
-                    checked={!!config.readFirst}
-                    onCheckedChange={readFirst => patch({ readFirst })}
-                    aria-label='Read first'
-                  />
-                  <span>
-                    <span className='font-medium'>Read first</span>
-                    <span className='block text-xs text-muted-foreground'>
-                      Runs start in the shared read-only sandbox; a writable one is claimed only on
-                      write.
-                    </span>
-                  </span>
-                </div>
-                <div className='flex items-start gap-3 text-sm'>
-                  <Switch
-                    checked={!!config.skipBakedCloneWait}
-                    onCheckedChange={skipBakedCloneWait => patch({ skipBakedCloneWait })}
-                    aria-label='Clone at start'
-                  />
-                  <span>
-                    <span className='font-medium'>Clone at start</span>
-                    <span className='block text-xs text-muted-foreground'>
-                      The repository is not baked into the template; clone it right away.
-                    </span>
-                  </span>
-                </div>
-              </Section>
+          <Section
+            title='Disk'
+            hint='Chosen when the environment was approved. It can’t be changed here: make a new environment to change it.'
+          >
+            <div className='flex flex-col gap-1'>
+              <Checkbox
+                id='profile-edit-prebuild-disk'
+                checked={approvedWithDisk(profile.stored)}
+                onChange={() => undefined}
+                disabled
+                label='Pre-build a disk'
+              />
+              <span className='text-xs text-muted-foreground'>
+                {approvedWithDisk(profile.stored)
+                  ? 'Its sandboxes start from the disk its builder made, with the public GitHub repositories it was approved with on it. A new install step may install packages only in one of those.'
+                  : 'No disk: each sandbox clones every repository when it starts, through the git gateway, and its install steps run there, for any repository.'}
+              </span>
+            </div>
+          </Section>
 
-              <Section title='Lifetime' hint='Minutes. Empty uses the platform default.'>
-                <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
-                  <Row label='Session'>
-                    <NumberField
-                      scale={60_000}
-                      value={config.sessionTimeoutMs}
-                      onChange={sessionTimeoutMs => patch({ sessionTimeoutMs })}
-                    />
-                  </Row>
-                  <Row label='Idle'>
-                    <NumberField
-                      scale={60_000}
-                      value={config.idleTimeoutMs}
-                      onChange={idleTimeoutMs => patch({ idleTimeoutMs })}
-                    />
-                  </Row>
-                  <Row label='Write session' hint='For writable sandboxes; falls back to Session.'>
-                    <NumberField
-                      scale={60_000}
-                      value={config.writeSessionTimeoutMs}
-                      onChange={writeSessionTimeoutMs => patch({ writeSessionTimeoutMs })}
-                    />
-                  </Row>
-                  <Row label='Write idle' hint='Falls back to Idle.'>
-                    <NumberField
-                      scale={60_000}
-                      value={config.writeIdleTimeoutMs}
-                      onChange={writeIdleTimeoutMs => patch({ writeIdleTimeoutMs })}
-                    />
-                  </Row>
-                </div>
-              </Section>
-
-              <Section title='Boot steps' hint='Run in order when the sandbox starts.'>
-                {steps.length > 0 && (
-                  <ol className='flex flex-col gap-3'>
-                    {steps.map((step, index) => (
-                      <StepEditor
-                        key={index}
-                        step={step}
-                        index={index}
-                        count={steps.length}
-                        onChange={next => setSteps(steps.map((s, i) => (i === index ? next : s)))}
-                        onRemove={() => setSteps(steps.filter((_, i) => i !== index))}
-                        onMove={to => {
-                          const next = [...steps];
-                          [next[index], next[to]] = [next[to]!, next[index]!];
-                          setSteps(next);
-                        }}
-                      />
-                    ))}
-                  </ol>
-                )}
-                <Button
-                  variant='outline'
-                  size='sm'
-                  className='self-start'
-                  onClick={() => setSteps([...steps, EMPTY_STEP.run])}
-                >
-                  <Plus className='size-4' />
-                  Add step
-                </Button>
-              </Section>
-
-              <Section title='Ports' hint='Named ports the sandbox exposes, e.g. web → 3000.'>
-                {ports.map(([name, port], index) => (
-                  <div key={index} className='flex items-center gap-2'>
-                    <Input
-                      value={name}
-                      placeholder='name'
-                      onChange={event =>
-                        setPorts(
-                          ports.map((p, i) => (i === index ? [event.target.value, p[1]] : p)),
-                        )
-                      }
-                    />
-                    <Input
-                      type='number'
-                      value={port}
-                      placeholder='port'
-                      onChange={event =>
-                        setPorts(
-                          ports.map((p, i) =>
-                            i === index ? [p[0], Number(event.target.value)] : p,
-                          ),
-                        )
-                      }
-                    />
-                    <Button
-                      variant='ghost'
-                      size='sm'
-                      aria-label='Remove port'
-                      onClick={() => setPorts(ports.filter((_, i) => i !== index))}
-                    >
-                      <Trash2 className='size-4' />
-                    </Button>
-                  </div>
-                ))}
-                <Button
-                  variant='outline'
-                  size='sm'
-                  className='self-start'
-                  onClick={() => setPorts([...ports, [`port${ports.length + 1}`, 3000]])}
-                >
-                  <Plus className='size-4' />
-                  Add port
-                </Button>
-              </Section>
-
-              <Section
-                title='Extra repositories'
-                hint='Other repositories baked into the template; agents can switch their branch.'
-              >
-                {auxRepos.map((aux, index) => (
-                  <div
+          <Section title='Boot steps' hint='Run in order when the sandbox starts.'>
+            {steps.length > 0 && (
+              <ol className='flex flex-col gap-3'>
+                {steps.map((step, index) => (
+                  <StepEditor
+                    // steps have no id of their own
+                    // eslint-disable-next-line react/no-array-index-key
                     key={index}
-                    className='grid grid-cols-1 gap-3 rounded-lg border border-border bg-muted/20 p-4 md:grid-cols-2'
-                  >
-                    {(['name', 'url', 'defaultBranch', 'workDir'] as const).map(field => (
-                      <Row
-                        key={field}
-                        required
-                        label={
-                          {
-                            name: 'Name',
-                            url: 'URL',
-                            defaultBranch: 'Default branch',
-                            workDir: 'Work directory',
-                          }[field]
-                        }
-                        error={invalid(`auxRepos.${index}.${field}`)}
-                      >
-                        <Text
-                          mono={field !== 'name'}
-                          value={aux[field]}
-                          onChange={value =>
-                            setAux(
-                              auxRepos.map((a, i) => (i === index ? { ...a, [field]: value } : a)),
-                            )
-                          }
-                        />
-                      </Row>
-                    ))}
-                    <Button
-                      variant='ghost'
-                      size='sm'
-                      className='self-start'
-                      onClick={() => setAux(auxRepos.filter((_, i) => i !== index))}
-                    >
-                      <Trash2 className='size-4' />
-                      Remove
-                    </Button>
-                  </div>
+                    step={step}
+                    index={index}
+                    count={steps.length}
+                    onChange={next =>
+                      patch({ steps: steps.map((s, at) => (at === index ? next : s)) })
+                    }
+                    onRemove={() => patch({ steps: steps.filter((_, at) => at !== index) })}
+                    onMove={to => {
+                      const next = [...steps];
+                      [next[index], next[to]] = [next[to]!, next[index]!];
+                      patch({ steps: next });
+                    }}
+                  />
                 ))}
-                <Button
-                  variant='outline'
-                  size='sm'
-                  className='self-start'
-                  onClick={() =>
-                    setAux([...auxRepos, { name: '', url: '', defaultBranch: 'main', workDir: '' }])
-                  }
+              </ol>
+            )}
+            <Button
+              variant='outline'
+              size='sm'
+              className='self-start'
+              onClick={() => patch({ steps: [...steps, EMPTY_STEP.run] })}
+              data-track-category={TRACK}
+              data-track-name='Profile change: add step'
+            >
+              <Plus className='size-4' />
+              Add step
+            </Button>
+          </Section>
+
+          <Section
+            title='Repositories'
+            hint='You can switch a repository the profile has between read only and read and write, and name the branches its sandboxes may push. You can add repositories. An added one is not on the disk: a sandbox clones it when it starts, through the git gateway. Each one is read only: its sandboxes can fetch it, never push. Choose Read and write for one they should push their branches to.'
+          >
+            {repos ? (
+              repos.map(repo => {
+                const set = form.repoAccess[repo.repo];
+                return (
+                  <div
+                    key={repo.repo}
+                    className='grid grid-cols-1 gap-3 rounded-lg border border-border p-4 md:grid-cols-2'
+                  >
+                    <span className='wrap-break-word font-mono text-xs text-muted-foreground md:col-span-2'>
+                      {repo.url} @ {repo.branch} → /workspace/{repo.folder}
+                    </span>
+                    {set ? (
+                      <AccessFields
+                        id={`profile-edit-access-${repo.repo}`}
+                        pushId={`profile-edit-push-${repo.repo}`}
+                        label={`Branches to push, ${repo.repo}`}
+                        what={repo.repo}
+                        branch={repo.branch}
+                        access={set.access}
+                        push={set.push}
+                        onChange={next =>
+                          patch({ repoAccess: { ...form.repoAccess, [repo.repo]: next } })
+                        }
+                      />
+                    ) : (
+                      <p role='alert' className='text-sm text-destructive md:col-span-2'>
+                        Its access is not known, so it can&apos;t be changed here.
+                      </p>
+                    )}
+                  </div>
+                );
+              })
+            ) : (
+              <>
+                {existing.length > 0 && (
+                  <ul className='flex flex-col gap-1 text-xs text-muted-foreground'>
+                    {existing.map(repo => (
+                      <li key={repo.workDir} className='wrap-break-word font-mono'>
+                        {repo.url} @ {repo.branch} → {repo.workDir}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <p role='alert' className='text-sm text-destructive'>
+                  The access of these repositories could not be read, so it can&apos;t be changed
+                  here.
+                </p>
+              </>
+            )}
+            {addRepos.map((repo, index) => {
+              const refusal = gitOrgs.refusalOf(repo.url);
+              return (
+                <div
+                  // rows have no id of their own
+                  // eslint-disable-next-line react/no-array-index-key
+                  key={index}
+                  className='grid grid-cols-1 gap-3 rounded-lg border border-border bg-muted/20 p-4 md:grid-cols-2'
                 >
-                  <Plus className='size-4' />
-                  Add repository
-                </Button>
-              </Section>
-            </>
-          )}
+                  <Row wide required label='Clone address'>
+                    <Text
+                      id={`profile-edit-repo-url-${index}`}
+                      mono
+                      value={repo.url}
+                      placeholder='https://github.com/acme/docs.git'
+                      onChange={url => setRepo(index, { url })}
+                    />
+                  </Row>
+                  <Row required label='Branch'>
+                    <Text
+                      mono
+                      value={repo.branch}
+                      onChange={branch => setRepo(index, { branch })}
+                    />
+                  </Row>
+                  <Row label='Folder'>
+                    <Text
+                      mono
+                      value={repo.folder}
+                      placeholder='repository name'
+                      onChange={folder => setRepo(index, { folder })}
+                    />
+                  </Row>
+                  <AccessFields
+                    id={`profile-edit-repo-access-${index}`}
+                    pushId={`profile-edit-repo-push-${index}`}
+                    label={`Branches to push, added repository ${index + 1}`}
+                    what={`Added repository ${index + 1}`}
+                    branch={repo.branch}
+                    access={repo.access}
+                    push={repo.push}
+                    onChange={next => setRepo(index, next)}
+                  />
+                  {refusal && (
+                    <p role='alert' className='text-sm text-destructive md:col-span-2'>
+                      {refusal}
+                    </p>
+                  )}
+                  <Button
+                    variant='ghost'
+                    size='sm'
+                    className='justify-self-start'
+                    aria-label={`Remove added repository ${index + 1}`}
+                    onClick={() => patch({ addRepos: addRepos.filter((_, at) => at !== index) })}
+                    data-track-category={TRACK}
+                    data-track-name='Profile change: remove repository'
+                  >
+                    <Trash2 className='size-4' />
+                    Remove
+                  </Button>
+                </div>
+              );
+            })}
+            <Button
+              variant='outline'
+              size='sm'
+              className='self-start'
+              onClick={() => patch({ addRepos: [...addRepos, NEW_SANDBOX_REPO] })}
+              data-track-category={TRACK}
+              data-track-name='Profile change: add repository'
+            >
+              <Plus className='size-4' />
+              Add repository
+            </Button>
+            <OrgTokenFields
+              gitOrgs={gitOrgs}
+              tokens={tokens}
+              onChange={(org, value) => setTokens(current => ({ ...current, [org]: value }))}
+            />
+          </Section>
         </div>
       </div>
 
       <div className='shrink-0 border-t border-border bg-background'>
         <div className='max-w-ai-content mx-auto flex items-center gap-3 px-8 py-3'>
-          <p role='alert' className='min-w-0 flex-1 truncate text-sm text-destructive'>
-            {serverError}
-          </p>
-          {onReset && (
-            <Button
-              variant='ghost'
-              disabled={saving}
-              onClick={() => {
-                setSaving(true);
-                onReset()
-                  .then(() => {
-                    toast.success('Reset to the built-in version');
-                    onDone();
-                  })
-                  .catch((err: unknown) =>
-                    setServerError(getApiErrorMessage(err, 'Could not reset the profile')),
-                  )
-                  .finally(() => setSaving(false));
-              }}
-              data-track-category='Environments'
-              data-track-name='Reset sandbox profile to built-in'
-            >
-              <RotateCcw className='size-4' />
-              Reset to built-in
-            </Button>
-          )}
-          <Button variant='outline' onClick={onDone} disabled={saving}>
+          <div className='min-w-0 flex-1 text-sm'>
+            {problems.length > 0 && (
+              <ul role='alert' className='max-h-28 overflow-auto text-destructive'>
+                {problems.map(problem => (
+                  <li key={problem}>{problem}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <Button
+            variant='outline'
+            onClick={onDone}
+            disabled={submit.isPending}
+            data-track-category={TRACK}
+            data-track-name='Cancel profile change'
+          >
             Cancel
           </Button>
           <Button
-            onClick={() => void submit()}
-            disabled={saving || !!jsonError}
-            data-track-category='Environments'
-            data-track-name={isNew ? 'Create sandbox profile' : 'Save sandbox profile'}
+            onClick={send}
+            disabled={submit.isPending || !changed || profile.waitingRequestId !== null}
+            data-track-category={TRACK}
+            data-track-name='Send profile change for review'
           >
-            {saving ? 'Saving…' : isNew ? 'Create profile' : 'Save'}
+            {submit.isPending ? 'Sending…' : 'Send for review'}
           </Button>
         </div>
       </div>
@@ -1024,96 +1000,44 @@ function Form({
   );
 }
 
-/** Route: /ai/environments/profile/new?repoId= and /ai/environments/profile/:key/edit. */
+/**
+ * Route: /ai/admin/sandbox/profile/:key/edit (org admins). Sent or cancelled, it goes back to the
+ * Admin Panel's Sandbox tab.
+ */
 export function SandboxProfileFormPage(): ReactElement {
-  const { workspaceId, key } = useParams<{ workspaceId?: string; key?: string }>();
-  const [searchParams] = useSearchParams();
+  const { workspaceId, key = '' } = useParams<{ workspaceId?: string; key?: string }>();
   const navigate = useNavigate();
-  const repoId = searchParams.get('repoId');
-  const returnTo = searchParams.get('returnTo');
-  const save = useSaveSandboxProfile();
-  const reset = useResetSandboxProfile();
-  const {
-    data: profileList,
-    isPending: profilesPending,
-    error: profilesError,
-  } = useSandboxProfiles();
-  const {
-    data: repos,
-    isPending: reposPending,
-    error: reposError,
-  } = useQuery({
-    queryKey: ['sdlc-environments', null],
-    queryFn: async () =>
-      (await apiInstance.get<{ environments: SdlcEnvironmentRow[] }>('/sdlc/environments')).data
-        .environments,
-    enabled: !key,
+  const userId = useClawUserId();
+  const profile = useQuery({
+    queryKey: sandboxProfileToEditKey(key),
+    queryFn: () => getSandboxProfileToEdit(userId ?? '', key),
+    enabled: Boolean(userId && key),
+    // the form starts from the profile as it is now, and keeps what is typed while it is open
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
   });
+  const done = (): void => void navigate(adminSandboxTabUrl(workspaceId));
 
-  const done = (): void =>
-    void navigate(
-      returnTo?.startsWith('/') && !returnTo.startsWith('//')
-        ? returnTo
-        : `${workspaceId ? `/${workspaceId}` : ''}/ai/admin?tab=sandbox`,
-    );
-
-  const profile = key ? profileList?.profiles.find(candidate => candidate.key === key) : undefined;
-  const repo = repoId ? repos?.find(candidate => candidate.repoId === repoId) : undefined;
-  const missing = key ? !profilesPending && !profile?.canEdit : !reposPending && !repo;
-
-  const loadError = key ? profilesError : reposError;
-  if (loadError) {
+  if (profile.isError) {
     return (
-      <div className='p-8 text-sm text-destructive'>
-        {getApiErrorMessage(loadError, 'Could not load sandbox profiles')}
+      <div className='flex flex-col items-start gap-3 p-8 text-sm'>
+        <p role='alert' className='text-destructive'>
+          {clawErrorText(profile.error, 'Could not load this sandbox profile')}
+        </p>
+        <Button
+          variant='outline'
+          onClick={done}
+          data-track-category={TRACK}
+          data-track-name='Profile change: back'
+        >
+          Back
+        </Button>
       </div>
     );
   }
-  if (missing) {
-    return (
-      <div className='p-8 text-sm text-muted-foreground'>
-        {key
-          ? 'This sandbox profile does not exist, or you cannot edit it.'
-          : 'Repository not found.'}
-      </div>
-    );
+  if (!userId || profile.isPending) {
+    return <div className='p-8 text-sm text-muted-foreground'>Loading the profile…</div>;
   }
-  if (key && profile?.canEdit) {
-    return (
-      <Form
-        isNew={false}
-        initialKey={key}
-        initial={profile.config}
-        repoLabel={profile.config.repoUrl ?? 'no repository'}
-        onDone={done}
-        save={(_, config) => save.mutateAsync({ mode: 'update', key, config })}
-        onReset={profile.overridden ? () => reset.mutateAsync(key) : undefined}
-      />
-    );
-  }
-  if (!key && repo) {
-    const base = slugify(repo.name);
-    return (
-      <Form
-        isNew
-        initialKey={base}
-        initial={{
-          slug: `${base}-sandbox`,
-          name: `${repo.name} sandbox`,
-          description: '',
-          repoUrl: repo.url,
-          defaultBranch: 'main',
-          workDir: `/workspace/${base}`,
-          template: '',
-          steps: [],
-        }}
-        repoLabel={repo.name}
-        onDone={done}
-        save={(profileKey, config) =>
-          save.mutateAsync({ mode: 'create', repoId: repo.repoId, key: profileKey, config })
-        }
-      />
-    );
-  }
-  return <div className='m-8 h-40 animate-pulse rounded-xl bg-muted/30' />;
+  return <EditForm profile={profile.data} userId={userId} onDone={done} />;
 }

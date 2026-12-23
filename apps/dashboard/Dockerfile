@@ -44,6 +44,12 @@ COPY packages/xyne-claw-shared/src/mcp/canonical-json.ts packages/xyne-claw-shar
 COPY packages/xyne-claw-shared/src/task-command-names.ts packages/xyne-claw-shared/src/task-command-names.ts
 # Card-click run rule, imported by relative path from flowActionService.
 COPY packages/xyne-claw-shared/src/flow/card-runs.ts packages/xyne-claw-shared/src/flow/card-runs.ts
+# What an approver's passkey approves in a sandbox environment, and git org tokens' boxes, imported by relative path
+# (they use the canonical JSON above and the sandboxes' own rules for repository addresses).
+COPY packages/xyne-claw-shared/src/sandbox-env packages/xyne-claw-shared/src/sandbox-env
+COPY packages/xyne-claw-shared/src/git-scope/repos.ts packages/xyne-claw-shared/src/git-scope/repos.ts
+COPY packages/xyne-claw-shared/src/git-scope/push-branches.ts packages/xyne-claw-shared/src/git-scope/push-branches.ts
+COPY packages/xyne-claw-shared/src/tools/sandbox/repo-url.ts packages/xyne-claw-shared/src/tools/sandbox/repo-url.ts
 
 # Copy source code LAST to maximize caching
 COPY apps/dashboard apps/dashboard
@@ -79,6 +85,11 @@ ARG VITE_LEGAL_CONTACT_EMAIL=
 ENV VITE_LEGAL_CONTACT_EMAIL=${VITE_LEGAL_CONTACT_EMAIL}
 ARG VITE_PRIVACY_CONTACT_EMAIL=
 ENV VITE_PRIVACY_CONTACT_EMAIL=${VITE_PRIVACY_CONTACT_EMAIL}
+
+# The git gateway's public key for git org tokens, "<KMS key version>:<SPKI DER in base64, one line>" (not a secret).
+# Empty: no token can be typed.
+ARG VITE_GIT_ORG_TOKEN_PUBLIC_KEY=
+ENV VITE_GIT_ORG_TOKEN_PUBLIC_KEY=${VITE_GIT_ORG_TOKEN_PUBLIC_KEY}
 
 # VITE_ZERO_SERVER is deliberately NOT set here. config.ts reads it when present,
 # and baking an absolute URL made it win over the serving host — a bundle on

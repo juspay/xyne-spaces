@@ -15,7 +15,8 @@
     "./attachments": "./src/attachments/index.ts",
     "./mcp/*": "./src/mcp/*.ts",
     "./git-scope": "./src/git-scope/index.ts",
-    "./task-command-names": "./src/task-command-names.ts"
+    "./task-command-names": "./src/task-command-names.ts",
+    "./sandbox-env/*": "./src/sandbox-env/*.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

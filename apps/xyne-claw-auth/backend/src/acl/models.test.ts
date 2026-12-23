@@ -42,7 +42,6 @@ const TABLES: Record<string, { owner: string | null; org: boolean }> = {
   TwinResponseFeedback: { owner: "userId", org: false },
   DigitalTwinPipelineEvent: { owner: "userId", org: false },
   SurfaceCall: { owner: "userId", org: true },
-  SandboxRepoConfig: { owner: null, org: true },
   AgentRequest: { owner: null, org: true },
   CustomConnector: { owner: null, org: true },
   LoopCommandVersion: { owner: null, org: true },
@@ -71,6 +70,7 @@ const TABLES: Record<string, { owner: string | null; org: boolean }> = {
   SharedProviderCredential: { owner: null, org: true },
   Skill: { owner: null, org: true },
   SubagentDefinition: { owner: null, org: true },
+  SandboxRepoConfigRequest: { owner: null, org: true },
 };
 
 const SERVICE_RIGHTS = [
@@ -88,7 +88,6 @@ const SERVICE_RIGHTS = [
   "LocalHarnessRun: scheduler read",
   "MemoryRecallHit: scheduler read",
   "PendingBatchReview: scheduler write",
-  "SandboxRepoConfig: xyne-spaces read",
   "ScheduledJob: scheduler read",
   "SharedProviderCredential: xyne-claw-data-plane write",
   "Skill: xyne-spaces write",

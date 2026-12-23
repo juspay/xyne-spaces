@@ -1,0 +1,94 @@
+{
+  "_about": "An EXAMPLE of a filled-in platform.json. Every name and address here is made up (documentation ranges). The real file belongs to the private deploy repo, which overlays the public one; README.md says what each value is. The `lists` part is copied from platform.json.",
+  "lists": {
+    "images": {
+      "golden": {
+        "label": "Workspace (Nix, Node)"
+      }
+    },
+    "diskSizes": [
+      "60Gi"
+    ],
+    "resourceSizes": {
+      "standard": {
+        "label": "Standard (sandbox up to 4 CPU, 16 GB)",
+        "sandbox": {
+          "requests": {
+            "cpu": "2",
+            "memory": "16Gi",
+            "ephemeral-storage": "4Gi"
+          },
+          "limits": {
+            "cpu": "4",
+            "memory": "16Gi",
+            "ephemeral-storage": "20Gi"
+          }
+        },
+        "builder": {
+          "requests": {
+            "cpu": "6",
+            "memory": "32Gi",
+            "ephemeral-storage": "4Gi"
+          },
+          "limits": {
+            "cpu": "12",
+            "memory": "32Gi",
+            "ephemeral-storage": "40Gi"
+          }
+        }
+      }
+    },
+    "warmCount": {
+      "min": 0,
+      "max": 2
+    },
+    "placeholderWords": [
+      "name:",
+      "project_id"
+    ]
+  },
+  "cluster": {
+    "namespace": "sandboxes",
+    "storageClass": "fast-disk",
+    "snapshotClass": "disk-snapshots",
+    "runtimeClass": "sandbox-vm",
+    "scheduling": {
+      "nodeSelector": {
+        "example.com/pool": "{name:sandbox_pool}"
+      },
+      "tolerations": [
+        {
+          "key": "workload",
+          "value": "sandboxes",
+          "effect": "NoSchedule"
+        }
+      ]
+    },
+    "egressLabel": "example.com/egress",
+    "reservedNames": [
+      "legacy-app"
+    ],
+    "deployFolder": "stacks/example/k8s",
+    "images": {
+      "golden": "registry.example.net/{project_id}/{name:image_golden}"
+    },
+    "buildTimeoutSeconds": 7200,
+    "gatewayGitHosts": [
+      "github.com"
+    ],
+    "gatewayOrgsSetUpByHand": [],
+    "gitGatewayCa": {
+      "configMap": "git-gateway-ca",
+      "key": "ca.crt"
+    },
+    "services": {
+      "gitGateway": {
+        "address": "{name:git_gateway}",
+        "port": 443
+      },
+      "proxy": {
+        "address": "192.0.2.12"
+      }
+    }
+  }
+}

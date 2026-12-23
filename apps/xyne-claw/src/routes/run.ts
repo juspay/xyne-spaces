@@ -189,9 +189,13 @@ import {
   // scope; this shared util is the single-source scheduled/automation check.
   isReadOnlyJob as isScheduledOrAutomationRun,
   type SetupStep,
+  type RepoSetupConfig,
   cleanRepoAddress,
-  pushBranchesNote,
-  branchPrefix,
+  PUSH_BRANCHES_NOTE,
+  BUILT_IN_NO_PUSH_NOTE,
+  DEFAULT_REPO_CONFIGS,
+  builtInProfile,
+  isNoRepoBuiltIn,
 } from "xyne-claw-shared";
 import { SERVER, LITELLM, litellmEndpoint, isAllowedCallbackUrl } from "../config.js";
 import { judgeChainContinuation, type ChainJudgeToolInvocation } from "../chain-judge.js";
@@ -406,6 +410,67 @@ function expandCustomSelection(custom: string[] | undefined): Set<string> {
     selected.add("publish-app");
   }
   return selected;
+}
+
+/** A built-in profile (its key in REPO_CONFIGS): the vault signs its repos fetch only, so its sandbox never pushes. */
+function isBuiltInSandboxProfile(profileKey: string | undefined): boolean {
+  return !!profileKey && Object.hasOwn(DEFAULT_REPO_CONFIGS, profileKey);
+}
+
+/** The sandbox primer's git line. `profileKey` is the profile the sandbox tools use (meta.sandboxRepo). */
+export function sandboxGitPrimerLine(profileKey: string | undefined): string {
+  if (isBuiltInSandboxProfile(profileKey)) {
+    return "- Git (any host): this agent's sandbox profile is a built-in one. Its sandbox holds no git login: git goes through the git gateway, which lets it fetch the repositories on its list and refuses every push. You can still make and commit changes in the sandbox: show the user the diff (e.g. `git diff <default branch>...HEAD`) and say it was not pushed. Do NOT push, and do NOT open a PR.";
+  }
+  if (!profileKey) {
+    // no profile: a sandbox with no repository list, or the shared read-only one, which only fetches
+    return "- Git (any host): this agent has no sandbox profile, so nothing can be pushed from a sandbox it uses: a sandbox with no profile has no list of repositories, and the shared read-only sandbox only fetches. You can still make and commit changes in a sandbox: show the user the diff (e.g. `git diff <default branch>...HEAD`) and say it was not pushed. Do NOT push, and do NOT open a PR.";
+  }
+  return "- Opening PRs (any git host): make + commit your changes in the sandbox and `git push` the branch from there (the sandbox holds no git login: git goes through the git gateway, which adds the login for the repositories on this sandbox's list and refuses any other repository). Cut your branch as `claw/<short-name>`, unless `sandbox-repo-setup`'s answer (`push`) names other branches for the repository: then use one of those. The gateway refuses a push to any other branch (never main, master or a release* branch), to any tag, and to a repository this sandbox can only read (fetch only); that answer names the repositories that are fetch only, and when it says nothing can be pushed, show the user the diff and open no PR. Don't retry a refused push under the same name. There is NO `gh`/`glab`/host CLI — do NOT try `gh pr create`. The push only creates the branch; to OPEN the PR, hand it to the subagent that MATCHES the repo's host: for a **GitHub** repo use the **github** subagent's `create_pull_request` (`head`=<your branch>, `base`=<default branch>); for a **Bitbucket** repo use the **bitbucket** subagent's `create_pull_request` (`workspace`=<project key, e.g. XYNE>, `repository`=<repo slug>, `source_branch`=<your branch>, `destination_branch`=<default branch>). Do NOT use the github subagent for a Bitbucket repo (or vice-versa) — it hits the wrong API and fails. Only fall back to giving the user a compare URL if `create_pull_request` actually returns an error — and report that real error.";
+}
+
+/**
+ * Added to PUSH_BRANCHES_NOTE in the pinned-repo note: which repositories are fetch only, and the branches an
+ * environment's admins named for one (they replace claw/*), are known once the sandbox is made.
+ */
+const FETCH_ONLY_IN_ANSWER =
+  "`sandbox-repo-setup`'s answer (`push`) names the repositories of this sandbox that are fetch only, and the branches of a repository whose admins named some: those replace claw/<short-name> there.";
+
+/** What the pinned-repo note says about pushing: nothing may be pushed from a built-in profile's sandbox. */
+export function pinnedRepoPushNote(profileKey: string): string {
+  return isBuiltInSandboxProfile(profileKey) ? BUILT_IN_NO_PUSH_NOTE : `${PUSH_BRANCHES_NOTE} ${FETCH_ONLY_IN_ANSWER}`;
+}
+
+/**
+ * The primer's line for the agent's pinned profile. A built-in's repo, branch, folder, setup steps and ports come from
+ * the runtime's own code copy. An environment's are what the vault keeps for it, which the runtime gets only when the
+ * sandbox is made: the line names none of claw-auth's copy and says that sandbox-repo-setup's answer gives them.
+ */
+export function pinnedRepoPrimerLine(name: string, profile: RepoSetupConfig): string {
+  const own = builtInProfile(name);
+  if (isNoRepoBuiltIn(name)) {
+    // No-repo profile (e.g. "Browser (no repo)") — no clone, no dev
+    // servers. The sandbox is a browser-only environment.
+    return `- Pinned sandbox: **${name}** — a browser-only sandbox (headless chromium + CDP + noVNC), NO repository and NO dev servers. Use the \`sandbox-pw-*\` tools for web automation; do not expect a repo at \`${own!.workDir}\`.`;
+  }
+  if (!own) {
+    return `- Pinned repo: **${name}** — a sandbox environment of this workspace (${profile.name}). Its repository, default branch, folder in the VM, setup steps and ports are the ones the vault keeps for it: call \`sandbox-repo-setup\` first; it runs the setup steps, and its answer gives \`workDir\`, \`defaultBranch\` and \`ports\`. Use those, never a guessed path. ${pinnedRepoPushNote(name)}`;
+  }
+  const installPkgs = own.steps
+    .filter((s: SetupStep): s is { type: "install"; packages: string[]; cmd?: string } => s.type === "install")
+    .flatMap((s) => s.packages);
+  const setupLines: string[] = [];
+  if (installPkgs.length > 0) setupLines.push(`  - npm install in: ${installPkgs.map((p) => `\`${p}/\``).join(", ")}`);
+  if (own.steps.some((s: SetupStep) => s.type === "services")) setupLines.push(`  - docker compose services up (\`npm run services\`)`);
+  return (
+    `- Pinned repo: **${name}** — repo \`${cleanRepoAddress(own.repoUrl!)}\`, default branch \`${own.defaultBranch}\`, workdir in VM \`${own.workDir}\`. ${pinnedRepoPushNote(name)}` +
+    (setupLines.length > 0 ? `\n  \`sandbox-repo-setup\` auto-runs:\n${setupLines.join("\n")}` : "") +
+    (own.ports
+      ? `\n  Ports: ${Object.entries(own.ports)
+          .map(([k, v]) => `${k}=${v}`)
+          .join(", ")}`
+      : "")
+  );
 }
 
 export function describeActiveRuns(): Array<{ sessionId: string; agentSlug: string; userId: string; ageS: number }> {
@@ -1876,6 +1941,8 @@ async function processBoundTask(
     if (eventType) meta["eventType"] = eventType;
     // Set by claw-auth start-run: scopes the sandbox profiles this run can use.
     if (typeof agentConfig?.["workspaceId"] === "string") meta["workspaceId"] = agentConfig["workspaceId"];
+    // Set by claw-auth start-run too: the agent's Claw org, whose shared read-only sandbox this run may use.
+    if (typeof agentConfig?.["orgId"] === "string") meta["orgId"] = agentConfig["orgId"];
     // Surface the originating scheduled-job row id so the scheduledJobControl
     // tool can resolve jobId:"current" (worker forwards it in the run body).
     if (scheduledJobId) meta["scheduledJobId"] = scheduledJobId;
@@ -3204,10 +3271,8 @@ async function processBoundTask(
         "sandbox-run", "sandbox-run-detached", "sandbox-write-file",
         "sandbox-create", "sandbox-destroy", "write",
       ]);
-      const pinnedProfile = meta["sandboxRepo"]
-        ? (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[meta["sandboxRepo"]]
-        : undefined;
-      if (!forceReadOnlySandbox && pinnedProfile && !pinnedProfile.repoUrl) {
+      // a pinned profile with no repo: only a built-in whose code copy has none, never what claw-auth says of an environment
+      if (!forceReadOnlySandbox && isNoRepoBuiltIn(meta["sandboxRepo"])) {
         RO_DISABLED.delete("sandbox-create");
         RO_DISABLED.delete("sandbox-destroy");
         RO_DISABLED.delete("sandbox-run");
@@ -3656,7 +3721,7 @@ async function processBoundTask(
         "- To send a file BACK to the user, you MUST call `sandbox-deliver-files` with the path(s). Returning file contents as text in your reply is NOT delivery — Spaces won't render it as an attachment.",
         "- Reuse a single sandbox session across many commands when possible. Avoid one-shot `sandbox-run` calls if you need to keep state.",
         "- For URLs of the form `http://localhost:<port>` (dashboard :5173, backend :3001) use `sandbox-pw-*` tools, NOT `sandbox-run` with inline Playwright. The browser inside the sandbox can reach those addresses.",
-        "- Opening PRs (any git host): make + commit your changes in the sandbox and `git push` the branch from there (the sandbox holds no git login: git goes through the git gateway, which adds the login for the repositories on this sandbox's list and refuses any other repository). Cut your branch as `" + branchPrefix(conversationId || sessionId) + "<short-name>` (its tag is this conversation's own): the gateway refuses a push to any other branch, and to any tag, unless the pinned repo below names other branches; don't retry a refused push under the same name. There is NO `gh`/`glab`/host CLI — do NOT try `gh pr create`. The push only creates the branch; to OPEN the PR, hand it to the subagent that MATCHES the repo's host: for a **GitHub** repo use the **github** subagent's `create_pull_request` (`head`=<your branch>, `base`=<default branch>); for a **Bitbucket** repo use the **bitbucket** subagent's `create_pull_request` (`workspace`=<project key, e.g. XYNE>, `repository`=<repo slug>, `source_branch`=<your branch>, `destination_branch`=<default branch>). Do NOT use the github subagent for a Bitbucket repo (or vice-versa) — it hits the wrong API and fails. Only fall back to giving the user a compare URL if `create_pull_request` actually returns an error — and report that real error.",
+        sandboxGitPrimerLine(meta["sandboxRepo"]?.trim()),
         "- NEVER claim a branch was pushed or a PR was opened from memory. Verify first: a push is only real if `git ls-remote --heads origin <branch>` shows the ref (or `git push` printed the upstream-tracking/'new branch' line). State exactly what the command returned — do not narrate a success or a failure you did not observe.",
       ];
       // Surface an active session for this conversation so the agent reuses
@@ -3694,45 +3759,7 @@ async function processBoundTask(
         ? // Same scope as the sandbox tools: built-ins plus this run's workspace.
           (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[pinnedRepoName]
         : undefined;
-      if (pinnedRepoName && pinnedRepo) {
-        const installPkgs = pinnedRepo.steps
-          .filter(
-            (
-              s: SetupStep,
-            ): s is { type: "install"; packages: string[]; cmd?: string } =>
-              s.type === "install",
-          )
-          .flatMap((s) => s.packages);
-        const setupLines: string[] = [];
-        if (installPkgs.length > 0)
-          setupLines.push(
-            `  - npm install in: ${installPkgs.map((p) => `\`${p}/\``).join(", ")}`,
-          );
-        if (pinnedRepo.steps.some((s: SetupStep) => s.type === "services")) {
-          setupLines.push(
-            `  - docker compose services up (\`npm run services\`)`,
-          );
-        }
-        if (!pinnedRepo.repoUrl) {
-          // No-repo profile (e.g. "Browser (no repo)") — no clone, no dev
-          // servers. The sandbox is a browser-only environment.
-          sandboxLines.push(
-            `- Pinned sandbox: **${pinnedRepoName}** — a browser-only sandbox (headless chromium + CDP + noVNC), NO repository and NO dev servers. Use the \`sandbox-pw-*\` tools for web automation; do not expect a repo at \`${pinnedRepo.workDir}\`.`,
-          );
-        } else {
-          sandboxLines.push(
-            `- Pinned repo: **${pinnedRepoName}** — repo \`${cleanRepoAddress(pinnedRepo.repoUrl)}\`, default branch \`${pinnedRepo.defaultBranch}\`, workdir in VM \`${pinnedRepo.workDir}\`. ${pushBranchesNote(pinnedRepo, branchPrefix(conversationId || sessionId))}` +
-              (setupLines.length > 0
-                ? `\n  \`sandbox-repo-setup\` auto-runs:\n${setupLines.join("\n")}`
-                : "") +
-              (pinnedRepo.ports
-                ? `\n  Ports: ${Object.entries(pinnedRepo.ports)
-                    .map(([k, v]) => `${k}=${v}`)
-                    .join(", ")}`
-                : ""),
-          );
-        }
-      }
+      if (pinnedRepoName && pinnedRepo) sandboxLines.push(pinnedRepoPrimerLine(pinnedRepoName, pinnedRepo));
       const sandboxPrimer = sandboxLines.join("\n");
       fullContext = fullContext
         ? `${fullContext}\n\n${sandboxPrimer}`

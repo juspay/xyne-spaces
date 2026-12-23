@@ -284,7 +284,7 @@ model Organization {
   subagentDefinitions SubagentDefinition[]
   surfaceTenantLinks  SurfaceTenantLink[]
   customConnectors    CustomConnector[]
-  sandboxRepoConfigs  SandboxRepoConfig[]
+  sandboxRequests     SandboxRepoConfigRequest[]
 
   @@map("organizations")
 }
@@ -1913,6 +1913,15 @@ enum AgentAuditEvent {
   LLM_PRICE_CREATED
   LLM_PRICE_UPDATED
   LLM_PRICE_DELETED
+  // Sandbox environments: a request asked for, approved or rejected, a git org's token replaced or copied for the git
+  // gateway, and an approved change of an existing profile.
+  // Added by migration 20261217120000_sandbox_environment_audit_events (ALTER TYPE ADD VALUE).
+  SANDBOX_ENVIRONMENT_REQUESTED
+  SANDBOX_ENVIRONMENT_APPROVED
+  SANDBOX_ENVIRONMENT_REJECTED
+  SANDBOX_ORG_TOKEN_REPLACED
+  SANDBOX_ORG_TOKEN_COPIED
+  SANDBOX_PROFILE_EDITED
 }
 
 model AgentAuditLog {
@@ -2881,27 +2890,6 @@ model GatewayServiceRequest {
   @@map("gateway_service_requests")
 }
 
-// One org's sandbox profile: its override of a built-in (key of a built-in, no workspace) or a workspace's own.
-model SandboxRepoConfig {
-  id              String        @id @default(cuid())
-  orgId           String
-  organization    Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  key             String
-  config          Json
-  enabled         Boolean       @default(true)
-  // Spaces workspace that owns it. Null: shows nowhere until assigned, unless the key overrides a built-in.
-  workspaceId     String?
-  createdByUserId String?
-  updatedByUserId String?
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
-
-  @@unique([orgId, key])
-  @@index([orgId])
-  @@index([workspaceId])
-  @@map("sandbox_repo_configs")
-}
-
 /// Xyne Colleague's prompts (one row, id "default"), edited by claw admins. A null prompt means the worker's built-in one.
 // workspace-check:ignore — intentionally global: one platform-wide row for the Xyne Colleague worker, edited only by CLAW_ADMIN; holds prompt text, no tenant data.
 model XyneColleagueConfig {
@@ -2913,6 +2901,34 @@ model XyneColleagueConfig {
   updatedAt       DateTime @updatedAt
 
   @@map("xyne_colleague_configs")
+}
+
+// A request for a sandbox environment, for a change of an existing profile, or for a git org's new token, waiting for
+// another admin of the same org: no other org sees it. The approval reads the settings from here by id, never from the
+// browser. The vault keeps what was approved (the profile, the files); the row here is deleted when it is approved or
+// rejected.
+model SandboxRepoConfigRequest {
+  id                String       @id @default(uuid())
+  orgId             String       @map("org_id")
+  organization      Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  // The environment's name: the key of its profile in the vault.
+  key               String
+  workspaceId       String    @map("workspace_id")
+  fields            Json
+  status            String    @default("pending") // pending | approved | rejected
+  requestedByUserId String    @map("requested_by_user_id")
+  reviewedByUserId  String?   @map("reviewed_by_user_id")
+  reviewedAt        DateTime? @map("reviewed_at")
+  reviewNote        String?   @map("review_note")
+  files             Json?
+  filesFingerprint  String?   @map("files_fingerprint")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  @@index([orgId, status])
+  @@index([key])
+  @@index([requestedByUserId])
+  @@map("sandbox_repo_config_requests")
 }
 
 model EntityTypeDefinition {
