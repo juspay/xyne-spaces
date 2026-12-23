@@ -1,11 +1,9 @@
 import type { Server } from 'node:http';
 import { createDefaultConfig } from '@xyne/vespa-ts';
 import {
-  buildDocument,
   serveOrchestrator,
   type BuildDeps,
   type BuildItem,
-  type DocFields,
   type IndexItem,
   type IndexItemResult,
   type WriteItem,
@@ -14,11 +12,11 @@ import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import VespaClient from '@/vespa/src/client/vespaClient';
 import { CRUDService } from '@/vespa/src/services/crudService';
-import { VESPA_SCHEMAS, type InsertDocument, type VespaSchema } from '@/vespa/src/types';
+import { VESPA_SCHEMAS, type VespaSchema } from '@/vespa/src/types';
 import vespaSettings, { CLUSTER, NAMESPACE } from '@/vespa/vespaConfig';
-import { indexesBehindEncryption, sealForVespaGateway } from '@/services/encryption/transformForRecipient';
+import { indexesBehindEncryption } from '@/services/encryption/transformForRecipient';
+import { buildIndexItemInWorkspace, writeIndexItemInWorkspace } from '@/bypassAcl/indexingOrchestratorServices';
 import { documentBuildDeps } from './documentBuild';
-import { decodeRow } from './wireRow';
 
 /**
  * The orchestrator, in the indexing network (src/orchestrator.ts): the one way into Vespa. The
@@ -54,16 +52,7 @@ async function writeItem(crud: CRUDService, item: WriteItem): Promise<IndexItemR
       await crud.delete(item.docId, schema);
       return { ok: true };
     }
-    const fields = await sealForVespaGateway(item.fields ?? {}, { workspaceId: item.workspaceId });
-    let result;
-    if (item.op === 'put') {
-      const document = { ...fields, docId: item.docId } as unknown as InsertDocument;
-      [result] = await crud.insert([document], schema, { workspaceId: item.workspaceId });
-    } else {
-      const update = { docId: item.docId, fields, workspaceId: item.workspaceId };
-      const options = item.create ? { create: true } : undefined;
-      [result] = await crud.update([update], schema, options);
-    }
+    const result = await writeIndexItemInWorkspace(crud, item, schema);
     if (!result?.success) {
       return { ok: false, error: (result?.error ?? 'not written').slice(0, ERROR_CHARS) };
     }
@@ -76,8 +65,7 @@ async function writeItem(crud: CRUDService, item: WriteItem): Promise<IndexItemR
 /** Builds a fetched row into its document and writes it, as the worker would in one network. */
 async function buildItem(deps: BuildDeps, item: BuildItem): Promise<IndexItemResult> {
   try {
-    const row = decodeRow(item.row) as DocFields;
-    await buildDocument(item.job, row, deps);
+    await buildIndexItemInWorkspace(item, deps);
     return { ok: true };
   } catch (error) {
     return { ok: false, error: errorText(error) };

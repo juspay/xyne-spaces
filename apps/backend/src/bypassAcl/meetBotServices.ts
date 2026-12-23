@@ -5,6 +5,8 @@ import type { DbCall } from '@/database/db';
 import { currentWorkspaceScope, type WorkspaceScope } from '@/database/tenant/context';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service';
 import { inWorkspace } from './base';
+import { pinCallEncryptionKeyVersion } from './callServices';
+import { callEncryptionService } from '@/services/callEncryptionService';
 import { forEachWorkspace } from './tenantUtils';
 
 /**
@@ -218,6 +220,12 @@ export async function mirrorMeetBotOnLinkCalls(
       }
     },
   );
+}
+
+/** The session's call key for the bot, fetched in the carrier's workspace (its encryption call is made in that scope). */
+export function meetBotCallCredentials(carrier: DbCall, transitKeyVersion: number | undefined) {
+  return inWorkspace(['Call'], "meet bot: the session's call key, in the carrier's workspace", botScope(carrier.workspaceId), async () =>
+    await callEncryptionService.credentialsForMeetBot(carrier, pinCallEncryptionKeyVersion, transitKeyVersion));
 }
 
 /** A carrier Call by its external id (the LiveKit room and the bot's session id), in its workspace. */

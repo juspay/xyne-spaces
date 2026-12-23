@@ -1,7 +1,8 @@
 import type { RequestHandler } from 'express';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
-import { inWorkspace, inWorkspaceRoute, type TableName } from './base';
+import { asService, inWorkspace, inWorkspaceRoute, type TableName } from './base';
+import { resolveWorkspaceIdFromModel } from './tenantUtils';
 
 // Scopes used by the request pipeline itself (framework/api.ts, middleware/auth.ts and the app-token
 // authenticator). Kept apart from appCoreServices.ts, which imports controllers: those import
@@ -49,6 +50,23 @@ export function findOrgMemberForAppTokenData(scope: TokenWorkspaceScope, orgMemb
  */
 export function typedRouteWorkspaceScope(contractKey: string): RequestHandler {
   return inWorkspaceRoute(`typed route ${contractKey} declared workspaceScoped`);
+}
+
+/**
+ * A `guest` route's later steps (transform-request, the handler, the answer step) in its call's
+ * workspace: a guest has no user, so this is the scope its encryption calls are made in. The call is
+ * the one the path's `:externalId` names, as the lobby's access check reads it. Every guest route is
+ * a call lobby route.
+ */
+export function typedRouteGuestCallWorkspace(contractKey: string): RequestHandler {
+  return (req, _res, next) => {
+    void (async () => {
+      const externalId = typeof req.params.externalId === 'string' ? req.params.externalId : undefined;
+      const workspaceId = externalId ? await resolveWorkspaceIdFromModel(db, 'call', { externalId }).catch(() => null) : null;
+      if (!workspaceId) return next();
+      await asService(['Call'], `typed guest route ${contractKey}: in the call's workspace`, 'call-lobby', workspaceId, async () => next());
+    })().catch(next);
+  };
 }
 
 // ─── middleware/auth.ts ────────────────────────────────────────────────────────

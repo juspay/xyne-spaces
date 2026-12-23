@@ -1,4 +1,7 @@
 import { inWorkspace } from './base';
+import type { TransitCaller } from '@/services/encryption/types';
+import { transformPayloadForClient } from '@/services/encryption/transformForRecipient';
+import { previewForWorkspaceLogin } from '@/services/encryption/unreadableBuilder';
 import { repositories } from '@/database/repositories';
 import { activityTrackingService, type ActivityEventPayload } from '@/services/activityTrackingService';
 
@@ -37,4 +40,19 @@ export function isChannelParticipantForSocketData(scope: SocketScope, channelId:
 export function saveSocketActivityEventData(scope: SocketScope, event: ActivityEventPayload) {
   return inWorkspace(['UserActivityEvent'], 'websocket activity event: saved for the socket user in their workspace', scope, async () =>
     await activityTrackingService.saveActivityEvent(event));
+}
+
+/**
+ * Redis-driven pushes run outside any context: a push's encryption calls are made in the workspace
+ * of the socket it goes to. A payload's storage ciphertext, re-encrypted for one recipient socket.
+ */
+export function transformPushForSocket<T>(scope: SocketScope, data: T, caller: TransitCaller) {
+  return inWorkspace([], 'websocket push: per-recipient transform in the socket workspace', scope, async () =>
+    await transformPayloadForClient(data, caller, scope.workspaceId));
+}
+
+/** A notification's preview for one socket's workspace login, in that workspace. */
+export function notificationPreviewForSocket(scope: SocketScope, ...args: Parameters<typeof previewForWorkspaceLogin>) {
+  return inWorkspace([], 'websocket push: notification preview in the socket workspace', scope, async () =>
+    await previewForWorkspaceLogin(...args));
 }
