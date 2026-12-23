@@ -158,8 +158,12 @@ class VespaQueue {
 					: 5;
 			// browser blob writes land every ~5 s; one delayed feed per canvas per minute reads the latest row.
 			const canvasFeed = jobType === 'feed' && vespaJob.app === SubApp.CANVAS && !vespaJob.nameOnly;
+			// A change of access alone (fields: ['permissions']) is small and must not wait behind queued feeds: search
+			// reads the document's access list, so until the job runs it still shows the old one.
+			const isPermissionsUpdate =
+				jobType === 'update' && vespaJob.fields?.length === 1 && vespaJob.fields[0] === 'permissions';
 			const jobOpts = {
-				priority: jobType === 'delete' ? 1 : feedPriority,
+				priority: jobType === 'delete' || isPermissionsUpdate ? 1 : feedPriority,
 				...(canvasFeed ? { jobId: `canvas-feed:${docId}:${Math.floor(Date.now() / 60_000)}`, delay: 60_000 } : {}),
 			};
 			if (isKbFeed) {
