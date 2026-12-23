@@ -46,7 +46,7 @@ class Config:
     google_stt_realtime_language: str  # Live call (LiveKit) realtime transcription languages
     google_stt_voice_input_language: str  # Voice-input dictation languages
     google_stt_batch_language: str  # Recording BatchRecognize languages (Chirp 3 batch uses first 2)
-    google_stt_location: str  # Region for Google STT (chirp models require e.g. us-central1, not global)
+    google_stt_location: str  # Multi-region for Google STT: "us" or "eu" (chirp_3 is not in "global" or single regions like us-central1)
     google_stt_stream_location: str  # Region for streaming STT — chirp_2 is not in the "us" multi-region
     
     # Deepgram STT Configuration
