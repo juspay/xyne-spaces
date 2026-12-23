@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { exportSPKI, generateKeyPair, SignJWT, type CryptoKey } from "jose";
 
-const state = vi.hoisted(() => ({ keys: {} as Record<string, string>, planeKeys: {} as Record<string, string>, kept: new Map<string, string>(), calls: 0, redis: "up" as "up" | "down" | "stuck" }));
+const state = vi.hoisted(() => ({ keys: {} as Record<string, string>, planeKeys: {} as Record<string, string>, kept: new Map<string, Record<string, string>>(), calls: 0, redis: "up" as "up" | "down" | "stuck" }));
 vi.mock("../config.js", () => ({ CONFIG: { get spacesDelegationPublicKeys() { return state.keys; }, get clawDataPlanePublicKeys() { return state.planeKeys; } } }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../redis.js", () => {
@@ -12,11 +12,12 @@ vi.mock("../redis.js", () => {
     return run();
   };
   const redis = {
-    mget: (...keys: string[]) => answer(() => keys.map((key) => state.kept.get(key) ?? null)),
+    hgetall: (key: string) => answer(() => state.kept.get(key) ?? {}),
     // KEEP_LUA of bot-notes.ts, by what it does.
-    eval: (_script: string, _keys: number, key: string, exp: string, note: string) => answer(() => {
-      if (Number(state.kept.get(key)?.split("|")[0] ?? 0) >= Number(exp)) return 0;
-      state.kept.set(key, `${exp}|${note}`);
+    eval: (_script: string, _keys: number, key: string, field: string, exp: string, note: string) => answer(() => {
+      const kept = state.kept.get(key) ?? {};
+      if (Number(kept[field]?.split("|")[0] ?? 0) >= Number(exp)) return 0;
+      state.kept.set(key, { ...kept, [field]: `${exp}|${note}` });
       return 1;
     }),
   };
@@ -97,9 +98,9 @@ describe("bot notes", () => {
     const plane = await generateKeyPair("ES256", { extractable: true });
     state.planeKeys = { "data-plane-1": await exportSPKI(plane.publicKey) };
     const now = Math.floor(Date.now() / 1000);
-    const ticket = (key: CryptoKey, kid: string, iss = "xyne-claw-data-plane") =>
-      new SignJWT({ ws: "ws1", om: "om-1", job: "job-1" }).setProtectedHeader({ alg: "ES256", kid, typ: "claw-job-ticket+jwt" })
-        .setIssuer(iss).setAudience("xyne-spaces-api").setIssuedAt(now).setExpirationTime(now + 86_400).sign(key);
+    const ticket = (key: CryptoKey, kid: string, iss = "xyne-claw-data-plane", om = "om-1", seconds = 80_000) =>
+      new SignJWT({ ws: "ws1", om, job: "job-1" }).setProtectedHeader({ alg: "ES256", kid, typ: "claw-job-ticket+jwt" })
+        .setIssuer(iss).setAudience("xyne-spaces-api").setIssuedAt(now).setExpirationTime(now + seconds).sign(key);
     const good = await ticket(plane.privateKey, "data-plane-1");
     for (const bad of [await ticket(spacesKey, "spaces-1", "xyne-spaces"), await ticket(otherKey, "data-plane-1")]) expect(await keepBotNote(bad)).toBe(false);
     expect(await keepBotNote(good)).toBe(true);
@@ -108,6 +109,10 @@ describe("bot notes", () => {
     const n = await note();
     await keepBotNote(n);
     expect(await sent("ws1", 2)).toEqual([n, good, undefined]);
+    // Another approver's newer ticket is tried first and doesn't replace this one.
+    const other = await ticket(plane.privateKey, "data-plane-1", undefined, "om-2", 86_400);
+    await keepBotNote(other);
+    expect(await sent("ws1", 3)).toEqual([n, other, good, undefined]);
   });
 
   it("a note about to end counts as none", async () => {

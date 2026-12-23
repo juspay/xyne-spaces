@@ -261,6 +261,9 @@ const transitRunKey = (runId: string) => `claw-dp:transit:${runId}`;
 /** A transit run's browser side, by run id: its user and the run key wrapped for their browser. */
 const TransitRunRecord = z.object({ userId: z.string(), streamKeys: z.array(z.unknown()) });
 
+/** Longer than bot-notes.ts leaves a Redis that didn't answer alone. */
+const JOB_TICKET_RETRY_MS = 15_000;
+
 const StartReply = z.object({
   runId: z.string().min(1),
   task: SealedText,
@@ -600,7 +603,8 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
     START_TIMEOUT_MS,
   );
   // Kept before the run can answer: its reply asks Spaces for the bot's token.
-  if (jobTicket) await keepBotNote(jobTicket);
+  // It is given only once: when Redis isn't answering, one more try after bot-notes' pause.
+  if (jobTicket && !(await keepBotNote(jobTicket))) setTimeout(() => void keepBotNote(jobTicket), JOB_TICKET_RETRY_MS).unref();
   if (transit) {
     // The browser fetches the wrapped run key by run id (GET …/chat/stream-keys/:runId).
     if (!streamKeys?.length) throw new DataPlaneError(502, "data plane: no stream keys for a transit run");
