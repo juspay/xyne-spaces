@@ -404,6 +404,7 @@ class MultiUserTranscriber:
         stt_model: str = "azure",
         google_voice_credentials_json: Optional[str] = None,
         google_stt_model: str = "chirp_3",
+        google_stt_location: str = "us",
         google_stt_language: str = "en-US",
         # Deepgram STT Configuration
         deepgram_api_key: Optional[str] = None,
@@ -436,6 +437,7 @@ class MultiUserTranscriber:
             stt_model: STT provider to use ('google', 'azure', or 'deepgram', default: 'google')
             google_voice_credentials_json: Google service account key JSON. Optional: without it, Google STT uses Application Default Credentials (Workload Identity on GKE)
             google_stt_model: Google STT model name (e.g., long, latest_long, short)
+            google_stt_location: Google STT multi-region ("us" or "eu"); decides the endpoint and where audio is processed
             google_stt_language: Language code (e.g., en-US)
             deepgram_api_key: Deepgram API key
             deepgram_model: Deepgram model name (e.g., nova-3, flux-general-en)
@@ -458,6 +460,7 @@ class MultiUserTranscriber:
         self._stt_model = stt_model.lower()
         self._google_voice_credentials_json = google_voice_credentials_json
         self._google_stt_model = google_stt_model
+        self._google_stt_location = (google_stt_location or "us").strip()
         self._google_stt_language = google_stt_language
         
         self._deepgram_api_key = deepgram_api_key
@@ -577,7 +580,7 @@ class MultiUserTranscriber:
             model=self._google_stt_model,
             languages=language_codes,
             credentials_info=google_key if google_key is not None else NOT_GIVEN,
-            location="us",
+            location=self._google_stt_location,
             detect_language=multi_language,
             enable_word_confidence=False,
             min_confidence_threshold=0.5,
@@ -684,7 +687,7 @@ class MultiUserTranscriber:
                     
             # Use Google STT
             elif selected_model == "google" and google_stt_available(self._google_voice_credentials_json):
-                logger.info("[STT] Using Google Cloud Speech-to-Text")
+                logger.info(f"[STT] Using Google Cloud Speech-to-Text | location={self._google_stt_location}")
                 inner_stt = self._create_google_stt_instance()
                 resilient_stt = ResilientSTT(inner_stt=inner_stt, max_retries=3, base_delay=1.0)
                 
