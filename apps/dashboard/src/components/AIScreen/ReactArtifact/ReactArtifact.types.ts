@@ -4,6 +4,7 @@ import type {
   ReactArtifactManifest,
 } from '../../Chat/XyneAISidebar/utils/XyneAITypes';
 import type { ArtifactDataRequirement } from './artifactData.constants';
+import type { ActionGateRef } from './artifactActionGate';
 
 /** Full project as emitted by the `create-react-artifact` tool, stored as the
  *  attachment's bytes. Mirrors ReactArtifactPayload in xyne-claw-shared. */
@@ -112,6 +113,7 @@ export interface ReactArtifactViewProps {
   surfaceMode?: 'overlay' | 'widget';
   /** Surface mode only: called once the app has painted, or when it fails. */
   onSurfaceHealth?: (state: 'ready' | 'failed') => void;
+  actionGateRef?: ActionGateRef;
 }
 
 /** Narrow an attachment to an artifact ref, or null when it isn't one. */

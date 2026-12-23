@@ -5,11 +5,7 @@ import { threadAppCardState, threadAppMeta, type ThreadAppData } from './threadA
 const link = { appId: 'app-1', versionId: 'ver-2', versionNumber: 2, title: 'Board' };
 const manifest = { title: 'Board' } as ThreadAppData['versions'][number]['manifest'];
 
-const data = (
-  app: Partial<ThreadAppData['app']>,
-  versionIds: string[],
-  pictured: string[] = [],
-): ThreadAppData => ({
+const data = (app: Partial<ThreadAppData['app']>, versionIds: string[]): ThreadAppData => ({
   app: {
     isOwner: true,
     visibility: 'PRIVATE',
@@ -24,7 +20,6 @@ const data = (
     manifest,
     sizeBytes: 1,
     createdAt: '',
-    hasPicture: pictured.includes(id),
   })),
 });
 
@@ -45,47 +40,23 @@ describe('threadAppCardState', () => {
       kind: 'ready',
       openVersionId: 'ver-2',
       manifest,
-      pictureVersionId: null,
-      needsCapture: false,
     });
   });
 
-  it('asks the owner for a picture of this version until one exists', () => {
+  it('opens the card’s own build for the owner and the published one for a teammate', () => {
     expect(threadAppCardState(link, data({}, ['ver-1', 'ver-2']), null)).toMatchObject({
-      pictureVersionId: null,
-      needsCapture: true,
+      openVersionId: 'ver-2',
     });
-    expect(threadAppCardState(link, data({}, ['ver-1', 'ver-2'], ['ver-2']), null)).toMatchObject({
-      pictureVersionId: 'ver-2',
-      needsCapture: false,
-    });
-  });
-
-  it('shows a teammate the published version’s picture and never asks them to capture', () => {
-    const state = threadAppCardState(
-      link,
-      data(
-        { isOwner: false, visibility: 'WORKSPACE', publishedVersionId: 'ver-1' },
-        ['ver-1'],
-        ['ver-1'],
-      ),
-      null,
-    );
-    expect(state).toMatchObject({
-      openVersionId: 'ver-1',
-      pictureVersionId: 'ver-1',
-      needsCapture: false,
-    });
-    const bare = threadAppCardState(
+    const teammate = threadAppCardState(
       link,
       data({ isOwner: false, visibility: 'WORKSPACE', publishedVersionId: 'ver-1' }, ['ver-1']),
       null,
     );
-    expect(bare).toMatchObject({ pictureVersionId: null, needsCapture: false });
+    expect(teammate).toMatchObject({ openVersionId: 'ver-1' });
   });
 
   it('locks a teammate out of an unpublished app even when it answers', () => {
-    expect(threadAppCardState(link, data({ isOwner: false }, ['ver-2'], ['ver-2']), null)).toEqual({
+    expect(threadAppCardState(link, data({ isOwner: false }, ['ver-2']), null)).toEqual({
       kind: 'locked',
     });
   });

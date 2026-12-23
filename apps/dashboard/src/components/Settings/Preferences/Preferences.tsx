@@ -57,6 +57,7 @@ import { isElectronApp } from '../../../utils/electronApp';
 import { detectReactNativeWebView, reactNativeBridge } from '../../../utils/reactNativeBridge';
 import { linkOpenPrefIsRelevant } from '../../../utils/openLink';
 import { setAgentItemsOpenMode, useAgentItemsOpenMode } from '../../../utils/agentItemsOpenMode';
+import { setLiveAppPreviews, useLiveAppPreviews } from '../../../utils/liveAppPreviews';
 import { logger } from '../../../utils/logger';
 
 import { MeetingDetectionToggle } from '../MeetingDetectionToggle';
@@ -1018,9 +1019,30 @@ const MessagingSection: FC<{ state: PreferencesState }> = ({ state }) => (
       </div>
     )}
     <AgentItemsOpenModePreference />
+    <LiveAppPreviewsPreference />
     <RelatedContextPreference />
   </div>
 );
+
+const LiveAppPreviewsPreference: FC = () => {
+  const enabled = useLiveAppPreviews();
+  return (
+    <div className='flex items-center justify-between gap-4 p-3 rounded-lg border border-border bg-muted/30'>
+      <div>
+        <p className='text-sm font-medium text-foreground'>Live app previews</p>
+        <p className='text-xs text-muted-foreground mt-0.5'>
+          Run apps inside their cards in threads. Only the apps on screen run.
+        </p>
+      </div>
+      <Switch
+        id='live-app-previews'
+        aria-label='Live app previews'
+        checked={enabled}
+        onCheckedChange={setLiveAppPreviews}
+      />
+    </div>
+  );
+};
 
 const AgentItemsOpenModePreference: FC = () => {
   const mode = useAgentItemsOpenMode();

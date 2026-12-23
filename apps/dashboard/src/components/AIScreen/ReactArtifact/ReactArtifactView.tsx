@@ -41,6 +41,7 @@ import { useArtifactContextBridge } from './useArtifactContextBridge';
 import { useArtifactSurfaceBridge } from './useArtifactSurfaceBridge';
 import { ArtifactSurfaceHealth, type ArtifactSurfaceHealthState } from './ArtifactSurfaceHealth';
 import type { XyneAppContext } from './artifactData.constants';
+import type { ActionGateRef } from './artifactActionGate';
 import { useColorScheme, useDocumentVisible } from '../../ArtifactSurfaces/environment';
 import { ArtifactSavedIndicator } from './ArtifactSavedIndicator';
 import { ArtifactBootOverlay } from './ArtifactBootOverlay';
@@ -135,6 +136,7 @@ const ArtifactSandpack = memo(
     surfaceMode,
     healthRef,
     isOverlayApp,
+    actionGateRef,
   }: {
     payload: ReactArtifactPayload;
     theme: 'light' | 'dark';
@@ -163,6 +165,7 @@ const ArtifactSandpack = memo(
     /** The build declares `overlay`: only such an app may ask to be previewed
      *  as the overlay. A plain boolean, so the memo still holds. */
     isOverlayApp: boolean;
+    actionGateRef?: ActionGateRef;
   }): ReactElement => {
     const previewRef = useRef<PreviewClientRef | null>(null);
 
@@ -175,6 +178,7 @@ const ArtifactSandpack = memo(
       ...(appId ? { appId } : {}),
       previewRef,
       refreshRef,
+      ...(actionGateRef ? { actionGateRef } : {}),
     });
 
     // Separate from the data bridge: agent runs outlive the app and must not be
@@ -184,6 +188,7 @@ const ArtifactSandpack = memo(
       ...(appId ? { appId } : {}),
       ...(attachmentId ? { attachmentId } : {}),
       previewRef,
+      ...(actionGateRef ? { actionGateRef } : {}),
     });
 
     // Ids are opaque and two of the naming rules are not guessable, so the host
@@ -194,7 +199,11 @@ const ArtifactSandpack = memo(
     // Runs the app's backend SDK / storage fetches as the current viewer: the
     // app tunnels them here (it has no cookie), the host performs the real
     // same-origin fetch, allow-listed to /api/sdk and /claw.
-    useArtifactRequestBridge({ previewRef, ...(appId ? { appId } : {}) });
+    useArtifactRequestBridge({
+      previewRef,
+      ...(appId ? { appId } : {}),
+      ...(actionGateRef ? { actionGateRef } : {}),
+    });
 
     // Where the app is open. Answered on request and pushed on change, so an app
     // that stays alive across a channel switch follows the user.
@@ -207,6 +216,7 @@ const ArtifactSandpack = memo(
       contextRef,
       isOverlayApp,
       ...(appId ? { appId } : {}),
+      ...(actionGateRef ? { actionGateRef } : {}),
     });
 
     const files = useMemo(() => toSandpackFiles(payload), [payload]);
@@ -277,6 +287,7 @@ export const ReactArtifactView = ({
   saveState = 'idle',
   surfaceMode,
   onSurfaceHealth,
+  actionGateRef,
 }: ReactArtifactViewProps): ReactElement => {
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [tab, setTab] = useState<'preview' | 'code' | 'settings'>('preview');
@@ -396,6 +407,7 @@ export const ReactArtifactView = ({
           surfaceMode={surfaceMode}
           healthRef={healthRef}
           isOverlayApp={isOverlayApp}
+          {...(actionGateRef ? { actionGateRef } : {})}
           {...(artifact.savedAppId ? { appId: artifact.savedAppId } : {})}
         />
       </div>
@@ -619,6 +631,7 @@ export const ReactArtifactView = ({
             fill={fill}
             healthRef={healthRef}
             isOverlayApp={isOverlayApp}
+            {...(actionGateRef ? { actionGateRef } : {})}
             canWrite
             canInvokeAgents
             currentUserId={auth.userID ?? ''}

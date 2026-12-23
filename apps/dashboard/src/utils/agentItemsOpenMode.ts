@@ -1,41 +1,15 @@
-import { useSyncExternalStore } from 'react';
+import { createLocalPreference } from './localPreference';
 
 export type AgentItemsOpenMode = 'dialog' | 'side-panel';
 
 export const AGENT_ITEMS_OPEN_MODE_KEY = 'xyne:agent-items-open-mode';
 
-const listeners = new Set<() => void>();
+const openMode = createLocalPreference<AgentItemsOpenMode>(
+  AGENT_ITEMS_OPEN_MODE_KEY,
+  'dialog',
+  stored => (stored === 'side-panel' ? 'side-panel' : 'dialog'),
+);
 
-export const getAgentItemsOpenMode = (): AgentItemsOpenMode => {
-  try {
-    return localStorage.getItem(AGENT_ITEMS_OPEN_MODE_KEY) === 'side-panel'
-      ? 'side-panel'
-      : 'dialog';
-  } catch {
-    return 'dialog';
-  }
-};
-
-export const setAgentItemsOpenMode = (mode: AgentItemsOpenMode): void => {
-  try {
-    localStorage.setItem(AGENT_ITEMS_OPEN_MODE_KEY, mode);
-  } catch {
-    return;
-  }
-  listeners.forEach(listener => listener());
-};
-
-const subscribe = (listener: () => void): (() => void) => {
-  listeners.add(listener);
-  const onStorage = (event: StorageEvent): void => {
-    if (event.key === AGENT_ITEMS_OPEN_MODE_KEY) listener();
-  };
-  window.addEventListener('storage', onStorage);
-  return (): void => {
-    listeners.delete(listener);
-    window.removeEventListener('storage', onStorage);
-  };
-};
-
-export const useAgentItemsOpenMode = (): AgentItemsOpenMode =>
-  useSyncExternalStore(subscribe, getAgentItemsOpenMode);
+export const getAgentItemsOpenMode = openMode.get;
+export const setAgentItemsOpenMode = openMode.set;
+export const useAgentItemsOpenMode = openMode.use;

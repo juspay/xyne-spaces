@@ -18,8 +18,6 @@ export type ThreadAppCardState =
       manifest: ReactArtifactManifest;
       openVersionId: string | undefined;
       versionNumber: number;
-      pictureVersionId: string | null;
-      needsCapture: boolean;
     };
 
 export interface ThreadAppData {
@@ -62,8 +60,6 @@ export function threadAppCardState(
     manifest,
     openVersionId,
     versionNumber: shown?.versionNumber ?? link.versionNumber,
-    pictureVersionId: shown?.hasPicture ? shown.id : null,
-    needsCapture: app.isOwner && shown !== undefined && !shown.hasPicture,
   };
 }
 

@@ -17,7 +17,7 @@
  *    serves private chat files. Saved apps get their own object, route and check.
  */
 
-import express, { Router, type Request, type Response } from "express";
+import { Router, type Request, type Response } from "express";
 import { ingestDeliveredArtifact } from "../lib/conversation-artifact-signals.js";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -36,13 +36,6 @@ import { APP_VISIBILITY_WORKSPACE as VISIBILITY_WORKSPACE, canOpenApp } from "..
 import { buildReactArtifact } from "xyne-claw-shared/tools/react-artifact";
 import { ICON_META } from "@xyne/icons/meta";
 import { createLogger } from "../logger.js";
-import {
-  MAX_PICTURE_BYTES,
-  PICTURE_MIME_TYPES,
-  pictureMimeTypeOf,
-  picturePathFor,
-  readPicture,
-} from "../lib/artifact-app-picture.js";
 import { formatDayIST } from "../lib/ist-time.js";
 import { summarizeError } from "xyne-claw-shared/mcp/error-summary";
 
@@ -1277,14 +1270,7 @@ const getApp = async (req: Request<{ id: string }>, res: Response): Promise<void
       ? { appId: app.id }
       : { id: app.publishedVersionId ?? "__none__" },
     orderBy: { versionNumber: "desc" },
-    select: {
-      id: true,
-      versionNumber: true,
-      manifest: true,
-      sizeBytes: true,
-      createdAt: true,
-      pictureStoragePath: true,
-    },
+    select: { id: true, versionNumber: true, manifest: true, sizeBytes: true, createdAt: true },
   });
 
   // Restore history is DRAFT history: it names versions a non-owner is not
@@ -1316,12 +1302,7 @@ const getApp = async (req: Request<{ id: string }>, res: Response): Promise<void
   });
   const ownerName = owner?.name?.trim() || owner?.email?.split("@")[0] || null;
 
-  res.json({
-    success: true,
-    app: { ...app, isOwner, ownerName },
-    versions: versions.map(({ pictureStoragePath, ...version }) => ({ ...version, hasPicture: pictureStoragePath !== null })),
-    restores,
-  });
+  res.json({ success: true, app: { ...app, isOwner, ownerName }, versions, restores });
 };
 artifactAppsRouter.get("/:id", guard({ who: ["user"], params: { id: artifactApp.view } }), getApp);
 
@@ -1394,128 +1375,6 @@ const getAppPayload = async (req: Request<{ id: string }>, res: Response): Promi
   stream.pipe(res);
 };
 artifactAppsRouter.get("/:id/payload", guard({ who: ["user"], params: { id: artifactApp.view } }), getAppPayload);
-
-const putVersionPicture = async (req: Request<{ id: string; versionId: string }>, res: Response): Promise<void> => {
-  const requesterId = getRequesterId(req);
-  if (!requesterId) {
-    res.status(401).json({ success: false, error: "Unauthorized" });
-    return;
-  }
-
-  const app = await prisma.artifactApp.findUnique({ where: { id: req.params.id } });
-  if (!app || app.isArchived) {
-    res.status(404).json({ success: false, error: "App not found" });
-    return;
-  }
-  if (app.ownerUserId !== requesterId) {
-    res.status(403).json({ success: false, error: "Forbidden" });
-    return;
-  }
-
-  const version = await prisma.artifactAppVersion.findUnique({ where: { id: req.params.versionId } });
-  if (!version || version.appId !== app.id) {
-    res.status(404).json({ success: false, error: "Version not found for this app" });
-    return;
-  }
-
-  const bytes = Buffer.isBuffer(req.body) && !Array.isArray(req.body) ? Buffer.from(req.body) : null;
-  const picture = bytes ? readPicture(bytes) : null;
-  if (!bytes || !picture) {
-    res.status(422).json({ success: false, error: "Send a PNG or JPEG of at most 2 MB and 4096 px a side" });
-    return;
-  }
-
-  const path = picturePathFor(app.id, version.id, picture.mimeType);
-  const discard = (stalePath: string): void => {
-    void gcsService.deleteFile(stalePath).catch((err: unknown) => {
-      log.warn(`failed deleting picture ${stalePath} app=${app.id} version=${version.id}: ${String(err)}`);
-    });
-  };
-
-  try {
-    await gcsService.uploadFile(bytes, path, picture.mimeType);
-  } catch (err) {
-    log.error(`failed uploading picture app=${app.id} version=${version.id}: ${String(err)}`);
-    res.status(502).json({ success: false, error: "Could not save the picture" });
-    return;
-  }
-
-  try {
-    const swapped = await prisma.artifactAppVersion.updateMany({
-      where: { id: version.id, pictureStoragePath: version.pictureStoragePath ?? null },
-      data: { pictureStoragePath: path },
-    });
-    if (swapped.count === 0) {
-      discard(path);
-      res.status(409).json({ success: false, error: "Another picture was saved for this version first" });
-      return;
-    }
-  } catch (err) {
-    discard(path);
-    log.error(`failed recording picture app=${app.id} version=${version.id}: ${String(err)}`);
-    res.status(502).json({ success: false, error: "Could not save the picture" });
-    return;
-  }
-
-  if (version.pictureStoragePath) discard(version.pictureStoragePath);
-  res.json({ success: true, hasPicture: true });
-};
-artifactAppsRouter.put(
-  "/:id/versions/:versionId/picture",
-  guard({ who: ["user"], params: { id: artifactApp.own } }),
-  express.raw({ type: [...PICTURE_MIME_TYPES], limit: MAX_PICTURE_BYTES }),
-  putVersionPicture,
-);
-
-const getVersionPicture = async (req: Request<{ id: string; versionId: string }>, res: Response): Promise<void> => {
-  const requesterId = getRequesterId(req);
-  if (!requesterId) {
-    res.status(401).json({ success: false, error: "Unauthorized" });
-    return;
-  }
-
-  const app = await prisma.artifactApp.findUnique({ where: { id: req.params.id } });
-  if (!app || app.isArchived) {
-    res.status(404).json({ success: false, error: "App not found" });
-    return;
-  }
-
-  const isOwner = app.ownerUserId === requesterId;
-  if (!isOwner) {
-    const workspaceId = await getWorkspaceIdForUser(requesterId, "artifact-apps", requestWorkspaceHint(req));
-    if (!canOpenApp(app, requesterId, workspaceId)) {
-      res.status(403).json({ success: false, error: "Forbidden" });
-      return;
-    }
-    if (req.params.versionId !== app.publishedVersionId) {
-      res.status(404).json({ success: false, error: "Picture not found" });
-      return;
-    }
-  }
-
-  const version = await prisma.artifactAppVersion.findUnique({ where: { id: req.params.versionId } });
-  if (!version || version.appId !== app.id || !version.pictureStoragePath) {
-    res.status(404).json({ success: false, error: "Picture not found" });
-    return;
-  }
-
-  const path = version.pictureStoragePath;
-  res.setHeader("Content-Type", pictureMimeTypeOf(path));
-  res.setHeader("Cache-Control", "private, max-age=300");
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  const stream = gcsService.createReadStream(path);
-  stream.on("error", (err: Error) => {
-    log.error(`failed streaming picture app=${app.id} version=${version.id}: ${err.message}`);
-    if (!res.headersSent) res.status(502).json({ success: false, error: "Could not read the picture" });
-    else res.destroy();
-  });
-  stream.pipe(res);
-};
-artifactAppsRouter.get(
-  "/:id/versions/:versionId/picture",
-  guard({ who: ["user"], params: { id: artifactApp.view } }),
-  getVersionPicture,
-);
 
 artifactAppsInternalRouter.post("/:id/publish", requireAgentRun, guard({ who: ["run"], params: { id: artifactApp.own } }), publishApp);
 artifactAppsInternalRouter.get("/:id", requireAgentRun, guard({ who: ["run"], params: { id: artifactApp.view } }), getApp);
