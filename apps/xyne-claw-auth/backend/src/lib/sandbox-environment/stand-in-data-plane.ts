@@ -15,14 +15,20 @@
  *                       asking and typing a token need the actor there. Every row and token is one Claw org's, the actor's: another org's is as if
  *                       it weren't there, but a name is taken once for all of them and the list is every org's, each
  *                       row with its org. An approval by the person who asked is refused, the same one again answers
- *                       with the row it made, and a taken name is refused. A git org token's box is kept for its
+ *                       with the row it made and drops what is still kept for its request, and a taken name is
+ *                       refused; so does a change the row holds already. A git org token's box is kept for its
  *                       request (its "value" is never opened: a box here holds made-up text) until an approval or a
- *                       replacement uses it, or a rejection drops it. So is what the person who asks signed, and
- *                       only exactly that is approved, with that person as the one who asked. A change of a profile is worked out against
+ *                       replacement uses it, or a rejection drops it (a rejection of a request it keeps nothing for
+ *                       answers too). So is what the person who asks signed, and only exactly that is approved, with
+ *                       that person as the one who asked. An ask brings its request's tokens: each is checked first,
+ *                       then the ask and every box are kept together, or none of them (`state.refusedSignatures`
+ *                       makes a device signature fail its check). A change of a profile is worked out against
  *                       the stored row, as the vault does (profile_edit.rs), and anything but a listed field is
  *                       refused; nothing else changes a config. `state.unreachable` makes every call fail as a
  *                       network error would; `state.loseAnswer` does what the next sandbox-env call
- *                       asks, and then fails so.
+ *                       asks, and then fails so; `state.stopBeforeDrop` lets the vault take the next approval or
+ *                       change and then fails so, before what is kept for its request is dropped (as the data plane
+ *                       does when it stops, or its own store fails, between the vault's answer and drop_pending).
  *   recordingPlane   -> an approval stand-in that agrees to everything (or fails as told) and writes down each call.
  *
  * Nothing here is used outside tests.
@@ -116,7 +122,7 @@ const STORED_INVALID = "stored-record-invalid: the profile's row in the vault do
 const BODY_FIELDS: Readonly<Record<string, readonly string[]>> = {
   "/v1/sandbox-env/approve": ["actor", "passkey", "requestId", "settings", "config", "files", "requestedBy"],
   "/v1/sandbox-env/profile-edit": ["actor", "passkey", "requestId", "key", "baseHash", "config", "requestedBy", "orgTokens"],
-  "/v1/sandbox-env/ask": ["actor", "environment", "requestId", "hash", "deviceSignature"],
+  "/v1/sandbox-env/ask": ["actor", "environment", "requestId", "hash", "deviceSignature", "tokens"],
   "/v1/sandbox-env/org-token": ["actor", "environment", "requestId", "org", "box", "deviceSignature"],
   "/v1/sandbox-env/reject": ["actor", "passkey", "environment", "requestId"],
   "/v1/sandbox-org-tokens/replace": ["actor", "passkey", "requestId", "org"],
@@ -147,6 +153,9 @@ export function standInDataPlane() {
   const state = {
     unreachable: false,
     loseAnswer: false,
+    stopBeforeDrop: false,
+    /** Device signatures refused, as devices.rs check_sandbox refuses one that doesn't check (403 signature-wrong-key). */
+    refusedSignatures: new Set<string>(),
     /** The admins of each Claw org, as user ids here (the data plane's org_admins has person ids). */
     orgAdmins: { [TEST_CLAW_ORG]: ["admin", "admin-1", "other-admin", "asker"] } as Record<string, string[]>,
   };
@@ -193,11 +202,15 @@ export function standInDataPlane() {
     if (refused) return refused;
     if (actor.user === requestedBy) return refuse(403, "self-approval: the person who asked for this environment can't approve it");
     const answer = (row: StandInProfile, created: boolean): Reply => ({ status: 200, body: { created, key: row.key, requestId, profile: summary(row) } });
-    // the same request approved again: the row it already has, when the approval is the same one
+    const place = `${actor.org}:${settings.environment}:${requestId}:`;
+    // the same request approved again: the row it already has, when the approval is the same one, and what is still kept
+    // for the request goes (neither the ask nor a box is read)
     const made = environmentOf(actor.org, requestId);
     if (made) {
       const same = canonicalJson([made.key, made.config, made.environment!.files]) === canonicalJson([settings.environment, config, files]);
-      return same ? answer(made, false) : refuse(409, "request-approved-otherwise: this request was approved with other settings, config or files");
+      if (!same) return refuse(409, "request-approved-otherwise: this request was approved with other settings, config or files");
+      dropPending(place);
+      return answer(made, false);
     }
     // the same without the generated files, which the person who asked had not
     const { [APPROVED_RECORD_MEMBER]: record, ...profile } = config;
@@ -223,7 +236,16 @@ export function standInDataPlane() {
       environment: { requestId, settings: { repos: settings.repos, network: settings.network, ...(Object.keys(brought).length > 0 ? { orgTokens: brought } : {}) }, files, requestedByUserId: requestedBy, approvedByUserId: actor.user, approvedAt: when },
     };
     addProfile(row);
+    stoppedBeforeDrop();
+    dropPending(place);
     return answer(row, true);
+  }
+
+  /** `state.stopBeforeDrop`: the vault took it, and the call fails before what is kept for its request is dropped. */
+  function stoppedBeforeDrop(): void {
+    if (!state.stopBeforeDrop) return;
+    state.stopBeforeDrop = false;
+    throw new Error("TEST-ONLY: the data plane stopped after the vault's answer");
   }
 
   /** Why `what` (its canonical JSON) is not what `requestedBy` signed for this request, or null. */
@@ -234,7 +256,7 @@ export function standInDataPlane() {
     return ask.hash === sha256Hex(what) ? null : refuse(409, "ask-changed: this is not what the person who asked for it signed; reject it and ask again");
   }
 
-  /** The actor's org's first tokens of these git orgs, typed for this request: all stored and no longer pending, or the refusal and nothing changed. */
+  /** The actor's org's first tokens of these git orgs, typed for this request: all stored (still pending until the caller drops them), or the refusal and nothing changed. */
   function takeTokens(actor: Actor, environment: string, requestId: string, brought: OrgTokenHashes, requestedBy: string, approvedAt: string): Reply | null {
     const place = `${actor.org}:${environment}:${requestId}:`;
     for (const [org, hash] of Object.entries(brought)) {
@@ -245,7 +267,6 @@ export function standInDataPlane() {
       if (orgTokens.has(at(actor.org, org))) return refuse(409, `org-token-exists: settings.orgTokens["${org}"] already has a token; replace it instead`);
     }
     for (const org of Object.keys(brought)) orgTokens.set(at(actor.org, org), { box: pendingTokens.get(`${place}${org}`)!.box, version: 1, requestedBy, approvedBy: actor.user, approvedAt });
-    dropPending(place);
     return null;
   }
 
@@ -257,6 +278,14 @@ export function standInDataPlane() {
     const refused = passkeyRefusal(body, "sandbox-profile-edit", `${requestId}:${sha256Hex(canonicalProfileEdit(edit))}`);
     if (refused) return refused;
     if (actor.user === requestedBy) return refuse(403, "self-approval: the person who asked for this change can't approve it");
+    const place = `${actor.org}:${key}:${requestId}:`;
+    // taken before (edit_in_row): the row holds exactly the config this edit leads to, so nothing is written and what is
+    // still kept for the request goes; the ask is not read
+    const held = profileOf(actor.org, key);
+    if (held && sha256Hex(canonicalJson(config)) !== baseHash && sha256Hex(canonicalJson(held.config)) === sha256Hex(canonicalJson(config))) {
+      dropPending(place);
+      return { status: 200, body: { key, requestId, profile: summary(held) } };
+    }
     const { requestedBy: _asker, ...asked } = edit;
     const notAsked = askRefusal(actor.org, key, requestId, requestedBy, canonicalJson({ ...asked, ...(Object.keys(brought).length > 0 ? {} : { orgTokens: undefined }) }));
     if (notAsked) return notAsked;
@@ -279,6 +308,8 @@ export function standInDataPlane() {
     if (tokenProblem) return tokenProblem;
     const edited: StandInProfile = { ...row, config, updatedByUserId: actor.user, updatedAt: when };
     addProfile(edited);
+    stoppedBeforeDrop();
+    dropPending(place);
     return { status: 200, body: { key, requestId, profile: summary(edited) } };
   }
 
@@ -294,24 +325,46 @@ export function standInDataPlane() {
   /** Who asks, types a token, drops a request's or lists the org's tokens is an admin of the org they say: checked first, before any passkey. */
   const adminRefusal = ({ org, user }: Actor): Reply | null => (state.orgAdmins[org]?.includes(user) ? null : refuse(403, "not-an-org-admin"));
 
-  /** sandbox-env/ask: what the actor's device signed, kept for this request. */
+  const signatureRefusal = (signature: string): Reply | null => (state.refusedSignatures.has(signature) ? refuse(403, "signature-wrong-key") : null);
+
+  /** Why one typed token can't be kept, as sandbox-env/org-token checks it: its org, its box's shape and its device signature. */
+  function tokenRefusal(token: Record<string, unknown>): Reply | null {
+    for (const field of ["org", "box", "deviceSignature"]) if (typeof token[field] !== "string" || !token[field]) return refuse(400, `missing field \`${field}\``);
+    if (!isOrgTokenBox(token["box"])) return refuse(400, "box must be a box made for the git gateway: v2.<kid>.<wrapped>.<iv>.<ct>");
+    return signatureRefusal(token["deviceSignature"] as string);
+  }
+
+  /**
+   * sandbox-env/ask: what the actor's device signed, kept for this request, with the tokens it brings (`tokens`, each
+   * `{ org, box, deviceSignature }` and nothing else). Every one is checked first; then the ask and every box are kept
+   * in one write, or nothing is.
+   */
   function askCall(body: Record<string, unknown>): Reply {
-    const { hash, deviceSignature } = body;
+    const { hash, deviceSignature, tokens = [] } = body;
     if (typeof deviceSignature !== "string" || !deviceSignature) return refuse(400, "missing field `deviceSignature`");
     if (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash)) return refuse(400, "hash must be a SHA-256, in lowercase hex");
-    const refused = adminRefusal(actorOf(body));
+    if (!Array.isArray(tokens)) return refuse(400, "tokens must be a list");
+    const refused = adminRefusal(actorOf(body)) ?? signatureRefusal(deviceSignature);
     if (refused) return refused;
-    asks.set(pendingPrefix(body).slice(0, -1), { hash, by: actorOf(body).user });
+    for (const token of tokens as unknown[]) {
+      if (typeof token !== "object" || token === null || Array.isArray(token)) return refuse(400, "tokens: each must be { org, box, deviceSignature }");
+      const unknown = Object.keys(token).find((field) => !["org", "box", "deviceSignature"].includes(field));
+      if (unknown) return refuse(400, `unknown field \`${unknown}\``);
+      const tokenRefused = tokenRefusal(token as Record<string, unknown>);
+      if (tokenRefused) return tokenRefused;
+    }
+    const place = pendingPrefix(body);
+    const by = actorOf(body).user;
+    asks.set(place.slice(0, -1), { hash, by });
+    for (const { org, box } of tokens as Array<{ org: string; box: string }>) pendingTokens.set(`${place}${org}`, { box, by });
     return { status: 200, body: { ok: true } };
   }
 
   /** sandbox-env/org-token: the box is kept for this request and org; whose device signed it is the actor. */
   function keepTokenCall(body: Record<string, unknown>): Reply {
-    for (const field of ["box", "deviceSignature"]) if (typeof body[field] !== "string" || !body[field]) return refuse(400, `missing field \`${field}\``);
-    if (!isOrgTokenBox(body["box"])) return refuse(400, "box must be a box made for the git gateway: v2.<kid>.<wrapped>.<iv>.<ct>");
-    const refused = adminRefusal(actorOf(body));
+    const refused = adminRefusal(actorOf(body)) ?? tokenRefusal(body);
     if (refused) return refused;
-    pendingTokens.set(`${pendingPrefix(body)}${body["org"] as string}`, { box: body["box"], by: actorOf(body).user });
+    pendingTokens.set(`${pendingPrefix(body)}${body["org"] as string}`, { box: body["box"] as string, by: actorOf(body).user });
     return { status: 200, body: { ok: true } };
   }
 

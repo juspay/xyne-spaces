@@ -36,6 +36,17 @@ import { recordingPlane } from "./stand-in-data-plane.js";
 import type { AuditLogEntry } from "../../repositories/auditLogRepository.js";
 import { approveTarget, APPROVE_ACTION, type Approval } from "./signed-settings.js";
 
+/** What claw-auth logged as an error, by its component. */
+const errorsLogged = vi.hoisted(() => [] as string[]);
+vi.mock("../../logger.js", async (original) => {
+  const actual = (await original()) as typeof import("../../logger.js");
+  return {
+    ...actual,
+    createLogger: (component: string, traceId?: string) =>
+      new Proxy(actual.createLogger(component, traceId), { get: (logger, name) => (name === "error" ? (message: string) => void errorsLogged.push(`${component}: ${message}`) : Reflect.get(logger, name)) }),
+  };
+});
+
 const PLATFORM = parseSandboxEnvironmentPlatform(TEST_PLATFORM_FILE);
 /** Who acts, as the data plane names them. */
 const ORG = TEST_CLAW_ORG;
@@ -126,6 +137,8 @@ function memoryStore() {
   const state = {
     failCommit: false,
     failCreate: false,
+    /** The next delete of a request just saved fails (saveThenKeep's, when the data plane did not keep it). */
+    failDiscard: false,
     orgs: new Set(ORGS) as Set<string> | null,
     unread: false,
     outsiders: new Set<string>(),
@@ -212,6 +225,16 @@ function memoryStore() {
         } as RequestRow;
         requests.push(row);
         return row;
+      },
+      discard: async (id) => {
+        if (state.failDiscard) {
+          state.failDiscard = false;
+          throw new Error("TEST-ONLY: the row could not be deleted");
+        }
+        const index = requests.findIndex((entry) => entry.id === id && entry.orgId === orgId && entry.status === "pending");
+        if (index < 0) return false;
+        requests.splice(index, 1);
+        return true;
       },
       activeForKey: async (key) => {
         const waiting = ours(requests).find((row) => row.key === key);
@@ -434,7 +457,7 @@ describe("sandbox environment requests", () => {
     expect([db.live.length, db.environments.length, db.audits.length]).toEqual([1, 1, 1]);
   });
 
-  it("finishes an approval cut short after the data plane agreed: the row goes, the data plane is not asked again", async () => {
+  it("finishes an approval cut short after the data plane agreed: the row goes, and the same approval goes to the data plane again with the finishing admin's passkey, never a second environment", async () => {
     const dp = recordingPlane();
     const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
     db.state.failCommit = true;
@@ -447,7 +470,10 @@ describe("sandbox environment requests", () => {
     expect(done).toMatchObject({ id: request.id, status: "approved" });
     // the entry names the admin whose passkey approved it, not the one who finished it
     expect(db.audits.at(-1)).toMatchObject({ eventType: "SANDBOX_ENVIRONMENT_APPROVED", actorUserId: "admin" });
-    expect(dp.calls.map((call) => call.op)).toEqual(["approve"]);
+    // the same approval, the one the vault has, so that the data plane drops what it may still keep for the request
+    expect(dp.calls.map((call) => call.op)).toEqual(["approve", "approve"]);
+    const [first, again] = dp.calls.map((call) => call.input as Parameters<ApprovalPlane["approve"]>[0]);
+    expect([again!.actor, { ...again!, actor: first!.actor }]).toEqual([actor("other-admin"), first]);
     expect([db.environments.length, db.requests.length, db.audits.length]).toEqual([1, 0, 1]);
   });
 
@@ -989,14 +1015,13 @@ describe("git org tokens", () => {
     await expect(submit(["github.com/by-hand-org"], OTHER_ID, { ...settings, name: "acme-api" })).rejects.toThrow("no token is needed");
   });
 
-  it("hands what was signed and each box to the data plane for exactly this person, environment, request and org, then saves the request with each org's name and its box's hash only", async () => {
+  it("saves the request with each org's name and its box's hash only, then hands what was signed and every box to the data plane in one call, for exactly this person, environment and request", async () => {
     db.state.orgs = new Set();
     const request = await submit([...ORGS].reverse());
     expect(request).toMatchObject({ id: ID, kind: "environment", name: "acme-web", status: "pending", orgTokens: hashesOf(ORGS) });
     const ask = await askOf(ID, testSettings(), hashesOf(ORGS));
     expect(dp.calls).toEqual([
-      { op: "keepAsk", input: { actor: actor("asker"), environment: "acme-web", requestId: ID, ...ask } },
-      ...[...ORGS].reverse().map((org) => ({ op: "keepToken", input: { actor: actor("asker"), environment: "acme-web", requestId: ID, ...BOX, org, box: testOrgTokenBox(org) } })),
+      { op: "keepAsk", input: { actor: actor("asker"), environment: "acme-web", requestId: ID, ...ask, tokens: [...ORGS].reverse().map((org) => ({ ...BOX, org, box: testOrgTokenBox(org) })) } },
     ]);
     expect(db.requests[0]!.fields).toEqual({ ...testSettings(), orgTokens: hashesOf(ORGS) });
     for (const org of ORGS) expect(JSON.stringify([db.requests, request])).not.toContain(testOrgTokenBox(org));
@@ -1032,14 +1057,45 @@ describe("git org tokens", () => {
     expect([dp.calls.length, db.requests.length]).toEqual([calls, 1]);
   });
 
-  it("saves no request when a box is refused or the row can't be saved, and asks no drop: that takes an admin's passkey", async () => {
-    const refusing = recordingPlane({ keepToken: new DataPlaneError(409, "data plane 409", "org-token-exists: the org already has a token") });
+  it("saves the row before the data plane is asked, and deletes it again when the data plane does not keep what came with it", async () => {
+    /** A data plane that answers `error`, and says whether the row was saved when it was asked. */
+    const failing = (error: Error) => {
+      const seen: boolean[] = [];
+      const plane: ApprovalPlane = {
+        ...dp.plane,
+        keepAsk: async () => {
+          seen.push(db.requests.some((row) => row.id === ID));
+          throw error;
+        },
+      };
+      return { plane, seen };
+    };
+    const refusing = failing(new DataPlaneError(409, "data plane 409", "org-token-exists: the org already has a token"));
     await expect(submitRequest(db.store, PLATFORM, "asker", testSettings(), sent(["github.com/acme-org"]), refusing.plane)).rejects.toMatchObject({ status: 409, code: "org-token-exists", message: expect.stringContaining("another request already added") });
-    expect(refusing.calls.map((call) => call.op)).toEqual(["keepAsk", "keepToken"]);
+    const away = failing(new Error("connect ECONNREFUSED"));
+    await expect(submitRequest(db.store, PLATFORM, "asker", testSettings(), sent(["github.com/acme-org"]), away.plane)).rejects.toMatchObject({ status: 502 });
+    expect([refusing.seen, away.seen, db.requests]).toEqual([[true], [true], []]);
+    // the same id again, now that nothing is kept for it on either side
+    expect(await submit(["github.com/acme-org"])).toMatchObject({ id: ID, status: "pending" });
+  });
+
+  it("sends nothing to the data plane when the row can't be saved", async () => {
     db.state.failCreate = true;
     await expect(submit(["github.com/acme-org"])).rejects.toThrow("could not be saved");
-    expect(dp.calls.map((call) => call.op)).toEqual(["keepAsk", "keepToken"]);
-    expect(db.requests).toEqual([]);
+    expect([dp.calls, db.requests]).toEqual([[], []]);
+  });
+
+  it("answers the data plane's refusal when the row can't be deleted either: the row waits, nothing is kept for it, and an admin's reject removes it", async () => {
+    const refusing = recordingPlane({ keepAsk: new DataPlaneError(403, "data plane 403", "signature-wrong-key") });
+    errorsLogged.length = 0;
+    db.state.failDiscard = true;
+    await expect(submitRequest(db.store, PLATFORM, "asker", testSettings(), sent(["github.com/acme-org"]), refusing.plane)).rejects.toMatchObject({ status: 403, code: "signature-wrong-key" });
+    expect(db.requests.map((row) => [row.id, row.status])).toEqual([[ID, "pending"]]);
+    expect(errorsLogged).toEqual([
+      expect.stringMatching(/^sandbox-environment-requests: \[request\] request \S+: the data plane did not keep it, and its row could not be deleted: it waits with nothing kept for it at the data plane, so it can't be approved; an admin's reject removes it\. TEST-ONLY: the row could not be deleted$/),
+    ]);
+    await rejectRequest(db.store, "admin", ID, "it was never kept", dp.plane);
+    expect([db.requests, db.audits.map((entry) => entry.eventType), dp.calls.map((call) => call.op)]).toEqual([[], ["SANDBOX_ENVIRONMENT_REJECTED"], ["dropPending"]]);
   });
 
   it("sends nothing when what was signed is not what would be saved", async () => {
@@ -1058,7 +1114,7 @@ describe("git org tokens", () => {
     }
     // saved as typed but for the spaces the form leaves out: that is another text too
     await expect(submitSigned(db.store, PLATFORM, "asker", { ...settings, displayName: ` ${settings.displayName}` }, { actor: actor("asker"), requestId: ID, ask: signed, tokens }, dp.plane)).resolves.toMatchObject({ status: "pending" });
-    expect(dp.calls.map((call) => call.op)).toEqual(["keepAsk", "keepToken"]);
+    expect(dp.calls.map((call) => call.op)).toEqual(["keepAsk"]);
   });
 
   it("drops what the data plane keeps for the request at a rejection, and keeps the request when the data plane can't", async () => {

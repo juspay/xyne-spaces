@@ -14,8 +14,11 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const plane = vi.hoisted(() => ({ dp: null as null | ReturnType<typeof import("../lib/sandbox-environment/stand-in-data-plane.js")["standInDataPlane"]>, calls: [] as string[] }));
-/** `members`: "<workspace>/<person>" for each person with an active identity in a Spaces workspace. */
-const queue = vi.hoisted(() => ({ rows: [] as Array<Record<string, unknown> & { id: string; orgId: string; key: string; status: string }>, audits: [] as Array<{ eventType: string; actorUserId: string; metadata?: Record<string, unknown> }>, members: new Set<string>() }));
+/**
+ * `members`: "<workspace>/<person>" for each person with an active identity in a Spaces workspace. `failDiscard`: the
+ * next delete of a request just saved fails.
+ */
+const queue = vi.hoisted(() => ({ rows: [] as Array<Record<string, unknown> & { id: string; orgId: string; key: string; status: string }>, audits: [] as Array<{ eventType: string; actorUserId: string; metadata?: Record<string, unknown> }>, members: new Set<string>(), failDiscard: false }));
 
 /** GitHub as anybody sees it with no login: what it was asked, and whether a login came with it. `silent`: it gives no answer. */
 const github = vi.hoisted(() => ({ public: new Set(["acme-org/shared-lib"]), asked: [] as Array<{ url: string; login: boolean }>, silent: false }));
@@ -74,6 +77,16 @@ vi.mock("../repositories/index.js", async (original) => ({
       const row = { ...data, id: data.id ?? "req-new", status: "pending", reviewedByUserId: null, reviewedAt: null, reviewNote: null, files: null, filesFingerprint: null, createdAt: at, updatedAt: at };
       queue.rows.push(row);
       return row;
+    },
+    discard: async (orgId: string, id: string) => {
+      if (queue.failDiscard) {
+        queue.failDiscard = false;
+        throw new Error("TEST-ONLY: the row could not be deleted");
+      }
+      const at = queue.rows.findIndex((row) => row.orgId === orgId && row.id === id && row.status === "pending");
+      if (at < 0) return false;
+      queue.rows.splice(at, 1);
+      return true;
     },
     reject: async (orgId: string, input: { id: string; audit: (typeof queue.audits)[number] }, confirm: () => Promise<void>) => {
       const at = queue.rows.findIndex((row) => row.orgId === orgId && row.id === input.id);
@@ -164,6 +177,7 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
     plane.calls.length = 0;
     queue.audits.length = 0;
     queue.members = new Set(["ws_1/asker"]);
+    queue.failDiscard = false;
     const at = new Date(0);
     queue.rows = [
       { id: "req-1", orgId: "org-1", key: "acme-web", workspaceId: "ws_1", fields: fixtures.testSettings(), status: "pending", requestedByUserId: "asker", reviewedByUserId: null, reviewedAt: null, reviewNote: null, files: null, filesFingerprint: null, createdAt: at, updatedAt: at },
@@ -445,6 +459,57 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
     expect([list.text.includes(held), list.text.includes("v2.1.")]).toEqual([false, false]);
   });
 
+  describe("a request the data plane does not keep", () => {
+    /** testSettings()'s request, bringing a token for each of its orgs (neither has one): the second one's signature is `second`. */
+    const send = async (second = "TEST-ONLY-signature") => {
+      for (const org of ORGS) plane.dp!.orgTokens.delete(`org-1:${org}`);
+      const form = fixtures.testSettings();
+      const orgTokens = [
+        { org: ORGS[0]!, box: box("first"), deviceSignature: "TEST-ONLY-signature" },
+        { org: ORGS[1]!, box: box("second"), deviceSignature: second },
+      ];
+      return call("POST", "/", "asker", {}, { fields: form, requestId: ID, ask: await ask(ID, { ...form, orgTokens: { [ORGS[0]!]: hashOf("first"), [ORGS[1]!]: hashOf("second") } }), orgTokens });
+    };
+    /** Everything the data plane keeps for the request, and claw-auth's row of it. */
+    const left = () => [[...plane.dp!.asks.keys()].filter((place) => place.includes(ID)), [...plane.dp!.pendingTokens.keys()].filter((place) => place.includes(ID)), queue.rows.filter((row) => row.id === ID)];
+
+    beforeEach(() => {
+      queue.rows = [];
+      plane.dp!.asks.clear();
+    });
+
+    it("leaves nothing on either side: a refused second token keeps neither the ask nor the first token, and no row is saved", async () => {
+      plane.dp!.state.refusedSignatures.add("TEST-ONLY-bad-signature");
+      const refused = await send("TEST-ONLY-bad-signature");
+      expect([refused.status, refused.json().code]).toEqual([403, "signature-wrong-key"]);
+      expect(left()).toEqual([[], [], []]);
+      // nor when the data plane can't be reached
+      plane.dp!.state.unreachable = true;
+      expect((await send()).status).toBe(502);
+      plane.dp!.state.unreachable = false;
+      expect(left()).toEqual([[], [], []]);
+      // the same id, signed right: the ask and both tokens kept, the row saved
+      expect((await send()).status).toBe(200);
+      expect(left()).toEqual([[`org-1:acme-web:${ID}`], ORGS.map((org) => `org-1:acme-web:${ID}:${org}`), [expect.objectContaining({ id: ID, status: "pending" })]]);
+    });
+
+    it("when its row can't be deleted either: the row waits with nothing kept for it, can't be approved, and an admin's reject removes it", async () => {
+      plane.dp!.state.refusedSignatures.add("TEST-ONLY-bad-signature");
+      queue.failDiscard = true;
+      expect((await send("TEST-ONLY-bad-signature")).status).toBe(403);
+      expect(left()).toEqual([[], [], [expect.objectContaining({ id: ID, status: "pending" })]]);
+      // the approval is made from the row, and the data plane has no ask for it
+      const prepared = await call("POST", `/${ID}/approval`, "admin", {}, {});
+      expect(prepared.status).toBe(200);
+      const { approval } = prepared.json().data as unknown as { approval: Approval };
+      const approved = await call("POST", `/${ID}/approve`, "admin", header(plane.dp!.passkey("admin", APPROVE, targetOf(approval))), {});
+      expect([approved.status, approved.json().code, plane.dp!.profiles.size]).toEqual([409, "ask-missing", 0]);
+      // a reject of a request the data plane keeps nothing for
+      expect((await reject(ID)).status).toBe(200);
+      expect([left(), queue.audits.map((entry) => entry.eventType)]).toEqual([[[], [], []], ["SANDBOX_ENVIRONMENT_REJECTED"]]);
+    });
+  });
+
   it("takes a request only from a member of the workspace it is for: anyone else is refused and nothing is kept or saved", async () => {
     queue.rows = [];
     plane.dp!.asks.clear();
@@ -640,6 +705,25 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
     expect([finished.status, finished.json().data]).toMatchObject([200, { approved: { id: "req-1", status: "approved" } }]);
     // the audit entry names the admin whose passkey approved it
     expect([queue.rows, queue.audits.map((entry) => [entry.eventType, entry.actorUserId])]).toEqual([[], [["SANDBOX_ENVIRONMENT_APPROVED", "admin"]]]);
+  });
+
+  it("drops what the data plane still keeps for a request whose approval stopped after the vault took it, once another admin finishes it with the passkey for that approval", async () => {
+    // the request brings the first token of one org: its box waits at the data plane with the ask
+    plane.dp!.orgTokens.delete(`org-1:${ORGS[1]!}`);
+    Object.assign(queue.rows[0]!, { fields: { ...fixtures.testSettings(), orgTokens: { [ORGS[1]!]: hashOf("new") } } });
+    await signed();
+    plane.dp!.pendingTokens.set(`org-1:acme-web:req-1:${ORGS[1]!}`, { box: box("new"), by: "asker" });
+    const kept = () => [[...plane.dp!.asks.keys()], [...plane.dp!.pendingTokens.keys()]];
+    const { approval } = await prepare();
+    plane.dp!.state.stopBeforeDrop = true;
+    const cut = await call("POST", "/req-1/approve", "admin", header(plane.dp!.passkey("admin", APPROVE, targetOf(approval))), {});
+    expect([cut.status, plane.dp!.profiles.has("org-1:acme-web"), queue.rows.length, kept()]).toEqual([502, true, 1, [["org-1:acme-web:req-1"], [`org-1:acme-web:req-1:${ORGS[1]!}`]]]);
+    // what they were given, with their passkey for it: the data plane answers it from the vault's row
+    const finished = await call("POST", "/req-1/approve", "other-admin", header(plane.dp!.passkey("other-admin", APPROVE, targetOf(approval))), {});
+    expect([finished.status, finished.json().data["status"]]).toEqual([200, "approved"]);
+    expect([queue.rows, kept(), plane.dp!.profiles.size]).toEqual([[], [[], []], 1]);
+    // the entry names the admin whose passkey approved it
+    expect(queue.audits.map((entry) => [entry.eventType, entry.actorUserId])).toEqual([["SANDBOX_ENVIRONMENT_APPROVED", "admin"]]);
   });
 
   describe("a change of an existing profile", () => {
@@ -955,6 +1039,18 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
       expect(plane.calls).not.toContain("/v1/sandbox-env/profile-edit");
       expect(listReads()).toBe(0);
       expect([queue.rows, queue.audits.map((entry) => [entry.eventType, entry.actorUserId])]).toEqual([[], [["SANDBOX_PROFILE_EDITED", "admin"]]]);
+    });
+
+    it("drops what the data plane still keeps for a change it stopped in after the vault took it, once another admin finishes it with the passkey for that change", async () => {
+      const id = (await send({ name: "Team" })).json().data["id"] as string;
+      const edit = await prepareEdit(id);
+      plane.dp!.state.stopBeforeDrop = true;
+      expect((await call("POST", `/${id}/approve`, "admin", await editProof(id, edit), {})).status).toBe(502);
+      expect([stored().config, queue.rows.length, plane.dp!.asks.has(`org-1:team-web:${id}`)]).toEqual([edit.config, 1, true]);
+      const finished = await call("POST", `/${id}/approve`, "other-admin", await editProof(id, edit, "other-admin"), {});
+      expect([finished.status, finished.json().data]).toMatchObject([200, { id, kind: "profile-edit", status: "approved" }]);
+      expect([queue.rows, plane.dp!.asks.has(`org-1:team-web:${id}`), stored().config]).toEqual([[], false, edit.config]);
+      expect(queue.audits.map((entry) => [entry.eventType, entry.actorUserId])).toEqual([["SANDBOX_PROFILE_EDITED", "admin"]]);
     });
 
     it("the data plane takes no workspace with a change", async () => {
