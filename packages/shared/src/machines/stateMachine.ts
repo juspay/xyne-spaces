@@ -766,8 +766,16 @@ export const stateMachine = setup({
     unarchiveChannel: assign({
       visibleChannels: ({ context, event }) => {
         if (event.type === 'UNARCHIVE_CHANNEL') {
+          const visibleChannel = context.visibleChannels.find(c => c.id === event.channelId);
+          if (visibleChannel) {
+            return visibleChannel.isArchived
+              ? context.visibleChannels.map(c =>
+                  c.id === event.channelId ? { ...c, isArchived: false } : c,
+                )
+              : context.visibleChannels;
+          }
           const channel = context.allChannels.find(c => c.id === event.channelId);
-          if (channel && !context.visibleChannels.some(c => c.id === event.channelId)) {
+          if (channel) {
             return [
               ...context.visibleChannels,
               { ...channel, isArchived: false },

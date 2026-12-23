@@ -856,7 +856,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
           z.mutate(
             mutators.canvas.update({
               id: canvas.id,
-              title: titleToSave,
+              ...(titleToSave.trim() ? { title: titleToSave } : {}),
               content: blocks as ReadonlyJSONValue,
               timestamp: Date.now(),
             }),
@@ -933,7 +933,17 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
   );
 
   const handleTitleSave = useCallback((): void => {
-    if (!selectedCanvas?.id || !canEdit || currentTitle === selectedCanvas.title) return;
+    if (!selectedCanvas?.id || !canEdit) return;
+    if (!titleRef.current.trim()) {
+      handleCanvasTitleChange(
+        selectedCanvas.title.trim() ? selectedCanvas.title : 'Untitled Canvas',
+      );
+      toast.error('Canvas title cannot be empty. Previous title restored.', {
+        id: 'canvas-title-required',
+      });
+      return;
+    }
+    if (currentTitle === selectedCanvas.title) return;
 
     logger.info(Event.CANVAS_TITLE_SAVED, { canvasId: selectedCanvas.id });
     z.mutate(
@@ -943,7 +953,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
         timestamp: Date.now(),
       }),
     );
-  }, [canEdit, currentTitle, selectedCanvas, z]);
+  }, [canEdit, currentTitle, handleCanvasTitleChange, selectedCanvas, z]);
 
   const persistCanvasExitContent = useCallback(
     (content: PartialBlock[], canvasToSave: Canvas): void => {
@@ -1354,6 +1364,12 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                           handleCanvasTitleChange(e.target.value);
                         }}
                         readOnly={!canEdit}
+                        aria-invalid={canEdit && !currentTitle.trim()}
+                        onKeyDown={event => {
+                          if (event.key !== 'Enter') return;
+                          event.preventDefault();
+                          event.currentTarget.blur();
+                        }}
                         onBlur={() => {
                           handleTitleSave();
                         }}
@@ -1361,7 +1377,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                           'h-auto min-w-0 flex-1 truncate border-none bg-transparent px-0 py-0 text-base font-semibold text-foreground shadow-none focus:ring-0 focus-visible:border-none focus-visible:ring-0',
                           !canEdit && 'cursor-default',
                         )}
-                        placeholder='Untitled Canvas'
+                        placeholder='Enter a canvas title'
                       />
                     </div>
                   </div>
@@ -1880,7 +1896,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
 
                 // Only open in new tab on desktop when Cmd/Ctrl+Click is pressed
                 if (!isMobile && isCmdClick) {
-                  window.open(canvasRoute, '_blank');
+                  window.open(`${shareableOrigin}${canvasRoute}`, '_blank');
                 } else {
                   void navigate(canvasRoute);
                 }
