@@ -27,6 +27,8 @@ export interface SessionTokenPayload {
   /** The sandbox profile the run may push with (git-write-permission.ts); without it, its git lists
    *  only fetch (git-scope-signing.ts). */
   push?: string;
+  /** An automation, scheduled or proactive run (isReadOnlyJob): what an agent it calls may push depends on it. */
+  job?: true;
 }
 
 function b64url(input: Buffer | string): string {
@@ -55,7 +57,7 @@ function encodeToken(payload: SessionTokenPayload): string {
 }
 
 export function mintSessionToken(
-  args: { sessionId: string; userId: string; agentSlug?: string; spacesAppId?: string; workspaceId?: string; orgId?: string; sessionConversationId?: string | undefined; pushProfile?: string | undefined; callee?: boolean; runIssuedAt?: number | undefined; ttlSeconds: number },
+  args: { sessionId: string; userId: string; agentSlug?: string; spacesAppId?: string; workspaceId?: string; orgId?: string; sessionConversationId?: string | undefined; pushProfile?: string | undefined; readOnlyJob?: boolean | undefined; callee?: boolean; runIssuedAt?: number | undefined; ttlSeconds: number },
 ): string {
   const now = Math.floor(Date.now() / 1000);
   const payload: SessionTokenPayload = {
@@ -69,6 +71,7 @@ export function mintSessionToken(
     ...(args.callee ? { callee: true as const } : {}),
     ...(args.sessionConversationId ? { conv: args.sessionConversationId } : {}),
     ...(args.pushProfile ? { push: args.pushProfile } : {}),
+    ...(args.readOnlyJob ? { job: true as const } : {}),
     iat: now,
     exp: now + Math.max(60, Math.floor(args.ttlSeconds)),
     ...(args.runIssuedAt ? { oiat: args.runIssuedAt } : {}),

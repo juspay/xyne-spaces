@@ -2,7 +2,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
 const SIGNED = "stop here: the token is all this test is about";
-const m = vi.hoisted(() => ({ mint: vi.fn(), prepareDataPlaneRun: vi.fn(), agentConfig: {} as Record<string, unknown> }));
+const m = vi.hoisted(() => ({ mint: vi.fn(), prepareDataPlaneRun: vi.fn(), agentConfig: {} as Record<string, unknown>, callees: [] as unknown[] }));
 vi.mock("./session-tokens.js", () => ({ mintSessionToken: m.mint }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../config.js", () => ({ CONFIG: { internalUrl: "http://auth.local", defaultAgentSlug: "assistant" } }));
@@ -22,6 +22,8 @@ vi.mock("./fast-mode.js", () => ({ resolveFastMode: async () => false }));
 vi.mock("./spaces-db.js", () => ({ getWorkspaceIdForUser: async () => null, getDmChannelForUserAndAgent: async () => null }));
 vi.mock("./data-plane.js", async (original) => ({ ...(await original<typeof import("./data-plane.js")>()), prepareDataPlaneRun: m.prepareDataPlaneRun }));
 vi.mock("../middleware/agent-acl.js", () => ({ isAgentAdmin: async () => false }));
+
+vi.mock("./callable-agent-resolver.js", () => ({ resolveCallableAgentsForRun: async () => m.callees, resolveOrchestratorCallableAgentsForRun: async () => [] }));
 
 const { prepareRun } = await import("./start-run.js");
 
@@ -54,6 +56,24 @@ it("signs the profile the run may push with, from the agent's settings and what 
   expect(await signedPush({ eventType: "automation", agentConfig: { allowWriteInReadOnlyJob: true } })).toBe("alpha");
   m.agentConfig = { sandboxRepo: "alpha", forceReadOnlySandbox: true };
   expect(await signedPush({})).toBeUndefined();
+});
+
+it("signs for each agent it may call the profile that agent's own settings let it push with", async () => {
+  m.agentConfig = { sandboxRepo: "callers-own", tools: { callableAgents: ["writer", "reader"] } };
+  m.callees = [
+    { slug: "writer", agentConfig: { sandboxRepo: "alpha" } },
+    { slug: "reader", agentConfig: { sandboxRepo: "alpha", forceReadOnlySandbox: true } },
+  ];
+  const signed = async (eventType?: string) => {
+    m.mint.mockReset().mockReturnValue("token");
+    m.prepareDataPlaneRun.mockRejectedValue(new Error("stop here"));
+    await prepareRun({
+      body: { userId: "u1", task: "hi", agentSlug: "helper", conversationId: "chat-1", providerConfigs: {}, ...(eventType ? { eventType } : {}) }, isInternalRun: true, wantsSse: false,
+    } as never);
+    return Object.fromEntries(m.mint.mock.calls.map(([a]) => [a.agentSlug, a.pushProfile]));
+  };
+  expect(await signed()).toEqual({ helper: "callers-own", writer: "alpha", reader: undefined });
+  expect(await signed("automation")).toEqual({ helper: undefined, writer: undefined, reader: undefined });
 });
 
 it("starts a sealed turn at the data plane with its box, command and title request", async () => {

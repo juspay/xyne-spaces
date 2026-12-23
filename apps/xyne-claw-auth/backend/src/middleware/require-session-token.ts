@@ -10,7 +10,7 @@ const log = createLogger("require-session-token");
 declare global {
   namespace Express {
     interface Request {
-      session?: { userId: string; sessionId: string; agentSlug?: string; spacesAppId?: string; sessionConversationId?: string; pushProfile?: string; callee?: true; runIssuedAt?: number };
+      session?: { userId: string; sessionId: string; agentSlug?: string; spacesAppId?: string; sessionConversationId?: string; pushProfile?: string; readOnlyJob?: true; callee?: true; runIssuedAt?: number };
     }
   }
 }

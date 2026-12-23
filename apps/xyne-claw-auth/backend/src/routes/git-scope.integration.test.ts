@@ -2,8 +2,7 @@
  * The git-scope route on a real Express app with the real middlewares
  * (requireRuntime, requireSessionToken), real config, real session tokens and a
  * real Postgres for agents, users and stored profiles. Only Redis (the
- * assertion replay set, kept in memory with the same SET NX semantics) and the
- * Spaces directory lookup (user → workspace) are fakes.
+ * assertion replay set, kept in memory with the same SET NX semantics) is a fake.
  *
  * Needs a throwaway database with the schema pushed:
  *   GIT_SCOPE_TEST_DATABASE_URL=postgresql://user@127.0.0.1:PORT/db pnpm exec vitest run src/routes/git-scope.integration.test.ts
@@ -31,23 +30,19 @@ const keys = vi.hoisted(() => {
   return { runtime, scopePublicPem: pem(scope.publicKey, "spki") };
 });
 
-const replay = vi.hoisted(() => new Set<string>());
+const replay = vi.hoisted(() => new Map<string, string>());
 vi.mock("../redis.js", () => ({
   redisService: {
     getConnection: () => ({
-      set: async (key: string, _v: string, _ex: string, _ttl: number, nx: string) => {
+      set: async (key: string, value: string, _ex: string, _ttl: number, nx: string) => {
         if (nx !== "NX") throw new Error("expected SET NX");
         if (replay.has(key)) return null;
-        replay.add(key);
+        replay.set(key, value);
         return "OK";
       },
+      get: async (key: string) => replay.get(key) ?? null,
     }),
   },
-}));
-const workspaces = vi.hoisted(() => new Map<string, string>());
-vi.mock("../lib/spaces-db.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../lib/spaces-db.js")>()),
-  getWorkspaceIdForUser: async (userId: string) => workspaces.get(userId) ?? null,
 }));
 
 const BASE = "/claw/api/v1";
@@ -65,7 +60,8 @@ describe.skipIf(!DB_URL)("POST /claw/api/v1/sessions/:sessionId/git-scope (real 
   let server: Server;
   let baseUrl: string;
   let mint: typeof import("../lib/session-tokens.js").mintSessionToken;
-  let prisma: typeof import("../db.js").prisma;
+  /** The rows of the test: a client of its own, as nobody is signed in while they are written. */
+  let prisma: import("@prisma/client").PrismaClient;
   let CONFIG: typeof import("../config.js").CONFIG;
   let verifyGitScope: typeof import("xyne-claw-shared").verifyGitScope;
   let builtInTemplate: string;
@@ -80,7 +76,7 @@ describe.skipIf(!DB_URL)("POST /claw/api/v1/sessions/:sessionId/git-scope (real 
   beforeAll(async () => {
     const express = (await import("express")).default;
     ({ mintSessionToken: mint } = await import("../lib/session-tokens.js"));
-    ({ prisma } = await import("../db.js"));
+    prisma = new (await import("@prisma/client")).PrismaClient();
     ({ CONFIG } = await import("../config.js"));
     const shared = await import("xyne-claw-shared");
     verifyGitScope = shared.verifyGitScope;
@@ -108,8 +104,6 @@ describe.skipIf(!DB_URL)("POST /claw/api/v1/sessions/:sessionId/git-scope (real 
     await row(keyA, "ws-a", "https://github.com/acme/alpha.git");
     await row(keyAOff, "ws-a", "https://github.com/acme/off.git", false);
     await row(keyB, "ws-b", "https://github.com/acme/beta.git");
-    workspaces.set(userA, "ws-a");
-    workspaces.set(userB, "ws-b");
 
     const app = express();
     app.use(express.json());
@@ -155,6 +149,8 @@ describe.skipIf(!DB_URL)("POST /claw/api/v1/sessions/:sessionId/git-scope (real 
     const token = mint({
       sessionId: opts.tokenSessionId ?? sessionId,
       userId: opts.user ?? userA,
+      // the workspace the run started in, as start-run signs it
+      workspaceId: opts.user === userB ? "ws-b" : "ws-a",
       ...(opts.agentSlug ? { agentSlug: opts.agentSlug } : {}),
       ...(opts.pushProfile ? { pushProfile: opts.pushProfile } : {}),
       ttlSeconds: 600,
@@ -223,8 +219,7 @@ describe.skipIf(!DB_URL)("POST /claw/api/v1/sessions/:sessionId/git-scope (real 
     expect((await call({ body: body({ profile: "sbx-git" }) })).status).toBe(404);
     expect((await call({ body: { ...body(), workspaceId: "ws-b" } })).status).toBe(400);
     expect((await call({ body: body({ claimName: "Bad_Name" }) })).status).toBe(400);
-    // No upper limit on endTime: it is the claim's own end time.
-    expect((await call({ body: body({ endTime: now() + 8 * 24 * 3600 }) })).status).toBe(200);
+    expect((await call({ body: body({ endTime: now() + 8 * 24 * 3600 }) })).status).toBe(400);
     expect((await call({ body: body({ template: "some-other-template" }) })).status).toBe(400);
   });
 

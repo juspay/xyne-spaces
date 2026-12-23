@@ -2,13 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../config.js", () => ({ CONFIG: { sessionSigningKey: Buffer.alloc(32, 7) } }));
 
-const { pushProfileOf } = await import("./git-write-permission.js");
+const { isReadOnlyJob } = await import("xyne-claw-shared");
+const { calleePushProfile, pushProfileOf } = await import("./git-write-permission.js");
 const { mintSessionToken, refreshRunToken, verifySessionToken } = await import("./session-tokens.js");
 const { automationRunAllowsSandboxWrite } = await import("./automation-write-policy.js");
 
 const PINNED = { sandboxRepo: "alpha" };
 const push = (agentConfig: Record<string, unknown>, over: { dispatch?: Record<string, unknown>; eventType?: string; conversationId?: string } = {}) =>
-  pushProfileOf({ agentConfig, runConfig: { ...agentConfig, ...over.dispatch }, eventType: over.eventType, conversationId: over.conversationId ?? "conv-1" });
+  pushProfileOf({ agentConfig, runConfig: { ...agentConfig, ...over.dispatch }, readOnlyJob: isReadOnlyJob(over.eventType, over.conversationId ?? "conv-1") });
 
 describe("pushProfileOf", () => {
   it.each([undefined, "APP_MENTIONED", "DIRECT_MESSAGE"])("a person's run (%s) pushes with its agent's pinned profile", (eventType) => {
@@ -26,6 +27,7 @@ describe("pushProfileOf", () => {
     const reader = { ...PINNED, forceReadOnlySandbox: true, allowWriteInReadOnlyJob: true };
     expect(push(reader)).toBeUndefined();
     expect(push(reader, { eventType: "automation", dispatch: { forceReadOnlySandbox: false } })).toBeUndefined();
+    expect(push(PINNED, { dispatch: { forceReadOnlySandbox: true } })).toBeUndefined();
   });
 
   it.each([
@@ -54,6 +56,15 @@ describe("pushProfileOf", () => {
     const dispatch = automationRunAllowsSandboxWrite(policy) ? { allowWriteInReadOnlyJob: true } : {};
     expect(push(PINNED, { eventType: "automation", dispatch })).toBe(expected);
   });
+});
+
+it("a called agent goes by its own settings, and by whether the run is a read-only job", () => {
+  expect(calleePushProfile(PINNED, false)).toBe("alpha");
+  expect(calleePushProfile(PINNED, true)).toBeUndefined();
+  expect(calleePushProfile({ ...PINNED, allowWriteInReadOnlyJob: true }, true)).toBe("alpha");
+  expect(calleePushProfile({ ...PINNED, forceReadOnlySandbox: true }, false)).toBeUndefined();
+  expect(calleePushProfile({}, false)).toBeUndefined();
+  expect(calleePushProfile(undefined, false)).toBeUndefined();
 });
 
 it("the run's token carries its push profile, and keeps it when re-issued", () => {

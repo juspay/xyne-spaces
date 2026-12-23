@@ -11,6 +11,7 @@ import { clawMetricsFields, type FinalizeRunInput } from "../repositories/agentR
 import { gcsService } from "../services/storageService.js";
 import { resolveCallableAgentSpecForOrchestratorCall } from "../lib/callable-agent-resolver.js";
 
+import { calleePushProfile } from "../lib/git-write-permission.js";
 import { mintSessionToken, verifySessionToken } from "../lib/session-tokens.js";
 import { redisService } from "../redis.js";
 import {
@@ -103,6 +104,8 @@ internalRouter.get("/callable-agent-spec", requireAgentRun, guard({ who: ["run"]
           ...(resolvedSpec.spec.spacesAppId ? { spacesAppId: resolvedSpec.spec.spacesAppId } : {}),
           orgId: resolvedSpec.callerOrgId,
           callee: true,
+          pushProfile: calleePushProfile(resolvedSpec.spec.agentConfig, req.session?.readOnlyJob === true),
+          readOnlyJob: req.session?.readOnlyJob,
           runIssuedAt: req.session?.runIssuedAt,
           ttlSeconds: 6 * 60 * 60,
         }),
