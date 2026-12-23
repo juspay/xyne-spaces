@@ -413,6 +413,17 @@ const envSchema = Joi.object({
   // The engine that answers typed decision questions live (services/decision): xor or jev. The
   // LLM is only ever asked to compare: the features gate on probabilities it does not give.
   DECISION_ENGINE: Joi.string().valid('xor', 'jev').default('xor'),
+  // Desk AI, from env only (not Superposition). The XOR switches take effect with XOR_URL and
+  // XOR_API_KEY (or an explicit JEV_URL and JEV_API_KEY); off, or when XOR has no answer, the LLM decides.
+  TICKET_DUPLICATE_XOR_ENABLED: Joi.boolean().default(false),
+  TICKET_DUPLICATE_XOR_THRESHOLD: Joi.number().min(0).max(1).default(0.75),
+  TICKET_DUPLICATE_MODEL: Joi.string().default('glm-flash-experimental'),
+  EMAIL_CLASSIFICATION_XOR_ENABLED: Joi.boolean().default(false),
+  EMAIL_CLASSIFICATION_MODEL: Joi.string().default('glm-flash-experimental'),
+  PRIORITY_CLASSIFICATION_XOR_ENABLED: Joi.boolean().default(false),
+  TICKET_FIELD_SUGGESTIONS_XOR_ENABLED: Joi.boolean().default(false),
+  DESK_SUMMARISER_MODEL: Joi.string().default('glm-flash-experimental'),
+  ATTACHMENT_SUMMARISER_MODEL: Joi.string().default('kimi-latest'),
   // Decision evaluation: every decision is also queued for the other engines, to compare them.
   DECISION_EVAL_ENABLED: Joi.boolean().default(false),
   DECISION_EVAL_CONCURRENCY: Joi.number().integer().min(1).default(4),
@@ -1323,6 +1334,17 @@ export const config = {
     model: envVars.XOR_MODEL,
   },
   decisionEngine: envVars.DECISION_ENGINE as 'xor' | 'jev',
+  deskAi: {
+    ticketDuplicateXorEnabled: envVars.TICKET_DUPLICATE_XOR_ENABLED as boolean,
+    ticketDuplicateXorThreshold: envVars.TICKET_DUPLICATE_XOR_THRESHOLD as number,
+    ticketDuplicateModel: envVars.TICKET_DUPLICATE_MODEL as string,
+    classificationXorEnabled: envVars.EMAIL_CLASSIFICATION_XOR_ENABLED as boolean,
+    classificationModel: envVars.EMAIL_CLASSIFICATION_MODEL as string,
+    priorityClassificationXorEnabled: envVars.PRIORITY_CLASSIFICATION_XOR_ENABLED as boolean,
+    ticketFieldSuggestionsXorEnabled: envVars.TICKET_FIELD_SUGGESTIONS_XOR_ENABLED as boolean,
+    deskSummariserModel: envVars.DESK_SUMMARISER_MODEL as string,
+    attachmentSummariserModel: envVars.ATTACHMENT_SUMMARISER_MODEL as string,
+  },
   decisionEval: {
     enabled: envVars.DECISION_EVAL_ENABLED,
     concurrency: envVars.DECISION_EVAL_CONCURRENCY as number,
