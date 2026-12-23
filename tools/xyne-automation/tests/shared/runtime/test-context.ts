@@ -78,6 +78,18 @@ export interface StoredCanvas {
   channelId?: string;
 }
 
+/** A call a scenario created through the API; `title` is unique per run so lists and chat can find it. */
+export interface StoredCall {
+  alias: string;
+  id: string;
+  externalId: string;
+  title: string;
+  /** The channel or group DM the call belongs to. */
+  channelId: string;
+  conversationUrl: string;
+  startsAt: number;
+}
+
 export interface StoredUser {
   alias: string;
   role: 'admin' | 'user';
@@ -92,6 +104,7 @@ export interface StoredUser {
   tickets: Record<string, StoredTicket>;
   userGroups?: Record<string, StoredUserGroup>;
   canvases?: Record<string, StoredCanvas>;
+  calls?: Record<string, StoredCall>;
 }
 
 function cloneValue<T>(value: T): T {
