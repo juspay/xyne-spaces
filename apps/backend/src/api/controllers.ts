@@ -128,10 +128,15 @@ export { transitConfig, transitRegister, transitRegisterResend, transitRegisterV
 export { draftAttachmentController } from '@/controllers/draftAttachmentController';
 export { AuditLogController } from '@/controllers/auditLogController';
 export {
+  dlpApproveAccessRequest,
+  dlpCancelAccessRequest,
   dlpCreateGrant,
+  dlpDenyAccessRequest,
+  dlpListAccessRequests,
   dlpListAudit,
   dlpListConversationShare,
   dlpListGrants,
+  dlpRequestAccess,
   dlpRevealTokens,
   dlpRevokeGrant,
   dlpShareConversation,

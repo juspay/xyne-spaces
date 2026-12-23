@@ -486,6 +486,9 @@ export enum NotificationType {
   CHANNEL_READ = "CHANNEL_READ",
   THREAD_READ = "THREAD_READ",
   INCOMING_CALL = "INCOMING_CALL",
+  /** DLP (section 7.8): a member asked a DLP admin for access to a hidden value / the admin decided. */
+  DLP_ACCESS_REQUESTED = "DLP_ACCESS_REQUESTED",
+  DLP_ACCESS_DECIDED = "DLP_ACCESS_DECIDED",
   MISSED_CALL = "MISSED_CALL",
   CALL_DISMISS = "CALL_DISMISS",
   CALL_REMINDER = "CALL_REMINDER",
