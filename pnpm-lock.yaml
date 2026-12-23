@@ -350,9 +350,6 @@ importers:
       bull:
         specifier: 4.16.5
         version: 4.16.5
-      bullmq:
-        specifier: 6.7.13
-        version: 6.7.13(ioredis@5.11.1)(pg@8.22.0)(redis@5.12.1(@opentelemetry/api@1.9.1))
       compression:
         specifier: 1.8.2
         version: 1.8.2
@@ -8593,7 +8590,6 @@ packages:
     resolution: {integrity: sha512-V4KtWtQfAFMU7+9/A/VDps/VI8CHd3cYz0L8sgJzz8qK7eY7wI4ruFD82UYIYvW9Z4DtlTfhQcsl4XyPHW5uSg==}
     cpu: [x64]
     os: [linux]
-    libc: [glibc]
 
   '@rollup/rollup-linux-x64-musl@4.62.3':
     resolution: {integrity: sha512-LBx9LYXvj2CBkMkjLdNAWLwH0MLMin7do2VcVo9kVPibGLkY0BQQut2fv7NVqkXqZ/CrAu9LqDHVV1xHCMpCPw==}
@@ -11278,24 +11274,6 @@ packages:
       redis:
         optional: true
 
-  bullmq@6.7.13:
-    resolution: {integrity: sha512-j+aacyKNmR0LJReD/IKgsWWTeM74oI40rj/fwhloKPWqaXwp/yO4DePlMiV7UuewqCf8rLO70ymdbaGpoh14fw==}
-    engines: {node: '>=14.18.0'}
-    peerDependencies:
-      bullmq-otel: '>=2.0.0'
-      ioredis: '>=5.0.0'
-      pg: '>=8.0.0'
-      redis: '>=5.0.0'
-    peerDependenciesMeta:
-      bullmq-otel:
-        optional: true
-      ioredis:
-        optional: true
-      pg:
-        optional: true
-      redis:
-        optional: true
-
   bundle-name@4.1.0:
     resolution: {integrity: sha512-tjwM5exMg6BGRI+kNmTntNsvdZS1X8BFYS6tnJ2hdH0kVxM6/eVZ2xy+FqStSWvYmtfFMDLIxurorHwDKfDz5Q==}
     engines: {node: '>=18'}
@@ -12002,10 +11980,6 @@ packages:
     resolution: {integrity: sha512-p0SaNjrHOnQeR8/VnfGbmg9te2kfyYSQ7Sc/j/6DtPL3JQvKxmjO9TSjNFpujqV3vEYYBvNNvXSxzyksBWAx1Q==}
     engines: {node: '>=12.0.0'}
     deprecated: v4 is no longer maintained, upgrade to v5
-
-  cron-parser@5.10.7:
-    resolution: {integrity: sha512-ST6Y7vq40qyah/5sGTKpj2DpABiRL9khy8xC+amICUXbwAWXzzzWs11wxyV/hG+SVQHMLyUKRxBZpqElsJo8+Q==}
-    engines: {node: '>=18'}
 
   croner@9.1.0:
     resolution: {integrity: sha512-p9nwwR4qyT5W996vBZhdvBCnMhicY5ytZkR4D1Xj0wuTDEiMnjwR57Q3RXYY/s0EpX6Ay3vgIcfaR+ewGHsi+g==}
@@ -16294,9 +16268,6 @@ packages:
 
   msgpackr@2.0.4:
     resolution: {integrity: sha512-o1C5KRmuRt+apqMr1HuGSqWStZoRBUpEsCsl15uM9VdAF1qHLtvMOU2En747EnTyEl6c4pzPewRMFF31s1CNbA==}
-
-  msgpackr@2.1.4:
-    resolution: {integrity: sha512-TvP18sX5U3MXoHHSUZen/FagaNTEJObyb8OlnJcNbqN6Ux/oCwYJrHhCOzi31bItyW/Efz1IDnRDKQ23j4ZuvA==}
 
   multer@2.5.0:
     resolution: {integrity: sha512-BsqOzYGVq49JcW2IzoSAxeKYRevb+dGGPPWleOR8Lrlk4igwxu1/9pwSXlByhCb7MVZDrNJFC0IBP5/O5nLYRw==}
@@ -31828,18 +31799,6 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  bullmq@6.7.13(ioredis@5.11.1)(pg@8.22.0)(redis@5.12.1(@opentelemetry/api@1.9.1)):
-    dependencies:
-      cron-parser: 5.10.7
-      msgpackr: 2.1.4
-      node-abort-controller: 3.1.1
-      semver: 7.8.6
-      tslib: 2.9.1
-    optionalDependencies:
-      ioredis: 5.11.1
-      pg: 8.22.0
-      redis: 5.12.1(@opentelemetry/api@1.9.1)
-
   bundle-name@4.1.0:
     dependencies:
       run-applescript: 7.1.0
@@ -32608,10 +32567,6 @@ snapshots:
   crelt@1.0.7: {}
 
   cron-parser@4.9.0:
-    dependencies:
-      luxon: 3.7.2
-
-  cron-parser@5.10.7:
     dependencies:
       luxon: 3.7.2
 
@@ -38281,10 +38236,6 @@ snapshots:
       msgpackr-extract: 3.0.4
 
   msgpackr@2.0.4:
-    optionalDependencies:
-      msgpackr-extract: 3.0.7
-
-  msgpackr@2.1.4:
     optionalDependencies:
       msgpackr-extract: 3.0.7
 

@@ -490,7 +490,6 @@ import {
   reconnectInit,
   reconnectInstagramAccount,
   reconnectInstagramDesk,
-  recorderEnded,
   recordingEmailContext,
   refetchChannelSources,
   regenerate,
@@ -2134,7 +2133,6 @@ export const routes = implement(api, {
   recordingTemplate: {
     egressCallKey,
     egressStorageKey,
-    recorderEnded,
   },
   joinRequests: {
     list: listJoinRequests,
