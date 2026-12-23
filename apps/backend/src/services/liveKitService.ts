@@ -11,7 +11,6 @@ import { isHumanParticipant, isTranscriptionAgentParticipant } from './livekitPa
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
-import { recordAgentDispatch } from '@/bypassAcl/agentDispatchServices';
 import { repositories } from '@/database/repositories';
 import { superpositionClient } from '@/services/superpositionClient';
 import { CallStatus, DEFAULT_HOST_CONTROLS, normalizeHostControls, type HostControls } from '@xyne/shared';
@@ -75,6 +74,9 @@ const REDISPATCH_JITTER_MAX_MS = 10 * 1000;
 /** Serializes re-dispatches for one room against duplicate webhook deliveries/replicas. */
 const REDISPATCH_COOLDOWN_SECONDS = 15;
 const redispatchCooldownKey = (roomName: string) => `livekit:agent-redispatch:cooldown:${roomName}`;
+
+/** A dispatched agent claims its call session within seconds; the record only has to outlive that. */
+const AGENT_DISPATCH_RECORD_TTL_SECONDS = 60 * 60;
 
 /** How long after createDispatch we check whether any worker actually claimed the job. */
 const DISPATCH_CLAIM_CHECK_DELAY_MS = 9 * 1000;
@@ -388,7 +390,7 @@ export class LiveKitService {
   private async recordDispatch(roomName: string, dispatchId: string): Promise<boolean> {
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
-        await recordAgentDispatch(dispatchId, roomName);
+        await redisService.recordAgentDispatch(dispatchId, roomName, AGENT_DISPATCH_RECORD_TTL_SECONDS);
         return true;
       } catch (error) {
         logger.error(`[${roomName}] agent_dispatch_record_failed | dispatch_id=${dispatchId}, attempt=${attempt}, error=${error}`);

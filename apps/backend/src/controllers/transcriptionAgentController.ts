@@ -4,7 +4,7 @@ import type { DbCall } from '@/database/db';
 import { repositories } from '@/database/repositories';
 import { answerTranscriptionAgentInCallWorkspace, type TranscriptionAgentRequest } from '@/bypassAcl/workspace/transcriptionAgent';
 import { logger } from '@/utils/logger';
-import { claimAgentDispatch } from '@/bypassAcl/agentDispatchServices';
+import { redisService } from '@/services/redisService';
 import { isAgentSessionFor, signAgentSession } from '@/services/agentSessionToken';
 import { transcriptReadyQueue } from '@/queues/transcriptReadyQueue';
 import { callEncryptionService } from '@/services/callEncryptionService';
@@ -24,6 +24,9 @@ const SESSION_CALL_STATUSES = new Set<CallStatus>([
   CallStatus.ACTIVE,
   CallStatus.IN_PROGRESS,
 ]);
+
+/** How long a dispatch stays bound to the agent key that claimed it. */
+const AGENT_DISPATCH_CLAIM_TTL_SECONDS = 60 * 60;
 
 /** Raw 32-byte X25519 public key, base64. */
 const callSessionBodySchema = z.object({
@@ -142,7 +145,7 @@ class TranscriptionAgentController {
    * POST /internal/transcription-agent/:callId/session
    * The agent calls this after LiveKit hands it a job and before it joins the room. It carries what
    * the split pipeline's other services open, and gets no key of its own, whatever the call.
-   * Only a dispatch this backend created (recorded in the database at dispatch time) gets a
+   * Only a dispatch this backend created (recorded in Redis at dispatch time) gets a
    * session, bound to the first public key that claims it: a stolen agent API key can't open a
    * call on its own, and LiveKit can't invent a dispatch. Retries with the same key get the same
    * answer. `sessionToken` is what the agent's later requests for this call must carry.
@@ -165,7 +168,7 @@ class TranscriptionAgentController {
       }
 
       const { dispatchId, publicKey } = parsed.data;
-      const claim = await claimAgentDispatch(call, dispatchId, publicKey);
+      const claim = await redisService.claimAgentDispatch(dispatchId, callId, publicKey, AGENT_DISPATCH_CLAIM_TTL_SECONDS);
       if (claim !== 'claimed_by_caller') {
         // `unknown` (not recorded for this call) may just mean the record hasn't landed yet,
         // so the agent retries it briefly; `claimed` by another key is final.

@@ -17,7 +17,7 @@ jest.mock('@/utils/logger', () => ({
   logger: { info: jest.fn(), error: jest.fn(), debug: jest.fn(), warn: jest.fn() },
 }));
 jest.mock('@/utils/channelDefaultBoard', () => ({ resolveChannelDefaultBoard: jest.fn() }));
-jest.mock('@/bypassAcl/agentDispatchServices', () => ({ claimAgentDispatch }));
+jest.mock('@/services/redisService', () => ({ redisService: { claimAgentDispatch } }));
 jest.mock('@/services/callEncryptionService', () => ({
   callEncryptionService: { isServiceKeyedForJoin, isUsableAgentPublicKey: () => true },
 }));
@@ -63,7 +63,7 @@ describe('POST /transcription-agent/:callId/session', () => {
     expect(internalApi.transcriptionAgent.session.response.parse(res.body)).toEqual(res.body);
     expect(openTranscriptionSession).toHaveBeenCalledWith({ workspaceId: 'ws-1', callId: 'room-1', proxyClient: { role: 'egress', version: 3 } });
     // Checked against the call named in the URL.
-    expect(claimAgentDispatch).toHaveBeenCalledWith(expect.objectContaining({ externalId: 'room-1', workspaceId: 'ws-1' }), 'd-1', 'pk');
+    expect(claimAgentDispatch).toHaveBeenCalledWith('d-1', 'room-1', 'pk', 3600);
   });
 
   it('opens nothing for a dispatch the caller did not claim, or that was never made for this call', async () => {

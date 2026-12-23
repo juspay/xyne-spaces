@@ -434,8 +434,6 @@ export class ACLFactory {
       return new BaseQueryACL(ctx, prisma)
     case 'callMessage':
       return new BaseQueryACL(ctx, prisma)
-    case 'callAgentDispatch':
-      return new BaseQueryACL(ctx, prisma)
     case 'callRecording':
       return new BaseQueryACL(ctx, prisma)
     case 'canvasFolder':
