@@ -259,6 +259,10 @@ export const chatMessageRepository = {
       include: { attachments: true },
     }),
 
+  /** Whether the caller (`userIds`, their ids) has messages in this conversation with this agent. */
+  hasMessagesWith: async (conversationId: string, agentSlug: string, userIds: string | string[]): Promise<boolean> =>
+    (await prisma.chatMessage.findFirst({ where: { conversationId, agentSlug, ...userIdFilter(userIds) }, select: { id: true } })) !== null,
+
   /** Messages for ONE agent within a conversation. A thread (conversationId) is
    *  shared across agents (e.g. a host agent AND a mentioned user's digital
    *  twin run with the SAME conversationId but different agentSlug), so the

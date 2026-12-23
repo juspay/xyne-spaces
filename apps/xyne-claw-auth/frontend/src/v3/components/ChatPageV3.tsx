@@ -76,7 +76,7 @@ import { ContextPicker } from "../../components/ContextPicker";
 import { DebugDrawer } from "../../components/DebugDrawer";
 import { MessageRatingButtons } from "../../components/MessageRatingButtons";
 import type { AgentLight } from "../../lib/types";
-import { isSealedText } from "../../lib/device";
+import { useChatTitles } from "../../lib/useChatTitles";
 import { Avatar, nameToHsl } from "./ui/Avatar";
 import { ReadonlyContextPills, iconForType } from "./ReadonlyContextPills";
 import { Dialog } from "./ui/Dialog";
@@ -5304,13 +5304,14 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
   // Per-browser pin/rename overrides until a server-side ChatConversation table exists.
   const convMeta = useConversationMeta(userId);
 
+  const titleText = useChatTitles(conversations);
   const titleFor = useCallback(
     (conv: ConversationWithAgent): string => {
       const custom = convMeta.customTitle(conv.conversationId);
       if (custom) return custom;
-      return (!isSealedText(conv.title) && conv.title) || "Untitled";
+      return titleText(conv.title) || "Untitled";
     },
-    [convMeta],
+    [convMeta, titleText],
   );
 
   const handleTogglePin = useCallback(

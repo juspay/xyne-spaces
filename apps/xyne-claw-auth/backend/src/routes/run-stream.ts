@@ -38,7 +38,7 @@ import {
   type LocalFolderContextItem,
 } from "../lib/local-folder-context.js";
 import { gcsService } from "../services/storageService.js";
-import { maybeGenerateConversationTitle } from "../services/chatTitleClient.js";
+import { maybeGenerateConversationTitle, sealedTurnNamesChat } from "../services/chatTitleClient.js";
 import { appendCitations, hydrateInvocationIcons } from "../lib/citations.js";
 import { resolveAgentProviderConfigs, agentDefaultSpeed, parseFastModeProfile } from "../lib/agent-provider-config.js";
 import { personalProviderDispatch, resolveProvidersForDispatch } from "../lib/provider-resolution.js";
@@ -538,16 +538,16 @@ export async function persistRunStreamResult(args: {
     }
   }
 
-  if (args.status === "completed") {
-    void maybeGenerateConversationTitle({
-      conversationId: args.conversationId,
-      agentSlug: args.agentSlug,
-      userId: args.userId,
-      orgId: args.orgId,
-      assistantReply: args.content,
-      ...(args.generateTitle !== undefined ? { generateTitle: args.generateTitle } : {}),
-    }).catch((err) => log.warn("[run-stream] chat title generation failed:", errMsg(err)));
-  }
+  void maybeGenerateConversationTitle({
+    conversationId: args.conversationId,
+    agentSlug: args.agentSlug,
+    userId: args.userId,
+    orgId: args.orgId,
+    assistantReply: args.content,
+    unfinished: args.status !== "completed",
+    ...(args.sessionId ? { sessionId: args.sessionId } : {}),
+    ...(args.generateTitle !== undefined ? { generateTitle: args.generateTitle } : {}),
+  }).catch((err) => log.warn("[run-stream] chat title generation failed:", errMsg(err)));
 
   return { messageId: assistantMsg.id, persistedAttachments };
 }
@@ -1626,10 +1626,11 @@ publicRouter.post(
     const browser: BrowserRun = sealedTask
       ? { ...requestBrowser, signed: { sealedTask, ...(command ? { command } : {}) } }
       : requestBrowser.deviceSignature ? { ...requestBrowser, signed: { task } } : requestBrowser;
-    // A sealed turn's rows get the marker.
+    // A sealed turn's rows get the marker, and its text names a chat that has no title.
     const sealedRun = sealedTask
       ? {
           onTaskSealed: (marker: string) => recordSealedTask({ sessionId: runSessionId, userId, userMessageId: createdUserMessageId, regeneratedMessageId: resolvedParentUserMessageId ?? undefined }, marker),
+          makeTitle: generateTitle !== false && (await sealedTurnNamesChat({ conversationId: convId, agentSlug: slug, userIds: [userId, ...getRequesterAliases(req)], command })),
         }
       : {};
     const runRequestBody: Record<string, unknown> = {
@@ -2884,7 +2885,7 @@ interface RunViaSseOpts {
   resolveSpacesAuth: RunFor["resolveSpacesAuth"];
   browser: BrowserRun;
   /** A sealed turn's marker write (run-control.ts RunFor). */
-  sealedRun: Pick<RunFor, "onTaskSealed">;
+  sealedRun: Pick<RunFor, "onTaskSealed" | "makeTitle">;
   res: Response;
   upstreamSignal?: AbortSignal;
   /** Pre-created placeholder assistant row id — the live coalescer debounce-

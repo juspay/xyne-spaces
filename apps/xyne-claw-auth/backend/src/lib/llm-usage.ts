@@ -12,6 +12,7 @@ import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { runAnalytics } from "./metrics-sql.js";
 import { writeAuditLog } from "./audit.js";
 import { parseTz } from "./metrics-core.js";
+import { isSealedText } from "./transit.js";
 import { createLogger } from "../logger.js";
 import { RESULT_GRACE_SECONDS, verifySessionToken, verifyUsageScope } from "./session-tokens.js";
 
@@ -813,7 +814,7 @@ async function labelsFor(q: Pick<UsageQuery, "orgId" | "workspaceId" | "requeste
       where: { orgId, conversationId: { in: ids }, userId: q.requesterId, title: { not: null } },
       select: { conversationId: true, title: true },
     });
-    for (const m of metas) if (m.title && !out.has(m.conversationId)) out.set(m.conversationId, { label: m.title });
+    for (const m of metas) if (m.title && !isSealedText(m.title) && !out.has(m.conversationId)) out.set(m.conversationId, { label: m.title });
     const untitled = ids.filter((id) => !out.has(id));
     if (untitled.length > 0) {
       // An agent admin's view (resolveUsageQuery checked it) lists the org's sessions: their runs open
