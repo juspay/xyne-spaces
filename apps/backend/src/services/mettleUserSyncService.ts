@@ -3,6 +3,7 @@ import { UserStatus, AuthProvider } from '@xyne/shared';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { UserService } from '@/services/userService';
+import { updateSyncedUserTx } from '@/bypassAcl/transactions/userActivationService';
 
 export interface MettleSubteam {
   id: string;
@@ -275,12 +276,10 @@ export class MettleUserSyncService {
       const hasUserProfileUpdate = Object.keys(userProfileData).length > 0;
 
       if (hasUserNameUpdate || hasUserStatusUpdate) {
-        await db.user.update({
-          where: { id: user.id },
-          data: {
-            ...(hasUserNameUpdate ? { name: employee.name } : {}),
-            ...(hasUserStatusUpdate ? { status: userStatus } : {}),
-          },
+        // One transaction: a status that becomes INACTIVE also revokes the user's DLP reveal grants.
+        await updateSyncedUserTx(user.id, {
+          ...(hasUserNameUpdate ? { name: employee.name } : {}),
+          ...(hasUserStatusUpdate ? { status: userStatus } : {}),
         });
       }
 

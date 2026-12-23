@@ -4,6 +4,7 @@ import { transformBitbucketDiff } from '@/utils/diffUtils';
 import { PullRequestData, BitbucketDuplicatePRError } from '@/types/bitbucket';
 import { config } from '@/config/env';
 import { sendExternal } from '@/services/encryption/egress';
+import { stripDlpTokens } from '@xyne/transform/utils/dlpTokens';
 
 const BASE_URL = config.bitbucket.baseUrl;
 
@@ -136,6 +137,8 @@ export class BitbucketManager {
     try {
       const url = this.buildPullRequestUrl(projectName, repoName);
 
+      // The PR leaves the system: DLP tokens go out as placeholders.
+      ticketDescription = ticketDescription && stripDlpTokens(ticketDescription);
       let prTitle = 'Xyne Generated PR';
       if (xyneId) {
         prTitle = `feat: ${xyneId}`;

@@ -120,6 +120,8 @@ export interface ConversationParticipantPreviousValue {
   lastReplyAt: number | null;
   conversationId: string;
   userId: string;
+  /** Set for a delete: why the user was in the thread (MENTIONED rows carry a PII share). */
+  participationType?: string | null;
 }
 
 export interface ConversationLabelMappingPreviousValue {
@@ -200,7 +202,12 @@ export const SIDE_EFFECT_OPERATION_CONFIG: SideEffectOperationConfigMap = {
   email_reads: ['insert', 'update', 'delete'],
   conversation_label_mappings: ['insert', 'delete'],
   channel_user_status: ['update'],
-  conversation_participants: ['update'],
+  // delete: a MENTIONED row carried a share of hidden PII values; its grant is revoked (DLP).
+  conversation_participants: ['update', 'delete'],
+  // DLP: reveal grants are revoked when a group is deleted, and when a user leaves the workspace,
+  // is made inactive or becomes a guest (the collector queues only those user updates).
+  user_groups: ['delete'],
+  users: ['update'],
   ticket_stage_requests: ['insert', 'update', 'upsert'],
 };
 

@@ -17,6 +17,7 @@ import type { SlackAttachment, SlackBlock } from './utils/slack/blockKitTypes.js
 import { flowErrorsOf } from './utils/appFlowMessage.js';
 import { collectShortcodeNames } from './utils/customEmoji.js';
 import { normalizeTextForHash } from './utils/formEntityValueColumns.js';
+import { containsDlpToken } from './utils/dlpTokens.js';
 import { imgCids, isXChatPlaceholder, subjectPriority, telephonyCallState } from './utils/deskEmail.js';
 import { gmailMessageBody, parseGmailMessage, senderAddress } from './utils/gmailMessage.js';
 import { verifyIdToken } from './utils/idToken.js';
@@ -90,7 +91,7 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups, params: ExtractorParams
   slackMentionGroupIds: g => findSlackIdsInText(g.raw).groups,
   slackMentionChannels: g => findSlackIdsInText(g.raw).channels,
   emojiShortcodes: g => collectShortcodeNames(g.raw),
-  textHash: g => (normalizeTextForHash(g.raw) === '' ? null : textHash(g.raw)),
+  textHash: g => (normalizeTextForHash(g.raw) === '' ? null : textHashForStorage(g.raw)),
   textHashes: g => extractTextHashes(g.raw),
   textDigest: g => extractTextDigest(g.raw),
   titleKeyDigest: g => extractTitleKeyDigest(g.raw),
@@ -590,11 +591,25 @@ export function textHash(text: string): string {
   return bytesToHex(hmac(sha256, textHashKey, utf8ToBytes(normalizeTextForHash(text))));
 }
 
-/** textHash of each non-blank text in a JSON object of texts, by key. */
+/**
+ * What a writer stores as `textHash` for text that holds a DLP token: nothing new. The hash of
+ * such text would be the hash of the token, not of the value; the DLP scan that follows the
+ * write stores the fingerprint of the original value instead. A writer that gets this leaves the
+ * column as it is on an update and sets it to null on a create. Never a valid hash (those are
+ * 64 hex characters), and never null, which means "the text is blank".
+ */
+export const TEXT_HASH_KEEP = 'dlp:keep';
+
+/** The `textHash` to store for a non-blank text: its hash, or TEXT_HASH_KEEP when it holds a DLP token. */
+export function textHashForStorage(text: string): string {
+  return containsDlpToken(text) ? TEXT_HASH_KEEP : textHash(text);
+}
+
+/** textHash of each non-blank text in a JSON object of texts, by key (TEXT_HASH_KEEP for text with a DLP token). */
 export function extractTextHashes(json: string): Record<string, string> {
   return Object.fromEntries(
     Object.entries(JSON.parse(json) as Record<string, unknown>).flatMap(([key, text]) =>
-      typeof text === 'string' && normalizeTextForHash(text) !== '' ? [[key, textHash(text)] as const] : [],
+      typeof text === 'string' && normalizeTextForHash(text) !== '' ? [[key, textHashForStorage(text)] as const] : [],
     ),
   );
 }

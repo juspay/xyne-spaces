@@ -6,6 +6,8 @@
 import axios, { AxiosInstance } from 'axios';
 import { decrypt } from './encryptionService';
 import { logger } from '@/utils/logger';
+import { mailEgressValue } from '@/services/dlp/egress';
+import { workspaceIdOfSource } from '@/services/email/unreadableMail';
 
 interface ZohoCredentials {
   refreshToken: string;
@@ -126,7 +128,8 @@ export class ZohoService {
 
     const payload: any = {
       channel: 'EMAIL',
-      content,
+      // DLP tokens go out as placeholders, or as real values inside a customer reply that may carry them.
+      content: await mailEgressValue(content, await workspaceIdOfSource(this.sourceId), 'zoho'),
       contentType: 'html',
       fromEmailAddress,
       to: to.join(','),

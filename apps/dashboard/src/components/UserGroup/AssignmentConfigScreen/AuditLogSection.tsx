@@ -27,6 +27,7 @@ const ENTITY_NOUNS: Record<AuditEntityType, string> = {
   [AuditEntityType.BOARD]: 'board',
   [AuditEntityType.USER_GROUP_ASSIGNMENT_CONFIG]: 'assignment configuration',
   [AuditEntityType.DESK]: 'desk settings',
+  [AuditEntityType.DLP]: 'data protection settings',
 };
 
 /** Reconstructs the feed line ("updated board for Payments") from the change rows. */

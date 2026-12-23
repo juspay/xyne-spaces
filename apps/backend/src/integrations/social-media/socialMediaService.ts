@@ -12,6 +12,8 @@ import { type IngestionOptions } from '@/integrations/core/types';
 import { isSocialMediaPlatform } from './constants';
 import { logger } from '@/utils/logger';
 import { acquireLock, releaseLock } from '@/utils/distributedLock';
+import { auditDlpEgress, dlpRestoreFor } from '@/services/dlp/customerReply';
+import { applyDlpForEgress, dlpEgressOptions } from '@/services/dlp/egress';
 
 export { InteractionReplyValidationError };
 
@@ -120,13 +122,26 @@ class SocialMediaService {
       select: { name: true },
     });
 
+    // A reply to the customer: a hidden value of this conversation that the sender may see goes out as itself
+    // when the workspace allows it (dlp.egressRestore), any other DLP token as its placeholder.
+    // An UnreadableString body is sent through sendExternal, which sends placeholders.
+    const restore = await dlpRestoreFor(params.workspaceId, 'SOCIAL', params.conversationId, params.userId);
+    const outbound =
+      typeof body === 'string'
+        ? await applyDlpForEgress(body, dlpEgressOptions(params.workspaceId, restore), 'social')
+        : null;
+
     const normalizedReply = await adapter.sendInteractionReply({
       source,
       externalThreadId: inboundEmail.externalThreadId,
-      body,
+      body: outbound ? outbound.text : body,
       userId: params.userId,
       authorName: user?.name ?? source.displayName,
     });
+    await auditDlpEgress(
+      { workspaceId: params.workspaceId, actorUserId: params.userId, entityType: 'conversation', entityId: params.conversationId, destination: `social:${source.sourceType}` },
+      outbound,
+    );
 
     const [result] = await externalSourceCore.sync(adapter, source.name, normalizedReply, source);
     if (!result?.entityId) throw new Error('Social media reply was not persisted');

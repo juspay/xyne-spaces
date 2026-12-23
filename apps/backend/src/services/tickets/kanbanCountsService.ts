@@ -3,7 +3,7 @@ import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { FormFieldType } from '@xyne/shared';
 import { UnreadableString } from '@xyne/spec';
-import { comparableFormValue, formEntityValueTextHash } from '@/utils/formEntityValueHash';
+import { comparableFormValue, filterTextHash } from '@/utils/formEntityValueHash';
 import { findFormEntityValues, type StoredFormValue } from '@/database/repositories/formEntityValueRepository';
 import {
   buildKanbanTicketWhere,
@@ -123,7 +123,7 @@ const matchesDynamicFilter = (
   const value = comparableFormValue(entry);
   if (Array.isArray(filterValue)) {
     // Text is sealed: its hash already folds case and compares the whole value.
-    if (entry.value instanceof UnreadableString) return filterValue.some(text => formEntityValueTextHash(text) === value);
+    if (entry.value instanceof UnreadableString) return filterValue.some(text => filterTextHash(text) === value);
 
     const normalizedValues = getJsonValueStrings(value);
     if (normalizedValues.length === 0) return false;

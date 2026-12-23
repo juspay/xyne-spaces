@@ -15,6 +15,8 @@ import { ExternalAttachmentService } from '@/services/externalAttachmentService'
 import { logger } from '@/utils/logger';
 import { htmlToSlackMrkdwn } from '@/integrations/adapters/slack-desk/slackMrkdwn';
 import { sendSlackReplyTx } from '@/bypassAcl/transactions/slackDeskService';
+import { auditDlpEgress, dlpRestoreFor } from '@/services/dlp/customerReply';
+import { applyDlpForEgress, dlpEgressOptions } from '@/services/dlp/egress';
 
 const TAG = '[SlackDeskService]';
 
@@ -116,7 +118,16 @@ export class SlackDeskService {
       senderName = user?.email ? `${user.name} <${user.email}>` : user?.name ?? senderName;
     }
 
-    const mrkdwnBody = htmlToSlackMrkdwn(body);
+    // A reply to the customer: a hidden value of this conversation that the sender may see goes out as itself
+    // when the workspace allows it (dlp.egressRestore), any other DLP token as its placeholder.
+    // The stored copy of the reply keeps `body` as it was written.
+    const restore = await dlpRestoreFor(conversation.workspaceId, 'SLACK_DESK', conversationId, userId);
+    const outbound = await applyDlpForEgress(
+      body,
+      dlpEgressOptions(conversation.workspaceId, restore),
+      'slack-desk',
+    );
+    const mrkdwnBody = htmlToSlackMrkdwn(outbound.text);
     const hasText = mrkdwnBody.trim().length > 0;
     if (!hasText && attachmentIds.length === 0) {
       throw new Error('Reply must have text or at least one attachment');
@@ -180,6 +191,10 @@ export class SlackDeskService {
         throw new Error('Slack API returned ok but no message timestamp');
       }
       messageTs = ts;
+      await auditDlpEgress(
+        { workspaceId: conversation.workspaceId, actorUserId: userId, entityType: 'conversation', entityId: conversationId, destination: 'slack-desk' },
+        outbound,
+      );
     } else {
       messageTs = `att-${randomUUID()}`;
     }

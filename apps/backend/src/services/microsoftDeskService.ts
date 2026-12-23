@@ -27,6 +27,7 @@ import {
 } from './email/unreadableMail';
 import { CHANNEL_EMAIL_SOURCE_TYPES } from './channelEmailAliasService';
 import { createChannelAndSourceTx } from '@/bypassAcl/transactions/microsoftDeskService';
+import { stripDlpTokens } from '@xyne/transform/utils/dlpTokens';
 
 export type PendingChannelData =
   | PendingChannelCreate
@@ -858,8 +859,9 @@ export class MicrosoftDeskService {
 
     const newMailPayload = (params: NewEmailParams): Record<string, unknown> => ({
       message: {
-        subject: params.subject,
-        body: { contentType: 'html', content: params.content },
+        // A new mail, never a reply to the customer: DLP tokens go out as placeholders.
+        subject: stripDlpTokens(params.subject),
+        body: { contentType: 'html', content: stripDlpTokens(params.content) },
         toRecipients: formatRecipients(params.to),
         ...(params.cc?.length && { ccRecipients: formatRecipients(params.cc) }),
         ...(params.bcc?.length && { bccRecipients: formatRecipients(params.bcc) }),

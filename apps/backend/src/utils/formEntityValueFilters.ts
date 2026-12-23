@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { FormFieldType } from '@xyne/shared';
-import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
+import { filterTextHash } from '@/utils/formEntityValueHash';
 
 const uniqueStrings = (values: ReadonlyArray<string | number | boolean>): string[] =>
   [...new Set(values.map(value => String(value).trim()).filter(Boolean))];
@@ -17,7 +17,7 @@ export function typedDynamicFieldWhere(
   switch (fieldType) {
     case FormFieldType.STRING: {
       const texts = uniqueStrings(values);
-      return texts.length > 0 ? { textHash: { in: [...new Set(texts.map(formEntityValueTextHash))] } } : {};
+      return texts.length > 0 ? { textHash: { in: [...new Set(texts.map(filterTextHash))] } } : {};
     }
     case FormFieldType.NUMBER: {
       const numbers = [...new Set(values.map(Number).filter(Number.isFinite))];

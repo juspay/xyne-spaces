@@ -1,4 +1,6 @@
-import rateLimit, { ipKeyGenerator, RateLimitRequestHandler } from 'express-rate-limit';
+import type { Request } from 'express';
+import rateLimit, { ipKeyGenerator, RateLimitRequestHandler, type ClientRateLimitInfo, type Store } from 'express-rate-limit';
+import { redisService } from '@/services/redisService';
 
 // General per-IP API rate limiting lives in infra (Cloud Armor), not in the app.
 // Never mounted; kept commented out for reference.
@@ -235,4 +237,88 @@ export const ttsLimiter: RateLimitRequestHandler = rateLimit({
   }),
   standardHeaders: true,
   legacyHeaders: false,
+});
+
+/**
+ * A limiter store in Redis, so the limit holds across all backend pods (the default store counts
+ * per pod, which multiplies the limit by the number of pods). One counter per key and window.
+ * When Redis cannot be reached the request fails: these limits guard PII routes.
+ */
+function redisLimitStore(name: string): Store {
+  let windowMs = 60 * 1000;
+  const keyOf = (key: string): string => `ratelimit:${name}:${key}`;
+  const client = () => redisService.getClient(); // throws when Redis is not connected
+  return {
+    init(options) {
+      windowMs = options.windowMs;
+    },
+    async increment(key): Promise<ClientRateLimitInfo> {
+      const redis = client();
+      const totalHits = await redis.incr(keyOf(key));
+      let ttl = await redis.pttl(keyOf(key));
+      if (totalHits === 1 || ttl < 0) {
+        await redis.pexpire(keyOf(key), windowMs);
+        ttl = windowMs;
+      }
+      return { totalHits, resetTime: new Date(Date.now() + ttl) };
+    },
+    async decrement(key) {
+      await client().decr(keyOf(key));
+    },
+    async resetKey(key) {
+      await client().del(keyOf(key));
+    },
+  };
+}
+
+/**
+ * Per-user limiter for DLP reveal (`POST /dlp/reveal`): 30 requests a minute. A reveal shows a
+ * customer's hidden PII value, so a burst is worth stopping and worth recording: `onLimited`
+ * writes one DENIED / rate_limited row to the reveal log per token asked for.
+ */
+export function makeDlpRevealLimiter(onLimited: (req: Request) => Promise<void>): RateLimitRequestHandler {
+  return rateLimit({
+    windowMs: 60 * 1000,
+    max: 30,
+    store: redisLimitStore('dlp-reveal'),
+    keyGenerator: (req): string => req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
+    standardHeaders: true,
+    legacyHeaders: false,
+    handler: (req, res) => {
+      void onLimited(req)
+        .catch(() => undefined)
+        .finally(() => {
+          res.status(429).json({ error: 'Too many reveal requests. Please wait a minute and try again.', code: 'RATE_LIMITED' });
+        });
+    },
+  });
+}
+
+/**
+ * POST /dlp/access-requests, per user. Each call runs the reveal decision for a token, so it is
+ * bounded like the reveal route. The limit on NEW requests (10 an hour) is counted in the
+ * service, on rows: a repeat that answers "pending" must not use it up.
+ */
+export const dlpAccessRequestLimiter: RateLimitRequestHandler = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  store: redisLimitStore('dlp-access-requests'),
+  keyGenerator: (req): string => req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests. Please wait a minute and try again.', code: 'RATE_LIMITED' },
+});
+
+/**
+ * POST /form-field-values/fingerprints, per user. Each call can run a DLP detection per value and
+ * answers "is this text PII", so it is bounded like the reveal route, with room for typing.
+ */
+export const formFieldFingerprintLimiter: RateLimitRequestHandler = rateLimit({
+  windowMs: 60 * 1000,
+  max: 60,
+  store: redisLimitStore('dlp-fingerprints'),
+  keyGenerator: (req): string => req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests. Please wait a minute and try again.', code: 'RATE_LIMITED' },
 });

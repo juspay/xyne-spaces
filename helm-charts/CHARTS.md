@@ -153,7 +153,7 @@ the role flags, all `"false"`:
 `ENABLE_SCHEDULED_MESSAGE_WORKER`,
 `ENABLE_DELAYED_MESSAGE_WORKER`, `ENABLE_EMAIL_FETCH_WORKER`, `ENABLE_EMAIL_CLASSIFICATION_WORKER`,
 `ENABLE_CALENDAR_SYNC_WORKER`,
-`ENABLE_TICKET_CLEANUP_WORKER`, `ENABLE_CALL_VALIDATION_WORKER`, `ENABLE_WORKER_SCHEDULER`.
+`ENABLE_TICKET_CLEANUP_WORKER`, `ENABLE_CALL_VALIDATION_WORKER`, `ENABLE_DLP_WORKER`, `ENABLE_WORKER_SCHEDULER`.
 
 An install with every flag at `"false"` does nothing. Two installs with the same flags on the same
 Redis process every job twice.
@@ -164,6 +164,10 @@ Redis process every job twice.
 - `ENABLE_WORKER_SCHEDULER` defaults to `true` in the app; the chart pins it to `"false"`. Enable it
   on exactly one install. The scheduler only starts inside a Vespa worker
   (`ENABLE_VESPA_WORKER: "true"`).
+- `ENABLE_DLP_WORKER` (PII tokenization) scans rows on the `dlp-scan` queue and runs its sweeper.
+  It needs `DLP_SERVICE_URL` under `env` and `DLP_S2S_KEY` as a secret (the backend needs the same
+  two to enqueue and to reveal). The DLP service itself is built from the private repo and is not
+  a chart here.
 - More role flags exist in `apps/backend/src/worker.ts` (`ENABLE_PROACTIVE_NUDGE_WORKER`, `ENABLE_STITCH_WORKER`, ETA deadline, team intelligence, AI
   provisioning, drive import, social media sync, Slack migration); add them under `env` when
   needed.

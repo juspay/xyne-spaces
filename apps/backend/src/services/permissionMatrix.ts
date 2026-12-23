@@ -38,6 +38,7 @@ export type ResourceName =
   | 'TICKET-MIGRATION'
   | 'CONFLUENCE-MIGRATION'
   | 'VESPA'
+  | 'DLP'
   | 'SDLC';
 
 export interface PermissionEntry {
@@ -132,6 +133,7 @@ export const PERMISSION_MATRIX: Record<WorkspaceRole, readonly PermissionEntry[]
     { resourceName: 'CONFLUENCE-MIGRATION', accessType: AccessType.ADMIN },
     { resourceName: 'XYNE-APPS', accessType: AccessType.ADMIN },
     { resourceName: 'VESPA', accessType: AccessType.ADMIN },
+    { resourceName: 'DLP', accessType: AccessType.ADMIN },
     { resourceName: 'SDLC', accessType: AccessType.ADMIN },
   ],
   GUEST: [

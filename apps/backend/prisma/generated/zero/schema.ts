@@ -3394,6 +3394,70 @@ export const clawUserBindingTable = table("claw_user_bindings")
   })
   .primaryKey("clawUserId");
 
+export const dlpFieldStateTable = table("dlp_field_state")
+  .columns({
+    id: string(),
+    workspaceId: string(),
+    entityType: string(),
+    entityId: string(),
+    column: string(),
+    status: string(),
+    mode: string().optional(),
+    contentHash: string().optional(),
+    hasTokens: boolean(),
+    found: json().optional(),
+    tokenCount: number(),
+    attempts: number(),
+    lastError: string().optional(),
+    nextRetryAt: number().optional(),
+    scannedAt: number().optional(),
+    createdAt: number(),
+    updatedAt: number(),
+  })
+  .primaryKey("id");
+
+export const piiRevealGrantTable = table("pii_reveal_grants")
+  .columns({
+    id: string(),
+    workspaceId: string(),
+    subjectType: string(),
+    userId: string().optional(),
+    userGroupId: string().optional(),
+    scopeType: string(),
+    scopeId: string(),
+    channelId: string().optional(),
+    piiType: string(),
+    source: string(),
+    createdBy: string(),
+    createdAt: number(),
+    revokedAt: number().optional(),
+    revokedBy: string().optional(),
+    revokeReason: string().optional(),
+  })
+  .primaryKey("id");
+
+export const piiRevealAuditTable = table("pii_reveal_audit")
+  .columns({
+    id: string(),
+    workspaceId: string(),
+    actorUserId: string(),
+    entityType: string(),
+    entityId: string(),
+    tokenId: string(),
+    piiType: string().optional(),
+    originScopeType: string().optional(),
+    originScopeId: string().optional(),
+    decision: string(),
+    basis: string().optional(),
+    grantId: string().optional(),
+    denyReason: string().optional(),
+    detail: json().optional(),
+    ip: string().optional(),
+    userAgent: string().optional(),
+    createdAt: number(),
+  })
+  .primaryKey("id");
+
 
 // Define relationships
 
@@ -4766,11 +4830,16 @@ export const conversationParticipantTableRelationships = relationships(conversat
   })
 }));
 
-export const emailTableRelationships = relationships(emailTable, ({ one }) => ({
+export const emailTableRelationships = relationships(emailTable, ({ one, many }) => ({
   channel: one({
     sourceField: ["channelId"],
     destField: ["id"],
     destSchema: channelTable,
+  }),
+  tags: many({
+    sourceField: ["id"],
+    destField: ["sourceId"],
+    destSchema: tagTable,
   })
 }));
 
@@ -5238,6 +5307,11 @@ export const collectionItemTableRelationships = relationships(collectionItemTabl
     sourceField: ["collectionId"],
     destField: ["id"],
     destSchema: collectionTable,
+  }),
+  doclingFile: one({
+    sourceField: ["fileId"],
+    destField: ["fileId"],
+    destSchema: doclingAsyncFileTable,
   })
 }));
 
@@ -5557,11 +5631,24 @@ export const installedAppPermissionTableRelationships = relationships(installedA
   })
 }));
 
+export const tagTableRelationships = relationships(tagTable, ({ one }) => ({
+  email: one({
+    sourceField: ["sourceId"],
+    destField: ["id"],
+    destSchema: emailTable,
+  })
+}));
+
 export const doclingAsyncFileTableRelationships = relationships(doclingAsyncFileTable, ({ many }) => ({
   parts: many({
     sourceField: ["fileId"],
     destField: ["fileId"],
     destSchema: doclingAsyncPartTable,
+  }),
+  collectionItems: many({
+    sourceField: ["fileId"],
+    destField: ["fileId"],
+    destSchema: collectionItemTable,
   })
 }));
 
@@ -5795,6 +5882,9 @@ export const schema = createSchema(
       agentProactivityXorCallTable,
       agentProactivityXorQuestionTable,
       clawUserBindingTable,
+      dlpFieldStateTable,
+      piiRevealGrantTable,
+      piiRevealAuditTable,
     ],
     relationships: [
       agentTableRelationships,
@@ -5917,6 +6007,7 @@ export const schema = createSchema(
       availableAppPermissionTableRelationships,
       appPermissionTableRelationships,
       installedAppPermissionTableRelationships,
+      tagTableRelationships,
       doclingAsyncFileTableRelationships,
       doclingAsyncPartTableRelationships,
       entityTableRelationships,
@@ -6128,3 +6219,6 @@ export type AgentProactivityDecision = Row<typeof schema.tables.agent_proactivit
 export type AgentProactivityXorCall = Row<typeof schema.tables.agent_proactivity_xor_calls>;
 export type AgentProactivityXorQuestion = Row<typeof schema.tables.agent_proactivity_xor_questions>;
 export type ClawUserBinding = Row<typeof schema.tables.claw_user_bindings>;
+export type DlpFieldState = Row<typeof schema.tables.dlp_field_state>;
+export type PiiRevealGrant = Row<typeof schema.tables.pii_reveal_grants>;
+export type PiiRevealAudit = Row<typeof schema.tables.pii_reveal_audit>;

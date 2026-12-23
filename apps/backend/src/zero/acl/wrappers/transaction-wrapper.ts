@@ -24,6 +24,7 @@ import {
   type AuditOperation,
 } from '../../audit';
 import { logger } from '@/utils/logger';
+import { enqueueDlpForZeroWrite } from '@/services/dlp/enqueueHooks';
 
 /**
  * Wraps a Zero transaction with ACL checks and Vespa/side-effect job collection.
@@ -168,6 +169,9 @@ function wrapMutateWithACL(
             if (['insert', 'update', 'upsert', 'delete'].includes(vespaOperation)) {
               collectVespaJobs(tableName as TableName, vespaOperation, args, tx, ctx, vespaJobs);
             }
+            // DLP: a write of a scanned column enqueues a scan job by ids. Delayed, so the worker
+            // reads the row after this mutation commits; never throws, never waits.
+            enqueueDlpForZeroWrite(tableName, vespaOperation, args, ctx.workspaceId);
             sideEffectJobs.push(...stagedSideEffectJobs);
             if (auditJobs && stagedAuditJobs) {
               auditJobs.jobs.push(...stagedAuditJobs.jobs);
