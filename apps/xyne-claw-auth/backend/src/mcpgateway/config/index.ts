@@ -23,6 +23,8 @@ export const TIMEOUTS = {
 export const CACHE = {
   /** Redis key prefix for auth tokens */
   TOKEN_PREFIX: "mcp:auth_token",
+  /** Per service, the set of its cached token keys */
+  TOKEN_INDEX_PREFIX: "mcp:auth_token_index",
 } as const;
 
 // ============================================================================

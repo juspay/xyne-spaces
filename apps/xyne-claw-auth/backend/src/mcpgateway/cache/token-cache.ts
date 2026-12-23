@@ -27,6 +27,11 @@ function buildKey(tenantUniqueId: string, serviceName: string, userEmail: string
   return `${CACHE.TOKEN_PREFIX}:${tenantUniqueId}:${serviceName}:${sanitizedEmail}`;
 }
 
+/** The keys cached for one service, so they can be dropped together. */
+function indexKey(tenantUniqueId: string, serviceName: string): string {
+  return `${CACHE.TOKEN_INDEX_PREFIX}:${tenantUniqueId}:${serviceName}`;
+}
+
 /**
  * Calculate TTL in seconds from expiresAt date
  * If expiry is less than 15 min, use actual expiry; otherwise cap at 15 min
@@ -58,7 +63,10 @@ export async function setToken(
   const ttlSeconds = calculateTTL(expiresAt);
   const redis = redisService.getConnection();
   try {
-    await withRedisTimeout(redis.setex(key, ttlSeconds, token), "SETEX");
+    const index = indexKey(tenantUniqueId, serviceName);
+    // No token outlives MAX_TOKEN_CACHE_TTL, so the index is kept that long after the last one.
+    const tx = redis.multi().sadd(index, key).expire(index, TIMEOUTS.MAX_TOKEN_CACHE_TTL).setex(key, ttlSeconds, token);
+    for (const [err] of (await withRedisTimeout(tx.exec(), "SETEX")) ?? []) if (err) throw err;
   } catch (err) {
     console.warn(`[auth-cache] setToken skipped for ${serviceName}: ${errMsg(err)}`);
   }
@@ -108,33 +116,18 @@ export async function deleteToken(
 }
 
 /**
- * Invalidate all tokens for a service using SCAN (non-blocking)
+ * Invalidate all tokens for a service
  */
 export async function invalidateServiceTokens(
   tenantUniqueId: string,
   serviceName: string
 ): Promise<void> {
-  const pattern = `${CACHE.TOKEN_PREFIX}:${tenantUniqueId}:${serviceName}:*`;
+  const index = indexKey(tenantUniqueId, serviceName);
   const redis = redisService.getConnection();
-
-  let cursor = "0";
-  do {
-    let result: [string, string[]];
-    try {
-      result = await withRedisTimeout(redis.scan(cursor, "MATCH", pattern, "COUNT", 100), "SCAN");
-    } catch {
-      break;
-    }
-
-    cursor = result[0];
-    const keys = result[1];
-
-    if (keys.length > 0) {
-      try {
-        await withRedisTimeout(redis.del(...keys), "DEL");
-      } catch {
-        // Best-effort cache invalidation.
-      }
-    }
-  } while (cursor !== "0");
+  try {
+    const keys = await withRedisTimeout(redis.smembers(index), "SMEMBERS");
+    await withRedisTimeout(redis.del(index, ...keys), "DEL");
+  } catch {
+    // Best-effort cache invalidation.
+  }
 }
