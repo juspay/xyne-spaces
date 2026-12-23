@@ -12,7 +12,7 @@ const log = createLogger("usage-pattern-curator");
  * aggregation thresholds against the returned structured patterns before
  * persisting the markdown.
  *
- * Mirrors the FailureCurator pattern:
+ * How it works:
  *   - Forced tool-call with a strict JSON schema (guaranteed-valid output)
  *   - Strict system prompt that rejects instances in favour of shapes
  *   - Returns `ok: false` on any failure (LLM timeout, bad JSON, missing env), which

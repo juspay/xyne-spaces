@@ -31,7 +31,7 @@ describe('clawDelegationToken', () => {
   });
 
   it('mints a request token of its own type, for claw-auth', () => {
-    const token = clawDelegationHeaders('user-1', GET, 'ws-1', 'test')[CLAW_DELEGATION_HEADER]!;
+    const token = clawDelegationHeaders('user-1', GET, { workspaceId: 'ws-1', purpose: 'test' })[CLAW_DELEGATION_HEADER]!;
     const { ok, header, payload } = verifyLikeClawAuth(token, keys.publicKey);
     expect(ok).toBe(true);
     expect(header).toEqual({ alg: 'ES256', typ: CLAW_DELEGATION_TYP, kid: 'spaces-test' });
@@ -39,6 +39,12 @@ describe('clawDelegationToken', () => {
     expect(payload).toMatchObject({ iss: 'xyne-spaces', aud: 'xyne-claw-auth', sub: 'user-1', ws: 'ws-1', prp: 'test' });
     expect(typeof payload.jti).toBe('string');
     expect(payload.exp - payload.iat).toBe(300);
+  });
+
+  it("signs the workspace's org, status and org name in with its id", () => {
+    const workspace = { spacesOrgId: 'org-1', status: 'ACTIVE', spacesOrgName: 'Acme' };
+    const token = clawDelegationHeaders('user-1', GET, { workspaceId: 'ws-1', workspace })[CLAW_DELEGATION_HEADER]!;
+    expect(verifyLikeClawAuth(token, keys.publicKey).payload).toMatchObject({ ws: 'ws-1', sorg: 'org-1', wss: 'ACTIVE', sorgn: 'Acme' });
   });
 
   it('does not verify against a different public key', () => {
@@ -68,7 +74,7 @@ describe('clawDelegationToken', () => {
   it('binds the token to one request: method, path and query, body hash; a fresh jti each time', () => {
     const body = JSON.stringify({ conversationId: 'c-1' });
     const request = { method: 'post', url: 'http://claw-auth.local/claw/api/v1/agent-chat/a/chat/cancel?x=1', body };
-    const first = verifyLikeClawAuth(clawDelegationHeaders('user-1', request, 'ws-1')[CLAW_DELEGATION_HEADER]!, keys.publicKey);
+    const first = verifyLikeClawAuth(clawDelegationHeaders('user-1', request, { workspaceId: 'ws-1' })[CLAW_DELEGATION_HEADER]!, keys.publicKey);
     expect(first.ok).toBe(true);
     expect(first.payload).toMatchObject({
       sub: 'user-1',

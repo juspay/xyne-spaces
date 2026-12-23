@@ -1,0 +1,74 @@
+/**
+ * Clone requests are resolved by the source agent's owner, whichever of their ids the agent row
+ * carries (canonical or Spaces alias), or an agent admin; anyone else is refused.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const m = vi.hoisted(() => {
+  // Anything: callable, and every property and call result is another one (the route table
+  // agents.ts builds at import needs handlers; resolveCloneRequest uses none of these).
+  const anything: unknown = new Proxy(function () {}, {
+    get: (_t, k) => (k === "then" || typeof k === "symbol" ? undefined : anything),
+    apply: () => anything,
+  });
+  // A module whose every export is `anything`, except the ones given.
+  const stub = (extra: Record<string, unknown> = {}) =>
+    new Proxy(extra, {
+      has: (t, k) => k !== "then" && (k in t || typeof k === "string"),
+      get: (t, k) => (k in t ? t[k as string] : k === "then" ? undefined : anything),
+    });
+  return {
+    stub,
+    request: { id: "req-1", requestType: "clone", agentId: "ag-1", status: "pending" } as Record<string, unknown>,
+    agent: { id: "ag-1", orgId: "org-1", ownerUserId: "spaces-alias-a" },
+    claim: vi.fn(async () => ({ count: 1 })),
+    admins: new Set<string>(),
+  };
+});
+
+vi.mock("../repositories/index.js", () => m.stub({
+  agentRequestRepository: { findById: vi.fn(async () => m.request), claimPendingClone: m.claim },
+  agentRepository: { findById: vi.fn(async () => m.agent) },
+}));
+vi.mock("../middleware/agent-acl.js", () => m.stub({ isAgentAdmin: vi.fn(async (userId: string) => m.admins.has(userId)) }));
+for (const path of [
+  "../acl/guard.js", "../acl/policies/agent-run.js", "../acl/policies/agent.js", "../acl/policies/org.js", "../acl/policies/spaces-target.js",
+  "../agent-proactivity/card.js", "../agent-proactivity/config.js", "../awakening/lifecycle.js", "../config.js", "../crypto.js", "../db.js",
+  "../lib/admin-org-scope.js", "../lib/agent-config-validation.js", "../lib/agent-draft-card.js", "../lib/agent-grants.js",
+  "../lib/agent-run-health.js", "../lib/audit.js", "../lib/claude-creds.js", "../lib/claude-models-credential.js", "../lib/codex-creds.js",
+  "../lib/data-plane.js", "../lib/http.js", "../lib/llm-endpoints.js", "../lib/local-harness.js", "../lib/mcp-connection-relay.js",
+  "../lib/mcp-credential-vault.js", "../lib/model-credential-flows.js", "../lib/model-settings-audit.js",
+  "../lib/new-agent-tool-defaults.js", "../lib/org-scoped-slugs.js", "../lib/provider-credential-scope.js", "../lib/provider-credential-verify.js",
+  "../lib/safe-fetch.js", "../lib/service-assertion.js", "../lib/spaces-agent-client.js", "../lib/spaces-api.js", "../lib/spaces-bot.js",
+  "../lib/spaces-db.js", "../lib/spaces-kb.js", "../lib/subagent-resolver.js", "../lib/users-jit.js", "../logger.js",
+  "../mcpgateway/services/http-client.js", "../middleware/pin-user-id-param.js", "../redis.js", "../services/agent-index/index.js",
+  "../tool-sync.js", "./tools.js",
+]) {
+  vi.doMock(path, () => m.stub());
+}
+
+const { resolveCloneRequest } = await import("./agents.js");
+const { runAs } = await import("../acl/principal.js");
+
+const person = (userId: string, ids: string[], orgId = "org-1") => ({ kind: "user" as const, userId, ids, orgId });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  m.admins.clear();
+});
+
+describe("resolveCloneRequest", () => {
+  it("lets the owner resolve it when the agent row carries their Spaces alias", async () => {
+    const result = await runAs(person("user-a", ["user-a", "spaces-alias-a"]), () => resolveCloneRequest("req-1", "user-a", "reject"));
+    expect(result).toEqual({ ok: true, status: "rejected" });
+    expect(m.claim).toHaveBeenCalled();
+  });
+
+  it("refuses another member of the org, and another org's person, without touching the request", async () => {
+    for (const p of [person("user-b", ["user-b"]), person("user-c", ["user-c"], "org-2")]) {
+      const result = await runAs(p, () => resolveCloneRequest("req-1", p.userId, "reject"));
+      expect(result, p.userId).toMatchObject({ ok: false, code: 403 });
+    }
+    expect(m.claim).not.toHaveBeenCalled();
+  });
+});

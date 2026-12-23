@@ -16,6 +16,7 @@ import Wallpaper from './components/Wallpaper/Wallpaper';
 import { initializeTelemetry } from './services/otel/init';
 import { KeyboardProvider } from './contexts/KeyboardContext';
 import { SwitchLoadingOverlay } from './components/SwitchLoadingOverlay/SwitchLoadingOverlay';
+import { CertificateMismatchScreen } from './components/CertificateMismatchScreen/CertificateMismatchScreen';
 import { InterruptGuard } from './components/InterruptGuard/InterruptGuard';
 import { WorkspaceSwitchToastListener } from './components/WorkspaceSwitchToastListener';
 import { OpenInDesktopApp } from './components/OpenInDesktopApp/OpenInDesktopApp';
@@ -188,6 +189,7 @@ const App = (): ReactElement => {
                       </StableRouterContext.Provider>
                     </main>
                     <SwitchLoadingOverlay />
+                    <CertificateMismatchScreen />
                     <InterruptGuard />
                     <WorkspaceSwitchToastListener />
                     <OpenInDesktopApp />

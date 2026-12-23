@@ -3,6 +3,7 @@
  * OAuth flow and token management are handled by xyne-claw-auth.
  * This module only provides the authenticated fetch wrapper.
  */
+import { MICROSOFT_HOSTS, providerFetch } from "../../mcp/outbound.js";
 
 /** Make an authenticated Microsoft Graph API call. Throws on non-2xx. */
 export async function microsoftFetch(
@@ -10,7 +11,7 @@ export async function microsoftFetch(
   accessToken: string,
   init?: RequestInit,
 ): Promise<unknown> {
-  const response = await fetch(url, {
+  const response = await providerFetch(url, MICROSOFT_HOSTS, {
     ...init,
     headers: {
       Authorization: `Bearer ${accessToken}`,

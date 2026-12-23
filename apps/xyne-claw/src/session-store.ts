@@ -3,30 +3,28 @@
  *
  * Sessions are stored as directories under {dataDir}/sessions/{conversationId}/
  * Each directory contains the pi-coding-agent JSONL session file.
- * Sessions older than SESSION_TTL_DAYS are archived to GCS (via claw-auth's
- * S2S /internal/sessions/archive endpoint) and then removed from PVC.
+ * Sessions older than SESSION_TTL_HOURS are archived to object storage
+ * (storage.ts) and then removed from PVC.
  *
  * On cold load (`restoreSessionFromArchive`), the dir is lazy-fetched from
  * GCS so a thread that's been silent past TTL can still resume.
  *
  * Archive failure semantics: STRICT — if the upload fails for ANY reason
- * (GCS down, claw-auth down, transient HTTP error), the local dir is NOT
+ * (GCS down, no credentials, transient error), the local dir is NOT
  * deleted. Next sweep retries. This trades PVC headroom for zero data loss.
  */
 
-import { cp, mkdir, readdir, readFile, rename, stat, statfs, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, rename, stat, statfs, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, renameSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { PATHS, SERVER } from "./config.js";
-import { gcsRestoreSessionToDisk, gcsUploadSessionFromDisk, gcsDeleteSession, gcsDeleteDebugRuns, gcsDeleteDebugIndex, gcsSessionUpdatedAt, gcsUploadDebugObject, gcsUploadDebugRunWithRetries, gcsPutDebugIndex, type SessionDiskFile } from "./storage.js";
+import { PATHS } from "./config.js";
+import { gcsRestoreSessionToDisk, gcsUploadSessionFromDisk, gcsDeleteSession, gcsDeleteDebugRuns, gcsDeleteDebugIndex, gcsSessionUpdatedAt, gcsUploadDebugObject, gcsUploadDebugRunWithRetries, gcsPutDebugIndex, gcsDirectConfigured, gcsListSessionObjects, putInPlace, type SessionDiskFile } from "./storage.js";
 import { indexObjectName, listRunDirs, packRun, packedRunObjectName, readRun, runFileNameFor, toV1Snapshot, type RunHeader } from "./debug/index.js";
 import { metric } from "./metrics.js";
 
 import { createLogger } from "./logger.js";
-import { clawAuthHeaders } from "./run-credentials.js";
-import { serviceSigningConfigured } from "./service-assertion.js";
-import { branchSealedSession, hasSealedSession, readSealedLines, SEALED_SESSION_EXT } from "./sealed-session.js";
+import { branchSealedSession, currentTranscript, hasSealedSession, readSealedLines, SEALED_SESSION_EXT } from "./sealed-session.js";
 import { findSealedSessionFiles, resealSessionDir } from "./sealed-transfer.js";
 const log = createLogger("session-store");
 
@@ -39,9 +37,10 @@ const log = createLogger("session-store");
 const SESSION_TTL_HOURS = Number(process.env["SESSION_TTL_HOURS"] ?? 6);
 const SESSION_TTL_MS = SESSION_TTL_HOURS * 60 * 60 * 1000;
 const CLEANUP_INTERVAL_MS = 15 * 60 * 1000; // 15 min — also the disk-pressure check cadence
-const ARCHIVE_TIMEOUT_MS = Math.max(1, Number(process.env["SESSION_ARCHIVE_TIMEOUT_MS"] ?? 120_000)); // 2 min — sessions can be tens of MB
 const ARCHIVE_RETRY_ATTEMPTS = Math.max(1, Number(process.env["SESSION_ARCHIVE_RETRY_ATTEMPTS"] ?? 3));
 const ARCHIVE_RETRY_BACKOFF_MS = Math.max(0, Number(process.env["SESSION_ARCHIVE_RETRY_BACKOFF_MS"] ?? 1_000));
+const RESTORE_ATTEMPTS = 3;
+const RESTORE_BACKOFF_MS = Math.max(0, Number(process.env["SESSION_RESTORE_RETRY_BACKOFF_MS"] ?? 500));
 // Disk-pressure backstop: when the sessions volume crosses the high-water
 // mark, evict least-recently-used idle sessions (archive-then-delete, same
 // strictness as the TTL path) until usage drops below the low-water mark —
@@ -278,8 +277,7 @@ const ARCHIVE_EXCLUDED_DIR = "debug/runs";
 
 /**
  * Walk a session dir and list every regular file (path + size, NO contents).
- * The direct-GCS path streams from these; only the claw-auth fallback ever
- * materializes file contents in memory.
+ * The upload streams from these, so file contents are never all in memory.
  */
 async function listSessionFiles(dir: string): Promise<SessionDiskFile[]> {
   const out: SessionDiskFile[] = [];
@@ -293,7 +291,7 @@ async function listSessionFiles(dir: string): Promise<SessionDiskFile[]> {
         await walk(abs, rel);
       } else if (e.isFile()) {
         const s = await stat(abs);
-        out.push({ path: rel, absPath: abs, sizeBytes: s.size });
+        out.push({ path: rel, absPath: abs, sizeBytes: s.size, mtimeMs: s.mtimeMs });
       }
     }
   }
@@ -325,13 +323,21 @@ function isActiveSessionOrBareSpillDir(name: string): boolean {
 }
 
 /**
- * Upload a single session's files to GCS — directly when running on GKE
- * (Workload Identity), via claw-auth's S2S archive endpoint otherwise.
- * Returns true on success. On any failure (GCS error, claw-auth down, S2S
- * mismatch), returns false — the caller MUST leave the local dir intact.
+ * Upload a single session's files to object storage. Returns true on success. On
+ * any failure, returns false — the caller MUST leave the local dir intact.
  */
 interface ArchiveSessionOptions {
   createOnly?: boolean;
+  /** Leave out files the archive holds a newer copy of: another pod has run the session since. */
+  onlyNewer?: boolean;
+}
+
+/** `files` without those the archive has a newer copy of, or null when it can't be listed. */
+async function newerThanArchive(conversationId: string, files: SessionDiskFile[]): Promise<SessionDiskFile[] | null> {
+  const archived = await gcsListSessionObjects(conversationId);
+  if (!archived) return null;
+  const savedAt = new Map(archived.map((o) => [o.path, o.updatedMs]));
+  return files.filter((f) => (savedAt.get(f.path) ?? 0) <= f.mtimeMs + FRESHNESS_SKEW_MS);
 }
 
 async function archiveSessionDirToGcs(
@@ -350,14 +356,25 @@ async function archiveSessionDirToGcs(
     log.warn(`[session-store] Failed to list session ${conversationId} for archive:`, err);
     return false;
   }
-  if (diskFiles.length === 0) return true; // empty session dir, nothing to archive
+  if (options.onlyNewer) {
+    const newer = await newerThanArchive(conversationId, diskFiles);
+    if (!newer) {
+      metric.count("session_archive", { result: "fail", path: "gcs", reason: "list_error" });
+      return false;
+    }
+    diskFiles = newer;
+  }
+  if (diskFiles.length === 0) return true; // nothing to archive
 
-  // PRIMARY path: stream to GCS directly (ADC / Workload Identity). The
-  // claw-auth round-trip below is the fallback — during a claw-auth rollout
-  // its S2S endpoint 503s exactly when SIGTERM'd runs need checkpointing
-  // (prod incident 2026-06-09). Returns false when direct GCS is unavailable
-  // (no credentials) or any upload fails.
-  if (await gcsUploadSessionFromDisk(conversationId, diskFiles, options.createOnly ? { createOnly: true } : {})) {
+  // The transcript goes first, alone, and the rest only once it is saved. ensureFreshSession takes an
+  // archive newer than the local copy for another pod's: small files saved without the transcript
+  // would make the next turn restore the old transcript over the unsaved one.
+  const transcript = await currentTranscript(dir);
+  const first = diskFiles.filter((f) => f.absPath === transcript);
+  const rest = diskFiles.filter((f) => f.absPath !== transcript);
+  const upload = (files: SessionDiskFile[]): Promise<boolean> =>
+    gcsUploadSessionFromDisk(conversationId, files, options.createOnly ? { createOnly: true } : {});
+  if ((first.length === 0 || (await upload(first))) && (rest.length === 0 || (await upload(rest)))) {
     metric.count("session_archive", { result: "ok", path: "gcs" });
     metric.observe("session_archive_duration_ms", Date.now() - started, {
       result: "ok",
@@ -369,70 +386,10 @@ async function archiveSessionDirToGcs(
     return true;
   }
 
-  if (options.createOnly) {
-    metric.count("session_archive", { result: "fail", path: "gcs", reason: "create_only_failed" });
-    log.warn(`[session-store] Create-only direct GCS archive failed for ${conversationId}`);
-    return false;
-  }
-
-  if (!serviceSigningConfigured()) {
-    metric.count("session_archive", { result: "fail", path: "none", reason: "no_service_key" });
-    log.warn(`[session-store] No runtime signing key configured — cannot archive ${conversationId} via claw-auth fallback`);
-    return false;
-  }
-
-  // Fallback manifest is base64-in-memory — this is where a too-large session
-  // dies ("Invalid string length"). Only the fallback pays that cost now; the
-  // streaming primary path above has no per-session memory ceiling.
-  let files: { path: string; contentBase64: string }[];
-  try {
-    files = await Promise.all(
-      diskFiles.map(async (f) => ({ path: f.path, contentBase64: (await readFile(f.absPath)).toString("base64") })),
-    );
-  } catch (err) {
-    metric.count("session_archive", { result: "fail", path: "read", reason: "collect_error" });
-    log.warn(`[session-store] Failed to read session ${conversationId} for archive:`, err);
-    return false;
-  }
-
-  const url = `${SERVER.authServiceUrl.replace(/\/$/, "")}/claw/api/v1/internal/sessions/archive`;
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...clawAuthHeaders("POST", url),
-      },
-      body: JSON.stringify({ conversationId, files }),
-      signal: AbortSignal.timeout(ARCHIVE_TIMEOUT_MS),
-    });
-
-    if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      metric.count("session_archive", { result: "fail", path: "clawauth", reason: `http_${res.status}` });
-      log.warn(`[session-store] Archive HTTP ${res.status} for ${conversationId}: ${body.slice(0, 200)}`);
-      return false;
-    }
-    const data = (await res.json()) as { success?: boolean; uploaded?: number };
-    if (!data.success) {
-      metric.count("session_archive", { result: "fail", path: "clawauth", reason: "rejected" });
-      log.warn(`[session-store] Archive rejected for ${conversationId}`);
-      return false;
-    }
-    metric.count("session_archive", { result: "ok", path: "clawauth" });
-    metric.observe("session_archive_duration_ms", Date.now() - started, {
-      result: "ok",
-      path: "clawauth",
-      files: diskFiles.length,
-      bytes: sessionSizeBytes(diskFiles),
-    });
-    log.info(`[session-store] Archived ${conversationId} (${data.uploaded ?? files.length} files)`);
-    return true;
-  } catch (err) {
-    metric.count("session_archive", { result: "fail", path: "clawauth", reason: "exception" });
-    log.warn(`[session-store] Archive call failed for ${conversationId}:`, err instanceof Error ? err.message : String(err));
-    return false;
-  }
+  const reason = options.createOnly ? "create_only_failed" : "upload_failed";
+  metric.count("session_archive", { result: "fail", path: "gcs", reason });
+  log.warn(`[session-store] Archive failed for ${conversationId}: ${reason}`);
+  return false;
 }
 
 async function archiveBareSpillDirWithRetries(
@@ -521,7 +478,7 @@ async function restoreBareSpillFromPvcFallback(storeKey: string): Promise<void> 
   }
 }
 
-async function restoreFromPvcFallback(conversationId: string): Promise<boolean> {
+async function restoreFromPvcFallback(conversationId: string, keepExisting: boolean): Promise<boolean> {
   if (!SESSIONS_PVC_FALLBACK) return false;
   const source = path.join(SESSIONS_PVC_FALLBACK_DIR, conversationId);
   if (!existsSync(source)) return false;
@@ -530,9 +487,8 @@ async function restoreFromPvcFallback(conversationId: string): Promise<boolean> 
   try {
     await rm(tmp, { recursive: true, force: true }).catch(() => {});
     await cp(source, tmp, { recursive: true, force: false, errorOnExist: false });
-    await salvageDebugRuns(local);
-    await rm(local, { recursive: true, force: true }).catch(() => {});
-    await rename(tmp, local);
+    if (!keepExisting) await salvageDebugRuns(local);
+    await putInPlace(tmp, local, keepExisting);
     metric.count("session_pvc_fallback_hit", { conversationId });
     log.error(`session_pvc_fallback_hit conversationId=${conversationId} source=${source}`);
     await restoreBareSpillFromPvcFallback(conversationId);
@@ -553,7 +509,7 @@ async function restoreBareSpillFromArchive(storeKey: string): Promise<void> {
   if (!bareConversationId) return;
   if (existsSync(sessionDir(bareConversationId))) return;
 
-  const restored = await gcsRestoreSessionToDisk(bareConversationId, sessionDir(bareConversationId));
+  const restored = await gcsRestoreSessionToDisk(bareConversationId, sessionDir(bareConversationId), { keepExisting: true });
   if (restored === "restored") {
     metric.count("session_spill_restore", { result: "ok", path: "gcs", storeKey });
     log.info(`[session-store] Restored bare spill ${bareConversationId} for ${storeKey} (direct GCS stream)`);
@@ -567,18 +523,33 @@ async function restoreBareSpillFromArchive(storeKey: string): Promise<void> {
 }
 
 /**
- * Lazy-restore a session from GCS — directly when running on GKE, via
- * claw-auth's capped S2S restore endpoint only as a deprecated fallback, then
- * finally from the read-only PVC canary mount if enabled.
+ * gcsRestoreSessionToDisk, tried again on a failure: there is no other copy to fall back to, and
+ * a failed restore fails the run. "missing" is an answer, not a failure. Stops once storage is off.
  */
-export async function restoreSessionFromArchiveDetailed(conversationId: string): Promise<SessionRestoreOutcome> {
+async function restoreFromGcsWithRetries(conversationId: string, keepExisting: boolean): Promise<"restored" | "missing" | null> {
+  for (let attempt = 1; ; attempt++) {
+    const outcome = await gcsRestoreSessionToDisk(conversationId, sessionDir(conversationId), { keepExisting });
+    if (outcome !== null || attempt >= RESTORE_ATTEMPTS || !gcsDirectConfigured()) return outcome;
+    log.warn(`[session-store] restore of ${conversationId} failed (attempt ${attempt}/${RESTORE_ATTEMPTS}), retrying`);
+    await sleep(RESTORE_BACKOFF_MS * attempt);
+  }
+}
+
+/**
+ * Lazy-restore a session from GCS, or from the read-only PVC canary mount (if enabled) when GCS
+ * has none. `keepExisting` is for callers without the session's lock: see restoreSessionFromArchive.
+ */
+export async function restoreSessionFromArchiveDetailed(
+  conversationId: string,
+  { keepExisting = false }: { keepExisting?: boolean } = {},
+): Promise<SessionRestoreOutcome> {
   if (existsSync(sessionDir(conversationId))) {
     await restoreBareSpillFromArchive(conversationId);
     return "restored"; // already local, nothing to do
   }
 
   const started = Date.now();
-  const direct = await gcsRestoreSessionToDisk(conversationId, sessionDir(conversationId));
+  const direct = await restoreFromGcsWithRetries(conversationId, keepExisting);
   if (direct === "restored") {
     await restoreBareSpillFromArchive(conversationId);
     metric.count("session_restore", { result: "ok", path: "gcs" });
@@ -587,7 +558,7 @@ export async function restoreSessionFromArchiveDetailed(conversationId: string):
     return "restored";
   }
   if (direct === "missing") {
-    if (await restoreFromPvcFallback(conversationId)) {
+    if (await restoreFromPvcFallback(conversationId, keepExisting)) {
       await restoreBareSpillFromArchive(conversationId);
       metric.count("session_restore", { result: "ok", path: "pvc_fallback" });
       metric.observe("session_restore_duration_ms", Date.now() - started, { result: "ok", path: "pvc_fallback" });
@@ -597,72 +568,17 @@ export async function restoreSessionFromArchiveDetailed(conversationId: string):
     return "missing";
   }
 
-  if (!serviceSigningConfigured()) {
-    metric.count("session_restore", { result: "fail", path: "none", reason: "no_service_key" });
-    log.error(`session_restore_failed conversationId=${conversationId} reason=gcs_restore_failed_no_service_key`);
-    return "failed";
-  }
-
-  const url = `${SERVER.authServiceUrl.replace(/\/$/, "")}/claw/api/v1/internal/sessions/restore/${encodeURIComponent(conversationId)}`;
-  try {
-    log.warn(`[session-store] deprecated claw-auth restore fallback used for ${conversationId}`);
-    const res = await fetch(url, {
-      method: "GET",
-      headers: clawAuthHeaders("GET", url),
-      signal: AbortSignal.timeout(ARCHIVE_TIMEOUT_MS),
-    });
-
-    if (!res.ok) {
-      log.warn(`[session-store] Restore HTTP ${res.status} for ${conversationId}`);
-      metric.count("session_restore", { result: "fail", path: "clawauth", reason: `http_${res.status}` });
-      log.error(`session_restore_failed conversationId=${conversationId} reason=clawauth_http_${res.status}`);
-      return "failed";
-    }
-    const data = (await res.json()) as { success?: boolean; files?: { path: string; contentBase64: string }[] };
-    if (!data.success || !Array.isArray(data.files) || data.files.length === 0) {
-      if (data.success && Array.isArray(data.files) && data.files.length === 0) {
-        if (await restoreFromPvcFallback(conversationId)) {
-          await restoreBareSpillFromArchive(conversationId);
-          metric.count("session_restore", { result: "ok", path: "pvc_fallback" });
-          metric.observe("session_restore_duration_ms", Date.now() - started, { result: "ok", path: "pvc_fallback" });
-          return "restored";
-        }
-        metric.count("session_restore", { result: "missing", path: "clawauth" });
-        return "missing";
-      }
-      metric.count("session_restore", { result: "fail", path: "clawauth", reason: "rejected" });
-      log.error(`session_restore_failed conversationId=${conversationId} reason=clawauth_rejected`);
-      return "failed";
-    }
-
-    await writeRestoredFiles(conversationId, data.files);
-    await restoreBareSpillFromArchive(conversationId);
-    metric.count("session_restore", { result: "ok", path: "clawauth" });
-    metric.observe("session_restore_duration_ms", Date.now() - started, { result: "ok", path: "clawauth" });
-    log.info(`[session-store] Restored ${conversationId} (${data.files.length} files) from archive`);
-    return "restored";
-  } catch (err) {
-    log.warn(`[session-store] Restore call failed for ${conversationId}:`, err instanceof Error ? err.message : String(err));
-    metric.count("session_restore", { result: "fail", path: "clawauth", reason: "exception" });
-    log.error(`session_restore_failed conversationId=${conversationId} reason=clawauth_exception`);
-    return "failed";
-  }
+  metric.count("session_restore", { result: "fail", path: "gcs" });
+  log.error(`session_restore_failed conversationId=${conversationId} reason=gcs_restore_failed`);
+  return "failed";
 }
 
+/**
+ * Restore a session to read or copy it, without its lock. A run may restore it and start writing
+ * meanwhile, so what is there by the time the download is done is kept.
+ */
 export async function restoreSessionFromArchive(conversationId: string): Promise<boolean> {
-  return (await restoreSessionFromArchiveDetailed(conversationId)) === "restored";
-}
-
-async function writeRestoredFiles(conversationId: string, files: { path: string; contentBase64: string }[]): Promise<void> {
-  const dir = await ensureSessionDir(conversationId);
-  for (const f of files) {
-    // Defense in depth — even though claw-auth validates, double-check here.
-    if (!f.path || f.path.includes("..") || f.path.startsWith("/")) continue;
-    const dest = path.join(dir, f.path);
-    const parent = path.dirname(dest);
-    if (parent !== dir) await mkdir(parent, { recursive: true });
-    await writeFile(dest, Buffer.from(f.contentBase64, "base64"));
-  }
+  return (await restoreSessionFromArchiveDetailed(conversationId, { keepExisting: true })) === "restored";
 }
 
 // ── Freshness-aware resume (multi-pod / PVC-less HA) ────────────────────────
@@ -1117,7 +1033,8 @@ type DisposeOutcome = "skipped-active" | "removed-stale" | "archived" | "archive
  * The single disposal action both sweeps share. Selection policy (TTL vs
  * LRU-under-pressure) stays with the callers; the invariants live here:
  * never touch a dir backing an active run, never archive `.stale-` rollback
- * debris (delete it), and never delete anything that failed to archive.
+ * debris (delete it), never delete anything that failed to archive, and never
+ * archive over a newer copy (another pod's: this one ran the session earlier).
  */
 async function disposeSessionDir(name: string): Promise<DisposeOutcome> {
   if (isActiveSessionOrBareSpillDir(name)) return "skipped-active";
@@ -1129,12 +1046,22 @@ async function disposeSessionDir(name: string): Promise<DisposeOutcome> {
     await rm(dir, { recursive: true, force: true }).catch(() => {});
     return "removed-stale";
   }
-  if (await archiveSessionToGcsWithRetries(name)) {
+  if (await archiveSessionToGcsWithRetries(name, ARCHIVE_RETRY_ATTEMPTS, { onlyNewer: true })) {
+    // A run may have started on it during the upload. Checked and moved aside in one step, with no
+    // await between: a run marks itself active before it looks for the dir, so it either stops this
+    // or finds nothing here and restores the archive.
+    if (isActiveSessionOrBareSpillDir(name)) return "skipped-active";
+    const doomed = `${dir}.stale-${Date.now()}`;
+    try {
+      renameSync(dir, doomed);
+    } catch {
+      return existsSync(dir) ? "archive-failed" : "archived";
+    }
     // The archive deliberately does NOT carry `debug/runs/**` (see
     // ARCHIVE_EXCLUDED_DIR), so a successful archive is not a second chance for
     // a run whose finish-time upload failed — lift those out before the delete.
-    await salvageDebugRuns(dir);
-    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    await salvageDebugRuns(doomed);
+    await rm(doomed, { recursive: true, force: true }).catch(() => {});
     return "archived";
   }
   return "archive-failed";

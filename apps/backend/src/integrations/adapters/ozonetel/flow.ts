@@ -1,4 +1,4 @@
-import { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { BaseFlow } from '../../core/baseFlow';
 import { logger } from '@/utils/logger';
 import { callConnectionService } from '@/services/telephony/callConnectionService';
@@ -11,7 +11,7 @@ import type { OzonetelPreprocessedPayload } from './types';
 
 // Logs name the connection by id: source.name contains the webhook secret.
 export class OzonetelFlow extends BaseFlow {
-  async preprocess(rawPayload: unknown, source?: ExternalSource): Promise<unknown> {
+  async preprocess(rawPayload: unknown, source?: DbExternalSource): Promise<unknown> {
     const workspaceId = source?.workspaceId;
     if (!source || !workspaceId) {
       return { __skipIngestion: true, __skipReason: 'missing_workspace' };

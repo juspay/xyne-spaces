@@ -37,7 +37,7 @@ vi.mock("./encryption-scope-token.js", () => ({
 }));
 
 const { credentialHandle } = await import("./provider-credential-scope.js");
-const { addRunCredentials, listRunCredential, prepareDataPlaneRun, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, runStartText, approvedRunIn } = await import("./data-plane.js");
+const { addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, runStartText, approvedRunIn } = await import("./data-plane.js");
 const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
 
 describe("taskCommandName", () => {
@@ -282,6 +282,24 @@ describe("run approvals", () => {
     expect(await approvedRunIn("u1", "chat-2")).toBeUndefined();
   });
 
+  it("a sealed chat turn sends its box in place of any text; its command is only the one sent beside it", async () => {
+    fakePlane();
+    const sealedTask = { keyId: "intake-1", epk: "e", sealed: "s" };
+    const run = await prepareDataPlaneRun({
+      sessionId: "s5", scopeToken: "t", tokenScope: convScope(), task: "/spec ignored", sealedTask, command: "/design",
+      context: undefined, providerConfigs: undefined, approval: { deviceSignature: "dev_1.p.s" },
+    });
+    expect(calls[0]!.body).toEqual({ sealedTask, command: "/design", deviceSignature: "dev_1.p.s" });
+    expect(run.taskMeta.command).toBe("/design");
+    calls = [];
+    const plain = await prepareDataPlaneRun({
+      sessionId: "s6", scopeToken: "t", tokenScope: convScope(), task: "/spec ignored", sealedTask,
+      context: undefined, providerConfigs: undefined, approval: { deviceSignature: "dev_1.p.s" },
+    });
+    expect(calls[0]!.body).toEqual({ sealedTask, deviceSignature: "dev_1.p.s" });
+    expect(plain.taskMeta).not.toHaveProperty("command");
+  });
+
   it("a thread message's run names the message", async () => {
     fakePlane();
     await prepareDataPlaneRun({
@@ -447,5 +465,62 @@ describe("listRunCredential", () => {
     expect(calls.filter((c) => c.path === "/v1/runs/credentials")).toHaveLength(swaps);
     expect(store.has("claw:data-plane-run-lock:sess-2")).toBe(false);
     await expect(listRunCredential("no-run", github)).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe("connectors through the data plane", () => {
+  it("sends each request to its route, for the acting person", async () => {
+    const plane = await import("./data-plane.js");
+    const { mcpExecutor } = await import("../mcp/executor.js");
+    const replies: Record<string, unknown> = {
+      "/v1/mcp/credentials/obtain": { ciphertext: "ct" },
+      "/v1/mcp/grant/start": { flow: "f", url: "https://provider.test" },
+      "/v1/mcp/grant/finish": { ciphertext: "ct" },
+      "/v1/mcp/issued": { ok: true, result: { content: "no such channel", isError: true } },
+      "/v1/mcp/sessions/close": { ok: true, closed: 2 },
+    };
+    const sent: Array<{ path: string; token: string | undefined; body: unknown }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: { headers: Record<string, string>; body: string }) => {
+      const path = new URL(url).pathname;
+      sent.push({ path, token: init.headers["x-claw-scope-token"], body: JSON.parse(init.body) });
+      return new Response(JSON.stringify(replies[path]), { status: 200, headers: { "content-type": "application/json" } });
+    }));
+    const actor = { orgId: "org-a", userId: "u1" };
+    const credential = { org: "org-a", user: "u1", path: "creds/mcp/user/srv" };
+    const claim = { org: "org-a", sub: "u1", path: "creds/mcp/user/srv" };
+
+    expect(await plane.obtainConnectorCredential(actor, credential, { serverType: "asana", httpTemplate: undefined, box: undefined, required: [], check: undefined })).toBe("ct");
+    expect(await plane.startConnectorGrant(actor, credential, { serverType: "google", redirectUri: "https://claw/cb", state: "s" })).toEqual({ flow: "f", url: "https://provider.test" });
+    expect(await plane.finishConnectorGrant(actor, credential, { serverType: "google", flow: "f", code: "c" })).toBe("ct");
+    expect(await plane.closeMcpSessions({ scopedKeys: ["u1:slack"] })).toBe(2);
+    // An agent's own run has no user row: its agent's org stands in.
+    expect(await plane.connectionActor("agent", "org-a")).toEqual({ orgId: "org-a", userId: "agent" });
+    const dispatch = { tool: "send" } as unknown as Parameters<ReturnType<typeof mcpExecutor>["callTool"]>[1];
+    await expect(mcpExecutor().listTools("agent", dispatch, "org-a")).rejects.toThrow(/bad \/v1\/mcp\/issued reply/);
+
+    expect(sent).toEqual([
+      { path: "/v1/mcp/credentials/obtain", token: "scope-u1-1-creds", body: { credential: claim, serverType: "asana", required: [] } },
+      { path: "/v1/mcp/grant/start", token: "scope-u1-1-creds", body: { credential: claim, serverType: "google", redirectUri: "https://claw/cb", state: "s" } },
+      { path: "/v1/mcp/grant/finish", token: "scope-u1-1-creds", body: { credential: claim, serverType: "google", flow: "f", code: "c" } },
+      { path: "/v1/mcp/sessions/close", token: undefined, body: { scopedKeys: ["u1:slack"] } },
+      { path: "/v1/mcp/issued", token: "scope-agent-0-creds", body: { dispatch: { tool: "send", action: "list" } } },
+    ]);
+  });
+});
+
+describe("sealedTaskRefusal", () => {
+  const refused = (status: number, reason: string) => new DataPlaneError(status, `data plane /v1/runs/start ${status}: ${reason}`, reason);
+
+  it("names the data plane's refusals of a sealed turn", () => {
+    expect(sealedTaskRefusal(refused(409, "intake-key-changed"))).toEqual({ status: 409, error: "intake-key-changed" });
+    expect(sealedTaskRefusal(refused(403, "signature-wrong-task"))).toEqual({ status: 403, error: "task-seal-refused" });
+    expect(sealedTaskRefusal(refused(403, "signature-wrong-intake-key"))).toEqual({ status: 403, error: "task-seal-refused" });
+    expect(sealedTaskRefusal(refused(403, "signature-wrong-command"))).toEqual({ status: 403, error: "task-seal-refused" });
+  });
+
+  it("leaves every other refusal to its own answer", () => {
+    expect(sealedTaskRefusal(refused(403, "device-signature-required"))).toBeUndefined();
+    expect(sealedTaskRefusal(refused(503, "intake-not-configured"))).toBeUndefined();
+    expect(sealedTaskRefusal(new Error("data plane /v1/runs/start 409: intake-key-changed"))).toBeUndefined();
   });
 });

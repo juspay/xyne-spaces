@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
-import type { ConversationArtifact } from "@prisma/client";
+import { Prisma, type ConversationArtifact } from "@prisma/client";
 import { prisma } from "../db.js";
+import { addGrant, currentPrincipal, isPerson, peek } from "../acl/principal.js";
+import { participant } from "../acl/policies/conversation-artifact.js";
 import { orgIdForSpacesUser } from "./users-jit.js";
 import { createLogger } from "../logger.js";
 import { signalArtifacts } from "./panel-signals.js";
-import { baseConversationId, checkConversationAccess } from "./conversation-access.js";
-import { isDirectChatConversation } from "./conversation-kind.js";
 
 const log = createLogger("conversation-artifacts");
 
@@ -163,8 +163,11 @@ export async function recordConversationArtifact(
   if (url && url.length > ARTIFACT_URL_MAX) url = url.slice(0, ARTIFACT_URL_MAX);
   const title = (input.title?.trim() || refId).slice(0, ARTIFACT_TITLE_MAX);
 
+  const p = currentPrincipal();
   const orgId =
-    input.orgId ?? (await orgIdForSpacesUser(input.createdByUserId, "conversation-artifacts"));
+    input.orgId ??
+    (isPerson(p) ? p.orgId : undefined) ??
+    (await orgIdForSpacesUser(input.createdByUserId, "conversation-artifacts"));
   if (!orgId) {
     log.warn(`skipped record: no org for user=${input.createdByUserId} kind=${input.kind}`);
     return null;
@@ -180,10 +183,11 @@ export async function recordConversationArtifact(
     orgId,
   });
 
+  // Another participant may already have recorded this ref in the conversation: their row isn't
+  // this person's (the ConversationArtifact scope), so the upsert's insert collides with it.
+  const key = { conversationId, kind: input.kind, refId };
   const recorded = await prisma.conversationArtifact.upsert({
-    where: {
-      conversationId_kind_refId: { conversationId, kind: input.kind, refId },
-    },
+    where: { conversationId_kind_refId: key },
     create: {
       conversationId,
       kind: input.kind,
@@ -202,10 +206,38 @@ export async function recordConversationArtifact(
       ...mutable,
       status: "ACTIVE",
     },
+  }).catch(async (err: unknown) => {
+    if (!(err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002")) throw err;
+    return refreshSharedRecord(key, mutable);
   });
+  if (!recorded) {
+    log.info(`skipped record: another participant holds conversationId=${conversationId} kind=${input.kind}`);
+    return null;
+  }
   // A Xyne AI screen showing this conversation fetches its artifacts afresh.
   signalArtifacts(conversationId);
   return recorded;
+}
+
+/**
+ * Another participant's row for the same ref: a participant of the conversation re-recording it
+ * makes it active again and refreshes what it shows (title, url, version), through a grant on
+ * that one row in their org. Its creator and org stay. Null when the person isn't a participant.
+ */
+async function refreshSharedRecord(
+  key: { conversationId: string; kind: string; refId: string },
+  mutable: Record<string, unknown>,
+): Promise<ConversationArtifact | null> {
+  const p = currentPrincipal();
+  if (!isPerson(p) || !p.orgId || !(await participant(p, key.conversationId))) return null;
+  addGrant("ConversationArtifact", { ...key, orgId: p.orgId });
+  const { orgId: _org, ...shared } = mutable;
+  return prisma.conversationArtifact
+    .update({ where: { conversationId_kind_refId: key }, data: { ...shared, status: "ACTIVE" } })
+    .catch((err: unknown) => {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2025") return null;
+      throw err;
+    });
 }
 
 /** Point an existing artifact row at a new version ref without touching its
@@ -231,38 +263,26 @@ export async function setArtifactVersionRef(args: {
   return result.count;
 }
 
+/**
+ * A conversation's artifacts in `orgId`: the person's own (`userIds`, every id form of them), or
+ * every one in it when `all` (they take part in it: acl/policies/conversation-artifact.ts).
+ */
 export async function listConversationArtifacts(
   conversationId: string,
-  userIds: string | string[],
-  spacesUserId?: string,
+  orgId: string,
+  userIds: readonly string[],
+  all: boolean,
 ): Promise<ConversationArtifact[]> {
-  const ids = Array.isArray(userIds) ? userIds : [userIds];
-  if (!conversationId || ids.length === 0 || ids.every((id) => !id)) return [];
-  const canSeeAll = await canReadConversation(conversationId, ids, spacesUserId);
+  if (!conversationId || userIds.length === 0) return [];
   return prisma.conversationArtifact.findMany({
     where: {
       conversationId,
+      orgId,
       status: { not: "DELETED" },
-      // Artifact/ownership rows may be keyed by EITHER id form of the user
-      // (canonical Claw id or the raw Spaces alias) — match all.
-      ...(canSeeAll ? {} : { createdByUserId: { in: ids } }),
+      ...(all ? {} : { createdByUserId: { in: [...userIds] } }),
     },
     orderBy: [{ pinned: "desc" }, { createdAt: "desc" }],
   });
-}
-
-// XYNE-66344: anyone Spaces lets into the thread (channel member, or a public
-// channel in their workspace) sees every artifact, not just their own. Direct
-// chats have no Spaces row, and "denied"/"unknown" verdicts never widen access.
-export async function canReadConversation(
-  conversationId: string,
-  userIds: string[],
-  spacesUserId?: string,
-): Promise<boolean> {
-  if (await userOwnsConversation(conversationId, userIds)) return true;
-  const base = baseConversationId(conversationId);
-  if (!base || !spacesUserId || isDirectChatConversation(base)) return false;
-  return (await checkConversationAccess(base, spacesUserId)) === "ok";
 }
 
 export async function userOwnsConversation(conversationId: string, userIds: string | string[]): Promise<boolean> {
@@ -297,11 +317,23 @@ export async function updateConversationArtifact(
   return prisma.conversationArtifact.update({ where: { id }, data });
 }
 
+/** Artifacts pointing at one ref that the acting person may see: their own, and those of
+ *  conversations they take part in (acl/policies/conversation-artifact.ts). */
 export async function findArtifactsByRef(
   refService: ArtifactRefService,
   refId: string,
 ): Promise<ConversationArtifact[]> {
   if (!isArtifactRefService(refService) || !refId) return [];
+  const p = currentPrincipal();
+  if (!isPerson(p) || !p.orgId) return [];
+  // Which conversations hold the ref, in the person's org only (a peek: other people's rows stay
+  // hidden); each one they take part in is opened for this request.
+  const where = { refService, refId, orgId: p.orgId, status: { not: "DELETED" } };
+  const held = await peek("ConversationArtifact", where, () =>
+    prisma.conversationArtifact.findMany({ where, select: { conversationId: true }, distinct: ["conversationId"], take: 50 }));
+  for (const { conversationId } of held) {
+    if (await participant(p, conversationId)) addGrant("ConversationArtifact", { conversationId, orgId: p.orgId }, { read: true });
+  }
   return prisma.conversationArtifact.findMany({
     where: { refService, refId, status: { not: "DELETED" } },
     orderBy: { createdAt: "desc" },

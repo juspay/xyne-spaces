@@ -9,6 +9,7 @@ import {
 import { usageHeaders, type UsageScope } from "../lib/http.js";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
 import { internalFetch } from "../lib/safe-fetch.js";
+import { isSealedText } from "../lib/transit.js";
 
 const logger = createLogger("chat-title-client", createTraceId());
 
@@ -71,10 +72,11 @@ export async function maybeGenerateConversationTitle(args: {
   const existing = await chatConversationMetaRepository.find(key);
   if (existing?.title) return;
 
-  const messages = await chatMessageRepository.findByConversation(args.conversationId);
+  const messages = await chatMessageRepository.forConversation(args.conversationId);
   const firstUserMessage =
     messages.find((m) => m.role === "user" && m.userId === args.userId)?.content ?? "";
-  if (!firstUserMessage.trim()) return;
+  // A sealed question (its marker) is never sent to be named.
+  if (!firstUserMessage.trim() || isSealedText(firstUserMessage)) return;
 
   // A transit run's reply is stored as markers (lib/transit.ts): name it from the question alone.
   const reply = args.assistantReply?.includes("⟦ref:") ? undefined : args.assistantReply;

@@ -7,7 +7,7 @@
  * The runtime carries the token for the run's lifetime; it holds no key.
  *
  * A run's token also lists the stored provider credentials its model calls may use (`creds`,
- * provider-credential-vault.ts) and which platform key its platform model calls use (`plat`):
+ * provider-credential-scope.ts) and which platform key its platform model calls use (`plat`):
  * the data plane has the vault open only those.
  */
 
@@ -65,6 +65,20 @@ export function mintEncryptionScopeToken(scope: EncryptionScope): string {
     ...(scope.creds?.length ? { creds: scope.creds.map(credentialClaim) } : {}),
     ...(scope.automation ? { plat: "automation" } : {}),
   });
+}
+
+/**
+ * The org, user, agent and conversation a run's scope token names: the agent's org, Claw's
+ * canonical user, the agent's id. A browser seals a chat turn's text bound to these (GET
+ * /agent-chat/:slug/task-intake answers them from here), so start-run and that route name them
+ * through this one function.
+ */
+export function runScopeOwner(
+  agent: { id: string; orgId: string },
+  userId: string,
+  conversationId?: string | undefined,
+): { orgId: string; userId: string; agentId: string; conversationId?: string } {
+  return { orgId: agent.orgId, userId, agentId: agent.id, ...(conversationId ? { conversationId } : {}) };
 }
 
 /**

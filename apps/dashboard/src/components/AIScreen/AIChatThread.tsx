@@ -51,7 +51,7 @@ import type {
   ClawCitation,
   DebugEventRecord,
 } from '../Chat/XyneAISidebar/utils/XyneAITypes';
-import { buildXyneAIStreamThreadId } from '../../utils/xyneAIStreamThreadId';
+import { buildXyneAIStreamThreadId, newStreamSlotKey } from '../../utils/xyneAIStreamThreadId';
 import { cn } from '../../utils/classNames';
 import { AskAiRatingButtons } from './AskAiRatingButtons';
 import { isAssistantMessage } from '../Assistant/turns';
@@ -217,13 +217,6 @@ const toMessageAttachments = (attachments: AIComposerAttachment[]): MessageAttac
 // ═══════════════════════════════════════════════════════════════════════════════
 // Helpers
 // ═══════════════════════════════════════════════════════════════════════════════
-
-function newStreamSlotKey(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `draft-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
-}
 
 // Strip bracketed citation-shaped tokens that lack the `clf-` prefix. Covers
 // both the canonical-malformed form `[custom-ref-123#1]` AND range/multi-#
@@ -1876,7 +1869,7 @@ export const AIChatThread = forwardRef<AIChatThreadHandle, AIChatThreadProps>(fu
         break;
       }
     }
-    if (!lastUserMessage) return;
+    if (!lastUserMessage || lastUserMessage.textUnavailable) return;
 
     abortCurrentRequest();
 
@@ -2840,12 +2833,16 @@ export const AIChatThread = forwardRef<AIChatThreadHandle, AIChatThreadProps>(fu
                             : undefined
                         }
                         onEditSubmit={
-                          branchEnabled && isLatestUserMessage
+                          branchEnabled && isLatestUserMessage && !message.textUnavailable
                             ? (newContent: string) => void handleEditMessage(message.id, newContent)
                             : undefined
                         }
                         onRegenerate={
-                          branchEnabled && isLatestBotMessage && !message.isStreaming
+                          branchEnabled &&
+                          isLatestBotMessage &&
+                          !message.isStreaming &&
+                          ![...displayMessages].reverse().find(m => m.type === 'user')
+                            ?.textUnavailable
                             ? () => void handleRegenerate()
                             : undefined
                         }

@@ -5,7 +5,7 @@ import { UnreadableString, openForEncryptionService } from '@xyne/spec';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { getEncryptionProvider } from './provider';
-import type { ComposeItemResult } from './types';
+import type { ComposeItemResult, FileChunksResult } from './types';
 import { activeMutatorName, recordComposeError, recordComposed, type MetricSource } from '@/zero/zeroMetrics';
 import { recordApiComposeError, recordApiComposed } from '@/services/otel/apiMetrics';
 
@@ -281,4 +281,15 @@ async function composeLocally(item: {
     return { unchanged: false, localTranscript: Buffer.from(entries.map(entry => JSON.stringify(entry)).join('\n') + (entries.length ? '\n' : ''), 'utf8') };
   }
   return item.current === value ? { unchanged: true } : { unchanged: false, value };
+}
+
+/**
+ * A file the backend holds only as one sealed value (an inline image of a desk email, from compose
+ * `gmailMessageText` part `attachmentData`) as the workspace's storage container: the encryption
+ * service opens the value, cuts it into `chunkSize` chunks and seals them under the storage key. The
+ * backend gets the container's header and chunks, never the bytes.
+ */
+export async function sealedFileChunks(value: UnreadableString, workspaceId: string, chunkSize: number): Promise<FileChunksResult> {
+  // heldValue: the one helper here that hands a box's value to the encryption service.
+  return getEncryptionProvider().sealFileChunks({ workspaceId, chunkSize, sourceValue: heldValue(value).value as string });
 }

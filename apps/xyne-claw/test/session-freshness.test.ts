@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -8,14 +8,18 @@ import path from "node:path";
 const dataDir = mkdtempSync(path.join(tmpdir(), "claw-freshness-"));
 process.env["XYNE_CLAW_DATA_DIR"] = dataDir;
 
-const { ensureFreshSession, sessionDir } = await import("../src/session-store.js");
+// Object storage: reachable and empty ("missing"), or not reachable (null).
+const storage = vi.hoisted(() => ({ reachable: true }));
+vi.mock("../src/storage.js", async (original) => ({
+  ...(await original<typeof import("../src/storage.js")>()),
+  gcsSessionUpdatedAt: vi.fn(async () => (storage.reachable ? 0 : null)),
+  gcsRestoreSessionToDisk: vi.fn(async () => (storage.reachable ? "missing" : null)),
+}));
 
-// In the test environment there is no GKE metadata server and no S2S key, so:
-//   - gcsSessionUpdatedAt() → null  (freshness unknown)
-//   - restoreSessionFromArchive() → false (no archive reachable)
-// That makes "fresh-start" and "local-unverified" the locally-testable
-// decisions; the GCS-dependent ones (restored-stale etc.) are verified in
-// prod via the `[session-store] freshness` log line during chaos testing.
+const { ensureFreshSession, SessionRestoreFailedError, sessionDir } = await import("../src/session-store.js");
+
+// The decisions that need a real archive (restored-stale etc.) are verified in prod via the
+// `[session-store] freshness` log line during chaos testing.
 
 function writeSessionFile(conversationId: string, rel: string, content: string): void {
   const dir = sessionDir(conversationId);
@@ -25,8 +29,7 @@ function writeSessionFile(conversationId: string, rel: string, content: string):
 
 describe("ensureFreshSession", () => {
   beforeEach(() => {
-    // No runtime signing key: the claw-auth archive fallback is skipped.
-    delete process.env["CLAW_RUNTIME_PRIVATE_KEY"];
+    storage.reachable = true;
   });
 
   it("returns fresh-start when no local dir and no archive", async () => {
@@ -41,7 +44,16 @@ describe("ensureFreshSession", () => {
     expect(existsSync(sessionDir(id))).toBe(false);
   });
 
+  it("refuses to start when storage can't say whether an archive exists, without asking claw-auth", async () => {
+    storage.reachable = false;
+    const fetched = vi.spyOn(globalThis, "fetch");
+    await expect(ensureFreshSession(`conv-${Math.random().toString(36).slice(2)}`)).rejects.toBeInstanceOf(SessionRestoreFailedError);
+    expect(fetched).not.toHaveBeenCalled();
+    fetched.mockRestore();
+  });
+
   it("keeps the local copy untouched when GCS freshness is unknown (local-unverified)", async () => {
+    storage.reachable = false;
     const id = `conv-local-${Math.random().toString(36).slice(2)}`;
     writeSessionFile(id, "session.jsonl", '{"turn":1}\n');
     expect(await ensureFreshSession(id)).toBe("local-unverified");

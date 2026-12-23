@@ -6,7 +6,13 @@ const isAgentAdmin = vi.fn();
 
 vi.mock("../../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../../db.js", () => ({ prisma: { agentRun: { findMany }, agent: { findUnique } } }));
-vi.mock("../../middleware/agent-acl.js", () => ({ isAgentAdmin }));
+vi.mock("../../middleware/agent-acl.js", () => ({ isAgentAdmin, isOrgAdmin: vi.fn(async () => false) }));
+
+const { runAs, grantsFor } = await import("../../acl/principal.js");
+type Principal = import("../../acl/principal.js").Principal;
+// The tool runs under the calling run's principal (routes/mcp.ts): here an admin's run in "org".
+const adminRun: Principal = { kind: "run", userId: "admin", ids: ["admin"], orgId: "org", sessionId: "s-ops", agentSlug: "ops" };
+const asAdminRun = <T>(fn: () => Promise<T>) => runAs(adminRun, fn);
 
 const { accumulateInvocations, buildAgentDiagnostics, classify, handleGetAgentDiagnostics } = await import("./agent-diagnostics.js");
 type Run = import("./agent-diagnostics.js").DiagRun;
@@ -100,9 +106,9 @@ describe("handleGetAgentDiagnostics", () => {
     isAgentAdmin.mockResolvedValue(false);
     expect(JSON.parse(await handleGetAgentDiagnostics({ agentSlug: "x" }, "org", "u")).error).toMatch(/admins of this org/);
     isAgentAdmin.mockResolvedValue(true);
-    expect(JSON.parse(await handleGetAgentDiagnostics({}, "org", "u")).error).toMatch(/agentSlug/);
+    expect(JSON.parse(await asAdminRun(() => handleGetAgentDiagnostics({}, "org", "u"))).error).toMatch(/agentSlug/);
     findUnique.mockResolvedValue(null);
-    expect(JSON.parse(await handleGetAgentDiagnostics({ agentSlug: "x" }, "org", "u")).error).toMatch(/No agent/);
+    expect(JSON.parse(await asAdminRun(() => handleGetAgentDiagnostics({ agentSlug: "x" }, "org", "u"))).error).toMatch(/No agent/);
     expect(findMany).not.toHaveBeenCalled();
   });
 
@@ -112,7 +118,14 @@ describe("handleGetAgentDiagnostics", () => {
     findMany
       .mockResolvedValueOnce([run({ sessionId: "a" })])
       .mockResolvedValueOnce(Array.from({ length: 10 }, (_, i) => ({ id: `r${i}`, toolInvocations: [{ toolName: "webfetch", durationMs: 10 }] })));
-    const out = JSON.parse(await handleGetAgentDiagnostics({ agentSlug: "doctor", days: 99, sampleRuns: 3 }, "org", "admin"));
+    let grants: readonly object[] = [];
+    const out = JSON.parse(await asAdminRun(async () => {
+      const text = await handleGetAgentDiagnostics({ agentSlug: "doctor", days: 99, sampleRuns: 3 }, "org", "admin");
+      grants = grantsFor("AgentRun");
+      return text;
+    }));
+    // The org's runs open to the admin's run, not only the admin's own.
+    expect(grants).toEqual([{ orgId: "org" }]);
     expect(out.windowDays).toBe(30);
     expect(out.tools.sampledRuns).toBe(10);
     expect(out.tools.mostUsed[0]).toEqual({ tool: "webfetch", calls: 10, errorPct: 0 });

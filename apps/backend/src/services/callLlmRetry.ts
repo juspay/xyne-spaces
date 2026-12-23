@@ -7,7 +7,7 @@ import { sanitizeForLog } from '@/middleware/decryptionMiddleware';
 import { repositories } from '@/database/repositories';
 // import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 // import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
-import { isGatewayLlmEnabled, runLlmOnGateway, runLlmOnGatewayForCanvas, runLlmOnGatewayForFacts, runLlmOnGatewayForPlaintext } from '@/services/callAi/gatewayLlm';
+import { isGatewayLlmEnabled, runLlmOnGateway, runLlmOnGatewayForCanvas, runLlmOnGatewayForFacts } from '@/services/callAi/gatewayLlm';
 import type { FieldFacts, GatewayAnswerName } from '@xyne/spec';
 import type { UnreadableText } from '@/services/encryption/egress';
 import type { ReplyCanvas, SealedCanvasReply } from '@/services/encryption';
@@ -15,10 +15,10 @@ import type { CanvasRefs } from '@/utils/canvasRef';
 
 /**
  * Call AI runs on the egress transit proxy only (gatewayLlm, TRANSIT_PROXY_ENABLED). A task marked
- * `sealed` gets its reply as workspace-DEK ciphertext to store as-is; the detailed-summary canvas
- * operations (PLAINTEXT_GATEWAY_OPERATIONS) get theirs decrypted. Any other task needs the reply as
- * plaintext the backend must not hold, so it is skipped. With the proxy off every task is skipped:
- * nothing calls LiteLLM directly.
+ * `sealed` gets its reply as workspace-DEK ciphertext to store as-is; a summary canvas task
+ * (`replyCanvas`) gets its canvas built and sealed by Enc. Any other task needs the reply as
+ * plaintext the backend must not hold, so it is skipped: no reply is ever decrypted here. With the
+ * proxy off every task is skipped: nothing calls LiteLLM directly.
  */
 
 const DEFAULT_MODEL = 'glm-latest';
@@ -223,9 +223,6 @@ export async function executeStreamingLlmRequest(
     return { ok: false, reason: 'litellm_credentials_missing' };
   }
   if (options.replyCanvas) return runCanvasOnGateway(options, options.replyCanvas);
-  if (PLAINTEXT_GATEWAY_OPERATIONS.has(options.operation) && options.callId) {
-    return runPlaintextOnGateway(options);
-  }
   logger.warn(`[${sanitizeForLog(callId)}] ${options.operation}_skipped`, { reason: 'needs_plaintext_reply' });
   return { ok: false, reason: 'litellm_credentials_missing' };
 }
@@ -274,41 +271,6 @@ export async function executeLlmFacts(options: ExecuteStreamingLlmOptions, answe
   }
 }
 
-/**
- * With the transit proxy, the detailed-summary canvas runs on the egress gateway like the
- * summary, but its reply is decrypted here: the canvas, marked items and notifications are built
- * from the text (to move to the extractor, as the template choice did: executeLlmFacts).
- */
-const PLAINTEXT_GATEWAY_OPERATIONS = new Set(['detailed_summary_generation']);
-
-async function runPlaintextOnGateway(options: ExecuteStreamingLlmOptions): Promise<StreamingLlmResult> {
-  const callId = options.callId || 'unknown';
-  try {
-    const workspaceId = (await repositories.calls.findByExternalId(callId))?.workspaceId;
-    if (!workspaceId) {
-      logger.warn(`[${sanitizeForLog(callId)}] ${options.operation}_skipped`, { reason: 'no_workspace' });
-      return { ok: false, reason: 'litellm_credentials_missing' };
-    }
-    const content = await runLlmOnGatewayForPlaintext({
-      operation: options.operation,
-      callId,
-      userPrompt: options.userPrompt,
-      ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}),
-      model: resolveSummaryModel(options.modelType),
-      workspaceId,
-      ...(options.abortSignal ? { abortSignal: options.abortSignal } : {}),
-      ...(options.canvasRefs ? { canvasRefs: options.canvasRefs } : {}),
-    });
-    await emitFinalDelta(options, content);
-    return { ok: true, content };
-  } catch (error) {
-    if (options.abortSignal?.aborted) return { ok: false, reason: 'cancelled' };
-    const message = errorMessage(error);
-    logger.warn(`[${sanitizeForLog(callId)}] ${options.operation}_gateway_failed`, { engine: 'gateway', error: message });
-    return { ok: false, reason: 'exception', error: `gateway: ${message}` };
-  }
-}
-
 async function runCanvasOnGateway(options: ExecuteStreamingLlmOptions, replyCanvas: SummaryReplyCanvas): Promise<StreamingLlmResult> {
   const callId = options.callId || 'unknown';
   try {
@@ -331,17 +293,6 @@ async function runCanvasOnGateway(options: ExecuteStreamingLlmOptions, replyCanv
     const message = errorMessage(error);
     logger.warn(`[${sanitizeForLog(callId)}] ${options.operation}_gateway_failed`, { engine: 'gateway', error: message });
     return { ok: false, reason: 'exception', error: `gateway: ${message}` };
-  }
-}
-
-async function emitFinalDelta(options: ExecuteStreamingLlmOptions, content: string): Promise<void> {
-  if (!options.onDelta) return;
-  try {
-    await options.onDelta(content);
-  } catch (error) {
-    logger.warn(`[${sanitizeForLog(options.callId || 'unknown')}] ${options.operation}_on_delta_failed`, {
-      error: errorMessage(error),
-    });
   }
 }
 

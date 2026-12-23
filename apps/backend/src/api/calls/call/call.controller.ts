@@ -451,7 +451,7 @@ async function muteParticipantMicrophones(roomName: string, identities: string[]
   for (const participant of participants) {
     if (!identitySet.has(participant.identity)) {
       logger.info(
-        `[CallController] muteParticipantMicrophones SKIPPING participant | roomName=${roomName}, identity=${participant.identity}, name=${participant.name} not in identitySet`,
+        `[CallController] muteParticipantMicrophones SKIPPING participant | roomName=${roomName}, identity=${participant.identity} not in identitySet`,
       );
       continue;
     }

@@ -9,6 +9,7 @@ import { useClawUserId, useIsAgentAdmin } from '@/hooks/useIsAgentAdmin';
 import { listIncomingCloneRequests } from '@/services/claw/clawAuthAgentsService';
 import { listPendingDelegationRequestsForMe } from '@/services/claw/clawDelegationService';
 import { listOwnFailedRuns } from '@/services/claw/clawRunsService';
+import { runTaskText } from '@/services/claw/clawRunsTypes';
 import type { Agent } from '@/services/claw/clawAuthAgentTypes';
 import { listAllPendingReviews } from './detail/knowledge/agentMemoryService';
 
@@ -201,7 +202,7 @@ export const NeedsAttentionStrip = ({ agents }: { agents: Agent[] }): ReactEleme
                     <span className='shrink-0 font-medium text-foreground'>
                       {agentName(run.agentSlug)}
                     </span>
-                    <span className='min-w-0 flex-1 truncate'>{run.task}</span>
+                    <span className='min-w-0 flex-1 truncate'>{runTaskText(run.task)}</span>
                     <span className='shrink-0'>
                       {formatDistanceToNow(new Date(run.startedAt), { addSuffix: true })}
                     </span>

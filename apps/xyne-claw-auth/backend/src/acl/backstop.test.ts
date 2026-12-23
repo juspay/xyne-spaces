@@ -9,7 +9,7 @@ vi.mock("./models.js", () => ({
 }));
 
 const { enforce, AclBackstopError } = await import("./backstop.js");
-const { addGrant, runAs } = await import("./principal.js");
+const { addGrant, peek, runAs } = await import("./principal.js");
 const { memoryDb } = await import("./memory-db.testkit.js");
 
 const alice = { kind: "user" as const, userId: "alice", ids: ["alice", "alice-spaces"], orgId: "org-a" };
@@ -41,6 +41,19 @@ describe("the Prisma backstop", () => {
       addGrant("ChatMessage", { conversationId: "thread-1", orgId: "org-a" });
       expect(enforce("ChatMessage", "findMany", {}).where).toEqual({ AND: [{}, { OR: [scopeOf, { conversationId: "thread-1", orgId: "org-a" }] }] });
     });
+  });
+
+  it("a peek opens its rows to its own lookup only, for reads, still as the person", () => {
+    const where = { id: "m1", orgId: "org-a" };
+    runAs(alice, () => {
+      const seen = peek("ChatMessage", where, () => {
+        expect(enforce("ChatMessage", "deleteMany", {}).where).toEqual({ AND: [{}, scopeOf] });
+        return enforce("ChatMessage", "findFirst", { where }).where;
+      });
+      expect(seen).toEqual({ AND: [where, { OR: [scopeOf, where] }] });
+      expect(enforce("ChatMessage", "findFirst", { where }).where).toEqual({ AND: [where, scopeOf] });
+    });
+    expect(() => peek("ChatMessage", where, () => undefined)).toThrow(/principal/);
   });
 
   it("makes a create name the person and their org, and an update keep them", () => {

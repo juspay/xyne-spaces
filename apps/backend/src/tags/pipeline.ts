@@ -11,7 +11,7 @@ import { AgentsConfig } from '@/agents/config';
 import { isPrivateDecisionEngineConfigured } from '@/services/decision/targets';
 import { TagsConfigShapeSchema } from './schema';
 import { tagService } from './service';
-import { DESK_EMAIL_SOURCE_TYPE, DEFAULT_DESK_EMAIL_CONFIG } from './deskEmail';
+import { DESK_EMAIL_SOURCE_TYPE, DEFAULT_DESK_EMAIL_CONFIG, deskEmailTagSource } from './deskEmail';
 import type {
   CategoryConfig,
   ContextBuilderFn,
@@ -25,79 +25,21 @@ import type {
 
 export type GeneratorMethod = 'llm';
 
-// Config is the same for every email in a channel — cache it per worker job cycle
-// to avoid hitting Postgres once per email during bulk ingestion.
-const CONFIG_CACHE_TTL_SECONDS = 120;
-const configCacheKey = (key: string) => `tag-config:${key}`;
-
 function getDefaultConfig(sourceType: string): TagsConfigShape | null {
   if (sourceType === DESK_EMAIL_SOURCE_TYPE) return DEFAULT_DESK_EMAIL_CONFIG;
   return null;
 }
 
-export async function invalidateTagConfigCache(configKey: string): Promise<void> {
-  try {
-    await redisService.del(configCacheKey(configKey));
-  } catch (err) {
-    logger.warn(`[TAG][PIPELINE] Failed to invalidate config cache for "${configKey}":`, err);
-  }
-}
-
-// Checks whether there is an active, non-empty config for the given configKey.
-// Also warms the Redis cache so the first worker job reads from cache rather
-// than hitting the DB. Returns false (and caches 'null') for opted-out channels
-// so the caller can skip enqueuing entirely.
+// Whether there is an active config with something to generate for the given configKey, read from the database, so
+// the caller can skip enqueuing for an opted-out channel.
 async function hasActiveConfig(configKey: string, sourceType: string): Promise<boolean> {
-  try {
-    const cached = await redisService.get(configCacheKey(configKey));
-    if (cached === 'null') return false;
-    if (cached) {
-      const parsed = TagsConfigShapeSchema.safeParse(JSON.parse(cached));
-      if (parsed.success) {
-        return true;
-      }
-    }
-  } catch (err) {
-    logger.warn(`[TAG][PIPELINE] Redis cache read failed for "${configKey}", falling through to DB:`, err);
-  }
-
   const configRow = await tagRepository.getActiveConfigByKey(configKey);
   if (configRow) {
+    // A row that is empty, all-manual or corrupted is treated as opted out.
     const parsed = TagsConfigShapeSchema.safeParse(configRow.config);
-    if (parsed.success && Object.values(parsed.data.categories).some(c => c.method !== 'manual')) {
-      try {
-        await redisService.set(configCacheKey(configKey), JSON.stringify(parsed.data), CONFIG_CACHE_TTL_SECONDS);
-      } catch (err) {
-        logger.warn(`[TAG][PIPELINE] Failed to cache config for "${configKey}":`, err);
-      }
-      return true;
-    }
-    // Row exists but empty, all-manual, or corrupted — treat as opted out, cache sentinel.
-    try {
-      await redisService.set(configCacheKey(configKey), 'null', CONFIG_CACHE_TTL_SECONDS);
-    } catch (err) {
-      logger.warn(`[TAG][PIPELINE] Failed to cache sentinel for "${configKey}":`, err);
-    }
-    return false;
+    return parsed.success && Object.values(parsed.data.categories).some(c => c.method !== 'manual');
   }
-
-  const defaultConfig = getDefaultConfig(sourceType);
-  if (defaultConfig) {
-    // No DB row but source type has a default — warm cache with default so the worker reads it from Redis.
-    try {
-      await redisService.set(configCacheKey(configKey), JSON.stringify(defaultConfig), CONFIG_CACHE_TTL_SECONDS);
-    } catch (err) {
-      logger.warn(`[TAG][PIPELINE] Failed to cache default config for "${configKey}":`, err);
-    }
-    return true;
-  }
-
-  try {
-    await redisService.set(configCacheKey(configKey), 'null', CONFIG_CACHE_TTL_SECONDS);
-  } catch (err) {
-    logger.warn(`[TAG][PIPELINE] Failed to cache sentinel for "${configKey}":`, err);
-  }
-  return false;
+  return getDefaultConfig(sourceType) !== null;
 }
 
 export class TagGenerationPipeline extends EventEmitter {
@@ -332,62 +274,33 @@ export class TagGenerationPipeline extends EventEmitter {
   }
 
   async processGenerateTagsJob(job: Bull.Job<TagGenerationJobData>): Promise<TagGenerationResult> {
-    const { jobId, sourceId, sourceType, workspaceId, configKey } = job.data;
+    const { jobId, sourceId, sourceType } = job.data;
 
     const buildContext = this.getContextBuilder(sourceType);
     if (!buildContext) {
       throw new Error(`[TAG][PIPELINE] No context builder registered for sourceType "${sourceType}"`);
     }
 
-    // During bulk ingestion every email in a channel shares the same config.
-    // Read from Redis first to avoid N identical Postgres queries; fall through
-    // to DB on a miss and repopulate the cache for the next job.
-    const cacheKey = configCacheKey(configKey);
+    // The workspace and config key are those of the email row the job points at.
+    const { workspaceId, configKey } = await deskEmailTagSource(sourceId);
+
+    // The config is read from the database on every job: one indexed read next to the generation it configures.
     let configShape: TagsConfigShape | null = null;
-
-    try {
-      const cached = await redisService.get(cacheKey);
-      if (cached === 'null') {
-        // Sentinel: channel opted out or has no generatable config — skip immediately.
+    const configRow = await tagRepository.getActiveConfigByKey(configKey);
+    if (configRow) {
+      const parsedConfig = TagsConfigShapeSchema.safeParse(configRow.config);
+      if (!parsedConfig.success) {
+        logger.warn(`[TAG][PIPELINE] Corrupted TagsConfig for configKey "${configKey}", skipping job`);
         return { jobId, sourceId, sourceType, tags: [] };
       }
-      if (cached) {
-        const parsed = TagsConfigShapeSchema.safeParse(JSON.parse(cached));
-        if (parsed.success) {
-          configShape = parsed.data;
-        }
-      }
-    } catch (err) {
-      // Cache read failure is non-fatal — fall through to DB.
-      logger.warn(`[TAG][PIPELINE] Config cache read failed for "${configKey}", falling back to DB:`, err);
+      configShape = parsedConfig.data;
+    } else {
+      // No DB row but source type has a default — use it.
+      configShape = getDefaultConfig(sourceType);
     }
-
     if (!configShape) {
-      const configRow = await tagRepository.getActiveConfigByKey(configKey);
-      if (configRow) {
-        const parsedConfig = TagsConfigShapeSchema.safeParse(configRow.config);
-        if (!parsedConfig.success) {
-          logger.warn(`[TAG][PIPELINE] Corrupted TagsConfig for configKey "${configKey}", skipping job`);
-          return { jobId, sourceId, sourceType, tags: [] };
-        }
-        configShape = parsedConfig.data;
-      } else {
-        const defaultConfig = getDefaultConfig(sourceType);
-        if (defaultConfig) {
-          // No DB row but source type has a default — use it.
-          configShape = defaultConfig;
-        }
-      }
-      if (!configShape) {
-        logger.warn(`[TAG][PIPELINE] No active TagsConfig found for configKey "${configKey}", skipping job`);
-        return { jobId, sourceId, sourceType, tags: [] };
-      }
-
-      try {
-        await redisService.set(cacheKey, JSON.stringify(configShape), CONFIG_CACHE_TTL_SECONDS);
-      } catch (err) {
-        logger.warn(`[TAG][PIPELINE] Failed to cache config for "${configKey}":`, err);
-      }
+      logger.warn(`[TAG][PIPELINE] No active TagsConfig found for configKey "${configKey}", skipping job`);
+      return { jobId, sourceId, sourceType, tags: [] };
     }
 
     const { categories } = configShape;
@@ -445,8 +358,6 @@ export class TagGenerationPipeline extends EventEmitter {
         { ...configShape, categories: mergedCategories },
         undefined,
       );
-      // Config changed — evict cache so subsequent jobs read the updated vocabulary.
-      await invalidateTagConfigCache(configKey);
     }
 
     // Replacement clears every category passed in, so keep Jev's unanswered ones out of it.

@@ -710,7 +710,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const userMsg = parentUserMessageId
         ? current.messages.find((msg) => msg.id === parentUserMessageId && msg.role === "user")
         : undefined;
-      if (!assistantToRegenerate || !parentUserMessageId || !userMsg) return;
+      if (!assistantToRegenerate || !parentUserMessageId || !userMsg || userMsg.textUnavailable) return;
       // A chat can switch agents mid-conversation: "regenerate" re-runs THIS
       // turn, so it goes to the agent that answered it, not the one now picked.
       const agentSlug = assistantToRegenerate.agentSlug ?? userMsg.agentSlug ?? requestedAgentSlug;
@@ -893,7 +893,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const originalUser = current.messages.find((msg) => msg.id === userMessageId && msg.role === "user");
       // Only the latest visible user can be edited; older edits would require
       // re-rooting the tree, which is intentionally out of scope.
-      if (!latestUser || latestUser.id !== userMessageId || !originalUser) return;
+      if (!latestUser || latestUser.id !== userMessageId || !originalUser || originalUser.textUnavailable) return;
       // Editing re-asks that turn, so it goes to the agent it was sent to.
       const agentSlug = originalUser.agentSlug ?? requestedAgentSlug;
 

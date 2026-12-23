@@ -19,7 +19,7 @@ import { agentCredentialScope, sharedCredentialScope, type CredentialFields, typ
 import type { AgentProviderCredentials, SharedProviderCredential } from "@prisma/client";
 
 /** An agent cred row with shared-credential material already substituted in,
- *  and its key's vault scope (provider-credential-vault.ts). Consumers keep
+ *  and its key's vault scope (provider-credential-scope.ts). Consumers keep
  *  treating it like a plain row; `sharedCredentialId` (when set) tells
  *  OAuth-refresh code to persist rotated bundles to the SHARED row
  *  (`shared:<id>:<provider>` single-flight key), not the binding. */

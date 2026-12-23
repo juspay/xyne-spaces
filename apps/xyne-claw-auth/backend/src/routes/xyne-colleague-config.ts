@@ -2,6 +2,7 @@ import { Router } from "express";
 import { asyncHandler, badRequest, ok } from "../lib/http.js";
 import { getRequesterId } from "../middleware/agent-acl.js";
 import { xyneColleagueConfigRepository, type XyneColleaguePrompts } from "../repositories/index.js";
+import { guard } from "../acl/guard.js";
 import { createLogger } from "../logger.js";
 import { writeAuditLog } from "../lib/audit.js";
 
@@ -73,6 +74,7 @@ export const internalXyneColleagueRouter = Router();
 
 internalXyneColleagueRouter.get(
   "/config",
+  guard({ who: ["service:xyne-spaces"] }),
   asyncHandler(async (_req, res) => {
     ok(res, prompts(await xyneColleagueConfigRepository.get()));
   }),

@@ -11,6 +11,7 @@ import { callShareService, type CallAccessLevel } from '@/services/callShareServ
 import { canvasAuthService } from '@/services/canvasAuthService';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
 import { getEncryptionProvider, type CanvasRef } from '@/services/encryption';
+import { sealTarget } from '@/services/encryption/egress';
 import { GoogleService } from '@/services/googleService';
 import { MicrosoftDeskService } from '@/services/microsoftDeskService';
 import { transcriptService } from '@/services/transcriptService';
@@ -691,9 +692,8 @@ export class RecordingEmailController {
       content: Buffer.isBuffer(a.content) || typeof a.content === 'string' ? a.content : withFallbacks(a.content.text),
     }));
     const { accessToken, body } = await (provider === 'gmail'
-      ? GoogleService.createEmailSender(sender.encryptedCredentials, sender.sourceId)
-      : MicrosoftDeskService.createEmailSender(sender.encryptedCredentials, sender.sourceId)
-    ).buildNewEmail({ ...mail, attachments });
+      ? GoogleService.buildRecordingEmail(sender.sourceId, { ...mail, attachments })
+      : MicrosoftDeskService.createEmailSender(sender.encryptedCredentials, sender.sourceId).buildNewEmail({ ...mail, attachments }));
     const { sealed } = await getEncryptionProvider().sealEvent({
       proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
       workspaceId,
@@ -704,7 +704,8 @@ export class RecordingEmailController {
         encode: provider === 'gmail' ? 'base64-mime' : 'base64',
       })),
       canvasRefNonce: canvasRefs.nonce,
-      target: { type: 'mail', provider, accessToken },
+      // A Gmail token is sealed (the mailbox's sealed columns): opened inside the seal, never here.
+      target: sealTarget({ type: 'mail', provider, accessToken }),
     });
     const response = await fetch(`${config.internal.transitProxyEgressUrl}/deliver`, {
       method: 'POST',

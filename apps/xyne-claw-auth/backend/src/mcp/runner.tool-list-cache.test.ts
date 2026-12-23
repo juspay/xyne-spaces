@@ -60,7 +60,7 @@ vi.mock("../logger.js", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
 
-const { listToolsForUser, clearToolListCache, evictAllSessionsForUser, callTool, restartMcpServers } = await import("./runner.js");
+const { listToolsForUser, clearToolListCache, evictSessionLocal, callTool, restartMcpServers } = await import("./runner.js");
 
 let run = 0;
 const user = (name: string) => `${name}-${run}`;
@@ -139,7 +139,7 @@ describe("listToolsForUser shared tool-list cache", () => {
 
   it("lists again after the user's sessions are evicted", async () => {
     await listToolsForUser(user("u1"), "bitbucket", "Bitbucket", {});
-    await evictAllSessionsForUser(user("u1"));
+    await evictSessionLocal(user("u1"), "bitbucket");
     await listToolsForUser(user("u1"), "bitbucket", "Bitbucket", {});
     expect(state.listCalls).toBe(2);
   });
@@ -270,7 +270,7 @@ describe("listToolsForUser cutoff for slow or failing servers", () => {
     await expect(listToolsForUser(user("u1"), "bitbucket", "Bitbucket", {}, undefined, CUT)).rejects.toThrow(/401/);
     await expect(listToolsForUser(user("u2"), "jenkins", "Jenkins", {}, undefined, CUT)).rejects.toThrow(/401/);
     state.listError = "";
-    await evictAllSessionsForUser(user("u1"));
+    await evictSessionLocal(user("u1"), "bitbucket");
     await restartMcpServers("jenkins");
     await listToolsForUser(user("u1"), "bitbucket", "Bitbucket", {}, undefined, CUT);
     await listToolsForUser(user("u2"), "jenkins", "Jenkins", {}, undefined, CUT);

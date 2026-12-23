@@ -9,7 +9,8 @@ const m = vi.hoisted(() => ({
   startRun: vi.fn(async () => undefined),
   finalize: vi.fn(async () => undefined),
   createMessage: vi.fn(async () => ({ id: "msg-1" })),
-  thread: vi.fn(async (): Promise<Array<{ userId: string }>> => []),
+  ticket: vi.fn(async () => ({ claimTicket: "t1" })),
+  finished: vi.fn(async () => false),
 }));
 
 vi.mock("../config.js", () => ({ CONFIG: {} }));
@@ -18,7 +19,7 @@ vi.mock("../db.js", () => ({ prisma: { user: { findUnique: m.findUser } } }));
 vi.mock("../redis.js", () => ({ redisService: {} }));
 vi.mock("../repositories/index.js", () => ({
   agentRunRepository: { findBySessionId: m.findRun, start: m.startRun, finalize: m.finalize },
-  chatMessageRepository: { create: m.createMessage, latestMessageId: vi.fn(async () => null), findByConversationAndAgent: m.thread },
+  chatMessageRepository: { create: m.createMessage, latestMessageId: vi.fn(async () => null) },
   chatAttachmentRepository: { linkToMessage: vi.fn() },
   agentRepository: {},
 }));
@@ -33,16 +34,20 @@ vi.mock("../lib/callable-agent-resolver.js", () => ({ resolveCallableAgentSpecFo
 vi.mock("../lib/session-tokens.js", () => ({ mintSessionToken: m.mint, verifySessionToken: vi.fn() }));
 vi.mock("../lib/data-plane.js", () => ({
   addRunCredentials: vi.fn(async (_sessionId: string, configs: unknown) => configs),
+  claimTicketFor: m.ticket,
+  DataPlaneError: class extends Error { constructor(readonly status: number, message: string) { super(message); } },
 }));
+vi.mock("../lib/run-ended.js", () => ({ runFinished: m.finished }));
 vi.mock("../lib/data-plane-reply.js", () => ({ ReplyDelta: {} }));
 vi.mock("../middleware/require-auth.js", () => ({
   requireAuth: vi.fn(),
   requireResultToken: () => vi.fn(),
   requireAgentRun: vi.fn(),
+  requireAgentRunOrEnded: vi.fn(),
 }));
 
 const { internalRunRouter, runRouter } = await import("./run.js");
-const { requireAgentRun } = await import("../middleware/require-auth.js");
+const { requireAgentRun, requireAgentRunOrEnded } = await import("../middleware/require-auth.js");
 
 type Handle = (req: Request, res: Response, next: NextFunction) => unknown;
 type Layer = { route?: { path: string; stack: Array<{ handle: Handle }> } };
@@ -101,6 +106,18 @@ describe("GET /internal/callable-agent-spec", () => {
   });
 });
 
+describe("the end of a run, for an agent it called", () => {
+  it("gives the callee's token the run's own start, so both end together", async () => {
+    m.resolve.mockResolvedValue({ spec: { slug: "callee", providerConfigs: [] } });
+    await call(internalRunRouter, "/callable-agent-spec", { query: { caller: "orch", callee: "callee" }, session: { ...session, runIssuedAt: 1234 } });
+    expect(m.mint).toHaveBeenCalledWith(expect.objectContaining({ callee: true, runIssuedAt: 1234 }));
+  });
+
+  it("takes the callee's finish also after the run ended", () => {
+    expect(routeOf(internalRunRouter, "/delegated-run/finish").stack.map((l) => l.handle)).toContain(requireAgentRunOrEnded);
+  });
+});
+
 describe("POST /internal/delegated-run/start", () => {
   const body = { sessionId: "s1-a2a-t1", agentSlug: "callee", task: "do it", conversationId: "a2a_f1", parentSessionId: "s1" };
 
@@ -133,9 +150,8 @@ describe("POST /internal/delegated-run/start", () => {
     expect(m.startRun).not.toHaveBeenCalled();
   });
 
-  it("refuses another user's thread, or one that isn't a delegation thread", async () => {
-    m.thread.mockResolvedValueOnce([{ userId: "u1" }, { userId: "victim" }]);
-    expect((await call(internalRunRouter, "/delegated-run/start", { body, session })).status).toBe(404);
+  // Another person's thread is refused by the route's guard (run.acl.test.ts).
+  it("refuses a thread that isn't a delegation thread", async () => {
     expect((await call(internalRunRouter, "/delegated-run/start", { body: { ...body, conversationId: "victims-conv" }, session })).status).toBe(400);
     expect(m.createMessage).not.toHaveBeenCalled();
   });
@@ -195,5 +211,23 @@ describe("POST /sessions/:id/result", () => {
     const out = await call(runRouter, "/sessions/:id/result", { params: { id: "s1" }, body: { result: "no status" } });
     expect(out.status).toBe(400);
     expect(m.createMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /internal/data-plane/ticket", () => {
+  const ask = () => call(internalRunRouter, "/data-plane/ticket", { session: { ...session, runIssuedAt: 1234 } });
+
+  it("gives a run its ticket, and a finished one none", async () => {
+    expect(await ask()).toMatchObject({ status: 200, body: { data: { claimTicket: "t1" } } });
+    expect(m.finished).toHaveBeenCalledWith("s1", 1234);
+    m.ticket.mockClear();
+    m.finished.mockResolvedValueOnce(true);
+    expect((await ask()).status).toBe(409);
+    expect(m.ticket).not.toHaveBeenCalled();
+  });
+
+  it("answers 503 when it can't tell", async () => {
+    m.finished.mockRejectedValueOnce(new Error("db down"));
+    expect((await ask()).status).toBe(503);
   });
 });

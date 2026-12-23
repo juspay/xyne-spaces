@@ -20,6 +20,11 @@ import {
 import { CONFIG } from "../config.js";
 import { createLogger } from "../logger.js";
 import { getOrgId, getRequesterId, isOrgAdmin } from "../middleware/agent-acl.js";
+import { guard } from "../acl/guard.js";
+import { enterAs } from "../acl/principal.js";
+import { userPrincipal } from "../acl/identity.js";
+import * as org from "../acl/policies/org.js";
+import * as harness from "../acl/policies/local-harness.js";
 import { authenticatedProviders, isDeviceOnline, localHarnessRepository } from "../repositories/localHarnessRepository.js";
 import { localHarnessSessionRepository } from "../repositories/localHarnessSessionRepository.js";
 import {
@@ -124,7 +129,7 @@ function toDeviceStatus(device: LocalHarnessDevice): LocalHarnessDeviceStatus {
   };
 }
 
-router.post("/devices", async (req: Request, res: Response) => {
+router.post("/devices", guard({ who: ["user"], check: org.member }), async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!userId || !orgId) {
@@ -156,7 +161,7 @@ router.post("/devices", async (req: Request, res: Response) => {
   }
 });
 
-router.get("/devices", async (req: Request, res: Response) => {
+router.get("/devices", guard({ who: ["user"] }), async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   if (!userId) {
     res.status(401).json({ success: false, error: "Authentication required" });
@@ -166,7 +171,7 @@ router.get("/devices", async (req: Request, res: Response) => {
   res.json({ success: true, data: devices.map(toDeviceStatus) });
 });
 
-router.delete("/devices/:deviceId", async (req: Request<{ deviceId: string }>, res: Response) => {
+router.delete("/devices/:deviceId", guard({ who: ["user"], params: { deviceId: harness.device } }), async (req: Request<{ deviceId: string }>, res: Response) => {
   const userId = getRequesterId(req);
   if (!userId) {
     res.status(401).json({ success: false, error: "Authentication required" });
@@ -184,7 +189,7 @@ router.delete("/devices/:deviceId", async (req: Request<{ deviceId: string }>, r
 // Per-user default harness — "use this harness for all my agents". Written by
 // onboarding and by the Local harness card in Claw Settings; read by
 // resolveLocalHarnessTarget for every agent the user has no override on.
-router.get("/preferences", async (req: Request, res: Response) => {
+router.get("/preferences", guard({ who: ["user"] }), async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   if (!userId) {
     res.status(401).json({ success: false, error: "Authentication required" });
@@ -194,7 +199,7 @@ router.get("/preferences", async (req: Request, res: Response) => {
   res.json({ success: true, data: { defaultProvider } });
 });
 
-router.put("/preferences", async (req: Request, res: Response) => {
+router.put("/preferences", guard({ who: ["user"] }), async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   if (!userId) {
     res.status(401).json({ success: false, error: "Authentication required" });
@@ -216,7 +221,7 @@ router.put("/preferences", async (req: Request, res: Response) => {
   res.json({ success: true, data: { defaultProvider } });
 });
 
-router.get("/workspace-settings", async (req: Request, res: Response) => {
+router.get("/workspace-settings", guard({ who: ["user"], check: org.member }), async (req: Request, res: Response) => {
   const orgId = getOrgId(req);
   if (!orgId) {
     res.status(401).json({ success: false, error: "Authentication required" });
@@ -227,7 +232,7 @@ router.get("/workspace-settings", async (req: Request, res: Response) => {
   res.json({ success: true, data: { mode } });
 });
 
-router.put("/workspace-settings", async (req: Request, res: Response) => {
+router.put("/workspace-settings", guard({ who: ["user"], check: org.admin }), async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!userId || !orgId) {
@@ -275,19 +280,21 @@ async function requireDevice(req: Request, res: Response, next: NextFunction): P
     void localHarnessRepository.touchDevice(device.id).catch(() => {});
   }
   req.localHarnessDevice = device;
-  next();
+  // The device acts for the person who registered it, in their org.
+  enterAs(req, await userPrincipal(device.userId, undefined), next);
 }
 
 bridgeRouter.use(bridgeLimiter);
 bridgeRouter.use("/runs/next", pollLimiter);
 bridgeRouter.use(requireDevice);
 
-bridgeRouter.get("/ping", (_req: Request, res: Response) => {
+bridgeRouter.get("/ping", guard({ who: ["user"] }), (_req: Request, res: Response) => {
   res.json({ success: true });
 });
 
 bridgeRouter.get(
   "/runs/:runId/attachments/:attachmentId",
+  guard({ who: ["user"], params: { runId: harness.deviceRun } }),
   async (req: Request<{ runId: string; attachmentId: string }>, res: Response) => {
     const device = req.localHarnessDevice!;
     const run = await localHarnessRepository.findOwnedRun(req.params.runId, device).catch(() => null);
@@ -305,7 +312,7 @@ bridgeRouter.get(
     }
 
     const { chatAttachmentRepository } = await import("../repositories/chatAttachmentRepository.js");
-    const att = await chatAttachmentRepository.findById(req.params.attachmentId).catch(() => null);
+    const att = await chatAttachmentRepository.findOwned(req.params.attachmentId).catch(() => null);
     if (!att || att.uploaderUserId !== run.userId) {
       res.status(404).json({ success: false, error: "Attachment not found" });
       return;
@@ -324,7 +331,7 @@ bridgeRouter.get(
   },
 );
 
-bridgeRouter.get("/runs/:runId/status", async (req: Request<{ runId: string }>, res: Response) => {
+bridgeRouter.get("/runs/:runId/status", guard({ who: ["user"], params: { runId: harness.deviceRun } }), async (req: Request<{ runId: string }>, res: Response) => {
   const device = req.localHarnessDevice!;
   const run = await localHarnessRepository.findOwnedRun(req.params.runId, device).catch(() => null);
   if (!run) {
@@ -341,7 +348,7 @@ bridgeRouter.get("/runs/:runId/status", async (req: Request<{ runId: string }>, 
 // Per-harness connect/disconnect from the desktop app. Device-token authed on
 // purpose: re-POSTing /devices would rotate the pairing token and 401 the
 // long-poll this same app has in flight.
-bridgeRouter.put("/installations", async (req: Request, res: Response) => {
+bridgeRouter.put("/installations", guard({ who: ["user"] }), async (req: Request, res: Response) => {
   const device = req.localHarnessDevice!;
   if (!isLocalHarnessInstallationSync(req.body)) {
     res.status(400).json({ success: false, error: "Invalid installations payload" });
@@ -363,7 +370,7 @@ bridgeRouter.put("/installations", async (req: Request, res: Response) => {
   res.json({ success: true });
 });
 
-bridgeRouter.get("/runs/next", async (req: Request, res: Response) => {
+bridgeRouter.get("/runs/next", guard({ who: ["user"] }), async (req: Request, res: Response) => {
   const device = req.localHarnessDevice!;
 
   // Draining for shutdown: don't park a new loop, answer idle immediately so
@@ -449,7 +456,7 @@ function runConversationId(run: { envelope: unknown }): string | null {
   return typeof id === "string" && id ? id : null;
 }
 
-bridgeRouter.get("/runs/:runId/session", async (req: Request<{ runId: string }>, res: Response) => {
+bridgeRouter.get("/runs/:runId/session", guard({ who: ["user"], params: { runId: harness.deviceRun } }), async (req: Request<{ runId: string }>, res: Response) => {
   const run = await ownedRun(req, res);
   if (!run) return;
   const conversationId = runConversationId(run);
@@ -474,6 +481,7 @@ bridgeRouter.get("/runs/:runId/session", async (req: Request<{ runId: string }>,
 
 bridgeRouter.put(
   "/runs/:runId/session",
+  guard({ who: ["user"], params: { runId: harness.deviceRun } }),
   express.raw({ type: () => true, limit: "32mb" }),
   async (req: Request<{ runId: string }>, res: Response) => {
     const run = await ownedRun(req, res);
@@ -527,7 +535,7 @@ function sanitizeDeliveredName(name: string): string {
   return cleaned || "file";
 }
 
-bridgeRouter.post("/runs/:runId/deliver", express.json({ limit: "40mb" }), async (req: Request<{ runId: string }>, res: Response) => {
+bridgeRouter.post("/runs/:runId/deliver", guard({ who: ["user"], params: { runId: harness.deviceRun } }), express.json({ limit: "40mb" }), async (req: Request<{ runId: string }>, res: Response) => {
   const run = await ownedRun(req, res);
   if (!run) return;
   const files = (req.body as { files?: unknown } | null)?.files;
@@ -572,7 +580,7 @@ bridgeRouter.post("/runs/:runId/deliver", express.json({ limit: "40mb" }), async
   }
 });
 
-bridgeRouter.get("/runs/:runId/tools", async (req: Request<{ runId: string }>, res: Response) => {
+bridgeRouter.get("/runs/:runId/tools", guard({ who: ["user"], params: { runId: harness.deviceRun } }), async (req: Request<{ runId: string }>, res: Response) => {
   const run = await ownedRun(req, res);
   if (!run) return;
   try {
@@ -584,7 +592,7 @@ bridgeRouter.get("/runs/:runId/tools", async (req: Request<{ runId: string }>, r
   }
 });
 
-bridgeRouter.post("/runs/:runId/tools/call", async (req: Request<{ runId: string }>, res: Response) => {
+bridgeRouter.post("/runs/:runId/tools/call", guard({ who: ["user"], params: { runId: harness.deviceRun } }), async (req: Request<{ runId: string }>, res: Response) => {
   const run = await ownedRun(req, res);
   if (!run) return;
   if (!isLocalHarnessToolCallRequest(req.body)) {
@@ -602,7 +610,7 @@ bridgeRouter.post("/runs/:runId/tools/call", async (req: Request<{ runId: string
   }
 });
 
-bridgeRouter.get("/surface-calls/stream", async (req: Request, res: Response) => {
+bridgeRouter.get("/surface-calls/stream", guard({ who: ["user"] }), async (req: Request, res: Response) => {
   const device = req.localHarnessDevice!;
   const capabilities = parseDeviceCapabilities(req.query["capabilities"]);
   res.writeHead(200, {
@@ -630,13 +638,13 @@ bridgeRouter.get("/surface-calls/stream", async (req: Request, res: Response) =>
   if (disconnected) stop();
 });
 
-bridgeRouter.get("/surface-calls/next", async (req: Request, res: Response) => {
+bridgeRouter.get("/surface-calls/next", guard({ who: ["user"] }), async (req: Request, res: Response) => {
   const device = req.localHarnessDevice!;
   const call = await nextSurfaceCall(device.id).catch(() => null);
   res.json({ success: true, data: { call } });
 });
 
-bridgeRouter.post("/surface-calls/:callId/result", async (req: Request<{ callId: string }>, res: Response) => {
+bridgeRouter.post("/surface-calls/:callId/result", guard({ who: ["user"] }), async (req: Request<{ callId: string }>, res: Response) => {
   const device = req.localHarnessDevice!;
   const body = req.body as { ok?: unknown; content?: unknown; image?: unknown } | null;
   const image = body?.image as { data?: unknown; mimeType?: unknown } | null | undefined;
@@ -655,7 +663,7 @@ bridgeRouter.post("/surface-calls/:callId/result", async (req: Request<{ callId:
   res.json({ success: true, data: { accepted } });
 });
 
-bridgeRouter.post("/devices/focus", async (req: Request, res: Response) => {
+bridgeRouter.post("/devices/focus", guard({ who: ["user"] }), async (req: Request, res: Response) => {
   const device = req.localHarnessDevice!;
   const body = req.body as { focused?: unknown; route?: unknown } | null;
   await localHarnessRepository
@@ -664,7 +672,7 @@ bridgeRouter.post("/devices/focus", async (req: Request, res: Response) => {
   res.json({ success: true });
 });
 
-bridgeRouter.post("/runs/:runId/progress", async (req: Request<{ runId: string }>, res: Response) => {
+bridgeRouter.post("/runs/:runId/progress", guard({ who: ["user"], params: { runId: harness.deviceRun } }), async (req: Request<{ runId: string }>, res: Response) => {
   const device = req.localHarnessDevice!;
   const owned = await localHarnessRepository.findOwnedRun(req.params.runId, device).catch(() => null);
   if (owned && owned.status === "cancelled") {
@@ -705,7 +713,7 @@ bridgeRouter.post("/runs/:runId/progress", async (req: Request<{ runId: string }
   }
 });
 
-bridgeRouter.post("/runs/:runId/result", async (req: Request<{ runId: string }>, res: Response) => {
+bridgeRouter.post("/runs/:runId/result", guard({ who: ["user"], params: { runId: harness.deviceRun } }), async (req: Request<{ runId: string }>, res: Response) => {
   const run = await ownedRun(req, res);
   if (!run) return;
   if (!isLocalHarnessRunResult(req.body)) {

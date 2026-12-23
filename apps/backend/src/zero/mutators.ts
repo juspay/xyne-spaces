@@ -177,6 +177,7 @@ import { getStorageService } from '@/services/storage';
 import { summaryTemplateService } from '@/services/summaryTemplateService';
 import { repositories } from '@/database/repositories';
 import { db } from '@/database/client';
+import { newConnectId } from '@/database/connectGroup';
 import { parseDlAliases, dlAddressesFor } from '@/services/dlResolver';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { ticketReassignmentQueue } from '@/queues/ticketReassignmentQueue';
@@ -2446,6 +2447,7 @@ export function createMutators(
           await tx.mutate.channels.update({
             id: channelId,
             isArchived: true,
+            updatedAt: now,
           });
 
           logger.info(`✅ [ARCHIVE-CHANNEL] Channel ${channelId} archived by ${authData.sub}`);
@@ -2465,6 +2467,7 @@ export function createMutators(
           await tx.mutate.channels.update({
             id: channelId,
             isArchived: false,
+            updatedAt: Date.now(),
           });
 
           const user = await tx.run(zql.users.where('id', authData.sub).one());
@@ -9459,8 +9462,10 @@ export function createMutators(
     canvas: {
       create: defineContractMutator(
         'canvas.create',
-        async ({ tx, args: { id, title, channelId, folderId, projectId, visibility, content, timestamp, participantId, connectId } }) => {
+        async ({ tx, args: { id, title, channelId, folderId, projectId, visibility, content, timestamp, participantId } }) => {
           const now = timestamp;
+          // server-generated: the client's connectId arg is ignored.
+          const connectId = newConnectId();
           const {
             projectId: resolvedProjectId,
             channelId: resolvedChannelId,
@@ -9507,18 +9512,16 @@ export function createMutators(
           });
 
           // Slack Connect: create this canvas's private connect_group row (id == connectId).
-          if (connectId) {
-            await tx.mutate.connect_group.insert({
-              id: connectId,
-              entityType: ConnectEntityType.CANVAS,
-              entityId: id,
-              hostWorkspaceId: authData.workspaceId,
-              connectId,
-              status: 'ACTIVE',
-              createdAt: now,
-              updatedAt: now,
-            });
-          }
+          await tx.mutate.connect_group.insert({
+            id: connectId,
+            entityType: ConnectEntityType.CANVAS,
+            entityId: id,
+            hostWorkspaceId: authData.workspaceId,
+            connectId,
+            status: 'ACTIVE',
+            createdAt: now,
+            updatedAt: now,
+          });
 
           // Add creator as participant with OWNER role
           await tx.mutate.canvas_participants.insert({
@@ -9529,7 +9532,7 @@ export function createMutators(
             role: CanvasRole.OWNER,
             joinedAt: now,
             updatedAt: now,
-            ...(connectId ? { canvasConnectId: connectId } : {}),
+            canvasConnectId: connectId,
           });
           asyncTasks.push(async () => {
             try {
@@ -10937,28 +10940,30 @@ export function createMutators(
           }
 
           // Emit UserActivityEvent for feedback loop
-          try {
-            const { db } = await import('@/database/client');
-            await db.userActivityEvent.create({
-              data: {
-                userId: ctx.userID,
-                workspaceId: ctx.workspaceId,
-                sessionId: 'system',
-                eventCategory: 'NUDGE',
-                eventName: 'NUDGE_DISMISSED',
-                url: '',
-                triggerType: 'SYSTEM',
-                platform: Platform.WEB,
-                timestamp: new Date(timestamp),
-                contextMetadata: {
-                  nudgeId,
-                  nudgeKind: nudge.nudgeKind,
-                  sourceId: nudge.sourceId,
+          if (config.userActivityEventsEnabled) {
+            try {
+              const { db } = await import('@/database/client');
+              await db.userActivityEvent.create({
+                data: {
+                  userId: ctx.userID,
+                  workspaceId: ctx.workspaceId,
+                  sessionId: 'system',
+                  eventCategory: 'NUDGE',
+                  eventName: 'NUDGE_DISMISSED',
+                  url: '',
+                  triggerType: 'SYSTEM',
+                  platform: Platform.WEB,
+                  timestamp: new Date(timestamp),
+                  contextMetadata: {
+                    nudgeId,
+                    nudgeKind: nudge.nudgeKind,
+                    sourceId: nudge.sourceId,
+                  },
                 },
-              },
-            });
-          } catch (err) {
-            logger.warn('[Nudges.dismiss] Failed to emit activity event', { nudgeId, error: err });
+              });
+            } catch (err) {
+              logger.warn('[Nudges.dismiss] Failed to emit activity event', { nudgeId, error: err });
+            }
           }
         },
       ),

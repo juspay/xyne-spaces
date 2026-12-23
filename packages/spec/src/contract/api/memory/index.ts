@@ -98,14 +98,14 @@ export const memory = route('/memory', {
     query: z.object({ sessionId: z.string().optional() }),
     response: z.object({ success: z.literal(true), sessionId: z.string(), data: z.unknown() }),
   },
-  /** Deletes every memory doc of the given sessions (MEMORY admin): 204. */
+  /** Deletes the workspace's memory docs of the given sessions (MEMORY admin): 204. */
   deleteSessions: {
     method: 'DELETE',
     path: '/sessions',
     body: memoryDeleteSessionsBodySchema,
     response: z.null(),
   },
-  /** Deletes ALL docs of the Vespa memory schema (MEMORY admin): 204. Irreversible. */
+  /** Deletes ALL memory docs of the admin's workspace (MEMORY admin): 204. Irreversible. */
   vespaMemory: {
     method: 'DELETE',
     path: '/vespa-memory',

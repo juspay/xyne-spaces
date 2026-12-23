@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { availableServerTypesSafe } from "../lib/connector-availability.js";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
+import { guard } from "../acl/guard.js";
 
 const log = createLogger("connectors-internal");
 
@@ -9,7 +10,7 @@ const MAX_TYPES = 12;
 
 export const connectorsInternalRouter = Router();
 
-connectorsInternalRouter.post("/available", async (req: Request, res: Response) => {
+connectorsInternalRouter.post("/available", guard({ who: ["run"] }), async (req: Request, res: Response) => {
   const body = (req.body ?? {}) as { serverTypes?: unknown };
   // The run's user and agent, from its token (requireAgentRun), never the body.
   const userId = req.session?.userId ?? "";

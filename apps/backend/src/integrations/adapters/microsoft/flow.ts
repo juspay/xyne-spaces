@@ -8,7 +8,7 @@
  * so duplicate notifications are blocked at the DB level.
  */
 
-import { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { BaseFlow } from '../../core/baseFlow';
 import { TestPayloadResult } from '../../core/types';
 import { ExternalMessageRepository } from '@/database/repositories/externalMessageRepository';
@@ -78,7 +78,7 @@ export class MicrosoftFlow extends BaseFlow {
    * Fetch actual email content from Microsoft Graph API.
    * The webhook only provides a message ID — we need to call Graph API to get the full email.
    */
-  async preprocess(rawPayload: any, source?: ExternalSource): Promise<any> {
+  async preprocess(rawPayload: any, source?: DbExternalSource): Promise<any> {
     if (!source) {
       throw new Error('Microsoft flow: source not provided');
     }

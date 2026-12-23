@@ -12,7 +12,7 @@ import type { LocalHarnessRun } from "@prisma/client";
  * handoff timeout, on every single chat turn. 55/55 handoffs in a 3.5h window
  * ended `remote_timeout`; zero wrapped up.
  *
- * `findRunningByConversation` below is a faithful in-memory reimplementation of
+ * `listRunningByConversation` below is a faithful in-memory reimplementation of
  * the Prisma query (same where-clause, same `startedAt desc` ordering) so the
  * exclusion contract is exercised for real rather than asserted on call args
  * alone.
@@ -21,6 +21,7 @@ import type { LocalHarnessRun } from "@prisma/client";
 interface RunRow {
   sessionId: string;
   userId: string;
+  agentSlug: string;
   conversationId: string;
   status: string;
   startedAt: number;
@@ -33,7 +34,7 @@ const state = vi.hoisted(() => ({
   rows: [] as RunRow[],
   /** Status sequence returned by successive findBySessionId polls. */
   remoteStatuses: [] as string[],
-  findRunningCalls: [] as Array<{ conversationId: string; excludeSessionId: string | undefined }>,
+  lookups: [] as string[],
   /** Every findBySessionId call — its count is how we prove we did NOT poll. */
   pollCount: 0,
   interrupts: [] as string[],
@@ -44,6 +45,8 @@ const state = vi.hoisted(() => ({
   /** Body xyne-claw replies with to /interrupt-with-reply and /cancel. */
   clawBody: "{}" as string,
   clawStatus: 200,
+  /** Sessions xyne-claw says it isn't running. */
+  notRunning: [] as string[],
   errors: [] as string[],
 }));
 
@@ -51,6 +54,7 @@ vi.mock("./run-control.js", () => {
   // Mirrors controlRun: an unreadable body is success on 2xx, an error otherwise.
   const call = (action: string) => async (sessionId: string, userId: string) => {
     state.fetches.push({ url: `${sessionId}/${action}`, userId });
+    if (state.notRunning.includes(sessionId)) return { status: 200, body: { status: "not_running" } };
     let body: Record<string, unknown> | null = null;
     try {
       body = JSON.parse(state.clawBody) as Record<string, unknown>;
@@ -73,17 +77,12 @@ vi.mock("../logger.js", () => ({
 
 vi.mock("../repositories/index.js", () => ({
   agentRunRepository: {
-    findRunningByConversation: vi.fn(
-      async (conversationId: string, excludeSessionId: string | undefined) => {
-        state.findRunningCalls.push({ conversationId, excludeSessionId });
-        return (
-          state.rows
-            .filter((r) => r.conversationId === conversationId && r.status === "running")
-            .filter((r) => (excludeSessionId ? r.sessionId !== excludeSessionId : true))
-            .sort((a, b) => b.startedAt - a.startedAt)[0] ?? null
-        );
-      },
-    ),
+    listRunningByConversation: vi.fn(async (conversationId: string) => {
+      state.lookups.push(conversationId);
+      return state.rows
+        .filter((r) => r.conversationId === conversationId && r.status === "running")
+        .sort((a, b) => b.startedAt - a.startedAt);
+    }),
     findBySessionId: vi.fn(async (sessionId: string) => {
       state.pollCount += 1;
       const status = state.remoteStatuses.shift() ?? "completed";
@@ -130,6 +129,7 @@ function makeHarnessRun(): LocalHarnessRun {
 function row(overrides: Partial<RunRow> & Pick<RunRow, "sessionId" | "startedAt">): RunRow {
   return {
     userId: "owner-1",
+    agentSlug: "assistant",
     conversationId: "conv-1",
     status: "running",
     ...overrides,
@@ -158,7 +158,7 @@ describe("awaitTurnHandoff", () => {
     state.harnessStatuses = [];
     state.rows = [];
     state.remoteStatuses = [];
-    state.findRunningCalls = [];
+    state.lookups = [];
     state.pollCount = 0;
     state.interrupts = [];
     state.cancelled = [];
@@ -166,6 +166,7 @@ describe("awaitTurnHandoff", () => {
     state.fetches = [];
     state.clawBody = "{}";
     state.clawStatus = 200;
+    state.notRunning = [];
     state.errors = [];
   });
 
@@ -187,15 +188,27 @@ describe("awaitTurnHandoff", () => {
     expect(labels).toHaveLength(0); // no "wrapping up" label shown
   });
 
-  it("passes the current session id to the repository so the exclusion is applied", async () => {
-    state.rows = [row({ sessionId: SELF, startedAt: 2_000 })];
+  it("leaves another agent's turn alone, however new it is", async () => {
+    state.rows = [
+      row({ sessionId: "sess-prev", startedAt: 1_000 }),
+      row({ sessionId: "sess-other-agent", agentSlug: "other", startedAt: 1_500 }),
+    ];
     const { awaitTurnHandoff } = await import("./run-turn-handoff.js");
 
-    await awaitTurnHandoff(args);
+    expect(await awaitTurnHandoff(args)).toEqual({ handedOff: true, reason: "remote_wrapped_up" });
+    expect(state.fetches.map((f) => f.url)).toEqual(["sess-prev/interrupt-with-reply"]);
+  });
 
-    expect(state.findRunningCalls).toEqual([
-      { conversationId: "conv-1", excludeSessionId: SELF },
-    ]);
+  it("looks past a message sent at the same moment, whose session hasn't started, to the turn that runs", async () => {
+    state.rows = [
+      row({ sessionId: "sess-prev", startedAt: 1_000 }),
+      row({ sessionId: "sess-same-moment", startedAt: 1_900 }),
+    ];
+    state.notRunning = ["sess-same-moment"];
+    const { awaitTurnHandoff } = await import("./run-turn-handoff.js");
+
+    expect(await awaitTurnHandoff(args)).toEqual({ handedOff: true, reason: "remote_wrapped_up" });
+    expect(state.fetches.map((f) => f.url)).toEqual(["sess-same-moment/interrupt-with-reply", "sess-prev/interrupt-with-reply"]);
   });
 
   it("interrupts the genuinely older run when the caller's own row is also present", async () => {
@@ -330,7 +343,7 @@ describe("awaitTurnHandoff", () => {
     const result = await awaitTurnHandoff({ ...args, conversationId: "" });
 
     expect(result).toEqual({ handedOff: false, reason: "no_conversation" });
-    expect(state.findRunningCalls).toHaveLength(0);
+    expect(state.lookups).toHaveLength(0);
   });
 
   it("POSTs interrupt-with-reply for a remote run and resolves when it stops running", async () => {
@@ -364,7 +377,7 @@ describe("awaitTurnHandoff", () => {
 
   it("falls back to no_active_run when the repository lookup throws", async () => {
     const { agentRunRepository } = await import("../repositories/index.js");
-    vi.mocked(agentRunRepository.findRunningByConversation).mockRejectedValueOnce(
+    vi.mocked(agentRunRepository.listRunningByConversation).mockRejectedValueOnce(
       new Error("db down"),
     );
     const { awaitTurnHandoff } = await import("./run-turn-handoff.js");
@@ -390,7 +403,7 @@ describe("awaitTurnHandoff", () => {
     expect(result).toEqual({ handedOff: true, reason: "local_harness_wrapped_up" });
     expect(state.interrupts).toEqual(["run-1"]);
     expect(labels).toEqual([TURN_HANDOFF_LABEL]);
-    expect(state.findRunningCalls).toHaveLength(0);
+    expect(state.lookups).toHaveLength(0);
     expect(state.fetches).toHaveLength(0);
     expect(state.cancelled).toHaveLength(0);
     expect(state.relayed).toHaveLength(0);

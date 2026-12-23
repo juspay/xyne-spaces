@@ -1,15 +1,17 @@
-import { getRepoConfigs, setRepoConfigLoader, type RepoConfigMap } from "xyne-claw-shared";
+import { setRepoConfigLoader, type RepoConfigMap } from "xyne-claw-shared";
 import { SERVER } from "./config.js";
 import { createLogger } from "./logger.js";
-import { clawAuthHeaders } from "./run-credentials.js";
+import { clawAuthHeaders, currentRunSessionToken, decodeSessionTokenPayload } from "./run-credentials.js";
+import { internalFetch } from "./safe-fetch.js";
 
 const log = createLogger("sandbox-repo-configs");
 
 const FETCH_TIMEOUT_MS = 5_000;
 
+/** The current run's profiles (its org's and workspace's); claw-auth reads the run from its token. */
 async function fetchRepoConfigs(): Promise<RepoConfigMap> {
   const url = `${SERVER.authServiceUrl}/claw/api/v1/internal/sandbox-repos`;
-  const res = await fetch(url, {
+  const res = await internalFetch(url, {
     headers: clawAuthHeaders("GET", url),
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
@@ -22,22 +24,20 @@ async function fetchRepoConfigs(): Promise<RepoConfigMap> {
 }
 
 export function installSandboxRepoConfigLoader(): void {
-  let failing = false;
+  // kept per run and agent (an agent the run called shares its session, with a token of its own):
+  // outside a run there is no token, and only the built-ins apply
+  const runOf = () => {
+    const token = currentRunSessionToken();
+    const run = token ? decodeSessionTokenPayload(token) : null;
+    return run?.sid ? `${run.sid}:${run.aslug ?? ""}` : undefined;
+  };
   setRepoConfigLoader(async () => {
     try {
-      const configs = await fetchRepoConfigs();
-      if (failing) log.info("[sandbox-repo-configs] fetch recovered");
-      failing = false;
-      return configs;
+      return await fetchRepoConfigs();
     } catch (err) {
-      if (!failing) {
-        log.warn(`[sandbox-repo-configs] fetch failed, using cached/static configs: ${err instanceof Error ? err.message : String(err)}`);
-      }
-      failing = true;
+      // once per run per retry window (repo-config-source.ts): its pinned profile may be missing until one succeeds
+      log.warn(`[sandbox-repo-configs] fetch failed run=${runOf() ?? "-"}, using cached/static configs: ${err instanceof Error ? err.message : String(err)}`);
       throw err;
     }
-  });
-  void getRepoConfigs().then((configs) => {
-    log.info(`[sandbox-repo-configs] loaded ${Object.keys(configs).length} repo configs: ${Object.keys(configs).join(", ")}`);
-  });
+  }, runOf);
 }

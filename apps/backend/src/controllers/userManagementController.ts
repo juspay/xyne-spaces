@@ -8,6 +8,8 @@ import { setSafeInlineImageHeaders } from '../utils/safeAttachmentDownload';
 import { DatabaseClient } from '@/database/client';
 import { isClientFileEncryption } from '@/middleware/clientFileEncryption';
 import { ContractError, controller, file } from '@/framework/api';
+import { userActivationService } from '@/services/userActivationService';
+import { UserStatus } from '@xyne/shared';
 import { currentRequest } from '@/database/tenant/context';
 import { uploadConfig } from '../middleware/upload';
 
@@ -82,7 +84,10 @@ export class UserManagementController {
         throw new ContractError(404, { error: 'User not found' });
       }
 
-      const updatedUser = await userManagementService.updateUser(id, { status });
+      // The one way to (de)activate a user: status, leftAt, groups and assignment, tickets, logins and keys.
+      const { failed } = await userActivationService.bulkUpdateUserStatus([id], status as UserStatus, targetUser.workspaceId);
+      if (failed.length > 0) throw new Error(failed[0].error);
+      const updatedUser = (await userManagementService.getUser(id))!;
 
       return {
         id: updatedUser.id,
@@ -538,6 +543,10 @@ export class UserManagementController {
       return file(stream as Readable);
     } catch (error) {
       if (error instanceof ContractError) throw error;
+      // A picture copied from another workspace can't be opened here: the avatar falls back to initials.
+      if ((error as { body?: { code?: unknown } }).body?.code === 'ENC_KEY_NOT_IN_WORKSPACE') {
+        throw new ContractError(404, { error: 'Profile picture not found' });
+      }
       logger.error('Error streaming profile picture:', error);
       throw new ContractError(500, { error: 'Failed to stream profile picture' });
     }

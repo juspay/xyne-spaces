@@ -7,9 +7,6 @@
  */
 
 import { Router, type Request, type Response } from "express";
-import { Prisma } from "@prisma/client";
-import { prisma } from "../db.js";
-import { isAgentAdmin, getOrgId } from "../middleware/agent-acl.js";
 import { getRequesterAliases } from "../middleware/pin-user-id-param.js";
 import { fetchToolRollup } from "../lib/tool-analytics.js";
 import { fetchMetricSessions } from "../lib/metric-sessions.js";
@@ -44,6 +41,13 @@ import {
 } from "../lib/metrics-core.js";
 
 import { createLogger } from "../logger.js";
+import { guard } from "../acl/guard.js";
+import { isPerson, isPersonInOrg, type Principal, principalOf } from "../acl/principal.js";
+import { see } from "../acl/policies/agent.js";
+import { seeById, visibleWhere } from "../acl/policies/agent-list.js";
+import { member } from "../acl/policies/org.js";
+import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
+import { isChatConversation } from "../lib/conversation-kind.js";
 const log = createLogger("metrics");
 
 export const metricsRouter = Router();
@@ -86,7 +90,7 @@ const judgeBlock = (w: AnalyticsWindow) => cachedMetric({ endpoint: KEY.judge, w
 const sentimentBlock = (w: AnalyticsWindow) => cachedMetric({ endpoint: KEY.sentiment, window: w }, METRIC_TTL.current, () => fetchSentiment(w));
 
 /** GET /summary — headline figures for the window and the previous window of equal length. */
-metricsRouter.get("/summary", async (req: Request, res: Response) => {
+metricsRouter.get("/summary", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/summary");
     const { value, cached } = await summaryBlock(window);
@@ -97,7 +101,7 @@ metricsRouter.get("/summary", async (req: Request, res: Response) => {
 });
 
 /** GET /runs/daily?tz= — zero-filled calendar days in `tz`, plus the trigger breakdown. */
-metricsRouter.get("/runs/daily", async (req: Request, res: Response) => {
+metricsRouter.get("/runs/daily", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/runs/daily");
     const tz = parseTz(req);
@@ -109,7 +113,7 @@ metricsRouter.get("/runs/daily", async (req: Request, res: Response) => {
 });
 
 /** GET /agents/top?limit=20 — agent leaderboard by runs. */
-metricsRouter.get("/agents/top", async (req: Request, res: Response) => {
+metricsRouter.get("/agents/top", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/agents/top");
     const limit = parseIntParam(req.query["limit"], DEFAULT_TOP_AGENTS, 1, MAX_TOP_AGENTS);
@@ -121,7 +125,7 @@ metricsRouter.get("/agents/top", async (req: Request, res: Response) => {
 });
 
 /** GET /agents/active — agents with a finished run in the last 30 days whatever the page's range, for the agent picker. */
-metricsRouter.get("/agents/active", async (req: Request, res: Response) => {
+metricsRouter.get("/agents/active", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { window: base, scope } = await resolveRequestWindow(req, "/metrics/agents/active");
     const window: AnalyticsWindow = {
@@ -137,7 +141,7 @@ metricsRouter.get("/agents/active", async (req: Request, res: Response) => {
 });
 
 /** GET /routes — run-level route (agent_runs.provider) x model table. */
-metricsRouter.get("/routes", async (req: Request, res: Response) => {
+metricsRouter.get("/routes", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/routes");
     const { value, cached } = await routesBlock(window);
@@ -147,7 +151,7 @@ metricsRouter.get("/routes", async (req: Request, res: Response) => {
   }
 });
 
-metricsRouter.get("/judge", async (req: Request, res: Response) => {
+metricsRouter.get("/judge", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/judge");
     const { value, cached } = await judgeBlock(window);
@@ -158,7 +162,7 @@ metricsRouter.get("/judge", async (req: Request, res: Response) => {
 });
 
 /** GET /sentiment?agentSlug=<one> — ratings, behavioural rates and memory recall for ONE agent. */
-metricsRouter.get("/sentiment", async (req: Request, res: Response) => {
+metricsRouter.get("/sentiment", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/sentiment");
     if (agentSlugs.length !== 1) {
@@ -472,7 +476,7 @@ async function legacyToolLatency(w: AnalyticsWindow): Promise<ToolLatencyRow[]> 
 }
 
 /** GET /agent/:slug — legacy shape (apps/dashboard): /global for one agent plus tool latency, sentiment and memory recall. */
-metricsRouter.get("/agent/:slug", async (req: Request<{ slug: string }>, res: Response) => {
+metricsRouter.get("/agent/:slug", guard({ who: ["user"], params: { slug: see } }), async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const { window: base, scope } = await resolveRequestWindow(req, "/metrics/agent");
     const slug = req.params.slug;
@@ -515,7 +519,7 @@ metricsRouter.get("/agent/:slug", async (req: Request<{ slug: string }>, res: Re
 });
 
 /** GET /global — legacy shape (apps/dashboard): workspace run-level rollup. */
-metricsRouter.get("/global", async (req: Request, res: Response) => {
+metricsRouter.get("/global", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { window: w, scope } = await resolveRequestWindow(req, "/metrics/global");
     const days = parseDays(req);
@@ -547,179 +551,3 @@ metricsRouter.get("/global", async (req: Request, res: Response) => {
     sendError(res, "/global", err);
   }
 });
-
-// ── Improvement candidates (FailureCurator) ────────────────────────────
-//
-// Three endpoints powering the /v3/metrics improvement-suggestions card:
-//   GET    /agent/:slug/improvements         — list pending for the agent
-//   POST   /improvements/:id/apply           — mark applied
-//   POST   /improvements/:id/dismiss         — mark dismissed (7d cool-down)
-//
-// All three accept admins, the agent's OWNER, and contributors (users with
-// an AgentShare of role EDITOR or CONTRIBUTOR). Anyone else gets 403. The
-// existing `requireAgentOwnerContributorOrAdmin` middleware enforces the
-// same rule used for agent settings / agent-pinned MCP credentials, so this
-// stays consistent with the rest of the app's permission model.
-//
-// For the :id-based endpoints (apply/dismiss) we look up the candidate
-// first to find its agentSlug, then run the same gate.
-
-async function authorizeAgentEdit(req: Request, res: Response, agentSlug: string): Promise<{ userId: string; orgId: string } | null> {
-  const userId = String(req.headers["x-user-id"] ?? "");
-  if (!userId) { res.status(401).json({ error: "x-user-id header is required" }); return null; }
-  const editOrgId = getOrgId(req);
-  if (!editOrgId) {
-    log.error(`[metrics/authorize-agent-edit] orgId is required; refusing global agent lookup agentSlug=${agentSlug} userId=${userId}`);
-    res.status(400).json({ error: "orgId is required" });
-    return null;
-  }
-  const agent = await prisma.agent.findFirst({
-    where: { slug: agentSlug, orgId: editOrgId },
-    select: { id: true, ownerUserId: true },
-  });
-  if (!agent) {
-    log.warn(`[metrics/authorize-agent-edit] agent org-scoped miss slug=${agentSlug} orgId=${editOrgId ?? "none"} userId=${userId}`);
-    res.status(404).json({ error: "Agent not found" });
-    return null;
-  }
-  // The agent is in the session org (found with it above), so an agent admin of that org.
-  const admin = await isAgentAdmin(userId, editOrgId);
-  if (admin) return { userId, orgId: editOrgId };
-  if (agent.ownerUserId === userId) return { userId, orgId: editOrgId };
-  const share = await prisma.agentShare.findUnique({
-    where: { agentId_userId: { agentId: agent.id, userId } },
-    select: { role: true },
-  });
-  if (share && (share.role === "EDITOR" || share.role === "CONTRIBUTOR")) return { userId, orgId: editOrgId };
-  res.status(403).json({ error: "Only the agent owner, contributors, or an agent admin can perform this action" });
-  return null;
-}
-
-metricsRouter.get("/agent/:slug/improvements", async (req: Request<{ slug: string }>, res: Response) => {
-  try {
-    const authorized = await authorizeAgentEdit(req, res, req.params.slug);
-    if (!authorized) return;
-    const slug = req.params.slug;
-    const candidates = await prisma.agentImprovementCandidate.findMany({
-      where: { orgId: authorized.orgId, agentSlug: slug, status: "pending" },
-      orderBy: [{ confidence: "desc" }, { updatedAt: "desc" }],
-      take: 100,
-    });
-    res.json({
-      agentSlug: slug,
-      candidates: candidates.map((c) => ({
-        id: c.id,
-        bucket: c.bucket,
-        rootCause: c.rootCause,
-        finding: c.finding,
-        evidence: Array.isArray(c.evidence) ? c.evidence : [],
-        proposedFix: c.proposedFix,
-        confidence: c.confidence,
-        metadata: c.metadata ?? null,
-        createdAt: c.createdAt.toISOString(),
-        updatedAt: c.updatedAt.toISOString(),
-      })),
-    });
-  } catch (err) {
-    log.error("[metrics/improvements] list error:", err);
-    res.status(500).json({ error: err instanceof Error ? err.message : "Internal server error" });
-  }
-});
-
-metricsRouter.post("/improvements/:id/apply", async (req: Request<{ id: string }>, res: Response) => {
-  try {
-    // Resolve the candidate first so we know which agent to gate on.
-    const candidate = await prisma.agentImprovementCandidate.findUnique({
-      where: { id: req.params.id },
-      select: { agentSlug: true, orgId: true },
-    });
-    if (!candidate) { res.status(404).json({ error: "Candidate not found" }); return; }
-    const authorized = await authorizeAgentEdit(req, res, candidate.agentSlug);
-    if (!authorized) return;
-    if (candidate.orgId !== authorized.orgId) {
-      log.warn(`[metrics/improvements] candidate org mismatch; refusing apply candidateId=${req.params.id} candidateOrgId=${candidate.orgId} orgId=${authorized.orgId} agentSlug=${candidate.agentSlug}`);
-      res.status(404).json({ error: "Candidate not found" });
-      return;
-    }
-    const updated = await prisma.agentImprovementCandidate.update({
-      where: { id: req.params.id },
-      data: {
-        status: "applied",
-        metadata: { appliedBy: authorized.userId, appliedAt: new Date().toISOString() } as unknown as Prisma.InputJsonValue,
-      },
-    });
-    res.json({ ok: true, id: updated.id, status: updated.status });
-  } catch (err) {
-    log.error("[metrics/improvements] apply error:", err);
-    res.status(500).json({ error: err instanceof Error ? err.message : "Internal server error" });
-  }
-});
-
-metricsRouter.post("/improvements/:id/dismiss", async (req: Request<{ id: string }>, res: Response) => {
-  try {
-    const candidate = await prisma.agentImprovementCandidate.findUnique({
-      where: { id: req.params.id },
-      select: { agentSlug: true, orgId: true },
-    });
-    if (!candidate) { res.status(404).json({ error: "Candidate not found" }); return; }
-    const authorized = await authorizeAgentEdit(req, res, candidate.agentSlug);
-    if (!authorized) return;
-    if (candidate.orgId !== authorized.orgId) {
-      log.warn(`[metrics/improvements] candidate org mismatch; refusing dismiss candidateId=${req.params.id} candidateOrgId=${candidate.orgId} orgId=${authorized.orgId} agentSlug=${candidate.agentSlug}`);
-      res.status(404).json({ error: "Candidate not found" });
-      return;
-    }
-    const reason = String((req.body ?? {})["reason"] ?? "");
-    const updated = await prisma.agentImprovementCandidate.update({
-      where: { id: req.params.id },
-      data: {
-        status: "dismissed",
-        metadata: {
-          dismissedBy: authorized.userId,
-          dismissedAt: new Date().toISOString(),
-          ...(reason ? { dismissReason: reason.slice(0, 500) } : {}),
-        } as unknown as Prisma.InputJsonValue,
-      },
-    });
-    res.json({ ok: true, id: updated.id, status: updated.status });
-  } catch (err) {
-    log.error("[metrics/improvements] dismiss error:", err);
-    res.status(500).json({ error: err instanceof Error ? err.message : "Internal server error" });
-  }
-});
-
-/**
- * POST /api/v1/metrics/improvements/backfill
- *
- * Manually re-run the FailureCurator over the last N days for one or all
- * agents. Useful for initial rollout (don't wait an hour for first findings)
- * or after a major prompt change (regenerate suggestions immediately).
- *
- * Body (all optional):
- *   { agentSlug?: string, days?: number  (1..30, default 7) }
- *
- * Returns a summary report — per-agent emitted counts + skipped reasons.
- * Watermark is NOT advanced; the hourly worker continues its own cadence.
- *
- * Long-running for large workspaces — sequential per chunk of CONCURRENCY=3
- * agents. Typical wall-clock at p95 ~10-30s per agent (LLM call), so 50
- * agents ≈ 3-5 min. Sync response.
- */
-// Disabled: not org-scoped (failure-curator backfill over every org's agents, shared by every org). Re-enable per org or for platform operators.
-// metricsRouter.post("/improvements/backfill", async (req: Request, res: Response) => {
-//   try {
-//     const userId = String(req.headers["x-user-id"] ?? "");
-//     if (!userId) { res.status(401).json({ error: "x-user-id header is required" }); return; }
-//     if (!(await isOrgAdmin(userId, getOrgId(req)))) { res.status(403).json({ error: "Admin required" }); return; }
-//
-//     const body = (req.body ?? {}) as { agentSlug?: string; days?: number };
-//     const report = await backfillFailureCurator({
-//       ...(typeof body.agentSlug === "string" && body.agentSlug ? { agentSlug: body.agentSlug } : {}),
-//       ...(typeof body.days === "number" ? { days: body.days } : {}),
-//     });
-//     res.json(report);
-//   } catch (err) {
-//     log.error("[metrics/improvements/backfill] error:", err);
-//     res.status(500).json({ error: err instanceof Error ? err.message : "Internal server error" });
-//   }
-// });

@@ -8,8 +8,8 @@
  *
  * Covers the where operators the conversation stores use (equals, in, notIn, not, AND, OR, NOT,
  * compound unique keys, array_contains on JSON arrays); anything else throws so a test can't pass
- * by ignoring a filter. Nested relation filters, includes and selects are not modelled (rows come
- * back whole).
+ * by ignoring a filter. Of the relation filters only `org` is modelled, against the row's own `org`
+ * field (a row without one doesn't match); includes and selects are not (rows come back whole).
  */
 import { Prisma } from "@prisma/client";
 import { enforce } from "./backstop.js";
@@ -73,6 +73,8 @@ export function matches(row: Row, where: Where): boolean {
       if (!(filter as Where[]).some((w) => matches(row, w))) return false;
     } else if (key === "NOT") {
       if ((Array.isArray(filter) ? filter : [filter]).some((w) => matches(row, w as Where))) return false;
+    } else if (key === "org") {
+      if (!row["org"] || !matches(row["org"] as Row, filter as Where)) return false;
     } else if (!fieldMatches(row[key], filter)) return false;
   }
   return true;

@@ -15,9 +15,9 @@ import { CONFIG } from "../config.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { clawMetricsFields } from "../repositories/agentRunRepository.js";
 import { spacesAppFetch, spacesAppFetchMultipart } from "../lib/spaces-api.js";
-import { getRequesterId, getOrgId, isAgentAdmin, isRequestAgentAdmin, getAgentEditAccess } from "../middleware/agent-acl.js";
+import { getRequesterId, getOrgId } from "../middleware/agent-acl.js";
 import { getRequesterAliases, matchesAuthenticatedUserId } from "../middleware/pin-user-id-param.js";
-import { findUserByAnyId, resolveCanonicalUserIdOrSelf, spacesUserIdForClawUser, userIdAliasesFor } from "../lib/users-jit.js";
+import { resolveCanonicalUserIdOrSelf, spacesUserIdForClawUser, userIdAliasesFor } from "../lib/users-jit.js";
 import { assertCanControlScheduledJob } from "./scheduled-jobs-auth.js";
 import { normalizeError } from "../mcp/adapters/fleet-stats.js";
 import { requireRuntime } from "../lib/service-assertion.js";
@@ -48,7 +48,7 @@ import { buildScheduledJobApprovalFlow, withSpacesAppId } from "xyne-claw-shared
 // module object and pull the static method off it.
 import cronParser from "cron-parser";
 
-import { asyncHandler, ok, badRequest, unauthorized, notFound, HttpError } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, notFound, HttpError } from "../lib/http.js";
 
 import { createLogger } from "../logger.js";
 import { notifyUser } from "../surfaces/messaging/agent-tools.js";
@@ -56,6 +56,12 @@ import { WHATSAPP_REPLY_MODE } from "../surfaces/messaging/const.js";
 import { channelOfConversationId } from "../surfaces/messaging/ids.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { revealAnswerBody } from "../lib/reveal-answer.js";
+import { sealCard } from "../lib/card-signing.js";
+import { guard } from "../acl/guard.js";
+import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
+import { isPerson, principalOf } from "../acl/principal.js";
+import * as job from "../acl/policies/scheduled-job.js";
+import { channel, conversation, workspace } from "../acl/policies/spaces-target.js";
 
 const log = createLogger("scheduled-jobs");
 const { parseExpression } = cronParser;
@@ -137,38 +143,6 @@ function validateCronExpression(
 // ── Auth helpers ────────────────────────────────────────────────────
 
 /**
- * READ-ONLY visibility over every schedule configured on an agent.
- *
- * A ScheduledJob is keyed by its CREATING user, and resolveScopedUserId below
- * clamps every list to the requester. That is right for "my schedules", but it
- * meant an agent editor opening the agent's Schedules tab saw an empty list —
- * the tab is rendered for anyone with canEdit (frontend agentPermissions), while
- * the data was scoped to self. This grants the same set the UI assumes: owner,
- * EDITOR/CONTRIBUTOR share, or an agent admin of the agent's org (the session org).
- *
- * Deliberately READ-only. Mutations (pause/resume/patch/delete) still go through
- * assertCanControlScheduledJob, because a scheduled run executes under its
- * creator's identity and credentials — letting any editor re-point someone
- * else's cron would run work as that person.
- */
-async function canViewAgentSchedules(req: Request, agentSlug: string, requesterId: string): Promise<boolean> {
-  // A running agent's tool sees its own user's jobs only.
-  if (req.session) return false;
-  const access = await getAgentEditAccess(requesterId, agentSlug, getOrgId(req)).catch(() => null);
-  if (!access) return false;
-  if (access.canEdit) return true;
-  // Agent-admin path: the session org's agents only.
-  return access.agent.orgId === getOrgId(req) && (await isAgentAdmin(requesterId, access.agent.orgId));
-}
-
-/** Whether `userId` (either id form) is a member of `orgId`. */
-async function isUserInOrg(userId: string, orgId: string | undefined): Promise<boolean> {
-  if (!orgId) return false;
-  const user = await findUserByAnyId(userId);
-  return user?.orgId === orgId;
-}
-
-/**
  * The userId filter for list/read operations: always the requester (a running agent's tool: its
  * run's user); an admin of the session org may pass `?userId=<other>` (a user of that org). Jobs
  * may be keyed by EITHER id form (canonical Claw id, or the raw Spaces alias rows predating
@@ -180,7 +154,7 @@ async function resolveScopedUserIdFilter(
 ): Promise<{ in: string[] }> {
   if (explicitUserId && !matchesAuthenticatedUserId(req, explicitUserId)) {
     // Agent admin of the session org, and only for a user of that org; never a running agent's tool.
-    if (!req.session && (await isRequestAgentAdmin(req)) && (await isUserInOrg(explicitUserId, getOrgId(req)))) {
+    if (!req.session && (await job.userJobs(principalOf(req)!, explicitUserId))) {
       return { in: await userIdAliasesFor(explicitUserId) };
     }
     return { in: await ownAliases(req) }; // non-admin attempting cross-user read — clamp to self
@@ -357,7 +331,7 @@ async function postScheduledJobApprovalCard(opts: {
   }
   const spacesAppUserId = botAuth.botUserId;
 
-  const flow = withSpacesAppId(buildScheduledJobApprovalFlow({
+  const flow = sealCard(withSpacesAppId(buildScheduledJobApprovalFlow({
     scheduledJobId: row.id,
     creatorUserId: row.userId,
     scheduleSummary,
@@ -365,7 +339,7 @@ async function postScheduledJobApprovalCard(opts: {
     targetChannelId,
     ...(row.label ? { label: row.label } : {}),
     agentSlug: row.agentSlug,
-  }), agent.spacesAppId);
+  }), agent.spacesAppId));
 
   // Prefer the origin thread so the creator sees the card in context; otherwise DM them.
   if (row.channelId && row.conversationId) {
@@ -394,7 +368,13 @@ async function postScheduledJobApprovalCard(opts: {
 
 // ── POST / — create a scheduled job ─────────────────────────────────
 
-router.post("/", asyncHandler(async (req: Request, res: Response) => {
+// The job runs the agent as its owner and delivers where it was asked: an agent the owner may call
+// (a run: its own agent), and a channel, conversation and workspace that are the owner's to post in.
+router.post("/", guard({
+  who: ["user", "run"],
+  body: { agentSlug: job.agent, channelId: channel, conversationId: conversation, workspaceId: workspace },
+  required: ["agentSlug"],
+}), asyncHandler(async (req: Request, res: Response) => {
   const {
     agentSlug, task, context,
     channelId, conversationId,
@@ -423,15 +403,16 @@ router.post("/", asyncHandler(async (req: Request, res: Response) => {
   //   3. Spaces DB live read (works even when neither of the above is set —
   //      common for non-browser triggers or when the cookie can't cross
   //      the claw / spaces domain boundary)
-  let workspaceId: string | undefined = bodyWorkspaceId?.trim() || readWorkspaceCookie(req);
+  // The cookie is the client's own word, so it counts only for a workspace the owner is in.
+  const p = principalOf(req)!;
+  let workspaceId: string | undefined = bodyWorkspaceId?.trim() || undefined;
+  const cookieWorkspaceId = workspaceId ? undefined : readWorkspaceCookie(req);
+  if (cookieWorkspaceId && (await workspace(p, cookieWorkspaceId, req))) workspaceId = cookieWorkspaceId;
 
   // The owner is always the requester (a running agent's tool: its run's user,
   // for its own agent) — a job runs as its owner, so no one creates one for
   // another person.
   const requesterId = getRequesterId(req);
-  if (req.session && agentSlug !== req.session.agentSlug) {
-    throw notFound("Agent not found");
-  }
 
   if (!requesterId || !agentSlug || !task || !type) {
     throw badRequest("agentSlug, task, and type are required");
@@ -442,13 +423,8 @@ router.post("/", asyncHandler(async (req: Request, res: Response) => {
   // (fail-open to the supplied id when unresolvable).
   const ownerUserId = await resolveCanonicalUserIdOrSelf(requesterId, requestWorkspaceHint(req));
 
-  // The org is on the request (its session, or its run's token); a run token
-  // naming a raw Spaces id has no user row of its own, so fall back to the owner's.
-  let requestOrgId = getOrgId(req);
-  if (!requestOrgId) {
-    const owner = await prisma.user.findUnique({ where: { id: ownerUserId }, select: { orgId: true } }).catch(() => null);
-    requestOrgId = owner?.orgId ?? undefined;
-  }
+  // The job's org is its owner's (the principal's): a person with no org schedules nothing.
+  const requestOrgId = isPerson(p) ? p.orgId : undefined;
   if (!requestOrgId) {
     log.error(`[scheduled-jobs/create] orgId is required userId=${ownerUserId} requesterId=${requesterId} agentSlug=${agentSlug} channelId=${channelId ?? "none"} conversationId=${conversationId ?? "none"} workspaceId=${workspaceId ?? "none"} type=${type}`);
     throw badRequest("orgId is required");
@@ -618,21 +594,47 @@ router.post("/", asyncHandler(async (req: Request, res: Response) => {
 
 // ── GET / — list jobs ───────────────────────────────────────────────
 
-router.get("/", asyncHandler(async (req: Request, res: Response) => {
-  const { userId: qUserId, status, agentSlug } = req.query as { userId?: string; status?: string; agentSlug?: string };
+/**
+ * The jobs a list may show (null: none), of one agent when `agentSlug` names it.
+ *
+ * READ-ONLY visibility over every schedule configured on an agent: a ScheduledJob is keyed by its
+ * CREATING user, and resolveScopedUserIdFilter clamps a list to the requester. That is right for
+ * "my schedules", but an agent editor opening the agent's Schedules tab would see an empty list,
+ * though the tab is rendered for anyone with canEdit (frontend agentPermissions). So one agent's
+ * full set is shown to its owner, an EDITOR/CONTRIBUTOR share or an agent admin of the session org
+ * (acl/policies/scheduled-job.ts agentJobs); a running agent's tool sees its own user's jobs only.
+ * Mutations (pause/resume/patch/delete) are the job's owner's or an agent admin's (job.control): a
+ * scheduled run executes under its creator's identity and credentials.
+ *
+ * A run lists its own org's jobs, and an agent's own run only its agent's: none with no org or for
+ * another agent.
+ */
+async function jobFilter(req: Request, agentSlug: string | undefined, qUserId: string | undefined): Promise<Record<string, unknown> | null> {
+  const p = principalOf(req);
   const requesterId = getRequesterId(req);
-  // Asking for ONE agent's schedules as a maintainer of that agent => show the
-  // agent's full set. Otherwise fall back to the self-scoped view.
-  const agentScoped =
-    Boolean(agentSlug) && Boolean(requesterId) && (await canViewAgentSchedules(req, agentSlug!, requesterId!));
-  const userIdFilterValue = agentScoped ? undefined : await resolveScopedUserIdFilter(req, qUserId);
-  const where: Record<string, unknown> = {};
-  if (userIdFilterValue) where["userId"] = userIdFilterValue;
+  const where: Record<string, unknown> = agentSlug ? { agentSlug } : {};
+  const agentScoped = !!agentSlug && !!requesterId && !req.session && (await job.agentJobs(p!, agentSlug));
+  if (!agentScoped) where["userId"] = await resolveScopedUserIdFilter(req, qUserId);
   // Session callers see their session org's jobs only.
   const sessionOrgId = getOrgId(req);
   if (requesterId && sessionOrgId) where["orgId"] = sessionOrgId;
+  if (p?.kind !== "run") return where;
+  if (!p.orgId) return null;
+  where["orgId"] = p.orgId;
+  if (p.userId !== AGENT_RUN_USER) return where;
+  if (!p.agentSlug || (agentSlug && agentSlug !== p.agentSlug)) return null;
+  where["agentSlug"] = p.agentSlug;
+  return where;
+}
+
+router.get("/", guard({ who: ["user", "run"] }), asyncHandler(async (req: Request, res: Response) => {
+  const { userId: qUserId, status, agentSlug } = req.query as { userId?: string; status?: string; agentSlug?: string };
+  const where = await jobFilter(req, agentSlug, qUserId);
+  if (!where) {
+    ok(res, []);
+    return;
+  }
   if (status) where["status"] = status;
-  if (agentSlug) where["agentSlug"] = agentSlug;
 
   const rows = await prisma.scheduledJob.findMany({
     where,
@@ -649,19 +651,17 @@ router.get("/", asyncHandler(async (req: Request, res: Response) => {
 
 // ── GET /runs — list runs across jobs (filter by agentSlug) ─────────
 
-router.get("/runs", asyncHandler(async (req: Request, res: Response) => {
+router.get("/runs", guard({ who: ["user", "run"] }), asyncHandler(async (req: Request, res: Response) => {
   const { agentSlug, userId: qUserId } = req.query as { agentSlug?: string; userId?: string };
   if (!agentSlug) {
     throw badRequest("agentSlug is required");
   }
 
-  const requesterId = getRequesterId(req);
-  const agentScoped = Boolean(requesterId) && (await canViewAgentSchedules(req, agentSlug, requesterId!));
-  const userIdFilterValue = agentScoped ? undefined : await resolveScopedUserIdFilter(req, qUserId);
-  const jobWhere: Record<string, unknown> = { agentSlug };
-  if (userIdFilterValue) jobWhere["userId"] = userIdFilterValue;
-  const sessionOrgId = getOrgId(req);
-  if (requesterId && sessionOrgId) jobWhere["orgId"] = sessionOrgId;
+  const jobWhere = await jobFilter(req, agentSlug, qUserId);
+  if (!jobWhere) {
+    ok(res, []);
+    return;
+  }
 
   const jobIds = await prisma.scheduledJob.findMany({
     where: jobWhere,
@@ -681,41 +681,24 @@ router.get("/runs", asyncHandler(async (req: Request, res: Response) => {
 
   // A job's runs are its owner's: others see status and timing, the error as its class, no result.
   const textOwners = await ownAliases(req);
-  ok(res, runs.map(({ scheduledJob: { userId: jobUserId, ...job }, ...run }) =>
+  ok(res, runs.map(({ scheduledJob: { userId: jobUserId, ...jobFields }, ...run }) =>
     textOwners.includes(jobUserId)
-      ? { ...run, scheduledJob: job }
+      ? { ...run, scheduledJob: jobFields }
       : {
           ...run,
           result: null,
           error: run.error ? normalizeError(run.error) : null,
-          scheduledJob: { ...job, task: null },
+          scheduledJob: { ...jobFields, task: null },
         }));
 }));
 
 // ── GET /:id — get single job ───────────────────────────────────────
 
-router.get("/:id", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+// Own job (either id form), an agent admin of the job's org, or a maintainer of the agent the job
+// belongs to (acl/policies/scheduled-job.ts view); only the owner sees its text.
+router.get("/:id", guard({ who: ["user", "run"], params: { id: job.view } }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const row = await prisma.scheduledJob.findUnique({ where: { id: req.params.id } });
   if (!row) {
-    throw notFound("Not found");
-  }
-  // Require a resolved requester identity. On the browser path requireAuth
-  // overwrites x-user-id with the verified Spaces session id, so this is the
-  // authenticated caller. A bare `if (requesterId && ...)` guard SKIPPED the
-  // ownership check whenever x-user-id was absent, letting an identity-less
-  // caller read/reschedule ANY job. Match DELETE: no requester => 401;
-  // non-owner (and non-admin) => 404.
-  const requesterId = getRequesterId(req);
-  if (!requesterId) {
-    throw unauthorized("Authentication required");
-  }
-  // Own job (either id form), an agent admin of the job's org, or a maintainer of
-  // the agent the job belongs to (in the job's org).
-  if (
-    !matchesAuthenticatedUserId(req, row.userId) &&
-    (req.session || !(await isAgentAdmin(requesterId, row.orgId))) &&
-    !(row.orgId === (getOrgId(req) ?? row.orgId) && (await canViewAgentSchedules(req, row.agentSlug, requesterId)))
-  ) {
     throw notFound("Not found");
   }
   const shaped = { ...row, delayMs: row.delayMs != null ? Number(row.delayMs) : null };
@@ -730,24 +713,11 @@ router.get("/:id", asyncHandler(async (req: Request<{ id: string }>, res: Respon
 // per scheduled-jobs-queue.ts). delayMs / agentSlug / type remain
 // non-editable — those should go through delete + recreate.
 
-router.patch("/:id", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+// Owner only: the job runs as its owner, so no admin may edit its content (a running agent's tool:
+// its own agent's jobs only). A new delivery channel must be one the owner may post in.
+router.patch("/:id", guard({ who: ["user", "run"], params: { id: job.own }, body: { targetChannelId: channel } }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const row = await prisma.scheduledJob.findUnique({ where: { id: req.params.id } });
   if (!row) {
-    throw notFound("Not found");
-  }
-  // Require a resolved requester identity. On the browser path requireAuth
-  // overwrites x-user-id with the verified Spaces session id, so this is the
-  // authenticated caller. A bare `if (requesterId && ...)` guard SKIPPED the
-  // ownership check whenever x-user-id was absent, letting an identity-less
-  // caller read/reschedule ANY job. Match DELETE: no requester => 401;
-  // non-owner (and non-admin) => 404.
-  const requesterId = getRequesterId(req);
-  if (!requesterId) {
-    throw unauthorized("Authentication required");
-  }
-  // Owner only: the job runs as its owner, so no admin may edit its content (a
-  // running agent's tool: its own agent's jobs only).
-  if (!matchesAuthenticatedUserId(req, row.userId) || (req.session && row.agentSlug !== req.session.agentSlug)) {
     throw notFound("Not found");
   }
 
@@ -927,6 +897,7 @@ router.patch("/:id", asyncHandler(async (req: Request<{ id: string }>, res: Resp
 
 router.post(
   "/:id/pause",
+  guard({ who: ["user", "run"], params: { id: job.control } }),
   asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
     const row = await prisma.scheduledJob.findUnique({
       where: { id: req.params.id },
@@ -979,6 +950,7 @@ router.post(
 
 router.post(
   "/:id/resume",
+  guard({ who: ["user", "run"], params: { id: job.own } }),
   asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
     const row = await prisma.scheduledJob.findUnique({
       where: { id: req.params.id },
@@ -1060,6 +1032,7 @@ router.post(
 
 router.post(
   "/:id/cancel",
+  guard({ who: ["user", "run"], params: { id: job.control } }),
   asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
     const row = await prisma.scheduledJob.findUnique({
       where: { id: req.params.id },
@@ -1111,6 +1084,7 @@ router.post(
 // the browser path: the job runs as its owner, so no admin edits its content.
 router.post(
   "/:id/update",
+  guard({ who: ["user", "run"], params: { id: job.own } }),
   asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
     const row = await prisma.scheduledJob.findUnique({
       where: { id: req.params.id },
@@ -1162,18 +1136,11 @@ router.post(
   }),
 );
 
-router.delete("/:id", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+// Delete is restricted to the job owner or an agent admin of the job's org — never a running
+// agent's tool acting beyond its own user's jobs.
+router.delete("/:id", guard({ who: ["user", "run"], params: { id: job.control } }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const row = await prisma.scheduledJob.findUnique({ where: { id: req.params.id } });
   if (!row) {
-    throw notFound("Not found");
-  }
-  // Delete is restricted to the job owner or an agent admin of the job's org — never a running
-  // agent's tool acting beyond its own user's jobs.
-  const requesterId = getRequesterId(req);
-  if (!requesterId) {
-    throw unauthorized("Authentication required");
-  }
-  if (!matchesAuthenticatedUserId(req, row.userId) && (req.session || !(await isAgentAdmin(requesterId, row.orgId)))) {
     throw notFound("Not found");
   }
 
@@ -1200,7 +1167,8 @@ router.delete("/:id", asyncHandler(async (req: Request<{ id: string }>, res: Res
 // mounted under requireAuth (which accepts a browser cookie) for job
 // management, so without this an ordinary logged-in user could POST a forged
 // result that posts a message as the agent into the job owner's channel.
-router.post("/:id/result", requireRuntime, requireResultToken((req) => req.body?.sessionId), revealAnswerBody, async (req: Request<{ id: string }>, res: Response) => {
+// The job is checked against the run in handleScheduledJobResult, before the ack.
+router.post("/:id/result", requireRuntime, requireResultToken((req) => req.body?.sessionId), guard({ who: ["run"] }), revealAnswerBody, async (req: Request<{ id: string }>, res: Response) => {
   const out = await handleScheduledJobResult(resultRun(res), req.params.id, req.body as ScheduledJobResultPayload);
   res.status(out.status).json(out.body);
   await out.after?.();
@@ -1217,23 +1185,51 @@ export interface ScheduledJobResultPayload {
   toolInvocations?: unknown;
   tokenUsage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
   attachments?: Array<{ fileName: string; mimeType: string; data: string }>;
+  /** Writes the run queued for approval. */
+  pendingActions?: unknown;
   provider?: string;
   model?: string;
   lastTurn?: number;
 }
 
 /**
+ * Whether session `sid` is a run the scheduler started for job `id`, or a retry of one: its
+ * AgentRun names the job (a retry's row copies its root's).
+ */
+async function isJobRun(id: string, sid: string): Promise<boolean> {
+  return !!(await prisma.agentRun.findFirst({ where: { scheduledJobId: id, sessionId: sid }, select: { id: true } }));
+}
+
+/**
  * A scheduled job run's result (/:id/result), for the run `run` names: refused unless the run is
- * the job owner's, else acked, then the result finalized and delivered.
+ * one the scheduler started for this job, by the job's owner, else acked, then the result
+ * finalized and delivered.
  */
 export async function handleScheduledJobResult(run: Pick<SessionTokenPayload, "sid" | "uid">, id: string, payload: ScheduledJobResultPayload): Promise<CallbackOutcome> {
-  // Only a run of the job's owner, by its token's user: no result lands in someone else's job.
-  // Checked before the ack: a database error is a 503, which claw retries.
-  const job = await prisma.scheduledJob.findUnique({ where: { id }, select: { userId: true } }).catch(() => undefined);
-  if (job === undefined) return { status: 503, body: { success: false, error: "try again" } };
-  if (!job || !(await userIdAliasesFor(job.userId)).includes(run.uid)) {
-    log.warn(`[scheduled-jobs/result] session ${run.sid} is not a run of job ${id}'s owner; result refused`);
+  // Only this job's own run, by its token's session and user: no result lands in another job.
+  // Checked before the ack: a database or Redis error is a 503, which claw retries.
+  let job: { userId: string } | null;
+  let jobRun: boolean;
+  let delivered: boolean;
+  try {
+    job = await prisma.scheduledJob.findUnique({ where: { id }, select: { userId: true } });
+    jobRun = !!job && (await isJobRun(id, run.sid));
+    // Once per run: a result already delivered for this session (its job run completed) is acked.
+    delivered = jobRun && !!(await prisma.scheduledJobRun.findFirst({
+      where: { scheduledJobId: id, sessionId: run.sid, completedAt: { not: null } },
+      select: { id: true },
+    }));
+  } catch (err) {
+    log.error(`[scheduled-jobs/result] Job ${id}: could not check session ${run.sid}: ${errMsg(err)}`);
+    return { status: 503, body: { success: false, error: "try again" } };
+  }
+  if (!job || !jobRun || !(await userIdAliasesFor(job.userId)).includes(run.uid)) {
+    log.warn(`[scheduled-jobs/result] session ${run.sid} is not job ${id}'s run; result refused`);
     return { status: 403, body: { success: false, error: "not this job's run" } };
+  }
+  if (delivered) {
+    log.info(`[scheduled-jobs/result] Job ${id}: session ${run.sid} already delivered; ignoring a repeat`);
+    return { status: 200, body: { success: true } };
   }
   log.info(`[scheduled-jobs/result] Job ${id}: status=${payload.status}`);
   return { status: 200, body: { success: true }, after: () => deliverScheduledJobResult(id, payload) };
@@ -1347,9 +1343,16 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
   }
 
   if (payload.sessionId && payload.status === "completed") {
-    await handleRunCompletion(payload.sessionId, "completed").catch((err) => {
+    const completion = await handleRunCompletion(payload.sessionId, "completed").catch((err) => {
       log.warn(`[scheduled-jobs/result] handleRunCompletion completed failed for ${payload.sessionId}:`, err instanceof Error ? err.message : err);
+      return null;
     });
+    // A slow run that recovery replaced: the other one's result and cards are the job's. When
+    // recovery gave up (exhausted) there is no other, so a late result still counts.
+    if (completion?.stale && !completion.exhausted) {
+      log.info(`[scheduled-jobs/result] Job ${id}: ignoring the result of replaced run ${payload.sessionId}`);
+      return;
+    }
   } else if (payload.sessionId) {
     const recoveryFailure = await handleRunCompletion(payload.sessionId, "failed", payload.error ?? payload.status ?? "failed").catch((err) => {
       log.warn(`[scheduled-jobs/result] handleRunCompletion failed for ${payload.sessionId}:`, err instanceof Error ? err.message : err);
@@ -1381,13 +1384,14 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
     });
     return;
   }
-  if (!payload.result && !payload.attachments?.length) {
+  const hasCards = Array.isArray(payload.pendingActions) && payload.pendingActions.length > 0;
+  if (!payload.result && !payload.attachments?.length && !hasCards) {
     // Completed with nothing to deliver — not a failure; do not alarm the thread.
     log.info(`[scheduled-jobs/result] Job ${id}: completed with empty result — nothing to post`);
     return;
   }
 
-  if (row.replyMode === WHATSAPP_REPLY_MODE) {
+  if (row.replyMode === WHATSAPP_REPLY_MODE && (payload.result?.trim() || payload.attachments?.length)) {
     const sent = await notifyUser({
       userId: row.userId,
       orgId: row.orgId,
@@ -1399,8 +1403,9 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
     } else {
       log.warn(`[scheduled-jobs/result] Job ${id}: WhatsApp delivery failed: ${sent.error}`);
     }
-    return;
   }
+  // Its approval cards go to the person's Spaces DM, below.
+  if (row.replyMode === WHATSAPP_REPLY_MODE && !hasCards) return;
 
   // Resolve agent's Spaces app token scoped to the job's org.
   const agent = await prisma.agent.findFirst({
@@ -1439,7 +1444,7 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
   // Deterministic tagging for scheduled results: bare `@Name` / `@email` / `@dotted.handle`
   // shorthand is looked up as the job's agent in the job's workspace, then expanded to the HTML
   // span. Degrades gracefully: no workspace → bracketed forms still expand; misses stay as text.
-  let resultText = payload.result ?? "";
+  let resultText = payload.result || (hasCards ? "This job wants to do something that needs approval." : "");
   if (effectiveWorkspaceId) {
     try {
       resultText = await resolveUnboundMentions(
@@ -1467,9 +1472,13 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
       return;
     }
 
-    if (row.replyMode === "channel" && (row.targetChannelId || row.channelId)) {
+    // Where the result went: its approval cards follow it. Empty: the person's DM.
+    let cardsIn = { channelId: "", conversationId: "" };
+    if (row.replyMode === WHATSAPP_REPLY_MODE) {
+      // Already delivered above.
+    } else if (row.replyMode === "channel" && (row.targetChannelId || row.channelId)) {
       const postChannelId = row.targetChannelId ?? row.channelId!;
-      await deliverToJobThread(
+      const { conversationId } = await deliverToJobThread(
         {
           jobId: row.id,
           channelId: postChannelId,
@@ -1484,6 +1493,7 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
           ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
         },
       );
+      cardsIn = { channelId: postChannelId, conversationId };
       log.info(`[scheduled-jobs/result] Posted result to job thread in channel ${postChannelId}${row.targetChannelId ? " (override)" : ""}`);
     } else if (row.channelId && row.conversationId) {
       // Reply in the original thread (default "thread" mode)
@@ -1513,6 +1523,7 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
         }, bot);
       }
 
+      cardsIn = { channelId: row.channelId, conversationId: row.conversationId };
       log.info(`[scheduled-jobs/result] Posted result to thread ${row.conversationId}`);
     } else if (row.userId) {
       // DM the user. row.userId is Claw-canonical; Spaces keys DMs by its
@@ -1531,7 +1542,37 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
         metadata: { contentFormat: "markdown" },
       }, bot);
 
+      cardsIn = { channelId: dmResult.channelId, conversationId: "" };
       log.info(`[scheduled-jobs/result] DM'd result to user ${row.userId}`);
+    }
+    if (hasCards) {
+      const { approvalCardsNote, postRunApprovalCards } = await import("./webhook.js");
+      const sent = await postRunApprovalCards(
+        payload.pendingActions,
+        {
+          ...cardsIn,
+          agentSlug: agent.slug,
+          agentOrgId: agent.orgId,
+          senderId: row.userId,
+          workspaceId: effectiveWorkspaceId,
+          spacesAppId: agent.spacesAppId ?? "",
+          spacesAppUserId,
+        },
+        bot,
+      );
+      const total = (payload.pendingActions as unknown[]).length;
+      if (row.replyMode === WHATSAPP_REPLY_MODE) {
+        const told = await notifyUser({ userId: row.userId, orgId: row.orgId, text: approvalCardsNote(sent, total) });
+        if (!told.ok) log.warn(`[scheduled-jobs/result] Job ${id}: WhatsApp approval note failed: ${told.error}`);
+      } else if (sent < total && cardsIn.channelId) {
+        await spacesAppFetch("/chat/postMessage", {
+          channelId: cardsIn.channelId,
+          ...(cardsIn.conversationId ? { conversationId: cardsIn.conversationId } : {}),
+          markdownText: `I couldn't post ${total - sent} of ${total} approval card${total > 1 ? "s" : ""}, so ${total - sent > 1 ? "those actions" : "that action"} won't run.`,
+          metadata: { contentFormat: "markdown" },
+          userId: spacesAppUserId,
+        }, bot);
+      }
     }
   } catch (err) {
     log.error(`[scheduled-jobs/result] Failed to deliver result for job ${id}:`, err);

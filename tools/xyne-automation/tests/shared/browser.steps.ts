@@ -53,6 +53,10 @@ function resolveStoredText(text: unknown): string {
   });
 }
 
+function fillSelector(selector: string, text: string): string {
+  return selector.split('{}').join(resolveStoredText(text));
+}
+
 function resolveStoredMessageText(
   userAlias: string,
   conversationKind: 'channels' | 'dms',
@@ -81,6 +85,7 @@ function messageBubbleIn(selector: string, messageText: string): Locator {
 // Parses step args written as `key=value, key=value` into a request body. Values resolve
 // `user:<alias>.<path>` stored text; `$uuid` and `$now` generate an id and a timestamp;
 // `true`/`false` become booleans; `[a|b]` becomes an array of resolved values.
+// `$uuid:<name>` generates an id and remembers it; `$id:<name>` reuses it in a later step.
 function parseStepArgs(args: string): Record<string, unknown> {
   const body: Record<string, unknown> = {};
   if (args.trim() === '') return body;
@@ -103,6 +108,19 @@ function parseStepArgs(args: string): Record<string, unknown> {
 
 function parseStepArgValue(raw: string): unknown {
   if (raw === '$uuid') return randomUUID();
+  if (raw.startsWith('$uuid:')) {
+    const id = randomUUID();
+    testContext.namedIds.set(raw.slice('$uuid:'.length), id);
+    return id;
+  }
+  if (raw.startsWith('$id:')) {
+    const id = testContext.namedIds.get(raw.slice('$id:'.length));
+    assert.ok(
+      id,
+      `No id was generated as "${raw.replace('$id:', '$uuid:')}" earlier in the scenario.`
+    );
+    return id;
+  }
   if (raw === '$now') return Date.now();
   if (raw === 'true') return true;
   if (raw === 'false') return false;
@@ -567,6 +585,21 @@ export default class BrowserSteps {
   @Step('pressing <key>')
   public async pressKey(key: string): Promise<void> {
     await testContext.activePage.keyboard.press(key);
+  }
+
+  // For virtualised lists that load more on scroll: a row only exists while it is near the
+  // viewport, so scroll one screen at a time and look for the text after each step.
+  @Step('scrolling <selector> until text <text> appears')
+  public async scrollUntilTextAppears(selector: string, text: string): Promise<void> {
+    const resolvedText = resolveStoredText(text);
+    const scroller = testContext.activePage.locator(selector).first();
+    await scroller.waitFor({ state: 'visible' });
+    for (let attempt = 0; attempt < 40; attempt++) {
+      if ((await scroller.getByText(resolvedText, { exact: false }).count()) > 0) return;
+      await scroller.evaluate((element) => element.scrollBy(0, element.clientHeight * 0.8));
+      await testContext.activePage.waitForTimeout(500);
+    }
+    await expect(scroller.getByText(resolvedText, { exact: false }).first()).toBeVisible();
   }
 
   @Step('scrolling to bottom of <selector>')
@@ -1395,6 +1428,83 @@ export default class BrowserSteps {
     );
     await message.scrollIntoViewIfNeeded();
     await message.locator(elementSelector).first().click();
+  }
+
+  // Native file pickers that the app opens from a dynamically created input (no element to
+  // attach to): the picker is answered with the fixture file when <key> opens it.
+  @Step('choosing fixture file <fileName> in the file picker opened by pressing <key>')
+  public async chooseFixtureFileInPicker(fileName: string, key: string): Promise<void> {
+    const filePath = path.join(FIXTURE_FILES_DIR, fileName);
+    assert.ok(
+      fs.existsSync(filePath),
+      `Fixture file "${fileName}" not found in ${FIXTURE_FILES_DIR}.`
+    );
+    const page = testContext.activePage;
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser', { timeout: config.timeout }),
+      page.keyboard.press(key),
+    ]);
+    await chooser.setFiles(filePath);
+  }
+
+  // Types where the focus already is, e.g. a block the editor just inserted.
+  @Step('typing <text> with the keyboard')
+  public async typeWithKeyboard(text: string): Promise<void> {
+    await testContext.activePage.keyboard.type(resolveStoredText(text));
+  }
+
+  // For elements named after stored data, e.g. a row's "More actions for <title>" button:
+  // each `{}` in <selector> is replaced by <text>, which may be `user:...` stored text.
+  @Step('clicking on <selector> filled with <text>')
+  public async clickOnFilledSelector(selector: string, text: string): Promise<void> {
+    await testContext.activePage
+      .locator(fillSelector(selector, text))
+      .first()
+      .click({ timeout: config.timeout });
+  }
+
+  @Step('hovering over <selector> filled with <text>')
+  public async hoverOverFilledSelector(selector: string, text: string): Promise<void> {
+    await testContext.activePage.locator(fillSelector(selector, text)).first().hover();
+  }
+
+  // A pointer drag in small moves, so drag-and-drop libraries with an activation distance
+  // pick it up.
+  @Step('dragging <sourceSelector> onto <targetSelector>')
+  public async dragOnto(sourceSelector: string, targetSelector: string): Promise<void> {
+    const page = testContext.activePage;
+    const source = await page.locator(sourceSelector).first().boundingBox();
+    const target = await page.locator(targetSelector).first().boundingBox();
+    assert.ok(
+      source && target,
+      `Expected both "${sourceSelector}" and "${targetSelector}" on screen.`
+    );
+    await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 15 });
+    await page.mouse.up();
+  }
+
+  // The tab is closed again after the check, so the scenario stays on its own page.
+  @Step('clicking on <selector> opens a new tab with a url containing <text>')
+  public async clickOpensNewTab(selector: string, text: string): Promise<void> {
+    const page = testContext.activePage;
+    const [newTab] = await Promise.all([
+      page.context().waitForEvent('page', { timeout: config.timeout }),
+      page.locator(selector).first().click(),
+    ]);
+    await newTab.waitForLoadState('domcontentloaded');
+    const expected = resolveStoredText(text);
+    assert.ok(
+      newTab.url().includes(expected),
+      `Expected the new tab's url to contain "${expected}", got ${newTab.url()}.`
+    );
+    await newTab.close();
+  }
+
+  @Step('hovering over <selector>')
+  public async hoverOver(selector: string): Promise<void> {
+    await testContext.activePage.locator(selector).first().hover();
   }
 
   @Step('attaching fixture file <fileName> to <selector>')

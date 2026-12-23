@@ -77,7 +77,7 @@ The y-sweet tag is the `appVersion` of `helm-charts/charts/xyne-ysweet/Chart.yam
 | `claw_auth_encryption_key` | exactly 64 hex | credentials claw-auth stores | `xyne-claw-auth-secrets` |
 | `ysweet_auth`, `ysweet_server_token` | from the same `gen-auth` run | the y-sweet signing key and the token the backend presents | `xyne-ysweet-secrets`, `xyne-backend-secrets` |
 | `transcription_agent_api_key` | 32+ | backend to transcription agent | `xyne-transcription-agent-secrets` |
-| `google_client_id`, `google_client_secret` | **required**; the backend does not start without them | Google sign-in for the backend and claw-auth | backend and claw-auth Secrets |
+| `google_client_id`, `google_client_secret` | **required**; the backend does not start without them | Google sign-in for the backend | `xyne-backend-secrets` |
 | `litellm_api_key` | optional | claw's model access | `xyne-claw-secrets` |
 | `hindsight_api_key` | optional | claw's key to the Hindsight API | `xyne-claw-secrets` |
 | `hindsight_llm_api_key` | required with `enable_hindsight` | Hindsight's own LLM key | `hindsight-secrets` in the `hindsight` namespace |
@@ -92,7 +92,7 @@ All in the install namespace, labelled `app.kubernetes.io/managed-by: terraform`
 | `xyne-backend-secrets` | `DATABASE_URL`, `COMMON_DATABASE_URL`, `DATABASE_READ_REPLICA_POOL_URL`, `ZERO_UPSTREAM_DB`, `REDIS_URL`, `REDIS_PASSWORD`, `JWT_SECRET`, `ZERO_AUTH_SECRET`, `ENCRYPTION_KEY`, `FORM_FIELD_TEXT_HASH_KEY` (required by the backend), `INTERNAL_S2S_KEY`, `CLAW_DELEGATION_PRIVATE_KEY`, `CLAW_SERVICE_PUBLIC_KEYS`, `CLAW_RUNTIME_PUBLIC_KEYS`, `Y_SWEET_SERVER_TOKEN`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `CALL_E2EE_MASTER_KEY` (required by the backend, so the chart mounts it as a non-optional key), `CALL_E2EE_MASTER_KEY_VERSION`, `CALL_E2EE_PREVIOUS_MASTER_KEYS` | always |
 | `xyne-zero-secrets` | `ZERO_UPSTREAM_DB`, `ZERO_CVR_DB`, `ZERO_CHANGE_DB`, `ZERO_AUTH_SECRET`, `ZERO_ADMIN_PASSWORD` | always |
 | `xyne-claw-secrets` | `CLAW_RUNTIME_PRIVATE_KEY`, `CLAW_SERVICE_PUBLIC_KEYS`, `LITELLM_API_KEY`, `HINDSIGHT_API_KEY`, `REDIS_PASSWORD` | always |
-| `xyne-claw-auth-secrets` | `DATABASE_URL`, `ENCRYPTION_KEY`, `CLAW_SERVICE_PRIVATE_KEY`, `SPACES_DELEGATION_PUBLIC_KEYS`, `CLAW_RUNTIME_PUBLIC_KEYS`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `REDIS_PASSWORD` | always |
+| `xyne-claw-auth-secrets` | `DATABASE_URL`, `ENCRYPTION_KEY`, `CLAW_SERVICE_PRIVATE_KEY`, `SPACES_DELEGATION_PUBLIC_KEYS`, `CLAW_RUNTIME_PUBLIC_KEYS`, `REDIS_PASSWORD` | always |
 | `xyne-ysweet-secrets` | `Y_SWEET_AUTH`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | always |
 | `xyne-transcription-agent-secrets` | `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `TRANSCRIPTION_AGENT_API_KEY` | always |
 | `xyne-pg-app` (`kubernetes.io/basic-auth`) | `username`, `password` | `postgres_mode = "incluster"` |

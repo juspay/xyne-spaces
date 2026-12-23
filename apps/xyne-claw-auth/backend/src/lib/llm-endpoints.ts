@@ -1,6 +1,6 @@
 /**
  * LLM endpoints need an org admin's approval. A provider credential may carry a custom base URL
- * (its key is sealed with that URL, provider-credential-vault.ts); a run's prompts and the key go
+ * (its key is sealed with that URL, provider-credential-scope.ts); a run's prompts and the key go
  * there. So a URL that is not the provider's own endpoint or the platform's LiteLLM is usable only
  * once an admin of the credential's org approved its origin:
  *   - saving one leaves it pending: its org's admins see it on their Access requests page

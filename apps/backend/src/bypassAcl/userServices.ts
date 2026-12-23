@@ -7,6 +7,7 @@ import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-
 import { grantPermissionsForRole } from '@/services/permissionMatrix';
 import { createWorkspaceDefaults } from '@/utils/workspaceDefaults';
 import { getEncryptionProvider } from '@/services/encryption';
+import { sameEmail } from '@/utils/sameEmail';
 import {
   AuthProvider,
   ProjectType,
@@ -330,7 +331,7 @@ export function findAuthIdentityByEmailData(
     'provider-mismatch check runs before login: no workspace is selected yet, and the check is deliberately cross-workspace',
     async () => {
       const user = await db.user.findFirst({
-        where: { email: { equals: email, mode: 'insensitive' } },
+        where: { email: sameEmail(email) },
         select: { authProvider: true, providerUserId: true },
         orderBy: { createdAt: 'asc' },
       });
@@ -339,6 +340,17 @@ export function findAuthIdentityByEmailData(
         : null;
     },
   );
+}
+
+/**
+ * Whether an org member is still an active user of a workspace other than `workspaceId`: a workspace
+ * deactivation ends the member's whole session (refresh token, every device) only when it was their last one.
+ */
+export function orgMemberActiveElsewhereQuery(orgMemberId: string, workspaceId: string): Promise<boolean> {
+  return asSystem(['User', 'OrgMember'], 'workspace deactivation: is the org member still active in another workspace', async () =>
+    (await db.user.count({
+      where: { orgMemberId, workspaceId: { not: workspaceId }, status: UserStatus.ACTIVE, leftAt: null, orgMember: { leftAt: null } },
+    })) > 0);
 }
 
 /**

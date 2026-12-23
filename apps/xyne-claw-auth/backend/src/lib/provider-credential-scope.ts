@@ -1,6 +1,11 @@
 /**
  * Which vault scope each stored provider credential row is sealed under, and what a run's
- * token and model calls name it by. No I/O: the vault calls are in provider-credential-vault.ts.
+ * token and model calls name it by. The data plane seals and opens them (its
+ * plane/credentials.rs), and claw-auth keeps the ciphertext in `encryptedKey`:
+ *   user     { org: user's org, user,                       path: creds/user/<provider> }
+ *   agent    { org: agent's org, user: "agent", agent,      path: creds/agent/<provider> }
+ *   shared   { org, user: ownerUserId,                      path: creds/shared/<id> }
+ * A binding row (sharedCredentialId) has no key of its own: it uses its shared row's.
  */
 
 import { createHash } from "node:crypto";

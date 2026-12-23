@@ -18,6 +18,7 @@ import { CREATE_AGENT_TOOL, checkCreateAgent, createAgentDroppedToolsNote, creat
 import { clawAuthHeaders } from "./run-credentials.js";
 import { signerFor } from "./service-assertion.js";
 import { judgeWebEgress } from "./xor-decide.js";
+import { callbackFetch, internalFetch } from "./safe-fetch.js";
 const log = createLogger("custom-tools");
 
 interface Attachment {
@@ -109,7 +110,7 @@ async function signWriteAction(
   params: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
   const url = `${SERVER.authServiceUrl}/claw/api/v1/sessions/${encodeURIComponent(sessionId)}/actions/sign`;
-  const res = await fetch(url, {
+  const res = await internalFetch(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -248,7 +249,7 @@ export function loadCustomTools(
   const publishUiWidget: ToolExecutionContext["emitUiWidget"] = emitUiWidget ?? (
     progressUrl && sessionId
       ? async (widget) => {
-          const response = await fetch(progressUrl, {
+          const response = await callbackFetch(progressUrl, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -351,7 +352,7 @@ export function loadCustomTools(
             }
             let droppedToolsNote = "";
             if (ct.slug === CREATE_AGENT_TOOL) {
-              const check = await checkCreateAgent(userId, params as Record<string, unknown>);
+              const check = await checkCreateAgent(sessionToken, params as Record<string, unknown>);
               if (check.refusal) {
                 log.info(`[custom-tool] ${ct.slug} refused before queueing: ${check.refusal}`);
                 return { content: [{ type: "text" as const, text: createAgentRefusedText(check.refusal) }], details: {} };

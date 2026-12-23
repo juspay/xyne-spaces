@@ -46,7 +46,6 @@ import { tags } from './tags/index.js';
 import { automations } from './automations/index.js';
 import { csat } from './csat/index.js';
 import { drive } from './drive/index.js';
-import { userContacts } from './user-contacts/index.js';
 import { integrations } from './integrations/index.js';
 import { test } from './test/index.js';
 import { auth as authArea } from './auth/index.js';
@@ -146,7 +145,6 @@ export const api = route('', {
   automations,
   csat,
   drive,
-  userContacts,
   integrations,
   test,
   auth: authArea,
@@ -396,13 +394,6 @@ export const auth = defineAuth(api, {
   drive: {
     googleCallback: 'public',
     googleInit: 'session',
-  },
-  userContacts: {
-    list: 'session',
-    oauthGoogleCallback: 'public',
-    oauthInit: 'session',
-    oauthMicrosoftCallback: 'public',
-    provider: 'session',
   },
   integrations: {
     appDesk: 'session',
@@ -699,8 +690,8 @@ export const auth = defineAuth(api, {
       // Checks the proxy header itself; infra lets only the proxies reach it.
       clientManifest: 'public',
     },
-    // The controllers' access checks: INTERNAL_S2S_KEY (s2sKey) for the other services,
-    // claw-auth's service assertion (clawService) for the Claw callbacks and user profile.
+    // The controllers' access checks: claw-auth's service assertion (clawService), or ENC_S2S_KEY for
+    // the transit key routes.
     postAsUser: 'public',
     reactAsUser: 'public',
     getOrCreateDm: 'public',

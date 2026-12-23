@@ -28,9 +28,6 @@ export interface PaginatedResult<T> {
 export type Agent = Prisma.AgentGetPayload<{}>;
 export type CreateAgentInput = Prisma.AgentCreateInput;
 export type UpdateAgentInput = Prisma.AgentUpdateInput;
-export type AgentWithModel = Prisma.AgentGetPayload<{
-  include: { model: true };
-}>;
 export type AgentWithTools = DbAgent<{
   include: {
     agentToolsMappings: {
@@ -40,17 +37,11 @@ export type AgentWithTools = DbAgent<{
 }>;
 export type FullAgent = DbAgent<{
   include: {
-    model: true;
     agentToolsMappings: {
       include: { tool: true };
     };
   };
 }>;
-
-// Model types
-export type Model = Prisma.ModelGetPayload<{}>;
-export type CreateModelInput = Prisma.ModelCreateInput;
-export type UpdateModelInput = Prisma.ModelUpdateInput;
 
 
 // Tool types

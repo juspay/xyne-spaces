@@ -3,7 +3,7 @@ import type { HttpMcpAdapter } from "../types.js";
 /**
  * Mixpanel hosted MCP (US region) — Streamable HTTP at https://mcp.mixpanel.com/mcp.
  * Auth: OAuth 2.1 with DCR + PKCE (public client); handled by
- * routes/mixpanel-remote-oauth.ts, which stores { clientId, accessToken,
+ * the data plane (its plane/oauth.rs), which seals { clientId, accessToken,
  * refreshToken, expires }. The service-account `mixpanel` connector (stdio
  * `@mercuryml/mcp-mixpanel`) stays as-is alongside this one.
  *

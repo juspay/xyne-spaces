@@ -14,7 +14,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { CLAW_USAGE_KEY } from '@/hooks/useClawUsage';
 import { useClawAuthAgents } from '@/hooks/useClawAuthAgents';
 import { getAgentRun, listAgentRuns } from '@/services/claw/clawRunsService';
-import type { AgentRun, AgentRunStatus } from '@/services/claw/clawRunsTypes';
+import { runTaskText, type AgentRun, type AgentRunStatus } from '@/services/claw/clawRunsTypes';
 import { copyTextToClipboard } from '@/utils/clipboardUtils';
 import { Pill, type PillTone } from '../library/shared/primitives/Pill';
 import { RunDetailDialog } from '../library/agents/detail/activity/RunDetailDialog';
@@ -121,7 +121,7 @@ const COLUMNS: ColumnDef<Row>[] = [
     minWidth: '16rem',
     renderCell: (v, r) => (
       <div className='max-w-[26rem]'>
-        <div className='truncate text-foreground'>{String(v) || 'Untitled run'}</div>
+        <div className='truncate text-foreground'>{runTaskText(String(v)) || 'Untitled run'}</div>
         {(r.userName || r.userEmail) && (
           <div className='truncate text-[11px] text-muted-foreground'>
             {r.userName || r.userEmail}

@@ -3,8 +3,9 @@
  * Platform-agnostic interfaces
  */
 
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import type { EmailType, FormFieldType } from '@xyne/shared';
+import type { SubjectPriority, UnreadableString } from '@xyne/spec';
 import { RefetchOptions, RefetchResult } from './baseRefetch';
 import type { DownloadedAttachment } from '@/services/externalAttachmentService';
 export type { RefetchOptions, RefetchResult };
@@ -67,12 +68,14 @@ export interface NormalizedData {
   creatorUserId?: string;
 
   author: {
-    name: string;
+    /** Sealed for desk Gmail (the From display name). */
+    name: string | UnreadableString;
     email?: string;
     externalId?: string;
   };
 
-  content: string; // Message body (HTML format - subject and description combined in div)
+  /** Message body (HTML format - subject and description combined in div); sealed for desk Gmail. */
+  content: string | UnreadableString;
 
   attachments?: Array<{
     fileName: string;
@@ -93,7 +96,12 @@ export interface NormalizedData {
 
   // Email-specific fields (optional - for email-based integrations like Zoho)
   emailData?: {
-    subject?: string;
+    /** Sealed for desk Gmail. */
+    subject?: string | UnreadableString;
+    /** Desk Gmail: the subject without reply / forward prefixes, sealed, for a new ticket's title. */
+    ticketTitle?: UnreadableString;
+    /** Desk Gmail: the subject's priority keywords, as a fact. */
+    subjectPriority?: SubjectPriority;
     to?: string[];
     from?: string;
     cc?: string[];
@@ -135,6 +143,8 @@ export interface NormalizedData {
     attachmentCount?: number;
     isReply?: boolean; // true for Ticket_Thread_Add events
     targetConversationId?: string; // append here instead of thread matching
+    /** Desk Gmail: Google Meet links in the body, as a fact (the body is sealed). */
+    meetLinks?: string[];
     
     [key: string]: string | number | boolean | Date | string[] | undefined; // Platform-specific metadata
   };
@@ -216,19 +226,19 @@ export interface ExternalSourceAdapter {
   ): Promise<AuthResult>;
 
   /** Optional: Preprocess payload (fetch additional data via API) */
-  preprocess?(rawPayload: unknown, source?: ExternalSource, options?: IngestionOptions): Promise<unknown>;
+  preprocess?(rawPayload: unknown, source?: DbExternalSource, options?: IngestionOptions): Promise<unknown>;
 
   /**
    * Optional: resume cursor to persist after a successful ingest. Return null to leave the stored
    * cursor untouched — required when a run could not prove it covered its whole window.
    */
-  resolveNextCursor?(source: ExternalSource, syncStartedAt: Date): string | null;
+  resolveNextCursor?(source: DbExternalSource, syncStartedAt: Date): string | null;
 
   /**
    * Optional: called with the externalIds that failed to sync, before ingest throws. Lets an
    * adapter bound retries on a permanently-bad item instead of re-fetching it forever.
    */
-  onIngestFailures?(source: ExternalSource, failedExternalIds: string[]): Promise<void>;
+  onIngestFailures?(source: DbExternalSource, failedExternalIds: string[]): Promise<void>;
 
   /** Optional: Dynamically determine source name for database lookup based on payload */
   getSourceNameFromDB?(payload: unknown): string | undefined;
@@ -243,7 +253,7 @@ export interface ExternalSourceAdapter {
   /** Transform platform-specific data to NormalizedData */
   transform(
     payload: unknown,
-    source?: ExternalSource,
+    source?: DbExternalSource,
   ): Promise<ParseResult<NormalizedData | NormalizedData[]>>;
 
   /** Optional: Postprocess after conversation/message creation (e.g., create tickets, trigger workflows) */
@@ -253,7 +263,7 @@ export interface ExternalSourceAdapter {
    * Optional: manual refetch handler. Implemented in the adapter's refetch.ts.
    * Present ⇒ adapter supports the /refetch endpoint. Absent ⇒ 400 "not supported".
    */
-  refetch?(source: ExternalSource, options?: RefetchOptions): Promise<RefetchResult>;
+  refetch?(source: DbExternalSource, options?: RefetchOptions): Promise<RefetchResult>;
 
   /**
    * Optional: outbound mail reply sender (e.g. Microsoft Graph, Gmail).

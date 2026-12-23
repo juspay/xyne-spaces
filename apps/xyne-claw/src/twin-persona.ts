@@ -16,6 +16,7 @@ import { runJudgeSite, type JudgeSiteDeps } from "./judge-site.js";
 import { createLogger } from "./logger.js";
 import { optEnabled } from "./optimizations.js";
 import { clawAuthHeaders } from "./run-credentials.js";
+import { internalFetch } from "./safe-fetch.js";
 
 const log = createLogger("memory");
 
@@ -47,7 +48,7 @@ export async function fetchAgentPromptFiles(
   try {
     const qs = new URLSearchParams({ agentSlug, userId, ...(opts.candidates ? { candidates: "1" } : {}) });
     const url = `${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/memory/agent-prompt-files?${qs.toString()}`;
-    const res = await fetch(
+    const res = await internalFetch(
       url,
       {
         headers: clawAuthHeaders("GET", url),

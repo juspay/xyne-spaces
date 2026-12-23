@@ -1,4 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+// A progress URL is only posted to on claw-auth's origin (config.ts isAllowedCallbackUrl).
+vi.hoisted(() => { process.env["XYNE_CLAW_AUTH_URL"] = "http://auth"; });
+
 import { endedInToolCalls, pushInterimMessage } from "../src/agent.js";
 import { OPTIMIZATIONS } from "../src/optimizations.js";
 
@@ -9,18 +13,29 @@ describe("pushInterimMessage", () => {
     const fetchMock = vi.fn(async (..._args: unknown[]) => ({ ok: true }));
     vi.stubGlobal("fetch", fetchMock);
     pushInterimMessage("http://auth/progress", "sess-1", "2 of your 3 PRs have failing CI");
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe("http://auth/progress");
     const init = fetchMock.mock.calls[0]?.[1] as { body: string };
     expect(JSON.parse(init.body)).toEqual({ sessionId: "sess-1", kind: "interim", text: "2 of your 3 PRs have failing CI" });
   });
 
-  it("caps very long text and skips runs without an HTTP progress endpoint", () => {
+  it("does not post to a progress URL on another origin", async () => {
+    const fetchMock = vi.fn(async (..._args: unknown[]) => ({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    pushInterimMessage("http://elsewhere/progress", "sess-1", "hi");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("caps very long text and skips runs without an HTTP progress endpoint", async () => {
     const fetchMock = vi.fn(async (..._args: unknown[]) => ({ ok: true }));
     vi.stubGlobal("fetch", fetchMock);
     pushInterimMessage("http://auth/progress", "sess-1", "x".repeat(5_000));
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(JSON.parse((fetchMock.mock.calls[0]?.[1] as { body: string }).body).text).toHaveLength(1_500);
     pushInterimMessage(undefined as never, "sess-1", "hi");
     pushInterimMessage({ invocation: vi.fn() } as never, "sess-1", "hi");
+    await new Promise((resolve) => setTimeout(resolve, 10));
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 

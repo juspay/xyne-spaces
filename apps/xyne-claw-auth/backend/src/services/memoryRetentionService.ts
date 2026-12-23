@@ -1,4 +1,4 @@
-import { DIGITAL_TWIN_BANK_ID, bankIdForAgent, getMemoryProvider } from "xyne-claw-shared";
+import { bankIdForAgentOrg, getMemoryProvider, isDigitalTwinAgent } from "xyne-claw-shared";
 import { prisma } from "../db.js";
 import { configuredFetch } from "xyne-claw-shared/mcp/safe-fetch";
 import { createLogger, createTraceId } from "../logger.js";
@@ -72,12 +72,12 @@ function isOptedIn(config: unknown): boolean {
   return !!config && typeof config === "object" && (config as Record<string, unknown>)["memoryRetention"] === "on";
 }
 
-async function assertLiveSweepEnabled(agentSlug: string): Promise<void> {
+async function assertLiveSweepEnabled(orgId: string, agentSlug: string): Promise<void> {
   if (process.env["MEMORY_RETENTION_ENABLED"] !== "1") {
     throw new Error("Live memory retention is disabled (set MEMORY_RETENTION_ENABLED=1)");
   }
-  const agents = await prisma.agent.findMany({ where: { slug: agentSlug }, select: { config: true } });
-  if (agents.length === 0 || !agents.some((agent) => isOptedIn(agent.config))) {
+  const agent = await prisma.agent.findUnique({ where: { orgId_slug: { orgId, slug: agentSlug } }, select: { config: true } });
+  if (!agent || !isOptedIn(agent.config)) {
     throw new Error(`Live memory retention is not opted in for agent '${agentSlug}'`);
   }
 }
@@ -92,7 +92,7 @@ async function listAllMemories(bankId: string): Promise<ListedMemory[]> {
   return all;
 }
 
-async function utilityByMemory(agentSlug: string, memoryIds: string[], now: Date): Promise<Map<string, Utility>> {
+async function utilityByMemory(orgId: string, agentSlug: string, memoryIds: string[], now: Date): Promise<Map<string, Utility>> {
   const result = new Map<string, Utility>();
   const sevenDaysAgo = now.getTime() - 7 * DAY_MS;
   const thirtyDaysAgo = now.getTime() - 30 * DAY_MS;
@@ -103,7 +103,7 @@ async function utilityByMemory(agentSlug: string, memoryIds: string[], now: Date
   for (let start = 0; start < memoryIds.length; start += 1_000) {
     const ids = memoryIds.slice(start, start + 1_000);
     const hits = await prisma.memoryRecallHit.findMany({
-      where: { agentSlug, hindsightMemoryId: { in: ids } },
+      where: { orgId, agentSlug, hindsightMemoryId: { in: ids } },
       select: { hindsightMemoryId: true, recalledAt: true },
     });
     for (const hit of hits) {
@@ -138,23 +138,28 @@ async function invalidateMemory(bankId: string, memoryId: string): Promise<void>
   }
 }
 
-/** Score and softly retire low-utility ingest facts. Safe by default at every caller. */
+/**
+ * Score and softly retire low-utility ingest facts of one org's agent. Safe by default at every
+ * caller. The recall hits it reads are every user's: an admin's request has them open
+ * (acl/policies/memory-bank.ts), the nightly cron reads them as the scheduler.
+ */
 export async function runRetentionSweep(
+  orgId: string,
   agentSlug: string,
   opts: RetentionSweepOptions = { dryRun: true },
 ): Promise<RetentionSweepSummary> {
-  const bankId = bankIdForAgent(agentSlug);
-  if (bankId === DIGITAL_TWIN_BANK_ID) {
+  if (isDigitalTwinAgent(agentSlug)) {
     throw new Error("Refusing memory retention sweep for the digital-twin bank");
   }
-  if (!opts.dryRun) await assertLiveSweepEnabled(agentSlug);
+  const bankId = bankIdForAgentOrg(agentSlug, orgId);
+  if (!opts.dryRun) await assertLiveSweepEnabled(orgId, agentSlug);
 
   const now = new Date();
   const minAgeDays = positiveInteger(process.env["MEMORY_RETENTION_MIN_AGE_DAYS"], DEFAULT_MIN_AGE_DAYS);
   const maxInvalidations = maxForSweep(opts.maxInvalidations);
   const memories = await listAllMemories(bankId);
   const facts = memories.filter((item) => item.id && item.factType !== "observation");
-  const utility = await utilityByMemory(agentSlug, facts.map((item) => item.id), now);
+  const utility = await utilityByMemory(orgId, agentSlug, facts.map((item) => item.id), now);
   const candidates: ListedMemory[] = [];
 
   for (const fact of facts) {

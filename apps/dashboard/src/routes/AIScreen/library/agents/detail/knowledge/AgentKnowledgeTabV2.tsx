@@ -240,16 +240,22 @@ export function AgentKnowledgeTabV2({
         <DetailSection
           label='Memory'
           info='Facts this agent carries between sessions'
-          trailing={trailingFor('Manage memory', () => setMemoryOpen(true))}
-          trailingAlign='end'
+          {...(memories.isError
+            ? {}
+            : {
+                trailing: trailingFor('Manage memory', () => setMemoryOpen(true)),
+                trailingAlign: 'end' as const,
+              })}
         >
           <DetailListCard
             items={memoryItems}
             loading={memories.isLoading}
             emptyLabel={
-              memoryStatus.data?.memoryEnabled === false
-                ? 'Memory is off for this agent.'
-                : 'Nothing remembered yet.'
+              memories.isError
+                ? "Memory isn't available right now."
+                : memoryStatus.data?.memoryEnabled === false
+                  ? 'Memory is off for this agent.'
+                  : 'Nothing remembered yet.'
             }
             canEdit={canEdit && !removingMemory}
             note={note}

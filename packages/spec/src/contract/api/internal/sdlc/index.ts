@@ -2,9 +2,8 @@ import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
 
 // ─── SDLC service-to-service routes (/internal/sdlc/...): Claw and claw-auth only. ─────────────
-// Their login is the S2S key check app.ts has always used for them (INTERNAL_S2S_KEY or
-// XYNE_CLAW_S2S_KEY), run by the controller as an access check, so they are `public` in the auth
-// map. Bodies are open here: the controller checks them with the schemas it always has, after the
+// Their login is run by the controller as an access check, so they are `public` in the auth map:
+// claw-auth's service assertion for `agent`, the S2S key (INTERNAL_S2S_KEY) for the others. Bodies are open here: the controller checks them with the schemas it always has, after the
 // key check, with the same answers.
 
 const body = z.unknown();
