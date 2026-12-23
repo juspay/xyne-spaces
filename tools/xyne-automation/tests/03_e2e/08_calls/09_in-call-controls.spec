@@ -65,6 +65,7 @@
 * Ensuring user "user-138" is logged in
 * creating "private" channel "channel-call-49g" via API for user "user-138" in project "project-1" with members "user-139"
 * Starting call in current channel
+* Verifying own mic is on
 * clicking on "[data-testid='mic-toggle-button']"
 * Verifying own mic is muted
 * clicking on "[aria-label='Expand to full screen']"
