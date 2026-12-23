@@ -1,4 +1,5 @@
 import type { IndexItem, IndexItemResult } from './types.js';
+import { SIGNATURE_HEADER, type RequestSigner } from './signature.js';
 
 /**
  * Sends documents to the orchestrator with a sliding window: at most `window` documents are in flight, each in its own
@@ -11,7 +12,10 @@ import type { IndexItem, IndexItemResult } from './types.js';
 export interface OrchestratorClientOptions {
   /** The orchestrator's base URL (ORCHESTRATOR_URL). */
   url: string;
-  token: string;
+  /** Bearer token; needed when there is no `signer`. */
+  token?: string;
+  /** Signs each request as this caller (createRequestSigner). */
+  signer?: RequestSigner;
   /** Most documents in flight at once (ORCHESTRATOR_PUSH_WINDOW, or ORCHESTRATOR_FILE_PUSH_WINDOW for files). */
   window: number;
   /** Where the batches go: '/index' (the default, normal flow) or '/index-files'. */
@@ -52,8 +56,8 @@ function isTimeout(error: unknown): boolean {
 type Pending = { item: IndexItem; resolve: () => void; reject: (error: Error) => void };
 
 export function createOrchestratorClient(options: OrchestratorClientOptions): OrchestratorClient {
-  if (!options.token) {
-    throw new Error('the orchestrator client needs a token');
+  if (!options.token && !options.signer) {
+    throw new Error('the orchestrator client needs a signer or a token');
   }
   if (!Number.isInteger(options.window) || options.window < 1) {
     throw new Error('the push window must be a positive integer');
@@ -120,11 +124,20 @@ export function createOrchestratorClient(options: OrchestratorClientOptions): Or
   /** A POST to the orchestrator; Unreachable when it cannot be reached or answers 502/503/504. */
   async function request(target: string, body: unknown): Promise<Response> {
     let response: Response;
+    const text = JSON.stringify(body);
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (options.token) {
+      headers.Authorization = `Bearer ${options.token}`;
+    }
+    if (options.signer) {
+      // signed per attempt: a retry is a new request
+      headers[SIGNATURE_HEADER] = options.signer.sign('POST', new URL(target).pathname, text);
+    }
     try {
       response = await fetch(target, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${options.token}` },
-        body: JSON.stringify(body),
+        headers,
+        body: text,
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
