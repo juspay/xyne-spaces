@@ -214,7 +214,7 @@ func (t *track) forward(ch chunk) {
 	}
 	if ch.End {
 		if s.dropped {
-			t.call.transcribe(t.speaker(), utterance{Start: ch.Start, Sealed: ch.Fallback}, t.arrived(ch.Start))
+			t.call.transcribe(t.speaker(), s.fallback(ch.Fallback), s.at)
 		} else {
 			close(s.chunks)
 		}

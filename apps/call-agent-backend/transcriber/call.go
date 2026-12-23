@@ -205,7 +205,7 @@ func (c *call) transcribe(speaker speakerRef, u utterance, at time.Time) {
 }
 
 func (c *call) caption(speaker speakerRef, u utterance, at float64) error {
-	text, err := c.services.transcribe(c.ctx, c.session.STTTarget, u.Sealed)
+	text, err := c.services.transcribe(c.ctx, c.session.STTTarget, u)
 	if err != nil {
 		return err
 	}

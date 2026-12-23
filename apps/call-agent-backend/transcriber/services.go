@@ -70,6 +70,7 @@ type heard struct {
 type utterance struct {
 	Start  uint32 `json:"start"`  // RTP timestamp
 	Sealed string `json:"sealed"` // its audio, for the gateway
+	SkipMs int64  `json:"-"`      // how much of its start is already captioned
 }
 
 // packet is a data packet encrypted with the call key, as everyone in the room expects it.
@@ -147,8 +148,11 @@ func (s *stream) close() {
 }
 
 // transcribe returns the utterance's text, encrypted for the encryption service.
-func (s *services) transcribe(ctx context.Context, target, utterance string) (string, error) {
-	body := map[string]any{"sealed": target, "utterance": utterance}
+func (s *services) transcribe(ctx context.Context, target string, u utterance) (string, error) {
+	body := map[string]any{"sealed": target, "utterance": u.Sealed}
+	if u.SkipMs > 0 {
+		body["skipMs"] = u.SkipMs
+	}
 	var out struct {
 		Status int
 		Body   *string

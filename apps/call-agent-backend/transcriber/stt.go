@@ -53,21 +53,37 @@ type sttResult struct {
 
 // speechStream is one speech being transcribed as it goes. Only the track's listen uses it.
 type speechStream struct {
-	chunks  chan chunk
-	cancel  context.CancelFunc
-	dropped bool // its later chunks are ignored
+	chunks    chan chunk
+	cancel    context.CancelFunc
+	dropped   bool // its later chunks are ignored
+	at        time.Time
+	captioned atomic.Int64 // UnixMilli this speech is captioned up to
+}
+
+// fallback is the whole speech for /deliver, which skips the part already captioned.
+func (s *speechStream) fallback(sealed string) utterance {
+	return utterance{Sealed: sealed, SkipMs: s.captioned.Load() - s.at.UnixMilli()}
+}
+
+// raise moves v up to `to`, never down.
+func raise(v *atomic.Int64, to int64) {
+	for old := v.Load(); old < to && !v.CompareAndSwap(old, to); old = v.Load() {
+	}
 }
 
 // openSpeech streams one speech's chunks to the gateway and turns each final text into a caption.
 // `heard` is the UnixMilli its speaker's speech is captioned up to. A stream cancelled before its
 // last chunk is dropped: the next media stream sends that speech again from its start. A stream
-// that failed sends the whole speech, from its last chunk, to /deliver.
+// that failed sends the speech, from its last chunk, to /deliver, less what it already captioned.
 func (c *call) openSpeech(speaker speakerRef, at time.Time, heard *atomic.Int64) *speechStream {
 	ctx, cancel := context.WithCancel(c.ctx)
-	s := &speechStream{chunks: make(chan chunk, 64), cancel: cancel}
+	s := &speechStream{chunks: make(chan chunk, 64), cancel: cancel, at: at}
+	// Read now, in speech order: a later speech's texts must not hide this one's.
+	covered := heard.Load()
+	s.captioned.Store(max(covered, at.UnixMilli()))
 	c.working.Go(func() {
 		defer cancel()
-		fallback, err := c.streamSpeech(ctx, s.chunks, speaker, at, heard)
+		fallback, err := c.streamSpeech(ctx, s, speaker, covered, heard)
 		if err == nil || ctx.Err() != nil {
 			return
 		}
@@ -83,16 +99,16 @@ func (c *call) openSpeech(speaker speakerRef, at time.Time, heard *atomic.Int64)
 				return
 			}
 		}
-		c.transcribe(speaker, utterance{Sealed: fallback}, at)
+		c.transcribe(speaker, s.fallback(fallback), at)
 	})
 	return s
 }
 
 // streamSpeech returns the last chunk's fallback once it was sent.
-func (c *call) streamSpeech(ctx context.Context, chunks <-chan chunk, speaker speakerRef, at time.Time, heard *atomic.Int64) (fallback string, err error) {
+func (c *call) streamSpeech(ctx context.Context, s *speechStream, speaker speakerRef, covered int64, heard *atomic.Int64) (fallback string, err error) {
 	var first chunk
 	select {
-	case first = <-chunks:
+	case first = <-s.chunks:
 	case <-ctx.Done():
 		return "", nil
 	}
@@ -109,7 +125,7 @@ func (c *call) streamSpeech(ctx context.Context, chunks <-chan chunk, speaker sp
 
 	results := make(chan error, 1)
 	var ended atomic.Int64 // UnixMilli of the last chunk, once sent
-	go func() { results <- c.readSTT(conn, speaker, at, heard, &ended) }()
+	go func() { results <- c.readSTT(conn, speaker, s, covered, heard, &ended) }()
 	for ch := first; ; {
 		if err := writeJSON(conn, sttChunk{Seq: ch.Seq, End: ch.End, Audio: ch.Sealed}); err != nil {
 			// The gateway's own reason, when it sent one before closing.
@@ -129,7 +145,7 @@ func (c *call) streamSpeech(ctx context.Context, chunks <-chan chunk, speaker sp
 			return ch.Fallback, <-results
 		}
 		select {
-		case ch = <-chunks:
+		case ch = <-s.chunks:
 		case err := <-results:
 			if err == nil {
 				err = errors.New("gateway: done before the speech ended")
@@ -142,10 +158,10 @@ func (c *call) streamSpeech(ctx context.Context, chunks <-chan chunk, speaker sp
 }
 
 // readSTT publishes each final text the gateway sends, until it says the stream is done. Each is
-// timed from where it starts in the speech; one that `heard` already covers (the speech sent again
-// after its media stream was lost) is skipped.
-func (c *call) readSTT(conn *websocket.Conn, speaker speakerRef, at time.Time, heard, ended *atomic.Int64) error {
-	from := at.UnixMilli() // where the next text starts
+// timed from where it starts in the speech; one that `covered` (what was captioned when the speech
+// opened) already holds, as when the speech is sent again after its media stream was lost, is skipped.
+func (c *call) readSTT(conn *websocket.Conn, speaker speakerRef, s *speechStream, covered int64, heard, ended *atomic.Int64) error {
+	from := s.at.UnixMilli() // where the next text starts
 	for {
 		var r sttResult
 		if err := conn.ReadJSON(&r); err != nil {
@@ -160,10 +176,10 @@ func (c *call) readSTT(conn *websocket.Conn, speaker speakerRef, at time.Time, h
 			}
 			return nil
 		case r.Text != "":
-			start, end := from, at.UnixMilli()+r.EndMs
+			start, end := from, s.at.UnixMilli()+r.EndMs
 			if r.EndMs > 0 {
 				from = end
-				if end <= heard.Load()+replaySlack.Milliseconds() {
+				if end <= covered+replaySlack.Milliseconds() {
 					continue
 				}
 			}
@@ -172,7 +188,8 @@ func (c *call) readSTT(conn *websocket.Conn, speaker speakerRef, at time.Time, h
 				return err
 			}
 			if r.EndMs > 0 {
-				heard.Store(end)
+				raise(heard, end)
+				raise(&s.captioned, end)
 			}
 			if caption.Packet != nil {
 				c.transcript.add(caption.Entry)

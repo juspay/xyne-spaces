@@ -2,6 +2,7 @@ package transcriber
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -13,7 +14,7 @@ import (
 )
 
 // gateway fakes the egress gateway: its n-th /stt/stream connection is run by streams[n], and
-// /deliver answers each utterance with "ENC " and it.
+// /deliver answers each utterance with "ENC " and it, and records it with its skipMs, if any.
 func gateway(t *testing.T, streams ...func(*websocket.Conn)) (service, func() []string) {
 	t.Helper()
 	var mu sync.Mutex
@@ -21,8 +22,14 @@ func gateway(t *testing.T, streams ...func(*websocket.Conn)) (service, func() []
 	var delivered []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/deliver" {
-			var body struct{ Utterance string }
+			var body struct {
+				Utterance string
+				SkipMs    int64
+			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.SkipMs != 0 {
+				body.Utterance = fmt.Sprintf("%s skip %d", body.Utterance, body.SkipMs)
+			}
 			mu.Lock()
 			delivered = append(delivered, body.Utterance)
 			mu.Unlock()
@@ -143,7 +150,7 @@ func TestASpeechSentAgainIsNotCaptionedTwiceAndEachLineHasItsTime(t *testing.T) 
 	enc, captions := encryption(t)
 	tr := testTrack(newServices(service{}, service{}, gw, enc))
 	tr.hear(time.Second, 0)
-	at := float64(tr.arrived(0).UnixMilli()) / 1000
+	atMs := tr.arrived(0).UnixMilli()
 
 	tr.forward(chunk{Stream: "s1", Seq: 0, Sealed: "c0"})
 	go func() {
@@ -162,8 +169,63 @@ func TestASpeechSentAgainIsNotCaptionedTwiceAndEachLineHasItsTime(t *testing.T) 
 	tr.forward(chunk{Stream: "s2", Seq: 1, End: true, Sealed: "c1"})
 	finished(t, tr)
 
-	want := []captioned{{"A", at}, {"B", at + 1.1}}
+	want := []captioned{{"A", float64(atMs) / 1000}, {"B", float64(atMs+1100) / 1000}}
 	if got := captions(); !slices.Equal(got, want) {
 		t.Fatalf("captioned %v, want %v", got, want)
+	}
+}
+
+func TestAFailedStreamDeliversOnlyWhatWasNotCaptioned(t *testing.T) {
+	gw, delivered := gateway(t, func(conn *websocket.Conn) {
+		var c sttChunk
+		_ = conn.ReadJSON(&c)
+		_ = conn.WriteJSON(sttResult{Text: "A", EndMs: 1000})
+		_ = conn.WriteJSON(sttResult{Error: "Google ended the stream: grpc-status 14"})
+	})
+	enc, captions := encryption(t)
+	tr := testTrack(newServices(service{}, service{}, gw, enc))
+	tr.forward(chunk{Stream: "s1", Seq: 0, Sealed: "c0"})
+	for len(captions()) == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	tr.forward(chunk{Stream: "s1", Seq: 1, End: true, Sealed: "c1", Fallback: "whole"})
+	finished(t, tr)
+	if got := delivered(); !slices.Equal(got, []string{"whole skip 1000"}) {
+		t.Fatal("delivered", got)
+	}
+}
+
+func TestALateTextOfAnEarlierSpeechIsStillCaptioned(t *testing.T) {
+	opened, release := make(chan struct{}), make(chan struct{})
+	gw, _ := gateway(t,
+		// Speech 1 has ended; Google is slow with its text.
+		func(conn *websocket.Conn) {
+			var c sttChunk
+			_ = conn.ReadJSON(&c)
+			close(opened)
+			<-release
+			_ = conn.WriteJSON(sttResult{Text: "FIRST", EndMs: 1000})
+			_ = conn.WriteJSON(sttResult{Done: true})
+		},
+		// Speech 2's text comes first.
+		func(conn *websocket.Conn) {
+			readChunks(conn, make(chan sttChunk, 8))
+			_ = conn.WriteJSON(sttResult{Text: "SECOND", EndMs: 2500})
+			_ = conn.WriteJSON(sttResult{Done: true})
+		},
+	)
+	enc, captions := encryption(t)
+	tr := testTrack(newServices(service{}, service{}, gw, enc))
+	tr.forward(chunk{Stream: "s1", Seq: 0, End: true, Sealed: "c0"})
+	<-opened
+	tr.forward(chunk{Stream: "s2", Seq: 0, End: true, Sealed: "c0"})
+	for len(captions()) == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	close(release)
+	finished(t, tr)
+	got := captions()
+	if len(got) != 2 || got[0].text != "SECOND" || got[1].text != "FIRST" {
+		t.Fatal("captioned", got)
 	}
 }
