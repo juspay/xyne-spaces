@@ -573,21 +573,6 @@ pdb:
 {{- toYaml $v }}
 {{- end }}
 
-{{- define "xyne-root.appValues.xyne-transcription-agent" -}}
-{{- $root := .root }}
-{{- $v := include "xyne-root.appBase" (dict "root" $root "xyneImage" true "pool" "general" "identity" "transcription") | fromYaml }}
-{{- $env := dict "BACKEND_URL" "http://xyne-backend" }}
-{{- $env = mergeOverwrite $env (include "xyne-root.redisEnv" (dict "root" $root) | fromYaml) }}
-{{- $env = mergeOverwrite $env (include "xyne-root.storageEnv" (dict "root" $root "mainBucket" "transcription") | fromYaml) }}
-{{- with $root.Values.infra.storage.buckets.transcription }}
-{{- $_ := set $env "TRANSCRIPTION_BUCKET_NAME" . }}
-{{- end }}
-{{- $env = mergeOverwrite $env (include "xyne-root.livekitEnv" (dict "root" $root) | fromYaml) }}
-{{- $_ := set $v "env" $env }}
-{{- $_ := set $v "secretEnv" (include "xyne-root.storageSecretEnv" (dict "root" $root "secret" "xyne-transcription-agent-secrets") | fromYaml) }}
-{{- toYaml $v }}
-{{- end }}
-
 {{- define "xyne-root.appValues.xyne-lighton-ocr" -}}
 {{- $root := .root }}
 {{- $v := include "xyne-root.appBase" (dict "root" $root "xyneImage" true "pool" "general") | fromYaml }}

@@ -44,7 +44,7 @@ const RECHECK_MS = 10 * 60 * 1000;
 type DeviceOp =
   | "challenge" | "register" | "register-confirm" | "register-resend" | "passkeys-reset" | "approve" | "list" | "revoke" | "delegate"
   | "delegate-connection" | "connection-delegations" | "admins" | "admins-change" | "agent-grants" | "agent-grants-change"
-  | "llm-endpoints" | "llm-endpoints-change";
+  | "llm-endpoints" | "llm-endpoints-change" | "push-allowed" | "push-allowed-change";
 /** claw-auth's /devices/:op, its `data` checked against `schema`; rejects with an HttpError. */
 type DeviceApi = <S extends z.ZodType>(op: DeviceOp, body: Record<string, unknown>, schema: S) => Promise<z.output<S>>;
 type User = { name: string; displayName?: string };
@@ -391,6 +391,7 @@ export const AgentGrantList = z.object({
 
 /** An org's admins, as the data plane keeps them (claw-auth's roles don't count). */
 export const OrgAdminList = z.object({ admins: z.array(z.object({ user: z.string(), addedBy: z.string(), addedAt: z.number() })) });
+export const PushAllowedList = z.object({ entries: z.array(z.object({ entry: z.string(), addedBy: z.string(), addedAt: z.number() })) });
 export const LlmEndpointList = z.object({ endpoints: z.array(z.object({ origin: z.string(), approvedBy: z.string(), approvedAt: z.number() })) });
 
 /**
@@ -436,6 +437,18 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
       const action = `org-admin-${change}`;
       const proof = await passkeyProof(api, user, vouch, "org-admin", { action, target }, [org, action, target]);
       return api("admins-change", { action, target, ...proof }, OrgAdminList);
+    },
+    /** Whose runs may push from a sandbox in the user's org: addresses, and `*@domain` for a whole domain. */
+    pushAllowed: () => api("push-allowed", {}, PushAllowedList),
+    /**
+     * Add or remove `entry` (trimmed, lowercase) on that list of `org`, the user's org, with the
+     * user's passkey; they must be an admin. The passkey signs `org`, the change and `entry`.
+     * Returns the list after it.
+     */
+    changePushAllowed: async (user: User, org: string, change: "add" | "remove", entry: string) => {
+      const action = change === "add" ? "push-allow" : "push-disallow";
+      const proof = await passkeyProof(api, user, vouch, "org-admin", { action, target: entry }, [org, action, entry]);
+      return api("push-allowed-change", { action, target: entry, ...proof }, PushAllowedList);
     },
     /** The custom LLM endpoints the user's org's admins approved. */
     llmEndpoints: () => api("llm-endpoints", {}, LlmEndpointList),

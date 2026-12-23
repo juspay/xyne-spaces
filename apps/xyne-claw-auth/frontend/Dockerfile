@@ -4,7 +4,7 @@
 # mirror needs no auth and isn't rate-limited; tags match Docker Hub 1:1.
 FROM public.ecr.aws/docker/library/node:22.23.4-slim AS builder
 # The repo's layout, so src/lib can import packages/xyne-claw-shared/browser (and the citation
-# sanitizer, canonical JSON and task command names it uses) by the same relative path as locally.
+# sanitizer, canonical JSON, task command names and text markers it uses) by the same relative path as locally.
 WORKDIR /repo/apps/xyne-claw-auth/frontend
 COPY apps/xyne-claw-auth/frontend/package*.json ./
 RUN npm ci
@@ -12,6 +12,7 @@ COPY packages/xyne-claw-shared/browser /repo/packages/xyne-claw-shared/browser
 COPY packages/xyne-claw-shared/src/citation-sanitizer.ts /repo/packages/xyne-claw-shared/src/citation-sanitizer.ts
 COPY packages/xyne-claw-shared/src/mcp/canonical-json.ts /repo/packages/xyne-claw-shared/src/mcp/canonical-json.ts
 COPY packages/xyne-claw-shared/src/task-command-names.ts /repo/packages/xyne-claw-shared/src/task-command-names.ts
+COPY packages/xyne-claw-shared/src/text-refs.ts /repo/packages/xyne-claw-shared/src/text-refs.ts
 COPY apps/xyne-claw-auth/frontend/tsconfig.json apps/xyne-claw-auth/frontend/vite.config.ts apps/xyne-claw-auth/frontend/vite-env.d.ts apps/xyne-claw-auth/frontend/index.html ./
 COPY apps/xyne-claw-auth/frontend/src ./src
 RUN npm run build

@@ -654,7 +654,6 @@
       "apps/backend/src/api/knowledge/**",
       "apps/backend/src/api/notion-migration/**",
       "apps/backend/src/api/query/**",
-      "apps/backend/src/api/recording-template/**",
       "apps/backend/src/api/sdlc/**",
       "apps/backend/src/api/summarize/**",
       "apps/backend/src/api/tts/**",
@@ -675,7 +674,6 @@
       "apps/backend/src/services/recording*.ts",
       "apps/backend/src/services/vespa*.ts",
       "apps/backend/src/services/vespaSearch/**",
-      "apps/backend/python-agent/**",
       "vespa-core/**",
       "lighton-ocr-server/**",
       "tei-batch-proxy/**"

@@ -515,7 +515,6 @@ descriptionEnhancement:
       - Example:
         - backend
         - dashboard
-        - xyne-transcription-agent
 
       Migration Changes section (FROM COMMIT MESSAGES):
       - Parse ALL commit messages in the PR for "Migration-Changes:" sections

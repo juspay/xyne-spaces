@@ -3,7 +3,7 @@ import type { CookieWriter } from '@/framework/api';
 import type { CookieRequest } from '@/utils/publicUrls';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
-import { findLiveWorkspaceAccessRowsAcrossWorkspaces } from '@/bypassAcl/serviceLayerServices';
+import { findLiveWorkspaceAccessRowsAcrossWorkspaces, findLiveWorkspaceLogin } from '@/bypassAcl/serviceLayerServices';
 import {
   recordWorkspaceAccessTx,
   replaceActiveAuthSessionTx,
@@ -355,16 +355,8 @@ export class AuthSessionService {
    * of that workspace, on an auth session that is active and not expired.
    */
   async isLiveWorkspaceLogin(workspaceAccessId: string, workspaceId: string): Promise<boolean> {
-    const access = await db.authSessionWorkspaceAccess.findFirst({
-      where: {
-        id: workspaceAccessId,
-        workspaceId,
-        status: AuthSessionStatus.ACTIVE,
-        authSession: { status: AuthSessionStatus.ACTIVE, refreshTokenExpiry: { gt: new Date() } },
-      },
-      select: { id: true },
-    });
-    return access !== null;
+    const liveSession = { status: AuthSessionStatus.ACTIVE, refreshTokenExpiry: { gt: new Date() } };
+    return (await findLiveWorkspaceLogin(workspaceAccessId, workspaceId, liveSession)) !== null;
   }
 
   /**

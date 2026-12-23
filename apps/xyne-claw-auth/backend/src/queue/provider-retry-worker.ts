@@ -306,35 +306,40 @@ export async function rerun(r: RetryRedispatch, deviceSignature = r.runApproval)
 
 /** Update the interactive card in place. No-op for automation / no card. */
 async function updateCard(job: ProviderRetryJob, phase: "retrying" | "exhausted" | "cancelled"): Promise<void> {
-  if (!job.card?.messageId) return;
-  const { card, redispatch: r } = job;
+  const card = job.card;
+  if (!card?.messageId) return;
+  const principal = await retryPrincipal(job.redispatch).catch(() => null);
+  if (!principal) return;
+  const found = await runAs(principal, async () => {
+    const agent = await agentRepository.findBySlug(job.redispatch.agentSlug, job.redispatch.orgId);
+    const botAuth = agent ? await getAgentBotAuth(agent.id, job.redispatch.workspaceId) : null;
+    return agent && botAuth ? { agentId: agent.id, botAuth } : null;
+  }).catch((err: unknown) => {
+    log.warn(`[capacity-retry] no bot to update the card token=${job.retryToken}: ${errMsg(err)}`);
+    return null;
+  });
+  if (!found) return;
+  const { agentId, botAuth } = found;
+  const flow = sealCard(buildCapacityRetryFlow(job.provider, {
+    agentSlug: job.redispatch.agentSlug,
+    channelId: job.redispatch.channelId,
+    conversationId: job.redispatch.conversationId,
+    userId: job.redispatch.userId,
+    retryToken: job.retryToken,
+    phase,
+  }));
   try {
-    const principal = await retryPrincipal(r);
-    if (!principal) return;
-    // The bot's install is read again when it posts, so the whole update runs as the run's person.
-    await runAs(principal, async () => {
-      const agent = await agentRepository.findBySlug(r.agentSlug, r.orgId);
-      const auth = agent ? await getAgentBotAuth(agent.id, r.workspaceId) : null;
-      if (!agent || !auth) return;
-      const flow = sealCard(buildCapacityRetryFlow(job.provider, {
-        agentSlug: r.agentSlug,
-        channelId: r.channelId,
-        conversationId: r.conversationId,
-        userId: r.userId,
-        retryToken: job.retryToken,
-        phase,
-      }));
-      await spacesBot("chat/updateMessage", {
-        body: {
-          messageId: card.messageId,
-          flowJSON: flow,
-          userId: auth.botUserId,
-          ...(card.spacesAppId ? { appId: card.spacesAppId } : {}),
-          conversationId: r.conversationId,
-        },
-        quick: true,
-      }, { clawAgentId: agent.id, workspaceId: auth.workspaceId });
-    });
+    // As the same principal: the bot's token is looked up again through the agent's install.
+    await runAs(principal, () => spacesBot("chat/updateMessage", {
+      body: {
+        messageId: card.messageId,
+        flowJSON: flow,
+        userId: botAuth.botUserId,
+        ...(card.spacesAppId ? { appId: card.spacesAppId } : {}),
+        conversationId: job.redispatch.conversationId,
+      },
+      quick: true,
+    }, { clawAgentId: agentId, workspaceId: botAuth.workspaceId }));
   } catch (err) {
     log.warn(`[capacity-retry] card update failed token=${job.retryToken}: ${errMsg(err)}`);
   }

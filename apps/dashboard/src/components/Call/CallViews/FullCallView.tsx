@@ -508,8 +508,7 @@ export function FullCallView({
             : null;
 
   const activeCalls = useSelector(roomActor, state => state.context.activeCalls);
-  // End-to-end encrypted call (shown with a lock). Egress records it through the recording
-  // template, which joins with the call key; the backend refuses when that is not set up.
+  // End-to-end encrypted call (shown with a lock).
   const isEncryptedCall = useSelector(roomActor, state => state.context.encryption !== null);
   const currentCall = useMemo(
     () =>
