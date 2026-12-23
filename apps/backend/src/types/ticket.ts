@@ -29,7 +29,9 @@ export interface CreateTicketRequest {
   closedAt?: Date;
   closedBy?: string;
   entityLinkContext?: EntityLinkOwner;
+  sourceConversationId?: string; // Conversation whose first message (the sender's own) this ticket is created from
   sourceMessageId?: string; // Source message this ticket was created from (create-from-message flows)
+  excludedChatAttachmentIds?: string[]; // Chat attachments on the source message to leave out of the ticket
   draftAttachmentIds?: string[]; // IDs of draft attachments to transfer to ticket when creating from conversation
   dynamicFields?: Record<string, string>; // Dynamic form field values for the ticket
   workflowType?: string; // Optional workflow type for automation
