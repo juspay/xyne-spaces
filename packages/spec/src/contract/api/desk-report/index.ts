@@ -9,6 +9,8 @@ const channelId = z.object({ channelId: z.string().min(1, 'channelId is required
 
 const reportDate = z.iso.date().optional();
 
+const trigger = { triggeredBy: z.string().nullable(), triggeredByUserId: z.string().nullable() };
+
 const latestReport = z.object({
   status: z.enum(['pending', 'completed', 'failed']),
   /** The `view` route of this API when completed, else null. */
@@ -19,6 +21,7 @@ const latestReport = z.object({
   error: z.string().nullable(),
   /** A newer run is in flight. */
   generating: z.boolean(),
+  ...trigger,
 });
 
 /** `/desk-report`: a desk's latest report, the report itself, and "generate now". Key order is the mount order. */
@@ -27,8 +30,13 @@ export const deskReport = route('/desk-report', {
     method: 'GET',
     path: '/:channelId/latest',
     params: channelId,
-    query: z.object({ date: reportDate }),
-    response: z.object({ success: z.literal(true), data: latestReport.nullable(), canGenerate: z.boolean(), dates: z.array(z.string()) }),
+    query: z.object({ date: reportDate, id: z.string().optional() }),
+    response: z.object({
+      success: z.literal(true),
+      data: latestReport.nullable(),
+      canGenerate: z.boolean(),
+      reports: z.array(z.object({ id: z.string(), generatedAt: z.string(), ...trigger })),
+    }),
   },
   /**
    * The latest completed report's HTML, written by the controller (`stream`) because it replaces
@@ -39,7 +47,7 @@ export const deskReport = route('/desk-report', {
     method: 'GET',
     path: '/:channelId/view',
     params: channelId,
-    query: z.object({ download: z.string().optional(), date: reportDate }),
+    query: z.object({ download: z.string().optional(), id: z.string().optional() }),
     response: z.never(),
     stream: true,
   },

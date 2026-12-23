@@ -1,9 +1,12 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { X, Download, RefreshCw, FileText } from 'lucide-react';
 import { toast } from 'sonner';
+import { format } from 'date-fns';
 import { DeskInsightsShell } from '../DeskInsights/DeskInsightsPanel';
 import { cn } from '../../../utils/classNames';
+import { DatePicker } from '../../ui/DatePicker/DatePicker';
 import { apiInstance, BASE_URL } from '../../../services/clients/apiClient';
+import { useUsersById } from '../../../hooks/useUsers';
 import { showDownloadCompleteToast } from '../../../utils/downloadToast';
 import { globalClickTracker } from '../../../services/Analytics/globalClickTracker';
 import { errorKindOf } from '../DeskSettings/deskSettingsTracking';
@@ -33,6 +36,8 @@ interface LatestDeskReport {
   // True while a regeneration is in flight — purely a banner, never hides
   // the previous completed report.
   generating: boolean;
+  triggeredBy: string | null;
+  triggeredByUserId: string | null;
 }
 
 interface LatestDeskReportResponse {
@@ -40,7 +45,9 @@ interface LatestDeskReportResponse {
   data: LatestDeskReport | null;
   // Computed server-side (canManageDeskReport) — not re-derived here.
   canGenerate: boolean;
-  dates: string[];
+  reports: (Pick<LatestDeskReport, 'generatedAt' | 'triggeredBy' | 'triggeredByUserId'> & {
+    id: string;
+  })[];
 }
 
 /**
@@ -55,33 +62,47 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
 }) => {
   const [report, setReport] = useState<LatestDeskReport | null>(null);
   const [canGenerate, setCanGenerate] = useState(false);
-  const [date, setDate] = useState('');
-  const [dates, setDates] = useState<string[]>([]);
+  const [date, setDate] = useState<Date | null>(null);
+  const [reportId, setReportId] = useState<string | null>(null);
+  const [reports, setReports] = useState<LatestDeskReportResponse['reports']>([]);
+  const usersById = useUsersById();
+  const triggeredByLabel = (
+    r: Pick<LatestDeskReport, 'triggeredBy' | 'triggeredByUserId'>,
+  ): string =>
+    (r.triggeredByUserId && usersById.get(r.triggeredByUserId)?.name) ||
+    (r.triggeredBy === 'manual' ? 'Manual' : r.triggeredBy === 'cron' ? 'Scheduled' : '');
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const latestRequest = useRef(0);
 
   // Full-panel spinner only on first load — later refreshes update in place.
   const fetchLatest = useCallback(
     async (opts?: { silent?: boolean }): Promise<void> => {
       if (!opts?.silent) setLoading(true);
       setLoadError(null);
+      const request = ++latestRequest.current;
       try {
         const res = await apiInstance.get<LatestDeskReportResponse>(
           `/desk-report/${encodeURIComponent(channelId)}/latest`,
-          { params: date ? { date } : undefined },
+          {
+            params: date
+              ? { date: format(date, 'yyyy-MM-dd'), id: reportId ?? undefined }
+              : undefined,
+          },
         );
+        if (request !== latestRequest.current) return;
         setReport(res.data.data);
         setCanGenerate(res.data.canGenerate);
-        setDates(res.data.dates ?? []);
+        setReports(res.data.reports ?? []);
       } catch {
         if (!opts?.silent) setLoadError('Failed to load the desk report.');
       } finally {
-        if (!opts?.silent) setLoading(false);
+        if (request === latestRequest.current) setLoading(false);
       }
     },
-    [channelId, date],
+    [channelId, date, reportId],
   );
 
   // Fetched as it opens, and again once the collapse back from full-page search is over, as
@@ -141,8 +162,7 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
         toast.info(res.data.error ?? 'Could not start desk report generation');
       }
       // Silent: keep the previous report visible, no loading state.
-      if (date) setDate('');
-      else await fetchLatest({ silent: true });
+      await fetchLatest({ silent: true });
     } catch (err) {
       globalClickTracker.trackManualEvent('DeskReport', 'DESK_REPORT_GENERATE_FAILED', undefined, {
         ...reportDims,
@@ -153,7 +173,7 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
     } finally {
       setSubmitting(false);
     }
-  }, [channelId, date, fetchLatest, report?.rangeDays, report?.agentSlug]);
+  }, [channelId, fetchLatest, report?.rangeDays, report?.agentSlug]);
 
   const handleDownload = useCallback(async () => {
     if (!report?.url) return;
@@ -219,6 +239,7 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
                   <span>
                     Generated {new Date(report.generatedAt).toLocaleString()} · last{' '}
                     {report.rangeDays === 1 ? '1 day' : `${report.rangeDays} days`}
+                    {triggeredByLabel(report) && ` · ${triggeredByLabel(report)}`}
                   </span>
                   {report.generating && (
                     <span className='flex items-center gap-1 text-desk-accent'>
@@ -230,23 +251,35 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
               )}
             </div>
             <div className='flex shrink-0 items-center gap-2 pr-12'>
-              {dates.length > 0 && (
+              {reports.length > 1 && (
                 <select
-                  value={date}
-                  onChange={e => setDate(e.target.value)}
-                  aria-label='Report date'
-                  className='rounded-[8px] border border-border bg-background px-2 py-1.5 text-sm text-foreground'
+                  value={reportId ?? reports[0]?.id}
+                  onChange={e => setReportId(e.target.value)}
+                  aria-label='Report'
+                  className='h-7 rounded-[6px] border border-border bg-background px-2 text-[13px] text-foreground'
                   data-track-category='DeskReport'
-                  data-track-name='ReportDate'
+                  data-track-name='ReportOfDay'
                 >
-                  <option value=''>Latest</option>
-                  {dates.map(d => (
-                    <option key={d} value={d}>
-                      {d}
+                  {reports.map(r => (
+                    <option key={r.id} value={r.id}>
+                      {new Date(r.generatedAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                      {triggeredByLabel(r) && ` · ${triggeredByLabel(r)}`}
                     </option>
                   ))}
                 </select>
               )}
+              <DatePicker
+                selectedDate={date}
+                onSelect={d => {
+                  setDate(d);
+                  setReportId(null);
+                }}
+                placeholder='Latest'
+                maxDate={new Date()}
+              />
               {report?.status === 'completed' && report.url && (
                 <button
                   type='button'
@@ -298,7 +331,7 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
               <div className='flex h-full flex-col items-center justify-center gap-3 text-center px-6'>
                 <FileText size={28} />
                 <p className='text-sm font-medium text-foreground'>
-                  No report generated yet for this desk
+                  {date ? 'No report for this date' : 'No report generated yet for this desk'}
                 </p>
                 <p className='max-w-sm text-xs text-desk-muted'>
                   {canGenerate
