@@ -23,6 +23,9 @@ interface Entry {
   inflight: Promise<RepoConfigMap> | null;
 }
 
+/** A run whose profiles aren't loaded has none: only claw-auth knows which built-ins its org switched off. */
+const NOT_LOADED: RepoConfigMap = Object.freeze({});
+
 /** Runs whose profiles are kept at once; the oldest is dropped past it. */
 const MAX_SCOPES = 1_000;
 
@@ -57,6 +60,20 @@ export function buildEffectiveRepoConfigs(
   return merged;
 }
 
+/**
+ * Whether a profile is a built-in, one the vault has its own copy of. A workspace's own profile is
+ * always stamped with its workspace (buildEffectiveRepoConfigs); a built-in never is, also when the
+ * org edited it.
+ */
+export function isBuiltInProfile(config: RepoSetupConfig): boolean {
+  return !config.workspaceId;
+}
+
+/** A built-in's template in code, whatever the org's edit says; undefined for any other key. */
+export function builtInTemplate(key: string): string | undefined {
+  return Object.hasOwn(REPO_CONFIGS, key) ? REPO_CONFIGS[key]?.template : undefined;
+}
+
 /** Built-ins plus the given workspace's profiles; no workspace → built-ins only. */
 export function repoConfigsForWorkspace(configs: RepoConfigMap, workspaceId: string | undefined): RepoConfigMap {
   return Object.fromEntries(
@@ -84,10 +101,11 @@ function entryFor(key: string): Entry {
   return entry;
 }
 
-/** The current run's profiles as last loaded; built-ins when none are yet. */
+/** The current run's profiles as last loaded, none before that; outside a run the built-ins. */
 export function getCachedRepoConfigs(): RepoConfigMap {
   const key = scopeOf();
-  return (key === undefined ? undefined : entries.get(key)?.cached) ?? REPO_CONFIGS;
+  if (!loader || key === undefined) return REPO_CONFIGS;
+  return entries.get(key)?.cached ?? NOT_LOADED;
 }
 
 function refresh(entry: Entry): Promise<RepoConfigMap> {
@@ -103,21 +121,21 @@ function refresh(entry: Entry): Promise<RepoConfigMap> {
       })
       .catch(() => {
         if (entries === owned) entry.nextFetchAt = Date.now() + ERROR_RETRY_MS;
-        return entry.cached ?? REPO_CONFIGS;
+        return entry.cached ?? NOT_LOADED;
       })
       .finally(() => {
         entry.inflight = null;
       });
   }
-  return entry.inflight ?? Promise.resolve(entry.cached ?? REPO_CONFIGS);
+  return entry.inflight ?? Promise.resolve(entry.cached ?? NOT_LOADED);
 }
 
-/** The current run's profiles. */
+/** The current run's profiles; none while they can't be loaded. */
 export async function getRepoConfigs(): Promise<RepoConfigMap> {
   const key = scopeOf();
   if (!loader || key === undefined) return REPO_CONFIGS;
   const entry = entryFor(key);
-  if (Date.now() < entry.nextFetchAt) return entry.cached ?? REPO_CONFIGS;
+  if (Date.now() < entry.nextFetchAt) return entry.cached ?? NOT_LOADED;
   if (entry.cached) {
     void refresh(entry);
     return entry.cached;

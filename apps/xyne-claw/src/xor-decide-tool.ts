@@ -5,6 +5,7 @@ import { decideBatch, formatDecisions, MAX_ITEMS, validateQuestions, type Decide
 import { recordDebug } from "./citations.js";
 import { currentSubagentMcpId } from "./subagent-mcp-context.js";
 import { isImageDataUrl } from "./xor.js";
+import { currentDataPlaneRun } from "./data-plane.js";
 import { createLogger } from "./logger.js";
 import { metric } from "./metrics.js";
 
@@ -18,7 +19,7 @@ function text(t: string, details: Record<string, unknown> = {}) {
 
 async function readSandboxImage(meta: Record<string, string>, path: string): Promise<string | null> {
   const key = buildSandboxStoreKey(meta["userId"], sandboxConversationIdFromMeta(meta), meta["agentSlug"]);
-  const session = key ? getSandboxSession(key) : undefined;
+  const session = key ? await getSandboxSession(key, { push: currentDataPlaneRun()?.push }) : undefined;
   if (!session) return null;
   try {
     const buf = await session.files.read(path);

@@ -19,7 +19,7 @@ import { clawAuthHeaders } from "./run-credentials.js";
 import { signerFor, signSandboxCall } from "./service-assertion.js";
 import { judgeWebEgress } from "./xor-decide.js";
 import { callbackFetch, internalFetch } from "./safe-fetch.js";
-import { currentDataPlaneRun, proposeSkillText, sealArgsFor, type TextChange } from "./data-plane.js";
+import { currentDataPlaneRun, proposeSkillText, sealArgsFor, sealSandboxClaim, type TextChange } from "./data-plane.js";
 const log = createLogger("custom-tools");
 
 interface Attachment {
@@ -325,6 +325,7 @@ export function loadCustomTools(
       // Tools sign calls through this; they never see a key.
       serviceAuth: signerFor(sessionToken),
       signSandboxCall,
+      ...(run ? { push: run.push, sealForClaim: (request) => sealSandboxClaim(run, request) } : {}),
       ...(sessionToken ? { sessionToken } : {}),
       judgeWebEgress,
       ...(run ? { proposeSkillText: (skill: string, change: TextChange, summary?: string) => proposeSkillText(run, skill, change, summary) } : {}),
