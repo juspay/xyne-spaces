@@ -6,6 +6,7 @@ import { cleanDocumentFields } from '../../../utils/vespaTextValidation';
 import type { InsertDocument, VespaSchema } from '../types';
 import { config as appConfig } from '@/config/env';
 import { gatewayTwinsToDek } from '@/services/encryption/transformForRecipient';
+import { scopeHeadersFor } from '@/services/scopeHeaders';
 import { isCanvasChunk } from '@xyne/shared/crypto/canvasBlob';
 
 /** Canvas chunks come sealed under the canvas key, which only claw-auth holds: drop them so a canvas hit shows no text. */
@@ -255,7 +256,8 @@ class VespaClient {
     }
     // One workspace for both steps: the gateway seals the twins under it, and they are converted under it.
     const workspaceId = options.workspaceId ?? workspaceInFields(fields);
-    const built = await this.gateway<GatewayDocument>(GATEWAY_DOCUMENT_PATH, body, workspaceId);
+    // The gateway forwards the workspace scope to the service that seals the twins.
+    const built = await this.gateway<GatewayDocument>(GATEWAY_DOCUMENT_PATH, body, workspaceId, scopeHeadersFor({ workspaceId }));
     // The gateway seals the `_enc` twins to the encryption service; they are stored under the workspace's key.
     if (built.fields) {
       built.fields = await gatewayTwinsToDek(built.fields, workspaceId);

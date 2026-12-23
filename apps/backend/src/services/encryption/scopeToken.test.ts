@@ -1,60 +1,78 @@
+import { createPublicKey, verify } from 'node:crypto';
+
+// RFC 8032 test 1 seed: the encryption service's scope_token tests verify with its public half.
 const SEED = '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60';
-const mockConfig = { internal: { encryptionScopeSigningKey: '' } };
-const mockContext = jest.fn();
+const PUBLIC = 'd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a';
+
+const mockConfig = { internal: { encryptionScopeSigningKey: '', legacyS2sKey: '' } };
+const context: { workspaceId: string | null; userId?: string } = { workspaceId: null };
+
 jest.mock('@/config/env', () => ({ config: mockConfig }));
-jest.mock('@/database/tenant/context', () => ({ getContextOrNull: () => mockContext() }));
+jest.mock('@/database/tenant/context', () => ({
+  currentWorkspaceId: () => context.workspaceId,
+  getContextOrNull: () => (context.userId ? { userId: context.userId } : null),
+}));
 
-import { mintScopeToken, parseScopeSigningKey, scopeBodyHash, scopeSigningKey, ScopeTokenError, signScopeToken, type ScopeClaims } from './scopeToken';
+import { canMintScopeTokens, mintScopeToken, SCOPE_TOKEN_HEADER, scopeTokenWorkspace, ScopeTokenError } from './scopeToken';
+import { runWithJobScope } from '@/services/scopeContext';
+import { LEGACY_JOB_HEADER, LEGACY_KEY_HEADER, scopeHeadersFor } from '@/services/scopeHeaders';
 
-// The vector the encryption service's scope_token tests verify (RFC 8032 test 1 seed): keep both in step.
-const BODY = '{"entityId":"ws1","entityType":"WORKSPACE","items":[]}';
-const TOKEN =
-  'eyJhbGciOiJFZERTQSIsInR5cCI6ImVuYy1zY29wZSIsImtpZCI6IjEifQ' +
-  '.eyJpZCI6InRvazEiLCJzdWIiOiJ1c2VyOnUxIiwid2lkIjoid3MxIiwiam9iVHlwZSI6IndvcmtzcGFjZSIsIm9wIjoiL2ludGVybmFsL2VuY3J5cHRpb24vc2VydmVyL2Rlcml2ZS1mYWN0cyIsImJvZHlIYXNoIjoiYTVMT1UxWmE3LU1wMDJNTERubEIxVlY5QVU3b2lBRnBFLUVyMkhxNUkzRSIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwfQ' +
-  '._ZyiGP6C5NO-X79KHjbqYRhdbfEuzlO8BmjwDjQh0C3iduyJR0ZVh5jT6xM9JJFxLvggWxD5GMD8DQsaBg1ABQ';
+const publicKey = createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(PUBLIC, 'hex')]), format: 'der', type: 'spki' });
 
-describe('scope token', () => {
-  it('signs the shared vector exactly', () => {
-    const claims: ScopeClaims = {
-      id: 'tok1',
-      sub: 'user:u1',
-      wid: 'ws1',
-      jobType: 'workspace',
-      op: '/internal/encryption/server/derive-facts',
-      bodyHash: scopeBodyHash(BODY),
-      iat: 1800000000,
-      exp: 1800000060,
-    };
-    expect(claims.bodyHash).toBe('a5LOU1Za7-Mp02MLDnlB1VV9AU7oiAFpE-Er2Hq5I3E');
-    expect(signScopeToken(claims, parseScopeSigningKey(`1:${SEED}`)!)).toBe(TOKEN);
-  });
+function open(token: string) {
+  const [header, payload, signature] = token.split('.');
+  const valid = verify(null, Buffer.from(`${header}.${payload}`), publicKey, Buffer.from(signature, 'base64url'));
+  return { valid, header: JSON.parse(Buffer.from(header, 'base64url').toString()), claims: JSON.parse(Buffer.from(payload, 'base64url').toString()) };
+}
 
-  it('has no key when ENC_SCOPE_SIGNING_KEY is empty', () => {
-    expect(parseScopeSigningKey('')).toBeNull();
-    expect(scopeSigningKey()).toBeNull();
-    expect(() => mintScopeToken('/op', BODY)).toThrow('ENC_SCOPE_SIGNING_KEY is not set');
-  });
+beforeEach(() => {
+  mockConfig.internal.encryptionScopeSigningKey = `1:${SEED}`;
+  mockConfig.internal.legacyS2sKey = '';
+  context.workspaceId = null;
+  context.userId = undefined;
 });
 
 describe('mintScopeToken', () => {
-  beforeAll(() => {
-    mockConfig.internal.encryptionScopeSigningKey = `1:${SEED}`;
-  });
-  const claimsOf = (token: string) => JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()) as ScopeClaims;
-
-  it('takes the workspace from the scope the work runs in', () => {
-    mockContext.mockReturnValue({ userId: 'svc1', workspaceId: 'ws1', actor: 'service' });
-    const token = mintScopeToken('/op', BODY, 'ws1', { jobType: 'call', jobId: 'room1' });
-    expect(claimsOf(token)).toMatchObject({ sub: 'service:svc1', wid: 'ws1', jobType: 'call', jobId: 'room1', op: '/op', bodyHash: scopeBodyHash(BODY) });
-    expect(claimsOf(token).exp - claimsOf(token).iat).toBe(60);
+  it('signs a token the public key verifies, usable from a minute before to fifteen after the run time', () => {
+    const now = 1_800_000_000_000;
+    const token = mintScopeToken({ wid: 'ws1', sub: 'job:notify', ids: ['n1'], job: { kind: 'canvas', id: 'c1' }, runAt: now + 3_600_000 }, now);
+    const { valid, header, claims } = open(token);
+    expect(valid).toBe(true);
+    expect(header).toEqual({ alg: 'EdDSA', typ: 'enc-scope', kid: '1' });
+    expect(claims).toEqual({ sub: 'job:notify', wid: 'ws1', ids: ['n1'], job: 'canvas:c1', nbf: 1_800_003_540, exp: 1_800_004_500 });
+    expect(scopeTokenWorkspace(token)).toBe('ws1');
   });
 
-  it('refuses work outside a workspace, and a body naming another workspace', () => {
-    mockContext.mockReturnValue(null);
-    expect(() => mintScopeToken('/op', BODY)).toThrow(ScopeTokenError);
-    mockContext.mockReturnValue({ userId: 'system', workspaceId: 'system', actor: 'system' });
-    expect(() => mintScopeToken('/op', BODY)).toThrow('no workspace scope');
-    mockContext.mockReturnValue({ userId: 'svc1', workspaceId: 'ws1', actor: 'service' });
-    expect(() => mintScopeToken('/op', BODY, 'ws2')).toThrow('names another workspace');
+  it('needs the key and a workspace or org', () => {
+    expect(() => mintScopeToken({ sub: 'x' })).toThrow(ScopeTokenError);
+    mockConfig.internal.encryptionScopeSigningKey = '';
+    expect(canMintScopeTokens()).toBe(false);
+    expect(() => mintScopeToken({ wid: 'ws1', sub: 'x' })).toThrow(ScopeTokenError);
+  });
+});
+
+describe('scopeHeadersFor', () => {
+  it('where the key is: the context workspace, never another one the call names', () => {
+    context.workspaceId = 'ws1';
+    context.userId = 'u1';
+    expect(open(scopeHeadersFor({ workspaceId: 'ws1' })[SCOPE_TOKEN_HEADER]).claims).toMatchObject({ wid: 'ws1', sub: 'user:u1' });
+    expect(() => scopeHeadersFor({ workspaceId: 'ws2' })).toThrow(ScopeTokenError);
+    // provisioning names the workspace it makes keys for
+    expect(open(scopeHeadersFor({ workspaceId: 'ws2', orgId: 'o1', explicit: true })[SCOPE_TOKEN_HEADER]).claims).toMatchObject({ wid: 'ws2', oid: 'o1' });
+  });
+
+  it('with no context, the workspace the call names', () => {
+    expect(open(scopeHeadersFor({ workspaceId: 'ws3' })[SCOPE_TOKEN_HEADER]).claims).toMatchObject({ wid: 'ws3', sub: 'service' });
+    expect(() => scopeHeadersFor({})).toThrow(ScopeTokenError);
+  });
+
+  it('in a worker: the job token, or the legacy pair for a job with none', () => {
+    const token = mintScopeToken({ wid: 'ws1', sub: 'job:q' });
+    mockConfig.internal.encryptionScopeSigningKey = '';
+    expect(runWithJobScope({ token, queue: 'q' }, () => scopeHeadersFor({ workspaceId: 'ws1' }))).toEqual({ [SCOPE_TOKEN_HEADER]: token });
+    expect(() => runWithJobScope({ token, queue: 'q' }, () => scopeHeadersFor({ workspaceId: 'ws2' }))).toThrow(ScopeTokenError);
+    expect(runWithJobScope({ queue: 'cron' }, () => scopeHeadersFor({ workspaceId: 'ws1' }))).toEqual({});
+    mockConfig.internal.legacyS2sKey = 'k';
+    expect(runWithJobScope({ queue: 'cron' }, () => scopeHeadersFor({ workspaceId: 'ws1' }))).toEqual({ [LEGACY_JOB_HEADER]: 'cron', [LEGACY_KEY_HEADER]: 'k' });
   });
 });

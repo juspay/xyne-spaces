@@ -2,6 +2,8 @@ import type { Application } from 'express';
 import { createServer, Server as HttpServer } from 'http';
 
 import { config } from '@/config/env';
+import '@/queues/jobScopeHooks';
+import { scopeSigningKey } from '@/services/encryption/scopeToken';
 import { logger } from '@/utils/logger';
 import { errorHandler, notFoundHandler } from '@/middleware/errorHandler';
 import { DatabaseClient } from '@/database/client';
@@ -119,6 +121,11 @@ export class App {
   public async initializeDatabase(): Promise<void> {
     try {
       await DatabaseClient.connect();
+      // The backend signs the scope token every encryption-service call carries (workers carry their
+      // jobs' tokens and hold no key, so only this deployment needs it).
+      if (config.enc.enableDbEncryption && !scopeSigningKey()) {
+        throw new Error('ENABLE_DB_ENCRYPTION is on, but ENC_SCOPE_SIGNING_KEY is not set');
+      }
       // Every mounted typed route has its client manifest rule (loaded by connect): logs the list of
       // routes the manifest misses; boot goes on and only those routes are refused.
       await checkRequestRules();

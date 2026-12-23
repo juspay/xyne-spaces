@@ -641,7 +641,12 @@ const envSchema = Joi.object({
   // fetch is routed through it instead of connecting directly. Empty = direct (default).
   LINK_PREVIEW_EGRESS_PROXY_URL: Joi.string().allow('').default(''),
   ENC_S2S_KEY: Joi.string().allow(''),
+  // `<version>:<64 hex Ed25519 seed>`: signs workspace scope tokens on internal service calls. Set on the
+  // backend (API) deployment only: workers carry the token their job was queued with and never get it.
   ENC_SCOPE_SIGNING_KEY: Joi.string().allow('').pattern(/^[1-9][0-9]*:[0-9a-fA-F]{64}$/).default(''),
+  // Worker deployment only: sent, with the job's queue name, by calls made from jobs that carry no
+  // scope token (repeatable and poll jobs).
+  ENC_LEGACY_S2S_KEY: Joi.string().allow('').default(''),
   ENCRYPTION_SERVICE_URL: Joi.string().uri().default('http://localhost:3012'),
   ENCRYPTION_REQUEST_TIMEOUT_MS: Joi.number().integer().min(1).default(5000),
   // The transit proxies (and the encryption service) are deployed. true:
@@ -1612,6 +1617,7 @@ export const config = {
   internal: {
     encryptionS2sKey: envVars.ENC_S2S_KEY as string,
     encryptionScopeSigningKey: envVars.ENC_SCOPE_SIGNING_KEY as string,
+    legacyS2sKey: envVars.ENC_LEGACY_S2S_KEY as string,
     encryptionServiceUrl: envVars.ENCRYPTION_SERVICE_URL as string,
     transitProxyEnabled: envVars.TRANSIT_PROXY_ENABLED as boolean,
     transcriptSealingEnabled: envVars.TRANSCRIPT_SEALING_ENABLED as boolean,
