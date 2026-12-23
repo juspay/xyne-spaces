@@ -674,7 +674,6 @@
       "apps/backend/src/services/recording*.ts",
       "apps/backend/src/services/vespa*.ts",
       "apps/backend/src/services/vespaSearch/**",
-      "apps/backend/python-agent/**",
       "vespa-core/**",
       "lighton-ocr-server/**",
       "tei-batch-proxy/**"

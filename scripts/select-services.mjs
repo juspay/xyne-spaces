@@ -14,7 +14,6 @@ export const FEATURES = [
   { id: "claw", number: 2, label: "Xyne-Claw", hint: "AI agents — no extra container" },
   { id: "canvas", number: 3, label: "Canvas", hint: "y-sweet collaborative editing" },
   { id: "calls", number: 4, label: "Calls", hint: "livekit" },
-  { id: "transcription", number: 5, label: "Transcription", hint: "transcription-agent" },
   { id: "search", number: 7, label: "Search", hint: "vespa full-text search" },
   { id: "observability", number: 8, label: "Observability", hint: "otel-collector, victoriametrics, grafana" },
   { id: "flags", number: 9, label: "Feature Flags", hint: "superposition" },
@@ -56,12 +55,6 @@ export function servicePortEntries(numbers) {
       { port: envPort("LIVEKIT_HTTP_BIND_PORT", 7880), label: "livekit" },
       { port: envPort("LIVEKIT_HTTPS_BIND_PORT", 7881), label: "livekit" },
     );
-  }
-  if (has(5)) {
-    entries.push({
-      port: envPort("TRANSCRIPTION_AGENT_BIND_PORT", 8001),
-      label: "transcription-agent",
-    });
   }
   if (has(7)) {
     entries.push({ port: envPort("VESPA_FEED_PORT", 8083), label: "vespa" });

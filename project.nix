@@ -6,7 +6,6 @@ let
   # Moving majors needs a pg_upgrade story, not a flake bump.
   postgres = pkgs.postgresql_17;
   inherit (import ./nix/packages.nix { inherit pkgs lib; }) y-sweet;
-  transcriptionEnv = import ./nix/python-agent.nix { inherit pkgs lib flakeInputs; };
   prismaEngines = import ./nix/prisma-engines.nix { inherit pkgs; };
   prismaEnvironment = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
     PRISMA_QUERY_ENGINE_LIBRARY = "${prismaEngines}/lib/libquery_engine.node";
@@ -313,51 +312,6 @@ let
       availability.restart = "on_failure";
     };
 
-    # Python Transcription Agent - Native via Nix Python
-    settings.processes.transcription-agent = {
-      command = toString (pkgs.writeShellScript "transcription-agent" ''
-        set -e
-        cd apps/backend/python-agent
-        mkdir -p transcriptions
-
-        # Set environment variables
-        export LIVEKIT_URL="ws://127.0.0.1:7880"
-        export BACKEND_URL="http://127.0.0.1:3001"
-        export REDIS_URL="redis://127.0.0.1:6379"
-        export REDIS_HOST="127.0.0.1"
-        export REDIS_PORT="6379"
-        export STORAGE_EMULATOR_HOST="http://127.0.0.1:4443"
-        export HEALTH_PORT="8001"
-        
-        exec ${transcriptionEnv}/bin/python -c 'from dotenv import load_dotenv; import runpy; load_dotenv("../.env.local", override=True); runpy.run_path("main.py", run_name="__main__")' start
-      '');
-      
-      depends_on = {
-        xyne-livekit = { condition = "process_healthy"; };
-        xyne-redis = { condition = "process_healthy"; };
-        fake-gcs = { condition = "process_healthy"; };
-      };
-      
-      readiness_probe = {
-        http_get = {
-          host = "127.0.0.1";
-          port = 8001;
-          path = "/health";
-        };
-        initial_delay_seconds = 10;
-        period_seconds = 10;
-        timeout_seconds = 3;
-        success_threshold = 1;
-        # The old 90-attempt allowance covered pip installs; Nix builds dependencies ahead of time.
-        # First start may still download the turn-detector model on a slow connection;
-        # raise failure_threshold if that download exceeds this readiness window.
-        failure_threshold = 6;
-      };
-      
-      namespace = "ai.transcription-agent";
-      availability.restart = "on_failure";
-    };
-
     # Backend and dashboard. Disabled for the developer bundle; enabled only in
     # the dev image, which has no Node on the host. The bundle owns their ports.
     settings.processes.backend = {
@@ -426,8 +380,6 @@ in
     ./nix/modules/devshell.nix
     ./nix/modules/playwright-version.nix
   ];
-
-  packages.transcription-agent-env = transcriptionEnv;
 
   # Development shell configuration
   devShell = {
@@ -534,22 +486,6 @@ in
     '';
     compose-refs = sourceCheck "compose-refs" [ pkgs.bash pkgs.ripgrep pkgs.gnugrep ]
       "bash nix/scripts/check-compose-refs.sh";
-    # Docker installs requirements.txt; Nix builds from uv.lock. Keep them one source.
-    python-agent-lock = sourceCheck "python-agent-lock" [ pkgs.uv ] ''
-      export HOME=$TMPDIR UV_NO_CACHE=1 UV_OFFLINE=1 UV_PYTHON_DOWNLOADS=never
-      export UV_PYTHON=${pkgs.python311}/bin/python3
-      agent=apps/backend/python-agent
-      # --locked fails when pyproject.toml has changed without `uv lock`.
-      uv export --project "$agent" --format requirements-txt --no-dev --no-emit-project \
-        --locked --no-header --quiet > "$TMPDIR/requirements.txt" || {
-        echo "uv export failed; if pyproject.toml changed, run: uv lock --project $agent" >&2
-        exit 1
-      }
-      grep -v '^#' "$agent/requirements.txt" | diff -u - "$TMPDIR/requirements.txt" || {
-        echo "$agent/requirements.txt drifted from uv.lock; regenerate it with the command in its header" >&2
-        exit 1
-      }
-    '';
   };
 
   # Custom apps/commands

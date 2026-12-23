@@ -188,44 +188,6 @@ services:
       retries: 10
       start_period: 60s
 
-  # Python Transcription Agent
-  transcription-agent:
-    build:
-      context: ./apps/backend/python-agent
-      dockerfile: Dockerfile
-    container_name: ${COMPOSE_PROJECT_NAME:-xyne}-transcription-agent
-    shm_size: '512mb'
-    env_file:
-      # Optional: loaded locally (dev has .env.local); absent in CI, where
-      # .env.test provides the values via docker-compose.test.yml.
-      - path: ./apps/backend/.env.local
-        required: false
-    environment:
-      # Override LIVEKIT_URL to use container hostname instead of localhost
-      # The python agent will use AGENT_LIVEKIT_URL from .env.local (ws://livekit:7880)
-      - LIVEKIT_URL=ws://livekit:7880
-      - LIVEKIT_API_KEY=localdevkey
-      - LIVEKIT_API_SECRET=localdevsecret
-      - BACKEND_URL=http://host.containers.internal:3001
-      - REDIS_URL=redis://redis:6379
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
-      - STORAGE_EMULATOR_HOST=http://fake-gcs:4443
-    ports:
-      - "${TRANSCRIPTION_AGENT_BIND_PORT:-8001}:8080"
-    volumes:
-      - ./apps/backend/python-agent/transcriptions:/app/transcriptions
-      # Mount source code for live development (no rebuild needed)
-      - ./apps/backend/python-agent:/app
-      # Persist HuggingFace model cache across container restarts
-      - transcription-agent-cache:/app/.cache/huggingface
-    depends_on:
-      - livekit
-      - redis
-    extra_hosts:
-      - "host.containers.internal:host-gateway"
-    restart: unless-stopped
-
   # --- xyne-transcriber (TRANSCRIPTION_AGENT_NAME=xyne-transcriber) ---
   # Started by the private repo's scripts/xyne-transcriber.mjs, which fills in the empty values and
   # runs the encryption service and the gateway these two need.
@@ -411,6 +373,4 @@ volumes:
   grafana_data:
     driver: local
   minio_data:
-    driver: local
-  transcription-agent-cache:
     driver: local

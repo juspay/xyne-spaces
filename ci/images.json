@@ -56,13 +56,6 @@
     "charts": ["xyne-claw-mcp-service"]
   },
   {
-    "name": "transcription-agent",
-    "image": "xyne-spaces-transcription-agent",
-    "dockerfile": "apps/backend/python-agent/Dockerfile",
-    "context": "apps/backend/python-agent",
-    "charts": ["xyne-transcription-agent"]
-  },
-  {
     "name": "meet-bot",
     "image": "xyne-spaces-meet-bot",
     "dockerfile": "apps/meet-bot/Dockerfile",

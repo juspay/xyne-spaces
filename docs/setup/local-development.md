@@ -129,7 +129,7 @@ This first asks whether to **reuse existing data or start fresh** — fresh wipe
 this checkout's containers, volumes, and databases via `pnpm run reset` (with a
 confirmation, since it deletes every local database and bucket). Then it asks
 which features you need — *Chat & Tickets* (Postgres, Redis, Zero, RustFS) is
-always on; Calls, Canvas, Search, Transcription, Observability, and Feature
+always on; Calls, Canvas, Search, Observability, and Feature
 Flags are opt-in, and each unselected feature is a container that never starts. Pick **Everything**, **Core**, or select individually; your answer is
 remembered for next time. It then checks the required host ports are free (naming
 whatever process holds a busy one), brings the containers up, waits for health
@@ -138,7 +138,7 @@ on the first run while images download.
 
 Scripted runs skip the prompt: `XYNE_FEATURES=1,4,7 pnpm run services` starts
 Chat & Tickets, Calls, and Search directly (1 Chat & Tickets, 2 Xyne-Claw, 3 Canvas, 4 Calls,
-5 Transcription, 7 Search, 8 Observability, 9 Feature Flags).
+7 Search, 8 Observability, 9 Feature Flags).
 
 See [Services](services.md) for what each container does and which port it uses.
 
