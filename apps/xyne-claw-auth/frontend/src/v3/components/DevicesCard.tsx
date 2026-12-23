@@ -51,6 +51,8 @@ export function DevicesCard({ userId }: { userId: string }) {
       await change();
       await load();
     } catch (err) {
+      // A first passkey may be saved though approving this browser with it was cancelled.
+      await load();
       setError(passkeyFailureText(err, failed));
     } finally {
       setApproving(false);
@@ -74,7 +76,7 @@ export function DevicesCard({ userId }: { userId: string }) {
               {approving ? "Approving…" : list.passkeys.length > 0 ? "Approve this browser" : "Register a passkey"}
             </Button>
           )}
-          {list && list.devices.length + list.delegations.length > 0 && (
+          {list && list.passkeys.length > 0 && (
             <Button variant="secondary" size="sm" onClick={() => void revoke({ all: true })}>
               Sign out everywhere
             </Button>

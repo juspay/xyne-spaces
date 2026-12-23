@@ -453,8 +453,9 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
     removePasskey: async (user: User, passkeyId: string) => {
       const proof = await passkeyProof(api, user, vouch, "remove-passkey", { passkey: passkeyId }, [passkeyId]);
       await api("revoke", { passkeyId, ...proof }, z.unknown());
-      const [{ devices }, mine] = [await api("list", {}, DeviceList), await currentDevice()];
-      if (mine && !devices.some((d) => d.id === mine.id)) await forgetDevice();
+      // Removed, whatever this says; a device it can't check now is refused when next used.
+      const [left, mine] = [await api("list", {}, DeviceList).catch(() => null), await currentDevice()];
+      if (left && mine && !left.devices.some((d) => d.id === mine.id)) await forgetDevice();
     },
     /**
      * Clear every passkey of `target` (a Claw user id) in `org`, the user's org, so they can set
@@ -641,13 +642,13 @@ export const DELEGATION_SECONDS = 90 * 24 * 3600 - 3600;
  * What the passkey approves for `job`: it may start runs of its agent without this browser, only
  * with this task and context (the data plane compares their SHA-256), for 90 days or until revoked.
  */
-export async function jobDelegation(job: ScheduledJob): Promise<Record<string, unknown>> {
+async function jobDelegation(job: ScheduledJob): Promise<Record<string, unknown>> {
   return {
     agent: job.agentId,
     job: job.jobId,
     task: await sha256Hex(job.task),
     ...(job.context !== undefined ? { context: await sha256Hex(job.context) } : {}),
-    ...(job.label ? { label: job.label } : {}),
+    ...(job.label ? { label: [...job.label].slice(0, 64).join("") } : {}),
     until: nowSeconds() + DELEGATION_SECONDS,
   };
 }

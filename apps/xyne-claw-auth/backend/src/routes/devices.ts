@@ -45,8 +45,7 @@
  *        assertion }: a standing grant on one connection for one feature ("whatsapp" | "gmail-inbox"
  *        | "app-connectors" | "automation-approve"). Both end at most 90 days ahead.
  *   POST /devices/connection-delegations      → the user's connection grants
- *   POST /devices/revoke-connection-delegation { server, feature, deviceSignature? } (removing a
- *        grant needs no signature)
+ *   POST /devices/revoke-connection-delegation { server, feature }: removing a grant needs no proof
  *
  * Spaces calls revoke { all: true } for the user on logout and deactivation. Before a register
  * challenge, claw-auth binds the user's Claw id to them in Spaces (on their own session), so
@@ -130,7 +129,7 @@ const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
   delegate: z.object({ delegation: Delegation, ...Proof }),
   "delegate-connection": z.object({ delegation: Delegation, ...Proof }),
   "connection-delegations": z.object({}),
-  "revoke-connection-delegation": z.object({ server: z.string().min(1).max(64), feature: z.enum(CONNECTION_FEATURES), deviceSignature: str }),
+  "revoke-connection-delegation": z.object({ server: z.string().min(1).max(128), feature: z.enum(CONNECTION_FEATURES) }),
 };
 
 const ReasonCode = z.string().regex(/^[\w-]+$/);

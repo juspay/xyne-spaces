@@ -58,19 +58,27 @@ export function promptForCode({ sentTo, confirm, resend }: CodePrompt): Promise<
     // An open app dialog pulls focus back when it sees focus land outside it.
     for (const type of ["focusin", "pointerdown", "keydown"]) dialog.addEventListener(type, (e) => e.stopPropagation());
 
+    // Escape is this dialog's: one open underneath listens for it on the document.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") e.stopPropagation();
+    };
+    window.addEventListener("keydown", onKey, true);
     const finish = (settle: () => void) => {
+      window.removeEventListener("keydown", onKey, true);
+      dialog.close(); // gives the focus back
       dialog.remove();
       settle();
     };
     const run = async (work: () => Promise<void>, done: () => void) => {
-      const buttons = [again, submit];
+      // Cancel too: a code being checked may already have saved the passkey.
+      const buttons = [again, cancel, submit];
       for (const b of buttons) b.disabled = true;
       status.textContent = "";
       try {
         await work();
         done();
       } catch (err) {
-        const text = err instanceof HttpError ? RETRY[err.reason] : "Couldn't reach Claw. Try again.";
+        const text = err instanceof HttpError && err.status < 500 ? RETRY[err.reason] : "Couldn't reach Claw. Try again.";
         // Anything else can't be fixed here: the code ran out, or a passkey was set up meanwhile.
         if (!text) return finish(() => reject(err));
         status.textContent = text;
@@ -92,7 +100,7 @@ export function promptForCode({ sentTo, confirm, resend }: CodePrompt): Promise<
     cancel.addEventListener("click", closed);
     dialog.addEventListener("cancel", (e) => {
       e.preventDefault();
-      closed();
+      if (!cancel.disabled) closed();
     });
     document.body.append(dialog);
     dialog.showModal();

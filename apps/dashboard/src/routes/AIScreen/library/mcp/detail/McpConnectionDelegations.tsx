@@ -5,6 +5,7 @@ import { Switch } from '@/components/ui/Switch';
 import { formatDay } from '@/components/ClawDevices/ClawDevices.utils';
 import { useAuth } from '@/hooks/useAuth';
 import {
+  ClawDeviceSigningError,
   listClawConnectionDelegations,
   setClawConnectionDelegation,
   type ClawConnectionDelegation,
@@ -67,7 +68,9 @@ export function McpConnectionDelegations({ serverType }: { serverType: string })
       await setClawConnectionDelegation({ server: serverType, feature }, next);
       await queryClient.invalidateQueries({ queryKey });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not change this setting.');
+      const said = err instanceof ClawDeviceSigningError;
+      if (said && err.reason === 'passkey-cancelled') return;
+      toast.error(said ? err.message : 'Could not change this setting.');
     } finally {
       setBusy(null);
     }

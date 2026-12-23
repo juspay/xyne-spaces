@@ -6,8 +6,8 @@ import type { ChatReply } from "./api";
 const REASONS: Record<string, string> = {
   ...PASSKEY_SETUP_FAILURES,
   "passkey-cancelled": "The passkey prompt was cancelled or timed out. Send again to retry.",
-  "passkeys-unsupported": "This browser can't use passkeys, which Claw needs to send messages. Use Chrome, Safari or Edge with Touch ID, Windows Hello or a security key.",
-  "sign-in-again": "Sign in to Spaces again to set up your passkey, then send again.",
+  "passkeys-unsupported": "This browser can't use passkeys, which Claw needs. Use Chrome, Safari or Edge with Touch ID, Windows Hello or a security key.",
+  "sign-in-again": "Sign in to Spaces again to set up your passkey, then try again.",
   "device-not-approved": "This browser isn't approved yet. Send again to approve it with your passkey.",
   "bound-to-another-person": "This Claw account is linked to a different Spaces person, so a passkey can't be added. Ask your admin.",
   "no-passkey": "You don't have a passkey yet. Send again to set one up.",

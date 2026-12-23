@@ -20,6 +20,7 @@ import {
   type ConnectionDelegation,
   type ConnectionFeature,
   type ConnectionOwner,
+  PASSKEY_SETUP_FAILURES,
 } from "./device";
 import type { User, McpServer, UserConnection, HealthResult, CredentialField, Gateway, GatewayIdentity, GatewayServiceRow, GatewayServiceRequest, Agent, AgentLight, ScheduledJob, ScheduledJobRun } from "./types";
 
@@ -3249,6 +3250,7 @@ async function typedKeyBox(intakeUrl: string, headers: Record<string, string>, v
 }
 
 const UNAPPROVED: Record<string, string> = {
+  ...PASSKEY_SETUP_FAILURES,
   "passkey-cancelled": "The passkey prompt was closed. Try again to approve this browser.",
   "passkeys-unsupported": "This browser can't use passkeys. Use Chrome, Safari or Edge.",
   "sign-in-again": "Sign in to Spaces again to set up your passkey, then try again.",

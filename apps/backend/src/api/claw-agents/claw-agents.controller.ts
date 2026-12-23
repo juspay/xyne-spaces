@@ -21,7 +21,7 @@ import { ClawAgentError, mintAgentAppToken } from '@/claw/agentApps';
  * accepts it), through the ingress transit proxy.
  *
  * User routes (Spaces session):
- *   POST /passkey-vouch                              vouch for my first Claw passkey { challenge }
+ *   POST /passkey-vouch                              vouch for my first Claw passkey { challenge, passkey }
  *
  * claw-auth for a user (`claw-session` login: its assertion and that user's Claw session token):
  *   POST /claw-user-binding                          bind the user's Claw user id to them { clawUserId }
