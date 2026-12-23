@@ -16,6 +16,7 @@ import type { DlpDefaultRevealRole } from './types';
 import {
   canOpenChannel,
   decideTokens,
+  grantCovers,
   mayRevealAtAll,
   originKey,
   revealableTypesIn,
@@ -191,11 +192,34 @@ async function loadEntity(ref: EntityRef): Promise<EntityShape | null> {
 
 /**
  * Where a row belongs, narrowest first: its thread, else its channel, else its ticket's board, else
- * the workspace. Null when the row does not exist. Used as the place an access request asks for.
+ * the workspace; with the row's channel and ticket when it has them. Null when the row does not
+ * exist. Used as the place an access request asks for.
  */
-export async function entityContextOf(ref: EntityRef): Promise<{ type: 'CONVERSATION' | 'CHANNEL' | 'BOARD' | 'WORKSPACE'; id: string } | null> {
+export async function entityContextOf(
+  ref: EntityRef,
+): Promise<{ type: 'CONVERSATION' | 'CHANNEL' | 'BOARD' | 'WORKSPACE'; id: string; channelId: string | null; ticketId: string | null } | null> {
   const shape = await loadEntity(ref);
-  return shape ? contextOfShape(shape, ref.workspaceId) : null;
+  return shape ? { ...contextOfShape(shape, ref.workspaceId), channelId: shape.channelId || null, ticketId: shape.ticket?.id ?? null } : null;
+}
+
+/**
+ * Whether a grant of `scope` and `piiType` to `userId` would let them see a `tokenType` value
+ * whose origin row is `ref`: the reveal rule itself (grantCovers), asked before the grant exists.
+ */
+export async function grantWouldCover(
+  workspaceId: string,
+  userId: string,
+  ref: EntityRef,
+  tokenType: string,
+  grant: { scopeType: GrantScopeType; scopeId: string; piiType: string },
+): Promise<boolean> {
+  const [user, shape] = await Promise.all([loadRevealUser(userId, workspaceId), loadEntity(ref)]);
+  if (!user || !shape) {
+    return false;
+  }
+  const channel = shape.channelId ? ((await loadChannels([shape.channelId], user.id, workspaceId)).get(shape.channelId) ?? null) : null;
+  const candidate: RevealGrant = { id: '', subjectType: 'USER', userId, userGroupId: null, ...grant };
+  return grantCovers(candidate, user, { ...shape, channel }, tokenType);
 }
 
 /** The pure part of entityContextOf. */
