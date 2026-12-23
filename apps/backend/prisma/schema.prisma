@@ -5711,7 +5711,7 @@ model PiiRevealGrant {
   scopeId      String // workspaceId when scopeType = WORKSPACE; conversationId when CONVERSATION
   channelId    String? // the channel itself for CHANNEL, the conversation's channel for CONVERSATION; else null. Used by revocation
   piiType      String // PAN | AADHAAR | PHONE | EMAIL | UPI | ALL
-  source       String    @default("ADMIN") // ADMIN = grants page, MENTION = a share
+  source       String    @default("ADMIN") // ADMIN = grants page, MENTION = a share, REQUEST = an approved access request
   createdBy    String
   createdAt    DateTime  @default(now())
   revokedAt    DateTime?
@@ -5723,6 +5723,33 @@ model PiiRevealGrant {
   @@index([workspaceId, scopeType, scopeId])
   @@index([userId, channelId, revokedAt])
   @@map("pii_reveal_grants")
+  @@schema("non_zero")
+}
+
+// A request for reveal access by a user who can open a row but cannot see a hidden value in it
+// (DLP spec section 7.8). A DLP admin approves or denies; approving creates a PiiRevealGrant with
+// source = REQUEST and links it here. Never holds a value or a full token.
+model PiiAccessRequest {
+  id           String    @id @default(uuid())
+  workspaceId  String
+  requesterId  String
+  entityType   String // the row the token was created in, as in the reveal call
+  entityId     String
+  tokenId      String // signature part of the token only
+  piiType      String // PAN | AADHAAR | PHONE | EMAIL | UPI
+  contextType  String // CONVERSATION | CHANNEL | BOARD | WORKSPACE
+  contextId    String
+  reason       String
+  status       String    @default("PENDING") // PENDING | APPROVED | DENIED | CANCELLED
+  decidedBy    String?
+  decidedAt    DateTime?
+  decisionNote String?
+  grantId      String? // set on approval
+  createdAt    DateTime  @default(now())
+
+  @@index([workspaceId, status, createdAt])
+  @@index([workspaceId, requesterId, contextType, contextId, piiType, status])
+  @@map("pii_access_requests")
   @@schema("non_zero")
 }
 

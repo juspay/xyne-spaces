@@ -295,6 +295,21 @@ export function makeDlpRevealLimiter(onLimited: (req: Request) => Promise<void>)
 }
 
 /**
+ * POST /dlp/access-requests, per user. Each call runs the reveal decision for a token, so it is
+ * bounded like the reveal route. The limit on NEW requests (10 an hour) is counted in the
+ * service, on rows: a repeat that answers "pending" must not use it up.
+ */
+export const dlpAccessRequestLimiter: RateLimitRequestHandler = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  store: redisLimitStore('dlp-access-requests'),
+  keyGenerator: (req): string => req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests. Please wait a minute and try again.', code: 'RATE_LIMITED' },
+});
+
+/**
  * POST /form-field-values/fingerprints, per user. Each call can run a DLP detection per value and
  * answers "is this text PII", so it is bounded like the reveal route, with room for typing.
  */

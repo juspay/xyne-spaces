@@ -130,8 +130,8 @@ export interface AuditFilter {
   limit: number;
 }
 
-const encodeCursor = (createdAt: Date, id: string): string => Buffer.from(JSON.stringify({ t: createdAt.toISOString(), id })).toString('base64url');
-const decodeCursor = (cursor: string): { createdAt: Date; id: string } | null => {
+export const encodeCursor = (createdAt: Date, id: string): string => Buffer.from(JSON.stringify({ t: createdAt.toISOString(), id })).toString('base64url');
+export const decodeCursor = (cursor: string): { createdAt: Date; id: string } | null => {
   try {
     const { t, id } = JSON.parse(Buffer.from(cursor, 'base64url').toString()) as { t?: unknown; id?: unknown };
     const createdAt = typeof t === 'string' ? new Date(t) : null;

@@ -8,7 +8,8 @@ import { AccessType } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { resourceAccess } from '@/framework/dashboardAccess';
-import { makeDlpRevealLimiter } from '@/middleware/rateLimiters';
+import { dlpAccessRequestLimiter, makeDlpRevealLimiter } from '@/middleware/rateLimiters';
+import { approveAccessRequest, cancelAccessRequest, denyAccessRequest, listAccessRequests, requestAccess } from '@/services/dlp/accessRequestService';
 import { dlpStatusCounts } from '@/bypassAcl/dlpServices';
 import { dlpConfigured, dlpModeOf } from '@/services/dlp/dlpConfig';
 import { DlpServiceError } from '@/services/dlp/dlpClient';
@@ -164,4 +165,42 @@ export const dlpStatus = controller(api.dlp.status, { workspaceScoped: true, che
   const caller = callerOf(input.user);
   const [mode, state] = await Promise.all([dlpModeOf(caller.workspaceId), dlpStatusCounts(caller.workspaceId)]);
   return { mode, ...state };
+});
+
+// ── access requests (section 7.8) ────────────────────────────────────────────────────────────
+
+export const dlpRequestAccess = controller(api.dlp.requestAccess, { workspaceScoped: true, rateLimit: dlpAccessRequestLimiter }, async input => {
+  const caller = callerOf(input.user);
+  if (!dlpConfigured()) {
+    throw new ContractError(503, { error: 'DLP is not available', code: 'DLP_UNAVAILABLE' });
+  }
+  const { entityType, entityId, token, reason } = input.body;
+  return requestAccess(caller, { entityType, entityId, workspaceId: caller.workspaceId }, token, reason).catch(refuse);
+});
+
+export const dlpListAccessRequests = controller(api.dlp.listAccessRequests, { workspaceScoped: true, checks: dlpAdmin }, async input => {
+  const caller = callerOf(input.user);
+  const { status, requesterId, cursor } = input.query;
+  const limit = input.query.limit === undefined ? 50 : Number(input.query.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+    throw new ContractError(400, { error: 'limit must be between 1 and 200', code: 'INVALID_QUERY' });
+  }
+  const page = await listAccessRequests({ workspaceId: caller.workspaceId, status, requesterId, cursor, limit });
+  if (!page) {
+    throw new ContractError(400, { error: 'cursor is not valid', code: 'INVALID_QUERY' });
+  }
+  return page;
+});
+
+export const dlpApproveAccessRequest = controller(api.dlp.approveAccessRequest, { workspaceScoped: true, checks: dlpAdmin }, async input =>
+  approveAccessRequest(callerOf(input.user), input.params.id, input.body).catch(refuse),
+);
+
+export const dlpDenyAccessRequest = controller(api.dlp.denyAccessRequest, { workspaceScoped: true, checks: dlpAdmin }, async input =>
+  denyAccessRequest(callerOf(input.user), input.params.id, input.body.note).catch(refuse),
+);
+
+export const dlpCancelAccessRequest = controller(api.dlp.cancelAccessRequest, { workspaceScoped: true }, async input => {
+  await cancelAccessRequest(callerOf(input.user), input.params.id).catch(refuse);
+  return { cancelled: true as const };
 });

@@ -420,6 +420,8 @@ export class ACLFactory {
       return new BaseQueryACL(ctx, prisma)
     case 'piiRevealAudit':
       return new BaseQueryACL(ctx, prisma)
+    case 'piiAccessRequest':
+      return new BaseQueryACL(ctx, prisma)
     case 'activityAlias':
       return new UnscopedACL(ctx, prisma)
     case 'apiKey':
