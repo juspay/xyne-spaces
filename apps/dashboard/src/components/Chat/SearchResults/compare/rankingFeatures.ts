@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import type { DisplaySearchResult } from '../../../../types/search';
 
 /**
@@ -216,7 +217,11 @@ function differentiators(
   return out.sort((x, y) => y.gap - x.gap).map(({ label, a, b }) => ({ label, a, b }));
 }
 
-const short = (s: string, n = 28): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+// A result title in a sentence: a hidden-value token becomes its placeholder before the cut.
+const short = (raw: string, n = 28): string => {
+  const s = stripDlpTokens(raw ?? '');
+  return s.length > n ? `${s.slice(0, n - 1)}…` : s;
+};
 
 export interface Verdict {
   agree: boolean | null; // true=ranker matches your pick, false=disagrees, null=no pick yet

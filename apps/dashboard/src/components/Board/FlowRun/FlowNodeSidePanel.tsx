@@ -1,3 +1,5 @@
+import { TextWithPiiChips } from '../../ui/PiiChip';
+import { stripDlpTokens } from '@xyne/shared';
 import React, { useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -343,7 +345,8 @@ export const FlowNodeSidePanel: React.FC<FlowNodeSidePanelProps> = ({
   // current state are hidden rather than disabled.
   const canSkip = !!ticket && !settleBlockedReason;
   const canBacklog = canSkip && !backlogged;
-  const stepTitle = ticket?.title ?? planNode?.title ?? '';
+  // Used in plain strings (confirm dialogs): a hidden value shows as its placeholder.
+  const stepTitle = stripDlpTokens(ticket?.title ?? planNode?.title ?? '');
   const stepTicketId = ticket?.id ?? '';
   const stepMoreActions = (
     <DropdownMenu.Root>
@@ -495,7 +498,7 @@ export const FlowNodeSidePanel: React.FC<FlowNodeSidePanelProps> = ({
       >
         <div className='flex flex-col gap-1'>
           <p className='text-[14px] font-semibold text-foreground leading-[20px]'>
-            {ticket?.title ?? planNode?.title}
+            <TextWithPiiChips text={ticket?.title ?? planNode?.title} />
           </p>
           {planNode?.description && (
             <p className='text-[12px] text-muted-foreground leading-[18px]'>
@@ -554,7 +557,7 @@ export const FlowNodeSidePanel: React.FC<FlowNodeSidePanelProps> = ({
                     >
                       <Archive size={12} className='shrink-0 text-amber-600' />
                       <span className='min-w-0 flex-1 truncate text-[12px] font-medium text-foreground'>
-                        {step.ticket?.title ?? step.planNode?.title}
+                        <TextWithPiiChips text={step.ticket?.title ?? step.planNode?.title} />
                       </span>
                       {step.ticket?.xyneId && (
                         <span className='shrink-0 font-mono text-[10px] text-muted-foreground'>

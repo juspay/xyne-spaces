@@ -519,6 +519,7 @@ export const applyTicketFilters = (
             fieldInfo.fieldType,
             filterValue,
             readFormEntityValue(fieldValue),
+            fieldValue.textHash,
           )
         ) {
           return false;

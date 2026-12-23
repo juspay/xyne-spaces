@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { useState, type ReactElement } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ArrowUpRight, Check, ChevronRight } from 'lucide-react';
@@ -73,7 +74,7 @@ function TicketRow({
           emphasis ? 'font-medium text-foreground' : 'text-foreground/90',
         )}
       >
-        {plain(candidate.title)}
+        {stripDlpTokens(plain(candidate.title))}
       </span>
       {meta && (
         <span className='shrink-0 text-[12px] tabular-nums text-muted-foreground'>{meta}</span>
@@ -94,7 +95,7 @@ function TicketRow({
       target='_blank'
       rel='noreferrer'
       className={rowClass}
-      aria-label={`Open ${candidate.xyneId ?? 'ticket'} ${plain(candidate.title)} in a new tab`}
+      aria-label={`Open ${candidate.xyneId ?? 'ticket'} ${stripDlpTokens(plain(candidate.title))} in a new tab`}
       data-track-category='Tickets'
       data-track-name='DUPLICATE_SUGGESTION_OPEN'
       data-track-label={suggestion.tier}

@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { QueryResultType } from '@rocicorp/zero';
 import { queries } from '../../../zero/queries';
 import { MessageType, parseAppliedTags, visibleTags } from '@xyne/shared';
@@ -173,9 +174,11 @@ export const shouldShowAvatar = (
  * Helper function to create message preview from HTML content
  * Extracts plain text and truncates to 50 characters
  */
-export const createMessagePreview = (content: string | undefined): string => {
-  if (!content) return '';
-  if (isUndecryptableMessage(content)) return UNDECRYPTABLE_MESSAGE_TEXT;
+export const createMessagePreview = (rawContent: string | undefined): string => {
+  if (!rawContent) return '';
+  if (isUndecryptableMessage(rawContent)) return UNDECRYPTABLE_MESSAGE_TEXT;
+  // A hidden-value (DLP) token, in either stored form, becomes its placeholder (`[PHONE]`).
+  const content = stripDlpTokens(rawContent);
 
   const getPlainText = (html: string): string => {
     if (typeof DOMParser === 'undefined') return ''; // Handle server-side rendering

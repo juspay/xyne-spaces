@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { v4 as uuidv4 } from 'uuid';
@@ -177,8 +178,8 @@ export const ReleaseMappingForm = ({
     () =>
       releaseTicketOptions.map(ticket => ({
         label: ticket.xyneId
-          ? `${ticket.xyneId} · ${ticket.title || 'Release ticket'}`
-          : ticket.title || 'Release ticket',
+          ? `${ticket.xyneId} · ${stripDlpTokens(ticket.title ?? '') || 'Release ticket'}`
+          : stripDlpTokens(ticket.title ?? '') || 'Release ticket',
         value: ticket.id,
       })),
     [releaseTicketOptions],
@@ -188,8 +189,8 @@ export const ReleaseMappingForm = ({
     () =>
       (rootCauseTicketsData ?? []).map(ticket => ({
         label: ticket.xyneId
-          ? `${ticket.xyneId} · ${ticket.title || 'Ticket'}`
-          : ticket.title || 'Ticket',
+          ? `${ticket.xyneId} · ${stripDlpTokens(ticket.title ?? '') || 'Ticket'}`
+          : stripDlpTokens(ticket.title ?? '') || 'Ticket',
         value: ticket.id,
       })),
     [rootCauseTicketsData],
@@ -200,8 +201,8 @@ export const ReleaseMappingForm = ({
     if (!ticket) return null;
     return {
       label: ticket.xyneId
-        ? `${ticket.xyneId} · ${ticket.title || 'Release ticket'}`
-        : ticket.title || 'Release ticket',
+        ? `${ticket.xyneId} · ${stripDlpTokens(ticket.title ?? '') || 'Release ticket'}`
+        : stripDlpTokens(ticket.title ?? '') || 'Release ticket',
       value: ticket.id,
     };
   }, [releaseTicketMap, selectedReleaseId]);
@@ -211,8 +212,8 @@ export const ReleaseMappingForm = ({
     if (!ticket) return null;
     return {
       label: ticket.xyneId
-        ? `${ticket.xyneId} · ${ticket.title || 'Ticket'}`
-        : ticket.title || 'Ticket',
+        ? `${ticket.xyneId} · ${stripDlpTokens(ticket.title ?? '') || 'Ticket'}`
+        : stripDlpTokens(ticket.title ?? '') || 'Ticket',
       value: ticket.id,
     };
   }, [rootCauseTicketMap, selectedRootCauseTicketId]);
@@ -221,7 +222,7 @@ export const ReleaseMappingForm = ({
     const subTickets =
       releaseSubTicketMappings?.map(mapping => mapping.subTicket).filter(Boolean) ?? [];
     const options = subTickets.map(subTicket => ({
-      label: subTicket?.title || 'Application release',
+      label: stripDlpTokens(subTicket?.title ?? '') || 'Application release',
       value: subTicket?.id || '',
     }));
     return options;
@@ -482,14 +483,14 @@ export const ReleaseMappingForm = ({
                     : null;
                   const releaseLabel = releaseTicket
                     ? releaseTicket.xyneId
-                      ? `${releaseTicket.xyneId} · ${releaseTicket.title || 'Release ticket'}`
-                      : releaseTicket.title || 'Release ticket'
+                      ? `${releaseTicket.xyneId} · ${stripDlpTokens(releaseTicket.title ?? '') || 'Release ticket'}`
+                      : stripDlpTokens(releaseTicket.title ?? '') || 'Release ticket'
                     : 'Release ticket';
-                  const appLabel = appRelease?.title || 'Application release';
+                  const appLabel = stripDlpTokens(appRelease?.title ?? '') || 'Application release';
                   const rootCauseLabel = rootCauseTicket
                     ? rootCauseTicket.xyneId
-                      ? `${rootCauseTicket.xyneId} · ${rootCauseTicket.title || 'Ticket'}`
-                      : rootCauseTicket.title || 'Ticket'
+                      ? `${rootCauseTicket.xyneId} · ${stripDlpTokens(rootCauseTicket.title ?? '') || 'Ticket'}`
+                      : stripDlpTokens(rootCauseTicket.title ?? '') || 'Ticket'
                     : 'Ticket';
 
                   return (

@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { type ReactElement, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FileEdit, Trash2, Send, Clock, Pencil, X } from 'lucide-react';
@@ -116,7 +117,10 @@ const DraftRow = ({ draft }: { draft: DraftWithAttachments }): ReactElement => {
     );
   };
 
-  const plainPreview = draft.content.replace(/<[^>]+>/g, '').trim() || '(empty draft)';
+  const plainPreview =
+    stripDlpTokens(draft.content)
+      .replace(/<[^>]+>/g, '')
+      .trim() || '(empty draft)';
   const timestamp = formatDistanceToNow(new Date(draft.updatedAt), { addSuffix: true });
 
   const actions = (

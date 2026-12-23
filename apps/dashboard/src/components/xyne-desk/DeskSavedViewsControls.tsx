@@ -1,3 +1,4 @@
+import { HIDDEN_VALUE_LABEL, isHiddenFilterValue } from '../Tickets/TicketsHeader/filterChips';
 import { useState, useEffect, useRef, type ReactElement, type CSSProperties } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { toast } from 'sonner';
@@ -80,7 +81,11 @@ function buildFilterRows(
       const def = fieldDefs?.find(d => d.id === fieldId);
       const label = def?.fieldName ?? `Custom: ${fieldId.slice(0, 8)}`;
       if (Array.isArray(val)) {
-        rows.push({ label, values: val });
+        // A filter on a hidden value holds its fingerprint (`fp…`), which is shown as a label.
+        rows.push({
+          label,
+          values: val.map(v => (isHiddenFilterValue(v) ? HIDDEN_VALUE_LABEL : v)),
+        });
       } else {
         rows.push({ label, values: ['Date range'] });
       }

@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import type { ReactElement } from 'react';
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { FolderGit2, FolderPlus } from 'lucide-react';
@@ -209,7 +210,7 @@ export function toAttachedContext(selections: ContextSelections): AttachedContex
     items.push({
       type: 'ticket',
       id: ticket.id,
-      title: ticket.title,
+      title: stripDlpTokens(ticket.title ?? ''),
       ...withLocation({
         xyneId: ticket.xyneId,
         channelId: ticket.channelId,
@@ -607,7 +608,8 @@ export const ContextPickerPanel = ({
       // Extract raw ID — use attachmentId when available (matches ContextSearchModal convention)
       const rawId =
         item.searchResult?.searchContext?.attachmentId ?? item.searchResult?.id ?? item.id;
-      const title = item.title;
+      // A selection's title is a plain label (pills, recents): no hidden-value token in it.
+      const title = stripDlpTokens(item.title);
 
       if (item.type === 'channel') {
         setSelectedChannels(prev => {
@@ -738,7 +740,7 @@ export const ContextPickerPanel = ({
     if (newTickets.length > 0)
       saveRecents(
         TabType.TICKETS,
-        newTickets.map(t => ({ id: t.id, title: t.title })),
+        newTickets.map(t => ({ id: t.id, title: stripDlpTokens(t.title) })),
       );
     if (newCanvases.length > 0)
       saveRecents(

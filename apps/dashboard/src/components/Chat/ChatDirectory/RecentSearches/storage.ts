@@ -94,6 +94,18 @@ export function saveRecentSearch(
   }
 }
 
+// An address (`name@host`, which also covers a UPI id), an Indian mobile number, a 12-digit or
+// 13 to 19 digit number (Aadhaar, card), or the shape of a PAN. A mention search (`@name`) and a
+// short order or ticket number are kept.
+const PERSONAL_IDENTIFIER_SHAPES = [
+  /[^\s@]+@[^\s@]+/,
+  /(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\d)/,
+  /(?<!\d)\d{4}[\s-]?\d{4}[\s-]?\d{4}(?:[\s-]?\d{1,7})?(?!\d)/,
+  /\b[A-Za-z]{5}\d{4}[A-Za-z]\b/,
+];
+export const looksLikePersonalIdentifier = (text: string): boolean =>
+  PERSONAL_IDENTIFIER_SHAPES.some(shape => shape.test(text));
+
 /**
  * Persist the given query as a recent. Trims the text, drops empty inputs, and reduces each chip to
  * identity — the single place that mapping lives, so every caller stays in sync.
@@ -117,6 +129,9 @@ export function saveCurrentSearchQuery(
 ): void {
   const trimmedText = query.text.trim();
   if (!trimmedText && query.filterChips.length === 0) return; // never store an empty input
+  // Never store text that looks like a personal identifier. Deliberately crude, and no detection
+  // rule lives here (see PERSONAL_IDENTIFIER_SHAPES).
+  if (looksLikePersonalIdentifier(trimmedText)) return;
 
   saveRecentSearch(workspaceId, userId, {
     text: trimmedText,

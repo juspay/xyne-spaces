@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { logger, Event as LogEvent } from './logger';
 /**
  * Clipboard utilities for copying HTML content with proper formatting preservation
@@ -107,7 +108,8 @@ export const htmlToFormattedText = (html: string): string => {
   if (!html) return '';
 
   const parser = new DOMParser();
-  const doc = parser.parseFromString(html, 'text/html');
+  // A hidden-value (DLP) token, in either stored form, becomes its placeholder (`[PHONE]`).
+  const doc = parser.parseFromString(stripDlpTokens(html), 'text/html');
 
   const processNode = (node: Node, indent = ''): string => {
     if (node.nodeType === Node.TEXT_NODE) {

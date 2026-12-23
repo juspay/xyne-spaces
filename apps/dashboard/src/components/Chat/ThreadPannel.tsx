@@ -1,3 +1,5 @@
+import { TextWithPiiChips } from '../ui/PiiChip';
+import { stripDlpTokens } from '@xyne/shared';
 import { ReactElement, useMemo, useState, useEffect, useRef, useCallback, useContext } from 'react';
 import { createPortal } from 'react-dom';
 import { activitySkipMarkAsReadThreadRef } from '../Activity/activitySkipMarkAsRead';
@@ -541,7 +543,8 @@ export const ThreadMessages = ({
         try {
           text =
             (
-              new DOMParser().parseFromString(rawContent, 'text/html').body.textContent || ''
+              new DOMParser().parseFromString(stripDlpTokens(rawContent), 'text/html').body
+                .textContent || ''
             ).trim() || undefined;
         } catch {
           text = undefined;
@@ -1583,7 +1586,11 @@ export const ThreadMessages = ({
                 )}
                 {...(headerShowsTitle && { title: discussionTitle })}
               >
-                {isTicketThread && ticket ? ticket.title : discussionTitle || 'Thread message'}
+                {isTicketThread && ticket ? (
+                  <TextWithPiiChips text={ticket.title} />
+                ) : (
+                  discussionTitle || 'Thread message'
+                )}
               </h3>
             </div>
 
@@ -1619,7 +1626,7 @@ export const ThreadMessages = ({
                 </button>
               </Tooltip>
               <h3 className='text-[17px] font-semibold whitespace-nowrap overflow-hidden text-ellipsis min-w-0 text-foreground'>
-                {ticket.title}
+                <TextWithPiiChips text={ticket.title} />
               </h3>
               {focusedChannelBreadcrumb}
             </div>
@@ -2073,11 +2080,13 @@ export const ThreadMessages = ({
                     )}
                     {...(headerShowsTitle && { title: discussionTitle })}
                   >
-                    {simpleView
-                      ? 'Thread'
-                      : isTicketThread && ticket
-                        ? ticket.title
-                        : discussionTitle || 'Thread message'}
+                    {simpleView ? (
+                      'Thread'
+                    ) : isTicketThread && ticket ? (
+                      <TextWithPiiChips text={ticket.title} />
+                    ) : (
+                      discussionTitle || 'Thread message'
+                    )}
                   </h3>
                   {/* Disabled (LLM) */}
                   {

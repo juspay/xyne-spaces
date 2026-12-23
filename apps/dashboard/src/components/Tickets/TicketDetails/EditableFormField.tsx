@@ -14,6 +14,7 @@ import { SearchUserV2 } from '../../ui/SearchUser/SearchUserV2';
 import { TicketFieldSelector } from '../TicketFieldSelector/TicketFieldSelector';
 import { looksLikeXyneId } from '../TicketLinkField/ticketLinkUtils';
 import { getUserDisplayName } from '../../../utils/userDisplayName';
+import { TextWithPiiChips, mayHoldPiiText } from '../../ui/PiiChip';
 
 interface EditableFormFieldProps {
   fieldName: string;
@@ -169,8 +170,14 @@ export const EditableFormField: React.FC<EditableFormFieldProps> = ({
       ? rawFieldValue.slice(0, 10)
       : rawFieldValue;
   const [isEditing, setIsEditing] = useState(false);
+  // A text value that holds a hidden (DLP) value is never put into the input: the user can
+  // only replace it as a whole, and leaving the input empty keeps the stored value. Emptying
+  // the field is its own control ("Clear") beside the input.
+  const holdsHiddenValue =
+    fieldType === FormFieldType.STRING && mayHoldPiiText(jsonToString(rawFieldValue));
   const beginEdit = (): void => {
     if (readOnly) return;
+    if (holdsHiddenValue) setEditValue('');
     setIsEditing(true);
   };
   const [editValue, setEditValue] = useState(
@@ -191,7 +198,8 @@ export const EditableFormField: React.FC<EditableFormFieldProps> = ({
         : fieldType === FormFieldType.BOOLEAN
           ? booleanToEditValue(fieldValue)
           : jsonToString(fieldValue);
-    setEditValue(newVal);
+    // A hidden value is never put into the input, also when it changes while the field is open.
+    setEditValue(fieldType === FormFieldType.STRING && mayHoldPiiText(newVal) ? '' : newVal);
   }, [fieldValue, fieldType]);
 
   const inputRef = useRef<HTMLInputElement | HTMLSelectElement>(null);
@@ -208,6 +216,11 @@ export const EditableFormField: React.FC<EditableFormFieldProps> = ({
 
   const handleSave = (newValue?: string): void => {
     const valueToSave = newValue ?? editValue;
+
+    if (holdsHiddenValue && !valueToSave.trim()) {
+      setIsEditing(false);
+      return;
+    }
 
     if (fieldType === FormFieldType.BOOLEAN) {
       const normalized = normalizeBooleanSaveValue(valueToSave);
@@ -490,11 +503,14 @@ export const EditableFormField: React.FC<EditableFormFieldProps> = ({
         >
           {fieldName}
         </span>
-        <div className='flex-1'>
+        <div className='flex flex-1 items-center gap-2'>
           <input
             ref={inputRef as React.RefObject<HTMLInputElement>}
             type={fieldType === FormFieldType.NUMBER ? 'number' : 'text'}
             value={editValue}
+            placeholder={
+              holdsHiddenValue ? 'Type a new value to replace the hidden one' : undefined
+            }
             onChange={e => setEditValue(e.target.value)}
             onBlur={() => handleSave()}
             onKeyDown={handleKeyDown}
@@ -503,6 +519,20 @@ export const EditableFormField: React.FC<EditableFormFieldProps> = ({
             data-track-name='EditTextField'
             data-track-metadata={JSON.stringify({ fieldName, fieldType })}
           />
+          {holdsHiddenValue && (
+            <button
+              type='button'
+              className='shrink-0 text-xs text-muted-foreground hover:text-foreground'
+              // Mouse down, not click: the input's blur closes the editor before a click lands.
+              onMouseDown={e => {
+                e.preventDefault();
+                onSave([]);
+                setIsEditing(false);
+              }}
+            >
+              Clear
+            </button>
+          )}
         </div>
       </div>
     );
@@ -568,7 +598,9 @@ export const EditableFormField: React.FC<EditableFormFieldProps> = ({
           trackMetadata={JSON.stringify({ fieldName, fieldType })}
         >
           {ticketLabel ? (
-            <span className='font-medium text-foreground'>{ticketLabel}</span>
+            <span className='font-medium text-foreground'>
+              <TextWithPiiChips text={ticketLabel} />
+            </span>
           ) : (
             <span className='text-muted-foreground/60'>Empty</span>
           )}
@@ -588,13 +620,32 @@ export const EditableFormField: React.FC<EditableFormFieldProps> = ({
         {readOnly && <Lock size={11} className='shrink-0 text-muted-foreground/70' />}
       </span>
       <ReadModeValue
-        readOnly={readOnly}
+        // A hidden value is replaced through its own button, so a click on a chip only shows it.
+        readOnly={readOnly || holdsHiddenValue}
         className='min-w-0 wrap-break-word rounded px-1 py-0.5 text-[13px]'
         onEdit={beginEdit}
         trackName='EditField'
         trackMetadata={JSON.stringify({ fieldName, fieldType })}
       >
-        {displayValue ? (
+        {holdsHiddenValue ? (
+          <span className='flex flex-wrap items-center gap-2 font-medium text-foreground'>
+            <span className='min-w-0'>
+              <TextWithPiiChips text={displayValue} />
+            </span>
+            {!readOnly && (
+              <button
+                type='button'
+                className='cursor-pointer text-xs font-normal text-primary hover:underline'
+                onClick={beginEdit}
+                data-track-category='TicketDetails'
+                data-track-name='ReplaceHiddenFieldValue'
+                data-track-label='Replace hidden value'
+              >
+                Replace
+              </button>
+            )}
+          </span>
+        ) : displayValue ? (
           <span className='font-medium text-foreground'>
             {fieldType === FormFieldType.STRING ? renderWithLinks(displayValue) : displayValue}
           </span>

@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import {
   Fragment,
   cloneElement,
@@ -142,7 +143,7 @@ function SentMention({
     'inline-block max-w-[260px] truncate align-bottom rounded-[5px] bg-(--mention-bg) px-1 font-medium text-(--mention-color)';
   if (!open) {
     return (
-      <span className={pill} title={item.title}>
+      <span className={pill} title={stripDlpTokens(item.title)}>
         {token}
       </span>
     );
@@ -151,7 +152,7 @@ function SentMention({
     <button
       type='button'
       onClick={open}
-      title={`Open ${item.title}`}
+      title={`Open ${stripDlpTokens(item.title)}`}
       className={cn(
         pill,
         'cursor-pointer underline-offset-2 transition-colors hover:bg-(--mention-bg-hover) hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-(--mention-color)/40',
@@ -325,7 +326,7 @@ export function ReadonlyContextPills({
           const content = (
             <>
               {iconFor(item)}
-              <span className='max-w-[180px] truncate'>{item.title}</span>
+              <span className='max-w-[180px] truncate'>{stripDlpTokens(item.title)}</span>
             </>
           );
           const pill =
@@ -335,7 +336,7 @@ export function ReadonlyContextPills({
               key={`${itemKey(item)}-${index}`}
               type='button'
               onClick={open}
-              title={`Open ${item.title}`}
+              title={`Open ${stripDlpTokens(item.title)}`}
               className={cn(pill, 'hover:bg-secondary hover:text-foreground')}
               data-track-category='XyneAI'
               data-track-name='OPEN_SENT_CONTEXT'
@@ -344,7 +345,11 @@ export function ReadonlyContextPills({
               {content}
             </button>
           ) : (
-            <span key={`${itemKey(item)}-${index}`} className={pill} title={item.title}>
+            <span
+              key={`${itemKey(item)}-${index}`}
+              className={pill}
+              title={stripDlpTokens(item.title)}
+            >
               {content}
             </span>
           );

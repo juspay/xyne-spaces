@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import {
   isUndecryptableMessage,
   UNDECRYPTABLE_MESSAGE_TEXT,
@@ -252,14 +253,18 @@ export const upsertReminderMetadataWithContext = (
   return nextMetadata;
 };
 
-export const createReminderMessagePreview = (content: string | undefined): string | undefined => {
-  if (!content) {
+export const createReminderMessagePreview = (
+  rawContent: string | undefined,
+): string | undefined => {
+  if (!rawContent) {
     return undefined;
   }
 
-  if (isUndecryptableMessage(content)) {
+  if (isUndecryptableMessage(rawContent)) {
     return UNDECRYPTABLE_MESSAGE_TEXT;
   }
+  // A hidden-value (DLP) token, in either stored form, becomes its placeholder (`[PHONE]`).
+  const content = stripDlpTokens(rawContent);
 
   if (typeof DOMParser === 'undefined') {
     return undefined;

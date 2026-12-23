@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { ReactElement, useMemo, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Clock, Loader2, X } from 'lucide-react';
@@ -123,7 +124,9 @@ const DelayedMessageRow = ({
       );
       // Update local draft state so the ChatInput shows the converted draft immediately
       const lookupId = delayedMessage.conversationId ?? delayedMessage.channelId;
-      const plainText = delayedMessage.content.replace(/<[^>]+>/g, '').trim();
+      const plainText = stripDlpTokens(delayedMessage.content)
+        .replace(/<[^>]+>/g, '')
+        .trim();
       saveDraft(lookupId, delayedMessage.content, plainText);
       toast.success('Saved to drafts');
     } catch (err) {
@@ -131,7 +134,10 @@ const DelayedMessageRow = ({
     }
   };
 
-  const plainPreview = delayedMessage.content.replace(/<[^>]+>/g, '').trim() || '(no text)';
+  const plainPreview =
+    stripDlpTokens(delayedMessage.content)
+      .replace(/<[^>]+>/g, '')
+      .trim() || '(no text)';
   const scheduledDate = new Date(delayedMessage.scheduledFor);
 
   const displayName = delayedMessage.conversationId ? `${recipientName} · thread` : recipientName;

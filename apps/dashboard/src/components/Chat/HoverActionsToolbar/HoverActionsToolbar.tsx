@@ -9,6 +9,7 @@ import {
   Trash2,
   Clock3,
   ChevronRight,
+  Eye,
   Zap,
   SlidersHorizontal,
   Tag as TagIcon,
@@ -100,6 +101,8 @@ export interface HoverActionsToolbarProps {
   onCopyMessage?: () => void;
   onSendToChannel?: () => void;
   onForwardMessage?: () => void;
+  /** Set when the message holds hidden (DLP) values: opens the share dialog for its thread. */
+  onShareHiddenValues?: () => void;
   onEmojiPickerOpenChange?: (isOpen: boolean) => void;
   onDropdownOpenChange?: (isOpen: boolean) => void;
   onBookmark?: () => void;
@@ -160,6 +163,7 @@ export const HoverActionsToolbar: React.FC<HoverActionsToolbarProps> = ({
   onCopyMessage,
   onSendToChannel,
   onForwardMessage,
+  onShareHiddenValues,
   onEmojiPickerOpenChange,
   onDropdownOpenChange,
   onBookmark,
@@ -387,6 +391,7 @@ export const HoverActionsToolbar: React.FC<HoverActionsToolbarProps> = ({
     inMenu('pin') ||
     threadTags ||
     onRemindMeOption ||
+    onShareHiddenValues ||
     (showEditAction && onDeleteMessage) ||
     (messageShortcuts && messageShortcuts.length > 0) ||
     (showSubscription && conversationId);
@@ -629,6 +634,7 @@ export const HoverActionsToolbar: React.FC<HoverActionsToolbarProps> = ({
                 inMenu('markUnread') ||
                 inMenu('bookmark') ||
                 onRemindMeOption ||
+                onShareHiddenValues ||
                 inMenu('pin');
               const hasCopySection = copyMenuIds.length > 0;
               const hasDelete = showEditAction && onDeleteMessage;
@@ -717,6 +723,21 @@ export const HoverActionsToolbar: React.FC<HoverActionsToolbarProps> = ({
                   )}
 
                   {renderMenuAction('pin')}
+
+                  {onShareHiddenValues && (
+                    <DropdownMenuItem
+                      onClick={onShareHiddenValues}
+                      data-testid='hover-action-share-hidden-values'
+                      data-track-category='HOVER_ACTIONS_TOOLBAR'
+                      data-track-name='SHARE_HIDDEN_VALUES'
+                      data-track-metadata={actionTrackMetadata}
+                    >
+                      <span className='w-4 h-4 mr-2 flex items-center justify-center text-muted-foreground'>
+                        <Eye className='w-4 h-4' />
+                      </span>
+                      Share hidden values
+                    </DropdownMenuItem>
+                  )}
 
                   {/* Separator before Copy actions */}
                   {hasSubscriptionSection && hasCopySection && <DropdownMenuSeparator />}

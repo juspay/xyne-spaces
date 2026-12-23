@@ -1,3 +1,5 @@
+import { stripDlpTokens } from '@xyne/shared';
+import { TextWithPiiChips } from '../../components/ui/PiiChip';
 import { ReplyAll, Split, Archive, Plug, MailOpen, MoreHorizontal, Ban } from 'lucide-react';
 import {
   ChannelVisibility,
@@ -5570,7 +5572,7 @@ export const SupportTicketDetail = ({
         }
       }
 
-      const threadInfo = { conversationId, previewText: title ?? '' };
+      const threadInfo = { conversationId, previewText: stripDlpTokens(title ?? '') };
       xyneAIActor.send({
         type: 'OPEN',
         trackSource: 'support_screen',
@@ -5612,7 +5614,7 @@ export const SupportTicketDetail = ({
   useAskAiTicketContext({
     channelId: channelId || null,
     conversationId: conversationId ?? null,
-    previewText: title || 'Ticket conversation',
+    previewText: stripDlpTokens(title || 'Ticket conversation'),
   });
   const ticketDraft = ticketEmailDrafts[0];
   const draftAutoOpenedConversationRef = useRef<string | null>(null);
@@ -6147,9 +6149,12 @@ export const SupportTicketDetail = ({
                 )}
                 {/* `min-w-32` (rem, so it tracks font scaling) is what makes the
                     row break its flex line instead of crushing the title to nothing. */}
-                <TruncatedTooltip content={title || 'Untitled Ticket'} side='bottom'>
+                <TruncatedTooltip
+                  content={stripDlpTokens(title || 'Untitled Ticket')}
+                  side='bottom'
+                >
                   <span className='font-medium text-foreground flex-1 min-w-32 truncate'>
-                    {title || 'Untitled Ticket'}
+                    <TextWithPiiChips text={title || 'Untitled Ticket'} />
                   </span>
                 </TruncatedTooltip>
 

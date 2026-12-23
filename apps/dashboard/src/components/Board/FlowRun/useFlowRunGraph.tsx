@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { useMemo, type Dispatch, type SetStateAction } from 'react';
 import { Archive, CircleMinus, SkipForward } from 'lucide-react';
 import { MarkerType, type Edge, type Node } from 'reactflow';
@@ -432,7 +433,10 @@ export function useFlowRunGraph({
                 if (member) {
                   return {
                     id: member.id,
-                    title: ticketsByPlanNodeId.get(member.id)?.title ?? member.title,
+                    // A plain string for labels and tooltips: a hidden value shows as its placeholder.
+                    title: stripDlpTokens(
+                      ticketsByPlanNodeId.get(member.id)?.title ?? member.title,
+                    ),
                     status: memberStatusChip(member),
                   };
                 }

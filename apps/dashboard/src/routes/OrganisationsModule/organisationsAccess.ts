@@ -11,6 +11,7 @@ export type OrganisationsSectionKey =
   | 'agent-activity'
   | 'user-groups'
   | 'roles'
+  | 'data-protection'
   | 'all';
 
 type Permissions = ReturnType<typeof usePermissions>;
@@ -19,7 +20,7 @@ type Permissions = ReturnType<typeof usePermissions>;
  * Which Organisations sections a user may open. Mirrors the route guards in
  * AppRoot: WORKSPACE admin for workspace settings, USERS admin also unlocks
  * Members (it replaced User Management), USER-GROUPS write or owning a group,
- * ROLES admin, ORGANIZATIONS admin. The rail shows Organisations when any is true.
+ * ROLES admin, DLP admin (data protection), ORGANIZATIONS admin. The rail shows Organisations when any is true.
  */
 export const organisationsAccess = (
   permissions: Permissions,
@@ -45,6 +46,7 @@ export const organisationsAccess = (
     'agent-activity': workspace,
     'user-groups': canWrite('USER-GROUPS') || ownsUserGroup,
     roles: isAdmin('ROLES'),
+    'data-protection': isAdmin('DLP'),
     all: isAdmin('ORGANIZATIONS'),
   };
 };

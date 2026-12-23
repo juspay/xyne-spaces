@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import React, { useMemo, useState } from 'react';
 import { ChevronUp, ChevronDown, Search } from 'lucide-react';
 import { cn } from '../../utils/classNames';
@@ -193,7 +194,7 @@ export const DataTable: React.FC<DataTableProps> = ({
       case 'number':
         return <span className='text-right'>{Number(value).toLocaleString()}</span>;
       default:
-        return <span>{String(value)}</span>;
+        return <span>{stripDlpTokens(String(value))}</span>;
     }
   };
 

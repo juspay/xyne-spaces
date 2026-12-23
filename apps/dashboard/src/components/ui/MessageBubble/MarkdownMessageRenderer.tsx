@@ -10,6 +10,8 @@ import {
   ChannelMentionRenderer,
 } from '../../Chat/RenderMessageWithHTML/RenderMessageWithHTML';
 import { GenericMentionHoverPopover } from '../GenericMentionPopover/GenericMentionPopover';
+import { parseDlpToken } from '@xyne/shared';
+import { PiiCardNote, PiiChip, markdownPiiTokens } from '../PiiChip';
 import type { createMarkdownComponents } from '../../../utils/markdownComponents';
 
 type MarkdownComponents = ReturnType<typeof createMarkdownComponents>;
@@ -26,6 +28,11 @@ const MENTION_DATA_ATTRS = [
   'dataChannelId',
   'dataChannelName',
   'dataIsPrivate',
+  // Hidden PII values (DLP tokens) and removed card numbers.
+  'dataDlpToken',
+  'dataDlpType',
+  'dataDlpRedacted',
+  'dataDlpLast4',
 ];
 
 const messageSanitizeSchema = {
@@ -59,6 +66,15 @@ interface MarkdownMessageRendererProps {
 const MentionAwareSpan: FC<ComponentPropsWithoutRef<'span'>> = ({ children, ...props }) => {
   const navigate = useNavigate();
   const p = props as Record<string, unknown>;
+
+  const dlpToken = p['data-dlp-token'];
+  // Only a real token: any other value of the attribute renders as an ordinary span.
+  if (typeof dlpToken === 'string' && parseDlpToken(dlpToken) !== null) {
+    return <PiiChip token={dlpToken} />;
+  }
+  if (p['data-dlp-redacted'] !== undefined) {
+    return <PiiCardNote last4={p['data-dlp-last4'] as string | undefined} />;
+  }
 
   const mentionType = p['data-mention-type'] as string | undefined;
   const dataMention = p['data-mention'];
@@ -179,7 +195,7 @@ const MarkdownMessageRendererComponent: FC<MarkdownMessageRendererProps> = ({
           span: MentionAwareSpan,
         }}
       >
-        {content}
+        {markdownPiiTokens(content)}
       </Markdown>
     ),
     [content, markdownComponents],

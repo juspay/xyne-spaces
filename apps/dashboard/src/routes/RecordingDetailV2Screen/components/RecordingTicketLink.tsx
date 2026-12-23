@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { useMemo, useState, type ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { X } from 'lucide-react';
@@ -83,8 +84,8 @@ export function RecordingTicketLink({
       (searchResults ?? []).map(ticket => ({
         value: ticket.id,
         // xyneId leads: it's what the chip shows and what people paste into chat.
-        label: ticket.xyneId || ticket.title || 'Untitled ticket',
-        subtitle: ticket.xyneId ? ticket.title : null,
+        label: ticket.xyneId || stripDlpTokens(ticket.title ?? '') || 'Untitled ticket',
+        subtitle: ticket.xyneId ? stripDlpTokens(ticket.title ?? '') : null,
         icon: <TicketToken className='size-3.5 text-muted-foreground' aria-hidden='true' />,
         disabled: isUpdating,
       })),
@@ -111,7 +112,7 @@ export function RecordingTicketLink({
 
     onChange(ticketId, {
       id: ticket.id,
-      label: ticket.xyneId || ticket.title || 'Untitled ticket',
+      label: ticket.xyneId || stripDlpTokens(ticket.title ?? '') || 'Untitled ticket',
     });
     setIsOpen(false);
     setSearch('');
@@ -151,12 +152,14 @@ export function RecordingTicketLink({
     // chip that flips from "Private ticket" to a name.
     if (!linkedTicket) return null;
 
-    const label = linkedTicket.xyneId || linkedTicket.title || 'Untitled ticket';
+    // Plain strings (chip label, tooltip): a hidden value shows as its placeholder.
+    const linkedTitle = stripDlpTokens(linkedTicket.title ?? '');
+    const label = linkedTicket.xyneId || linkedTitle || 'Untitled ticket';
 
     return (
       <span className={CHIP_CLASS_NAME}>
         <TicketToken className='size-3.5 shrink-0 text-muted-foreground' aria-hidden='true' />
-        <Tooltip content={linkedTicket.title || label} side='top'>
+        <Tooltip content={linkedTitle || label} side='top'>
           {/* A ticket with no channel thread has nowhere to open — still worth
               naming, just not as a link. */}
           {ticketHref ? (
