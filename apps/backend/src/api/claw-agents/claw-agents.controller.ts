@@ -4,8 +4,7 @@ import { logger } from '@/utils/logger';
 import { agentBotDirectoryUser, agentBotFindUsers, agentBotGroupsByAlias, findAgentBotInstall } from '@/bypassAcl/workspace/claw';
 import { BindBody, bindClawUser, mintPasskeyVouch, VouchBody } from '@/claw/passkeyVouch';
 import { ClawAgentError, mintAgentAppToken } from '@/claw/agentApps';
-import { BOT_NOTE_HEADER, readBotNote } from '@/claw/botNote';
-import { config } from '@/config/env';
+import { BOT_NOTE_HEADER, personBotNote, readBotNote } from '@/claw/botNote';
 
 /**
  * /api/claw-agents (claw/routes.ts before): Claw agents, which are Spaces apps with an AGENT bot
@@ -16,9 +15,9 @@ import { config } from '@/config/env';
  *   GET  /service/users/:id?appId=&workspaceId=&botUserId=      one user of that workspace (minimal fields)
  *   GET  /service/users?appId=&workspaceId=&botUserId=&name= | email= | handle=   mention lookup (≤ 2 active users)
  *   GET  /service/groups?appId=&workspaceId=&botUserId=&alias=  mention lookup (≤ 2 active groups)
- * The install comes from the bot note in `x-claw-bot-note` (claw/botNote.ts) when there is one; those ids
- * are used only until CLAW_BOT_NOTES_REQUIRED is on. Spaces checks it and reads for that bot (bypassAcl/workspace/claw.ts), so the
- * answer covers only that workspace.
+ * A bot note in `x-claw-bot-note` (claw/botNote.ts) says which workspace claw-auth may act in: the ids
+ * must name an agent there, and without a note the answer is 403. Spaces checks the install and reads for
+ * that bot (bypassAcl/workspace/claw.ts), so the answer covers only that workspace.
  *
  * Agents call the app API itself, /api/apps, with their 10-minute app token (authenticateApp
  * accepts it), through the ingress transit proxy.
@@ -28,6 +27,7 @@ import { config } from '@/config/env';
  *
  * claw-auth for a user (`claw-session` login: its assertion and that user's Claw session token):
  *   POST /claw-user-binding                          bind the user's Claw user id to them { clawUserId }
+ *   POST /bot-note                                   a one-day bot note for the user's workspace
  *
  * Adding an agent to a workspace uses the normal app routes (/api/app-management create,
  * permissions, install, upload-picture): installApp makes the bot AGENT when claw-auth says the
@@ -57,23 +57,19 @@ const str = (value: unknown): string => (typeof value === 'string' ? value.trim(
 type InstallNames = { appId?: unknown; workspaceId?: unknown; botUserId?: unknown };
 
 /**
- * The agent install claw-auth acts for: the bot note's (`x-claw-bot-note` header), or, until notes
- * are required, the one it names (`appId`, `workspaceId`, `botUserId`, all required). Ids sent with
- * a note must be the note's: claw-auth keeps the token under the install it named.
+ * The agent install claw-auth names (`appId`, `workspaceId`, `botUserId`), when its bot note or job
+ * ticket (`x-claw-bot-note` header) is for that workspace.
  */
-function installClaim(headers: Record<string, unknown>, names: InstallNames): { appId: string; workspaceId: string; botUserId: string } {
-  const [appId, workspaceId, botUserId] = [str(names.appId), str(names.workspaceId), str(names.botUserId)];
-  const named = readBotNote(headers[BOT_NOTE_HEADER]);
+async function installClaim(headers: Record<string, unknown>, names: InstallNames): Promise<{ appId: string; workspaceId: string; botUserId: string }> {
+  const claim = { appId: str(names.appId), workspaceId: str(names.workspaceId), botUserId: str(names.botUserId) };
+  if (!claim.appId || !claim.workspaceId || !claim.botUserId) throw new ClawAgentError('appId, workspaceId and botUserId are required', 400);
+  const note = readBotNote(headers[BOT_NOTE_HEADER]);
   // 403s, not 404s: claw-auth takes a 404 as the agent being removed.
-  if (named) {
-    const differs = (appId && appId !== named.appId) || (workspaceId && workspaceId !== named.workspaceId) || (botUserId && botUserId !== named.botUserId);
-    if (differs) throw new ClawAgentError('the bot note is for another agent', 403);
-    return named;
-  }
-  if (config.xyneClaw.botNotesRequired) throw new ClawAgentError('a valid bot note is required', 403);
-  if (!appId || !workspaceId || !botUserId) throw new ClawAgentError('appId, workspaceId and botUserId are required', 400);
-  logger.info('[ClawAgents] asked for without a valid bot note', { appId, workspaceId });
-  return { appId, workspaceId, botUserId };
+  if (note && note.workspaceId !== claim.workspaceId) throw new ClawAgentError('the bot note is for another workspace', 403);
+  // A job's ticket: only while the person who approved the job is active in that workspace.
+  if (note && (!note.orgMemberId || found(await agentBotFindUsers(claim, { orgMemberId: note.orgMemberId })).length)) return claim;
+  logger.warn('[ClawAgents] asked for without a valid bot note', { appId: claim.appId, workspaceId: claim.workspaceId });
+  throw new ClawAgentError('a valid bot note is required', 403);
 }
 
 /** A directory read's value; 404 when the named bot isn't the agent's live install there. */
@@ -87,7 +83,7 @@ function found<T>(out: { value: T } | null): T {
 /** POST /api/claw-agents/service/app-token: a 10-minute app token for the agent's install. */
 export const clawAgentAppToken = controller(api.clawAgents.appToken, async ({ body, headers }) =>
   answering(async () => {
-    const install = await findAgentBotInstall(installClaim(headers, (body ?? {}) as InstallNames));
+    const install = await findAgentBotInstall(await installClaim(headers, (body ?? {}) as InstallNames));
     if (!install) throw new ClawAgentError('agent not active in this workspace', 404);
     const issued = mintAgentAppToken(install);
     if (!issued) throw new ClawAgentError('Spaces signing key not configured', 503);
@@ -106,7 +102,7 @@ export const clawAgentDirectoryUsers = controller(api.clawAgents.users, async ({
   answering(async () => {
     const [name, email, handle] = [str(query.name), str(query.email), str(query.handle)];
     if ([name, email, handle].filter(Boolean).length !== 1) throw new ClawAgentError('give exactly one of name, email, handle', 400);
-    const users = found(await agentBotFindUsers(installClaim(headers, query), name ? { name } : email ? { email } : { handle }));
+    const users = found(await agentBotFindUsers(await installClaim(headers, query), name ? { name } : email ? { email } : { handle }));
     return { success: true as const, users };
   }),
 );
@@ -114,7 +110,7 @@ export const clawAgentDirectoryUsers = controller(api.clawAgents.users, async ({
 /** GET /api/claw-agents/service/users/:id: one user of the agent's workspace. */
 export const clawAgentDirectoryUser = controller(api.clawAgents.user, async ({ params, query, headers }) =>
   answering(async () => {
-    const user = found(await agentBotDirectoryUser(installClaim(headers, query), params.id));
+    const user = found(await agentBotDirectoryUser(await installClaim(headers, query), params.id));
     if (!user) throw new ClawAgentError('user not found', 404);
     return { success: true as const, user };
   }),
@@ -125,7 +121,7 @@ export const clawAgentDirectoryGroups = controller(api.clawAgents.groups, async 
   answering(async () => {
     const alias = str(query.alias);
     if (!alias) throw new ClawAgentError('alias is required', 400);
-    return { success: true as const, groups: found(await agentBotGroupsByAlias(installClaim(headers, query), alias)) };
+    return { success: true as const, groups: found(await agentBotGroupsByAlias(await installClaim(headers, query), alias)) };
   }),
 );
 
@@ -163,5 +159,18 @@ export const clawAgentUserBinding = controller(api.clawAgents.clawUserBinding, a
       throw refuse(out.status, out.error);
     }
     return { success: true as const };
+  }),
+);
+
+/**
+ * POST /api/claw-agents/bot-note: the user's bot note (claw/botNote.ts) for their workspace, for a
+ * day. claw-auth calls it for the user its Claw session token names.
+ */
+export const clawAgentPersonBotNote = controller(api.clawAgents.botNote, async ({ user }) =>
+  answering(async () => {
+    if (!user!.workspaceId) throw new ClawAgentError('no workspace', 400);
+    const note = personBotNote({ id: user!.id, workspaceId: user!.workspaceId });
+    if (!note) throw new ClawAgentError('Spaces signing key not configured', 503);
+    return { success: true as const, note };
   }),
 );

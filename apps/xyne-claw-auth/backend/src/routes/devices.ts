@@ -46,7 +46,7 @@
  *                             are only the request queue (lib/llm-endpoints.ts).
  *   POST /devices/revoke    { target | passkeyId, challenge, assertion } | { spacesRevoke }: with the
  *                             user's passkey, or everything on Spaces' signed word
- *   POST /devices/delegate  { delegation: { agent, job, task, context?, label?, until }, challenge,
+ *   POST /devices/delegate  { delegation: { agent, job, task, context?, workspace?, label?, until }, challenge,
  *                             assertion } → { delegationId }: one scheduled job
  *   POST /devices/delegate-connection         { delegation: { server, feature, until }, challenge,
  *        assertion }: a standing grant on one connection for one feature ("whatsapp" | "gmail-inbox"
