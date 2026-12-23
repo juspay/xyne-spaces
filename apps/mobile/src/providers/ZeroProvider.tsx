@@ -9,6 +9,7 @@ import { stateMachineActor } from '@xyne/shared/machines';
 import { ZERO_SERVER_URL } from '@/src/config';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { ProtectedStartupScreen } from '@/src/components/startup/ProtectedStartupScreen';
+import { TransitKeyVerificationScreen } from '@/src/components/startup/TransitKeyVerificationScreen';
 import { TransitKeyModuleMissingError } from '@/src/services/encryption/transitKeyStores';
 import { mutators } from '../zero/mutators';
 import { initializeMtlsTransport } from '../utils/mtlsTransport';
@@ -73,6 +74,7 @@ const ZeroProvider: React.FC<ZeroProviderProps> = ({ children }): ReactElement |
   const {
     isReady: encryptionReady,
     error: encryptionError,
+    verification: encryptionVerification,
     reset: resetEncryption,
   } = useEncryptionBootstrap();
   const refreshCount = useSelector(stateMachineActor, state => state.context.zeroRefreshCounter);
@@ -332,6 +334,9 @@ const ZeroProvider: React.FC<ZeroProviderProps> = ({ children }): ReactElement |
         />
       );
     }
+
+    // So does a device key waiting for the emailed code.
+    if (user && encryptionVerification) return <TransitKeyVerificationScreen />;
 
     return null;
   }
