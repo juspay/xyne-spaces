@@ -4,6 +4,7 @@ import { redactSensitiveUrl } from '@/utils/redact';
 
 const mockStore = new Map<string, string>();
 const mockUpsert = jest.fn();
+const mockRedisDown = jest.fn();
 const mockEnqueue = jest.fn();
 
 jest.mock('@/services/redisService', () => ({
@@ -11,8 +12,10 @@ jest.mock('@/services/redisService', () => ({
     set: async (key: string, value: string) => void mockStore.set(key, value),
     // Stands in for the store's compare-and-delete script.
     getClient: () => ({
-      eval: async (_script: string, _keys: number, key: string, value: string) =>
-        mockStore.get(key) === value && mockStore.delete(key) ? 1 : 0,
+      eval: async (_script: string, _keys: number, key: string, value: string) => {
+        mockRedisDown();
+        return mockStore.get(key) === value && mockStore.delete(key) ? 1 : 0;
+      },
     }),
   },
 }));
@@ -45,6 +48,7 @@ async function dispatch(): Promise<string> {
 beforeEach(() => {
   mockStore.clear();
   mockUpsert.mockReset();
+  mockRedisDown.mockReset();
   mockEnqueue.mockReset();
 });
 
@@ -93,6 +97,13 @@ it('answers 500 and takes the result again when it could not be stored', async (
   await expect(handleClawCallback({ ...step, runId }, result)).rejects.toMatchObject({ status: 500 });
   await handleClawCallback({ ...step, runId }, result);
   expect(mockEnqueue).toHaveBeenCalledTimes(1);
+});
+
+it('answers 500 and records nothing when the run cannot be checked', async () => {
+  mockRedisDown.mockImplementationOnce(() => { throw new Error('redis down'); });
+  await expect(handleClawCallback({ ...step, runId: 'unknown' }, result)).rejects.toMatchObject({ status: 500 });
+  expect(mockStore.size).toBe(0);
+  expect(mockUpsert).not.toHaveBeenCalled();
 });
 
 it('keeps the run id out of logged URLs', async () => {

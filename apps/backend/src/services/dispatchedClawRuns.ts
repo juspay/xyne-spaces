@@ -3,8 +3,7 @@ import { redisService } from '@/services/redisService';
 
 /**
  * Claw runs Spaces has dispatched and not yet had a result for. A callback names its target in the
- * URL, and claw-auth's assertion proves only who is calling, so a result is accepted only for a run
- * recorded here at dispatch. Each run has its own record, whose one-time id travels in the callback
+ * URL; its result is accepted only for a run recorded here at dispatch. Each run has its own record, whose one-time id travels in the callback
  * URL: a newer dispatch that claw refuses must not cancel the run already going.
  */
 

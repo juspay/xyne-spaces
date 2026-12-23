@@ -70,11 +70,11 @@ export async function handleClawCallback(
   } catch (err) {
     logger.error(
       `[automations] claw-callback failed execution=${executionId} step=${stepName}:`,
-      err,
+      { error: err },
     );
     if (claimed && runId) {
       await agentRuns.release(runId, executionId, stepName).catch((releaseErr: unknown) =>
-        logger.error(`[automations] claw-callback: run not released execution=${executionId} step=${stepName}:`, releaseErr),
+        logger.error(`[automations] claw-callback: run not released execution=${executionId} step=${stepName}:`, { error: releaseErr }),
       );
     }
     throw new ContractError(500, { success: false, error: 'failed to persist callback' });
