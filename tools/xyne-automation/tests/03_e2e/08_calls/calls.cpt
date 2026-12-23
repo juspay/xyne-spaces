@@ -1,0 +1,72 @@
+# Starting call in current channel
+* waiting for "[data-testid='chat-list-loading']" to disappear
+* waiting for "[data-testid='start-call-button']" to be enabled
+* clicking on "[data-testid='start-call-button']"
+* waiting for "[data-testid='confirm-call-modal']" to appear
+* clicking on "[data-testid='confirm-call-button']"
+* waiting up to "60" seconds for "[data-testid='call-window']" to appear
+
+# Starting call in current DM
+* waiting for "[data-testid='chat-list-loading']" to disappear
+* waiting for "[data-testid='start-call-button']" to be enabled
+* clicking on "[data-testid='start-call-button']"
+* waiting up to "60" seconds for "[data-testid='call-window']" to appear
+
+# Waiting for live call in current conversation
+* waiting for "[data-testid='chat-list-loading']" to disappear
+* waiting up to "60" seconds for "[data-testid='join-button']" to appear
+
+# Joining live call in current conversation
+* Waiting for live call in current conversation
+* clicking on "[data-testid='join-button']"
+* waiting up to "60" seconds for "[data-testid='call-window']" to appear
+
+# Accepting incoming call
+* waiting up to "60" seconds for "[data-testid='incoming-call-modal']" to appear
+* clicking on "[data-track-name='ACCEPT_INCOMING_CALL']"
+* waiting for "[data-testid='incoming-call-modal']" to disappear
+* waiting up to "60" seconds for "[data-testid='call-window']" to appear
+
+# Declining incoming call
+* waiting up to "60" seconds for "[data-testid='incoming-call-modal']" to appear
+* clicking on "[data-track-name='REJECT_INCOMING_CALL']"
+* waiting for "[data-testid='incoming-call-modal']" to disappear
+
+# Leaving call as the only participant
+* clicking on "[data-testid='end-call-button']"
+* clicking on "[data-track-name='END_CALL_CONFIRM_SOLO']" if visible
+* waiting for "[data-testid='call-window']" to disappear
+
+# Ending call for everyone
+* clicking on "[data-testid='end-call-button']"
+* waiting for "[data-testid='end-call-modal']" to appear
+* clicking on "[data-track-name='END_CALL_FOR_EVERYONE']"
+* waiting for "[data-testid='call-window']" to disappear
+
+# Verifying participant count is <count>
+* waiting for text <count> to appear in "[data-testid='participant-count']"
+
+# Leaving call as a participant
+* clicking on "[data-testid='end-call-button']"
+* waiting for "[data-testid='call-window']" to disappear
+
+# Leaving call as the host without ending it
+* clicking on "[data-testid='end-call-button']"
+* waiting for "[data-testid='end-call-modal']" to appear
+* clicking on "[data-track-name='END_CALL_LEAVE_SELF']"
+* waiting for "[data-testid='call-window']" to disappear
+
+# Opening call participants panel
+* clicking on "[data-testid='add-participant-button']"
+* waiting for "[data-testid='participants-list']" to appear
+
+# Opening host controls
+* Opening call participants panel
+* clicking on "[data-testid='host-controls-button']"
+* waiting for "[data-testid='host-controls-section']" to appear
+
+# Verifying own mic is on
+* waiting for "[data-testid='mic-toggle-button'][aria-pressed='false']" to appear
+
+# Verifying own mic is muted
+* waiting for "[data-testid='mic-toggle-button'][aria-pressed='true']" to appear
