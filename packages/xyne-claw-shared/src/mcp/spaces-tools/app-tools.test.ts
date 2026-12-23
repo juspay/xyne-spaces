@@ -14,6 +14,8 @@ describe("xyne-spaces-app-tools-server", () => {
   it("marks the tools whose handlers require a human session as userOnly", () => {
     const userOnly = spacesTools.filter((t) => t.userOnly).map((t) => t.name).sort();
     expect(userOnly).toEqual([
+      // The workflow tools stay out of the bot's server: /api/workflows-v2/claw refuses an app that is not a Claw agent.
+      ...spacesTools.map((t) => t.name).filter((n) => /^spaces-(workflows-|workflow-(?!stats$)|flow-)/.test(n)),
       ...["agents", "create", "get", "run", "runs", "schema", "submit", "update", "validate", "variables", "versions", "webhook", "webhook-issue"].map(
         (t) => `spaces-automation-${t}`,
       ),
@@ -24,7 +26,7 @@ describe("xyne-spaces-app-tools-server", () => {
       "spaces-update-ticket",
       "spaces-upload-to-kb",
       "user-send-message",
-    ]);
+    ].sort());
   });
 
   it("keeps every appHandler-bearing tool available in app mode", () => {

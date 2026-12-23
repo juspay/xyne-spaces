@@ -78,6 +78,53 @@ import { MAX_BULK_TICKETS } from "../bulk-tickets.js";
 import { esc, queryDirect, transformHit, type DirectSearchResponse } from "../vespa-direct.js";
 import { AREA_NAMES, AREA_ALIASES, describeAreasForPrompt } from "../vespa-search-areas.js";
 import { brainTools } from "./brain-tools.js";
+import {
+  CONVERSATIONAL_FLOW_KIND,
+  addCall,
+  addInputScreen,
+  addOption,
+  addScreen,
+  addVersion,
+  createConversationalFlow,
+  duplicateScreen,
+  emptyScreen,
+  insertScreenAbove,
+  moveCall,
+  moveOption,
+  moveScreen,
+  readConversationalFlow,
+  relabelOption,
+  removeCall,
+  removeOption,
+  removeScreen,
+  removeVersion,
+  renameScreen,
+  retargetOption,
+  scopeRouter,
+  setAbout,
+  setAskAi,
+  setCall,
+  setCallFallback,
+  setConversationInputs,
+  setEndMessage,
+  setEndResult,
+  setOptionCondition,
+  setOptionsFromLookup,
+  setOptionsWritten,
+  setPromptSays,
+  setQuestion,
+  setQuestionPurpose,
+  setQuestionSays,
+  setRouterGuidance,
+  setRouterMode,
+  setRouterService,
+  setScreenType,
+  setTypedRouter,
+  setTypingAllowed,
+  setVersionWhen,
+  setWayBack,
+  type ConversationalFlow,
+} from "@xyne/workflow-sdk/conversational-flow";
 import { serversHost, type SpacesAttachmentIngestResult, type SpacesAttachmentSource } from "./host.js";
 import { SPACES_FACT_MAX_CHARS, type SpacesFacts } from "../protocol.js";
 import { configuredFetch, safeFetch } from "../safe-fetch.js";
@@ -9131,6 +9178,1071 @@ const spacesAutomationAgents: ToolDef = {
   }),
 };
 
+// ── Workflows (/api/workflows-v2), normal and conversational ───────────────────
+//
+// The workflow builder's routes as tools. A Claw run (agent token) goes through their Claw twins:
+// it reaches Spaces as its user only on a `/claw` route (the user door, xyne-spaces-client.ts), and
+// without a door the agent's own token is accepted there. A user's session calls the builder's own.
+// The backend runs the package's own handler as the run's user, so what they may see and do is the
+// workflow authorizer's answer. Deliberately absent, as for automations: activate, deactivate,
+// approve, reject, resume, delete; and for credentials: update, revoke, reading a secret.
+type WfArgs = Record<string, unknown>;
+
+const WF_BASE = "/api/workflows-v2";
+const WF_MAX_JSON = 20_000;
+const WF_MAX_FLOW = 40_000;
+const WF_MAX_SCAN_PAGES = 10;
+const WF_MAX_STEPS = 50;
+
+const wfStr = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+const wfIsObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const wfEnc = encodeURIComponent;
+
+const wfClip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max)}\n… (${text.length - max} more characters cut)` : text);
+const wfJson = (v: unknown, max = WF_MAX_JSON): string => wfClip(JSON.stringify(v, null, 2) ?? "null", max);
+
+// Times are read and shown in one zone: the people these tools answer work in IST.
+const WF_DEFAULT_TZ = "Asia/Kolkata";
+const wfTzProp = { type: "string", description: `IANA time zone that times are shown in and that a date or time without an offset is read in. Default ${WF_DEFAULT_TZ} (IST).` };
+
+/** A zone's offset from UTC at an instant, in ms. Throws on a zone Intl does not know. */
+function wfTzOffset(ms: number, tz: string): number {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(ms);
+  const n = (type: string): number => Number(parts.find((x) => x.type === type)?.value);
+  return Date.UTC(n("year"), n("month") - 1, n("day"), n("hour"), n("minute"), n("second")) - Math.floor(ms / 1000) * 1000;
+}
+
+function wfTz(args: WfArgs): string {
+  const tz = wfStr(args["timeZone"]) || WF_DEFAULT_TZ;
+  try {
+    wfTzOffset(0, tz);
+  } catch {
+    throw new Error(`timeZone "${tz}" is not an IANA time zone (e.g. Asia/Kolkata, UTC, Europe/London).`);
+  }
+  return tz;
+}
+
+/** A timestamp as that zone's wall clock with its offset, e.g. 2026-12-14T15:30:00+05:30; text that is not a time comes back as it is. */
+function wfAt(time: string | number | null | undefined, tz: string): string {
+  const ms = typeof time === "number" ? time : Date.parse(time ?? "");
+  if (Number.isNaN(ms)) return String(time ?? "-");
+  const off = wfTzOffset(ms, tz);
+  const mins = Math.abs(off) / 60_000;
+  return `${new Date(ms + off).toISOString().slice(0, 19)}${off < 0 ? "-" : "+"}${String(Math.floor(mins / 60)).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}`;
+}
+
+/** A parsed JSON-text column (`config`, `metadata`, a step's `data`); the text itself when it is not JSON. */
+function wfParsed(text: unknown): unknown {
+  if (typeof text !== "string") return text ?? null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+async function wfCall(path: string, body?: unknown, method?: string): Promise<unknown> {
+  const init = body === undefined && !method ? undefined : { method: method ?? "POST", ...(body === undefined ? {} : { body: JSON.stringify(body) }) };
+  return spacesFetch(`${WF_BASE}${callEnv("XYNE_SPACES_AGENT_TOKEN") ? "/claw" : ""}${path}`, init);
+}
+
+const wfNameOf = (metadata: unknown): string => {
+  const m = wfParsed(metadata);
+  return wfIsObj(m) && typeof m["name"] === "string" ? m["name"] : "(unnamed)";
+};
+
+interface WorkflowRow {
+  id: string;
+  status: string;
+  config: string | null;
+  metadata: string | null;
+  eventType: string;
+  summary: string | null;
+  folderId: string;
+  stepCount?: number;
+  updatedAt?: string;
+  permittedActions?: string[];
+}
+
+const wfRow = (w: WorkflowRow, tz: string): string =>
+  `- ${w.id} — ${wfNameOf(w.metadata)} [${w.status}] trigger=${w.eventType} folder=${w.folderId}` +
+  `${w.stepCount !== undefined ? ` steps=${w.stepCount}` : ""}${w.updatedAt ? ` updated=${wfAt(w.updatedAt, tz)}` : ""}`;
+
+const wfIdProp = { type: "string", description: "Workflow id (from spaces-workflows-list)." };
+const wfConfigProp = {
+  type: "object",
+  description: "The workflow definition: { trigger: { type, config }, steps: [{ id, type, config, ... }] }. Types and field names MUST come from spaces-workflow-schema.",
+};
+
+// The SDK's config type is its own; the tools pass the stored JSON through it unchanged.
+type FlowConfig = Parameters<typeof readConversationalFlow>[0];
+
+function flowDest(d: { kind: string; screen?: string; from?: string }): string {
+  return d.kind === "screen" ? `→ ${d.screen}` : d.kind === "end" ? "→ end" : d.kind === "dynamic" ? `→ per ${d.from}` : "→ (nowhere)";
+}
+
+// ponytail: a query value is hidden by length alone (templates and short values show); a short secret would still show.
+const flowUrl = (url: string): string =>
+  url.replace(/([?&][^=&#]+=)([^&#]*)/g, (_m, name: string, value: string) => `${name}${value.length > 12 && !value.includes("{{") ? "…" : value}`);
+
+const flowWhen = (when: unknown): string => (when ? ` when ${JSON.stringify(when)}` : "");
+const flowOptions = (options: ConversationalFlow["screens"][number]["prompts"][number]["options"]): string[] =>
+  options.map((o, i) => `  ${i}. ${o.label} ${flowDest(o.to)}${o.back ? " (way back)" : ""}${flowWhen(o.when)}`);
+
+/**
+ * One screen as the builder shows it, with everything an edit needs: ids, wording, each option's
+ * index, destination and condition. A lookup shows what its request holds by name only, never a
+ * header's value or a long query value.
+ */
+function flowScreen(s: ConversationalFlow["screens"][number]): string {
+  const out = [`## ${s.id} — ${s.title} [${s.kind}]${s.parent ? ` in ${s.parent}` : ""}${s.about ? `\nabout: ${s.about}` : ""}`];
+  for (const c of s.calls) {
+    const { method: _m, url: _u, credentialName: _c, headers, ...rest } = c.request;
+    out.push(
+      `call ${c.id} (${c.scope}): ${c.title} ${c.method} ${flowUrl(c.url)}${c.credentialName ? ` · credential ${c.credentialName}` : ""}${c.onFail ? ` · on fail → ${c.onFail}` : ""}` +
+        `${wfIsObj(headers) ? ` · headers ${Object.keys(headers).join(", ")}` : ""}${Object.keys(rest).length ? ` · also sets ${Object.keys(rest).join(", ")}` : ""}` +
+        `${c.fields.length ? `\n  gives: ${c.fields.map((f) => f.path).join(", ")}` : ""}`,
+    );
+  }
+  for (const q of s.questions) {
+    out.push(`asks ${q.id}: ${q.says.join(" / ")}${q.purpose ? ` · purpose: ${q.purpose}` : ""}`);
+    for (const f of q.asks) out.push(`  - ${f.name} (${f.kind}${f.required ? ", required" : ""}${f.multiple ? ", multiple" : ""}): ${f.label}${f.choices.length ? ` [${f.choices.join(", ")}]` : ""}`);
+    out.push(...flowOptions(q.options));
+  }
+  for (const p of s.prompts) {
+    out.push(`prompt ${p.id}${p.when ? ` (version${flowWhen(p.when)})` : ""}: ${p.says.join(" / ")}${p.optionsFrom ? ` · options from call ${p.optionsFrom}` : ""}${p.freeText ? ` · typing ${flowDest(p.freeText)}` : ""}`);
+    out.push(...flowOptions(p.options));
+  }
+  if (s.router) {
+    const r = s.router;
+    out.push(`router ${r.stepId}: ${r.mode}${r.agent ? ` ${r.agent}` : ""}${r.model ? ` ${r.model}` : ""}${r.credentialName ? ` · credential ${r.credentialName}` : ""}${r.minConfidence === undefined ? "" : ` · minConfidence ${r.minConfidence}`}${r.guidance ? ` · ${r.guidance}` : ""} · may choose ${r.candidates.join(", ")}`);
+  }
+  if (s.askAi) out.push(`ask-ai ${s.askAi.stepId}: agent ${s.askAi.agent ?? "-"} · task: ${s.askAi.task}${s.askAi.intro ? ` · intro: ${s.askAi.intro}` : ""}`, ...flowOptions(s.askAi.exits));
+  // An end screen's wording and result, one line a version (versionId is what end.message and end.result take).
+  for (const v of s.kind === "end" ? s.versions : []) out.push(`ends (versionId ${v.promptId}${flowWhen(v.when)}): ${v.endMessage ?? ""}${v.endValue ? ` ${JSON.stringify(v.endValue)}` : ""}`);
+  return out.join("\n");
+}
+
+/**
+ * The flow sized for a reader. A stored flow runs to megabytes, so: the screens named in `only`,
+ * else every screen when that fits, else one line a screen to pick from.
+ */
+function flowDescribe(flow: ConversationalFlow, only?: string[]): string {
+  const picked = flow.screens.filter((s) => only?.includes(s.id));
+  const head = `root: ${flow.rootScreen} · ${flow.screens.length} screen(s)${flow.inputs.length ? ` · inputs: ${flow.inputs.map((f) => `${f.path}${f.type ? ` (${f.type})` : ""}`).join(", ")}` : ""}`;
+  if (picked.length) return `${head}\n\n${wfClip(picked.map(flowScreen).join("\n\n"), WF_MAX_FLOW)}`;
+  const whole = flow.screens.map(flowScreen).join("\n\n");
+  if (whole.length <= WF_MAX_FLOW) return `${head}\n\n${whole}`;
+  return `${head}, too many to show in full: read the ones you need with spaces-workflow-get screenIds.\n${flow.screens.map((s) => `- ${s.id} — ${s.title} [${s.kind}]${s.parent ? ` in ${s.parent}` : ""}`).join("\n")}`;
+}
+
+interface FlowTurn {
+  conversationId: string;
+  turnId: string | null;
+  status: string;
+  screen?: { id: string; path: string[] };
+  messages?: Array<{ text: string; source: string }>;
+  reply?: { options: Array<{ id: string; label: string; kind: string }>; text: { allowed: boolean; label?: string }; fields?: unknown[]; purpose?: string };
+  events?: unknown[];
+  outcome?: unknown;
+  error?: { code: string; message: string };
+  retryAfterMs?: number;
+}
+
+/** One turn of a conversation: what the flow said, how to answer it, and what happened since the last answer. */
+function flowTurn(t: FlowTurn): string {
+  const out = [`conversation ${t.conversationId} [${t.status}]${t.turnId ? ` turnId=${t.turnId}` : ""}${t.screen ? ` · screen ${t.screen.id} (${t.screen.path.join(" › ")})` : ""}`];
+  if (t.error) out.push(`ERROR ${t.error.code}: ${t.error.message}`);
+  if (t.retryAfterMs) out.push(`still working: ask again with this conversationId in ${t.retryAfterMs} ms`);
+  for (const e of t.events ?? []) out.push(`event: ${wfClip(JSON.stringify(e), 500)}`);
+  for (const m of t.messages ?? []) out.push(`says (${m.source}): ${m.text}`);
+  if (t.reply) {
+    for (const o of t.reply.options) out.push(`  choice ${o.id} — ${o.label}${o.kind === "next" ? "" : ` (${o.kind})`}`);
+    if (t.reply.text.allowed) out.push(`  text allowed${t.reply.text.label ? `: ${t.reply.text.label}` : ""}`);
+    if (t.reply.fields?.length) out.push(`  values wanted${t.reply.purpose ? ` (${t.reply.purpose})` : ""}: ${wfJson(t.reply.fields, 4000)}`);
+  }
+  if (t.outcome) out.push(`outcome: ${wfJson(t.outcome, 4000)}`);
+  return wfClip(out.join("\n"), WF_MAX_FLOW);
+}
+
+const flowOf = (config: unknown): ConversationalFlow | null => (wfIsObj(config) ? (readConversationalFlow(config as unknown as FlowConfig) ?? null) : null);
+
+// ── Find and read ─────────────────────────────────────────────────────────────
+
+const spacesWorkflowsList: ToolDef = {
+  name: "spaces-workflows-list",
+  description:
+    "List the workflows the user can see, normal and conversational (name, id, status, trigger type, folder, step count), newest first. " +
+    "Start here to turn a name into an id; every other spaces-workflow-* tool takes an id. " +
+    "Filter by `folderId`, `nameContains` (case-insensitive) and/or `status`.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      folderId: { type: "string", description: "Only this folder (from spaces-workflow-folders)." },
+      nameContains: { type: "string", description: "Keep workflows whose name contains this text." },
+      status: { type: "string", description: "Keep workflows in this status, e.g. ACTIVE, DRAFT, DISABLED, PENDING_APPROVAL." },
+      timeZone: wfTzProp,
+      limit: { type: "number", minimum: 1, maximum: 200, default: 25, description: "Page size (default 25)." },
+      cursor: { type: "string", description: "nextCursor from a previous call." },
+    },
+  },
+  handler: withToolErrors("Workflows list error", async (args) => {
+    const tz = wfTz(args);
+    const q = new URLSearchParams({ view: "summary", limit: String(Math.min(Math.max(Number(args["limit"] ?? 25) || 25, 1), 200)) });
+    if (wfStr(args["folderId"])) q.set("folderId", wfStr(args["folderId"]));
+    const needle = wfStr(args["nameContains"]).toLowerCase();
+    const status = wfStr(args["status"]).toUpperCase();
+    let cursor = wfStr(args["cursor"]);
+    const rows: WorkflowRow[] = [];
+    // A name or status filter scans on until it has a page of matches (at most WF_MAX_SCAN_PAGES pages).
+    for (let page = 0; page < (needle || status ? WF_MAX_SCAN_PAGES : 1); page++) {
+      if (cursor) q.set("cursor", cursor);
+      const res = (await wfCall(`/workflows?${q}`)) as { workflows?: WorkflowRow[]; nextCursor?: string };
+      rows.push(...(res.workflows ?? []).filter((w) => (!needle || wfNameOf(w.metadata).toLowerCase().includes(needle)) && (!status || w.status === status)));
+      cursor = res.nextCursor ?? "";
+      if (!cursor || rows.length >= 50) break;
+    }
+    if (rows.length === 0) return ok(cursor ? `No match in the pages scanned. Keep going: nextCursor=${cursor}` : "No workflows found.");
+    return ok(`${rows.length} workflow(s):\n${rows.map((w) => wfRow(w, tz)).join("\n")}${cursor ? `\n\nnextCursor=${cursor}` : ""}`);
+  }),
+};
+
+const spacesWorkflowGet: ToolDef = {
+  name: "spaces-workflow-get",
+  description:
+    "Read one workflow in full: name, status, folder, what the caller may do with it (permittedActions), and its definition. " +
+    "A normal workflow shows its whole config; a conversational flow shows its screens (wording, options and where each goes, questions, lookups, router, endings) " +
+    "with the ids spaces-flow-edit needs; a flow too large to show whole comes back as one line a screen, and `screenIds` reads the ones you name. A WEBHOOK_V2 trigger also shows the path a sender posts to. Call before editing or explaining one.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      workflowId: wfIdProp,
+      screenIds: { type: "array", items: { type: "string" }, description: "For a conversational flow: show only these screens, in full." },
+      raw: { type: "boolean", description: "For a conversational flow: show the stored config instead of the screens (clipped; it is rarely what you want)." },
+    },
+    required: ["workflowId"],
+  },
+  handler: withToolErrors("Workflow get error", async (args) => {
+    const id = wfStr(args["workflowId"]);
+    if (!id) return err("workflowId is required");
+    const w = (await wfCall(`/workflows/${wfEnc(id)}`)) as WorkflowRow;
+    const config = wfParsed(w.config);
+    const flow = flowOf(config);
+    const only = Array.isArray(args["screenIds"]) ? args["screenIds"].map(wfStr) : undefined;
+    const webhook = wfIsObj(config) && wfIsObj(config["trigger"]) && config["trigger"]["type"] === "WEBHOOK_V2";
+    return ok(
+      `${wfNameOf(w.metadata)} (${w.id}) [${w.status}] trigger=${w.eventType} folder=${w.folderId}\n` +
+        `permittedActions: ${(w.permittedActions ?? []).join(", ") || "none"}\n` +
+        `${webhook ? `webhook: POST ${WF_BASE}/webhooks/${id} (on the Spaces backend host; no login — the trigger verifies the sender)\n` : ""}` +
+        `${w.summary ? `summary: ${w.summary}\n` : ""}metadata: ${wfJson(wfParsed(w.metadata), 2000)}\n\n` +
+        (flow && args["raw"] !== true ? `conversational flow:\n${flowDescribe(flow, only)}` : `config:\n${wfJson(config, flow ? WF_MAX_FLOW : Infinity)}`),
+    );
+  }),
+};
+
+const WF_SCHEMA_KINDS = ["triggers", "steps", "operators", "credentials", "options", "variables", "validate"];
+
+const spacesWorkflowSchema: ToolDef = {
+  name: "spaces-workflow-schema",
+  description:
+    "Discover what a workflow CAN use. Call BEFORE drafting a config so you use real types, field names and values. By `kind`: " +
+    "'triggers' | 'steps' list every type (all connectors); add `type` for one's full config/output JSON schema · " +
+    "'operators' the condition operators · " +
+    "'credentials' the saved credentials the caller may use (reference one by name; never a secret) and the credential types with the value keys spaces-workflow-credential-create needs; `type` filters by connector · " +
+    "'options'{type,field,of?,config?,search?,workflowId|folderId} the choices for one config field, as the builder's dropdown loads them (channels, boards, agents, …) · " +
+    "'variables'{config,atStepId} the {{variables}} in scope at one step, with their paths: use them verbatim · " +
+    "'validate'{config,workflowId?} dry-run a whole config before spaces-workflow-save: every problem with its path and code, nothing saved.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      kind: { type: "string", enum: WF_SCHEMA_KINDS },
+      type: { type: "string", description: "A trigger or step type. For kind=credentials: a connector id or name." },
+      of: { type: "string", enum: ["steps", "triggers"], description: "kind=options: whether `type` is a step (default) or a trigger." },
+      field: { type: "string", description: "kind=options: the config field whose choices you want." },
+      search: { type: "string", description: "kind=options: narrow the choices." },
+      cursor: { type: "string", description: "kind=options: nextCursor from a previous call." },
+      config: { type: "object", description: "kind=variables / validate: the whole workflow config. kind=options: that step's or trigger's config so far." },
+      atStepId: { type: "string", description: "kind=variables: id of the step whose scope you want." },
+      workflowId: { type: "string", description: "kind=options / validate: the workflow being edited, so credentials and channels resolve as it." },
+      folderId: { type: "string", description: "kind=options: the folder a new workflow will be in, when there is no workflowId." },
+    },
+    required: ["kind"],
+  },
+  handler: withToolErrors("Workflow schema error", async (args) => {
+    const kind = wfStr(args["kind"]);
+    if (!WF_SCHEMA_KINDS.includes(kind)) return err(`kind must be one of: ${WF_SCHEMA_KINDS.join(", ")}`);
+    const type = wfStr(args["type"]);
+    if (kind === "operators") return ok(`## Condition operators\n${wfJson(await wfCall("/schema/operators"))}`);
+    if (kind === "validate") {
+      if (!wfIsObj(args["config"])) return err("kind=validate needs config (the whole workflow config)");
+      const q = wfStr(args["workflowId"]) ? `?workflowId=${wfEnc(wfStr(args["workflowId"]))}` : "";
+      const res = (await wfCall(`/workflows/validate${q}`, args["config"])) as { valid?: boolean; issues?: unknown[] };
+      return ok(res.valid ? "Config is VALID." : `Config is INVALID.\n${wfJson(res.issues ?? [])}`);
+    }
+    if (kind === "variables") {
+      if (!wfIsObj(args["config"]) || !wfStr(args["atStepId"])) return err("kind=variables needs config (the whole workflow config) and atStepId");
+      const res = (await wfCall("/schema/available-context", { config: args["config"], atStepId: wfStr(args["atStepId"]) })) as { context?: unknown };
+      return ok(`Variables in scope at "${wfStr(args["atStepId"])}":\n${wfJson(res.context ?? null)}`);
+    }
+    if (kind === "options") {
+      if (!type || !wfStr(args["field"])) return err("kind=options needs type and field");
+      const body: Record<string, unknown> = { field: wfStr(args["field"]) };
+      if (wfIsObj(args["config"])) body["config"] = args["config"];
+      for (const k of ["search", "cursor", "workflowId", "folderId"]) if (wfStr(args[k])) body[k] = wfStr(args[k]);
+      return ok(wfJson(await wfCall(`/schema/${args["of"] === "triggers" ? "triggers" : "steps"}/${wfEnc(type)}/options`, body)));
+    }
+    if (kind === "credentials") {
+      const [saved, types] = (await Promise.all([wfCall("/credentials?limit=200"), wfCall("/schema/credentials")])) as [
+        { credentials?: Array<{ summary: { name: string; credType: string; authType: string; status: string } }> },
+        { connectors?: Array<{ connectorId: string; connectorName: string; credentials: Array<{ credType: string; label: string; authType: string; fields: Array<{ key: string }> }> }> },
+      ];
+      const only = type.toLowerCase();
+      const usable = (saved.credentials ?? []).filter((c) => c.summary.status === "ACTIVE").map((c) => `- ${c.summary.name} — ${c.summary.credType} (${c.summary.authType})`);
+      const kinds = (types.connectors ?? [])
+        .filter((c) => !only || c.connectorId.toLowerCase() === only || c.connectorName.toLowerCase() === only)
+        .map((c) => `### ${c.connectorName} (${c.connectorId})\n${c.credentials.map((t) => `- credType "${t.credType}" — ${t.label}, authType ${t.authType}: values { ${t.fields.map((f) => f.key).join(", ")} }`).join("\n")}`);
+      return ok(`## Saved credentials you may use (${usable.length})\n${usable.join("\n") || "(none)"}\n\n## Credential types\n${kinds.join("\n\n") || "(none)"}`);
+    }
+    if (type) return ok(`## ${kind.slice(0, -1)} "${type}"\n${wfJson(await wfCall(`/schema/${kind}/${wfEnc(type)}`))}`);
+    const res = (await wfCall(`/schema/${kind}`)) as Record<string, Array<{ type: string; name: string; description?: string; category?: string; connectorName?: string }>>;
+    const rows = res[kind] ?? [];
+    if (rows.length === 0) return ok(`No ${kind} registered.`);
+    const lines = rows.map((r) => `- ${r.type} — ${r.name}${r.connectorName ? ` [${r.connectorName}]` : ""}${r.category ? ` (${r.category})` : ""}${r.description ? `: ${r.description}` : ""}`);
+    return ok(`${rows.length} ${kind}:\n${lines.join("\n")}\n\n[Call again with type="<one of the above>" for its full schema.]`);
+  }),
+};
+
+const spacesWorkflowFolders: ToolDef = {
+  name: "spaces-workflow-folders",
+  description:
+    "The workflow folders the user can see, with what they may do in each (workflow:create means a workflow can be created there). " +
+    "To create, rename or move a folder, or to move a workflow, use spaces-workflow-save.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      cursor: { type: "string", description: "nextCursor from a previous call." },
+    },
+  },
+  handler: withToolErrors("Workflow folders error", async (args) => {
+    const res = (await wfCall(`/folders${wfStr(args["cursor"]) ? `?cursor=${wfEnc(wfStr(args["cursor"]))}` : ""}`)) as {
+      folders?: Array<{ id: string; name: string; parentId?: string | null; permittedActions?: string[] }>;
+      nextCursor?: string;
+    };
+    const rows = res.folders ?? [];
+    if (rows.length === 0) return ok("No folders visible.");
+    const lines = rows.map((f) => `- ${f.id} — ${f.name}${f.parentId ? ` (in ${f.parentId})` : ""}: ${(f.permittedActions ?? []).join(", ") || "no actions"}`);
+    return ok(`${rows.length} folder(s):\n${lines.join("\n")}${res.nextCursor ? `\n\nnextCursor=${res.nextCursor}` : ""}`);
+  }),
+};
+
+// ── Author ────────────────────────────────────────────────────────────────────
+
+const spacesWorkflowSave: ToolDef = {
+  name: "spaces-workflow-save",
+  description:
+    "Create or edit a workflow of either kind. Without workflowId it CREATES (name + folderId required): pass `config` for a normal workflow, or " +
+    "`conversational` ({ title?, greeting?, router?, agentSlug? }; {} for the defaults) to start a conversational flow from the template — a root menu, a message and an end screen — then shape it with spaces-flow-edit. " +
+    "With workflowId it EDITS: any of name, config (the WHOLE new definition, not a patch), summary, metadata (merged) or folderId (a move). " +
+    "REQUIRED FIRST: spaces-workflow-schema for real types, fields, options and variables, then its kind=validate on the config — skip it and you will invent fields. " +
+    "`folder` instead works on a FOLDER: { name, parentId? } makes one (top level when parentId is omitted), { id, name?, parentId?, topLevel? } renames and/or moves it; folders cannot be deleted. " +
+    "You cannot activate, approve, deactivate or delete: the workflow is left in the status the server gives it, which is returned.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      workflowId: { type: "string", description: "The workflow to edit. Omit to create." },
+      name: { type: "string" },
+      folderId: { type: "string", description: "From spaces-workflow-folders. Required to create; on an edit, moves the workflow." },
+      config: wfConfigProp,
+      conversational: {
+        type: "object",
+        description: "Create only. router is { kind: 'classifier', model?, credentialName?, minConfidence? } or { kind: 'agent', agentSlug? }; agentSlug is the claw agent of the ask-ai screen.",
+      },
+      summary: { type: "string", description: "One-line description." },
+      metadata: { type: "object", description: "Extra metadata, e.g. { description, tags }." },
+      folder: { type: "object", description: "Create or change a folder instead of a workflow: { id?, name?, parentId?, topLevel? }." },
+    },
+  },
+  handler: withToolErrors("Workflow save error", async (args) => {
+    if (wfIsObj(args["folder"])) {
+      const f = args["folder"];
+      const [folderId, name] = [wfStr(f["id"]), wfStr(f["name"])];
+      const parent = f["topLevel"] === true ? { parentId: null } : wfStr(f["parentId"]) ? { parentId: wfStr(f["parentId"]) } : {};
+      if (!folderId) {
+        if (!name) return err("folder.name is required to create a folder");
+        const made = (await wfCall("/folders", { name, ...parent })) as { id: string; name: string };
+        return withFacts(ok(`Created folder ${made.id} "${made.name}".`), { id: made.id, kind: "workflow-folder" });
+      }
+      if (!name && !("parentId" in parent)) return err("Nothing to change: pass folder.name, folder.parentId or folder.topLevel.");
+      await wfCall(`/folders/${wfEnc(folderId)}`, { ...(name ? { name } : {}), ...parent }, "PUT");
+      return withFacts(ok(`Updated folder ${folderId}.`), { id: folderId, kind: "workflow-folder" });
+    }
+    const id = wfStr(args["workflowId"]);
+    const config = wfIsObj(args["config"]) ? args["config"] : undefined;
+    const body: Record<string, unknown> = {};
+    for (const k of ["name", "summary", "folderId"]) if (wfStr(args[k])) body[k] = wfStr(args[k]);
+    if (config) body["config"] = config;
+    if (wfIsObj(args["metadata"])) body["metadata"] = args["metadata"];
+    if (id) {
+      if (Object.keys(body).length === 0) return err("Nothing to change: pass at least one of name, config, summary, metadata, folderId.");
+      const w = (await wfCall(`/workflows/${wfEnc(id)}`, body, "PUT")) as WorkflowRow;
+      return withFacts(ok(`Updated workflow ${w.id} "${wfNameOf(w.metadata)}", status ${w.status}.`), { id: w.id, kind: "workflow" });
+    }
+    if (!body["name"] || !body["folderId"]) return err("name and folderId are required to create");
+    const tpl = args["conversational"];
+    if (wfIsObj(tpl)) {
+      const draft = createConversationalFlow(tpl as Parameters<typeof createConversationalFlow>[0]);
+      body["config"] = draft.config;
+      body["metadata"] = { ...(wfIsObj(args["metadata"]) ? args["metadata"] : {}), ...draft.metadata };
+    } else if (!config) return err("config must be an object (or pass conversational for a conversational flow)");
+    const w = (await wfCall("/workflows", body)) as WorkflowRow;
+    const flow = flowOf(wfParsed(w.config));
+    return withFacts(ok(`Created workflow ${w.id} "${String(body["name"])}" with status ${w.status}.${flow ? `\n\n${CONVERSATIONAL_FLOW_KIND}:\n${flowDescribe(flow)}` : ""}`), { id: w.id, kind: "workflow" });
+  }),
+};
+
+// ── Editing a conversational flow: the SDK's own edits, one action each ───────
+
+const flowNeed = (a: WfArgs, ...keys: string[]): void => {
+  for (const k of keys) if (a[k] === undefined || a[k] === null || a[k] === "") throw new Error(`${k} is required for this action.`);
+};
+const flowStr = (a: WfArgs, k: string): string => (flowNeed(a, k), String(a[k]).trim());
+const flowNum = (a: WfArgs, k: string): number => {
+  flowNeed(a, k);
+  if (!Number.isInteger(Number(a[k]))) throw new Error(`${k} must be a whole number.`);
+  return Number(a[k]);
+};
+const flowObj = (a: WfArgs, k: string): Record<string, unknown> => {
+  if (!wfIsObj(a[k])) throw new Error(`${k} must be an object.`);
+  return a[k] as Record<string, unknown>;
+};
+const flowBool = (a: WfArgs, k: string): boolean => {
+  if (typeof a[k] !== "boolean") throw new Error(`${k} must be true or false.`);
+  return a[k];
+};
+/** A list of the SDK's own shapes (its items are for it to judge), or of strings. */
+const flowList = <T>(a: WfArgs, k: string, strings = false): T[] => {
+  if (!Array.isArray(a[k]) || (strings && a[k].some((v) => typeof v !== "string"))) throw new Error(`${k} must be a list${strings ? " of strings" : ""}.`);
+  return a[k] as T[];
+};
+const flowScope = (a: WfArgs): "conversation" | "section" | "screen" | undefined => (a["scope"] ? (flowStr(a, "scope") as "conversation" | "section" | "screen") : undefined);
+
+const FLOW_SCREEN_TYPES = ["menu", "message", "ask-ai", "end", "handoff"];
+
+/** Each returns the new config, with what it made when it made something. */
+const FLOW_EDITS: Record<string, (c: FlowConfig, a: WfArgs) => FlowConfig | { config: FlowConfig; made: string }> = {
+  "screen.add": (c, a) => {
+    const r = addScreen(c, { title: flowStr(a, "title"), parent: flowStr(a, "parent"), ...(a["type"] ? { type: flowStr(a, "type") as never } : {}), ...(a["agentSlug"] ? { agentSlug: flowStr(a, "agentSlug") } : {}) });
+    return { config: r.config, made: `screen ${r.screenId}` };
+  },
+  "screen.duplicate": (c, a) => {
+    const r = duplicateScreen(c, flowStr(a, "screenId"), a["as"] ? { as: flowStr(a, "as") as "sibling" | "child" } : undefined);
+    return { config: r.config, made: `screen ${r.screenId}` };
+  },
+  "screen.insert-above": (c, a) => {
+    const r = insertScreenAbove(c, flowStr(a, "screenId"), { title: flowStr(a, "title") });
+    return { config: r.config, made: `screen ${r.screenId}` };
+  },
+  "screen.rename": (c, a) => renameScreen(c, flowStr(a, "screenId"), flowStr(a, "title")),
+  "screen.move": (c, a) => moveScreen(c, flowStr(a, "screenId"), flowStr(a, "parentId")),
+  "screen.empty": (c, a) => emptyScreen(c, flowStr(a, "screenId"), a["into"] ? { kind: "into", screen: flowStr(a, "into") } : { kind: "delete" }),
+  "screen.remove": (c, a) => removeScreen(c, flowStr(a, "screenId")),
+  "screen.set-type": (c, a) => setScreenType(c, flowStr(a, "screenId"), flowStr(a, "type") as never, a["agentSlug"] ? { agentSlug: flowStr(a, "agentSlug") } : undefined),
+  "screen.set-ask-ai": (c, a) => setAskAi(c, flowStr(a, "screenId"), { ...(a["agent"] ? { agent: flowStr(a, "agent") } : {}), ...(a["task"] ? { task: flowStr(a, "task") } : {}), ...(a["intro"] ? { intro: flowStr(a, "intro") } : {}) }),
+  "screen.set-says": (c, a) => setPromptSays(c, flowStr(a, "promptId"), flowList<string>(a, "says", true)),
+  "screen.set-about": (c, a) => setAbout(c, flowStr(a, "screenId"), flowStr(a, "about")),
+  "screen.set-typing": (c, a) => setTypingAllowed(c, flowStr(a, "screenId"), flowBool(a, "allowed")),
+
+  "option.add": (c, a) => addOption(c, flowStr(a, "promptId"), { label: flowStr(a, "label"), screen: flowStr(a, "screen") }, a["at"] === undefined ? undefined : flowNum(a, "at")),
+  "option.relabel": (c, a) => relabelOption(c, flowStr(a, "promptId"), flowNum(a, "index"), flowStr(a, "label")),
+  "option.retarget": (c, a) => retargetOption(c, flowStr(a, "promptId"), flowNum(a, "index"), flowStr(a, "to")),
+  "option.move": (c, a) => moveOption(c, flowStr(a, "promptId"), flowNum(a, "from"), flowNum(a, "toIndex")),
+  "option.remove": (c, a) => removeOption(c, flowStr(a, "promptId"), flowNum(a, "index")),
+  "option.set-condition": (c, a) => {
+    const [promptId, index] = [flowStr(a, "promptId"), flowNum(a, "index")];
+    const out = setOptionCondition(c, promptId, index, a["when"] == null ? undefined : (flowObj(a, "when") as never));
+    // The SDK drops a condition on some options (seen on a handoff screen's) and says nothing: do not report a save.
+    const now = flowOf(out)?.screens.flatMap((s) => [...s.prompts, ...s.questions]).find((p) => p.id === promptId)?.options[index];
+    if (a["when"] != null && !now?.when) throw new Error("The flow did not keep a condition on this option, so nothing was saved.");
+    return out;
+  },
+  "option.set-way-back": (c, a) => setWayBack(c, flowStr(a, "screenId"), flowBool(a, "on")),
+  "option.from-lookup": (c, a) => setOptionsFromLookup(c, flowStr(a, "promptId"), flowStr(a, "callId"), flowStr(a, "field")),
+  "option.written": (c, a) => setOptionsWritten(c, flowStr(a, "promptId")),
+  "option.add-version": (c, a) => {
+    const r = addVersion(c, flowStr(a, "screenId"), flowObj(a, "when") as never);
+    return { config: r.config, made: `version prompt ${r.promptId}` };
+  },
+  "option.set-version-when": (c, a) => setVersionWhen(c, flowStr(a, "promptId"), flowObj(a, "when") as never),
+  "option.remove-version": (c, a) => removeVersion(c, flowStr(a, "promptId")),
+
+  "question.add-input": (c, a) => {
+    const r = addInputScreen(c, {
+      parent: flowStr(a, "parent"),
+      title: flowStr(a, "title"),
+      ...(Array.isArray(a["asks"]) ? { asks: a["asks"] as never } : {}),
+      ...(a["purpose"] ? { purpose: flowStr(a, "purpose") } : {}),
+      ...(wfIsObj(a["next"]) ? { next: a["next"] as never } : {}),
+    });
+    return { config: r.config, made: `screen ${r.screenId}, next screen ${r.nextId}` };
+  },
+  "question.set": (c, a) => setQuestion(c, flowStr(a, "screenId"), flowList<never>(a, "asks")),
+  "question.set-purpose": (c, a) => setQuestionPurpose(c, flowStr(a, "screenId"), flowStr(a, "purpose")),
+  "question.set-says": (c, a) => setQuestionSays(c, flowStr(a, "screenId"), flowList<string>(a, "says", true)),
+  "question.set-inputs": (c, a) => setConversationInputs(c, flowList<never>(a, "inputs")),
+
+  "router.service": (c, a) => setRouterService(c, { ...(a["model"] ? { model: flowStr(a, "model") } : {}), ...(a["credentialName"] ? { credentialName: flowStr(a, "credentialName") } : {}), ...(a["minConfidence"] !== undefined ? { minConfidence: Number(a["minConfidence"]) } : {}) }),
+  "router.guidance": (c, a) => setRouterGuidance(c, flowStr(a, "screenId"), flowStr(a, "guidance")),
+  "router.mode": (c, a) => setRouterMode(c, flowStr(a, "screenId"), flowObj(a, "wanted") as never),
+  "router.typed": (c, a) => setTypedRouter(c, flowStr(a, "screenId"), flowStr(a, "routerId")),
+  "router.scope": (c, a) => scopeRouter(c, flowStr(a, "sectionId"), flowBool(a, "on")),
+
+  "call.add": (c, a) => {
+    const r = addCall(c, flowStr(a, "screenId"), { title: flowStr(a, "title"), request: flowObj(a, "request") }, flowScope(a));
+    return { config: r.config, made: `call ${r.callId}` };
+  },
+  // A partial edit: what is not sent stays, so a header the read-out names but never shows survives it.
+  "call.set": (c, a) => {
+    const id = flowStr(a, "callId");
+    const old = flowOf(c)?.screens.flatMap((s) => s.calls).find((x) => x.id === id);
+    const req = wfIsObj(a["request"]) ? a["request"] : {};
+    const headers = Object.entries({ ...(wfIsObj(old?.request["headers"]) ? old.request["headers"] : {}), ...(wfIsObj(req["headers"]) ? req["headers"] : {}) }).filter(([, v]) => v !== null);
+    const { headers: _h, ...request } = { ...old?.request, ...req };
+    return setCall(c, id, { title: a["title"] ? flowStr(a, "title") : (old?.title ?? ""), request: { ...request, ...(headers.length ? { headers: Object.fromEntries(headers) } : {}) } });
+  },
+  "call.remove": (c, a) => removeCall(c, flowStr(a, "callId")),
+  "call.move": (c, a) => moveCall(c, flowStr(a, "callId"), flowStr(a, "screenId"), flowScope(a)),
+  "call.fallback": (c, a) => setCallFallback(c, flowStr(a, "callId"), a["to"] ? flowStr(a, "to") : null),
+
+  "end.message": (c, a) => setEndMessage(c, flowStr(a, "screenId"), flowStr(a, "message"), a["versionId"] ? flowStr(a, "versionId") : undefined),
+  "end.result": (c, a) => setEndResult(c, flowStr(a, "screenId"), flowObj(a, "value"), a["versionId"] ? flowStr(a, "versionId") : undefined),
+};
+
+const spacesFlowEdit: ToolDef = {
+  name: "spaces-flow-edit",
+  description:
+    "Make one change to a conversational flow and save it; answers with the screens it changed, as they now are (when the answer is only 'done', read them with spaces-workflow-get). Ids (screenId, promptId, callId) and option indexes (from 0) come from spaces-workflow-get. `action` and its fields:\n" +
+    `SCREENS — screen.add{title,parent,type?,agentSlug?} · screen.duplicate{screenId,as?:'sibling'|'child'} · screen.insert-above{screenId,title} · screen.rename{screenId,title} · screen.move{screenId,parentId} · ` +
+    `screen.empty{screenId,into?} (move its content into another screen, or delete it when \`into\` is omitted) · screen.remove{screenId} · screen.set-type{screenId,type,agentSlug?} · screen.set-ask-ai{screenId,agent?,task?,intro?} · ` +
+    `screen.set-says{promptId,says[]} · screen.set-about{screenId,about} · screen.set-typing{screenId,allowed}. type is one of ${FLOW_SCREEN_TYPES.join(", ")}.\n` +
+    "OPTIONS (a menu's choices and where each links) — option.add{promptId,label,screen,at?} · option.relabel{promptId,index,label} · option.retarget{promptId,index,to} · option.move{promptId,from,toIndex} · option.remove{promptId,index} · " +
+    "option.set-condition{promptId,index,when?} (omit `when` to clear) · option.set-way-back{screenId,on} · option.from-lookup{promptId,callId,field} (options come from a lookup) · option.written{promptId} (back to written options) · " +
+    "option.add-version{screenId,when} / option.set-version-when{promptId,when} / option.remove-version{promptId} (a different wording or menu when a condition holds).\n" +
+    "QUESTIONS — question.add-input{parent,title,asks?,purpose?,next?} (a screen that asks, then goes on) · question.set{screenId,asks} · question.set-purpose{screenId,purpose} · question.set-says{screenId,says[]} · " +
+    "question.set-inputs{inputs} (values the conversation starts with: [{path,type?}]). A question in `asks` is { kind: 'text'|'choice'|'attachment', label, required?, choices?, multiple? }.\n" +
+    "ROUTER (who decides where typed text goes) — router.service{model?,credentialName?,minConfidence?} (the classifier, flow-wide) · router.guidance{screenId,guidance} (screenId: the router screen) · " +
+    "router.mode{screenId,wanted} (wanted = { mode:'classifier', model?, credentialName?, minConfidence? } or { mode:'agent', agentSlug }) · router.typed{screenId,routerId} (send one screen's typing to the router screen routerId) · router.scope{sectionId,on} (give a section its own router).\n" +
+    "LOOKUPS (HTTP calls that fetch data to fill options or wording) — call.add{screenId,title,request,scope?} · call.set{callId,title?,request?} (only what you send changes: a request key or header you leave out stays, a header sent as null is dropped) · call.remove{callId} · call.move{callId,screenId,scope?} · " +
+    "call.fallback{callId,to?} (screen to go to if it fails; omit to clear). `request` is the HTTP step config (method, url, headers, body, credentialName); secrets never go in it.\n" +
+    "ENDINGS — end.message{screenId,message,versionId?} · end.result{screenId,value,versionId?} (the value the conversation ends with).\n" +
+    "Use only a credentialName from spaces-workflow-schema kind=credentials.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      workflowId: wfIdProp,
+      action: { type: "string", enum: Object.keys(FLOW_EDITS) },
+      screenId: { type: "string" },
+      promptId: { type: "string" },
+      callId: { type: "string" },
+      sectionId: { type: "string" },
+      routerId: { type: "string" },
+      versionId: { type: "string" },
+      parent: { type: "string" },
+      parentId: { type: "string" },
+      into: { type: "string" },
+      title: { type: "string" },
+      type: { type: "string", enum: FLOW_SCREEN_TYPES },
+      as: { type: "string", enum: ["sibling", "child"] },
+      agentSlug: { type: "string" },
+      agent: { type: "string" },
+      task: { type: "string" },
+      intro: { type: "string" },
+      says: { type: "array", items: { type: "string" } },
+      about: { type: "string" },
+      allowed: { type: "boolean" },
+      on: { type: "boolean" },
+      label: { type: "string" },
+      screen: { type: "string", description: "option.add: the screen the option links to." },
+      to: { type: "string", description: "option.retarget / call.fallback: the target screen id." },
+      index: { type: "number" },
+      from: { type: "number" },
+      toIndex: { type: "number" },
+      at: { type: "number" },
+      field: { type: "string" },
+      when: { type: "object", description: "A condition, as in the workflow config." },
+      asks: { type: "array", items: { type: "object" } },
+      purpose: { type: "string" },
+      next: { type: "object", description: "{ title, type? } of the screen after the questions." },
+      inputs: { type: "array", items: { type: "object" } },
+      guidance: { type: "string" },
+      wanted: { type: "object" },
+      model: { type: "string" },
+      credentialName: { type: "string" },
+      minConfidence: { type: "number" },
+      request: { type: "object" },
+      scope: { type: "string", enum: ["conversation", "section", "screen"] },
+      message: { type: "string" },
+      value: { type: "object" },
+    },
+    required: ["workflowId", "action"],
+  },
+  handler: withToolErrors("Flow edit error", async (args) => {
+    const id = wfStr(args["workflowId"]);
+    const action = wfStr(args["action"]);
+    if (!id) return err("workflowId is required");
+    if (!Object.keys(FLOW_EDITS).includes(action)) return err(`Unknown action "${action}". See the tool description.`);
+    const w = (await wfCall(`/workflows/${wfEnc(id)}`)) as WorkflowRow;
+    const config = wfParsed(w.config);
+    const before = flowOf(config);
+    if (!before) return err("This workflow is not a conversational flow: edit its config with spaces-workflow-save.");
+    const res = (FLOW_EDITS[action] as (typeof FLOW_EDITS)[string])(config as FlowConfig, args);
+    const saved = (await wfCall(`/workflows/${wfEnc(id)}`, { config: "made" in res ? res.config : res }, "PUT")) as WorkflowRow;
+    const was = new Map(before.screens.map((s) => [s.id, flowScreen(s)]));
+    const flow = flowOf(wfParsed(saved.config));
+    const changed = (flow?.screens ?? []).filter((s) => was.get(s.id) !== flowScreen(s)).map((s) => s.id);
+    // An approved write answers with its facts alone: what it made goes there, the screens are read back.
+    return withFacts(
+      ok(`Saved "${wfNameOf(w.metadata)}" (${saved.status}).${"made" in res ? ` Made: ${res.made}.` : ""}\n\n${flow && changed.length ? flowDescribe(flow, changed) : "No screen reads differently."}`),
+      "made" in res ? { id: res.made, kind: "made in the flow" } : { id, kind: "workflow" },
+    );
+  }),
+};
+
+// ── Run and inspect ───────────────────────────────────────────────────────────
+
+const spacesWorkflowRun: ToolDef = {
+  name: "spaces-workflow-run",
+  description:
+    "Run a workflow, to test it. `action`: 'start' (default){workflowId,payload?} starts a normal workflow by hand with its trigger's input ({} if none) and returns the executionId · " +
+    "'start-conversation'{workflowId,context?} starts a conversation on a conversational flow and returns its conversationId: the flow really runs from here (its lookups and handoffs happen), so read and answer it with spaces-flow-converse · " +
+    "'rerun'{executionId,fromStepId,configOverrides?} runs again from one step, as a new run · 'cancel'{executionId} stops a running or paused run. " +
+    "Follow a run with spaces-workflow-runs. Needs workflow:run on it.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      action: { type: "string", enum: ["start", "start-conversation", "rerun", "cancel"], default: "start" },
+      workflowId: wfIdProp,
+      payload: { type: "object", description: "start: the run's input. Default {}." },
+      context: { type: "object", description: "start-conversation: the conversation's inputs." },
+      executionId: { type: "string", description: "rerun / cancel: the run." },
+      fromStepId: { type: "string", description: "rerun: the step to run again from." },
+      configOverrides: { type: "object", description: "rerun: replaces that step's input." },
+    },
+  },
+  handler: withToolErrors("Workflow run error", async (args) => {
+    const action = wfStr(args["action"]) || "start";
+    const id = wfStr(args["workflowId"]);
+    const execId = wfStr(args["executionId"]);
+    if (action === "rerun" || action === "cancel") {
+      if (!execId) return err("executionId is required");
+      if (action === "cancel") {
+        await wfCall(`/executions/${wfEnc(execId)}/cancel`, undefined, "POST");
+        return withFacts(ok(`Cancelled run ${execId}.`), { id: execId, kind: "workflow-run" });
+      }
+      if (!wfStr(args["fromStepId"])) return err("fromStepId is required");
+      const res = (await wfCall(`/executions/${wfEnc(execId)}/rerun`, {
+        fromStepId: wfStr(args["fromStepId"]),
+        ...(args["configOverrides"] === undefined ? {} : { configOverrides: args["configOverrides"] }),
+      })) as { executionId: string };
+      return withFacts(ok(`Started execution ${res.executionId} (a rerun of ${execId}). Read it with spaces-workflow-runs.`), { id: res.executionId, kind: "workflow-run" });
+    }
+    if (action !== "start" && action !== "start-conversation") return err("action must be one of: start, start-conversation, rerun, cancel");
+    if (!id) return err("workflowId is required");
+    if (action === "start-conversation") {
+      const turn = (await wfCall("/conversations", { stream: false, workflowId: id, ...(wfIsObj(args["context"]) ? { context: args["context"] } : {}) })) as FlowTurn;
+      return withFacts(ok(flowTurn(turn)), { id: turn.conversationId, kind: "workflow-conversation" });
+    }
+    const res = (await wfCall(`/workflows/${wfEnc(id)}/trigger`, wfIsObj(args["payload"]) ? args["payload"] : {})) as { executionId: string };
+    return withFacts(ok(`Started execution ${res.executionId}. Read it with spaces-workflow-runs.`), { id: res.executionId, kind: "workflow-run" });
+  }),
+};
+
+// Its own tool, without approval: an approved call answers with ids alone, and a conversation is read turn by turn.
+// It cannot start one: a flow's lookups and handoffs act outside Spaces, so the start is the approved spaces-workflow-run.
+const spacesFlowConverse: ToolDef = {
+  name: "spaces-flow-converse",
+  description:
+    "Take part in a conversation started with spaces-workflow-run action=start-conversation, as a person would: conversationId alone reads the open turn; with turnId and one of choice, text or values it answers it. " +
+    "Answers with what the flow says, the choices it offers (their ids) and the turnId to answer. The flow really runs: its lookups and handoffs happen. Needs workflow:run on it.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      conversationId: { type: "string", description: "The conversation (from spaces-workflow-run action=start-conversation)." },
+      turnId: { type: "string", description: "The turn being answered (from the previous reply); required with an answer." },
+      choice: { type: "string", description: "An option id offered by the turn." },
+      text: { type: "string", description: "Typed text, when the turn allows typing." },
+      values: { type: "object", description: "Field values, when the turn asks for fields." },
+      waitMs: { type: "number", description: "Wait up to this long (max 25000) for the turn to settle." },
+    },
+    required: ["conversationId"],
+  },
+  handler: withToolErrors("Flow converse error", async (args) => {
+    if (!wfStr(args["conversationId"])) return err("conversationId is required: start a conversation with spaces-workflow-run action=start-conversation.");
+    // The backend takes an answer only for a named turn; without one it repeats the open turn and says nothing.
+    if (!wfStr(args["turnId"]) && (wfStr(args["choice"]) || wfStr(args["text"]) || wfIsObj(args["values"]))) return err("turnId is required with choice, text or values (it is in the previous reply).");
+    const body: Record<string, unknown> = { stream: false };
+    for (const k of ["conversationId", "turnId", "choice", "text"]) if (wfStr(args[k])) body[k] = wfStr(args[k]);
+    if (wfIsObj(args["values"])) body["values"] = args["values"];
+    if (typeof args["waitMs"] === "number") body["waitMs"] = Math.min(Math.max(args["waitMs"], 0), 25_000);
+    return ok(flowTurn((await wfCall("/conversations", body)) as FlowTurn));
+  }),
+};
+
+interface ExecRow {
+  id: string;
+  workflowId: string;
+  workflowName?: string;
+  status: string;
+  createdAt: string;
+  updatedAt?: string;
+  /** When a scheduled run becomes eligible. */
+  fireAt?: string;
+  sourceExecutionId?: string;
+  origin?: { event?: { type?: string } };
+  endReason?: string;
+  progress?: { done: number; total: number; currentStep?: string };
+}
+
+// The SDK's ExecutionStatus values. A run in one of WF_RUN_ENDED does not change again.
+const WF_RUN_STATUSES = ["PENDING", "SCHEDULED", "RUNNING", "EXTERNAL_WAIT", "COMPLETED", "FAILED", "CANCELLED", "SKIPPED"];
+const WF_RUN_ENDED = ["COMPLETED", "FAILED", "CANCELLED"];
+const WF_DAY_MS = 86_400_000;
+
+/** One status or several (a list, or comma-separated). An unknown one is refused: the backend would answer it with no runs. */
+function wfStatuses(v: unknown): string[] {
+  const list = (Array.isArray(v) ? v.map(wfStr) : wfStr(v).split(",")).map((s) => s.trim().toUpperCase()).filter(Boolean);
+  const bad = list.filter((s) => !WF_RUN_STATUSES.includes(s));
+  if (bad.length) throw new Error(`Unknown status ${bad.join(", ")}. A run's status is one of: ${WF_RUN_STATUSES.join(", ")} (EXTERNAL_WAIT: paused, waiting on an approval, a person, a callback or a delay).`);
+  return [...new Set(list)];
+}
+
+/** An ISO 8601 date or date-time argument as epoch ms. One with no offset of its own is that zone's wall clock; a date alone is its midnight. */
+function wfTime(args: WfArgs, k: string, tz: string): number | undefined {
+  const text = wfStr(args[k]).replace(" ", "T");
+  if (!text) return undefined;
+  const zoned = /T.*(Z|[+-]\d{2}:?\d{2})$/i.test(text);
+  const ms = Date.parse(zoned || !text.includes("T") ? text : `${text}Z`);
+  if (Number.isNaN(ms)) throw new Error(`${k} must be an ISO 8601 date or date-time, e.g. 2026-12-01, 2026-12-01T09:30 or 2026-12-01T04:00:00Z.`);
+  // The offset is taken at the answer, so a zone with summer time lands on the right side of its change.
+  return zoned ? ms : ms - wfTzOffset(ms - wfTzOffset(ms, tz), tz);
+}
+
+const wfDur = (ms: number): string =>
+  ms < 1000 ? `${Math.round(ms)}ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : ms < 3_600_000 ? `${(ms / 60_000).toFixed(1)}m` : `${(ms / 3_600_000).toFixed(1)}h`;
+
+/**
+ * When a finished run ended and how long it took. A run row has no end time of its own: the row is
+ * written only when its status changes, so a finished run's last update is its end. A scheduled run is timed from when it
+ * became eligible. Nothing for a run still going.
+ */
+function wfRunTiming(r: ExecRow): { endedAt?: string; durationMs?: number } {
+  if (!WF_RUN_ENDED.includes(r.status) || !r.updatedAt) return {};
+  const ms = Date.parse(r.updatedAt) - Date.parse(r.fireAt ?? r.createdAt);
+  return { endedAt: r.updatedAt, ...(ms >= 0 ? { durationMs: ms } : {}) };
+}
+
+const wfRunTimes = (r: ExecRow, tz: string): string => {
+  const t = wfRunTiming(r);
+  return `started ${wfAt(r.createdAt, tz)}${t.endedAt ? ` · ended ${wfAt(t.endedAt, tz)}` : ""}${t.durationMs === undefined ? "" : ` · took ${wfDur(t.durationMs)}`}${r.fireAt ? ` · scheduled for ${wfAt(r.fireAt, tz)}` : ""}`;
+};
+
+const wfRunLine = (r: ExecRow, tz: string): string =>
+  `- ${r.id} — ${r.workflowName ?? r.workflowId} [${r.status}] ${wfRunTimes(r, tz)}` +
+  `${r.origin?.event?.type ? ` · event ${r.origin.event.type}` : ""}` +
+  `${r.progress ? ` · ${r.progress.done}/${r.progress.total} steps${r.progress.currentStep ? ` at ${r.progress.currentStep}` : ""}` : ""}` +
+  `${r.endReason ? ` · ${r.endReason}` : ""}${r.sourceExecutionId ? ` · rerun of ${r.sourceExecutionId}` : ""}`;
+
+function wfGroup<T>(rows: T[], key: (r: T) => string): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const r of rows) {
+    const list = groups.get(key(r));
+    if (list) list.push(r);
+    else groups.set(key(r), [r]);
+  }
+  return groups;
+}
+
+const wfTally = (rows: ExecRow[]): string => [...wfGroup(rows, (r) => r.status)].map(([status, list]) => `${status} ${list.length}`).join(" · ");
+
+// The backend pages runs by start time and its cursor is that time (workflowsV2/utils.ts encodeCursor).
+const wfCursor = (ms: number): string => Buffer.from(String(ms)).toString("base64");
+
+/**
+ * Runs newest first, started from `from` up to (not including) `to`. The list route takes neither:
+ * `to` goes in as the cursor and the scan stops at the first run older than `from`. Several statuses
+ * are one scan each, merged. At most `max` runs; `more` says older ones were left out.
+ */
+async function wfScanRuns(f: {
+  workflowId: string;
+  folderId: string;
+  statuses: string[];
+  from: number | undefined;
+  to: number | undefined;
+  cursor: string;
+  max: number;
+}): Promise<{ rows: ExecRow[]; more: boolean }> {
+  const scan = async (status: string | undefined): Promise<{ rows: ExecRow[]; more: boolean }> => {
+    const q = new URLSearchParams({ limit: String(Math.min(f.max, 200)) });
+    if (f.workflowId) q.set("workflowId", f.workflowId);
+    if (status) q.set("status", status);
+    if (f.folderId) q.set("folderId", f.folderId);
+    let cursor = f.cursor || (f.to === undefined ? "" : wfCursor(f.to));
+    const rows: ExecRow[] = [];
+    for (let page = 0; page < WF_MAX_SCAN_PAGES; page++) {
+      if (cursor) q.set("cursor", cursor);
+      const res = (await wfCall(`/executions?${q}`)) as { items?: ExecRow[]; nextCursor?: string };
+      const items = res.items ?? [];
+      for (const [i, r] of items.entries()) {
+        const at = Date.parse(r.createdAt);
+        if (f.from !== undefined && at < f.from) return { rows, more: false };
+        // Checked here too, so a change in the backend's cursor cannot let a later run through.
+        if (f.to !== undefined && at >= f.to) continue;
+        rows.push(r);
+        if (rows.length >= f.max) return { rows, more: i < items.length - 1 || !!res.nextCursor };
+      }
+      cursor = res.nextCursor ?? "";
+      if (!cursor) return { rows, more: false };
+    }
+    return { rows, more: true };
+  };
+  const parts = await Promise.all(f.statuses.length ? f.statuses.map(scan) : [scan(undefined)]);
+  if (parts.length === 1 && parts[0]) return parts[0];
+  const rows = parts.flatMap((p) => p.rows).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  return { rows: rows.slice(0, f.max), more: parts.some((p) => p.more) || rows.length > f.max };
+}
+
+/** avg, median, p90, min and max of how long the finished runs among `rows` took. */
+function wfDurations(rows: ExecRow[]): string {
+  const ms = rows
+    .map((r) => wfRunTiming(r).durationMs)
+    .filter((d): d is number => d !== undefined)
+    .sort((a, b) => a - b);
+  if (ms.length === 0) return "no finished run";
+  const at = (p: number): number => ms[Math.max(0, Math.min(ms.length - 1, Math.ceil(p * ms.length) - 1))] ?? 0;
+  return `avg ${wfDur(ms.reduce((a, b) => a + b, 0) / ms.length)} · median ${wfDur(at(0.5))} · p90 ${wfDur(at(0.9))} · min ${wfDur(at(0))} · max ${wfDur(at(1))} (${ms.length} finished)`;
+}
+
+/** What a set of runs (newest first) adds up to: counts, success rate, durations, by day and by workflow. */
+function wfRunStats(rows: ExecRow[], tz: string): string {
+  const finished = rows.filter((r) => WF_RUN_ENDED.includes(r.status));
+  const completed = rows.filter((r) => r.status === "COMPLETED").length;
+  const out = [
+    `total ${rows.length} · ${wfTally(rows)}`,
+    `success rate: ${finished.length ? `${Math.round((completed / finished.length) * 100)}% (COMPLETED of ${finished.length} finished)` : "no finished run"}`,
+    `first started ${wfAt(rows.at(-1)?.createdAt, tz)} · last started ${wfAt(rows[0]?.createdAt, tz)}`,
+    `duration (start to end, time spent waiting included): ${wfDurations(rows)}`,
+  ];
+  for (const [status, list] of wfGroup(finished, (r) => r.status)) out.push(`  ${status}: ${wfDurations(list)}`);
+  out.push("", `## By day (${tz}, by start time)`, ...[...wfGroup(rows, (r) => wfAt(r.createdAt, tz).slice(0, 10))].map(([day, list]) => `- ${day}: ${list.length} · ${wfTally(list)}`));
+  const byWorkflow = [...wfGroup(rows, (r) => r.workflowId)].sort((a, b) => b[1].length - a[1].length);
+  if (byWorkflow.length > 1) {
+    out.push("", `## By workflow (${byWorkflow.length}${byWorkflow.length > 30 ? ", the 30 with most runs" : ""})`);
+    for (const [id, list] of byWorkflow.slice(0, 30)) out.push(`- ${id} — ${list[0]?.workflowName ?? id}: ${list.length} · ${wfTally(list)} · ${wfDurations(list)}`);
+  }
+  const slowest = finished
+    .map((r) => ({ r, ms: wfRunTiming(r).durationMs ?? -1 }))
+    .filter((x) => x.ms >= 0)
+    .sort((a, b) => b.ms - a.ms)
+    .slice(0, 5);
+  if (slowest.length) out.push("", "## Slowest finished runs", ...slowest.map((x) => wfRunLine(x.r, tz)));
+  const failed = rows.filter((r) => r.status === "FAILED").slice(0, 5);
+  if (failed.length) out.push("", "## Latest failed runs (read one with spaces-workflow-runs executionId, onlyFailedSteps)", ...failed.map((r) => wfRunLine(r, tz)));
+  return out.join("\n");
+}
+
+const spacesWorkflowRuns: ToolDef = {
+  name: "spaces-workflow-runs",
+  description:
+    "Runs (executions) of workflows, either kind. Without executionId: list them, newest first — id, status, start time, end time and duration once finished, the event that started it, progress — the first stop for 'did it run?', 'what failed?' and 'what ran on that day?'; " +
+    `filter by workflowId, folderId, status (one or several of ${WF_RUN_STATUSES.join(", ")}) and by start time with from / to. For totals, success rate and average duration over many runs use spaces-workflow-analytics metric='runs', not this list. ` +
+    "Times are shown in `timeZone` (IST by default). With executionId: that run in detail — status, timing, the trigger payload it received and every step with its status and input/output/error, to find which step failed and why (a step has no timing of its own).",
+  inputSchema: {
+    type: "object",
+    properties: {
+      executionId: { type: "string", description: "One run in detail (from the list or spaces-workflow-run)." },
+      onlyFailedSteps: { type: "boolean", description: "Detail: show only steps that failed (the usual first look)." },
+      stepName: { type: "string", description: "Detail: show only this step." },
+      fullStepData: { type: "boolean", description: "Detail: do not clip step data (up to 100k characters each); use with stepName." },
+      workflowId: { type: "string" },
+      status: { type: "string", description: "List: one status, or several comma-separated, e.g. FAILED or FAILED,CANCELLED. EXTERNAL_WAIT is a run paused on an approval, a person, a callback or a delay." },
+      folderId: { type: "string" },
+      from: { type: "string", description: "List: only runs started at or after this ISO 8601 date or date-time. Without an offset it is read in timeZone; a date alone is that zone's midnight." },
+      to: { type: "string", description: "List: only runs started before this ISO 8601 date or date-time (not included), read as `from` is: for all of 14 Dec pass from=2026-12-14, to=2026-12-15." },
+      timeZone: wfTzProp,
+      limit: { type: "number", minimum: 1, maximum: 200, default: 25 },
+      cursor: { type: "string", description: "nextCursor from a previous call with the same filters." },
+    },
+  },
+  handler: withToolErrors("Workflow runs error", async (args) => {
+    const id = wfStr(args["executionId"]);
+    const tz = wfTz(args);
+    if (!id) {
+      const { rows, more } = await wfScanRuns({
+        workflowId: wfStr(args["workflowId"]),
+        folderId: wfStr(args["folderId"]),
+        statuses: wfStatuses(args["status"]),
+        from: wfTime(args, "from", tz),
+        to: wfTime(args, "to", tz),
+        cursor: wfStr(args["cursor"]),
+        max: Math.min(Math.max(Number(args["limit"] ?? 25) || 25, 1), 200),
+      });
+      if (rows.length === 0) return ok("No runs found with those filters.");
+      const oldest = Date.parse(rows.at(-1)?.createdAt ?? "");
+      return ok(`${rows.length} run(s) (${wfTally(rows)}), newest first:\n${rows.map((r) => wfRunLine(r, tz)).join("\n")}${more && !Number.isNaN(oldest) ? `\n\nnextCursor=${wfCursor(oldest)}` : ""}`);
+    }
+    const e = (await wfCall(`/executions/${wfEnc(id)}`)) as ExecRow & {
+      triggerData?: unknown;
+      steps?: Array<{ stepName: string; status: string; executorType: string; data: string | null }>;
+    };
+    const all = e.steps ?? [];
+    const failed = (s: (typeof all)[number], data: unknown): boolean =>
+      /FAIL|ERROR/i.test(s.status) || (wfIsObj(data) && data["error"] !== undefined && data["error"] !== null && data["error"] !== "");
+    const full = args["fullStepData"] === true;
+    const stepName = wfStr(args["stepName"]);
+    const onlyFailed = args["onlyFailedSteps"] === true;
+    const shown = all
+      .map((s) => ({ s, data: wfParsed(s.data) }))
+      .filter(({ s, data }) => (!stepName || s.stepName === stepName) && (!onlyFailed || failed(s, data)))
+      .slice(0, WF_MAX_STEPS);
+    // A long run shares one budget, so its read-out stays the size of a short one.
+    const perStep = Math.max(400, Math.min(2500, Math.floor(WF_MAX_FLOW / (shown.length || 1))));
+    const steps = shown.map(({ s, data }) => {
+      // The executor stores `error` last in a step's data, so clipping from the front would hide it: show it first.
+      const error = wfIsObj(data) ? data["error"] : undefined;
+      const lines = [`### ${s.stepName} [${s.status}] (${s.executorType})`];
+      if (error !== undefined && error !== null && error !== "") lines.push(`ERROR: ${typeof error === "string" ? error : wfJson(error, 3000)}`);
+      lines.push(`data: ${wfJson(data, full ? 100_000 : perStep)}`);
+      return lines.join("\n");
+    });
+    const header = shown.length === all.length ? `${all.length} step(s)` : `${shown.length} of ${all.length} step(s) shown${all.length > WF_MAX_STEPS && shown.length === WF_MAX_STEPS ? " (capped; use stepName or onlyFailedSteps)" : " (filtered)"}`;
+    return ok(
+      `${e.workflowName ?? e.workflowId} — run ${e.id} [${e.status}] ${wfRunTimes(e, tz)}${e.origin?.event?.type ? ` · event ${e.origin.event.type}` : ""}` +
+        `${e.sourceExecutionId ? ` · rerun of ${e.sourceExecutionId}` : ""}${e.endReason ? `\nendReason: ${e.endReason}` : ""}\n\n` +
+        `trigger payload:\n${wfJson(e.triggerData ?? null, full ? 100_000 : 3000)}\n\n## ${header}\n${steps.join("\n\n") || "(none)"}` +
+        `${shown.length < all.length && !stepName && !onlyFailed ? `\n\nnot shown (read one with stepName): ${all.slice(WF_MAX_STEPS).map((s) => `${s.stepName} [${s.status}]`).join(", ")}` : ""}`,
+    );
+  }),
+};
+
+const WF_METRICS = ["summary", "runs", "top-errors", "approvals", "conversations", "counts"];
+// ponytail: 'runs' is counted here from the run list, so it stops at this many; a route that aggregates in the database lifts it.
+const WF_MAX_STAT_RUNS = WF_MAX_SCAN_PAGES * 200;
+
+interface WfSummary {
+  totalRuns: number;
+  successRate: number;
+  byStatus?: Record<string, number>;
+  runsByDay?: Array<{ date: string; COMPLETED: number; FAILED: number; RUNNING: number; CANCELLED: number }>;
+  byWorkflow?: Array<{ workflowId: string; name: string; status: string; eventType: string; totalRuns: number; failedRuns: number; lastRunAt: string | null }>;
+  recentFailures?: Array<{ executionId: string; workflowId: string; workflowName: string; createdAt: string }>;
+  activeWorkflows: number;
+  totalWorkflows: number;
+}
+
+/** The dashboard's summary a line a fact: as JSON a workspace's worth of workflows is clipped before its totals. */
+function wfSummaryText(s: WfSummary, tz: string): string {
+  const workflows = [...(s.byWorkflow ?? [])].sort((a, b) => b.totalRuns - a.totalRuns);
+  return [
+    `total runs ${s.totalRuns} · success rate ${s.successRate}% of finished runs · ${Object.entries(s.byStatus ?? {}).map(([status, n]) => `${status} ${n}`).join(" · ") || "no runs"}`,
+    `workflows: ${s.activeWorkflows} active of ${s.totalWorkflows}`,
+    "",
+    "## By day (the dashboard's own days, not converted to the time zone: metric='runs' counts by its days)",
+    ...(s.runsByDay ?? []).map((d) => `- ${d.date}: COMPLETED ${d.COMPLETED} · FAILED ${d.FAILED} · RUNNING ${d.RUNNING} · CANCELLED ${d.CANCELLED}`),
+    "",
+    `## By workflow (${workflows.length}${workflows.length > 50 ? ", the 50 with most runs" : ""})`,
+    ...workflows.slice(0, 50).map((w) => `- ${w.workflowId} — ${w.name} [${w.status}] trigger=${w.eventType}: ${w.totalRuns} run(s), ${w.failedRuns} failed${w.lastRunAt ? ` · last run ${wfAt(w.lastRunAt, tz)}` : ""}`),
+    "",
+    "## Recent failures",
+    ...(s.recentFailures ?? []).map((f) => `- ${f.executionId} — ${f.workflowName} (${f.workflowId}) at ${wfAt(f.createdAt, tz)}`),
+    "",
+    "[Durations, one workflow, or a window with an end: metric='runs'.]",
+  ].join("\n");
+}
+
+const spacesWorkflowAnalytics: ToolDef = {
+  name: "spaces-workflow-analytics",
+  description:
+    "Workflow analytics over a window: the last `sinceDays` (default 7), or from `from`. `metric`: " +
+    "'summary' the dashboard's totals up to now: total runs, success rate, runs by status and by day, runs and failures per workflow, recent failures (optionally one folderId) · " +
+    "'runs'{workflowId?,folderId?,status?,from?,to?} counted from the runs themselves, so it takes one workflow, chosen statuses and a window with an end: total, by status, success rate, " +
+    `average / median / p90 / min / max duration, by day, by workflow, the slowest and the latest failed runs (reads at most the ${WF_MAX_STAT_RUNS} newest runs of the window, and says when it stopped there) · ` +
+    "'top-errors' the most frequent failure messages with the runs that hit them (limit, folderId) · 'approvals' approvals decided, on time or late, and the mean time to decide · " +
+    "'conversations'{workflowId,to?} one conversational flow's journey: started, finished, abandoned, where people drop off, per-screen use, timing and turns (the backend cuts it to the newest week) · " +
+    "'counts' how many workflows exist and are active, in all and per folder. Times are shown in `timeZone` (IST by default), except in the approvals and conversations answers, which are the backend's own (UTC).",
+  inputSchema: {
+    type: "object",
+    properties: {
+      metric: { type: "string", enum: WF_METRICS },
+      sinceDays: { type: "number", minimum: 1, maximum: 90, default: 7, description: "The window starts this many days ago. Ignored when `from` is given." },
+      from: { type: "string", description: "The window's start, instead of sinceDays: an ISO 8601 date or date-time. Without an offset it is read in timeZone; a date alone is that zone's midnight." },
+      to: { type: "string", description: "runs / conversations: the window's end (not included), read as `from` is. Default now." },
+      timeZone: wfTzProp,
+      folderId: { type: "string", description: "summary / runs / top-errors: only this folder." },
+      workflowId: { type: "string", description: "runs: only this workflow. conversations: the conversational flow (required)." },
+      status: { type: "string", description: "runs: only these statuses, one or several comma-separated, e.g. FAILED,CANCELLED." },
+      limit: { type: "number", minimum: 1, maximum: 50, default: 5, description: "top-errors: how many." },
+    },
+    required: ["metric"],
+  },
+  handler: withToolErrors("Workflow analytics error", async (args) => {
+    const metric = wfStr(args["metric"]);
+    if (!WF_METRICS.includes(metric)) return err(`metric must be one of: ${WF_METRICS.join(", ")}`);
+    if (metric === "counts") return ok(wfJson(await wfCall("/workflows/counts")));
+    const now = spacesNow();
+    const tz = wfTz(args);
+    const from = wfTime(args, "from", tz) ?? now - Math.min(Math.max(Number(args["sinceDays"] ?? 7) || 7, 1), 90) * WF_DAY_MS;
+    const to = wfTime(args, "to", tz);
+    if (from >= (to ?? now)) return err("from must be before to (and before now).");
+    const [workflowId, folderId] = [wfStr(args["workflowId"]), wfStr(args["folderId"])];
+    if (metric === "runs") {
+      const span = `from ${wfAt(from, tz)} to ${to === undefined ? "now" : wfAt(to, tz)}`;
+      const { rows, more } = await wfScanRuns({ workflowId, folderId, statuses: wfStatuses(args["status"]), from, to, cursor: "", max: WF_MAX_STAT_RUNS });
+      if (rows.length === 0) return ok(`No runs started ${span} with those filters.`);
+      const capped = more ? `\nNOT THE WHOLE WINDOW: only its ${rows.length} newest runs were read, back to ${wfAt(rows.at(-1)?.createdAt, tz)}. Narrow the window, or add workflowId or status.` : "";
+      return ok(`Runs started ${span}${capped}\n\n${wfRunStats(rows, tz)}`);
+    }
+    // Refused, not dropped: an answer for a wider set than was asked for reads as the answer.
+    if (to !== undefined && metric !== "conversations") return err(`metric '${metric}' always runs up to now. For a window with an end use metric='runs'.`);
+    if (workflowId && metric !== "conversations") return err(`metric '${metric}' cannot be narrowed to one workflow. Use metric='runs' with workflowId.`);
+    if (wfStr(args["status"])) return err("status is for metric='runs'.");
+    const q = new URLSearchParams({ since: new Date(from).toISOString() });
+    if (metric === "conversations") {
+      if (!workflowId) return err("workflowId is required for conversations");
+      q.set("workflowId", workflowId);
+      if (to !== undefined) q.set("until", new Date(to).toISOString());
+    } else if (metric !== "approvals" && folderId) q.set("folderId", folderId);
+    if (metric === "summary") q.set("rangeDays", String(Math.min(Math.ceil((now - from) / WF_DAY_MS), 90)));
+    if (metric === "top-errors") q.set("limit", String(Math.min(Math.max(Number(args["limit"] ?? 5) || 5, 1), 50)));
+    const res = await wfCall(`/analytics/${metric}?${q}`);
+    return ok(metric === "summary" ? wfSummaryText(res as WfSummary, tz) : wfJson(res));
+  }),
+};
+
+// ── Credentials: add and use, never update / revoke / read ───────────────────
+
+const spacesWorkflowCredentialCreate: ToolDef = {
+  name: "spaces-workflow-credential-create",
+  description:
+    "Add a NEW credential. Fails (409) when the name already exists: an existing credential cannot be replaced or revoked from here. " +
+    "Get credType and the value keys from spaces-workflow-schema kind=credentials. Pass only secret values the user gave you for this purpose; they are stored encrypted and never shown again.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      name: { type: "string", description: "Unique name steps will reference." },
+      credType: { type: "string", description: "From spaces-workflow-schema kind=credentials." },
+      values: { type: "object", description: "The type's value keys, e.g. { token } or { username, password }." },
+    },
+    required: ["name", "credType", "values"],
+  },
+  handler: withToolErrors("Credential create error", async (args) => {
+    const name = wfStr(args["name"]);
+    const credType = wfStr(args["credType"]);
+    if (!name || !credType) return err("name and credType are required");
+    if (!wfIsObj(args["values"])) return err("values must be an object");
+    const c = (await wfCall("/credentials", { name, credType, values: args["values"] })) as { name: string; credType: string; authType: string; status: string };
+    return withFacts(ok(`Created credential "${c.name}" (${c.credType}, ${c.authType}), ${c.status}. Reference it by that name.`), { id: c.name, kind: "workflow-credential" });
+  }),
+};
+
 export const tools: ToolDef[] = [
   spacesWhoami,
   // `spaces-vespa-search` is the general search tool (2026-09-26). The older
@@ -9209,5 +10321,17 @@ export const tools: ToolDef[] = [
     spacesAutomationWebhook,
     spacesAutomationWebhookIssue,
     spacesAutomationAgents,
+    // The workflow tools act as a person or a Claw agent, never as an app's bot.
+    spacesWorkflowsList,
+    spacesWorkflowGet,
+    spacesWorkflowSchema,
+    spacesWorkflowFolders,
+    spacesWorkflowSave,
+    spacesFlowEdit,
+    spacesWorkflowRun,
+    spacesFlowConverse,
+    spacesWorkflowRuns,
+    spacesWorkflowAnalytics,
+    spacesWorkflowCredentialCreate,
   ].map((t): ToolDef => ({ ...t, userOnly: true })),
 ];
