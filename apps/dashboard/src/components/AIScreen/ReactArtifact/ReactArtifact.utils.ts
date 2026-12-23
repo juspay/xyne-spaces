@@ -121,7 +121,7 @@ const BASE_DEPENDENCIES: Record<string, string> = {
 };
 
 /** "/components/App.tsx" -> "./components/App" (extension stripped for the import). */
-function toModuleSpecifier(path: string): string {
+export function toModuleSpecifier(path: string): string {
   return `.${path.replace(/\.[jt]sx?$/, '')}`;
 }
 

@@ -12,6 +12,7 @@ export interface DeliveredAttachment {
   id: string;
   originalFilename: string;
   mimeType: string;
+  app?: { appId: string; versionId: string; versionNumber: number; title: string | null };
 }
 
 export interface RecordDeliveredArtifactsArgs {
@@ -24,11 +25,16 @@ export interface RecordDeliveredArtifactsArgs {
   allowDesignShare?: boolean;
 }
 
-export interface DeliveredLiveArtifact {
-  fileName: string;
-  kind: "LESSON" | "REVIEW_ROOM" | "DESIGN_HTML";
-  refId: string;
-}
+export type DeliveredLiveArtifact =
+  | { fileName: string; kind: "LESSON" | "REVIEW_ROOM" | "DESIGN_HTML"; refId: string }
+  | {
+      fileName: string;
+      kind: "REACT_APP";
+      refId: string;
+      versionId: string;
+      versionNumber: number;
+      title: string | null;
+    };
 
 export interface DeliveredDesignShare {
   designShareUrl: string | null;
@@ -71,6 +77,16 @@ export async function recordDeliveredArtifacts(
   const reviewRoom = isReview || isLearn ? findDeliveredHtml(attachments) : undefined;
 
   for (const file of attachments) {
+    if (file.app) {
+      liveArtifacts.push({
+        fileName: file.originalFilename,
+        kind: "REACT_APP",
+        refId: file.app.appId,
+        versionId: file.app.versionId,
+        versionNumber: file.app.versionNumber,
+        title: file.app.title,
+      });
+    }
     if (designHtml && file.id === designHtml.id) continue;
     if (reviewRoom && file.id === reviewRoom.id) {
       try {

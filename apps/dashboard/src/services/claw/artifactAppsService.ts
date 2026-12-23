@@ -3,7 +3,7 @@
 // `apiInstance` because the rows live in claw-auth's database alongside the chat
 // attachment each app is promoted from — there is no Spaces-side record to proxy.
 
-import { clawRequest } from './clawRequest';
+import { CLAW_API_BASE, clawRequest } from './clawRequest';
 import type { ReactArtifactManifest } from '../../components/Chat/XyneAISidebar/utils/XyneAITypes';
 
 const BASE = '/api/v1/artifact-apps';
@@ -36,6 +36,7 @@ export interface ArtifactAppVersionSummary {
   manifest: ReactArtifactManifest;
   sizeBytes: number;
   createdAt: string;
+  hasPicture?: boolean;
 }
 
 /**
@@ -274,4 +275,19 @@ export async function getArtifactAppsAnalytics(
   days: ArtifactAppsAnalyticsDays,
 ): Promise<ArtifactAppsAnalytics> {
   return clawRequest(`${BASE}/analytics?days=${days}`);
+}
+
+export function artifactAppPictureUrl(appId: string, versionId: string): string {
+  return `${CLAW_API_BASE}${BASE}/${encodeURIComponent(appId)}/versions/${encodeURIComponent(versionId)}/picture`;
+}
+
+export async function uploadArtifactAppPicture(
+  appId: string,
+  versionId: string,
+  picture: Blob,
+): Promise<{ hasPicture: true }> {
+  return clawRequest(
+    `${BASE}/${encodeURIComponent(appId)}/versions/${encodeURIComponent(versionId)}/picture`,
+    { method: 'PUT', body: picture, headers: { 'Content-Type': picture.type || 'image/png' } },
+  );
 }

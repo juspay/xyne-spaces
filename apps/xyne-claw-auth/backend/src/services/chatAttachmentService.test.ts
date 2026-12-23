@@ -54,6 +54,32 @@ describe("persistBase64ChatAttachments", () => {
     });
   });
 
+  it("returns the app build a saved artifact became", async () => {
+    attachArtifactToApp.mockResolvedValue({ appId: "app-1", versionId: "ver-1", versionNumber: 1 });
+
+    const [saved] = await persistBase64ChatAttachments(
+      "msg-1",
+      "user-1",
+      [{ fileName: "artifact.json", mimeType: "application/json", data: payload, metadata: { reactArtifact: manifest } }],
+      { conversationId: "thread-1" },
+    );
+
+    expect(saved?.app).toEqual({ appId: "app-1", versionId: "ver-1", versionNumber: 1, title: "Hi" });
+  });
+
+  it("returns no app build when the artifact did not become an app", async () => {
+    attachArtifactToApp.mockResolvedValue(null);
+
+    const [saved] = await persistBase64ChatAttachments(
+      "msg-1",
+      "user-1",
+      [{ fileName: "artifact.json", mimeType: "application/json", data: payload, metadata: { reactArtifact: manifest } }],
+      { conversationId: "thread-1" },
+    );
+
+    expect(saved?.app).toBeUndefined();
+  });
+
   it("keeps the manifest unstamped when the app cannot be saved", async () => {
     attachArtifactToApp.mockResolvedValue(null);
 

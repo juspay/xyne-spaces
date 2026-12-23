@@ -37,10 +37,18 @@ export interface CallbackAppContext {
   conversationId: string | null | undefined;
 }
 
+export interface PersistedAppBuild {
+  appId: string;
+  versionId: string;
+  versionNumber: number;
+  title: string | null;
+}
+
 export interface PersistedAttachmentRef {
   id: string;
   originalFilename: string;
   mimeType: string;
+  app?: PersistedAppBuild;
 }
 
 /** The acting person's org: every attachment row is the uploader's, in their org (acl/models). */
@@ -147,6 +155,15 @@ async function withArtifactApp(
   };
 }
 
+export function appBuildOf(metadata: Record<string, unknown> | undefined): PersistedAppBuild | null {
+  const manifest = metadata?.["reactArtifact"];
+  if (!manifest || typeof manifest !== "object") return null;
+  const { appId, versionId, versionNumber, title } = manifest as Record<string, unknown>;
+  if (typeof appId !== "string" || !appId || typeof versionId !== "string" || !versionId) return null;
+  if (typeof versionNumber !== "number" || !Number.isInteger(versionNumber) || versionNumber < 1) return null;
+  return { appId, versionId, versionNumber, title: typeof title === "string" && title.trim() ? title.trim() : null };
+}
+
 export async function persistBase64ChatAttachments(
   chatMessageId: string,
   uploaderUserId: string,
@@ -173,7 +190,13 @@ export async function persistBase64ChatAttachments(
         ...(metadata ? { metadata } : {}),
       });
       queueAgentFileThumbnail(row, buffer);
-      results.push({ id: row.id, originalFilename: row.originalFilename, mimeType: row.mimeType });
+      const build = appBuildOf(metadata);
+      results.push({
+        id: row.id,
+        originalFilename: row.originalFilename,
+        mimeType: row.mimeType,
+        ...(build ? { app: build } : {}),
+      });
     } catch (err) {
       log.warn(`[callback] failed to persist attachment ${attachment.fileName}: ${errMsg(err)}`);
     }

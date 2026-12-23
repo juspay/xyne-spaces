@@ -1623,6 +1623,7 @@ model ArtifactAppVersion {
   sizeBytes     Int
   createdBy     String
   createdAt     DateTime @default(now())
+  pictureStoragePath String?
 
   app ArtifactApp @relation(fields: [appId], references: [id], onDelete: Cascade)
 

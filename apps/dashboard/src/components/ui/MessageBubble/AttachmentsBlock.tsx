@@ -15,7 +15,8 @@ import {
 import { FilePill } from '../files';
 import { AudioAttachmentCard } from '../files/AudioAttachmentCard';
 import { AttachmentRef, attachmentViewerActor } from '../../../machines/attachmentViewerMachine';
-import type { LiveArtifactLink } from '../../../utils/clawLiveArtifacts';
+import type { LiveArtifactLink, ThreadAppLink } from '../../../utils/clawLiveArtifacts';
+import { ThreadAppCard } from '../../Chat/ThreadAppCard/ThreadAppCard';
 
 type AttachmentType = QueryResultType<
   typeof queries.conversationMessagesV2
@@ -31,6 +32,7 @@ interface AttachmentsBlockProps {
   parentMessage?: AttachmentRef['parentMessage'];
   sharedByAgent?: boolean;
   liveArtifacts?: ReadonlyMap<string, LiveArtifactLink>;
+  threadApps?: ReadonlyMap<string, ThreadAppLink>;
 }
 
 /**
@@ -50,6 +52,7 @@ export const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
   parentMessage,
   sharedByAgent = false,
   liveArtifacts,
+  threadApps,
 }) => {
   const zero = useZero();
   const [isExpanded, setIsExpanded] = useState(true);
@@ -78,15 +81,22 @@ export const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
   const videoRow = getVideoRowLayout(videoAttachments);
   const imageAttachments = activeAttachments.filter(a => a.mimetype.startsWith('image/'));
   const audioAttachments = activeAttachments.filter(a => a.mimetype.startsWith('audio/'));
-  const fileAttachments = activeAttachments.filter(
+  const appOf = (attachment: AttachmentType): ThreadAppLink | undefined =>
+    sharedByAgent ? threadApps?.get(attachment.originalFilename) : undefined;
+  const appAttachments = activeAttachments.flatMap(attachment => {
+    const link = appOf(attachment);
+    return link ? [{ attachment, link }] : [];
+  });
+  const listedAttachments = activeAttachments.filter(attachment => !appOf(attachment));
+  const fileAttachments = listedAttachments.filter(
     a =>
       !a.mimetype.startsWith('image/') &&
       !a.mimetype.startsWith('video/') &&
       !(audioAttachments.length > 0 && a.mimetype.startsWith('audio/')),
   );
   const showHeader =
-    activeAttachments.length > 1 ||
-    (activeAttachments.length === 1 && fileAttachments.length === 0);
+    listedAttachments.length > 1 ||
+    (listedAttachments.length === 1 && fileAttachments.length === 0);
 
   const handleFileClick = (attachment: AttachmentType) => {
     // Build attachment refs for the viewer (same order as rendered)
@@ -136,9 +146,9 @@ export const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
         <div className='flex items-center gap-3 text-xs font-medium'>
           <div className='flex items-center gap-1'>
             <span className='text-muted-foreground'>
-              {activeAttachments.length > 1
-                ? `${activeAttachments.length} files`
-                : activeAttachments[0]?.originalFilename}
+              {listedAttachments.length > 1
+                ? `${listedAttachments.length} files`
+                : listedAttachments[0]?.originalFilename}
             </span>
             <button
               type='button'
@@ -156,13 +166,13 @@ export const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
             </button>
           </div>
 
-          {activeAttachments.length > 1 && (
+          {listedAttachments.length > 1 && (
             <>
               <span className='text-muted-foreground'>|</span>
               <button
                 type='button'
                 onClick={() => {
-                  activeAttachments.forEach(attachment => {
+                  listedAttachments.forEach(attachment => {
                     void downloadAttachment(attachment.id, attachment.originalFilename);
                   });
                 }}
@@ -177,7 +187,7 @@ export const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
         </div>
       )}
 
-      {isExpanded && activeAttachments.length > 0 && (
+      {isExpanded && listedAttachments.length > 0 && (
         <div className={`flex flex-col gap-2 ${showHeader ? 'mt-2' : ''}`}>
           {videoAttachments.length > 0 && (
             <div className='flex w-full flex-wrap gap-2' style={{ maxWidth: videoRow.maxWidth }}>
@@ -263,6 +273,23 @@ export const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {appAttachments.length > 0 && (
+        <div className={`flex flex-col gap-2 ${listedAttachments.length > 0 ? 'mt-2' : ''}`}>
+          {appAttachments.map(({ attachment, link }) => (
+            <ThreadAppCard
+              key={attachment.id}
+              attachmentId={attachment.id}
+              fileName={attachment.originalFilename}
+              mimeType={attachment.mimetype}
+              fileSize={attachment.size}
+              link={link}
+              {...(conversationId && { conversationId })}
+              {...(channelId && { channelId })}
+            />
+          ))}
         </div>
       )}
 

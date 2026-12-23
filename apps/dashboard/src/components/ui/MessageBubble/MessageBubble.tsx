@@ -102,7 +102,7 @@ import { hasMessageContent } from '../../../utils/chatUtils';
 import MobileReactionDrawer from './MobileReactionDrawer';
 import { MobileAttachmentsGrid } from './MobileAttachmentsGrid';
 import AddReactionDrawerMobile from '../../Chat/AddReactionDrawerMobile/AddReactionDrawerMobile';
-import { liveArtifactsByFileName } from '../../../utils/clawLiveArtifacts';
+import { liveArtifactsByFileName, threadAppsByFileName } from '../../../utils/clawLiveArtifacts';
 import { ChannelEmailCard } from './ChannelEmailCard';
 import { AudioPlayer } from '../AudioPlayer/AudioPlayer';
 import { recordingService } from '../../../services/Recording/recordingService';
@@ -351,6 +351,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   // Detect any message with markdown content format (call_summary, call_prd, etc.)
   const isMarkdownContent = metadata?.['contentFormat'] === 'markdown';
   const liveArtifacts = useMemo(() => liveArtifactsByFileName(metadata), [metadata]);
+  const threadApps = useMemo(() => threadAppsByFileName(metadata), [metadata]);
   const hasSuggestedTickets = metadata?.['hasSuggestedTickets'] === true;
   const parsedMarkdown = useMemo(() => {
     if (isMarkdownContent) {
@@ -1425,6 +1426,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                       parentMessage={message}
                       sharedByAgent={isAgentSender(sender?.userType)}
                       liveArtifacts={liveArtifacts}
+                      threadApps={threadApps}
                     />
                   )}
                 </>

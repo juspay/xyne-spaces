@@ -374,6 +374,13 @@ const routerFor = (
   return null;
 };
 
+export const routeAttachmentOpen = (attachments: AttachmentRef[], startIndex: number): boolean => {
+  const router = routerFor(attachments, startIndex);
+  if (!router) return false;
+  router.open(attachments, startIndex);
+  return true;
+};
+
 export const attachmentViewerActor = createActor(
   attachmentViewerMachine.provide({
     guards: {

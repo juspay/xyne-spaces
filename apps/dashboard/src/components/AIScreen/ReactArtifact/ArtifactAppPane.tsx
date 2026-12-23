@@ -18,12 +18,13 @@
  * version dropdown swaps `versionId` on the same artifact ref.
  */
 
-import type { ReactElement } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
 import { RotateLeft } from '@xyne/icons';
 import { AppIcon } from '../../AppIcon/AppIcon';
 import { IconPicker } from '../../AppIcon/IconPicker';
 import { Button } from '../../ui/Button';
+import { ArtifactAppPublishButton } from '../../ArtifactApp/ArtifactAppPublishButton';
 import { ArtifactAppSettings } from './ArtifactAppSettings';
 import { ReactArtifactView } from './ReactArtifactView';
 import type { ReactArtifactRef } from './ReactArtifact.types';
@@ -55,6 +56,9 @@ export const ArtifactAppPane = ({ mode }: ArtifactAppPaneProps): ReactElement | 
     restoreError,
     exit,
   } = mode;
+  const [publishError, setPublishError] = useState<string | null>(null);
+  const viewingId = viewing?.id;
+  useEffect(() => setPublishError(null), [viewingId]);
 
   if (!appId || !viewing) return null;
 
@@ -86,7 +90,9 @@ export const ArtifactAppPane = ({ mode }: ArtifactAppPaneProps): ReactElement | 
           aria-hidden='true'
         />
       )}
-      <span className='truncate text-sm font-medium text-foreground'>{title ?? 'App'}</span>
+      <span className='min-w-0 truncate text-sm font-medium text-foreground' title={title ?? 'App'}>
+        {title ?? 'App'}
+      </span>
 
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -179,11 +185,26 @@ export const ArtifactAppPane = ({ mode }: ArtifactAppPaneProps): ReactElement | 
           Could not restore that version. {restoreError}
         </p>
       )}
+      {publishError && (
+        <p className='shrink-0 border-b border-border bg-destructive/10 px-3 py-1.5 text-xs text-destructive'>
+          {publishError}
+        </p>
+      )}
       <div className='min-h-0 flex-1'>
         <ReactArtifactView
           artifact={artifact}
           fill
           titleSlot={titleSlot}
+          headerActions={
+            mode.app && (
+              <ArtifactAppPublishButton
+                app={mode.app}
+                versionId={viewing.id}
+                compact
+                onError={setPublishError}
+              />
+            )
+          }
           settingsSlot={
             <ArtifactAppSettings
               app={mode.app}

@@ -21,7 +21,7 @@ export function ScrollJumpButtons({
 }: ScrollJumpButtonsProps): ReactElement | null {
   if (!onScrollToTop && !onScrollToBottom) return null;
   return (
-    <div className='absolute right-4 bottom-4 z-50 flex flex-col gap-2'>
+    <div className='absolute right-4 bottom-7 z-50 flex flex-col gap-2'>
       {onScrollToTop ? (
         <button
           type='button'

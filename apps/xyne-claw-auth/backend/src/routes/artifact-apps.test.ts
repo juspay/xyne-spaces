@@ -20,6 +20,9 @@ const state = vi.hoisted(() => ({
   workspaces: new Map<string, string | null>(),
   users: new Map<string, { name: string | null; email: string | null }>(),
   streamed: [] as string[],
+  uploaded: [] as Array<{ path: string; mimeType: string }>,
+  deleted: [] as string[],
+  versionRows: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("../db.js", () => ({
@@ -44,9 +47,13 @@ vi.mock("../db.js", () => ({
           .sort((a, b) => (b as { versionNumber: number }).versionNumber - (a as { versionNumber: number }).versionNumber);
         return rows[0] ?? null;
       }),
-      findMany: vi.fn(async () => []),
+      findMany: vi.fn(async () => state.versionRows),
       create: vi.fn(),
-      update: vi.fn(),
+      update: vi.fn(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+        const version = { ...(state.versions.get(where.id) as Record<string, unknown>), ...data };
+        state.versions.set(where.id, version);
+        return version;
+      }),
     },
     artifactAppRestore: {
       findMany: vi.fn(async () => []),
@@ -61,7 +68,12 @@ vi.mock("../db.js", () => ({
 vi.mock("../services/storageService.js", () => ({
   gcsService: {
     getFileBuffer: vi.fn(),
-    uploadFile: vi.fn(),
+    uploadFile: vi.fn(async (_buffer: Buffer, path: string, mimeType: string) => {
+      state.uploaded.push({ path, mimeType });
+    }),
+    deleteFile: vi.fn(async (path: string) => {
+      state.deleted.push(path);
+    }),
     createReadStream: vi.fn((path: string) => {
       state.streamed.push(path);
       return { on: vi.fn(), pipe: vi.fn() };
@@ -132,6 +144,9 @@ beforeEach(() => {
   state.workspaces.clear();
   state.users.clear();
   state.streamed = [];
+  state.uploaded = [];
+  state.deleted = [];
+  state.versionRows = [];
 
   state.workspaces.set(OWNER, WS);
   state.workspaces.set(PEER, WS);
@@ -295,5 +310,102 @@ describe("GET /:id metadata", () => {
     publish();
     const res = await call(PEER);
     expect((res.body as { app: { ownerName: string | null } }).app.ownerName).toBe("ada");
+  });
+});
+
+describe("version pictures", () => {
+  const png = (): Buffer => {
+    const header = Buffer.alloc(33);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(header, 0);
+    header.writeUInt32BE(13, 8);
+    header.write("IHDR", 12, "ascii");
+    header.writeUInt32BE(960, 16);
+    header.writeUInt32BE(420, 20);
+    return header;
+  };
+  const put = (userId: string, versionId: string, body: unknown) => {
+    const res = mockRes();
+    const req = { ...mockReq(userId, { id: "app-1", versionId }), body } as Request;
+    return handlerFor("put", "/:id/versions/:versionId/picture")(req, res).then(() => res);
+  };
+  const get = (userId: string, versionId: string) => {
+    const res = mockRes();
+    return handlerFor("get", "/:id/versions/:versionId/picture")(mockReq(userId, { id: "app-1", versionId }), res).then(
+      () => res,
+    );
+  };
+
+  it("stores the owner's picture on that version", async () => {
+    const res = await put(OWNER, "v2", png());
+    expect(res.statusCode).toBe(200);
+    expect(state.uploaded).toHaveLength(1);
+    expect(state.uploaded[0]).toMatchObject({ mimeType: "image/png" });
+    expect(state.uploaded[0]?.path).toMatch(/^artifact-apps\/app-1\/pictures\/v2-/);
+    expect(state.versions.get("v2")).toMatchObject({ pictureStoragePath: state.uploaded[0]?.path });
+  });
+
+  it("replaces an older picture and removes its file", async () => {
+    state.versions.set("v2", { ...state.versions.get("v2"), pictureStoragePath: "artifact-apps/app-1/pictures/old.png" });
+    await put(OWNER, "v2", png());
+    expect(state.deleted).toEqual(["artifact-apps/app-1/pictures/old.png"]);
+  });
+
+  it("refuses a picture from anyone but the owner", async () => {
+    publish();
+    expect((await put(PEER, "v1", png())).statusCode).toBe(403);
+    expect(state.uploaded).toEqual([]);
+  });
+
+  it("refuses bytes that are not a picture", async () => {
+    expect((await put(OWNER, "v2", Buffer.from("<svg/>"))).statusCode).toBe(422);
+    expect((await put(OWNER, "v2", {})).statusCode).toBe(422);
+    expect(state.uploaded).toEqual([]);
+  });
+
+  it("refuses a version of another app", async () => {
+    state.versions.set("x1", { id: "x1", appId: "app-2", versionNumber: 1, storagePath: "x" });
+    expect((await put(OWNER, "x1", png())).statusCode).toBe(404);
+  });
+
+  it("serves the owner any version's picture", async () => {
+    state.versions.set("v2", { ...state.versions.get("v2"), pictureStoragePath: "artifact-apps/app-1/pictures/v2.png" });
+    const res = await get(OWNER, "v2");
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["Content-Type"]).toBe("image/png");
+    expect(state.streamed).toEqual(["artifact-apps/app-1/pictures/v2.png"]);
+  });
+
+  it("shows a peer nothing while the app is private", async () => {
+    state.versions.set("v1", { ...state.versions.get("v1"), pictureStoragePath: "artifact-apps/app-1/pictures/v1.png" });
+    expect((await get(PEER, "v1")).statusCode).toBe(403);
+    expect(state.streamed).toEqual([]);
+  });
+
+  it("shows a peer only the published version's picture", async () => {
+    state.versions.set("v1", { ...state.versions.get("v1"), pictureStoragePath: "artifact-apps/app-1/pictures/v1.jpg" });
+    state.versions.set("v2", { ...state.versions.get("v2"), pictureStoragePath: "artifact-apps/app-1/pictures/v2.png" });
+    publish("v1");
+    expect((await get(PEER, "v2")).statusCode).toBe(404);
+    const res = await get(PEER, "v1");
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["Content-Type"]).toBe("image/jpeg");
+    expect(state.streamed).toEqual(["artifact-apps/app-1/pictures/v1.jpg"]);
+  });
+
+  it("answers 404 when the version has no picture yet", async () => {
+    expect((await get(OWNER, "v2")).statusCode).toBe(404);
+  });
+
+  it("says which versions have a picture without naming where it is stored", async () => {
+    state.versionRows = [
+      { id: "v2", versionNumber: 2, pictureStoragePath: "artifact-apps/app-1/pictures/v2.png" },
+      { id: "v1", versionNumber: 1, pictureStoragePath: null },
+    ];
+    const res = mockRes();
+    await handlerFor("get", "/:id")(mockReq(OWNER, { id: "app-1" }), res);
+    expect((res.body as { versions: unknown[] }).versions).toEqual([
+      { id: "v2", versionNumber: 2, hasPicture: true },
+      { id: "v1", versionNumber: 1, hasPicture: false },
+    ]);
   });
 });

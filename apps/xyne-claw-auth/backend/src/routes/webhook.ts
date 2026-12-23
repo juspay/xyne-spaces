@@ -104,7 +104,11 @@ import {
   type ChainWorkflowEdge,
   type ChainWorkflowNode,
 } from "../lib/chain-workflow.js";
-import { persistBase64ChatAttachments, type Base64Attachment } from "../services/chatAttachmentService.js";
+import {
+  persistBase64ChatAttachments,
+  type Base64Attachment,
+  type PersistedAttachmentRef,
+} from "../services/chatAttachmentService.js";
 import { markFilesPostedToThread, type PersistedFile } from "../lib/thread-posted-files.js";
 import { getSpacesUserWorkspaceId, getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { ensureUserExists, orgIdForSpacesUser, resolveClawUserIdForSpacesIdentity, spacesUserIdForClawUser } from "../lib/users-jit.js";
@@ -3217,7 +3221,7 @@ async function persistCallbackAttachments(
   uploaderUserId: string,
   attachments: Base64Attachment[] | undefined,
   conversationId: string | null | undefined,
-): Promise<Array<{ id: string; originalFilename: string; mimeType: string }>> {
+): Promise<PersistedAttachmentRef[]> {
   return persistBase64ChatAttachments(chatMessageId, uploaderUserId, attachments, { conversationId });
 }
 
@@ -3233,7 +3237,7 @@ async function ingestDeliveredFiles(
   ctx: SessionContext,
   runOwnerId: string,
   chatMessageId: string,
-  created: Array<{ id: string; originalFilename: string; mimeType: string }>,
+  created: PersistedAttachmentRef[],
 ): Promise<DeliveredDesignShare> {
   if (!ctx.conversationId || !runOwnerId || created.length === 0) {
     return { designShareUrl: null, designShareId: null, liveArtifacts: [] };
