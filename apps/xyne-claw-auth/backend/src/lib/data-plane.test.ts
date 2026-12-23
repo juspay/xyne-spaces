@@ -668,6 +668,10 @@ describe("the sandbox calls, as the data plane takes them", () => {
     const org = "git.example.net/acme";
     answer({ ok: true });
     await keepSandboxAsk({ actor, environment: "acme-web", requestId: "req-1", hash: "0".repeat(64), deviceSignature: "VEVTVA" });
+    // an ask with its tokens, each one's three members and nothing else of what came with it
+    const two = [{ org, ...token, extra: "TEST-ONLY" }, { org: "github.com/acme-org", ...token }];
+    await keepSandboxAsk({ actor, environment: "acme-web", requestId: "req-3", hash: "1".repeat(64), deviceSignature: "VEVTVA", tokens: two });
+    await keepSandboxAsk({ actor, environment: "acme-web", requestId: "req-4", hash: "1".repeat(64), deviceSignature: "VEVTVA", tokens: [] });
     await keepPendingOrgToken({ actor, environment: "acme-web", requestId: "req-1", org, ...token });
     await keepPendingOrgToken({ actor, environment: null, requestId: "req-2", org, ...token });
     answer({ dropped: 1 });
@@ -678,6 +682,8 @@ describe("the sandbox calls, as the data plane takes them", () => {
     expect(await copySandboxOrgToken({ actor, passkey, org })).toEqual({ org, file: "org-a.git.example.net.acme.kms", content, version: 2 });
     expect(calls.map((c) => [c.path, c.body])).toEqual([
       ["/v1/sandbox-env/ask", { actor, environment: "acme-web", requestId: "req-1", hash: "0".repeat(64), deviceSignature: "VEVTVA" }],
+      ["/v1/sandbox-env/ask", { actor, environment: "acme-web", requestId: "req-3", hash: "1".repeat(64), deviceSignature: "VEVTVA", tokens: [{ org, ...token }, { org: "github.com/acme-org", ...token }] }],
+      ["/v1/sandbox-env/ask", { actor, environment: "acme-web", requestId: "req-4", hash: "1".repeat(64), deviceSignature: "VEVTVA" }],
       ["/v1/sandbox-env/org-token", { actor, environment: "acme-web", requestId: "req-1", org, ...token }],
       ["/v1/sandbox-env/org-token", { actor, requestId: "req-2", org, ...token }],
       ["/v1/sandbox-env/reject", { actor, passkey, environment: "acme-web", requestId: "req-1" }],

@@ -96,12 +96,12 @@ const log = createLogger("sandbox-environment-requests");
  * once: so a request reads it once at most, and only when it has a git org to look up. What every org shares is the
  * cluster: a name is taken once for all of them.
  *
- *   submit   → a pending row. What is asked for, signed by the device of the person who asks (claw-shared asks.ts),
- *              goes to the data plane first: it approves nothing else, and nobody else as the one who asked. So do
- *              the git org tokens that come with it (one for
- *              each org that has none, org-tokens.ts), each in a box only the git gateway can open: it
- *              keeps them for this request only, and the row says for
- *              which orgs, with each box's hash
+ *   submit   → a pending row, saved first. Then what is asked for, signed by the device of the person who asks
+ *              (claw-shared asks.ts), goes to the data plane in one call with the git org tokens that come with it
+ *              (one for each org that has none, org-tokens.ts), each in a box only the git gateway can open: it
+ *              approves nothing else, and nobody else as the one who asked, and keeps all of it for this request
+ *              only, or none of it. The row says for which orgs, with each box's hash. When the data plane does not
+ *              keep it, the row is deleted again (saveThenKeep)
  *   reject   → in one transaction the row is deleted, its audit entry (with
  *              the workspace and the reason) is written, and the data plane
  *              drops what it keeps for it, with the rejecting admin's passkey
@@ -117,8 +117,10 @@ const log = createLogger("sandbox-environment-requests");
  *              data plane approve it with the admin's passkey: the passkey must be for exactly this
  *              approval, and the vault keeps it. claw-auth writes no
  *              profile row and keeps none of it. Idempotent: a request whose
- *              environment the data plane already has is only taken off the
- *              queue (its approval was cut short after the data plane's)
+ *              environment the data plane already has is taken off the
+ *              queue (its approval was cut short after the data plane's); with
+ *              this approval's passkey, the same approval goes to the data
+ *              plane again, which drops what it still keeps for the request
  *
  * An approved environment is read back from the data plane (sandbox-profile-store.ts), as a row of this shape with
  * status "approved": find and list use it. Its files' text comes only with an admin's passkey (download).
@@ -143,7 +145,11 @@ const log = createLogger("sandbox-environment-requests");
  * approve has the data plane make it. It has no files. The audit entry is the record of what it changed.
  *
  * An approval can be cut short after the data plane's part: the vault has the environment, or the changed profile,
- * and the request still waits here. prepare and approve both find that and only take the request off the queue.
+ * and the request still waits here, and the data plane may still keep its ask and token boxes (when it stopped before
+ * it dropped them). prepare and approve both find that and take the request off the queue. approve, which carries the
+ * approval's own passkey, first sends the same approval, or the same edit, again: the data plane answers it from the
+ * vault's row and drops what it still keeps for the request. prepare carries no passkey, so it can't: what is left
+ * then stays at the data plane (finishApproved).
  *
  * One git org's token is replaced by a request of its own (submitReplacement), kept in the same queue under the org's
  * name ("<host>/<org>", which no environment can have) and approved by the same rules: another admin, with their
@@ -172,6 +178,8 @@ export interface RequestStore extends WarningSources {
   list(status?: string): Promise<RequestRow[]>;
   /** `id`: the one the person who asks signed for. */
   create(data: { id: string; key: string; workspaceId: string; fields: Prisma.InputJsonValue; requestedByUserId: string }): Promise<RequestRow>;
+  /** A request just saved deleted again (its waiting row only), as the data plane did not keep what came with it. False when it was not there. */
+  discard(id: string): Promise<boolean>;
   /** The org's waiting request under this name, or its approved environment of that name. */
   activeForKey(key: string): Promise<RequestRow | null>;
   /** The id of a waiting request under this name, whichever org asked. Only to say that a name is taken. */
@@ -251,6 +259,7 @@ export function requestStoreOf(admin: SandboxActor, orgTokensPasskey: AdminPassk
       return [...waiting, ...approved];
     },
     create: (data) => queue.create({ ...data, orgId: clawOrg }),
+    discard: (id) => queue.discard(clawOrg, id),
     activeForKey: async (key) => (await queue.activeForKey(clawOrg, key)) ?? approvedWhere((environment) => environment.key === key),
     waitingInAnyOrg: queue.waitingInAnyOrg,
     ownsWorkspace: async (workspaceId) => (await workspaceOrgId(workspaceId)) === clawOrg,
@@ -286,9 +295,12 @@ export interface ApprovalPlane {
    * approval, an approver who asked for it is refused there too, and the vault creates the row.
    */
   approve(input: { actor: SandboxActor; passkey: AdminPasskeyProof; requestId: string } & Approval): Promise<void>;
-  /** What a person asks for, signed by their device, kept for this request only (sandbox-env/ask). */
-  keepAsk(input: { actor: SandboxActor; environment: string; requestId: string } & SentAsk): Promise<void>;
-  /** A typed git org token in its box, kept for this request only (sandbox-env/org-token). */
+  /**
+   * What a person asks for, signed by their device, with every git org token they typed for it, in its box: kept for
+   * this request only (sandbox-env/ask), all of it or none of it.
+   */
+  keepAsk(input: { actor: SandboxActor; environment: string; requestId: string; tokens: SentOrgToken[] } & SentAsk): Promise<void>;
+  /** The one box of a request that only replaces an org's token, kept for this request only (sandbox-env/org-token). */
   keepToken(input: { actor: SandboxActor; environment: string | null; requestId: string } & SentOrgToken): Promise<void>;
   /** What is kept for this request dropped (sandbox-env/reject): its ask and its tokens. The passkey is checked there for this request. */
   dropPending(input: { actor: SandboxActor; passkey: AdminPasskeyProof; environment: string | null; requestId: string }): Promise<unknown>;
@@ -664,33 +676,47 @@ async function checkSentTokens(store: RequestStore, platform: SandboxEnvironment
 }
 
 /**
- * Hands what came with a request to the data plane (what is asked for, as signed, and the tokens in their boxes), then
- * saves the request (`save`). An id in use is refused before anything is sent, so one request's never stands in another's
- * place. When either fails, the data plane keeps what it was given for this id (the ask and the token boxes), with no
- * time limit: dropping it takes an admin's passkey (sandbox-env/reject on the id), which a request does not carry, and
- * nothing here can reject it, as there is no row. Nothing can approve it either: an approval is made from a saved row.
- * The same id sent again puts its own in their place. `environment`: null for a request that only replaces an org's
- * token. Its box is all it asks for, so it has no `ask`.
+ * Saves the request (`save`) first, then hands what came with it to the data plane in one call: what is asked for, as
+ * signed, with every token in its box (sandbox-env/ask), which the data plane keeps all of or none of. A request that
+ * only replaces an org's token (`environment` null) has no ask: its one box goes alone (sandbox-env/org-token), which
+ * is all or nothing too. An id in use is refused before anything is written, so one request's never stands in
+ * another's place, and a row that can't be saved sends nothing.
+ *
+ * When the data plane does not take it, the row is deleted again (claw-auth's own: no passkey) and its error answered,
+ * so nothing is left for this id on either side. Should that delete fail too, it is logged, and the row stays with
+ * nothing kept for it at the data plane: it can't be approved (the data plane has no ask or box for it), and an
+ * admin's reject removes it (the data plane answers a reject of nothing kept). One case this can't see: the data
+ * plane kept it but its answer was lost; then the row is deleted and the data plane keeps the ask and boxes of an id
+ * with no row, which nothing here can reject.
  */
-async function keepThen(
+async function saveThenKeep(
   store: RequestStore,
   plane: ApprovalPlane,
-  sent: { actor: SandboxActor; requestId: string; tokens: SentOrgToken[] } & ({ environment: string; ask: SentAsk } | { environment: null }),
+  sent: { actor: SandboxActor; requestId: string } & ({ environment: string; ask: SentAsk; tokens: SentOrgToken[] } | { environment: null; token: SentOrgToken }),
   save: () => Promise<RequestRow>,
 ): Promise<RequestRow> {
-  const { actor, environment, requestId, tokens } = sent;
+  const { actor, requestId } = sent;
   if (await store.find(requestId)) throw conflict("This request was already sent; start a new one");
+  const row = await save();
   try {
-    if (sent.environment !== null) {
-      const { environment: asked, ask } = sent;
-      await onDataPlane("request", () => plane.keepAsk({ actor, environment: asked, requestId, ...ask }));
+    if (sent.environment === null) {
+      const { org, box, deviceSignature } = sent.token;
+      await onDataPlane(`git token of ${org}`, () => plane.keepToken({ actor, environment: null, requestId, org, box, deviceSignature }));
+    } else {
+      const { environment, ask, tokens } = sent;
+      await onDataPlane("request", () => plane.keepAsk({ actor, environment, requestId, ...ask, tokens }));
     }
-    for (const { org, box, deviceSignature } of tokens) await onDataPlane(`git token of ${org}`, () => plane.keepToken({ actor, environment, requestId, org, box, deviceSignature }));
-    return await save();
   } catch (err) {
-    log.warn(`[request] request ${requestId} was not saved; the data plane keeps what it was given for it (its ask and token boxes), with no time limit, and nothing can approve them: ${errMsg(err)}`);
+    try {
+      await store.discard(requestId);
+    } catch (discardErr) {
+      log.error(
+        `[request] request ${requestId}: the data plane did not keep it, and its row could not be deleted: it waits with nothing kept for it at the data plane, so it can't be approved; an admin's reject removes it. ${errMsg(discardErr)}`,
+      );
+    }
     throw err;
   }
+  return row;
 }
 
 export async function submitRequest(
@@ -712,7 +738,7 @@ export async function submitRequest(
   await checkSentTokens(store, platform, orgsOf(settings), tokens.map((token) => token.org));
   const fields = { ...settings, ...(tokens.length > 0 ? { orgTokens: sentHashes(tokens) } : {}) };
   await signedOrRefuse(ask, () => environmentAskHash({ requestId, fields }));
-  const saved = await keepThen(store, plane, { ...sent, environment: settings.name }, () =>
+  const saved = await saveThenKeep(store, plane, { ...sent, environment: settings.name }, () =>
     store.create({ id: requestId, key: settings.name, workspaceId: settings.workspaceId, fields: fields as unknown as Prisma.InputJsonValue, requestedByUserId: userId }),
   );
   return (await views(store, [saved], userId))[0]!;
@@ -733,7 +759,7 @@ export async function submitReplacement(
   if (orgsSetUpByHand(platform.cluster, store.clawOrg).includes(org)) throw badRequest(`${org}: this org's token was set up on the git gateway by hand; an operator replaces it there`);
   if (!(await store.orgTokens()).some((token) => token.org === org)) throw notFound(`${org} has no git token to replace`);
   if (await store.activeForKey(org)) throw conflict(`a new token for ${org} is already waiting for review`);
-  const row = await keepThen(store, plane, { actor, requestId, environment: null, tokens: [{ org, box, deviceSignature }] }, () =>
+  const row = await saveThenKeep(store, plane, { actor, requestId, environment: null, token: { org, box, deviceSignature } }, () =>
     store.create({ id: requestId, key: org, workspaceId: NO_WORKSPACE, fields: replacementFields(org, orgTokenBoxHash(box)), requestedByUserId: userId }),
   );
   return (await views(store, [row], userId))[0]!;
@@ -808,7 +834,7 @@ export async function submitEdit(
   if (offDisk) throw offDisk;
   if (state.orgs.length > 0 || tokens.length > 0) await checkSentTokens(store, platform, state.orgs, tokens.map((token) => token.org));
   await signedOrRefuse(ask, () => profileEditAskHash({ key, ...edit, orgTokens }));
-  const saved = await keepThen(store, plane, { ...sent, environment: key }, () =>
+  const saved = await saveThenKeep(store, plane, { ...sent, environment: key }, () =>
     store.create({ id: requestId, key, workspaceId, fields: fields as unknown as Prisma.InputJsonValue, requestedByUserId: userId }),
   );
   return (await views(store, [saved], userId))[0]!;
@@ -1126,13 +1152,52 @@ export type PreparedApproval = { approval: Approval } | { edit: SandboxProfileEd
 
 /**
  * An environment the data plane already has for this waiting request (an approval cut short after its call): the row
- * is only taken off the queue, under the name of the admin whose passkey approved it. Null when it has none.
+ * is taken off the queue, under the name of the admin whose passkey approved it. Null when it has none. The data plane
+ * may still keep the request's ask and token boxes (it stopped after the vault took the approval, before it dropped
+ * them). `again`: this approval's own passkey, which approve carries: the same approval goes with it once more, in the
+ * row's transaction, and the data plane answers it from the vault's row and drops what it keeps for the request (the
+ * row stays when it refuses). prepare carries no passkey: then the row only leaves the queue, and what the data plane
+ * still keeps stays there, as nothing here may drop it without an admin's passkey.
  */
-async function finishApproved(store: RequestStore, row: RequestRow, userId: string): Promise<RequestView | null> {
+async function finishApproved(
+  store: RequestStore,
+  row: RequestRow,
+  userId: string,
+  again?: { platform: SandboxEnvironmentPlatform; who: { actor: SandboxActor; passkey: AdminPasskeyProof }; plane: ApprovalPlane },
+): Promise<RequestView | null> {
   const done = await store.approvedOf(row.id);
   if (!done) return null;
-  await store.approve({ id: row.id, audit: approvedAudit(row, done.reviewedByUserId ?? userId, done.filesFingerprint, savedFiles(done)) }, async () => undefined);
+  // made before the transaction: GitHub is asked for it
+  const approval = again ? await approvalAgain(store, again.platform, row) : null;
+  const confirm = async (): Promise<void> => {
+    if (again && approval) await onDataPlane("approval", () => again.plane.approve({ ...again.who, requestId: row.id, ...approval }));
+  };
+  await store.approve({ id: row.id, audit: approvedAudit(row, done.reviewedByUserId ?? userId, done.filesFingerprint, savedFiles(done)) }, confirm);
   return (await views(store, [(await store.find(row.id)) ?? done], userId))[0]!;
+}
+
+/**
+ * The approval of a request the vault has already, made again from the saved row as approvalFor made it: the data
+ * plane takes it only when it is exactly the one the passkey approved, and the vault only when it is the one it has.
+ * None of approvalFor's checks of a new environment, which the vault's own one fails now (its name, its orgs' first
+ * tokens) and which were made when the vault took it.
+ */
+async function approvalAgain(store: RequestStore, platform: SandboxEnvironmentPlatform, row: RequestRow): Promise<Approval> {
+  const settings = settingsOrRefuse(savedRequest(row.fields).settings, platform, store.clawOrg);
+  const visibility = await store.repoVisibility(listedRepos(settings));
+  // without GitHub's answer the files would not be the approved ones
+  const unanswered = diskPlan(resolveRepos(settings), visibility).offDisk.filter((repo) => repo.reason === "unknown");
+  if (unanswered.length > 0) {
+    throw new HttpError(503, `GitHub did not say whether ${unanswered.map((repo) => repo.scopeRepo).join(", ")} is public, so this can't be finished yet; try again in a few minutes`);
+  }
+  try {
+    const { files } = generate(platform, row, settings, visibility);
+    return environmentApproval({ requestId: row.id, fields: row.fields, files, requestedBy: row.requestedByUserId });
+  } catch (err) {
+    if (err instanceof GenerationRefused) throw badRequest(err.problems.join("\n"));
+    if (err instanceof GitScopeError || err instanceof ApprovalShapeError) throw badRequest(err.message);
+    throw err;
+  }
 }
 
 const approvedAudit = (row: RequestRow, approver: string, filesFingerprint: string | null, files: ApprovedFileSummary[] | null): AuditLogEntry => ({
@@ -1165,11 +1230,13 @@ const editApproved = async (store: RequestStore, row: RequestRow, approver: stri
   (await views(store, [{ ...row, status: "approved", reviewedByUserId: approver, reviewedAt: new Date() }], viewerId))[0]!;
 
 /**
- * A change the vault already has: the request is only taken off the queue, as an environment's (finishApproved). The
- * data plane dropped what it kept for it when the vault took the change; dropping it again takes a reject's passkey.
+ * A change the vault already has: the request is taken off the queue, as an environment's (finishApproved). The data
+ * plane may still keep its ask and token boxes (it stopped after the vault took the change, before it dropped them).
+ * `confirm`: approve's, with this edit's own passkey: the same edit sent again, which the data plane, finding it in the
+ * vault's row, answers by dropping what it keeps for the request. prepare has no passkey: the row only leaves the queue.
  */
-async function finishEdit(store: RequestStore, row: RequestRow, edit: SandboxProfileEdit, approver: string, viewerId: string): Promise<RequestView> {
-  if (!(await store.approve({ id: row.id, audit: editedAudit(row, edit, approver, null) }, async () => undefined))) throw conflict("Request is no longer pending");
+async function finishEdit(store: RequestStore, row: RequestRow, edit: SandboxProfileEdit, approver: string, viewerId: string, confirm: () => Promise<void> = async () => undefined): Promise<RequestView> {
+  if (!(await store.approve({ id: row.id, audit: editedAudit(row, edit, approver, null) }, confirm))) throw conflict("Request is no longer pending");
   return editApproved(store, row, approver, viewerId);
 }
 
@@ -1234,8 +1301,8 @@ export async function approveRequest(
   const org = replacedOrg(row);
   if (org) return approveReplacement(store, who, row, org, plane);
   if (isEditRequest(row)) return approveEdit(store, platform, who, row, plane);
-  // Idempotent: never a second approval, never an error
-  const finished = await finishApproved(store, row, actor.user);
+  // Idempotent: never a second environment. The same approval again, with this passkey, drops what the data plane still keeps
+  const finished = await finishApproved(store, row, actor.user, { platform, who, plane });
   if (finished) return finished;
   const { approval, filesFingerprint, files } = await approvalFor(store, platform, row);
 
@@ -1277,8 +1344,9 @@ async function approveReplacement(store: RequestStore, who: { actor: SandboxActo
 async function approveEdit(store: RequestStore, platform: SandboxEnvironmentPlatform, who: { actor: SandboxActor; passkey: AdminPasskeyProof }, row: RequestRow, plane: ApprovalPlane): Promise<RequestView> {
   const { actor, passkey } = who;
   const { edit, before, done } = await editFor(store, platform, row);
-  if (done) return finishEdit(store, row, edit, done.approvedByUserId ?? actor.user, actor.user);
   const confirm = () => onDataPlane("approval", () => plane.editProfile({ actor, passkey, requestId: row.id, ...edit }));
+  // the vault has it: the same edit again, which the data plane answers by dropping what it still keeps for the request
+  if (done) return finishEdit(store, row, edit, done.approvedByUserId ?? actor.user, actor.user, confirm);
   if (!(await store.approve({ id: row.id, audit: editedAudit(row, edit, actor.user, before) }, confirm))) throw conflict("Request is no longer pending");
   return editApproved(store, row, actor.user, actor.user);
 }

@@ -35,6 +35,14 @@ export const sandboxRepoConfigRequestRepository = {
   create: (data: { id: string; orgId: string; key: string; workspaceId: string; fields: Prisma.InputJsonValue; requestedByUserId: string }) =>
     prisma.sandboxRepoConfigRequest.create({ data: { ...data, status: "pending" } }),
 
+  /**
+   * A request just saved taken out again, as the data plane did not keep what came with it: the org's waiting row with
+   * this id, and no other. No audit entry, as none was written for it. False when there was no such row (an admin
+   * rejected it meanwhile).
+   */
+  discard: async (orgId: string, id: string): Promise<boolean> =>
+    (await prisma.sandboxRepoConfigRequest.deleteMany({ where: { id, orgId, status: "pending" } })).count === 1,
+
   /** A request waiting for review under a name (an approved one is the data plane's: sandbox-profile-store.ts). */
   activeForKey: (orgId: string, key: string) =>
     prisma.sandboxRepoConfigRequest.findFirst({ where: { orgId, key, status: { in: ["pending", "approved"] } }, orderBy: { createdAt: "asc" } }),

@@ -1141,7 +1141,7 @@ export async function sandboxEnvironmentFiles(input: { actor: SandboxActor; pass
   );
 }
 
-// ── Git org tokens (the data plane's sandbox-env/org-token, sandbox-env/reject and sandbox-org-tokens calls) ──────
+// ── Git org tokens (the data plane's sandbox-env/ask, sandbox-env/org-token, sandbox-env/reject and sandbox-org-tokens calls) ──────
 // One token per Claw org and git org (a GitHub owner or Bitbucket project, "<host>/<org>"), kept by the vault in its own
 // table: every call here is for the actor's Claw org, and no other Claw org's token is listed, replaced or copied by it.
 // claw-auth never sees a value: it hands on the box the browser made for the git gateway, which nobody else can open,
@@ -1150,28 +1150,41 @@ export async function sandboxEnvironmentFiles(input: { actor: SandboxActor; pass
 /**
  * The token a person typed for an org, in the box their browser made for the git gateway, its hash signed by their
  * device, kept by the data plane until the request is approved or rejected (sandbox-env/org-token). `environment` is
- * null for a request that only replaces an org's token.
+ * null for a request that only replaces an org's token: that request's one box goes here. The tokens of a new
+ * environment or of a change go with its ask (keepSandboxAsk).
  */
 export async function keepPendingOrgToken(input: { actor: SandboxActor; environment: string | null; requestId: string; org: string; box: string; deviceSignature: string }): Promise<void> {
   const { actor, environment, requestId, org, box, deviceSignature } = input;
   await call("/v1/sandbox-env/org-token", { actor, ...(environment === null ? {} : { environment }), requestId, org, box, deviceSignature }, z.object({ ok: z.literal(true) }), sandboxActorHeaders(actor));
 }
 
+/** One git org token as it goes with an ask: each member exactly as sandbox-env/org-token takes it. */
+export interface PendingOrgToken {
+  org: string;
+  box: string;
+  deviceSignature: string;
+}
+
 /**
- * What a person asks for, signed by their device (sandbox-env/ask): `hash` is of the whole request (claw-shared asks.ts).
- * Kept by the data plane until the request is approved or rejected. It approves only what the person named as the one
- * who asked has signed, so claw-auth can name nobody else. `environment`: the new environment's name, or the key of the
- * profile to change.
+ * What a person asks for, signed by their device (sandbox-env/ask), with the git org tokens they typed for it, in one
+ * call: `hash` is of the whole request (claw-shared asks.ts), and each token is in the box their browser made for the
+ * git gateway, its hash signed by their device. The data plane checks every token first, as sandbox-env/org-token
+ * checks one, and then keeps the ask and every box in one write: all of them or none. Kept until the request is
+ * approved or rejected. It approves only what the person named as the one who asked has signed, so claw-auth can name
+ * nobody else. `environment`: the new environment's name, or the key of the profile to change. With no token,
+ * `tokens` is left out.
  */
-export async function keepSandboxAsk(input: { actor: SandboxActor; environment: string; requestId: string; hash: string; deviceSignature: string }): Promise<void> {
-  const { actor, environment, requestId, hash, deviceSignature } = input;
-  await call("/v1/sandbox-env/ask", { actor, environment, requestId, hash, deviceSignature }, z.object({ ok: z.literal(true) }), sandboxActorHeaders(actor));
+export async function keepSandboxAsk(input: { actor: SandboxActor; environment: string; requestId: string; hash: string; deviceSignature: string; tokens?: readonly PendingOrgToken[] }): Promise<void> {
+  const { actor, environment, requestId, hash, deviceSignature, tokens = [] } = input;
+  // each token's three members and nothing else of what came with it
+  const sent = tokens.map(({ org, box, deviceSignature: signature }) => ({ org, box, deviceSignature: signature }));
+  await call("/v1/sandbox-env/ask", { actor, environment, requestId, hash, deviceSignature, ...(sent.length > 0 ? { tokens: sent } : {}) }, z.object({ ok: z.literal(true) }), sandboxActorHeaders(actor));
 }
 
 /**
  * What the data plane keeps for a request dropped (sandbox-env/reject): its ask and its tokens. How many tokens there
  * were. The data plane checks the org admin's passkey for `sandbox-env-reject` on `<requestId>` in this call, and drops
- * nothing without it.
+ * nothing without it. A request it keeps nothing for is rejected all the same (0).
  */
 export async function dropPendingRequest(input: { actor: SandboxActor; passkey: AdminPasskeyProof; environment: string | null; requestId: string }): Promise<number> {
   const { actor, passkey, environment, requestId } = input;
