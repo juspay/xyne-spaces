@@ -469,7 +469,7 @@ export type ExtractFileInput = {
   /**
    * `text`: chunk as plain text (TextStrategy) instead of running the file processor; `canvas`: the bytes are a canvas's
    * Y-Sweet state, chunked as canvases are indexed; `brain-*`: a Brain file's index data (@xyne/brain-core
-   * brainExtract), the written text in `brain.sealed` encrypted like the chunks.
+   * packExtract), all its written text in `chunks`.
    */
   profile?: 'text' | 'canvas' | 'brain-thing' | 'brain-event' | 'brain-source' | 'brain-task';
 };
@@ -484,10 +484,9 @@ export type ExtractFileResult = Omit<ProcessingResult, 'chunks' | 'image_chunks'
   documentOutline?: string;
   size: number;
   /**
-   * A `brain-*` profile's index data: `plain` as built, `sealed` (each string, or each string of a list)
-   * encrypted under the workspace's key.
+   * A `brain-*` profile's index data: `plain` as built (no written text), and where each text is in `chunks`.
    */
-  brain?: { plain: Record<string, unknown>; sealed: Record<string, string | string[]> };
+  brain?: { plain: Record<string, unknown>; texts: Record<string, number | number[]> };
 };
 
 /**

@@ -1,23 +1,29 @@
+import { brainExtract, packExtract } from '@xyne/brain-core';
 import { sealedExtract } from '../brainExtractGuard';
 import type { ExtractFileResult } from '@/services/encryption/types';
 
-const sealed = (n = 28) => `ENC:v1|key1|${Buffer.alloc(n, 7).toString('base64')}`;
-const answer = (over: Record<string, unknown> = {}) =>
-  ({ chunks: [], size: 1, brain: { plain: { slug: 'a' }, sealed: { title: sealed(), identifiers: [sealed()], oneLiner: null } }, ...over }) as unknown as ExtractFileResult;
+const source = packExtract('brain-source', brainExtract('brain-source', 'launch.md', '# Secret launch\n\nWe ship on Friday.\n'));
+/** As the encryption service returns it: every chunk encrypted, the rest as the transformer built it. */
+const sealed = (text: string) => `ENC:v1|key1|${Buffer.from(text.padEnd(28)).toString('base64')}`;
+const answer = (over: Record<string, unknown> = {}) => ({ ...source, chunks: source.chunks.map(sealed), size: 1, ...over }) as unknown as ExtractFileResult;
 
 describe('sealedExtract', () => {
-  it('accepts an answer whose text is all ciphertext, an absent field included', () => {
-    expect(sealedExtract(answer({ chunks: [sealed(60)] }), 'i1').brain.plain).toEqual({ slug: 'a' });
+  it("gives each field its own text, a source's chunks apart from its title", () => {
+    const { chunks, plain, sealed: texts } = sealedExtract(answer(), 'i1');
+    expect(texts['title']).toBe(sealed('Secret launch'));
+    expect(chunks).toHaveLength((plain['chunkSpans'] as string[]).length);
+    expect(chunks).not.toContain(texts['title']);
   });
 
-  it('refuses plaintext from an older encryption service, naming the field and never the text', () => {
-    const old = answer({ brain: { plain: {}, sealed: { title: 'Secret launch', identifiers: [sealed(), 'acme'] } } });
-    expect(() => sealedExtract(old, 'i1')).toThrow(/unencrypted text for item i1 \(title, identifiers\)/);
-    expect(() => sealedExtract(old, 'i1')).not.toThrow(/Secret|acme/);
+  it('refuses an answer with any text unencrypted, without quoting it', () => {
+    const [first, ...rest] = source.chunks;
+    const open = answer({ chunks: [first, ...rest.map(sealed)] });
+    expect(() => sealedExtract(open, 'i1')).toThrow(/unencrypted text for item i1/);
+    expect(() => sealedExtract(open, 'i1')).not.toThrow(/launch|Friday/);
   });
 
-  it('refuses plaintext chunks, and an answer with no brain data', () => {
-    expect(() => sealedExtract(answer({ chunks: ['call text'] }), 'i1')).toThrow(/\(chunks\)/);
+  it('refuses an answer with no brain data, or with a text missing', () => {
     expect(() => sealedExtract(answer({ brain: undefined }), 'i1')).toThrow(/no index data/);
+    expect(() => sealedExtract(answer({ chunks: [] }), 'i1')).toThrow(/missing/);
   });
 });

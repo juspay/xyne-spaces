@@ -147,12 +147,8 @@ export async function extractItem<P>(item: Pick<Item, 'id' | 'name'>, workspaceI
   const bytes = storage instanceof SafeStorageService ? await storage.getStoredBuffer(key) : await storage.getFileBuffer(key);
   if (hasFileContainerMagic(bytes) || indexesBehindEncryption()) {
     const answer = await getEncryptionProvider().extractFile({ workspaceId, bytes, fileName: item.name, mimeType: mimeTypeOf(item.name), profile });
-    const result = sealedExtract(answer, item.id);
-    return {
-      chunks: result.chunks.map(box),
-      plain: result.brain.plain as P,
-      sealed: boxAll(result.brain.sealed),
-    };
+    const { chunks, plain, sealed } = sealedExtract(answer, item.id);
+    return { chunks: chunks.map(box), plain: plain as P, sealed: boxAll(sealed) };
   }
   // With encryption on, a file that isn't sealed is a fault upstream: its text isn't read or indexed here.
   if (config.enc.enableDbEncryption || config.enc.enableStorageEncryption) {

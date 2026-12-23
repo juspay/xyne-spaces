@@ -1,8 +1,8 @@
 // A Brain file's index data, built next to its plaintext (the transformer, behind the encryption
 // service), so the backend that stores and links it never reads the file. `plain` is what the backend
-// may read (ids, enums, dates, and digests of page names and people's names), and only in those shapes: the encryption service refuses
-// an answer with anything else in it (apps/encryption-rust brain_plain.rs, which must know the same fields); `sealed` is the written text, which the
-// encryption service encrypts before the result leaves it, as it does `chunks`.
+// may read (ids, enums, dates, and digests of page names and people's names), and only in those shapes:
+// packExtract (extract-answer.ts) refuses anything else before the answer leaves the transformer. `sealed` and `chunks` are
+// the written text, which the encryption service encrypts.
 import { isName, nameDigest, normalizeName, pageDigest, SOURCE_ID_RE } from "./ids.js";
 import { dayOf, embedText, EVENT_KINDS, parsePage, SLUG_RE, stripGenerated, THING_KINDS, type Footnote, type Page } from "./pages.js";
 import { chunkSource, sourceIdentifiers, titleFor } from "./sources.js";
@@ -95,8 +95,8 @@ export function taskNamesOf(task: Task): { owner: string; for: string } {
 const searchName = (name: string): string => name.trim().toLowerCase();
 
 /**
- * How many entries a row field may have, as the backend's contract (brainPageRowFields in @xyne/spec) and the
- * encryption service (brain_plain.rs) check. The file keeps them all; only its row stops at these.
+ * How many entries a row field may have, as the backend's contract (brainPageRowFields in @xyne/spec) and
+ * packExtract check. The file keeps them all; only its row stops at these.
  */
 export const ROW_LIMITS = { refs: 200, participants: 200, aliases: 100, links: 2000, sourceIds: 2000 } as const;
 

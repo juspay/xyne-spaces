@@ -64,12 +64,13 @@ test('extract-file with a brain profile answers the page structure plain and its
     const page = `---\nslug: vespa\ntitle: Vespa\ntype: thing\nkind: tool\noneLiner: Vespa is the search engine behind Spaces search and the brain index here\n---\nVespa serves search[^1].\n\n[^1]: s_0123456789ab · 2026-12-07\n`;
     const ok = await send('brain-thing', 'vespa.md', page);
     assert.equal(ok.status, 200);
-    const json = (await ok.json()) as { chunks: string[]; brain: { plain: { digest: string }; sealed: { slug: string; title: string } } };
-    assert.deepEqual(json.chunks, []);
+    const json = (await ok.json()) as { chunks: string[]; brain: { plain: { digest: string }; texts: { slug: number; title: number } } };
     // The page's name is sealed; readable, there is only its digest.
     assert.match(json.brain.plain.digest, /^[0-9a-f]{64}$/);
-    assert.equal(json.brain.sealed.slug, 'vespa');
-    assert.equal(json.brain.sealed.title, 'Vespa');
+    assert.equal(json.chunks[json.brain.texts.slug], 'vespa');
+    // All its text is in `chunks`, the one list the encryption service encrypts.
+    assert.ok(!/vespa|search/i.test(JSON.stringify(json.brain)));
+    assert.equal(json.chunks[json.brain.texts.title], 'Vespa');
     // A file that isn't a page is refused, without its text in the answer.
     const bad = await send('brain-thing', 'x.md', 'secret words, no frontmatter');
     assert.equal(bad.status, 400);

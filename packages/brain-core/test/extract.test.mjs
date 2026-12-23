@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyTaskChange, brainExtract, generatedFor, isBrainExtractProfile, nameDigest, pageDigest, pageFieldsOf, pageNamesOf, parsePage, renderTask, ROW_LIMITS, rowFieldsOf } from "../dist/index.js";
+import { applyTaskChange, brainExtract, packExtract, unpackExtract, generatedFor, isBrainExtractProfile, nameDigest, pageDigest, pageFieldsOf, pageNamesOf, parsePage, renderTask, ROW_LIMITS, rowFieldsOf } from "../dist/index.js";
 
 const S1 = "s_0123456789ab";
 
@@ -172,4 +172,45 @@ test("a task's track is a digest", () => {
   const { plain } = brainExtract("brain-task", `${task.taskId}.md`, renderTask(task)).brain;
   assert.equal(plain.track, pageDigest("asha-pricing"));
   assert.ok(!/asha/i.test(JSON.stringify(plain)));
+});
+
+const task = () => applyTaskChange("u1", null, { op: "create", task: "Fix the Acme login", owner: "Asha K", for: "Ravi", state: "committed", track: "acme-deal", ticket: "XYNE-1", sourceId: S1, date: "2026-09-02", note: "Asha took it on" });
+const samples = () => [
+  ["brain-event", "moved-to-vespa.md", page],
+  ["brain-thing", "asha-k.md", `---\nslug: asha-k\ntitle: Asha K\ntype: thing\nkind: person\naliases: [Ash]\npartOf: acme-deal\noneLiner: Asha runs the Acme deal and everything about it here\n---\nAsha runs [Acme][1][^1].\n\n[1]: [[acme-deal|Acme deal]]\n[^1]: ${S1} · 2026-12-07\n`],
+  ["brain-task", "t.md", renderTask(task())],
+  ["brain-source", "acme-notes.md", "# Acme notes\n\nAsha said the deal closes on Friday.\n"],
+];
+
+test("an answer has all its text in chunks, and nothing of the file's words beside them", () => {
+  for (const [profile, fileName, text] of samples()) {
+    const extract = brainExtract(profile, fileName, text);
+    const answer = JSON.parse(JSON.stringify(packExtract(profile, extract)));
+    assert.ok(!/asha|acme|ravi|vespa|postgres|friday|login/i.test(JSON.stringify(answer.brain)), profile);
+    assert.ok(answer.chunks.length > 0, profile);
+    // As it comes back: only chunks changed, each field gets its own text again.
+    const { chunks, plain, sealed } = unpackExtract({ ...answer, chunks: answer.chunks.map((chunk) => `<${chunk}>`) });
+    const lock = (value) => (Array.isArray(value) ? value.map((v) => `<${v}>`) : `<${value}>`);
+    assert.deepEqual(chunks, extract.chunks.map((chunk) => `<${chunk}>`));
+    assert.deepEqual(plain, extract.brain.plain);
+    assert.deepEqual(sealed, Object.fromEntries(Object.entries(extract.brain.sealed).filter(([, value]) => value !== null).map(([name, value]) => [name, lock(value)])));
+  }
+});
+
+test("a readable half with anything but ids, digests, dates and fixed words is refused, never quoted", () => {
+  const D = pageDigest("x");
+  const bad = {
+    "brain-thing": [{ digest: "asha-k" }, { type: "Asha" }, { kind: "asha" }, { date: "when Asha says" }, { partOf: "acme-deal" }, { affects: [D, "acme-deal"] }, { people: ["Asha K"] }, { ownerDigest: "Asha K" }, { links: { 1: "acme-deal" } }, { links: { asha: D } }, { links: null }, { state: "blocked on Acme" }, { status: "asha" }, { updatedAt: "Asha" }, { footnotes: [{ sourceId: S1, span: "", date: "2026-12-07", note: "Asha" }] }, { footnotes: [{ sourceId: S1, span: "Acme", date: "2026-12-07" }] }, { sourceIds: ["asha"] }, { problems: "Asha" }, { people: Array(ROW_LIMITS.participants + 1).fill(D) }, { slug: "asha-k" }, { asha: 1 }, { kind: undefined }],
+    "brain-task": [{ taskId: "asha" }, { ownerDigest: "Asha K" }, { forDigest: "Ravi" }, { due: "after Acme signs" }, { state: "asha" }, { track: "acme-deal" }, { ticket: "the Acme one" }, { createdFrom: "asha" }, { sourceIds: ["asha"] }, { owner: "Asha K" }],
+    "brain-source": [{ chunkSpans: ["Asha"] }, { contentHash: D }],
+  };
+  for (const [profile, fileName, text] of samples()) {
+    for (const over of bad[profile] ?? []) {
+      const extract = brainExtract(profile, fileName, text);
+      extract.brain.plain = { ...extract.brain.plain, ...over };
+      assert.throws(() => packExtract(profile, extract), (err) => /is refused/.test(err.message) && !/asha|acme|ravi/i.test(err.message), `${profile} ${JSON.stringify(over)}`);
+    }
+  }
+  // One kind of file's answer never passes for another's.
+  assert.throws(() => packExtract("brain-task", brainExtract("brain-event", "moved-to-vespa.md", page)), /is refused/);
 });
