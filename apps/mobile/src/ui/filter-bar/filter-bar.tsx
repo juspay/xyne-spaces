@@ -1,7 +1,14 @@
 import { useObserveEffect, useValue } from '@legendapp/state/react';
 import type { Observable } from '@legendapp/state';
 import { memo, useCallback, useRef, type ComponentType, type ReactElement } from 'react';
-import { Pressable, ScrollView, Text, View, type LayoutChangeEvent } from 'react-native';
+import {
+  Pressable,
+  ScrollView,
+  Text,
+  View,
+  type LayoutChangeEvent,
+  type ScrollViewInstance,
+} from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
 import { ICON_SIZE, cssVar } from '@/src/design-system';
@@ -164,7 +171,7 @@ export function FilterBar<Id extends string>({
 }: FilterBarProps<Id>): ReactElement {
   // `Id` is only a label for the caller; the chips treat ids as plain strings.
   const countNodes = counts$ as unknown as Record<string, Observable<number>>;
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const chips = useRef<Record<string, { x: number; width: number }>>({});
   const viewport = useRef(0);
   const content = useRef(0);

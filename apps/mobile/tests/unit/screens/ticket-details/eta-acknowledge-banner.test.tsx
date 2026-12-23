@@ -60,7 +60,7 @@ describe('EtaAcknowledgeBanner', () => {
   });
 
   it('requires a reason before confirming acknowledge', async () => {
-    const onAcknowledge = jest.fn(async () => true);
+    const onAcknowledge = jest.fn<(reason: string) => Promise<boolean>>(async () => true);
     render(<EtaAcknowledgeBanner view={view()} onAcknowledge={onAcknowledge} />);
 
     fireEvent.press(screen.getByLabelText('Acknowledge planning risk'));

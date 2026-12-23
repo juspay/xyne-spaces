@@ -55,8 +55,8 @@ function run(send: () => Promise<Result>): Promise<Result> {
 
 function stubRefresher(
   outcome: Outcome | (() => Promise<Outcome>),
-): jest.Mock<() => Promise<Outcome>> {
-  const refresher = jest.fn<() => Promise<Outcome>>(
+): jest.Mock<(generation: number, operation: number) => Promise<Outcome>> {
+  const refresher = jest.fn<(generation: number, operation: number) => Promise<Outcome>>(
     typeof outcome === 'function' ? outcome : async () => outcome,
   );
   refreshOn401.setSessionRefresher(refresher);

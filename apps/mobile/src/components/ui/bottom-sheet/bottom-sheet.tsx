@@ -1,6 +1,6 @@
 import GorhomBottomSheet from '@gorhom/bottom-sheet';
 import { forwardRef, useMemo } from 'react';
-import { StyleSheet, Text, type Text as RNText } from 'react-native';
+import { StyleSheet, Text, type TextInstance } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import { BottomSheetContent as InternalBottomSheetContent } from '@/src/components/ui/bottom-sheet/bottom-sheet-content';
@@ -193,7 +193,7 @@ const BottomSheetClose = forwardRef<PressableRef, BottomSheetCloseProps>(
 
 // --------------------------------------------------
 
-const BottomSheetTitle = forwardRef<RNText, BottomSheetTitleProps>(
+const BottomSheetTitle = forwardRef<TextInstance, BottomSheetTitleProps>(
   ({ className, children, ...props }, ref) => {
     const { nativeID } = useBottomSheet();
     const titleClassName = bottomSheetClassNames.label({ className });
@@ -215,7 +215,7 @@ const BottomSheetTitle = forwardRef<RNText, BottomSheetTitleProps>(
 
 // --------------------------------------------------
 
-const BottomSheetDescription = forwardRef<RNText, BottomSheetDescriptionProps>(
+const BottomSheetDescription = forwardRef<TextInstance, BottomSheetDescriptionProps>(
   ({ className, children, ...props }, ref) => {
     const { nativeID } = useBottomSheet();
     const descriptionClassName = bottomSheetClassNames.description({

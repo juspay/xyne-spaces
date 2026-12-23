@@ -1,5 +1,5 @@
 import { type ReactElement, type RefObject } from 'react';
-import { View, type LayoutChangeEvent } from 'react-native';
+import { View, type LayoutChangeEvent, type ViewInstance } from 'react-native';
 
 import { ChatComposerDock } from '../composer/ChatComposerDock';
 import { ScrollToBottomButton } from '../composer/ScrollToBottomButton';
@@ -62,7 +62,7 @@ export function ConversationListDock({
   composerReserve: number | { value: number };
   onJumpToLatest: () => void;
   composer: ConversationComposer;
-  composerRef: RefObject<View | null>;
+  composerRef: RefObject<ViewInstance | null>;
   onComposerLayout: (event: LayoutChangeEvent) => void;
   onMeasuredSend: ConversationComposer['onSend'];
 }): ReactElement {

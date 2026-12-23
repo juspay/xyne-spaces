@@ -1,5 +1,5 @@
 import { useCallback, useRef, type ReactElement, type ReactNode } from 'react';
-import { View, type AccessibilityActionEvent } from 'react-native';
+import { type AccessibilityActionEvent, type ViewInstance } from 'react-native';
 import Animated, { ReduceMotion, useAnimatedStyle, withTiming } from 'react-native-reanimated';
 
 import { DURATION } from '@/src/design-system';
@@ -63,7 +63,7 @@ function HeldCardBody({
   isTarget = false,
 }: HeldCardProps): ReactElement {
   const { open: openMenu, isOpen } = useContextMenuState('HeldCard');
-  const anchorRef = useRef<View>(null);
+  const anchorRef = useRef<ViewInstance>(null);
 
   // Scale alone: a shadow cannot fade in with it on Android.
   const liftStyle = useAnimatedStyle(() => ({

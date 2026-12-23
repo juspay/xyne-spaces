@@ -57,12 +57,19 @@ export type AppTabBarExtraProps = {
 
 export function AppTabBar({
   state,
-  navigation,
+  descriptors,
   onCustomize,
 }: AppTabBarProps & AppTabBarExtraProps): ReactElement {
   const router = useRouter();
   const currentRoute = state.routes[state.index];
   const routeName = currentRoute?.name ?? '';
+
+  // Expo Router hands a custom bar no `navigation`. The focused route's
+  // descriptor carries the tab navigator's helpers (`navigate`, `preload`),
+  // read through a ref so the callbacks below keep one identity.
+  const tabNavigation = currentRoute ? descriptors[currentRoute.key]?.navigation : undefined;
+  const tabNavigationRef = useRef(tabNavigation);
+  tabNavigationRef.current = tabNavigation;
 
   // The pill's gestures are memoised against their callbacks. Reading the route
   // through a ref keeps this identity stable, so a re-render mid-touch cannot
@@ -120,7 +127,11 @@ export function AppTabBar({
     () => pillRoutes.flatMap(route => (route ? [route as string] : [])),
     [pillRoutes],
   );
-  usePreloadTabs(navigation, preloadedRoutes);
+  const tabPreloader = useMemo(
+    () => ({ preload: (name: string): void => tabNavigationRef.current?.preload(name) }),
+    [],
+  );
+  usePreloadTabs(tabPreloader, preloadedRoutes);
 
   const counts = useTabBadgeCounts();
   const badgeLabels = useMemo(
@@ -171,9 +182,9 @@ export function AppTabBar({
       // T0 of the switch. `useReportTabReady` on the destination closes it, and
       // without this the pair never opens and nothing is logged.
       beginTabTransition(routeNameRef.current, route);
-      navigation.navigate(route);
+      tabNavigationRef.current?.navigate(route);
     },
-    [navigation, pillEntries, pillRoutes, router],
+    [pillEntries, pillRoutes, router],
   );
 
   /**
@@ -210,8 +221,8 @@ export function AppTabBar({
     if (!shouldLeave) return;
 
     const fallback = pillRoutes[0];
-    if (fallback) navigation.navigate(fallback);
-  }, [activeEntry?.id, navigation, pillRoutes, routeName, visible]);
+    if (fallback) tabNavigationRef.current?.navigate(fallback);
+  }, [activeEntry?.id, pillRoutes, routeName, visible]);
 
   /** Xyne AI is a pushed screen, as from the classic header's Ask AI button. */
   const handleAskAi = useCallback(() => {

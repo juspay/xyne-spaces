@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, Text, TextInput, View, type TextInputInstance } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
 import { ICON_SIZE, cssVar, useIsDark } from '@/src/design-system';
@@ -83,7 +83,7 @@ function LabelsView({
 }): ReactElement {
   const muted = useCSSVariable(cssVar('muted')) as string;
   const onAccent = useCSSVariable(cssVar('accent-foreground')) as string;
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const [draft, setDraft] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
 

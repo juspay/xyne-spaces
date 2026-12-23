@@ -13,6 +13,8 @@
 module.exports = {
   preset: 'jest-expo',
   testMatch: ['<rootDir>/tests/unit/**/*.test.tsx'],
+  // Gesture handler's own mocks for its native module, so gestures attach in tests.
+  setupFiles: ['react-native-gesture-handler/jestSetup'],
   setupFilesAfterEnv: ['<rootDir>/tests/jest.setup.ts'],
   moduleNameMapper: {
     // Mirror the `@/*` -> `./*` alias from tsconfig.json.

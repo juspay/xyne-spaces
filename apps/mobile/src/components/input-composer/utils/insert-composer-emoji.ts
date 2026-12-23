@@ -1,9 +1,9 @@
 import type { RefObject } from 'react';
-import { InteractionManager } from 'react-native';
 import type { EnrichedTextInputInstance } from 'react-native-enriched-html';
 
 import type { EmojiPickerSelection } from '@/src/components/emoji-picker';
 import { getMtlsEmojiUri } from '@/src/hooks/useMtlsEmoji';
+import { deferToNextTask } from '@/src/utils/deferToNextTask';
 
 import { COMPOSER_INPUT_INLINE_EMOJI_SIZE } from '../composer-input-typography';
 import { appendTextToComposerHtml } from './composer-html';
@@ -61,7 +61,7 @@ function waitForNativeEditor(): Promise<void> {
 /** Native commands apply on a later frame — a microtask is not enough. */
 function waitForComposerNativeIdle(): Promise<void> {
   return new Promise(resolve => {
-    InteractionManager.runAfterInteractions(() => {
+    deferToNextTask(() => {
       requestAnimationFrame(() => {
         requestAnimationFrame(() => resolve());
       });

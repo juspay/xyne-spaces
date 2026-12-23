@@ -8,7 +8,15 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type TextInputInstance,
+} from 'react-native';
 import { BottomSheetFlatList } from '@gorhom/bottom-sheet';
 import { Check, Plus, Search, X } from 'lucide-react-native';
 import { useCSSVariable, useUniwind } from 'uniwind';
@@ -238,7 +246,7 @@ export function MultiSelectPickerSheet({
   renderLeading,
   renderSelectedChip,
 }: MultiSelectPickerSheetProps): ReactElement {
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const muted = useCSSVariable('--color-muted') as string;
   const [query, setQuery] = useState('');
   const [draftValues, setDraftValues] = useState<string[]>(() => [...selectedValues]);

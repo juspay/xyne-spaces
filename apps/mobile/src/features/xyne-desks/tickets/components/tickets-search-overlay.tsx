@@ -8,6 +8,7 @@ import {
   TextInput,
   View,
   type ListRenderItem,
+  type TextInputInstance,
 } from 'react-native';
 import Animated, {
   Extrapolation,
@@ -52,7 +53,7 @@ export const TicketsSearchOverlay = memo(function TicketsSearchOverlay({
   channelName,
   onClose,
 }: TicketsSearchOverlayProps) {
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const { topSafeHeight, headerHeight } = useHeaderHeight();
   const foreground = useCSSVariable('--color-foreground') as string;
   const muted = useCSSVariable('--color-muted') as string;
@@ -127,7 +128,7 @@ export const TicketsSearchOverlay = memo(function TicketsSearchOverlay({
   const keyExtractor = useCallback((item: DisplaySearchResult) => item.id, []);
 
   const listHeader = (() => {
-    if (!hasQuery || results.length === 0) return null;
+    if (!hasQuery || results.length === 0) return undefined;
     return (
       <View className='px-4 pb-2 pt-3'>
         <Text className='text-[12px] font-semibold uppercase tracking-wide text-muted'>

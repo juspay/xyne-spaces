@@ -15,6 +15,7 @@ import {
   Text,
   TextInput,
   View,
+  type ViewInstance,
 } from 'react-native';
 import { EffectBlurView } from '@/src/ui/chrome-blur';
 import { KeyboardGestureArea } from 'react-native-keyboard-controller';
@@ -249,7 +250,7 @@ function ShareTargetScreen(): ReactElement {
   const channelService = useMemo(() => new ChannelService(token), [token]);
 
   const listRef = useRef<LegendListRef>(null);
-  const composerRef = useRef<View>(null);
+  const composerRef = useRef<ViewInstance>(null);
   const { contentInsetEndAdjustment, onComposerLayout } = useKeyboardChatComposerInset(
     listRef,
     composerRef,

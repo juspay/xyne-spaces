@@ -19,8 +19,10 @@ import { useTabPager } from '@/src/components/tab-pager/tab-pager-context';
 import { WorkspaceDrawer } from '@/src/components/workspace-drawer';
 import { isFlagOn } from '@/src/flags';
 import { tabRoute } from '@/src/navigation/routes';
+import { freezeOnBlurLayout } from '@/src/navigation/freeze-on-blur';
 
 type AndroidTabIconName = React.ComponentProps<typeof MaterialCommunityIcons>['name'];
+type AndroidTabIconColor = React.ComponentProps<typeof MaterialCommunityIcons>['color'];
 type AndroidTabIconProps = {
   color: ColorValue;
   name: AndroidTabIconName;
@@ -46,7 +48,7 @@ const iosUsesLiquidGlass = iosMajor >= 26;
 // own system "More" tab, so nothing more can be appended here.
 // eslint-disable-next-line @typescript-eslint/naming-convention -- Expo Router requires this export name.
 export const unstable_settings = {
-  initialRouteName: 'dms',
+  anchor: 'dms',
 } as const;
 
 /** Only applied on older iOS where the tab bar would otherwise look fully transparent. */
@@ -67,8 +69,10 @@ const legacyIosTabBarProps =
 // show through liquid glass as a whitish bar. Keep the empty route shells clear.
 const iosTabContentStyle = { backgroundColor: 'transparent' } as const;
 
+// The icon types `color` narrower than React Native's `ColorValue`, but only forwards it to a
+// `Text` style, which takes any `ColorValue`.
 const AndroidTabIcon = ({ color, name, size }: AndroidTabIconProps): ReactElement => (
-  <MaterialCommunityIcons name={name} color={color} size={size} />
+  <MaterialCommunityIcons name={name} color={color as AndroidTabIconColor} size={size} />
 );
 
 const renderAndroidTabIcon = (name: AndroidTabIconName): AndroidTabIconRenderer => {
@@ -160,11 +164,10 @@ const TabsChrome = (): ReactElement => {
       <View pointerEvents='box-none' style={styles.androidTabsRoot}>
         <Tabs
           key={'tabs-' + theme}
-          initialRouteName='dms'
           backBehavior='history'
+          screenLayout={freezeOnBlurLayout}
           screenOptions={({ route }) => ({
             animation: 'none',
-            freezeOnBlur: true,
             headerShown: false,
             lazy: true,
             sceneStyle: {

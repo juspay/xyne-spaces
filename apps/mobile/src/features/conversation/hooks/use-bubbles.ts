@@ -28,12 +28,20 @@ export function useIsThreadParked(scope: string | null, threadId: string): boole
   return useSyncExternalStore(subscribeBubbles, isParked, isParked);
 }
 
+/** Only the leave event the hook listens to, and the action that caused it. */
+type RemoveNavigation = {
+  addListener: (
+    type: 'beforeRemove',
+    listener: (event: { data: { action: { type: string } } }) => void,
+  ) => () => void;
+};
+
 /**
  * For the thread screen: when it was opened from a bubble, the bubbles reappear
  * as soon as it starts to leave (a swap for another screen does not count).
  */
 export function useBubbleReturn(): void {
-  const navigation = useNavigation();
+  const navigation = useNavigation<RemoveNavigation>();
   const { bubble } = useLocalSearchParams<{ bubble?: string }>();
   const fromBubble = bubble === '1';
 

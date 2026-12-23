@@ -263,13 +263,14 @@ function ensureActivationObserverInAppDelegate(contents) {
 function ensureLaunchCauseInSceneDelegate(contents) {
   if (contents.includes('AppStartupTimes.resolveLaunchCause(connectionOptions)')) return contents;
 
-  const marker = '    open(connectionOptions.urlContexts)';
+  // The comment opening withSceneDelegateIOS's cold-start hand-off.
+  const marker = '    // Cold-start links, activities and quick actions arrive here';
   if (!contents.includes(marker)) {
     throw new Error('[with-app-startup-timings-ios] Could not find the launch-cause marker in SceneDelegate.swift.');
   }
   return contents.replace(
     marker,
-    () => `    AppStartupTimes.launchCause = AppStartupTimes.resolveLaunchCause(connectionOptions)\n${marker}`,
+    () => `    AppStartupTimes.launchCause = AppStartupTimes.resolveLaunchCause(connectionOptions)\n\n${marker}`,
   );
 }
 

@@ -2,7 +2,7 @@ import {
   cloneElement,
   forwardRef,
   isValidElement,
-  type ComponentPropsWithoutRef,
+  type ComponentProps,
   type ComponentRef,
 } from 'react';
 import {
@@ -32,13 +32,13 @@ const Pressable = forwardRef<React.ComponentRef<typeof RNPressable>, RNPressable
     const childRef = (children as ElementWithRef).ref as
       React.Ref<React.ComponentRef<typeof RNPressable>> | undefined;
 
-    return cloneElement<
-      React.ComponentPropsWithoutRef<typeof RNPressable>,
-      React.ComponentRef<typeof RNPressable>
-    >(isTextChildren(children) ? <></> : children, {
-      ...mergeProps(pressableSlotProps, children.props as AnyProps),
-      ref: forwardedRef ? composeRefs(forwardedRef, childRef) : childRef,
-    });
+    return cloneElement<React.ComponentProps<typeof RNPressable>>(
+      isTextChildren(children) ? <></> : children,
+      {
+        ...mergeProps(pressableSlotProps, children.props as AnyProps),
+        ref: forwardedRef ? composeRefs(forwardedRef, childRef) : childRef,
+      },
+    );
   },
 );
 
@@ -56,13 +56,10 @@ const View = forwardRef<React.ComponentRef<typeof RNView>, RNViewProps>((props, 
   const childRef = (children as ElementWithRef).ref as
     React.Ref<React.ComponentRef<typeof RNView>> | undefined;
 
-  return cloneElement<ComponentPropsWithoutRef<typeof RNView>, ComponentRef<typeof RNView>>(
-    isTextChildren(children) ? <></> : children,
-    {
-      ...mergeProps(viewSlotProps, children.props as AnyProps),
-      ref: forwardedRef ? composeRefs(forwardedRef, childRef) : childRef,
-    },
-  );
+  return cloneElement<ComponentProps<typeof RNView>>(isTextChildren(children) ? <></> : children, {
+    ...mergeProps(viewSlotProps, children.props as AnyProps),
+    ref: forwardedRef ? composeRefs(forwardedRef, childRef) : childRef,
+  });
 });
 
 View.displayName = 'Lotus.Primitive.Slot.View';
@@ -79,13 +76,13 @@ const Text = forwardRef<ComponentRef<typeof RNText>, RNTextProps>((props, forwar
   const childRef = (children as ElementWithRef).ref as
     React.Ref<React.ComponentRef<typeof RNText>> | undefined;
 
-  return cloneElement<
-    React.ComponentPropsWithoutRef<typeof RNText>,
-    React.ComponentRef<typeof RNText>
-  >(isTextChildren(children) ? <></> : children, {
-    ...mergeProps(textSlotProps, children.props as AnyProps),
-    ref: forwardedRef ? composeRefs(forwardedRef, childRef) : childRef,
-  });
+  return cloneElement<React.ComponentProps<typeof RNText>>(
+    isTextChildren(children) ? <></> : children,
+    {
+      ...mergeProps(textSlotProps, children.props as AnyProps),
+      ref: forwardedRef ? composeRefs(forwardedRef, childRef) : childRef,
+    },
+  );
 });
 
 Text.displayName = 'Lotus.Primitive.Slot.Text';
@@ -102,13 +99,10 @@ const Image = forwardRef<ComponentRef<typeof RNImage>, ImageSlotProps>((props, f
   const childRef = (children as ElementWithRef).ref as
     React.Ref<React.ComponentRef<typeof RNImage>> | undefined;
 
-  return cloneElement<ComponentPropsWithoutRef<typeof RNImage>, ComponentRef<typeof RNImage>>(
-    isTextChildren(children) ? <></> : children,
-    {
-      ...mergeProps(imageSlotProps, children.props as AnyProps),
-      ref: forwardedRef ? composeRefs(forwardedRef, childRef) : childRef,
-    },
-  );
+  return cloneElement<ComponentProps<typeof RNImage>>(isTextChildren(children) ? <></> : children, {
+    ...mergeProps(imageSlotProps, children.props as AnyProps),
+    ref: forwardedRef ? composeRefs(forwardedRef, childRef) : childRef,
+  });
 });
 
 Image.displayName = 'Lotus.Primitive.Slot.Image';
