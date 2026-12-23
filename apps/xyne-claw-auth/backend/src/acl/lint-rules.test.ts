@@ -43,6 +43,7 @@ describe("raw-sql-needs-scope", () => {
     ["SQL joined with +", 'Prisma.raw("SELECT * " + "FROM agent_runs")'],
     ["a template passed as a string", `db.${raw("query")}Unsafe(\`SELECT * FROM agent_runs WHERE id = \${id}\`)`],
     ["a filter for another table", 'Prisma.sql`SELECT 1 FROM agent_runs r JOIN chat_messages m ON true WHERE ${rawScope("AgentRun", "r")}`'],
+    ["a run joined by its id", 'Prisma.sql`SELECT 1 FROM agent_runs r WHERE s."runId" = r.id`'],
     ["the metrics' filter on a table it doesn't cover", "Prisma.sql`SELECT 1 FROM chat_messages WHERE ${windowPredicate(w)}`"],
   ])("refuses %s with no filter", (_name, code) => expect(refused("raw-sql-needs-scope", code)).toBe(true));
 
@@ -53,7 +54,9 @@ describe("raw-sql-needs-scope", () => {
     ["the sessions list's filters", "Prisma.sql`SELECT 1 FROM agent_runs WHERE ${sessionFilter(w, q)} AND id IN (SELECT id FROM ${filteredSource(w, q)})`"],
     ["the recall filter", "Prisma.sql`SELECT 1 FROM memory_recall_hits h WHERE ${recallScope(w, \"h\")}`"],
     ["a filter for each table", 'Prisma.sql`SELECT 1 FROM agent_runs r, chat_messages m WHERE ${rawScope("AgentRun", "r")} AND ${rawScope("ChatMessage", "m")}`'],
-    ["a table with no rule", `db.${raw("query")}\`SELECT * FROM skills\``],
+    ["a stats row joined to its filtered run", 'Prisma.sql`LEFT JOIN "agent_run_stats" xs ON xs."runId" = x.id`'],
+    ["the usage filters", "Prisma.sql`SELECT 1 FROM llm_call_usage u WHERE ${usageScope(q)} OR ${filterSql(q)}`"],
+    ["a table with no rule", `db.${raw("query")}\`SELECT * FROM agents\``],
     ["text that isn't SQL", 'log.info("batches from agent_runs")'],
   ])("allows %s", (_name, code) => expect(refused("raw-sql-needs-scope", code)).toBe(false));
 });

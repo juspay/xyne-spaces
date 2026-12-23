@@ -1479,8 +1479,8 @@ model ChatAttachment {
   id               String   @id @default(cuid())
   chatMessageId    String?
   uploaderUserId   String
-  /// The uploader's org (acl/models/conversation.ts). A row without one is readable by no one.
-  orgId            String?
+  /// The uploader's org (acl/models/conversation.ts).
+  orgId            String
   storageProvider  String   @default("gcs")
   url              String // GCS object path (bucket-relative)
   thumbnailUrl     String?
@@ -2106,16 +2106,12 @@ model McpServer {
 /// credentials take precedence; this row is the fallback when a user hasn't
 /// connected the server personally AND McpServer.allowGlobalFallback=true.
 ///
-/// Org-scoped (2026-07-14): orgId=NULL is the deployment-wide default row
-/// (legacy behavior); a row with orgId set overrides the default for that
-/// org's agents/users. Uniqueness of the NULL-org default is enforced by a
-/// partial unique index in the migration — Postgres treats NULLs as distinct,
-/// so the composite @@unique alone would allow duplicate default rows.
+/// One row per connector and org.
 model GlobalMcpCredentials {
   id             String    @id @default(cuid())
   mcpServerId    String
   mcpServer      McpServer @relation(fields: [mcpServerId], references: [id], onDelete: Cascade)
-  orgId          String?
+  orgId          String
   encryptedCreds String
   iv             String? /// null: sealed by the vault (lib/mcp-credential-vault.ts)
   authTag        String?
@@ -2862,13 +2858,11 @@ model ServiceRegistry {
 /// Pending self-service MCP-gateway registrations awaiting admin approval.
 /// A UI registration lands here as `pending`; on approval it is written to
 /// `service_registry` (which is therefore always "approved and live").
-/// Scoped by `tenantUniqueId` (the gateway tenant), like `service_registry` —
-/// this is platform gateway config, not spaces workspace/org data.
-// workspace-check:ignore
+/// Each belongs to the org that sent it; `tenantUniqueId` is the gateway tenant, as in `service_registry`.
 model GatewayServiceRequest {
   id                String    @id @default(uuid())
   tenantUniqueId    String    @map("tenant_unique_id")
-  orgId             String?   @map("org_id")
+  orgId             String    @map("org_id")
   serviceName       String    @map("service_name")
   backendId         String    @map("backend_id")
   backendUrl        String    @map("backend_url")
@@ -2890,9 +2884,8 @@ model GatewayServiceRequest {
 // One org's sandbox profile: its override of a built-in (key of a built-in, no workspace) or a workspace's own.
 model SandboxRepoConfig {
   id              String        @id @default(cuid())
-  // Null only on rows from before profiles were per org; those are never read.
-  orgId           String?
-  organization    Organization? @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  orgId           String
+  organization    Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
   key             String
   config          Json
   enabled         Boolean       @default(true)

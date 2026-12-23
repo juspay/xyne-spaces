@@ -179,13 +179,13 @@ router.post("/generations/:id/judge", async (req: Request<{ id: string }>, res: 
       res.status(400).json({ success: false, error: "No judges selected" });
       return;
     }
-    const userId = getRequesterId(req);
+    const userId = getRequesterId(req)!;
     const jobId = await enqueueEvalJudge({
       runId: req.params.id,
       judges: specs,
       ...(Array.isArray(conversationIds) ? { conversationIds } : {}),
       ...(onlyUnscored ? { onlyUnscored: true } : {}),
-      ...(userId ? { userId } : {}),
+      userId,
     });
     res.json({ success: true, jobId });
   } catch (err) {
@@ -224,7 +224,7 @@ router.post("/comparisons/:comparisonId/judge", async (req: Request<{ comparison
       res.status(400).json({ success: false, error: "No judges selected" });
       return;
     }
-    const userId = getRequesterId(req);
+    const userId = getRequesterId(req)!;
     const jobs: Array<{ runId: string; agentSlug: string; jobId: string }> = [];
     for (const run of runs) {
       const jobId = await enqueueEvalJudge({
@@ -232,7 +232,7 @@ router.post("/comparisons/:comparisonId/judge", async (req: Request<{ comparison
         judges: specs,
         ...(Array.isArray(conversationIds) ? { conversationIds } : {}),
         ...(onlyUnscored ? { onlyUnscored: true } : {}),
-        ...(userId ? { userId } : {}),
+        userId,
       });
       jobs.push({ runId: run.id, agentSlug: run.agentSlug, jobId });
     }

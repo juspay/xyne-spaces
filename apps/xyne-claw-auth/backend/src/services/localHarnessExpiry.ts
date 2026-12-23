@@ -3,7 +3,7 @@ import { createLogger } from "../logger.js";
 import { failOverToServerRun, localHarnessProviderLabel, relayResult } from "../lib/local-harness.js";
 import { localHarnessRepository } from "../repositories/localHarnessRepository.js";
 import { runAs } from "../acl/principal.js";
-import { userPrincipal } from "../acl/identity.js";
+import { servicePrincipal, userPrincipal } from "../acl/identity.js";
 
 const log = createLogger("local-harness-expiry");
 
@@ -16,15 +16,15 @@ export function initLocalHarnessExpirySweep(): void {
 
   const timer = setInterval(() => {
     void (async () => {
-      const abandoned = await localHarnessRepository
-        .findAbandonedRuns({ claimTimeoutMs: CLAIM_TIMEOUT_MS })
+      const abandoned = await runAs(servicePrincipal("scheduler"), () => localHarnessRepository
+        .findAbandonedRuns({ claimTimeoutMs: CLAIM_TIMEOUT_MS }))
         .catch((err) => {
           log.warn("[local-harness] abandoned-run sweep failed:", err instanceof Error ? err.message : err);
           return [];
         });
 
       for (const { run, reason } of abandoned) {
-        if (!(await localHarnessRepository.beginFallback(run.id).catch(() => false))) continue;
+        if (!(await runAs(servicePrincipal("scheduler"), () => localHarnessRepository.beginFallback(run.id)).catch(() => false))) continue;
 
         log.warn(
           `[local-harness] run abandoned id=${run.id} device=${run.deviceId ?? "(unclaimed)"} ` +

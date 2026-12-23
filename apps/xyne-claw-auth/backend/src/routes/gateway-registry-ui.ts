@@ -125,19 +125,21 @@ function serializeRequest(r: RequestRow) {
 // ── POST / — submit a registration for admin approval (does NOT go live) ──────
 router.post("/", asyncHandler(async (req: Request, res: Response) => {
   const userId = requireRequester(req);
+  const orgId = getOrgId(req);
+  if (!orgId) throw badRequest("orgId is required");
   const tenant = resolveTenant();
   const registration = buildRegistration(req.body as Record<string, unknown>);
 
-  // Replace any existing pending request for the same service+backend so the
+  // Replace the org's pending request for the same service+backend, if any, so the
   // admin queue never has duplicates for one target.
   await prisma.gatewayServiceRequest.deleteMany({
-    where: { tenantUniqueId: tenant, serviceName: registration.serviceName, backendId: registration.backendId, status: "pending" },
+    where: { orgId, tenantUniqueId: tenant, serviceName: registration.serviceName, backendId: registration.backendId, status: "pending" },
   });
 
   const request = await prisma.gatewayServiceRequest.create({
     data: {
       tenantUniqueId: tenant,
-      orgId: getOrgId(req) ?? null,
+      orgId,
       serviceName: registration.serviceName,
       backendId: registration.backendId,
       backendUrl: registration.backendUrl,

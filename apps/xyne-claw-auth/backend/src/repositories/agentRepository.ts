@@ -1,3 +1,4 @@
+import { rawScope } from "../acl/raw-scope.js";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { randomBytes } from "node:crypto";
@@ -575,7 +576,7 @@ export const agentRepository = {
       FROM agent_skills aks
       JOIN skills s ON s.id = aks."skillId"
       JOIN agents a ON a.id = aks."agentId"
-      WHERE a.scope = 'global' AND a."orgId" = ${orgId}
+      WHERE a.scope = 'global' AND a."orgId" = ${orgId} AND ${rawScope("Skill", "s")}
       GROUP BY s.id, s.slug, s.name, s.source
       ORDER BY agent_count DESC, s.name ASC
     `;

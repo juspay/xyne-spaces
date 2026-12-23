@@ -18,9 +18,7 @@ const log = createLogger("connector-credentials");
 const intakeKind = (serverType: string) => `mcp:${serverType}`;
 
 async function scopeOf(ref: McpRowRef): Promise<CredentialScope> {
-  const scope = await mcpScopeOf(ref);
-  if (!scope) throw badRequest("an org is required");
-  return scope;
+  return mcpScopeOf(ref);
 }
 
 /** What the browser encrypts a connector's fields to, and for (the row's owner, path and kind). */

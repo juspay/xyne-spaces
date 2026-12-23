@@ -12,18 +12,27 @@ import { AclBackstopError, ownAgentOf } from "./backstop.js";
 import { MODEL_RULES } from "./models.js";
 import { currentPrincipal, grantsFor } from "./principal.js";
 
-function column(field: string, alias: string | undefined): Prisma.Sql {
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(field)) throw new AclBackstopError(`raw scope: bad field ${field}`);
-  return Prisma.raw(alias ? `${alias}."${field}"` : `"${field}"`);
+let columns: Map<string, Map<string, string>> | undefined;
+
+/** The column behind a model's field: a field may be `@map`ped to another name. */
+function columnName(model: string, field: string): string | undefined {
+  columns ??= new Map(Prisma.dmmf.datamodel.models.map((m) => [m.name, new Map(m.fields.map((f) => [f.name, f.dbName ?? f.name]))]));
+  return columns.get(model)?.get(field);
+}
+
+function column(model: string, field: string, alias: string | undefined): Prisma.Sql {
+  const name = columnName(model, field);
+  if (!name || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new AclBackstopError(`raw scope: bad field ${model}.${field}`);
+  return Prisma.raw(alias ? `${alias}."${name}"` : `"${name}"`);
 }
 
 function grantSql(model: string, where: object, alias: string | undefined): Prisma.Sql {
   const parts = Object.entries(where).map(([field, value]) => {
-    if (typeof value === "string") return Prisma.sql`${column(field, alias)} = ${value}`;
-    if (typeof value === "boolean") return Prisma.sql`${column(field, alias)} = ${value}`;
+    if (typeof value === "string") return Prisma.sql`${column(model, field, alias)} = ${value}`;
+    if (typeof value === "boolean") return Prisma.sql`${column(model, field, alias)} = ${value}`;
     const list = (value as { in?: unknown } | null)?.in;
     if (Array.isArray(list) && list.every((v) => typeof v === "string")) {
-      return Prisma.sql`${column(field, alias)} = ANY(${list}::text[])`;
+      return Prisma.sql`${column(model, field, alias)} = ANY(${list}::text[])`;
     }
     throw new AclBackstopError(`raw scope: ${model} grant on ${field} can't be expressed in SQL`);
   });
@@ -42,10 +51,10 @@ export function rawScope(model: string, alias?: string): Prisma.Sql {
     throw new AclBackstopError(`${model} raw query is not open to the ${p.name} service`);
   }
   const own: Prisma.Sql[] = [];
-  if (rule.owner) own.push(Prisma.sql`${column(rule.owner, alias)} = ANY(${[...p.ids]}::text[])`);
-  if (rule.org) own.push(p.orgId ? Prisma.sql`${column(rule.org, alias)} = ${p.orgId}` : Prisma.sql`FALSE`);
+  if (rule.owner) own.push(Prisma.sql`${column(model, rule.owner, alias)} = ANY(${[...p.ids]}::text[])`);
+  if (rule.org) own.push(p.orgId ? Prisma.sql`${column(model, rule.org, alias)} = ${p.orgId}` : Prisma.sql`FALSE`);
   const agent = rule.agent ? ownAgentOf(p) : null;
-  if (rule.agent && agent !== null) own.push(agent ? Prisma.sql`${column(rule.agent, alias)} = ${agent}` : Prisma.sql`FALSE`);
+  if (rule.agent && agent !== null) own.push(agent ? Prisma.sql`${column(model, rule.agent, alias)} = ${agent}` : Prisma.sql`FALSE`);
   const ownSql = own.length ? Prisma.sql`(${Prisma.join(own, " AND ")})` : Prisma.sql`TRUE`;
   const grants = grantsFor(model).map((g) => grantSql(model, g, alias));
   return grants.length ? Prisma.sql`(${Prisma.join([ownSql, ...grants], " OR ")})` : ownSql;

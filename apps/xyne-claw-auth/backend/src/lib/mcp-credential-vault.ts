@@ -68,14 +68,14 @@ export const mcpGlobalScope = (orgId: string, mcpServerId: string): CredentialSc
   path: `creds/mcp/global/${mcpServerId}`,
 });
 
-/** Where a row lives: the scope it is (or will be) sealed under, or null for a global row with no org. */
+/** Where a row lives: the scope it is (or will be) sealed under. */
 export type McpRowRef =
   | { kind: "user"; userId: string; mcpServerId: string }
   | { kind: "agent"; agentId: string; mcpServerId: string; slug: string }
   | { kind: "subagent"; subagentDefinitionId: string; mcpServerId: string; slug: string }
-  | { kind: "global"; orgId: string | null; mcpServerId: string };
+  | { kind: "global"; orgId: string; mcpServerId: string };
 
-export async function mcpScopeOf(ref: McpRowRef): Promise<CredentialScope | null> {
+export async function mcpScopeOf(ref: McpRowRef): Promise<CredentialScope> {
   switch (ref.kind) {
     case "user": {
       const user = await prisma.user.findUnique({ where: { id: ref.userId }, select: { orgId: true } });
@@ -93,7 +93,7 @@ export async function mcpScopeOf(ref: McpRowRef): Promise<CredentialScope | null
       return mcpSubagentScope(def.orgId, ref.subagentDefinitionId, ref.mcpServerId, ref.slug);
     }
     case "global":
-      return ref.orgId ? mcpGlobalScope(ref.orgId, ref.mcpServerId) : null;
+      return mcpGlobalScope(ref.orgId, ref.mcpServerId);
   }
 }
 
@@ -111,5 +111,5 @@ export function sealedColumns(ciphertext: string): McpCredentialColumns {
 export async function sealedMcpCredential(ref: McpRowRef, row: McpCredentialColumns): Promise<SealedMcpCredential | null> {
   if (!isVaultSealed(row)) return null;
   const scope = await mcpScopeOf(ref);
-  return scope ? { scope, handle: credentialHandle(scope), ciphertext: row.encryptedCreds } : null;
+  return { scope, handle: credentialHandle(scope), ciphertext: row.encryptedCreds };
 }
