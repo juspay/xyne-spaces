@@ -38,15 +38,15 @@ const (
 type track struct {
 	call    *call
 	speaker func() speakerRef
-	names   func() []string // who is in the call
 
 	mu     sync.Mutex
 	frames []frame // in sequence order
 	quiet  bool    // no frame came since its speech was last ended
 
 	// Only listen uses these. A stream lasts until the track falls silent.
-	stream *stream
-	sent   uint16 // sequence number of the last frame it was sent
+	stream   *stream
+	sent     uint16                   // sequence number of the last frame it was sent
+	speeches map[string]*speechStream // the speeches being transcribed as they go, by name
 }
 
 // read collects the track's packets until the track is gone.
@@ -160,13 +160,10 @@ func (t *track) send(ctx context.Context, last bool) (err error) {
 	}()
 	a := audio{Frames: frames, End: end}
 	if t.stream == nil {
-		a.Key = t.call.session.MediaKey
+		a.Key, a.Stream, a.Hints = t.call.session.MediaKey, t.call.streaming, hotWords
 		if t.stream, err = t.call.services.openStream(ctx, t.call.id); err != nil {
 			return err
 		}
-	}
-	if names := t.names(); !slices.Equal(names, t.stream.hints) {
-		a.Hints, t.stream.hints = names, names
 	}
 	heard, err := t.stream.send(a)
 	if err != nil {
@@ -181,6 +178,9 @@ func (t *track) send(ctx context.Context, last bool) (err error) {
 	for _, u := range heard.Speech {
 		t.call.transcribe(t.speaker(), u, t.arrived(u.Start))
 	}
+	for _, ch := range heard.Chunks {
+		t.forward(ch)
+	}
 	if end {
 		t.frames = t.after(t.sent)
 		t.hangUp()
@@ -190,10 +190,43 @@ func (t *track) send(ctx context.Context, last bool) (err error) {
 	return nil
 }
 
+// forward hands a chunk to its speech's stream, opening it at the first. Called with t.mu held.
+func (t *track) forward(ch chunk) {
+	s := t.speeches[ch.Stream]
+	if s == nil {
+		if t.speeches == nil {
+			t.speeches = map[string]*speechStream{}
+		}
+		s = t.call.openSpeech(t.speaker(), t.arrived(ch.Start))
+		t.speeches[ch.Stream] = s
+	}
+	if !s.dropped {
+		select {
+		case s.chunks <- ch:
+		default: // the gateway is far behind: the speech is lost, not the track
+			slog.Error("utterance_lost", "call_id", t.call.id, "error", "gateway stream backed up")
+			s.cancel()
+			s.dropped = true
+		}
+	}
+	if ch.End {
+		if !s.dropped {
+			close(s.chunks)
+		}
+		delete(t.speeches, ch.Stream)
+	}
+}
+
+// hangUp ends the media stream. Speeches still open are dropped: the next stream sends them again
+// from their start, under new names.
 func (t *track) hangUp() {
 	if t.stream != nil {
 		t.stream.close()
 		t.stream = nil
+	}
+	for name, s := range t.speeches {
+		s.cancel()
+		delete(t.speeches, name)
 	}
 }
 

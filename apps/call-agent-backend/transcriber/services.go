@@ -53,16 +53,18 @@ type frame struct {
 
 // audio is one message to the media service.
 type audio struct {
-	Key    string   `json:"key,omitempty"`   // in a stream's first message
-	Hints  []string `json:"hints,omitempty"` // names the recogniser should expect, when they changed
-	Frames []frame  `json:"frames"`          // after the last message's
-	End    bool     `json:"end"`             // the speech in progress ends here
+	Key    string   `json:"key,omitempty"`    // in a stream's first message
+	Stream bool     `json:"stream,omitempty"` // in the first message: answer with chunks as speech goes on
+	Hints  []string `json:"hints,omitempty"`  // phrases the recogniser should expect, in the first message
+	Frames []frame  `json:"frames"`           // after the last message's
+	End    bool     `json:"end"`              // the speech in progress ends here
 }
 
 // heard is its answer.
 type heard struct {
 	Speech []utterance `json:"speech"`
-	Keep   uint32      `json:"keep"` // no later utterance needs a frame from before this RTP timestamp
+	Chunks []chunk     `json:"chunks"` // when streaming: the next pieces of the speeches going on
+	Keep   uint32      `json:"keep"`   // no later utterance needs a frame from before this RTP timestamp
 }
 
 type utterance struct {
@@ -89,7 +91,7 @@ type captionAnswer struct {
 type transcriptAnswer struct {
 	Object     []byte          `json:"object"`
 	Stats      json.RawMessage `json:"stats"`
-	WrappedKey string          `json:"wrappedKey"`
+	WrappedKey string          `json:"wrappedKey"` // kept on the object, never sent to the backend
 }
 
 // session opens the call for this job. A dispatch stays bound to the first public key that claims
@@ -111,7 +113,6 @@ func (s *services) transcriptReady(ctx context.Context, callID string, report ma
 type stream struct {
 	conn   *websocket.Conn
 	opened time.Time
-	hints  []string
 }
 
 func (s *services) openStream(ctx context.Context, callID string) (*stream, error) {
