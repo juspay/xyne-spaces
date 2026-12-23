@@ -41,6 +41,11 @@ vi.mock("../logger.js", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
   createTraceId: () => "t",
 }));
+// The curators are paused (G4 step 1): the pause guard passes here so the routes' access rules stay covered.
+vi.mock("../lib/http.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/http.js")>()),
+  pausedFor: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
 vi.mock("../middleware/require-auth.js", () => ({
   requireUserAuth: (_req: unknown, _res: unknown, next: () => void) => next(),
   requireAgentRun: (_req: unknown, _res: unknown, next: () => void) => next(),

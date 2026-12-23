@@ -22,7 +22,7 @@ const run = (over: Partial<Run>): Run => ({
   sessionId: "s", status: "completed", provider: "claude", model: "opus", triggerSource: "spaces", startedAt: t0,
   completedAt: new Date(t0.getTime() + 60_000), totalMs: 60_000, llmTotalMs: 20_000, toolMs: 30_000, llmTurns: 5,
   llmRetries: 0, lastRetryReason: null, error: null, tokensIn: 10_000, tokensOut: 500, tokensCacheRead: 30_000,
-  rating: null, ratingComment: null, toolsUsed: ["a"], parentSessionId: null, ...over,
+  rating: null, toolsUsed: ["a"], parentSessionId: null, ...over,
 });
 
 describe("classify", () => {
@@ -75,7 +75,7 @@ describe("buildAgentDiagnostics", () => {
         run({ sessionId: "d", status: "failed", error: "session_locked", completedAt: null }),
         run({ sessionId: "e", status: "running", completedAt: null }),
         run({ sessionId: "f", status: "cancelled", error: "interrupted (orphaned run)", completedAt: null }),
-        run({ sessionId: "g", rating: "down", ratingComment: "wrong repo", llmRetries: 2, lastRetryReason: "429 Rate limit exceeded" }),
+        run({ sessionId: "g", rating: "down", llmRetries: 2, lastRetryReason: "429 Rate limit exceeded" }),
       ],
     }) as Record<string, any>;
     expect(d.runs).toMatchObject({ total: 6, completed: 3, failed: 2, stuckRunning: 1 });
@@ -89,7 +89,6 @@ describe("buildAgentDiagnostics", () => {
     expect(bb.errorKinds.map((k: { category: string }) => k.category).sort()).toEqual(["permissions", "wrong-path"]);
     expect(JSON.stringify(d)).not.toContain("a.hs");
     expect(d.causeTotals[0]).toEqual({ category: "session-lock", count: 2 });
-    expect(d.ratings.comments).toEqual([{ rating: "down", comment: "wrong repo", sessionId: "g" }]);
     expect(d.heaviestContextSessions[0].sessionId).toBe("b");
     expect(d.slowestSessions[0].sessionId).toBe("b");
   });

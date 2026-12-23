@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { spacesFetch, type SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { listChannels } from "xyne-claw-shared/mcp/spaces-api/channels";
 import { listSpacesBoards, listSpacesProjects } from "xyne-claw-shared/mcp/spaces-api/tickets";
-import { spacesAppFetchGet } from "../lib/spaces-api.js";
+import { spacesAppFetchGet } from "../surfaces/spaces/client.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";

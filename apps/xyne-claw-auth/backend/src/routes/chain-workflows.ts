@@ -10,7 +10,7 @@ import { internalFetch } from "../lib/safe-fetch.js";
 import { prisma } from "../db.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
 import { setSession, type SessionContext } from "./webhook.js";
-import { spacesAppFetch } from "../lib/spaces-api.js";
+import { spacesBot } from "../surfaces/spaces/client.js";
 import { getAdminOrgScope, getOrgNameMap, withOrgLabel } from "../lib/admin-org-scope.js";
 import {
   parseChainWorkflowDefinition,
@@ -1078,9 +1078,9 @@ router.post("/:id/trigger", requireService("xyne-spaces"), asyncHandler(async (r
           const bot: BotRef = { clawAgentId: agentRecord.id, workspaceId: triggerWorkspaceId };
           if (await getAgentBotAuth(agentRecord.id, triggerWorkspaceId)) {
             const initialMessage = buildTriggerInitialMessage(triggerPayload);
-            const postResult = (await spacesAppFetch("/chat/postMessage", {
+            const postResult = await spacesBot("chat/postMessage", { body: {
               channelId, text: initialMessage,
-            }, bot)) as { conversationId?: string };
+            } }, bot);
             if (postResult.conversationId) {
               conversationId = postResult.conversationId;
               log.info(`[chain-workflows/trigger] created conversation ${conversationId} in channel ${channelId}`);

@@ -210,6 +210,9 @@ export const cloneSessionSchema = z.looseObject({
   encryptionTransferToken: z.string().min(1).optional(),
   // The user's device asking for the fork: the data plane re-seals a sealed session only with it.
   forkSignature: z.string().min(1).max(4096).optional(),
+  // The references the copied chat rows hold (claw-auth's stored answers, cards and titles),
+  // copied with the transcript's own.
+  refs: z.array(z.string().regex(/^r_[0-9a-f]{24}$/)).max(20_000).optional(),
 });
 
 export type CloneSessionBody = z.infer<typeof cloneSessionSchema>;
@@ -297,7 +300,7 @@ export type ProviderProbeBody = z.infer<typeof providerProbeSchema>;
 /**
  * Browser-reachable (agent wizard → claw-auth proxy, which forwards req.body
  * verbatim). Both hops allow 50 MB and nothing downstream truncates, so these
- * are the first bound. 20_000 matches PROMPT_MAX_CHARS in routing-card.ts.
+ * are the first bound.
  * Truncate, not reject: a long prompt should not become a 400 in a wizard.
  */
 export const generatePromptSchema = z.looseObject({
@@ -316,7 +319,6 @@ export type GeneratePromptBody = z.infer<typeof generatePromptSchema>;
  */
 export const generateRoutingCardSchema = z.looseObject({
   name: z.string(),
-  systemPrompt: nonBlankString,
   description: z.unknown().optional(),
   tools: z.unknown().optional(),
   skills: z.unknown().optional(),

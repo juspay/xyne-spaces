@@ -46,7 +46,7 @@ function getBackfillQueue(): Queue<BackfillJobData> {
         attempts: BACKFILL_MAX_ATTEMPTS,
         backoff: { type: "exponential", delay: 30_000 },
         removeOnComplete: 100,
-        removeOnFail: 100,
+        removeOnFail: { age: 86_400 },
       },
     });
   }

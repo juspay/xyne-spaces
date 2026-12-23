@@ -473,6 +473,11 @@ function extractCookieHeader(req: { headers?: { cookie?: string } }): Record<str
   return cookie ? { Cookie: cookie } : {};
 }
 
+/** The mobile app's `x-platform`: claw-auth takes a plain text from it, which it has no device key to seal. */
+function extractPlatformHeader(req: { headers?: { 'x-platform'?: string | string[] } }): Record<string, string> {
+  return req.headers?.['x-platform'] === 'mobile' ? { 'x-platform': 'mobile' } : {};
+}
+
 /**
  * Carries claw-auth's status code so a controller can answer 404 as 404.
  * Without it every upstream failure flattens to 503 and a caller cannot tell
@@ -1359,8 +1364,6 @@ export async function listClawAgentModels(
 export interface ClawConversationListQuery {
   /** Keep only the conversations this agent answered in. */
   agentSlug?: string;
-  /** Title search. */
-  q?: string;
   /** Rows per page (claw-auth default 50, max 100). */
   limit?: string;
   /** `nextCursor` of the previous page. */
@@ -1395,7 +1398,7 @@ export async function listClawConversations(
   if (query.fullAgentList && query.agentSlug) {
     path = `/claw/api/v1/agent-chat/${encodeURIComponent(query.agentSlug)}/conversations`;
   } else {
-    for (const key of ['agentSlug', 'q', 'limit', 'cursor', 'projectId'] as const) {
+    for (const key of ['agentSlug', 'limit', 'cursor', 'projectId'] as const) {
       const value = query[key];
       if (value) params.set(key, value);
     }
@@ -1807,10 +1810,19 @@ export interface ClawChatProject {
   conversationIds?: string[];
 }
 
+/** A text the browser sealed for the data plane, relayed to claw-auth as it came (its SealedTextInput). */
+export interface SealedTextInput {
+  box: { keyId: string; epk: string; sealed: string };
+  deviceSignature: string;
+  base?: number;
+}
+
 export interface ClawChatProjectInput {
+  /** A create with sealed instructions: the row id texts/intake named. */
+  id?: string;
   name?: string;
   icon?: string | null;
-  instructions?: string;
+  instructions?: string | SealedTextInput;
   instructionsEnabled?: boolean;
   spacesProjectId?: string | null;
   defaultAgentSlug?: string | null;
@@ -2919,15 +2931,16 @@ export async function getDailyBriefConfig(
 
 /** PUT the user's Daily Brief config ({ enabled?, instructions?, instructionsEnabled? }). */
 export async function saveDailyBriefConfig(
-  req: { headers?: { cookie?: string } },
+  req: { headers?: { cookie?: string; 'x-platform'?: string | string[] } },
   userId: string,
-  body: { enabled?: boolean; instructions?: string | null; instructionsEnabled?: boolean }
+  body: { enabled?: boolean; instructions?: string | SealedTextInput | null; instructionsEnabled?: boolean }
 ): Promise<unknown> {
   const response = await clawFetch(`${DAILY_BRIEF_BASE()}/config`, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
       ...extractCookieHeader(req),
+      ...extractPlatformHeader(req),
       ...extractUserIdHeader(userId),
     },
     body: JSON.stringify(body),

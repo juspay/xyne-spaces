@@ -43,7 +43,7 @@ import { mintSessionToken } from "./session-tokens.js";
 import { runEncryptionScopeToken, runScopeOwner } from "./encryption-scope-token.js";
 import type { BrowserRun, RunSigned } from "./transit.js";
 import { runFiles } from "./run-files.js";
-import { approvedRunIn, cancelDataPlaneRun, handOutProviderConfigs, prepareDataPlaneRun, progressTargetOf, runCredentials, sealedTaskRefusal, type AttachedRef, type DataPlaneRun, type GoalTurn, type RunApproval, type RunTokenScope } from "./data-plane.js";
+import { approvedRunIn, cancelDataPlaneRun, handOutProviderConfigs, prepareDataPlaneRun, progressTargetOf, runCredentials, sealedTaskRefusal, SpacesHistoryRequest, type AttachedRef, type DataPlaneRun, type GoalTurn, type RunApproval, type RunTokenScope } from "./data-plane.js";
 import { resolveCanonicalUserIdOrSelf, resolveClawUserIdForSpacesIdentity, spacesUserIdForClawUser } from "./users-jit.js";
 import {
   resolveAgentProviderConfigs,
@@ -1230,7 +1230,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     // and conversation, for as long as its session token; and the stored provider keys its
     // model calls (and its callees') may use, opened by the vault for the data plane.
     const callableConfigs = callableAgentsWithSession.map((spec) => (spec as { providerConfigs?: Record<string, ProviderConfig> }).providerConfigs);
-    const tokenScope: RunTokenScope = {
+    const tokenScope: RunTokenScope & { agentId: string } = {
       sessionId,
       ...runScopeOwner(agent, resolved.userId, conversationId),
       ttlSeconds: 6 * 60 * 60,
@@ -1262,6 +1262,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         ...(transitKey ? { transit: { key: transitKey, userId: resolved.userId } } : {}),
         client: input.browser?.client,
         attached: attachedRefs(attachedContext),
+        spacesHistory: SpacesHistoryRequest.safeParse((body as { spacesHistory?: unknown }).spacesHistory).data,
         // The user's approval: their browser's device signature; or, for a scheduled job's fire,
         // the delegation they signed for that job (the data plane checks its task, context and
         // conversation). A run the agent owns needs none (lib/agent-owned-run.ts). Without

@@ -206,14 +206,3 @@ export async function prepareAgentResultForPosting(
 
   return { text, attachments: finalAttachments };
 }
-
-/**
- * Retry the given async fetch operation once on 5xx responses. Spaces
- * occasionally throws transient `500 Internal server error` on
- * /chat/postMessage (observed in prod ~5x/day) — a single 2-second backoff
- * recovers most of them. 4xx errors are NOT retried — they're caller bugs
- * that won't fix themselves.
- *
- * `fn` must throw an Error whose message starts with "Spaces app API NNN:"
- * — the format used by spacesAppFetch / spacesAppFetchMultipart below.
- */

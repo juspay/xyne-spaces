@@ -16,7 +16,7 @@
 
 import { Router, type Request, type Response } from "express";
 import { Prisma } from "@prisma/client";
-import { asyncHandler, ok, badRequest, unauthorized, notFound, HttpError } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, unauthorized, notFound, HttpError, G4_PAUSED } from "../lib/http.js";
 import { prisma } from "../db.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { connectorBox, connectorIntake, sealTypedConnector } from "../lib/connector-credentials.js";
@@ -35,7 +35,11 @@ import {
   ValidationError,
   validateSubagentInput,
   nextChecksVersion,
+  type ValidatedSubagentInput,
 } from "../lib/subagent-resolver.js";
+import { storeText, TEXT_AGENT, type TextSource } from "../lib/data-plane.js";
+import { hasAnyMarker, isTextMarker } from "xyne-claw-shared/text-refs";
+import { TextInput, textSource } from "./texts.js";
 import { SUBAGENT_DEFINITIONS, SUBAGENT_TEMPLATES, getSubagentTemplate, loadTemplateSamples, validateDecideQuestions } from "xyne-claw-shared";
 import { evalChecksViaClaw, tryChecksViaClaw } from "../services/xorTryClient.js";
 import { aggregateCalls } from "../lib/fast-subagent-ops.js";
@@ -47,7 +51,6 @@ import type { SubagentSample } from "../lib/subagent-resolver.js";
 import { createLogger } from "../logger.js";
 import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
 const log = createLogger("subagents");
-
 const router = Router();
 
 // Instance-slug convention, identical to AgentMcpConnection.slug.
@@ -67,10 +70,64 @@ function fastColumns(
     ...(v.fast !== undefined ? { fast: v.fast } : {}),
     ...(v.checks !== undefined ? { checks: jsonOrNull(v.checks) } : {}),
     ...(checksVersion !== undefined ? { checksVersion } : {}),
-    ...(v.samples !== undefined ? { samples: jsonOrNull(v.samples) } : {}),
     ...(v.model !== undefined ? { model: v.model } : {}),
     ...(v.budget !== undefined ? { budget: jsonOrNull(v.budget) } : {}),
   };
+}
+
+/**
+ * The prompt and samples put at the data plane: what their columns hold (a marker, or null
+ * samples). A field the row already holds (its marker, or the same legacy text) is not put again.
+ * A sealed field was validated in the browser; the server sees only its size.
+ */
+async function storeSubagentTexts(
+  req: Request,
+  row: { orgId: string; subagentId: string },
+  v: Pick<ValidatedSubagentInput, "systemPrompt" | "samples">,
+  existing: { systemPrompt: string; samples: unknown } | null,
+  reason?: "clone",
+): Promise<{ systemPrompt?: string; samples?: string | typeof Prisma.JsonNull }> {
+  const actor = { orgId: row.orgId, userId: getRequesterId(req) ?? TEXT_AGENT };
+  const put = async (kind: "subagent-prompt" | "subagent-samples", field: string, raw: unknown, current: unknown) => {
+    if (raw === current) return undefined;
+    const input = TextInput.safeParse(raw);
+    if (!input.success || (typeof input.data === "string" && hasAnyMarker(input.data))) throw badRequest(`${field}: send the text, a sealed text or the marker the row holds`);
+    const { source, base }: { source: TextSource; base?: number } = reason && typeof input.data === "string" ? { source: { plain: input.data, reason } } : textSource(req, input.data);
+    const stored = await storeText(actor, kind, row, source, { base });
+    if (kind === "subagent-prompt" && stored.facts.empty) throw badRequest("systemPrompt cannot be empty");
+    return stored.marker;
+  };
+  const systemPrompt = await put("subagent-prompt", "systemPrompt", v.systemPrompt, existing?.systemPrompt);
+  const current = existing?.samples;
+  const samples =
+    v.samples === undefined
+      ? undefined
+      : v.samples === null
+        ? Prisma.JsonNull
+        : await put("subagent-samples", "samples", Array.isArray(v.samples) ? JSON.stringify(v.samples) : v.samples, isTextMarker(current) ? current : JSON.stringify(current ?? null));
+  return { ...(systemPrompt ? { systemPrompt } : {}), ...(samples ? { samples } : {}) };
+}
+
+/** A sealed create names its row (texts/intake with create): the subagent is made with that id. */
+function sealedRowId(req: Request, v: Pick<ValidatedSubagentInput, "systemPrompt" | "samples">): { id?: string } {
+  const sealed = [v.systemPrompt, v.samples].some((f) => !!f && typeof f === "object" && !Array.isArray(f));
+  if (!sealed) return {};
+  const id = (req.body as { id?: unknown } | undefined)?.id;
+  if (typeof id !== "string" || !/^c[0-9a-f]{24}$/.test(id)) throw badRequest("id (the intake's rowId) is required with a sealed text");
+  return { id };
+}
+
+/** Create a subagent row with its texts put after it (their slots name the row); a failed put removes the row. */
+async function createWithTexts(req: Request, v: Pick<ValidatedSubagentInput, "systemPrompt" | "samples">, data: Prisma.SubagentDefinitionCreateInput, reason?: "clone") {
+  const created = await subagentDefinitionRepository.create({ ...sealedRowId(req, v), ...data, systemPrompt: "" });
+  const orgId = created.orgId!;
+  try {
+    const texts = await storeSubagentTexts(req, { orgId, subagentId: created.id }, v, null, reason);
+    return await subagentDefinitionRepository.update(created.name, orgId, texts);
+  } catch (err) {
+    await prisma.subagentDefinition.delete({ where: { id: created.id } }).catch(() => {});
+    throw err;
+  }
 }
 
 // ── Response shapes ──────────────────────────────────────────────────────
@@ -169,7 +226,8 @@ router.get("/", guard({ who: ["user"], check: org.member }), asyncHandler(async 
     ...SUBAGENT_DEFINITIONS.map(builtinAsListItem),
     ...customs.map((c) => {
       const item = dbRowAsListItem(c, sharesByDef.get(c.id) ?? [], c.createdByUserId ? creatorById.get(c.createdByUserId) ?? null : null);
-      return { ...item, samples: [], sampleCount: Array.isArray(c.samples) ? c.samples.length : 0, evalReport: null };
+      // A stored text's count isn't claw-auth's to know.
+      return { ...item, samples: [], sampleCount: Array.isArray(c.samples) ? c.samples.length : isTextMarker(c.samples) ? null : 0, evalReport: null };
     }),
   ];
   ok(res, items);
@@ -308,18 +366,18 @@ router.post("/templates/:id/clone", guard({ who: ["user"], check: org.member }),
     if (err instanceof ValidationError) throw new HttpError(400, err.message, undefined, { field: err.field });
     throw err;
   });
-  const created = await subagentDefinitionRepository.create({
+  const created = await createWithTexts(req, validated, {
     name: validated.name,
     description: validated.description,
     progressLabels: validated.progressLabels,
-    systemPrompt: validated.systemPrompt,
+    systemPrompt: "",
     paramName: validated.paramName,
     paramDescription: validated.paramDescription,
     tools: validated.tools as object,
     ...fastColumns(validated, null),
     createdByUserId: requesterId,
     org: { connect: { id: orgId } },
-  });
+  }, "clone");
   log.info(`[subagents/clone] template=${template.id} name=${created.name} samples=${samples.length} userId=${requesterId}`);
   res.status(201).json({ success: true, data: dbRowAsListItem(created, []) });
 }));
@@ -373,11 +431,11 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
     throw err;
   });
 
-  const created = await subagentDefinitionRepository.create({
+  const created = await createWithTexts(req, validated, {
     name: validated.name,
     description: validated.description,
     progressLabels: validated.progressLabels,
-    systemPrompt: validated.systemPrompt,
+    systemPrompt: "",
     paramName: validated.paramName,
     paramDescription: validated.paramDescription,
     tools: validated.tools as object,
@@ -431,6 +489,7 @@ function parseVariants(raw: unknown): Record<string, string[]> | undefined {
 router.post("/checks/eval-all", guard({ who: ["user"], check: org.agentAdmin }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) throw unauthorized("x-user-id header is required");
+  if (G4_PAUSED) throw new HttpError(409, "eval-paused");
   const orgId = getOrgId(req);
   if (!orgId) throw badRequest("orgId is required");
   const compare = parseModels((req.body as Record<string, unknown>)?.["compare"], 1)!;
@@ -469,6 +528,7 @@ router.post("/:name/checks/eval", guard({ who: ["user"], params: { name: subagen
   const name = typeof req.params.name === "string" ? req.params.name : "";
   const existing = await subagentDefinitionRepository.findByName(name, getOrgId(req));
   if (!existing) throw notFound("subagent not found");
+  if (G4_PAUSED) throw new HttpError(409, "eval-paused");
   const body = (req.body ?? {}) as Record<string, unknown>;
   const checks = storedChecks(existing.checks);
   const samples = storedSamples(existing.samples);
@@ -538,8 +598,8 @@ router.put("/:name", guard({ who: ["user"], params: { name: subagent.edit } }), 
     const gate = await runRegressionGate({
       oldChecks: storedChecks(existing.checks),
       newChecks: validated.checks,
-      samples: validated.samples !== undefined ? validated.samples ?? [] : storedSamples(existing.samples),
-      evaluate: (r) => evalChecksViaClaw(r),
+      samples: Array.isArray(validated.samples) ? validated.samples : validated.samples === null ? [] : storedSamples(existing.samples),
+      evaluate: G4_PAUSED ? async () => ({ ok: false, status: 409, error: "eval-paused" }) : (r) => evalChecksViaClaw(r),
     });
     if (gate.blocked) {
       log.info(`[subagents/update] eval gate blocked name=${name} ${gate.from}% → ${gate.to}%`);
@@ -552,10 +612,11 @@ router.put("/:name", guard({ who: ["user"], params: { name: subagent.edit } }), 
     }
   }
 
+  const texts = await storeSubagentTexts(req, { orgId: existing.orgId!, subagentId: existing.id }, validated, existing);
   const updated = await subagentDefinitionRepository.update(name, existing.orgId, {
+    ...texts,
     description: validated.description,
     progressLabels: validated.progressLabels,
-    systemPrompt: validated.systemPrompt,
     paramName: validated.paramName,
     paramDescription: validated.paramDescription,
     tools: validated.tools as object,

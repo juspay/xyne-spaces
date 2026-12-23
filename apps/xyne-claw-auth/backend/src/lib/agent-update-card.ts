@@ -8,7 +8,6 @@ import {
   toolIdsFromConfig,
   unknownToolsNote,
 } from "./agent-card.js";
-import { resolvePromptChange } from "./prompt-edits.js";
 import type { WriteCardAction } from "./write-card-render.js";
 
 export const UPDATE_AGENT_TOOL = "update-agent";
@@ -82,17 +81,13 @@ export function describeAgentUpdate(
     changes.push({ field, label, ...(before ? { before } : {}), after });
   }
 
-  const currentPrompt = row.systemPrompt ?? "";
-  const prompt = resolvePromptChange(params, currentPrompt);
-  if (prompt.error) {
-    notes.push(`The system prompt change can't be applied: ${prompt.error}`);
-  } else if (prompt.prompt !== undefined && prompt.prompt !== currentPrompt) {
-    changes.push({
-      field: "systemPrompt",
-      label: "System prompt",
-      ...(currentPrompt.trim() ? { before: currentPrompt } : {}),
-      after: prompt.prompt,
-    });
+  // The prompt is a stored text (G4): the card says that it changes, never what it says.
+  const edits = Array.isArray(params["promptEdits"]) ? params["promptEdits"].length : 0;
+  if (edits > 0) {
+    changes.push({ field: "systemPrompt", label: "System prompt", after: `changed (${edits} edit${edits === 1 ? "" : "s"})` });
+    notes.push("Prompt edits are approved in Claw on the web.");
+  } else if (text(params["systemPrompt"])) {
+    changes.push({ field: "systemPrompt", label: "System prompt", after: `replaced (${text(params["systemPrompt"]).length} characters)` });
   }
 
   if (tools) {

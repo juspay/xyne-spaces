@@ -1,4 +1,6 @@
 import { Prisma } from "@prisma/client";
+import { isRefsOnly, sliceOutsideMarkers } from "xyne-claw-shared/text-refs";
+import { heldOwnerOfRun, sealHeld } from "../lib/data-plane.js";
 import type { AssistantPart } from "../lib/chat-run-record.js";
 import { prisma } from "../db.js";
 import { userIdFilter } from "./userIdFilter.js";
@@ -64,17 +66,22 @@ export const chatMessageRepository = {
   /** Appends finished user/assistant pairs in one transaction, chained from
    *  `parentId` so the tree stays linear. `createdAt` is set a millisecond
    *  apart: rows of one transaction would otherwise share a timestamp and the
-   *  transcript (ordered by createdAt) could show a reply before its request. */
-  appendTurns: (data: {
+   *  transcript (ordered by createdAt) could show a reply before its request.
+   *  Plain text is sealed for the conversation's owner first (G4). */
+  appendTurns: async (data: {
     conversationId: string;
     agentSlug: string;
     userId: string;
     orgId: string;
     parentId: string | null;
     turns: Array<{ request: string; reply: string }>;
-  }) =>
-    prisma.$transaction(async (tx) => {
-      const { turns, parentId: firstParentId, ...owner } = data;
+  }) => {
+    const plain = data.turns.flatMap((t) => [t.request, t.reply]).map((t) => (isRefsOnly(t) ? "" : t));
+    const sealed = await sealHeld(await heldOwnerOfRun(data), plain, "note");
+    const text = (t: string, i: number) => (plain[i] === "" ? t : sealed[i]!);
+    const turns = data.turns.map((t, i) => ({ request: text(t.request, 2 * i), reply: text(t.reply, 2 * i + 1) }));
+    return prisma.$transaction(async (tx) => {
+      const { turns: _plain, parentId: firstParentId, ...owner } = data;
       const start = Date.now();
       const ids: string[] = [];
       let parentId = firstParentId;
@@ -90,7 +97,8 @@ export const chatMessageRepository = {
         parentId = row.id;
       }
       return ids;
-    }),
+    });
+  },
 
   /** Whether `id` is an assistant message of one of `userIds` in `conversationId`: a callback's placeholder must be its run's. */
   isRunPlaceholder: async (id: string, conversationId: string, userIds: string[]): Promise<boolean> =>
@@ -170,16 +178,6 @@ export const chatMessageRepository = {
       return true;
     });
   },
-
-  /** Persist mid-run PARTIAL content, but ONLY while the row is still "running".
-   *  Conditional (updateMany + status guard) so a late/cross-pod debounced write
-   *  can never clobber the final content the completion callback wrote (which
-   *  flips status off "running"). Returns count of rows updated (0 = ignored). */
-  updatePartialContent: (id: string, data: { content?: string; reasoning?: string | null; parts?: AssistantPart[] }) =>
-    prisma.chatMessage.updateMany({
-      where: { id, status: "running" },
-      data: { ...data, ...(data.parts ? { parts: data.parts as unknown as Prisma.InputJsonValue } : {}) },
-    }),
 
   /** Give a sealed question of `userId`'s that was never sent (lib/chat-run-record.ts
    *  recordSealedTask) its marker. No-op on any other message, another person's included. */
@@ -349,13 +347,9 @@ export const chatMessageRepository = {
       const key = `${conversationId}:${agentSlug}`;
       if (seen.has(key)) return [];
       seen.add(key);
-      return [{ conversationId, agentSlug, content: content.slice(0, 200) }];
+      return [{ conversationId, agentSlug, content: sliceOutsideMarkers(content, 0, 200) }];
     });
   },
-
-  /** The ordered parts a still-running placeholder accumulated (partial writes). */
-  partialParts: async (id: string): Promise<unknown> =>
-    (await prisma.chatMessage.findUnique({ where: { id }, select: { parts: true } }))?.parts ?? null,
 
   /** Delete every message in a conversation belonging to this user+agent.
    *  Scoped by all three to prevent one user from deleting another's chat

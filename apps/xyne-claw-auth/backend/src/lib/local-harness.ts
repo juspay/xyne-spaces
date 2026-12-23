@@ -12,6 +12,7 @@ import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
 import { authenticatedProviders, localHarnessRepository } from "../repositories/localHarnessRepository.js";
+import { G4_PAUSED } from "./http.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
 import { internalFetch } from "./safe-fetch.js";
 import { postRunCallback } from "./internal-service-auth.js";
@@ -72,6 +73,12 @@ export function pinnedModelForProvider(config: unknown, provider: LocalHarnessPr
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
+/** G4 step 1: the device can't fill sealed-text markers and has no passkey, so every run takes the server. */
+function localHarnessPaused(): undefined {
+  log.info("[local-harness] local-harness paused (G4 step 1)");
+  return undefined;
+}
+
 export async function resolveLocalHarnessTarget(args: {
   userId: string;
   orgId: string;
@@ -85,6 +92,7 @@ export async function resolveLocalHarnessTarget(args: {
   personalProvider?: string | undefined;
 }): Promise<{ provider: LocalHarnessProvider; device: LocalHarnessDevice } | undefined> {
   if (!CONFIG.localHarnessEnabled) return undefined;
+  if (G4_PAUSED) return localHarnessPaused();
 
   // Account-wide default (onboarding / Claw Settings "use for all my agents").
   // Ranks below the per-agent pick and above the agent's own providerOrder: it
@@ -140,6 +148,7 @@ export async function resolveLocalHarnessTargetForProvider(
   provider: LocalHarnessProvider,
 ): Promise<{ provider: LocalHarnessProvider; device: LocalHarnessDevice } | undefined> {
   if (!CONFIG.localHarnessEnabled) return undefined;
+  if (G4_PAUSED) return localHarnessPaused();
   const devices = await localHarnessRepository
     .listOnlineDevicesForProvider(userId, provider)
     .catch(() => [] as LocalHarnessDevice[]);

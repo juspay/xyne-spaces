@@ -2,7 +2,7 @@ import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
 
 // ─── Daily brief settings (/daily-brief/config and /settings): dashboard login. ───────────
-// The enable flag, the user's own brief instructions (plain text today, as before), and which
+// The enable flag, the user's own brief instructions (sealed by the browser, plain from mobile), and which
 // agent runs the brief. The briefs themselves (latest, history, by-date) are not here.
 // The answers are claw-auth's, passed through unwrapped: their shape is claw-auth's to define,
 // so the responses stay open (z.unknown()) on purpose, not for lack of a type here.
@@ -11,6 +11,13 @@ import { z } from 'zod';
 // Also claw-auth's answers, passed through unwrapped (see above). Regenerating streams (SSE).
 
 const limit = z.object({ limit: z.string().optional() });
+
+/** A text the browser sealed for the data plane (claw-auth SealedTextInput); claw-auth checks it. */
+const sealedTextInput = z.object({
+  box: z.object({ keyId: z.string(), epk: z.string(), sealed: z.string() }),
+  deviceSignature: z.string(),
+  base: z.number().int().min(1).optional(),
+});
 
 /** `/daily-brief`: the briefs, their config and settings. Key order is the mount order. */
 export const dailyBrief = route('/daily-brief', {
@@ -24,7 +31,7 @@ export const dailyBrief = route('/daily-brief', {
     path: '/config',
     body: z.object({
       enabled: z.boolean().optional(),
-      instructions: z.string().nullable().optional(),
+      instructions: z.union([z.string(), sealedTextInput]).nullable().optional(),
       instructionsEnabled: z.boolean().optional(),
     }),
     response: z.unknown(),

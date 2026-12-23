@@ -10,6 +10,8 @@ import type {
   UpdateAgentPayload,
 } from './clawAuthAgentTypes';
 import { clawApiRequest, clawRequest } from './clawRequest';
+import { parseTextMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
+import { clawTextActivateSignature, withSealedClawTexts } from './clawDevice';
 export { ClawApiError } from './clawRequest';
 
 /**
@@ -36,9 +38,12 @@ export async function getClawAgentDetail(slug: string): Promise<Agent> {
  * updated agent. Requires edit permission server-side (throws 403 otherwise).
  */
 export async function updateClawAgent(slug: string, payload: UpdateAgentPayload): Promise<Agent> {
+  const body = await withSealedClawTexts(payload, {
+    systemPrompt: ['agent-prompt', { agentSlug: slug }],
+  });
   return clawApiRequest<Agent>(`/agents/${encodeURIComponent(slug)}`, {
     method: 'PUT',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(body),
   });
 }
 
@@ -188,8 +193,17 @@ export function getPromptVersions(
   return clawApiRequest(`/agents/${encodeURIComponent(slug)}/prompt-versions`);
 }
 
-export function activatePromptVersion(slug: string, version: number): Promise<Agent> {
+export async function activatePromptVersion(slug: string, version: number): Promise<Agent> {
+  // The data plane activates it on this device's text-activate signature over the prompt's text id.
+  const agent = await clawApiRequest<Agent>(`/agents/${encodeURIComponent(slug)}`, {
+    openTexts: false,
+  });
+  const id = parseTextMarker(agent.systemPrompt)?.id;
+  const deviceSignature = id
+    ? await clawTextActivateSignature(`${id}@${version}`, 'activate')
+    : undefined;
   return clawApiRequest(`/agents/${encodeURIComponent(slug)}/prompt-versions/${version}/activate`, {
     method: 'POST',
+    body: JSON.stringify({ deviceSignature }),
   });
 }

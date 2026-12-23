@@ -1,4 +1,5 @@
 import { prisma } from "../db.js";
+import { storeText, type TextActor, type TextSource } from "../lib/data-plane.js";
 
 /**
  * Per-user, per-agent custom instructions. Read at dispatch time and appended to
@@ -40,6 +41,17 @@ export const userAgentInstructionRepository = {
       create: { userId, orgId, agentSlug, ...data },
       update: data,
     }),
+
+  /** Put `source` as the actor's instructions for the agent: a stored text, the column holds its marker. */
+  putInstructions: async (actor: TextActor, agentSlug: string, source: TextSource, base: number | undefined, enabled: boolean) => {
+    const { userId, orgId } = actor;
+    const [agent] = await Promise.all([
+      prisma.agent.findUnique({ where: { orgId_slug: { orgId, slug: agentSlug } }, select: { id: true } }),
+      userAgentInstructionRepository.upsert(userId, orgId, agentSlug, { enabled }),
+    ]);
+    const put = await storeText(actor, "user-instructions", { orgId, userId, agentSlug, agentId: agent?.id ?? null }, source, { base });
+    return userAgentInstructionRepository.upsert(userId, orgId, agentSlug, { instructions: put.marker });
+  },
 
   delete: (userId: string, orgId: string, agentSlug: string) =>
     prisma.userAgentInstruction.delete({

@@ -23,7 +23,6 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { errMsg } from "../lib/errors.js";
 import { classifyToolError, flowActionError } from "../lib/flow-action-error.js";
 import { CONFIG } from "../config.js";
-import { internalFetch } from "../lib/safe-fetch.js";
 import { prisma } from "../db.js";
 import { verifySpacesSignature } from "../middleware/verify-spaces-signature.js";
 import { runFor } from "../lib/run-control.js";
@@ -65,7 +64,7 @@ import {
   type QueuedMessage,
 } from "../lib/message-queue.js";
 import { visibleAgentWhereForRunningUser } from "../lib/callable-agent-resolver.js";
-import { emitAgentWorkingSignal } from "../surfaces/spaces/client.js";
+import { emitAgentWorkingSignal, spacesAppFetch, spacesBot } from "../surfaces/spaces/client.js";
 import { resolveFastMode } from "../lib/fast-mode.js";
 import { dispatchXyneAiContinuationRun } from "../lib/xyne-ai-continuation.js";
 import { applyCreateSkill, isCreateSkillAction } from "../lib/skill-apply.js";
@@ -79,7 +78,7 @@ import { retryNowByToken, cancelRetryByToken } from "../queue/provider-retry-wor
 import { resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 
 import { createLogger } from "../logger.js";
-import { botBearer, getAgentBotAuth, spacesBotUrl, type BotRef } from "../lib/spaces-bot.js";
+import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isBotSend, sendAsBot } from "../lib/bot-send.js";
 import { checkConversationAccess } from "../lib/conversation-access.js";
@@ -247,11 +246,8 @@ async function replaceFlowCardWithText(
     return;
   }
   try {
-    const spacesBase = spacesBotUrl("");
-    const res = await internalFetch(`${spacesBase}/chat/updateMessage`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${agent.token}` },
-      body: JSON.stringify({
+    await spacesBot("chat/updateMessage", {
+      body: {
         messageId,
         // Spaces renders this replacement text as mrkdwn (*bold*), NOT Markdown
         // (**bold**). Convert so **bold** in the handler strings doesn't render
@@ -261,13 +257,9 @@ async function replaceFlowCardWithText(
         // validateChannelAccessForPost middleware requires one of channelId/conversationId.
         // Prefer channelId (direct) over conversationId (requires a DB lookup).
         ...(channelId ? { channelId } : conversationId ? { conversationId } : {}),
-      }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      log.warn(`[flow-action] updateMessage HTTP ${res.status} for message ${messageId}: ${body.slice(0, 200)}`);
-    }
+      },
+      quick: true,
+    }, agent.bot);
   } catch (err) {
     log.warn(`[flow-action] Failed to replace flow card for message ${messageId}:`, errMsg(err));
   }
@@ -326,17 +318,6 @@ function flowBot(agentId: string): BotRef {
   return { clawAgentId: agentId, workspaceId: flowWorkspace.getStore() ?? null };
 }
 
-async function postAsSpacesApp(bot: BotRef, path: string, body: Record<string, unknown>): Promise<unknown> {
-  const r = await internalFetch(spacesBotUrl(path), {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${await botBearer(bot)}` },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (!r.ok) throw new Error(`Spaces ${r.status}: ${(await r.text().catch(() => "")).slice(0, 300)}`);
-  return r.json();
-}
-
 /** The org a click acts in: the clicking person's (actAsClicker). */
 function clickOrg(): string | undefined {
   return currentPrincipal()?.kind === "user" ? (currentPrincipal() as PersonPrincipal).orgId : undefined;
@@ -383,13 +364,13 @@ async function findAgentForFlow(agentSlug: string | undefined, spacesAppId: stri
 }
 
 /** The agent's bot for this click: a current token and its bot user, or null when it can't post here. */
-async function getAgentTokenAndUserId(agentSlug: string | undefined, spacesAppId?: string): Promise<{ bot: BotRef; token: string; userId: string } | null> {
+async function getAgentTokenAndUserId(agentSlug: string | undefined, spacesAppId?: string): Promise<{ bot: BotRef; userId: string } | null> {
   const agent = await findAgentForFlow(agentSlug, spacesAppId, clickOrg());
   if (!agent) return null;
   const bot = flowBot(agent.id);
   const auth = await getAgentBotAuth(bot.clawAgentId, bot.workspaceId);
   if (!auth) return null;
-  return { bot, token: auth.token, userId: auth.botUserId };
+  return { bot, userId: auth.botUserId };
 }
 
 // ── Route ─────────────────────────────────────────────────────────────────────
@@ -477,24 +458,18 @@ async function replaceFlowCardWithFlow(
     return "failed";
   }
   try {
-    const spacesBase = spacesBotUrl("");
-    const res = await internalFetch(`${spacesBase}/chat/updateMessage`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${agent.token}` },
-      body: JSON.stringify({
+    await spacesBot("chat/updateMessage", {
+      body: {
         messageId,
         flowJSON,
         userId: agent.userId,
         // appId wires data-flow-appid so retry buttons route back to this app.
         ...(spacesAppId ? { appId: spacesAppId } : {}),
         ...(channelId ? { channelId } : conversationId ? { conversationId } : {}),
-      }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (res.ok) return "ok";
-    const body = await res.text().catch(() => "");
-    log.warn(`[flow-action] updateMessage(flowJSON) HTTP ${res.status} for message ${messageId}: ${body.slice(0, 200)}`);
-    return "failed";
+      },
+      quick: true,
+    }, agent.bot);
+    return "ok";
   } catch (err) {
     log.warn(`[flow-action] Failed to replace flow card (flowJSON) for message ${messageId}:`, errMsg(err));
     return "failed";
@@ -1249,7 +1224,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
             owner: { orgId: agent.orgId, agentId: agent.id, clawUserId: writeClawUserId },
             forkSignature: deviceSignature,
           },
-          { post: (body) => postAsSpacesApp(forkBot, "/chat/postMessage", body) as Promise<{ conversationId?: string }> },
+          { post: (body) => spacesBot("chat/postMessage", { body }, forkBot) },
         );
         const text = outcome.ok ? outcome.message : `Fork failed: ${outcome.error}`;
         resp = { type: "close_screen", finalMessage: text };
@@ -1490,7 +1465,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         if (xyneAiCard) res.status(422).json(failureResponse);
         return;
       }
-      log.info(`[flow-action] Write action approved: ${tool} → ${toolResult.content.slice(0, 100)}`);
+      log.info(`[flow-action] Write action approved: ${tool} chars=${toolResult.content.length}`);
       resp = { type: "close_screen", finalMessage: `${tool} ran successfully.` };
       await completeWriteSuccess({
         actionId, tool, serverType, params, writeUserId, signature, agentSlug, spacesAppId,
@@ -1566,8 +1541,6 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         scheduledJobId: row.id,
         userId: row.userId,
         agentSlug: row.agentSlug,
-        task: row.task,
-        ...(row.context ? { context: row.context } : {}),
         ...(row.channelId ? { channelId: row.channelId } : {}),
         ...(row.conversationId ? { conversationId: row.conversationId } : {}),
       };
@@ -2148,10 +2121,10 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
     }
 
     // ── Skill update approval ─────────────────────────────────────
-    // The skill's owner (or an admin) approves/declines a proposed update from
-    // the DM card. Authorized twice: (1) fail-closed callerUserId === the
-    // approverUserId baked into the card, and (2) resolveSkillUpdateRequest
-    // re-reads the LIVE skill to confirm owner/admin + base-hash (no drift).
+    // An older card's Approve/Decline buttons (a card now links to Claw's Requests
+    // tab). Authorized twice: (1) fail-closed callerUserId === the approverUserId
+    // baked into the card, and (2) resolveSkillUpdateRequest, which takes only an
+    // admin and, with no device signature, sends them to Claw on the web.
     if (actionType === "skill-update") {
       const requestId = data["requestId"] as string | undefined;
       const approverUserId = data["approverUserId"] as string | undefined;
@@ -2170,7 +2143,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
 
       const { resolveSkillUpdateRequest } = await import("./skills.js");
       const decision = actionId === "skill-update-approve" ? "approve" : "reject";
-      const result = await resolveSkillUpdateRequest(requestId, callerUserId, decision);
+      const result = await resolveSkillUpdateRequest(requestId, callerUserId, decision, undefined);
 
       if (!result.ok) {
         resp = { type: "close_screen", finalMessage: result.error };

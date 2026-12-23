@@ -6,6 +6,7 @@ import { agentRequestRepository } from "../repositories/agentRequestRepository.j
 import { chatMessageRepository } from "../repositories/chatMessageRepository.js";
 import { buildAvailableToolsCatalog } from "../routes/tools.js";
 import { errMsg } from "./errors.js";
+import { putText, textTarget } from "./data-plane.js";
 import {
   draftNote,
   expandMcpRequests,
@@ -246,6 +247,28 @@ export async function resolveDraftCapabilities(spec: DraftAgentSpec, orgId: stri
   return { resolved, expandedMcps };
 }
 
+/**
+ * Record a draft as a pending `agent_create` request (superseding the proposer's stale ones). The
+ * request holds the spec with its prompt as a draft text's marker: the prompt goes to the data
+ * plane (reason agent-builder), the rest of the spec, which approval reads, stays plain.
+ */
+export async function createAgentDraftRequest(spec: DraftAgentSpec, requesterId: string, orgId: string) {
+  const outcome = await agentRequestRepository.supersedeAndCreateAgentCreate({
+    agentSlug: spec.slug,
+    requesterId,
+    orgId,
+    proposedContent: JSON.stringify({ ...spec, systemPrompt: "" }),
+    proposedContentHash: "",
+  });
+  const put = await putText({ orgId, userId: requesterId }, {
+    target: textTarget("draft", { orgId, requestId: outcome.request.id, requesterId }),
+    source: { plain: spec.systemPrompt, reason: "agent-builder" },
+  });
+  const proposedContent = JSON.stringify({ ...spec, systemPrompt: put.marker });
+  await prisma.agentRequest.update({ where: { id: outcome.request.id }, data: { proposedContent, proposedContentHash: hashSkillContent(proposedContent) } });
+  return outcome;
+}
+
 export async function prepareAgentDraftCard(
   spec: DraftAgentSpec,
   id: AgentCardIdentity,
@@ -277,14 +300,7 @@ export async function prepareAgentDraftCard(
     log.info(`[agent-card] draft ${spec.slug}: unmatched tools [${resolved.unknown.join(", ")}]`);
   }
 
-  const proposedContent = JSON.stringify(spec);
-  const outcome = await agentRequestRepository.supersedeAndCreateAgentCreate({
-    agentSlug: spec.slug,
-    requesterId: id.userId,
-    orgId: id.orgId,
-    proposedContent,
-    proposedContentHash: hashSkillContent(proposedContent),
-  });
+  const outcome = await createAgentDraftRequest(spec, id.userId, id.orgId);
   if (outcome.supersededCount > 0) {
     log.info(`[agent-card] superseded ${outcome.supersededCount} stale draft(s) for ${spec.slug} by ${id.userId}`);
     void retireSupersededAgentCards(outcome.supersededIds, id.conversationId).catch((err: unknown) => {

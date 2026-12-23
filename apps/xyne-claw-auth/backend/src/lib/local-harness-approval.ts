@@ -4,6 +4,7 @@ import { createLogger } from "../logger.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { localHarnessRepository } from "../repositories/localHarnessRepository.js";
 import { dispatchLocalHarnessRun, isLocalHarnessProvider, readServerFallback } from "./local-harness.js";
+import { G4_PAUSED } from "./http.js";
 import { runFor } from "./run-control.js";
 
 const log = createLogger("local-harness-approval");
@@ -132,7 +133,8 @@ export async function resumeLocalHarnessRunForAction(args: {
 
   await localHarnessRepository.finishAwaitingApproval(run.id).catch(() => {});
 
-  if (!provider || !device) {
+  if (!provider || !device || G4_PAUSED) {
+    if (G4_PAUSED) log.info("[local-harness] local-harness paused (G4 step 1)");
     const ok = await fallbackToServerRun(run, task, `Tool result for ${args.tool}:\n${resultText}`);
     return { handled: true, runId: run.id, fellBackToServer: ok };
   }

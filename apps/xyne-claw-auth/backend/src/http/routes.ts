@@ -27,6 +27,7 @@ import { spacesRouter } from "../routes/spaces.js";
 import { toolsRouter } from "../routes/tools.js";
 import { researchAgentRouter } from "../routes/research-agent.js";
 import { skillsInternalRouter, skillsRouter } from "../routes/skills.js";
+import { textsRouter } from "../routes/texts.js";
 // gateway: off until its JWT key and service URLs move behind the data plane.
 // import { gatewayRegistryUiRouter } from "../routes/gateway-registry-ui.js";
 import { knowledgeBaseRouter } from "../routes/knowledge-base.js";
@@ -176,6 +177,7 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/spaces`, requireAuth, spacesRouter);
   app.use(`${BASE}/tools`, requireAuth, toolsRouter);
   app.use(`${BASE}/skills`, requireAuth, skillsRouter);
+  app.use(`${BASE}/texts`, requireAuth, textsRouter); // stored texts: intake, open, versions (routes/texts.ts)
   // Session-authed UI surface over the MCP Gateway registry (the gateway's own
   // registration key stays server-side; see routes/gateway-registry-ui.ts). Distinct
   // from the `${BASE}/gateway` router below, which external services call.

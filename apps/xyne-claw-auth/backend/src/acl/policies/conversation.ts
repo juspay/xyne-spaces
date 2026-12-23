@@ -32,9 +32,11 @@
 import { prisma } from "../../db.js";
 import { baseConversationId, checkConversationAccess } from "../../lib/conversation-access.js";
 import { conversationKind, isNewChatId, type ConversationKind } from "../../lib/conversation-kind.js";
+import type { Request } from "express";
 import type { Claim, Verdict } from "../guard.js";
-import { isAgentRunUser } from "../../lib/agent-owned-run.js";
+import { AGENT_RUN_USER, isAgentRunUser } from "../../lib/agent-owned-run.js";
 import { addGrant, isPersonInOrg, type PersonInOrg, type Principal } from "../principal.js";
+import * as agentAcl from "./agent.js";
 
 /** Kinds no person may read. */
 const RUNS_READ: ReadonlySet<ConversationKind> = new Set(["automation", "agent", "a2a"]);
@@ -94,6 +96,11 @@ function held(row: Row | null, o: Owner): boolean {
 /** Whether `o` holds the conversation. */
 export async function ownedBy(o: Owner, id: string): Promise<boolean> {
   return held(await rowOf(id), o);
+}
+
+/** Whether agent `agentSlug`'s own runs (owner "agent": automations, WhatsApp, agent to agent) hold it. */
+export function agentOwned(orgId: string, agentSlug: string, id: string): Promise<boolean> {
+  return ownedBy({ userId: AGENT_RUN_USER, ids: [AGENT_RUN_USER], orgId, agentSlug }, id);
 }
 
 /**
@@ -191,6 +198,19 @@ export async function read(p: Principal, rawId: string): Promise<boolean> {
   if (kind !== "thread") return owner;
   const verdict = await spacesVerdict(p, id);
   return verdict === "member" || (verdict === "unanswered" && owner);
+}
+
+/**
+ * May `p` open this conversation's history in their browser (routes/agent-chat.ts /open)? Whoever
+ * may read it, or for a conversation the agent in the route owns (automations, WhatsApp, agent to
+ * agent: owner "agent") an editor of that agent. The data plane then checks the editor and their device.
+ */
+export async function openHistory(p: Principal, rawId: string, req: Request): Promise<boolean> {
+  if (await read(p, rawId)) return true;
+  const id = baseConversationId(rawId);
+  const slug = typeof req.params["slug"] === "string" ? req.params["slug"] : "";
+  if (!id || !slug || !isPersonInOrg(p) || p.kind !== "user" || !(await agentOwned(p.orgId, slug, id))) return false;
+  return agentAcl.edit(p, slug);
 }
 
 /**

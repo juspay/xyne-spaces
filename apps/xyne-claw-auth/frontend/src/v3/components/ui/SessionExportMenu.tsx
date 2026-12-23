@@ -11,7 +11,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { DownloadSimpleIcon } from "@phosphor-icons/react";
-import { exportSessionUrl } from "../../../lib/api";
+import { exportSessionFile } from "../../../lib/api";
 
 interface Props {
   conversationId: string | null | undefined;
@@ -50,16 +50,22 @@ export function SessionExportMenu({
 
   if (!conversationId) return null;
 
-  const download = (format: "claude-code" | "markdown" | "claude-project") => {
-    const url = exportSessionUrl(conversationId, agentSlug, format);
+  const download = async (format: "claude-code" | "markdown" | "claude-project") => {
+    setMenuOpen(false);
+    const file = await exportSessionFile(conversationId, agentSlug, format).catch((err: unknown) => {
+      console.warn(`[export] ${String(err)}`);
+      return null;
+    });
+    if (!file) return;
+    const url = URL.createObjectURL(file.blob);
     const a = document.createElement("a");
     a.href = url;
-    a.rel = "noopener";
+    a.download = file.name;
     a.style.display = "none";
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    setMenuOpen(false);
+    URL.revokeObjectURL(url);
     if (format === "claude-code") setInstructions("claude-code");
     else if (format === "claude-project") setInstructions("claude-project");
   };
@@ -85,7 +91,7 @@ export function SessionExportMenu({
           <div className="absolute right-0 top-full z-20 mt-1 w-64 overflow-hidden rounded-md border border-xyne-border bg-xyne-surface shadow-xl">
             <button
               type="button"
-              onClick={() => download("claude-project")}
+              onClick={() => void download("claude-project")}
               className="block w-full px-3 py-2 text-left text-[12px] hover:bg-xyne-surface-sunken"
             >
               <div className="font-medium text-xyne-fg-primary">
@@ -97,7 +103,7 @@ export function SessionExportMenu({
             </button>
             <button
               type="button"
-              onClick={() => download("claude-code")}
+              onClick={() => void download("claude-code")}
               className="block w-full border-t border-xyne-border-subtle px-3 py-2 text-left text-[12px] hover:bg-xyne-surface-sunken"
             >
               <div className="font-medium text-xyne-fg-primary">
@@ -109,7 +115,7 @@ export function SessionExportMenu({
             </button>
             <button
               type="button"
-              onClick={() => download("markdown")}
+              onClick={() => void download("markdown")}
               className="block w-full border-t border-xyne-border-subtle px-3 py-2 text-left text-[12px] hover:bg-xyne-surface-sunken"
             >
               <div className="font-medium text-xyne-fg-primary">
@@ -137,6 +143,7 @@ export function SessionExportMenu({
                 </h3>
                 <p className="mb-3 text-xs text-xyne-fg-tertiary">
                   You got a zip with the agent prompt, subagents, skills, and session transcript.
+                  Its run text stays sealed: export the session on its own for the opened transcript.
                   To activate it:
                 </p>
                 <pre className="mb-3 overflow-auto rounded bg-xyne-surface-sunken p-3 font-mono text-[11px] leading-relaxed text-xyne-fg-primary">{`# 1. Unzip wherever you like

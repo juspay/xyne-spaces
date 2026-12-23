@@ -32,35 +32,13 @@ describe("describeAgentUpdate", () => {
     expect(note).toBeUndefined();
   });
 
-  it("shows a full prompt replacement as before and after", () => {
-    const { changes } = describeAgentUpdate(row, { slug: "release-notes", systemPrompt: "You write changelogs." });
-
-    expect(changes).toEqual([
-      { field: "systemPrompt", label: "System prompt", before: row.systemPrompt, after: "You write changelogs." },
+  it("says a prompt changes without quoting it: a replacement by size, edits by count", () => {
+    expect(describeAgentUpdate(row, { slug: "release-notes", systemPrompt: "You write changelogs." }).changes).toEqual([
+      { field: "systemPrompt", label: "System prompt", after: "replaced (21 characters)" },
     ]);
-  });
-
-  it("applies anchored prompt edits to compute the new prompt", () => {
-    const { changes } = describeAgentUpdate(row, {
-      slug: "release-notes",
-      promptEdits: [{ oldText: "Keep them short.", newText: "Keep them under 200 words." }],
-    });
-
-    expect(changes[0]).toMatchObject({
-      field: "systemPrompt",
-      before: row.systemPrompt,
-      after: "You write release notes.\nKeep them under 200 words.",
-    });
-  });
-
-  it("reports a prompt edit that cannot apply instead of showing a change", () => {
-    const { changes, note } = describeAgentUpdate(row, {
-      slug: "release-notes",
-      promptEdits: [{ oldText: "not in the prompt", newText: "x" }],
-    });
-
-    expect(changes).toEqual([]);
-    expect(note).toContain("can't be applied");
+    const { changes, note } = describeAgentUpdate(row, { slug: "release-notes", promptEdits: [{ oldText: "Keep them short.", newText: "x" }] });
+    expect(changes).toEqual([{ field: "systemPrompt", label: "System prompt", after: "changed (1 edit)" }]);
+    expect(note).toContain("approved in Claw");
   });
 
   it("shows tools added and removed by label and notes unknown ones", () => {
