@@ -36,7 +36,9 @@ const log = createLogger("git-scope-signer");
 
 export function gitScopeSignerUrl(authUrl: string, runSessionId: string): string {
   // drop trailing slashes from the base url, and escape the session id so it is safe inside the path
-  return `${authUrl.trim().replace(/\/+$/, "")}/claw/api/v1/sessions/${encodeURIComponent(runSessionId)}/git-scope`;
+  let base = authUrl.trim();
+  while (base.endsWith("/")) base = base.slice(0, -1);
+  return `${base}/claw/api/v1/sessions/${encodeURIComponent(runSessionId)}/git-scope`;
 }
 const SIGNER_TIMEOUT_MS = 10_000;
 const LOOKS_STALE_RE = /not found|could not connect|HTTP request failed|ECONN|socket hang up/i;
