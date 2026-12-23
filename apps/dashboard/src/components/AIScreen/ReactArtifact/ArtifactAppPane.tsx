@@ -23,6 +23,7 @@ import { Check, ChevronDown } from 'lucide-react';
 import { RotateLeft } from '@xyne/icons';
 import { AppIcon } from '../../AppIcon/AppIcon';
 import { IconPicker } from '../../AppIcon/IconPicker';
+import { Button } from '../../ui/Button';
 import { ArtifactAppSettings } from './ArtifactAppSettings';
 import { ReactArtifactView } from './ReactArtifactView';
 import type { ReactArtifactRef } from './ReactArtifact.types';
@@ -65,6 +66,11 @@ export const ArtifactAppPane = ({ mode }: ArtifactAppPaneProps): ReactElement | 
   };
 
   const isHead = viewing.id === headVersionId;
+  const pendingId = mode.app?.pendingVersionId ?? null;
+  const pending =
+    isOwner && pendingId && pendingId !== headVersionId
+      ? (versions.find(v => v.id === pendingId) ?? null)
+      : null;
 
   const titleSlot = (
     <div className='flex min-w-0 items-center gap-2'>
@@ -143,6 +149,31 @@ export const ArtifactAppPane = ({ mode }: ArtifactAppPaneProps): ReactElement | 
 
   return (
     <div className='flex h-full min-h-0 flex-col'>
+      {pending && (
+        <div className='flex shrink-0 items-center gap-3 border-b border-border px-3 py-2'>
+          <p className='min-w-0 flex-1 text-xs text-muted-foreground'>
+            Version {pending.versionNumber} was built in a thread. It goes live only once you accept
+            it.
+          </p>
+          <Button
+            variant='outline'
+            size='sm'
+            disabled={viewing.id === pending.id}
+            onClick={() => viewVersion(pending.id)}
+            trackId='artifact_app_view_pending_version'
+          >
+            View
+          </Button>
+          <Button
+            size='sm'
+            disabled={restoring}
+            onClick={() => restoreVersion(pending.id)}
+            trackId='artifact_app_accept_pending_version'
+          >
+            Accept
+          </Button>
+        </div>
+      )}
       {restoreError && (
         <p className='shrink-0 border-b border-border bg-destructive/10 px-3 py-1.5 text-xs text-destructive'>
           Could not restore that version. {restoreError}

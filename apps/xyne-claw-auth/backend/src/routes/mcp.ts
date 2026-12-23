@@ -89,6 +89,7 @@ import { botBearer, getAgentBotAuth, spacesBotUrl, type BotRef } from "../lib/sp
 import { spacesDbAvailable } from "../lib/spaces-db.js";
 import { guard } from "../acl/guard.js";
 import { ownSubagent } from "../acl/policies/runtime.js";
+import { isArtifactAppAction, pinPublishVersion } from "../lib/artifact-app-apply.js";
 
 const log = createLogger("mcp");
 
@@ -2618,6 +2619,14 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
           // Signed with the action, so the approval links the skill to the hub it was proposed in.
           const sdlcChannelId = await sdlcRunChannelId(req.params.sessionId);
           if (sdlcChannelId) actionParams = { ...actionParams, sdlcChannelId };
+        }
+        if (isArtifactAppAction(serverType, tool)) {
+          const pinned = await pinPublishVersion(actionParams, userId);
+          if (!pinned.ok) {
+            res.status(400).json({ success: false, error: pinned.error });
+            return;
+          }
+          actionParams = pinned.params;
         }
       } else {
         // Sign for the server that executes the action (app-tools for xyne-spaces under the

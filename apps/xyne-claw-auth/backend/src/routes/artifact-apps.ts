@@ -26,6 +26,7 @@ import { prisma } from "../db.js";
 import { gcsService } from "../services/storageService.js";
 import { getRequesterId } from "../middleware/agent-acl.js";
 import { addGrant, isPerson, principalOf } from "../acl/principal.js";
+import { isSpacesThreadId } from "../lib/conversation-kind.js";
 import { orgView } from "../acl/policies/agent-run.js";
 import { requireAgentRun } from "../middleware/require-auth.js";
 import { guard } from "../acl/guard.js";
@@ -402,7 +403,10 @@ artifactAppsRouter.post("/:id/versions/upload", guard({ who: ["user"], params: {
     });
     // HEAD moves forward to the pushed build, and the app takes the build's title,
     // so renaming is editing `title` in the project and pushing again.
-    await prisma.artifactApp.update({ where: { id: app.id }, data: { headVersionId: version.id, title: built.title } });
+    await prisma.artifactApp.update({
+      where: { id: app.id },
+      data: { headVersionId: version.id, pendingVersionId: null, title: built.title },
+    });
     res.status(201).json({ success: true, version });
   } catch (err) {
     // A concurrent/retried push can lose the check-then-insert race: the unique
@@ -684,7 +688,7 @@ artifactAppsRouter.post("/:id/restore", guard({ who: ["user"], params: { id: art
   const [updated] = await prisma.$transaction([
     prisma.artifactApp.update({
       where: { id: app.id },
-      data: { headVersionId: version.id, updatedAt: new Date() },
+      data: { headVersionId: version.id, pendingVersionId: null, updatedAt: new Date() },
     }),
     prisma.artifactAppRestore.create({
       data: {
@@ -1302,6 +1306,13 @@ const getApp = async (req: Request<{ id: string }>, res: Response): Promise<void
 };
 artifactAppsRouter.get("/:id", guard({ who: ["user"], params: { id: artifactApp.view } }), getApp);
 
+async function isThreadRun(req: Request): Promise<boolean> {
+  const p = principalOf(req);
+  if (p?.kind !== "run") return false;
+  const run = await prisma.agentRun.findUnique({ where: { sessionId: p.sessionId }, select: { conversationId: true } });
+  return isSpacesThreadId(run?.conversationId);
+}
+
 /**
  * GET /:id/payload — the project files, and the route that makes a published app
  * usable by someone else.
@@ -1337,8 +1348,9 @@ const getAppPayload = async (req: Request<{ id: string }>, res: Response): Promi
   // falling back to the pin for apps that predate head tracking. A non-owner is
   // still served the pinned version and only that: honouring a caller-supplied
   // versionId, or serving head, would expose drafts the owner has not published.
+  const workingVersionId = app.pendingVersionId && (await isThreadRun(req)) ? app.pendingVersionId : null;
   const versionId = isOwner
-    ? (requestedVersionId ?? app.headVersionId ?? app.publishedVersionId)
+    ? (requestedVersionId ?? workingVersionId ?? app.headVersionId ?? app.publishedVersionId)
     : app.publishedVersionId;
 
   const version = versionId

@@ -90,7 +90,7 @@ vi.mock("../db.js", () => ({
 const THREAD = "3f1c2a7e-9b4d-4e8a-a1c2-5d6e7f8a9b0c";
 const DM = "7a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
 const OWNER = "owner-claw";
-const file: AgentFile = { id: "att-1", chatMessageId: "msg-1", uploaderUserId: OWNER };
+const file: AgentFile = { id: "att-1", chatMessageId: "msg-1", uploaderUserId: OWNER, postedToThreadAt: new Date("2026-12-23T10:00:00Z") };
 
 function request(userId: string, spacesUserId?: string): Principal {
   return { kind: "user", userId, ids: [userId, ...(spacesUserId ? [spacesUserId] : [])], orgId: "org-1" };
@@ -143,6 +143,14 @@ describe("who can open an agent file", () => {
     listedInPanel();
     member(THREAD, "teammate-spaces");
     expect(await mayRead(request("teammate", "teammate-spaces"))).toBe(true);
+  });
+
+  it("keeps a file private until its post to the thread has gone through", async () => {
+    postedInThread();
+    listedInPanel();
+    member(THREAD, "teammate-spaces");
+    expect(await mayRead(request("teammate", "teammate-spaces"), { ...file, postedToThreadAt: null })).toBe(false);
+    expect(await mayRead(request(OWNER), { ...file, postedToThreadAt: null })).toBe(true);
   });
 
   it("matches specs and diffs by their version file", async () => {

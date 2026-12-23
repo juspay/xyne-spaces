@@ -105,6 +105,7 @@ import {
   type ChainWorkflowNode,
 } from "../lib/chain-workflow.js";
 import { persistBase64ChatAttachments, type Base64Attachment } from "../services/chatAttachmentService.js";
+import { markFilesPostedToThread, type PersistedFile } from "../lib/thread-posted-files.js";
 import { getSpacesUserWorkspaceId, getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { ensureUserExists, orgIdForSpacesUser, resolveClawUserIdForSpacesIdentity, spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { finalizeOrphanedRun } from "../services/orphan-run-finalizer.js";
@@ -4304,12 +4305,13 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
   }
 
   let deliveredLiveArtifacts: Promise<DeliveredLiveArtifact[]> = Promise.resolve([]);
+  let persistedFiles: Promise<PersistedFile[]> = Promise.resolve([]);
   // Persist the assistant response as a ChatMessage (transcript) — fire-and-forget
   if (resultWithCitations.trim() && ctx.conversationId && ctx.agentSlug && ctx.agentOrgId) {
     // Same chaining as the forward branch above — keeps the tree linear so a
     // follow-up in chat resumes THIS run's pi session instead of branching.
     const parentId = await chatMessageRepository.latestMessageId(ctx.conversationId, ctx.agentSlug).catch(() => null);
-    const delivered = chatMessageRepository.create({
+    const saved = chatMessageRepository.create({
       conversationId: ctx.conversationId,
       agentSlug: ctx.agentSlug,
       userId: runOwnerId,
@@ -4323,8 +4325,12 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
       // Same as the forward branch: keep agent-produced files on the
       // transcript row (Spaces gets them as posted files, but the claw chat
       // UI reads chat_attachments).
-      .then(async (msg) => ({ msg, created: await persistCallbackAttachments(msg.id, runOwnerId, payload.attachments, ctx.conversationId) }))
-      .then(({ msg, created }) => ingestDeliveredFiles(ctx, runOwnerId, msg.id, created));
+      .then(async (msg) => ({ msg, created: await persistCallbackAttachments(msg.id, runOwnerId, payload.attachments, ctx.conversationId) }));
+    persistedFiles = saved.then(
+      ({ created }) => created,
+      () => [],
+    );
+    const delivered = saved.then(({ msg, created }) => ingestDeliveredFiles(ctx, runOwnerId, msg.id, created));
     deliveredLiveArtifacts = delivered.then(
       (result) => result.liveArtifacts,
       () => [],
@@ -5454,6 +5460,10 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
         );
         try {
           await spacesAppFetchMultipart("/files/filesUpload", form, token);
+          const postedNames = prepared.attachments.map((att) => att.fileName);
+          void persistedFiles
+            .then((files) => markFilesPostedToThread(files, postedNames))
+            .catch((err) => log.warn("Failed to mark files posted to the thread", { error: errMsg(err) }));
           log.info(
             `Agent ${ctx.agentSlug}: replied with ${prepared.attachments.length} attachment(s)` +
             (agentResult.length > MAX_MESSAGE_CHARS ? ` (PDF fallback, original ${agentResult.length} chars)` : ""),

@@ -1,6 +1,5 @@
 import { useMemo, type ReactElement } from 'react';
 import { ItemView, itemFromArtifact, type WorkspaceItemKind } from '../../workspaceItems';
-import { AiBrowserItemView } from '../../AIScreen/Workspace/AiBrowserItemView';
 import { AiDocItemView } from '../../AIScreen/Workspace/AiDocItemView';
 import {
   ArtifactInlineView,
@@ -10,10 +9,10 @@ import { useViewerActions } from '../../AIScreen/Workspace/viewerActions';
 import type { ConversationArtifact } from '../../../services/XyneAI/XyneAIArtifactsService';
 import { ArtifactAppPane } from '../../AIScreen/ReactArtifact/ArtifactAppPane';
 import { useAppCreationMode } from '../../AIScreen/ReactArtifact/useAppCreationMode';
+import { PanelPageTab } from './PanelPageTab';
 import type { PanelAppPaneProps, PanelArtifactTabProps } from './PanelArtifactTab.types';
 
 const SHARED_VIEWER_KINDS = new Set<WorkspaceItemKind>(['file', 'spec', 'preview']);
-
 export function PanelArtifactActions({
   artifact,
 }: {
@@ -50,7 +49,7 @@ export function PanelArtifactTab({
   const item = useMemo(() => itemFromArtifact(artifact), [artifact]);
 
   if (item.kind === 'link' || item.kind === 'page') {
-    return <AiBrowserItemView item={item} shown={shown} pageTools={false} />;
+    return <PanelPageTab item={item} shown={shown} />;
   }
 
   return (

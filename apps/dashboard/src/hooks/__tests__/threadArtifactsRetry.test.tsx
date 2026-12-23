@@ -132,6 +132,16 @@ it('opens every item one refresh brings, oldest first, and leaves uploads alone'
   ]);
 });
 
+it('never opens a new page or link by itself', () => {
+  const existing = artifact('old', '2026-12-19T10:00:00Z');
+  render({ artifacts: [existing], isLoading: false, isError: false });
+  const page = { ...artifact('page', '2026-12-19T11:00:00Z'), kind: 'PAGE' } as const;
+  const link = { ...artifact('link', '2026-12-19T12:00:00Z'), kind: 'LINK' } as const;
+  const doc = artifact('doc', '2026-12-19T13:00:00Z');
+  render({ artifacts: [existing, page, link, doc], isLoading: false, isError: false });
+  expect(announce.mock.calls).toEqual([['thread-1', 'doc']]);
+});
+
 it('opens nothing by itself for someone who keeps agent items in a dialog', () => {
   window.localStorage.setItem(AGENT_ITEMS_OPEN_MODE_KEY, 'dialog');
   const existing = artifact('old', '2026-12-19T10:00:00Z');

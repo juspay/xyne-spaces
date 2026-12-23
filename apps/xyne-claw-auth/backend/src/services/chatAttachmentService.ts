@@ -142,6 +142,7 @@ async function withArtifactApp(
       appId: session.appId,
       versionId: session.versionId,
       versionNumber: session.versionNumber,
+      ...(session.pending ? { pending: true } : {}),
     },
   };
 }

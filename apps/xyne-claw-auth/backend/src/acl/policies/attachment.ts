@@ -22,7 +22,7 @@ export async function read(p: Principal, id: string): Promise<boolean> {
   const file = await peek("ChatAttachment", { id }, () =>
     prisma.chatAttachment.findUnique({
       where: { id },
-      select: { id: true, chatMessageId: true, uploaderUserId: true },
+      select: { id: true, chatMessageId: true, uploaderUserId: true, postedToThreadAt: true },
     }),
   );
   if (!file || !(await canReadAgentFile(file, p))) return false;

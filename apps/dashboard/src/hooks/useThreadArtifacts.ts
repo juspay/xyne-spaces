@@ -92,6 +92,8 @@ function takeCommand(conversationId: string, command: { id: string; at: number }
   return true;
 }
 
+const OPENS_ON_CLICK_ONLY: ReadonlySet<ConversationArtifact['kind']> = new Set(['PAGE', 'LINK']);
+
 export function openPanelFocus(
   conversationId: string,
   target: PanelFocusTarget,
@@ -221,6 +223,7 @@ export function useThreadArtifacts(
       return;
     }
     for (const created of newlyCreated(current, known.ids)) {
+      if (OPENS_ON_CLICK_ONLY.has(created.kind)) continue;
       announceNewThreadArtifact(conversationId, created.id);
     }
   }, [conversationId, watchedId, artifacts, isLoading, isError]);

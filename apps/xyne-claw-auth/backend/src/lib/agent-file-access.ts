@@ -10,6 +10,7 @@ export interface AgentFile {
   id: string;
   chatMessageId: string | null;
   uploaderUserId: string;
+  postedToThreadAt: Date | null;
 }
 
 async function threadOfPublicPost(file: AgentFile): Promise<{ thread: string; conversationIds: string[] } | null> {
@@ -28,7 +29,7 @@ async function threadOfPublicPost(file: AgentFile): Promise<{ thread: string; co
 }
 
 export async function canReadAgentFile(file: AgentFile, p: Principal): Promise<boolean> {
-  if (!isPersonInOrg(p)) return false;
+  if (!isPersonInOrg(p) || !file.postedToThreadAt) return false;
   const post = await threadOfPublicPost(file);
   if (!post) return false;
   const chatMessageId = file.chatMessageId;
