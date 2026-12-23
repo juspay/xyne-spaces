@@ -12,16 +12,15 @@ const sign = (body: object, secret: string, options: jwt.SignOptions = {}) =>
 const b64 = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
 
 describe('clawUserTokenClaims', () => {
-  it('accepts a token the backend minted, even once expired', () => {
+  it('accepts a token the backend minted, until it expires', () => {
     expect(clawUserTokenClaims(mintClawUserToken({ ...claims, appId: 'app-1' })!)).toEqual({
       ...claims,
       appId: 'app-1',
     });
-    const expired = sign(
-      { ...claims, exp: Math.floor(Date.now() / 1000) - 3600 },
-      config.clawUser.jwtSecret
-    );
-    expect(clawUserTokenClaims(expired)).toEqual(claims);
+    const expiringIn = (seconds: number) =>
+      sign({ ...claims, exp: Math.floor(Date.now() / 1000) + seconds }, config.clawUser.jwtSecret);
+    expect(clawUserTokenClaims(expiringIn(60))).toEqual(claims);
+    expect(clawUserTokenClaims(expiringIn(-1))).toBeUndefined();
   });
 
   it.each([
