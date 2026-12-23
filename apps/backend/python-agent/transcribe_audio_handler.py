@@ -132,11 +132,11 @@ async def _transcribe_with_google(
 
     target_codes = _language_codes(requested_language or '', cfg.google_stt_voice_input_language)
     target_language = target_codes[0]
-    # location="us" matches multi_user_transcriber.py exactly — chirp models live in the
-    # "us" multi-region endpoint, not "global" and not the full region name "us-central1".
-    _GOOGLE_LOCATION = 'us'
+    # Same setting as multi_user_transcriber.py. chirp_3 needs a multi-region, "us" or "eu",
+    # not "global" and not a single region such as "us-central1".
+    location = (cfg.google_stt_location or 'us').strip()
     logger.info(
-        f'[google] Starting transcription | project={project_id} | location={_GOOGLE_LOCATION} | model={cfg.google_stt_model}'
+        f'[google] Starting transcription | project={project_id} | location={location} | model={cfg.google_stt_model}'
         f' | language={target_language} | hints={len(extra_hints or [])} extra'
     )
     if not creds.valid:
@@ -171,10 +171,9 @@ async def _transcribe_with_google(
         'content': content_b64,
     }
 
-    # location="us" matches multi_user_transcriber.py exactly — chirp models live in the
-    # "us" multi-region endpoint, not "global" and not the full region name "us-central1".
-    _api_host = f'{_GOOGLE_LOCATION}-speech.googleapis.com'
-    url = f'https://{_api_host}/v2/projects/{project_id}/locations/{_GOOGLE_LOCATION}/recognizers/_:recognize'
+    # The host and the recognizer path must name the same location.
+    _api_host = f'{location}-speech.googleapis.com'
+    url = f'https://{_api_host}/v2/projects/{project_id}/locations/{location}/recognizers/_:recognize'
     timeout = aiohttp.ClientTimeout(total=60)
     logger.info(
         f'[google] POST {url} | file={file_size_kb:.1f}KB'
