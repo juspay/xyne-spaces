@@ -10,20 +10,20 @@
  *            wrapped for this key (GET /chat/stream-keys/:runId).
  *   history  answers and tool cards hold `⟦ref:r_…⟧` markers, opened for this key with
  *            POST /chat/:convId/open, signed by the user's device (device.ts).
+ *   texts    stored agent texts (`⟦text:t_…⟧`: prompts, skills, instructions), opened for this
+ *            key with POST /texts/open (openTexts), signed the same way.
  *
  * with `iv || ct || tag`. Anything not encrypted passes through unchanged.
  */
 import { sanitizeCitations } from "../src/citation-sanitizer";
-import { openSignature } from "./device";
+import { collectRefMarkers, collectTextMarkers, fillRefMarkers, fillSealedJson, fillTextMarkers } from "../src/text-refs";
+import { openSignature, textOpenSignature } from "./device";
 import { z } from "zod";
 import { b64url, BytesSchema, CryptoKeySchema, fetchData, keySlot, randomB64url, unb64url } from "./util";
 import { aesOpen, openingKey } from "./sealed-box";
 
 /** The tag on a streamed delta sealed under its run's key: `ENC:s1|<run>|<step>.<seq>|<body>`. */
 const SEALED_DELTA = "ENC:s1";
-/** Where a reference marker starts in stored text: `⟦ref:r_…⟧`. */
-const MARKER_START = "⟦ref:";
-const MARKER = /⟦ref:(r_[0-9a-f]{24})⟧/g;
 /** HKDF info, and the start of the AAD, for a run key locked to this browser (src/plane/transit.rs STREAM_INFO). */
 const STREAM_INFO = "claw-stream/v1";
 /** The same for history opened for this browser (src/plane/transit.rs OPEN_INFO). */
@@ -39,6 +39,8 @@ const StreamKeys = z.object({ streamKeys: z.array(z.object({ keyId: z.string(), 
 /** History for this key: each reference's text sealed to it (`items` empty when none was found). */
 const Opened = z.object({ epk: z.string(), items: z.record(z.string(), z.string()) }).partial();
 const OpenedTitles = z.object({ chats: z.array(Opened) });
+/** Texts for this key: `items` by `t_…@n`, and the active version of each `t_…` asked for. */
+const OpenedTexts = z.object({ epk: z.string(), items: z.record(z.string(), z.string()), active: z.record(z.string(), z.number()) }).partial();
 /** A streamed `ENC:s1|<run>|<step>.<seq>|<body>` delta, split. */
 const SealedDelta = z
   .string()
@@ -156,9 +158,12 @@ export class TransitReader {
     return dec.decode(await aesOpen(aes, `${runId}|${partId}|${kind}|${at}`, unb64url(body)));
   }
 
-  /** `value` with its markers opened (conversation `convId`); a marker that can't be opened stays. */
-  async openMarkers<T>(convId: string, value: T): Promise<T> {
-    const ids = [...new Set([...JSON.stringify(value ?? null).matchAll(MARKER)].map((m) => m[1]!))];
+  /**
+   * `value` with its markers opened (conversation `convId`), and each `{ sealedJson: "⟦ref⟧" }`
+   * replaced by its opened JSON; a marker that can't be opened stays, plain text passes through.
+   */
+  async openMarkers<T>(convId: string, value: T, again = true): Promise<T> {
+    const ids = collectRefMarkers(value);
     const key = ids.length > 0 ? await browserKey() : null;
     if (!key) return value;
     const texts = new Map<string, string>();
@@ -173,13 +178,10 @@ export class TransitReader {
       );
       await unlockTexts(key, out, texts);
     }
-    const fill = (v: unknown): unknown => {
-      if (typeof v === "string") return v.includes(MARKER_START) ? v.replace(MARKER, (m, id: string) => texts.get(id) ?? m) : v;
-      if (Array.isArray(v)) return v.map(fill);
-      if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x)]));
-      return v;
-    };
-    return fill(value) as T;
+    const opened = fillRefMarkers(fillSealedJson(value, texts), texts) as T;
+    // An opened sealed JSON (a card's citations) can hold markers of its own: one more pass for those.
+    const asked = new Set(ids);
+    return again && collectRefMarkers(opened).some((id) => !asked.has(id)) ? this.openMarkers(convId, opened, false) : opened;
   }
 }
 
@@ -231,6 +233,69 @@ export async function openChatTitles(baseUrl: string, listed: readonly ListedCha
     for (const c of chats) opening.delete(c.ref);
   }
   return chats.some((c) => titles.has(c.ref));
+}
+
+/**
+ * A listed run or conversation: the pair its run text opens under. A row's `open` (claw-auth's
+ * open scope: a delegated run's parent's pair) wins over its own fields.
+ */
+export type RunTextRow = { agentSlug?: string | null; conversationId?: string | null; open?: { agentSlug: string; conversationId: string | null } | null };
+
+/**
+ * `rows` with their run text opened: one openMarkers call per (agentSlug, conversationId) pair,
+ * against `{apiBase}/agent-chat/:slug/chat/:convId/open`. A row with no conversation, or whose
+ * pair this browser can't open, comes back as it came.
+ */
+export async function openRows<R extends RunTextRow>(apiBase: string, rows: readonly R[], headers: Record<string, string> = {}): Promise<R[]> {
+  const pairs = new Map<string, { slug: string; conv: string; at: number[] }>();
+  rows.forEach((r, i) => {
+    const { agentSlug: slug, conversationId: conv } = r.open ?? r;
+    if (!slug || !conv) return;
+    const k = `${slug}\n${conv}`;
+    const p = pairs.get(k) ?? { slug, conv, at: [] };
+    p.at.push(i);
+    pairs.set(k, p);
+  });
+  const out = [...rows];
+  await Promise.all(
+    [...pairs.values()].map(async ({ slug, conv, at }) => {
+      const reader = new TransitReader(`${apiBase}/agent-chat/${encodeURIComponent(slug)}/chat`, headers);
+      const opened = await reader.openMarkers(conv, at.map((i) => rows[i]!)).catch(() => null);
+      opened?.forEach((r, j) => (out[at[j]!] = r));
+    }),
+  );
+  return out;
+}
+
+/**
+ * Stored texts (`t_…` active, `t_…@n` one version) opened for this browser through claw-auth's
+ * POST {baseUrl}/texts/open, keyed by the id asked for and by `t_…@n`. One the data plane refused
+ * is missing; empty when this browser can't decrypt.
+ */
+export async function openTexts(baseUrl: string, headers: Record<string, string>, ids: readonly string[]): Promise<Map<string, string>> {
+  const texts = new Map<string, string>();
+  const key = ids.length > 0 ? await browserKey() : null;
+  if (!key) return texts;
+  const unique = [...new Set(ids)];
+  for (let i = 0; i < unique.length; i += OPEN_BATCH) {
+    const batch = unique.slice(i, i + OPEN_BATCH);
+    const deviceSignature = await textOpenSignature(publicKey(key), batch);
+    const out = await fetchData(`${baseUrl}/texts/open`, OpenedTexts, { texts: batch, key: { id: key.id, publicKey: b64url(key.point) }, deviceSignature }, headers);
+    // The AAD binds each box to its `t_…@n`, so claw-auth can't hand one text's box in as another's.
+    await unlockTexts(key, out, texts);
+    for (const id of batch) {
+      const v = out.active?.[id];
+      const text = v === undefined ? undefined : texts.get(`${id}@${v}`);
+      if (text !== undefined) texts.set(id, text);
+    }
+  }
+  return texts;
+}
+
+/** `value` with its `⟦text⟧` markers opened (openTexts); a marker that can't be opened stays. */
+export async function openTextMarkers<T>(baseUrl: string, headers: Record<string, string>, value: T): Promise<T> {
+  const ids = collectTextMarkers(value);
+  return ids.length > 0 ? fillTextMarkers(value, await openTexts(baseUrl, headers, ids)) : value;
 }
 
 /** The run's citation check, as the runtime does it on plain text. */

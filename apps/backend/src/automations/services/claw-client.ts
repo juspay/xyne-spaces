@@ -5,7 +5,7 @@ import { db } from '@/database/client';
 import { decrypt } from '@/services/encryptionService';
 import { logger } from '@/utils/logger';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
-import { listS2SClawAgents } from '@/services/clawAgentService';
+import { agentRunNote, listS2SClawAgents } from '@/services/clawAgentService';
 import crypto from 'crypto';
 
 function signWebhookPayload(payload: string, signingSecret: string): string {
@@ -133,11 +133,12 @@ class ClawClient {
   /** Start an automation step's agent run, signed as Spaces (RunAutomationAgentRequest). */
   async runAgentForAutomation(req: RunAutomationAgentRequest): Promise<RunAgentResponse> {
     const url = `${this.authUrl}/claw/api/v1/webhook/automation`;
+    const note = await agentRunNote(req.workspaceId, req.agentSlug.trim(), { kind: 'automation', channel: req.channelId });
     let res: Response;
     try {
       res = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...this.serviceHeaders('POST', url) },
+        headers: { 'Content-Type': 'application/json', ...this.serviceHeaders('POST', url), ...note },
         // A sealed task goes as stored (see RunAutomationAgentRequest.task).
         body: externalBody(req),
         signal: AbortSignal.timeout(30_000),

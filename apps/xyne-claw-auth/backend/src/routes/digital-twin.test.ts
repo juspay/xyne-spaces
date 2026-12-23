@@ -72,9 +72,12 @@ import { curateRecordsInBatches } from "../services/userMemoryCuratorClient.js";
 import { digitalTwinRouter } from "./digital-twin.js";
 import * as guardModule from "../acl/guard.js";
 
-type Handler = (req: Request, res: Response) => Promise<void>;
+type Handler = (req: Request, res: Response, next?: () => void) => Promise<void>;
 type Route = { path: string; methods: Record<string, boolean>; stack: Array<{ handle: Handler }> };
 const routes = (digitalTwinRouter as unknown as { stack: Array<{ route?: Route }> }).stack.flatMap((l) => (l.route ? [l.route] : []));
+
+// Routes with the G4 pause guard between requireUserAuth and the handler.
+const PAUSED = new Set(["/enable", "/backfill/resume", "/synthesize", "/upload-md", "/pipeline/events/:id/retry"]);
 
 // [method, path, logger.error message of its catch | null when it has no catch], in registration order.
 const ROUTES: Array<[string, string, string | null]> = [
@@ -103,10 +106,17 @@ const ROUTES: Array<[string, string, string | null]> = [
   ["get", "/pipeline/events/:id", "[digital-twin] GET /pipeline/events/:id failed"],
 ];
 
-function handlerFor(method: string, path: string): Handler {
-  return routes.find((r) => r.path === path && r.methods[method])!.stack.at(-1)!.handle;
+function handlerFor(method: string, path: string, guarded = false): Handler {
+  const stack = routes.find((r) => r.path === path && r.methods[method])!.stack;
+  if (!guarded) return stack.at(-1)!.handle;
+  // The pause guard, then the handler only if the guard calls next.
+  return async (req, res) => {
+    let next = false;
+    await stack.at(-2)!.handle(req, res, () => void (next = true));
+    if (next) await stack.at(-1)!.handle(req, res);
+  };
 }
-function call(method: string, path: string, req: Record<string, unknown> = {}, userId: string | null = "u1", jsonImpl?: () => void) {
+function call(method: string, path: string, req: Record<string, unknown> = {}, userId: string | null = "u1", jsonImpl?: () => void, guarded = false) {
   const json = vi.fn();
   const status = vi.fn();
   const res = { status, json } as unknown as Response;
@@ -114,7 +124,7 @@ function call(method: string, path: string, req: Record<string, unknown> = {}, u
   json.mockReturnValue(res);
   if (jsonImpl) json.mockImplementationOnce(jsonImpl);
   const headers = userId ? { "x-user-id": userId } : {};
-  const done = handlerFor(method, path)({ headers, params: { name: "n", subsystem: "s", id: "i" }, query: {}, body: {}, ...req } as unknown as Request, res);
+  const done = handlerFor(method, path, guarded)({ headers, params: { name: "n", subsystem: "s", id: "i" }, query: {}, body: {}, ...req } as unknown as Request, res);
   return { done, status, json };
 }
 
@@ -128,9 +138,9 @@ describe("digital twin router", () => {
     for (const k of Object.keys(m.memory)) delete m.memory[k];
   });
 
-  it("registers the same routes in order, each behind requireUserAuth + guard() + one handler", () => {
+  it("registers the same routes in order, each behind requireUserAuth + guard() (+ the pause guard) + one handler", () => {
     expect(routes.map((r) => `${Object.keys(r.methods).join(",")} ${r.path} ${r.stack.length}`)).toEqual(
-      ROUTES.map(([method, path]) => `${method} ${path} 3`),
+      ROUTES.map(([method, path]) => `${method} ${path} ${PAUSED.has(path) ? 4 : 3}`),
     );
     const { GUARDED } = guardModule;
     expect(routes.every((r) => GUARDED in (r.stack[1]!.handle as object))).toBe(true);
@@ -790,7 +800,7 @@ describe("digital twin router", () => {
       for (let i = 0; i < 3; i++) await new Promise<void>((r) => setImmediate(r));
     };
     async function run(method: string, path: string, req: Record<string, unknown>, userId: string) {
-      const r = call(method, path, req, userId);
+      const r = call(method, path, req, userId, undefined, PAUSED.has(path));
       await r.done;
       return r;
     }
@@ -800,31 +810,27 @@ describe("digital twin router", () => {
     });
     afterEach(() => vi.useRealTimers());
 
-    describe("POST /synthesize", () => {
-      it("202s started, dedupes while running and releases the lock afterwards", async () => {
-        vi.mocked(synthesizeSoulFilesForUser).mockResolvedValue(undefined as never);
-        let r = await run("post", "/synthesize", {}, "synth-ok");
-        expect(r.status).toHaveBeenCalledWith(202);
-        expect(r.json).toHaveBeenCalledWith({ success: true, data: { status: "started" } });
-        r = await run("post", "/synthesize", {}, "synth-ok");
-        expect(r.json).toHaveBeenCalledWith({ success: true, data: { status: "already-running" } });
+    describe("memory curation paused (G4 step 1)", () => {
+      it.each([
+        ["post", "/synthesize", {}],
+        ["post", "/backfill/resume", {}],
+        ["post", "/enable", { body: { backfill: { from: "2026-03-01T00:00:00.000Z" } } }],
+        ["post", "/upload-md", { body: { filename: "a.md", content: "notes" } }],
+        ["post", "/pipeline/events/:id/retry", { params: { id: "ev1" } }],
+      ] as const)("%s %s answers 409 before any work", async (method, path, req) => {
+        const r = await run(method, path, req, "paused");
+        await flush();
+        expect(r.status).toHaveBeenCalledWith(409);
+        expect(r.json).toHaveBeenCalledWith({ success: false, error: "memory-curation-paused" });
         expect(synthesizeSoulFilesForUser).not.toHaveBeenCalled();
-        await flush();
-        expect(synthesizeSoulFilesForUser).toHaveBeenCalledTimes(1);
-        expect(synthesizeSoulFilesForUser).toHaveBeenCalledWith("synth-ok", "manual");
-        r = await run("post", "/synthesize", {}, "synth-ok");
-        expect(r.json).toHaveBeenCalledWith({ success: true, data: { status: "started" } });
-        await flush();
+        expect(m.user.findUnique).not.toHaveBeenCalled();
+        expect(m.files.ensureDefaultFiles).not.toHaveBeenCalled();
       });
 
-      it("logs a failed rebuild as a warning and still releases the lock", async () => {
-        vi.mocked(synthesizeSoulFilesForUser).mockRejectedValue(new Error("boom"));
-        await run("post", "/synthesize", {}, "synth-fail");
-        await flush();
-        expect(m.logger.warn).toHaveBeenCalledWith("[digital-twin] synthesize failed", { userId: "synth-fail", err: "boom" });
-        const r = await run("post", "/synthesize", {}, "synth-fail");
-        expect(r.json).toHaveBeenCalledWith({ success: true, data: { status: "started" } });
-        await flush();
+      it("enable without a backfill still seeds the default files", async () => {
+        const r = await run("post", "/enable", { body: { backfill: null } }, "paused");
+        expect(r.json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
+        expect(m.files.ensureDefaultFiles).toHaveBeenCalledWith("digital-twin", "paused");
       });
     });
 
@@ -1001,7 +1007,8 @@ describe("digital twin router", () => {
       });
     });
 
-    describe("POST /pipeline/events/:id/retry", () => {
+    // Paused with memory curation (G4 step 1); turn back on with it.
+    describe.skip("POST /pipeline/events/:id/retry", () => {
       const event = (extra: Record<string, unknown> = {}) => ({
         id: "ev1",
         sourceKind: "calls",

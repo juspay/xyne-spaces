@@ -1,3 +1,5 @@
+import { isTextMarker } from "xyne-claw-shared/text-refs";
+import { TEXT_AGENT, storeText } from "./data-plane.js";
 import type { AppPrismaClient } from "../db.js";
 import { SDLC_AGENT_PROMPT, SDLC_AGENT_SLUG, sdlcAgentToolProfile } from "xyne-claw-shared";
 import { spacesMcpToolNames } from "xyne-claw-shared/mcp/spaces-tool-names";
@@ -84,7 +86,10 @@ export function diffSdlcAgent(
   const tools = record(config["tools"]);
   const permissions = record(config["toolPermissions"]);
 
-  if ((existing.systemPrompt ?? "") !== desired.systemPrompt) {
+  // A stored prompt is compared at the data plane when the sync applies (ifChanged).
+  if (isTextMarker(existing.systemPrompt)) {
+    changes.push({ field: "systemPrompt", affectsRuns: true, detail: "stored text: compared at the data plane on apply" });
+  } else if ((existing.systemPrompt ?? "") !== desired.systemPrompt) {
     changes.push({
       field: "systemPrompt",
       affectsRuns: true,
@@ -171,12 +176,8 @@ export async function syncSdlcAgent(
     }
 
     if (changes.some((change) => change.field === "systemPrompt")) {
-      await agentRepository.createAndActivatePromptVersion({
-        agentId: agent.id,
-        systemPrompt: desired.systemPrompt,
-        note: "code sync: sdlc-agent prompt from xyne-claw-shared",
-        createdByUserId: options.requesterId ?? null,
-      });
+      const put = await storeText({ orgId: agent.orgId, userId: TEXT_AGENT }, "agent-prompt", { orgId: agent.orgId, agentId: agent.id }, { plain: desired.systemPrompt, reason: "sdlc-sync" }, { ifChanged: true });
+      if (put.changed) await agentRepository.createAndActivatePromptVersion({ agentId: agent.id, put, createdByUserId: options.requesterId ?? null });
     }
 
     const { requireSdlcRepository: _retired, ...existingConfig } = record(agent.config);

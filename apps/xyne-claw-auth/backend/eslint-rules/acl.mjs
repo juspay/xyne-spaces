@@ -147,7 +147,8 @@ function checkScope(context, arg) {
   if (!node) return;
   const source = context.sourceCode.getText(node);
   const sql = node.type === "TemplateLiteral" ? node.quasis.map((q) => q.value.raw).join(" ? ") : source;
-  const words = new Set(sql.toLowerCase().match(/\w+/g));
+  // A column named like a table (`COUNT(*) AS "agents"`) reads no table.
+  const words = new Set(sql.toLowerCase().replace(/\bas\s+"?\w+"?/g, " ").match(/\w+/g));
   for (const [table, model] of ruledTables()) {
     if (words.has(table) && !hasFilter(source, table, model)) context.report({ node: arg, messageId: "refused", data: { table, model } });
   }

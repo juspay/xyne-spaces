@@ -5,19 +5,23 @@ const mockConfig = {
   xyneClaw: {
     delegationPrivateKey: spaces.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
     delegationKeyId: 'spaces-1',
+    delegationPublicKeys: '',
     servicePublicKeys: '',
     authUrl: 'http://claw-auth.internal:3003/',
   },
+  digitalTwinAppEmail: 'twin@app.example',
 };
+const mockTwin = jest.fn(async (_args: unknown): Promise<{ id: string } | null> => null);
 jest.mock('@/config/env', () => ({ config: mockConfig }));
 jest.mock('@xyne/shared', () => ({ UserType: { AGENT: 'AGENT' }, UserStatus: { ACTIVE: 'ACTIVE', INACTIVE: 'INACTIVE' } }));
 jest.mock('@/utils/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn() } }));
-jest.mock('@/database/client', () => ({ db: {} }));
+jest.mock('@/database/client', () => ({ db: { user: { findFirst: (args: unknown) => mockTwin(args) } } }));
 jest.mock('@/database/tenant/context', () => ({ runAsSystem: (fn: () => unknown) => fn() }));
 jest.mock('./runApproval', () => ({ runApprovalFor: jest.fn(async () => undefined) }));
 
 import { UnreadableString } from '@xyne/spec';
-import { verifyEs256, spacesPublicKey } from './jwt';
+import { signSpacesJwt, spacesPublicKey, verifyEs256 } from './jwt';
+import { readBotNote } from './botNote';
 import { agentEventUrl, agentFlowActionUrl, bodyHash, dispatchAgentEvent, mintEventToken, postAgentFlowAction } from './events';
 
 const agent = { appId: 'app1', installedAppId: 'iid1', botUserId: 'bot1', workspaceId: 'ws1' };
@@ -83,5 +87,61 @@ describe('claw events', () => {
     const p = decode((init!.headers as Record<string, string>)['x-spaces-event']!);
     expect(p).toMatchObject({ sub: 'alice', app: 'app1', ws: 'ws1', prp: 'event:flow_action', bh: bodyHash(body) });
     fetchMock.mockRestore();
+  });
+
+  const noteOf = async (payload: Record<string, unknown>, eventType = 'APP_MENTIONED') => {
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }));
+    await dispatchAgentEvent(agent, { eventType, payload, timestamp: 't' } as never);
+    const note = (fetchMock.mock.calls[0]![1]!.headers as Record<string, string>)['x-claw-bot-note']!;
+    fetchMock.mockRestore();
+    return { note, claims: note ? (JSON.parse(Buffer.from(note.split('.')[1]!, 'base64url').toString()) as Record<string, number | string>) : {} };
+  };
+  const mention = { userId: 'alice', workspaceId: 'ws1', channelId: 'c1', conversationId: 't1', messageId: 'm1' };
+
+  it('an event carries a bot note for its install, sender and thread, for a day', async () => {
+    const { note, claims } = await noteOf(mention);
+    expect(claims).toMatchObject({ app: 'app1', bot: 'bot1', ws: 'ws1', kind: 'event', person: 'alice', channel: 'c1', thread: 't1', msg: 'm1' });
+    expect(Number(claims.exp) - Number(claims.iat)).toBe(86_400);
+    expect(readBotNote(note)).toEqual({ appId: 'app1', botUserId: 'bot1', workspaceId: 'ws1' });
+  });
+
+  it('only an event that starts a run carries a note; the twin\'s names no person', async () => {
+    for (const type of ['EMAIL', 'ADDITIONAL_FORM_FIELD_UPDATED', 'USER_MENTIONED']) expect((await noteOf(mention, type)).note).toBeUndefined();
+    expect((await noteOf(mention, 'DIRECT_MESSAGE')).note).toBeDefined();
+    mockTwin.mockResolvedValueOnce({ id: 'bot1' });
+    const { claims } = await noteOf(mention, 'USER_MENTIONED');
+    expect(claims).toMatchObject({ bot: 'bot1', thread: 't1' });
+    expect(claims.person).toBeUndefined();
+    const { where } = mockTwin.mock.lastCall![0] as { where: { id: string; OR: Array<{ email: { equals: string } }> } };
+    expect(where.id).toBe('bot1');
+    expect(where.OR.map((o) => o.email.equals)).toEqual(['twin@app.example', 'twin-ws1@app.example']);
+  });
+
+  it('an event is delivered without a note when the twin can not be looked up', async () => {
+    mockTwin.mockRejectedValueOnce(new Error('db down'));
+    expect((await noteOf(mention, 'USER_MENTIONED')).note).toBeUndefined();
+  });
+
+  it('a note signed with an earlier Spaces key is read while that key is listed', async () => {
+    const { note } = await noteOf(mention);
+    const next = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const before = { ...mockConfig.xyneClaw };
+    Object.assign(mockConfig.xyneClaw, { delegationPrivateKey: next.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(), delegationKeyId: 'spaces-2' });
+    expect(readBotNote(note)).toBeNull();
+    mockConfig.xyneClaw.delegationPublicKeys = JSON.stringify({ 'spaces-1': spaces.publicKey.export({ type: 'spki', format: 'pem' }).toString() });
+    expect(readBotNote(note)).toMatchObject({ appId: 'app1' });
+    Object.assign(mockConfig.xyneClaw, before);
+  });
+
+  it('only a bot note names an install', async () => {
+    const { note } = await noteOf(mention);
+    const [h, p, sig] = note.split('.') as [string, string, string];
+    const other = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(p, 'base64url').toString()), app: 'app2' })).toString('base64url');
+    expect(readBotNote(`${h}.${other}.${sig}`)).toBeNull();
+    expect(readBotNote(mintEventToken({ agent, eventType: 'X', body: '{}' }))).toBeNull();
+    // The same claims as another kind of token.
+    expect(readBotNote(signSpacesJwt(JSON.parse(Buffer.from(p, 'base64url').toString()), 'claw-app+jwt'))).toBeNull();
+    expect(readBotNote(undefined)).toBeNull();
+    expect(readBotNote('bnVsbA.bnVsbA.x')).toBeNull(); // null header and payload
   });
 });

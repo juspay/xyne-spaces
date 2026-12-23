@@ -1,5 +1,5 @@
 import { prisma } from "../../db.js";
-import { isIndexable, readHashTag, readPromptVersionTag, renderAgentBlobs, type AgentRow } from "./render.js";
+import { isIndexable, readHashTag, renderAgentBlobs, type AgentRow } from "./render.js";
 import { listBankEntries } from "./sync.js";
 import type { AgentIndexStatus, IndexDocument, IndexKind, StoredBlob } from "./types.js";
 
@@ -23,7 +23,6 @@ const AGENT_SELECT = {
   enabled: true,
   delegationTier: true,
   orgId: true,
-  systemPrompt: true,
   activePromptVersion: true,
   updatedAt: true,
   config: true,
@@ -51,8 +50,6 @@ function statusFor(agent: AgentRow, blobs: StoredBlob[]): AgentIndexStatus {
   const missing = expected.filter((e) => !storedHashes.has(e.kind)).map((e) => e.kind);
   const stale = expected.some((e) => storedHashes.has(e.kind) && storedHashes.get(e.kind) !== e.contentHash);
 
-  const persona = blobs.find((b) => b.kind === "persona");
-
   return {
     slug: agent.slug,
     name: agent.name,
@@ -61,9 +58,8 @@ function statusFor(agent: AgentRow, blobs: StoredBlob[]): AgentIndexStatus {
     missing,
     stale,
     liveUpdatedAt: agent.updatedAt.toISOString(),
-    indexedUpdatedAt: persona?.indexedAt ?? blobs[0]?.indexedAt ?? null,
+    indexedUpdatedAt: blobs[0]?.indexedAt ?? null,
     promptVersion: agent.activePromptVersion,
-    indexedPromptVersion: persona ? readPromptVersionTag(persona.tags) : null,
     chars: blobs.reduce((n, b) => n + b.chars, 0),
   };
 }

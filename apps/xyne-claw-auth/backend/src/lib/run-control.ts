@@ -312,6 +312,8 @@ export interface CloneSessionArgs {
   /** The user's device asking for this fork (op "refs-copy", or the fork tool's approval): the
    *  runtime hands it to the data plane, which copies a sealed history only with it. */
   forkSignature?: string | undefined;
+  /** Reference ids the copied chat rows hold, copied with the transcript's own (a full fork). */
+  refs?: string[] | undefined;
 }
 
 /**
@@ -321,7 +323,7 @@ export interface CloneSessionArgs {
  * history points at (sessions/fork), or drops the copy.
  */
 export async function cloneSession(args: CloneSessionArgs): Promise<{ success: boolean; error?: string; targetExisted?: boolean }> {
-  const { sourceConversationId, targetConversationId, branchMode, encryptionTransferToken, forkSignature } = args;
+  const { sourceConversationId, targetConversationId, branchMode, encryptionTransferToken, forkSignature, refs } = args;
   // A sealed history is copied only with the user's device asking: without it the data plane
   // refuses the references, so don't clone a session nobody could read.
   if (encryptionTransferToken && !forkSignature) return { success: false, error: "The fork needs the user's device signature" };
@@ -334,7 +336,7 @@ export async function cloneSession(args: CloneSessionArgs): Promise<{ success: b
         sourceConversationId,
         targetConversationId,
         branchMode,
-        ...(encryptionTransferToken ? { encryptionTransferToken, forkSignature } : {}),
+        ...(encryptionTransferToken ? { encryptionTransferToken, forkSignature, ...(refs?.length ? { refs } : {}) } : {}),
       }),
     });
     const body = CloneReply.parse(await clawRes.json().catch(() => ({})));

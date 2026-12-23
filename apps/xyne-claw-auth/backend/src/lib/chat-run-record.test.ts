@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../redis.js", () => ({ redisService: { publish: vi.fn(), getConnection: () => ({ publish: async () => 1 }) } }));
-const partialParts = vi.fn();
 const started: Array<Record<string, unknown>> = [];
 const setTask = vi.fn(async (_sessionId: string, _task: string) => 1);
 const updateMessage = vi.fn(async (_id: string, _data: Record<string, unknown>) => ({}));
@@ -12,7 +11,6 @@ vi.mock("../repositories/index.js", () => ({
     setTask: (id: string, task: string) => setTask(id, task),
   },
   chatMessageRepository: {
-    partialParts: (id: string) => partialParts(id),
     update: (id: string, data: Record<string, unknown>) => updateMessage(id, data),
     setUnsentText: (id: string, userId: string, content: string) => setUnsentText(id, userId, content),
   },
@@ -131,16 +129,14 @@ describe("finalTurnFields", () => {
     { type: "text", id: "1:1", text: "Answer." },
   ];
 
-  it("a completed run stores its parts, lined up with the stored answer", async () => {
-    const turn = await finalTurnFields({ status: "completed", modelAnswer: "Answer.", storedAnswer: "Answer. [1]", callbackParts: parts, callbackReasoning: "Think." });
+  it("a completed run stores its parts, lined up with the stored answer", () => {
+    const turn = finalTurnFields({ status: "completed", modelAnswer: "Answer.", storedAnswer: "Answer. [1]", callbackParts: parts, callbackReasoning: "Think." });
     expect(turn).toEqual({ parts: [parts[0], { type: "text", id: "1:1", text: "Answer. [1]" }] });
   });
 
-  it("anything else stores no parts and the whole thinking — from the callback, else the partial parts", async () => {
-    expect(await finalTurnFields({ status: "failed", modelAnswer: "", storedAnswer: "Error", callbackParts: parts, callbackReasoning: " Think. " })).toEqual({ parts: null, reasoning: "Think." });
-    partialParts.mockResolvedValueOnce(parts);
-    expect(await finalTurnFields({ status: "cancelled", modelAnswer: "", storedAnswer: "", callbackParts: null, callbackReasoning: null, assistantMessageId: "m1" })).toEqual({ parts: null, reasoning: "Think." });
-    expect(partialParts).toHaveBeenCalledWith("m1");
+  it("anything else stores no parts and the callback's whole thinking; nothing partial is read", () => {
+    expect(finalTurnFields({ status: "failed", modelAnswer: "", storedAnswer: "Error", callbackParts: parts, callbackReasoning: " Think. " })).toEqual({ parts: null, reasoning: "Think." });
+    expect(finalTurnFields({ status: "cancelled", modelAnswer: "", storedAnswer: "", callbackParts: null, callbackReasoning: null })).toEqual({ parts: null });
   });
 });
 

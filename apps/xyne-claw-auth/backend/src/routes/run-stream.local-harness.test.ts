@@ -111,7 +111,6 @@ vi.mock("../repositories/index.js", () => ({
     forConversation: vi.fn(async () => []),
     latestMessageId: vi.fn(async () => null),
     latestLocalFolderContext: vi.fn(async () => state.stickyFolder),
-    partialParts: vi.fn(async () => null),
   },
   agentRunRepository: {
     start: vi.fn(async (args: Record<string, unknown>) => {

@@ -8,6 +8,7 @@ import { createLogger } from "../logger.js";
 import { userIdFilter } from "./userIdFilter.js";
 import { rawScope } from "../acl/raw-scope.js";
 import { currentPrincipal, runAs, type Principal } from "../acl/principal.js";
+import { heldOwnerOfRun, sealHeld } from "../lib/data-plane.js";
 
 const log = createLogger("agent-run");
 
@@ -396,7 +397,7 @@ function buildRunListWhere(f: RunListFilter): Prisma.AgentRunWhereInput {
 
   if (f.scope === "own") {
     // No orgId predicate — userId already implies the org, and adding one
-    // would diverge from listByUser / listByUserLight / searchByUser for no
+    // would diverge from listByUser / listByUserLight for no
     // gain while pushing the query off the (userId, startedAt) index.
     return {
       ...userIdFilter(f.requesterIds),
@@ -509,6 +510,15 @@ function recordRunStats(sessionId: string, pending: PendingRunStats): void {
 /** Resolves once every metrics write finalize has started so far has settled. */
 export function settleRunStatsWrites(): Promise<void> {
   return Promise.all([...inflightRunStats]).then(() => undefined);
+}
+
+/** A rating comment sealed for the run's owner (G4); empty stays null, no run stores nothing. */
+async function sealedRatingComment(where: Prisma.AgentRunWhereInput, comment: string | null | undefined): Promise<string | null> {
+  if (!comment?.trim()) return null;
+  const run = await prisma.agentRun.findFirst({ where, select: { orgId: true, userId: true, agentSlug: true, conversationId: true } });
+  if (!run) return null;
+  const [marker] = await sealHeld(await heldOwnerOfRun(run), [comment], "rating");
+  return marker!;
 }
 
 export const agentRunRepository = {
@@ -828,27 +838,25 @@ export const agentRunRepository = {
     return outcome.updated;
   },
 
-  rate: (sessionId: string, userIds: string | string[], rating: "up" | "down", comment?: string | null) =>
-    prisma.agentRun.updateMany({
-      where: { sessionId, ...userIdFilter(userIds) },
-      data: { rating, ratingComment: comment ?? null, ratedAt: new Date() },
-    }),
+  rate: async (sessionId: string, userIds: string | string[], rating: "up" | "down", comment?: string | null) => {
+    const where = { sessionId, ...userIdFilter(userIds) };
+    return prisma.agentRun.updateMany({ where, data: { rating, ratingComment: await sealedRatingComment(where, comment), ratedAt: new Date() } });
+  },
 
   // Rate by the assistant ChatMessage the run produced. Preferred by the Spaces
   // ask-ai v2 surfaces: the assistant message id is known the instant a turn
   // completes (synced on the `done` frame), whereas the run's sessionId only
   // reaches the client via a later /messages refetch. Scoped by userId so a
   // caller can only rate their own run.
-  rateByChatMessageId: (
+  rateByChatMessageId: async (
     chatMessageId: string,
     userIds: string | string[],
     rating: "up" | "down",
     comment?: string | null,
-  ) =>
-    prisma.agentRun.updateMany({
-      where: { chatMessageId, ...userIdFilter(userIds) },
-      data: { rating, ratingComment: comment ?? null, ratedAt: new Date() },
-    }),
+  ) => {
+    const where = { chatMessageId, ...userIdFilter(userIds) };
+    return prisma.agentRun.updateMany({ where, data: { rating, ratingComment: await sealedRatingComment(where, comment), ratedAt: new Date() } });
+  },
 
   appendToolInvocation: (sessionId: string, invocation: unknown): Promise<void> =>
     enqueueToolInvocation(sessionId, invocation),
@@ -1102,6 +1110,25 @@ export const agentRunRepository = {
       },
     }),
 
+  /**
+   * Each row with `open`: the conversation and agent its stored texts open in (the browser's
+   * `/:slug/chat/:convId/open`). A delegated run's are its parent's: the callee's refs live in
+   * the parent's plane run. Rows are matched by `sessionId`; one query, two for delegated rows.
+   */
+  withOpenScope: async <T extends { sessionId?: string | null }>(rows: T[]): Promise<Array<T & { open: { conversationId: string | null; agentSlug: string } | null }>> => {
+    const ids = [...new Set(rows.map((r) => r.sessionId).filter((id): id is string => !!id))];
+    const select = { sessionId: true, conversationId: true, agentSlug: true, parentSessionId: true } as const;
+    const runs = ids.length > 0 ? await prisma.agentRun.findMany({ where: { sessionId: { in: ids } }, select }) : [];
+    const parentIds = [...new Set(runs.map((r) => r.parentSessionId).filter((id): id is string => !!id))];
+    const parents = parentIds.length > 0 ? await prisma.agentRun.findMany({ where: { sessionId: { in: parentIds } }, select }) : [];
+    const bySession = new Map([...runs, ...parents].map((r) => [r.sessionId, r]));
+    return rows.map((row) => {
+      const run = row.sessionId ? bySession.get(row.sessionId) : undefined;
+      const scope = run?.parentSessionId ? bySession.get(run.parentSessionId) : run;
+      return { ...row, open: scope ? { conversationId: scope.conversationId, agentSlug: scope.agentSlug } : null };
+    });
+  },
+
   findBySessionId: (sessionId: string) =>
     prisma.agentRun.findUnique({ where: { sessionId } }),
 
@@ -1274,45 +1301,6 @@ export const agentRunRepository = {
       },
       orderBy: { startedAt: "desc" },
       take: opts?.limit ?? 500,
-    }),
-
-  /**
-   * Content search over the user's OWN runs: case-insensitive substring match
-   * on the task text (what the user asked the agent). Powers GET /runs/search
-   * and the claw_search_sessions MCP tool — replaces the model brute-forcing
-   * batched /runs/light pages + spill-file grep to answer "find the session
-   * where I asked X" (2026-07-16: 14 tool calls to find one architect
-   * session). Light projection plus the task itself so the caller can render
-   * a match snippet.
-   */
-  searchByUser: (
-    userIds: string | string[],
-    query: string,
-    opts?: { agentSlug?: string; limit?: number },
-  ) =>
-    prisma.agentRun.findMany({
-      where: {
-        ...userIdFilter(userIds),
-        ...(opts?.agentSlug ? { agentSlug: opts.agentSlug } : {}),
-        task: { contains: query, mode: "insensitive" },
-        // A sealed turn's task is its marker: no text here to match.
-        NOT: { task: { startsWith: "⟦ref:" } },
-      },
-      select: {
-        sessionId: true,
-        agentSlug: true,
-        status: true,
-        triggerSource: true,
-        startedAt: true,
-        completedAt: true,
-        conversationId: true,
-        parentSessionId: true,
-        parentAgentSlug: true,
-        channelId: true,
-        task: true,
-      },
-      orderBy: { startedAt: "desc" },
-      take: opts?.limit ?? 20,
     }),
 
   /**
@@ -1547,7 +1535,7 @@ export const agentRunRepository = {
       FROM agent_runs
       WHERE "orgId" = ${orgId}
         AND ${rawScope("AgentRun")}
-        AND "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global' AND "orgId" = ${orgId})
+        AND "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global' AND "orgId" = ${orgId} AND ${rawScope("Agent")})
       ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
     `;
     const r = rows[0]!;
@@ -1896,7 +1884,7 @@ export const agentRunRepository = {
       FROM agent_runs
       WHERE "orgId" = ${orgId}
         AND ${rawScope("AgentRun")}
-        AND "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global' AND "orgId" = ${orgId})
+        AND "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global' AND "orgId" = ${orgId} AND ${rawScope("Agent")})
       ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       GROUP BY "userId"
       ORDER BY run_count DESC
@@ -1935,7 +1923,7 @@ export const agentRunRepository = {
       WHERE "userId" = ANY(${topUserIds}::text[])
         AND "orgId" = ${orgId}
         AND ${rawScope("AgentRun")}
-        AND "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global' AND "orgId" = ${orgId})
+        AND "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global' AND "orgId" = ${orgId} AND ${rawScope("Agent")})
       ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       GROUP BY "userId", "agentSlug"
       ORDER BY run_count DESC
@@ -2210,7 +2198,7 @@ export const agentRunRepository = {
           AND ${rawScope("AgentRun")}
         ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       ) AS ar
-      JOIN agents a ON a.slug = ar."agentSlug" AND a."orgId" = ${orgId},
+      JOIN agents a ON a.slug = ar."agentSlug" AND a."orgId" = ${orgId} AND ${rawScope("Agent", "a")},
         jsonb_array_elements_text(
           COALESCE(a.config->'tools'->'subagents', '[]'::jsonb)
         ) AS subagent_name
@@ -2251,10 +2239,10 @@ export const agentRunRepository = {
           AND ${rawScope("AgentRun")}
         ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       ) AS ar
-      JOIN agents a ON a.slug = ar."agentSlug" AND a."orgId" = ${orgId}
+      JOIN agents a ON a.slug = ar."agentSlug" AND a."orgId" = ${orgId} AND ${rawScope("Agent", "a")}
       JOIN agent_skills aks ON aks."agentId" = a.id
       JOIN skills s ON s.id = aks."skillId"
-      WHERE ${rawScope("Skill", "s")}
+      WHERE ${rawScope("Skill", "s")} AND ${rawScope("AgentSkill", "aks")}
       GROUP BY s.id, s.slug, s.name, s.source
       ORDER BY agent_count DESC, s.name ASC
     `;

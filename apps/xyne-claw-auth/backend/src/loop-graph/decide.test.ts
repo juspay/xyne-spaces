@@ -26,6 +26,14 @@ describe("xorDecideNode", () => {
     expect((await node.run!({}, { text: "   " }))?.ledger?.decision).toEqual({ answers: {}, unavailable: true, error: "nothing to judge" });
     expect(ask).toHaveBeenCalledTimes(1);
   });
+
+  it("never sends a sealed question to xor: the decision is unavailable", async () => {
+    const ask = vi.fn();
+    const questions = [{ id: "done", type: "yesno" as const, question: "⟦text:t_0123456789abcdef01234567⟧" }];
+    const node = xorDecideNode<Ledger, { text: string }>({ questions, state: (_l, ctx) => ctx.text, ask });
+    expect((await node.run!({}, { text: "report" }))?.ledger?.decision).toEqual({ answers: {}, unavailable: true, error: "judge question sealed" });
+    expect(ask).not.toHaveBeenCalled();
+  });
 });
 
 describe("decided / unsure", () => {

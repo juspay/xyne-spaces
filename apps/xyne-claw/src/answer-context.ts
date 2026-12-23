@@ -21,7 +21,8 @@
 
 import type { Citation } from "xyne-claw-shared";
 import { pushInvocation, type ProgressDest } from "./agent.js";
-import { recordCitations, takeCitations, type HeldCitation } from "./citations.js";
+import { recordCitations, takeCitations } from "./citations.js";
+import { requireRun, sealToolEnd } from "./data-plane.js";
 import { createLogger } from "./logger.js";
 
 const log = createLogger("answer-context");
@@ -96,7 +97,6 @@ interface Retrieved {
     startedAt: string;
     durationMs: number;
     status: "completed";
-    citations?: HeldCitation[];
   };
 }
 
@@ -121,7 +121,6 @@ async function runSource(
     // so a cited hit renders as a source chip. Whole result, no character budget.
     const text = scrub(result, { keepCitations: true });
     if (!text) return { heading, body: null };
-    const citations = takeCitations(toolCallId);
     return {
       heading,
       body: text,
@@ -134,7 +133,6 @@ async function runSource(
         startedAt,
         durationMs: Date.now() - started,
         status: "completed",
-        ...(citations ? { citations } : {}),
       },
     };
   } catch (err) {
@@ -177,7 +175,7 @@ export function renderProvidedAnswerContext(opts: {
   askerName?: string | undefined;
   progressUrl?: ProgressDest;
   sessionId?: string;
-}): { block: string; sections: RetrievedSection[] } | null {
+}): Promise<{ block: string; sections: RetrievedSection[] }> | null {
   const provided = providedSectionsFrom(opts.agentConfig);
   if (!provided) return null;
 
@@ -189,7 +187,6 @@ export function renderProvidedAnswerContext(opts: {
     if (!body) return [];
     // Through the same chokepoint as a tool's own citations, so they get the same icon keys.
     recordCitations(toolCallId, section.citations);
-    const citations = takeCitations(toolCallId);
     return [{
       heading: `Search: ${section.area}`,
       body,
@@ -202,7 +199,6 @@ export function renderProvidedAnswerContext(opts: {
         startedAt,
         durationMs: 0,
         status: "completed",
-        ...(citations ? { citations } : {}),
       },
     }];
   });
@@ -212,16 +208,20 @@ export function renderProvidedAnswerContext(opts: {
 /**
  * Register each search as a tool call and render the block. The answering turn makes no
  * tool calls of its own, so without the registration the `[clf-…]` tokens in the results
- * point at nothing and the UI drops them instead of rendering a source chip.
+ * point at nothing and the UI drops them instead of rendering a source chip. The registered
+ * row is sealed like any tool's end (its result, args and citations): claw-auth stores markers.
  */
-function finishAnswerContext(
+async function finishAnswerContext(
   found: Array<Retrieved & { body: string }>,
   opts: { scope: string; askerName?: string | undefined; progressUrl?: ProgressDest; sessionId?: string },
-): { block: string; sections: RetrievedSection[] } {
-  if (opts.progressUrl && opts.sessionId) {
-    for (const { invocation } of found) {
-      if (invocation) pushInvocation(opts.progressUrl, opts.sessionId, invocation);
+): Promise<{ block: string; sections: RetrievedSection[] }> {
+  for (const { invocation } of found) {
+    if (!invocation) continue;
+    if (opts.progressUrl && opts.sessionId) {
+      const { card } = await sealToolEnd(requireRun(), { name: invocation.toolName }, invocation.toolCallId, invocation.args, { content: [{ type: "text", text: invocation.result }] });
+      pushInvocation(opts.progressUrl, opts.sessionId, { ...invocation, args: card.args, result: JSON.stringify(card.result), ...(card.citations ? { citations: card.citations } : {}), facts: card.facts });
     }
+    takeCitations(invocation.toolCallId);
   }
 
   const sections = found.map((r) => `### ${r.heading}\n${r.body}`).join("\n\n");

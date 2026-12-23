@@ -5,12 +5,12 @@
 import { createLogger } from "../logger.js";
 import type { SpacesEvent } from "../lib/spaces-delegation.js";
 import { ensureUserExists, orgIdForSpacesUser, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
-import { agentPrincipal, userPrincipal } from "../acl/identity.js";
+import { agentPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
 import { prisma } from "../db.js";
 import { getSession, setSession, type SessionContext } from "../lib/session-context.js";
 import { getRecoveryContextForSession } from "../queue/run-recovery-worker.js";
 import type { Request, Response } from "express";
-import { currentPrincipal, principalOf, type Principal } from "../acl/principal.js";
+import { currentPrincipal, principalOf, runAs, type Principal } from "../acl/principal.js";
 import { write as conversationWrite } from "../acl/policies/conversation.js";
 import { settle } from "../acl/guard.js";
 
@@ -83,12 +83,21 @@ export async function resolveResultContext(sessionId: string): Promise<SessionCo
   return ctx;
 }
 
+/**
+ * An app event's work while its sender isn't known yet: reads the agent's install, to ask Spaces who
+ * they are and to post the setup notice as the agent's bot.
+ */
+export function beforeSender<T>(fn: () => T): T {
+  return runAs(servicePrincipal("run-lookup"), fn);
+}
+
 /** The event's sender as a principal: their canonical Claw user, mirrored from Spaces on first sight. */
 export async function appEventSender(ev: SpacesEvent, agentRow: { id: string; orgId: string }): Promise<Principal | null> {
   const resolve = () => resolveClawUserIdForSpacesIdentity(ev.spacesUserId, ev.workspaceId).catch(() => undefined);
   let userId = await resolve();
   if (!userId) {
-    await ensureUserExists(ev.spacesUserId, "webhook", agentRow.orgId, { clawAgentId: agentRow.id, workspaceId: ev.workspaceId }).catch(() => {});
+    await beforeSender(() => ensureUserExists(ev.spacesUserId, "webhook", agentRow.orgId, { clawAgentId: agentRow.id, workspaceId: ev.workspaceId }))
+      .catch((err: unknown) => log.warn(`[webhook-acl] could not link the sender of an event app=${ev.appId}: ${err instanceof Error ? err.message : err}`));
     userId = await resolve();
   }
   return userId ? userPrincipal(userId, undefined, [ev.spacesUserId]) : null;

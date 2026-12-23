@@ -17,7 +17,6 @@ const AGENT_SELECT = {
   enabled: true,
   delegationTier: true,
   orgId: true,
-  systemPrompt: true,
   activePromptVersion: true,
   updatedAt: true,
   config: true,
@@ -124,7 +123,8 @@ export async function syncAgentToIndex(agentId: string, orgId: string): Promise<
 
   const written: IndexKind[] = [];
   const skipped: IndexKind[] = [];
-  let removed = 0;
+  // Retires persona copies of the prompt written before G4; a no-op once they are gone.
+  let removed = await sweepKind(bankId, memories, row.slug, "persona");
 
   for (const blob of blobs) {
     if (isCurrent(existing.get(blob.kind), blob)) {

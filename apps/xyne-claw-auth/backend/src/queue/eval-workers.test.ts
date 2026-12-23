@@ -6,7 +6,7 @@ const person = (n: number) => ({ id: `u${n}`, orgId: `org-${n}`, org: { status: 
 const db = memoryDb({
   EvalGeneration: [{ id: "run-1", orgId: "org-1", status: "running", turnResults: [] }],
   EvalConversation: [],
-  EvalJudge: [{ id: "j1", name: "j" }],
+  EvalJudge: [{ id: "j1", orgId: "org-1", name: "j" }],
   User: [person(1), person(2)],
 });
 vi.mock("../db.js", () => ({ prisma: db.client }));

@@ -8,7 +8,7 @@ import { registerRunRecovery } from "../queue/run-recovery-worker.js";
 import { createTraceId, createLogger } from "../logger.js";
 import { loopCommandFor, loopCommandForWord, withLoopKind, type LoopCommandDef, type LoopKey, type LoopKind } from "xyne-claw-shared";
 import { loopDefForRun } from "./loop-command-defs.js";
-import { spacesAppFetch } from "../surfaces/spaces/client.js";
+import { postAgentMessage } from "../surfaces/spaces/post-message.js";
 import { getAgentBotAuth, type BotRef } from "./spaces-bot.js";
 import { cancelRun, runFor } from "./run-control.js";
 
@@ -347,13 +347,7 @@ export async function postThreadMarkdown(run: { channelId: string; conversationI
   const bot: BotRef = { clawAgentId: agent.id, workspaceId: null };
   const botAuth = await getAgentBotAuth(bot.clawAgentId, bot.workspaceId);
   if (!botAuth) return;
-  await spacesAppFetch("/chat/postMessage", {
-    channelId: run.channelId,
-    conversationId: run.conversationId,
-    markdownText,
-    userId: botAuth.botUserId,
-    metadata: { contentFormat: "markdown" },
-  }, bot);
+  await postAgentMessage(bot, { channelId: run.channelId, conversationId: run.conversationId, markdownText, metadata: { contentFormat: "markdown" } });
 }
 
 const DEADLINE_FINISH = "\n\nDeadline reached - call end-experiment with your final report now. First deliver (sandbox-deliver-files) any proof artifact that has not yet been attached to this thread.";

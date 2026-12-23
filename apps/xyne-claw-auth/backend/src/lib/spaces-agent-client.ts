@@ -17,8 +17,11 @@
 
 import { internalFetch } from "./safe-fetch.js";
 import { CONFIG } from "../config.js";
+import { agentOfSpacesApp, agentPrincipal } from "../acl/identity.js";
+import { runAs } from "../acl/principal.js";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
+import { CLAW_SESSION_HEADER } from "./spaces-session.js";
 import { SERVICE_ASSERTION_HEADER, ServiceAuthNotConfiguredError, serviceSigningConfigured, signServiceAssertion } from "./service-assertion.js";
 
 const log = createLogger("spaces-agent-client");
@@ -92,17 +95,16 @@ export async function serviceCall<T>(method: "GET" | "POST", path: string, body?
 const BINDING_PATH = "/api/claw-agents/claw-user-binding";
 
 /**
- * Bind Claw user `clawUserId` to the person signed in with `cookie` (their own Spaces session),
+ * Bind Claw user `clawUserId` to the person `clawSession` names (their Claw session token),
  * so Spaces' first-passkey vouch names it (Spaces claw/passkeyVouch.ts). Idempotent. Throws
  * SpacesAgentError: 403 "sign-in-again" (no fresh sign-in), 409 "bound-to-another-person".
  */
-export async function bindClawUserInSpaces(cookie: string, workspaceId: string | undefined, clawUserId: string): Promise<void> {
+export async function bindClawUserInSpaces(clawSession: string, clawUserId: string): Promise<void> {
   const res = await internalFetch(`${CONFIG.spacesInternalUrl.replace(/\/+$/, "")}${BINDING_PATH}`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      Cookie: cookie,
-      ...(workspaceId ? { "x-workspace-id": workspaceId } : {}),
+      [CLAW_SESSION_HEADER]: clawSession,
       [SERVICE_ASSERTION_HEADER]: mintServiceAssertion("POST", BINDING_PATH),
     },
     body: JSON.stringify({ clawUserId }),
@@ -148,9 +150,13 @@ export async function recordAgentInstall(clawAgentId: string, install: SpacesAge
   tokenCache.delete(`${install.appId}|${install.workspaceId}`);
 }
 
-/** Spaces says the install is gone (removed or disabled there): stop acting in that workspace. */
+/** Spaces says the install is gone (removed or disabled there): stop acting in that workspace. Done as the agent, whoever asked for the token. */
 async function forgetAgentInstall(install: SpacesAgentInstall): Promise<void> {
-  await prisma.agentSpacesInstall.deleteMany({ where: { appId: install.appId, workspaceId: install.workspaceId } });
+  const agent = await agentOfSpacesApp(install.appId);
+  if (agent) {
+    await runAs(agentPrincipal(agent.orgId, agent.slug), () =>
+      prisma.agentSpacesInstall.deleteMany({ where: { appId: install.appId, workspaceId: install.workspaceId } }));
+  }
   tokenCache.delete(`${install.appId}|${install.workspaceId}`);
 }
 

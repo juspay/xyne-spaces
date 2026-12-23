@@ -3,21 +3,160 @@
 # with a new @app.websocket("/{full_path:path}") proxy route added so that
 # Chromium-CDP / Playwright-MCP / any other WS protocol can be routed
 # through the same X-Sandbox-* header contract that HTTP already uses.
+#
+# Every call carries X-Sandbox-Token: a JWT the claw runtime signs for one port
+# of one sandbox (apps/xyne-claw/src/service-assertion.ts, signSandboxCall).
+# CLAW_RUNTIME_PUBLIC_KEYS holds the runtime's public keys; without one the
+# router doesn't start.
 
 import asyncio
+import json
 import os
+import re
 import traceback
+from urllib.parse import urlsplit
 
 import httpx
+import jwt
 import websockets
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import load_pem_public_key
 from fastapi import FastAPI, Request, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
-app = FastAPI()
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
 DEFAULT_SANDBOX_PORT = 8888
 DEFAULT_NAMESPACE = "default"
 DEFAULT_PROXY_TIMEOUT = 180.0
+
+TOKEN_HEADER = "x-sandbox-token"
+TOKEN_TYP = "xyne-sandbox+jwt"
+TOKEN_ISSUER = "xyne-claw"
+TOKEN_AUDIENCE = "xyne-sandbox-router"
+CLOCK_SKEW_SECONDS = 30
+# A call to the workspace server is signed on its own. The browser client gets
+# its headers once and reconnects with them, so its port allows longer.
+MAX_CALL_SECONDS = 120
+MAX_BROWSER_SECONDS = 12 * 60 * 60
+# Chromium's /json/version and /json/list answers, which are read whole.
+MAX_DISCOVERY_BYTES = 1024 * 1024
+
+DNS_LABEL = re.compile(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?")
+
+
+def _load_public_keys(raw: str) -> dict:
+    """CLAW_RUNTIME_PUBLIC_KEYS, {"<kid>": "<P-256 public key PEM>"}, as in claw-auth."""
+    keys = {}
+    for kid, pem in (json.loads(raw) if raw.strip() else {}).items():
+        key = load_pem_public_key(pem.replace("\\n", "\n").encode())
+        if not isinstance(key, ec.EllipticCurvePublicKey) or not isinstance(key.curve, ec.SECP256R1):
+            raise ValueError(f"CLAW_RUNTIME_PUBLIC_KEYS entry {kid} is not a P-256 key")
+        keys[kid] = key
+    if not keys:
+        raise ValueError("CLAW_RUNTIME_PUBLIC_KEYS is not set")
+    return keys
+
+
+def _csv(name: str, default: str = "") -> set:
+    return {v.strip() for v in (os.environ.get(name) or default).split(",") if v.strip()}
+
+
+PUBLIC_KEYS = _load_public_keys(os.environ.get("CLAW_RUNTIME_PUBLIC_KEYS", ""))
+# The workspace server and the browser's CDP forwarder.
+ALLOWED_PORTS = {int(p) for p in _csv("SANDBOX_PORTS", "8888,9223")}
+# The namespaces sandboxes run in. Empty: any namespace the runtime signed for.
+ALLOWED_NAMESPACES = _csv("SANDBOX_NAMESPACES")
+
+
+class Refused(Exception):
+    def __init__(self, status: int, detail: str):
+        super().__init__(detail)
+        self.status = status
+        self.detail = detail
+
+
+def _unauthorized(sandbox_id: str, reason: str) -> Refused:
+    print(f"Refused a call for sandbox {sandbox_id!r}: {reason}")
+    return Refused(401, "Unauthorized")
+
+
+def _check_token(token: str, sandbox_id: str, namespace: str, port: int) -> None:
+    try:
+        header = jwt.get_unverified_header(token)
+        key = PUBLIC_KEYS.get(header.get("kid"))
+        if header.get("typ") != TOKEN_TYP:
+            raise _unauthorized(sandbox_id, "wrong token type")
+        if key is None:
+            raise _unauthorized(sandbox_id, "key id not in CLAW_RUNTIME_PUBLIC_KEYS")
+        claims = jwt.decode(
+            token,
+            key,
+            algorithms=["ES256"],
+            audience=TOKEN_AUDIENCE,
+            issuer=TOKEN_ISSUER,
+            leeway=CLOCK_SKEW_SECONDS,
+            options={"require": ["iat", "exp", "iss", "aud"]},
+        )
+    except jwt.PyJWTError as e:
+        raise _unauthorized(sandbox_id, type(e).__name__)
+    if (claims.get("sbx"), claims.get("ns"), claims.get("port")) != (sandbox_id, namespace, port):
+        raise _unauthorized(sandbox_id, "signed for another sandbox, namespace or port")
+    limit = MAX_CALL_SECONDS if port == DEFAULT_SANDBOX_PORT else MAX_BROWSER_SECONDS
+    if claims["exp"] - claims["iat"] > limit:
+        raise _unauthorized(sandbox_id, "signed for too long")
+
+
+def _target(headers) -> tuple:
+    """The sandbox, namespace and port a call may go to, or Refused."""
+    sandbox_id = headers.get("X-Sandbox-ID")
+    if not sandbox_id:
+        raise Refused(400, "X-Sandbox-ID header is required.")
+    if not DNS_LABEL.fullmatch(sandbox_id):
+        raise Refused(400, "Invalid sandbox id format.")
+    namespace = headers.get("X-Sandbox-Namespace", DEFAULT_NAMESPACE)
+    if not DNS_LABEL.fullmatch(namespace):
+        raise Refused(400, "Invalid namespace format.")
+    try:
+        port = int(headers.get("X-Sandbox-Port", DEFAULT_SANDBOX_PORT))
+    except ValueError:
+        raise Refused(400, "Invalid port format.")
+    _check_token(headers.get(TOKEN_HEADER, ""), sandbox_id, namespace, port)
+    if port not in ALLOWED_PORTS or (ALLOWED_NAMESPACES and namespace not in ALLOWED_NAMESPACES):
+        raise Refused(403, "Port or namespace not allowed.")
+    return sandbox_id, namespace, port
+
+
+class BadAnswer(Exception):
+    """The sandbox answered with something the router doesn't pass on."""
+
+
+async def _discovery(resp: httpx.Response, netloc: str):
+    """Chromium's discovery JSON, with each webSocketDebuggerUrl on this router.
+
+    Chromium reports the address it was asked on, 127.0.0.1:<port>, which is the
+    client's own pod to the client. The path stays, so the client's WebSocket comes
+    back through proxy_websocket with the same X-Sandbox-* headers.
+    """
+    body = b""
+    async for chunk in resp.aiter_raw():
+        body += chunk
+        if len(body) > MAX_DISCOVERY_BYTES:
+            raise BadAnswer("discovery answer too large")
+    try:
+        data = json.loads(body)
+        for entry in data if isinstance(data, list) else [data]:
+            if entry.get("webSocketDebuggerUrl") is not None:
+                url = urlsplit(entry["webSocketDebuggerUrl"])
+                entry["webSocketDebuggerUrl"] = url._replace(scheme="ws", netloc=netloc).geturl()
+    except (ValueError, TypeError, AttributeError, RecursionError):
+        raise BadAnswer("discovery answer is not Chromium's")
+    return data
+
+
+class _Connect(websockets.connect):
+    # The first try only: a redirect ends the connection.
+    MAX_REDIRECTS_ALLOWED = 1
 
 
 
@@ -51,18 +190,10 @@ async def health_check():
 
 @app.api_route("/{full_path:path}", methods=['GET', 'POST', 'PUT', 'DELETE', 'PATCH'])
 async def proxy_request(request: Request, full_path: str):
-    sandbox_id = request.headers.get("X-Sandbox-ID")
-    if not sandbox_id:
-        raise HTTPException(status_code=400, detail="X-Sandbox-ID header is required.")
-
-    namespace = request.headers.get("X-Sandbox-Namespace", DEFAULT_NAMESPACE)
-    if not namespace.replace("-", "").isalnum():
-        raise HTTPException(status_code=400, detail="Invalid namespace format.")
-
     try:
-        port = int(request.headers.get("X-Sandbox-Port", DEFAULT_SANDBOX_PORT))
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid port format.")
+        sandbox_id, namespace, port = _target(request.headers)
+    except Refused as e:
+        raise HTTPException(status_code=e.status, detail=e.detail)
 
     target_host = f"{sandbox_id}.{namespace}.svc.cluster.local"
     target_url = str(
@@ -72,7 +203,7 @@ async def proxy_request(request: Request, full_path: str):
     print(f"Proxying request for sandbox '{sandbox_id}' to URL: {target_url}")
 
     try:
-        headers = {key: value for (key, value) in request.headers.items() if key.lower() != 'host'}
+        headers = {key: value for (key, value) in request.headers.items() if key.lower() not in ('host', TOKEN_HEADER)}
         # Override Host so the upstream sees a "loopback-shaped" hostname.
         # Reason: Chrome DevTools (CDP) refuses HTTP requests whose Host
         # isn't localhost or an IP (DNS-rebinding protection). httpx would
@@ -92,56 +223,27 @@ async def proxy_request(request: Request, full_path: str):
 
         resp = await client.send(req, stream=True)
 
-        # CDP-discovery rewrite. Chromium's /json/version + /json + /json/list
-        # endpoints embed the URL the upstream sees ITSELF as in the
-        # `webSocketDebuggerUrl` field of the returned JSON. Since we rewrite
-        # the upstream Host to "127.0.0.1:<port>" (DNS-rebinding workaround
-        # above), chromium reports `ws://127.0.0.1:<port>/devtools/...`.
-        # Playwright clients parse that URL and connect directly — but
-        # 127.0.0.1 from the client's perspective is its own pod, not the
-        # sandbox. So we have to swap the URL back to the client-facing
-        # address (this router) before returning. We keep the path so the
-        # router's @app.websocket route picks it up on the subsequent WS
-        # upgrade and forwards (with the same X-Sandbox-* headers the client
-        # supplied — playwright-mcp's --cdp-header propagates them to both
-        # discovery and WS).
-        path_normalized = full_path.rstrip("/")
-        is_cdp_discovery = path_normalized in ("json/version", "json", "json/list")
-        if is_cdp_discovery and resp.status_code == 200:
-            body = await resp.aread()
-            try:
-                # Use the client's view of us as the new prefix. request.url.netloc
-                # is e.g. "sandbox-router-test-svc:8080" — exactly what the client
-                # used to reach us, so any subsequent ws:// URL parsed from this
-                # response will hit us too.
-                client_netloc = request.url.netloc
-                inner_prefix = f"ws://127.0.0.1:{port}"
-                outer_prefix = f"ws://{client_netloc}"
-                text = body.decode("utf-8", errors="replace")
-                rewritten = text.replace(inner_prefix, outer_prefix)
-                # Also handle the localhost variant chromium sometimes reports.
-                rewritten = rewritten.replace(
-                    f"ws://localhost:{port}", outer_prefix
-                )
-                # Drop content-length so FastAPI/uvicorn computes the new one.
-                resp_headers = {
-                    k: v for (k, v) in resp.headers.items()
-                    if k.lower() not in ("content-length", "transfer-encoding")
-                }
-                return StreamingResponse(
-                    content=iter([rewritten.encode("utf-8")]),
-                    status_code=resp.status_code,
-                    headers=resp_headers,
-                )
-            except Exception as e:
-                print(f"WARN: failed to rewrite CDP discovery response: {e}")
-                # Fall through to passthrough below.
+        # A call goes to the sandbox it was signed for and nowhere else.
+        is_cdp_discovery = full_path.rstrip("/") in ("json/version", "json", "json/list")
+        try:
+            if 300 <= resp.status_code < 400:
+                raise BadAnswer(f"redirect ({resp.status_code})")
+            if is_cdp_discovery and resp.is_success:
+                data = await _discovery(resp, request.url.netloc)
+                await resp.aclose()
+                return JSONResponse(data, status_code=resp.status_code)
+        except BadAnswer as e:
+            await resp.aclose()
+            print(f"Refused an answer from sandbox {sandbox_id!r}: {e}")
+            raise HTTPException(status_code=502, detail=f"The sandbox's answer was refused: {e}")
 
         return StreamingResponse(
             content=resp.aiter_bytes(),
             status_code=resp.status_code,
             headers=resp.headers,
         )
+    except HTTPException:
+        raise
     except httpx.ConnectError as e:
         print(f"ERROR: Connection to sandbox at {target_url} failed. Error: {e}")
         raise HTTPException(
@@ -157,20 +259,10 @@ async def proxy_request(request: Request, full_path: str):
 # conflict with the HTTP catch-all above. Same X-Sandbox-* header contract.
 @app.websocket("/{full_path:path}")
 async def proxy_websocket(websocket: WebSocket, full_path: str):
-    sandbox_id = websocket.headers.get("X-Sandbox-ID")
-    if not sandbox_id:
-        await websocket.close(code=1008, reason="X-Sandbox-ID required")
-        return
-
-    namespace = websocket.headers.get("X-Sandbox-Namespace", DEFAULT_NAMESPACE)
-    if not namespace.replace("-", "").isalnum():
-        await websocket.close(code=1008, reason="invalid namespace")
-        return
-
     try:
-        port = int(websocket.headers.get("X-Sandbox-Port", DEFAULT_SANDBOX_PORT))
-    except ValueError:
-        await websocket.close(code=1008, reason="invalid port")
+        sandbox_id, namespace, port = _target(websocket.headers)
+    except Refused as e:
+        await websocket.close(code=1008, reason=e.detail)
         return
 
     target_host = f"{sandbox_id}.{namespace}.svc.cluster.local"
@@ -188,7 +280,7 @@ async def proxy_websocket(websocket: WebSocket, full_path: str):
     skip = {b"host", b"connection", b"upgrade", b"origin",
             b"sec-websocket-key", b"sec-websocket-version",
             b"sec-websocket-extensions", b"sec-websocket-accept",
-            b"sec-websocket-protocol"}
+            b"sec-websocket-protocol", TOKEN_HEADER.encode()}
     forward_headers = [
         (k.decode("ascii", "replace"), v.decode("latin-1", "replace"))
         for (k, v) in websocket.headers.raw
@@ -207,7 +299,7 @@ async def proxy_websocket(websocket: WebSocket, full_path: str):
     # try-additional-then-fallback pattern doesn't work because the
     # TypeError is raised inside `__aenter__` (when create_connection
     # is invoked), not at the websockets.connect() call itself.
-    upstream_ctx = websockets.connect(
+    upstream_ctx = _Connect(
         target, extra_headers=forward_headers, **connect_kwargs)
 
     try:
@@ -240,11 +332,14 @@ async def proxy_websocket(websocket: WebSocket, full_path: str):
                 except Exception as e:
                     print(f"WS u2c error for {sandbox_id}: {e}")
 
-            await asyncio.gather(
-                client_to_upstream(),
-                upstream_to_client(),
-                return_exceptions=True,
-            )
+            # When one side ends, so does the other.
+            tasks = [asyncio.create_task(client_to_upstream()), asyncio.create_task(upstream_to_client())]
+            try:
+                await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
 
     except websockets.InvalidHandshake as e:
         print(f"WS upstream handshake failed for {sandbox_id}: {e}")

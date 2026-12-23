@@ -14,7 +14,8 @@ import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { clawMetricsFields } from "../repositories/agentRunRepository.js";
-import { spacesAppFetch, spacesAppFetchMultipart } from "../lib/spaces-api.js";
+import { botFiles, spacesAppFetch, spacesBot } from "../surfaces/spaces/client.js";
+import { postAgentMessage } from "../surfaces/spaces/post-message.js";
 import { getRequesterId, getOrgId } from "../middleware/agent-acl.js";
 import { getRequesterAliases, matchesAuthenticatedUserId } from "../middleware/pin-user-id-param.js";
 import { resolveCanonicalUserIdOrSelf, spacesUserIdForClawUser, userIdAliasesFor } from "../lib/users-jit.js";
@@ -25,6 +26,7 @@ import { requireAgentRun, requireResultToken, resultRun } from "../middleware/re
 import type { SessionTokenPayload } from "../lib/session-tokens.js";
 import type { CallbackOutcome } from "../lib/run-callbacks.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
+import { clawSessionToken } from "../lib/spaces-session.js";
 import { resolveAgentSpacesAuth } from "../surfaces/spaces/user-auth.js";
 import { expandSpacesMentions, resolveUnboundMentions } from "xyne-claw-shared/mcp/mention-transform";
 import { cleanSpacesAnswer, friendlyRunError } from "../lib/answer-cleanup.js";
@@ -271,14 +273,7 @@ async function postScheduledFailureNotice(row: {
   }
 
   if (row.channelId && row.conversationId) {
-    await spacesAppFetch("/chat/postMessage", {
-      channelId: row.channelId,
-      conversationId: row.conversationId,
-      markdownText: message,
-      userId: spacesAppUserId,
-      workspaceId: effectiveWorkspaceId,
-      metadata: { contentFormat: "markdown" },
-    }, bot);
+    await postAgentMessage(bot, { channelId: row.channelId, conversationId: row.conversationId, markdownText: message, metadata: { contentFormat: "markdown" } });
     return;
   }
 
@@ -288,13 +283,7 @@ async function postScheduledFailureNotice(row: {
     targetUserId: dmTarget,
     workspaceId: effectiveWorkspaceId,
   }, bot)) as { channelId: string };
-  await spacesAppFetch("/chat/postMessage", {
-    channelId: dmResult.channelId,
-    markdownText: message,
-    userId: spacesAppUserId,
-    workspaceId: effectiveWorkspaceId,
-    metadata: { contentFormat: "markdown" },
-  }, bot);
+  await postAgentMessage(bot, { channelId: dmResult.channelId, markdownText: message, metadata: { contentFormat: "markdown" } });
 }
 
 /**
@@ -343,13 +332,13 @@ async function postScheduledJobApprovalCard(opts: {
 
   // Prefer the origin thread so the creator sees the card in context; otherwise DM them.
   if (row.channelId && row.conversationId) {
-    await spacesAppFetch("/chat/postMessage", {
+    await spacesBot("chat/postMessage", { body: {
       channelId: row.channelId,
       conversationId: row.conversationId,
       flow,
       userId: spacesAppUserId,
       workspaceId,
-    }, bot);
+    } }, bot);
     return;
   }
   // row.userId is Claw-canonical; Spaces keys DMs by its workspace-scoped ids.
@@ -358,12 +347,12 @@ async function postScheduledJobApprovalCard(opts: {
     targetUserId: dmTarget,
     workspaceId,
   }, bot)) as { channelId: string };
-  await spacesAppFetch("/chat/postMessage", {
+  await spacesBot("chat/postMessage", { body: {
     channelId: dmResult.channelId,
     flow,
     userId: spacesAppUserId,
     workspaceId,
-  }, bot);
+  } }, bot);
 }
 
 // ── POST / — create a scheduled job ─────────────────────────────────
@@ -438,12 +427,12 @@ router.post("/", guard({
     throw notFound("Agent not found");
   }
 
-  // Fallback: a browser request carrying the user's own Spaces cookie — the
+  // Fallback: a browser request carrying the user's own Claw session token — the
   // workspace requireAuth verified for it (x-spaces-workspace-id). Most
   // browser callers don't send workspaceId in the body, and the
   // `xyne_last_workspace` cookie can be absent. Without a workspace the row
   // gets workspaceId=NULL and Spaces rejects result delivery when it fires.
-  if (!workspaceId && req.headers.cookie) {
+  if (!workspaceId && clawSessionToken(req)) {
     const verifiedWorkspaceId = requestWorkspaceHint(req);
     if (verifiedWorkspaceId) {
       workspaceId = verifiedWorkspaceId;
@@ -530,8 +519,6 @@ router.post("/", guard({
     scheduledJobId: row.id,
     userId: ownerUserId,
     agentSlug,
-    task,
-    context: context ?? undefined,
     channelId: channelId ?? undefined,
     conversationId: conversationId ?? undefined,
   };
@@ -681,7 +668,7 @@ router.get("/runs", guard({ who: ["user", "run"] }), asyncHandler(async (req: Re
 
   // A job's runs are its owner's: others see status and timing, the error as its class, no result.
   const textOwners = await ownAliases(req);
-  ok(res, runs.map(({ scheduledJob: { userId: jobUserId, ...jobFields }, ...run }) =>
+  ok(res, (await agentRunRepository.withOpenScope(runs)).map(({ scheduledJob: { userId: jobUserId, ...jobFields }, ...run }) =>
     textOwners.includes(jobUserId)
       ? { ...run, scheduledJob: jobFields }
       : {
@@ -833,8 +820,6 @@ router.patch("/:id", guard({ who: ["user", "run"], params: { id: job.own }, body
       scheduledJobId: updated.id,
       userId: updated.userId,
       agentSlug: updated.agentSlug,
-      task: updated.task,
-      ...(updated.context ? { context: updated.context } : {}),
       ...(updated.channelId ? { channelId: updated.channelId } : {}),
       ...(updated.conversationId ? { conversationId: updated.conversationId } : {}),
     };
@@ -868,8 +853,6 @@ router.patch("/:id", guard({ who: ["user", "run"], params: { id: job.own }, body
       scheduledJobId: updated.id,
       userId: updated.userId,
       agentSlug: updated.agentSlug,
-      task: updated.task,
-      ...(updated.context ? { context: updated.context } : {}),
       ...(updated.channelId ? { channelId: updated.channelId } : {}),
       ...(updated.conversationId ? { conversationId: updated.conversationId } : {}),
     };
@@ -977,8 +960,6 @@ router.post(
       scheduledJobId: row.id,
       userId: row.userId,
       agentSlug: row.agentSlug,
-      task: row.task,
-      ...(row.context ? { context: row.context } : {}),
       ...(row.channelId ? { channelId: row.channelId } : {}),
       ...(row.conversationId ? { conversationId: row.conversationId } : {}),
     };
@@ -1164,7 +1145,7 @@ router.delete("/:id", guard({ who: ["user", "run"], params: { id: job.control } 
 // ── POST /:id/result — callback from xyne-claw after scheduled run ──
 
 // Runtime-only (service assertion): this is the run-result callback from xyne-claw. The router is
-// mounted under requireAuth (which accepts a browser cookie) for job
+// mounted under requireAuth (which accepts a browser session) for job
 // management, so without this an ordinary logged-in user could POST a forged
 // result that posts a message as the agent into the job owner's channel.
 // The job is checked against the run in handleScheduledJobResult, before the ack.
@@ -1498,29 +1479,19 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
     } else if (row.channelId && row.conversationId) {
       // Reply in the original thread (default "thread" mode)
       if (payload.attachments?.length) {
-        const form = new FormData();
-        for (const att of payload.attachments) {
-          const buffer = Buffer.from(att.data, "base64");
-          const blob = new Blob([buffer], { type: att.mimeType });
-          form.append("files", blob, att.fileName);
-        }
-        form.append("channelId", row.channelId);
-        form.append("conversationId", row.conversationId);
-        form.append("userId", spacesAppUserId);
-        form.append("workspaceId", effectiveWorkspaceId);
-        form.append("markdownText", resultText);
-        form.append("metadata", JSON.stringify({ contentFormat: "markdown" }));
-
-        await spacesAppFetchMultipart("/files/filesUpload", form, bot);
-      } else {
-        await spacesAppFetch("/chat/postMessage", {
-          channelId: row.channelId,
-          conversationId: row.conversationId,
-          markdownText: resultText,
-          userId: spacesAppUserId,
-          workspaceId: effectiveWorkspaceId,
-          metadata: { contentFormat: "markdown" },
+        await spacesBot("files/filesUpload", {
+          body: {
+            channelId: row.channelId,
+            conversationId: row.conversationId,
+            userId: spacesAppUserId,
+            workspaceId: effectiveWorkspaceId,
+            markdownText: resultText,
+            metadata: { contentFormat: "markdown" },
+          },
+          files: botFiles(payload.attachments),
         }, bot);
+      } else {
+        await postAgentMessage(bot, { channelId: row.channelId, conversationId: row.conversationId, markdownText: resultText, metadata: { contentFormat: "markdown" } });
       }
 
       cardsIn = { channelId: row.channelId, conversationId: row.conversationId };
@@ -1534,13 +1505,7 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
         workspaceId: effectiveWorkspaceId,
       }, bot)) as { channelId: string };
 
-      await spacesAppFetch("/chat/postMessage", {
-        channelId: dmResult.channelId,
-        markdownText: resultText,
-        userId: spacesAppUserId,
-        workspaceId: effectiveWorkspaceId,
-        metadata: { contentFormat: "markdown" },
-      }, bot);
+      await postAgentMessage(bot, { channelId: dmResult.channelId, markdownText: resultText, metadata: { contentFormat: "markdown" } });
 
       cardsIn = { channelId: dmResult.channelId, conversationId: "" };
       log.info(`[scheduled-jobs/result] DM'd result to user ${row.userId}`);
@@ -1565,13 +1530,12 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
         const told = await notifyUser({ userId: row.userId, orgId: row.orgId, text: approvalCardsNote(sent, total) });
         if (!told.ok) log.warn(`[scheduled-jobs/result] Job ${id}: WhatsApp approval note failed: ${told.error}`);
       } else if (sent < total && cardsIn.channelId) {
-        await spacesAppFetch("/chat/postMessage", {
+        await postAgentMessage(bot, {
           channelId: cardsIn.channelId,
-          ...(cardsIn.conversationId ? { conversationId: cardsIn.conversationId } : {}),
+          conversationId: cardsIn.conversationId,
           markdownText: `I couldn't post ${total - sent} of ${total} approval card${total > 1 ? "s" : ""}, so ${total - sent > 1 ? "those actions" : "that action"} won't run.`,
           metadata: { contentFormat: "markdown" },
-          userId: spacesAppUserId,
-        }, bot);
+        });
       }
     }
   } catch (err) {

@@ -5,8 +5,8 @@
 
 import { normalizeAssistantParts, type FlowDefinition } from '@xyne/shared';
 import { apiInstance } from '../clients/apiClient';
-import { CLAW_API_BASE } from '../claw/clawRequest';
-import { clawForkSignature } from '../claw/clawDevice';
+import { CLAW_API_BASE, openClawRunText, openClawTexts } from '../claw/clawRequest';
+import { clawForkSignature, sealedClawCreate, withSealedClawTexts } from '../claw/clawDevice';
 import { logger, Event as LogEvent } from '../../utils/logger';
 import { z } from 'zod';
 import {
@@ -314,6 +314,23 @@ const MESSAGE_GONE: NonNullable<Message['errorInfo']> = {
   message: "This answer's text can't be opened any more.",
   retryable: false,
 };
+
+/** The conversation's message texts this browser opened from markers, by message id (a share sends them). */
+export async function fetchOpenedMessageTexts(
+  conversationId: string,
+  agentSlug: string,
+): Promise<Record<string, string>> {
+  const { data } = await apiInstance.get<ClawMessagesResponse>(
+    `/xyne-ai/v2/conversations/${conversationId}/messages?agentSlug=${encodeURIComponent(agentSlug)}&scope=conversation`,
+  );
+  const opened = await openTransitHistory(conversationId, data, agentSlug);
+  const before = new Map((data.data ?? []).map(m => [m.id, m.content]));
+  return Object.fromEntries(
+    (opened.data ?? []).flatMap(m =>
+      typeof m.content === 'string' && m.content !== before.get(m.id) ? [[m.id, m.content]] : [],
+    ),
+  );
+}
 
 /**
  * Fetch messages for a specific conversation from claw.
@@ -630,20 +647,20 @@ const CHAT_PROJECTS_URL = '/xyne-ai/v2/chat-projects';
 
 export async function fetchV2ChatProjects(): Promise<ChatProject[]> {
   const response = await apiInstance.get<ChatProjectResponse<ChatProject[]>>(CHAT_PROJECTS_URL);
-  return response.data.success ? (response.data.data ?? []) : [];
+  return response.data.success ? openClawTexts(response.data.data ?? []) : [];
 }
 
 export async function fetchV2ChatProject(projectId: string): Promise<ChatProject> {
   const response = await apiInstance.get<ChatProjectResponse<ChatProject>>(
     `${CHAT_PROJECTS_URL}/${encodeURIComponent(projectId)}`,
   );
-  return response.data.data;
+  return openClawTexts(response.data.data);
 }
 
 export async function createV2ChatProject(input: ChatProjectInput): Promise<ChatProject> {
   const response = await apiInstance.post<ChatProjectResponse<ChatProject>>(
     CHAT_PROJECTS_URL,
-    input,
+    await sealedClawCreate(input, { instructions: ['project-instructions', {}] }),
   );
   return response.data.data;
 }
@@ -654,7 +671,7 @@ export async function updateV2ChatProject(
 ): Promise<ChatProject> {
   const response = await apiInstance.patch<ChatProjectResponse<ChatProject>>(
     `${CHAT_PROJECTS_URL}/${encodeURIComponent(projectId)}`,
-    input,
+    await withSealedClawTexts(input, { instructions: ['project-instructions', { projectId }] }),
   );
   return response.data.data;
 }
@@ -902,7 +919,9 @@ export async function fetchV2DebugArtifacts(
     `/xyne-ai/v2/conversations/${encodeURIComponent(conversationId)}/debug${query}`,
   );
   if (!response.data.success) throw new Error('Failed to fetch debug artifacts');
-  return response.data.data;
+  return agentSlug
+    ? openClawRunText(agentSlug, conversationId, response.data.data)
+    : response.data.data;
 }
 
 /** URL for a desk auto-draft's transcript, proxied by Spaces as the desk

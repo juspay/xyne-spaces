@@ -27,6 +27,7 @@ import { spacesRouter } from "../routes/spaces.js";
 import { toolsRouter } from "../routes/tools.js";
 import { researchAgentRouter } from "../routes/research-agent.js";
 import { skillsInternalRouter, skillsRouter } from "../routes/skills.js";
+import { textsRouter } from "../routes/texts.js";
 // gateway: off until its JWT key and service URLs move behind the data plane.
 // import { gatewayRegistryUiRouter } from "../routes/gateway-registry-ui.js";
 import { knowledgeBaseRouter } from "../routes/knowledge-base.js";
@@ -49,7 +50,7 @@ import { organizationsRouter } from "../routes/organizations.js";
 import { adminBackfillDesignSystemsRouter } from "../routes/admin-backfill-design-systems.js";
 import { dashboardRouter } from "../routes/dashboard.js";
 // TODO(claw-enc): move to the claw encryption service
-import { canvasSdkRouter, deskCanvasCallbackRouter, spacesToolsRelayRouter } from "../routes/canvas-internal.js";
+import { deskCanvasCallbackRouter, spacesToolsRelayRouter } from "../routes/canvas-internal.js";
 // Disabled: WhatsApp is off (see the mount below).
 // import { messagingRouter } from "../surfaces/messaging/routes/index.js";
 import { agentChatRouter, agentChatInternalRouter } from "../routes/agent-chat.js";
@@ -60,7 +61,7 @@ import { artifactAppsInternalRouter, artifactAppsRouter } from "../routes/artifa
 import { designSystemsRouter } from "../routes/design-systems.js";
 import { artifactAppAgentsRouter } from "../routes/artifact-app-agents.js";
 // Disabled (Storage SDK)
-// import { artifactAppStorageRouter, storageBearerAuthBridge } from "../routes/artifact-app-storage.js";
+// import { artifactAppStorageRouter } from "../routes/artifact-app-storage.js";
 import { designSharesRouter, publicDesignSharesRouter } from "../routes/design-shares.js";
 import { conversationArtifactsRouter } from "../routes/conversation-artifacts.js";
 import { sessionLocksRouter } from "../routes/session-locks.js";
@@ -148,7 +149,7 @@ function mountCoreApi(app: Express): void {
   // `review_room` shares additionally require org membership in-router.
   app.use(`${BASE}/public/design-shares`, requireSpacesUser, publicDesignSharesRouter);
 
-  // MCP connector CRUD. requireUserAuth verifies a real Spaces session cookie and
+  // MCP connector CRUD. requireUserAuth verifies a real Claw session token and
   // sets x-user-id from it — so a client-supplied x-user-id header is ignored and
   // can't be forged. Was previously fully unauthenticated: anyone could POST a
   // stdio connector whose launch command the gateway then spawned (RCE).
@@ -172,10 +173,12 @@ function mountCoreApi(app: Express): void {
   // Disabled: WhatsApp is off until approvals and number links are proven at the data plane.
   // app.use(`${BASE}/surfaces/:channel`, messagingRouter);
   // Off: Spaces thread mentions only (2026-11-12).
+  // Its triggers also need Spaces' automations routes (trigger types, create, submit, delete, webhook) for a user.
   // app.use(`${BASE}/chain-workflows`, requireAuth, chainWorkflowsRouter);
   app.use(`${BASE}/spaces`, requireAuth, spacesRouter);
   app.use(`${BASE}/tools`, requireAuth, toolsRouter);
   app.use(`${BASE}/skills`, requireAuth, skillsRouter);
+  app.use(`${BASE}/texts`, requireAuth, textsRouter); // stored texts: intake, open, versions (routes/texts.ts)
   // Session-authed UI surface over the MCP Gateway registry (the gateway's own
   // registration key stays server-side; see routes/gateway-registry-ui.ts). Distinct
   // from the `${BASE}/gateway` router below, which external services call.
@@ -204,10 +207,7 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/design-systems`, requireAuth, designSystemsRouter);
   app.use(`${BASE}/artifact-app-agents`, requireAuth, artifactAppAgentsRouter);
   // Disabled (Storage SDK): POST /artifact-app-storage/query, /put and /delete
-  // // storageBearerAuthBridge runs first: bare-Bearer SDK calls get the token's
-  // // own workspaceId claim turned into the cookie form requireAuth expects.
-  // // Scoped to this path only — requireAuth itself is untouched.
-  // app.use(`${BASE}/artifact-app-storage`, storageBearerAuthBridge, requireAuth, artifactAppStorageRouter);
+  // app.use(`${BASE}/artifact-app-storage`, requireAuth, artifactAppStorageRouter);
   app.use(`${BASE}/design-shares`, requireAuth, designSharesRouter);
   app.use(`${BASE}/conversation-artifacts`, requireAuth, conversationArtifactsRouter);
   app.use(`${BASE}/daily-brief`, requireAuth, dailyBriefRouter);
@@ -249,7 +249,6 @@ function mountCoreApi(app: Express): void {
   // desk result from xyne-claw; SDK markdown routes for keyed canvases.
   app.use(`${BASE}/internal/spaces-tools`, spacesToolsRelayRouter);
   app.use(`${BASE}/internal/desk-canvas`, requireRuntime, deskCanvasCallbackRouter);
-  app.use(`${BASE}/canvases`, requireSpacesUser, canvasSdkRouter);
 }
 
 function mountOAuthProviders(app: Express): void {

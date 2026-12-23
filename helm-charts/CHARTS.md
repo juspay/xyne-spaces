@@ -975,9 +975,13 @@ calls it; nothing routes it outside the cluster.
 
 **Health.** Liveness and readiness `GET /healthz` (initial 10 s / 5 s).
 
-**Secrets.** None.
+**Secrets.** `xyne-claw-auth-secrets`: `CLAW_RUNTIME_PUBLIC_KEYS`, the map claw-auth already holds.
+The router doesn't start without it. Each call carries `X-Sandbox-Token`, which the runtime signs for
+one port of one sandbox; any other call is refused.
 
-**Environment.** `PROXY_TIMEOUT_SECONDS` (`"300"`; 180 in code).
+**Environment.** `PROXY_TIMEOUT_SECONDS` (`"300"`; 180 in code). `SANDBOX_NAMESPACES`: comma-separated
+namespaces calls may go to (empty: any the runtime signed for). `SANDBOX_PORTS`: ports calls may go to
+(`8888,9223` in code).
 
 **Scaling and disruption.** 1 replica, HPA 1-3 on CPU/memory, PDB off, `RollingUpdate`
 `maxSurge: 1`. Requests 100m CPU / 256 MiB, limit 2 GiB (connections are long-lived WebSockets).
@@ -991,7 +995,8 @@ capabilities dropped, `runAsNonRoot`.
 `serviceAccount.automount: false`.
 
 **Networking defaults.** Ingress host `sandbox.spaces.example.com`, path `/`; Istio VirtualService
-`timeout: 0s`.
+`timeout: 0s`. `networkPolicy` is off; when on, only pods labelled `app: xyne-claw` in the same
+namespace connect in.
 
 **Gotchas.**
 

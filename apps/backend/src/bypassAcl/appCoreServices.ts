@@ -11,7 +11,6 @@ import { UserService } from '@/services/userService';
 import { setOnboardingCookie } from '@/utils/onboardingCookie';
 import { recordCsatRating, getExistingCsatRating } from '@/services/csatFields';
 import { callEncryptionService } from '@/services/callEncryptionService';
-import { callRecordingService } from '@/services/callRecordingService';
 import { getEncryptionProvider } from '@/services/encryption';
 import { unifiedBotUserService } from '@/bots/unified/index.js';
 import { pubSubWatchService } from '@/pubsub/index';
@@ -358,29 +357,6 @@ export function egressStorageKeyInRecordedCallWorkspaceData(room: string, egress
     } catch (error) {
       logger.error(`[RecordingTemplate] egress_key_failed | egress=${egressId}`, error);
       return { status: 500, body: { success: false, error: 'Failed to load the recording key' } };
-    }
-  });
-}
-
-/** Relocated from controllers/recordingTemplateController.ts recorderEndedAnswer. A recorder's ended report, in the recorded call's workspace. */
-export function recorderEndedInRecordedCallWorkspaceData(room: string, egressId: string, completedSuccessfully: boolean): Promise<RecordingTemplateAnswerData> {
-  return inRecordedCallWorkspace(room, async () => {
-    try {
-      const recording = await repositories.callRecordings.findByEgressId(egressId);
-      if (!recording) {
-        logger.warn(`[RecordingTemplate] recorder_ended_ignored | recorder=${egressId}, reason=no_recording`);
-        return { status: 200, body: { success: true } };
-      }
-      const call = await repositories.calls.findById(recording.callId);
-      if (!call || call.externalId !== room) {
-        logger.warn(`[RecordingTemplate] recorder_ended_refused | recorder=${egressId}, reason=room_mismatch`);
-        return { status: 403, body: { success: false, error: 'Not this recorder' } };
-      }
-      await callRecordingService.handleEgressEnded(egressId, completedSuccessfully);
-      return { status: 200, body: { success: true } };
-    } catch (error) {
-      logger.error(`[RecordingTemplate] recorder_ended_failed | recorder=${egressId}`, error);
-      return { status: 500, body: { success: false, error: 'Failed to finish the recording' } };
     }
   });
 }

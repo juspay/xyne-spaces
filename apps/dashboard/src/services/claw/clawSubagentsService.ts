@@ -1,4 +1,5 @@
 import { clawApiRequest } from './clawRequest';
+import { sealedClawCreate, withSealedClawTexts } from './clawDevice';
 import type { SubagentDef, SubagentInputBody, SubagentShareEntry } from './clawSubagentsTypes';
 
 export const listClawSubagents = (userId: string): Promise<SubagentDef[]> =>
@@ -7,17 +8,19 @@ export const listClawSubagents = (userId: string): Promise<SubagentDef[]> =>
 export const getClawSubagent = (name: string, userId: string): Promise<SubagentDef> =>
   clawApiRequest<SubagentDef>(`/subagents/${encodeURIComponent(name)}`, { userId });
 
-export const createClawSubagent = (
+export const createClawSubagent = async (
   payload: SubagentInputBody,
   userId: string,
 ): Promise<SubagentDef> =>
   clawApiRequest<SubagentDef>('/subagents', {
     method: 'POST',
     userId,
-    body: JSON.stringify(payload),
+    body: JSON.stringify(
+      await sealedClawCreate(payload, { systemPrompt: ['subagent-prompt', {}] }),
+    ),
   });
 
-export const updateClawSubagent = (
+export const updateClawSubagent = async (
   name: string,
   payload: SubagentInputBody,
   userId: string,
@@ -25,7 +28,11 @@ export const updateClawSubagent = (
   clawApiRequest<SubagentDef>(`/subagents/${encodeURIComponent(name)}`, {
     method: 'PUT',
     userId,
-    body: JSON.stringify(payload),
+    body: JSON.stringify(
+      await withSealedClawTexts(payload, {
+        systemPrompt: ['subagent-prompt', { subagentName: name }],
+      }),
+    ),
   });
 
 export const enableClawSubagent = (name: string, userId: string): Promise<SubagentDef> =>

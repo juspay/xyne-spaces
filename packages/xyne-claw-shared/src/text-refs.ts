@@ -1,0 +1,159 @@
+/**
+ * Stored agent texts (the data plane's plane/texts.rs): a column holds `⟦text:t_<24 hex>⟧` (the
+ * active version) or `⟦text:t_<24 hex>@<n>⟧` (one version), never the text. A key is the marker's
+ * inside, `t_…` or `t_…@n`, as texts/open-for takes and answers it. Distinct from a run's
+ * references, `⟦ref:r_<24 hex>⟧` (plane/refs.rs), so no ref reader ever touches a text. Pure:
+ * claw-auth, the runtime and browsers share both kinds' helpers here.
+ */
+
+const TEXT_ID = "t_[0-9a-f]{24}";
+const TEXT_PATTERN = `⟦text:(${TEXT_ID})(?:@([1-9][0-9]{0,8}))?⟧`;
+export const TEXT_MARKER_START = "⟦text:";
+/** Every text marker in a string: group 1 the id, group 2 the version when pinned. */
+export const TEXT_MARKER_RE = new RegExp(TEXT_PATTERN, "g");
+const WHOLE_RE = new RegExp(`^${TEXT_PATTERN}$`);
+const ID_RE = new RegExp(`^${TEXT_ID}$`);
+const KEY_RE = new RegExp(`^${TEXT_ID}(?:@[1-9][0-9]{0,8})?$`);
+const MAX_VERSION = 999_999_999;
+
+export const isTextId = (v: unknown): v is string => typeof v === "string" && ID_RE.test(v);
+
+/** True when `v` is a marker's key: `t_…` or `t_…@n`. */
+export const isTextKey = (v: unknown): v is string => typeof v === "string" && KEY_RE.test(v);
+
+/** True when `v` is exactly one text marker (no whitespace around it). */
+export const isTextMarker = (v: unknown): v is string => typeof v === "string" && WHOLE_RE.test(v);
+
+/** The marker for text `id`: its active version, or `version` pinned. Throws on a bad id or version. */
+export function textMarker(id: string, version?: number): string {
+  if (!isTextId(id)) throw new Error("not a text id");
+  if (version === undefined) return `⟦text:${id}⟧`;
+  if (!Number.isInteger(version) || version < 1 || version > MAX_VERSION) throw new Error("not a text version");
+  return `⟦text:${id}@${version}⟧`;
+}
+
+/** The id and pinned version of a whole marker, else undefined. */
+export function parseTextMarker(v: unknown): { id: string; version?: number } | undefined {
+  const m = typeof v === "string" ? WHOLE_RE.exec(v) : null;
+  if (!m) return undefined;
+  return m[2] ? { id: m[1]!, version: Number(m[2]) } : { id: m[1]! };
+}
+
+/** Each string inside `value` (strings, arrays, object values). */
+function eachString(value: unknown, fn: (s: string) => void): void {
+  if (typeof value === "string") fn(value);
+  else if (Array.isArray(value)) for (const v of value) eachString(v, fn);
+  else if (value && typeof value === "object") for (const v of Object.values(value)) eachString(v, fn);
+}
+
+/** A copy of `value` with each string inside it replaced by `fn`'s answer. */
+function mapStrings(value: unknown, fn: (s: string) => string): unknown {
+  if (typeof value === "string") return fn(value);
+  if (Array.isArray(value)) return value.map((v) => mapStrings(v, fn));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, mapStrings(v, fn)]));
+  return value;
+}
+
+/** The distinct insides of `start…⟧` markers matching `re` in every string inside `value`, in first-seen order. */
+function collect(value: unknown, start: string, re: RegExp): string[] {
+  const keys = new Set<string>();
+  eachString(value, (s) => {
+    if (s.includes(start)) for (const m of s.matchAll(re)) keys.add(m[0].slice(start.length, -1));
+  });
+  return [...keys];
+}
+
+/** `value` with each marker whose inside is in `texts` replaced by its text; other markers stay as they are. */
+function fill<T>(value: T, start: string, re: RegExp, texts: ReadonlyMap<string, string>): T {
+  return mapStrings(value, (s) => (s.includes(start) ? s.replace(re, (m) => texts.get(m.slice(start.length, -1)) ?? m) : s)) as T;
+}
+
+/** The distinct marker keys (`t_…` or `t_…@n`) in every string inside `value`, in first-seen order. */
+export const collectTextMarkers = (value: unknown): string[] => collect(value, TEXT_MARKER_START, TEXT_MARKER_RE);
+
+/** `value` with each marker whose key is in `texts` replaced by its text; other markers stay as they are. */
+export const fillTextMarkers = <T>(value: T, texts: ReadonlyMap<string, string>): T => fill(value, TEXT_MARKER_START, TEXT_MARKER_RE, texts);
+
+const REF_ID = "r_[0-9a-f]{24}";
+const REF_PATTERN = `⟦ref:(${REF_ID})⟧`;
+export const REF_MARKER_START = "⟦ref:";
+/** Every reference marker in a string: group 1 the id. */
+export const REF_MARKER_RE = new RegExp(REF_PATTERN, "g");
+const REF_WHOLE_RE = new RegExp(`^${REF_PATTERN}$`);
+const REF_ID_RE = new RegExp(`^${REF_ID}$`);
+const ANY_MARKER_RE = new RegExp(`${REF_PATTERN}|${TEXT_PATTERN}`, "g");
+
+export const isRefId = (v: unknown): v is string => typeof v === "string" && REF_ID_RE.test(v);
+
+/** The id when `v` is exactly one reference marker (no whitespace around it), else undefined. */
+export const refIdOf = (v: unknown): string | undefined => (typeof v === "string" ? REF_WHOLE_RE.exec(v)?.[1] : undefined);
+
+/** The distinct reference ids in every string inside `value`, in first-seen order. */
+export const collectRefMarkers = (value: unknown): string[] => collect(value, REF_MARKER_START, REF_MARKER_RE);
+
+/** `value` with each marker whose id is in `texts` replaced by its text; other markers stay as they are. */
+export const fillRefMarkers = <T>(value: T, texts: ReadonlyMap<string, string>): T => fill(value, REF_MARKER_START, REF_MARKER_RE, texts);
+
+/** True when a string inside `value` holds the start of a marker of either kind. */
+export function hasAnyMarker(value: unknown): boolean {
+  let found = false;
+  eachString(value, (s) => void (found ||= s.includes(REF_MARKER_START) || s.includes(TEXT_MARKER_START)));
+  return found;
+}
+
+/** `text.slice(start, end)`, except a marker (either kind) the cut would split is left out whole. */
+export function sliceOutsideMarkers(text: string, start: number, end: number = text.length): string {
+  const at = (i: number) => (i < 0 ? Math.max(0, text.length + i) : Math.min(i, text.length));
+  let s = at(start);
+  let e = at(end);
+  for (const m of text.matchAll(ANY_MARKER_RE)) {
+    const a = m.index;
+    const b = a + m[0].length;
+    if (a < s && s < b) s = b;
+    if (a < e && e < b) e = a;
+  }
+  return e > s ? text.slice(s, e) : "";
+}
+
+/** True when `text` holds only markers (either kind) and whitespace, or nothing: no stored text of its own. */
+export function isRefsOnly(text: string): boolean {
+  return text.replace(ANY_MARKER_RE, "").trim() === "";
+}
+
+/**
+ * MCP metadata the data plane sealed as JSON (claw-encryption plane/tool.rs `seal_meta`):
+ * citation records, a pending write action, a generated file, debug, as `{ sealedJson: "⟦ref:r_…⟧" }`.
+ */
+export interface SealedJson {
+  sealedJson: string;
+}
+
+export function isSealedJson(v: unknown): v is SealedJson {
+  return !!v && typeof v === "object" && typeof (v as { sealedJson?: unknown }).sealedJson === "string";
+}
+
+/** The ref ids of every sealed JSON inside `value`. */
+export function sealedJsonIds(v: unknown, out: Set<string> = new Set()): Set<string> {
+  if (isSealedJson(v)) {
+    const id = refIdOf(v.sealedJson);
+    if (id) out.add(id);
+  } else if (Array.isArray(v)) v.forEach((x) => sealedJsonIds(x, out));
+  else if (v && typeof v === "object") Object.values(v).forEach((x) => sealedJsonIds(x, out));
+  return out;
+}
+
+/** A sealed JSON → its opened text parsed as JSON; one not opened (or not JSON) stays. */
+export function fillSealedJson(v: unknown, texts: ReadonlyMap<string, string>): unknown {
+  if (isSealedJson(v)) {
+    const text = texts.get(refIdOf(v.sealedJson) ?? "");
+    if (text === undefined) return v;
+    try {
+      return JSON.parse(text) as unknown;
+    } catch {
+      return v;
+    }
+  }
+  if (Array.isArray(v)) return v.map((x) => fillSealedJson(x, texts));
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fillSealedJson(x, texts)]));
+  return v;
+}

@@ -40,6 +40,7 @@ vi.mock("../logger.js", () => ({
 
 vi.mock("../db.js", () => ({
   prisma: {
+    agentSpacesInstall: { findUnique: vi.fn(async () => ({ agentId: "agent-1" })) },
     agent: {
       // verifySpacesSignature agent lookups: a resolvable agent WITH a stored
       // (3-part GCM) secret, so verification reaches the signature-header
@@ -91,10 +92,6 @@ vi.mock("../lib/users-jit.js", () => ({
   orgIdForSpacesUser: vi.fn(async () => null),
   ensureUserExists: vi.fn(async () => null),
   resolveClawUserIdForSpacesIdentity: vi.fn(async () => undefined),
-}));
-vi.mock("../lib/spaces-agent-client.js", async (original) => ({
-  ...(await original<object>()),
-  findAgentInstall: vi.fn(async () => ({ id: "install-1" })),
 }));
 vi.mock("../lib/spaces-bot.js", async (original) => ({ ...(await original<object>()), botUserIdFor: vi.fn(async () => "bot-1") }));
 

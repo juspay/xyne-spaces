@@ -43,6 +43,12 @@ export interface AgentRequestItem {
   status: string;
   note?: string | null;
   proposedContent?: string | null;
+  /** A skill_update's base: `v:<n>` for a sealed proposal, else a content hash. */
+  baseContentHash?: string | null;
+  /** A sealed skill_update's base version, opened in the browser (listPendingRequests). */
+  baseContent?: string | null;
+  /** A sealed skill_update's proposed version (`t_…@n`), which approve and reject sign. */
+  proposedTextKey?: string | null;
   createdAt: string;
 }
 

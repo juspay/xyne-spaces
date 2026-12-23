@@ -37,6 +37,13 @@ test("returns the server's refusal for a taken name", async () => {
   expect(JSON.parse(init.body)).toEqual({ params: { name: "Cricket Scores" } });
 });
 
+test("never sends the draft's prompt to the check", async () => {
+  const fetchMock = mockCheck({ ok: true, json: async () => ({ error: null, notGranted: [] }) });
+  await checkCreateAgent("run-token", { name: "Weather", systemPrompt: "CANARY prompt text", tools: ["web-search"] });
+  const body = JSON.parse(String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+  expect(body).toEqual({ params: { name: "Weather", tools: ["web-search"] } });
+});
+
 test("reports tools that do not exist", async () => {
   mockCheck({
     ok: true,

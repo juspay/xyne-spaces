@@ -14,7 +14,7 @@ const router = Router();
 /**
  * GET /users/me
  *
- * The Spaces cookie identifies a workspace-scoped Spaces user, whereas Claw
+ * The Spaces session identifies a workspace-scoped Spaces user, whereas Claw
  * owns the canonical person id. `requireAuth` resolves that identity before
  * this handler runs and stamps both values onto the request. The SPA must use
  * `userId` for every Claw URL; retaining the raw Spaces id here is useful only
@@ -103,7 +103,7 @@ router.post("/", guard({ who: ["user"], body: { id: userAcl.self }, required: ["
 
   // claw-auth no longer stores users' Spaces tokens or session ids (they let it
   // act as the user indefinitely). Spaces access is per request: the user's own
-  // cookie when they are present, or the agent's app token (as its bot) in a run.
+  // Claw session token when they are present, or the agent's app token (as its bot) in a run.
 
   ok(res, user);
 }));

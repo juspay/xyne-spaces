@@ -581,6 +581,14 @@ export const startCallRecording = controller(
         throw new ContractError(403, { success: false, error: 'Only call participants can start recording' });
       }
 
+      if (!callRecordingService.isRecordingEnabled()) {
+        throw new ContractError(409, {
+          success: false,
+          error: 'Call recording is not available right now',
+          code: 'RECORDING_DISABLED',
+        });
+      }
+
       // Egress records an end-to-end encrypted call through the recording template, which
       // joins with the call key: from the backend for a key it derives, from the Xyne egress
       // (its pinned recording client) for one held by the encryption service.
