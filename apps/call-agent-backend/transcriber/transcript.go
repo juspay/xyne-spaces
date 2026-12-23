@@ -122,11 +122,12 @@ func (t *transcript) write(ctx context.Context, next transcriptAnswer) (int64, e
 	return w.Attrs().Generation, nil
 }
 
-// report is what the backend is told when the call is over.
+// report is what the backend is told when the call is over. Not the wrapped key: it is on the
+// object, and the backend refuses ciphertext in a request.
 func (t *transcript) report(saveErr error) map[string]any {
 	report := map[string]any{"hasTranscript": t.stored != nil}
 	if t.latest.Stats != nil {
-		report["sealed"] = map[string]any{"path": t.path, "wrappedKey": t.latest.WrappedKey, "stats": json.RawMessage(t.latest.Stats)}
+		report["sealed"] = map[string]any{"path": t.path, "stats": json.RawMessage(t.latest.Stats)}
 	}
 	if saveErr != nil {
 		report["notStored"] = map[string]any{"reason": "write_failed"}
