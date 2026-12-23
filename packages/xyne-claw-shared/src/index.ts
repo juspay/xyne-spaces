@@ -12,7 +12,7 @@ export { OPTIMIZATIONS, OPTIMIZATION_KEYS, OPTIMIZATION_GROUPS, OPTIMIZATION_TIE
 export { PRESENTATION_TOOL_SOURCES, PRESENTATION_CATALOG_SOURCE, isPresentationToolSource } from "./tools/presentation.js";
 export { classifyToolRisk, riskAtOrBelow, TOOL_RISK_LADDER, type ToolRiskLevel } from "./tools/tool-risk.js";
 export { openPaletteMode, openPaletteModeFromTools, openPaletteAdmits, type OpenPaletteMode } from "./tools/open-palette.js";
-export { getSandboxSession, probeSession, buildSandboxStoreKey, sandboxConversationIdFromMeta, sandboxContentType, DEFAULT_REPO_CONFIGS, SBX_GIT, type RepoSetupConfig, type SetupStep, buildEffectiveRepoConfigs, getCachedRepoConfigs, getRepoConfig, getRepoConfigs, getRepoConfigsFor, repoConfigsForWorkspace, setRepoConfigLoader, type RepoConfigLoader, type RepoConfigMap, type RepoConfigOverride, isSameTemplateFamily, cleanRepoAddress, normalizeRepoUrl, repoAddressProblem, rotationVariantNames, pushBranchesNote } from "./tools/sandbox/index.js";
+export { getSandboxSession, isLimitedSandbox, CUSTOM_PROFILE_ANSWER, fetchOnlyNote, runPush, type RunPush, type SealForClaimRequest, probeSession, buildSandboxStoreKey, sandboxConversationIdFromMeta, sandboxContentType, DEFAULT_REPO_CONFIGS, SBX_GIT, type RepoSetupConfig, type SetupStep, buildEffectiveRepoConfigs, getCachedRepoConfigs, getRepoConfig, getRepoConfigs, getRepoConfigsFor, isBuiltInProfile, repoConfigsForWorkspace, setRepoConfigLoader, type RepoConfigLoader, type RepoConfigMap, type RepoConfigOverride, isSameTemplateFamily, cleanRepoAddress, normalizeRepoUrl, repoAddressProblem, rotationVariantNames, pushBranchesNote } from "./tools/sandbox/index.js";
 export { findSecretKinds } from "./tools/sandbox/redact.js";
 export { checkWebEgress, judgeWebEgressOnly, findSensitiveText, findSensitiveUrl, siteOf, webEgressConfig, webEgressJevContext, webEgressJevFinding, webEgressJevItem, WEB_EGRESS_JEV_QUESTIONS, type WebEgressConfig, type WebEgressFinding, type WebEgressJudge, type WebEgressKind } from "./tools/web-egress-guard.js";
 export type { Citation, CitationIconKey } from "./types/citation.js";
@@ -60,14 +60,12 @@ export {
   skillHashEquals,
   computeSkillDiff,
   formatSkillDiffForCard,
-  resolveSkillUpdateApprover,
-  authorizeSkillUpdateApproval,
   authorizeSkillFileUpdate,
 } from "./skill-diff/index.js";
-export type { SkillDiff, SkillForAuthz, ApproverResolution, SkillApprovalAuthz, SkillFileUpdateAuthz } from "./skill-diff/index.js";
+export type { SkillDiff, SkillFileUpdateAuthz } from "./skill-diff/index.js";
 export { createSkillTool, updateSkillTool } from "./tools/skill-management/index.js";
 export { FORK_TO_CONVERSATION_TOOL, forkToConversationTool } from "./tools/conversation-fork/index.js";
-export { FlowBuilder, mdToMrkdwn, buildWriteApprovalFlow, buildWriteResultFlow, buildTwinApprovalFlow, buildUserQuestionFlow, buildCapacityRetryFlow, buildGoalSuggestionFlow, buildAgentCallProposalFlow, buildCloneApprovalFlow, buildSkillUpdateApprovalFlow, buildMcpSuggestFlow, type McpSuggestConnector, buildProviderSuggestFlow, type ProviderSuggestItem, buildCodeFlow, buildDiffFlow, buildTicketProposalFlow, buildChartFlow, buildScheduledJobApprovalFlow, type ScheduledJobApprovalFlowParams, withSpacesAppId } from "./flow/builder.js";
+export { FlowBuilder, mdToMrkdwn, buildWriteApprovalFlow, buildWriteResultFlow, buildUserQuestionFlow, buildCapacityRetryFlow, buildGoalSuggestionFlow, buildAgentCallProposalFlow, buildCloneApprovalFlow, buildSkillUpdateApprovalFlow, buildMcpSuggestFlow, type McpSuggestConnector, buildProviderSuggestFlow, type ProviderSuggestItem, buildCodeFlow, buildDiffFlow, buildTicketProposalFlow, buildChartFlow, buildScheduledJobApprovalFlow, type ScheduledJobApprovalFlowParams, withSpacesAppId } from "./flow/builder.js";
 export type { FlowDefinition, FlowComponent, FlowAction, SelectOption, ChartArtifact } from "./flow/builder.js";
 export { buildPlanFlow, PLAN_COMPONENT_ID } from "./flow/plan-flow.js";
 export { cardClickStartsRun } from "./flow/card-runs.js";
@@ -235,4 +233,6 @@ export {
   type WorkflowSandboxRunRequest,
   type WorkflowSandboxRunResult,
 } from "./workflow-sandbox/index.js";
+export type { SandboxCallSigner } from "@xyne/kata-sdk";
 export { sanitizeCitations, buildValidClfTokens, extractSessionClfTokens, type ValidClf } from "./citation-sanitizer.js";
+export { TOOL_ERROR_CLASSES, toolErrorClass, artifactSignal, type ToolErrorClass, type ToolArtifact, type ToolFacts } from "./tool-facts.js";

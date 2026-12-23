@@ -1,4 +1,5 @@
 import type { DecideQuestion } from "xyne-claw-shared";
+import { TEXT_MARKER_START } from "xyne-claw-shared/text-refs";
 import { tryChecksViaClaw, type XorTryAnswer } from "../services/xorTryClient.js";
 import { createLogger } from "../logger.js";
 import type { LoopNode } from "./engine.js";
@@ -26,7 +27,11 @@ export function xorDecideNode<L extends { decision?: Decision }, C>(opts: {
     run: async (ledger, ctx) => {
       const ask = opts.ask ?? tryChecksViaClaw;
       const text = opts.state(ledger, ctx).trim().slice(-MAX_STATE_CHARS);
-      const result = text
+      // A sealed question (⟦text⟧ marker) can't go to xor, which runs outside the data plane (G4).
+      const sealed = opts.questions.some((q) => q.question.includes(TEXT_MARKER_START));
+      const result = sealed
+        ? { ok: false as const, status: 409, error: "judge question sealed" }
+        : text
         ? await ask({
             questions: [...opts.questions],
             item: { text },

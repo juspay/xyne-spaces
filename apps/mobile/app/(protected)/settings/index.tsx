@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
+import { isAssignmentOfflineUntil } from '@xyne/shared';
 
 import Avatar from '@/src/components/ui/avatar';
 import { PresenceDot } from '@/src/components/ui/presence-dot';
@@ -102,9 +103,11 @@ export default function AccountSettingsScreen(): ReactElement {
     userWithPresence?.assignmentUnavailableUntil,
     userWithPresence?.presenceStatus?.assignmentUnavailableUntil,
   );
-  const assignmentAvailabilityLabel = assignmentUnavailableUntil
-    ? `Paused until ${formatDateTime(assignmentUnavailableUntil)}`
-    : 'Available for ticket assignment';
+  const assignmentAvailabilityLabel = isAssignmentOfflineUntil(assignmentUnavailableUntil)
+    ? 'Offline for ticket assignment'
+    : assignmentUnavailableUntil
+      ? `Paused until ${formatDateTime(assignmentUnavailableUntil)}`
+      : 'Available for ticket assignment';
 
   const clearStatus = (): void => {
     clearOwnStatus();

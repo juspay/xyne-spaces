@@ -34,8 +34,9 @@ services:
     environment:
       NO_PROXY: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,ysweet,superposition,host.docker.internal
       no_proxy: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,ysweet,superposition,host.docker.internal
-      # The server_token of ysweet's test-only `y-sweet gen-auth` pair below.
-      Y_SWEET_SERVER_TOKEN: AAAghMOh3hLgYRq6pZVKPW0HkdaDRpHUoRz3G3ECgkFxW7o
+      # Test-only key pairs shared with ysweet below (docs/setup/service-keys.md).
+      Y_SWEET_BACKEND_PRIVATE_KEY: '-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg5lR1RDy2I1kg2mFK\nGgrGRMKa7ZqICZ03rZOxG+GyE7GhRANCAATO2YUzdEHgnBibJ66KnMohMU/YDZfg\nq7MUDzf4wKPXq1zL9RAZEYbjl2eEq7zvf83KIOJPD2DHDwcUCWvUb5iD\n-----END PRIVATE KEY-----'
+      Y_SWEET_SERVICE_PUBLIC_KEYS: '{"ysweet-1":"-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAER2bkl63sdDKAfXeM4TitYH7penjE\nj38dYqlzXefg2StnvRAU0Tg+K2uEZxeaQKOEcQYeYFPSSi5oHaD8a/9/xw==\n-----END PUBLIC KEY-----\n"}'
     healthcheck:
       interval: 5s
       retries: 60
@@ -241,33 +242,6 @@ services:
         source: ./docker/livekit.yaml
         target: /etc/livekit.yaml
         type: bind
-  livekit-egress:
-    container_name: ${COMPOSE_PROJECT_NAME:-xyne}-livekit-egress
-    depends_on:
-      fake-gcs:
-        condition: service_healthy
-        required: true
-      livekit:
-        condition: service_healthy
-        required: true
-      redis:
-        condition: service_healthy
-        required: true
-    environment:
-      - EGRESS_CONFIG_FILE=/etc/egress.yaml
-      - STORAGE_EMULATOR_HOST=http://fake-gcs:4443
-    image: mirror.gcr.io/livekit/egress:latest
-    networks:
-      default: null
-    profiles:
-      - disabled
-    restart: unless-stopped
-    volumes:
-      - bind:
-          create_host_path: true
-        source: ./docker/egress.yaml
-        target: /etc/egress.yaml
-        type: bind
   # RustFS replaces unavailable MinIO images, keeping the minio hostname, ports,
   # and credentials so existing S3 endpoint settings continue to work.
   minio:
@@ -435,55 +409,6 @@ services:
         source: ./streamgres/scripts/sql
         target: /streamgres-sql
         type: bind
-  transcription-agent:
-    build:
-      context: ./apps/backend/python-agent
-      dockerfile: Dockerfile
-    container_name: ${COMPOSE_PROJECT_NAME:-xyne}-transcription-agent
-    depends_on:
-      livekit:
-        condition: service_started
-        required: true
-      redis:
-        condition: service_started
-        required: true
-    env_file:
-      - path: ./apps/backend/.env.local
-        required: false
-    environment:
-      - LIVEKIT_URL=ws://livekit:7880
-      - LIVEKIT_API_KEY=localdevkey
-      - LIVEKIT_API_SECRET=localdevsecret
-      - BACKEND_URL=http://host.containers.internal:3001
-      - REDIS_URL=redis://redis:6379
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
-      - STORAGE_EMULATOR_HOST=http://fake-gcs:4443
-    extra_hosts:
-      - host.containers.internal:host-gateway
-    networks:
-      default: null
-    ports:
-      - ${TRANSCRIPTION_AGENT_BIND_PORT:-8001}:8080
-    profiles:
-      - disabled
-    restart: unless-stopped
-    shm_size: 512mb
-    volumes:
-      - bind:
-          create_host_path: true
-        source: ./apps/backend/python-agent/transcriptions
-        target: /app/transcriptions
-        type: bind
-      - bind:
-          create_host_path: true
-        source: ./apps/backend/python-agent
-        target: /app
-        type: bind
-      - source: transcription-agent-cache
-        target: /app/.cache/huggingface
-        type: volume
-        volume: {}
   victorialogs-errors:
     command:
       - --storageDataPath=/storage
@@ -593,10 +518,9 @@ services:
     entrypoint:
       - y-sweet
     environment:
-      # A test-only `y-sweet gen-auth` pair, as production's ysweet_auth / ysweet_server_token
-      # (deployment/docs/reference/secrets.md); y-sweet checks canvas access with the backend.
-      - Y_SWEET_AUTH=bYYp3eq0ayQHN_t41KX9uOxSkLqfeo78bbfC6N3U
-      - Y_SWEET_SERVER_TOKEN=AAAghMOh3hLgYRq6pZVKPW0HkdaDRpHUoRz3G3ECgkFxW7o
+      # Test-only key pairs; y-sweet checks canvas access with the backend.
+      - 'Y_SWEET_SERVICE_PRIVATE_KEY=-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgKuqx/GD+3j+ocdVx\nIfLf864LgWKGkl4snQSQctsMgyWhRANCAARHZuSXrex0MoB9d4zhOK1gful6eMSP\nfx1iqXNd5+DZK2e9EBTROD4ra4RnF5pAo4RxBh5gU9JKLmgdoPxr/3/H\n-----END PRIVATE KEY-----'
+      - 'Y_SWEET_BACKEND_PUBLIC_KEYS={"spaces-ysweet-1":"-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEztmFM3RB4JwYmyeuipzKITFP2A2X\n4KuzFA83+MCj16tcy/UQGRGG45dnhKu873/NyiDiTw9gxw8HFAlr1G+Ygw==\n-----END PUBLIC KEY-----\n"}'
       - Y_SWEET_BACKEND_URL=http://backend:3001
       - Y_SWEET_OTEL_ENDPOINT=${Y_SWEET_OTEL_ENDPOINT:-http://otel-collector:4318/v1/metrics}
       - Y_SWEET_OTEL_SERVICE_NAME=${Y_SWEET_OTEL_SERVICE_NAME:-y-sweet}
@@ -675,12 +599,6 @@ volumes:
   postgres_data:
     driver: local
   redis_data:
-    driver: local
-  transcription-agent-app:
-    driver: local
-  transcription-agent-cache:
-    driver: local
-  transcription-agent-test-data:
     driver: local
   victorialogs_errors_data:
     driver: local

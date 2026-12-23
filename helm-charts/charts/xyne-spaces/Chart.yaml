@@ -64,10 +64,6 @@ dependencies:
     version: 0.1.0
     repository: file://../xyne-claw-mcp-service
     condition: xyne-claw-mcp-service.enabled
-  - name: xyne-transcription-agent
-    version: 0.1.0
-    repository: file://../xyne-transcription-agent
-    condition: xyne-transcription-agent.enabled
   - name: xyne-lighton-ocr
     version: 0.1.0
     repository: file://../xyne-lighton-ocr

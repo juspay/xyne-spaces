@@ -3,6 +3,8 @@ import { prisma } from "../../db.js";
 import { createLogger } from "../../logger.js";
 import { errMsg } from "../../lib/errors.js";
 import { getFile, upsertFile } from "../agentMemoryFiles.js";
+import type { TextActor, TextSource } from "../../lib/data-plane.js";
+import { parseTextMarker } from "xyne-claw-shared/text-refs";
 import {
   ensureAgentIndexBank,
   hashContent,
@@ -273,13 +275,14 @@ async function distill(corpus: UsageCorpus, agentDescription: string | null, org
  * search what an agent is used for and not only what it claims to do.
  *
  * Retain appends, so the kind is swept first; the write waits for the index or
- * an immediate read-back would miss it.
+ * an immediate read-back would miss it. No `text`: only the sweep (a stored text
+ * claw-auth can't read).
  */
 async function writeUsageBlob(
   orgId: string,
   slug: string,
   agentId: string,
-  text: string,
+  text: string | undefined,
   now: Date,
 ): Promise<void> {
   const bankId = await ensureAgentIndexBank(orgId);
@@ -291,6 +294,7 @@ async function writeUsageBlob(
   for (const m of doomed) {
     await provider.deleteMemory(bankId, m.id).catch((e) => log.warn(`[usage-patterns] sweep failed id=${m.id}: ${errMsg(e)}`));
   }
+  if (text === undefined) return;
 
   const contentHash = hashContent(text);
   await provider.retain(
@@ -374,7 +378,7 @@ export async function synthesizeUsagePatterns(
     agentSlug,
     owner: { orgId },
     name: FILE_NAME,
-    content: text,
+    content: { curated: text },
     updatedBy: UPDATED_BY,
     loadInPrompt: false,
     sortOrder: 50,
@@ -408,7 +412,7 @@ export async function getUsagePatternFile(orgId: string, agentSlug: string): Pro
     slug: agentSlug,
     name: file.name,
     content: file.content,
-    chars: file.content.length,
+    chars: parseTextMarker(file.content) ? null : file.content.length,
     updatedBy: file.updatedBy,
     updatedAt: file.updatedAt,
     humanEdited: file.updatedBy === HUMAN,
@@ -426,13 +430,16 @@ export async function getUsagePatternFile(orgId: string, agentSlug: string): Pro
 export async function writeUsagePatternFile(
   orgId: string,
   agentSlug: string,
-  content: string,
+  content: TextSource,
+  actor: TextActor,
+  base?: number,
 ): Promise<UsagePatternFile | null> {
   const agent = await prisma.agent.findFirst({ where: { orgId, slug: agentSlug }, select: { id: true } });
   if (!agent) return null;
 
-  await upsertFile({ agentSlug, owner: { orgId }, name: FILE_NAME, content, updatedBy: HUMAN });
-  await writeUsageBlob(orgId, agentSlug, agent.id, content, new Date()).catch((e) =>
+  await upsertFile({ agentSlug, owner: { orgId }, name: FILE_NAME, content, actor, base, updatedBy: HUMAN });
+  // A sealed text isn't mirrored; the stale copy is still swept.
+  await writeUsageBlob(orgId, agentSlug, agent.id, "plain" in content ? content.plain : undefined, new Date()).catch((e) =>
     log.warn(`[usage-patterns] ${agentSlug}: index refresh after manual edit failed: ${errMsg(e)}`),
   );
 

@@ -18,6 +18,7 @@
 
 import { isChatConversation } from "./conversation-kind.js";
 import { Prisma } from "@prisma/client";
+import { rawScope } from "../acl/raw-scope.js";
 import { WALL_MS, runAnalytics, statsWindowPredicate, windowPredicate, type AnalyticsWindow } from "./metrics-core.js";
 import { MetricsBadRequestError, fetchToolStatsCoverage } from "./tool-analytics.js";
 import { normalizeError } from "../mcp/adapters/fleet-stats.js";
@@ -42,12 +43,12 @@ export function invocationsMetadataOnly(invocations: unknown): unknown {
 
 /**
  * A run as seen by anyone but its own person: same shape, text withheld. Task, result, reasoning and the
- * live tool label are nulled, tool invocations keep names and timings only, and the error becomes its
- * class. Callers decide ownership (alias-aware) and call this for everyone else.
+ * live tool label and the rating comment are nulled, tool invocations keep names and timings only, and the
+ * error becomes its class. Callers decide ownership (alias-aware) and call this for everyone else.
  */
 export function withoutRunText<T extends object>(run: T): T {
   const out: Record<string, unknown> = { ...(run as Record<string, unknown>) };
-  for (const k of ["task", "result", "reasoning", "currentToolLabel"]) if (k in out) out[k] = null;
+  for (const k of ["task", "result", "reasoning", "currentToolLabel", "ratingComment"]) if (k in out) out[k] = null;
   if (typeof out["error"] === "string") out["error"] = normalizeError(out["error"]);
   if ("toolInvocations" in out) out["toolInvocations"] = invocationsMetadataOnly(out["toolInvocations"]);
   return out as T;
@@ -210,9 +211,11 @@ export function normaliseSessionsRequest(req: MetricSessionsRequest): Normalised
   };
 }
 
-/** Tool kinds page over agent_run_tool_stats (alias t); the rest over agent_runs (alias r). */
-const sourceTable = (q: NormalisedSessionsRequest): Prisma.Sql =>
-  q.kind === "tool" ? Prisma.sql`"agent_run_tool_stats" t` : Prisma.sql`"agent_runs" r`;
+/** Tool kinds page over agent_run_tool_stats (alias t); the rest over agent_runs (alias r). The table always comes with its filter. */
+const filteredSource = (w: AnalyticsWindow, q: NormalisedSessionsRequest): Prisma.Sql =>
+  q.kind === "tool"
+    ? Prisma.sql`"agent_run_tool_stats" t WHERE ${sessionFilter(w, q)}`
+    : Prisma.sql`"agent_runs" r WHERE ${sessionFilter(w, q)}`;
 const sourceId = (q: NormalisedSessionsRequest): Prisma.Sql => (q.kind === "tool" ? Prisma.sql`t."runId"` : Prisma.sql`r.id`);
 const sourceCompletedAt = (q: NormalisedSessionsRequest): Prisma.Sql =>
   q.kind === "tool" ? Prisma.sql`t."completedAt"` : Prisma.sql`r."completedAt"`;
@@ -240,7 +243,7 @@ export function sessionFilter(w: AnalyticsWindow, q: NormalisedSessionsRequest):
       // The per-call series exists only for recent runs; the run-level column matches the rest.
       return Prisma.sql`${wp} AND (r."model" = ${q.model} OR EXISTS (
         SELECT 1 FROM "agent_run_stats" ms
-        WHERE ms."runId" = r.id AND jsonb_path_exists(ms."llmCalls", ${path}::jsonpath, ${vars})))`;
+        WHERE ms."runId" = r.id AND ${rawScope("AgentRunStats", "ms")} AND jsonb_path_exists(ms."llmCalls", ${path}::jsonpath, ${vars})))`;
     }
   }
 }
@@ -266,7 +269,7 @@ export function sessionPageSql(w: AnalyticsWindow, q: NormalisedSessionsRequest)
   if (q.kind === "tool") {
     extras.push(Prisma.sql`jsonb_build_object('c', ts."calls", 'e', ts."errors", 'rec', ts."recovered", 'd', ts."dropped",
       'dup', ts."duplicates", 'z', ts."empty", 'ci', ts."cited", 'nf', ts."notFound", 'ms', ts."totalMs") AS tool_stat`);
-    joins.push(Prisma.sql`LEFT JOIN "agent_run_tool_stats" ts ON ts."runId" = x.id AND ts."tool" = ${q.tool}`);
+    joins.push(Prisma.sql`LEFT JOIN "agent_run_tool_stats" ts ON ts."runId" = x.id AND ts."tool" = ${q.tool} AND ${rawScope("AgentRunToolStats", "ts")}`);
     if (ERROR_SHAPED.has(q.signal) || q.errorClass) {
       // Classes are stored in first-hit order, so the first match is the run's first such error.
       extras.push(Prisma.sql`err.sample AS sample`);
@@ -287,7 +290,7 @@ export function sessionPageSql(w: AnalyticsWindow, q: NormalisedSessionsRequest)
       SELECT jsonb_agg(jsonb_build_object('tool', y."tool", 'ms', y."totalMs", 'calls', y."calls", 'errored', y."errors" > 0)
                        ORDER BY y."totalMs" DESC, y."tool") AS top_tools
       FROM (SELECT "tool", "totalMs", "calls", "errors" FROM "agent_run_tool_stats"
-            WHERE "runId" = x.id ORDER BY "totalMs" DESC, "tool" LIMIT 3) y
+            WHERE "runId" = x.id AND ${rawScope("AgentRunToolStats")} ORDER BY "totalMs" DESC, "tool" LIMIT 3) y
     ) tt ON true`);
   } else {
     extras.push(Prisma.sql`m.calls AS m_calls, m.ttft_max, m.ctx_max, m.retries AS m_retries, m.error_stops AS m_error_stops`);
@@ -306,8 +309,7 @@ export function sessionPageSql(w: AnalyticsWindow, q: NormalisedSessionsRequest)
   return Prisma.sql`
     WITH page AS MATERIALIZED (
       SELECT ${sourceId(q)} AS id, ${sortExpr} AS sort_key
-      FROM ${sourceTable(q)}
-      WHERE ${sessionFilter(w, q)}
+      FROM ${filteredSource(w, q)}
         ${cursorPredicate(q)}
       ${orderBy}
       LIMIT ${q.limit + 1}
@@ -322,7 +324,7 @@ export function sessionPageSql(w: AnalyticsWindow, q: NormalisedSessionsRequest)
     FROM page p
     JOIN "agent_runs" x ON x.id = p.id
     LEFT JOIN "users" u ON u.id = x."userId"
-    ${q.kind === "model" ? Prisma.sql`LEFT JOIN "agent_run_stats" xs ON xs."runId" = x.id` : Prisma.empty}
+    ${q.kind === "model" ? Prisma.sql`LEFT JOIN "agent_run_stats" xs ON xs."runId" = x.id AND ${rawScope("AgentRunStats", "xs")}` : Prisma.empty}
     ${joins.length > 0 ? Prisma.join(joins, "\n    ") : Prisma.empty}
     ORDER BY p.sort_key DESC, p.id DESC
   `;
@@ -331,7 +333,7 @@ export function sessionPageSql(w: AnalyticsWindow, q: NormalisedSessionsRequest)
 function countSql(w: AnalyticsWindow, q: NormalisedSessionsRequest): Prisma.Sql {
   return Prisma.sql`
     SELECT count(*)::int AS n FROM (
-      SELECT 1 FROM ${sourceTable(q)} WHERE ${sessionFilter(w, q)} LIMIT ${SESSION_COUNT_CAP + 1}
+      SELECT 1 FROM ${filteredSource(w, q)} LIMIT ${SESSION_COUNT_CAP + 1}
     ) s
   `;
 }

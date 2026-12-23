@@ -48,6 +48,8 @@ import { csat } from './csat/index.js';
 import { drive } from './drive/index.js';
 import { integrations } from './integrations/index.js';
 import { test } from './test/index.js';
+import { sdk } from './sdk/index.js';
+import { sdkRetired } from './sdk/retired/index.js';
 import { auth as authArea } from './auth/index.js';
 import { authV2 } from './auth-v2/index.js';
 import { channelsDesks } from './channels-desks/index.js';
@@ -87,7 +89,6 @@ import { webhooks } from './webhooks/index.js';
 import { livekit } from './livekit/index.js';
 import { automationWebhooks } from './automation-webhooks/index.js';
 import { sam } from './sam/index.js';
-import { recordingTemplate } from './recording-template/index.js';
 import { joinRequests } from './join-requests/index.js';
 import { community } from './community/index.js';
 import { ysweet } from './ysweet/index.js';
@@ -147,6 +148,8 @@ export const api = route('', {
   drive,
   integrations,
   test,
+  sdk,
+  sdkRetired,
   auth: authArea,
   authV2,
   channelsDesks,
@@ -186,7 +189,6 @@ export const api = route('', {
   livekit,
   automationWebhooks,
   sam,
-  recordingTemplate,
   joinRequests,
   community,
   ysweet,
@@ -477,6 +479,25 @@ export const auth = defineAuth(api, {
     login: 'public',
     logout: 'public',
   },
+  sdk: {
+    authSso: {
+      approve: 'session',
+      consent: 'public',
+      status: 'session',
+      init: 'public',
+      poll: 'public',
+      refresh: 'public',
+      logout: 'public',
+    },
+    health: 'public',
+    version: 'public',
+  },
+  sdkRetired: {
+    v1Query: 'public',
+    v1Mutate: 'public',
+    v2Query: 'public',
+    v2Mutate: 'public',
+  },
   auth: {
     createOrg: 'public',
     createWorkspace: 'session',
@@ -617,12 +638,6 @@ export const auth = defineAuth(api, {
     trigger: 'public',
   },
   sam: 'sam-service',
-  // Egress's LiveKit recorder token, checked by the controller.
-  recordingTemplate: {
-    egressCallKey: 'public',
-    egressStorageKey: 'public',
-    recorderEnded: 'public',
-  },
   // Joining: the requester is found by the handler (pending-login or workspace JWT cookie), 401 without one.
   joinRequests: {
     list: 'session',
@@ -659,10 +674,10 @@ export const auth = defineAuth(api, {
     user: 'claw-service',
     groups: 'claw-service',
     passkeyVouch: 'session',
-    clawUserBinding: 'session',
+    clawUserBinding: 'claw-session',
   },
   internal: {
-    // Each controller's access check is the login: INTERNAL_S2S_KEY (s2sKey) or claw-auth's service assertion (clawService).
+    // Each controller's access check is the login: claw-auth's service assertion (clawService).
     sdlc: {
       agent: {
         repositoryContext: 'public',
@@ -670,21 +685,7 @@ export const auth = defineAuth(api, {
         hubSkill: 'public',
         registered: 'public',
       },
-      artifactVersions: {
-        currentList: 'public',
-        currentRead: 'public',
-        list: 'public',
-      },
-      vcs: {
-        pullRequests: 'public',
-      },
-      wiki: {
-        pagesList: 'public',
-        pagesWrite: 'public',
-      },
     },
-    // claw-auth's service assertion: the controllers' access check (clawService).
-    canvas: { read: 'public', update: 'public', content: 'public', write: 'public' },
     transitProxy: {
       verifyToken: 'app',
       // Checks the proxy header itself; infra lets only the proxies reach it.
@@ -692,9 +693,6 @@ export const auth = defineAuth(api, {
     },
     // The controllers' access checks: claw-auth's service assertion (clawService), or ENC_S2S_KEY for
     // the transit key routes.
-    postAsUser: 'public',
-    reactAsUser: 'public',
-    getOrCreateDm: 'public',
     twinReplyDraft: 'public',
     conversationAccess: 'public',
     autodraftCallback: 'public',
@@ -708,3 +706,21 @@ export const auth = defineAuth(api, {
     transitKeyOwnerInWorkspace: 'public',
   },
 });
+
+/**
+ * The `session` routes claw-auth may also call for a signed-in user, with its service assertion
+ * and that user's Claw session token (the backend's claw/sessionToken.ts). A route not here
+ * refuses the token.
+ */
+export const clawSessionRoutes = [
+  api.auth.me,
+  api.collections.accessible,
+  api.sdlc.listRepositoryContexts,
+  api.sdlc.channelContext,
+  api.sdlc.repositoryContext,
+  api.appManagement.create,
+  api.appManagement.permissions.list,
+  api.appManagement.permissions.set,
+  api.appManagement.install,
+  api.appManagement.uploadPicture,
+] as const;

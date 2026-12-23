@@ -14,6 +14,9 @@ import { type NotificationData } from './notificationService';
 import { presenceCleanupQueue } from '@/queues/presenceCleanupQueue';
 import type { ActivityEventPayload } from './activityTrackingService';
 import { repositories } from '@/database/repositories';
+import { getUserIdentityData, identityRequest } from '@/bypassAcl/userServices';
+import { db } from '@/database/client';
+import { runInRequestContext } from '@/database/tenant/context';
 import {
   findChannelForSocketData,
   findConversationForSocketData,
@@ -281,6 +284,16 @@ class WebSocketService {
       })
       .catch((error) => logger.error('[SDLC-RESOURCES] Subscription setup failed:', error));
 
+    // A deactivated or removed member's open sockets would otherwise keep receiving pushes: the
+    // handshake token is allowed to outlive its expiry and nothing re-checks the user.
+    void redisService
+      .subscribeToUserDisconnect(({ userIds }) => {
+        for (const userId of userIds ?? []) {
+          this.io?.in(`user:${userId}`).disconnectSockets(true);
+        }
+      })
+      .catch((error) => logger.error('[USER-DISCONNECT] Subscription setup failed:', error));
+
     logger.info('WebSocket server initialized');
   }
 
@@ -514,8 +527,8 @@ class WebSocketService {
     });
 
     // Handle ticket count room subscription
-    socket.on('subscribe_to_ticket_counts', (data: TicketCountsRoomSubscriptionData) => {
-      this.handleTicketCountsSubscription(socket, data.room);
+    socket.on('subscribe_to_ticket_counts', async (data: TicketCountsRoomSubscriptionData) => {
+      await this.handleTicketCountsSubscription(socket, data.room);
     });
 
     // Handle ticket count room unsubscription
@@ -1904,7 +1917,26 @@ class WebSocketService {
     return [...rooms];
   }
 
-  private handleTicketCountsSubscription(socket: AuthenticatedSocket, room: string): void {
+  /**
+   * Whether the socket user can see this project, board or group. A socket has no request context,
+   * so the read runs as the user and the table's own ACL decides, as for their HTTP requests.
+   */
+  private async canSeeTicketCountsEntity(scope: SocketScope, kind: 'project' | 'board' | 'group', id: string): Promise<boolean> {
+    const identity = await getUserIdentityData(scope.userId, scope.workspaceId);
+    if (!identity) return false;
+    return runInRequestContext(identityRequest(identity), async () => {
+      const select = { id: true } as const;
+      const row =
+        kind === 'project'
+          ? await db.project.findUnique({ where: { id }, select })
+          : kind === 'board'
+            ? await db.board.findUnique({ where: { id }, select })
+            : await db.userGroup.findUnique({ where: { id }, select });
+      return row !== null;
+    });
+  }
+
+  private async handleTicketCountsSubscription(socket: AuthenticatedSocket, room: string): Promise<void> {
     if (!room || typeof room !== 'string') {
       logger.warn(
         `[TICKET-COUNTS] Ignored subscribe with no room from user ${socket.userId} (socket ${socket.id})`,
@@ -1917,14 +1949,25 @@ class WebSocketService {
       logger.warn(`[TICKET-COUNTS] Rejected malformed room "${room}" from user ${socket.userId}`);
       return;
     }
-    // A user may only subscribe to their OWN per-user ticket-counts room. The
-    // project/board/group rooms remain open (workspace-scoped ids). Consequently the
+    // A user may only subscribe to their OWN per-user ticket-counts room. Consequently the
     // "view a teammate's tickets" board (?assignee=<other>) gets no live count pushes;
     // it still renders from the REST snapshot. Re-opening it needs a same-workspace
     // membership check.
     if (room.startsWith('ticket-counts:user:') && room !== `ticket-counts:user:${socket.userId}`) {
       logger.warn(`[TICKET-COUNTS] Rejected cross-user room "${room}" from user ${socket.userId}`);
       return;
+    }
+
+    // Project/board/group rooms: only for an entity the socket user can see. Its pushes carry
+    // every ticket's stage, status, assignee and creator in that entity.
+    const [, kind, entityId] = room.split(':');
+    if (kind === 'project' || kind === 'board' || kind === 'group') {
+      const scope = this.socketScope(socket);
+      const visible = scope ? await this.canSeeTicketCountsEntity(scope, kind, entityId).catch(() => false) : false;
+      if (!visible) {
+        logger.warn(`[TICKET-COUNTS] Rejected room "${room}" not visible to user ${socket.userId}`);
+        return;
+      }
     }
 
     socket.join(room);

@@ -1,4 +1,6 @@
 import { apiInstance, BASE_URL } from '../services/clients/apiClient';
+import { openClawTexts } from '../services/claw/clawRequest';
+import { withSealedClawTexts } from '../services/claw/clawDevice';
 
 /**
  * Daily Brief API (proxied by the backend to xyne-claw-auth).
@@ -96,7 +98,7 @@ export const dailyBriefApi = {
     const res = await apiInstance.get<DailyBriefConfig>('/daily-brief/config');
     return {
       enabled: Boolean(res.data?.enabled),
-      instructions: res.data?.instructions ?? '',
+      instructions: await openClawTexts(res.data?.instructions ?? ''),
       instructionsEnabled: res.data?.instructionsEnabled !== false,
       updatedAt: res.data?.updatedAt ?? null,
     };
@@ -108,7 +110,10 @@ export const dailyBriefApi = {
     instructions?: string;
     instructionsEnabled?: boolean;
   }): Promise<DailyBriefConfig> => {
-    const res = await apiInstance.put<DailyBriefConfig>('/daily-brief/config', payload);
+    const body = await withSealedClawTexts(payload, {
+      instructions: ['user-instructions', { agentSlugForInstructions: 'daily-brief' }],
+    });
+    const res = await apiInstance.put<DailyBriefConfig>('/daily-brief/config', body);
     return {
       enabled: Boolean(res.data?.enabled),
       instructions: res.data?.instructions ?? '',

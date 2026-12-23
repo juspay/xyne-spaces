@@ -126,7 +126,8 @@ func (t *transcript) write(ctx context.Context, next transcriptAnswer) (int64, e
 func (t *transcript) report(saveErr error) map[string]any {
 	report := map[string]any{"hasTranscript": t.stored != nil}
 	if t.latest.Stats != nil {
-		report["sealed"] = map[string]any{"path": t.path, "wrappedKey": t.latest.WrappedKey, "stats": json.RawMessage(t.latest.Stats)}
+		// No wrappedKey: the backend refuses ciphertext in this body and reads it from the object.
+		report["sealed"] = map[string]any{"path": t.path, "stats": json.RawMessage(t.latest.Stats)}
 	}
 	if saveErr != nil {
 		report["notStored"] = map[string]any{"reason": "write_failed"}

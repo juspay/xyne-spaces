@@ -38,9 +38,6 @@ dependencies:
 - name: xyne-claw-mcp-service
   repository: file://../xyne-claw-mcp-service
   version: 0.1.0
-- name: xyne-transcription-agent
-  repository: file://../xyne-transcription-agent
-  version: 0.1.0
 - name: xyne-lighton-ocr
   repository: file://../xyne-lighton-ocr
   version: 0.1.0
@@ -71,5 +68,5 @@ dependencies:
 - name: xyne-egress-proxy
   repository: file://../xyne-egress-proxy
   version: 0.1.0
-digest: sha256:c5f7af03c511ee98a901e929c34a63c8843dacb93bf7b82c3902bd79832f31e9
+digest: sha256:9048e404d4705dbc16daf4ad2573524b9a97cc19da364e3d02c5dc43b2bc1b7d
 generated: "2026-11-20T19:23:15.161864918Z"

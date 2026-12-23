@@ -131,6 +131,90 @@ export default [
     },
   },
   {
+    // Nothing goes around the ACL (eslint-rules/acl.mjs). Each list below turns one rule off for the
+    // files that need it, under the reason; a new file on one needs review. No comment in a file can
+    // turn a rule off. scripts/ and prisma/ are outside: operators run them, no request reaches them.
+    files: ["src/**/*.ts"],
+    ignores: ["src/**/*.test.ts", "src/**/*.testkit.ts"],
+    linterOptions: { noInlineConfig: true },
+    plugins: { acl },
+    rules: {
+      "acl/no-prisma-client": "error",
+      "acl/no-raw-sql": "error",
+      "acl/raw-sql-needs-scope": "error",
+      "acl/no-identity-header-write": "error",
+      "acl/no-service-principal": "error",
+    },
+  },
+  {
+    files: [
+      // The one client, with the database rules on.
+      "src/db.ts",
+      // Hindsight's own database (HINDSIGHT_DATABASE_URL), not claw-auth's.
+      "src/services/memoryHygieneService.ts",
+    ],
+    rules: { "acl/no-prisma-client": "off" },
+  },
+  {
+    files: [
+      // Reads ruled tables, each query with rawScope() (raw-sql-needs-scope checks it).
+      "src/repositories/agentRepository.ts",
+      "src/repositories/agentRunRepository.ts",
+      "src/repositories/experimentRepository.ts",
+      "src/proactive/sweep.ts",
+      "src/mcp/adapters/agent-introspect.ts",
+      // Runs the metrics queries the next five files build.
+      "src/lib/metrics-sql.ts",
+      // Each query carries its window's filter (lib/metrics-core.ts). raw-sql-needs-scope checks it on
+      // ruled tables.
+      "src/lib/metric-sessions.ts",
+      "src/lib/tool-analytics.ts",
+      "src/lib/llm-call-analytics.ts",
+      "src/lib/run-analytics.ts",
+      // Each query carries this file's filterSql.
+      "src/lib/llm-usage.ts",
+      // A lock, no table.
+      "src/surfaces/slack/config-tokens.ts",
+      // Hindsight's own database.
+      "src/services/memoryHygieneService.ts",
+    ],
+    rules: { "acl/no-raw-sql": "off" },
+  },
+  {
+    files: [
+      // The auth gate, and the strip of what the client sent before it.
+      "src/middleware/require-auth.ts",
+      "src/http/routes.ts",
+    ],
+    rules: { "acl/no-identity-header-write": "off" },
+  },
+  {
+    files: [
+      // Where a verified service caller becomes a principal.
+      "src/acl/identity.ts",
+      "src/lib/service-assertion.ts",
+      "src/middleware/require-auth.ts",
+      // Reads whether the run a checked token names has finished, as "run-lookup".
+      "src/lib/run-ended.ts",
+      // Workers that sweep rows across people, with the rights acl/models/* lists for "scheduler".
+      "src/lib/agent-run-queue.ts",
+      "src/agent-proactivity/card.ts",
+      "src/otel/daily-brief-metrics.ts",
+      "src/queue/fast-drift-sweeper.ts",
+      "src/queue/scheduled-jobs-worker.ts",
+      "src/services/digitalTwinDailyCron.ts",
+      "src/services/localHarnessExpiry.ts",
+      "src/services/memoryCronService.ts",
+      "src/services/usagePatternCron.ts",
+      // An app event before its sender is known: the agent's install, as "run-lookup".
+      "src/routes/webhook-acl.ts",
+      // Slack events and commands: finding the signing secret, then the agent.
+      "src/surfaces/slack/routes/commands.ts",
+      "src/surfaces/slack/routes/events.ts",
+    ],
+    rules: { "acl/no-service-principal": "off" },
+  },
+  {
     files: ["src/lib/safe-fetch.ts"],
     rules: {
       "no-restricted-globals": "off",

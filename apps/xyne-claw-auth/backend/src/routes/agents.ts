@@ -1,6 +1,7 @@
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { sealedMcpCredential } from "../lib/mcp-credential-vault.js";
-import { DataPlaneError, deviceCall, type ConnectionActor } from "../lib/data-plane.js";
+import { DataPlaneError, TEXT_AGENT, activateText, copyStoredText, deviceCall, ensureText, storeText, type ConnectionActor } from "../lib/data-plane.js";
+import { TextInput, textSource } from "./texts.js";
 import { deviceSignatureOf, storedConnectionHealth, storedConnectionTools, type StoredConnection } from "../lib/mcp-connection-relay.js";
 import { recordServerTools } from "../tool-sync.js";
 import { mayPruneCatalog } from "../lib/catalog-prune.js";
@@ -23,9 +24,11 @@ import crypto from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { agentRepository, agentShareRepository, agentRequestRepository, userRepository, userAgentConfigRepository, userProviderCredentialsRepository, agentProviderCredentialsRepository, sharedProviderCredentialRepository, skillRepository, designSystemRepository } from "../repositories/index.js";
 import { validateSubagentInput, ValidationError as SubagentValidationError } from "../lib/subagent-resolver.js";
-import { getSubagentDefinition, buildCloneApprovalFlow, isAgentInvocableBy, normalizeAgentPrivacy, parseAgentPrivacy, OPTIMIZATION_GROUPS, OPTIMIZATION_TIER_DEFAULTS, optimizationCatalog, hashSkillContent } from "xyne-claw-shared";
+import { getSubagentDefinition, buildCloneApprovalFlow, isAgentInvocableBy, normalizeAgentPrivacy, parseAgentPrivacy, OPTIMIZATION_GROUPS, OPTIMIZATION_TIER_DEFAULTS, optimizationCatalog } from "xyne-claw-shared";
 import { draftSpecFromCreateAgentParams, createAgentQueueError, createAgentNotGranted } from "../lib/agent-draft-card.js";
-import { spacesAppFetch } from "../lib/spaces-api.js";
+import { createAgentDraftRequest } from "../lib/agent-card-render.js";
+import { spacesAppFetch, spacesBot } from "../surfaces/spaces/client.js";
+import { postAgentMessage } from "../surfaces/spaces/post-message.js";
 import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { LOCAL_HARNESS_PROVIDERS } from "../lib/local-harness.js";
 import { prisma } from "../db.js";
@@ -60,9 +63,12 @@ import { refreshRoutingCard } from "../agent-proactivity/card.js";
 import { removeAgentFromIndex, syncAgentToIndexBestEffort } from "../services/agent-index/index.js";
 import { auditModelSettingsChange } from "../lib/model-settings-audit.js";
 import { validateKbGrants } from "../lib/spaces-kb.js";
+import { requestSpacesAccess } from "../surfaces/spaces/user-auth.js";
+import { CLAW_SESSION_HEADER, clawSessionToken } from "../lib/spaces-session.js";
 import { ORG_SCOPED_SLUGS } from "../lib/org-scoped-slugs.js";
 import { getAdminOrgScope, getOrgNameMap, withOrgLabel } from "../lib/admin-org-scope.js";
 import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict, HttpError, usageHeaders } from "../lib/http.js";
+import { withRetry } from "../retry.js";
 import { agentRunDetail, agentRunHealth, closeLostRuns } from "../lib/agent-run-health.js";
 import { guard, type Check } from "../acl/guard.js";
 import { currentPrincipal, isPersonInOrg, isSelf, principalOf } from "../acl/principal.js";
@@ -77,6 +83,7 @@ import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
 import { findAgentInstall, findAgentInstalls, getSpacesAuthForAgent, recordAgentInstall, SpacesAgentError } from "../lib/spaces-agent-client.js";
 import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
+import { hiddenToolSources } from "./tools.js";
 const log = createLogger("agents");
 
 const router = Router();
@@ -431,7 +438,7 @@ router.get("/optimizations", guard({ who: ["user"] }), (_req: Request, res: Resp
 router.get("/", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   // The caller-passed userId is honoured as a "scope" hint (lets a frontend
   // ask "what would user X see"), but the ADMIN bypass is determined from
-  // the AUTHENTICATED user — requireAuth has already verified their cookie
+  // the AUTHENTICATED user — requireAuth has already verified their session
   // and pinned the verified userId at req.headers["x-user-id"]. We never
   // trust the query string for that decision.
   const scopeUserId = (req.query["userId"] as string | undefined)?.trim() || undefined;
@@ -561,14 +568,7 @@ router.post("/draft-requests", guard({ who: ["user"], check: member }), asyncHan
   // decides, and unmatched tools are dropped when the agent is created.
   const unmatchedCapabilities = await createAgentNotGranted(params, orgId, requesterId);
 
-  const proposedContent = JSON.stringify(spec);
-  const outcome = await agentRequestRepository.supersedeAndCreateAgentCreate({
-    agentSlug: spec.slug,
-    requesterId,
-    orgId,
-    proposedContent,
-    proposedContentHash: hashSkillContent(proposedContent),
-  });
+  const outcome = await createAgentDraftRequest(spec, requesterId, orgId);
 
   log.info(`[agents/draft-requests] queued agent_create slug=${spec.slug} request=${outcome.request.id} requester=${requesterId} org=${orgId}`);
   res.status(201);
@@ -673,11 +673,13 @@ router.get("/:slug", guard({ who: ["user"], params: { slug: see } }), asyncHandl
 }));
 
 router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
-  const { slug, name, description, systemPrompt, scope, ownerUserId, color, modelId, config, skills, knowledgeBase, kbScope } = req.body as {
+  const { id: sealedRowId, slug, name, description, systemPrompt, scope, ownerUserId, color, modelId, config, skills, knowledgeBase, kbScope } = req.body as {
+    /** A sealed prompt's row id (texts/intake with create): the agent is made with it. */
+    id?: unknown;
     slug?: string;
     name?: string;
     description?: string;
-    systemPrompt?: string;
+    systemPrompt?: unknown; // TextInput
     scope?: string;
     ownerUserId?: string;
     color?: string;
@@ -698,9 +700,15 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
     throw badRequest("name is required");
   }
 
-  if (!systemPrompt || typeof systemPrompt !== "string" || systemPrompt.trim().length === 0) {
+  const promptInput = TextInput.safeParse(typeof systemPrompt === "string" ? systemPrompt.trim() : systemPrompt);
+  if (!promptInput.success || promptInput.data === "") {
     throw badRequest("systemPrompt is required");
   }
+  // A sealed prompt was sealed to the row id the intake named; a string needs none.
+  if (typeof promptInput.data !== "string" && (typeof sealedRowId !== "string" || !/^c[0-9a-f]{24}$/.test(sealedRowId))) {
+    throw badRequest("id (the intake's rowId) is required with a sealed systemPrompt");
+  }
+  const promptSource = textSource(req, promptInput.data);
 
   const configCheck = validateAgentModelConfig(config);
   if (!configCheck.ok) {
@@ -753,10 +761,12 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
   }
 
   const data: Prisma.AgentCreateInput = {
+    ...(typeof promptInput.data !== "string" ? { id: sealedRowId as string } : {}),
     slug: slug.trim(),
     name: name.trim(),
     description: description?.trim() ?? "",
-    systemPrompt: systemPrompt.trim(),
+    // Filled with the marker once the data plane holds the text (below).
+    systemPrompt: "",
     scope: effectiveScope,
     color: color ?? "#6366f1",
     modelId: modelId ?? "",
@@ -774,6 +784,16 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
       throw conflict(`Handle "${data.slug}" is already taken.`, "SLUG_TAKEN");
     }
+    throw e;
+  }
+
+  // The prompt is the agent's first text: version 1 at the data plane. A failed put leaves no agent.
+  try {
+    const put = await storeText({ orgId: createOrgId, userId: requesterId ?? TEXT_AGENT }, "agent-prompt", { orgId: createOrgId, agentId: agent.id }, promptSource.source);
+    await agentRepository.createAndActivatePromptVersion({ agentId: agent.id, put, createdByUserId: requesterId ?? null });
+    agent = { ...agent, systemPrompt: put.marker };
+  } catch (e) {
+    await prisma.agent.delete({ where: { id: agent.id } }).catch(() => {});
     throw e;
   }
 
@@ -798,7 +818,7 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
     knowledgeBase.length > 0 &&
     requesterId
   ) {
-    const { accepted, rejected } = await validateKbGrants(requesterId, knowledgeBase, { cookie: req.headers.cookie }, requestWorkspaceHint(req));
+    const { accepted, rejected } = await validateKbGrants(requesterId, knowledgeBase, requestSpacesAccess(req), requestWorkspaceHint(req));
     rejectedKb = rejected;
     if (accepted.length > 0) {
       await agentRepository.replaceCollections(agent.id, accepted);
@@ -946,8 +966,8 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
       slug?: string;
       name?: string;
       description?: string;
-      systemPrompt?: string;
-      promptNote?: string; // optional changelog note for the new prompt version
+      systemPrompt?: unknown; // TextInput: a browser's sealed box, or a service's or mobile's string
+      promptNote?: unknown; // TextInput: optional changelog note for the new prompt version
       enabled?: boolean;
       color?: string;
       modelId?: string;
@@ -1073,7 +1093,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     //     UI sends `knowledgeBase[]` (mirrors skills' replace semantics).
     let rejectedKb: Array<{ collectionId: string; fileId: string | null; reason: string }> = [];
     if (effectiveKbScope === "COLLECTIONS" && knowledgeBase !== undefined && Array.isArray(knowledgeBase) && requesterId) {
-      const { accepted, rejected } = await validateKbGrants(requesterId, knowledgeBase, { cookie: req.headers.cookie }, requestWorkspaceHint(req));
+      const { accepted, rejected } = await validateKbGrants(requesterId, knowledgeBase, requestSpacesAccess(req), requestWorkspaceHint(req));
       rejectedKb = rejected;
       await agentRepository.replaceCollections(existing.id, accepted);
     }
@@ -1082,13 +1102,27 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     // immutable version and makes it active (sets agent.systemPrompt +
     // active pointers). Done before the generic update so the row the update
     // returns reflects the new prompt.
-    if (systemPrompt !== undefined && systemPrompt.trim() !== existing.systemPrompt) {
-      await agentRepository.createAndActivatePromptVersion({
-        agentId: existing.id,
-        systemPrompt: systemPrompt.trim(),
-        note: typeof promptNote === "string" ? (promptNote.trim() || null) : null,
-        createdByUserId: requesterId ?? null,
-      });
+    // The text goes to the data plane (a legacy prompt is imported first); the version number is the plane's.
+    let promptChanged = false;
+    const promptInput = systemPrompt === undefined ? undefined : TextInput.safeParse(typeof systemPrompt === "string" ? systemPrompt.trim() : systemPrompt);
+    if (promptInput && (!promptInput.success || promptInput.data === "")) {
+      res.status(400).json({ success: false, error: "systemPrompt must be text or a sealed text" });
+      return;
+    }
+    // A legacy client resends an unchanged legacy prompt with every save: no new version for it.
+    if (promptInput?.success && promptInput.data !== existing.systemPrompt) {
+      const actor = { orgId: existing.orgId, userId: requesterId ?? TEXT_AGENT };
+      const { source, base } = textSource(req, promptInput.data);
+      // The note's source is checked before the put: a refused note leaves the prompt as it was.
+      const noteInput = promptNote === undefined || promptNote === "" ? undefined : TextInput.safeParse(promptNote);
+      const noteSource = noteInput?.success ? textSource(req, noteInput.data).source : undefined;
+      const put = await storeText(actor, "agent-prompt", { orgId: existing.orgId, agentId: existing.id }, source, { base });
+      promptChanged = put.changed;
+      if (put.changed) {
+        const note = noteSource ? (await storeText(actor, "prompt-note", { orgId: existing.orgId, agentId: existing.id, version: put.version }, noteSource)).marker : null;
+        // The version is already active at the data plane: its row is written again on a lost connection.
+        await withRetry(() => agentRepository.createAndActivatePromptVersion({ agentId: existing.id, put, note, createdByUserId: requesterId ?? null }), "prompt version row");
+      }
     }
 
     const agent = await agentRepository.update(req.params.slug, existing.orgId, data);
@@ -1131,7 +1165,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     if (modelId !== undefined && modelId !== existing.modelId) changedFields.push("model");
     if (enabled !== undefined && enabled !== existing.enabled) changedFields.push("enabled");
     if (delegationTier !== undefined && delegationTier !== existing.delegationTier) changedFields.push("delegationTier");
-    if (systemPrompt !== undefined && systemPrompt.trim() !== existing.systemPrompt) changedFields.push("prompt");
+    if (promptChanged) changedFields.push("prompt");
     const beforePrivacy = parseAgentPrivacy(existing.config as Record<string, unknown> | null);
     const afterPrivacy = parseAgentPrivacy(normalizedConfig ?? null);
     const privacyChanged =
@@ -1191,10 +1225,17 @@ router.post(
       logAgentScopedMiss(req, "agents/activate-prompt-version", req.params.slug);
       throw notFound("Agent not found");
     }
-    const activated = await agentRepository.activatePromptVersion(agent.id, version);
-    if (!activated) {
+    // The data plane activates the version on the person's device signature (op text-activate).
+    const deviceSignature = (req.body as { deviceSignature?: unknown } | undefined)?.deviceSignature;
+    if (typeof deviceSignature !== "string" || !deviceSignature) throw badRequest("deviceSignature is required", "device-signature-required");
+    const text = await ensureText("agent-prompt", { orgId: agent.orgId, agentId: agent.id });
+    if (!text) throw notFound("This agent has no prompt");
+    // Checked before the data plane activates it: a version with no row changes nothing.
+    if (!(await agentRepository.listPromptVersions(agent.id)).some((v) => v.version === version)) {
       throw notFound(`Version ${version} not found for this agent`);
     }
+    await activateText({ orgId: agent.orgId, userId: getRequesterId(req)! }, { id: text.id, version, deviceSignature });
+    await withRetry(() => agentRepository.activatePromptVersion(agent.id, version), "prompt version pointer");
     const updated = await agentRepository.findBySlugWithRelations(req.params.slug, getOrgId(req));
     ok(res, sanitizeAgent(updated as unknown as Record<string, unknown>));
   }),
@@ -1236,13 +1277,7 @@ async function postDelegationDmWithCalleeIdentity(args: {
     workspaceId,
   }, bot)) as { channelId: string };
 
-  await spacesAppFetch("/chat/postMessage", {
-    channelId: dm.channelId,
-    markdownText: text,
-    userId: botAuth.botUserId,
-    workspaceId,
-    metadata: { contentFormat: "markdown" },
-  }, bot);
+  await postAgentMessage(bot, { channelId: dm.channelId, markdownText: text, metadata: { contentFormat: "markdown" } });
 }
 
 async function notifyOwnerOfDelegationRequestInSpaces(args: {
@@ -1480,6 +1515,7 @@ router.post(
           },
         },
         create: {
+          orgId: caller.orgId,
           callerAgentId: caller.id,
           calleeAgentId: callee.id,
           identityMode: mode,
@@ -2064,11 +2100,11 @@ async function notifyOwnerOfCloneRequestInSpaces(args: {
       spacesBaseUrl: CONFIG.spacesAppUrl,
     });
 
-    await spacesAppFetch("/chat/postMessage", {
+    await spacesBot("chat/postMessage", { body: {
       channelId: dm.channelId,
       flow,
       userId: botAuth.botUserId,
-    }, bot);
+    } }, bot);
 
     log.info(`[agents/clone] sent clone-approval DM to owner ${agent.ownerUserId} for agent ${agent.slug}`);
   } catch (err) {
@@ -2692,7 +2728,7 @@ router.post("/:slug/tools", guard({ who: ["user"], params: { slug: edit } }), re
     }
 
     const tool = await agentRepository.findToolById(toolId);
-    if (!tool) {
+    if (!tool || (await hiddenToolSources(agent.orgId)).has(tool.source)) {
       res.status(404).json({ success: false, error: "Tool not found" });
       return;
     }
@@ -2730,136 +2766,10 @@ router.delete("/:slug/tools/:toolId", guard({ who: ["user"], params: { slug: edi
 
 // ── POST /:slug/register-app (manual) ────────────────────────────────
 
-function getCookieValue(req: Request, name: string): string | undefined {
-  const cookie = req.headers["cookie"] ?? "";
-  const match = cookie.match(new RegExp(`(?:^|;\\s*)${name}=([^;]*)`));
-  return match?.[1] ? decodeURIComponent(match[1]) : undefined;
-}
-
-/** Claims we care about from a Spaces authV2 workspace JWT. Payload only —
- *  this is never a trust decision, Spaces verifies the signature. We read it
- *  solely to keep the token, the workspace and the session pointing at the
- *  same identity before forwarding them. */
-interface WorkspaceTokenClaims {
-  sub?: string;
-  workspaceId?: string;
-}
-
-function decodeWorkspaceToken(token: string): WorkspaceTokenClaims | null {
-  const parts = token.split(".");
-  if (parts.length !== 3 || !parts[1]) return null;
-  try {
-    const json = Buffer.from(parts[1], "base64url").toString("utf8");
-    const claims = JSON.parse(json) as WorkspaceTokenClaims;
-    return typeof claims === "object" && claims !== null ? claims : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Every `xyne_ws_<workspaceId>_token` cookie on the request. */
-function workspaceTokenCookies(req: Request): Array<{ workspaceId: string; token: string }> {
-  const cookie = req.headers["cookie"] ?? "";
-  const out: Array<{ workspaceId: string; token: string }> = [];
-  for (const match of cookie.matchAll(/(?:^|;\s*)xyne_ws_([^=;]+)_token=([^;]*)/g)) {
-    const workspaceId = match[1];
-    const raw = match[2];
-    if (!workspaceId || !raw) continue;
-    out.push({ workspaceId, token: decodeURIComponent(raw) });
-  }
-  return out;
-}
-
-/**
- * The Spaces credentials to forward, resolved as ONE consistent triple.
- *
- * Why this is not three independent lookups: a browser holds a SEPARATE
- * `xyne_ws_<id>_token` per workspace but only ONE `user_session_id`. When the
- * same human has two Spaces user rows (observed live: one email owning both
- * `cmgjk5fcz…` and `cmqsf2vlq…`, in different orgs), picking the bearer by
- * `xyne_last_workspace` while taking the session from its own cookie forwards a
- * token for user A alongside a session for user B. Spaces then resolves an
- * inconsistent principal and `req.user.workspaceId` comes back unusable —
- * surfacing downstream as a misleading `ORG_REQUIRED`, with every workspace row
- * involved perfectly healthy.
- *
- * So: the workspace is taken FROM the chosen token's own claims (falling back
- * to the cookie name that carried it), never from an independent cookie read,
- * and a token whose `sub` disagrees with the other workspace tokens is logged
- * rather than silently forwarded.
- */
-function resolveSpacesUserAuth(req: Request): {
-  token?: string | undefined;
-  workspaceId?: string | undefined;
-  sub?: string | undefined;
-} {
-  const explicitWorkspace = typeof req.headers["x-workspace-id"] === "string" && req.headers["x-workspace-id"]
-    ? (req.headers["x-workspace-id"] as string)
-    : undefined;
-
-  // An explicitly supplied token wins — the caller has already decided.
-  const bodyToken = (req.body as { userToken?: string } | undefined)?.userToken;
-  const authHeader = req.headers["authorization"];
-  const explicitToken = bodyToken
-    ?? (authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : undefined);
-  if (explicitToken) {
-    const claims = decodeWorkspaceToken(explicitToken);
-    return {
-      token: explicitToken,
-      ...(explicitWorkspace ?? claims?.workspaceId ? { workspaceId: explicitWorkspace ?? claims?.workspaceId } : {}),
-      ...(claims?.sub ? { sub: claims.sub } : {}),
-    };
-  }
-
-  const wsTokens = workspaceTokenCookies(req);
-  if (wsTokens.length > 0) {
-    const preferred = explicitWorkspace ?? getCookieValue(req, "xyne_last_workspace");
-    const chosen = wsTokens.find((t) => t.workspaceId === preferred) ?? wsTokens[0]!;
-    const claims = decodeWorkspaceToken(chosen.token);
-
-    // Two workspace tokens for two DIFFERENT users is the ambiguity above. We
-    // cannot tell from here which one `user_session_id` belongs to, so forward
-    // the chosen one but make the situation visible instead of mysterious.
-    const subs = new Set(
-      wsTokens.map((t) => decodeWorkspaceToken(t.token)?.sub).filter((v): v is string => Boolean(v)),
-    );
-    if (subs.size > 1) {
-      log.warn(
-        `[agents] multiple Spaces identities on one request — forwarding sub=${claims?.sub ?? "unknown"} ` +
-        `for workspace=${claims?.workspaceId ?? chosen.workspaceId}; all subs=[${[...subs].join(", ")}]. ` +
-        `If Spaces rejects this (e.g. ORG_REQUIRED), the session cookie likely belongs to a different one.`,
-      );
-    }
-
-    // Workspace comes from the token we are actually sending, so the pair can
-    // never disagree — the cookie name is only a fallback for a malformed JWT.
-    return {
-      token: chosen.token,
-      workspaceId: claims?.workspaceId ?? chosen.workspaceId,
-      ...(claims?.sub ? { sub: claims.sub } : {}),
-    };
-  }
-
-  // Fall back to legacy google_access_token — but ONLY if it looks like a JWT.
-  // During the authV2 pending-auth window this cookie holds a JSON blob, which
-  // is not a valid bearer token.
-  const legacy = getCookieValue(req, "google_access_token");
-  if (legacy && legacy.split(".").length === 3) {
-    const claims = decodeWorkspaceToken(legacy);
-    return {
-      token: legacy,
-      ...(explicitWorkspace ?? claims?.workspaceId ? { workspaceId: explicitWorkspace ?? claims?.workspaceId } : {}),
-      ...(claims?.sub ? { sub: claims.sub } : {}),
-    };
-  }
-
-  return { ...(explicitWorkspace ? { workspaceId: explicitWorkspace } : {}) };
-}
-
 function extractWorkspaceId(req: Request): string | undefined {
-  // Derived from the SAME resolution as the bearer token, so the two can never
-  // point at different workspaces. See resolveSpacesUserAuth.
-  return resolveSpacesUserAuth(req).workspaceId ?? getCookieValue(req, "xyne_last_workspace");
+  // The workspace requireAuth verified for this request, else the one the caller names.
+  const header = req.headers["x-workspace-id"];
+  return requestWorkspaceHint(req) ?? (typeof header === "string" && header.trim() ? header.trim() : undefined);
 }
 
 // ── Add the agent to a Spaces workspace (one step) ───────────────────
@@ -2895,12 +2805,19 @@ const CLAW_AGENT_SCOPES = [
 
 const SPACES_APP_MANAGEMENT_PATH = "/api/app-management";
 
-/** Spaces call as the signed-in person (their Spaces session cookie), with the workspace hint. */
-function spacesSessionHeaders(req: Request<{ slug: string }>): Record<string, string> | null {
-  const cookie = req.headers.cookie;
-  if (!cookie) return null;
+/** Headers for one Spaces call (`method` + `path`) as the signed-in person. */
+type SpacesSession = (method: string, path: string) => Record<string, string>;
+
+/**
+ * Spaces calls as the signed-in person, with the workspace hint: their Claw session token and a
+ * service assertion for each call. Null when the request carries no token.
+ */
+function spacesSessionHeaders(req: Request<{ slug: string }>): SpacesSession | null {
   const workspaceId = extractWorkspaceId(req);
-  return { Cookie: cookie, ...(workspaceId ? { "x-workspace-id": workspaceId } : {}) };
+  const ws: Record<string, string> = workspaceId ? { "x-workspace-id": workspaceId } : {};
+  const clawSession = clawSessionToken(req);
+  if (!clawSession) return null;
+  return (method, path) => ({ [CLAW_SESSION_HEADER]: clawSession, ...serviceAuthHeaders("xyne-spaces", method, path), ...ws });
 }
 
 async function spacesErrorText(r: globalThis.Response): Promise<string> {
@@ -2926,10 +2843,10 @@ function installedBotUserId(jwtToken: string | undefined): string | null {
 }
 
 /** One app-management call as the signed-in person; throws SpacesAgentError with Spaces' answer. */
-async function appManagementCall<T>(session: Record<string, string>, method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+async function appManagementCall<T>(session: SpacesSession, method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
   const r = await internalFetch(`${CONFIG.spacesInternalUrl}${SPACES_APP_MANAGEMENT_PATH}${path}`, {
     method,
-    headers: { ...session, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
+    headers: { ...session(method, `${SPACES_APP_MANAGEMENT_PATH}${path}`), ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     signal: AbortSignal.timeout(15_000),
   });
@@ -3037,9 +2954,10 @@ router.post(
 
       const form = new FormData();
       form.append("picture", new Blob([new Uint8Array(file.buffer)], { type: file.mimetype }), file.originalname);
-      const uploadRes = await internalFetch(`${CONFIG.spacesInternalUrl}${SPACES_APP_MANAGEMENT_PATH}/upload-picture/${encodeURIComponent(install.appId)}`, {
+      const uploadPath = `${SPACES_APP_MANAGEMENT_PATH}/upload-picture/${encodeURIComponent(install.appId)}`;
+      const uploadRes = await internalFetch(`${CONFIG.spacesInternalUrl}${uploadPath}`, {
         method: "POST",
-        headers: session,
+        headers: session("POST", uploadPath),
         body: form,
         signal: AbortSignal.timeout(30_000),
       });
@@ -3796,7 +3714,8 @@ router.post("/:slug/fork-subagent", guard({ who: ["user"], params: { slug: edit 
           name: validated.name,
           description: validated.description,
           progressLabels: validated.progressLabels,
-          systemPrompt: validated.systemPrompt,
+          // The source's text, copied at the data plane below.
+          systemPrompt: "",
           paramName: validated.paramName,
           paramDescription: validated.paramDescription,
           tools: validated.tools as Prisma.InputJsonValue,
@@ -3832,6 +3751,14 @@ router.post("/:slug/fork-subagent", guard({ who: ["user"], params: { slug: edit 
       }
       return { created: createdRow, updatedAgent: nextAgent };
     });
+    const toRow = { orgId, subagentId: created.id };
+    const promptPut = customSource
+      ? await copyStoredText("subagent-prompt", { orgId, subagentId: customSource.id }, toRow, "fork")
+      : await storeText({ orgId, userId: requesterId ?? TEXT_AGENT }, "subagent-prompt", toRow, { plain: source.systemPrompt, reason: "fork" });
+    if (promptPut) {
+      await prisma.subagentDefinition.update({ where: { id: created.id }, data: { systemPrompt: promptPut.marker } });
+      created.systemPrompt = promptPut.marker;
+    }
 
     await writeAuditLog({
       ...(requesterId ? { actorUserId: requesterId } : {}),

@@ -27,6 +27,9 @@
  */
 
 import { Router, type Request, type Response } from "express";
+import { errorMiddleware, pausedFor, refusalStatus } from "../lib/http.js";
+import { getOrgId } from "../middleware/agent-acl.js";
+import { TextInput, textSource } from "./texts.js";
 import type { DigitalTwinPipelineEvent, Prisma } from "@prisma/client";
 import { errMsg } from "../lib/errors.js";
 import { DIGITAL_TWIN_BANK_ID, getMemoryProvider } from "xyne-claw-shared";
@@ -175,6 +178,7 @@ function guarded(failMsg: string, fn: TwinHandler) {
     try {
       await handler(req, res);
     } catch (err) {
+      if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
       logger.error(failMsg, { err: errMsg(err) });
       res.status(500).json({ success: false, error: "Internal error" });
     }
@@ -321,7 +325,9 @@ digitalTwinRouter.get("/estimate", requireUserAuth, guard({ who: ["user"] }), gu
 
 // ── 3. Enable ──────────────────────────────────────────────────────────────
 
-digitalTwinRouter.post("/enable", requireUserAuth, guard({ who: ["user"] }), guarded("[digital-twin] /enable failed", async (req, res, userId) => {
+// Enabling without a backfill still seeds the default files.
+const asksBackfill = (req: Request): boolean => (req.body as { backfill?: unknown } | undefined)?.backfill != null;
+digitalTwinRouter.post("/enable", requireUserAuth, guard({ who: ["user"] }), pausedFor("memory-curation-paused", asksBackfill), guarded("[digital-twin] /enable failed", async (req, res, userId) => {
   const body = (req.body ?? {}) as { backfill?: { from?: string; to?: string } | null };
   const now = new Date();
   let backfillState: StrictBackfillState | null = null;
@@ -407,7 +413,7 @@ digitalTwinRouter.post("/backfill/pause", requireUserAuth, guard({ who: ["user"]
   res.json({ success: true, data: { paused: pausedSources > 0, pausedSources, cancelledJobs } });
 }));
 
-digitalTwinRouter.post("/backfill/resume", requireUserAuth, guard({ who: ["user"] }), guarded("[digital-twin] /backfill/resume failed", async (req, res, userId) => {
+digitalTwinRouter.post("/backfill/resume", requireUserAuth, guard({ who: ["user"] }), pausedFor("memory-curation-paused"), guarded("[digital-twin] /backfill/resume failed", async (req, res, userId) => {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { digitalTwinEnabled: true, digitalTwinBackfillState: true },
@@ -467,17 +473,21 @@ digitalTwinRouter.put("/memory-files/:name", requireUserAuth, guard({ who: ["use
     res.status(400).json({ success: false, error: "Invalid file name" });
     return;
   }
-  const body = (req.body ?? {}) as { content?: unknown };
-  if (typeof body.content !== "string") {
-    res.status(400).json({ success: false, error: "content (string) is required" });
+  const content = TextInput.safeParse((req.body ?? {}).content);
+  if (!content.success) {
+    res.status(400).json({ success: false, error: "content (a string or a sealed text) is required" });
     return;
   }
-  const overCap = body.content.length > MAX_FILE_CHARS;
+  const overCap = typeof content.data === "string" && content.data.length > MAX_FILE_CHARS;
+  const { source, base } = textSource(req, content.data);
+  const orgId = getOrgId(req);
   const file = await upsertFile({
     agentSlug: TWIN_AGENT_SLUG,
     owner: userId,
     name,
-    content: body.content,
+    content: source,
+    ...(orgId ? { actor: { orgId, userId } } : {}),
+    base,
     updatedBy: "user",
   });
   res.json({ success: true, data: { file, truncated: overCap, maxChars: MAX_FILE_CHARS } });
@@ -515,7 +525,7 @@ digitalTwinRouter.delete("/memory-files/:name", requireUserAuth, guard({ who: ["
 // Rebuild the persona files from approved memories (soul synthesizer, Phase 4).
 // N LLM calls (~30-60s) → runs in the background, returns 202. The client
 // re-fetches /memory-files after a short delay to see the result.
-digitalTwinRouter.post("/synthesize", requireUserAuth, guard({ who: ["user"] }), withUser(async (req, res, userId) => {
+digitalTwinRouter.post("/synthesize", requireUserAuth, guard({ who: ["user"] }), pausedFor("memory-curation-paused"), withUser(async (req, res, userId) => {
   if (inFlightSynth.has(userId)) {
     res.status(202).json({ success: true, data: { status: "already-running" } });
     return;
@@ -1116,7 +1126,7 @@ digitalTwinRouter.patch("/settings", requireUserAuth, guard({ who: ["user"] }), 
 
 // ── 9. .md upload (manual seed memories) ───────────────────────────────────
 
-digitalTwinRouter.post("/upload-md", requireUserAuth, guard({ who: ["user"] }), guarded("[digital-twin] /upload-md failed", async (req, res, userId) => {
+digitalTwinRouter.post("/upload-md", requireUserAuth, guard({ who: ["user"] }), pausedFor("memory-curation-paused"), guarded("[digital-twin] /upload-md failed", async (req, res, userId) => {
   const body = (req.body ?? {}) as { filename?: string; content?: string };
   const filename = (body.filename ?? "").trim();
   const content = (body.content ?? "").trim();
@@ -1234,7 +1244,7 @@ digitalTwinRouter.get("/pipeline/events", requireUserAuth, guard({ who: ["user"]
 // an "ok" run already created candidates, so re-running it would duplicate them.
 // Fetch + LLM distill takes minutes, so this returns 202 and the work continues
 // in the background, writing its own events that the feed picks up.
-digitalTwinRouter.post("/pipeline/events/:id/retry", requireUserAuth, guard({ who: ["user"], params: { id: twin.pipelineEvent } }), guarded("[digital-twin] POST /pipeline/events/:id/retry failed", async (req, res, userId) => {
+digitalTwinRouter.post("/pipeline/events/:id/retry", requireUserAuth, guard({ who: ["user"], params: { id: twin.pipelineEvent } }), pausedFor("memory-curation-paused"), guarded("[digital-twin] POST /pipeline/events/:id/retry failed", async (req, res, userId) => {
   const eventId = String(req.params["id"] ?? "");
   const event = await prisma.digitalTwinPipelineEvent.findFirst({
     where: { id: eventId, userId },

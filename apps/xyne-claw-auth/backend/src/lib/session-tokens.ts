@@ -17,6 +17,8 @@ export interface SessionTokenPayload {
   /** The Spaces workspace the run started in (start-run.ts): its workspace-scoped access is this
    *  one's, never the person's current one. A run without it gets none. */
   ws?: string;
+  /** The org the run started in: the run has no org once its person or agent is in another. */
+  org?: string;
   /** An agent this run called: a write it queues is approved as that agent, not the caller. */
   callee?: true;
   /** The conversation the run's session is kept under (a branch's or an /eval arm's own, else the
@@ -50,7 +52,7 @@ function encodeToken(payload: SessionTokenPayload): string {
 }
 
 export function mintSessionToken(
-  args: { sessionId: string; userId: string; agentSlug?: string; spacesAppId?: string; workspaceId?: string; sessionConversationId?: string | undefined; callee?: boolean; runIssuedAt?: number | undefined; ttlSeconds: number },
+  args: { sessionId: string; userId: string; agentSlug?: string; spacesAppId?: string; workspaceId?: string; orgId?: string; sessionConversationId?: string | undefined; callee?: boolean; runIssuedAt?: number | undefined; ttlSeconds: number },
 ): string {
   const now = Math.floor(Date.now() / 1000);
   const payload: SessionTokenPayload = {
@@ -60,6 +62,7 @@ export function mintSessionToken(
     ...(args.agentSlug ? { aslug: args.agentSlug } : {}),
     ...(args.spacesAppId ? { appid: args.spacesAppId } : {}),
     ...(args.workspaceId ? { ws: args.workspaceId } : {}),
+    ...(args.orgId ? { org: args.orgId } : {}),
     ...(args.callee ? { callee: true as const } : {}),
     ...(args.sessionConversationId ? { conv: args.sessionConversationId } : {}),
     iat: now,

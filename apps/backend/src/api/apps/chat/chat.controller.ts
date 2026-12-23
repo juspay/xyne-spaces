@@ -30,7 +30,6 @@ export const postMessage = controller(
       textFacts: derived?.fields.text,
       attachmentFacts: derived?.fields.attachments,
       flowFacts: derived?.fields.flow,
-      isPostAsUser: false,
     });
   },
 );

@@ -1,21 +1,23 @@
 // @xyne/spec: what comes into the backend and what of it is unreadable. Definitions only: no logic
 // that reads a value, no I/O. Imports nothing from the workspace (zod only). See README.md.
 //
-// contract/: the definitions. API routes (api/), internal service routes (internal-api/), events
-// (events/), Zero mutators (mutators.ts), compose template declarations (composeTemplates.ts), replies from outside
-// services (gateway-answers.ts), and only the enums and types those definitions use (enums.ts,
-// types.ts). This is where routes, mutators and compose templates are added and changed.
+// contract/: the definitions. API routes (api/), internal service routes (internal-api/), the SDK
+// API's own routes (sdk-api/), events (events/), Zero mutators (mutators.ts), compose template
+// declarations (composeTemplates.ts), replies from outside services (gateway-answers.ts), and only
+// the enums and types those definitions use (enums.ts, types.ts). This is where routes, mutators and
+// compose templates are added and changed.
 export * from './contract/composeTemplates.js';
 export * from './contract/indexingTemplates.js';
 export { canvasBlobSchema, canvasStoredContentSchema, isMutatorName, mutatorContracts, upsertManyFormEntityValuesBase } from './contract/mutators.js';
 export { GATEWAY_ANSWERS } from './contract/gateway-answers.js';
 export type { GatewayAnswerName } from './contract/gateway-answers.js';
 export type { MutatorName } from './contract/mutators.js';
-export { api, auth, routeNames } from './contract/api/index.js';
+export { api, auth, clawSessionRoutes, routeNames } from './contract/api/index.js';
 export { mobilePushJob, notificationReceivedSocketEvent, orgMemberNotificationEvent } from './contract/events/index.js';
 export { internalApi, internalAuth, internalRouteNames } from './contract/internal-api/index.js';
+export { sdkApi, sdkApiAuth, sdkRouteNames } from './contract/sdk-api/index.js';
 export type { AccessibleNode } from './contract/api/collections/index.js';
-export { appsContentFormatSchema, appsFlowInputSchema, appsChatPostMessageFields, refineAppsChatPostMessage, appsChatPostMessageBodySchema, appsChatPostEphemeralBodySchema, appsChatPostEphemeralResponseSchema, appsChatUpdateMessageBodySchema, appsChatActionResponseSchema, appsChatDeleteMessageBodySchema, appsChatAgentProgressBodySchema, appsChatAgentProgressResponseSchema } from './contract/api/apps/chat/index.js';
+export { appsContentFormatSchema, appsFlowInputSchema, appsChatPostMessageBodySchema, appsChatPostEphemeralBodySchema, appsChatPostEphemeralResponseSchema, appsChatUpdateMessageBodySchema, appsChatActionResponseSchema, appsChatDeleteMessageBodySchema, appsChatAgentProgressBodySchema, appsChatAgentProgressResponseSchema } from './contract/api/apps/chat/index.js';
 export { memorySearchBodySchema, memoryUpdateBodySchema, memoryReplaceSessionBodySchema, memoryDeleteSessionsBodySchema } from './contract/api/memory/index.js';
 export { appsSlackChatDeleteBodySchema, appsSlackChatDeleteResponseSchema, appsSlackChatPostMessageBodySchema, appsSlackChatPostEphemeralBodySchema, appsSlackChatUpdateBodySchema } from './contract/api/apps/slack/index.js';
 export { conversationConflict as appsWorkflowConversationConflictSchema, conversationStreamEvent as appsWorkflowConversationStreamEventSchema, deliveryAccepted as appsWorkflowDeliveryAcceptedSchema, deliveryRefused as appsWorkflowDeliveryRefusedSchema, turn as appsWorkflowTurnSchema, workflowError as appsWorkflowErrorSchema } from './contract/api/apps/workflows/index.js';

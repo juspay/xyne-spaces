@@ -153,7 +153,7 @@ export const postmanSbxRunCollection: ToolDefinition = {
     if (!storeKey) {
       return "Error: No conversationId in context; cannot resolve a sandbox session.";
     }
-    const session = getSandboxSession(storeKey);
+    const session = await getSandboxSession(storeKey, context);
     if (!session) {
       return (
         "Error: No active sandbox for this conversation. Create one first with sandbox-create " +

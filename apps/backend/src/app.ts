@@ -67,6 +67,7 @@ import { checkNoExpressRoutes } from '@/framework/legacyRoutes';
 import { checkRequestRules, mountApi, mountInternalApi } from '@/framework/api';
 import { routes } from '@/api/routes';
 import { internalRoutes } from '@/api/internal-routes';
+import { mountSdkRoutes } from '@/api/sdk';
 // Disabled (Claw)
 // import { proactiveEpisodeQueue } from '@/queues/proactiveEpisodeQueue';
 // import { publicChannels, roomAllows, type RoomRef } from '@/services/proactivity/roomScope';
@@ -96,6 +97,15 @@ export class App {
     // Every route is a typed route (src/api/routes.ts and src/api/internal-routes.ts, mounted by
     // createApp and the constructor): the contract gate answers 404 to any /api address with no
     // contract, so no Express route is mounted here.
+    //
+    // The public SDK API (/api/sdk/v3/...), when it is on: its own routes and its copies of product
+    // routes, each a typed route with the SDK API's login and error envelope (api/sdk/direct.ts),
+    // mounted after the API's routes, which its copies are made from. Its SSO device flow, /health,
+    // /version and the retired versions' endpoints are routes of the API (api.sdk, api.sdkRetired).
+    if (config.sdk.enabled) {
+      mountSdkRoutes();
+      logger.info('Public SDK API mounted at /api/sdk/v3');
+    }
   }
 
   private initializeErrorHandling(): void {
@@ -333,17 +343,20 @@ export class App {
       logger.warn('Continuing startup without Superposition client...');
     }
 
-    // Y_SWEET_SERVER_TOKEN gates /internal/ysweet/validate
-    // (the `ysweet-token` login, requireYSweetServerToken, fails closed with 401 if it's empty). A missing
-    // token here is silent at request time — every canvas connect, every 10s
+    // Y_SWEET_SERVICE_PUBLIC_KEYS gates /internal/ysweet/validate
+    // (the `ysweet-token` login, requireYSweetServerToken, fails closed with 401 without one). A missing
+    // value here is silent at request time — every canvas connect, every 10s
     // revalidation poll just 401s — so surface
     // it loudly at boot instead. Warn, don't crash: an empty value is expected in
     // local dev where nothing calls these routes.
-    if (!config.ysweet.serverToken) {
+    if (!config.ysweet.servicePublicKeys) {
       logger.warn(
-        'Y_SWEET_SERVER_TOKEN is not set.' +
+        'Y_SWEET_SERVICE_PUBLIC_KEYS is not set. ' +
           'if y-sweet auth validation is enabled in this environment, canvas collaboration will be down.'
       );
+    }
+    if (!config.ysweet.backendPrivateKey) {
+      logger.warn('Y_SWEET_BACKEND_PRIVATE_KEY is not set. Canvases will not open: the backend cannot call y-sweet.');
     }
 
     if (config.enableExternalSourceRegistration) {

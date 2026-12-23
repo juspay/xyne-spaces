@@ -7,9 +7,13 @@
  *   MCP_ALLOWED_CALLERS         optional comma list of accepted callers
  *   MCP_ALLOWED_HTTP_HOSTS      hosts http launches may reach, internal ones included
  *   MCP_HTTP_ONLY_LISTED        "true": http launches only to MCP_ALLOWED_HTTP_HOSTS
+ *   REDIS_HOST / REDIS_PORT / REDIS_USERNAME / REDIS_PASSWORD / REDIS_TLS
+ *                               what the pods share (shared-state.ts); needed for more than one pod.
+ *                               Its user needs only `~claw-mcp:* &claw-mcp:* +set +get +publish +subscribe
+ *                               +unsubscribe +ping +info +client +select`
  *   MCP_MAX_SESSIONS            optional cap on live sessions
  *   MCP_NPM_DIR / MCP_PY_DIR    installed npm / Python MCP servers
- *   XYNE_CLAW_AUTH_URL          claw-auth, for the Spaces tools' canvas and attachment ingest relay
+ *   XYNE_CLAW_AUTH_URL          claw-auth, for the Spaces tools' attachment ingest relay
  *                               (default http://localhost:3003)
  *   SPACES_BACKEND_URL          the only Spaces origin the Spaces tools call (this process only;
  *                               not passed to MCP servers)
@@ -26,13 +30,15 @@ import { createMcpServiceApp } from "./app.js";
 import { poolCloseAll } from "./pool.js";
 import { checkChildSandbox } from "./child-sandbox.js";
 import { childBaseEnv } from "./child-env.js";
+import { sharedStateFromEnv } from "./shared-state.js";
 
 const log = createLogger("mcp-service");
 
 // Identify this process in structured logs (overridden by deployment env).
 process.env["SERVICE_NAME"] ||= "xyne-claw-mcp-service";
 
-const verifier = new AssertionVerifier(callerKeysFromEnv());
+const shared = sharedStateFromEnv();
+const verifier = new AssertionVerifier(callerKeysFromEnv(), shared.claimOnce);
 if (!verifier.configured) {
   log.error("[mcp-service] no caller public keys (CLAW_DATA_PLANE_PUBLIC_KEYS); refusing to start");
   process.exit(1);
@@ -40,14 +46,13 @@ if (!verifier.configured) {
 log.info(`[mcp-service] accepting calls from: ${verifier.callerNames.join(", ")}`);
 
 const clawAuthBase = clawAuthUrl();
-const CANVAS_RELAY_TIMEOUT_MS = 60_000;
 /** As long as claw-auth's attachment ingest may take (routes/attachments.ts). */
 const INGEST_RELAY_TIMEOUT_MS = 120_000;
 
 /** A Spaces tool's host op, through claw-auth's relay with the host token claw-auth minted for this call. */
 async function hostRelay<T>(op: string, body: unknown, timeoutMs: number): Promise<T> {
   const token = callEnv("XYNE_SPACES_HOST_TOKEN");
-  if (!token) throw new Error("Canvas and attachment tools are not available here.");
+  if (!token) throw new Error("Attachment tools are not available here.");
   const url = `${clawAuthBase}${SPACES_HOST_RELAY_PATH}${op}`;
   const res = await configuredFetch(url, {
     method: "POST",
@@ -62,7 +67,6 @@ async function hostRelay<T>(op: string, body: unknown, timeoutMs: number): Promi
 }
 
 setMcpServersHost({
-  canvas: (op, body) => hostRelay(`/canvas/${op}`, body, CANVAS_RELAY_TIMEOUT_MS),
   ingestAttachments: (attachments) => hostRelay("/attachments/ingest", { attachments }, INGEST_RELAY_TIMEOUT_MS),
 });
 
@@ -70,7 +74,7 @@ const port = Number(process.env["CLAW_MCP_PORT"] ?? 3010);
 // Every stdio MCP server runs in a bubblewrap sandbox: one must start here, or none could.
 checkChildSandbox(childBaseEnv());
 
-const server = createMcpServiceApp(verifier).listen(port, () => {
+const server = createMcpServiceApp(verifier, undefined, undefined, shared).listen(port, () => {
   log.info(`[mcp-service] listening on :${port}`);
 });
 // Tool calls can run for up to 10 minutes.
@@ -85,6 +89,7 @@ async function shutdown(signal: string): Promise<void> {
   log.info(`[mcp-service] ${signal}: closing sessions`);
   server.close();
   await poolCloseAll();
+  shared.stop();
   process.exit(0);
 }
 process.on("SIGTERM", () => void shutdown("SIGTERM"));

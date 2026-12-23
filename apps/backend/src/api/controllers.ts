@@ -142,6 +142,8 @@ export { searchMetricsController } from '@/controllers/searchMetricsController';
 export { TicketMigrationController } from '@/controllers/ticketMigrationController';
 export { ingestWebhook, ingestWebhookCheck, listChannelSources, refetchChannelSources } from '@/api/external-source-sync/external-source-sync.controller';
 export { authCallback, connect, connectChannelEmailWorkspace, connectChannelEmailWorkspaceInit, connectInit, connectRecordingDocInit, connectRecordingEmailInit, connectWorkspace, connectWorkspaceInit } from '@/integrations/routes/google-auth';
+export { approve, consent, sdkSsoInit, sdkSsoLogout, sdkSsoPoll, sdkSsoRefresh, status as status_sdk } from '@/api/sdk/auth-sso/auth-sso.controller';
+export { sdkHealth, sdkRetiredV1Mutate, sdkRetiredV1Query, sdkRetiredV2Mutate, sdkRetiredV2Query, sdkVersion } from '@/api/sdk/sdk.controller';
 export { confirmTag, createConfig, createTag, deleteConfig, deleteTag, getCategoriesCatalog, getConfig as getConfig_tags, getTagsByIds, getUniqueTagValues, listConfigs, listTags, setManualTags, updateConfig, updateTag } from '@/tags/controller';
 
 export const deskTags = new DeskTagsConfigController();
@@ -160,7 +162,6 @@ export { clawAccessibleCollections, clawCollectionItems, clawDownloadCollectionI
 export {
   clawAgentCancel,
   clawAgentProgress,
-  clawApproveReplyDraft,
   clawConversationByMessage,
   clawConversationMessage,
   clawConversationMeta,
@@ -178,7 +179,9 @@ export {
   clawCanvases,
   clawCanvasLabels,
   clawCanvasLabelSuggestions,
+  clawCanvasContent,
   clawCanvasMentions,
+  clawCanvasWrite,
   clawCanvasUpload,
   clawCreateCanvas,
   clawRemoveCanvasLabels,
@@ -188,16 +191,22 @@ export {
   sdlcClawCreateArtifact,
   sdlcClawCreateArtifactType,
   sdlcClawCreateLink,
+  sdlcClawCreatePullRequest,
   sdlcClawCreateTrack,
   sdlcClawCreateTrackFolder,
   sdlcClawEditArtifactSection,
+  sdlcClawListArtifacts,
   sdlcClawListArtifactTypes,
+  sdlcClawListArtifactVersions,
   sdlcClawListEntityLinks,
   sdlcClawListRepositories,
   sdlcClawListTracks,
+  sdlcClawListWikiPages,
   sdlcClawMoveArtifact,
+  sdlcClawReadArtifact,
   sdlcClawRenameArtifactType,
   sdlcClawUpdateArtifact,
+  sdlcClawWriteWikiPage,
 } from '@/api/sdlc/claw/claw.controller';
 export {
   clawBackgroundImage,
@@ -239,17 +248,15 @@ export { migrateToSharedSub, seedSyncCursors } from '@/api/integrations/google/g
 export { deskCallSettings, deskCallSettingsDelete, deskCallSettingsSet, telephonyConnection, telephonyConnectionCreate, telephonyConnectionDelete, telephonyConnections, telephonyConnectionUpdate, telephonyLinkCall, telephonyProviders, telephonyRoutingKeys, telephonySoftphone, telephonySubscribe } from '@/api/integrations/telephony/telephony.controller';
 export { memoryCleanupAll, memoryDelete, memoryDeleteSessions, memoryIndex, memoryReplaceSession, memorySearch, memorySessionHistory, memoryUpdate } from '@/api/memory/memory.controller';
 export { vespaSchema, vespaSearch, vespaSearchIntent } from '@/api/vespa-search/vespa-search.controller';
-export { internalSdlcAgentRegistered, internalSdlcArtifactsCurrentList, internalSdlcArtifactsCurrentRead, internalSdlcArtifactsList, internalSdlcHubKnowledge, internalSdlcHubSkill, internalSdlcPullRequests, internalSdlcRepositoryContext, internalSdlcWikiPagesList, internalSdlcWikiPagesWrite } from '@/api/internal/sdlc.controller';
-export { internalCanvasContent, internalCanvasRead, internalCanvasUpdate, internalCanvasWrite } from '@/api/internal/canvas.controller';
+export { internalSdlcAgentRegistered, internalSdlcHubKnowledge, internalSdlcHubSkill, internalSdlcRepositoryContext } from '@/api/internal/sdlc.controller';
 export { internalDeadTransitKeyOwners, internalTransitKeyOwnerInWorkspace } from '@/api/internal/transitKeyOwners.controller';
-export { internalAutodraftCallback, internalAutomationClawCallback, internalCallAiClawCallback, internalClawUserProfile, internalConversationAccess, internalDeskCanvasCallback, internalDeskReportCallback, internalGetOrCreateDm, internalPostAsUser, internalReactAsUser, internalTwinReplyDraft, internalWorkflowClawCallback } from '@/api/internal/s2s.controller';
+export { internalAutodraftCallback, internalAutomationClawCallback, internalCallAiClawCallback, internalClawUserProfile, internalConversationAccess, internalDeskCanvasCallback, internalDeskReportCallback, internalTwinReplyDraft, internalWorkflowClawCallback } from '@/api/internal/s2s.controller';
 export { internalTransitProxyClientManifest, internalTransitProxyVerifyToken } from '@/api/internal/transitProxy.controller';
 export { bitbucketWebhook, githubWorkspaceWebhook, qaAlertsWebhook } from '@/api/webhooks/webhooks.controller';
 export { livekitWebhook } from '@/api/livekit/livekit.controller';
 export { googleCalendarWebhook, microsoftCalendarWebhook } from '@/api/calendar/webhooks/webhooks.controller';
 export { automationWebhookTrigger } from '@/api/automation-webhooks/automation-webhooks.controller';
 export { samTranscript } from '@/api/sam/sam.controller';
-export { egressCallKey, egressStorageKey, recorderEnded } from '@/api/recording-template/recording-template.controller';
 export { communityJoin, communityJoinRequests, communityReviewJoinRequest, listJoinRequests, requestJoinWorkspace, reviewJoinRequestRoute } from '@/api/join-requests/join-requests.controller';
 export { canvasContentKey, canvasOpen, ysweetValidateLegacy } from '@/api/ysweet/ysweet.controller';
 export { listFormFieldValues } from '@/api/form-field-values/form-field-values.controller';

@@ -19,7 +19,7 @@ export const orgMembers = route('/org-members', {
       orgRole: z.string().optional(),
     }),
   },
-  /** People who left or were deactivated since `since` (ISO date) and are not active anywhere now. */
+  /** People who left or were deactivated since `since` (ISO date, at most 181 days back) and are not active anywhere now. */
   deactivated: {
     method: 'GET',
     path: '/deactivated',

@@ -121,6 +121,8 @@ export const CONFIG = {
    * its task, context and provider keys are sealed there, and claw gets references only.
    */
   clawDataPlaneUrl: (process.env["CLAW_DATA_PLANE_URL"] ?? "").trim().replace(/\/+$/, ""),
+  /** Required for bot posts: the data plane's Spaces lane version (its CLAW_SPACES_TRANSIT_KEY_VERSION); the `claw` manifest is fetched for it. */
+  spacesTransitLane: /^[1-9]\d{0,8}$/.exec((process.env["CLAW_SPACES_TRANSIT_KEY_VERSION"] ?? "").trim())?.[0] ?? "",
   /**
    * Platform LiteLLM keys (the "spaces" provider). claw-auth seals them per run for the data
    * plane; the runtime no longer holds them. The automation key serves automation and
@@ -136,14 +138,6 @@ export const CONFIG = {
   xorApiKey: (
     process.env["XOR_API_KEY"] || process.env["OUR_NORMAL_JEV_API_KEY"] || process.env["OUR_JEV_API_KEY"] || process.env["LITELLM_API_KEY"] || ""
   ).trim(),
-  /**
-   * EC P-256 private key (PKCS#8 PEM) that signs sandbox git scopes (routes/git-scope.ts).
-   * Its own key, never the service-assertion key: the git-gateway holds only its public
-   * half (openssl ec -in <key>.pem -pubout), in its git-gateway-scope-keys config. Empty: the route answers 503.
-   */
-  clawGitScopePrivateKey: (process.env["CLAW_GIT_SCOPE_PRIVATE_KEY"] ?? "").replace(/\\n/g, "\n").trim(),
-  /** `kid` of the git-scope key; the gateway keys its public-key set by it. Empty: the route answers 503. */
-  clawGitScopeKeyId: (process.env["CLAW_GIT_SCOPE_KEY_ID"] ?? "").trim(),
   /**
    * Claw agent (prisma.agent.id) that "import from Spaces" eval jobs act as, on
    * behalf of the importing user. It must be added to the workspace in Spaces;

@@ -7,7 +7,7 @@
  *   xyne-claw process
  *     │
  *     ├─ getOrSpawnSandboxPwClient(storeKey, ctx) — discovers session.id
- *     │   via getSandboxSession(storeKey), then via session.request('/services')
+ *     │   via getSandboxSession(storeKey, ctx), then via session.request('/services')
  *     │   learns the CDP port (9223 — TCP-forwarder bound on the sandbox pod's
  *     │   public IP, forwards loopback chromium :9222).
  *     │
@@ -15,15 +15,16 @@
  *     │       --cdp-endpoint http://<router>:8080
  *     │       --cdp-header "X-Sandbox-ID: <id>"
  *     │       --cdp-header "X-Sandbox-Namespace: <ns>"
- *     │       --cdp-header "X-Sandbox-Port: 9223"`
+ *     │       --cdp-header "X-Sandbox-Port: 9223"
+ *     │       --cdp-header "X-Sandbox-Token: <signed for this sandbox and port>"`
  *     │   over StdioClientTransport. playwright-mcp in turn dials the
  *     │   sandbox-router-test (WS-capable fork) which forwards CDP/WS to
  *     │   chromium running inside the user's sandbox pod.
  *     │
  *     └─ MCP RPC over the spawned child's stdio.
  *
- * Cache keyed by storeKey (`<userId>_<conversationId>_<agentSlug>`). On stale-session
- * detection (cached.sessionId !== current session.id), we evict + respawn.
+ * Cache keyed by storeKey (`<userId>_<conversationId>_<agentSlug>`) and session.id: a
+ * conversation can have two sandboxes, and a replaced one's child closes once idle.
  *
  * Process exit: SIGTERM/SIGINT cleanup kills every cached child. We
  * deliberately do NOT register `uncaughtException`/`unhandledRejection`
@@ -35,6 +36,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
+import type { Session } from "@xyne/kata-sdk";
 import { getSandboxSession } from "../sandbox/tools.js";
 
 import { createLogger } from "../../logger.js";
@@ -46,13 +48,21 @@ interface SandboxPwCacheEntry {
   sessionId: string;
   cdpPort: number;
   lastUsedAt: number;
+  /** When the child's signed headers stop opening new connections. */
+  headersExpireAt: number;
 }
 
 const CACHE = new Map<string, SandboxPwCacheEntry>();
 const INFLIGHT = new Map<string, Promise<SandboxPwClientResult>>();
 
+const cacheKey = (storeKey: string, sessionId: string) => `${storeKey}\u0000${sessionId}`;
+
 const IDLE_TTL_MS = Number(process.env["SANDBOX_PW_IDLE_TTL_MS"]) > 0 ? Number(process.env["SANDBOX_PW_IDLE_TTL_MS"]) : 15 * 60_000;
 const SWEEP_INTERVAL_MS = 60_000;
+/** The child gets its headers once, at start, and may reconnect with them: they last a work day. */
+const HEADERS_LIFETIME_SECONDS = 12 * 60 * 60;
+/** A child is replaced this long before its headers expire. */
+const HEADERS_MARGIN_MS = 5 * 60_000;
 
 let sweeperStarted = false;
 function startIdleSweeperOnce(): void {
@@ -60,10 +70,10 @@ function startIdleSweeperOnce(): void {
   sweeperStarted = true;
   setInterval(() => {
     const cutoff = Date.now() - IDLE_TTL_MS;
-    for (const [storeKey, entry] of CACHE) {
+    for (const [key, entry] of CACHE) {
       if (entry.lastUsedAt < cutoff) {
-        log.info(`[sandbox-pw:${entry.sessionId.slice(0, 8)}] closing idle playwright-mcp for ${storeKey}`);
-        evict(storeKey);
+        log.info(`[sandbox-pw:${entry.sessionId.slice(0, 8)}] closing idle playwright-mcp`);
+        evict(key);
       }
     }
   }, SWEEP_INTERVAL_MS).unref();
@@ -84,12 +94,12 @@ function installSignalHandlersOnce(): void {
   process.once("SIGINT", cleanup);
 }
 
-function evict(storeKey: string): void {
-  const entry = CACHE.get(storeKey);
+function evict(key: string): void {
+  const entry = CACHE.get(key);
   if (!entry) return;
   try { void entry.client.close(); } catch { /* ignore */ }
   try { void entry.transport.close(); } catch { /* ignore */ }
-  CACHE.delete(storeKey);
+  CACHE.delete(key);
 }
 
 export type SandboxPwClientResult =
@@ -99,41 +109,42 @@ export type SandboxPwClientResult =
 /**
  * Discover the CDP port via the sandbox's `/services` endpoint and spawn
  * (or return cached) an `@playwright/mcp` child wired to it through the
- * sandbox-router. Idempotent per storeKey; respawns if the underlying
- * sandbox session has changed.
+ * sandbox-router. Idempotent per conversation and sandbox: `run` picks which of
+ * the conversation's sandboxes it uses.
  */
 export async function getOrSpawnSandboxPwClient(
   storeKey: string,
   routerUrl: string,
+  run: Parameters<typeof getSandboxSession>[1],
 ): Promise<SandboxPwClientResult> {
   installSignalHandlersOnce();
   startIdleSweeperOnce();
 
-  const inflight = INFLIGHT.get(storeKey);
+  const session = await getSandboxSession(storeKey, run);
+  if (!session) {
+    return { ok: false, error: "no sandbox session — call sandbox-repo-setup first" };
+  }
+  const key = cacheKey(storeKey, session.id);
+  const inflight = INFLIGHT.get(key);
   if (inflight) return inflight;
-  const pending = spawnSandboxPwClient(storeKey, routerUrl).finally(() => INFLIGHT.delete(storeKey));
-  INFLIGHT.set(storeKey, pending);
+  const pending = spawnSandboxPwClient(key, session, routerUrl).finally(() => INFLIGHT.delete(key));
+  INFLIGHT.set(key, pending);
   return pending;
 }
 
 async function spawnSandboxPwClient(
-  storeKey: string,
+  key: string,
+  session: Session,
   routerUrl: string,
 ): Promise<SandboxPwClientResult> {
-
-  const session = getSandboxSession(storeKey);
-  if (!session) {
-    return { ok: false, error: "no sandbox session — call sandbox-repo-setup first" };
-  }
-
-  const cached = CACHE.get(storeKey);
-  if (cached && cached.sessionId === session.id) {
+  const cached = CACHE.get(key);
+  if (cached && Date.now() < cached.headersExpireAt - HEADERS_MARGIN_MS) {
     cached.lastUsedAt = Date.now();
     return { ok: true, client: cached.client, sessionId: session.id };
   }
   if (cached) {
-    // Session changed — respawn against the new sandbox pod.
-    evict(storeKey);
+    // The headers are about to expire: respawn.
+    evict(key);
   }
 
   // Discover the CDP port via the kata-sdk's /services route.
@@ -159,13 +170,12 @@ async function spawnSandboxPwClient(
 
   // Spawn @playwright/mcp wired to the sandbox-router. The playwright-mcp
   // bin is pre-installed globally in the xyne-claw image (see Dockerfile).
+  const headersExpireAt = Date.now() + HEADERS_LIFETIME_SECONDS * 1000;
   const args = [
     "--headless",
     "--isolated",
     "--cdp-endpoint", routerUrl,
-    "--cdp-header", `X-Sandbox-ID: ${session.id}`,
-    "--cdp-header", `X-Sandbox-Namespace: ${session.namespace}`,
-    "--cdp-header", `X-Sandbox-Port: ${cdpPort}`,
+    ...Object.entries(session.sandboxHeaders(cdpPort, HEADERS_LIFETIME_SECONDS)).flatMap(([name, value]) => ["--cdp-header", `${name}: ${value}`]),
   ];
 
   const transport = new StdioClientTransport({
@@ -195,17 +205,18 @@ async function spawnSandboxPwClient(
     };
   }
 
-  CACHE.set(storeKey, {
+  CACHE.set(key, {
     client,
     transport,
     sessionId: session.id,
     cdpPort,
     lastUsedAt: Date.now(),
+    headersExpireAt,
   });
   return { ok: true, client, sessionId: session.id };
 }
 
-/** Force-evict the cache for a storeKey (e.g. on stale-session error). */
-export function evictSandboxPwClient(storeKey: string): void {
-  evict(storeKey);
+/** Force-evict a conversation's client for one sandbox (e.g. on stale-session error). */
+export function evictSandboxPwClient(storeKey: string, sessionId: string): void {
+  evict(cacheKey(storeKey, sessionId));
 }

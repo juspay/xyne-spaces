@@ -4,10 +4,9 @@
  */
 import { Router, type Request, type Response } from "express";
 import { evalRepository } from "../../repositories/index.js";
-import { getRequesterId } from "../../middleware/agent-acl.js";
+import { getRequesterId, requireOrg } from "../../middleware/agent-acl.js";
 import { requestWorkspaceHint } from "../../lib/spaces-db.js";
-import type { SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
-import { CONFIG } from "../../config.js";
+import { requestSpacesAuth } from "../../lib/spaces-session.js";
 import { listSpacesChannels, type ImportKind } from "../../services/spacesEvalImport.js";
 import {
   enqueueEvalImport,
@@ -22,18 +21,6 @@ const log = createLogger("import");
 
 const router = Router();
 
-/**
- * Spaces auth for a request where the user is present in their browser: forward
- * THEIR Spaces cookie from this request (Spaces validates it). Null when the
- * request carries no cookie — callers treat that as "no Spaces session".
- */
-function spacesAuthFromRequest(req: Request): SpacesAuthContext | null {
-  const cookie = req.headers.cookie;
-  if (typeof cookie !== "string" || !cookie.trim()) return null;
-  const workspaceId = requestWorkspaceHint(req);
-  return { cookie, baseUrl: CONFIG.spacesInternalUrl, ...(workspaceId ? { workspaceId } : {}) };
-}
-
 // GET /evals/spaces-channels — list the user's Spaces channels for the import
 // picker (ACL-scoped). Returns [] if the user has no active Spaces session.
 router.get("/spaces-channels", async (req: Request, res: Response) => {
@@ -43,7 +30,7 @@ router.get("/spaces-channels", async (req: Request, res: Response) => {
     return;
   }
   try {
-    const spacesAuth = spacesAuthFromRequest(req);
+    const spacesAuth = requestSpacesAuth(req);
     if (!spacesAuth) {
       res.json({ success: true, channels: [], spacesAuth: false });
       return;
@@ -97,7 +84,7 @@ router.post("/folders/:id/import-from-spaces", async (req: Request<{ id: string 
     return;
   }
   // Fail fast if there's no Spaces session — better than a job that errors later.
-  const spacesAuth = spacesAuthFromRequest(req);
+  const spacesAuth = requestSpacesAuth(req);
   if (!spacesAuth) {
     res.status(400).json({
       success: false,
@@ -153,7 +140,7 @@ router.post("/import-from-channel", async (req: Request, res: Response) => {
     res.status(401).json({ success: false, error: "Unauthenticated" });
     return;
   }
-  const spacesAuth = spacesAuthFromRequest(req);
+  const spacesAuth = requestSpacesAuth(req);
   if (!spacesAuth) {
     res.status(400).json({
       success: false,
@@ -165,7 +152,7 @@ router.post("/import-from-channel", async (req: Request, res: Response) => {
     // Resolve the channel's display name for the folder label (best-effort).
     const channels = await listSpacesChannels(spacesAuth);
     const name = channels.find((c) => c.id === channelId)?.name?.trim() || channelId;
-    const folder = await evalRepository.findOrCreateChannelFolder({ channelId, name, sourceKind: kind, createdBy: userId });
+    const folder = await evalRepository.findOrCreateChannelFolder({ orgId: requireOrg(req), channelId, name, sourceKind: kind, createdBy: userId });
 
     const { from, to } = rangeToWindow(range ?? "30d");
     const data: EvalImportJobData = {

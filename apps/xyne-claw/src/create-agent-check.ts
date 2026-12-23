@@ -16,6 +16,11 @@ export interface CreateAgentCheck {
 
 const PASS: CreateAgentCheck = { refusal: null, notGranted: [] };
 
+function withoutPrompt(params: Record<string, unknown>): Record<string, unknown> {
+  const { systemPrompt: _prompt, ...rest } = params;
+  return rest;
+}
+
 /** claw-auth checks the draft for the run `sessionToken` names: its user, in their org. */
 export async function checkCreateAgent(
   sessionToken: string,
@@ -28,7 +33,8 @@ export async function checkCreateAgent(
     const res = await internalFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...clawAuthHeaders("POST", url, sessionToken) },
-      body: JSON.stringify({ params }),
+      // The check reads names and tools only; a draft prompt never leaves the pod for it.
+      body: JSON.stringify({ params: withoutPrompt(params) }),
       signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
     });
     if (!res.ok) return PASS;

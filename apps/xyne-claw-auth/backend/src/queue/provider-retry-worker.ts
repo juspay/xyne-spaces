@@ -24,7 +24,8 @@ import { CONFIG } from "../config.js";
 import { agentRepository, agentRunRepository } from "../repositories/index.js";
 import { buildCapacityRetryFlow } from "xyne-claw-shared";
 import { createLogger } from "../logger.js";
-import { getAgentBotAuth, spacesBotUrl } from "../lib/spaces-bot.js";
+import { getAgentBotAuth } from "../lib/spaces-bot.js";
+import { spacesBot } from "../surfaces/spaces/client.js";
 import { runFor } from "../lib/run-control.js";
 import { isAgentRunUser, retrySession } from "../lib/agent-owned-run.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
@@ -305,11 +306,20 @@ export async function rerun(r: RetryRedispatch, deviceSignature = r.runApproval)
 
 /** Update the interactive card in place. No-op for automation / no card. */
 async function updateCard(job: ProviderRetryJob, phase: "retrying" | "exhausted" | "cancelled"): Promise<void> {
-  if (!job.card?.messageId) return;
-  const agent = await agentRepository.findBySlug(job.redispatch.agentSlug, job.redispatch.orgId).catch(() => null);
-  if (!agent) return;
-  const botAuth = await getAgentBotAuth(agent.id, job.redispatch.workspaceId);
-  if (!botAuth) return;
+  const card = job.card;
+  if (!card?.messageId) return;
+  const principal = await retryPrincipal(job.redispatch).catch(() => null);
+  if (!principal) return;
+  const found = await runAs(principal, async () => {
+    const agent = await agentRepository.findBySlug(job.redispatch.agentSlug, job.redispatch.orgId);
+    const botAuth = agent ? await getAgentBotAuth(agent.id, job.redispatch.workspaceId) : null;
+    return agent && botAuth ? { agentId: agent.id, botAuth } : null;
+  }).catch((err: unknown) => {
+    log.warn(`[capacity-retry] no bot to update the card token=${job.retryToken}: ${errMsg(err)}`);
+    return null;
+  });
+  if (!found) return;
+  const { agentId, botAuth } = found;
   const flow = sealCard(buildCapacityRetryFlow(job.provider, {
     agentSlug: job.redispatch.agentSlug,
     channelId: job.redispatch.channelId,
@@ -319,18 +329,17 @@ async function updateCard(job: ProviderRetryJob, phase: "retrying" | "exhausted"
     phase,
   }));
   try {
-    await internalFetch(spacesBotUrl("/chat/updateMessage"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${botAuth.token}` },
-      body: JSON.stringify({
-        messageId: job.card.messageId,
+    // As the same principal: the bot's token is looked up again through the agent's install.
+    await runAs(principal, () => spacesBot("chat/updateMessage", {
+      body: {
+        messageId: card.messageId,
         flowJSON: flow,
         userId: botAuth.botUserId,
-        ...(job.card.spacesAppId ? { appId: job.card.spacesAppId } : {}),
+        ...(card.spacesAppId ? { appId: card.spacesAppId } : {}),
         conversationId: job.redispatch.conversationId,
-      }),
-      signal: AbortSignal.timeout(10_000),
-    });
+      },
+      quick: true,
+    }, { clawAgentId: agentId, workspaceId: botAuth.workspaceId }));
   } catch (err) {
     log.warn(`[capacity-retry] card update failed token=${job.retryToken}: ${errMsg(err)}`);
   }

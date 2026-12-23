@@ -5,18 +5,19 @@
  * a sandbox has no git keys. all its git traffic goes through git-gateway, and
  * git-gateway only lets it fetch/push the repos on the sandbox's signed list.
  * this file gets that signed list for one sandbox, before the sandbox is created.
+ * the vault signs it; the runtime asks the data plane for it, with the run's proof
+ * (apps/xyne-claw/src/data-plane.ts).
  *
- * gitScopeSignerUrl -> builds the claw-auth address to ask for the list
- * checkGitScopeToken -> looks inside the token claw-auth sent back and makes sure
- *                       it is well-formed and made for this exact sandbox claim
- * requestGitScope -> calls claw-auth, checks the answer, returns the token
- * gitScopeForProfile -> wraps requestGitScope in the shape kata-sdk's createSession
- *                       expects (its `gitScope` option), for one profile
+ * checkGitScopeToken -> looks inside the token that came back and makes sure it is
+ *                       well-formed and made for this exact sandbox claim
+ * requestGitScope -> asks, checks the answer, returns the token and whether the run may push
+ * runPush -> whether this run may push, asked once per run and kept
+ * whyNoPush, fetchOnlyNote -> what the agent is told when it may not
  *
  * Why this is required : the token is put on the SandboxClaim as the annotation
  * xyne.ai/git-scope in the same create call, and git-gateway reads the list from
- * there. if claw-auth cannot give a good token, requestGitScope throws and the
- * sandbox for that profile is not created at all.
+ * there. without a good token requestGitScope throws and the sandbox for that
+ * profile is not created at all.
  *
  * one list per sandbox: the runtime may only create and delete claims (rbac.yaml),
  * so the list on a claim cannot be swapped later.
@@ -24,33 +25,29 @@
  * the shared read-only sandboxes' profile keys live in shared-profile-keys.ts.
  */
 
-import type { GitScopeClaim } from "@xyne/kata-sdk";
 import { readUnverifiedGitScope } from "../../git-scope/token.js";
-import { configuredFetch } from "../../mcp/safe-fetch.js";
+import { createLogger } from "../../logger.js";
 
-/** The claw-auth route, for one run session. */
+const log = createLogger("git-scope-signer");
 
-export function gitScopeSignerUrl(authUrl: string, runSessionId: string): string {
-  // drop trailing slashes from the base url, and escape the session id so it is safe inside the path
-  return `${authUrl.trim().replace(/\/+$/, "")}/claw/api/v1/sessions/${encodeURIComponent(runSessionId)}/git-scope`;
-}
-const SIGNER_TIMEOUT_MS = 10_000;
 const LOOKS_STALE_RE = /not found|could not connect|HTTP request failed|ECONN|socket hang up/i;
 
-export interface GitScopeSignRequest {
-  profile: string;
-  claimName: string;
-  namespace: string;
-  template: string;
+/** The data plane's sandbox/seal-for-claim body. */
+export interface SealForClaimRequest {
+  profileKey: string;
+  ns: string;
+  claim: string;
+  tpl: string;
   /** Unix seconds: the claim's shutdownTime, rounded up to a whole second. This becomes the list's end time. */
-  endTime: number;
+  exp: number;
+  /** A custom profile's or a shared read-only sandbox's repositories (canonical `host/path`). Left out for a built-in: the vault has its own copy. */
+  repos?: string[];
 }
 
-export interface GitScopeSignResponse {
-  token: string;
-}
+/** Asks the data plane for the current run; resolves with its answer, rejects when it refuses or can't be reached. */
+export type SealForClaim = (request: SealForClaimRequest) => Promise<unknown>;
 
-/** Sandbox creation for a profile stops with this; the message always names the signer. */
+/** Sandbox creation for a profile stops with this; the message always names who was asked. */
 export class GitScopeSignerError extends Error {
   constructor(message: string) {
     super(message);
@@ -63,127 +60,127 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Check a token from the signer without its key: well-formed (readUnverifiedGitScope, the
+ * Check a token from the vault without its key: well-formed (readUnverifiedGitScope, the
  * same rules the gateway applies) and made for exactly this request. Returns the problem, or
- * null when the token is acceptable. Never repeats a token value. The end time is claw-auth's
+ * null when the token is acceptable. Never repeats a token value. The end time is the vault's
  * to set and the gateway's to enforce, so it is not compared with ours.
  */
-export function checkGitScopeToken(token: unknown, expected: GitScopeSignRequest): string | null {
+export function checkGitScopeToken(token: unknown, expected: SealForClaimRequest): string | null {
   const read = readUnverifiedGitScope(token);
   if (!read.ok) return read.problem;
   // the token must be for this exact claim: same claim name, namespace, template and profile
   const { payload } = read;
-  if (payload.claim !== expected.claimName) return "token is for another claim";
-  if (payload.ns !== expected.namespace) return "token is for another namespace";
-  if (payload.tpl !== expected.template) return "token is for another template";
-  if (payload.profile !== expected.profile) return "token is for another profile";
+  if (payload.claim !== expected.claim) return "token is for another claim";
+  if (payload.ns !== expected.ns) return "token is for another namespace";
+  if (payload.tpl !== expected.tpl) return "token is for another template";
+  if (payload.profile !== expected.profileKey) return "token is for another profile";
   return null;
 }
 
-/** How the runtime reaches claw-auth; the same pieces the SDLC repository access call uses. */
-export interface GitScopeSignerTransport {
-  authUrl: string | undefined;
-  /** Signs the call as the runtime (never a key). */
-  serviceAuth?: ((method: string, url: string) => Record<string, string>) | undefined;
-  runSessionId: string | undefined;
-  sessionToken: string | undefined;
+/** Whether a run may push from a sandbox; `reason` is the data plane's or the vault's code for why not. */
+export interface PushAnswer {
+  mayPush: boolean;
+  reason?: string;
 }
 
-export interface RequestGitScopeOptions {
-  transport: GitScopeSignerTransport;
-  request: GitScopeSignRequest;
-  fetchImpl?: (url: string, init: RequestInit) => Promise<Response>;
-  timeoutMs?: number;
+/** The answer for any sandbox of a custom profile, whoever started the run. */
+export const CUSTOM_PROFILE_ANSWER: PushAnswer = { mayPush: false, reason: "custom-profile" };
+
+function readPushAnswer(body: unknown): PushAnswer | undefined {
+  if (!isRecord(body) || typeof body["mayPush"] !== "boolean") return undefined;
+  return { mayPush: body["mayPush"], ...(typeof body["reason"] === "string" ? { reason: body["reason"] } : {}) };
 }
 
-/** Ask claw-auth for one claim's list and check it. Throws GitScopeSignerError on any failure. */
-export async function requestGitScope(options: RequestGitScopeOptions): Promise<string> {
-  // every failure becomes the same kind of error, naming claw-auth and the profile
-  const { request, transport } = options;
+/** One run's push answer. */
+export interface RunPush {
+  /** The data plane's answer, asked for once. Anything but a clear yes counts as no; a failure is asked again next time. */
+  get(): Promise<PushAnswer>;
+  /** The newer answer that came with a signed list. */
+  note(answer: PushAnswer): void;
+}
+
+/** `ask` is the data plane's sandbox/may-push for the run. */
+export function runPush(sessionId: string, ask: () => Promise<unknown>): RunPush {
+  let kept: Promise<PushAnswer> | undefined;
+  const asked = async (): Promise<PushAnswer | undefined> => {
+    let why = "unreadable answer";
+    try {
+      const answer = readPushAnswer(await ask());
+      if (answer) return answer;
+    } catch (err) {
+      why = err instanceof Error ? err.message : "error";
+    }
+    log.warn(`[git-scope] no push answer for session=${sessionId} (${why}): fetch only until it is asked again`);
+    return undefined;
+  };
+  return {
+    get: () => {
+      if (kept) return kept;
+      const current: Promise<PushAnswer> = asked().then((answer) => {
+        // no answer isn't kept: the next look asks again
+        if (!answer && kept === current) kept = undefined;
+        return answer ?? { mayPush: false };
+      });
+      return (kept = current);
+    },
+    note: (answer) => void (kept = Promise.resolve(answer)),
+  };
+}
+
+/** Why a run can't push, and who can change it. */
+export function whyNoPush(answer: PushAnswer): string {
+  switch (answer.reason) {
+    case "not-listed":
+      return "The person who started this run isn't on the organization's push list. An org admin can add their email or domain on the Organization page.";
+    case "no-email":
+      return "The person who started this run has no confirmed email, so the organization's push list can't match them. An org admin resets their passkeys on the Organization page and they set one up again.";
+    case "not-signed":
+      return "Scheduled and automated runs only fetch, as does any run its person didn't approve on their own device.";
+    case "custom-profile":
+      return "This agent uses a custom sandbox profile, and those only fetch, whoever starts the run. An agent on a built-in profile can push.";
+    default:
+      return "It couldn't be confirmed that the person who started this run may push. Org admins keep the push list on the Organization page. If it should be allowed, try again in a moment.";
+  }
+}
+
+/** What the agent is told about a sandbox that is fetch only because of who started the run, or its custom profile. */
+export function fetchOnlyNote(answer: PushAnswer): string {
+  return (
+    `Fetch only: ${whyNoPush(answer)} Fetching, editing, building, testing and committing work as usual, but \`git push\` is refused. ` +
+    "Don't push or open a PR; show the user the diff, and tell them this if they asked for a PR."
+  );
+}
+
+/**
+ * Ask for one claim's list and check it. Throws GitScopeSignerError on any failure; what
+ * `hint` says about a refusal's text is added to it.
+ */
+export async function requestGitScope(
+  seal: SealForClaim | undefined,
+  request: SealForClaimRequest,
+  hint: (refusal: string) => string = () => "",
+): Promise<{ token: string; push: PushAnswer }> {
+  // every failure becomes the same kind of error, naming who was asked and the profile
   const fail = (why: string) =>
-    new GitScopeSignerError(`The git-scope signer (claw-auth) ${why}; the sandbox for profile "${request.profile}" was not created.`);
-  // all four pieces are needed to call claw-auth; if one is missing we stop here
-  const authUrl = transport.authUrl?.trim();
-  if (!authUrl || !transport.serviceAuth || !transport.runSessionId || !transport.sessionToken) {
-    throw fail("cannot be asked from this run (no claw-auth URL, service signer or run session token)");
-  }
-  // the address for this run's session; tests may pass their own fetch, else the real one is used
-  const url = gitScopeSignerUrl(authUrl, transport.runSessionId);
-  const doFetch = options.fetchImpl ?? ((target, init) => configuredFetch(target, init, { origins: [authUrl], stream: true, maxRedirects: 0 }));
-
-  // call claw-auth: the service proof says "this is the runtime", the bearer token says
-  // "for this run". the body is the claim we want a list for. give up after the timeout.
-  let response: Response;
-  try {
-    response = await doFetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...transport.serviceAuth("POST", url),
-        Authorization: `Bearer ${transport.sessionToken}`,
-      },
-      body: JSON.stringify(request),
-      // never followed: a redirect would carry the service proof and the session token to whatever
-      // address it names. the redirect answer itself comes back here and is refused below
-      redirect: "manual",
-      signal: AbortSignal.timeout(options.timeoutMs ?? SIGNER_TIMEOUT_MS),
-    });
-  } catch (err) {
-    // The error name only: a raw network message (ECONNREFUSED, ...) would be
-    // read as a dead sandbox by the setup fallback and hide this failure.
-    const timedOut = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
-    throw fail(`could not be reached (${timedOut ? "timed out" : "network error"})`);
-  }
-
-  // a redirect is never followed and never read (status 3xx, or the "opaqueredirect" some runtimes give)
-  if ((response.status >= 300 && response.status < 400) || response.type === "opaqueredirect") {
-    throw fail("answered with a redirect, which is not followed");
-  }
-
-  // read the body as json; a body that is not json is kept as undefined
+    new GitScopeSignerError(`The sandbox's git list (signed by the vault, asked for through the data plane) ${why}; the sandbox for profile "${request.profileKey}" was not created.`);
+  if (!seal) throw fail("cannot be asked for here (no data plane run)");
   let body: unknown;
   try {
-    body = await response.json();
-  } catch {
-    body = undefined;
-  }
-  if (!response.ok) {
-    // claw-auth's refusal says why (unknown or disabled profile, wrong template, ...); it never carries a token.
+    body = await seal(request);
+  } catch (err) {
+    // The refusal says why (unknown profile, wrong template, ...) and never carries a token.
     // Dropped when it reads like a dead sandbox to the setup fallback (STALE_PATTERNS in tools.ts).
-    const text = isRecord(body) && typeof body["error"] === "string" ? body["error"].slice(0, 200) : "";
-    const reason = text && !LOOKS_STALE_RE.test(text) ? `: ${text}` : "";
-    throw fail(`refused the request (HTTP ${response.status}${reason})`);
+    const text = err instanceof Error ? err.message.slice(0, 300) : "";
+    const failed = fail(`was refused or could not be asked for${text && !LOOKS_STALE_RE.test(text) ? ` (${text})` : ""}`);
+    failed.message = `${failed.message} ${hint(text)}`.trim();
+    throw failed;
   }
-  // a success must come with a json body
-  if (body === undefined) throw fail("returned a response that is not JSON");
   // take the token out of the body and check it is made for this claim before we use it
   const token = isRecord(body) ? body["token"] : undefined;
   const problem = checkGitScopeToken(token, request);
-  if (problem) throw fail(`returned an unusable list: ${problem}`);
-  // safe to return: the check above proved it is a non-empty string
-  return token as string;
-}
-
-/** The kata-sdk createSession hook that requests the list for `profile`. */
-export function gitScopeForProfile(
-  profile: string,
-  transport: GitScopeSignerTransport,
-  extra: Omit<RequestGitScopeOptions, "transport" | "request"> = {},
-): (claim: GitScopeClaim) => Promise<string> {
-  // kata-sdk calls this once, with the claim's name, namespace, template and end time;
-  // we add the profile and ask claw-auth
-  return (claim) =>
-    requestGitScope({
-      ...extra,
-      transport,
-      request: {
-        profile,
-        claimName: claim.claimName,
-        namespace: claim.namespace,
-        template: claim.template,
-        // claw-auth wants whole unix seconds, kata-sdk gives the claim's exact end time:
-        // round up, so the list never ends before the sandbox does
-        endTime: Math.ceil(claim.endTime.getTime() / 1000),
-      },
-    });
+  if (problem) throw fail(`is unusable: ${problem}`);
+  const push = readPushAnswer(body);
+  if (!push) throw fail("came without saying whether this run may push");
+  // the check above proved it is a non-empty string
+  return { token: token as string, push };
 }

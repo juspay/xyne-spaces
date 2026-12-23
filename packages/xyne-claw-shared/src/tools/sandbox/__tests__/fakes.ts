@@ -11,6 +11,8 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { signGitScope, type GitScopeRepo } from "../../../git-scope/token.js";
+import { runPush, type RunPush, type SealForClaim, type SealForClaimRequest } from "../git-scope-signer.js";
+import { isSharedSandboxProfileKey } from "../shared-profile-keys.js";
 
 async function listen(server: Server): Promise<string> {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -218,78 +220,61 @@ export async function startFakeRouter(): Promise<FakeRouter> {
 
 // ── Signer ───────────────────────────────────────────────────────────────────
 
-export interface SignRequestSeen {
-  profile: string;
-  claimName: string;
-  namespace: string;
-  template: string;
-  endTime: number;
-}
-
+/** The data plane and the vault behind it, as a run's tools reach them (ToolExecutionContext push, sealForClaim). */
 export interface FakeSigner {
-  url: string;
   kid: string;
   publicKeyPem: string;
-  requests: SignRequestSeen[];
-  /** Per request: the session id in the path and the two auth headers, as received. */
-  calls: { sessionId: string; authorization: string | undefined; serviceAssertion: string | undefined }[];
-  /** "sign" signs the request; "other-claim" signs a list for a different claim; a number answers with that HTTP status. */
-  mode: "sign" | "other-claim" | number;
-  /** claw-auth serves more than the signer on this address: any other request goes here. Return true when answered. */
-  otherRoute: ((req: IncomingMessage, body: string, res: ServerResponse) => boolean) | null;
+  requests: SealForClaimRequest[];
+  /** "sign" signs the request; "other-claim" signs a list for a different claim; an Error is what the call fails with. */
+  mode: "sign" | "other-claim" | Error;
+  /** The vault's repositories of each built-in; a request that has `repos` gets those, fetch only. */
   reposFor: Record<string, GitScopeRepo[]>;
-  close(): Promise<void>;
+  /** The run's push answer by session id; a no signs every repository fetch only. null: may-push fails. */
+  pushAnswer: ((sessionId: string) => { mayPush: boolean; reason?: string }) | null;
+  /** Session ids asked about with may-push. */
+  pushAsked: string[];
+  forRun(sessionId: string): { push: RunPush; sealForClaim: SealForClaim };
 }
 
-export async function startFakeSigner(): Promise<FakeSigner> {
+export function fakeSigner(): FakeSigner {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const privatePem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
   const signer: FakeSigner = {
-    url: "",
     kid: "test-signer-1",
     publicKeyPem: publicKey.export({ type: "spki", format: "pem" }).toString(),
     requests: [],
-    calls: [],
     mode: "sign",
-    otherRoute: null,
     reposFor: {},
-    close: async () => undefined,
-  };
-  const server = createServer(async (req, res) => {
-    const raw = await readBody(req);
-    // The claw-auth route: POST /claw/api/v1/sessions/<runSessionId>/git-scope.
-    const match = /^\/claw\/api\/v1\/sessions\/([^/]+)\/git-scope$/.exec(req.url ?? "");
-    if (req.method !== "POST" || !match) {
-      if (signer.otherRoute?.(req, raw, res)) return;
-      res.writeHead(404);
-      return res.end();
-    }
-    const header = (name: string) => (typeof req.headers[name] === "string" ? (req.headers[name] as string) : undefined);
-    signer.calls.push({ sessionId: decodeURIComponent(match[1]!), authorization: header("authorization"), serviceAssertion: header("x-service-assertion") });
-    const body = JSON.parse(raw) as SignRequestSeen;
-    signer.requests.push(body);
-    if (typeof signer.mode === "number") {
-      res.writeHead(signer.mode, { "content-type": "application/json" });
-      return res.end(JSON.stringify({ success: false, error: "refused by the fake signer" }));
-    }
-    const token = signGitScope(
-      {
-        v: 1,
-        claim: signer.mode === "other-claim" ? "kata-claim-00000000" : body.claimName,
-        ns: body.namespace,
-        tpl: body.template,
-        profile: body.profile,
-        iat: Math.floor(Date.now() / 1000),
-        exp: body.endTime,
-        repos: signer.reposFor[body.profile] ?? [],
+    pushAnswer: () => ({ mayPush: true }),
+    pushAsked: [],
+    forRun: (sessionId) => ({
+      push: runPush(sessionId, async () => {
+        signer.pushAsked.push(sessionId);
+        if (!signer.pushAnswer) throw new Error("no answer from the fake data plane");
+        return signer.pushAnswer(sessionId);
+      }),
+      sealForClaim: async (request) => {
+        signer.requests.push(request);
+        if (signer.mode instanceof Error) throw signer.mode;
+        const push = request.repos && !isSharedSandboxProfileKey(request.profileKey) ? { mayPush: false, reason: "custom-profile" } : (signer.pushAnswer?.(sessionId) ?? { mayPush: false });
+        const repos: GitScopeRepo[] = request.repos?.map((repo) => ({ repo, access: "rw" as const })) ?? signer.reposFor[request.profileKey] ?? [];
+        const token = signGitScope(
+          {
+            v: 1,
+            claim: signer.mode === "other-claim" ? "kata-claim-00000000" : request.claim,
+            ns: request.ns,
+            tpl: request.tpl,
+            profile: request.profileKey,
+            iat: Math.floor(Date.now() / 1000),
+            exp: request.exp,
+            repos: push.mayPush && !request.repos ? repos : repos.map(({ repo }) => ({ repo, access: "r" as const })),
+          },
+          privatePem,
+          signer.kid,
+        );
+        return { token, ...push };
       },
-      privatePem,
-      signer.kid,
-    );
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ token }));
-  });
-  signer.url = await listen(server);
-  signer.close = () => close(server);
+    }),
+  };
   return signer;
 }

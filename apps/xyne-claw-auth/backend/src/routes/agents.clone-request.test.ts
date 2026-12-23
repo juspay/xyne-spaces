@@ -42,7 +42,7 @@ for (const path of [
   "../lib/safe-fetch.js", "../lib/service-assertion.js", "../lib/spaces-agent-client.js", "../lib/spaces-api.js", "../lib/spaces-bot.js",
   "../lib/spaces-db.js", "../lib/spaces-kb.js", "../lib/subagent-resolver.js", "../lib/users-jit.js", "../logger.js",
   "../mcpgateway/services/http-client.js", "../middleware/pin-user-id-param.js", "../redis.js", "../services/agent-index/index.js",
-  "../tool-sync.js", "./tools.js",
+  "../tool-sync.js", "../validation.js", "./texts.js", "./tools.js",
 ]) {
   vi.doMock(path, () => m.stub());
 }

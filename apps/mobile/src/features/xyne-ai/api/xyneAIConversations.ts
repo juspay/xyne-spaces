@@ -1,4 +1,5 @@
 import { apiGet, apiRequest } from '@/src/services/apiClient';
+import { withSealedNotice } from '@/src/utils/flowAgentUtils';
 
 import type { ToolInvocation } from './xyneAIEvents';
 import type { AttachedContextItem } from './xyneAIRequest';
@@ -62,17 +63,18 @@ const agentQuery = (conversation: ConversationRef): string =>
   `agentSlug=${encodeURIComponent(conversation.agentSlug)}`;
 
 export const fetchConversations = (cursor: string | undefined): Promise<ConversationPage> =>
-  apiGet(
+  apiGet<ConversationPage>(
     `/xyne-ai/v2/conversations?allAgents=1${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
-  );
+  ).then(withSealedNotice);
 
-// scope=conversation returns every agent's turns, for a chat that switched agents.
+// scope=conversation returns every agent's turns, for a chat that switched agents. This app has
+// no device key: sealed history shows the notice (live answers still stream in plain).
 export const fetchConversationMessages = (
   conversation: ConversationRef,
 ): Promise<StoredConversation> =>
-  apiGet(
+  apiGet<StoredConversation>(
     `${conversationPath(conversation)}/messages?${agentQuery(conversation)}&scope=conversation`,
-  );
+  ).then(withSealedNotice);
 
 export const updateConversation = (
   conversation: ConversationSummary,

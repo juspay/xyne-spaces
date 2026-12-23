@@ -44,7 +44,7 @@ import { dispatchLocalHarnessRun, pinnedModelForProvider, resolveLocalHarnessTar
 import { expandSpacesMentions, resolveUnboundMentions } from "xyne-claw-shared/mcp/mention-transform";
 import { type RunDispatchResult } from "../lib/dispatch-run.js";
 import { startRun, type StartRunResult } from "../lib/start-run.js";
-import { hasPasskey } from "../lib/data-plane.js";
+import { dataPlaneRunFor, hasPasskey } from "../lib/data-plane.js";
 import { rememberRunClawUserToken, takeEventClawUserToken } from "../lib/spaces-request-auth.js";
 import { keepApprovalRetry, RUN_APPROVAL_REQUIRED, runApprovalNotice, type ApprovalRetry } from "../lib/approval-retry.js";
 import { runAttachmentRefsEnabled, uploadRunAttachment } from "../lib/run-attachment-store.js";
@@ -108,11 +108,11 @@ import { ensureUserExists, orgIdForSpacesUser, resolveClawUserIdForSpacesIdentit
 import { finalizeOrphanedRun } from "../services/orphan-run-finalizer.js";
 import { requireResultToken, resultRun } from "../middleware/require-auth.js";
 import { guard } from "../acl/guard.js";
-import { currentPrincipal, enterAs, runAs } from "../acl/principal.js";
+import { currentPrincipal, enterAs, principalOf, runAs } from "../acl/principal.js";
 import { sharedRuns, threadRuns } from "../acl/policies/agent-run.js";
-import { userPrincipal } from "../acl/identity.js";
+import { agentOfAppIn, userPrincipal } from "../acl/identity.js";
 import { queuedPrincipal } from "../lib/queued-principal.js";
-import { appEventSender, automationPrincipal, resolveResultContext, RUN_EVENT_TYPES, senderWritesConversation } from "./webhook-acl.js";
+import { appEventSender, beforeSender, automationPrincipal, resolveResultContext, RUN_EVENT_TYPES, senderWritesConversation } from "./webhook-acl.js";
 import * as session from "../acl/policies/session.js";
 import { sendStoredExternalResultCallback, isInternalCallbackOrigin, isAllowedExternalCallbackUrl, type ExternalResultCallbackConfig } from "../surfaces/external-api/delivery.js";
 import { decryptSurfaceSecret, encryptSurfaceSecret } from "../lib/surface-resolver.js";
@@ -149,7 +149,6 @@ import { isProactivityRun } from "../agent-proactivity/tool-policy.js";
 import { systemNote } from "../lib/notice-format.js";
 import {
   buildWriteApprovalFlow,
-  buildTwinApprovalFlow,
   buildUserQuestionFlow,
   buildCapacityRetryFlow,
   buildGoalSuggestionFlow,
@@ -170,7 +169,7 @@ import type { Todo } from "xyne-claw-shared";
 
 import { countTrailingBase64Padding, safePathSegment } from "../lib/url-path.js";
 import { callbackFetch, internalFetch, safeFetch } from "../lib/safe-fetch.js";
-import { usageHeaders, type UsageScope } from "../lib/http.js";
+import { asyncHandler, usageHeaders, type UsageScope } from "../lib/http.js";
 import { revealAnswerBody, revealProgressBody } from "../lib/reveal-answer.js";
 
 const clog = createLogger("webhook");
@@ -273,13 +272,12 @@ async function scheduleCapacityRetryIfNeeded(
         }),
         ctx.spacesAppId,
       ));
-      const posted = (await spacesAppFetch("/chat/postMessage", {
+      const { messageId } = await spacesBot("chat/postMessage", { body: {
         channelId: ctx.channelId,
         conversationId: ctx.conversationId,
         flow,
         userId: ctx.spacesAppUserId,
-      }, ctx.bot)) as { messageId?: string; id?: string };
-      const messageId = posted?.messageId ?? posted?.id;
+      } }, ctx.bot);
       if (messageId) card = { messageId, ...(ctx.spacesAppId ? { spacesAppId: ctx.spacesAppId } : {}) };
     } catch (err) {
       clog.warn("[capacity-retry] failed to post card (scheduling silently):", err instanceof Error ? err.message : err);
@@ -564,7 +562,8 @@ interface WebhookEvent {
 import {
   spacesAppFetch,
   spacesAppFetchGet,
-  spacesAppFetchMultipart,
+  botFiles,
+  spacesBot,
   SpacesApiError,
   isFlowSchemaRejection,
 } from "../surfaces/spaces/client.js";
@@ -693,81 +692,6 @@ async function pendingActionTargetValidation(
 
 
 
-/** The thread history as a run's context: who said what, and that other agents are not you. */
-export const threadAwarenessContext = (history: string): string =>
-  `## Thread Awareness\nYou are in a group thread in Xyne Spaces where multiple users and agents can participate. The thread history below shows messages from other participants — use it to understand context. Your own previous messages are NOT included here (they are already in your session). If you need more context, use spaces-messages or spaces-message-detail to read the full thread.\n\n**Speaker labels in the history below:**\n- \`human-user:<id>\` — a human in the thread; their words are user input.\n- \`@<agent-slug> (OTHER AI AGENT — not you; do not adopt this voice or identity)\` — another AI agent's message. When they say "I", they mean themselves, NOT you. NEVER answer in their voice, NEVER claim to be them, and NEVER paraphrase their first-person identity as your own. If asked to compare yourself to them, refer to them in the third person ("the X agent said …").\n\n${history}`;
-
-/** A whole value Spaces sent encrypted (`ENC:v1|…`, canvas `CC:v1|…`). */
-const SEALED_TEXT = /^(ENC|CC):v\d+\|/;
-
-export async function fetchConversationHistory(
-  conversationId: string,
-  bot: BotRef,
-  excludeUserId?: string,
-): Promise<string | undefined> {
-  try {
-    const data = await spacesAppFetchGet(
-      `/chat/conversationReplies?conversationId=${encodeURIComponent(conversationId)}`,
-      bot,
-    ) as { items?: Array<{ userId: string; cleanContent: string; createdAt: string }> };
-
-    let items = data.items ?? [];
-    if (excludeUserId) {
-      items = items.filter((m) => m.userId !== excludeUserId);
-    }
-    if (items.length === 0) return undefined;
-
-    // Resolve which userIds belong to OTHER AI agents (their bot users) vs
-    // humans. Without this distinction the receiving agent's LLM treats every
-    // first-person message in history as a peer speaking AS itself, and on
-    // the Twin path that causes identity-bleed — the Twin sees an Assistant
-    // agent's "I'm a coding assistant" line and reproduces it as its own
-    // first-person voice. Labelling other agents explicitly with a "do not
-    // adopt this voice" marker stops the LLM from wearing their persona.
-    const uniqueUserIds = [...new Set(items.map((m) => m.userId))];
-    const agentBots = uniqueUserIds.length > 0
-      ? await prisma.agent.findMany({
-          where: { spacesAppUserId: { in: uniqueUserIds } },
-          select: { spacesAppUserId: true, slug: true, name: true },
-        }).catch(() => [])
-      : [];
-    const agentByBotUserId = new Map(
-      agentBots
-        .filter((a): a is { spacesAppUserId: string; slug: string; name: string } => !!a.spacesAppUserId)
-        .map((a) => [a.spacesAppUserId, a]),
-    );
-
-    const lines = items.map((m) => {
-      const a = agentByBotUserId.get(m.userId);
-      const speaker = a
-        ? `@${a.slug} (OTHER AI AGENT — not you; do not adopt this voice or identity)`
-        : `human-user:${m.userId}`;
-      // Never paste ciphertext into the prompt: a value Spaces left encrypted is named, not quoted.
-      const text = SEALED_TEXT.test(m.cleanContent ?? "") ? "[message not readable here — read it with the Xyne Spaces messages tool]" : m.cleanContent;
-      return `[${new Date(m.createdAt).toISOString()}] ${speaker}: ${text}`;
-    });
-
-    const wordLimit = CONFIG.webhookHistoryWordLimit;
-    const kept: string[] = [];
-    let words = 0;
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const lineWords = lines[i]!.split(/\s+/).length;
-      if (kept.length > 0 && words + lineWords > wordLimit) break;
-      kept.unshift(lines[i]!);
-      words += lineWords;
-    }
-    const omitted = lines.length - kept.length;
-    const header = omitted > 0
-      ? `Thread history (oldest → newest; ${omitted} older message${omitted === 1 ? "" : "s"} omitted to fit ~${wordLimit} words — read the FULL thread with the Xyne Spaces messages tool, conversationId ${conversationId}):`
-      : `Thread history (oldest → newest):`;
-    return `${header}\n${kept.join("\n")}`;
-  } catch (err) {
-    clog.warn("[webhook] Failed to fetch conversation history:", err);
-    return undefined;
-  }
-}
-
-// buildAppActionFrontmatter removed — replaced by buildTwinApprovalFlow from xyne-claw-shared
 
 function rendersAgentDraftCard(action: Record<string, unknown>, ctx: SessionContext): boolean {
   if (action["tool"] !== "create-agent" || !ctx.agentSlug || !ctx.agentOrgId) return false;
@@ -965,7 +889,7 @@ async function postWriteApprovalAction(args: {
   }
 
   const postCard = (flow: unknown): Promise<unknown> =>
-    spacesAppFetch("/chat/postMessage", {
+    spacesBot("chat/postMessage", { body: {
       channelId: ctx.channelId,
       // Same empty-conversationId guard as the result post: an API/event-triggered
       // run has no thread, so posting the approval card with conversationId: ""
@@ -974,7 +898,7 @@ async function postWriteApprovalAction(args: {
       ...(ctx.conversationId ? { conversationId: ctx.conversationId } : {}),
       flow,
       userId: ctx.spacesAppUserId,
-    }, token);
+    } }, token);
 
   try {
     await postCard(writeFlow);
@@ -999,7 +923,7 @@ async function postWriteApprovalAction(args: {
   }
 }
 
-// ── POST /webhook and /webhook/:agentSlug — receive events from Xyne Spaces ──
+// ── POST /webhook/app/:appId — receive events from Xyne Spaces (verified by verifyAppEvent) ──
 
 async function handleWebhook(req: Request, res: Response, clawUserToken?: string): Promise<void> {
   const traceId = createTraceId();
@@ -1012,11 +936,8 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     return;
   }
 
-  let agent: ResolvedAgent | null = null;
-
-  const { agentSlug: agentSlugFromUrl, spacesAppId: spacesAppIdFromUrl } = req.params as { agentSlug?: string; spacesAppId?: string };
   const mentionedUserIds = payload.mentionedUserIds ?? [];
-  // USER_MENTIONED is rejected below on every route but digital-twin, so this
+  // USER_MENTIONED is ignored below for every agent but digital-twin, so this
   // only holds there. Per-user opt-in + workspaceId resolution happen AFTER the
   // ack in the twin dispatch loop, once per mentioned user, so multi-user
   // mentions each fire their own twin run. Digital Twin is still OFF by default
@@ -1024,97 +945,34 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
   // before dispatching anything.
   const runAsTwin = eventType === "USER_MENTIONED" && mentionedUserIds.length > 0;
 
-  const principalAgentRow = res.locals?.["clawAgentRow"] as Awaited<ReturnType<typeof agentRepository.findBySpacesAppId>> | undefined;
-  // Verified event from POST /app/:appId: its workspace scopes the
-  // agent's app token for this run.
-  const spacesEventWorkspaceId = (res.locals?.["spacesEvent"] as SpacesEvent | undefined)?.workspaceId;
-  if (principalAgentRow) {
-    // Event for a Claw agent app (POST /app/:appId, verified there).
-    if (eventType === "USER_MENTIONED" && principalAgentRow.slug !== "digital-twin") {
-      res.json({ success: true });
-      return;
-    }
-    agent = await toResolvedAgent(principalAgentRow, spacesEventWorkspaceId);
-  } else if (spacesAppIdFromUrl) {
-    const agentRow = await agentRepository.findBySpacesAppId(spacesAppIdFromUrl);
-    if (!agentRow) {
-      log.warn(`Webhook app route miss for spacesAppId=${spacesAppIdFromUrl}`);
-      res.status(404).json({ success: false, error: "Agent not found" });
-      return;
-    }
-    if (eventType === "USER_MENTIONED" && agentRow.slug !== "digital-twin") {
-      log.info(`Ignoring USER_MENTIONED on app/${spacesAppIdFromUrl} (${agentRow.slug}) — Twin handles this exclusively via digital-twin`);
-      res.json({ success: true });
-      return;
-    }
-    agent = await toResolvedAgent(agentRow, payload.workspaceId);
-  } else if (agentSlugFromUrl) {
-    const legacyMatches = await prisma.agent.findMany({
-      where: { slug: agentSlugFromUrl },
-      take: 2,
-    });
-    if (legacyMatches.length > 1) {
-      log.error(`[webhook] legacy slug route ambiguous after org-scoped slug flip agentSlug=${agentSlugFromUrl}; returning 404`);
-      res.status(404).json({ success: false, error: "Agent not found" });
-      return;
-    }
-    const agentRow = legacyMatches[0] ?? null;
-    // JIT-mirrors the mentioning user (ensureUserExists inside) — the return
-    // value is unused but the side effect must run before the mention gate's
-    // early return below.
-    await orgIdForSpacesUser(
-      payload.userId,
-      "webhook",
-      agentRow?.orgId ?? undefined,
-      agentRow && payload.workspaceId ? { clawAgentId: agentRow.id, workspaceId: payload.workspaceId } : undefined,
-    );
-
-    // USER_MENTIONED is **digital-twin-only**. Spaces fans the mention to
-    // every agent installed in the channel; we accept it on exactly ONE
-    // webhook (digital-twin) and reject on all others. This means:
-    //   - The mentioned user MUST have the Digital Twin Spaces App
-    //     installed in their workspace for the Twin flow to work.
-    //   - Assistant, doctor-agent etc. are explicitly NOT
-    //     entry points for the Twin — they're conversation agents only.
-    //   - The DM with approve/decline buttons always arrives from the
-    //     Digital Twin bot (because we authenticate using digital-twin's
-    //     bot — the agent loaded for this webhook).
-    //
-    // Rationale (2026-05-23): user observed that mentions were arriving
-    // via Assistant's bot, posting approve-DMs from Assistant rather than
-    // from Digital Twin. The earlier "any agent can be entry" design had
-    // the right intent but the credential-swap fallback masked the wrong
-    // bot identity. Clean fix: route is the source of truth. Whichever
-    // webhook URL Spaces delivers to determines the bot — and we only
-    // allow `/webhook/digital-twin` for this event.
-    if (eventType === "USER_MENTIONED" && agentSlugFromUrl !== "digital-twin") {
-      log.info(`Ignoring USER_MENTIONED on /${agentSlugFromUrl} — Twin handles this exclusively via /webhook/digital-twin`);
-      res.json({ success: true });
-      return;
-    }
-
-    if (agentRow) agent = await toResolvedAgent(agentRow, payload.workspaceId);
+  // verifyAppEvent found the app's agent. The event's workspace scopes the agent's app token for this run.
+  const agentRow = res.locals["clawAgentRow"] as NonNullable<Awaited<ReturnType<typeof agentRepository.findBySpacesAppId>>>;
+  const spacesEventWorkspaceId = (res.locals["spacesEvent"] as SpacesEvent).workspaceId;
+  // USER_MENTIONED is digital-twin-only: Spaces fans a mention out to every agent in the channel, and
+  // only the twin's own app answers it, so its approve/decline DM always comes from the twin's bot.
+  if (eventType === "USER_MENTIONED" && agentRow.slug !== "digital-twin") {
+    res.json({ success: true });
+    return;
   }
-
+  const agent = await toResolvedAgent(agentRow, spacesEventWorkspaceId);
   if (!agent) {
-    log.error(
-      `[webhook] agent unresolved route=${spacesAppIdFromUrl ? `app/${spacesAppIdFromUrl}` : agentSlugFromUrl ? `/${agentSlugFromUrl}` : "(bare)"} eventType=${eventType} workspace=${spacesEventWorkspaceId ?? payload.workspaceId ?? "?"} (unknown agent, or not added to this Spaces workspace) — refusing to dispatch as the default agent`,
-    );
+    log.error(`[webhook] agent=${agentRow.slug} can't act in workspace=${spacesEventWorkspaceId}; refusing to dispatch`);
     res.status(404).json({ success: false, error: "Agent not resolved" });
     return;
   }
 
   // Verify the sender has an account in claw-auth — JIT-mirror from Spaces
   // first so a user who's never opened the dashboard still goes through.
-  let senderClawUserId = await resolveClawUserIdForSpacesIdentity(payload.userId).catch(() => undefined);
+  // An app event's sender was already looked up (verifyAppEvent): unless it acts as them, they have none.
+  const unknownSender = principalOf(req)?.kind !== "user";
+  let senderClawUserId = unknownSender ? undefined : await resolveClawUserIdForSpacesIdentity(payload.userId).catch(() => undefined);
   let senderUser = senderClawUserId ? await userRepository.findById(senderClawUserId) : null;
-  if (!senderUser) {
-    const eventWorkspaceId = spacesEventWorkspaceId ?? payload.workspaceId;
+  if (!senderUser && !unknownSender) {
     await ensureUserExists(
       payload.userId,
       "webhook",
       agent.orgId ?? undefined,
-      eventWorkspaceId ? { clawAgentId: agent.id, workspaceId: eventWorkspaceId } : undefined,
+      { clawAgentId: agent.id, workspaceId: spacesEventWorkspaceId },
     ).catch(() => {});
     senderClawUserId = await resolveClawUserIdForSpacesIdentity(payload.userId).catch(() => undefined);
     senderUser = senderClawUserId ? await userRepository.findById(senderClawUserId) : null;
@@ -1124,7 +982,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
       log.info(`Sender ${payload.userId} not registered — sending setup template`);
       res.json({ success: true });
       postAgentMessage(
-        { spacesAppUserId: agent.spacesAppUserId, bot: agent.bot },
+        agent.bot,
         {
           channelId: payload.channelId,
           conversationId: payload.conversationId,
@@ -1211,7 +1069,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     isTwin: runAsTwin,
     reply: async (markdownText, failureLabel) => {
       await postAgentMessage(
-        { spacesAppUserId: commandAgent.spacesAppUserId, bot: commandAgent.bot },
+        commandAgent.bot,
         {
           channelId: payload.channelId,
           conversationId: payload.conversationId,
@@ -1252,10 +1110,9 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
       ).catch(() => undefined) ?? allMentionedIds[0]!)
     : clawSenderId;
 
-  // Twin dispatch uses the agent selected by the /webhook/digital-twin route.
   const runAgentSlug = agent.slug;
   if (runAsTwin) {
-    log.info(`USER_MENTIONED Twin dispatch — running ${agent.slug} (webhook /${agentSlugFromUrl})`);
+    log.info(`USER_MENTIONED Twin dispatch — running ${agent.slug}`);
   }
 
   // Mid-run message-queue slot ownership token for this dispatch. Declared at
@@ -1303,7 +1160,6 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
   }
 
   try {
-    const history = await fetchConversationHistory(payload.conversationId, agent.bot, agent.spacesAppUserId);
     const prBindingsBlock = payload.conversationId
       ? prBindingsContextBlock(
           await listConversationPrBindings(payload.conversationId).catch((err: unknown) => {
@@ -1355,7 +1211,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     // null → no Spaces auth.
     const userSpacesAuth = await resolveUserSpacesAuth(payload.userId, "webhook", {
       clawAgentId: agent.id,
-      workspaceId: spacesEventWorkspaceId ?? payload.workspaceId ?? null,
+      workspaceId: spacesEventWorkspaceId,
     });
     const userSpacesToken = userSpacesAuth?.agentToken;
     const userSpacesWorkspaceId = userSpacesAuth?.workspaceId;
@@ -1400,7 +1256,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
             log.warn(`Skipping /record-skill recording ${att.attachmentId} (${att.fileName}) — ${reason}`);
             if (!payload.conversationId) return;
             void postAgentMessage(
-              { spacesAppUserId: agent.spacesAppUserId, bot: agent.bot },
+              agent.bot,
               {
                 channelId: payload.channelId,
                 conversationId: payload.conversationId,
@@ -1548,13 +1404,12 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
       runAsTwin
         ? `## You were @mentioned\nYou were @mentioned by **${payload.senderName ?? "someone"}**${payload.channelName ? ` in **#${payload.channelName}**` : ""}. Their message is the Query below — decide how you'd respond to them, there.`
         : "";
-    const threadAwarenessBlock = history ? threadAwarenessContext(history) : "";
     // No provider-card note: the card is no longer predicted before the run.
     // Pre-announcing one the server had inferred is what made agents reply
     // "acknowledging the AI provider card" to questions that never asked for it.
     // suggest-providers decides during the run, and its tool result tells the
     // agent exactly what will render.
-    const dispatchContext = [twinMentionNote, threadAwarenessBlock, prBindingsBlock]
+    const dispatchContext = [twinMentionNote, prBindingsBlock]
       .filter(Boolean)
       .join("\n\n");
 
@@ -1582,6 +1437,8 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
       ...(payload.projectId ? { projectId: payload.projectId } : {}),
       ...(payload.projectName ? { projectName: payload.projectName } : {}),
       ...(dispatchContext ? { context: dispatchContext } : {}),
+      // The data plane reads the thread as the agent's bot.
+      ...(payload.conversationId ? { spacesHistory: { conversationId: payload.conversationId, ...(agent.bot.workspaceId ? { workspaceId: agent.bot.workspaceId } : {}) } } : {}),
       ...(agentSkills && agentSkills.length > 0 ? { skills: agentSkills } : {}),
       ...(resolvedParentProvider ? { provider: resolvedParentProvider } : {}),
       ...(runtimeProviderOrder.length > 1 ? { providerOrder: runtimeProviderOrder } : {}),
@@ -1801,7 +1658,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
             }, initialProgressLabel);
           } else {
             const placeholderRes = await postAgentMessage(
-              { spacesAppUserId: agent.spacesAppUserId, bot: agent.bot },
+              agent.bot,
               {
                 channelId: payload.channelId,
                 conversationId: payload.conversationId,
@@ -1878,7 +1735,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
       const refusal = body.error ?? "the run could not be started";
       await postRunRefusal({
         refusal,
-        agent: { slug: agent.slug, spacesAppId: agent.spacesAppId, spacesAppUserId: agent.spacesAppUserId, bot: agent.bot },
+        agent: { slug: agent.slug, spacesAppId: agent.spacesAppId, bot: agent.bot },
         retry: {
           userId: targetUserId,
           task,
@@ -1929,7 +1786,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
         const twinAuth = await resolveAgentSpacesAuth({
           clawAgentId: agent.id,
           userId: uid,
-          workspaceId: spacesEventWorkspaceId ?? payload.workspaceId ?? null,
+          workspaceId: spacesEventWorkspaceId,
           caller: "webhook",
         });
         if (!twinAuth?.workspaceId) {
@@ -1980,7 +1837,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
         log.warn(`Invocation denied (not whitelisted) agent=${agent.slug} userId=${clawSenderId} conv=${payload.conversationId}`);
         if (payload.conversationId) {
           await postAgentMessage(
-            { spacesAppUserId: agent.spacesAppUserId, bot: agent.bot },
+            agent.bot,
             {
               channelId: payload.channelId,
               conversationId: payload.conversationId,
@@ -2139,7 +1996,7 @@ export async function reconcileStoppedRuns(conversationId: string, targetAgentSl
  */
 async function postRunRefusal(a: {
   refusal: string;
-  agent: { slug: string; spacesAppId?: string | null | undefined; spacesAppUserId: string; bot: BotRef };
+  agent: { slug: string; spacesAppId?: string | null | undefined; bot: BotRef };
   retry: ApprovalRetry;
   /** The sender's raw Spaces id: the button is theirs. */
   spacesUserId: string;
@@ -2163,7 +2020,7 @@ async function postRunRefusal(a: {
       ? systemNote(runApprovalNotice({ passkey: passkey === true, retry: !!token, settingsUrl: `${CONFIG.frontendUrl}v3/settings` }))
       : systemNote(`I couldn't start this request: ${refusal}`);
   await postAgentMessage(
-    { spacesAppUserId: agent.spacesAppUserId, bot: agent.bot },
+    agent.bot,
     {
       channelId: retry.channelId,
       conversationId: retry.conversationId,
@@ -2288,6 +2145,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
     progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
     channelId: msg.channelId,
     ...(msg.context ? { context: msg.context } : {}),
+    ...(msg.spacesHistory ? { spacesHistory: msg.spacesHistory } : {}),
     // Experiment epochs re-dispatched from the queue must keep their context,
     // else claw injects no experiment-ledger/-review tools on the retry.
     ...(msg.experiment ? { experiment: msg.experiment } : {}),
@@ -2317,7 +2175,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
     if (res.error === RUN_APPROVAL_REQUIRED && msg.spacesUserId && !msg.runCard) {
       await postRunRefusal({
         refusal: res.error,
-        agent: { slug: agentRow.slug, spacesAppId: agentRow.spacesAppId, spacesAppUserId: botUserId, bot },
+        agent: { slug: agentRow.slug, spacesAppId: agentRow.spacesAppId, bot },
         retry: {
           userId: msg.userId,
           task: msg.task,
@@ -2816,6 +2674,7 @@ async function handleAutomationWebhookAs(
         userId: clawUserId,
         agentSlug,
         ...(agent.spacesAppId ? { spacesAppId: agent.spacesAppId } : {}),
+        orgId: agent.orgId,
         ttlSeconds: 3600,
       })
     : undefined;
@@ -3421,7 +3280,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
 
   // ── Digital Twin mention flow (approval) ───────────────────────────────────
   // The run delivered a STRUCTURED proposal via the mandatory twin_deliver tool.
-  // Route it straight to the approve/decline DM — NONE of the conversation-reply
+  // Route it straight to the owner's reply draft — NONE of the conversation-reply
   // processing below (citations, memory-search footer, thread posting) runs, so
   // the user never sees process narration or tool footers. Fail-CLOSED: if the
   // model never delivered (no twinDelivery), the Twin wasn't confident enough to
@@ -3999,9 +3858,9 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
       try {
         const agentRow = await agentRepository.findBySlug(ctx.agentSlug, ctx.agentOrgId);
 
-        // Check user-level chain config first, fall back to global agent config
+        // The run's person's chain config first (a twin's run is the mentioned person's), then the agent's.
         const userChainRow = ctx.agentOrgId
-          ? await userAgentConfigRepository.findByUserAndAgent(ctx.senderId, ctx.agentOrgId, ctx.agentSlug)
+          ? await userAgentConfigRepository.findByUserAndAgent(ctx.targetUserId ?? ctx.senderId, ctx.agentOrgId, ctx.agentSlug)
           : null;
         const chain = userChainRow?.chainConfig
           ? parseChainConfig({ chain: userChainRow.chainConfig } as Record<string, unknown>)
@@ -4010,7 +3869,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
         if (chain?.onFailure?.escalate) {
           const token = ctx.bot;
           await postAgentMessage(
-            { spacesAppUserId: ctx.spacesAppUserId, bot: token },
+            token,
             {
               channelId: ctx.channelId,
               conversationId: ctx.conversationId,
@@ -4131,7 +3990,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
           ? "I couldn't respond — the provider configured for this agent is out of quota / rate-limited right now. Please retry shortly, or switch the agent's provider in its settings."
           : "I couldn't complete this request due to an internal error. Please try again.";
       await postAgentMessage(
-        { spacesAppUserId: ctx.spacesAppUserId, bot: ctx.bot },
+        ctx.bot,
         {
           channelId: ctx.channelId,
           conversationId: ctx.conversationId,
@@ -4403,9 +4262,9 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
               }),
               ctx.spacesAppId,
             );
-            await spacesAppFetch(
-              "/chat/updateMessage",
-              { messageId: prevCard.messageId, flowJSON: supersededFlow, userId: ctx.spacesAppUserId, channelId: ctx.channelId },
+            await spacesBot(
+              "chat/updateMessage",
+              { body: { messageId: prevCard.messageId, flowJSON: supersededFlow, userId: ctx.spacesAppUserId, channelId: ctx.channelId }, runId: await dataPlaneRunFor(sessionId) },
               token,
             );
           } catch (e) {
@@ -4451,17 +4310,17 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
         ctx.spacesAppId,
       );
 
-      const planResp = (await spacesAppFetch(
-        "/chat/postMessage",
-        {
+      const planResp = await spacesBot(
+        "chat/postMessage",
+        { body: {
           channelId: ctx.channelId,
           conversationId: ctx.conversationId,
           flow,
           userId: ctx.spacesAppUserId,
-        },
+        }, runId: await dataPlaneRunFor(sessionId) },
         token,
-      )) as { messageId?: string; id?: string; data?: { messageId?: string; id?: string } };
-      const planMessageId = planResp?.messageId ?? planResp?.id ?? planResp?.data?.messageId ?? planResp?.data?.id;
+      );
+      const planMessageId = planResp.messageId;
       if (planMessageId) {
         // Persist so Turn 2's todo-write updates THIS same card in place, and so
         // flow-action.ts's plan-approval can carry it forward.
@@ -4846,7 +4705,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
           ? "Sorry — I completed some steps but didn't have a final answer to show. Please try rephrasing, or send your message again."
           : "Sorry, I wasn't able to produce a response. Please try sending your message again.";
       await postAgentMessage(
-        { spacesAppUserId: ctx.spacesAppUserId, bot: token },
+        token,
         {
           channelId: ctx.channelId,
           conversationId: ctx.conversationId,
@@ -5015,14 +4874,14 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
             ? 3
             : Math.max(1, Math.min(workflow.maxDepth ?? 6, 12));
           if (currentDepth >= maxDepth) {
-            await spacesAppFetch("/chat/postMessage", {
+            await spacesBot("chat/postMessage", { body: {
               channelId: ctx.channelId,
               conversationId: ctx.conversationId,
               text: isCycleWorkflow
                 ? `<span data-mention="" data-mention-type="user" data-user-id="${ctx.senderId}" data-username="${ctx.senderName}" class="chat-input-mention">@${ctx.senderName}</span> Agent workflow cycle limit is breached (3 turns).`
                 : `<span data-mention="" data-mention-type="user" data-user-id="${ctx.senderId}" data-username="${ctx.senderName}" class="chat-input-mention">@${ctx.senderName}</span> Agent workflow reached max depth (${maxDepth}).`,
               userId: ctx.spacesAppUserId,
-            }, token).catch(() => {});
+            } }, token).catch(() => {});
             log.info(`Chain: max depth ${maxDepth} reached for workflow ${binding.workflowId} (cycle=${isCycleWorkflow})`);
             return;
           }
@@ -5154,7 +5013,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
 
             log.info(`Chain: ${ctx.agentSlug} → ${targetAgentSlug} (step ${currentDepth + 1}/${maxDepth}, workflow ${binding.workflowId})`);
             await postAgentMessage(
-              { spacesAppUserId: ctx.spacesAppUserId, bot: token },
+              token,
               {
                 channelId: ctx.channelId,
                 conversationId: ctx.conversationId,
@@ -5172,36 +5031,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
     // ── Copilot mode: post pendingResponses instead of result.text ──
     if (payload.pendingResponses?.length) {
       if (ctx.responseMode === "approval") {
-        // Merge copilot responses into a single result for the approval DM
-        const combinedResult = payload.pendingResponses.map((pr) => pr.message).join("\n\n");
-        const dmResult = (await spacesAppFetch("/channel/openDm", {
-          targetUserId: ctx.mentionedSpacesUserId ?? ctx.mentionedUserId,
-          workspaceId: ctx.workspaceId ?? "",
-        }, token)) as { channelId: string };
-
-        const twinFlow = sealCard(withSpacesAppId(buildTwinApprovalFlow({
-          delivery: { action: "reply", message: combinedResult },
-          ...(ctx.sourceMessageId ? { sourceMessageId: ctx.sourceMessageId } : {}),
-          targetChannelId: ctx.channelId,
-          targetConversationId: ctx.conversationId,
-          mentionedUserId: ctx.mentionedSpacesUserId ?? ctx.mentionedUserId,
-          workspaceId: ctx.workspaceId ?? "",
-          senderId: ctx.senderSpacesUserId ?? ctx.senderId,
-          senderName: ctx.senderName,
-          channelName: ctx.channelName,
-          task: ctx.task,
-          ...(ctx.agentSlug ? { agentSlug: ctx.agentSlug } : {}),
-          dmChannelId: dmResult.channelId,
-          spacesBaseUrl: CONFIG.spacesAppUrl,
-        }), ctx.spacesAppId));
-
-        await spacesAppFetch("/chat/postMessage", {
-          channelId: dmResult.channelId,
-          flow: twinFlow,
-          userId: ctx.spacesAppUserId,
-        }, token);
-
-        log.info(`Digital Twin (copilot): sent approve/decline DM to ${ctx.mentionedUserId}`);
+        // A Digital Twin run only ever leaves a draft (handleTwinApprovalResult): post nothing.
         await deleteSession(sessionId);
         return;
       }
@@ -5225,19 +5055,17 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
           payload.attachments as OutgoingAttachment[],
           { ...(ctx.agentSlug ? { agentSlug: ctx.agentSlug } : {}) },
         );
-        const form = new FormData();
-        for (const att of prepared.attachments) {
-          const buffer = Buffer.from(att.data, "base64");
-          const blob = new Blob([buffer], { type: att.mimeType });
-          form.append("files", blob, att.fileName);
-        }
-        form.append("channelId", ctx.channelId);
-        form.append("conversationId", ctx.conversationId);
-        form.append("userId", ctx.spacesAppUserId);
-        form.append("markdownText", prepared.text);
-        form.append("metadata", JSON.stringify(buildPostMetadata(prepared.text)));
         try {
-          await spacesAppFetchMultipart("/files/filesUpload", form, token);
+          await spacesBot("files/filesUpload", {
+            body: {
+              channelId: ctx.channelId,
+              conversationId: ctx.conversationId,
+              userId: ctx.spacesAppUserId,
+              markdownText: prepared.text,
+              metadata: buildPostMetadata(prepared.text),
+            },
+            files: botFiles(prepared.attachments),
+          }, token);
           log.info(`Copilot: uploaded ${prepared.attachments.length} attachment(s) with response(s) in thread ${ctx.conversationId}`);
         } catch (err) {
           // Attachment upload failed — don't drop the whole reply. Post the text
@@ -5252,7 +5080,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
             ? `${prepared.text}\n\n${fileNote}`
             : `${fileNote} Please try again.`;
           await postAgentMessage(
-            { spacesAppUserId: ctx.spacesAppUserId, bot: token },
+            token,
             {
               channelId: ctx.channelId,
               conversationId: ctx.conversationId,
@@ -5266,7 +5094,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
         for (const pr of payload.pendingResponses) {
           const prText = cleanForThread(await resolvePendingMentions(pr.message));
           await postAgentMessage(
-            { spacesAppUserId: ctx.spacesAppUserId, bot: token },
+            token,
             {
               channelId: ctx.channelId,
               conversationId: ctx.conversationId,
@@ -5400,19 +5228,17 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
       if (draftCardIsTheReply) {
         log.info(`Agent ${ctx.agentSlug}: reply dropped — the create-agent draft card carries it, thread ${ctx.conversationId}`);
       } else if (prepared.attachments.length > 0) {
-        const form = new FormData();
-        for (const att of prepared.attachments) {
-          const buffer = Buffer.from(att.data, "base64");
-          const blob = new Blob([buffer], { type: att.mimeType });
-          form.append("files", blob, att.fileName);
-        }
-        form.append("channelId", ctx.channelId);
-        form.append("conversationId", ctx.conversationId);
-        form.append("userId", ctx.spacesAppUserId);
-        form.append("markdownText", prepared.text);
-        form.append("metadata", JSON.stringify(convMetadata));
         try {
-          await spacesAppFetchMultipart("/files/filesUpload", form, token);
+          await spacesBot("files/filesUpload", {
+            body: {
+              channelId: ctx.channelId,
+              conversationId: ctx.conversationId,
+              userId: ctx.spacesAppUserId,
+              markdownText: prepared.text,
+              metadata: convMetadata,
+            },
+            files: botFiles(prepared.attachments),
+          }, token);
           log.info(
             `Agent ${ctx.agentSlug}: replied with ${prepared.attachments.length} attachment(s)` +
             (agentResult.length > MAX_MESSAGE_CHARS ? ` (PDF fallback, original ${agentResult.length} chars)` : ""),
@@ -5432,7 +5258,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
             ? `${prepared.text}\n\n${fileNote}`
             : `${fileNote} Please try again.`;
           await postAgentMessage(
-            { spacesAppUserId: ctx.spacesAppUserId, bot: token },
+            token,
             {
               channelId: ctx.channelId,
               conversationId: ctx.conversationId,
@@ -5452,12 +5278,12 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
         let posted = false;
         if (!USE_EPHEMERAL_PROGRESS && ctx.progressMessageId) {
           try {
-            await spacesAppFetch("/chat/updateMessage", {
+            await spacesBot("chat/updateMessage", { body: {
               messageId: ctx.progressMessageId,
               markdownText: prepared.text,
               userId: ctx.spacesAppUserId,
               metadata: convMetadata,
-            }, token);
+            } }, token);
             log.info(`Updated placeholder ${ctx.progressMessageId} with final result for ${ctx.agentSlug}`);
             posted = true;
           } catch (err) {
@@ -5467,7 +5293,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
         if (!posted) {
           log.info(`Posting result: channelId=${ctx.channelId} conversationId=${ctx.conversationId} resultLen=${prepared.text.length} userId=${ctx.spacesAppUserId}`);
           await postAgentMessage(
-            { spacesAppUserId: ctx.spacesAppUserId, bot: token },
+            token,
             {
               channelId: ctx.channelId,
               // Channel-bound, thread-less runs (API/event-triggered) carry an
@@ -5526,7 +5352,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
           });
           if (decision.kind === "terminated") {
             await postAgentMessage(
-              { spacesAppUserId: ctx.spacesAppUserId, bot: token },
+              token,
               {
                 channelId: ctx.channelId,
                 conversationId: ctx.conversationId,
@@ -5574,7 +5400,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
               await activeGoalRepository.terminate(ctx.conversationId, "failed", "next_turn_not_started");
               if (USE_EPHEMERAL_PROGRESS) await clearSpacesAgentProgress(sessionId, ctx);
               await postAgentMessage(
-                { spacesAppUserId: ctx.spacesAppUserId, bot: token },
+                token,
                 { channelId: ctx.channelId, conversationId: ctx.conversationId, markdownText: GOAL_NOT_CONTINUED, metadata: { contentFormat: "markdown" } },
               ).catch(() => {});
             }
@@ -5650,12 +5476,12 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
           issuedAt,
           signature: signAction(goalActionPayload),
         };
-        await spacesAppFetch("/chat/postMessage", {
+        await spacesBot("chat/postMessage", { body: {
           channelId: ctx.channelId,
           conversationId: ctx.conversationId,
           flow: goalFlow,
           userId: ctx.spacesAppUserId,
-        }, token).catch((err) => {
+        } }, token).catch((err) => {
           log.warn("Failed to post /goal suggestion FlowUI card", {
             error: errMsg(err),
           });
@@ -5821,19 +5647,18 @@ async function doRenderPlanCard(
     // postMessage takes the partial `flow` field; chatController wraps it.
     // Include conversationId so the card lands IN THE THREAD (channelId alone
     // posts to the channel root) — mirrors the result-handler reply targeting.
-    const resp = (await spacesAppFetch(
-      "/chat/postMessage",
-      { channelId: ctx.channelId, conversationId: ctx.conversationId, flow, userId: ctx.spacesAppUserId },
+    const { messageId } = await spacesBot(
+      "chat/postMessage",
+      { body: { channelId: ctx.channelId, conversationId: ctx.conversationId, flow, userId: ctx.spacesAppUserId }, runId: await dataPlaneRunFor(sessionId) },
       ctx.bot,
-    )) as { messageId?: string; id?: string; data?: { messageId?: string; id?: string } };
-    const messageId = resp?.messageId ?? resp?.id ?? resp?.data?.messageId ?? resp?.data?.id;
+    );
     if (messageId) await setSession(sessionId, { ...ctx, planMessageId: messageId });
   } else {
     // updateMessage takes the full `flowJSON` field; needs channelId for
     // validateChannelAccessForPost.
-    await spacesAppFetch(
-      "/chat/updateMessage",
-      { messageId: ctx.planMessageId, flowJSON: flow, userId: ctx.spacesAppUserId, channelId: ctx.channelId },
+    await spacesBot(
+      "chat/updateMessage",
+      { body: { messageId: ctx.planMessageId, flowJSON: flow, userId: ctx.spacesAppUserId, channelId: ctx.channelId }, runId: await dataPlaneRunFor(sessionId) },
       ctx.bot,
     );
   }
@@ -6016,12 +5841,12 @@ async function doRenderPrCard(
     );
     // postMessage takes the partial `flow` field; chatController wraps it.
     // conversationId lands the card IN THE THREAD (channelId alone hits root).
-    const resp = (await spacesAppFetch(
-      "/chat/postMessage",
-      { channelId: ctx.channelId, conversationId: ctx.conversationId, flow, userId: ctx.spacesAppUserId },
+    const resp = await spacesBot(
+      "chat/postMessage",
+      { body: { channelId: ctx.channelId, conversationId: ctx.conversationId, flow, userId: ctx.spacesAppUserId } },
       ctx.bot,
-    )) as { messageId?: string; id?: string; data?: { messageId?: string; id?: string } };
-    const messageId = resp?.messageId ?? resp?.id ?? resp?.data?.messageId ?? resp?.data?.id;
+    );
+    const messageId = resp.messageId;
     if (messageId) {
       renderedMessageId = messageId;
       clog.info(`[pr-card] posted card screenId=${screenId} messageId=${messageId}`);
@@ -6039,9 +5864,9 @@ async function doRenderPrCard(
     clog.info(`[pr-card] updating card in place screenId=${screenId} messageId=${existing} → status=${pr.status}`);
     // updateMessage takes the full `flowJSON` field; needs channelId for
     // validateChannelAccessForPost.
-    await spacesAppFetch(
-      "/chat/updateMessage",
-      { messageId: existing, flowJSON: flow, userId: ctx.spacesAppUserId, channelId: ctx.channelId },
+    await spacesBot(
+      "chat/updateMessage",
+      { body: { messageId: existing, flowJSON: flow, userId: ctx.spacesAppUserId, channelId: ctx.channelId } },
       ctx.bot,
     );
   }
@@ -6071,8 +5896,9 @@ async function doRenderPrCard(
     if (pr.desc) bindingData["desc"] = pr.desc;
     if (pr.repo) bindingData["repo"] = pr.repo;
     if (pr.number !== undefined) bindingData["number"] = pr.number;
+    if (!ctx.agentOrgId) throw new Error("the run's context names no agent org");
     await upsertWidgetBinding({
-      orgId: ctx.agentOrgId ?? "",
+      orgId: ctx.agentOrgId,
       kind: "pr",
       screenId,
       externalKey,
@@ -6174,10 +6000,8 @@ async function syncWebhookPrCard(ev: PrEventInput): Promise<PrEventOutcome> {
   // spacesAppId must belong to the binding's org. They agree by construction
   // (both captured from one SessionContext at card-creation), so a mismatch
   // means corrupted/tampered state — never post another org's bot into this
-  // thread. Only enforced when both orgs are known (a binding written when
-  // ctx.agentOrgId was absent stores ""), so a legit empty-org binding still
-  // renders.
-  if (binding.orgId && agentRow.orgId && binding.orgId !== agentRow.orgId) {
+  // thread.
+  if (binding.orgId !== agentRow.orgId) {
     clog.warn(
       `[webhook/pr-event] org mismatch binding.org=${binding.orgId} agent.org=${agentRow.orgId} (spacesAppId=${binding.spacesAppId}) — skipping`,
     );
@@ -6215,9 +6039,9 @@ async function syncWebhookPrCard(ev: PrEventInput): Promise<PrEventOutcome> {
   if (messageId) {
     try {
       // updateMessage takes the full `flowJSON`; channelId is for validateChannelAccessForPost.
-      await spacesAppFetch(
-        "/chat/updateMessage",
-        { messageId, flowJSON: flow, userId, channelId: binding.channelId },
+      await spacesBot(
+        "chat/updateMessage",
+        { body: { messageId, flowJSON: flow, userId, channelId: binding.channelId } },
         bot,
       );
     } catch (e) {
@@ -6230,12 +6054,11 @@ async function syncWebhookPrCard(ev: PrEventInput): Promise<PrEventOutcome> {
   }
   if (!messageId) {
     outcome = "posted";
-    const resp = (await spacesAppFetch(
-      "/chat/postMessage",
-      { channelId: binding.channelId, conversationId: binding.conversationId, flow, userId },
+    ({ messageId } = await spacesBot(
+      "chat/postMessage",
+      { body: { channelId: binding.channelId, conversationId: binding.conversationId, flow, userId } },
       bot,
-    )) as { messageId?: string; id?: string; data?: { messageId?: string; id?: string } };
-    messageId = resp?.messageId ?? resp?.id ?? resp?.data?.messageId ?? resp?.data?.id;
+    ));
   }
   clog.info(
     `[webhook/pr-event] ${outcome} card screenId=${binding.screenId} messageId=${messageId ?? "?"} status=${ev.status} conv=${binding.conversationId}`,
@@ -6276,7 +6099,7 @@ router.post("/automation", requireSpacesService, guard({ who: ["service:xyne-spa
   const candidates = await prisma.agent.findMany({ where: { slug: agentSlug }, take: 50 });
   const inWorkspace = [];
   for (const candidate of candidates) {
-    if (await findAgentInstall(candidate.id, workspaceId).catch(() => null)) inWorkspace.push(candidate);
+    if (await findAgentInstall(candidate.id, workspaceId)) inWorkspace.push(candidate);
   }
   const agent = inWorkspace[0];
   if (!agent) {
@@ -6293,8 +6116,8 @@ router.post("/automation", requireSpacesService, guard({ who: ["service:xyne-spa
 });
 
 // The Xyne Colleague's conversation with its agent in a call (lib/agent-conversation.ts).
-router.post("/agent-conversation", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), handleAgentConversationTurn);
-router.post("/agent-conversation/cancel", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), handleAgentConversationCancel);
+router.post("/agent-conversation", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), asyncHandler(handleAgentConversationTurn));
+router.post("/agent-conversation/cancel", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), asyncHandler(handleAgentConversationCancel));
 router.post("/agent-conversation/:sessionId/progress", requireRuntime, requireResultToken((req) => req.params["sessionId"]), guard({ who: ["run"], params: { sessionId: session.own } }), handleAgentConversationProgress);
 
 router.post("/pr-event", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), async (req: Request, res: Response) => {
@@ -6611,12 +6434,12 @@ async function renderUiWidget(
     });
     if (!flow) return false;
 
-    await spacesAppFetch("/chat/postMessage", {
+    await spacesBot("chat/postMessage", { body: {
       channelId: ctx.channelId,
       conversationId: ctx.conversationId,
       flow,
       userId: ctx.spacesAppUserId,
-    }, ctx.bot);
+    }, runId: await dataPlaneRunFor(sessionId) }, ctx.bot);
     delivered = true;
     log.info(`Posted ${widget.type} UI widget ${widget.id} in thread ${ctx.conversationId}`);
     return true;
@@ -6865,11 +6688,11 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
       }, toolLabel);
       log.info(`Progress (ephemeral): ${toolLabel} → conv=${ctx.conversationId}`);
     } else if (ctx.progressMessageId) {
-      await spacesAppFetch("/chat/updateMessage", {
+      await spacesBot("chat/updateMessage", { body: {
         messageId: ctx.progressMessageId,
         markdownText: `${toolLabel}`,
         userId: ctx.spacesAppUserId,
-      }, ctx.bot);
+      } }, ctx.bot);
       log.info(`Progress (placeholder): ${toolLabel} → messageId=${ctx.progressMessageId}`);
     }
     // else: placeholder mode with no placeholderId (initial post failed) — silently skip
@@ -6919,8 +6742,9 @@ async function verifyAppEvent(req: Request, res: Response, next: () => void): Pr
     return;
   }
 
-  const agentRow = await prisma.agent.findUnique({ where: { spacesAppId: appId } });
-  if (!agentRow || !(await findAgentInstall(agentRow.id, ev.workspaceId).catch(() => null))) {
+  // Spaces' signed token names the app; the event's sender acts from enterAs below on.
+  const agentRow = await agentOfAppIn(appId, ev.workspaceId);
+  if (!agentRow) {
     clog.warn(`[webhook/app] no claw agent active for app=${appId} workspace=${ev.workspaceId}`);
     res.status(404).json({ success: false, error: "Agent not found" });
     return;
@@ -6941,10 +6765,10 @@ async function verifyAppEvent(req: Request, res: Response, next: () => void): Pr
   res.locals["clawAgentRow"] = agentRow;
   res.locals["spacesEvent"] = ev;
   res.locals["clawUserToken"] = clawUserToken;
-  // The rest of the event acts as its sender, the person the token names. A sender with no
-  // Claw account yet only gets the setup notice (handleWebhook), which reads no one's rows.
+  // The rest of the event acts as its sender, the person the token names. One who can't be linked to
+  // a Claw account only gets the setup notice (handleWebhook), which reads no one's rows.
   const sender = await appEventSender(ev, agentRow);
-  if (!sender) return handleWebhook(req, res, clawUserToken);
+  if (!sender) return beforeSender(() => handleWebhook(req, res, clawUserToken));
   enterAs(req, sender, next);
 }
 

@@ -1,6 +1,8 @@
 jest.mock('@/utils/logger', () => ({
   logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
 }));
+jest.mock('@/config/env', () => ({ config: { workingHours: { start: 9, end: 18 } } }));
+jest.mock('@/database/client', () => ({ db: {} }));
 jest.mock('@/database/repositories', () => ({
   repositories: { workflows: { findById: jest.fn() } },
 }));
@@ -9,6 +11,14 @@ jest.mock('@/database/repositories/workflowExecutionStateUtils', () => ({
   persistAutomationState: jest.fn(),
   getAutomationPauseState: jest.fn(),
 }));
+// These load the database and encryption clients; no step here has sealed text or secret headers.
+jest.mock('./unreadable-template', () => ({
+  withUnreadableEmailText: async (_config: unknown, context: unknown) => context,
+  finishUnreadableConfig: async (config: unknown) => ({ config, unreadable: {} }),
+}));
+jest.mock('@xyne/spec', () => ({ UnreadableString: class UnreadableString {} }));
+jest.mock('@/services/encryption/unreadableBuilder', () => ({ matchTextSafe: jest.fn() }));
+jest.mock('./webhook-step-encryption', () => ({ openStepSecretHeaders: (_config: unknown, headers: unknown) => headers }));
 jest.mock('../triggers/trigger-registry', () => ({
   triggerRegistry: { has: () => false, get: () => null },
 }));
@@ -77,6 +87,9 @@ const AUTOMATION_CONFIG = {
 
 const PAUSED_STEP_NAME = 'step_0__case_1__step_1';
 
+/** What the pausing step waits for: runs once the step is parked. */
+const startWaitedFor = jest.fn<Promise<void>, []>();
+
 const calls = { before: 0, pausingExecute: 0, pausingResume: 0, after: 0 };
 
 class CountingStep extends BaseActionStep<z.ZodTypeAny> {
@@ -106,7 +119,7 @@ class PausingStepStub extends BaseActionStep<z.ZodTypeAny> {
   readonly category = StepCategory.AI;
   async execute(): Promise<Record<string, unknown>> {
     calls.pausingExecute += 1;
-    throw new PauseStep('waiting on external system', { externalRef: 'ext-1' });
+    throw new PauseStep('waiting on external system', { externalRef: 'ext-1', start: startWaitedFor });
   }
   async onResume(rowData: Record<string, unknown>): Promise<Record<string, unknown>> {
     calls.pausingResume += 1;
@@ -126,6 +139,7 @@ describe('AutomationExecutor — pause and resume inside a control-flow branch',
 
   beforeEach(() => {
     jest.clearAllMocks();
+    startWaitedFor.mockReset().mockResolvedValue(undefined);
     calls.before = 0;
     calls.pausingExecute = 0;
     calls.pausingResume = 0;
@@ -181,10 +195,11 @@ describe('AutomationExecutor — pause and resume inside a control-flow branch',
           where,
           data,
         }: {
-          where: { id: string; status: { in: string[] } };
+          where: { id: string; status: string | { in: string[] } };
           data: { status: string };
         }) => {
-          if (where.id !== execution.id || !where.status.in.includes(execution.status)) {
+          const statuses = typeof where.status === 'string' ? [where.status] : where.status.in;
+          if (where.id !== execution.id || !statuses.includes(execution.status)) {
             return { count: 0 };
           }
           execution = { ...execution, ...data };
@@ -286,5 +301,40 @@ describe('AutomationExecutor — pause and resume inside a control-flow branch',
     // The condition is not re-evaluated on resume — the unmatched case stays untouched.
     expect(stepRows.has('step_0__case_0__step_0')).toBe(false);
     expect(finalContext?.__pauseBranchPath).toBeUndefined();
+  });
+
+  /** Stands in for the claw callback: its result on the waiting row, then the resume job. */
+  const answer = async (): Promise<void> => {
+    const row = stepRows.get(PAUSED_STEP_NAME);
+    expect(row?.status).toBe('EXTERNAL_WAIT');
+    stepRows.set(PAUSED_STEP_NAME, { ...row!, data: JSON.stringify({ callbackResult: 'at once' }) });
+    await executor.runExecution(RUN_ID);
+  };
+
+  it('resumes on an answer that comes as soon as the step has started', async () => {
+    startWaitedFor.mockImplementation(answer);
+    await executor.runExecution(RUN_ID);
+    expect(execution.status).toBe('COMPLETED');
+    expect(finalContext?.steps['pausing']?.output).toEqual({ answer: 'at once' });
+  });
+
+  it('fails the run and the parked step when what it waits for cannot start', async () => {
+    startWaitedFor.mockRejectedValue(new Error('claw is down'));
+    await expect(executor.runExecution(RUN_ID)).rejects.toThrow('claw is down');
+    expect(execution.status).toBe('FAILED');
+    for (const name of ['step_0', PAUSED_STEP_NAME]) {
+      expect(stepRows.get(name)?.status).toBe('FAILED');
+      expect(JSON.parse(stepRows.get(name)?.data ?? '{}')).toMatchObject({ error: 'claw is down' });
+    }
+    expect(calls.after).toBe(0);
+  });
+
+  it('keeps a run that was answered although the start reported a failure', async () => {
+    startWaitedFor.mockImplementation(async () => {
+      await answer();
+      throw new Error('timed out');
+    });
+    await executor.runExecution(RUN_ID);
+    expect(execution.status).toBe('COMPLETED');
   });
 });

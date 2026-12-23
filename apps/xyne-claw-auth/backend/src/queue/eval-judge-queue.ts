@@ -10,7 +10,7 @@ export interface EvalJudgeJobData {
   judges: Array<{ judgeId: string; model?: string }>;
   conversationIds?: string[];
   onlyUnscored?: boolean;
-  userId?: string;
+  userId: string;
 }
 
 export interface EvalJudgeProgress {

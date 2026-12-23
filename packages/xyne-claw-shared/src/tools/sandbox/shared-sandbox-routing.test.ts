@@ -1,6 +1,6 @@
 /**
  * The shared read-only sandboxes through the REAL tools: the real kata-sdk client against a
- * stand-in Kubernetes API and sandbox router, and a stand-in claw-auth that signs real lists.
+ * stand-in Kubernetes API and sandbox router, and a stand-in data plane that signs real lists.
  * Each test loads the tools afresh, so no shared sandbox is left over from the test before.
  */
 import { execFileSync, spawnSync } from "node:child_process";
@@ -11,7 +11,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { verifyGitScope } from "../../git-scope/token.js";
 import type { ToolExecutionContext } from "../types.js";
 import type { RepoSetupConfig } from "./tools.js";
-import { startFakeK8s, startFakeRouter, startFakeSigner, type ClaimBody, type FakeK8s, type FakeRouter, type FakeSigner } from "./__tests__/fakes.js";
+import { startFakeK8s, startFakeRouter, fakeSigner, type ClaimBody, type FakeK8s, type FakeRouter, type FakeSigner } from "./__tests__/fakes.js";
 
 const ANNOTATION = "xyne.ai/git-scope";
 // made-up hosts and names
@@ -39,18 +39,18 @@ function profiles(overrides: { privateExtra?: Partial<RepoSetupConfig>; publicEx
 
 let k8s: FakeK8s;
 let router: FakeRouter;
-let signer: FakeSigner;
+const signer: FakeSigner = fakeSigner();
 let conversation = 0;
 
 beforeAll(async () => {
-  [k8s, router, signer] = await Promise.all([startFakeK8s(), startFakeRouter(), startFakeSigner()]);
+  [k8s, router] = await Promise.all([startFakeK8s(), startFakeRouter()]);
   k8s.useAsKubeconfig();
 });
 afterAll(async () => {
   k8s.unref();
-  await Promise.all([router.close(), signer.close()]);
+  await router.close();
 });
-// what the stand-in claw-auth puts on each profile's list: each shared sandbox has its own
+// what the stand-in vault puts on each profile's list: each shared sandbox has its own
 const PRIVATE_LIST = ["git.example.test/pay/billing", "git.example.test/pay/ledger"];
 const PUBLIC_LIST = ["github.example.test/open/docs"];
 beforeEach(() => {
@@ -78,11 +78,10 @@ async function freshTools(configs: Record<string, RepoSetupConfig> = profiles())
 function chat(meta: Record<string, string> = {}): ToolExecutionContext {
   conversation += 1;
   return {
-    config: { KATA_ROUTER_URL: router.url, KATA_NAMESPACE: "test-ns", KATA_TEMPLATE: "kata-workspace-template", XYNE_CLAW_AUTH_URL: signer.url },
+    config: { KATA_ROUTER_URL: router.url, KATA_NAMESPACE: "test-ns", KATA_TEMPLATE: "kata-workspace-template" },
     meta: { userId: "user-1", conversationId: `routing-conv-${conversation}`, agentSlug: "test-agent", eventType: "automation", ...meta },
     sessionId: `routing-run-${conversation}`,
-    sessionToken: `session-token-${conversation}`,
-    serviceAuth: (method: string, url: string) => ({ "x-service-assertion": `proof ${method} ${new URL(url).pathname}` }),
+    ...signer.forRun(`routing-run-${conversation}`),
   };
 }
 
@@ -117,6 +116,8 @@ describe("a read-only run is sent to the shared sandbox that holds its repositor
     expect(claims).toHaveLength(1);
     expect(claims[0]!.spec.sandboxTemplateRef.name).toBe("sbx-git-template");
     expectList(claims[0]!, "sbx-git", PRIVATE_LIST);
+    // its repositories go with the request, in standard form
+    expect(signer.requests.at(-1)).toMatchObject({ profileKey: "sbx-git", tpl: "sbx-git-template", repos: PRIVATE_LIST });
     // the clone script was started once in that sandbox, right after the claim, with the asked repository first
     expect(router.jobs.slice(jobsBefore).map((j) => [j.sandbox, j.command])).toEqual([[sandboxOf(claims[0]!), "bash '/etc/sandbox/clone-repos.sh' 'billing'"]]);
   }, 30_000);
@@ -154,7 +155,7 @@ describe("a read-only run is sent to the shared sandbox that holds its repositor
     expectList(claims[1]!, "sbx-git-public", PUBLIC_LIST);
   }, 60_000);
 
-  it("a repository on neither list: the run is told so, no sandbox is made and claw-auth is not asked", async () => {
+  it("a repository on neither list: the run is told so, no sandbox is made and no list is asked for", async () => {
     const { sandboxRepoSetup } = await freshTools();
     const before = k8s.claimBodies.length;
     const asked = signer.requests.length;

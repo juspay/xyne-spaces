@@ -16,9 +16,10 @@ import { createLogger } from "./logger.js";
 import { SandboxUnavailableError, isSandboxUnavailableDeferEnabled, isSandboxUnavailable } from "./sandbox-unavailable.js";
 import { CREATE_AGENT_TOOL, checkCreateAgent, createAgentDroppedToolsNote, createAgentRefusedText, createAgentUnknownToolsText } from "./create-agent-check.js";
 import { clawAuthHeaders } from "./run-credentials.js";
-import { signerFor } from "./service-assertion.js";
+import { signerFor, signSandboxCall } from "./service-assertion.js";
 import { judgeWebEgress } from "./xor-decide.js";
 import { callbackFetch, internalFetch } from "./safe-fetch.js";
+import { currentDataPlaneRun, proposeSkillText, sealArgsFor, sealSandboxClaim, type TextChange } from "./data-plane.js";
 const log = createLogger("custom-tools");
 
 interface Attachment {
@@ -158,6 +159,12 @@ export interface LoadCustomToolsOptions {
   emitUiWidget?: ToolExecutionContext["emitUiWidget"];
   forcedCustomSlugs?: readonly string[] | undefined;
 }
+
+const UPDATE_SKILL_TOOL = "update-skill";
+const UPDATE_SKILL_SEALED_ARGS = {
+  type: "object",
+  properties: { content: { type: "string" }, edits: { type: "array", items: { type: "object", properties: { oldText: { type: "string" }, newText: { type: "string" } } } } },
+};
 
 export function loadCustomTools(
   agentConfig?: Record<string, unknown>,
@@ -299,6 +306,10 @@ export function loadCustomTools(
       }
     : undefined;
 
+  // update-skill's change is made at the data plane: what the model writes there is sealed.
+  const run = currentDataPlaneRun();
+  if (run && customTools.some((ct) => ct.slug === UPDATE_SKILL_TOOL)) sealArgsFor(UPDATE_SKILL_TOOL, UPDATE_SKILL_SEALED_ARGS);
+
   const tools = customTools.map((ct) => {
     const resolvedConfig = resolveToolConfig(ct.configSchema, config);
     const context: ToolExecutionContext = {
@@ -313,8 +324,11 @@ export function loadCustomTools(
       ...(sessionId ? { sessionId } : {}),
       // Tools sign calls through this; they never see a key.
       serviceAuth: signerFor(sessionToken),
+      signSandboxCall,
+      ...(run ? { push: run.push, sealForClaim: (request) => sealSandboxClaim(run, request) } : {}),
       ...(sessionToken ? { sessionToken } : {}),
       judgeWebEgress,
+      ...(run ? { proposeSkillText: (skill: string, change: TextChange, summary?: string) => proposeSkillText(run, skill, change, summary) } : {}),
     };
 
     return {

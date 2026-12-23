@@ -11,10 +11,13 @@ import { refOf, sliceOutsideMarkers } from "../src/markers.js";
 
 vi.mock("../src/service-assertion.js", () => ({
   serviceAuthHeaders: (method: string, path: string, opts: { aud?: string } = {}) => ({ "x-service-assertion": `${opts.aud ?? "xyne-claw-auth"} ${method} ${path}` }),
+  signerFor: () => () => ({}),
+  signSandboxCall: () => ({}),
 }));
 vi.mock("../src/storage.js", () => ({ gcsUploadSessionFile: async () => undefined }));
 vi.mock("../src/run-credentials.js", () => ({
   clawAuthHeaders: (_m: string, _u: string, token?: string) => ({ "x-session-token": token ?? "" }),
+  withRunSessionToken: (_token: string, fn: () => unknown) => fn(),
 }));
 
 type Seen = { path: string; headers: IncomingMessage["headers"]; body: string };
@@ -24,6 +27,8 @@ const savedFiles = new Map<string, string>();
 let podKey: KeyObject | undefined;
 let llmReply: (body: Record<string, unknown>) => { status: number; type: string; body: string };
 let toolReply: (body: Record<string, unknown>) => { status: number; type: string; body: string } = () => ({ status: 500, type: "application/json", body: "{}" });
+
+let sandboxReply: (path: string) => { status: number; type: string; body: string } = () => json(500, {});
 
 function listen(handler: (req: IncomingMessage, body: string) => { status: number; type: string; body: string }): Promise<Server> {
   const server = createServer((req, res) => {
@@ -74,6 +79,7 @@ beforeAll(async () => {
       });
       return json(200, { items });
     }
+    if (req.url?.startsWith("/v1/sandbox/")) return sandboxReply(req.url);
     if (req.url === "/v1/tool") return toolReply(JSON.parse(body));
     if (req.url === "/v1/files/save") {
       const { ref: id, name } = JSON.parse(body) as { ref: string; name: string };
@@ -87,7 +93,14 @@ beforeAll(async () => {
     if (req.url === "/v1/measure" && JSON.parse(body).format) {
       return json(200, { items: [{ chars: 900, tokens: 225, empty: false, format: { words: 160, sections: [20, 130, 10] } }] });
     }
+    if (req.url === "/v1/measure" && JSON.parse(body).texts) {
+      // The second text is one the run may not open.
+      return json(200, { items: [], texts: (JSON.parse(body).texts as string[]).map((_, i) => (i === 0 ? { chars: 20_000, tokens: 5000, empty: false } : null)) });
+    }
     if (req.url === "/v1/measure") return json(200, { items: [{ chars: 9, tokens: 3, empty: false }] });
+    if (req.url === "/v1/texts/write") return json(200, { id: TEXT, version: 2, marker: `⟦text:${TEXT}⟧`, facts: { chars: 120, tokens: 30, empty: false }, created: false });
+    if (req.url === "/v1/texts/propose") return json(200, { id: TEXT, version: 9, base: 8, versionMarker: `⟦text:${TEXT}@9⟧`, diff: { added: 4, removed: 1 } });
+    if (req.url === "/v1/texts/blob") return JSON.parse(body).id === TEXT ? json(200, { id: TEXT, version: 1, data: Buffer.from("#!/bin/sh\necho hi\n").toString("base64") }) : json(403, { error: "text-not-allowed" });
     return llmReply(JSON.parse(body));
   });
   auth = await listen(() =>
@@ -108,6 +121,7 @@ beforeEach(() => {
 });
 
 const REF = "r_000000000000000000000001";
+const TEXT = "t_0123456789abcdef01234567";
 const MARKER = `⟦ref:${REF}⟧`;
 
 function model(api: "anthropic-messages" | "openai-completions", baseUrl: string): Model<typeof api> {
@@ -124,6 +138,56 @@ function model(api: "anthropic-messages" | "openai-completions", baseUrl: string
     maxTokens: 1000,
   } as Model<typeof api>;
 }
+
+describe("a sandbox's git list", () => {
+  const request = { profileKey: "team", ns: "n", claim: "c", tpl: "t", exp: 1_900_000_000, repos: ["github.com/example-org/app"] };
+
+  it("is asked for as the run, with its proof (checkProof), and the answer comes back as it is", async () => {
+    sandboxReply = () => json(200, { token: "a.b.c", mayPush: false, reason: "custom-profile" });
+    await dp.withDataPlaneRun("sess-sbx", "tok", async () => {
+      expect(await dp.sealSandboxClaim(dp.requireRun(), request)).toEqual({ token: "a.b.c", mayPush: false, reason: "custom-profile" });
+      expect(seen.at(-1)).toMatchObject({ path: "/v1/sandbox/seal-for-claim", body: JSON.stringify(request) });
+      expect(seen.at(-1)!.headers["x-service-assertion"]).toBe("xyne-claw-data-plane POST /v1/sandbox/seal-for-claim");
+    });
+  });
+
+  it("may-push is asked once per run; a refusal counts as no", async () => {
+    for (const [reply, answer] of [[json(200, { mayPush: true }), { mayPush: true }], [json(503, { error: "down" }), { mayPush: false }]] as const) {
+      sandboxReply = () => reply;
+      seen = [];
+      await dp.withDataPlaneRun("sess-sbx", "tok", async () => {
+        expect(await dp.requireRun().push.get()).toEqual(answer);
+        expect(await dp.requireRun().push.get()).toEqual(answer);
+      });
+      expect(seen.filter((s) => s.path === "/v1/sandbox/may-push").map((s) => s.body)).toEqual(["{}"]);
+    }
+  });
+
+  it("an agent the run called asks as the run, for its own profile; a refusal makes no sandbox and is passed on", async () => {
+    sandboxReply = (path) => (path.endsWith("may-push") ? json(200, { mayPush: true }) : json(400, { error: "tpl is not the template of this profile" }));
+    const { loadCustomTools } = await import("../src/custom-tools.js");
+    const { withRunSessionToken } = await import("../src/run-credentials.js");
+    vi.stubEnv("KATA_ROUTER_URL", "http://127.0.0.1:1");
+    try {
+      await dp.withDataPlaneRun("sess-sbx", "tok", () =>
+        withRunSessionToken("callee-token", async () => {
+          const { tools } = loadCustomTools(
+            { sandboxRepo: "browser", tools: { custom: ["sandbox-create"] } },
+            { userId: "u", conversationId: "conv-1", agentSlug: "callee" },
+            { sessionId: "sess-sbx", sessionToken: "callee-token" },
+          );
+          const result = JSON.stringify(await tools.find((t) => t.name === "sandbox-create")!.execute("call-1", {}, undefined, undefined, {} as never).catch((err: unknown) => String(err)));
+          expect(result).toContain("/v1/sandbox/seal-for-claim: 400 tpl is not the template of this profile");
+        }),
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const asked = seen.filter((s) => s.path === "/v1/sandbox/seal-for-claim").map((s) => JSON.parse(s.body));
+    expect(asked).toEqual([expect.objectContaining({ profileKey: "browser" })]);
+    expect(asked[0]).not.toHaveProperty("repos");
+  });
+});
 
 describe("data-plane shim", () => {
   it("claims with this pod's key and carries pi-ai's Anthropic call to /v1/llm", async () => {
@@ -304,22 +368,28 @@ describe("classifiers under the data plane", () => {
 });
 
 describe("tool results", () => {
-  it("are sealed before they reach the history; the card still gets what the tool returned", async () => {
+  it("are sealed before they reach the history; the card holds markers, sealed args and facts in one seal", async () => {
     const returned = { content: [{ type: "text", text: "secret stdout" }, { type: "image", data: "AAAA", mimeType: "image/png" }, { type: "text", text: "more" }], details: { exitCode: 0 } };
-    const [tool] = dp.sealToolResults([{ name: "sandbox-exec", execute: async (_id: string) => returned }]);
+    const [tool] = dp.sealToolResults([{ name: "sandbox-exec", execute: async (_id: string, _args: unknown) => returned }]);
     await dp.withDataPlaneRun("sess-8", "tok", async () => {
       const run = dp.currentDataPlaneRun()!;
-      const out = (await tool!.execute("call-1")) as typeof returned;
+      const out = (await tool!.execute("call-1", { cmd: "echo secret", n: 2 })) as typeof returned;
       expect(JSON.stringify(out)).not.toContain("secret stdout");
       expect(out.content.map((b) => b.type)).toEqual(["text", "image", "text"]);
       expect(out.content[0]).toMatchObject({ type: "text", text: expect.stringMatching(/^⟦ref:r_e+0⟧$/) });
       expect(out.content[1]).toEqual(returned.content[1]);
       expect(out.details).toEqual({ exitCode: 0 });
-      expect(dp.toolResultAsReturned("call-1", out)).toBe(returned);
       expect(run.facts.get("r_eeeeeeeeeeeeeeeeeeeeeee0")?.chars).toBe(13);
+      const card = dp.takeToolCard("call-1")!;
+      expect(JSON.stringify(card)).not.toMatch(/secret|AAAA/);
+      expect(card.args).toEqual({ cmd: expect.stringMatching(/^⟦ref:/), n: 2 });
+      expect(card.result.content[1]).toEqual({ type: "image", mimeType: "image/png" });
+      expect(card.facts).toMatchObject({ chars: 17, empty: false, citeable: false });
+      expect(dp.takeToolCard("call-1")).toBeUndefined();
     });
-    const put = JSON.parse(seen.find((x) => x.path === "/v1/refs/seal")!.body);
-    expect(put.items).toEqual([{ text: "secret stdout", expand: true }, { text: "more", expand: true }]);
+    const puts = seen.filter((x) => x.path === "/v1/refs/seal");
+    expect(puts).toHaveLength(1);
+    expect(JSON.parse(puts[0]!.body).items).toEqual([{ text: "secret stdout", expand: true }, { text: "more", expand: true }, { text: "echo secret", expand: true }]);
   });
 });
 
@@ -334,6 +404,40 @@ describe("token estimates", () => {
       await dp.learnRefFacts([{ message: { content: "⟦ref:r_ffffffffffffffffffffffff⟧" } }]);
       expect(run.facts.get("r_ffffffffffffffffffffffff")).toEqual({ chars: 9, tokens: 3, empty: false });
     });
+  });
+});
+
+describe("stored agent texts in a run", () => {
+  it("count a text marker as its text's tokens; one the run may not open, and a pinned one, as their marker", async () => {
+    await dp.withDataPlaneRun("sess-texts", "tok", async () => {
+      const run = dp.currentDataPlaneRun()!;
+      const other = "t_ffffffffffffffffffffffff";
+      const prompt = `⟦text:${TEXT}⟧ and ⟦text:${other}⟧ and ⟦text:${TEXT}@3⟧`;
+      expect(dp.refTokenAdjustment(prompt)).toBe(0);
+      await dp.learnRefFacts([{ message: { content: prompt } }]);
+      const sent = seen.filter((x) => x.path === "/v1/measure").map((x) => JSON.parse(x.body));
+      expect(sent).toEqual([{ texts: [TEXT, other] }]);
+      expect(dp.refTokenAdjustment(prompt)).toBe(5000 - Math.ceil(`⟦text:${TEXT}⟧`.length / 4));
+      // Known now, refused included: not asked again.
+      await dp.learnRefFacts(prompt);
+      expect(seen.filter((x) => x.path === "/v1/measure")).toHaveLength(1);
+    });
+  });
+
+  it("memory writes, skill proposals and skill files go to the data plane with the run's proof", async () => {
+    await dp.withDataPlaneRun("sess-texts-2", "tok", async () => {
+      const run = dp.currentDataPlaneRun()!;
+      const written = await dp.writeMemoryText(run, { agentSlug: "digital-twin", name: "people.md", mode: "append", content: MARKER });
+      expect(written.marker).toBe(`⟦text:${TEXT}⟧`);
+      expect(run.facts.get(TEXT)?.chars).toBe(120);
+      const proposed = await dp.proposeSkillText(run, TEXT, { edits: [{ oldText: MARKER, newText: MARKER }] }, "tidy");
+      expect(proposed).toMatchObject({ versionMarker: `⟦text:${TEXT}@9⟧`, base: 8, diff: { added: 4, removed: 1 } });
+      expect((await dp.skillFileBytes(run, TEXT)).toString()).toBe("#!/bin/sh\necho hi\n");
+      await expect(dp.skillFileBytes(run, "t_ffffffffffffffffffffffff")).rejects.toThrow(/403 text-not-allowed/);
+    });
+    const bodies = Object.fromEntries(seen.filter((x) => x.path.startsWith("/v1/texts/")).map((x) => [x.path, JSON.parse(x.body)]));
+    expect(bodies["/v1/texts/write"]).toEqual({ agentSlug: "digital-twin", name: "people.md", mode: "append", content: MARKER });
+    expect(bodies["/v1/texts/propose"]).toEqual({ skill: TEXT, edits: [{ oldText: MARKER, newText: MARKER }], summary: "tidy" });
   });
 });
 
@@ -497,10 +601,13 @@ describe("citation tokens", () => {
   it("stay readable in a sealed result's details, for the session's valid set", async () => {
     await dp.withDataPlaneRun("sess-16", "tok", async () => {
       const run = dp.currentDataPlaneRun()!;
-      const sealed = (await dp.sealToolResult(run, "call_9", {
+      const { history, card } = await dp.sealToolEnd(run, { name: "kb" }, "call_9", {}, {
         content: [{ type: "text", text: "[clf-call_9#1] first\n[clf-call_9#2] second [clf-call_9#1]" }],
         details: { kept: true },
-      })) as { content: Array<{ text: string }>; details: Record<string, unknown> };
+      });
+      const sealed = history as { content: Array<{ text: string }>; details: Record<string, unknown> };
+      expect(card.result.details).toEqual({ clfTokens: ["[clf-call_9#1]", "[clf-call_9#2]"] });
+      expect(card.facts.citeable).toBe(true);
       expect(sealed.content[0]!.text).toMatch(/^⟦ref:r_/);
       expect(sealed.details).toEqual({ kept: true, clfTokens: ["[clf-call_9#1]", "[clf-call_9#2]"] });
       const { extractSessionClfTokens } = await import("xyne-claw-shared");

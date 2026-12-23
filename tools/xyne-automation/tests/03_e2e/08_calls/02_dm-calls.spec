@@ -1,29 +1,42 @@
 # DM Calls E2E Flow
-> Initiate and join calls from a direct message conversation.
+> CL-20 to CL-22 in docs/test-plans/calls.md. Each scenario makes its own DM between its own
+> users (user-25 to user-30), so no other scenario's call can ring them.
+> A DM call skips the confirm modal and rings the partner wherever they are in the app.
 
-## User starts call from DM
+## CL-20 DM call rings the partner
 * Using browser
-* Ensuring user "user-1" is logged in
-* opening baseline DM for user "user-1"
-* waiting for "[data-testid='start-call-button']" to appear
-* clicking on "[data-testid='start-call-button']"
-* waiting up to "60" seconds for "[data-testid='call-window']" to appear
-* verifying "[data-testid='participant-count']" is visible
-* clicking on "[data-testid='end-call-button']"
-* waiting for "[data-testid='call-window']" to disappear
+* Logging in user "user-26" on temp browser "partner-browser-1"
+* Ensuring user "user-25" is logged in
+* creating dm "dm-call-20" via API for user "user-25" with user "user-26"
+* opening stored path "user-25.dms.dm-call-20.url"
+* Starting call in current DM
+* verifying "[data-testid='ringing-participant-tile']" is visible
+* switching to temp browser "partner-browser-1"
+* waiting up to "60" seconds for "[data-testid='incoming-call-modal']" to appear
 
-## User joins ongoing call from DM
+## CL-21 Partner accepts the incoming DM call
 * Using browser
-* Logging in user "user-1" on temp browser "caller-browser-1"
-* Ensuring user "user-2" is logged in
-* switching to temp browser "caller-browser-1"
-* opening baseline DM for user "user-1"
-* waiting for "[data-testid='start-call-button']" to appear
-* clicking on "[data-testid='start-call-button']"
-* waiting for network to be idle
-* waiting up to "60" seconds for "[data-testid='call-window']" to appear
+* Logging in user "user-28" on temp browser "partner-browser-2"
+* Ensuring user "user-27" is logged in
+* creating dm "dm-call-21" via API for user "user-27" with user "user-28"
+* opening stored path "user-27.dms.dm-call-21.url"
+* Starting call in current DM
+* switching to temp browser "partner-browser-2"
+* Accepting incoming call
+* Verifying participant count is "2"
 * Switching to main browser
-* waiting for "[data-testid='incoming-call-modal']" to appear
-* clicking on "[data-track-name='ACCEPT_INCOMING_CALL']"
-* waiting for "[data-testid='incoming-call-modal']" to disappear
-* waiting up to "60" seconds for "[data-testid='call-window']" to appear
+* Verifying participant count is "2"
+
+## CL-22 Partner declines the incoming DM call
+* Using browser
+* Logging in user "user-30" on temp browser "partner-browser-3"
+* Ensuring user "user-29" is logged in
+* creating dm "dm-call-22" via API for user "user-29" with user "user-30"
+* opening stored path "user-29.dms.dm-call-22.url"
+* Starting call in current DM
+* switching to temp browser "partner-browser-3"
+* Declining incoming call
+* verifying "[data-testid='call-window']" is not visible
+* Switching to main browser
+* verifying "[data-testid='call-window']" is visible
+* Verifying participant count is "1"

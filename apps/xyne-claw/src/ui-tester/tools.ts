@@ -3,6 +3,7 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { buildSandboxStoreKey, getSandboxSession, sandboxConversationIdFromMeta, type DecideQuestion } from "xyne-claw-shared";
 import { xor } from "../xor.js";
 import { recordDebug } from "../citations.js";
+import { currentDataPlaneRun } from "../data-plane.js";
 import { createLogger } from "../logger.js";
 import { metric } from "../metrics.js";
 import { DOM_AUDIT_SOURCE, ENDPOINT_TYPES_SOURCE, HARNESS_SOURCE } from "./harness.js";
@@ -38,15 +39,15 @@ const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const VISUAL_CONCURRENCY = 8;
 export const VISUAL_STATE = "Screenshot of a page in a web application.";
 
-type SandboxSession = NonNullable<ReturnType<typeof getSandboxSession>>;
+type SandboxSession = NonNullable<Awaited<ReturnType<typeof getSandboxSession>>>;
 
 function text(t: string) {
   return { content: [{ type: "text" as const, text: t }], details: {} };
 }
 
-function sessionFor(meta: Record<string, string>): SandboxSession | undefined {
+async function sessionFor(meta: Record<string, string>): Promise<SandboxSession | undefined> {
   const key = buildSandboxStoreKey(meta["userId"], sandboxConversationIdFromMeta(meta), meta["agentSlug"]);
-  return key ? getSandboxSession(key) : undefined;
+  return key ? await getSandboxSession(key, { push: currentDataPlaneRun()?.push }) : undefined;
 }
 
 const NO_SANDBOX =
@@ -244,7 +245,7 @@ export function buildUiTesterTools(meta: Record<string, string>, options: UiTest
         if (!/^[a-zA-Z0-9_-]{1,60}$/.test(id) || ids.has(id)) return text(`Error: every variation needs a unique id of letters, digits, - and _ (bad: ${JSON.stringify(v["id"])}).`);
         ids.add(id);
       }
-      const session = sessionFor(meta);
+      const session = await sessionFor(meta);
       if (!session) return text(NO_SANDBOX);
 
       const runDir = `/tmp/ui-tester/${safeName(p.runName)}`;
@@ -328,7 +329,7 @@ export function buildUiTesterTools(meta: Record<string, string>, options: UiTest
       const shots = Array.isArray(p.screenshots) ? (p.screenshots as unknown[]).filter((s): s is string => typeof s === "string").slice(0, 10) : [];
       if (shots.length === 0) return text("Error: `screenshots` must list at least one sandbox path.");
       const checks = Array.isArray(p.checks) ? (p.checks as CustomCheck[]) : [];
-      const session = sessionFor(meta);
+      const session = await sessionFor(meta);
       if (!session) return text(NO_SANDBOX);
       const results: VariationResult[] = shots.map((s) => ({ id: s.split("/").pop() ?? s, screenshot: s, checks }));
       const verdicts = await judgeAll(session, results, true, standard, signal);

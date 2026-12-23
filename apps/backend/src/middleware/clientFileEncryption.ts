@@ -4,14 +4,19 @@ import { config } from '@/config/env';
 import { currentRequest } from '@/database/tenant/context';
 import type { TransitCaller } from '@/services/encryption';
 import { transitCaller } from './decryptionMiddleware';
+import { API_PREFIX, productRouteOf } from '@/framework/contractGate';
 
 const CLIENT_FILE_ENCRYPTION = Symbol('clientFileEncryption');
-/** The ingress transit proxy's identity header (`TRANSIT_PROXY_HEADER` in apps/middelware/authenticator.ts). */
-const TRANSIT_PROXY_HEADER = 'x-xyne-transit-proxy';
 /** Bot file routes, whose files only the ingress transit proxy encrypts and decrypts. */
 const BOT_FILE_ROUTE = /^\/api\/apps\/(?:files|ticket)\//;
 /** 400 code for an encrypted upload while file encryption is off (the transit proxy retries plain). */
 const FILE_ENCRYPTION_DISABLED_CODE = 'FILE_ENCRYPTION_DISABLED';
+
+/** The route `req` is for: an SDK API address that serves a product route (mountSdkCopy) is that route. */
+function routeOf(req: Request): { method: string; path: string } {
+  const product = req.apiContract ? productRouteOf(req.apiContract) : undefined;
+  return product ? { method: product.method, path: `${API_PREFIX}${product.path}` } : { method: req.method, path: req.originalUrl.split('?')[0] ?? '' };
+}
 
 /**
  * Routes whose uploads are stored unencrypted: workspace-wide images the browser loads by
@@ -35,17 +40,14 @@ const UNENCRYPTED_FILE_WRITES: ReadonlyArray<{ method: string; path: RegExp }> =
  * Electron, JSON calls) and the plaintext routes keep sending and receiving plaintext.
  */
 export function clientFileEncryption(req: Request, res: Response, next: NextFunction): void {
-  const path = req.originalUrl.split('?')[0] ?? '';
-  if (!isClientEncryptedFileRoute(req.method, path)) {
+  const { method, path } = routeOf(req);
+  if (!isClientEncryptedFileRoute(method, path)) {
     next();
     return;
   }
   // A download URL answers with plaintext or a transit container depending on the header.
   if (req.method === 'GET') res.vary(FILE_ENCRYPTION_HEADER);
-  // Bot files are encrypted by the ingress transit proxy, which sets the header only with its
-  // own identity header; without that the header did not come from the proxy.
-  const botWithoutProxy = BOT_FILE_ROUTE.test(path) && !req.headers[TRANSIT_PROXY_HEADER];
-  if (req.headers[FILE_ENCRYPTION_HEADER] !== FILE_ENCRYPTION_HEADER_VALUE || botWithoutProxy) {
+  if (req.headers[FILE_ENCRYPTION_HEADER] !== FILE_ENCRYPTION_HEADER_VALUE) {
     next();
     return;
   }
@@ -64,17 +66,22 @@ export function clientFileEncryption(req: Request, res: Response, next: NextFunc
   next();
 }
 
-/** Whether `req` came through clientFileEncryption with the header set. */
+/**
+ * Whether `req` came through clientFileEncryption with the header set. Bot files are encrypted only
+ * by the transit proxy or Claw's data plane on its lane, which authenticateApp (after this
+ * middleware) names in req.proxyClient; without it the header did not come from either.
+ */
 export function isClientFileEncryption(req: Request): boolean {
-  return (req as unknown as Record<symbol, boolean>)[CLIENT_FILE_ENCRYPTION] === true;
+  if ((req as unknown as Record<symbol, boolean>)[CLIENT_FILE_ENCRYPTION] !== true) return false;
+  return !(BOT_FILE_ROUTE.test(routeOf(req).path) && !req.proxyClient);
 }
 
 /** Whether the current request's uploads are stored unencrypted (UNENCRYPTED_FILE_WRITES). */
 export function isUnencryptedFileWrite(): boolean {
   const req = currentRequest();
   if (!req) return false;
-  const path = req.originalUrl.split('?')[0] ?? '';
-  return UNENCRYPTED_FILE_WRITES.some(r => r.method === req.method && r.path.test(path));
+  const { method, path } = routeOf(req);
+  return UNENCRYPTED_FILE_WRITES.some(r => r.method === method && r.path.test(path));
 }
 
 /**

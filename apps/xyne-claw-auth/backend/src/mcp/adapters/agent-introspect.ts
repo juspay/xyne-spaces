@@ -402,14 +402,13 @@ export async function handleGetAgentRuns(
     perDayBuckets.set(day, bucket);
   }
 
+  // Samples carry no task: stored tasks are markers (G4).
   const sampleRows = await prisma.$queryRaw<Array<{
-    task: string;
     status: string;
     started_at: Date;
     duration_s: number | null;
   }>>`
     SELECT
-      LEFT(task, 200) AS task,
       status,
       "startedAt" AS started_at,
       CASE
@@ -454,7 +453,6 @@ export async function handleGetAgentRuns(
       p95DurationS: roundSeconds(percentile(bucket.completedDurationsS, 0.95)),
     })),
     samples: sampleRows.map((r) => ({
-      task: r.task,
       status: r.status,
       startedAt: r.started_at,
       durationS: roundSeconds(r.duration_s),

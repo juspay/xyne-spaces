@@ -83,6 +83,8 @@ import {
 } from '../../ui/MessageBubble/MessageBubble.types';
 import { useShareableOrigin } from '../../../hooks/useShareableOrigin';
 import { SubTicketModal } from '../../Tickets/SubTicketModal/SubTicketModal';
+import { CreateTicketModal } from '../../Tickets/CreateTicketModal/CreateTicketModal';
+import { discussionTitleOfBody } from '../ChatInput/ChatInput.utils';
 import { ForwardMessageForm } from '../ForwardMessageModal/ForwardMessageModal';
 import { xyneAIActor, type ThreadInfo } from '../../../machines/xyneAIMachine';
 import DOMPurify from 'dompurify';
@@ -186,6 +188,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
   // Off inside hosts that embed chat for one purpose (the related-context popup).
   const askAIAvailable = useAskAIAvailable();
   const { copyImage } = useClipboard();
+  const [isCreateTicketModalOpen, setIsCreateTicketModalOpen] = useState(false);
   const [isSubTicketModalOpen, setIsSubTicketModalOpen] = useState(false);
   const [isActionsDrawerOpen, setIsActionsDrawerOpen] = useState(false);
   const [isReminderOptionsOpen, setIsReminderOptionsOpen] = useState(false);
@@ -207,7 +210,9 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
   );
   const conversationId = useRouterSelector(snapshot => snapshot.params['conversationId']);
   const { isEditingMessage, requestEdit, stopEditing } = useMessageEdit();
-  const { setSkipMarkAsRead } = React.useContext(ConversationTabContext);
+  // channelHasBoards rides on the context rather than a per-bubble query: it is
+  // constant per channel and this component renders once per message.
+  const { setSkipMarkAsRead, channelHasBoards } = React.useContext(ConversationTabContext);
   const { isMobile } = usePlatform();
   const channel = useChannel(channelId);
   // Get sender info from useUser hook
@@ -363,6 +368,18 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
         activeElement.blur();
       }
     }
+  };
+
+  const handleCreateTicket = (): void => {
+    setIsCreateTicketModalOpen(true);
+  };
+
+  const handleTicketCreated = (_ticket: unknown): void => {
+    setIsCreateTicketModalOpen(false);
+    toast.success('Success', {
+      description: 'Ticket created successfully',
+      duration: 3000,
+    });
   };
 
   const handleCreateSubTicket = (): void => {
@@ -939,6 +956,28 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
     !isTicketCreationMessage &&
     !isScheduledCallPill;
 
+  // Only the first message of a channel conversation, sent by the current user, can start a
+  // ticket (from the channel or its open thread), and only where the channel has boards.
+  const canCreateTicketFromMessage =
+    message.senderId === user?.id &&
+    conversation?.initialMessageId === message.messageId &&
+    !isSystemMessage &&
+    !isMessageDeleted &&
+    !hasTicket &&
+    !conversation?.ticketId &&
+    channelHasBoards &&
+    channelScopeType === ChannelScopeType.DEFAULT;
+
+  // Title and description of the new ticket, taken from the message. Computed only while the
+  // create-ticket modal is open.
+  const ticketOpening = useMemo(() => {
+    if (!isCreateTicketModalOpen) return null;
+    const body = new DOMParser().parseFromString(message.content ?? '', 'text/html').body;
+    const title = discussionTitleOfBody(body);
+    if (title) body.firstElementChild?.remove();
+    return { title, description: body.textContent ?? '' };
+  }, [isCreateTicketModalOpen, message.content]);
+
   // Check if this is a showInChannel message (thread reply shown in main channel)
   const isShowInChannel = message.showInChannel === true;
 
@@ -1122,6 +1161,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
       //   }),
       ...(!isMessageDeleted && shouldShowCopyButton && { onCopyMessage: handleCopyMessage }),
       ...(!isMessageDeleted && { onEmojiPickerOpenChange: setIsEmojiPickerOpen }),
+      ...(canCreateTicketFromMessage && { onCreateTicket: handleCreateTicket }),
       isChannelArchived: channel?.isArchived ?? false,
       placement: showAvatar === false ? 'continuation' : 'default',
       ...(context === 'thread' &&
@@ -1476,6 +1516,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
               })}
               {...(conversation && { conversation })}
               reactionsMd={message.reactions_md}
+              {...(canCreateTicketFromMessage && { onCreateTicket: handleCreateTicket })}
               showEditAction={canEditMessage}
               isPinned={conversation?.pinned || false}
               onCopyLink={onCopyLink}
@@ -1600,6 +1641,21 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
       )}
 
       {conversation?.callId && context === 'channel' && <CallLayout callId={conversation.callId} />}
+
+      {isCreateTicketModalOpen && conversation && channel?.projectId && (
+        <CreateTicketModal
+          isOpen
+          onClose={() => setIsCreateTicketModalOpen(false)}
+          channelId={channelId}
+          projectId={channel.projectId}
+          trackSource='chat_message'
+          initialTitle={ticketOpening?.title ?? ''}
+          initialDescription={ticketOpening?.description ?? ''}
+          sourceMessageId={message.messageId}
+          sourceConversation={conversation}
+          onTicketCreated={handleTicketCreated}
+        />
+      )}
 
       {/* SubTicket Modal for ticket threads */}
       {conversation && context === 'thread' && isTicketThread && isSubTicketModalOpen && (

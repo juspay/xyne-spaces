@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { logger } from '@/utils/logger';
 import { getEncryptionProvider } from '@/services/encryption';
 import type { TransitCaller } from '@/services/encryption/types';
+import type { MutationEncryptionContext } from '@/zero/encryptedMutation';
 
 export function sanitizeForLog(value: unknown): string {
   return String(value ?? '').replace(/[\r\n]+/g, '');
@@ -19,15 +20,14 @@ export function transitCaller(req: Request): TransitCaller {
   return req.authToken ? { authToken: req.authToken } : {};
 }
 
-// DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
-// /**
-//  * Whom a request's client-encrypted mutations are for (transitCaller: the access token, whose
-//  * session's registered transit key the encryption service uses). Shared by Zero pushes and
-//  * the SDK's /mutate.
-//  */
-// export function mutationEncryptionContext(req: Request): MutationEncryptionContext {
-//   return transitCaller(req);
-// }
+/**
+ * Whom a request's client-encrypted mutations are for (transitCaller: the access token, whose
+ * session's registered transit key the encryption service uses). Shared by Zero pushes and
+ * the SDK's /mutate.
+ */
+export function mutationEncryptionContext(req: Request): MutationEncryptionContext {
+  return transitCaller(req);
+}
 
 /** Whether the request names a transit key at all (the proxy or an access token). */
 export function hasTransitCaller(caller: TransitCaller): boolean {

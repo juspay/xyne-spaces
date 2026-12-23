@@ -1,7 +1,7 @@
 // Contract parts: @xyne/spec (contract/types); plaintext-format parts: @xyne/transform (utils/sdlc). Re-exported here so existing imports keep working; the rest is client code.
 export * from '@xyne/spec/contract/types';
 export * from '@xyne/transform/utils/sdlc';
-import { SDLC_CONTENT_RELATION_TYPES, SandboxProfileConfig, addSdlcChannelRepositoriesSchema, attachSdlcRepositorySchema, checkSdlcRepositoryAccessSchema, createSdlcChannelSchema, createSdlcLinkSchema, createSdlcTrackSchema, createSdlcVcsCredentialSchema, entityLinkContextSchema, listSdlcEntityLinksSchema, resolveSdlcRepositoryLinkSchema, sdlcBitbucketTokenSchema, sdlcEntityTypeSchema, sdlcGithubTokenSchema, sdlcHubPinSchema, sdlcVcsProviderSchema, setSdlcArtifactArchivedSchema, updateSdlcVcsCredentialSchema, sdlcWikiFolderPathSchema, sdlcWikiTitleSchema, createSdlcClawWikiPageSchema, sdlcRepoIdsSchema, createSdlcClawArtifactSchema, createSdlcClawDocumentSchema, updateSdlcClawArtifactSchema, editSdlcClawArtifactSectionSchema, moveSdlcClawArtifactSchema, createSdlcClawTrackFolderSchema, archiveSdlcClawArtifactSchema, createSdlcClawLinkSchema, createSdlcArtifactTypeSchema } from '@xyne/spec/contract/types';
+import { SDLC_CONTENT_RELATION_TYPES, SandboxProfileConfig, addSdlcChannelRepositoriesSchema, attachSdlcRepositorySchema, checkSdlcRepositoryAccessSchema, createSdlcChannelSchema, createSdlcLinkSchema, createSdlcTrackSchema, createSdlcVcsCredentialSchema, entityLinkContextSchema, listSdlcEntityLinksSchema, resolveSdlcRepositoryLinkSchema, sdlcBitbucketTokenSchema, sdlcEntityTypeSchema, sdlcGithubTokenSchema, sdlcHubPinSchema, sdlcVcsProviderSchema, setSdlcArtifactArchivedSchema, updateSdlcVcsCredentialSchema, createSdlcClawWikiPageSchema, sdlcRepoIdsSchema, createSdlcClawArtifactSchema, createSdlcClawDocumentSchema, updateSdlcClawArtifactSchema, editSdlcClawArtifactSectionSchema, moveSdlcClawArtifactSchema, createSdlcClawTrackFolderSchema, archiveSdlcClawArtifactSchema, createSdlcClawLinkSchema, createSdlcArtifactTypeSchema, sdlcWikiPageActionSchema, writeSdlcWikiPageSchema, createSdlcPullRequestSchema } from '@xyne/spec/contract/types';
 import { keptExtensionOf } from '@xyne/transform/utils/sdlc';
 import { z } from 'zod';
 
@@ -378,70 +378,10 @@ export type CheckSdlcRepositoryAccessInput = z.infer<
   typeof checkSdlcRepositoryAccessSchema
 >;
 
-const sdlcWikiHeadingSchema = z.string().trim().min(1).max(255);
-
-const sdlcWikiCanvasIdSchema = z.string().min(1);
-
-export const sdlcWikiPageActionSchema = z.discriminatedUnion("action", [
-  z.object({
-    action: z.literal("create"),
-    folderPath: sdlcWikiFolderPathSchema.optional(),
-    title: sdlcWikiTitleSchema,
-    markdown: z.string().min(1).max(5_000_000),
-  }),
-  z.object({
-    action: z.literal("update"),
-    canvasId: sdlcWikiCanvasIdSchema,
-    title: sdlcWikiTitleSchema.optional(),
-    markdown: z.string().min(1).max(5_000_000),
-  }),
-  z.object({
-    action: z.literal("replace_section"),
-    canvasId: sdlcWikiCanvasIdSchema,
-    heading: sdlcWikiHeadingSchema,
-    markdown: z.string().min(1).max(1_000_000),
-  }),
-  z.object({
-    action: z.literal("insert_section"),
-    canvasId: sdlcWikiCanvasIdSchema,
-    heading: sdlcWikiHeadingSchema,
-    markdown: z.string().min(1).max(1_000_000),
-  }),
-  z.object({
-    action: z.literal("remove_section"),
-    canvasId: sdlcWikiCanvasIdSchema,
-    heading: sdlcWikiHeadingSchema,
-  }),
-  z.object({
-    action: z.literal("move"),
-    canvasId: sdlcWikiCanvasIdSchema,
-    folderPath: sdlcWikiFolderPathSchema,
-    title: sdlcWikiTitleSchema.optional(),
-  }),
-]);
-
 export type SdlcWikiPageAction = z.infer<typeof sdlcWikiPageActionSchema>;
 
-const sdlcWikiScopeSchema = z.object({
-  workspaceId: z.string().min(1),
-  actorUserId: z.string().min(1),
-  channelId: z.string().min(1),
-  // Absent is the Hub Wiki.
-  repoId: z.string().min(1).optional(),
-});
-
-export const listSdlcWikiPagesSchema = sdlcWikiScopeSchema.extend({
-  includeArchived: z.boolean().optional(),
-});
-
-export type ListSdlcWikiPagesInput = z.infer<typeof listSdlcWikiPagesSchema>;
-
-export const writeSdlcWikiPageSchema = sdlcWikiScopeSchema.extend({
-  generationCommit: z.string().trim().min(1).max(255).optional(),
-  page: sdlcWikiPageActionSchema,
-});
-
-export type WriteSdlcWikiPageInput = z.infer<typeof writeSdlcWikiPageSchema>;
+/** A Wiki page write and who makes it: the caller its login names. */
+export type WriteSdlcWikiPageInput = z.infer<typeof writeSdlcWikiPageSchema> & { workspaceId: string; actorUserId: string };
 
 export type CreateSdlcClawWikiPageInput = z.infer<
   typeof createSdlcClawWikiPageSchema
@@ -450,22 +390,6 @@ export type CreateSdlcClawWikiPageInput = z.infer<
 export type SetSdlcArtifactArchivedInput = z.infer<
   typeof setSdlcArtifactArchivedSchema
 >;
-
-const sdlcRunAuthorityFields = {
-  workspaceId: z.string().min(1),
-  actorUserId: z.string().min(1),
-};
-
-export const createSdlcPullRequestSchema = z
-  .object({
-    repoId: z.string().min(1),
-    title: z.string().trim().min(1).max(256),
-    body: z.string().max(65_536).default(""),
-    head: z.string().trim().min(1).max(255),
-    base: z.string().trim().min(1).max(255),
-    draft: z.boolean().default(true),
-    ...sdlcRunAuthorityFields,
-  });
 
 export type CreateSdlcPullRequestInput = z.infer<
   typeof createSdlcPullRequestSchema
