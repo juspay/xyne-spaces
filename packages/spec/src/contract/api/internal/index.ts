@@ -149,7 +149,7 @@ export const internal = route('/internal', {
   /**
    * The Spaces profile xyne-claw-auth creates its own user row from, the first time that user
    * reaches it (claw-auth has no access to the Spaces DB). Body `{ userId }`, checked by the
-   * controller. Claw-only: signed by claw-auth.
+   * controller. Claw-only: `x-s2s-key` must be XYNE_CLAW_S2S_KEY.
    */
   clawUserProfile: {
     method: 'POST',
@@ -162,8 +162,6 @@ export const internal = route('/internal', {
       spacesOrgMemberId: z.string().nullable(),
       workspaceId: z.string().nullable(),
       spacesOrgId: z.string().nullable(),
-      workspaceStatus: z.string().nullable(),
-      spacesOrgName: z.string().nullable(),
     }),
   },
 });

@@ -142,7 +142,7 @@ const SIGN_IN_PROFILE_TIMEOUT_MS = 4_000;
 
 /**
  * The profile of a user who is signing in (Spaces POST /api/internal/claw/user-profile), or null
- * when Spaces has no such active user. Throws when Spaces could not say.
+ * when Spaces has no such user. Throws when Spaces could not say.
  */
 async function signedInProfile(userId: string): Promise<SpacesUserProfile | null> {
   let u: Partial<SpacesUserProfile>;
