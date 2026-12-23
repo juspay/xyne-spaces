@@ -99,15 +99,23 @@ export const highlightMentionNames = (text: string, names: string[]): string => 
   return outsideHi(text, s => s.replace(re, '<hi>$1</hi>'));
 };
 
+// A hidden PII value's stand-in (DLP token), in its HTML form and its plain-text form, and the
+// marker of a removed card number. A match mark inside one (`dlp1.<hi>PHONE</hi>.…`) would break
+// the token and show its raw string to the user, so these runs are never highlighted.
+const DLP_MARKER = /(<span\b[^<>]*\bdata-dlp-(?:token|redacted)\b[^<>]*>[^<]*<\/span>|\u27E6dlp1[^\u27E7]*\u27E7)/g;
+const outsideDlpMarkers = (text: string, fn: (segment: string) => string): string =>
+  text.includes('dlp1') ? text.split(DLP_MARKER).map((s, i) => (i % 2 === 1 ? s : fn(s))).join('') : fn(text);
+
 /**
  * Highlight a result field: exact mention-name phrases first (so the fuzzy pass can't fragment
  * a name), then fuzzy free-text — both outside existing <hi> spans. Skips fuzzy if already tagged.
  */
-export const highlightText = (text: string, query: string, mentionNames: string[] = []): string => {
-  let out = mentionNames.length ? highlightMentionNames(text, mentionNames) : text;
-  if (!text.includes('<hi>')) out = outsideHi(out, s => highlightFuzzyText(s, query));
-  return out;
-};
+export const highlightText = (text: string, query: string, mentionNames: string[] = []): string =>
+  outsideDlpMarkers(text, segment => {
+    let out = mentionNames.length ? highlightMentionNames(segment, mentionNames) : segment;
+    if (!segment.includes('<hi>')) out = outsideHi(out, s => highlightFuzzyText(s, query));
+    return out;
+  });
 
 /**
  * Calculate prefix boost score based on 3-letter prefix matching
