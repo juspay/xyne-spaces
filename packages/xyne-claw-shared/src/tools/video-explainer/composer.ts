@@ -65,13 +65,13 @@ function authUrl(context: ToolExecutionContext): string {
 }
 
 
-export function currentSandbox(context: ToolExecutionContext): Session | undefined {
+export async function currentSandbox(context: ToolExecutionContext): Promise<Session | undefined> {
   const storeKey = buildSandboxStoreKey(
     context.meta?.["userId"],
     sandboxConversationIdFromMeta(context.meta),
     context.meta?.["agentSlug"],
   );
-  return storeKey ? getSandboxSession(storeKey) : undefined;
+  return storeKey ? await getSandboxSession(storeKey, context) : undefined;
 }
 
 async function run(session: Session, command: string, timeoutMs = 60_000): Promise<string> {

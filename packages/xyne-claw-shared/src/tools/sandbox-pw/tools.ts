@@ -321,7 +321,7 @@ function makeSandboxPwTool(spec: PwToolSpec): ToolDefinition {
         context.config["SANDBOX_PW_ROUTER_URL"] ??
         SANDBOX_PW_CONFIG_SCHEMA.SANDBOX_PW_ROUTER_URL.default;
 
-      const got = await getOrSpawnSandboxPwClient(storeKey, routerUrl);
+      const got = await getOrSpawnSandboxPwClient(storeKey, routerUrl, context);
       if (!got.ok) return `Error: ${got.error}`;
 
       try {
@@ -354,7 +354,7 @@ function makeSandboxPwTool(spec: PwToolSpec): ToolDefinition {
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         if (STALE_PATTERNS.some((re) => re.test(msg))) {
-          evictSandboxPwClient(storeKey);
+          evictSandboxPwClient(storeKey, got.sessionId);
           return `Error: sandbox-pw client died (${msg}). Re-run sandbox-repo-setup if the sandbox was replaced; otherwise retry this tool to respawn the MCP child.`;
         }
         return `Error: ${msg}`;

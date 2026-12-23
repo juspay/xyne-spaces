@@ -74,6 +74,12 @@ export const KMS_ENCRYPTED_KEYS = [
   'ZERO_UPSTREAM_DB',
 ] as const;
 
+/**
+ * Ciphertext this service only passes on: a key it may not use opens them, inside the encryption
+ * service. Mounted beside the others, so left as they are here.
+ */
+const PASSED_ON_SEALED: readonly string[] = ['LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET'];
+
 let decrypted: Record<string, string> | null = null;
 
 export function isKmsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -90,6 +96,7 @@ export async function loadKmsSecrets(env: NodeJS.ProcessEnv = process.env): Prom
   const ciphertexts = readCiphertexts(env, KMS_ENCRYPTED_KEYS);
   const entries = await Promise.all(
     ciphertexts.map(async ([key, ciphertext]) => {
+      if (PASSED_ON_SEALED.includes(key)) return [key, ciphertext] as const;
       try {
         const [result] = await kms.decrypt({ name: keyName, ciphertext: Buffer.from(ciphertext, 'base64') });
         return [key, Buffer.from(result.plaintext as Uint8Array).toString('utf8').trim()] as const;

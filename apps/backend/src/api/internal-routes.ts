@@ -3,13 +3,14 @@ import { implement } from '@/framework/api';
 import { emailLogin } from './internal-api/auth/auth.controller';
 import { meetBotLivekit, meetBotStatus } from './internal-api/meet-bot/meetBot.controller';
 import { orgMemberCheck, orgMembersDeactivated } from './internal-api/org-members/org-members.controller';
-import { session, transcriptReady } from './internal-api/transcription-agent/transcription-agent.controller';
+import { session, transcriptReady, workerToken } from './internal-api/transcription-agent/transcription-agent.controller';
 import { ysweetValidate } from './internal-api/ysweet/ysweet.controller';
 import { clawClientManifest } from './internal/transitProxy.controller';
 
 /** The internal API's routes file (`/internal/...`): every route of `internalApi`, by its contract's name. */
 export const internalRoutes = implement(internalApi, {
   transcriptionAgent: {
+    workerToken,
     transcriptReady,
     session,
   },

@@ -91,29 +91,6 @@ services:
       retries: 5
       start_period: 60s
 
-  # LiveKit Egress Service (audio recording)
-  livekit-egress:
-    image: mirror.gcr.io/livekit/egress:latest
-    container_name: ${COMPOSE_PROJECT_NAME:-xyne}-livekit-egress
-    environment:
-      - EGRESS_CONFIG_FILE=/etc/egress.yaml
-      - STORAGE_EMULATOR_HOST=http://fake-gcs:4443
-    volumes:
-      - ./docker/egress.yaml:/etc/egress.yaml
-    extra_hosts:
-      # Encrypted calls are recorded through the dashboard's recording template
-      # (CALL_RECORDING_TEMPLATE_URL=http://dashboard:5173/recording/template.html);
-      # `dashboard` is a host the Vite dev server already allows.
-      - "dashboard:host-gateway"
-    depends_on:
-      livekit:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      fake-gcs:
-        condition: service_healthy
-    restart: unless-stopped
-
   # Fake GCS Server (local GCS emulator for testing)
   fake-gcs:
     image: mirror.gcr.io/fsouza/fake-gcs-server:latest

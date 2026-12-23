@@ -14,7 +14,6 @@
 #   Xyne-Claw                    → no extra container (claw_auth_db lives in postgres)
 #   Canvas                       → ysweet
 #   Calls                        → livekit
-#   Call Recording               → livekit-egress (pulls in livekit)
 #   Search                       → vespa (its own compose file)
 #   Observability                → otel-collector, victoriametrics, grafana
 #   Feature Flags                → superposition
@@ -194,13 +193,12 @@ FEATURE_LABELS=(
     "Xyne-Claw         (AI agents — no extra container)"
     "Canvas            (y-sweet collaborative editing)"
     "Calls             (livekit)"
-    "Call Recording    (livekit-egress)"
     "Search            (vespa full-text search)"
     "Observability     (otel-collector, victoriametrics, grafana)"
     "Feature Flags     (superposition)"
 )
-# The number XYNE_FEATURES uses for each label. 5 was the removed Python transcription agent.
-FEATURE_NUMBERS=(1 2 3 4 6 7 8 9)
+# The number XYNE_FEATURES uses for each label (5 and 6 were removed; the others keep theirs).
+FEATURE_NUMBERS=(1 2 3 4 7 8 9)
 NUM_FEATURES=${#FEATURE_LABELS[@]}
 
 if [ -n "${XYNE_FEATURES:-}" ]; then
@@ -213,7 +211,7 @@ elif [ ! -t 0 ]; then
 else
 
 CURSOR=1                          # start on Xyne-Claw (first toggleable item)
-declare -a CHECKED=(1 0 0 0 0 0 0 0)  # index 0 = Chat & Tickets, always on
+declare -a CHECKED=(1 0 0 0 0 0 0)  # index 0 = Chat & Tickets, always on
 
 render_menu() {
     echo ""
@@ -310,12 +308,6 @@ if echo "$SELECTED_FEATURES" | grep -qw "4"; then
     ENABLE_CALLS=1
     SERVICES="$SERVICES livekit"
 fi
-if echo "$SELECTED_FEATURES" | grep -qw "6"; then
-    ENABLE_EGRESS=1
-    # Egress records what LiveKit is serving, so it is useless without it.
-    echo "$SERVICES" | grep -qw livekit || SERVICES="$SERVICES livekit"
-    SERVICES="$SERVICES livekit-egress"
-fi
 if echo "$SELECTED_FEATURES" | grep -qw "7"; then
     START_VESPA=1
 fi
@@ -336,8 +328,6 @@ for f in $(echo "$SELECTED_FEATURES" | tr ',' ' '); do
         2) SELECTED_NAMES="${SELECTED_NAMES}Xyne-Claw " ;;
         3) SELECTED_NAMES="${SELECTED_NAMES}Canvas " ;;
         4) SELECTED_NAMES="${SELECTED_NAMES}Calls " ;;
-        5) SELECTED_NAMES="${SELECTED_NAMES}Transcription " ;;
-        6) SELECTED_NAMES="${SELECTED_NAMES}Call-Recording " ;;
         7) SELECTED_NAMES="${SELECTED_NAMES}Search " ;;
         8) SELECTED_NAMES="${SELECTED_NAMES}Observability " ;;
         9) SELECTED_NAMES="${SELECTED_NAMES}Feature-Flags " ;;
@@ -352,7 +342,6 @@ export ENABLE_STORAGE
 export ENABLE_OBSERVABILITY
 export ENABLE_CALLS
 export ENABLE_FEATURE_FLAGS
-export ENABLE_EGRESS
 export COMPOSE_PROFILES
 
 # =============================================================================
@@ -938,9 +927,6 @@ if [ "$ENABLE_OBSERVABILITY" = "1" ]; then
 fi
 if [ "$ENABLE_CALLS" = "1" ]; then
     echo -e "  LiveKit:             ${GREEN}localhost:7880${NC}"
-fi
-if [ "$ENABLE_EGRESS" = "1" ]; then
-    echo -e "  Call Recording:      ${GREEN}livekit-egress${NC}"
 fi
 if [ "${START_VESPA:-0}" = "1" ]; then
     echo -e "  Vespa feed:          ${GREEN}localhost:8083${NC}"

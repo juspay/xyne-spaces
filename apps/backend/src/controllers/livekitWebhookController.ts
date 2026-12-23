@@ -10,6 +10,7 @@ import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { v4 as uuidv4 } from 'uuid';
 import { callSideEffectService } from '@/services/callSideEffectService';
 import { callActivationService } from '@/services/callActivationService';
+import { gatewayVerifiesWebhook } from '@/services/livekitGateway';
 import { livekitWebhookACL } from './livekitWebhookACL';
 import { transcriptService } from '@/services/transcriptService';
 import {
@@ -21,7 +22,6 @@ import {
 import { callHostControlService } from '@/services/callHostControlService';
 import { isTrackTurnedOffByHostControls } from '@/services/callHostControlUtils';
 import { callRecordingService } from '@/services/callRecordingService';
-import { EgressStatus } from 'livekit-server-sdk';
 import { ParticipantInfo_Kind } from '@livekit/protocol';
 import { emitCallEnded } from '@/automations/triggers/call.trigger';
 import { noteTakerWebhookController } from '@/controllers/noteTakerWebhookController';
@@ -60,8 +60,7 @@ export class LiveKitWebhookController {
   }
 
   constructor() {
-    // Initialize webhook receiver with existing API credentials
-    // LiveKit uses the same API secret for webhook signature verification
+    // Only reads events: the gateway checks their signatures (processWebhook).
     this.receiver = new WebhookReceiver(
       config.livekit.apiKey,
       config.livekit.apiSecret
@@ -101,14 +100,25 @@ export class LiveKitWebhookController {
 
     logger.info('[LiveKit Webhook] webhook_received', { body_bytes: body.length });
 
+    // The gateway checks the signature. An event nobody could check is refused as unavailable, not as
+    // forged, and never handled.
+    let signed = false;
+    if (authorization) {
+      try {
+        signed = await gatewayVerifiesWebhook(body, authorization);
+      } catch (error) {
+        logger.error('[LiveKit Webhook] webhook_check_unavailable', { error });
+        return { status: 503, body: { error: 'Webhook signature could not be checked' } };
+      }
+    }
+
     // Separate the signature verification from handler errors so auth failures
     // are distinguishable from processing errors in logs.
     let event: WebhookEvent;
     try {
-      event = await this.receiver.receive(
-        body.toString('utf8'),
-        authorization
-      );
+      if (!signed) throw new Error('not signed by LiveKit');
+      // Checked above: the receiver only reads the event.
+      event = await this.receiver.receive(body.toString('utf8'), authorization, true);
     } catch (authError) {
       logger.error('[LiveKit Webhook] webhook_auth_failed', {
         content_type: contentType,
@@ -122,8 +132,7 @@ export class LiveKitWebhookController {
 
     // The call the room names lives in one workspace; its events are handled in that workspace only.
     // No such call (or no room): nothing is handled, answered as a handled event always is.
-    // Egress events leave `room` empty and name the room in egressInfo.
-    const roomName = event.egressInfo?.roomName || event.room?.name;
+    const roomName = event.room?.name;
     const workspaceId = roomName ? await resolveWorkspaceIdFromModel(db, 'call', { externalId: roomName }).catch(() => null) : null;
     if (!workspaceId) {
       logger.warn('[LiveKit Webhook] No call for the room; event not handled', { event: event.event, room: roomName ?? 'none' });
@@ -141,9 +150,7 @@ export class LiveKitWebhookController {
     try {
       // Global routing: NOTE_TAKER (HEADLESS / "Xyne Oats") rooms never have a
       // channel/message/conversation, so their events go to noteTakerWebhookController.
-      // Egress events are shared: callRecordingService handles them by egressId.
-      const isEgressEvent = event.event === 'egress_started' || event.event === 'egress_ended';
-      if (!isEgressEvent && (await this.isNoteTakerRoom(event))) {
+      if (await this.isNoteTakerRoom(event)) {
         await noteTakerWebhookController.handleEvent(event);
         return { status: 200, body: { success: true } };
       }
@@ -168,14 +175,6 @@ export class LiveKitWebhookController {
 
         case 'track_published':
           await this.handleTrackPublished(event);
-          break;
-
-        case 'egress_started':
-          await this.handleEgressStarted(event);
-          break;
-
-        case 'egress_ended':
-          await this.handleEgressEnded(event);
           break;
 
         default:
@@ -571,9 +570,7 @@ export class LiveKitWebhookController {
       logger.info(`[LiveKit Webhook] ACL validation passed for participant leave: call=${callId}, user=${participant.identity}`);
 
       // Use repository method to handle participant leave atomically (includes system message update)
-      // If this DB call throws, shouldEndCall is never checked and stopRecording is never
-      // called — the egress auto-terminates without a graceful flush and the recording may be
-      // truncated. Catch it explicitly and still attempt stopRecording before returning.
+      // If this DB call throws, shouldEndCall is never checked, so an active recording is stopped here.
       const result = await repositories.calls.handleParticipantLeave({
         callExternalId: callId,
         userId: participant.identity,
@@ -585,7 +582,6 @@ export class LiveKitWebhookController {
           user: participant.identity,
           error: leaveError,
         });
-        // Still attempt to stop the recording so the egress can flush to GCS before the room tears down.
         try {
           await callRecordingService.stopActiveRecordingsForCall(callId);
           logger.info('[LiveKit Webhook] recording_stop_attempted_after_db_error', { call: callId });
@@ -609,7 +605,7 @@ export class LiveKitWebhookController {
       if (result.shouldEndCall) {
         logger.info(`[LiveKit Webhook] No active participants remaining for call ${callId}. Call ended.`);
 
-        // Gracefully stop any active recording so egress can flush to GCS before the room tears down
+        // Stop any active recording
         try {
           await callRecordingService.stopActiveRecordingsForCall(callId);
         } catch (stopErr) {
@@ -653,50 +649,6 @@ export class LiveKitWebhookController {
       }
     } catch (error) {
       logger.error(`[LiveKit Webhook] Error handling participant leave:`, error);
-    }
-  }
-
-  /**
-   * Handle egress_started event.
-   * The recording-started notification is published synchronously from the start
-   * API (toast + room metadata for late joiners), so this is a confirmation log
-   * only — kept to make egress lifecycle greppable.
-   */
-  private async handleEgressStarted(event: WebhookEvent): Promise<void> {
-    const egressInfo = event.egressInfo;
-    if (!egressInfo?.egressId) return;
-    logger.info(`[LiveKit Webhook] Egress started: ${egressInfo.egressId}`, {
-      roomName: egressInfo.roomName,
-    });
-  }
-
-  /**
-   * Handle egress_ended event.
-   * Correlated by egressId (C2) so the right recording row is updated even with
-   * multiple recordings per call. Terminal-but-failed statuses are passed through
-   * so the row moves to UPLOAD_FAILED and the single-active lock is freed (H1).
-   */
-  private async handleEgressEnded(event: WebhookEvent): Promise<void> {
-    const egressInfo = event.egressInfo;
-    if (!egressInfo?.egressId) {
-      logger.warn('[LiveKit Webhook] egress_ended event missing egressInfo');
-      return;
-    }
-
-    const statusName = EgressStatus[egressInfo.status] ?? `UNKNOWN(${egressInfo.status})`;
-    const completedSuccessfully = egressInfo.status === EgressStatus.EGRESS_COMPLETE;
-    logger.info(`[LiveKit Webhook] Egress ended: ${egressInfo.egressId}`, {
-      roomName: egressInfo.roomName,
-      status: egressInfo.status,
-      statusName,
-      completedSuccessfully,
-      error: egressInfo.error || undefined,
-    });
-
-    try {
-      await callRecordingService.handleEgressEnded(egressInfo.egressId, completedSuccessfully);
-    } catch (error) {
-      logger.error(`[LiveKit Webhook] Error handling egress_ended for egress ${egressInfo.egressId}:`, error);
     }
   }
 }

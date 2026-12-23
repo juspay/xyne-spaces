@@ -2094,6 +2094,23 @@ export async function resetMemberPasskeys(userId: string, orgId: string, targetU
   await devices.resetPasskeys(currentPasskeyAccount(userId), orgId, targetUserId);
 }
 
+/** One entry of the org's push list: an address, or `*@domain`. */
+export interface PushAllowedEntry {
+  entry: string;
+  /** The Claw user id of the admin who added it. */
+  addedBy: string;
+}
+
+/** Whose runs may push from a sandbox in the user's org. */
+export async function listPushAllowed(): Promise<PushAllowedEntry[]> {
+  return (await devices.pushAllowed()).entries;
+}
+
+/** Add or remove one entry with the user's passkey (org admins only); returns the list after it. */
+export async function changePushAllowed(userId: string, orgId: string, change: "add" | "remove", entry: string): Promise<PushAllowedEntry[]> {
+  return (await devices.changePushAllowed(currentPasskeyAccount(userId), orgId, change, entry)).entries;
+}
+
 /** Make a member an agent admin, or stop them being one (org admins only). */
 export async function setOrgAgentAdmin(userId: string, orgId: string, targetUserId: string, agentAdmin: boolean): Promise<void> {
   await request(`${AUTH_API_URL}/api/v1/organizations/${orgId}/members/${targetUserId}/agent-admin`, {

@@ -1,11 +1,12 @@
 import { internalApi } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { AGENT_SESSION_HEADER } from '@/services/agentSessionToken';
+import { livekitService } from '@/services/liveKitService';
 import { transcriptionAgentController, type AgentAnswer } from '@/controllers/transcriptionAgentController';
 
 /**
  * The transcription agent's routes (routes/transcriptionAgent.ts before), `x-api-key` login; all
- * but `session` also need the token `session` gave (`x-agent-session`).
+ * but `session` and `worker-token` also need the token `session` gave (`x-agent-session`).
  * Each resolves the call in the URL first and runs in its workspace (inCallWorkspace); the
  * handlers check the request themselves, after that lookup, as they always have.
  */
@@ -15,6 +16,12 @@ function answered(answer: AgentAnswer): Record<string, unknown> {
   if (answer.status !== 200) throw new ContractError(answer.status, answer.body as ConstructorParameters<typeof ContractError>[1]);
   return answer.body;
 }
+
+/** POST /internal/transcription-agent/worker-token: names no call, takes nothing from the request. */
+export const workerToken = controller(internalApi.transcriptionAgent.workerToken, async (_input, reply) => {
+  reply.header('Cache-Control', 'no-store');
+  return { success: true as const, token: await livekitService.generateAgentToken() };
+});
 
 /** POST /internal/transcription-agent/:callId/transcript-ready */
 export const transcriptReady = controller(internalApi.transcriptionAgent.transcriptReady, async ({ params, body, headers }) =>

@@ -5,7 +5,7 @@
  * read-only sandboxes are kept, stored addresses come back clean, and the template rule's record
  * is read from the table. Every row is one org's: an org's edit of a built-in is its own.
  *
- * Needs a throwaway database with the schema pushed (the same one as git-scope.integration.test.ts):
+ * Needs a throwaway database with the schema pushed:
  *   GIT_SCOPE_TEST_DATABASE_URL=postgresql://user@127.0.0.1:PORT/db pnpm exec vitest run src/routes/sandbox-profile-routes.integration.test.ts
  * Skipped without it.
  */

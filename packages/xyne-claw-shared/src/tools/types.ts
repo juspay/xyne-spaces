@@ -7,6 +7,7 @@ import type { SandboxCallSigner } from "@xyne/kata-sdk";
 import type { Citation } from "../types/citation.js";
 import type { UiWidget, UserQuestion } from "../types/ui-widget.js";
 import type { SealedJson } from "../text-refs.js";
+import type { RunPush, SealForClaim } from "./sandbox/git-scope-signer.js";
 import type { WebEgressJudge } from "./web-egress-guard.js";
 
 export type { UiWidget, UserQuestion, UserQuestionType } from "../types/ui-widget.js";
@@ -95,6 +96,10 @@ export interface ToolExecutionContext {
    * service assertion, plus the run's session token). Tools never see a key.
    */
   serviceAuth?: (method: string, url: string) => Record<string, string>;
+  /** Whether this run may push from a sandbox, asked once per run; absent = it may not. */
+  push?: RunPush;
+  /** Asks the data plane, for this run, for a sandbox claim's signed git list; absent = no sandbox for a profile. */
+  sealForClaim?: SealForClaim;
   /** Signs a call to one sandbox through the sandbox router. Tools never see a key. */
   signSandboxCall?: SandboxCallSigner;
   /** How the model's calls reach a sandbox. Set by the runtime inside a data-plane run. */

@@ -20,7 +20,7 @@ import { signerFor, signSandboxCall } from "./service-assertion.js";
 import { judgeWebEgress } from "./xor-decide.js";
 import { callbackFetch, internalFetch } from "./safe-fetch.js";
 import { sealedSandboxCalls } from "./sealed-sandbox.js";
-import { currentDataPlaneRun, proposeSkillText, sealArgsFor, type TextChange } from "./data-plane.js";
+import { currentDataPlaneRun, proposeSkillText, sealArgsFor, sealSandboxClaim, type TextChange } from "./data-plane.js";
 const log = createLogger("custom-tools");
 
 interface Attachment {
@@ -330,6 +330,7 @@ export function loadCustomTools(
       serviceAuth: signerFor(sessionToken),
       signSandboxCall,
       ...(sealedSandboxCall ? { sealedSandboxCall } : {}),
+      ...(run ? { push: run.push, sealForClaim: (request) => sealSandboxClaim(run, request) } : {}),
       ...(sessionToken ? { sessionToken } : {}),
       judgeWebEgress,
       ...(run ? { proposeSkillText: (skill: string, change: TextChange, summary?: string) => proposeSkillText(run, skill, change, summary) } : {}),
