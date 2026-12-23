@@ -19,12 +19,11 @@ export const versionObjectKey = (canvasId: string, versionId: string): string =>
  */
 export const versionObjectsOn = (): boolean =>
   !!config.gcs.canvasVersionsBucketName &&
-  config.enc.enableDbEncryption &&
-  config.enc.enableStorageEncryption;
+  config.enc.enableDbEncryption;
 
 function store() {
   if (!config.gcs.canvasVersionsBucketName) throw new Error('GCS_CANVAS_VERSIONS_BUCKET_NAME is not set');
-  if (!versionObjectsOn()) throw new Error('Canvas version objects need ENABLE_DB_ENCRYPTION and ENABLE_STORAGE_ENCRYPTION');
+  if (!versionObjectsOn()) throw new Error('Canvas version objects need ENABLE_DB_ENCRYPTION');
   return getStorageService(config.gcs.canvasVersionsBucketName);
 }
 
