@@ -1,4 +1,4 @@
-export type { ToolDefinition, ToolInputSchema, ConfigField, ToolExecutionContext, PendingQuestion, PendingResponse, UserQuestion, UserQuestionType } from "./tools/types.js";
+export type { ToolDefinition, ToolInputSchema, ConfigField, ToolExecutionContext, SealedSandboxCall, PendingQuestion, PendingResponse, UserQuestion, UserQuestionType } from "./tools/types.js";
 export { isUiWidget, userQuestionOptionLabel } from "./types/ui-widget.js";
 export type { UiWidget, UiWidgetType, UserQuestionOption } from "./types/ui-widget.js";
 export { getAllCustomTools, getCustomTool } from "./tools/registry.js";

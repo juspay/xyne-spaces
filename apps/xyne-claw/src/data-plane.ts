@@ -1022,6 +1022,38 @@ export async function callTool(
   });
 }
 
+const PrepareReply = z.union([z.strictObject({ refused: z.string() }), z.strictObject({ id: z.string(), call: z.string() })]);
+const FinishReply = z.strictObject({
+  error: z.enum(["timeout", "output-too-large", "sandbox-outdated", "sandbox-error"]).nullish(),
+  failed: z.boolean().nullish(),
+  inline: RefSchema.nullish(),
+  spilled: z.object({ full: RefSchema, preview: RefSchema }).nullish(),
+  chars: z.number().nullish(),
+  image: z.object({ ref: RefSchema, mimeType: z.string() }).nullish(),
+  attachment: SealedJsonSchema.nullish(),
+});
+const sandboxCallRefused = (status: number, err: ErrorReply) => new ToolCallRefused(status, err.error ?? `sandbox call failed: HTTP ${status}`);
+
+/** The call that runs `tool` in a sandbox, sealed to the sandbox router, or why it may not be made. Texts in `args` are markers. */
+export function prepareSandboxCall(
+  run: DataPlaneRun,
+  req: { sandbox: string; namespace: string; tool: string; args: Record<string, unknown>; timeoutSeconds: number; readOnly: boolean; shared: boolean },
+) {
+  return op(run, "/v1/sandbox/prepare", req, PrepareReply, { refused: sandboxCallRefused });
+}
+
+/** The router's sealed answer to call `id`, as a tool result's references. */
+export function finishSandboxCall(
+  run: DataPlaneRun,
+  req: { sandbox: string; namespace: string; id: string; answer: string; cap: number; previewBytes: number; offset?: number; limit?: number },
+) {
+  return op(run, "/v1/sandbox/finish", req, FinishReply, {
+    timeoutMs: LONG_CALL_TIMEOUT_MS,
+    refused: sandboxCallRefused,
+    learn: (o) => [o.inline, o.spilled?.full, o.spilled?.preview],
+  });
+}
+
 /** A saved result the data plane doesn't have, named for the model. */
 const notSaved = (what: string) => (status: number, err: ErrorReply) =>
   status === 422 && err.error === "file-unavailable" ? new Error(`No saved result named ${what} in this conversation`) : undefined;

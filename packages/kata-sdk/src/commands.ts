@@ -42,6 +42,19 @@ export class CommandsModule {
     };
   }
 
+  /** Post a call sealed to the sandbox router (its /sealed/tool); returns its sealed answer. */
+  async runSealed(call: string, timeoutMs = 60_000): Promise<string> {
+    const { answer } = await this.session.requestJson<{ answer?: unknown }>("/sealed/tool", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ call }),
+      // The router ends the call at its timeout and says so: wait a little longer than that.
+      signal: AbortSignal.timeout(timeoutMs + 15_000),
+    });
+    if (typeof answer !== "string") throw new Error("Invalid response from the sandbox router: missing answer.");
+    return answer;
+  }
+
   async runDetached(cmd: string): Promise<string> {
     if (cmd.trim().length === 0) {
       throw new Error("Command must be a non-empty string.");

@@ -5,7 +5,7 @@ export interface LineRange {
   totalLines: number;
 }
 
-function positiveInt(value: unknown): number | null {
+export function positiveInt(value: unknown): number | null {
   const n = typeof value === "string" ? Number(value) : value;
   return typeof n === "number" && Number.isFinite(n) && n >= 1 ? Math.floor(n) : null;
 }

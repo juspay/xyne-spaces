@@ -8,6 +8,10 @@
 # of one sandbox (apps/xyne-claw/src/service-assertion.ts, signSandboxCall).
 # CLAW_RUNTIME_PUBLIC_KEYS holds the runtime's public keys; without one the
 # router doesn't start.
+#
+# POST /sealed/tool makes a tool call the claw data plane sealed to this router
+# (sealed_calls.py). SANDBOX_ROUTER_PRIVATE_KEY (P-256, PKCS#8) and
+# CLAW_DATA_PLANE_PUBLIC_KEYS are for it; without them the router doesn't start.
 
 import asyncio
 import json
@@ -23,6 +27,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
 from fastapi import FastAPI, Request, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, StreamingResponse
+
+from sealed_calls import CallRefused, SealedCalls, run_tool
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -45,16 +51,17 @@ MAX_DISCOVERY_BYTES = 1024 * 1024
 DNS_LABEL = re.compile(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?")
 
 
-def _load_public_keys(raw: str) -> dict:
-    """CLAW_RUNTIME_PUBLIC_KEYS, {"<kid>": "<P-256 public key PEM>"}, as in claw-auth."""
+def _load_public_keys(name: str) -> dict:
+    """The setting `name`, {"<kid>": "<P-256 public key PEM>"}, as in claw-auth."""
+    raw = os.environ.get(name, "")
     keys = {}
     for kid, pem in (json.loads(raw) if raw.strip() else {}).items():
         key = load_pem_public_key(pem.replace("\\n", "\n").encode())
         if not isinstance(key, ec.EllipticCurvePublicKey) or not isinstance(key.curve, ec.SECP256R1):
-            raise ValueError(f"CLAW_RUNTIME_PUBLIC_KEYS entry {kid} is not a P-256 key")
+            raise ValueError(f"{name} entry {kid} is not a P-256 key")
         keys[kid] = key
     if not keys:
-        raise ValueError("CLAW_RUNTIME_PUBLIC_KEYS is not set")
+        raise ValueError(f"{name} is not set")
     return keys
 
 
@@ -62,7 +69,9 @@ def _csv(name: str, default: str = "") -> set:
     return {v.strip() for v in (os.environ.get(name) or default).split(",") if v.strip()}
 
 
-PUBLIC_KEYS = _load_public_keys(os.environ.get("CLAW_RUNTIME_PUBLIC_KEYS", ""))
+PUBLIC_KEYS = _load_public_keys("CLAW_RUNTIME_PUBLIC_KEYS")
+SEALED_CALLS = SealedCalls(os.environ.get("SANDBOX_ROUTER_PRIVATE_KEY", ""), _load_public_keys("CLAW_DATA_PLANE_PUBLIC_KEYS"))
+MAX_SEALED_CALL_BYTES = 2 * 1024 * 1024
 # The workspace server and the browser's CDP forwarder.
 ALLOWED_PORTS = {int(p) for p in _csv("SANDBOX_PORTS", "8888,9223")}
 # The namespaces sandboxes run in. Empty: any namespace the runtime signed for.
@@ -186,6 +195,43 @@ print(f"Sandbox router (WS-capable) configured with proxy timeout: {proxy_timeou
 @app.get("/healthz")
 async def health_check():
     return {"status": "ok"}
+
+
+@app.post("/sealed/tool")
+async def sealed_tool(request: Request):
+    try:
+        sandbox_id, namespace, port = _target(request.headers)
+    except Refused as e:
+        raise HTTPException(status_code=e.status, detail=e.detail)
+    if port != DEFAULT_SANDBOX_PORT:
+        raise HTTPException(status_code=403, detail="Port or namespace not allowed.")
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_SEALED_CALL_BYTES:
+            raise HTTPException(status_code=413, detail="Call too large.")
+    try:
+        call = json.loads(body)["call"]
+        if not isinstance(call, str):
+            raise TypeError
+    except (ValueError, KeyError, TypeError, RecursionError):
+        raise HTTPException(status_code=400, detail="Expected { call }.")
+    try:
+        call_id, work, timeout, reply_key = SEALED_CALLS.open(call, sandbox_id, namespace)
+    except CallRefused as e:
+        print(f"Refused a sealed call for sandbox {sandbox_id!r}: {e}")
+        raise HTTPException(status_code=403, detail="Call refused.")
+    url = f"http://{sandbox_id}.{namespace}.svc.cluster.local:{port}/tool"
+    try:
+        answer = await run_tool(client, url, {"host": f"127.0.0.1:{port}"}, work, timeout)
+    except (httpx.ConnectError, httpx.ConnectTimeout):
+        raise HTTPException(status_code=502, detail=f"Could not connect to the backend sandbox: {sandbox_id}")
+    except httpx.TimeoutException:
+        answer = {"error": "timeout"}
+    except httpx.HTTPError as e:
+        print(f"Sealed call to sandbox {sandbox_id!r} failed: {type(e).__name__}")
+        answer = {"error": "sandbox-error"}
+    return {"answer": SealedCalls.seal_answer(answer, reply_key, call_id, sandbox_id, namespace)}
 
 
 @app.api_route("/{full_path:path}", methods=['GET', 'POST', 'PUT', 'DELETE', 'PATCH'])

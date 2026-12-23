@@ -13,8 +13,10 @@ import jwt
 import pytest
 import uvicorn
 import websockets
-from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
@@ -27,8 +29,14 @@ def pem(key):
 KEY = ec.generate_private_key(ec.SECP256R1())
 os.environ["CLAW_RUNTIME_PUBLIC_KEYS"] = json.dumps({"runtime-1": pem(KEY)})
 os.environ["SANDBOX_NAMESPACES"] = "sandboxes"
+ROUTER_KEY = ec.generate_private_key(ec.SECP256R1())
+DATA_PLANE_KEY = ec.generate_private_key(ec.SECP256R1())
+os.environ["SANDBOX_ROUTER_PRIVATE_KEY"] = ROUTER_KEY.private_bytes(
+    serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
+os.environ["CLAW_DATA_PLANE_PUBLIC_KEYS"] = json.dumps({"data-plane-1": pem(DATA_PLANE_KEY)})
 
 import sandbox_router as router  # noqa: E402  (reads the environment)
+import sealed_calls  # noqa: E402
 
 
 def headers(key=KEY, kid="runtime-1", typ="xyne-sandbox+jwt", sandbox="box-1", ns="sandboxes", port=8888, life=60, **claims):
@@ -105,13 +113,23 @@ def test_health_needs_no_token():
 
 
 @pytest.mark.parametrize("raw", ["", "{}", json.dumps({"a": pem(ec.generate_private_key(ec.SECP384R1()))})])
-def test_no_usable_key_stops_the_start(raw):
+def test_no_usable_key_stops_the_start(raw, monkeypatch):
+    monkeypatch.setenv("KEYS", raw)
     with pytest.raises(ValueError):
-        router._load_public_keys(raw)
+        router._load_public_keys("KEYS")
 
 
-def test_a_key_may_come_with_escaped_newlines():
-    assert "a" in router._load_public_keys(json.dumps({"a": pem(KEY).replace("\n", "\\n")}))
+def test_the_router_needs_its_own_key():
+    p384 = ec.generate_private_key(ec.SECP384R1()).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
+    for bad in ("", " ", p384):
+        with pytest.raises(ValueError, match="SANDBOX_ROUTER_PRIVATE_KEY"):
+            sealed_calls.SealedCalls(bad, {})
+
+
+def test_a_key_may_come_with_escaped_newlines(monkeypatch):
+    monkeypatch.setenv("KEYS", json.dumps({"a": pem(KEY).replace("\n", "\\n")}))
+    assert "a" in router._load_public_keys("KEYS")
 
 
 def answering(monkeypatch, response):
@@ -236,3 +254,109 @@ def test_a_websocket_redirect_is_not_followed(monkeypatch):
         assert not reached.is_set()
 
     asyncio.run(run())
+
+
+REPLY_KEY = os.urandom(32)
+
+
+def sealed_call(tool="run", args=None, key=DATA_PLANE_KEY, kid="data-plane-1", typ="claw-sandbox-call+jwt", timeout=60, life=60, sealed_for="box-1", **claims):
+    """A call as the data plane makes one (plane/sandbox_calls.rs)."""
+    now, call_id, ephemeral = int(time.time()), os.urandom(8).hex(), ec.generate_private_key(ec.SECP256R1())
+    point = lambda k: k.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    epk = point(ephemeral)
+    secret = HKDF(algorithm=hashes.SHA256(), length=32, salt=epk + point(ROUTER_KEY), info=b"claw-sandbox-call/v1").derive(
+        ephemeral.exchange(ec.ECDH(), ROUTER_KEY.public_key()))
+    body = json.dumps({"tool": tool, "args": {"command": "echo hi"} if args is None else args, "timeoutSeconds": timeout, "replyKey": sealed_calls._b64(REPLY_KEY)}).encode()
+    iv = os.urandom(12)
+    box = iv + AESGCM(secret).encrypt(iv, body, f"claw-sandbox-call/v1|{call_id}|sandboxes|{sealed_for}".encode())
+    return jwt.encode(
+        {"iss": "xyne-claw-data-plane", "aud": "xyne-sandbox-router", "iat": now, "exp": now + life, "jti": call_id,
+         "sbx": "box-1", "ns": "sandboxes", "epk": sealed_calls._b64(epk), "box": sealed_calls._b64(box), **claims},
+        key, algorithm="ES256", headers={"kid": kid, "typ": typ})
+
+
+def opened(call, response):
+    call_id = jwt.decode(call, options={"verify_signature": False})["jti"]
+    sealed = sealed_calls._unb64(response.json()["answer"])
+    return json.loads(AESGCM(REPLY_KEY).decrypt(sealed[:12], sealed[12:], f"claw-sandbox-answer/v1|{call_id}|sandboxes|box-1".encode()))
+
+
+def workspace(monkeypatch, answer):
+    seen = []
+
+    def handle(request):
+        seen.append(request)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(router, "client", httpx.AsyncClient(transport=httpx.MockTransport(handle)))
+    return seen
+
+
+def test_a_sealed_call_runs_once_and_its_result_is_sealed(monkeypatch):
+    seen = workspace(monkeypatch, httpx.Response(200, json={"content": "the output \u2713", "any": [1]}))
+    call = sealed_call("read", {"path": "notes.txt"})
+    r = http.post("/sealed/tool", headers=headers(), json={"call": call})
+    assert r.status_code == 200 and "the output" not in r.text
+    assert opened(call, r) == {"result": {"content": "the output \u2713", "any": [1]}}
+    assert str(seen[0].url) == "http://box-1.sandboxes.svc.cluster.local:8888/tool"
+    assert json.loads(seen[0].content) == {"tool": "read", "args": {"path": "notes.txt"}}
+    assert "x-sandbox-token" not in seen[0].headers
+    assert http.post("/sealed/tool", headers=headers(), json={"call": call}).status_code == 403
+    assert len(seen) == 1
+
+
+@pytest.mark.parametrize("call", [
+    lambda: sealed_call(key=KEY),
+    lambda: sealed_call(kid="runtime-1"),
+    lambda: sealed_call(typ="xyne-sandbox+jwt"),
+    lambda: sealed_call(aud="xyne-claw"),
+    lambda: sealed_call(iss="xyne-claw"),
+    lambda: sealed_call(sbx="box-2"),
+    lambda: sealed_call(ns="other"),
+    lambda: sealed_call(sealed_for="box-2"),
+    lambda: sealed_call(life=3600),
+    lambda: sealed_call(iat=int(time.time()) - 200, exp=int(time.time()) - 100),
+    lambda: sealed_call(epk="AAAA"),
+    lambda: sealed_call(tool=1),
+    lambda: sealed_call(args="ls"),
+    lambda: "not a call",
+])
+def test_a_call_that_isnt_the_data_planes_for_this_sandbox_is_refused(sent, call):
+    assert http.post("/sealed/tool", headers=headers(), json={"call": call()}).status_code == 403
+    assert sent == []
+
+
+def test_a_sealed_call_needs_the_runtimes_token_and_the_command_port(sent):
+    assert http.post("/sealed/tool", json={"call": sealed_call()}).status_code in (400, 401, 403)
+    assert http.post("/sealed/tool", headers=headers(port=9223), json={"call": sealed_call()}).status_code == 403
+    for bad in (b"[]", b"{}", b'{"call": 1}', b"x"):
+        assert http.post("/sealed/tool", headers=headers(), content=bad).status_code == 400
+    assert sent == []
+
+
+@pytest.mark.parametrize("answer,error", [
+    (httpx.ReadTimeout("slow"), "timeout"),
+    (httpx.ReadError("reset"), "sandbox-error"),
+    (httpx.Response(500, text="words from the sandbox"), "sandbox-error"),
+    (httpx.Response(200, text="[]"), "sandbox-error"),
+    (httpx.Response(404, text="Cannot POST /tool"), "sandbox-outdated"),
+    (httpx.Response(200, json={"data": "A" * 12_500_000}), "output-too-large"),
+])
+def test_a_call_without_a_result_says_why(monkeypatch, answer, error):
+    workspace(monkeypatch, answer)
+    call = sealed_call()
+    assert opened(call, http.post("/sealed/tool", headers=headers(), json={"call": call})) == {"error": error}
+
+
+def test_the_longest_result_fits_the_data_plane(monkeypatch):
+    workspace(monkeypatch, httpx.Response(200, json={"data": "A" * 12_499_000}))
+    r = http.post("/sealed/tool", headers=headers(), json={"call": sealed_call()})
+    assert r.status_code == 200 and len(r.content) < 16 * 1024 * 1024 - 1024
+
+
+def test_a_gone_sandbox_is_named_as_for_a_plain_call(monkeypatch):
+    workspace(monkeypatch, httpx.ConnectError("no such host"))
+    r = http.post("/sealed/tool", headers=headers(), json={"call": sealed_call()})
+    assert r.status_code == 502 and "Could not connect to the backend sandbox: box-1" in r.text

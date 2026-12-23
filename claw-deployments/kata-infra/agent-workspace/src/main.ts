@@ -1,18 +1,15 @@
-import { execSync, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { exec as execCb } from "node:child_process";
 
 const execAsync = promisify(execCb);
-import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import path from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
 import multer from "multer";
+import { jobs, MAX_COMMAND_BUFFER, runTool, startJob, WORKSPACE_ROOT } from "./tools.js";
 
 const PORT = 8888;
-const WORKSPACE_ROOT = "/workspace";
-const MAX_COMMAND_BUFFER = 100 * 1024 * 1024;
 
 interface ExecuteRequestBody {
   command?: unknown;
@@ -147,6 +144,16 @@ app.get("/", (_request, response) => {
   response.json({ status: "ok", message: "Kata Workspace Agent is active." });
 });
 
+// A sealed call the sandbox router opened (tools.ts).
+app.post("/tool", async (request: Request<unknown, unknown, { tool?: unknown; args?: unknown }>, response: Response) => {
+  const result = await runTool(request.body.tool, request.body.args);
+  if (!result) {
+    jsonError(response, 400, "Unknown tool.");
+    return;
+  }
+  response.json(result);
+});
+
 app.post("/execute", async (request: Request<unknown, unknown, ExecuteRequestBody>, response: Response<ExecuteResponseBody | { message: string }>) => {
   if (typeof request.body.command !== "string" || request.body.command.trim().length === 0) {
     jsonError(response, 400, "Command must be a non-empty string.");
@@ -180,37 +187,13 @@ app.post("/execute", async (request: Request<unknown, unknown, ExecuteRequestBod
   }
 });
 
-interface Job {
-  done: boolean;
-  stdout: string;
-  stderr: string;
-  exitCode: number | null;
-}
-
-const jobs = new Map<string, Job>();
-
 app.post("/execute/detached", (request: Request<unknown, unknown, ExecuteRequestBody>, response: Response) => {
   if (typeof request.body.command !== "string" || request.body.command.trim().length === 0) {
     jsonError(response, 400, "Command must be a non-empty string.");
     return;
   }
 
-  const jobId = randomBytes(8).toString("hex");
-  const job: Job = { done: false, stdout: "", stderr: "", exitCode: null };
-  jobs.set(jobId, job);
-
-  const child = spawn("/bin/bash", ["-c", request.body.command], {
-    cwd: WORKSPACE_ROOT,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-
-  child.stdout.on("data", (chunk: Buffer) => { job.stdout += chunk.toString("utf8"); });
-  child.stderr.on("data", (chunk: Buffer) => { job.stderr += chunk.toString("utf8"); });
-  child.on("close", (code) => {
-    job.exitCode = code ?? 1;
-    job.done = true;
-  });
-
+  const jobId = startJob(request.body.command);
   response.status(202).json({ jobId });
 });
 
