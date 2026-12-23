@@ -1067,6 +1067,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       ...(agentSlug ? { agentSlug } : {}),
       ...(agent.spacesAppId ? { spacesAppId: agent.spacesAppId } : {}),
       ...(runWorkspaceId ? { workspaceId: runWorkspaceId } : {}),
+      orgId: agent.orgId,
       sessionConversationId: piSessionConversationId ?? conversationId,
       ttlSeconds: 6 * 60 * 60,
     });
@@ -1100,6 +1101,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
               userId: resolved.userId,
               agentSlug: spec.slug,
               ...(spec.spacesAppId ? { spacesAppId: spec.spacesAppId } : {}),
+              orgId: agent.orgId,
               callee: true,
               ttlSeconds: 6 * 60 * 60,
             }),

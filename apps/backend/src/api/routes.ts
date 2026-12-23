@@ -338,10 +338,6 @@ import {
   instagramOAuthStart,
   installAppHandler,
   internalAutodraftCallback,
-  internalCanvasContent,
-  internalCanvasRead,
-  internalCanvasUpdate,
-  internalCanvasWrite,
   internalConversationAccess,
   internalAutomationClawCallback,
   internalCallAiClawCallback,
@@ -2182,12 +2178,6 @@ export const routes = implement(api, {
         pagesList: internalSdlcWikiPagesList,
         pagesWrite: internalSdlcWikiPagesWrite,
       },
-    },
-    canvas: {
-      read: internalCanvasRead,
-      update: internalCanvasUpdate,
-      content: internalCanvasContent,
-      write: internalCanvasWrite,
     },
     transitProxy: {
       verifyToken: internalTransitProxyVerifyToken,
