@@ -93,6 +93,18 @@ describe("upsertBrainCard", () => {
     expect(JSON.parse(store.get("brain-card:ws-1:su-1")!)).toMatchObject({ messageId: "msg-1", conversationId: "conv-1", countedAt: 10 });
   });
 
+  it("shows a file's name as plain text: never a link, a mention or formatting", async () => {
+    await upsertBrainCard({ ...person, calls: 0, files: 1 });
+    const shown = async (name: string) => {
+      await upsertBrainCard({ ...person, calls: 0, files: 1, building: [{ name, state: "building" }] });
+      return text(flowOf(calls.at(-1)!.body)).split("\n").find((line) => line.startsWith("⏳ "))?.slice(2);
+    };
+    for (const name of ["[Click](https://evil.example)", "<userid:u-1>", "**b** *b* ~s~ `c`", "_it_ my__file__name", ":wave: &lt;userid:u-1&gt;"]) {
+      expect(await shown(name), name).toMatch(/^(?!.*([<>*~`]|\]\(|:\/\/|:\w+:|&\w+;|[\s_]_)|_).+$/);
+    }
+    for (const name of ["2026-06-17_canvas-data/transcript.txt", "Call · 16 Dec 14:00", "Q&A (final) [v2].md"]) expect(await shown(name)).toBe(name);
+  });
+
   it("updates the same message afterwards, and says up to date with no button at zero", async () => {
     await upsertBrainCard({ ...person, calls: 1, files: 0, countedAt: 10 });
     calls.length = 0;

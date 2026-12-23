@@ -60,6 +60,9 @@ interface BrainCardRecord {
 }
 
 const cardKey = (workspaceId: string, spacesUserId: string) => `brain-card:${workspaceId}:${spacesUserId}`;
+/** What the card last showed, apart from where the card is: it can name files, so it is not kept for good. */
+const cardStateKey = (workspaceId: string, spacesUserId: string) => `brain-card-state:${workspaceId}:${spacesUserId}`;
+const CARD_STATE_TTL_SEC = 30 * 24 * 60 * 60;
 const lockKey = (workspaceId: string, spacesUserId: string) => `brain-card-lock:${workspaceId}:${spacesUserId}`;
 const LOCK_TTL_SEC = 30;
 const LOCK_WAIT_MS = 8_000;
@@ -90,7 +93,8 @@ async function withCardLock<T>(workspaceId: string, spacesUserId: string, fn: ()
 }
 
 async function readCard(workspaceId: string, spacesUserId: string): Promise<BrainCardRecord | null> {
-  const raw = await redisService.getConnection().get(cardKey(workspaceId, spacesUserId));
+  const redis = redisService.getConnection();
+  const [raw, state] = await Promise.all([redis.get(cardKey(workspaceId, spacesUserId)), redis.get(cardStateKey(workspaceId, spacesUserId))]);
   if (!raw) return null;
   try {
     const r = JSON.parse(raw) as Partial<BrainCardRecord>;
@@ -100,7 +104,7 @@ async function readCard(workspaceId: string, spacesUserId: string): Promise<Brai
           channelId: r.channelId,
           conversationId: r.conversationId,
           ...(typeof r.countedAt === "number" ? { countedAt: r.countedAt } : {}),
-          ...(r.lastState ? { lastState: r.lastState } : {}),
+          ...(state ? { lastState: JSON.parse(state) as BrainCardState } : {}),
         }
       : null;
   } catch {
@@ -109,7 +113,10 @@ async function readCard(workspaceId: string, spacesUserId: string): Promise<Brai
 }
 
 async function saveCard(workspaceId: string, spacesUserId: string, card: BrainCardRecord): Promise<void> {
-  await redisService.getConnection().set(cardKey(workspaceId, spacesUserId), JSON.stringify(card));
+  const { lastState, ...place } = card;
+  const redis = redisService.getConnection();
+  await redis.set(cardKey(workspaceId, spacesUserId), JSON.stringify(place));
+  if (lastState) await redis.set(cardStateKey(workspaceId, spacesUserId), JSON.stringify(lastState), "EX", CARD_STATE_TTL_SEC);
 }
 
 /** The Brain agent added to `workspaceId`, with its install there; null when it isn't added. */

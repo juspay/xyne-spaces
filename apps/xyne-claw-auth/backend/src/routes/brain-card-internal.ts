@@ -1,7 +1,7 @@
 /**
  * Spaces → claw: post or update a person's brain card (lib/brain-card.ts).
  *
- * POST /internal/brain-card { spacesUserId, workspaceId, calls, files, waitingNames?, building?, lastRun?,
+ * POST /internal/brain-card { spacesUserId, workspaceId, calls, files, building?, lastRun?,
  * gaveUp?, gaveUpCount?, countedAt? }, sent by the Spaces backend (services/brain/brainCard.ts) whenever
  * the person's brain items change (services/brain/brainCardStatus.ts says what each field means).
  * Mounted under requireSpacesService: the caller is the Spaces backend, proven by its signed
@@ -27,7 +27,6 @@ const BrainCardBody = z.object({
   workspaceId: z.string().trim().min(1).max(128),
   calls: z.number().int().min(0).max(1_000_000),
   files: z.number().int().min(0).max(1_000_000),
-  waitingNames: z.array(z.string().max(300)).max(50).optional(),
   building: z.array(CardItem).max(50).optional(),
   activity: z.string().max(80).optional(),
   progress: z.object({ done: z.number().int().min(0), total: z.number().int().min(0) }).optional(),

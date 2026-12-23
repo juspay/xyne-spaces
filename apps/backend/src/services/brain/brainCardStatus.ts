@@ -21,7 +21,7 @@ import { db } from '@/database/client';
 import { redisService } from '@/services/redisService';
 import { buildActivity, claimTimeOf, runningBuild } from './brainBuildLock';
 
-/** How many item names the card lists at most. */
+/** How many given-up items the card lists at most. */
 const NAMES_SHOWN = 10;
 /** How long the last batch's result is kept for the card. */
 const LAST_RUN_TTL_SECONDS = 30 * 24 * 60 * 60;
@@ -54,8 +54,6 @@ export interface BrainCardStatus {
   /** Items waiting for the next Build all (new or failed), by kind. */
   calls: number;
   files: number;
-  /** Names of the waiting items, oldest first (at most NAMES_SHOWN). */
-  waitingNames: string[];
   /** The batch running now, item by item; absent when no build runs. */
   building?: CardItem[];
   /** What the running batch does now ("writing pages"). */
@@ -136,18 +134,16 @@ export async function readLastRun(ownerId: string): Promise<LastRun | undefined>
 
 /** Everything the person's card shows, read now. */
 export async function brainCardStatus(ownerUserId: string, workspaceId: string): Promise<BrainCardStatus> {
-  // 1. What waits for the next Build all: new items and failed ones (they are retried).
+  // 1. What waits for the next Build all: new items and failed ones (they are retried). Counted only: a file's name
+  //    is sent once it matters which one it is (it is being built, or failed).
   const waiting = await db.brainInboxItem.findMany({
     where: { ownerUserId, workspaceId, status: { in: ['pending', 'failed'] } },
-    orderBy: { createdAt: 'asc' },
-    select: { kind: true, fileId: true, callId: true, status: true, error: true },
+    select: { kind: true },
   });
-  const waitingNames = await namesOf(waiting.slice(0, NAMES_SHOWN));
 
   const status: BrainCardStatus = {
     calls: waiting.filter((item) => item.kind === 'call').length,
     files: waiting.filter((item) => item.kind === 'file').length,
-    waitingNames: waiting.slice(0, NAMES_SHOWN).map((item) => waitingNames.get(item) ?? 'A source'),
   };
 
   // 2. The batch running now, if any: every item it claimed, with how far each got.
@@ -239,7 +235,8 @@ async function namesOf<T extends NamedItem>(items: T[]): Promise<Map<T, string>>
   for (const file of files) {
     const folder = folderName.get(file.collectionId);
     const inOwnFolder = folder && folder !== 'uploads' && folder !== 'calls';
-    fileName.set(file.fileId, inOwnFolder ? `${folder}/${file.name}` : file.name);
+    const name = shorten(file.name, 100);
+    fileName.set(file.fileId, inOwnFolder ? `${shorten(folder, 40)}/${name}` : name);
   }
 
   const callIds = items.map((item) => item.callId).filter((id): id is string => !!id);
@@ -259,6 +256,12 @@ async function namesOf<T extends NamedItem>(items: T[]): Promise<Map<T, string>>
     }
   }
   return names;
+}
+
+/** `text` in at most `most` characters: claw-auth refuses a card with a name of more than 300. */
+function shorten(text: string, most: number): string {
+  const characters = [...text];
+  return characters.length <= most ? text : `${characters.slice(0, most - 1).join('')}…`;
 }
 
 /** "16 Dec 14:00" (UTC). */

@@ -735,7 +735,6 @@ export interface BrainCardItem {
 export interface BrainCardState {
   calls: number;
   files: number;
-  waitingNames?: string[] | undefined;
   /** The batch running now, item by item. */
   building?: BrainCardItem[] | undefined;
   /** What the running batch is doing now ("writing pages"), when known. */
@@ -767,8 +766,22 @@ export interface BrainCardState {
 
 const ITEM_MARK: Record<BrainCardItem['state'], string> = { waiting: '•', building: '⏳', done: '✓', failed: '✗' };
 
-/** How many waiting items the card names (the rest are counted). */
-const WAITING_NAMES_SHOWN = 3;
+/** What the card's text format gives a meaning, as characters that look the same. */
+const LOOK_ALIKES: Record<string, string> = { '*': '∗', '~': '∼', '`': 'ˋ', '<': '‹', '>': '›' };
+const INVISIBLE = '\u200b';
+
+/**
+ * A file's name as plain text on the card, on one line. The format has no escape character, so a name like
+ * `[Click](https://…)`, `*x*` or `<userid:…>` would show as a link, bold text or a mention.
+ */
+function brainCardName(name: string): string {
+  return name
+    .replace(/[\s\p{Cc}\u202a-\u202e\u2066-\u2069]+/gu, ' ')
+    .trim()
+    .replace(/[*~`<>]/g, (c) => LOOK_ALIKES[c] ?? c)
+    .replace(/(?<![\p{L}\p{N}])_/gu, `${INVISIBLE}_`)
+    .replace(/\](?=\()|:(?=\/\/|[\w+-]+:)|&(?=#?\w+;)/g, `$&${INVISIBLE}`);
+}
 
 function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -788,16 +801,6 @@ function progressLine(state: BrainCardState): string[] {
   return [`${p.done} of ${plural(p.total, 'source')} built${timeLeft(state.etaSeconds)}`];
 }
 
-/** The first few waiting items by name, and how many more there are. */
-function waitingLines(state: BrainCardState): string[] {
-  const waiting = Math.max(0, state.calls) + Math.max(0, state.files);
-  const names = (state.waitingNames ?? []).slice(0, WAITING_NAMES_SHOWN);
-  const lines = names.map((name) => `${ITEM_MARK.waiting} ${name}`);
-  const more = waiting - names.length;
-  if (names.length > 0 && more > 0) lines.push(`…and ${more} more`);
-  return lines;
-}
-
 /** How many given-up items the card names (the rest are counted). */
 const GAVE_UP_SHOWN = 3;
 
@@ -807,8 +810,8 @@ function gaveUpLines(state: BrainCardState): string[] {
   const total = Math.max(items.length, Math.floor(state.gaveUpCount ?? 0));
   if (total === 0) return [];
   const shown = items.slice(0, GAVE_UP_SHOWN);
-  if (total === 1 && shown.length === 1) return [`Couldn't build 1 item: ${shown[0]!.name} — ${shown[0]!.error}`];
-  const lines = [`Couldn't build ${plural(total, 'item')}:`, ...shown.map((item) => `${ITEM_MARK.failed} ${item.name} — ${item.error}`)];
+  if (total === 1 && shown.length === 1) return [`Couldn't build 1 item: ${brainCardName(shown[0]!.name)} — ${shown[0]!.error}`];
+  const lines = [`Couldn't build ${plural(total, 'item')}:`, ...shown.map((item) => `${ITEM_MARK.failed} ${brainCardName(item.name)} — ${item.error}`)];
   if (total > shown.length) lines.push(`…and ${total - shown.length} more`);
   return lines;
 }
@@ -822,14 +825,6 @@ export interface BrainCardContent {
   stop?: boolean;
   /** Items were given up on: the card offers Try again. */
   retry?: boolean;
-}
-
-/** While one batch wraps up and the next starts: "Next: notes.md and 4 more", when known. */
-function nextLine(state: BrainCardState): string[] {
-  const first = state.waitingNames?.[0];
-  if (!first) return [];
-  const more = Math.max(0, state.calls) + Math.max(0, state.files) - 1;
-  return [`Next: ${first}${more > 0 ? ` and ${more} more` : ''}`];
 }
 
 /**
@@ -854,7 +849,7 @@ function brainCardState(state: BrainCardState): BrainCardContent {
       lines: [
         `**⏳ Building your brain… ${finished} of ${state.building.length} in this batch${step}**`,
         ...progressLine(state),
-        ...state.building.map((item) => `${ITEM_MARK[item.state]} ${item.name}${item.error ? `: ${item.error}` : ''}`),
+        ...state.building.map((item) => `${ITEM_MARK[item.state]} ${brainCardName(item.name)}${item.error ? `: ${item.error}` : ''}`),
       ],
       stop: true,
     };
@@ -863,7 +858,7 @@ function brainCardState(state: BrainCardState): BrainCardContent {
   // Between batches: the build goes on (the last batch is wrapping up, or the next one is starting).
   if (state.continuing) {
     return {
-      lines: ['**⏳ Building your brain…**', ...progressLine(state), ...nextLine(state)],
+      lines: ['**⏳ Building your brain…**', ...progressLine(state)],
       stop: true,
     };
   }
@@ -876,7 +871,6 @@ function brainCardState(state: BrainCardState): BrainCardContent {
       lines: [
         `**The last build stopped before finishing** (${plural(last.built, 'source')} built). ${brainBuildCardText(state.calls, state.files)}`,
         ...progressLine(state),
-        ...waitingLines(state),
         ...gaveUpLines(state),
       ],
       ...(waiting > 0 ? { button: 'Continue' } : {}),
@@ -888,7 +882,7 @@ function brainCardState(state: BrainCardState): BrainCardContent {
     return {
       lines: [
         `**${plural(last.built, 'source')} built, ${last.failed.length} failed**`,
-        ...last.failed.map((item) => `${ITEM_MARK.failed} ${item.name}: ${item.error ?? 'failed'}`),
+        ...last.failed.map((item) => `${ITEM_MARK.failed} ${brainCardName(item.name)}: ${item.error ?? 'failed'}`),
         ...gaveUpLines(state),
       ],
       ...(waiting > 0 ? { button: 'Retry' } : {}),
@@ -904,7 +898,6 @@ function brainCardState(state: BrainCardState): BrainCardContent {
   }
   lines.push(
     waiting > 0 ? `**${brainBuildCardText(state.calls, state.files)}**` : brainBuildCardText(0, 0),
-    ...waitingLines(state),
     ...gaveUpLines(state),
   );
   return { lines, ...(waiting > 0 ? { button: 'Build all' } : {}) };

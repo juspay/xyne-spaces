@@ -252,8 +252,10 @@ describe("brainBuildRunEnded", () => {
   });
 
   const cardKey = "brain-card:ws-1:su-1";
-  const saveCard = (lastState: Record<string, unknown>) =>
-    store.set(cardKey, JSON.stringify({ messageId: "m-1", channelId: "dm-1", conversationId: conv, lastState }));
+  const saveCard = (lastState: Record<string, unknown>) => {
+    store.set(cardKey, JSON.stringify({ messageId: "m-1", channelId: "dm-1", conversationId: conv }));
+    store.set("brain-card-state:ws-1:su-1", JSON.stringify(lastState));
+  };
 
   it("tells Spaces again while it is unreachable, and redraws the card even when it never answers", async () => {
     vi.useFakeTimers();
