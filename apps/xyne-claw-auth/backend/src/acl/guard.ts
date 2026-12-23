@@ -15,7 +15,7 @@
  */
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { principalOf, type Principal, type ServicePrincipalName } from "./principal.js";
-import { createLogger } from "../logger.js";
+import { createLogger, loggedUrl } from "../logger.js";
 
 const log = createLogger("acl");
 
@@ -105,7 +105,7 @@ export function guard(spec: GuardSpec): RequestHandler {
   const middleware = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     // `why` is only logged: the caller isn't told which id was refused.
     const refuse = (status: 400 | 403 | 404, error: string, why?: string): void => {
-      if (why) log.info(`[acl] refused ${req.method} ${req.originalUrl ?? req.url}: ${why}`);
+      if (why) log.info(`[acl] refused ${req.method} ${loggedUrl(req)}: ${why}`);
       res.status(status).json({ success: false, error });
     };
     try {
