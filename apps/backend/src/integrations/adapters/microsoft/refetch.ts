@@ -4,7 +4,7 @@
  * ingest each through the existing sync pipeline, persist the new cursor.
  */
 
-import { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { MicrosoftDeskService } from '@/services/microsoftDeskService';
@@ -57,7 +57,7 @@ function stubToDlInput(stub: GraphMessageStub): { from?: string; to?: string[]; 
 }
 
 export class MicrosoftRefetch extends BaseRefetch {
-  async refetch(source: ExternalSource, options?: RefetchOptions): Promise<RefetchResult> {
+  async refetch(source: DbExternalSource, options?: RefetchOptions): Promise<RefetchResult> {
     if (!options?.startDate || !options?.endDate) {
       throw new Error(
         '[MicrosoftRefetch] startDate and endDate are required — manual refetch is range-only',

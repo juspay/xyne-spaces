@@ -11,11 +11,17 @@ export interface SessionTokenPayload {
   appid?: string;
   iat: number;
   exp: number;
-  /** When the run's first token was issued; a refreshed token keeps it (refreshRunToken). */
+  /** When the run's first token was issued; a refreshed token keeps it (refreshRunToken), and an
+   *  agent called mid-run gets it (routes/run.ts), so both are the same run's (lib/run-ended.ts). */
   oiat?: number;
   /** The Spaces workspace the run started in (start-run.ts): its workspace-scoped access is this
    *  one's, never the person's current one. A run without it gets none. */
   ws?: string;
+  /** An agent this run called: a write it queues is approved as that agent, not the caller. */
+  callee?: true;
+  /** The conversation the run's session is kept under (a branch's or an /eval arm's own, else the
+   *  run's): the only session it may lock (acl/policies/runtime.ts ownSession). */
+  conv?: string;
 }
 
 function b64url(input: Buffer | string): string {
@@ -33,9 +39,9 @@ function sign(payloadB64: string): string {
   return b64url(sig);
 }
 
-function signLegacy(payloadB64: string): string {
-  const sig = createHmac("sha256", CONFIG.legacySessionSigningKey).update(payloadB64).digest();
-  return b64url(sig);
+function sameSignature(given: string, expected: string): boolean {
+  const [a, b] = [fromB64url(given), fromB64url(expected)];
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 function encodeToken(payload: SessionTokenPayload): string {
@@ -44,7 +50,7 @@ function encodeToken(payload: SessionTokenPayload): string {
 }
 
 export function mintSessionToken(
-  args: { sessionId: string; userId: string; agentSlug?: string; spacesAppId?: string; workspaceId?: string; ttlSeconds: number },
+  args: { sessionId: string; userId: string; agentSlug?: string; spacesAppId?: string; workspaceId?: string; sessionConversationId?: string | undefined; callee?: boolean; runIssuedAt?: number | undefined; ttlSeconds: number },
 ): string {
   const now = Math.floor(Date.now() / 1000);
   const payload: SessionTokenPayload = {
@@ -54,8 +60,11 @@ export function mintSessionToken(
     ...(args.agentSlug ? { aslug: args.agentSlug } : {}),
     ...(args.spacesAppId ? { appid: args.spacesAppId } : {}),
     ...(args.workspaceId ? { ws: args.workspaceId } : {}),
+    ...(args.callee ? { callee: true as const } : {}),
+    ...(args.sessionConversationId ? { conv: args.sessionConversationId } : {}),
     iat: now,
     exp: now + Math.max(60, Math.floor(args.ttlSeconds)),
+    ...(args.runIssuedAt ? { oiat: args.runIssuedAt } : {}),
   };
   return encodeToken(payload);
 }
@@ -123,8 +132,8 @@ export interface UsageScopeClaims {
   exp: number;
 }
 
-const usageKey = (root: Buffer) => createHmac("sha256", root).update("claw:usage-scope").digest();
-const signUsage = (payloadB64: string, root = CONFIG.sessionSigningKey) => b64url(createHmac("sha256", usageKey(root)).update(payloadB64).digest());
+const usageKey = () => createHmac("sha256", CONFIG.sessionSigningKey).update("claw:usage-scope").digest();
+const signUsage = (payloadB64: string) => b64url(createHmac("sha256", usageKey()).update(payloadB64).digest());
 
 export function mintUsageScope(scope: { runId?: string | undefined; userId?: string | undefined; orgId?: string | undefined; agentSlug?: string | undefined; conversationId?: string | undefined }): string {
   const claims: UsageScopeClaims = {
@@ -143,13 +152,7 @@ export function mintUsageScope(scope: { runId?: string | undefined; userId?: str
 export function verifyUsageScope(raw: string | undefined): UsageScopeClaims | null {
   const [tag, payloadB64 = "", sig = ""] = (raw ?? "").split(".");
   if (tag !== "us1") return null;
-  // The current key, or the legacy one a scope minted before a rotation used (as verifySessionToken).
-  const given = fromB64url(sig);
-  const matches = (root: Buffer) => {
-    const want = fromB64url(signUsage(payloadB64, root));
-    return want.length === given.length && timingSafeEqual(want, given);
-  };
-  if (!matches(CONFIG.sessionSigningKey) && !matches(CONFIG.legacySessionSigningKey)) return null;
+  if (!sameSignature(sig, signUsage(payloadB64))) return null;
   try {
     const claims = JSON.parse(fromB64url(payloadB64).toString("utf8")) as UsageScopeClaims;
     return typeof claims.exp === "number" && claims.exp + RESULT_GRACE_SECONDS > Math.floor(Date.now() / 1000) ? claims : null;
@@ -165,12 +168,7 @@ export function verifySessionToken(raw: string | undefined, graceSeconds = 0): S
   const payloadB64 = raw.slice(0, dot);
   const sigB64 = raw.slice(dot + 1);
 
-  const givenBuf = fromB64url(sigB64);
-  const expectedBuf = fromB64url(sign(payloadB64));
-  const legacyExpectedBuf = fromB64url(signLegacy(payloadB64));
-  const matchesCurrent = expectedBuf.length === givenBuf.length && timingSafeEqual(expectedBuf, givenBuf);
-  const matchesLegacy = legacyExpectedBuf.length === givenBuf.length && timingSafeEqual(legacyExpectedBuf, givenBuf);
-  if (!matchesCurrent && !matchesLegacy) return "bad-signature";
+  if (!sameSignature(sigB64, sign(payloadB64))) return "bad-signature";
 
   let payload: SessionTokenPayload;
   try {

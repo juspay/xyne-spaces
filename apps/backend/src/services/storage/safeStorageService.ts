@@ -21,6 +21,8 @@ import { config } from '@/config/env';
 import { currentWorkspaceId } from '@/database/tenant/context';
 import { clientFileCaller, isUnencryptedFileWrite } from '@/middleware/clientFileEncryption';
 import { getEncryptionProvider, type TransitCaller } from '@/services/encryption';
+import { sealedFileChunks } from '@/services/encryption/unreadableBuilder';
+import type { UnreadableString } from '@xyne/spec';
 import {
   collect,
   MAX_HEADER_LENGTH,
@@ -59,6 +61,15 @@ export type EncryptedLayout = {
   plaintextSize: number;
   totalChunks: number;
 };
+
+/**
+ * A file the backend holds only sealed: a transit container for `caller` (a Gmail attachment, sealed
+ * by the egress gateway for the backend's lane), or one sealed workspace value with its bytes (an
+ * inline image of a desk email).
+ */
+export type SealedFileSource =
+  | { kind: 'transit'; container: Buffer; caller: TransitCaller }
+  | { kind: 'value'; value: UnreadableString };
 
 type StoredAs =
   | { kind: 'plaintext' }
@@ -130,6 +141,28 @@ export class SafeStorageService implements StorageService {
     const sealed = this.sealStream(stream);
     const result = await this.inner.uploadStreamToPath(sealed.stream, { ...options, encryption: CONTAINER_ENCRYPTION });
     return { ...result, size: await sealed.plaintextBytes };
+  }
+
+  /**
+   * A sealed file (SealedFileSource) stored as `workspaceId`'s storage container: the encryption service
+   * opens it and seals it under the storage key. Refused while writes are not encrypted, since the file
+   * could then only be stored readable.
+   */
+  async uploadSealed(source: SealedFileSource, workspaceId: string, options: UploadOptions): Promise<UploadResult> {
+    if (!this.options.encryptWrites) throw new Error('A sealed file is stored only while storage encryption is on');
+    let bytes: Buffer;
+    let plaintextBytes: number;
+    if (source.kind === 'transit') {
+      const sealed = sealFile(Readable.from([source.container]), { workspaceId, caller: source.caller, chunkSize: this.options.chunkSize });
+      bytes = await collect(sealed.stream);
+      plaintextBytes = await sealed.plaintextBytes;
+    } else {
+      const sealed = await sealedFileChunks(source.value, workspaceId, this.options.chunkSize);
+      bytes = Buffer.concat([Buffer.from(sealed.header, 'base64'), ...sealed.chunks]);
+      plaintextBytes = sealed.chunks.reduce((total, chunk) => total + chunk.length - FILE_CHUNK_OVERHEAD, 0);
+    }
+    const result = await this.inner.uploadFile(bytes, { ...options, encryption: CONTAINER_ENCRYPTION });
+    return { ...result, size: plaintextBytes };
   }
 
   /**

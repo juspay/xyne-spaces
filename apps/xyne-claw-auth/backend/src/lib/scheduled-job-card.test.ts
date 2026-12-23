@@ -170,7 +170,7 @@ describe("scheduled job card", () => {
   it("keeps working when Redis is down, posting a fresh card", async () => {
     redis.get.mockRejectedValueOnce(new Error("redis down"));
     addRun("completed", "2026-10-22T09:00:00Z");
-    await expect(deliverToJobThread(target, job, { kind: "output", markdownText: "Run 1" })).resolves.toBeUndefined();
+    await expect(deliverToJobThread(target, job, { kind: "output", markdownText: "Run 1" })).resolves.toEqual({ conversationId: "thread-1" });
     expect(calls("/chat/postMessage")).toHaveLength(2);
   });
 });

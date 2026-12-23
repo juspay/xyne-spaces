@@ -86,6 +86,10 @@ import { createLogger } from "../logger.js";
 import { botBearer, getAgentBotAuth, spacesBotUrl, type BotRef } from "../lib/spaces-bot.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isBotSend, sendAsBot } from "../lib/bot-send.js";
+import { checkConversationAccess } from "../lib/conversation-access.js";
+import { writeCardBinding } from "../lib/write-card-render.js";
+import { isAgentInvocableBy } from "xyne-claw-shared";
+import { isAgentRunUser } from "../lib/agent-owned-run.js";
 import { guard } from "../acl/guard.js";
 import { member } from "../acl/policies/org.js";
 import { currentPrincipal, enterAs, isSelf, principalOf, type PersonPrincipal } from "../acl/principal.js";
@@ -158,6 +162,19 @@ async function consumeLegacyWriteCard(messageId: string, actionId: string): Prom
   const key = `flow-action:legacy-write:${messageId}:${actionId}`;
   const result = await redisService.getConnection().set(key, "1", "EX", LEGACY_WRITE_CARD_TTL_SEC, "NX");
   return result === "OK";
+}
+
+/** One approval of a write card at a time, and none after it ran: a second click must not send it
+ *  again. Released when the write failed, so Retry works. */
+const WRITE_CARD_CLAIM_TTL_SEC = 30 * 24 * 60 * 60;
+const writeCardKey = (card: string): string => `flow-action:write:${card}`;
+
+async function claimWriteCard(card: string): Promise<boolean> {
+  return (await redisService.getConnection().set(writeCardKey(card), "1", "EX", WRITE_CARD_CLAIM_TTL_SEC, "NX")) === "OK";
+}
+
+async function releaseWriteCard(card: string): Promise<void> {
+  await redisService.getConnection().del(writeCardKey(card)).catch((err: unknown) => log.warn(`[flow-action] write card not released: ${errMsg(err)}`));
 }
 
 /** A proposed plan card is single-use. This closes the replay window between
@@ -733,6 +750,8 @@ async function finishWriteSuccess(opts: {
   resultText: string;
   /** A Spaces write's facts (mcp/runner.ts): its card is built from these, never from its text. */
   facts?: Readonly<Record<string, string>> | undefined;
+  /** Shown on the card of an agent's own run, which anyone in the thread may approve. */
+  approvedBy?: string | undefined;
   xyneAi?: XyneAiWriteCard | undefined;
   /** Fires once the card is final, before the harness resume and continuation
    *  dispatch — those can wait out a session lock for minutes. */
@@ -747,7 +766,11 @@ async function finishWriteSuccess(opts: {
     tool: opts.tool,
     ok: true,
     heading,
-    details: [...(opts.facts ? factDetails(opts.facts) : details), ...(notContinued ? [{ label: "Not continued", value: notContinued }] : [])],
+    details: [
+      ...(opts.facts ? factDetails(opts.facts) : details),
+      ...(opts.approvedBy ? [{ label: "Approved by", value: opts.approvedBy }] : []),
+      ...(notContinued ? [{ label: "Not continued", value: notContinued }] : []),
+    ],
   });
   const flow = resultFlow();
   resolveXyneAiPendingAction(opts.xyneAi, "approved");
@@ -826,6 +849,10 @@ async function finishWriteFailure(opts: {
   messageId: string;
   conversationId?: string | undefined;
   channelId?: string | undefined;
+  /** Signed on the card; the Retry card carries the same signature. */
+  cardId: string | undefined;
+  cardConversationId: string | undefined;
+  queuedBy: string | undefined;
   errorText: string;
   xyneAi?: XyneAiWriteCard | undefined;
 }): Promise<void> {
@@ -843,9 +870,12 @@ async function finishWriteFailure(opts: {
       agentSlug: opts.agentSlug ?? "",
       // The retry re-submits this signature, which covers the subagent id.
       ...(opts.subagentId ? { subagentId: opts.subagentId } : {}),
+      ...(opts.queuedBy ? { queuedBy: opts.queuedBy } : {}),
+      ...(opts.cardId ? { cardId: opts.cardId } : {}),
       ...(opts.channelId !== undefined ? { channelId: opts.channelId } : {}),
-      ...(opts.conversationId !== undefined ? { conversationId: opts.conversationId } : {}),
+      ...(opts.cardConversationId !== undefined ? { conversationId: opts.cardConversationId } : {}),
       ...(opts.spacesAppId !== undefined ? { spacesAppId: opts.spacesAppId } : {}),
+      canContinue: !isAgentRunUser(opts.writeUserId),
     },
   });
   // Retry re-enters this branch, so the replacement carries the surface.
@@ -924,11 +954,24 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       const subagentId = typeof data["subagentId"] === "string" && data["subagentId"] ? data["subagentId"] : undefined;
 
       const continueChannelId = data["channelId"] as string | undefined;
+      // Signed: the called agent that queued the write (its connection runs it), this card's own id
+      // and the thread it was posted in.
+      const queuedBy = typeof data["queuedBy"] === "string" && data["queuedBy"] ? data["queuedBy"] : undefined;
+      const cardId = typeof data["cardId"] === "string" && data["cardId"] ? data["cardId"] : undefined;
+      const cardConversationId = data["conversationId"] as string | undefined;
+      const runAgentSlug = queuedBy ?? agentSlug;
+
+      // An agent's own run (an automation nobody triggered): no person queued the write, so anyone
+      // who can see its thread may approve it.
+      const agentCard = isAgentRunUser(writeUserId);
+      let decidedBy: string | undefined;
+      // The write ran: whatever fails after it must not free the card for a second run.
+      let ran = false;
 
       // A card with no channel lives on a Xyne AI message row.
       const writeChatMessageId = data["chatMessageId"] as string | undefined;
       const xyneAiCard: XyneAiWriteCard | undefined =
-        data["surface"] === "xyne-ai" && writeChatMessageId && callerUserId
+        data["surface"] === "xyne-ai" && !agentCard && writeChatMessageId && callerUserId
           ? {
               chatMessageId: writeChatMessageId,
               screenId: flowJSON.screenId,
@@ -941,14 +984,16 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       // Spaces answers first and updates its message after; Xyne AI has to swap
       // the card first, because the client re-reads it on the response.
       const completeWriteSuccess = async (
-        args: Omit<Parameters<typeof finishWriteSuccess>[0], "afterCard" | "cardRun" | "ownerCardApproved">,
+        args: Omit<Parameters<typeof finishWriteSuccess>[0], "afterCard" | "cardRun" | "ownerCardApproved" | "approvedBy">,
         response: AppActionResponse,
       ): Promise<void> => {
+        ran = true;
         // Called only after the card's signature is checked below (isAutomationCard).
         const ownerCardApproved = isAutomationCard;
         if (!xyneAiCard) {
           res.json(response);
-          await finishWriteSuccess({ ...args, cardRun, ownerCardApproved });
+          // An agent's own run has no person to continue as.
+          await finishWriteSuccess({ ...args, approvedBy: decidedBy, cardRun: agentCard ? undefined : cardRun, ownerCardApproved });
           return;
         }
         await finishWriteSuccess({ ...args, cardRun, ownerCardApproved, afterCard: () => res.json(response) });
@@ -975,11 +1020,10 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       // Verify the complete card identity before any approve/decline side
       // effect. Empty strings give absent routing fields one canonical form.
       const { verifyActionSignatureAny, writeActionPayload } = await import("./mcp.js");
-      const legacyActionPayload = writeActionPayload({ serverType, tool, params, userId: writeUserId, subagentId });
+      const legacyActionPayload = writeActionPayload({ serverType, tool, params, userId: writeUserId, subagentId, queuedBy });
       const actionPayload = {
         ...legacyActionPayload,
-        agentSlug: agentSlug ?? "",
-        spacesAppId: spacesAppId ?? "",
+        ...writeCardBinding(data),
       };
       const automationActionPayload = { ...actionPayload, automation: true };
       const isAutomationCard = verifyActionSignatureAny([automationActionPayload], signature);
@@ -993,12 +1037,32 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
 
       // Claw-owned lookups need the canonical form of the baked card id.
       const writeClawUserId = await resolveCardUserId(writeUserId);
-      const writeUser = await prisma.user.findUnique({ where: { id: writeClawUserId }, select: { orgId: true } });
+      const writeUser = agentCard
+        ? await findAgentForFlow(agentSlug, spacesAppId, clickOrg())
+        : await prisma.user.findUnique({ where: { id: writeClawUserId }, select: { orgId: true } });
       if (!writeUser?.orgId) {
         res.status(403).json({ type: "error", message: "Unable to resolve approving user's organization" } satisfies AppActionResponse);
         return;
       }
-      if (isAutomationCard) {
+      if (agentCard) {
+        const caller = await prisma.user.findUnique({ where: { id: callerUserId }, select: { orgId: true, name: true, email: true } });
+        // Spaces answers for the thread the card was posted in (signed). No answer is a no.
+        const inThread = !!cardId && !!rawCallerUserId && !!cardConversationId && conversationId === cardConversationId
+          && (await checkConversationAccess(cardConversationId, rawCallerUserId)) === "ok";
+        if (legacyWriteCard || caller?.orgId !== writeUser.orgId || !inThread) {
+          log.error(`[flow-action] agent write approval denied: caller ${callerUserId} tool=${tool} conversationId=${sanitizeForLog(conversationId)}`);
+          res.status(403).json({ type: "error", message: "Only people in this channel can approve this action." } satisfies AppActionResponse);
+          return;
+        }
+        // As for starting it: a restricted agent acts only for the people it is shared with.
+        if (!isAgentInvocableBy((writeUser as { config?: unknown }).config as Record<string, unknown> | null, callerUserId)) {
+          log.warn(`[flow-action] agent write approval denied: caller ${callerUserId} may not use agent=${agentSlug}`);
+          res.status(403).json({ type: "error", message: "Only people who can use this agent can approve its actions." } satisfies AppActionResponse);
+          return;
+        }
+        decidedBy = caller.name?.trim() || caller.email;
+        log.info(`[flow-action] agent write ${actionId} by ${callerUserId} agent=${agentSlug} tool=${tool}`);
+      } else if (isAutomationCard) {
         const caller = await prisma.user.findUnique({ where: { id: callerUserId }, select: { orgId: true, name: true } });
         if (!caller?.orgId || caller.orgId !== writeUser.orgId) {
           log.error(`[flow-action] automation approval denied: caller ${callerUserId} org ${caller?.orgId ?? "(none)"} != automation org ${writeUser.orgId}`);
@@ -1016,6 +1080,19 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         return;
       }
 
+      // A card posted before cards had an id: the same action can be on two of them.
+      const writeCard = cardId ?? `${messageId}:${signature}`;
+      if (!(await claimWriteCard(writeCard))) {
+        res.status(409).json({ type: "error", message: "This action was already approved or declined." } satisfies AppActionResponse);
+        return;
+      }
+      // Every branch below answers an unfinished write with an error: the card can be used again.
+      const answer = res.json.bind(res);
+      res.json = (body: unknown) => {
+        if (!ran && (res.statusCode >= 400 || (body as AppActionResponse | undefined)?.type === "error")) void releaseWriteCard(writeCard);
+        return answer(body);
+      };
+
       if (actionId === "decline-write") {
         if (xyneAiCard) {
           // Before responding: the client re-reads the card on it.
@@ -1032,7 +1109,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         resp = { type: "close_screen", finalMessage: "Action declined." };
         res.json(resp);
         if (!xyneAiCard) {
-          void replaceFlowCardWithText(messageId, agentSlug, "**Action declined.**", conversationId, undefined, spacesAppId);
+          void replaceFlowCardWithText(messageId, agentSlug, decidedBy ? `**Action declined by ${decidedBy}.**` : "**Action declined.**", conversationId, undefined, spacesAppId);
         }
         void (async () => {
           const { resumeLocalHarnessRunForAction, rejectionResultText } = await import("../lib/local-harness-approval.js");
@@ -1050,7 +1127,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       // Execute the tool
       // The bot's own send posts with the bot's token, not as the person (lib/bot-send.ts).
       if (isBotSend(serverType, tool)) {
-        const agent = await findAgentForFlow(agentSlug, spacesAppId, writeUser.orgId);
+        const agent = await findAgentForFlow(runAgentSlug, queuedBy ? undefined : spacesAppId, writeUser.orgId);
         const sendBot = agent ? flowBot(agent.id) : null;
         if (!agent || !sendBot || !(await getAgentBotAuth(sendBot.clawAgentId, sendBot.workspaceId))) {
           log.error(`[flow-action] agent ${agentSlug ?? "(default)"} cannot post in Spaces (not added to this workspace)`);
@@ -1066,7 +1143,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           if (!xyneAiCard) res.status(422).json(failure);
           await finishWriteFailure({
             tool, serverType, params, writeUserId, signature, agentSlug, spacesAppId, subagentId,
-            messageId, conversationId, channelId: continueChannelId, errorText: failure.message,
+            messageId, conversationId, channelId: continueChannelId, cardId, cardConversationId, queuedBy, errorText: failure.message,
             xyneAi: xyneAiCard,
           });
           if (xyneAiCard) res.status(422).json(failure);
@@ -1123,7 +1200,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           if (!xyneAiCard) res.status(422).json(failureResponse);
           await finishWriteFailure({
             tool, serverType, params, writeUserId, signature, agentSlug, spacesAppId, subagentId,
-            messageId, conversationId, channelId: continueChannelId, errorText: userMessage,
+            messageId, conversationId, channelId: continueChannelId, cardId, cardConversationId, queuedBy, errorText: userMessage,
             xyneAi: xyneAiCard,
           });
           if (xyneAiCard) res.status(422).json(failureResponse);
@@ -1361,14 +1438,14 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       try {
         const { result, effective } = await runApprovedMcpWrite({
           ownerUserId: writeClawUserId,
-          actorUserId: writeClawUserId,
+          actorUserId: agentCard ? callerUserId : writeClawUserId,
           serverType,
           tool,
           params,
-          agentSlug,
+          agentSlug: runAgentSlug,
           agentOrgId: await agentOrgIdForSpacesApp(spacesAppId),
           subagentId,
-          proof: !approvedByOwner
+          proof: !approvedByOwner && !agentCard
             ? { delegation: { feature: "automation-approve" } }
             : deviceSignature
               ? { deviceSignature }
@@ -1411,7 +1488,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         if (!xyneAiCard) res.status(422).json(failureResponse);
         await finishWriteFailure({
           tool, serverType, params, writeUserId, signature, agentSlug, spacesAppId, subagentId,
-          messageId, conversationId, channelId: continueChannelId, errorText: userMessage,
+          messageId, conversationId, channelId: continueChannelId, cardId, cardConversationId, queuedBy, errorText: userMessage,
           xyneAi: xyneAiCard,
         });
         if (xyneAiCard) res.status(422).json(failureResponse);
@@ -3203,7 +3280,12 @@ async function verifyAgentFlowClick(req: Request, res: Response, next: NextFunct
     res.status(401).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
     return;
   }
-  if (!(await claimEventJti(ev.jti))) {
+  const claim = await claimEventJti(ev.jti);
+  if (claim === "unavailable") {
+    res.status(503).json({ type: "error", message: "Please try again in a moment." } satisfies AppActionResponse);
+    return;
+  }
+  if (claim === "replay") {
     log.warn(`[flow-action/agent] click token replayed app=${sanitizeForLog(appId)}`);
     res.status(401).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
     return;

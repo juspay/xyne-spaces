@@ -252,31 +252,6 @@ class RedisService {
     return await this.redis.get(platformKey);
   }
 
-  // Workspace context cache for notification producer (user:wsctx:{userId}).
-  // workspaceId and orgMemberId are immutable per User row; workspaceName is
-  async getWorkspaceContext(userId: string): Promise<{
-    workspaceId: string;
-    workspaceName: string;
-    orgMemberId: string;
-  } | null> {
-    if (!this.redis) throw new Error('Redis not initialized');
-    const raw = await this.redis.get(`user:wsctx:${userId}`);
-    if (!raw) return null;
-    try {
-      return JSON.parse(raw);
-    } catch {
-      return null;
-    }
-  }
-
-  async setWorkspaceContext(
-    userId: string,
-    ctx: { workspaceId: string; workspaceName: string; orgMemberId: string }
-  ): Promise<void> {
-    if (!this.redis) throw new Error('Redis not initialized');
-    await this.redis.set(`user:wsctx:${userId}`, JSON.stringify(ctx), 'EX', 3600);
-  }
-
   // 24h so the post-call webhook still finds it after long calls.
   async setCallTicketLink(connectionId: string, callId: string, ticketId: string): Promise<void> {
     if (!this.redis) throw new Error('Redis not initialized');

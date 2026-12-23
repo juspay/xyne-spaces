@@ -2,7 +2,6 @@ import { api } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { ContractError, controller } from '@/framework/api';
 import { TagServiceError, tagService } from './service';
-import { invalidateTagConfigCache } from './pipeline';
 import { enqueueTagVespaRefeed } from './vespaSync';
 import type {
   CreateTagBody,
@@ -279,7 +278,6 @@ export const createConfig = controller(api.tags.configs.create, async (input, re
 
   try {
     const created = await tagService.createConfig(configKey, sourceType, workspaceId, config, userId);
-    await invalidateTagConfigCache(configKey);
     reply.status(201);
     return { config: created };
   } catch (error) {
@@ -302,7 +300,6 @@ export const updateConfig = controller(api.tags.configs.update, async (input) =>
       throw new ContractError(404, { error: `No active config found for configKey "${configKey}"` });
     }
     const updated = await tagService.updateConfig(configKey, config, userId);
-    await invalidateTagConfigCache(configKey);
     return { config: updated };
   } catch (error) {
     if (error instanceof ContractError) throw error;
@@ -323,7 +320,6 @@ export const deleteConfig = controller(api.tags.configs.delete, async (input) =>
       throw new ContractError(404, { error: `No active config found for configKey "${configKey}"` });
     }
     await tagService.deleteConfig(configKey, userId);
-    await invalidateTagConfigCache(configKey);
     return { success: true };
   } catch (error) {
     if (error instanceof ContractError) throw error;

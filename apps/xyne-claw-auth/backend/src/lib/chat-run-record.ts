@@ -24,7 +24,6 @@
  */
 import { randomUUID } from "node:crypto";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
-import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 
@@ -49,13 +48,6 @@ export function mintChatSessionId(): string {
   return randomUUID();
 }
 
-function publishCc(event: Record<string, unknown>): void {
-  redisService
-    .getConnection()
-    .publish("cc:events", JSON.stringify(event))
-    .catch(() => {});
-}
-
 /**
  * Insert the run row for a chat turn, before dispatch.
  *
@@ -77,7 +69,19 @@ export async function beginChatRun(input: BeginChatRunInput): Promise<void> {
     ...(input.channelId ? { channelId: input.channelId } : {}),
     ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
   });
-  publishCc({ type: "agent_start", sessionId: input.sessionId, agentSlug: input.agentSlug });
+}
+
+/**
+ * Give a sealed chat turn's rows (lib/transit.ts) the marker its text is kept under: the user's
+ * message and the run, both written before dispatch with no text. The message is the one the turn
+ * wrote, or for a regenerate the one it answers again, when an earlier send of `userId`'s left that
+ * without text; any other regenerated message stays as it is. Throws when the turn's own message or
+ * its run isn't written; start-run then stops the run (StartRunInput.onTaskSealed).
+ */
+export async function recordSealedTask(rows: { sessionId: string; userId: string; userMessageId?: string | undefined; regeneratedMessageId?: string | undefined }, marker: string): Promise<void> {
+  if (rows.userMessageId) await chatMessageRepository.update(rows.userMessageId, { content: marker, status: "completed" });
+  else if (rows.regeneratedMessageId) await chatMessageRepository.setUnsentText(rows.regeneratedMessageId, rows.userId, marker);
+  if ((await agentRunRepository.setTask(rows.sessionId, marker)) === 0) throw new Error(`no run row for session ${rows.sessionId}`);
 }
 
 /**
@@ -93,7 +97,6 @@ export async function failChatRun(sessionId: string, error: unknown): Promise<vo
     const closed = await agentRunRepository.failIfRunning(sessionId, message);
     if (closed === 0) return;
     log.info(`[chat-run-record] closed un-dispatched run ${sessionId}: ${message.slice(0, 200)}`);
-    publishCc({ type: "agent_done", sessionId, status: "failed" });
   } catch (err) {
     log.warn(`[chat-run-record] failChatRun(${sessionId}) failed: ${errMsg(err)}`);
   }
@@ -111,7 +114,6 @@ export async function failChatRun(sessionId: string, error: unknown): Promise<vo
 export async function discardChatRun(sessionId: string): Promise<void> {
   try {
     await agentRunRepository.deleteBySessionId(sessionId);
-    publishCc({ type: "agent_done", sessionId, status: "cancelled" });
   } catch (err) {
     log.warn(`[chat-run-record] discardChatRun(${sessionId}) failed: ${errMsg(err)}`);
   }

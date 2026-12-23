@@ -74,7 +74,7 @@ export function HomePageV3({ userId }: HomePageV3Props) {
     ? data.agents.find((a) => a.slug === data.lastRun!.agentSlug) ?? null
     : null;
 
-  const pendingApprovals = data.approvals.length + data.cloneApprovals.length + data.delegationApprovals.length;
+  const pendingApprovals = data.cloneApprovals.length + data.delegationApprovals.length;
 
   return (
     <div className="flex-1 overflow-x-hidden overflow-y-auto">
@@ -91,7 +91,7 @@ export function HomePageV3({ userId }: HomePageV3Props) {
                 </h1>
                 {!data.isLoading && pendingApprovals > 0 && (
                   <button
-                    onClick={() => navigate("/v3/control-center?tab=approvals")}
+                    onClick={() => navigate("/v3/agents")}
                     className="flex items-center gap-[5px] px-[10px] py-[4px] rounded-full bg-xyne-error-bg border border-xyne-error-border text-xyne-error-fg hover:brightness-[0.97] transition-all flex-shrink-0"
                     title="Pending approvals"
                   >

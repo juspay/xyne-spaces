@@ -1,5 +1,5 @@
 import { ParseResult, PostprocessContext } from './types';
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 
 /**
  * Base class for data transformation
@@ -17,7 +17,7 @@ export abstract class BaseTransformer<TRaw, TNormalized> {
    */
   abstract transform(
     rawPayload: TRaw,
-    source?: ExternalSource,
+    source?: DbExternalSource,
   ): Promise<ParseResult<TNormalized>>;
 
   /**

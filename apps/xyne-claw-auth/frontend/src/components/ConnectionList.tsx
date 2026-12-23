@@ -3,22 +3,8 @@ import type { UserConnection, HealthResult } from "../lib/types";
 import { isCurrentUser } from "../lib/identity";
 import {
   checkConnectionHealth,
-  autoConnectSpaces,
-  connectGoogle,
-  connectMicrosoft,
-  connectCalendly,
-  connectJotForm,
-  connectDocuSign,
-  connectEgnyte,
-  connectMiro,
-  connectClickUp,
-  connectWebflow,
-  connectWix,
-  connectAttio,
-  connectMailerLite,
-  connectHoneycomb,
-  connectCustomerio,
-  connectLinkedInRapidApi,
+  connectOAuth,
+  connectWithApiKey,
   requestServerPublish,
   syncConnectionToolsAfterOAuthReturn,
 } from "../lib/api";
@@ -49,7 +35,6 @@ interface OAuthProvider {
   text: string;
   subtext: string;
   button: string;
-  connect: (userId: string) => Promise<string>;
 }
 
 const OAUTH_PROVIDERS: readonly OAuthProvider[] = [
@@ -62,7 +47,6 @@ const OAUTH_PROVIDERS: readonly OAuthProvider[] = [
     text: "text-emerald-300",
     subtext: "text-emerald-400/70",
     button: "bg-emerald-600 hover:bg-emerald-500",
-    connect: connectGoogle,
   },
   {
     type: "microsoft",
@@ -73,7 +57,6 @@ const OAUTH_PROVIDERS: readonly OAuthProvider[] = [
     text: "text-sky-300",
     subtext: "text-sky-400/70",
     button: "bg-sky-600 hover:bg-sky-500",
-    connect: connectMicrosoft,
   },
   {
     type: "calendly",
@@ -84,7 +67,6 @@ const OAUTH_PROVIDERS: readonly OAuthProvider[] = [
     text: "text-orange-300",
     subtext: "text-orange-400/70",
     button: "bg-orange-600 hover:bg-orange-500",
-    connect: connectCalendly,
   },
   {
     type: "jotform",
@@ -95,7 +77,6 @@ const OAUTH_PROVIDERS: readonly OAuthProvider[] = [
     text: "text-violet-300",
     subtext: "text-violet-400/70",
     button: "bg-violet-600 hover:bg-violet-500",
-    connect: connectJotForm,
   },
   {
     type: "docusign",
@@ -106,7 +87,6 @@ const OAUTH_PROVIDERS: readonly OAuthProvider[] = [
     text: "text-indigo-300",
     subtext: "text-indigo-400/70",
     button: "bg-indigo-600 hover:bg-indigo-500",
-    connect: connectDocuSign,
   },
   {
     type: "egnyte",
@@ -117,7 +97,6 @@ const OAUTH_PROVIDERS: readonly OAuthProvider[] = [
     text: "text-red-300",
     subtext: "text-red-400/70",
     button: "bg-red-600 hover:bg-red-500",
-    connect: connectEgnyte,
   },
   {
     type: "miro",
@@ -128,7 +107,6 @@ const OAUTH_PROVIDERS: readonly OAuthProvider[] = [
     text: "text-yellow-300",
     subtext: "text-yellow-400/70",
     button: "bg-yellow-600 hover:bg-yellow-500",
-    connect: connectMiro,
   },
   {
     type: "webflow",
@@ -139,7 +117,6 @@ const OAUTH_PROVIDERS: readonly OAuthProvider[] = [
     text: "text-blue-300",
     subtext: "text-blue-400/70",
     button: "bg-blue-600 hover:bg-blue-500",
-    connect: connectWebflow,
   },
   {
     type: "wix",
@@ -150,7 +127,6 @@ const OAUTH_PROVIDERS: readonly OAuthProvider[] = [
     text: "text-cyan-300",
     subtext: "text-cyan-400/70",
     button: "bg-cyan-600 hover:bg-cyan-500",
-    connect: connectWix,
   },
   {
     type: "attio",
@@ -161,7 +137,6 @@ const OAUTH_PROVIDERS: readonly OAuthProvider[] = [
     text: "text-purple-300",
     subtext: "text-purple-400/70",
     button: "bg-purple-600 hover:bg-purple-500",
-    connect: connectAttio,
   },
   {
     type: "mailerlite",
@@ -172,7 +147,6 @@ const OAUTH_PROVIDERS: readonly OAuthProvider[] = [
     text: "text-rose-300",
     subtext: "text-rose-400/70",
     button: "bg-rose-600 hover:bg-rose-500",
-    connect: connectMailerLite,
   },
   {
     type: "honeycomb",
@@ -183,7 +157,6 @@ const OAUTH_PROVIDERS: readonly OAuthProvider[] = [
     text: "text-yellow-300",
     subtext: "text-yellow-400/70",
     button: "bg-yellow-600 hover:bg-yellow-500",
-    connect: connectHoneycomb,
   },
   {
     type: "customerio",
@@ -194,7 +167,6 @@ const OAUTH_PROVIDERS: readonly OAuthProvider[] = [
     text: "text-teal-300",
     subtext: "text-teal-400/70",
     button: "bg-teal-600 hover:bg-teal-500",
-    connect: connectCustomerio,
   },
   {
     type: "clickup",
@@ -205,7 +177,6 @@ const OAUTH_PROVIDERS: readonly OAuthProvider[] = [
     text: "text-pink-300",
     subtext: "text-pink-400/70",
     button: "bg-pink-600 hover:bg-pink-500",
-    connect: connectClickUp,
   },
 ] as const;
 
@@ -243,7 +214,7 @@ const API_KEY_PROVIDERS: readonly ApiKeyProvider[] = [
     text: "text-blue-300",
     subtext: "text-blue-400/70",
     button: "bg-blue-600 hover:bg-blue-500",
-    connect: connectLinkedInRapidApi,
+    connect: (userId, apiKey) => connectWithApiKey(userId, "rapidapi-linkedin", apiKey),
   },
 ] as const;
 
@@ -391,13 +362,10 @@ function OAuthConnectCard({
 
 export function ConnectionList({ connections, loading, userId, onDelete, onEdit, onEditDefinition, onUpdate }: Props) {
   const [healthStatus, setHealthStatus] = useState<Record<string, HealthResult | "loading">>({});
-  const [connectingSpaces, setConnectingSpaces] = useState(false);
   const [providerState, setProviderState] = useState<Record<string, ProviderUiState>>({});
   const [apiKeyState, setApiKeyState] = useState<Record<string, ApiKeyUiState>>({});
   const [oauthExpanded, setOauthExpanded] = useState(false);
   const [connectionsExpanded, setConnectionsExpanded] = useState(false); 
-
-  const hasSpaces = connections.some((c) => c.mcpServer.type === "xyne-spaces");
 
   const connectedTypes = useMemo(
     () => new Set(connections.map((c) => c.mcpServer.type)),
@@ -449,23 +417,11 @@ export function ConnectionList({ connections, loading, userId, onDelete, onEdit,
     }
   }, [onUpdate, setProvider, userId]);
 
-  const handleAutoConnect = useCallback(async () => {
-    setConnectingSpaces(true);
-    try {
-      await autoConnectSpaces(userId);
-      onUpdate();
-    } catch {
-      // silently fail
-    } finally {
-      setConnectingSpaces(false);
-    }
-  }, [userId, onUpdate]);
-
   const handleOAuthConnect = useCallback(
     async (provider: OAuthProvider) => {
       setProvider(provider.type, { connecting: true, error: null });
       try {
-        const authUrl = await provider.connect(userId);
+        const authUrl = await connectOAuth(userId, provider.type);
         window.location.href = authUrl;
       } catch (err) {
         setProvider(provider.type, {
@@ -525,8 +481,8 @@ export function ConnectionList({ connections, loading, userId, onDelete, onEdit,
     return <p className="text-sm text-zinc-500">Loading connections…</p>;
   }
 
-  // How many OAuth providers aren't connected yet (excluding Spaces which has its own card)
-  const unconnectedCount = unconnectedProviders.length + unconnectedApiKeyProviders.length + (!hasSpaces ? 1 : 0);
+  // How many OAuth providers aren't connected yet
+  const unconnectedCount = unconnectedProviders.length + unconnectedApiKeyProviders.length;
 
   // Banners + collapsible "Connect more services" panel. Shared between empty + non-empty states.
   const tiles = (
@@ -559,21 +515,6 @@ export function ConnectionList({ connections, loading, userId, onDelete, onEdit,
 
           {oauthExpanded && (
             <div className="border-t border-zinc-800 px-4 pb-4 pt-3 space-y-3">
-              {!hasSpaces && (
-                <div className="rounded-lg border border-blue-800/50 bg-blue-950/30 p-4 flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-medium text-blue-300">Xyne Spaces not connected</p>
-                    <p className="text-xs text-blue-400/70">Auto-connect using your current session</p>
-                  </div>
-                  <button
-                    onClick={handleAutoConnect}
-                    disabled={connectingSpaces}
-                    className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-500 disabled:opacity-50"
-                  >
-                    {connectingSpaces ? 'Connecting...' : 'Connect Spaces'}
-                  </button>
-                </div>
-              )}
               {unconnectedProviders.map((p) => (
                 <OAuthConnectCard
                   key={p.type}

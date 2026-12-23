@@ -556,9 +556,6 @@ pdb:
 {{- $env = mergeOverwrite $env (include "xyne-root.redisEnv" (dict "root" $root) | fromYaml) }}
 {{- $env = mergeOverwrite $env (include "xyne-root.storageEnv" (dict "root" $root "mainBucket" "claw") | fromYaml) }}
 {{- $env = mergeOverwrite $env (include "xyne-root.otelEnv" (dict "root" $root) | fromYaml) }}
-{{- if (index $root.Values.apps "xyne-claw-mcp-service").enabled }}
-{{- $_ := set $env "CLAW_MCP_URL" "http://xyne-claw-mcp-service:3010" }}
-{{- end }}
 {{- $_ := set $v "env" $env }}
 {{- toYaml $v }}
 {{- end }}

@@ -352,7 +352,7 @@ export function loadCustomTools(
             }
             let droppedToolsNote = "";
             if (ct.slug === CREATE_AGENT_TOOL) {
-              const check = await checkCreateAgent(userId, params as Record<string, unknown>);
+              const check = await checkCreateAgent(sessionToken, params as Record<string, unknown>);
               if (check.refusal) {
                 log.info(`[custom-tool] ${ct.slug} refused before queueing: ${check.refusal}`);
                 return { content: [{ type: "text" as const, text: createAgentRefusedText(check.refusal) }], details: {} };

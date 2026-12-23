@@ -53,8 +53,7 @@ fails with `Connection error.` in the claw log and `getaddrinfo ENOTFOUND litell
 `setup.sh --env prod --only platform`. The backend gets `XYNE_CLAW_URL=http://xyne-claw:8081` and
 `XYNE_CLAW_AUTH_URL=http://xyne-claw-auth:3003`, and the gateway serves the claw UI at `/claw/`
 (the frontend) with its API at `/claw/api/` and `/claw/health` (claw-auth).
-claw-auth signs in with the same Google client as the backend. Long-term memory across sessions
-is a separate feature: [memory.md](memory.md).
+Long-term memory across sessions is a separate feature: [memory.md](memory.md).
 
 ## Turn on sandboxes
 

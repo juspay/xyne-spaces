@@ -7,7 +7,7 @@ import { Link } from '@/components/ui/WorkspaceLink';
 import { useAuth } from '@/hooks/useAuth';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import { closeLostAgentRuns, getAgentRunMonitorDetail } from '@/services/claw/clawRunsService';
-import { RUN_TEXT_HIDDEN, type AgentRun } from '@/services/claw/clawRunsTypes';
+import { RUN_TEXT_HIDDEN, runTaskText, type AgentRun } from '@/services/claw/clawRunsTypes';
 import {
   RUN_SOURCE_LABEL,
   formatRunDuration,
@@ -95,7 +95,7 @@ export function RunDetailDialog({
       onOpenChange={open => {
         if (!open) onClose();
       }}
-      title={run.task === null ? RUN_TEXT_HIDDEN : run.task || 'Untitled run'}
+      title={run.task === null ? RUN_TEXT_HIDDEN : runTaskText(run.task) || 'Untitled run'}
       description={run.sessionId}
       className='max-w-[720px] p-0'
       testId='run-detail-dialog'
@@ -103,7 +103,7 @@ export function RunDetailDialog({
       <div className='flex items-start gap-3 border-b border-border px-5 py-4'>
         <div className='min-w-0 flex-1'>
           <p className='truncate text-base font-semibold text-foreground'>
-            {run.task === null ? RUN_TEXT_HIDDEN : run.task || 'Untitled run'}
+            {run.task === null ? RUN_TEXT_HIDDEN : runTaskText(run.task) || 'Untitled run'}
           </p>
           <p className='truncate font-mono text-xs text-muted-foreground'>{run.sessionId}</p>
         </div>
@@ -233,7 +233,7 @@ export function RunDetailDialog({
           </Link>
         )}
 
-        <Block title='Task'>{run.task ?? RUN_TEXT_HIDDEN}</Block>
+        <Block title='Task'>{runTaskText(run.task) ?? RUN_TEXT_HIDDEN}</Block>
 
         <div className='flex flex-col gap-1.5'>
           <span className='text-sm font-semibold text-foreground'>

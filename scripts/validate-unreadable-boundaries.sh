@@ -263,6 +263,17 @@ if [ -f "$SEALED_FILE" ]; then
   fi
 fi
 
+# The encryption service's transit decrypt route is gone: it answered plaintext to the backend. Nothing
+# may call it again (a gateway answer is read as facts or sealed values, a request field through
+# transform-request).
+decrypt_calls=$(find "$REPO_ROOT/apps" "$REPO_ROOT/packages" \( -name '*.ts' -o -name '*.tsx' \) -type f -not -path '*/node_modules/*' 2>/dev/null \
+  | xargs grep -nE "/internal/transit/decrypt([^-A-Za-z]|$)" 2>/dev/null || true)
+if [ -n "$decrypt_calls" ]; then
+  echo "The transit decrypt route was removed (it answered plaintext to the backend); nothing may call it:"
+  echo "$decrypt_calls"
+  failed=1
+fi
+
 if [ "$failed" -ne 0 ]; then
   echo "Each of these turns an encrypted value into another form (or reads it). They stay in the files"
   echo "above so no other code can see or convert a sensitive value. See scripts/validate-unreadable-boundaries.sh."

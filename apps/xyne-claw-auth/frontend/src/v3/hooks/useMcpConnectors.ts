@@ -6,9 +6,6 @@ import {
   listServers,
   createConnection,
   deleteConnection,
-  autoConnectSpaces,
-  connectGoogle,
-  connectMicrosoft,
   connectOAuth,
   checkConnectionHealth,
 } from "../../lib/api";
@@ -71,13 +68,10 @@ export function useMcpConnectors(userId: string): UseMcpConnectorsReturn {
   async function connect(server: McpServer) {
     setConnectingId(server.id);
     try {
-      if (server.type === "xyne-spaces") {
-        await autoConnectSpaces(userId);
-        reload();
-      } else if (server.type === "google") {
-        window.location.href = await connectGoogle(userId);
+      if (server.type === "google") {
+        window.location.href = await connectOAuth(userId, "google");
       } else if (server.type === "microsoft") {
-        window.location.href = await connectMicrosoft(userId);
+        window.location.href = await connectOAuth(userId, "microsoft");
       } else if (server.oauth) {
         // Generic OAuth connector (attio, honeycomb, …): kick off the consent
         // flow and redirect, instead of creating a credential-less connection

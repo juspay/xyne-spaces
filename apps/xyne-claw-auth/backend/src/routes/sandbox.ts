@@ -21,8 +21,8 @@ async function callerRepoConfigs(req: Request) {
  * repository" dropdown). Source: the effective sandbox repo configs of the
  * caller's org — the static REPO_CONFIGS in xyne-claw-shared overlaid with that
  * org's rows from sandbox_repo_configs (its org admins' edits of built-ins and
- * its workspaces' profiles). The runtime's map (/internal/sandbox-repos) has the
- * same workspace profiles, but the code's built-ins without any org's edits.
+ * its workspaces' profiles). The runtime gets the same for its run's org and
+ * workspace (/internal/sandbox-repos).
  *
  * GET /api/v1/sandbox/repos → { success, data: [{ key, name, description, repoUrl, defaultBranch, template, sessionTimeoutMs, idleTimeoutMs }] }
  */

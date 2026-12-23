@@ -232,7 +232,6 @@ import {
   csatController,
   currentActiveUsers,
   currentPermissions,
-  currentProvider,
   customEmojiController,
   customerHistory,
   dataDeletionStatus,
@@ -390,7 +389,6 @@ import {
   latestDeployed,
   linkPreviewController,
   linkSubTicket,
-  list,
   listAliases,
   listAppCommands,
   listAppGuests,
@@ -478,9 +476,6 @@ import {
   numberOfCalls,
   numberOfCanvases,
   numberOfTickets,
-  oauthGoogleCallback,
-  oauthInit,
-  oauthMicrosoftCallback,
   openDm,
   orgNames,
   otherUserCallParticipants,
@@ -1461,13 +1456,6 @@ export const routes = implement(api, {
   drive: {
     googleInit,
     googleCallback: googleCallback_drive,
-  },
-  userContacts: {
-    provider: currentProvider,
-    list,
-    oauthInit,
-    oauthGoogleCallback,
-    oauthMicrosoftCallback,
   },
   integrations: {
     telephony: {

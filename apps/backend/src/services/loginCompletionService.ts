@@ -22,7 +22,6 @@ import {
 } from './authSessionService';
 import { issueAccessCookies, type AccessCookieOverrides, type AccessTokenSubject, type MintedAccessToken } from './accessTokenService';
 import { userActivityTrackingService } from './userActivityTrackingService';
-import { syncContactsGrantForUser } from './userContactsService';
 import { logger } from '../utils/logger';
 
 /** How the session was minted — the AUTH/LOGIN activity event's label (closed union, as before). */
@@ -43,19 +42,11 @@ export type LogoutReason =
   | 'REFRESH_TOKEN_REUSED'
   | 'TEST_CLEANUP';
 
-export interface ProviderTokens {
-  refreshToken?: string | null;
-  accessToken?: string | null;
-  accessTokenExpiry?: Date | null;
-}
-
 export interface CompleteLoginInput {
   user: AccessTokenSubject & { authProvider?: string | null };
   /** Resolved from org_members when omitted. */
   orgId?: string;
   loginMethod: LoginMethod;
-  /** Google/Microsoft tokens from the OAuth exchange; only used to seed the contacts grant. */
-  providerTokens?: ProviderTokens;
   cookieOptions?: AccessCookieOverrides;
 }
 
@@ -97,22 +88,6 @@ export async function completeLogin(req: CookieRequest, res: CookieWriter, input
     void ensureBrainCollection(user.id, user.workspaceId).catch((error: unknown) =>
       logger.warn('[brain] could not create the Brain at sign-in', { userId: user.id, error: error instanceof Error ? error.message : String(error) }),
     );
-  }
-
-  const provider = user.authProvider as AuthProvider | undefined;
-  if (
-    input.providerTokens &&
-    input.loginMethod !== 'SDK_SSO' &&
-    (provider === AuthProvider.GOOGLE || provider === AuthProvider.MICROSOFT)
-  ) {
-    void syncContactsGrantForUser({
-      provider,
-      userId: user.id,
-      userEmail: user.email,
-      refreshToken: input.providerTokens.refreshToken,
-      accessToken: input.providerTokens.accessToken,
-      accessTokenExpiry: input.providerTokens.accessTokenExpiry,
-    });
   }
 
   return { ...issued, accessToken };

@@ -1,4 +1,4 @@
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { EmailType, FormFieldType } from '@xyne/shared';
 import { BaseTransformer } from '@/integrations/core/baseTransformer';
 import type { NormalizedData, ParseResult } from '@/integrations/core/types';
@@ -19,7 +19,7 @@ export class InstagramTransformer extends BaseTransformer<unknown, NormalizedDat
 
   async transform(
     payload: unknown,
-    source?: ExternalSource
+    source?: DbExternalSource
   ): Promise<ParseResult<NormalizedData[]>> {
     // Handle mention/comment events (Cases 1, 2, 3) — discriminated by `type` field
     const maybeComment = payload as InstagramWebhookComment;
@@ -127,7 +127,7 @@ export class InstagramTransformer extends BaseTransformer<unknown, NormalizedDat
   // Cases 1, 2 (mention in comment/caption) and Case 3 (comment on own post)
   private transformComment(
     comment: InstagramWebhookComment,
-    source?: ExternalSource
+    source?: DbExternalSource
   ): ParseResult<NormalizedData[]> {
     if (!source) {
       return { success: false, error: 'Missing source for comment/mention transform' };

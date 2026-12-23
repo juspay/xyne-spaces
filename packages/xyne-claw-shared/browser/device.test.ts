@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { argsHash, boundChallenge, canonicalJson, ownChallenge, sha256Hex } from "./device";
+import { argsHash, boundChallenge, canonicalJson, isSealedText, ownChallenge, sealConnectorFields, sealTask, sha256Hex, taskAad } from "./device";
 import { aesOpen, aesSeal, openingKey, sealingKey } from "./sealed-box";
-import { enc } from "./util";
+import { b64url, enc, unb64url } from "./util";
 
 // The same vectors as the data plane's and claw-auth's tests: the browser signs argsHash, the
 // data plane hashes the argsJson bytes claw-auth sends, so they must agree byte for byte.
@@ -39,6 +39,53 @@ describe("sealed box", () => {
     expect(await open("claw-test/v1", "claw-test/v1|a")).toBe("sealed-box");
     await expect(open("claw-other/v1", "claw-test/v1|a")).rejects.toThrow();
     await expect(open("claw-test/v1", "claw-test/v1|b")).rejects.toThrow();
+  });
+});
+
+describe("sealConnectorFields", () => {
+  it("seals the typed fields for the row and server the intake names", async () => {
+    const recipient = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"])) as CryptoKeyPair;
+    const point = new Uint8Array(await crypto.subtle.exportKey("raw", recipient.publicKey));
+    const box = await sealConnectorFields({ keyId: "k1", publicKey: b64url(point), org: "o", user: "u", path: "creds/mcp/user/s", kind: "mcp:asana" }, { token: "typed" });
+    const key = await openingKey(recipient.privateKey, point, unb64url(box.epk), "claw-credential/v1");
+    const text = new TextDecoder().decode(await aesOpen(key, "claw-credential/v1|k1|o|u||creds/mcp/user/s|mcp:asana", unb64url(box.sealed)));
+    expect(JSON.parse(text)).toEqual({ fields: { token: "typed" } });
+  });
+});
+
+// The data plane opens a task box with info `claw-task/v1` and the AAD its credentials.rs
+// task_aad builds: a compact JSON array of the intake key's id, the run's owner and conversation.
+describe("sealTask", () => {
+  const dec = new TextDecoder();
+
+  it("seals the task's UTF-8 text for the intake key, the run's owner and its conversation", async () => {
+    // An intake key made for this test only.
+    const pair = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"])) as CryptoKeyPair;
+    const point = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+    const intake = { keyId: "intake-1", publicKey: b64url(point), org: "org-a", user: "user-1", agent: "agent-1" };
+    const task = "  Summarise the thread, then ask @Ana ✓ \n";
+    const box = await sealTask(intake, "conv-1", task);
+    expect(Object.keys(box).sort()).toEqual(["epk", "keyId", "sealed"]);
+    const aad = '["claw-task/v1","intake-1","org-a","user-1","agent-1","conv-1"]';
+    expect(taskAad(intake, "conv-1")).toBe(aad);
+    const open = async (info: string, with_: string) => dec.decode(await aesOpen(await openingKey(pair.privateKey, point, unb64url(box.epk), info), with_, unb64url(box.sealed)));
+    expect(await open("claw-task/v1", aad)).toBe(task);
+    await expect(open("claw-credential/v1", aad)).rejects.toThrow();
+    await expect(open("claw-task/v1", taskAad(intake, "conv-2"))).rejects.toThrow();
+  });
+
+  it("names no agent as an empty string, and refuses a blank task", async () => {
+    const intake = { keyId: "intake-1", publicKey: "", org: "org-a", user: 'user "1"' };
+    expect(taskAad(intake, "conv-1")).toBe('["claw-task/v1","intake-1","org-a","user \\"1\\"","","conv-1"]');
+    for (const blank of ["", " \n\t "]) await expect(sealTask(intake, "conv-1", blank)).rejects.toThrow("blank");
+  });
+});
+
+describe("isSealedText", () => {
+  it("is true only for a whole string that is one reference marker", () => {
+    const marker = `⟦ref:r_${"0a".repeat(12)}⟧`;
+    expect(isSealedText(marker)).toBe(true);
+    for (const other of [` ${marker}`, `${marker}${marker}`, "⟦ref:r_123⟧", "hello", undefined, 1]) expect(isSealedText(other)).toBe(false);
   });
 });
 

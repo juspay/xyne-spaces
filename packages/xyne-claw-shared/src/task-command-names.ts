@@ -20,3 +20,26 @@ export function parseLocalSandboxCommand(task: string): LocalSandboxCommandName 
   const name = match?.[1]?.toLowerCase();
   return (LOCAL_SANDBOX_COMMANDS as readonly string[]).includes(name ?? "") ? (name as LocalSandboxCommandName) : null;
 }
+
+const TURN_CONTROL_COMMAND_RE = /(?:^|\s)\/(?:stop|cancel|clear)\s*$/i;
+
+/** A message that stops, cancels or clears the turn in progress: `/stop`, `/cancel`, `/clear` at its start or end. */
+export function isTurnControlCommand(task: string): boolean {
+  const trimmed = task.trim();
+  return TURN_CONTROL_COMMAND_RE.test(trimmed) || /^\/(?:stop|cancel|clear)\b/i.test(trimmed);
+}
+
+/** The commands a chat turn can carry: the task commands, and the two the runtime expands itself (its expandedCommandTask). */
+const CHAT_COMMANDS: ReadonlySet<string> = new Set([...TASK_COMMAND_NAMES, "compact", "goal"].map((name) => `/${name}`));
+
+/**
+ * The command in a chat message, as sent in the open beside its sealed text: the `/name` it
+ * starts with, or a turn-control command at its start or end. Any other text has none, a path
+ * (`/usr/bin`) or an unknown `/name` included.
+ */
+export function chatCommand(text: string): string | undefined {
+  const trimmed = text.trim().toLowerCase();
+  const leading = /^\/[a-z-]+(?=\s|$)/.exec(trimmed)?.[0];
+  if (leading && CHAT_COMMANDS.has(leading)) return leading;
+  return /^\/(?:stop|cancel|clear)(?=\s|$)/.exec(trimmed)?.[0] ?? /(?:^|\s)(\/(?:stop|cancel|clear))$/.exec(trimmed)?.[1];
+}

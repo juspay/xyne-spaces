@@ -6,6 +6,7 @@
 // utils/: the helpers they use. Nothing else lives at the top level.
 // Extraction: plaintext -> facts.
 export * from './extract.js';
+export { forgetParsedGmailMessage } from './utils/gmailMessage.js';
 // Compose: each declared template's build (declarations are in @xyne/spec).
 export { COMPOSE_BUILDERS, fillBrainGenerated, runComposeTemplate } from './compose.js';
 export { extractPlainTextFromHtml, messagePlainText } from './indexing/messageText.js';
@@ -32,7 +33,7 @@ export {
 } from './utils/transcriptFormat.js';
 export { cleanNotificationText, extractCleanTextFromFlowJson, extractTextFromFlowJson, flowMessagePreviewText, flowMessageSearchText } from './utils/flowText.js';
 export { buildKeywordRegex, matchKeywordsForUsers } from './utils/keywordMatch.js';
-export { CALL_PROVIDER_IDS, type CallProviderId, hasExistingQuote, imgCids, isCallProviderSourceType, isXChatPlaceholder, SUBJECT_PREFIX_REGEX } from './utils/deskEmail.js';
+export { CALL_PROVIDER_IDS, type CallProviderId, cleanEmailBodyHtml, cleanEmailBodyText, hasExistingQuote, imgCids, isCallProviderSourceType, isXChatPlaceholder, sanitizeEmailBodyHtml, SUBJECT_PREFIX_REGEX } from './utils/deskEmail.js';
 export { extractPrNumbers, extractPrUrls, normalisePrUrl } from './utils/prRefs.js';
 export { applyCustomEmojis, collectShortcodeNames, type CustomEmojiRef } from './utils/customEmoji.js';
 export { buildMailMime, bytesToBase64, textToBase64, toBase64Url, type MailMimeAttachment, type MailMimeInput } from './utils/mailMime.js';

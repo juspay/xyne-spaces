@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from "express";
-import { sealMcpCredentials } from "../lib/mcp-credential-vault.js";
+import { connectorBox, connectorIntake, sealTypedConnector } from "../lib/connector-credentials.js";
 import { resolveConnectorDefinition } from "../mcp/connector-definitions.js";
-import { agentCredentialScope } from "../lib/provider-credential-vault.js";
+import { agentCredentialScope } from "../lib/provider-credential-scope.js";
 import { copyToShared } from "../lib/model-credential-flows.js";
 import { errMsg } from "../lib/errors.js";
 import { asyncHandler, ok, badRequest, forbidden, notFound, conflict } from "../lib/http.js";
@@ -29,6 +29,7 @@ import * as connector from "../acl/policies/connector.js";
 import * as credential from "../acl/policies/provider-credential.js";
 import { orgAgent } from "../acl/policies/agent.js";
 import { createLogger } from "../logger.js";
+import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
 const log = createLogger("admin");
 
 const router = Router();
@@ -351,8 +352,8 @@ function sessionOrg(req: Request): string {
  * The connector an org admin sets their org's credentials for: usable in their org (another org's
  * custom connector is not found), and not one that uses each person's own login.
  */
-async function orgCredentialServer(type: string, orgId: string): Promise<{ id: string; type: string }> {
-  const server = await prisma.mcpServer.findUnique({ where: { type }, select: { id: true, isOauth: true, ...connectorAccessSelect } });
+async function orgCredentialServer(type: string, orgId: string): Promise<{ id: string; type: string; name: string }> {
+  const server = await prisma.mcpServer.findUnique({ where: { type }, select: { id: true, name: true, isOauth: true, ...connectorAccessSelect } });
   if (!server || !isVisibleInOrg(server, orgId)) throw notFound("MCP server not found");
   if (!isUsableInOrg(server, orgId)) throw badRequest("This connector isn't usable in your org");
   if (!orgCredentialsFallBack(server.type, server.isOauth)) throw badRequest("this connector uses each person's own login");
@@ -378,7 +379,7 @@ router.get("/mcp-servers", guard({ who: ["user"], check: org.admin }), asyncHand
     include: { globalCredentials: { where: { orgId } }, custom: { select: { orgId: true, status: true } } },
     orderBy: { name: "asc" },
   });
-  ok(res, servers.filter((s) => isVisibleInOrg(s, orgId)).map((s) => {
+  ok(res, servers.filter((s) => isVisibleInOrg(s, orgId) && !SPACES_SERVERS.has(s.type)).map((s) => {
     const orgCreds = s.globalCredentials[0] ?? null;
     return {
       id: s.id,
@@ -469,18 +470,25 @@ router.post("/mcp-servers/:type/revoke-credentials", guard({ who: ["user"], para
 }));
 
 
+// What the admin's browser encrypts the org's credentials to.
+router.get("/mcp-servers/:type/global-credentials/intake", guard({ who: ["user"], params: { type: connector.visible }, check: org.admin }), asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
+  const orgId = sessionOrg(req);
+  const server = await orgCredentialServer(req.params.type, orgId);
+  ok(res, await connectorIntake({ kind: "global", orgId, mcpServerId: server.id }, server.type));
+}));
+
+// The data plane also checks the admin against its own org admin list.
 router.put("/mcp-servers/:type/global-credentials", guard({ who: ["user"], params: { type: connector.visible }, check: org.admin }), asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
-  const { credentials } = req.body as { credentials?: Record<string, unknown> };
-  if (!credentials || typeof credentials !== "object" || Array.isArray(credentials)) throw badRequest("credentials object is required");
+  const box = connectorBox(req.body);
   // Every row belongs to an org: the vault seals it under that org. The admin's own org only.
   const credOrgId = sessionOrg(req);
   const org = await prisma.organization.findUnique({ where: { id: credOrgId } });
   if (!org) throw notFound("Organization not found");
   const server = await orgCredentialServer(req.params.type, credOrgId);
 
-  // Sealed by the vault under the org.
-  const sealed = await sealMcpCredentials({ kind: "global", orgId: credOrgId, mcpServerId: server.id }, credentials);
+  // Tried and sealed by the data plane, under the org.
+  const sealed = await sealTypedConnector({ actorUserId: requesterId, ref: { kind: "global", orgId: credOrgId, mcpServerId: server.id }, server, box });
   // Manual upsert: the composite unique includes a nullable orgId, which
   // Prisma's upsert-where can't address for the NULL default row.
   const existing = await prisma.globalMcpCredentials.findFirst({

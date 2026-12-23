@@ -78,6 +78,9 @@ export const EXTRACTORS = [
   'isoDateTime',
   'httpEtag',
   'pageToken',
+  'gmailMessage',
+  'messageRefs',
+  'verifiedIdToken',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -286,6 +289,95 @@ export interface ExtractorOutput {
   httpEtag: string | null;
   /** An opaque paging or sync token (letters, numerals, `- _ . ~ + / =`, at most 2048); null otherwise. */
   pageToken: string | null;
+  /**
+   * A desk mailbox's Gmail message (users.messages.get, format `full`, as JSON): what the backend may
+   * read of it, every value shaped (ids, addresses, dates, numbers) or a keyed hash, never its text. The
+   * subject, body, sender name and attachment names stay sealed (compose `gmailMessageText`). Null when
+   * it is not a Gmail message.
+   */
+  gmailMessage: GmailMessageFacts | null;
+  /** A whitespace-separated list of message references (a References header): each `messageRef`-shaped one, at most 100. */
+  messageRefs: string[];
+  /**
+   * An OpenID Connect ID token's identity, only when it checks out against `extractorParams.verifiedIdToken`: an RS256
+   * signature by one of `keys`, an issuer in `issuers`, an audience in `audience`, not expired. Null otherwise (and
+   * without those params). `name` and `picture` are short profile values a sign-in creates a user with.
+   */
+  verifiedIdToken: VerifiedIdToken | null;
+}
+
+/** fact `gmailMessage`: a Gmail message's shaped values (each null or left out when not shaped). */
+export interface GmailMessageFacts {
+  /** Gmail's message and thread ids (`externalId` shape). */
+  id: string | null;
+  threadId: string | null;
+  /** Label ids (INBOX, SENT, DRAFT, Label_12…), the id-shaped ones. */
+  labelIds: string[];
+  /** When Gmail received it, milliseconds since the epoch. */
+  internalDate: number | null;
+  /** The Date header as ISO 8601; null when it does not parse. */
+  date: string | null;
+  /** Message-ID, In-Reply-To and References (`messageRef` shape). */
+  rfcMessageId: string | null;
+  inReplyTo: string | null;
+  references: string[];
+  /** The From address (its display name stays sealed), and the To / Cc / Bcc / Reply-To addresses (`emailAddress` shape). */
+  from: string | null;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  replyTo: string[];
+  /** Whether it has a non-empty subject; its priority keywords. */
+  hasSubject: boolean;
+  subjectPriority: SubjectPriority;
+  /** Which body the desk stores: the HTML part, else the text part; null when it has neither. */
+  bodyFormat: 'html' | 'text' | null;
+  /** Google Meet links in the stored body (as fact `meetLinks`). */
+  meetLinks: string[];
+  /** The attachment-like parts, in order (compose `gmailMessageText` `attachmentName` takes the same index). */
+  attachments: GmailAttachmentFacts[];
+}
+
+/** One attachment of fact `gmailMessage`: never its name or bytes. */
+export interface GmailAttachmentFacts {
+  /** Its place in `attachments`. */
+  index: number;
+  partId: string | null;
+  /** For attachments.get (`pageToken` shape); null when the bytes are in the message (`inline`). */
+  attachmentId: string | null;
+  /** A small `cid:` image whose bytes are in the message itself. */
+  inline: boolean;
+  /** `type/subtype`, lowercase, at most 127; `application/octet-stream` when not shaped. */
+  mimeType: string;
+  size: number;
+  /** The Content-ID without angle brackets (`externalId` shape). */
+  contentId: string | null;
+  /** The file name's extension, lowercase letters and numerals, at most 10; null otherwise. */
+  extension: string | null;
+}
+
+/** An ID token's checked identity (verifiedIdToken). */
+export interface VerifiedIdToken {
+  sub: string;
+  email: string | null;
+  emailVerified: boolean;
+  name: string | null;
+  picture: string | null;
+}
+
+/**
+ * Public inputs a fact needs besides the text (`extractorParams`, by fact name): passed as they are with every field,
+ * never a field's own text.
+ */
+export interface ExtractorParams {
+  verifiedIdToken?: {
+    /** The issuer's signing keys (its JWKS `keys`: RSA JWKs with `kid`). */
+    keys: readonly Record<string, unknown>[];
+    /** The client ids the token may be for. */
+    audience: readonly string[];
+    /** The issuers the token may come from. */
+    issuers: readonly string[];
+  };
 }
 
 /** A ticket priority as an email subject's keywords give it. */
@@ -449,6 +541,45 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   isoDateTime: z.string().nullable().optional(),
   httpEtag: z.string().nullable().optional(),
   pageToken: z.string().nullable().optional(),
+  gmailMessage: z
+    .object({
+      id: z.string().nullable(),
+      threadId: z.string().nullable(),
+      labelIds: z.array(z.string()),
+      internalDate: z.number().nullable(),
+      date: z.string().nullable(),
+      rfcMessageId: z.string().nullable(),
+      inReplyTo: z.string().nullable(),
+      references: z.array(z.string()),
+      from: z.string().nullable(),
+      to: z.array(z.string()),
+      cc: z.array(z.string()),
+      bcc: z.array(z.string()),
+      replyTo: z.array(z.string()),
+      hasSubject: z.boolean(),
+      subjectPriority: z.enum(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']),
+      bodyFormat: z.enum(['html', 'text']).nullable(),
+      meetLinks: z.array(z.string()),
+      attachments: z.array(
+        z.object({
+          index: z.number(),
+          partId: z.string().nullable(),
+          attachmentId: z.string().nullable(),
+          inline: z.boolean(),
+          mimeType: z.string(),
+          size: z.number(),
+          contentId: z.string().nullable(),
+          extension: z.string().nullable(),
+        }),
+      ),
+    })
+    .nullable()
+    .optional(),
+  messageRefs: z.array(z.string()).optional(),
+  verifiedIdToken: z
+    .object({ sub: z.string(), email: z.string().nullable(), emailVerified: z.boolean(), name: z.string().nullable(), picture: z.string().nullable() })
+    .nullable()
+    .optional(),
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({

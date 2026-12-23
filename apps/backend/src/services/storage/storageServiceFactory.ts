@@ -1,8 +1,8 @@
-import { createStorageService, setStorageLogger, type StorageConfig, type StorageService } from '@xyne/storage';
+import { createStorageService, setStorageLogger, type StorageConfig, type StorageService, type UploadOptions, type UploadResult } from '@xyne/storage';
 import { config } from '../../config/env';
 import { logger } from '../../utils/logger';
 import { withRetry } from '../../utils/retry';
-import { SafeStorageService } from './safeStorageService';
+import { SafeStorageService, type SealedFileSource } from './safeStorageService';
 
 setStorageLogger(logger);
 
@@ -105,3 +105,14 @@ export function getStorageService(bucketName?: string | null): StorageService {
 
 /** Convenience: default singleton based on config */
 export const storageService: StorageService = getStorageService();
+
+/**
+ * A sealed file stored in the default bucket as `workspaceId`'s storage container, never opened here
+ * (SafeStorageService.uploadSealed). Refused where storage is not encrypted.
+ */
+export function uploadSealedFile(source: SealedFileSource, workspaceId: string, options: UploadOptions): Promise<UploadResult> {
+  if (!(storageService instanceof SafeStorageService)) {
+    return Promise.reject(new Error('A sealed file is stored only while storage encryption is on'));
+  }
+  return storageService.uploadSealed(source, workspaceId, options);
+}

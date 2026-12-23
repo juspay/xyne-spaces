@@ -8,7 +8,8 @@ vi.mock("../redis.js", () => ({
   redisService: {
     getConnection: () => ({
       get: async (k: string) => store.get(k) ?? null,
-      set: async (k: string, v: string) => {
+      set: async (k: string, v: string, ...opts: unknown[]) => {
+        if (opts.includes("NX") && store.has(k)) return null;
         store.set(k, v);
         return "OK";
       },
@@ -64,6 +65,16 @@ describe("pending questions", () => {
   it("refuses a run storing a question under another person", async () => {
     expect((await call("post", "/", run("user-b", "org-1"), { body: { ...question, userId: "user-a" } })).status).toBe(404);
     expect(store.size).toBe(0);
+  });
+
+  it("refuses a run replacing another person's question, but not its own person's", async () => {
+    await call("post", "/", run("user-a", "org-1"), { body: question });
+    const before = store.get("pending-question:q-a");
+    const replaced = await call("post", "/", run("user-b", "org-1"), { body: question }).catch((e: { status?: number }) => ({ status: e.status }));
+    expect(replaced.status).toBe(404);
+    expect(store.get("pending-question:q-a")).toBe(before);
+    expect((await call("post", "/", run("user-a", "org-1"), { body: { ...question, channelId: "c-2" } })).status).toBe(200);
+    expect(JSON.parse(store.get("pending-question:q-a")!)).toMatchObject({ userId: "user-a", channelId: "c-2" });
   });
 
   it("refuses a caller that is not a run", async () => {

@@ -3,19 +3,13 @@
  * assertion (auth.ts) and responds with a JSON `ServiceResponse`.
  *
  * Who may call what:
- *   data plane   /v1/tools/dispatch only: a call or listing on a connection, as claw-auth
- *                decided it (flags), with the stored credentials the data plane opened.
- *   claw-auth    evict and restart; and dispatch with `inline` credentials only (ones it
- *                issued itself, or a person's just-typed ones it is verifying before it seals
- *                them). It can never name a stored connection here: `sealed` is refused from
- *                every caller and `opened` from claw-auth. Nor reach a session the data plane
- *                started, whatever key it names: each caller's sessions are its own (pool.ts).
- *   Spaces       (SPACES_SERVERS) run in this process, never the pool. Either caller may list;
- *                only the data plane may call, and only with its call record (`spaces`), which
- *                claw-auth may never send.
- *   webfetch     (`mcp-builtin`) runs in this process too, with no credentials. Either caller may
- *                list; only the data plane may call: the URL is the model's, filled there, and
- *                the page goes back to it to be sealed.
+ *   data plane   everything, and it is the only caller. claw-auth asks it for what it needs (the
+ *                data plane's plane/connect.rs, plane/mcp.rs). `sealed` credentials are refused:
+ *                the data plane opens them first.
+ *   Spaces       (SPACES_SERVERS) run in this process, never the pool; a call needs the data
+ *                plane's call record (`spaces`).
+ *   webfetch     (`mcp-builtin`) runs in this process too, with no credentials: the URL is the
+ *                model's, filled by the data plane, and the page goes back to it to be sealed.
  */
 import { createHash } from "node:crypto";
 import express, { type NextFunction, type Request, type Response } from "express";
@@ -113,7 +107,7 @@ function stable(v: unknown): string {
 
 /**
  * A session's fingerprint, from the launch this service built out of the credentials the dispatch
- * carries (opened by the data plane, or claw-auth's inline ones), never the one the dispatch names:
+ * carries (opened by the data plane, or inline ones claw-auth issued), never the one the dispatch names:
  * claw-auth writes every dispatch's key and fingerprint, the data plane's included, so a named
  * fingerprint could point one person's call at another person's live session. A session is reused
  * only by a dispatch that would start it with exactly the same command, env, files, URL and headers.
@@ -124,8 +118,7 @@ function launchFingerprint(launch: LaunchSpec): string {
 
 /** The routes each caller may use. */
 const CALLER_ROUTES: Record<string, ReadonlySet<string>> = {
-  [DATA_PLANE]: new Set([MCP_SERVICE_PATHS.dispatch]),
-  "xyne-claw-auth": new Set([MCP_SERVICE_PATHS.dispatch, MCP_SERVICE_PATHS.evict, MCP_SERVICE_PATHS.restart]),
+  [DATA_PLANE]: new Set([MCP_SERVICE_PATHS.dispatch, MCP_SERVICE_PATHS.evict, MCP_SERVICE_PATHS.restart]),
 };
 
 function parseFlags(v: unknown): DispatchFlags | null {

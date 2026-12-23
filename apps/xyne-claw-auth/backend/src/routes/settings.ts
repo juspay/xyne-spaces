@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { userCredentialScope, type CredentialFields } from "../lib/provider-credential-vault.js";
+import { userCredentialScope, type CredentialFields } from "../lib/provider-credential-scope.js";
 import { DataPlaneError } from "../lib/data-plane.js";
 import { copyToShared, credentialIntake, dataPlaneStatus, finishConnect, IntakeQuery, SaveCredentialBody, saveBodyError, saveTypedKey, startConnect } from "../lib/model-credential-flows.js";
 import { z } from "zod";

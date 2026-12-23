@@ -38,20 +38,18 @@ export const internal = route('/internal', {
     response: z.object({ success: z.literal(true), reactions: z.unknown() }),
   },
   /**
-   * The encryption service's check before it deletes registered transit keys: which of these
-   * workspace logins (`auth_session_workspace_access` ids, the JWT `wsa`) and auth sessions
-   * (the JWT `sid`) are gone or expired. Only the ids answered may lose their key; the rest are
-   * live logins. `x-s2s-key` must be ENC_S2S_KEY (the controller's check).
+   * The encryption service's check before it uses or deletes registered transit keys: which of these
+   * workspace logins (`auth_session_workspace_access` ids, the JWT `wsa`) are gone or expired. Only the
+   * ids answered may lose their key; the rest are live logins. `x-s2s-key` must be ENC_S2S_KEY (the
+   * controller's check).
    */
   deadTransitKeyOwners: {
     method: 'POST',
     path: '/transit-key-owners/dead',
     body: z.object({
-      workspaceAccessIds: z.array(z.string().min(1)).max(1000).optional(),
-      // Legacy (token without wsa): remove once every access token carries it.
-      sessionIds: z.array(z.string().min(1)).max(1000).optional(),
+      workspaceAccessIds: z.array(z.string().min(1)).max(1000),
     }),
-    response: z.object({ workspaceAccessIds: z.array(z.string()), sessionIds: z.array(z.string()) }),
+    response: z.object({ workspaceAccessIds: z.array(z.string()) }),
   },
   /**
    * Whether `workspaceAccessId` (an `auth_session_workspace_access` id, the JWT `wsa`) is a live

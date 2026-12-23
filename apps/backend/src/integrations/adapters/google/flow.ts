@@ -3,12 +3,13 @@
  * Fetches full email data from Gmail API using Pub/Sub historyId.
  */
 
-import { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { BaseFlow } from '../../core/baseFlow';
 import { logger } from '../../../utils/logger';
 import { GoogleService, getHttpStatus } from '@/services/googleService';
 import { ExternalMessageRepository } from '@/database/repositories/externalMessageRepository';
 import { preDownloadGmailAttachments } from './attachments';
+import { readSealedEmail } from './transformer';
 import { GooglePubSubMessage, GooglePubSubData } from './types';
 import { config } from '@/config/env';
 import { MessageDirection } from '@xyne/shared';
@@ -19,7 +20,7 @@ const TAG = '[GoogleFlow]';
 const externalMessageRepo = new ExternalMessageRepository();
 
 export class GoogleFlow extends BaseFlow {
-  async preprocess(rawPayload: any, source?: ExternalSource): Promise<any> {
+  async preprocess(rawPayload: any, source?: DbExternalSource): Promise<any> {
     try {
       // A watch from before the switch to poll can publish for up to 7 days; the poller owns the cursor.
       if (config.google.pubsubDeliveryMode === 'poll') {
@@ -40,7 +41,7 @@ export class GoogleFlow extends BaseFlow {
         return [{ __skipIngestion: true, __skipReason: 'no-credentials' }];
       }
 
-      const googleService = GoogleService.fromEncryptedCredentials(source.credentials, source.id);
+      const googleService = GoogleService.forSource(source);
 
       // Resume from the persisted cursor, not the push's own historyId — self-heals anything an earlier push missed.
       const startHistoryId = source.lastSyncCursor ?? pubsubData.historyId;
@@ -98,35 +99,35 @@ export class GoogleFlow extends BaseFlow {
       let lastRealIndex = -1;
       for (const messageId of batch) {
         try {
-          const messageData = await googleService.getMessageById(messageId);
-          if (!messageData) {
+          const sealed = await googleService.getMessageById(messageId);
+          if (!sealed) {
             // Vanished between publish and fetch — skip-ack so Pub/Sub doesn't retry for 7 days.
             logger.warn(`${TAG} skipping vanished message ${messageId}`);
             payloads.push({ __skipIngestion: true, __skipReason: `message-not-found:${messageId}` });
             continue;
           }
-          if ((messageData.labelIds ?? []).includes('DRAFT')) {
+          if (sealed.facts.labelIds.includes('DRAFT')) {
             logger.info(`${TAG} skipping Gmail draft message ${messageId}`, {
-              labelIds: messageData.labelIds,
+              labelIds: sealed.facts.labelIds,
             });
             payloads.push({ __skipIngestion: true, __skipReason: `gmail-draft:${messageId}` });
             continue;
           }
 
-          const parsedEmail = googleService.parseEmailData(messageData);
+          const parsedEmail = await readSealedEmail(sealed, source.workspaceId);
 
           const preDownloadedAttachments = await preDownloadGmailAttachments({
             googleService,
             messageId,
-            messageData,
+            message: sealed.message,
+            attachments: sealed.facts.attachments,
+            workspaceId: source.workspaceId,
             sourceName: source.name,
           });
 
-          const parsedEmailNoAttachments = { ...parsedEmail, attachments: [] };
-
           payloads.push({
             pubsubData: { ...pubsubData, historyId: undefined },
-            parsedEmail: parsedEmailNoAttachments,
+            parsedEmail,
             ...(preDownloadedAttachments.length > 0 && { preDownloadedAttachments }),
           });
           lastRealIndex = payloads.length - 1;

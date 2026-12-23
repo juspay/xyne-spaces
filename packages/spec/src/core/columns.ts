@@ -32,6 +32,9 @@ const delayedMessage = ['content'] as const;
 const draftMessage = ['content'] as const;
 // An email's subject and body (provider mail, replies). Its addresses stay plain (routing, threading).
 const email = ['subject', 'body'] as const;
+// A source's OAuth tokens: from the token endpoint through the egress gateway, sent out as an Authorization header's
+// parts (opened inside the seal). The rest of `credentials` (expiry, channel ids) stays readable.
+const externalSource = ['accessToken', 'refreshToken'] as const;
 const emailChannelPreference = ['classificationPrompt', 'priorityClassificationPrompt'] as const;
 const emailDraft = ['subject', 'draftContent'] as const;
 const emailSignature = ['content'] as const;
@@ -128,6 +131,7 @@ export const UNREADABLE_PRISMA_COLUMNS = {
   EmailChannelPreference: emailChannelPreference,
   EmailDraft: emailDraft,
   EmailSignature: emailSignature,
+  ExternalSource: externalSource,
   FormEntityValues: formEntityValue,
   ExecutionItem: executionItem,
   ExecutionRunLog: executionRunLog,

@@ -80,7 +80,7 @@ export class GoogleCalendarWatchService {
       const existingCreds = parseCalendarCredentials(existing.credentials);
       if (existing.externalIdentifier && existingCreds?.resourceId) {
         try {
-          await stopGoogleCalendarChannel(credentials.accessToken, existing.externalIdentifier, existingCreds.resourceId);
+          await stopGoogleCalendarChannel(credentials.accessToken, existing.externalIdentifier, existingCreds.resourceId, credentials.workspaceId);
         } catch (err) {
           logger.warn(`${TAG} Failed to stop old channel during setup`, {
             sourceId,
@@ -135,7 +135,7 @@ export class GoogleCalendarWatchService {
 
     if (credentials && resourceId) {
       try {
-        await stopGoogleCalendarChannel(credentials.accessToken, subscription.externalIdentifier, resourceId);
+        await stopGoogleCalendarChannel(credentials.accessToken, subscription.externalIdentifier, resourceId, credentials.workspaceId);
       } catch (err) {
         logger.warn(`${TAG} Failed to stop channel via API`, {
           sourceId,
