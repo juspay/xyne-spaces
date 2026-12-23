@@ -227,6 +227,8 @@ private enum Constants {
 final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDelegate {
     private var contentHandler: ((UNNotificationContent) -> Void)?
     private var bestAttemptContent: UNMutableNotificationContent?
+    /// The message text, when the push carried it encrypted and it could be opened.
+    private var openedPreview: String?
     private var downloadTask: URLSessionDataTask?
     private var sosAudioPlayer: AVAudioPlayer?
     private var sosAudioFinish: (() -> Void)?
@@ -262,6 +264,10 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
         let sosAlert = isSosAlert(userInfo: request.content.userInfo)
         log("isSosAlert=\(sosAlert) keys=\(sortedUserInfoKeys(request.content.userInfo))")
 
+        openedPreview = openEncryptedPreview(userInfo: request.content.userInfo)
+        if let openedPreview {
+            bestAttemptContent.body = openedPreview
+        }
         applySenderPrefix(to: bestAttemptContent, userInfo: request.content.userInfo)
         if sosAlert {
             logIncomingNotificationSoundDiagnostics(
@@ -563,6 +569,7 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
         let metadata = extractMetadata(from: userInfo)
 
         let candidates: [String?] = [
+            openedPreview,
             stringValue(metadata["message"]),
             stringValue(metadata["messageText"]),
             stringValue(metadata["body"]),
@@ -697,6 +704,26 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
             stringValue(userInfo["senderId"]),
             stringValue(userInfo["userId"])
         ])
+    }
+
+    /// The message text from `msg_body_enc`; nil keeps the alert's own body. With client encryption
+    /// off the server sends the text itself.
+    private func openEncryptedPreview(userInfo: [AnyHashable: Any]) -> String? {
+        guard let preview = stringValue(userInfo["msg_body_enc"]), !preview.isEmpty else { return nil }
+        guard preview.hasPrefix("ENC:v1|") else { return preview }
+        guard currentSharedUserId() != nil,
+            let workspaceId = stringValue(userInfo["workspaceId"]),
+            let text = TransitPreview.open(
+                preview,
+                workspaceId: workspaceId,
+                appGroupId: Constants.appGroupId,
+                mmkvId: Constants.mmkvId
+            ), !text.isEmpty
+        else {
+            log("Encrypted preview could not be opened; keeping the alert's body")
+            return nil
+        }
+        return text
     }
 
     /// Prepend sender for non-DM channel notifications (matches backend desktop + JS display).

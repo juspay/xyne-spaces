@@ -38,4 +38,12 @@ RCT_EXTERN_METHOD(decryptFile:(NSString *)containerPath
                   resolve:(RCTPromiseResolveBlock)resolve
                   reject:(RCTPromiseRejectBlock)reject)
 
+RCT_EXTERN_METHOD(encryptFile:(NSString *)sourcePath
+                  destinationPath:(NSString *)destinationPath
+                  key:(NSString *)key
+                  header:(NSString *)header
+                  chunkSize:(double)chunkSize
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject)
+
 @end

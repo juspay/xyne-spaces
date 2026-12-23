@@ -86,7 +86,7 @@ function sanitizeMultipartFileName(name: string | undefined): string {
   return safeName || fallback;
 }
 
-function fileUriToNativePath(uri: string): string {
+export function fileUriToNativePath(uri: string): string {
   if (!uri.startsWith('file://')) {
     return uri;
   }

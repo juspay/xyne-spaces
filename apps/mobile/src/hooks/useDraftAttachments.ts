@@ -236,7 +236,7 @@ export function useDraftAttachments() {
 
       // Generate thumbnails for videos (parallel processing like dashboard)
       console.log('[useDraftAttachments] Processing attachments for thumbnails...');
-      const processedAttachments: ProcessedAttachment[] = await Promise.all(
+      const attachmentsInOrder: ProcessedAttachment[] = await Promise.all(
         localAttachments.map(async (attachment, index): Promise<ProcessedAttachment> => {
           const base: ProcessedAttachment = {
             ...attachment,
@@ -291,7 +291,7 @@ export function useDraftAttachments() {
       );
 
       // Prepare attachments array for mutator (matching dashboard's attachmentsData)
-      const attachmentsData = processedAttachments.map(attachment => ({
+      const attachmentsData = attachmentsInOrder.map(attachment => ({
         attachmentId: attachment.attachmentId,
         // Cleaned here: the name is sent encrypted, so the server stores it as it is.
         originalFilename: sanitizeAttachmentFilename(attachment.originalFilename),
@@ -312,6 +312,12 @@ export function useDraftAttachments() {
           timestamp,
         }),
       );
+
+      // The server finds a file's thumbnail at the file's own position, so files with one go first.
+      const processedAttachments = [
+        ...attachmentsInOrder.filter(a => a.thumbnailUri),
+        ...attachmentsInOrder.filter(a => !a.thumbnailUri),
+      ];
 
       // Upload files to API (matching dashboard's FormData pattern)
       try {
@@ -384,7 +390,7 @@ export function useDraftAttachments() {
           url: uploadUrl,
           fields: {
             fileMetadata: JSON.stringify(fileMetadataArray),
-            attachmentIds: JSON.stringify(attachmentIds),
+            attachmentIds: JSON.stringify(processedAttachments.map(a => a.attachmentId)),
             draftMessageId,
             channelId,
             ...(conversationId && { conversationId }),

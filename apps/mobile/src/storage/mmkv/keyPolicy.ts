@@ -16,6 +16,8 @@ export const HANDOFF_EXACT_KEYS = [
   // canonical migration marker remains process-local so upgrades cannot miss
   // an existing signed-out state.
   'lotus_auth_token_signed_out',
+  // The server's public transit keys, for the notification extension (TransitPreview.swift).
+  'transit-server-keys:v1',
 ] as const;
 
 /** Credentials written by older builds. They must never be imported into the

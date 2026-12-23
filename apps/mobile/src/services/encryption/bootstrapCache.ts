@@ -1,3 +1,4 @@
+import type { TransitServerKeys } from '@xyne/shared';
 import type { EncryptionBootstrapCache, EncryptionBootstrapSnapshot } from '@xyne/shared/hooks';
 import { lotusStorage } from '../localStorage';
 
@@ -7,6 +8,11 @@ import { lotusStorage } from '../localStorage';
  * opens that workspace, and a start in any other scope finds none. Nothing in it is secret.
  */
 const SNAPSHOT_KEY = 'transit-bootstrap:v1';
+/**
+ * The server's public transit keys on their own, the same for every workspace, for work that runs
+ * without the app's setup: the iOS notification extension (TransitPreview.swift) and savedKeyring.
+ */
+const SERVER_KEYS_KEY = 'transit-server-keys:v1';
 
 type StoredSnapshot = { scopeKey: string; snapshot: EncryptionBootstrapSnapshot };
 
@@ -36,6 +42,11 @@ export const transitBootstrapCache: EncryptionBootstrapCache = {
   save(scopeKey, snapshot) {
     try {
       lotusStorage.set(SNAPSHOT_KEY, JSON.stringify({ scopeKey, snapshot }));
+      if (snapshot.serverKeys) {
+        lotusStorage.set(SERVER_KEYS_KEY, JSON.stringify(snapshot.serverKeys));
+      } else {
+        lotusStorage.remove(SERVER_KEYS_KEY);
+      }
     } catch {
       // Without it the next offline start fails, as it would have anyway.
     }
@@ -52,6 +63,12 @@ export const transitBootstrapCache: EncryptionBootstrapCache = {
   },
 };
 
+/** Null when signed out or when encryption is off. */
+export function loadTransitServerKeys(): TransitServerKeys | null {
+  const raw = lotusStorage.getString(SERVER_KEYS_KEY);
+  return raw ? (JSON.parse(raw) as TransitServerKeys) : null;
+}
+
 /**
  * On sign-out, so the next user never starts from this one's setup, and on sign-in, so a new
  * session never starts from one saved for an earlier session.
@@ -59,6 +76,7 @@ export const transitBootstrapCache: EncryptionBootstrapCache = {
 export function clearTransitBootstrapSnapshot(): void {
   try {
     lotusStorage.remove(SNAPSHOT_KEY);
+    lotusStorage.remove(SERVER_KEYS_KEY);
   } catch {
     // The scope check still keeps another user from using it.
   }

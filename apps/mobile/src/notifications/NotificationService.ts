@@ -45,6 +45,7 @@ import {
   normalizeData,
   shouldPrefetchActivities,
 } from './message/messageContext';
+import { openEncryptedPreview } from './message/encryptedPreview';
 import { appendMessageToGroup, clearMessageGroup } from './message/messageStore';
 import { addSosAlert, extractSosAlert, getOwnedSosAlert, presentSosNotification } from './sos';
 import {
@@ -609,6 +610,8 @@ class NotificationService {
       if (shouldPrefetchActivities(data)) {
         void prefetchActivitiesDelta().catch(() => {});
       }
+
+      await openEncryptedPreview(data);
 
       // Only chat messages get a banner; calls / unknowns are ignored.
       const parsed = extractMessageContext(data);

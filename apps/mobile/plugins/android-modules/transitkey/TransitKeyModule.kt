@@ -193,6 +193,35 @@ class TransitKeyModule(reactContext: ReactApplicationContext) :
     }
   }
 
+  /**
+   * Encrypts a file for upload into a file container at `destinationPath`. JS makes the header
+   * (base64) and deletes the container.
+   */
+  @ReactMethod
+  fun encryptFile(
+    sourcePath: String,
+    destinationPath: String,
+    key: String,
+    header: String,
+    chunkSize: Double,
+    promise: Promise,
+  ) {
+    fileExecutor.execute {
+      try {
+        encryptContainer(
+          File(sourcePath),
+          File(destinationPath),
+          SecretKeySpec(Base64.decode(key, Base64.NO_WRAP), "AES"),
+          Base64.decode(header, Base64.NO_WRAP),
+          chunkSize.toInt(),
+        )
+        promise.resolve(null)
+      } catch (error: Throwable) {
+        promise.reject("FILE_ENCRYPT_ERROR", "Could not encrypt the file: ${error.message}", error)
+      }
+    }
+  }
+
   /** Where one key is kept: its Keystore alias, or its file and the alias of its AES key. */
   private class KeySlot(
     val keyAlias: String,
@@ -300,6 +329,41 @@ class TransitKeyModule(reactContext: ReactApplicationContext) :
     /** Apart from the keys' executor, so a large file does not hold up a key. */
     private val fileExecutor = Executors.newFixedThreadPool(2)
 
+    /** index u32 BE | last u8, which follow the header in a chunk's AAD. */
+    private fun chunkPosition(index: Int, last: Boolean): ByteArray =
+      ByteBuffer.allocate(5).putInt(index).put(if (last) 1 else 0).array()
+
+    /** One chunk in memory at a time. An empty file is one empty chunk. */
+    private fun encryptContainer(
+      source: File,
+      destination: File,
+      key: SecretKey,
+      header: ByteArray,
+      chunkSize: Int,
+    ) {
+      DataInputStream(source.inputStream().buffered()).use { input ->
+        FileOutputStream(destination).use { output ->
+          output.write(header)
+          var remaining = source.length()
+          var index = 0
+          do {
+            val plain = ByteArray(minOf(remaining, chunkSize.toLong()).toInt()).also(input::readFully)
+            remaining -= plain.size
+            // A new cipher makes its own random iv.
+            val cipher = Cipher.getInstance(AES_GCM)
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            check(cipher.iv.size == GCM_IV_LEN)
+            cipher.updateAAD(header)
+            cipher.updateAAD(chunkPosition(index, last = remaining == 0L))
+            // iv (12) | ciphertext | tag (16)
+            output.write(cipher.iv)
+            output.write(cipher.doFinal(plain))
+            index += 1
+          } while (remaining > 0)
+        }
+      }
+    }
+
     /** One chunk in memory at a time, so a long recording does not have to fit. */
     private fun decryptContainer(
       source: File,
@@ -322,7 +386,7 @@ class TransitKeyModule(reactContext: ReactApplicationContext) :
               val cipher = Cipher.getInstance(AES_GCM)
               cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, record, 0, 12))
               cipher.updateAAD(header)
-              cipher.updateAAD(ByteBuffer.allocate(5).putInt(index).put(if (remaining == 0L) 1 else 0).array())
+              cipher.updateAAD(chunkPosition(index, last = remaining == 0L))
               output.write(cipher.doFinal(record, 12, record.size - 12))
               index += 1
             } while (remaining > 0)

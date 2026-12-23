@@ -78,6 +78,7 @@ export {
   PLAINTEXT_FILE_ROUTES,
   isPlaintextFileRoute,
   isClientEncryptedFileRoute,
+  FILE_ID_LENGTH,
   FILE_CHUNK_OVERHEAD,
   MIN_FILE_CHUNK_SIZE,
   MAX_FILE_CHUNK_SIZE,
