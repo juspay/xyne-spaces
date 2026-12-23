@@ -70,9 +70,9 @@ export const CATALOG_MODELS = {
   AgentWidgetBinding: { org: "orgId", services: { "xyne-spaces": "write" } },
   GatewayServiceRequest: { org: "orgId" },
   // Rows of an agent: who it is shared with, its prompts, tools, skills, knowledge and apps. Spaces' sync
-  // gives a new org's default agents their skills and tools.
+  // gives a new org's default agents their prompt version, skills and tools.
   AgentShare: { org: "agent.orgId" },
-  AgentPromptVersion: { org: "agent.orgId" },
+  AgentPromptVersion: { org: "agent.orgId", services: { "xyne-spaces": "write" } },
   AgentCollection: { org: "agent.orgId" },
   AgentSkill: { org: "agent.orgId", services: { "xyne-spaces": "write" } },
   AgentTool: { org: "agent.orgId", services: { "xyne-spaces": "write" } },

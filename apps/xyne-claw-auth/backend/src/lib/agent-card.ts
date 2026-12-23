@@ -23,7 +23,7 @@ import {
   type AgentSkill,
 } from "xyne-claw-shared";
 import { errMsg } from "./errors.js";
-import { copyText, ensureText, storeText, textTarget } from "./data-plane.js";
+import { copyText, deleteTexts, ensureText, storeText, textTarget, type PutTextResult } from "./data-plane.js";
 import type { AvailableToolsCatalog, Integration, IntegrationToolEntry } from "../routes/tools.js";
 import { agentRepository, agentRequestRepository, skillRepository } from "../repositories/index.js";
 import { availableServerTypesSafe } from "./connector-availability.js";
@@ -481,7 +481,6 @@ export interface AgentRowLike {
   name: string;
   slug: string;
   description?: string | null;
-  systemPrompt: string;
   modelId?: string | null;
   color?: string | null;
   scope?: string | null;
@@ -509,7 +508,7 @@ export function identityFromAgentRow(
     ...(owner?.id ? { ownedById: owner.id } : {}),
     ...(row.scope ? { scope: row.scope } : {}),
     description: row.description ?? "",
-    systemPrompt: row.systemPrompt,
+    // No prompt: the row holds its marker, and a card is posted with no run to open it.
     ...(row.modelId ? { modelId: row.modelId } : {}),
     ...(row.color ? { color: row.color } : {}),
     capabilities: resolved.capabilities,
@@ -955,10 +954,19 @@ export async function resolveAgentDraft(
 
     const draftRow = { orgId: request.orgId, requestId, requesterId: request.requesterId };
     const draftText = draft.systemPrompt === spec.systemPrompt ? await ensureText("draft", draftRow) : undefined;
-    const put = draftText
-      ? await copyText({ orgId: request.orgId, userId: callerUserId }, { from: draftText.id, to: textTarget("agent-prompt", { orgId: request.orgId, agentId: created.id }), reason: "adopt-draft" })
-      : await storeText({ orgId: request.orgId, userId: callerUserId }, "agent-prompt", { orgId: request.orgId, agentId: created.id }, { plain: draft.systemPrompt, reason: "agent-builder" });
-    await agentRepository.createAndActivatePromptVersion({ agentId: created.id, put, createdByUserId: request.requesterId });
+    const actor = { orgId: request.orgId, userId: callerUserId };
+    let put: PutTextResult | undefined;
+    try {
+      put = draftText
+        ? await copyText(actor, { from: draftText.id, to: textTarget("agent-prompt", { orgId: request.orgId, agentId: created.id }), reason: "adopt-draft" })
+        : await storeText(actor, "agent-prompt", { orgId: request.orgId, agentId: created.id }, { plain: draft.systemPrompt, reason: "agent-builder" });
+      await agentRepository.createAndActivatePromptVersion({ agentId: created.id, put, createdByUserId: request.requesterId });
+    } catch (err) {
+      // An agent with no prompt would only hold its name: removed, so the approval can be tried again.
+      await agentRepository.delete(draft.slug, request.orgId).catch(() => {});
+      if (put) await deleteTexts(actor, [put.id]).catch(() => {});
+      throw err;
+    }
 
     // Skills were resolved to ids when the draft was built; attach them the same
     // way the REST route does. A failure here must not undo the agent, so each

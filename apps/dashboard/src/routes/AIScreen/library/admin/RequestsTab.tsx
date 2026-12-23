@@ -236,7 +236,12 @@ const SkillUpdateDetail = ({
         Sealed. Approve this browser to see the change.
       </span>
     ) : base ? (
-      <PromptDiff before={base} after={proposed} />
+      <>
+        <PromptDiff before={base} after={proposed} />
+        <span className='text-xs text-muted-foreground'>
+          The skill keeps its current version until an admin approves this update.
+        </span>
+      </>
     ) : (
       <pre className='max-h-72 overflow-auto whitespace-pre-wrap wrap-break-word text-xs text-muted-foreground'>
         {proposed}

@@ -24,7 +24,7 @@
 import type { AgentMemoryFile, Prisma } from "@prisma/client";
 import { DIGITAL_TWIN_SLUG, type UserMemorySubsystem } from "xyne-claw-shared";
 import { prisma } from "../db.js";
-import { storeText, TEXT_AGENT, type TextActor, type TextRows, type TextSource } from "../lib/data-plane.js";
+import { deleteNamedTexts, storeText, TEXT_AGENT, type TextActor, type TextRows, type TextSource } from "../lib/data-plane.js";
 import { createLogger, createTraceId } from "../logger.js";
 
 const logger = createLogger("agent-memory-files", createTraceId());
@@ -264,7 +264,7 @@ export async function upsertFile(args: {
   name: string;
   content: MemoryFileContent;
   updatedBy: string;
-  /** The person writing; the server when absent. */
+  /** The person writing; absent, the file's own person (their text is only theirs to write) or the server. */
   actor?: TextActor | undefined;
   base?: number | undefined;
   /** Only used on create. */
@@ -293,7 +293,7 @@ export async function upsertFile(args: {
     marker =
       "marker" in content
         ? content.marker
-        : (await storeText(args.actor ?? { orgId: row.orgId, userId: TEXT_AGENT }, "memory-file", await textRow(row), "plain" in content ? { ...content, plain: clampContent(content.plain) } : content, { base: args.base })).marker;
+        : (await storeText(args.actor ?? { orgId: row.orgId, userId: row.userId ?? TEXT_AGENT }, "memory-file", await textRow(row), "plain" in content ? { ...content, plain: clampContent(content.plain) } : content, { base: args.base })).marker;
   } catch (err) {
     if (!existing) await prisma.agentMemoryFile.delete({ where: { id: row.id } }).catch(() => {});
     throw err;
@@ -334,6 +334,7 @@ export async function deleteFile(agentSlug: string, owner: FileOwner, name: stri
   const row = await getFileRow(agentSlug, owner, name);
   if (!row) return false;
   await prisma.agentMemoryFile.delete({ where: { id: row.id } });
+  await deleteNamedTexts({ orgId: row.orgId, userId: row.userId ?? TEXT_AGENT }, [row.content]);
   return true;
 }
 

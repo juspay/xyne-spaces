@@ -3807,7 +3807,7 @@ async function processBoundTask(
       const retrieveStartedAt = Date.now();
       const scope = answerScopeFrom(agentConfig);
       const { block, sections } =
-        renderProvidedAnswerContext({ agentConfig, scope, askerName: userName, progressUrl, sessionId }) ??
+        (await renderProvidedAnswerContext({ agentConfig, scope, askerName: userName, progressUrl, sessionId })) ??
         (await buildAnswerContext({
           query: task,
           scope,

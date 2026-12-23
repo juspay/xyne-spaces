@@ -807,8 +807,9 @@ function diffLineComponent(id: string, kind: 'ctx' | 'add' | 'del', text: string
 }
 
 /**
- * Skill-update approval — raised by the `update-skill` tool, DM'd to the
- * skill's owner. Git-style rendering (2026-07-15 redesign): header + stat
+ * Skill-update notice — raised by the `update-skill` tool, DM'd to the
+ * skill's owner. Only an admin approves (Claw's Requests tab); the skill keeps
+ * its current version until then. Git-style rendering (2026-07-15 redesign): header + stat
  * chips, one-line summary, per-hunk cards with green/red line highlighting,
  * an explicit SHRINK WARNING when the proposal deletes far more than it adds
  * (the guard that would have flagged the truncated-tool-args incident), and
@@ -888,10 +889,10 @@ export function buildSkillUpdateApprovalFlow(
     b.addText('diff', context.diffText);
   }
 
-  // The proposal is a stored text: only the approver's device can open and decide it (G4).
+  // The proposal is a stored text: only an admin's device can open and decide it (G4).
   const reviewUrl = `${(context.spacesBaseUrl ?? '').replace(/\/$/, '')}/ai/admin?tab=requests`;
   b.addDivider('d2')
-    .addText('review', `Review and approve it in Claw: [open the request](${reviewUrl})`)
+    .addText('review', `Only an admin can approve this update, in Claw: [open the requests](${reviewUrl}). The skill keeps its current version until then.`)
     .setData({
       actionType: 'skill-update',
       requestId: context.requestId,

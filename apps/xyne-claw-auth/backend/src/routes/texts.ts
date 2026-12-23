@@ -47,15 +47,16 @@ export type TextInput = z.infer<typeof TextInput>;
 
 /**
  * What texts/put gets for a route's TextInput. A box goes as it came. A string is plaintext
- * claw-auth holds: from a service (S2S create) or the mobile app (no device keys yet); a browser
- * seals its own (400 seal-in-browser).
+ * claw-auth holds: from a service (S2S create), or from the mobile app (no device keys yet) for
+ * the one text it edits (`mobile`: a person's own instructions; the data plane takes that reason
+ * for no other kind). A browser seals its own (400 seal-in-browser).
  */
-export function textSource(req: Request, input: TextInput): { source: TextSource; base?: number } {
+export function textSource(req: Request, input: TextInput, mobile = false): { source: TextSource; base?: number } {
   if (typeof input !== "string") return { source: { box: input.box, deviceSignature: input.deviceSignature }, ...(input.base ? { base: input.base } : {}) };
   if (callerService(req)) return { source: { plain: input, reason: "agent-create-api" } };
   if (!getRequesterId(req)) throw unauthorized();
   // The mobile app's word (Spaces relays its x-platform): it has no device keys to seal with.
-  if (req.headers["x-platform"] === "mobile") return { source: { plain: input, reason: "mobile" } };
+  if (mobile && req.headers["x-platform"] === "mobile") return { source: { plain: input, reason: "mobile" } };
   throw new HttpError(400, "Seal this text in the browser", "seal-in-browser");
 }
 

@@ -1529,13 +1529,12 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
         const told = await notifyUser({ userId: row.userId, orgId: row.orgId, text: approvalCardsNote(sent, total) });
         if (!told.ok) log.warn(`[scheduled-jobs/result] Job ${id}: WhatsApp approval note failed: ${told.error}`);
       } else if (sent < total && cardsIn.channelId) {
-        await spacesAppFetch("/chat/postMessage", {
+        await postAgentMessage(bot, {
           channelId: cardsIn.channelId,
-          ...(cardsIn.conversationId ? { conversationId: cardsIn.conversationId } : {}),
+          conversationId: cardsIn.conversationId,
           markdownText: `I couldn't post ${total - sent} of ${total} approval card${total > 1 ? "s" : ""}, so ${total - sent > 1 ? "those actions" : "that action"} won't run.`,
           metadata: { contentFormat: "markdown" },
-          userId: spacesAppUserId,
-        }, bot);
+        });
       }
     }
   } catch (err) {

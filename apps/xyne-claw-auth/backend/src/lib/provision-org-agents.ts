@@ -12,7 +12,8 @@ const DEFAULT_AGENT_SLUGS = ["ask-ai", "xyne-spaces-architect", "call-intelligen
 /**
  * Idempotent: copies `ask-ai`, `xyne-spaces-architect` and `call-intelligence`
  * into `orgId` from the default org's global agents and skills. Safe to call multiple
- * times — skips slugs that already exist, and exits immediately when all are present.
+ * times — skips slugs that already exist with a prompt (one left without, its copy having
+ * failed, is done again), and exits immediately when all are present.
  *
  * Copies: agent row, skills (with content), AgentSkill links, AgentTool links.
  * Does NOT copy: AgentProviderCredentials, spacesAppId/Token, signingSecret,
@@ -20,7 +21,7 @@ const DEFAULT_AGENT_SLUGS = ["ask-ai", "xyne-spaces-architect", "call-intelligen
  */
 export async function provisionDefaultAgents(orgId: string): Promise<void> {
   const existing = await prisma.agent.findMany({
-    where: { orgId, slug: { in: [...DEFAULT_AGENT_SLUGS] } },
+    where: { orgId, slug: { in: [...DEFAULT_AGENT_SLUGS] }, systemPrompt: { not: "" } },
     select: { slug: true },
   });
 

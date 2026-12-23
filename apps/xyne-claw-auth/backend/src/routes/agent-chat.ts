@@ -3570,7 +3570,8 @@ router.get("/:slug/chat/:convId/live", guard(READ_CHAT), async (req: Request<{ s
       .flatMap((r) => withoutFollowUpRecorderInvocations(r.toolInvocations as unknown[]));
 
     // The "running" placeholder row: nothing partial is stored on it (G4), a
-    // mid-run joiner gets the answer from the next live `delta` on.
+    // mid-run joiner gets the answer from the next live `delta` on. Its `partial`
+    // below still goes, empty: clients read it as "a turn is running".
     const runningMsg = visible.find((m) => m.role === "assistant" && m.status === "running");
 
     // The caller's OWN in-flight run, so a reattached tab can Stop it
@@ -3600,6 +3601,8 @@ router.get("/:slug/chat/:convId/live", guard(READ_CHAT), async (req: Request<{ s
         inProgress,
         ...(runSessionId ? { runSessionId } : {}),
         ...(Object.keys(uiFlowsByMsgId).length > 0 ? { uiFlowsByMsgId } : {}),
+        // When the turn started: a tab attaching mid-run times it from here.
+        ...(runningMsg ? { partial: { msgId: runningMsg.id, createdAt: runningMsg.createdAt, content: "" } } : {}),
       })}\n\n`,
     );
   } catch (err) {

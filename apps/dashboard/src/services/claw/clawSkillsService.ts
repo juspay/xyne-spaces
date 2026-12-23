@@ -83,17 +83,12 @@ export async function replaceSkillFiles(
   files: Array<{ relativePath: string; content: string; contentType?: string }>,
   userId: string,
 ): Promise<void> {
-  // A binary file (base64) stays as it is: only text files are stored texts.
+  // Every file is a stored text, sealed here: a binary one as its base64.
   const sealed = await Promise.all(
     files.map(file =>
-      file.contentType === 'application/octet-stream'
-        ? Promise.resolve(file)
-        : withSealedClawTexts(file, {
-            content: [
-              'skill-file',
-              { skillFile: { skillSlug: slug, relativePath: file.relativePath } },
-            ],
-          }),
+      withSealedClawTexts(file, {
+        content: ['skill-file', { skillFile: { skillSlug: slug, relativePath: file.relativePath } }],
+      }),
     ),
   );
   return clawApiRequest<void>(`/skills/${encodeURIComponent(slug)}/files`, {

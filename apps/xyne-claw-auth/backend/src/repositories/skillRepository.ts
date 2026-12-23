@@ -31,6 +31,8 @@ export function normalizeSkillRelativePath(input: string): string {
 export interface SkillFileInput {
   relativePath: string;
   content: TextSource | { marker: string };
+  /** The version a browser's box was made on. */
+  base?: number | undefined;
   contentType?: string | undefined;
 }
 
@@ -122,8 +124,9 @@ export const skillRepository = {
   /**
    * Replace the entire file set for a skill. Each new or changed file is put at the data
    * plane (a file that sends back the marker it holds is kept as it is), then the rows are
-   * swapped atomically and the removed files' texts deleted. The SKILL.md in Skill.content
-   * is unaffected.
+   * swapped atomically and the removed files' texts deleted. A put whose rows were never
+   * written is continued by the next upload (the data plane keeps one text per slot). The
+   * SKILL.md in Skill.content is unaffected.
    */
   replaceFiles: async (actor: TextActor, skill: { id: string; orgId: string }, files: SkillFileInput[]): Promise<void> => {
     const existing = new Map((await prisma.skillFile.findMany({ where: { skillId: skill.id } })).map((f) => [f.relativePath, f]));
@@ -142,7 +145,7 @@ export const skillRepository = {
         rows.push({ skillId: skill.id, relativePath, content: old.content, contentType: f.contentType ?? old.contentType, sizeBytes: old.sizeBytes });
         continue;
       }
-      const put = await storeText(actor, "skill-file", { orgId: skill.orgId, skillId: skill.id, relativePath }, f.content);
+      const put = await storeText(actor, "skill-file", { orgId: skill.orgId, skillId: skill.id, relativePath }, f.content, { base: f.base });
       const sizeBytes = "plain" in f.content ? Buffer.byteLength(f.content.plain, "utf8") : put.facts.chars;
       rows.push({ skillId: skill.id, relativePath, content: put.marker, contentType: f.contentType ?? null, sizeBytes });
     }

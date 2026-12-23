@@ -391,9 +391,14 @@ export async function withDataPlaneRun<T>(sessionId: string, sessionToken: strin
  * in, so each new reference holds the whole text); returns their markers and facts.
  */
 export async function putTexts(run: DataPlaneRun, texts: string[], opts: { reply?: boolean } = {}): Promise<Ref[]> {
-  // A reply item is the run's own text, revealable to claw-auth in a run with no browser key; it can't expand.
-  const body = { items: texts.map((text) => (opts.reply ? { text, reply: true } : { text, expand: true })) };
-  return (await op(run, "/v1/refs/seal", body, RefsReply, { timeoutMs: LONG_CALL_TIMEOUT_MS, learn: (o) => o.items })).items;
+  const out: Ref[] = [];
+  // In batches of the data plane's cap: a tool's end with more texts (args, citations) is still sealed.
+  for (let i = 0; i < texts.length; i += MEASURE_BATCH) {
+    // A reply item is the run's own text, revealable to claw-auth in a run with no browser key; it can't expand.
+    const body = { items: texts.slice(i, i + MEASURE_BATCH).map((text) => (opts.reply ? { text, reply: true } : { text, expand: true })) };
+    out.push(...(await op(run, "/v1/refs/seal", body, RefsReply, { timeoutMs: LONG_CALL_TIMEOUT_MS, learn: (o) => o.items })).items);
+  }
+  return out;
 }
 
 // ── Tool results ────────────────────────────────────────────────────────────

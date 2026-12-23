@@ -15,8 +15,6 @@ import { CONFIG } from "../config.js";
 import { spacesAppFetch, spacesBot } from "../surfaces/spaces/client.js";
 import {
   type SkillDiff,
-  resolveSkillUpdateApprover,
-  authorizeSkillUpdateApproval,
   buildSkillUpdateApprovalFlow,
 } from "xyne-claw-shared";
 import {
@@ -529,9 +527,11 @@ router.put("/:slug/files", guard({ who: ["user"], params: { slug: skillAcl.edit 
       throw new HttpError(413, `${f.relativePath ?? "(file)"} exceeds the ${MAX_FILE_BYTES}-byte per-file limit`);
     }
     totalBytes += bytes;
+    const text = input?.success ? textSource(req, input.data) : undefined;
     sanitized.push({
       relativePath: String(f.relativePath ?? ""),
-      content: input?.success ? textSource(req, input.data).source : { marker: f.content as string },
+      content: text?.source ?? { marker: f.content as string },
+      ...(text?.base ? { base: text.base } : {}),
       ...(f.contentType ? { contentType: String(f.contentType) } : {}),
     });
   }
@@ -555,18 +555,20 @@ router.put("/:slug/files", guard({ who: ["user"], params: { slug: skillAcl.edit 
 }));
 
 
-// ── Skill-update proposal + owner-approval ───────────────────────────────────
-// The `update-skill` tool cannot self-apply: an agent-authored change must be
-// approved by the skill's OWNER (personal) or an admin (global). This mirrors
-// the agent clone-approval flow — a request row + a DM card carrying only the
-// requestId, with the diff/content held server-side.
+// ── Skill-update proposal + admin approval ───────────────────────────────────
+// The `update-skill` tool cannot self-apply: anyone who can read a skill (its
+// owner too) may propose a change, and only an agent admin approves it, in
+// Claw's Requests tab. The skill keeps its current version until then. A
+// request row + a DM card carry only the requestId; the proposal is a stored
+// text version.
 
 /**
- * DM the skill's approver a card showing ONLY the diff. Best-effort; posted with
- * the PROPOSER's agent Spaces credentials (agentSlug), like the clone notifier.
+ * Tell the skill's owner (or promoter) about a proposal, with ONLY its diff counts.
+ * Best-effort; posted with the PROPOSER's agent Spaces credentials (agentSlug),
+ * like the clone notifier.
  */
-async function notifyApproverOfSkillUpdateInSpaces(args: {
-  approverUserId: string;
+async function notifyOwnerOfSkillUpdateInSpaces(args: {
+  ownerUserId: string;
   requestId: string;
   skillSlug: string;
   skillName: string;
@@ -584,9 +586,9 @@ async function notifyApproverOfSkillUpdateInSpaces(args: {
 }): Promise<void> {
   try {
     const { agent } = args;
-    const workspaceId = (await getWorkspaceIdForUser(args.approverUserId, "skill-update-owner-dm")) ?? "";
+    const workspaceId = (await getWorkspaceIdForUser(args.ownerUserId, "skill-update-owner-dm")) ?? "";
     if (!workspaceId) {
-      log.warn(`[skills/propose-update] owner DM skipped for ${args.skillSlug}: no workspaceId for approver ${args.approverUserId}`);
+      log.warn(`[skills/propose-update] owner DM skipped for ${args.skillSlug}: no workspaceId for owner ${args.ownerUserId}`);
       return;
     }
     const bot: BotRef = { clawAgentId: agent.id, workspaceId };
@@ -595,17 +597,17 @@ async function notifyApproverOfSkillUpdateInSpaces(args: {
       log.info(`[skills/propose-update] owner DM skipped for ${args.skillSlug}: agent ${agent.slug} not added to workspace ${workspaceId}`);
       return;
     }
-    // openDm is keyed by Spaces' workspace-scoped user id; approverUserId is
+    // openDm is keyed by Spaces' workspace-scoped user id; ownerUserId is
     // the canonical Claw id — translate or the DM silently never opens.
-    const spacesApproverUserId = await spacesUserIdForClawUser(args.approverUserId, workspaceId).catch(() => args.approverUserId);
+    const spacesOwnerUserId = await spacesUserIdForClawUser(args.ownerUserId, workspaceId).catch(() => args.ownerUserId);
     const dm = (await spacesAppFetch("/channel/openDm", {
-      targetUserId: spacesApproverUserId,
+      targetUserId: spacesOwnerUserId,
       workspaceId,
     }, bot)) as { channelId: string };
 
     const flow = buildSkillUpdateApprovalFlow({
       requestId: args.requestId,
-      approverUserId: args.approverUserId,
+      approverUserId: args.ownerUserId, // the card field an older card's buttons were checked against
       skillSlug: args.skillSlug,
       skillName: args.skillName,
       proposerName: args.proposerName,
@@ -620,7 +622,7 @@ async function notifyApproverOfSkillUpdateInSpaces(args: {
       flow,
       userId: botAuth.botUserId,
     } }, bot);
-    log.info(`[skills/propose-update] sent skill-update DM to approver ${args.approverUserId} for ${args.skillSlug}`);
+    log.info(`[skills/propose-update] sent skill-update DM to owner ${args.ownerUserId} for ${args.skillSlug}`);
   } catch (err) {
     log.warn(`[skills/propose-update] owner DM failed for ${args.skillSlug}:`, errMsg(err));
   }
@@ -648,7 +650,7 @@ function sealedSkillProposal(current: string, body: { proposal?: unknown; base?:
 
 // POST /internal/skills/:slug/propose-update — the update-skill tool proposes a full
 // replacement for the run's user. Validates requester + org, computes the diff,
-// records a skill_update AgentRequest, and DMs the approver the diff. Never applies here.
+// records a skill_update AgentRequest for an admin to approve, and tells the owner. Never applies here.
 // The run's person must be able to read the skill, or it is not found: a proposal's errors
 // (oldText not found, shrink guard, identical content) would otherwise tell them about its content.
 internalRouter.post("/:slug/propose-update", requireAgentRun, guard({ who: ["run"], params: { slug: skillAcl.read } }), asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
@@ -675,16 +677,6 @@ internalRouter.post("/:slug/propose-update", requireAgentRun, guard({ who: ["run
   // A proposal is always the data plane's (texts/propose): the runtime prepares a legacy body first.
   if (proposal === undefined) throw badRequest("proposal (the data plane's version marker) is required: prepare first");
   const { proposedContent, baseContentHash, proposedContentHash, diff } = sealedSkillProposal(skill.content, req.body as { proposal?: unknown; base?: unknown; diff?: unknown });
-
-  // Route the approval: personal → owner, global → admin (notify owner/promoter).
-  const approver = resolveSkillUpdateApprover({
-    scope: skill.scope === "global" ? "global" : "personal",
-    ownerUserId: skill.ownerUserId ?? null,
-    promotedBy: skill.promotedBy ?? null,
-  });
-  if (!approver.ok || !approver.approverUserId) {
-    throw conflict("This skill has no owner or admin to approve an update.");
-  }
 
   // One pending proposal per (skill, proposer) — enforced by the partial
   // unique index `agent_requests_pending_skill_update_uniq`. A re-propose
@@ -730,7 +722,7 @@ internalRouter.post("/:slug/propose-update", requireAgentRun, guard({ who: ["run
   });
 
   // R1: resolve + AUTHORIZE the posting agent from trusted context before
-  // using its Spaces bot identity to DM the approver. The DM is sent AS this
+  // using its Spaces bot identity to DM the owner. The DM is sent AS this
   // agent, so the requester must actually be entitled to act as it: its
   // owner, a contributor (EDITOR/CONTRIBUTOR share), or — for a shared global
   // agent — any member of the same org. getAgentEditAccess org-scopes the
@@ -740,11 +732,15 @@ internalRouter.post("/:slug/propose-update", requireAgentRun, guard({ who: ["run
   // stay authoritative) — it NEVER decrypts or posts with that identity.
   const requester = await userRepository.findById(requesterId);
   const proposerName = requester?.name ?? requester?.email ?? "A user";
-  if (agentSlug) {
+  // An admin approves; the owner (or promoter) is told unless the proposal is their own.
+  const notifyUserId = skill.ownerUserId ?? skill.promotedBy ?? null;
+  if (!notifyUserId || notifyUserId === requesterId) {
+    log.info(`[skills/propose-update] owner DM skipped for ${skill.slug}: no owner other than the proposer`);
+  } else if (agentSlug) {
     const access = await getAgentEditAccess(requesterId, agentSlug, orgId);
     if (canProposerPostAsAgent(access)) {
-      void notifyApproverOfSkillUpdateInSpaces({
-        approverUserId: approver.approverUserId,
+      void notifyOwnerOfSkillUpdateInSpaces({
+        ownerUserId: notifyUserId,
         requestId: request.id,
         skillSlug: skill.slug,
         skillName: skill.name,
@@ -764,17 +760,16 @@ internalRouter.post("/:slug/propose-update", requireAgentRun, guard({ who: ["run
   ok(res, {
     requestId: request.id,
     status: "pending_approval",
-    requiresAdmin: approver.requiresAdmin,
+    requiresAdmin: true,
     // Lets the agent tell the user their earlier stale proposal was replaced.
     ...(supersededCount > 0 ? { supersededPreviousProposal: true } : {}),
   });
 }));
 
 /**
- * Apply-or-reject a skill_update request. Enforced twice (defense in depth):
- * the flow-action card check (caller === approverUserId baked into the card)
- * AND this function re-reading the live skill to confirm the caller is really
- * the owner/admin and that the skill has not drifted since the proposal.
+ * Apply-or-reject a skill_update request: an agent admin of the skill's own org only
+ * (its owner proposes, and the skill keeps its current version until an admin approves).
+ * The data plane refuses a proposal made on a version that is no longer active.
  */
 export async function resolveSkillUpdateRequest(
   requestId: string,
@@ -793,23 +788,8 @@ export async function resolveSkillUpdateRequest(
   const skill = await skillRepository.findById(request.skillId);
   if (!skill) return { ok: false, code: 404, error: "Skill not found" };
 
-  // Re-derive the true approver from the LIVE skill row — never trust the card.
-  const approver = resolveSkillUpdateApprover({
-    scope: skill.scope === "global" ? "global" : "personal",
-    ownerUserId: skill.ownerUserId ?? null,
-    promotedBy: skill.promotedBy ?? null,
-  });
-  if (!approver.ok || !approver.approverUserId) return { ok: false, code: 409, error: "Skill has no valid approver" };
-
-  const authz = authorizeSkillUpdateApproval({
-    approverUserId: approver.approverUserId,
-    requiresAdmin: approver.requiresAdmin,
-    callerUserId,
-    // Agent admin of the skill's own org only.
-    callerIsAdmin: await isAgentAdmin(callerUserId, skill.orgId),
-  });
-  if (!authz.ok) {
-    return { ok: false, code: authz.code, error: authz.reason };
+  if (!(await isAgentAdmin(callerUserId, skill.orgId))) {
+    return { ok: false, code: 403, error: "Only an admin can approve or decline a skill update." };
   }
 
   // Idempotency fast-path (also enforced atomically by the claim below).

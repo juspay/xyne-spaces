@@ -235,74 +235,7 @@ export function formatSkillDiffForCard(diff: SkillDiff, opts?: { maxChars?: numb
   return `${stats}\n${fence}`;
 }
 
-// ── Approver resolution + authorization (pure) ───────────────────────────────
-
-export interface SkillForAuthz {
-  scope: string;
-  ownerUserId: string | null;
-  promotedBy?: string | null;
-}
-
-export interface ApproverResolution {
-  ok: boolean;
-  approverUserId?: string;
-  /** True when the change must be approved by a CLAW_ADMIN (global skills). */
-  requiresAdmin: boolean;
-  reason?: string;
-}
-
-/**
- * Decide who must approve an `update-skill` proposal, and whether admin rights
- * are required.
- *
- *   personal skill → the owner approves (DM goes to the owner).
- *   global skill   → the recorded owner/promoter OR any admin may approve. The
- *                    DM is routed to the owner/promoter as the notify target,
- *                    and the resolve step accepts that owner or a CLAW_ADMIN.
- */
-export function resolveSkillUpdateApprover(skill: SkillForAuthz): ApproverResolution {
-  if (skill.scope === "global") {
-    const notify = skill.ownerUserId ?? skill.promotedBy ?? null;
-    if (!notify) {
-      return { ok: false, requiresAdmin: true, reason: "global skill has no owner/promoter to notify; an admin must edit it directly" };
-    }
-    return { ok: true, approverUserId: notify, requiresAdmin: true };
-  }
-  if (!skill.ownerUserId) {
-    return { ok: false, requiresAdmin: false, reason: "skill has no owner to approve the change" };
-  }
-  return { ok: true, approverUserId: skill.ownerUserId, requiresAdmin: false };
-}
-
-export type SkillApprovalAuthz = { ok: true } | { ok: false; code: 403 | 409; reason: string };
-
-/**
- * Authorize a caller clicking Approve/Decline on a skill-update request.
- * Server-side callers MUST pass the values re-fetched from the DB (the request
- * row + the live skill), never values echoed from the flow card.
- */
-export function authorizeSkillUpdateApproval(params: {
-  /** approverUserId stored on the change request (source of truth). */
-  approverUserId: string;
-  /** True when the request targets a global skill (admin-gated). */
-  requiresAdmin: boolean;
-  callerUserId: string;
-  callerIsAdmin: boolean;
-}): SkillApprovalAuthz {
-  if (params.requiresAdmin) {
-    // Global skills are org-wide, so an admin may always approve. We also allow
-    // the skill's own owner/promoter (the resolved approverUserId) to approve
-    // their own change — otherwise the update DM is routed to the owner but the
-    // owner can never act on it, deadlocking the proposal.
-    if (!params.callerIsAdmin && params.callerUserId !== params.approverUserId) {
-      return { ok: false, code: 403, reason: "global skill changes can only be approved by the skill owner or an admin" };
-    }
-  } else if (params.callerUserId !== params.approverUserId && !params.callerIsAdmin) {
-    return { ok: false, code: 403, reason: "only the skill owner (or an admin) can approve this change" };
-  }
-  // Drift is the data plane's check: activating a proposal made on an older version is refused there.
-  return { ok: true };
-}
+// ── Authorization (pure) ─────────────────────────────────────────────────────
 
 export type SkillFileUpdateAuthz = { ok: true } | { ok: false; code: 403; reason: string };
 
@@ -310,16 +243,12 @@ export type SkillFileUpdateAuthz = { ok: true } | { ok: false; code: 403; reason
  * Authorize a DIRECT file upload/replace on a skill — the dashboard "Edit"
  * upload that hits `PUT /:slug/files`.
  *
- * Trust model mirrors {@link authorizeSkillUpdateApproval}:
+ * Trust model:
  *   • a CLAW_ADMIN may edit any skill's files;
  *   • the skill's recorded owner may edit their OWN skill's files, whether the
  *     skill is `personal` OR `global`.
  *
- * A global skill's owner can already self-approve an `update-skill` proposal
- * (see authorizeSkillUpdateApproval), so gating the equivalent direct edit on
- * `scope === "personal"` locked owners out of their own global skill for no
- * added safety. A skill with no `ownerUserId` has no owner, so only an admin
- * qualifies.
+ * A skill with no `ownerUserId` has no owner, so only an admin qualifies.
  */
 export function authorizeSkillFileUpdate(params: {
   ownerUserId: string | null;

@@ -1188,10 +1188,11 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
             // Emit a "running" placeholder so the parent's UI shows a pending
             // child row (with a spinner) underneath the subagent block. The
             // same toolCallId later gets replaced by the completed row.
+            // No args on the placeholder: the stored row's args are the sealed ones at the end (G4).
             if (progressCtx) {
               const pendingInv: ToolInvocation = {
                 toolName: event.toolName,
-                args: event.args,
+                args: {},
                 result: "",
                 isError: false,
                 startedAt: new Date().toISOString(),

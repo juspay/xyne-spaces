@@ -6,6 +6,7 @@ import { asyncHandler, ok, badRequest, unauthorized } from "../lib/http.js";
 import { createLogger } from "../logger.js";
 import { CONFIG } from "../config.js";
 import { TextInput, textSource } from "./texts.js";
+import { deleteNamedTexts } from "../lib/data-plane.js";
 import { clawUserTokenFromRequest, rememberRunClawUserToken } from "../lib/spaces-request-auth.js";
 import {
   agentRunRepository,
@@ -98,10 +99,13 @@ router.put("/config", guard({ who: ["user"], check: member }), asyncHandler(asyn
     const enabled = typeof body.instructionsEnabled === "boolean" ? body.instructionsEnabled : true;
     const text = input?.data;
     if (text === undefined || text === "") {
-      // null or "" clears the text.
-      await userAgentInstructionRepository.upsert(userId, orgId, DAILY_BRIEF_SLUG, { enabled, ...(body.instructions !== undefined ? { instructions: "" } : {}) });
+      // null or "" clears the text, and deletes the stored one.
+      const clear = body.instructions !== undefined;
+      const before = clear ? await userAgentInstructionRepository.findByUserAndAgent(userId, orgId, DAILY_BRIEF_SLUG) : null;
+      await userAgentInstructionRepository.upsert(userId, orgId, DAILY_BRIEF_SLUG, { enabled, ...(clear ? { instructions: "" } : {}) });
+      await deleteNamedTexts({ orgId, userId }, [before?.instructions]);
     } else {
-      const { source, base } = textSource(req, typeof text === "string" ? text.slice(0, MAX_INSTRUCTIONS) : text);
+      const { source, base } = textSource(req, typeof text === "string" ? text.slice(0, MAX_INSTRUCTIONS) : text, true);
       await userAgentInstructionRepository.putInstructions({ orgId, userId }, DAILY_BRIEF_SLUG, source, base, enabled);
     }
   }

@@ -818,7 +818,7 @@ export async function executeSpacesCall(input: { actor: ConnectionActor; dispatc
 const SpacesBotReply = z.object({
   status: z.number().int(),
   facts: z.record(z.string(), z.unknown()).optional(),
-  error: z.object({ code: z.string(), flowSchemaRejected: z.boolean().optional() }).optional(),
+  error: z.object({ code: z.string(), flowSchemaRejected: z.boolean().optional(), botNotInChannel: z.boolean().optional() }).optional(),
 });
 export type SpacesBotReply = z.infer<typeof SpacesBotReply>;
 /** The plane's whole op has a 70 s deadline (manifest and one retry included). */
@@ -1185,10 +1185,13 @@ export interface TextActor {
   userId: string;
 }
 
-function textScope(actor: TextActor, ops: Array<"encrypt" | "decrypt">): Record<string, string> {
+function textToken(actor: TextActor, ops: Array<"encrypt" | "decrypt">): string {
   if (!CONFIG.clawEncryptionUrl) throw new DataPlaneError(503, "CLAW_ENCRYPTION_URL not configured");
-  const token = mintEncryptionScopeToken({ sessionId: `text-${randomUUID()}`, orgId: actor.orgId, userId: actor.userId, ops, ttlSeconds: MCP_SCOPE_TOKEN_TTL_SECONDS });
-  return { [ENCRYPTION_SCOPE_TOKEN_HEADER]: token };
+  return mintEncryptionScopeToken({ sessionId: `text-${randomUUID()}`, orgId: actor.orgId, userId: actor.userId, ops, ttlSeconds: MCP_SCOPE_TOKEN_TTL_SECONDS });
+}
+
+function textScope(actor: TextActor, ops: Array<"encrypt" | "decrypt">): Record<string, string> {
+  return { [ENCRYPTION_SCOPE_TOKEN_HEADER]: textToken(actor, ops) };
 }
 
 /** Why server code holds a text in plaintext (the data plane's SERVER_REASONS). */
@@ -1271,7 +1274,7 @@ export async function rejectText(actor: TextActor, input: { id: string; version:
 /** A text (`t_…` or `t_…@n`) copied, opened and sealed again at the data plane, as the first text of `to`'s slot. */
 export async function copyText(
   actor: TextActor,
-  input: { from: string; to: TextTarget } & ({ deviceSignature: string } | { reason: "clone" | "fork" | "provision" | "adopt-draft" }),
+  input: { from: string; to: TextTarget } & ({ deviceSignature: string } | { reason: "clone" | "fork" | "provision" | "adopt-draft"; fromToken?: string }),
 ): Promise<PutTextResult> {
   return call("/v1/texts/copy", input, PutTextResult, textScope(actor, ["encrypt", "decrypt"]));
 }
@@ -1280,6 +1283,11 @@ export async function copyText(
 export async function deleteTexts(actor: TextActor, ids: string[]): Promise<number> {
   if (!ids.length) return 0;
   return (await call("/v1/texts/delete", { ids }, z.object({ deleted: z.number() }), textScope(actor, ["encrypt"]))).deleted;
+}
+
+/** The texts cleared or deleted columns named go with them (a slot keeps one text: a save after a clear would continue it). */
+export async function deleteNamedTexts(actor: TextActor, columns: unknown[]): Promise<void> {
+  await deleteTexts(actor, columns.flatMap((c) => parseTextMarker(c)?.id ?? []));
 }
 
 export type TextImportItem = { target: TextTarget; versions: Array<{ version: number; text: string; createdAt?: string | undefined }>; active: number };
@@ -1364,24 +1372,27 @@ async function loadAgentPrompt(row: TextRows["agent-prompt"], noteVersion: numbe
   });
   if (!agent) return { ref: undefined };
   const prompt = legacyOf(agent.systemPrompt);
-  if ("ref" in prompt) return noteVersion === undefined ? prompt : { ref: parseTextMarker(agent.promptVersions.find((v) => v.version === noteVersion)?.note) };
   const versions = agent.promptVersions.filter((v) => v.systemPrompt && !isTextMarker(v.systemPrompt));
-  const head = versions.find((v) => v.version === agent.activePromptVersion && v.systemPrompt === prompt.text);
+  // A marker, or an empty prompt with no plain version left: nothing to import.
+  if ("ref" in prompt && (prompt.ref || !versions.length)) return noteVersion === undefined ? prompt : { ref: parseTextMarker(agent.promptVersions.find((v) => v.version === noteVersion)?.note) };
+  // Undefined: the prompt is empty but its history is still plain; the history alone is imported.
+  const text = "ref" in prompt ? undefined : prompt.text;
+  const head = versions.find((v) => v.version === agent.activePromptVersion && v.systemPrompt === text);
   // A prompt no version row holds becomes the next version.
-  const active = head?.version ?? Math.max(0, ...agent.promptVersions.map((v) => v.version)) + 1;
+  const active = text === undefined ? versions[versions.length - 1]!.version : (head?.version ?? Math.max(0, ...agent.promptVersions.map((v) => v.version)) + 1);
   const noted = versions.filter((v) => v.note && !isTextMarker(v.note));
   const items: LegacyItem[] = [
-    { target: textTarget("agent-prompt", row), versions: [...versions.map((v) => ({ version: v.version, text: v.systemPrompt, createdAt: v.createdAt })), ...(head ? [] : [{ version: active, text: prompt.text }])], active },
+    { target: textTarget("agent-prompt", row), versions: [...versions.map((v) => ({ version: v.version, text: v.systemPrompt, createdAt: v.createdAt })), ...(head || text === undefined ? [] : [{ version: active, text }])], active },
     ...noted.map((v) => ({ target: textTarget("prompt-note", { ...row, version: v.version }), versions: [{ version: 1, text: v.note!, createdAt: v.createdAt }], active: 1 })),
   ];
   const noteAt = noted.findIndex((v) => v.version === noteVersion);
   return {
     items,
-    want: noteVersion === undefined ? 0 : noteAt < 0 ? undefined : noteAt + 1,
+    want: noteVersion === undefined ? (text === undefined ? undefined : 0) : noteAt < 0 ? undefined : noteAt + 1,
     store: async (tx, [promptId, ...noteIds]) => {
-      const data = { systemPrompt: textMarker(promptId!), activePromptVersion: active, ...(head ? { activePromptVersionId: head.id } : {}) };
-      cas(await tx.agent.updateMany({ where: { id: row.agentId, systemPrompt: prompt.text }, data }));
-      if (!head) {
+      const data = text === undefined ? {} : { systemPrompt: textMarker(promptId!), activePromptVersion: active, ...(head ? { activePromptVersionId: head.id } : {}) };
+      cas(await tx.agent.updateMany({ where: { id: row.agentId, systemPrompt: text ?? "" }, data }));
+      if (!head && text !== undefined) {
         const created = await tx.agentPromptVersion.create({ data: { agentId: row.agentId, version: active, systemPrompt: textMarker(promptId!, active) } });
         await tx.agent.update({ where: { id: row.agentId }, data: { activePromptVersionId: created.id } });
       }
@@ -1407,8 +1418,13 @@ const LOOP_FIELDS = { "loop-instruction": "instruction", "loop-judge": "judgeQue
 async function loadLoop(kind: LoopKind, row: { orgId: string; commandId: string }): Promise<Loaded> {
   const def = await prisma.loopCommandDefinition.findFirst({ where: { id: row.commandId, orgId: row.orgId }, select: { instruction: true, judgeQuestion: true, version: true } });
   if (!def) return { ref: undefined };
-  if (!plainText(def.instruction) && !plainText(def.judgeQuestion)) return { ref: parseTextMarker(def[LOOP_FIELDS[kind]]) };
+  const ref = { ref: parseTextMarker(def[LOOP_FIELDS[kind]]) };
+  const plainNow = plainText(def.instruction) || plainText(def.judgeQuestion);
+  // Markers: imported already.
+  if (!plainNow && (isTextMarker(def.instruction) || isTextMarker(def.judgeQuestion))) return ref;
   const snaps = await prisma.loopCommandVersion.findMany({ where: { commandId: row.commandId }, orderBy: { version: "asc" }, select: { id: true, version: true, snapshot: true, createdAt: true } });
+  // Empty texts whose history is still plain: the history alone is imported.
+  if (!plainNow && !snaps.some((s) => Object.values(LOOP_FIELDS).some((key) => plainText(loopObject(s.snapshot)[key])))) return ref;
   const items: Array<LegacyItem & { field: LoopKind }> = [];
   for (const field of ["loop-instruction", "loop-judge"] as const) {
     const key = LOOP_FIELDS[field];
@@ -1515,9 +1531,12 @@ export async function storeText<K extends TextKind>(
 /**
  * Copy `kind`'s text of `from` into `to`'s slot at the data plane (a legacy source is imported
  * first) and return the copy's put, for `to`'s column; undefined when the source has none.
+ * A source in another org (a new org's default agent or skill, from the default org) is opened
+ * with that org's own token: the data plane takes it only from its template org's global texts.
  */
 export async function copyStoredText<K extends TextKind>(kind: K, from: TextRows[K], to: TextRows[K], reason: "clone" | "fork" | "provision" | "adopt-draft", actor?: TextActor): Promise<PutTextResult | undefined> {
   const ref = await ensureText(kind, from);
   if (!ref) return undefined;
-  return copyText(actor ?? { orgId: to.orgId, userId: TEXT_AGENT }, { from: ref.id, to: textTarget(kind, to), reason });
+  const fromToken = from.orgId === to.orgId ? {} : { fromToken: textToken({ orgId: from.orgId, userId: TEXT_AGENT }, ["decrypt"]) };
+  return copyText(actor ?? { orgId: to.orgId, userId: TEXT_AGENT }, { from: ref.id, to: textTarget(kind, to), reason, ...fromToken });
 }

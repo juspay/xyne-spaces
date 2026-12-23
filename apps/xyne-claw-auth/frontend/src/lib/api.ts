@@ -4245,9 +4245,9 @@ export async function replaceSkillFiles(
   slug: string,
   files: Array<{ relativePath: string; content: string; contentType?: string }>,
 ): Promise<SkillFileMeta[]> {
-  // A binary file (base64) stays as it is: only text files are stored texts.
+  // Every file is a stored text, sealed here: a binary one as its base64.
   const sealed = await Promise.all(
-    files.map((f) => (f.contentType === "application/octet-stream" ? f : withSealed(f, { content: ["skill-file", { skillFile: { skillSlug: slug, relativePath: f.relativePath } }] }))),
+    files.map((f) => withSealed(f, { content: ["skill-file", { skillFile: { skillSlug: slug, relativePath: f.relativePath } }] })),
   );
   const data = await request<{ success: boolean; data: SkillFileMeta[] }>(
     `${AUTH_API_URL}/api/v1/skills/${encodeURIComponent(slug)}/files`,

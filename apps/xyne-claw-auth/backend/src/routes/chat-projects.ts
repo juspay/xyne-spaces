@@ -30,7 +30,7 @@ import { guard } from "../acl/guard.js";
 import { isPersonInOrg, principalOf } from "../acl/principal.js";
 import * as chatProject from "../acl/policies/chat-project.js";
 import { errorMiddleware, refusalStatus } from "../lib/http.js";
-import { storeText } from "../lib/data-plane.js";
+import { deleteNamedTexts, storeText } from "../lib/data-plane.js";
 import { TextInput, textSource } from "./texts.js";
 
 import { createLogger } from "../logger.js";
@@ -632,6 +632,7 @@ chatProjectsRouter.patch(
         res.status(404).json({ success: false, error: "Project not found" });
         return;
       }
+      if (instructions === "") await deleteNamedTexts({ orgId: caller.orgId, userId: caller.primaryUserId }, [owned.instructions]);
 
       res.json({ success: true, data: updated });
     } catch (err) {

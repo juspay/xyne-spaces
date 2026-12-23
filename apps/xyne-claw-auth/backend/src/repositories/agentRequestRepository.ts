@@ -103,8 +103,8 @@ export const agentRequestRepository = {
 
   // ── Skill-update requests ─────────────────────────────
   // A "skill_update" request is raised by the update-skill tool. It is reviewed
-  // by the skill's OWNER (or, for global skills, an admin) via a DM card that
-  // shows only the diff. Mirrors the clone-request lifecycle (dedupe → create →
+  // by an admin in Claw's Requests tab; the skill's owner is told by a DM card.
+  // Mirrors the clone-request lifecycle (dedupe → create →
   // atomic claim → resolve) but persists the proposed content + base hash so the
   // approver applies exactly what was reviewed, and only if the skill has not
   // drifted since.

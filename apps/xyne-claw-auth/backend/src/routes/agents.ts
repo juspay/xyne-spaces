@@ -66,6 +66,7 @@ import { validateKbGrants } from "../lib/spaces-kb.js";
 import { ORG_SCOPED_SLUGS } from "../lib/org-scoped-slugs.js";
 import { getAdminOrgScope, getOrgNameMap, withOrgLabel } from "../lib/admin-org-scope.js";
 import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict, HttpError, usageHeaders } from "../lib/http.js";
+import { withRetry } from "../retry.js";
 import { agentRunDetail, agentRunHealth, closeLostRuns } from "../lib/agent-run-health.js";
 import { guard, type Check } from "../acl/guard.js";
 import { currentPrincipal, isPersonInOrg, isSelf, principalOf } from "../acl/principal.js";
@@ -1109,14 +1110,15 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     if (promptInput?.success && promptInput.data !== existing.systemPrompt) {
       const actor = { orgId: existing.orgId, userId: requesterId ?? TEXT_AGENT };
       const { source, base } = textSource(req, promptInput.data);
+      // The note's source is checked before the put: a refused note leaves the prompt as it was.
+      const noteInput = promptNote === undefined || promptNote === "" ? undefined : TextInput.safeParse(promptNote);
+      const noteSource = noteInput?.success ? textSource(req, noteInput.data).source : undefined;
       const put = await storeText(actor, "agent-prompt", { orgId: existing.orgId, agentId: existing.id }, source, { base });
       promptChanged = put.changed;
       if (put.changed) {
-        const noteInput = promptNote === undefined || promptNote === "" ? undefined : TextInput.safeParse(promptNote);
-        const note = noteInput?.success
-          ? (await storeText(actor, "prompt-note", { orgId: existing.orgId, agentId: existing.id, version: put.version }, textSource(req, noteInput.data).source)).marker
-          : null;
-        await agentRepository.createAndActivatePromptVersion({ agentId: existing.id, put, note, createdByUserId: requesterId ?? null });
+        const note = noteSource ? (await storeText(actor, "prompt-note", { orgId: existing.orgId, agentId: existing.id, version: put.version }, noteSource)).marker : null;
+        // The version is already active at the data plane: its row is written again on a lost connection.
+        await withRetry(() => agentRepository.createAndActivatePromptVersion({ agentId: existing.id, put, note, createdByUserId: requesterId ?? null }), "prompt version row");
       }
     }
 
@@ -1225,11 +1227,12 @@ router.post(
     if (typeof deviceSignature !== "string" || !deviceSignature) throw badRequest("deviceSignature is required", "device-signature-required");
     const text = await ensureText("agent-prompt", { orgId: agent.orgId, agentId: agent.id });
     if (!text) throw notFound("This agent has no prompt");
-    await activateText({ orgId: agent.orgId, userId: getRequesterId(req)! }, { id: text.id, version, deviceSignature });
-    const activated = await agentRepository.activatePromptVersion(agent.id, version);
-    if (!activated) {
+    // Checked before the data plane activates it: a version with no row changes nothing.
+    if (!(await agentRepository.listPromptVersions(agent.id)).some((v) => v.version === version)) {
       throw notFound(`Version ${version} not found for this agent`);
     }
+    await activateText({ orgId: agent.orgId, userId: getRequesterId(req)! }, { id: text.id, version, deviceSignature });
+    await withRetry(() => agentRepository.activatePromptVersion(agent.id, version), "prompt version pointer");
     const updated = await agentRepository.findBySlugWithRelations(req.params.slug, getOrgId(req));
     ok(res, sanitizeAgent(updated as unknown as Record<string, unknown>));
   }),

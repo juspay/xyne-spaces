@@ -151,14 +151,16 @@ async function planeBotCall(route: BotRoute, input: BotInput, bot: BotRef, marke
   try {
     reply = await send(false);
   } catch (err) {
-    // Stale, or no longer opening (a lane key rotated): fetch the manifest again, once.
-    const refetch = err instanceof DataPlaneError && ((err.status === 409 && err.reason === "stale-manifest") || err.reason === "manifest-unavailable");
+    // Stale, no longer opening (a lane key rotated) or cached before this route had a rule: fetch the manifest again, once.
+    const refetch = err instanceof DataPlaneError && ((err.status === 409 && err.reason === "stale-manifest") || err.reason === "manifest-unavailable" || err.reason === "manifest-has-no-rule");
     if (!refetch) throw err;
     reply = await send(true);
   }
   if (reply.status >= 200 && reply.status < 300) return (reply.facts ?? {}) as BotFacts;
   // Only Spaces' code comes back, never its message (it can echo input).
   if (reply.error?.flowSchemaRejected) throw new SpacesApiError(reply.status, `Spaces app API ${reply.status}: Invalid flowJSON`);
+  // The wording bot-send.ts reads to ask the person to add the bot.
+  if (reply.error?.botNotInChannel) throw new SpacesApiError(reply.status, `Spaces app API ${reply.status}: ${reply.status === 404 ? "Channel not found" : "Bot does not have channel access"}`);
   throw new SpacesApiError(reply.status, `Spaces app API ${reply.status}: ${reply.error?.code ?? "unknown"}`);
 }
 

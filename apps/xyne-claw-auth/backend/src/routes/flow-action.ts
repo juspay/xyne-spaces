@@ -2121,10 +2121,10 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
     }
 
     // ── Skill update approval ─────────────────────────────────────
-    // The skill's owner (or an admin) approves/declines a proposed update from
-    // the DM card. Authorized twice: (1) fail-closed callerUserId === the
-    // approverUserId baked into the card, and (2) resolveSkillUpdateRequest
-    // re-reads the LIVE skill to confirm owner/admin + base-hash (no drift).
+    // An older card's Approve/Decline buttons (a card now links to Claw's Requests
+    // tab). Authorized twice: (1) fail-closed callerUserId === the approverUserId
+    // baked into the card, and (2) resolveSkillUpdateRequest, which takes only an
+    // admin and, with no device signature, sends them to Claw on the web.
     if (actionType === "skill-update") {
       const requestId = data["requestId"] as string | undefined;
       const approverUserId = data["approverUserId"] as string | undefined;

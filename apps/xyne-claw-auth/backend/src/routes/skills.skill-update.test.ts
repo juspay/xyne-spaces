@@ -97,11 +97,16 @@ beforeEach(async () => {
 });
 
 describe("resolveSkillUpdateRequest", () => {
-  it("owner approve activates the reviewed version on the approver's device and keeps the active marker", async () => {
-    const r = await resolveSkillUpdateRequest("req1", OWNER, "approve", "sig");
+  // Only an agent admin decides a skill update.
+  beforeEach(() => {
+    state.isAdmin = true;
+  });
+
+  it("an admin's approve activates the reviewed version on their device and keeps the active marker", async () => {
+    const r = await resolveSkillUpdateRequest("req1", OTHER, "approve", "sig");
     expect(r).toMatchObject({ ok: true, status: "approved" });
-    expect(state.claimCalls[0]).toMatchObject({ id: "req1", status: "approved", reviewerId: OWNER });
-    expect(state.activateText).toHaveBeenCalledWith({ orgId: "org1", userId: OWNER }, { id: "t_0123456789abcdef01234567", version: 9, base: 8, deviceSignature: "sig" });
+    expect(state.claimCalls[0]).toMatchObject({ id: "req1", status: "approved", reviewerId: OTHER });
+    expect(state.activateText).toHaveBeenCalledWith({ orgId: "org1", userId: OTHER }, { id: "t_0123456789abcdef01234567", version: 9, base: 8, deviceSignature: "sig" });
     expect(state.updateCalls[0].data.content).toBe("⟦text:t_0123456789abcdef01234567⟧");
     expect(state.revertCalls).toHaveLength(0);
   });
@@ -112,22 +117,16 @@ describe("resolveSkillUpdateRequest", () => {
     expect(state.claimCalls).toHaveLength(0);
   });
 
-  it("non-owner, non-admin approve is rejected 403 and never writes", async () => {
-    const r = await resolveSkillUpdateRequest("req1", OTHER, "approve", "sig");
-    expect(r).toMatchObject({ ok: false, code: 403 });
+  it("the skill's owner, not an admin, can neither approve nor decline: the skill keeps its version", async () => {
+    state.isAdmin = false;
+    for (const decision of ["approve", "reject"] as const) {
+      expect(await resolveSkillUpdateRequest("req1", OWNER, decision, "sig")).toMatchObject({ ok: false, code: 403 });
+    }
     expect(state.updateCalls).toHaveLength(0);
     expect(state.claimCalls).toHaveLength(0);
   });
 
-  it("admin can approve on the owner's behalf", async () => {
-    state.isAdmin = true;
-    const r = await resolveSkillUpdateRequest("req1", OTHER, "approve", "sig");
-    expect(r).toMatchObject({ ok: true, status: "approved" });
-    expect(state.updateCalls).toHaveLength(1);
-  });
-
   it("an admin of another org cannot approve", async () => {
-    state.isAdmin = true;
     state.skill = makeSkill({ orgId: "org2" });
     const r = await resolveSkillUpdateRequest("req1", OTHER, "approve", "sig");
     expect(r).toMatchObject({ ok: false, code: 403 });
@@ -135,6 +134,7 @@ describe("resolveSkillUpdateRequest", () => {
   });
 
   it("global skill requires an admin approver", async () => {
+    state.isAdmin = false;
     state.skill = makeSkill({ scope: "global", ownerUserId: OWNER });
     const nonAdmin = await resolveSkillUpdateRequest("req1", OWNER, "approve", "sig");
     expect(nonAdmin).toMatchObject({ ok: false, code: 403 });
