@@ -3,6 +3,7 @@ import { isCiphertextValue } from '@xyne/shared';
 import { createDefaultConfig } from '@xyne/vespa-ts';
 import {
   buildDocument,
+  parseCallers,
   serveOrchestrator,
   type BuildDeps,
   type BuildItem,
@@ -201,7 +202,9 @@ export function startOrchestratorServer(): Server {
     logger.error(message, { error });
   }
 
-  server = serveOrchestrator({ port, token: config.vespa.orchestratorToken, index, get, search, logError });
+  const callers = config.vespa.orchestratorCallers ? parseCallers(config.vespa.orchestratorCallers) : undefined;
+  const token = config.vespa.orchestratorToken || undefined;
+  server = serveOrchestrator({ port, ...(token ? { token } : {}), ...(callers ? { callers } : {}), index, get, search, logError });
   logger.info(`[ORCHESTRATOR] Building and writing documents (/index), serving /get and /search on port ${port}`);
   return server;
 }

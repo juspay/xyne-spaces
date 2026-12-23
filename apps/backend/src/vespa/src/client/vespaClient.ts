@@ -6,6 +6,8 @@ import { cleanDocumentFields } from '../../../utils/vespaTextValidation';
 import type { InsertDocument, VespaSchema } from '../types';
 import { config as appConfig } from '@/config/env';
 import { gatewayTwinsToDek, sealForVespaGateway } from '@/services/encryption/transformForRecipient';
+import { orchestratorSigner } from '@/services/indexing/orchestratorSigner';
+import { SIGNATURE_HEADER } from '@xyne/orchestrator';
 import { isCanvasChunk } from '@xyne/crypto/canvasBlob';
 import { currentWorkspaceId } from '@/database/tenant/context';
 
@@ -321,6 +323,12 @@ class VespaClient {
     const token = this.tokenFor(url);
     if (token) {
       options = { ...options, headers: { ...(options.headers as Record<string, string>), Authorization: `Bearer ${token}` } };
+    }
+    // A request to the orchestrator is signed as this process, anew on each attempt.
+    const signer = this.isSearchServiceUrl(url) ? orchestratorSigner() : null;
+    if (signer && typeof options.body === 'string') {
+      const signature = signer.sign(options.method ?? 'GET', new URL(url).pathname, options.body);
+      options = { ...options, headers: { ...(options.headers as Record<string, string>), [SIGNATURE_HEADER]: signature } };
     }
     // Opt-in per-attempt timeout (used by `insert`): a fresh abort signal each attempt
     // so retries get the full budget. Callers that pass no timeoutMs are untouched.
