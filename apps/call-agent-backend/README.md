@@ -1,6 +1,6 @@
 # call-agent-backend
 
-Transcribes calls as a LiveKit agent worker. It decides what happens in a call and asks the other
+Transcribes calls as a LiveKit agent worker, and Google Meet meetings the Meet bot is in. It decides what happens in a call and asks the other
 services for the output. It holds no call key and sees no audio or text, only what those services
 encrypted.
 
@@ -24,6 +24,10 @@ LiveKit ── encrypted audio ──► call-agent-backend ── encrypted cap
   keep each other's lines: a write that loses the race reloads and merges.
 - **Audio.** A WebSocket to the media service for each participant, from when they are heard until
   they fall silent (mute). New frames go out every 200 ms.
+- **Google Meet.** No LiveKit there: the gateway hears the meeting for the Meet bot and connects here,
+  `GET /meetings/:callId/audio`, with `MEET_RELAY_TOKEN`. It sends the call's session, the audio encrypted
+  with the call key, and who Meet shows speaking. A voice is named after whoever was shown for most of
+  what it has said (`voices.go`). The rest is the same as for any call, without captions.
 - **When something fails.** Frames stay here (about two minutes of a speaker) until the media service
   has answered for them; after a lost connection the next one, to any pod, gets them again. Requests
   to the other services are retried; an utterance is given up after its retries.
@@ -42,8 +46,9 @@ LiveKit ── encrypted audio ──► call-agent-backend ── encrypted cap
 | `ENCRYPTION_SERVICE_URL` | required | only the routes a grant opens are called |
 | `TRANSCRIPTION_BUCKET_NAME` | required | written with the pod's Google identity |
 | `STORAGE_EMULATOR_HOST` | none | local only |
-| `MAX_CALLS` | `200` | calls per pod; beyond it the pod reports itself full |
-| `SECRETS_KMS_KEY_NAME` | none | on the cluster: the KMS key of the secrets (the API keys and the token above), each a file of ciphertext in `/etc/secrets/kms` |
+| `MEET_RELAY_TOKEN` | none | what the gateway connects with (its `TRANSIT_PROXY_EGRESS_MEET_AGENT_TOKEN`); without it no Google Meet is taken |
+| `MAX_CALLS` | `200` | calls per pod, and as many Google Meets; beyond it the pod reports itself full |
+| `SECRETS_KMS_KEY_NAME` | none | on the cluster: the KMS key of the secrets (the API keys and the tokens above), each a file of ciphertext in `/etc/secrets/kms` |
 | `PORT` | `8080` | `/health`: 200 only while registered with LiveKit |
 
 Network out: LiveKit (only `/agent` and `/rtc`, through `HTTPS_PROXY` where one is set; its media over
@@ -58,7 +63,8 @@ docker build -f apps/call-agent-backend/Dockerfile .   # from the repo root
 
 - `main.go`, `worker.go`, `secrets.go`: what any agent needs. The settings, `/health`, and the
   LiveKit worker, which registers, accepts calls and hands each to the agent.
-- `transcriber/`: xyne-transcriber, all of it.
+- `transcriber/`: xyne-transcriber, all of it. `call.go` is what every call needs; `livekit.go` and
+  `meet.go` are where its audio comes from.
 
 Another agent is another package beside `transcriber/` with a `Run` like its own, given to the worker
 in `main.go`. Run it as its own deployment, so that neither can take the other down and each holds

@@ -74,6 +74,8 @@ func main() {
 		}
 		rw.Write([]byte("ok"))
 	})
+	meetings := agent.Meetings(ctx, os.Getenv("MEET_RELAY_TOKEN"), w.cfg.maxCalls)
+	http.Handle("GET /meetings/{callId}/audio", meetings)
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
@@ -82,6 +84,7 @@ func main() {
 
 	slog.Info("call_agent_starting", "agent_name", w.cfg.agentName, "max_calls", w.cfg.maxCalls)
 	w.run(ctx)
+	meetings.Wait()
 }
 
 func need(name string) string {

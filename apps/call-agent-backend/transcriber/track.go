@@ -1,14 +1,11 @@
 package transcriber
 
 import (
-	"bytes"
 	"context"
 	"log/slog"
 	"slices"
 	"sync"
 	"time"
-
-	"github.com/pion/webrtc/v4"
 )
 
 const (
@@ -33,12 +30,13 @@ const (
 	maxAhead = 10 * time.Second
 )
 
-// track is one participant's microphone: its encrypted frames that may still hold speech. They
+// track is one voice of the call (a participant's microphone): its encrypted frames that may still hold speech. They
 // stay here until the media service has answered for them, so a lost stream loses nothing.
 type track struct {
 	call    *call
-	speaker func() speakerRef
-	names   func() []string // who is in the call
+	id      string
+	speaker func(since time.Time) speakerRef // who was heard here from `since` until now
+	pace    pace                             // only hear uses it
 
 	mu     sync.Mutex
 	frames []frame // in sequence order
@@ -49,26 +47,20 @@ type track struct {
 	sent   uint16 // sequence number of the last frame it was sent
 }
 
-// read collects the track's packets until the track is gone.
-func (t *track) read(remote *webrtc.TrackRemote) {
-	pace := pace{last: frame{arrived: time.Now()}}
-	for {
-		pkt, _, err := remote.ReadRTP()
-		if err != nil {
-			return
-		}
-		// The server fills a mute with frames of its own, which end with the room's trailer.
-		injected := len(t.call.sif) > 0 && bytes.HasSuffix(pkt.Payload, t.call.sif)
-		if len(pkt.Payload) == 0 || injected || !t.call.enabled.Load() {
-			continue
-		}
-		f := frame{Seq: pkt.SequenceNumber, TS: pkt.Timestamp, Payload: pkt.Payload, arrived: time.Now()}
-		if pace.allows(f) {
-			t.add(f)
-		} else if !pace.warned {
-			pace.warned = true
-			slog.Warn("audio_faster_than_time", "call_id", t.call.id, "speaker", t.speaker().Identity)
-		}
+func newTrack(c *call, id string, speaker func(since time.Time) speakerRef) *track {
+	return &track{call: c, id: id, speaker: speaker, quiet: true, pace: pace{last: frame{arrived: time.Now()}}}
+}
+
+// hear takes the track's next packet; one caller at a time.
+func (t *track) hear(f frame) {
+	if !t.call.enabled.Load() {
+		return
+	}
+	if t.pace.allows(f) {
+		t.add(f)
+	} else if !t.pace.warned {
+		t.pace.warned = true
+		slog.Warn("audio_faster_than_time", "call_id", t.call.id, "track", t.id)
 	}
 }
 
@@ -165,7 +157,7 @@ func (t *track) send(ctx context.Context, last bool) (err error) {
 			return err
 		}
 	}
-	if names := t.names(); !slices.Equal(names, t.stream.hints) {
+	if names := t.call.names(); !slices.Equal(names, t.stream.hints) {
 		a.Hints, t.stream.hints = names, names
 	}
 	heard, err := t.stream.send(a)
@@ -179,7 +171,8 @@ func (t *track) send(ctx context.Context, last bool) (err error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for _, u := range heard.Speech {
-		t.call.transcribe(t.speaker(), u, t.arrived(u.Start))
+		at := t.arrived(u.Start)
+		t.call.transcribe(t.speaker(at), u, at)
 	}
 	if end {
 		t.frames = t.after(t.sent)

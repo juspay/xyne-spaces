@@ -59,6 +59,17 @@ func (b *bucket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (b *bucket) handle(t *testing.T) *storage.BucketHandle {
+	server := httptest.NewServer(b)
+	t.Cleanup(server.Close)
+	t.Setenv("STORAGE_EMULATOR_HOST", server.URL)
+	gcs, err := storage.NewClient(context.Background(), storage.WithJSONReads())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return gcs.Bucket("b")
+}
+
 // merger stands in for the encryption service: the stored object with the entries appended.
 func merger(_ string, body map[string]any) any {
 	var object []byte
@@ -73,17 +84,10 @@ func merger(_ string, body map[string]any) any {
 
 func TestTwoAgentsOfOneCallKeepEachOthersLines(t *testing.T) {
 	b := &bucket{}
-	server := httptest.NewServer(b)
-	defer server.Close()
-	t.Setenv("STORAGE_EMULATOR_HOST", server.URL)
-	ctx := context.Background()
-	gcs, err := storage.NewClient(ctx, storage.WithJSONReads())
-	if err != nil {
-		t.Fatal(err)
-	}
+	ctx, stored := context.Background(), b.handle(t)
 	s := newServices(service{}, service{}, service{}, fake(t, merger))
 	open := func() *transcript {
-		tr := newTranscript(s, gcs.Bucket("b"), "call/1.x", "grant")
+		tr := newTranscript(s, stored, "call/1.x", "grant")
 		if err := tr.load(ctx); err != nil {
 			t.Fatal(err)
 		}

@@ -13,13 +13,13 @@ import (
 )
 
 func testTrack(s *services) *track {
-	c := &call{id: "room", services: s, ctx: context.Background()}
+	c := &call{id: "room", services: s, ctx: context.Background(), names: func() []string { return nil }}
 	c.enabled.Store(true)
-	return &track{call: c, quiet: true, names: func() []string { return nil }, speaker: func() speakerRef { return speakerRef{} }}
+	return newTrack(c, "microphone", func(time.Time) speakerRef { return speakerRef{} })
 }
 
-// hear adds 20 ms frames that arrived `ago`, numbered and timed from their index.
-func (t *track) hear(ago time.Duration, seqs ...int) {
+// heard adds 20 ms frames that arrived `ago`, numbered and timed from their index.
+func (t *track) heard(ago time.Duration, seqs ...int) {
 	for _, i := range seqs {
 		t.add(frame{Seq: uint16(65534 + i), TS: uint32(i * 960), arrived: time.Now().Add(-ago)})
 	}
@@ -35,7 +35,7 @@ func timestamps(frames []frame) []int {
 
 func TestFramesAreOrderedOnceAcrossTheSequenceWrap(t *testing.T) {
 	tr := testTrack(nil)
-	tr.hear(0, 0, 1, 3, 2, 3, 5, 4, 0)
+	tr.heard(0, 0, 1, 3, 2, 3, 5, 4, 0)
 	if got := timestamps(tr.frames); !slices.Equal(got, []int{0, 1, 2, 3, 4, 5}) {
 		t.Fatal(got)
 	}
@@ -46,8 +46,8 @@ func TestOnlySettledNewFramesAreSent(t *testing.T) {
 	if frames, end := tr.unsent(false); frames != nil || end {
 		t.Fatal("an empty track has nothing to send")
 	}
-	tr.hear(100*time.Millisecond, 0, 1, 2, 3)
-	tr.hear(0, 4) // a packet before it may still come
+	tr.heard(100*time.Millisecond, 0, 1, 2, 3)
+	tr.heard(0, 4) // a packet before it may still come
 	frames, end := tr.unsent(false)
 	if got := timestamps(frames); !slices.Equal(got, []int{0, 1, 2, 3}) || end {
 		t.Fatal(got, end)
@@ -69,7 +69,7 @@ func TestSpeechEndsOnceWhenAudioStops(t *testing.T) {
 		"gone":         func(*track) bool { return true },
 	} {
 		tr := testTrack(nil)
-		tr.hear(0, 0, 1)
+		tr.heard(0, 0, 1)
 		last := stop(tr)
 		if frames, end := tr.unsent(last); !end || len(frames) != 2 {
 			t.Errorf("%s: the speech did not end", name)
@@ -116,7 +116,7 @@ func TestALostStreamLosesNothing(t *testing.T) {
 	s, got := media(t, &heard{Keep: 1 * 960}, nil, &heard{Keep: 4 * 960}, &heard{})
 	tr := testTrack(newServices(service{}, s, service{}, service{}))
 	tr.call.session.MediaKey = "key"
-	tr.names = func() []string { return []string{"Asha"} }
+	tr.call.names = func() []string { return []string{"Asha"} }
 	ctx, settled := context.Background(), 100*time.Millisecond
 	reachable := tr.call.services.media.url
 	send := func(ok bool) {
@@ -125,14 +125,14 @@ func TestALostStreamLosesNothing(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tr.hear(settled, 0, 1, 2)
+	tr.heard(settled, 0, 1, 2)
 	tr.call.services.media.url = "http://127.0.0.1:1"
 	send(false)
 	tr.call.services.media.url = reachable
 	send(true)
-	tr.hear(settled, 3)
+	tr.heard(settled, 3)
 	send(false)
-	tr.hear(settled, 4)
+	tr.heard(settled, 4)
 	send(true)
 	if got := timestamps(tr.frames); !slices.Equal(got, []int{4}) {
 		t.Fatal("kept", got)
