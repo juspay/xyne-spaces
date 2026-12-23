@@ -532,9 +532,7 @@ export class LiveKitWebhookController {
     // ambient automatic-dispatch pool. A voice agent leaving needs no recovery.
     if (participant.identity.startsWith('agent-')) {
       logger.info(`[LiveKit Webhook] Skipping agent participant: ${participant.identity}`);
-      // Xyne Colleague's job ends with the room; leaving a call that's still going means its
-      // worker died, so it's dispatched again (only if people are there and no colleague is).
-      if (isVoiceAgentIdentity(participant.identity)) return void livekitService.dispatchColleagueForCall(callId, { ifAbsent: true });
+      if (isVoiceAgentIdentity(participant.identity)) return;
       const leftCall = await repositories.calls.findByExternalId(callId).catch(() => null);
       const pinnedAgentName = (leftCall?.metadata as { agentName?: string } | null)?.agentName;
       if (pinnedAgentName) {

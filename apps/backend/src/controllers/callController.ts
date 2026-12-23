@@ -707,7 +707,6 @@ export class CallController {
       } else {
         logger.error(`[${callExternalId}] transcription_agent_dispatch_skipped | reason=no_active_agent_name_configured`);
       }
-      void livekitService.dispatchColleagueForCall(callExternalId);
 
       setTimeout(async () => {
         try {
@@ -961,7 +960,6 @@ export class CallController {
         } else {
           logger.error(`[${callId}] transcription_agent_dispatch_skipped | reason=no_active_agent_name_configured`);
         }
-        void livekitService.dispatchColleagueForCall(callId);
       }
 
       // Removed users re-enter through the admit queue.

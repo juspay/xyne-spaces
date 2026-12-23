@@ -45,7 +45,7 @@ fi
 COMPOSE_CMD="podman compose" 
 
 echo -e "${BLUE}🚢 Starting containers...${NC}"
-$COMPOSE_CMD -f docker-compose.dev.yml up -d postgres redis livekit fake-gcs ysweet transcription-agent victoriametrics grafana otel-collector superposition
+$COMPOSE_CMD -f docker-compose.dev.yml up -d postgres redis livekit fake-gcs ysweet victoriametrics grafana otel-collector superposition
 
 # Vespa lives in its own compose file. Set SKIP_VESPA=1 to leave search out.
 VESPA_COMPOSE="vespa-core/deployment/docker-compose.dev.yml"
