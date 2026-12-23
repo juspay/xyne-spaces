@@ -36,15 +36,11 @@ function withDocId(base: string, path: string, docId: string): string {
   return `${base.replace(/\/$/, '')}/${path}?docId=${encodeURIComponent(docId)}&z=${Date.now().toString(36)}`;
 }
 
-/** Proves to y-sweet that the backend is calling: signed for this one request, and the old token while it is set. */
+/** Proves to y-sweet that the backend is calling: signed for this one request. */
 function authHeaders(method: string, url: string): Record<string, string> {
   const { pathname, search } = new URL(url);
   const assertion = signServiceAssertion('xyne-ysweet', method, `${pathname}${search}`);
-  return {
-    ...(assertion ? { [SERVICE_ASSERTION_HEADER]: assertion } : {}),
-    // TODO: remove with Y_SWEET_SERVER_TOKEN once every y-sweet checks assertions.
-    ...(config.ysweet.serverToken ? { Authorization: `Bearer ${config.ysweet.serverToken}` } : {}),
-  };
+  return assertion ? { [SERVICE_ASSERTION_HEADER]: assertion } : {};
 }
 
 type YSweetRequest = { method: 'GET' | 'POST'; headers?: Record<string, string>; body?: RequestInit['body'] };

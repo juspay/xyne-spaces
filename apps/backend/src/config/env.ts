@@ -307,7 +307,6 @@ const envSchema = Joi.object({
   APNS_P8_BASE64: Joi.string().allow('').default(''),
   // Y-Sweet Configuration
   Y_SWEET_URL: Joi.string().default('http://localhost:8080'),
-  Y_SWEET_SERVER_TOKEN: Joi.string().allow('').default(''),
   // The backend's own P-256 private key (PKCS#8 PEM) for its calls to y-sweet, used for nothing else.
   Y_SWEET_BACKEND_PRIVATE_KEY: Joi.string().allow('').default(''),
   Y_SWEET_BACKEND_KEY_ID: Joi.string().allow('').default('spaces-ysweet-1'),
@@ -1297,7 +1296,6 @@ export const config = {
   },
   ysweet: {
     url: envVars.Y_SWEET_URL,
-    serverToken: envVars.Y_SWEET_SERVER_TOKEN,
     backendPrivateKey: envVars.Y_SWEET_BACKEND_PRIVATE_KEY as string,
     backendKeyId: envVars.Y_SWEET_BACKEND_KEY_ID as string,
     servicePublicKeys: envVars.Y_SWEET_SERVICE_PUBLIC_KEYS as string,
