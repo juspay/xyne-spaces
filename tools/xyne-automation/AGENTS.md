@@ -158,6 +158,7 @@ When adding parameters, prefer existing validated names when meaning matches:
 - `channelAlias`
 - `dmAlias`
 - `messageAlias`
+- `canvasAlias`
 
 Reason: validators already inspect those names and enforce required assertion hooks.
 
@@ -267,9 +268,9 @@ Set `XYNE_SKIP_BASELINE_BOOTSTRAP=true` to disable bootstrap for fail-fast verif
 
 ## User catalog
 
-`fixtures/catalog.json` defines available test users. Currently: `admin-1` through `admin-3`, `user-1` through `user-13`. The chat permission specs (`05_messaging/15_`–`17_`) own `user-6` through `user-13` and `admin-3`; don't reuse them elsewhere.
+`fixtures/catalog.json` defines available test users. Currently: `admin-1` through `admin-3`, `user-1` through `user-88`. The chat permission specs (`05_messaging/15_`–`17_`) own `user-6` through `user-13` and `admin-3`; the canvas specs (`07_canvas/06_` onward) own `user-14` through `user-18`; the call specs (`08_calls/`) own `user-19` through `user-88`, one set per scenario, because a user is in one call at a time and a channel's live call is joined rather than duplicated; don't reuse them elsewhere.
 
-A catalog entry with `"workspace": "secondary"` (currently `user-10`) logs into a second test workspace ("Test Workspace 2", same test org) via `POST /api/test/auth/login?workspace=secondary`. Use it only for cross-workspace isolation tests.
+A catalog entry with `"workspace": "secondary"` (currently `user-10` and `user-18`) logs into a second test workspace ("Test Workspace 2", same test org) via `POST /api/test/auth/login?workspace=secondary`. Use it only for cross-workspace isolation tests.
 
 Use `getUserCatalogEntry(userAlias)` from `fixtures/user-catalog.ts` for catalog entries. Use `testContext.storedUsers.get(alias)` for runtime state (populated after login).
 
@@ -312,6 +313,10 @@ Validation not optional. Lean into it.
 
 - Must match `message-<alphanumeric-with-hyphens>`.
 
+### Canvas aliases
+
+- Must match `canvas-<alphanumeric-with-hyphens>`.
+
 ### Required assertion hooks
 
 If step definition uses these parameter names, method body must call matching validator:
@@ -323,6 +328,7 @@ If step definition uses these parameter names, method body must call matching va
 - `channelAlias` -> `assertValidChannelAlias(channelAlias)`
 - `dmAlias` -> `assertValidDmAlias(dmAlias)`
 - `messageAlias` -> `assertValidMessageAlias(messageAlias)`
+- `canvasAlias` -> `assertValidCanvasAlias(canvasAlias)`
 
 No casual renaming. Reuse same literal names across scenarios and steps.
 
@@ -416,6 +422,10 @@ Enforced by `scripts/validation/validate-filename.ts`:
 - Parallel execution orchestrated by `scripts/run-gauge.ts` via Gauge CLI flags (`-p -n <count>`), not Gauge multithreading.
 - Sort order `--sort=alpha` — specs run alphabetically.
 
+## Quarantined scenarios
+
+A scenario tagged `tags: quarantine` (line under its heading) is skipped by `scripts/run-gauge.ts`. Use it for a known product bug or gap, with a `>` note saying why, so the test is ready once the fix lands.
+
 ## Concept file map
 
 | File | Concepts |
@@ -432,13 +442,15 @@ Enforced by `scripts/validation/validate-filename.ts`:
 | File | Scope | Key steps |
 |---|---|---|
 | `tests/shared/browser.steps.ts` | Shared | Browser session, navigation, click/type interactions (including typing/verifying stored message text), assertions, onboarding skip, switching to main browser, switching to temp browser, using browser with viewport |
-| `tests/shared/browser.steps.ts` (API section) | Shared | Requests as the active browser's user: `sending sync mutation <mutationName> with args <mutationArgs>` (via `/api/zero/push-fallback`, same mutators + ACL as the app) with `verifying sync mutation succeeded` / `was rejected with <expectedError>`; `sending POST to <urlPath> with args <requestArgs>`; draft attachment uploads; `creating dm <dmAlias> via API ...`; `storing id of stored user ... message ...`. Args are `key=value, key=value`; values resolve `user:` stored text, `$uuid`, `$now`, `[a\|b]` arrays. |
+| `tests/shared/browser.steps.ts` (API section) | Shared | Requests as the active browser's user: `sending sync mutation <mutationName> with args <mutationArgs>` (via `/api/zero/push-fallback`, same mutators + ACL as the app) with `verifying sync mutation succeeded` / `was rejected with <expectedError>`; `sending POST to <urlPath> with args <requestArgs>`; draft attachment uploads; `creating dm <dmAlias> via API ...`; `storing id of stored user ... message ...`. Args are `key=value, key=value`; values resolve `user:` stored text, `$uuid`, `$now`, `[a\|b]` arrays; `$uuid:<name>` generates an id that a later step reuses as `$id:<name>` (same scenario). |
 | `tests/shared/hooks.steps.ts` | Shared | `BeforeSuite` baseline load, `BeforeStep`/`AfterStep` timing, `AfterScenario` cleanup, `AfterSuite` teardown |
 | `tests/shared/support/report-artifacts.ts` | Shared | Context snapshot writes at suite/scenario boundaries |
 | `fixtures/baseline.ts` | Shared | Baseline contract, registry, bootstrap, rehydration |
 | `tests/01_api/api-common.steps.ts` | API | API context setup, GET requests, response status/body assertions |
 | `tests/03_e2e/e2e-common.steps.ts` | E2E | Ensure not logged in, verify redirect path (supports wildcard `/*` matching) |
 | `tests/03_e2e/03_project/project.steps.ts` | E2E/Project | Login and store user, ensure/generate project and channel fixtures, capture created channel details, create a channel via API |
+| `tests/shared/browser.steps.ts` (editor helpers) | Shared | `typing <text> with the keyboard` (types at the current focus), `hovering over <selector>`, `clicking on / hovering over <selector> filled with <text>` (`{}` in the selector is replaced by resolved text, e.g. a row's `More actions for {}`), `dragging <source> onto <target>`, `scrolling <selector> until text <text> appears` (virtualised lists), `choosing fixture file <fileName> in the file picker opened by pressing <key>` |
+| `tests/03_e2e/07_canvas/canvas.steps.ts` | E2E/Canvas | `creating canvas <canvasAlias> via API for user <userAlias>` (standalone: private to its creator), `... in channel <channelAlias>` / `... in dm <dmAlias>` (that conversation's members can view), `creating <count> canvases via API ...`, `sharing canvas ... with user ... as <OWNER\|EDITOR\|VIEWER>`, `opening canvas <canvasAlias> of user <userAlias> [as <channel tab\|new window\|side panel>]`, session/markdown/label/upload requests as the active user. Canvases are stored at `user:<owner>.canvases.<canvasAlias>.<id\|title\|url>`; titles are unique per run. |
 | `tests/03_e2e/05_messaging/messaging.steps.ts` | E2E/Messaging | Generate message fixtures with unique suffix in DM and channel contexts; navigate to baseline DM via stored URL (`opening baseline DM for user <userAlias>`) |
 
 ## Change checklist

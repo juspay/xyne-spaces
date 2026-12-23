@@ -1,11 +1,11 @@
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { Status, UserStatus, WorkspaceType, OrganizationDomainVerificationStatus } from '@xyne/shared';
 import type { AuthProvider } from '@xyne/shared';
 import { asSystem, asService, inWorkspace, type TableName } from '@/bypassAcl/base';
 import { forEachWorkspace, findWorkspacesWhere, resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { DatabaseClient, db } from '@/database/client';
-import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
+import { sameEmail } from '@/utils/sameEmail';
 import { repositories } from '@/database/repositories';
 import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
 import { externalSourceCore } from '@/integrations/core/core';
@@ -23,7 +23,6 @@ import {
   findCalendarMeetCallsStarting,
   findMeetTranscriptUserIds,
 } from '@/services/meetTranscriptQueries';
-import { modelSyncService } from '@/services/modelSyncService';
 import {
   scheduledCallNotificationService,
   type ScheduledCallReminderData,
@@ -47,7 +46,7 @@ export function ingestExternalSourceInSourceWorkspace(
   adapter: ExternalSourceAdapter,
   sourceName: string,
   rawPayload: any,
-  source: ExternalSource,
+  source: DbExternalSource,
   options?: IngestionOptions,
 ): ReturnType<typeof externalSourceCore.ingestInScope> {
   return asService(
@@ -63,7 +62,7 @@ export function ingestExternalSourceInSourceWorkspace(
  * Relocated from integrations/core/externalSourceRegistry.ts's registerAllExternalSources. Read
  * each workspace's active sources in its own scope; the bot registry itself is global.
  */
-export function listActiveExternalSourcesPerWorkspace(): Promise<ExternalSource[][]> {
+export function listActiveExternalSourcesPerWorkspace(): Promise<DbExternalSource[][]> {
   const repo = new ExternalSourceRepository();
   return forEachWorkspace(
     ['ExternalSource'],
@@ -81,17 +80,17 @@ export function listActiveExternalSourcesPerWorkspace(): Promise<ExternalSource[
 export async function resolveIngestSourceForPayload(
   sourceName: string,
   payload: any,
-): Promise<{ source: ExternalSource | null; resolvedSourceName: string }> {
+): Promise<{ source: DbExternalSource | null; resolvedSourceName: string }> {
   const adapter = adapterRegistry.getAdapter(sourceName);
   const externalSourceRepository = new ExternalSourceRepository();
   let resolvedSourceName = sourceName;
   // The chain of lookups, run once per workspace to find the one that has the source, then once
   // in that workspace for the source itself.
-  const resolve = async (): Promise<ExternalSource | null> => {
+  const resolve = async (): Promise<DbExternalSource | null> => {
     resolvedSourceName = adapter.getSourceNameFromDB?.(payload) || sourceName;
     logger.info('[authenticate] Resolving source', { resolvedSourceName, routeSourceName: sourceName });
 
-    let source: ExternalSource | null = await externalSourceRepository.findByName(resolvedSourceName);
+    let source: DbExternalSource | null = await externalSourceRepository.findByName(resolvedSourceName);
 
     // Instagram fallback: if name lookup failed, try matching by externalIdentifier.
     if (!source && resolvedSourceName.startsWith('instagram-')) {
@@ -186,26 +185,35 @@ export function backfillExternalSourceCredentials(
 }
 
 /**
- * Relocated from services/authSessionService.ts's deadTransitKeyOwners. The ids carry no tenant,
- * so each workspace is asked in turn (as the service) and the live rows merged.
+ * Relocated from services/authSessionService.ts's deadTransitKeyOwners. Of these workspace logins, the live ones:
+ * the row and its session active and unexpired, and the person too (the user of that workspace active with no
+ * `leftAt`, the member not left). The ids carry no tenant: one query for the rows and one for their users, across
+ * workspaces. The encryption service asks on every key-owner cache miss, so it must not cost a query per workspace.
  */
 export async function findLiveWorkspaceAccessRowsAcrossWorkspaces(
   workspaceAccessIds: string[],
   liveSession: { status: AuthSessionStatus; refreshTokenExpiry: { gt: Date } },
 ): Promise<Array<{ id: string }>> {
-  return (
-    await forEachWorkspace(
-      ['AuthSessionWorkspaceAccess'],
-      'dead transit key owners: which of these workspace logins are still live',
-      'transit-key-owners',
-      async () =>
-        await db.authSessionWorkspaceAccess.findMany({
-          where: { id: { in: workspaceAccessIds }, status: AuthSessionStatus.ACTIVE, authSession: liveSession },
-          select: { id: true },
-        }),
-      'throw',
-    )
-  ).flat();
+  if (workspaceAccessIds.length === 0) return [];
+  return asSystem(['AuthSessionWorkspaceAccess', 'User', 'OrgMember'], 'dead transit key owners: which of these workspace logins are still live', async () => {
+    const rows = await db.authSessionWorkspaceAccess.findMany({
+      where: { id: { in: workspaceAccessIds }, status: AuthSessionStatus.ACTIVE, authSession: liveSession },
+      select: { id: true, workspaceId: true, authSession: { select: { orgMemberId: true } } },
+    });
+    if (rows.length === 0) return [];
+    const active = await db.user.findMany({
+      where: {
+        orgMemberId: { in: [...new Set(rows.map(row => row.authSession.orgMemberId))] },
+        workspaceId: { in: [...new Set(rows.map(row => row.workspaceId))] },
+        status: UserStatus.ACTIVE,
+        leftAt: null,
+        orgMember: { leftAt: null },
+      },
+      select: { orgMemberId: true, workspaceId: true },
+    });
+    const activeIn = new Set(active.map(user => `${user.workspaceId}:${user.orgMemberId}`));
+    return rows.filter(row => activeIn.has(`${row.workspaceId}:${row.authSession.orgMemberId}`)).map(row => ({ id: row.id }));
+  });
 }
 
 /**
@@ -262,18 +270,17 @@ export function sendBotErrorMessageInWorkspace(
 }
 
 /**
- * Relocated from services/configSyncService.ts's ensureDefaultModelAndTools. One workspace at a
+ * Relocated from services/configSyncService.ts's ensureDefaults. One workspace at a
  * time, each inside its own workspace scope (service actor). A workspace that fails is logged and
  * skipped, so one bad tenant does not stop startup.
  */
 export function ensureDefaultsInEachWorkspace(): Promise<string[]> {
   return forEachWorkspace(
-    ['Model', 'Tool', 'UserGroup', 'UserGroupMapping', 'Resource'],
-    'startup: ensure each workspace has the default model, tools, groups and resources',
+    ['Tool', 'UserGroup', 'UserGroupMapping', 'Resource'],
+    'startup: ensure each workspace has the default tools, groups and resources',
     'config-sync',
     async (workspaceId) => {
       logger.info(`Processing workspace: ${workspaceId}`);
-      await configSyncService.ensureDefaultModel(workspaceId);
       await configSyncService.ensureDefaultTools(workspaceId);
       await configSyncService.ensureDefaultGroupsAndResources(workspaceId);
       return workspaceId;
@@ -349,20 +356,6 @@ export function findMicrosoftCalendarSubscriptionInWorkspace(msSubscriptionId: s
     workspaceId,
     async () =>
       await repositories.externalSources.findCalendarSourceByExternalIdentifier(msSubscriptionId),
-  );
-}
-
-/**
- * Relocated from services/modelSyncService.ts's syncWithLiteLLM. Runs in the default workspace:
- * the synced models and their credential both live there.
- */
-export function syncLiteLLMModelsInDefaultWorkspace(): Promise<void> {
-  return asService(
-    ['Model', 'OrgLLMServiceAccountCredential'],
-    'model sync: replace the LiteLLM-hosted models of the default workspace',
-    'model-sync',
-    config.defaultWorkspaceId,
-    async () => await modelSyncService.syncInDefaultWorkspace(),
   );
 }
 
@@ -504,13 +497,13 @@ export function emailHasOnlyRemovedUserRows(email: string): Promise<boolean> {
     async () => {
       const userCount = await prisma.user.count({
         where: {
-          email: { equals: email, mode: 'insensitive' },
+          email: sameEmail(email),
         },
       });
 
       const activeCount = await prisma.user.count({
         where: {
-          email: { equals: email, mode: 'insensitive' },
+          email: sameEmail(email),
           status: UserStatus.ACTIVE,
           leftAt: null,
         },

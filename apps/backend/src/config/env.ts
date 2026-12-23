@@ -669,9 +669,6 @@ const envSchema = Joi.object({
   // The egress proxy's key version as pinned in the encryption service (PROXY_EGRESS_CLIENT_KEYS).
   TRANSIT_PROXY_EGRESS_KEY_VERSION: Joi.number().integer().min(1).default(1),
   TRANSIT_PROXY_EGRESS_TIMEOUT_MS: Joi.number().integer().min(1).default(15000),
-  // Desk Gmail calls go through the egress proxy (needs TRANSIT_PROXY_EGRESS_URL, and
-  // ENABLE_DB_ENCRYPTION to open its answers).
-  DESK_GATEWAY_ENABLED: Joi.boolean().default(false).when('ENABLE_DB_ENCRYPTION', { is: false, then: Joi.valid(false) }),
   // Claw calling as a user (/internal/claw/user/...). CLAW_USER_JWT_SECRET signs the token the backend
   // mints for an agent run (empty: none is minted); the backend verifies it with the same secret in
   // clawUserTokenClaims once the encryption service opens a call's envelope. Its expiry,
@@ -860,6 +857,7 @@ const envSchema = Joi.object({
   ENABLE_VESPA_WORKER: Joi.boolean().empty('').default(false),
   ENABLE_VESPA_FILE_WORKER: Joi.boolean().empty('').default(false),
   ENABLE_PROACTIVE_NUDGE_WORKER: Joi.boolean().empty('').default(false),
+  ENABLE_USER_ACTIVITY_EVENTS: Joi.boolean().empty('').default(false),
   ENABLE_CALL_VALIDATION_WORKER: Joi.boolean().empty('').default(false),
   ENABLE_NOTIFICATION_PRODUCER: Joi.boolean().empty('').default(false),
   GMAIL_WATCH_RENEWAL_CRON: Joi.string().empty('').default('0 3 * * *'),
@@ -960,15 +958,19 @@ function parseSuperpositionDefaults(raw: string): Readonly<Record<string, unknow
   return parsed as Record<string, unknown>;
 }
 
+const allowedEmailEntries = (envVars.ALLOWED_EMAIL_DOMAINS as string)
+  .split(',')
+  .map((entry) => entry.trim().toLowerCase().replace(/^@/, ''))
+  .filter(Boolean);
+
 export const config = {
   env: envVars.NODE_ENV,
   isTestEnv: envVars.NODE_ENV === 'test',
   isSandboxTestMode: envVars.SANDBOX_TEST_MODE === true,
   orgMemberLimit: (envVars.ORG_MEMBER_LIMIT as number | null) ?? null,
-  allowedEmailDomains: (envVars.ALLOWED_EMAIL_DOMAINS as string)
-    .split(',')
-    .map((domain) => domain.trim().toLowerCase().replace(/^@/, ''))
-    .filter(Boolean),
+  // ALLOWED_EMAIL_DOMAINS mixes domains ("xyz.com") and full addresses ("someone@abc.com").
+  allowedEmailDomains: allowedEmailEntries.filter((entry) => !entry.includes('@')),
+  allowedEmails: allowedEmailEntries.filter((entry) => entry.includes('@')),
   research_agent_url: envVars.RESEARCH_AGENT_URL,
   bitbot_base_url: envVars.BITBOT_BASE_URL,
   pythonAgentUrl: envVars.PYTHON_AGENT_URL as string,
@@ -1619,7 +1621,6 @@ export const config = {
     transitProxyEgressUrl: (envVars.TRANSIT_PROXY_EGRESS_URL as string).trim().replace(/\/+$/, ''),
     transitProxyEgressKeyVersion: envVars.TRANSIT_PROXY_EGRESS_KEY_VERSION as number,
     transitProxyEgressTimeoutMs: envVars.TRANSIT_PROXY_EGRESS_TIMEOUT_MS as number,
-    deskGatewayEnabled: envVars.DESK_GATEWAY_ENABLED as boolean,
     encryptionRequestTimeoutMs: envVars.ENCRYPTION_REQUEST_TIMEOUT_MS as number,
   },
   clawUser: {
@@ -1772,6 +1773,7 @@ export const config = {
   vespaWorkerEnabled: envVars.ENABLE_VESPA_WORKER as boolean,
   vespaFileWorkerEnabled: envVars.ENABLE_VESPA_FILE_WORKER as boolean,
   proactiveNudgeWorkerEnabled: envVars.ENABLE_PROACTIVE_NUDGE_WORKER as boolean,
+  userActivityEventsEnabled: envVars.ENABLE_USER_ACTIVITY_EVENTS as boolean,
   callValidationWorkerEnabled: envVars.ENABLE_CALL_VALIDATION_WORKER as boolean,
   notificationProducerEnabled: envVars.ENABLE_NOTIFICATION_PRODUCER as boolean,
   cron: {

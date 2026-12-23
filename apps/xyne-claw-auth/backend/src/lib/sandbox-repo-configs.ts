@@ -154,7 +154,7 @@ export async function templateDiskRecord(orgId: string | null, exceptKey?: strin
   return templateDiskRecordFromRows(orgId, await orgRows(orgId), DEFAULT_REPO_CONFIGS, exceptKey);
 }
 
-/** The rows of `orgId`; none without an org (a row with no org is never read). */
+/** The rows of `orgId`; none without an org. */
 function ofOrg<T extends StoredRepoConfigRow>(orgId: string | null, rows: readonly T[]): T[] {
   return orgId ? rows.filter((row) => row.orgId === orgId) : [];
 }
@@ -223,7 +223,7 @@ export function parseRepoSetupConfigForSave(
  * parseRepoSetupConfig for a STORED row, with every repo address cleaned
  * (cleanRepoAddress): a login saved before the save check existed is dropped,
  * and a web page link is cut down to the repository it shows. Every reader of
- * stored rows goes through here (the runtime's cache, the signer, the profile
+ * stored rows goes through here (the runtime's profiles, the signer, the profile
  * lists shown to people and to agents), so none of them can forget to clean,
  * and an owner who opens such a profile gets an address the save check accepts.
  */
@@ -283,16 +283,6 @@ export function effectiveRepoConfigsFromRows(
  */
 export async function loadEffectiveRepoConfigs(orgId: string | null, workspaceId?: string | null): Promise<RepoConfigMap> {
   return effectiveRepoConfigsFromRows(orgId, await orgRows(orgId), workspaceId);
-}
-
-/**
- * The claw runtime's cache: the code's built-ins plus every org's workspace profiles, each stamped
- * with its workspace (the runtime keeps a run's own). An org's edit of a built-in is not in it: one
- * map cannot hold a different version per org, so those apply where claw-auth decides per org.
- */
-export async function loadRuntimeRepoConfigs(): Promise<RepoConfigMap> {
-  const rows = (await sandboxRepoConfigRepository.listAllOrgs()).filter((row) => row.workspaceId);
-  return buildEffectiveRepoConfigs(overridesOf(rows), DEFAULT_REPO_CONFIGS);
 }
 
 function canonical(value: unknown): unknown {

@@ -110,6 +110,16 @@ export const chatMessageRepository = {
     return match ?? null;
   },
 
+  /** The agent whose message carries the pending action with `signature`, or null. */
+  pendingActionAgentSlug: async (conversationId: string, signature: string): Promise<string | null> => {
+    const row = await prisma.chatMessage.findFirst({
+      where: { conversationId, pendingActions: { array_contains: [{ signature }] } },
+      select: { agentSlug: true },
+      orderBy: { createdAt: "desc" },
+    });
+    return row?.agentSlug ?? null;
+  },
+
   resolvePendingAction: async (
     conversationId: string,
     signature: string,
@@ -169,6 +179,14 @@ export const chatMessageRepository = {
     prisma.chatMessage.updateMany({
       where: { id, status: "running" },
       data: { ...data, ...(data.parts ? { parts: data.parts as unknown as Prisma.InputJsonValue } : {}) },
+    }),
+
+  /** Give a sealed question of `userId`'s that was never sent (lib/chat-run-record.ts
+   *  recordSealedTask) its marker. No-op on any other message, another person's included. */
+  setUnsentText: (id: string, userId: string, content: string) =>
+    prisma.chatMessage.updateMany({
+      where: { id, userId, role: "user", status: "failed", content: "" },
+      data: { content, status: "completed" },
     }),
 
   /** Hard-delete a single message by id. Used to drop a duplicate run's
@@ -232,12 +250,18 @@ export const chatMessageRepository = {
     return null;
   },
 
-  findByConversation: (conversationId: string) =>
+  /** The acting person's messages in a conversation, oldest first (the ChatMessage scope,
+   *  acl/models: a thread's other members' rows are not theirs, so they are not here). */
+  forConversation: (conversationId: string) =>
     prisma.chatMessage.findMany({
       where: { conversationId },
       orderBy: { createdAt: "asc" },
       include: { attachments: true },
     }),
+
+  /** Whether the caller (`userIds`, their ids) has messages in this conversation with this agent. */
+  hasMessagesWith: async (conversationId: string, agentSlug: string, userIds: string | string[]): Promise<boolean> =>
+    (await prisma.chatMessage.findFirst({ where: { conversationId, agentSlug, ...userIdFilter(userIds) }, select: { id: true } })) !== null,
 
   /** Messages for ONE agent within a conversation. A thread (conversationId) is
    *  shared across agents (e.g. a host agent AND a mentioned user's digital

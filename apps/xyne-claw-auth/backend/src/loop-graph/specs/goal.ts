@@ -1,4 +1,5 @@
 import { activeGoalRepository, type AuditState } from "../../repositories/activeGoalRepository.js";
+import { currentPrincipal, isSelf } from "../../acl/principal.js";
 import type { GoalTurn } from "../../lib/data-plane.js";
 import { judgeGoalViaClaw } from "../../services/goalJudgeClient.js";
 import { advanceLoop, passesExhausted, type LoopSpec } from "../engine.js";
@@ -167,14 +168,22 @@ export const goalLoop: GoalSpec = {
   ],
 };
 
+/** Whether the current run is a turn of `goal`: its person's, of its agent. In a shared thread another
+ *  member's turn, or another agent's, is not. */
+export function isGoalTurn(goal: { userId: string; agentSlug: string }, agentSlug: string | undefined): boolean {
+  return goal.agentSlug === agentSlug && isSelf(currentPrincipal(), goal.userId);
+}
+
 export async function recordTurnAndDecide(args: {
   conversationId: string;
+  /** The agent whose turn finished. */
+  agentSlug: string;
   lastTurnResult: string;
   attachmentsThisTurn?: Array<{ fileName: string; mimeType: string; sizeBytes: number }>;
 }): Promise<RelooperDecision> {
-  const { conversationId, lastTurnResult, attachmentsThisTurn } = args;
+  const { conversationId, agentSlug, lastTurnResult, attachmentsThisTurn } = args;
   const existing = await activeGoalRepository.findActiveByConversation(conversationId);
-  if (!existing) return { kind: "noActiveGoal" };
+  if (!existing || !isGoalTurn(existing, agentSlug)) return { kind: "noActiveGoal" };
 
   const sessionTraceDigest = buildSessionTraceDigest({
     priorDigest: existing.lastTurnResult,

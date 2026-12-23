@@ -2,6 +2,8 @@ import { experimentRepository } from "../repositories/index.js";
 import { errMsg } from "../lib/errors.js";
 import { superviseExperiment } from "../loop-graph/specs/experiment.js";
 import { createLogger } from "../logger.js";
+import { runAs } from "../acl/principal.js";
+import { userPrincipal } from "../acl/identity.js";
 
 const log = createLogger("experiment-supervisor");
 
@@ -14,7 +16,8 @@ async function tickOnce(): Promise<void> {
   const now = Date.now();
   for (const run of runs) {
     try {
-      await superviseExperiment(run, now);
+      // An experiment's epochs are its person's runs: supervised as them.
+      await runAs(await userPrincipal(run.userId, run.orgId), () => superviseExperiment(run, now));
     } catch (err) {
       log.warn(`[experiment] supervisor tick failed id=${run.id}: ${errMsg(err)}`);
     }

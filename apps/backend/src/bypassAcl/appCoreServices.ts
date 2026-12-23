@@ -120,12 +120,9 @@ export function loginToWorkspaceData(args: {
   provider: string;
   isAutoLogin: boolean;
   oauthUserData: { email: string; name: string; googleId?: string; providerUserId?: string; picture?: string };
-  pendingRefreshToken: string | undefined;
-  pendingAccessToken: string | undefined;
-  pendingAccessTokenExpiry: Date | undefined;
   cookieOptions?: Parameters<typeof completeLogin>[2]['cookieOptions'];
 }): Promise<LoginToWorkspaceResult> {
-  const { req, res, workspaceId, platform, provider, isAutoLogin, oauthUserData, pendingRefreshToken, pendingAccessToken, pendingAccessTokenExpiry, cookieOptions } = args;
+  const { req, res, workspaceId, platform, provider, isAutoLogin, oauthUserData, cookieOptions } = args;
   return asService(
     ['User', 'Workspace', 'Invitation', 'UserPresence', 'Channel', 'AuthSession', 'OrgMember'],
     'login-workspace: create or load the member\'s user in the chosen workspace and issue the session',
@@ -158,11 +155,6 @@ export function loginToWorkspaceData(args: {
       const login = await completeLogin(req, res, {
         user: { ...workspaceUser, workspaceId },
         loginMethod: isAutoLogin ? 'AUTO_LOGIN' : (provider as AuthProvider),
-        providerTokens: {
-          refreshToken: pendingRefreshToken,
-          accessToken: pendingAccessToken,
-          accessTokenExpiry: pendingAccessTokenExpiry,
-        },
         cookieOptions,
       });
 
@@ -442,12 +434,14 @@ export async function renewExpiringWatchesInEveryWorkspaceData(
 // ─── tags/pipeline.ts ──────────────────────────────────────────────────────────
 
 /** Relocated from tags/pipeline.ts. Generates tags for one item, in the tagged item's own workspace. */
-export function generateTagsJobInWorkspaceData(job: Bull.Job<TagGenerationJobData>) {
+export async function generateTagsJobInWorkspaceData(job: Bull.Job<TagGenerationJobData>) {
+  // The workspace is the one of the email row the job points at.
+  const workspaceId = await resolveWorkspaceIdFromModel(db, 'email', { id: job.data.sourceId });
   return asService(
     ['Tag', 'Message', 'Conversation', 'Ticket'],
     'tag pipeline: generate tags for one item in its workspace',
     'tag-pipeline',
-    job.data.workspaceId,
+    workspaceId,
     async () => await tagGenerationPipeline.processGenerateTagsJob(job),
   );
 }

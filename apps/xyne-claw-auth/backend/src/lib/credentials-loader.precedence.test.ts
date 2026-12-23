@@ -62,6 +62,15 @@ beforeEach(() => {
 });
 
 describe("loadEffectiveCredentials — runner's own connection first", () => {
+  it("uses only the run's own Spaces access for Spaces, never a stored connection", async () => {
+    state.userConn = row("user-conn");
+    state.subRow = row("sub-conn", { subagentDefinitionId: SUB_ID, slug: "default", nonOverridable: true });
+    state.agentConnBySlug = { default: row("agent-conn", { agentId: "a-1", slug: "default" }) };
+    state.globalRow = row("global", { orgId: "org-1" });
+
+    expect(await loadEffectiveCredentials("user-1", "xyne-spaces", AGENT, undefined, "org-1", undefined, SUB_ID)).toBeNull();
+  });
+
   it("uses the runner's own connection over the agent's pinned one", async () => {
     state.userConn = row("user-conn");
     state.agentConnBySlug = { default: row("agent-conn", { agentId: "a-1", slug: "default" }) };

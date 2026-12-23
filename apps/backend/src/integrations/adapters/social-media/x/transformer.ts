@@ -1,4 +1,4 @@
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { EmailType, FormFieldType } from '@xyne/shared';
 import { BaseTransformer } from '@/integrations/core/baseTransformer';
 import type { NormalizedData, ParseResult } from '@/integrations/core/types';
@@ -82,7 +82,7 @@ const isRepost = (post: XPost): boolean => !!post.referenced_tweets?.some((r) =>
 
 /** Fields every X ticket gets; what X did not tell us is left out rather than blanked. */
 function commonFields(
-  source: Pick<ExternalSource, 'displayName'>,
+  source: Pick<DbExternalSource, 'displayName'>,
   type: XMessageType,
   customerId: string,
   customer: XUser | undefined,
@@ -100,7 +100,7 @@ function commonFields(
 
 export function transformXInbound(
   item: XReadyItem,
-  source: Pick<ExternalSource, 'id' | 'displayName'>,
+  source: Pick<DbExternalSource, 'id' | 'displayName'>,
   opts: { replacesPlaceholder?: boolean } = {},
 ): NormalizedData {
   const brand = source.displayName ? [`@${source.displayName}`] : [];
@@ -172,7 +172,7 @@ export function transformXInbound(
 const senderCache = new Map<string, XUser>();
 const SENDER_CACHE_MAX = 5_000;
 
-async function lookupSender(source: ExternalSource, userId: string): Promise<XUser | undefined> {
+async function lookupSender(source: DbExternalSource, userId: string): Promise<XUser | undefined> {
   const hit = senderCache.get(userId);
   if (hit) return hit;
   try {
@@ -191,7 +191,7 @@ async function lookupSender(source: ExternalSource, userId: string): Promise<XUs
  * (XChat not enabled, or decryption failed) still becomes a ticket entry with a placeholder, so
  * nothing a customer sends is silently dropped. Group chats are skipped for now.
  */
-export async function decryptXChatPayload(payload: XChatPayload, source: ExternalSource): Promise<XReadyItem[]> {
+export async function decryptXChatPayload(payload: XChatPayload, source: DbExternalSource): Promise<XReadyItem[]> {
   const conversationId = dmConversationIdFromChat(payload.conversation_id);
   if (!conversationId) {
     logger.info(`${TAG} Skipping XChat group message`, { sourceId: source.id });
@@ -251,7 +251,7 @@ async function receivedByAnotherAccount(postId: string, others: XDeskAccount[]):
 }
 
 export class XTransformer extends BaseTransformer<XInboundItem, NormalizedData[]> {
-  async transform(item: XInboundItem, source?: ExternalSource): Promise<ParseResult<NormalizedData[]>> {
+  async transform(item: XInboundItem, source?: DbExternalSource): Promise<ParseResult<NormalizedData[]>> {
     if (!source) return { success: false, error: 'Missing source for X transform' };
     if (item?.kind !== 'post' && item?.kind !== 'dm' && item?.kind !== 'xchat') {
       return { success: false, error: 'Invalid X inbound item' };
@@ -285,7 +285,7 @@ export class XTransformer extends BaseTransformer<XInboundItem, NormalizedData[]
    */
   private async toNormalized(
     item: XReadyItem,
-    source: ExternalSource,
+    source: DbExternalSource,
     opts: { resolveSender?: boolean } = {},
   ): Promise<NormalizedData[]> {
     const externalId = item.kind === 'post' ? xPostExternalId(source.id, item.post.id) : xDmExternalId(source.id, item.id);

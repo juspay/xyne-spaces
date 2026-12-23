@@ -46,6 +46,7 @@ vi.mock("../db.js", () => ({
       // check instead of failing earlier on no_stored_secret.
       findFirst: vi.fn(async () => ({ id: "agent-1", signingSecret: "aa:bb:cc" })),
       findMany: vi.fn(async () => [{ id: "agent-1", signingSecret: "aa:bb:cc", orgId: "org-1" }]),
+      findUnique: vi.fn(async () => ({ id: "agent-1", slug: "helper", orgId: "org-1", spacesAppId: "app-1" })),
     },
   },
 }));
@@ -75,18 +76,27 @@ vi.mock("../crypto.js", () => ({
   encrypt: vi.fn(() => "aa:bb:cc"),
 }));
 
+const getConnection = vi.hoisted(() => vi.fn((): { set: () => Promise<null>; get: () => Promise<string> } => { throw new Error("no redis in test"); }));
 vi.mock("../redis.js", () => ({
   redisService: {
-    getConnection: () => {
-      throw new Error("no redis in test");
-    },
+    getConnection,
   },
 }));
 
+vi.mock("../lib/spaces-event-replay.js", async (original) => {
+  const actual = await original<typeof import("../lib/spaces-event-replay.js")>();
+  return { ...actual, claimEventJti: vi.fn(actual.claimEventJti) };
+});
 vi.mock("../lib/users-jit.js", () => ({
   orgIdForSpacesUser: vi.fn(async () => null),
   ensureUserExists: vi.fn(async () => null),
+  resolveClawUserIdForSpacesIdentity: vi.fn(async () => undefined),
 }));
+vi.mock("../lib/spaces-agent-client.js", async (original) => ({
+  ...(await original<object>()),
+  findAgentInstall: vi.fn(async () => ({ id: "install-1" })),
+}));
+vi.mock("../lib/spaces-bot.js", async (original) => ({ ...(await original<object>()), botUserIdFor: vi.fn(async () => "bot-1") }));
 
 // servers.ts value-imports `Prisma` from @prisma/client (enum namespace),
 // which requires the generated client; neither of its exports used by
@@ -106,7 +116,7 @@ vi.mock("./tools.js", () => ({
 // so stub the package. Prisma.JsonNull and PrismaClient are the only
 // runtime values the graph touches at module scope.
 vi.mock("@prisma/client", () => ({
-  Prisma: { JsonNull: Symbol("JsonNull") },
+  Prisma: { JsonNull: Symbol("JsonNull"), defineExtension: (x: unknown) => x },
   PrismaClient: class MockPrismaClient {},
 }));
 
@@ -122,6 +132,14 @@ vi.mock("../services/storageService.js", () => ({
   },
 }));
 
+vi.mock("../lib/spaces-delegation.js", async (original) => {
+  const real = await original<typeof import("../lib/spaces-delegation.js")>();
+  return { ...real, verifySpacesEvent: vi.fn(real.verifySpacesEvent) };
+});
+
+import { verifySpacesEvent } from "../lib/spaces-delegation.js";
+import { resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
+import { claimEventJti } from "../lib/spaces-event-replay.js";
 import { webhookRouter } from "./webhook.js";
 
 let baseUrl: string;
@@ -154,11 +172,11 @@ afterAll(async () => {
 });
 
 describe("Spaces webhooks: only the signed agent-app route remains", () => {
-  const post = (path: string, headers: Record<string, string> = {}) =>
+  const post = (path: string, headers: Record<string, string> = {}, body: object = { task: "run the thing" }) =>
     fetch(`${baseUrl}${path}`, {
       method: "POST",
       headers: { "content-type": "application/json", ...headers },
-      body: JSON.stringify({ task: "run the thing" }),
+      body: JSON.stringify(body),
     });
 
   it("the old HMAC app webhook and agent-slug routes are gone, even with a valid s2s key or a signature", async () => {
@@ -176,5 +194,35 @@ describe("Spaces webhooks: only the signed agent-app route remains", () => {
       expect(res.status).toBe(401);
       expect(((await res.json()) as { error?: string }).error).toBe("invalid event token");
     }
+  });
+
+  it("the agent route takes an event token once: 401 when used before, held while Redis can't say", async () => {
+    const event = { jti: "j1", purpose: "event", spacesUserId: "u1", workspaceId: "ws-1" } as never;
+    vi.mocked(verifySpacesEvent).mockResolvedValueOnce(event).mockResolvedValueOnce(event);
+    getConnection.mockReturnValueOnce({ set: async () => null, get: async () => "another call's value" });
+    const used = await post("/webhook/app/app-1");
+    expect([used.status, await used.json()]).toEqual([401, { success: false, error: "event replayed" }]);
+
+    // No Redis at first, then it answers.
+    getConnection.mockImplementationOnce(() => { throw new Error("down"); }).mockReturnValueOnce({ set: async () => null, get: async () => "another call's value" });
+    const held = await post("/webhook/app/app-1");
+    expect([held.status, await held.json()]).toEqual([401, { success: false, error: "event replayed" }]);
+  });
+
+  it("looks an event's sender up once: one with no account starts nothing", async () => {
+    vi.mocked(verifySpacesEvent).mockResolvedValueOnce({ jti: "j3", purpose: "event", spacesUserId: "u1", workspaceId: "ws-1" } as never);
+    vi.mocked(claimEventJti).mockResolvedValueOnce("fresh" as never);
+    const payload = { userId: "u1", workspaceId: "ws-1", channelId: "ch", conversationId: "c" };
+    const res = await post("/webhook/app/app-1", {}, { eventType: "APP_MENTIONED", payload });
+    expect([res.status, await res.json()]).toEqual([200, { success: true }]);
+    // Before and after creating the account, in the event's workspace; never again without it.
+    expect(vi.mocked(resolveClawUserIdForSpacesIdentity).mock.calls).toEqual([["u1", "ws-1"], ["u1", "ws-1"]]);
+  });
+
+  it("the agent route answers 503 when Redis can't say for two minutes", async () => {
+    vi.mocked(verifySpacesEvent).mockResolvedValueOnce({ jti: "j2", purpose: "event", spacesUserId: "u1", workspaceId: "ws-1" } as never);
+    vi.mocked(claimEventJti).mockResolvedValueOnce("unavailable");
+    expect((await post("/webhook/app/app-1")).status).toBe(503);
+    expect(claimEventJti).toHaveBeenLastCalledWith("j2", 120_000);
   });
 });

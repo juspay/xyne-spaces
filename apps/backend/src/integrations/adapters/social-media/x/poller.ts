@@ -7,7 +7,7 @@
  * reports whether it covered its whole window; an incomplete run must not advance the cursor. Pages
  * are only followed while the window is not covered, so a normal run reads one.
  */
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { logger } from '@/utils/logger';
 import { isXCreditsDepleted, XApiError, xApiClient, type XApiClient } from './client';
 import { fromPolledDms, fromPolledPosts } from './normalizer';
@@ -94,7 +94,7 @@ export class XPoller {
    * `chatsRead`: see chats().
    */
   async poll(
-    source: ExternalSource,
+    source: DbExternalSource,
     window: XPollWindow,
     parts: readonly XPollPart[] = X_POLL_PARTS,
     chatsRead: Set<string> = new Set(),
@@ -139,7 +139,7 @@ export class XPoller {
   }
 
   /** Mentions timeline (includes replies to the brand), oldest page last. */
-  private async mentions(source: ExternalSource, xUserId: string, window: XPollWindow): Promise<XPollResult> {
+  private async mentions(source: DbExternalSource, xUserId: string, window: XPollWindow): Promise<XPollResult> {
     const posts: XPost[] = [];
     const users: XUser[] = [];
     let token: string | undefined;
@@ -165,7 +165,7 @@ export class XPoller {
   }
 
   /** Legacy DMs: newest first with no time filter, so page until past the window start. */
-  private async dms(source: ExternalSource, xUserId: string, window: XPollWindow): Promise<XPollResult> {
+  private async dms(source: DbExternalSource, xUserId: string, window: XPollWindow): Promise<XPollResult> {
     const items: XInboundItem[] = [];
     let token: string | undefined;
     for (let page = 0; page < X_POLL_LIMITS.dmPages; page++) {
@@ -190,7 +190,7 @@ export class XPoller {
    * the same set skips them, so it gets further each time.
    */
   private async chats(
-    source: ExternalSource,
+    source: DbExternalSource,
     xUserId: string,
     window: XPollWindow,
     chatsRead: Set<string>,
@@ -253,7 +253,7 @@ export class XPoller {
   }
 
   /** A conversation's events, newest first, back to the window start (or the page cap: not covered). */
-  private async chatEvents(source: ExternalSource, conversationId: string, window: XPollWindow) {
+  private async chatEvents(source: DbExternalSource, conversationId: string, window: XPollWindow) {
     const events: XChatEvent[] = [];
     const keyEvents = new Set<string>();
     let token: string | undefined;

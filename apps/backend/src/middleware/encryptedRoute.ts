@@ -12,14 +12,14 @@ import type { RequestContract } from '@xyne/spec';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
 import type { ClawDoor, TransitCaller } from '@/services/encryption';
-import { decryptRequestBody, hasTransitCaller, sanitizeForLog, transitCaller } from './decryptionMiddleware';
+import { hasTransitCaller, sanitizeForLog, transitCaller } from './decryptionMiddleware';
 import { measureEncTransform, recordEncTransformRefused, recordEncTransformSkipped } from '@/services/otel/transformRequestMetrics';
 
 /**
  * The steps of a request whose manifest rule does not skip transform-request (framework/api.ts
  * encryptionSteps), in order:
  * 1. transformRequest: the encryption service turns the body's CEK fields into DEK (nothing when
- *    client encryption is off).
+ *    ENABLE_DB_ENCRYPTION is off).
  * 2. afterTransform: the framework's field check and facts.
  * 3. makeBodyUnreadable: the `unreadableString()` fields become UnreadableString.
  * A bot route where the ingress transit proxy is not deployed has no step 1: its bots send
@@ -84,7 +84,7 @@ function transformRequest(contract: RequestContract, options: EncryptedRouteOpti
     // A Claw call as a user: its door step already transformed it (clawDoorTransform).
     if (res.locals.clawDoor) return next();
     if (!config.enc.enableDbEncryption) {
-      recordEncTransformSkipped({ ...labels, reason: 'client_encryption_off' });
+      recordEncTransformSkipped({ ...labels, reason: 'encryption_off' });
       return next();
     }
 
@@ -97,11 +97,6 @@ function transformRequest(contract: RequestContract, options: EncryptedRouteOpti
         issues: parsed.error.issues,
       });
       return;
-    }
-
-    if (!config.enc.enableDbEncryption) {
-      recordEncTransformSkipped({ ...labels, reason: 'db_encryption_off' });
-      return decryptRequestBody(req, next);
     }
     // A caller with no transit key (another service, a guest without the proxy) cannot encrypt:
     // its body goes on as sent, and the field check refuses ciphertext or plaintext where the

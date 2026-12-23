@@ -7,6 +7,7 @@
 import type { ToolDefinition, ToolExecutionContext } from "../types.js";
 
 import { createLogger } from "../../logger.js";
+import { serviceFetch } from "../../mcp/outbound.js";
 const log = createLogger("tools");
 
 const GENIUS_TIMEOUT_MS = 5 * 60 * 1000;
@@ -27,7 +28,7 @@ export const GENIUS_CONFIG_SCHEMA = {
   },
 };
 
-function resolveGeniusConfig(context: ToolExecutionContext | undefined): { url: string; apiKey: string } | string {
+function resolveGeniusConfig(context: ToolExecutionContext | undefined): { baseUrl: string; url: string; apiKey: string } | string {
   const config = context?.config ?? {};
   const baseUrl = config["GENIUS_API_URL"] || process.env["GENIUS_API_URL"] || "";
   const apiKey = config["QUERY_ROUTING_KEY"] || process.env["QUERY_ROUTING_KEY"] || "";
@@ -36,7 +37,7 @@ function resolveGeniusConfig(context: ToolExecutionContext | undefined): { url: 
   if (!apiKey) return "Error: QUERY_ROUTING_KEY is not configured.";
 
   const url = baseUrl.replace(/\/$/, "") + GENIUS_QUERY_ROUTING_PATH;
-  return { url, apiKey };
+  return { baseUrl, url, apiKey };
 }
 
 async function executeGeniusQuery(
@@ -47,7 +48,7 @@ async function executeGeniusQuery(
   const config = resolveGeniusConfig(context);
   if (typeof config === "string") return config;
 
-  const { url, apiKey } = config;
+  const { baseUrl, url, apiKey } = config;
   const userId = context?.meta?.["userId"] || "unknown";
   const userEmail = context?.meta?.["userEmail"] || "";
 
@@ -70,7 +71,7 @@ async function executeGeniusQuery(
   const timeoutId = setTimeout(() => controller.abort(), GENIUS_TIMEOUT_MS);
 
   try {
-    const response = await fetch(url, {
+    const response = await serviceFetch(baseUrl, url, {
       method: "POST",
       headers,
       body: requestBody,

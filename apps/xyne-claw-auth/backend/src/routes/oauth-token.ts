@@ -1,58 +1,40 @@
 /**
- * The registry of OAuth connector descriptors (lib/oauth-token-endpoint.ts), by server type:
- * which connectors are OAuth and how to start their sign-in. There is no token route: claw-auth
- * never hands a stored token out (the data plane opens connections).
+ * The OAuth connectors, by server type: which connectors are OAuth and how to start their
+ * sign-in. The data plane signs in and opens connections; claw-auth has no token route.
  */
 
+import { createMcpOAuthProvider, type McpOAuthConfig } from "../lib/mcp-oauth-provider.js";
 import type { OAuthTokenProvider } from "../lib/oauth-token-endpoint.js";
 import { isOAuthServer } from "../lib/oauth-server-types.js";
-import { googleOAuthProvider } from "./google-oauth.js";
-import { microsoftOAuthProvider } from "./microsoft-oauth.js";
-import { docusignOAuthProvider } from "./docusign-oauth.js";
-import { egnyteOAuthProvider } from "./egnyte-oauth.js";
-import { miroOAuthProvider } from "./miro-oauth.js";
-import { calendlyOAuthProvider } from "./calendly-oauth.js";
-import { jotformOAuthProvider } from "./jotform-oauth.js";
-import { wixOAuthProvider } from "./wix-oauth.js";
-import { webflowOAuthProvider } from "./webflow-oauth.js";
-import { clickupOAuthProvider } from "./clickup-oauth.js";
-import { mailerliteOAuthProvider } from "./mailerlite-oauth.js";
-import { attioOAuthProvider } from "./attio-oauth.js";
-import { honeycombOAuthProvider } from "./honeycomb-oauth.js";
-import { customerioOAuthProvider } from "./customerio-oauth.js";
-import { notionRemoteOAuthProvider } from "./notion-remote-oauth.js";
-import { sentryRemoteOAuthProvider } from "./sentry-remote-oauth.js";
-import { mixpanelRemoteOAuthProvider } from "./mixpanel-remote-oauth.js";
-import { firefliesRemoteOAuthProvider } from "./fireflies-remote-oauth.js";
-import { atlassianRemoteOAuthProvider } from "./atlassian-remote-oauth.js";
 
-const ALL_OAUTH_PROVIDERS: OAuthTokenProvider[] = [
-  googleOAuthProvider,
-  microsoftOAuthProvider,
-  docusignOAuthProvider,
-  egnyteOAuthProvider,
-  miroOAuthProvider,
-  calendlyOAuthProvider,
-  jotformOAuthProvider,
-  wixOAuthProvider,
-  webflowOAuthProvider,
-  clickupOAuthProvider,
-  mailerliteOAuthProvider,
-  attioOAuthProvider,
-  honeycombOAuthProvider,
-  customerioOAuthProvider,
-  notionRemoteOAuthProvider,
-  sentryRemoteOAuthProvider,
-  mixpanelRemoteOAuthProvider,
-  firefliesRemoteOAuthProvider,
-  atlassianRemoteOAuthProvider,
-];
+/** The catalog row each one registers when it has none. */
+const SERVERS: Record<string, McpOAuthConfig["server"]> = {
+  google: { name: "Google", url: "", description: "Google OAuth integration (Gmail, Calendar, Contacts, Tasks, Drive)", transport: "stdio" },
+  microsoft: { name: "Microsoft", url: "", description: "Microsoft OAuth integration (Outlook, Calendar, Contacts, To Do, OneDrive, Teams)", transport: "stdio" },
+  docusign: { name: "DocuSign", url: "", description: "DocuSign eSignature integration — send, sign, and manage documents and envelopes." },
+  egnyte: { name: "Egnyte", url: "https://mcp-server.egnyte.com/mcp", description: "Egnyte content platform — search, manage, and collaborate on files and folders." },
+  miro: { name: "Miro", url: "https://mcp.miro.com/", description: "Miro integration — generate diagrams, read board context, create documents, tables, and code widgets." },
+  calendly: { name: "Calendly", url: "https://mcp.calendly.com", description: "Calendly scheduling integration — manage event types, availability, and bookings." },
+  jotform: { name: "JotForm", url: "https://mcp.jotform.com", description: "JotForm integration — build forms, capture submissions, and manage your workspace." },
+  wix: { name: "Wix", url: "https://mcp.wix.com/mcp", description: "Wix integration — manage sites, CMS collections, pages, assets, and publish content." },
+  webflow: { name: "Webflow", url: "https://mcp.webflow.com/mcp", description: "Webflow integration — manage sites, CMS collections, pages, assets, and publish content." },
+  clickup: { name: "ClickUp", url: "https://mcp.clickup.com/mcp", description: "Cloud-based, all-in-one productivity and project management platform — tasks, docs, goals, and chat." },
+  mailerlite: { name: "MailerLite", url: "https://mcp.mailerlite.com/mcp", description: "MailerLite integration — manage email campaigns, subscribers, groups, automations, and forms." },
+  attio: { name: "Attio", url: "https://mcp.attio.com/mcp", description: "Attio integration — manage CRM records, contacts, companies, deals, tasks, notes, and meetings." },
+  honeycomb: { name: "Honeycomb", url: "https://mcp.honeycomb.io/mcp", description: "Honeycomb observability — query traces, investigate anomalies, monitor SLOs and Triggers." },
+  customerio: { name: "Customer.io", url: "https://mcp.customer.io/mcp", description: "Customer.io — generate segments, inspect customer profiles, search your workspace, and analyze campaigns using real data." },
+  "notion-remote": { name: "Notion", url: "https://mcp.notion.com/mcp", description: "Notion integration — search and fetch pages, query data sources, manage pages, databases, views and comments." },
+  "sentry-remote": { name: "Sentry", url: "https://mcp.sentry.dev/mcp", description: "Sentry — search issues, events, traces and logs, inspect stack traces, and triage or resolve issues." },
+  "mixpanel-remote": { name: "Mixpanel", url: "https://mcp.mixpanel.com/mcp", description: "Mixpanel product analytics (US region) — run queries, explore events, funnels, retention, cohorts, dashboards, experiments and feature flags." },
+  "fireflies-remote": { name: "Fireflies", url: "https://api.fireflies.ai/mcp", description: "Fireflies meeting notes — search meetings, read transcripts, summaries and action items, and share or organise meetings." },
+  "atlassian-remote": { name: "Jira", url: "https://mcp.atlassian.com/v1/mcp", description: "Jira & Confluence (Atlassian) — search with JQL, read, create, edit and transition issues, and work with Confluence pages." },
+};
 
-const PROVIDERS_BY_TYPE = new Map(ALL_OAUTH_PROVIDERS.map((p) => [p.serverType, p]));
+export const OAUTH_CONNECTORS = new Map(Object.entries(SERVERS).map(([type, server]) => [type, createMcpOAuthProvider({ type, server })]));
 
 /** Look up an OAuth provider descriptor by its mcpServer.type. */
 export function getOAuthProvider(serverType: string): OAuthTokenProvider | undefined {
-  return PROVIDERS_BY_TYPE.get(serverType);
+  return OAUTH_CONNECTORS.get(serverType)?.provider;
 }
 
 /**
@@ -61,8 +43,7 @@ export function getOAuthProvider(serverType: string): OAuthTokenProvider | undef
  *
  * A connector authenticates via OAuth if EITHER:
  *   1. it has a registered {@link OAuthTokenProvider} (all self-serve OAuth
- *      connectors: google, microsoft, calendly, docusign, … — the authoritative
- *      13-entry registry above), OR
+ *      connectors: google, microsoft, calendly, docusign, …), OR
  *   2. it is in the built-in set, or its row says `isOauth`
  *      (set by the OAuth providers when they register their row).
  *

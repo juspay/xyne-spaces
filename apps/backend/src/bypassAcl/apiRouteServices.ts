@@ -9,7 +9,7 @@ import crypto from 'crypto';
 import { Prisma } from '@prisma/client';
 import { OAuth2Client } from 'google-auth-library';
 import type { z } from 'zod';
-import { AppIncomingWebhookType, AuthProvider, UserStatus, WorkflowEventType } from '@xyne/shared';
+import { AppIncomingWebhookType, WorkflowEventType } from '@xyne/shared';
 import { api, UnreadableString } from '@xyne/spec';
 import { isEncryptedBlob, type CanvasBlob, type CanvasStoredContent } from '@xyne/shared/crypto/canvasBlob';
 import { canvasContentRev, checkCanvasContentWrite, isCanvasMigrating } from '@xyne/shared/zero/mutators';
@@ -36,7 +36,6 @@ import { parseGcpPayload } from '@/apps/controllers/gcpWebhookParser';
 import { parseHubspotPayload } from '@/apps/controllers/hubspotWebhookParser';
 import type { WebhookContext } from '@/apps/controllers/incomingWebhookController';
 import { parsePingdomPayload } from '@/apps/controllers/pingdomWebhookParser';
-import { ChatController } from '@/apps/controllers/chatController';
 import { ContractError, redirect, stream, type AccessCheck, type StreamAnswer } from '@/framework/api';
 import { config } from '@/config/env';
 import { DatabaseClient, db, readReplicaDb } from '@/database/client';
@@ -54,7 +53,6 @@ import {
 import { WEBHOOK_EVENT } from '@/automations/triggers/webhook.trigger';
 import { handleClawCallback } from '@/automations/routes/claw-callback.handler';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service';
-import { unifiedDMService } from '@/bots/unified/services/unified-dm-service';
 import { handleJenkinsWebhook } from '@/bots/implementations/qa-alert-bot/qa-alert-bot';
 import { handleAutoDraftCallback } from '@/controllers/autodraftCallback.handler';
 import { handleDeskReportCallback } from '@/controllers/deskReportCallback.handler';
@@ -113,11 +111,9 @@ import { linkHubSkill, readHubKnowledge } from '@/sdlc/hubKnowledge';
 import { promoteRegisteredAgent } from '@/sdlc/sdlcHubAgents';
 import { sdlcVcs } from '@/sdlc/vcs';
 import { sdlcWikiPageStore, type PageAction } from '@/sdlc/wiki/SdlcWikiPageStore';
-import { addReactionAsUser } from '@/services/reactionService';
+import { syncReactionCopy } from '@/services/reactionService';
 import { createTwinReplyDraft, destinationNameLookup } from '@/services/twinReplyDraftService';
 import { workspaceJoinRequestService } from '@/services/workspaceJoinRequestService';
-import { providerFromAuthProvider, persistUserContactsCredentials } from '@/services/userContactsService';
-import type { ContactsOAuthState } from '@/services/contactsOAuthStateService';
 import { buildRouteRequest, packageRoute, routeFailure, sendRouteResponse } from '@/workflowsV2/router';
 import type { XyneCtx } from '@/workflowsV2/types';
 
@@ -2139,67 +2135,6 @@ export async function validateYSweetAccessForNamedUser(body: unknown): Promise<{
 }
 
 // ---------------------------------------------------------------------------
-// user-contacts
-// ---------------------------------------------------------------------------
-
-async function loadActiveContactsWorkspaceUser(userId: string, workspaceId: string | undefined) {
-  const user = await repositories.users.findById(userId);
-  if (
-    !user ||
-    user.status !== UserStatus.ACTIVE ||
-    user.leftAt !== null ||
-    user.workspaceId !== workspaceId
-  ) {
-    return null;
-  }
-  return user;
-}
-
-function normalizeContactsEmail(email: string): string {
-  return email.trim().toLowerCase();
-}
-
-/**
- * Relocated from api/user-contacts/user-contacts.controller.ts (validateBoundUser in inStateWorkspace).
- * Runs in the workspace, and as the user, that started the contacts authorization (both stored in the
- * state), to check the bound user.
- */
-export function validateContactsOAuthBoundUserInStateWorkspace(state: ContactsOAuthState) {
-  return inWorkspace(
-    ['User', 'ExternalSource'],
-    'contacts oauth callback: check the bound user and store the credentials, in the workspace that started it',
-    { userId: state.ownerUserId, workspaceId: state.workspaceId },
-    async () => {
-      const user = await loadActiveContactsWorkspaceUser(state.ownerUserId, state.workspaceId);
-      if (
-        !user ||
-        normalizeContactsEmail(user.email) !== normalizeContactsEmail(state.expectedEmail) ||
-        providerFromAuthProvider(user.authProvider as AuthProvider) !== state.provider
-      ) {
-        throw new Error('The contacts authorization no longer matches the active workspace user');
-      }
-      return user;
-    },
-  );
-}
-
-/**
- * Relocated from api/user-contacts/user-contacts.controller.ts (persistUserContactsCredentials in
- * inStateWorkspace). Stores the credentials in the workspace, as the user, that started the authorization.
- */
-export function persistUserContactsCredentialsInStateWorkspace(
-  state: ContactsOAuthState,
-  params: Parameters<typeof persistUserContactsCredentials>[0],
-) {
-  return inWorkspace(
-    ['User', 'ExternalSource'],
-    'contacts oauth callback: check the bound user and store the credentials, in the workspace that started it',
-    { userId: state.ownerUserId, workspaceId: state.workspaceId },
-    async () => await persistUserContactsCredentials(params),
-  );
-}
-
-// ---------------------------------------------------------------------------
 // workflows-v2 webhooks
 // ---------------------------------------------------------------------------
 
@@ -2363,11 +2298,9 @@ export function writeSdlcWikiPageForActor(input: Parameters<typeof sdlcWikiPageS
  * Runs `fn` in the user's own workspace, as that user: these service routes act for the user they
  * name. A user that is gone runs unscoped, so its lookups fail and the route answers as before.
  */
-async function asNamedUser<T>(userId: string | undefined, reason: string, fn: () => Promise<T>): Promise<T> {
-  const workspaceId = userId
-    ? await resolveWorkspaceIdFromModel(DatabaseClient.getInstance(), 'user', { id: userId }).catch(() => null)
-    : null;
-  if (!userId || !workspaceId) return fn();
+async function asNamedUser<T>(userId: string, reason: string, fn: () => Promise<T>): Promise<T> {
+  const workspaceId = await resolveWorkspaceIdFromModel(DatabaseClient.getInstance(), 'user', { id: userId }).catch(() => null);
+  if (!workspaceId) return fn();
   return inWorkspace(['User', 'Channel', 'ChannelParticipant', 'Conversation', 'Message'], reason, { userId, workspaceId }, fn);
 }
 
@@ -2378,29 +2311,10 @@ async function inRowWorkspace<T>(model: string, where: Record<string, unknown>, 
   return asService(['Channel', 'Conversation', 'Canvas', 'WorkflowExecution', 'Message'], reason, 'claw-callback', workspaceId, fn);
 }
 
-/** Relocated from api/internal/s2s.controller.ts (internalPostAsUser). Posts a USER message as the named user, in their workspace. */
-export function postAsNamedUser(userId: string | undefined, body: unknown) {
-  return asNamedUser(
-    userId,
-    'internal postAsUser: post as the named user, in their workspace',
-    async () => await new ChatController().postAsUser(body),
-  );
-}
-
-/** Relocated from api/internal/s2s.controller.ts (internalReactAsUser). Adds a reaction as the named user, in their workspace. */
-export function reactAsNamedUser(userId: string, messageId: string, emoji: string) {
-  return asNamedUser(userId, 'internal reactAsUser: react as the named user, in their workspace', async () =>
-    await addReactionAsUser(messageId, userId, emoji));
-}
-
-/** Relocated from api/internal/s2s.controller.ts (internalGetOrCreateDm). The DM between two users of the named workspace, as the first. */
-export function getOrCreateDmInNamedWorkspace(userId: string, targetUserId: string, workspaceId: string) {
-  return inWorkspace(
-    ['Channel', 'ChannelParticipant', 'User'],
-    'internal getOrCreateDm: the DM between two users of the named workspace, as the first',
-    { userId, workspaceId },
-    async () => await unifiedDMService.getOrCreateDirectMessage(userId, targetUserId, workspaceId),
-  );
+/** Copies the user's reaction, already saved with their own access, onto the message, which may be another person's. */
+export function syncReactionCopyInWorkspace(messageId: string, userId: string, emoji: string, conversationId: string | null) {
+  return asNamedUser(userId, "reaction copy: update reactions_md on another person's message", async () =>
+    await syncReactionCopy(messageId, userId, emoji, conversationId));
 }
 
 /**

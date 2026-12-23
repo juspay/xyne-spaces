@@ -17,12 +17,10 @@ import { useAuth } from '@/src/contexts/AuthContext';
 import { useMcpCatalog } from '@/src/hooks/useMcpCatalog';
 import { useMcpCredentialFields } from '@/src/hooks/useMcpCredentialFields';
 import {
-  autoConnectSpaces,
   createMcpConnection,
   mcpRequiresCredentials,
   startMcpOAuth,
 } from '@/src/services/claw/clawMcpService';
-import type { McpServer } from '@/src/services/claw/clawMcpTypes';
 import type { FlowComponentLike } from '@/src/utils/flowJsonMarkdown';
 import {
   createMcpSuggestViewModel,
@@ -32,7 +30,6 @@ import {
 } from '@/src/utils/flowMcpSuggestUtils';
 
 import { FlowCardBody } from './flow-card';
-import { McpConnectSheet } from './mcp-connect-sheet';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -192,7 +189,6 @@ const FlowMcpSuggestMessageComponent = ({
 
   const [busyType, setBusyType] = useState<string | null>(null);
   const [errorType, setErrorType] = useState<string | null>(null);
-  const [credentialsFor, setCredentialsFor] = useState<McpServer | null>(null);
 
   const viewModel = createMcpSuggestViewModel(component);
 
@@ -203,9 +199,15 @@ const FlowMcpSuggestMessageComponent = ({
     return () => sub.remove();
   }, [refetch]);
 
-  const openLibraryUrl = useCallback((path: string): void => {
-    void WebBrowser.openBrowserAsync(`${DASHBOARD_ORIGIN}${path}`).catch(() => {});
-  }, []);
+  const openLibraryUrl = useCallback(
+    (path: string): void => {
+      // iOS shows it inside the app, which never leaves the foreground: refetch once it closes.
+      void WebBrowser.openBrowserAsync(`${DASHBOARD_ORIGIN}${path}`)
+        .then(() => refetch())
+        .catch(() => {});
+    },
+    [refetch],
+  );
 
   const handleConnect = useCallback(
     async (serverType: string): Promise<void> => {
@@ -214,16 +216,14 @@ const FlowMcpSuggestMessageComponent = ({
       setErrorType(null);
 
       if (mcpRequiresCredentials(server, await ensureFieldsFor(server))) {
-        setCredentialsFor(server);
+        // Typed on the dashboard, which encrypts them; coming back refetches.
+        openLibraryUrl(`/ai/library/mcp/${encodeURIComponent(server.type)}`);
         return;
       }
 
       setBusyType(serverType);
       try {
-        if (server.type === 'xyne-spaces') {
-          await autoConnectSpaces(userId);
-          refetch();
-        } else if (server.oauth || server.type === 'google' || server.type === 'microsoft') {
+        if (server.oauth || server.type === 'google' || server.type === 'microsoft') {
           const authUrl = await startMcpOAuth(userId, server.type, OAUTH_RETURN_TO);
           const result = await WebBrowser.openAuthSessionAsync(authUrl, OAUTH_RETURN_TO);
           if (result.type === 'success' && urlHasConnectedFlag(result.url)) {
@@ -243,7 +243,7 @@ const FlowMcpSuggestMessageComponent = ({
         setBusyType(null);
       }
     },
-    [ensureFieldsFor, refetch, serverFor, userId],
+    [ensureFieldsFor, openLibraryUrl, refetch, serverFor, userId],
   );
 
   if (!viewModel) return null;
@@ -312,18 +312,6 @@ const FlowMcpSuggestMessageComponent = ({
           />
         ) : null}
       </View>
-
-      {userId ? (
-        <McpConnectSheet
-          server={credentialsFor}
-          userId={userId}
-          isOpen={Boolean(credentialsFor)}
-          onOpenChange={open => {
-            if (!open) setCredentialsFor(null);
-          }}
-          onConnected={refetch}
-        />
-      ) : null}
     </FlowCardBody>
   );
 };

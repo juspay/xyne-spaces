@@ -2,6 +2,8 @@ import type { Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { CONFIG } from "../config.js";
 import { internalFetch } from "../lib/safe-fetch.js";
+import { resolveWorkspaceOrg } from "../lib/spaces-mapping.js";
+import { HttpError } from "../lib/http.js";
 import { ensureUserExists, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { authenticateCaller } from "../lib/service-assertion.js";
 import { checkResultCallbackToken, verifySessionToken, type SessionTokenPayload } from "../lib/session-tokens.js";
@@ -9,8 +11,9 @@ import { DELEGATION_HEADER, verifySpacesDelegation } from "../lib/spaces-delegat
 import { claimDelegationJti } from "../lib/spaces-event-replay.js";
 import { prisma } from "../db.js";
 import { enterAs, isPerson, principalOf, type PersonPrincipal, type Principal } from "../acl/principal.js";
-import { runPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
+import { activeOrgOfUser, runPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
+import { runEnded } from "../lib/run-ended.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("require-auth");
@@ -58,14 +61,15 @@ async function userPrincipalFor(req: Request, userId: string, orgId: string | un
 /**
  * The run's principal, as acl/identity.ts runPrincipal builds it, without repeating the lookups
  * this request already made: the org attachOrgContext read for the run's user (`orgId`), and the
- * ids of a principal a stacked gate built for them. An agent-owned run takes the agent's org.
+ * ids of a principal a stacked gate built for them. An agent-owned run takes the agent's org. A field
+ * added to a run's principal there is needed here too.
  */
 async function runPrincipalFor(req: Request, run: SessionTokenPayload, orgId?: string): Promise<Principal> {
   if (run.uid === AGENT_RUN_USER) return runPrincipal(run);
   const person = remembered(req, run.uid) ?? (orgId ? ((await userPrincipal(run.uid, orgId)) as PersonPrincipal) : undefined);
   if (!person) return remember(req, await runPrincipal(run));
   const org = orgId ?? person.orgId;
-  return remember(req, { kind: "run", userId: run.uid, ids: person.ids, orgId: org, sessionId: run.sid, agentSlug: run.aslug });
+  return remember(req, { kind: "run", userId: run.uid, ids: person.ids, orgId: org, sessionId: run.sid, agentSlug: run.aslug, ...(run.ws ? { workspaceId: run.ws } : {}) });
 }
 
 /**
@@ -100,7 +104,7 @@ async function continueAsVerifiedUser(req: Request, res: Response, next: NextFun
 
 /**
  * Attach phase-1 org context to the request as headers, right after `x-user-id`
- * is set. Read-only: looks up the user's `orgId` and their `OrgMember.role` and
+ * is set. Read-only: looks up the user's org, while it is ACTIVE, and their `OrgMember.role` and
  * stamps `x-org-id` / `x-user-role` for downstream handlers (getTenantContext).
  *
  * Non-breaking and best-effort: if the user has no org yet (should not happen
@@ -113,20 +117,17 @@ async function continueAsVerifiedUser(req: Request, res: Response, next: NextFun
  */
 async function attachOrgContext(req: Request, userId: string): Promise<string | undefined> {
   try {
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { orgId: true },
-    });
-    if (!user?.orgId) return undefined;
+    const orgId = await activeOrgOfUser(userId);
+    if (!orgId) return undefined;
 
-    req.headers["x-org-id"] = user.orgId;
+    req.headers["x-org-id"] = orgId;
 
     const member = await prisma.orgMember.findUnique({
-      where: { userId_orgId: { userId, orgId: user.orgId } },
+      where: { userId_orgId: { userId, orgId } },
       select: { role: true },
     });
     if (member?.role) req.headers["x-user-role"] = member.role;
-    return user.orgId;
+    return orgId;
   } catch (err) {
     log.warn(`[require-auth] attachOrgContext(${userId}) failed:`, err instanceof Error ? err.message : err);
     return undefined;
@@ -228,7 +229,7 @@ export async function signedInUserId(req: Request): Promise<string | undefined |
   if (identity.kind === "unavailable") return "unavailable";
   if (identity.kind !== "user") return undefined;
   // As requireAuth: a user new to this workspace gets their link to the Claw user first.
-  await ensureUserExists(identity.userId, "require-auth").catch((err) => {
+  await ensureUserExists(identity.userId, "require-auth", undefined, { signedInTo: identity.workspaceId }).catch((err) => {
     log.warn(`[require-auth] ensureUserExists(${identity.userId}) failed:`, err instanceof Error ? err.message : err);
   });
   try {
@@ -311,28 +312,74 @@ function headerValue(req: Request, name: string): string | undefined {
  * are server-asserted (entry stripping removed any client-supplied copies).
  * Resolution failures degrade to the raw Spaces id rather than breaking the
  * request (historic fail-open behavior); `logPrefix` tags that warn path.
+ * Returns false when the person has no Claw user (not when that could not be read).
  */
 async function stampVerifiedIdentity(
   req: Request,
   identity: VerifiedSpacesIdentity | undefined,
   logPrefix: string,
   via: VerifiedVia,
-): Promise<void> {
+): Promise<boolean> {
   const userId = identity?.userId;
-  if (!userId) return;
+  if (!userId) return true;
+  let known = true;
   // /auth/me has already authenticated the cookie and selected its active
   // workspace. Use that verified value—not the inbound header—to resolve the
   // workspace-scoped source identity to the canonical Claw user.
-  const clawUserId = await resolveClawUserIdForSpacesIdentity(userId, identity?.workspaceId).catch((err) => {
+  let clawUserId: string | undefined;
+  try {
+    clawUserId = await resolveClawUserIdForSpacesIdentity(userId, identity?.workspaceId);
+    known = !!clawUserId;
+  } catch (err) {
     log.warn(`${logPrefix} resolveClawUserIdForSpacesIdentity(${userId}) failed:`, err instanceof Error ? err.message : err);
-    return undefined;
-  });
+  }
   req.headers["x-spaces-user-id"] = userId;
   if (identity?.workspaceId) req.headers["x-spaces-workspace-id"] = identity.workspaceId;
   if (identity?.orgMemberId) req.headers["x-spaces-org-member-id"] = identity.orgMemberId;
   req.headers["x-user-id"] = clawUserId ?? userId;
   // Phase-1 org context (additive; requireAuth family only).
   rememberUser(req, clawUserId ?? userId, await attachOrgContext(req, clawUserId ?? userId), via);
+  return known;
+}
+
+/**
+ * Continue as the person of a verified Spaces session. A person new to Claw is linked first
+ * (users-jit.ts). One who can't be is refused, unless the route takes them without a Claw user:
+ * 409 when they have none, 503 when that could not be checked.
+ */
+async function enterSession(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+  identity: VerifiedSpacesIdentity,
+  logPrefix: string,
+  linkRequired: boolean,
+): Promise<void> {
+  let checked = true;
+  await ensureUserExists(identity.userId, "require-auth", undefined, { signedInTo: identity.workspaceId }).catch((err) => {
+    checked = false;
+    log.warn(`${logPrefix} ensureUserExists(${identity.userId}) failed:`, err instanceof Error ? err.message : err);
+  });
+  const linked = await stampVerifiedIdentity(req, identity, logPrefix, "session");
+  if (!linked && linkRequired) {
+    if (checked) denyNotLinked(req, res, identity.userId);
+    else denyUnverified(res, { kind: "unavailable", reason: "claw_link_unchecked" }, "");
+    return;
+  }
+  await continueAsVerifiedUser(req, res, next);
+}
+
+/**
+ * The answer for a signed-in person with no Claw user (users-jit.ts logs why). 409, as elsewhere for
+ * "no Claw account": the session is fine (not 401), and the dashboard words every 403 its own way.
+ */
+function denyNotLinked(req: Request, res: Response, spacesUserId: string): void {
+  log.warn(`[require-auth] no Claw user for Spaces user ${spacesUserId}: ${req.method} ${req.originalUrl ?? req.url} refused`);
+  res.status(409).json({
+    success: false,
+    error: "Your account isn't linked to Claw yet. Try again in a minute; if it keeps happening, contact your admin.",
+    code: "NOT_LINKED_TO_CLAW",
+  });
 }
 
 /** Drop every caller-supplied user/identity header: the request then names no user. */
@@ -346,7 +393,7 @@ function clearUserPin(req: Request): void {
 
 // The delegation verified for this request: auth is stacked (mount level and per
 // route), and a bound token's jti may be claimed only once.
-type DelegationOutcome = Awaited<ReturnType<typeof verifySpacesDelegation>> | "replay";
+type DelegationOutcome = Awaited<ReturnType<typeof verifySpacesDelegation>> | "replay" | "unavailable";
 const verifiedDelegations = new WeakMap<Request, { raw: string; outcome: DelegationOutcome }>();
 
 async function verifiedDelegation(req: Request, raw: string): Promise<DelegationOutcome> {
@@ -358,7 +405,8 @@ async function verifiedDelegation(req: Request, raw: string): Promise<Delegation
     rawBody: (req as unknown as { rawBody?: Buffer }).rawBody ?? Buffer.alloc(0),
   });
   if (typeof outcome !== "string") {
-    outcome = (await claimDelegationJti(outcome.jti)) ? outcome : "replay";
+    const claim = await claimDelegationJti(outcome.jti);
+    if (claim !== "fresh") outcome = claim;
   }
   verifiedDelegations.set(req, { raw, outcome });
   return outcome;
@@ -381,10 +429,20 @@ async function resolveSignedIdentity(req: Request): Promise<"rejected" | "unavai
     const delegation = await verifiedDelegation(req, delegationRaw);
     if (typeof delegation === "string") {
       log.warn(`[require-auth] delegation token rejected (${delegation}) ${req.method} ${req.originalUrl ?? req.url}`);
-      return "rejected";
+      return delegation === "unavailable" ? "unavailable" : "rejected";
     }
     clearUserPin(req);
-    await ensureUserExists(delegation.spacesUserId, "require-auth").catch((err) => {
+    // The token's workspace mapping is registered or confirmed from what Spaces signed into it; a
+    // workspace mapped to another org refuses the token.
+    if (delegation.workspaceId && delegation.workspace) {
+      try {
+        await resolveWorkspaceOrg(delegation.workspaceId, delegation.workspace);
+      } catch (err) {
+        log.warn(`[require-auth] delegation workspace ${delegation.workspaceId} not confirmed: ${err instanceof Error ? err.message : err}`);
+        return err instanceof HttpError ? "rejected" : "unavailable";
+      }
+    }
+    await ensureUserExists(delegation.spacesUserId, "require-auth", undefined, { signedInTo: delegation.workspaceId }).catch((err) => {
       log.warn(`[require-auth] ensureUserExists(${delegation.spacesUserId}) for delegation failed:`, err instanceof Error ? err.message : err);
     });
     await stampVerifiedIdentity(
@@ -424,15 +482,7 @@ export async function requireAuth(
   const spacesIdentity = identity.kind === "user" ? identity : undefined;
   const userId = spacesIdentity?.userId;
   if (userId) {
-    // JIT-mirror the user row from Spaces if we've never seen them. Lets a
-    // brand-new Spaces user hit any claw-auth route without first POSTing
-    // /users from the SPA. Silent no-op if the Spaces directory lookup misses or the
-    // user row already exists.
-    await ensureUserExists(userId, "require-auth").catch((err) => {
-      log.warn(`[require-auth] ensureUserExists(${userId}) failed:`, err instanceof Error ? err.message : err);
-    });
-    await stampVerifiedIdentity(req, spacesIdentity, "[require-auth]", "session");
-    await continueAsVerifiedUser(req, res, next);
+    await enterSession(req, res, next, spacesIdentity, "[require-auth]", true);
     return;
   }
 
@@ -478,6 +528,15 @@ export async function requireAuth(
  * requireRuntime; it verifies the assertion itself if not already done.
  */
 export async function requireAgentRun(req: Request, res: Response, next: NextFunction): Promise<void> {
+  await enterAgentRun(req, res, next, false);
+}
+
+/** requireAgentRun, also after the run ended: for a report an agent it called may finish later than it. */
+export async function requireAgentRunOrEnded(req: Request, res: Response, next: NextFunction): Promise<void> {
+  await enterAgentRun(req, res, next, true);
+}
+
+async function enterAgentRun(req: Request, res: Response, next: NextFunction, mayHaveEnded: boolean): Promise<void> {
   const caller = await authenticateCaller(req, ["xyne-claw"]);
   if (caller === "unavailable") {
     res.status(503).json({ success: false, error: "Service authentication unavailable" });
@@ -493,6 +552,18 @@ export async function requireAgentRun(req: Request, res: Response, next: NextFun
     res.status(401).json({ success: false, error: "Run token required" });
     return;
   }
+  try {
+    if (!mayHaveEnded && (await runEnded(run))) {
+      log.warn(`[require-agent-run] run token rejected (run-ended) ${req.method} ${req.originalUrl ?? req.url}`);
+      res.status(401).json({ success: false, error: "Run token required" });
+      return;
+    }
+  } catch (err) {
+    log.warn("[require-agent-run] run lookup failed:", err instanceof Error ? err.message : err);
+    res.setHeader("Retry-After", "1");
+    res.status(503).json({ success: false, error: "Authentication service unavailable", code: "AUTH_UPSTREAM_UNAVAILABLE" });
+    return;
+  }
   clearUserPin(req);
   req.headers["x-user-id"] = run.uid;
   req.session = {
@@ -500,6 +571,8 @@ export async function requireAgentRun(req: Request, res: Response, next: NextFun
     sessionId: run.sid,
     ...(run.aslug ? { agentSlug: run.aslug } : {}),
     ...(run.appid ? { spacesAppId: run.appid } : {}),
+    ...(run.conv ? { sessionConversationId: run.conv } : {}),
+    runIssuedAt: run.oiat ?? run.iat,
   };
   const orgId = await attachOrgContext(req, run.uid);
   rememberUser(req, run.uid, orgId, "run-token");
@@ -555,6 +628,18 @@ export async function requireUserAuth(
   res: Response,
   next: NextFunction,
 ): Promise<void> {
+  await enterUserSession(req, res, next, true);
+}
+
+/**
+ * requireUserAuth for the few routes a person may use without a Claw user, because something else
+ * grants the access: a design's link, or Spaces' own check of a canvas. They then have no org.
+ */
+export async function requireSpacesUser(req: Request, res: Response, next: NextFunction): Promise<void> {
+  await enterUserSession(req, res, next, false);
+}
+
+async function enterUserSession(req: Request, res: Response, next: NextFunction, linkRequired: boolean): Promise<void> {
   stripClientOrgHeaders(req);
   const identity = await resolveSpacesIdentity(req);
   const spacesIdentity = identity.kind === "user" ? identity : undefined;
@@ -563,11 +648,5 @@ export async function requireUserAuth(
     denyUnverified(res, identity, "User session required");
     return;
   }
-  // `ensureUserExists` keys its caller arg off SpacesAuthCaller for query
-  // logging; "require-auth" covers both this and the permissive variant.
-  await ensureUserExists(userId, "require-auth").catch((err) => {
-    log.warn(`[require-user-auth] ensureUserExists(${userId}) failed:`, err instanceof Error ? err.message : err);
-  });
-  await stampVerifiedIdentity(req, spacesIdentity, "[require-user-auth]", "session");
-  await continueAsVerifiedUser(req, res, next);
+  await enterSession(req, res, next, spacesIdentity, "[require-user-auth]", linkRequired);
 }

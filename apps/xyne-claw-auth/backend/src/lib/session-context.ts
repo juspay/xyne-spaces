@@ -28,6 +28,8 @@ export interface SessionContext {
   runApproval?: string;
   /** The Spaces message `runApproval` names (a thread or DM run is bound to it), sent with it again. */
   runMessage?: string;
+  /** Spaces' signed word for which agent that message went to (lib/transit.ts RunSigned), sent with it again. */
+  spacesAgent?: string;
   /**
    * The RUN OWNER — the userId the AgentRun + `user` ChatMessage are persisted
    * under (run.ts uses the dispatch `userId`). For a twin USER_MENTIONED run
@@ -42,8 +44,8 @@ export interface SessionContext {
   /**
    * Raw (workspace-scoped) Spaces ids for the mentioned user and the sender.
    * `mentionedUserId`/`senderId` are CANONICAL Claw ids now — Claw-owned reads
-   * use those; Spaces-facing payloads (openDm, twin-reply-draft, postAsUser,
-   * reactAsUser) MUST use these, because Spaces keys its own tables by the
+   * use those; Spaces-facing payloads (openDm, twin-reply-draft)
+   * MUST use these, because Spaces keys its own tables by the
    * workspace-scoped id and can't resolve a Claw-internal id. Absent on older
    * sessions → consumers fall back to `mentionedUserId`/`senderId`, which was
    * the raw form pre-canonicalization, so the fallback is correct there too.
@@ -171,10 +173,7 @@ export interface SessionContext {
   /**
    * Workspace ID of the mentioned user for Digital Twin (USER_MENTIONED)
    * flows. Captured at webhook-receive time via getSpacesAuthForUser and
-   * threaded all the way to the Flow UI data context so flow-action.ts can
-   * forward it to Spaces' /api/internal/postAsUser — which REQUIRES
-   * workspaceId to mint a JWT for the user. Without this, the Twin's
-   * response generates fine but can never post.
+   * put on the reply draft: Spaces stores and sends the draft in it.
    */
   workspaceId?: string;
   /**

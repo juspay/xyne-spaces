@@ -68,6 +68,7 @@ import { BaseTicketType,
   WorkspaceRole,
   OrgRole,
   AccessType,
+  MessageType,
 } from '@xyne/shared';
 import { isReleaseTicket } from '@xyne/shared';
 import { AppError } from '@/middleware/errorHandler';
@@ -497,8 +498,10 @@ export class TicketController {
         metadata,
         closedAt,
         closedBy,
-        sourceMessageId,
-        channelId,
+        sourceConversationId,
+        sourceMessageId: requestedSourceMessageId,
+        channelId: requestedChannelId,
+        excludedChatAttachmentIds: rawExcludedChatAttachmentIds,
         draftAttachmentIds,
         tags,
         parentTicketId,
@@ -507,8 +510,21 @@ export class TicketController {
       }: Partial<CreateTicketRequest> & { parentTicketId?: string } = body;
 
       let projectId = clientProjectId;
+      // Replaced by the source conversation's channel and first message when sourceConversationId is given.
+      let channelId = requestedChannelId;
+      let sourceMessageId = requestedSourceMessageId;
 
       const fromTicketsTab = body.fromTicketsTab === true || body.fromTicketsTab === 'true';
+
+      // Multipart sends a single id as a string; normalise it to a list.
+      const excludedChatAttachmentIds =
+        typeof rawExcludedChatAttachmentIds === 'string' ? [rawExcludedChatAttachmentIds] : rawExcludedChatAttachmentIds;
+      if (
+        excludedChatAttachmentIds !== undefined &&
+        (!Array.isArray(excludedChatAttachmentIds) || !excludedChatAttachmentIds.every(id => typeof id === 'string'))
+      ) {
+        return { status: 400, body: { error: 'Invalid format for excludedChatAttachmentIds. Must be an array of strings.' } };
+      }
 
       // Validate draftAttachmentIds if provided
       if (draftAttachmentIds && !Array.isArray(draftAttachmentIds)) {
@@ -559,13 +575,53 @@ export class TicketController {
       if (!description) return { status: 400, body: { error: 'Description is required' } };
       if (!projectId) return { status: 400, body: { error: 'ProjectId is required' } };
 
-      // Creating a ticket from a message or thread was removed. Refuse rather than ignore the field,
-      // so an old client does not silently get an unrelated ticket.
-      if (body.sourceConversationId) {
-        return { status: 400, body: {
-          error: 'Creating a ticket from a message is no longer supported',
-          code: 'TICKET_FROM_MESSAGE_UNSUPPORTED',
-        } };
+      // Creating a ticket from a message: only the caller's own first message of a conversation.
+      // The channel and source message come from the stored conversation, never the request alone.
+      let source: { conversationId: string; initialMessageId: string; excludedChatAttachmentIds: string[] } | undefined;
+      if (sourceConversationId) {
+        if (!input.user) {
+          return { status: 401, body: { error: 'Authentication required' } };
+        }
+        const sourceConversation = await this.conversationRepository.findById(sourceConversationId);
+        const sourceFirstMessage = sourceConversation?.initialMessageId
+          ? await this.messageRepository.findById(sourceConversation.initialMessageId)
+          : null;
+        if (
+          !sourceConversation ||
+          !sourceConversation.initialMessageId ||
+          !sourceFirstMessage ||
+          sourceFirstMessage.workspaceId !== input.user.workspaceId
+        ) {
+          return { status: 400, body: { error: 'Source conversation not found' } };
+        }
+        if (sourceFirstMessage.senderId !== input.user.id) {
+          return { status: 403, body: {
+            error: 'You can only create a ticket from your own message',
+            code: 'NOT_MESSAGE_SENDER',
+          } };
+        }
+        if (sourceFirstMessage.isDeleted || sourceFirstMessage.msgType === MessageType.SYSTEM) {
+          return { status: 400, body: { error: 'This message cannot be used to create a ticket' } };
+        }
+        if (sourceConversation.ticketId) {
+          return { status: 409, body: { error: 'A ticket was already created from this conversation' } };
+        }
+        if (channelId && channelId !== sourceConversation.channelId) {
+          return { status: 400, body: {
+            error: 'channelId does not match the channel of sourceConversationId',
+            code: 'CHANNEL_CONVERSATION_MISMATCH',
+          } };
+        }
+        if (sourceMessageId && sourceMessageId !== sourceConversation.initialMessageId) {
+          return { status: 400, body: { error: 'sourceMessageId is not the first message of sourceConversationId' } };
+        }
+        channelId = sourceConversation.channelId;
+        sourceMessageId = sourceConversation.initialMessageId;
+        source = {
+          conversationId: sourceConversation.conversationId,
+          initialMessageId: sourceConversation.initialMessageId,
+          excludedChatAttachmentIds: excludedChatAttachmentIds ?? [],
+        };
       }
 
       if (!channelId) {
@@ -828,7 +884,7 @@ export class TicketController {
           boardId,
           isGuest: input.user.role === 'GUEST',
           trustedChannelId: supportChannelId,
-        }));
+        }, source));
       } catch (error) {
         if (error instanceof TicketCreateAccessError) {
           return { status: 403, body: { error: error.message, code: error.code } };

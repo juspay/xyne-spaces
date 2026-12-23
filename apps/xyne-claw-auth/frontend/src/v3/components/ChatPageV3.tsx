@@ -76,6 +76,7 @@ import { ContextPicker } from "../../components/ContextPicker";
 import { DebugDrawer } from "../../components/DebugDrawer";
 import { MessageRatingButtons } from "../../components/MessageRatingButtons";
 import type { AgentLight } from "../../lib/types";
+import { useChatTitles } from "../../lib/useChatTitles";
 import { Avatar, nameToHsl } from "./ui/Avatar";
 import { ReadonlyContextPills, iconForType } from "./ReadonlyContextPills";
 import { Dialog } from "./ui/Dialog";
@@ -1828,7 +1829,7 @@ function MessageThread({
                     {/* Edit affordance — visible only on the latest user, and
                         only when nothing's streaming. Older edits would re-root
                         the tree, so we don't expose them. */}
-                    {msg.id === latestUserMessageId && !sending && !isEditing && (
+                    {msg.id === latestUserMessageId && !sending && !isEditing && !msg.textUnavailable && (
                       <button
                         type="button"
                         className="ml-1 inline-flex h-5 w-5 items-center justify-center rounded border border-xyne-border-subtle text-xyne-fg-muted transition-colors hover:border-xyne-border-strong hover:text-xyne-fg-primary"
@@ -1971,7 +1972,7 @@ function MessageThread({
                       className="inline-flex h-5 w-5 items-center justify-center rounded border border-xyne-border-subtle text-xyne-fg-muted transition-colors hover:border-xyne-border-strong hover:text-xyne-fg-primary disabled:opacity-50"
                       title="Regenerate response"
                       onClick={() => onRegenerate(msg.id)}
-                      disabled={sending}
+                      disabled={sending || messages.find((m) => m.id === msg.parentId)?.textUnavailable}
                     >
                       <ArrowsClockwiseIcon size={12} />
                     </button>
@@ -5303,13 +5304,14 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
   // Per-browser pin/rename overrides until a server-side ChatConversation table exists.
   const convMeta = useConversationMeta(userId);
 
+  const titleText = useChatTitles(conversations);
   const titleFor = useCallback(
     (conv: ConversationWithAgent): string => {
       const custom = convMeta.customTitle(conv.conversationId);
       if (custom) return custom;
-      return conv.title || "Untitled";
+      return titleText(conv.title) || "Untitled";
     },
-    [convMeta],
+    [convMeta, titleText],
   );
 
   const handleTogglePin = useCallback(
@@ -5426,7 +5428,7 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
   const lastUserMessage = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
       const m = messages[i]!;
-      if (m.role === "user" && m.content) return m.content;
+      if (m.role === "user" && m.content && !m.textUnavailable) return m.content;
     }
     return undefined;
   }, [messages]);
@@ -6046,8 +6048,6 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
     const ownerSlug = agentForMessage(msgId);
     if (!ownerSlug) throw new Error("No active agent selected");
 
-    const latestUserIntent = [...messages].reverse().find((m) => m.role === "user")?.content?.trim();
-
     try {
       const resultText = await approveChatAction(ownerSlug, userId, action, conversationId ?? undefined);
       approvePendingAction(msgId, action, resultText);
@@ -6058,7 +6058,6 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
       const additionalInstructions = [
         "Approved write-action continuation:",
         `- Tool: ${action.tool}`,
-        latestUserIntent ? `- Latest user intent: ${latestUserIntent}` : "",
         "Use only the approved result below to answer.",
         "Do not call tools. Do not request any further approval.",
         "Respond like a normal assistant: concise summary, intent mapping, and next best step.",
@@ -6075,7 +6074,6 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
       const additionalInstructions = [
         "Approved write-action attempt failed:",
         `- Tool: ${action.tool}`,
-        latestUserIntent ? `- Latest user intent: ${latestUserIntent}` : "",
         `- API/Execution error: ${errorMessage || "Unknown error"}`,
         "Explain this failure to the user in plain terms.",
         "Ask the user exactly which missing/invalid key or value is needed to retry.",
@@ -6088,7 +6086,7 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
       });
       throw err;
     }
-  }, [agentForMessage, userId, approvePendingAction, messages, send, conversationId]);
+  }, [agentForMessage, userId, approvePendingAction, send, conversationId]);
 
   const handleDeclineAction = useCallback((msgId: string, action: PendingAction) => {
     declinePendingAction(msgId, action);

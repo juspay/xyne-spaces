@@ -27,6 +27,10 @@ export const clawErrorText = (error: unknown, fallback: string): string => {
   if (error instanceof ClawApiError && error.status === 403) {
     return 'You don’t have permission to do that';
   }
+  // claw-auth answers a refusal on an id as 404, the same as an id that doesn't exist.
+  if (error instanceof ClawApiError && error.status === 404) {
+    return 'Not found, or you don’t have permission to do that';
+  }
   return error instanceof Error ? error.message : fallback;
 };
 

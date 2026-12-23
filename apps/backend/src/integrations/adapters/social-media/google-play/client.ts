@@ -2,7 +2,7 @@ import type { UnreadableString } from '@xyne/spec';
 import { sendExternal } from '@/services/encryption/egress';
 import crypto from 'crypto';
 import { google, type androidpublisher_v3 } from 'googleapis';
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { db } from '@/database/client';
 import { decrypt } from '@/services/encryptionService';
 import { GOOGLE_PLAY_SCOPE } from './constants';
@@ -40,7 +40,7 @@ export function parseServiceAccountKey(json: string): GooglePlayCredentials {
   return { clientEmail: key.client_email, privateKey: key.private_key };
 }
 
-export function readSourceCredentials(source: Pick<ExternalSource, 'credentials'>): GooglePlayCredentials {
+export function readSourceCredentials(source: Pick<DbExternalSource, 'credentials'>): GooglePlayCredentials {
   if (!source.credentials) {
     throw new GooglePlayKeyError(
       'The service account key was deleted when this desk was disconnected. Use "Replace key" to upload one.'
@@ -134,7 +134,7 @@ export class GooglePlayClient {
   }
 
   async listReviews(
-    source: ExternalSource,
+    source: DbExternalSource,
     modifiedAfter?: Date
   ): Promise<NormalizedGooglePlayReview[]> {
     const auth = this.createAuth(readSourceCredentials(source));

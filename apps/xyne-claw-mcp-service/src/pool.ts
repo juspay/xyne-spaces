@@ -22,6 +22,7 @@ import {
   LaunchRequiredError,
   MCP_REQUEST_TIMEOUT_MS,
   type EvictRequest, type LaunchSpec, type SessionTarget, type ToolDescriptor } from "xyne-claw-shared/mcp/protocol";
+import type { Hide } from "./hide-values.js";
 
 const log = createLogger("mcp-pool");
 
@@ -99,15 +100,18 @@ function materialiseFiles(launch: Extract<LaunchSpec, { transport: "stdio" }>): 
   };
 }
 
-/** A server's stderr into this service's log, each line (capped) marked with its session. */
-function logStderr(stream: Stream | null, key: string): void {
+/** A session to use or start; `hide` takes its credential values out of what is logged. */
+export type PoolTarget = SessionTarget & { hide: Hide };
+
+/** A server's stderr into this service's log, each line (capped) marked with its session, without its credentials. */
+function logStderr(stream: Stream | null, key: string, hide: Hide): void {
   if (!stream) return;
   let rest = "";
   stream.on("data", (chunk: Buffer | string) => {
     const lines = (rest + chunk.toString()).split("\n");
     rest = lines.pop() ?? "";
     if (rest.length > 4000) rest = rest.slice(0, 4000);
-    for (const line of lines) if (line.trim()) log.info(`[mcp-pool] ${key} stderr: ${JSON.stringify(line.slice(0, 2000))}`);
+    for (const line of lines) if (line.trim()) log.info(`[mcp-pool] ${key} stderr: ${JSON.stringify(hide(line).slice(0, 2000))}`);
   });
 }
 
@@ -120,7 +124,7 @@ function logStderr(stream: Stream | null, key: string): void {
  */
 const sessions = new Map<string, PoolSession>();
 // Starts in progress, by slot, with the fingerprint they started with.
-const inflight = new Map<string, { fingerprint: string; start: Promise<PoolSession> }>();
+const inflight = new Map<string, { key: string; fingerprint: string; start: Promise<PoolSession> }>();
 
 const slotOf = (owner: string, key: string) => `${owner}\n${key}`;
 
@@ -160,7 +164,7 @@ function enforceCap(): void {
  */
 const httpFetch = createStreamingFetch({ allowHosts: policyFromEnv().httpHosts });
 
-async function startSession(target: SessionTarget, owner: string, launch: LaunchSpec): Promise<PoolSession> {
+async function startSession(target: PoolTarget, owner: string, launch: LaunchSpec): Promise<PoolSession> {
   let transport: StdioClientTransport | StreamableHTTPClientTransport;
   let filesDir: string | undefined;
   if (launch.transport === "http") {
@@ -192,7 +196,7 @@ async function startSession(target: SessionTarget, owner: string, launch: Launch
     const run = sandboxed(started.command, started.args, { env, filesDir });
     transport = new StdioClientTransport({ command: run.command, args: run.args, env, cwd: "/tmp", stderr: "pipe" });
     // The server's stderr, line by line under its session: it can't write lines of its own here.
-    logStderr(transport.stderr, `${target.key} of ${owner}`);
+    logStderr(transport.stderr, `${target.key} of ${owner}`, target.hide);
     log.info(`[mcp-pool] spawning stdio session for ${target.key} of ${owner}`);
   }
 
@@ -233,7 +237,7 @@ async function startSession(target: SessionTarget, owner: string, launch: Launch
  * Live session for `target`, started from `target.launch` when needed.
  * Throws LaunchRequiredError when a start is needed and no launch was sent.
  */
-async function getSession(target: SessionTarget, owner: string): Promise<PoolSession> {
+async function getSession(target: PoolTarget, owner: string): Promise<PoolSession> {
   const slot = slotOf(owner, target.key);
   const existing = sessions.get(slot);
   // reused only with the very credentials it runs with: an empty fingerprint is a session with
@@ -259,12 +263,12 @@ async function getSession(target: SessionTarget, owner: string): Promise<PoolSes
     if (existing) await closeSession(slot, existing, "credentials changed");
     return startSession(target, owner, launch);
   })().finally(() => inflight.delete(slot));
-  inflight.set(slot, { fingerprint: target.fingerprint, start });
+  inflight.set(slot, { key: target.key, fingerprint: target.fingerprint, start });
   return start;
 }
 
 /** `owner`: the caller (app.ts), whose sessions alone this may use or start. */
-export async function poolListTools(target: SessionTarget, owner: string): Promise<ToolDescriptor[]> {
+export async function poolListTools(target: PoolTarget, owner: string): Promise<ToolDescriptor[]> {
   const { client } = await getSession(target, owner);
   // Sets both timeout and signal; the SDK default timeout is 60 s.
   const result = await client.listTools(undefined, {
@@ -313,7 +317,7 @@ async function invokeToolCall(
 
 /** Raw MCP tools/call result; the caller interprets content, isError and _meta. */
 export async function poolCallTool(
-  target: SessionTarget,
+  target: PoolTarget,
   owner: string,
   tool: string,
   args: Record<string, unknown>,
@@ -327,6 +331,10 @@ export async function poolEvict(req: EvictRequest): Promise<number> {
   const closing: Promise<void>[] = [];
   for (const [slot, session] of [...sessions]) {
     if (evictMatches(session.key, req)) closing.push(closeSession(slot, session, "evicted"));
+  }
+  // One still starting closes once it has started.
+  for (const [slot, { key, start }] of inflight) {
+    if (evictMatches(key, req)) void start.then((session) => closeSession(slot, session, "evicted"), () => undefined);
   }
   await Promise.all(closing);
   return closing.length;

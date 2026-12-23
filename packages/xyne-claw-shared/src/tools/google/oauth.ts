@@ -3,6 +3,7 @@
  * OAuth flow and token management are handled by xyne-claw-auth.
  * This module only provides the authenticated fetch wrapper.
  */
+import { GOOGLE_HOSTS, providerFetch } from "../../mcp/outbound.js";
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -29,7 +30,7 @@ export async function googleFetch(
   let response: Response | undefined;
   const maxAttempts = 4;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    response = await fetch(url, {
+    response = await providerFetch(url, GOOGLE_HOSTS, {
       ...init,
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -65,7 +66,7 @@ export async function refreshGoogleToken(
   clientId: string,
   clientSecret: string,
 ): Promise<{ accessToken: string; expiresIn: number }> {
-  const response = await fetch("https://oauth2.googleapis.com/token", {
+  const response = await providerFetch("https://oauth2.googleapis.com/token", GOOGLE_HOSTS, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({

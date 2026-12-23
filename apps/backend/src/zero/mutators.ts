@@ -7,6 +7,7 @@ import { AutomationStatus } from '../automations/types/status';
 import { toDisplayFilename } from '@/utils/filename';
 import { buildAutomationMetadata, parseAutomationMetadata } from '../automations/types/workflow-adapter';
 import {
+  UserType,
   ChannelRole,
   ChannelType,
   ChannelVisibility,
@@ -177,6 +178,7 @@ import { getStorageService } from '@/services/storage';
 import { summaryTemplateService } from '@/services/summaryTemplateService';
 import { repositories } from '@/database/repositories';
 import { db } from '@/database/client';
+import { newConnectId } from '@/database/connectGroup';
 import { parseDlAliases, dlAddressesFor } from '@/services/dlResolver';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { ticketReassignmentQueue } from '@/queues/ticketReassignmentQueue';
@@ -187,6 +189,7 @@ import { keepRunApproval } from '@/claw/runApproval';
 import { addChannelParticipant, removeChannelParticipant } from '@/zero/utils/channelParticipantUtils';
 import { typingService } from '@/services/typingService';
 import { logger } from '@/utils/logger';
+import { redisService } from '@/services/redisService';
 import { queueScheduledCallPillSync } from '@/services/scheduledCallPillSync';
 import { callEncryptionService } from '@/services/callEncryptionService';
 import type { CallEncryptionState } from '@/database/repositories/callRepository';
@@ -1119,6 +1122,18 @@ async function createNonParticipantSystemMessages(
   } catch (error) {
     logger.error('❌ [NON-PARTICIPANT] Error creating non-participant system messages:', error);
     // Don't throw - let the message creation succeed even if system message fails
+  }
+}
+
+/**
+ * Close a removed member's open sockets on every pod: a socket is only checked when it opens.
+ * Best-effort, after commit, as bulkUpdateUserStatus does for a deactivation.
+ */
+async function disconnectRemovedUsers(userIds: string[]): Promise<void> {
+  try {
+    await redisService.broadcastUserDisconnect(userIds);
+  } catch (error) {
+    logger.error('[Mutator] Failed to broadcast socket disconnect for removed users:', error);
   }
 }
 
@@ -2446,6 +2461,7 @@ export function createMutators(
           await tx.mutate.channels.update({
             id: channelId,
             isArchived: true,
+            updatedAt: now,
           });
 
           logger.info(`✅ [ARCHIVE-CHANNEL] Channel ${channelId} archived by ${authData.sub}`);
@@ -2465,6 +2481,7 @@ export function createMutators(
           await tx.mutate.channels.update({
             id: channelId,
             isArchived: false,
+            updatedAt: Date.now(),
           });
 
           const user = await tx.run(zql.users.where('id', authData.sub).one());
@@ -8171,6 +8188,7 @@ export function createMutators(
             reassignOnUnavailable,
             maxWorkload,
             capOverflowPriority,
+            easeInNewMembers,
             userResponsibilityUpdates,
             userRoleUpdates,
             timestamp,
@@ -8212,8 +8230,12 @@ export function createMutators(
             ...(description !== undefined && { description }),
             ...(reassignOnUnavailable !== undefined && { reassignOnUnavailable }),
             ...(maxWorkload !== undefined && { maxWorkload }),
-            ...(capOverflowPriority !== undefined && {
-              metadata: { ...((userGroup.metadata as Record<string, unknown> | undefined) ?? {}), capOverflowPriority },
+            ...((capOverflowPriority !== undefined || easeInNewMembers !== undefined) && {
+              metadata: {
+                ...((userGroup.metadata as Record<string, unknown> | undefined) ?? {}),
+                ...(capOverflowPriority !== undefined && { capOverflowPriority }),
+                ...(easeInNewMembers !== undefined && { easeInNewMembers }),
+              },
             }),
             updatedAt: timestamp,
           });
@@ -9454,8 +9476,10 @@ export function createMutators(
     canvas: {
       create: defineContractMutator(
         'canvas.create',
-        async ({ tx, args: { id, title, channelId, folderId, projectId, visibility, content, timestamp, participantId, connectId } }) => {
+        async ({ tx, args: { id, title, channelId, folderId, projectId, visibility, content, timestamp, participantId } }) => {
           const now = timestamp;
+          // server-generated: the client's connectId arg is ignored.
+          const connectId = newConnectId();
           const {
             projectId: resolvedProjectId,
             channelId: resolvedChannelId,
@@ -9502,18 +9526,16 @@ export function createMutators(
           });
 
           // Slack Connect: create this canvas's private connect_group row (id == connectId).
-          if (connectId) {
-            await tx.mutate.connect_group.insert({
-              id: connectId,
-              entityType: ConnectEntityType.CANVAS,
-              entityId: id,
-              hostWorkspaceId: authData.workspaceId,
-              connectId,
-              status: 'ACTIVE',
-              createdAt: now,
-              updatedAt: now,
-            });
-          }
+          await tx.mutate.connect_group.insert({
+            id: connectId,
+            entityType: ConnectEntityType.CANVAS,
+            entityId: id,
+            hostWorkspaceId: authData.workspaceId,
+            connectId,
+            status: 'ACTIVE',
+            createdAt: now,
+            updatedAt: now,
+          });
 
           // Add creator as participant with OWNER role
           await tx.mutate.canvas_participants.insert({
@@ -9524,7 +9546,7 @@ export function createMutators(
             role: CanvasRole.OWNER,
             joinedAt: now,
             updatedAt: now,
-            ...(connectId ? { canvasConnectId: connectId } : {}),
+            canvasConnectId: connectId,
           });
           asyncTasks.push(async () => {
             try {
@@ -10932,28 +10954,30 @@ export function createMutators(
           }
 
           // Emit UserActivityEvent for feedback loop
-          try {
-            const { db } = await import('@/database/client');
-            await db.userActivityEvent.create({
-              data: {
-                userId: ctx.userID,
-                workspaceId: ctx.workspaceId,
-                sessionId: 'system',
-                eventCategory: 'NUDGE',
-                eventName: 'NUDGE_DISMISSED',
-                url: '',
-                triggerType: 'SYSTEM',
-                platform: Platform.WEB,
-                timestamp: new Date(timestamp),
-                contextMetadata: {
-                  nudgeId,
-                  nudgeKind: nudge.nudgeKind,
-                  sourceId: nudge.sourceId,
+          if (config.userActivityEventsEnabled) {
+            try {
+              const { db } = await import('@/database/client');
+              await db.userActivityEvent.create({
+                data: {
+                  userId: ctx.userID,
+                  workspaceId: ctx.workspaceId,
+                  sessionId: 'system',
+                  eventCategory: 'NUDGE',
+                  eventName: 'NUDGE_DISMISSED',
+                  url: '',
+                  triggerType: 'SYSTEM',
+                  platform: Platform.WEB,
+                  timestamp: new Date(timestamp),
+                  contextMetadata: {
+                    nudgeId,
+                    nudgeKind: nudge.nudgeKind,
+                    sourceId: nudge.sourceId,
+                  },
                 },
-              },
-            });
-          } catch (err) {
-            logger.warn('[Nudges.dismiss] Failed to emit activity event', { nudgeId, error: err });
+              });
+            } catch (err) {
+              logger.warn('[Nudges.dismiss] Failed to emit activity event', { nudgeId, error: err });
+            }
           }
         },
       ),
@@ -15125,6 +15149,7 @@ export function createMutators(
             leftAt: timestamp,
             updatedAt: timestamp,
           });
+          asyncTasks.push(() => disconnectRemovedUsers([userId]));
         }
       ),
     },
@@ -15350,6 +15375,11 @@ export function createMutators(
             memberId,
             leftAt: timestamp,
           });
+          // People only: an app or bot keeps working after the person who made it leaves.
+          const accounts = await tx.run(
+            zql.users.where('orgMemberId', memberId).where('userType', UserType.USER),
+          );
+          asyncTasks.push(() => disconnectRemovedUsers(accounts.map(account => account.id)));
         },
       ),
     },

@@ -1,3 +1,4 @@
+import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
 import { roomAllows, type BotUser, type SpacesScopeRef } from "./spaces-scope.js";
 
 /**
@@ -18,7 +19,7 @@ import { roomAllows, type BotUser, type SpacesScopeRef } from "./spaces-scope.js
 
 export const PROACTIVITY_TRIGGER = "proactivity";
 
-export const SPACES_SERVERS = new Set(["xyne-spaces", "xyne-spaces-app-tools"]);
+export { SPACES_SERVERS };
 
 /** Posting as the bot is not marked a write in the app-tools adapter, but it is the one write that matters. */
 const ALWAYS_DENIED = new Set(["apps-send-message", "user-send-message"]);

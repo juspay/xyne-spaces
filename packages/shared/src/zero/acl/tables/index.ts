@@ -112,7 +112,6 @@ export { LinkAccessACL } from './link-access-acl';
 export { LinksACL } from './links-acl';
 export { LookupValuesACL } from './lookup-values-acl';
 export { MerchantsACL } from './merchants-acl';
-export { ModelsACL } from './models-acl';
 export { ProactiveNudgesACL } from './proactive-nudges-acl';
 export { QueriesACL } from './queries-acl';
 export { RcasACL } from './rcas-acl';

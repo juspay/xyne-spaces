@@ -1,8 +1,8 @@
 import { Router, type Request, type Response } from "express";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../db.js";
-import { getRequesterId, getOrgId, isAgentAdmin, requireRequester } from "../middleware/agent-acl.js";
-import { asyncHandler, ok, badRequest, unauthorized, forbidden } from "../lib/http.js";
+import { getRequesterId, getOrgId, requireRequester } from "../middleware/agent-acl.js";
+import { asyncHandler, ok, badRequest, unauthorized } from "../lib/http.js";
 import { createLogger } from "../logger.js";
 import { CONFIG } from "../config.js";
 import { clawUserTokenFromRequest, rememberRunClawUserToken } from "../lib/spaces-request-auth.js";
@@ -27,13 +27,19 @@ import {
   type BriefSwitchSource,
 } from "../otel/daily-brief-metrics.js";
 
+import { guard } from "../acl/guard.js";
+import { principalOf } from "../acl/principal.js";
+import { visibleWhere } from "../acl/policies/agent-list.js";
+import { agentAdmin, member } from "../acl/policies/org.js";
+
 const log = createLogger("daily-brief-routes");
+
 const MAX_INSTRUCTIONS = 8000;
 
 const router = Router();
 
 /** GET /config — the user's Daily Brief enable flag + custom instructions. */
-router.get("/config", asyncHandler(async (req: Request, res: Response) => {
+router.get("/config", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!userId || !orgId) throw unauthorized();
@@ -50,7 +56,7 @@ router.get("/config", asyncHandler(async (req: Request, res: Response) => {
 }));
 
 /** PUT /config — toggle the brief on/off and/or set custom instructions. */
-router.put("/config", asyncHandler(async (req: Request, res: Response) => {
+router.put("/config", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!userId || !orgId) throw unauthorized();
@@ -115,7 +121,7 @@ router.put("/config", asyncHandler(async (req: Request, res: Response) => {
 }));
 
 /** GET /latest — today's stored brief (falls back to the most recent one). */
-router.get("/latest", asyncHandler(async (req: Request, res: Response) => {
+router.get("/latest", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   const userId = requireRequester(req);
   const orgId = getOrgId(req);
   const today = briefDateBucket();
@@ -137,7 +143,7 @@ router.get("/latest", asyncHandler(async (req: Request, res: Response) => {
 }));
 
 /** GET /history — the user's recent briefs, newest first (for the history list). */
-router.get("/history", asyncHandler(async (req: Request, res: Response) => {
+router.get("/history", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   const userId = requireRequester(req);
   const limitRaw = Number(req.query.limit);
   const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.trunc(limitRaw), 1), 100) : 30;
@@ -153,7 +159,7 @@ router.get("/history", asyncHandler(async (req: Request, res: Response) => {
 }));
 
 /** GET /dates — every day the user has a brief for, newest first (date + status, no content). */
-router.get("/dates", asyncHandler(async (req: Request, res: Response) => {
+router.get("/dates", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   const userId = requireRequester(req);
   const limitRaw = Number(req.query.limit);
   const limit = Number.isFinite(limitRaw)
@@ -164,7 +170,7 @@ router.get("/dates", asyncHandler(async (req: Request, res: Response) => {
 }));
 
 /** GET /by-date/:date — the stored brief for one YYYY-MM-DD bucket. */
-router.get("/by-date/:date", asyncHandler(async (req: Request, res: Response) => {
+router.get("/by-date/:date", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   const userId = requireRequester(req);
   const date = String(req.params.date ?? "");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw badRequest("date must be YYYY-MM-DD");
@@ -189,7 +195,7 @@ router.get("/by-date/:date", asyncHandler(async (req: Request, res: Response) =>
  * holds the recent window in memory, so most switches never hit the server and
  * cannot be inferred from any other route.
  */
-router.post("/switched", async (req: Request, res: Response) => {
+router.post("/switched", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const userId = getRequesterId(req);
     const orgId = getOrgId(req);
@@ -215,7 +221,7 @@ router.post("/switched", async (req: Request, res: Response) => {
  * today's stored brief. Emits: `start`, `progress` (label), `complete` (brief +
  * markdown), or `error`.
  */
-router.post("/regenerate", async (req: Request, res: Response) => {
+router.post("/regenerate", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!userId) {
@@ -292,16 +298,17 @@ router.post("/regenerate", async (req: Request, res: Response) => {
  * GET /settings — which agent runs this org's brief + the pickable agents.
  * Readable by any authenticated user (informational). Returns the effective slug
  * (resolved override→default), the raw org override (null if unset), the
- * deployment default, and the org's enabled agents for a picker.
+ * deployment default, and the enabled agents the caller may see, for a picker.
  */
-router.get("/settings", asyncHandler(async (req: Request, res: Response) => {
+router.get("/settings", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   const orgId = getOrgId(req);
-  if (!userId || !orgId) throw unauthorized();
+  const visible = await visibleWhere(principalOf(req)!);
+  if (!userId || !orgId || !visible) throw unauthorized();
   const [org, agents, effective] = await Promise.all([
     prisma.organization.findUnique({ where: { id: orgId }, select: { dailyBriefAgentSlug: true } }),
     prisma.agent.findMany({
-      where: { orgId, enabled: true },
+      where: { AND: [visible, { enabled: true }] },
       select: { slug: true, name: true },
       orderBy: { name: "asc" },
     }),
@@ -319,12 +326,10 @@ router.get("/settings", asyncHandler(async (req: Request, res: Response) => {
  * PUT /settings — set (or clear, with null) which agent runs this org's brief.
  * AGENT-ADMIN only. A non-null slug must be an existing enabled agent in the org.
  */
-router.put("/settings", asyncHandler(async (req: Request, res: Response) => {
+router.put("/settings", guard({ who: ["user"], check: agentAdmin }), asyncHandler(async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!userId || !orgId) throw unauthorized();
-  const admin = await isAgentAdmin(userId, orgId);
-  if (!admin) throw forbidden("Only an agent admin can change the daily brief agent");
   const body = req.body as { agentSlug?: unknown };
   if (body.agentSlug !== undefined && body.agentSlug !== null && typeof body.agentSlug !== "string") {
     throw badRequest("agentSlug must be a string or null");

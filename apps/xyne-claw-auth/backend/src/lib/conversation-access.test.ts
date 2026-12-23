@@ -18,7 +18,7 @@ vi.mock("../logger.js", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
 
-const { baseConversationId, conversationAccessError } = await import("./conversation-access.js");
+const { baseConversationId, checkConversationAccess } = await import("./conversation-access.js");
 
 function mockFetch(body: unknown, ok = true, status = 200) {
   return vi.fn().mockResolvedValue({
@@ -42,50 +42,25 @@ describe("baseConversationId", () => {
   });
 });
 
-describe("conversationAccessError", () => {
+describe("checkConversationAccess", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("passes when the user can access (exists + canAccess)", async () => {
+  it("is ok when the user can access the conversation", async () => {
     vi.stubGlobal("fetch", mockFetch({ exists: true, canAccess: true }));
-    expect(await conversationAccessError("u1", ["conv-1"])).toBeNull();
+    expect(await checkConversationAccess("conv-1", "u1")).toBe("ok");
   });
 
-  it("passes when the conversation does not exist (new conversation)", async () => {
-    vi.stubGlobal("fetch", mockFetch({ exists: false, canAccess: false }));
-    expect(await conversationAccessError("u1", ["conv-new"])).toBeNull();
-  });
-
-  it("passes (fail-open) when Spaces returns a non-200", async () => {
-    vi.stubGlobal("fetch", mockFetch({}, false, 500));
-    expect(await conversationAccessError("u1", ["conv-1"])).toBeNull();
-  });
-
-  it("passes (fail-open) when the Spaces call throws", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("timeout")));
-    expect(await conversationAccessError("u1", ["conv-1"])).toBeNull();
-  });
-
-  it("denies when exists + !canAccess", async () => {
+  it("is denied when the conversation exists and the user can't access it", async () => {
     vi.stubGlobal("fetch", mockFetch({ exists: true, canAccess: false }));
-    expect(await conversationAccessError("u1", ["conv-victim"])).toBe(
-      "You don't have access to that conversation",
-    );
+    expect(await checkConversationAccess("conv-victim", "u1")).toBe("denied");
   });
 
-  it("checks the base of a branched piSessionConversationId", async () => {
-    const f = mockFetch({ exists: true, canAccess: false });
-    vi.stubGlobal("fetch", f);
-    expect(await conversationAccessError("u1", [undefined, "conv-v__branch__m1"])).toBe(
-      "You don't have access to that conversation",
-    );
-    const sentBody = JSON.parse((f.mock.calls[0]![1] as RequestInit).body as string);
-    expect(sentBody.conversationId).toBe("conv-v");
-  });
-
-  it("dedupes ids that share a base", async () => {
-    const f = mockFetch({ exists: true, canAccess: true });
-    vi.stubGlobal("fetch", f);
-    await conversationAccessError("u1", ["conv-1", "conv-1__branch__m2"]);
-    expect(f).toHaveBeenCalledTimes(1);
+  it("is unknown for a conversation Spaces doesn't have, a non-200 and a failed call", async () => {
+    vi.stubGlobal("fetch", mockFetch({ exists: false, canAccess: false }));
+    expect(await checkConversationAccess("conv-new", "u1")).toBe("unknown");
+    vi.stubGlobal("fetch", mockFetch({}, false, 500));
+    expect(await checkConversationAccess("conv-1", "u1")).toBe("unknown");
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("timeout")));
+    expect(await checkConversationAccess("conv-1", "u1")).toBe("unknown");
   });
 });

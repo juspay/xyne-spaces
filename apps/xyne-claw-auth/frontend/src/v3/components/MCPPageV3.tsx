@@ -19,8 +19,6 @@ import {
   createServer,
   deleteServer,
   getCredentialFields,
-  connectGoogle,
-  connectMicrosoft,
   connectOAuth,
   requestServerPublish,
 } from "../../lib/api";
@@ -469,12 +467,12 @@ export function MCPPageV3({ userId }: Props) {
       const server = dedupedServers.find((s) => s.id === mcpServerId);
       if (server?.type === "google") {
         setShowAddDialog(false);
-        window.location.href = await connectGoogle(userId);
+        window.location.href = await connectOAuth(userId, "google");
         return;
       }
       if (server?.type === "microsoft") {
         setShowAddDialog(false);
-        window.location.href = await connectMicrosoft(userId);
+        window.location.href = await connectOAuth(userId, "microsoft");
         return;
       }
       if (server?.oauth) {
@@ -546,7 +544,7 @@ export function MCPPageV3({ userId }: Props) {
   const requiresCredentials = useCallback(
     (s: McpServer, resolvedFields?: CredentialField[]) => {
       if (s.oauth) return false;
-      if (s.type === "google" || s.type === "microsoft" || s.type === "xyne-spaces") return false;
+      if (s.type === "google" || s.type === "microsoft") return false;
       if (resolvedFields) return resolvedFields.length > 0;
       const hasFormFields = (s.credentialForm?.fields?.length ?? 0) > 0;
       const hasSchema = !!s.credentialSchema && Object.keys(s.credentialSchema).length > 0;

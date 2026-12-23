@@ -3,11 +3,10 @@ import { z } from 'zod';
 import { sdlc } from './sdlc/index.js';
 import { canvas } from './canvas/index.js';
 import { transitProxy } from './transit-proxy/index.js';
-import { appsChatActionResponseSchema } from '../apps/chat/index.js';
 
-// ─── The S2S routes app.ts wrote inline (/internal/postAsUser, the ────────────────────────────
-// ─── Claw run callbacks): `x-s2s-key` must be INTERNAL_S2S_KEY or XYNE_CLAW_S2S_KEY, checked ───
-// ─── by the controllers. Bodies are open here: the controllers check them as app.ts did, ───────
+// ─── The S2S routes app.ts wrote inline (the twin reply draft, the ─────────────────────────
+// ─── Claw run callbacks): claw-auth calls them with its service assertion, checked by the ───────
+// ─── controllers. Bodies are open here: the controllers check them as app.ts did, ───────────────
 // ─── with the same answers. Their plaintext bodies are never logged. ────────────────────────────
 
 const body = z.unknown();
@@ -23,35 +22,19 @@ export const internal = route('/internal', {
   sdlc,
   canvas,
   transitProxy,
-  /** Posts a message as the human user `userId` (claw-auth's twin approvals): the bot route's body plus `userId`. */
-  postAsUser: {
-    method: 'POST',
-    path: '/postAsUser',
-    body,
-    response: appsChatActionResponseSchema,
-  },
-  /** Adds the reaction `emojiName` to `messageId` as the user `userId`. */
-  reactAsUser: {
-    method: 'POST',
-    path: '/reactAsUser',
-    body,
-    response: z.object({ success: z.literal(true), reactions: z.unknown() }),
-  },
   /**
-   * The encryption service's check before it deletes registered transit keys: which of these
-   * workspace logins (`auth_session_workspace_access` ids, the JWT `wsa`) and auth sessions
-   * (the JWT `sid`) are gone or expired. Only the ids answered may lose their key; the rest are
-   * live logins. `x-s2s-key` must be ENC_S2S_KEY (the controller's check).
+   * The encryption service's check before it uses or deletes registered transit keys: which of these
+   * workspace logins (`auth_session_workspace_access` ids, the JWT `wsa`) are gone or expired. Only the
+   * ids answered may lose their key; the rest are live logins. `x-s2s-key` must be ENC_S2S_KEY (the
+   * controller's check).
    */
   deadTransitKeyOwners: {
     method: 'POST',
     path: '/transit-key-owners/dead',
     body: z.object({
-      workspaceAccessIds: z.array(z.string().min(1)).max(1000).optional(),
-      // Legacy (token without wsa): remove once every access token carries it.
-      sessionIds: z.array(z.string().min(1)).max(1000).optional(),
+      workspaceAccessIds: z.array(z.string().min(1)).max(1000),
     }),
-    response: z.object({ workspaceAccessIds: z.array(z.string()), sessionIds: z.array(z.string()) }),
+    response: z.object({ workspaceAccessIds: z.array(z.string()) }),
   },
   /**
    * Whether `workspaceAccessId` (an `auth_session_workspace_access` id, the JWT `wsa`) is a live
@@ -62,13 +45,6 @@ export const internal = route('/internal', {
     path: '/transit-key-owners/in-workspace',
     body: z.object({ workspaceAccessId: z.string().min(1), workspaceId: z.string().min(1) }),
     response: z.object({ active: z.boolean() }),
-  },
-  /** The DM channel between `userId` and `targetUserId` in `workspaceId`, created when missing. */
-  getOrCreateDm: {
-    method: 'POST',
-    path: '/getOrCreateDm',
-    body,
-    response: z.object({ channelId: z.string() }),
   },
   /** Stores a twin reply draft for the user to review. */
   twinReplyDraft: {
@@ -84,11 +60,15 @@ export const internal = route('/internal', {
     body,
     response: z.object({ exists: z.boolean(), canAccess: z.boolean() }),
   },
-  /** Claw's result for an email auto-draft run. */
+  /**
+   * Claw's result for an email auto-draft run. `runId` is the run Spaces dispatched for this
+   * conversation and channel; `persisted` is false when no such run is waiting.
+   */
   autodraftCallback: {
     method: 'POST',
     path: '/email/autodraft-callback/:conversationId/:channelId',
     params: z.object({ conversationId: z.string(), channelId: z.string() }),
+    query: z.object({ runId: z.string().optional() }),
     body,
     response: callbackResponse,
   },
@@ -113,6 +93,7 @@ export const internal = route('/internal', {
     method: 'POST',
     path: '/automations/claw-callback/:executionId/:stepName',
     params: z.object({ executionId: z.string(), stepName: z.string() }),
+    query: z.object({ runId: z.string().optional() }),
     body,
     response: z.object({ success: z.literal(true) }),
   },
@@ -126,6 +107,7 @@ export const internal = route('/internal', {
     path: '/workflows-v2/claw-callback/:executionId',
     params: z.object({ executionId: z.string() }),
     query: z.object({
+      runId: z.string().optional(),
       nodePath: z.unknown().optional(),
       attempt: z.unknown().optional(),
       turn: z.unknown().optional(),

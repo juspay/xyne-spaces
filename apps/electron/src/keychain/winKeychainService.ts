@@ -111,7 +111,7 @@ class WinKeychainService implements IKeychain {
             KeyLength = 384
             KeyAlgorithm = ECDSA_P384
             HashAlgorithm = SHA384
-            Exportable = TRUE
+            Exportable = FALSE
             MachineKeySet = FALSE
             SMIME = FALSE
             PrivateKeyArchive = FALSE

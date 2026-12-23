@@ -82,7 +82,8 @@ export function buildMcpCatalog(
         server,
         category: server ? deriveMcpCategory(server) : 'other',
         isGateway,
-        scope: connectorScope(server),
+        // Spaces has no connector to list: every run has it.
+        scope: server || isGateway ? connectorScope(server) : 'built-in',
         selectable: tools.length > 0,
       };
     });

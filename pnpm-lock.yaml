@@ -1845,12 +1845,18 @@ importers:
       '@types/node':
         specifier: 22.20.1
         version: 22.20.1
+      eslint:
+        specifier: 9.39.5
+        version: 9.39.5(jiti@2.7.0)
       patch-package:
         specifier: 8.0.1
         version: 8.0.1
       typescript:
         specifier: 5.9.3
         version: 5.9.3
+      typescript-eslint:
+        specifier: 8.65.0
+        version: 8.65.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3)
       vitest:
         specifier: 3.2.7
         version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.1)(jiti@2.7.0)(jsdom@29.1.1(@noble/hashes@2.2.0))(lightningcss@1.32.0)(tsx@4.23.1)(yaml@2.9.0)
@@ -2117,6 +2123,9 @@ importers:
       express:
         specifier: 4.22.2
         version: 4.22.2
+      ioredis:
+        specifier: 5.11.1
+        version: 5.11.1
       xyne-claw-mcp-common:
         specifier: workspace:*
         version: link:../../packages/xyne-claw-mcp-common

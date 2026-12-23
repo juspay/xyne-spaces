@@ -4,7 +4,7 @@ import type { HttpMcpAdapter } from "../types.js";
  * Atlassian Rovo hosted MCP (Jira, Confluence, …) — Streamable HTTP at
  * https://mcp.atlassian.com/v1/mcp.
  * Auth: OAuth 2.1 with DCR + PKCE (public client); handled by
- * routes/atlassian-remote-oauth.ts, which stores { clientId, accessToken,
+ * the data plane (its plane/oauth.rs), which seals { clientId, accessToken,
  * refreshToken, expires }. Atlassian only admits approved MCP clients /
  * allowlisted domains — a site admin may need to allowlist our redirect URI.
  *

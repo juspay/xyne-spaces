@@ -329,7 +329,6 @@ function extractEntityId(table: TableName, args: any): string | null {
     }
 
     case 'agents':
-    case 'models':
     case 'tools':
     case 'agent_tools_mappings':
     case 'conversation_label_mappings':

@@ -13,15 +13,20 @@ import { apiInstance } from '../../../services/clients/apiClient';
 /** The SDK API's write endpoint: `{ op, args }`, where `op` runs a Zero mutator. */
 export const SDK_MUTATE_PATH = '/api/sdk/v3/mutate';
 
-/** `GET /api/sdk/v3/encryption-rules`: the SDK ops whose mutator has a manifest rule. */
-interface EncryptionRules {
+/**
+ * `GET /api/sdk/v3/encryption-rules`: the SDK ops whose mutator has a manifest rule, and the
+ * manifest rule each other SDK address's request follows (`"POST /tickets"`, relative to
+ * /api/sdk/v3 → its rule's name and route).
+ */
+export interface EncryptionRules {
   ops: Record<string, { mutator: string; mentionFields: string[] }>;
+  routes?: Record<string, { name: string; route: string; plaintextFiles?: boolean }>;
 }
 
 let rules: Promise<EncryptionRules> | null = null;
 
-/** Fetched on the first ruled-looking write, then kept; a failed fetch is tried again next time. */
-function loadRules(): Promise<EncryptionRules> {
+/** Fetched on the first SDK write, then kept; a failed fetch is tried again next time. */
+export function loadRules(): Promise<EncryptionRules> {
   if (!rules) {
     const loading = apiInstance.get<EncryptionRules>('/sdk/v3/encryption-rules').then(r => r.data);
     loading.catch(() => {
@@ -30,6 +35,11 @@ function loadRules(): Promise<EncryptionRules> {
     rules = loading;
   }
   return rules;
+}
+
+/** Drops the kept rules, so the next write fetches them again (after a stale-manifest refusal). */
+export function forgetRules(): void {
+  rules = null;
 }
 
 /**

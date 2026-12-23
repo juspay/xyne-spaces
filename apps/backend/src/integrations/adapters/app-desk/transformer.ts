@@ -1,4 +1,4 @@
-import { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { BaseTransformer } from '../../core/baseTransformer';
 import { NormalizedData, ParseResult } from '../../core/types';
 
@@ -12,7 +12,7 @@ import { NormalizedData, ParseResult } from '../../core/types';
 export class AppDeskTransformer extends BaseTransformer<unknown, NormalizedData> {
   async transform(
     _rawPayload: unknown,
-    _source?: ExternalSource,
+    _source?: DbExternalSource,
   ): Promise<ParseResult<NormalizedData>> {
     return {
       success: false,

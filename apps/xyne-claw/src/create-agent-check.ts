@@ -1,6 +1,7 @@
 import { SERVER } from "./config.js";
 import { createLogger } from "./logger.js";
 import { clawAuthHeaders } from "./run-credentials.js";
+import { internalFetch } from "./safe-fetch.js";
 
 const log = createLogger("create-agent-check");
 
@@ -15,18 +16,19 @@ export interface CreateAgentCheck {
 
 const PASS: CreateAgentCheck = { refusal: null, notGranted: [] };
 
+/** claw-auth checks the draft for the run `sessionToken` names: its user, in their org. */
 export async function checkCreateAgent(
-  userId: string,
+  sessionToken: string,
   params: Record<string, unknown>,
 ): Promise<CreateAgentCheck> {
-  if (!userId) return PASS;
+  if (!sessionToken) return PASS;
   try {
     const base = SERVER.authServiceUrl.replace(/\/$/, "");
     const url = `${base}/claw/api/v1/internal/agent-create/check`;
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...clawAuthHeaders("POST", url) },
-      body: JSON.stringify({ userId, params }),
+      headers: { "Content-Type": "application/json", ...clawAuthHeaders("POST", url, sessionToken) },
+      body: JSON.stringify({ params }),
       signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
     });
     if (!res.ok) return PASS;

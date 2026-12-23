@@ -173,6 +173,13 @@ describe("sentiment + memory recall", () => {
     expect(ra.APOLOGETIC_PATTERN.startsWith("\\m(")).toBe(true);
   });
 
+  it("counts only the viewer's own recall hits, also for whether any were captured", () => {
+    const { text, values } = ra.memoryRecallSql(agentWindow);
+    for (const alias of ["h", "x"]) expect(text).toMatch(new RegExp(`${alias}\\."userId" = \\$\\d+`));
+    expect(values.filter((v) => v === "u-1").length).toBeGreaterThanOrEqual(2);
+    expect(ra.memoryRecallSql({ ...window, agentSlugs: ["xyne"] }).text).not.toContain('"userId" =');
+  });
+
   it("divides retries by the runs whose retry count is known", async () => {
     runAnalytics.mockImplementation(async (q: Prisma.Sql) => {
       if (q.text.includes("total_runs")) return [{ total_runs: 10, rating_up: 1, rating_down: 0, cancelled: 0, failed: 0, retries_known: 2, retried: 1, completed: 10, apologetic: 5 }];

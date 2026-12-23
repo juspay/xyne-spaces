@@ -1,18 +1,58 @@
 /**
  * Google Gmail Transformer
- * Converts parsed Gmail data to platform-agnostic NormalizedData.
+ * Converts a sealed Gmail message (SealedParsedEmail) to platform-agnostic NormalizedData: its texts stay
+ * sealed values, its addresses, ids and dates are facts.
  */
 
+import { gmailMessageTextTemplate, type UnreadableString } from '@xyne/spec';
 import { BaseTransformer } from '../../core/baseTransformer';
 import { NormalizedData, ParseResult } from '../../core/types';
-import { ParsedEmailData } from './types';
-import { cleanEmailBodyHtml, cleanEmailBodyText } from '@/utils/contentUtils';
+import type { SealedParsedEmail } from './types';
+import type { SealedGmailMessage } from '@/services/googleService';
+import { composeBatch } from '@/services/encryption/unreadableBuilder';
 import { normalizeRfcMessageId, normalizeRfcMessageIds } from '@/utils/emailRfcMessageId';
+
+/**
+ * The message's texts, sealed, in one compose call (`gmailMessageText`), with its facts: what the
+ * transformer and the attachment pre-fetch take.
+ */
+export async function readSealedEmail({ message, facts }: SealedGmailMessage, workspaceId: string): Promise<SealedParsedEmail> {
+  const parts = facts.hasSubject ? (['body', 'senderName', 'subject', 'ticketTitle'] as const) : (['body', 'senderName'] as const);
+  const results = await composeBatch(
+    parts.map(part => ({ template: gmailMessageTextTemplate, inputs: { message, part } })),
+    { workspaceId },
+  );
+  const value = (i: number): UnreadableString => {
+    const result = results[i];
+    if (!result || result.unchanged) throw new Error('compose answered no message part');
+    return result.value;
+  };
+  return {
+    messageId: facts.id,
+    threadId: facts.threadId,
+    body: value(0),
+    senderName: value(1),
+    subject: facts.hasSubject ? value(2) : null,
+    ticketTitle: facts.hasSubject ? value(3) : null,
+    from: facts.from,
+    to: facts.to,
+    cc: facts.cc,
+    bcc: facts.bcc,
+    replyTo: facts.replyTo,
+    date: facts.date,
+    rfcMessageId: facts.rfcMessageId,
+    inReplyTo: facts.inReplyTo,
+    references: facts.references,
+    subjectPriority: facts.subjectPriority,
+    meetLinks: facts.meetLinks,
+    attachmentCount: facts.attachments.length,
+  };
+}
 
 export class GoogleTransformer extends BaseTransformer<any, NormalizedData> {
   async transform(rawPayload: any): Promise<ParseResult<NormalizedData>> {
     try {
-      const email = rawPayload?.parsedEmail as ParsedEmailData | undefined;
+      const email = rawPayload?.parsedEmail as SealedParsedEmail | undefined;
       if (!email?.messageId || !email?.threadId) {
         return { success: false, error: 'Invalid payload: missing parsedEmail data' };
       }
@@ -29,46 +69,38 @@ export class GoogleTransformer extends BaseTransformer<any, NormalizedData> {
         | undefined;
 
       const refs = normalizeRfcMessageIds([
-        ...(email.references ?? []),
+        ...email.references,
         ...(email.inReplyTo ? [email.inReplyTo] : []),
       ]);
-      const rfcMessageId = normalizeRfcMessageId(email.rfcMessageId);
+      const rfcMessageId = normalizeRfcMessageId(email.rfcMessageId ?? undefined);
 
       const normalized: NormalizedData = {
         externalId: email.messageId,
         externalThreadId: email.threadId,
-        externalParentId: this.extractAngleBracket(email.inReplyTo),
+        ...(email.inReplyTo && { externalParentId: email.inReplyTo }),
         ...(rfcMessageId && { rfcMessageId }),
         ...(refs.length > 0 && { referencedMessageIds: [...new Set(refs)] }),
-        author: this.extractAuthor(email.from),
-        content: this.formatContent(email),
-        attachments: email.attachments?.map(att => ({
-          fileName: att.filename,
-          fileUrl: '',
-          mimeType: att.mimeType,
-          size: att.size,
-          ...(att.contentId && { contentId: att.contentId }),
-          metadata: {
-            gmailAttachmentId: att.attachmentId,
-            ...(att.contentId && { contentId: att.contentId }),
-          },
-        })),
+        author: { name: email.senderName, ...(email.from && { email: email.from }) },
+        content: email.body,
         ...(preDownloadedAttachments && preDownloadedAttachments.length > 0 && {
           preDownloadedAttachments,
         }),
         emailData: {
-          subject: email.subject,
-          to: email.to || [],
-          from: email.from || '',
-          cc: email.cc || [],
-          bcc: email.bcc || [],
-          replyTo: email.replyTo || [],
+          ...(email.subject && { subject: email.subject }),
+          ...(email.ticketTitle && { ticketTitle: email.ticketTitle }),
+          subjectPriority: email.subjectPriority,
+          to: email.to,
+          from: email.from ?? '',
+          cc: email.cc,
+          bcc: email.bcc,
+          replyTo: email.replyTo,
         },
         metadata: {
           eventType: 'email.received',
           timestamp: email.date ? new Date(email.date) : new Date(),
-          fromEmailAddress: email.from,
-          hasAttachments: (email.attachments?.length ?? 0) > 0,
+          ...(email.from && { fromEmailAddress: email.from }),
+          hasAttachments: email.attachmentCount > 0,
+          ...(email.meetLinks.length > 0 && { meetLinks: email.meetLinks }),
           ...(syncCursor && { syncCursor }),
         },
       };
@@ -80,29 +112,5 @@ export class GoogleTransformer extends BaseTransformer<any, NormalizedData> {
         error: `Parse error: ${error instanceof Error ? error.message : 'Unknown error'}`,
       };
     }
-  }
-
-  /** Extract name and email from "Name <email@domain.com>" format */
-  private extractAuthor(from?: string): { name: string; email?: string } {
-    if (!from) return { name: 'Unknown' };
-
-    const email = this.extractAngleBracket(from) ?? (from.includes('@') ? from.trim() : undefined);
-    const nameMatch = from.match(/^(.*?)\s*</);
-    const name = nameMatch?.[1]?.trim() || undefined;
-
-    return { name: name || email || 'Unknown', email };
-  }
-
-  /** Prefer HTML body, fall back to text, convert plain text newlines to <br> */
-  private formatContent(email: ParsedEmailData): string {
-    if (email.htmlBody) return cleanEmailBodyHtml(email.htmlBody);
-    if (email.textBody) return cleanEmailBodyText(email.textBody);
-    return email.body?.trim() || '';
-  }
-
-  /** Extract content from angle brackets: "<value>" → "value" */
-  private extractAngleBracket(value?: string): string | undefined {
-    if (!value) return undefined;
-    return value.match(/<(.+?)>/)?.[1] ?? value;
   }
 }

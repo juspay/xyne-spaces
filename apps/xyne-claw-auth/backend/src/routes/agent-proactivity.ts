@@ -26,6 +26,9 @@ import { PROACTIVE_SKILL } from "../agent-proactivity/skill.js";
 import { PROACTIVITY_TRIGGER, denySpacesWrites } from "../agent-proactivity/tool-policy.js";
 import { isAgentInvocableBy } from "xyne-claw-shared";
 import { createLogger } from "../logger.js";
+import { runAs } from "../acl/principal.js";
+import { userPrincipal } from "../acl/identity.js";
+import { guard } from "../acl/guard.js";
 
 const log = createLogger("agent-proactivity");
 
@@ -54,7 +57,7 @@ const str = (value: unknown) => (typeof value === "string" && value.trim() ? val
 /**
  * POST /proactivity/draft — the Spaces backend asks an agent for a draft.
  */
-agentProactivityRouter.post("/proactivity/draft", requireSpacesService, async (req: Request, res: Response) => {
+agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), async (req: Request, res: Response) => {
   const body = (req.body ?? {}) as DraftBody;
   const agentSlug = str(body.agentSlug);
   const workspaceId = str(body.workspaceId);
@@ -204,29 +207,33 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, async (r
 
   res.json({ success: true, sessionId });
 
-  await chatMessageRepository
-    .create({
-      conversationId: runConversationId,
-      agentSlug: agent.slug,
-      userId: identity.spacesAppUserId,
-      role: "user",
-      content: task,
-      status: "completed",
-      orgId: agent.orgId,
-    })
-    .catch((err: unknown) => log.warn(`[proactivity] user ChatMessage failed: ${err instanceof Error ? err.message : err}`));
-  await agentRunRepository
-    .start({
-      sessionId,
-      userId: identity.spacesAppUserId,
-      agentSlug: agent.slug,
-      orgId: agent.orgId,
-      triggerSource: PROACTIVITY_TRIGGER,
-      task: `answer without a mention (${str(body.why) ?? "open question"})`,
-      conversationId: runConversationId,
-      channelId,
-    })
-    .catch((err: unknown) => log.warn(`[proactivity] AgentRun.start failed: ${err instanceof Error ? err.message : err}`));
+  // The draft's conversation and run are the agent's bot's: written as that user.
+  await runAs(await userPrincipal(identity.spacesAppUserId, agent.orgId), async () => {
+    await chatMessageRepository
+      .create({
+        conversationId: runConversationId,
+        agentSlug: agent.slug,
+        userId: identity.spacesAppUserId,
+        role: "user",
+        content: task,
+        status: "completed",
+        orgId: agent.orgId,
+      })
+      .catch((err: unknown) => log.warn(`[proactivity] user ChatMessage failed: ${err instanceof Error ? err.message : err}`));
+    await agentRunRepository
+      .start({
+        sessionId,
+        userId: identity.spacesAppUserId,
+        agentSlug: agent.slug,
+        orgId: agent.orgId,
+        triggerSource: PROACTIVITY_TRIGGER,
+        task: `answer without a mention (${str(body.why) ?? "open question"})`,
+        conversationId: runConversationId,
+        channelId,
+        workspaceId,
+      })
+      .catch((err: unknown) => log.warn(`[proactivity] AgentRun.start failed: ${err instanceof Error ? err.message : err}`));
+  });
   log.info(`[proactivity] dispatched agent=${agent.slug} episode=${episodeId} session=${sessionId}`);
 });
 
@@ -255,6 +262,7 @@ function toolCallsOf(invocations: unknown) {
 agentProactivityRouter.get(
   "/proactivity/episodes/:episodeId/drafts",
   requireSpacesService,
+  guard({ who: ["service:xyne-spaces"] }),
   async (req: Request<{ episodeId: string }>, res: Response) => {
     const episodeId = str(req.params.episodeId);
     const channelId = str(req.query["channelId"]);
@@ -271,6 +279,8 @@ agentProactivityRouter.get(
       orderBy: { startedAt: "asc" },
       select: {
         agentSlug: true,
+        userId: true,
+        orgId: true,
         conversationId: true,
         status: true,
         result: true,
@@ -282,11 +292,23 @@ agentProactivityRouter.get(
         completedAt: true,
       },
     });
-    const prompts = await prisma.chatMessage.findMany({
-      where: { conversationId: { in: runs.map((run) => run.conversationId ?? "") }, role: "user" },
-      select: { conversationId: true, content: true },
-      orderBy: { createdAt: "asc" },
-    });
+    // Each draft's prompt is its agent bot's own message: read as that bot.
+    const prompts: Array<{ conversationId: string; content: string; createdAt: Date }> = [];
+    const bots = new Map<string, { userId: string; orgId: string; conversations: string[] }>();
+    for (const run of runs) {
+      const key = `${run.orgId}:${run.userId}`;
+      const bot = bots.get(key) ?? { userId: run.userId, orgId: run.orgId, conversations: [] };
+      bot.conversations.push(run.conversationId ?? "");
+      bots.set(key, bot);
+    }
+    for (const bot of bots.values()) {
+      prompts.push(...(await runAs(await userPrincipal(bot.userId, bot.orgId), () => prisma.chatMessage.findMany({
+        where: { conversationId: { in: bot.conversations }, role: "user" },
+        select: { conversationId: true, content: true, createdAt: true },
+        orderBy: { createdAt: "asc" },
+      }))));
+    }
+    prompts.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
     // An agent's rewrite runs in the same conversation: its nth run got its nth prompt.
     const seen = new Map<string, number>();
     const promptOf = (conversationId: string | null) => {
@@ -296,7 +318,7 @@ agentProactivityRouter.get(
     };
     res.json({
       success: true,
-      data: runs.map(({ toolInvocations, conversationId, ...run }) => ({
+      data: runs.map(({ toolInvocations, conversationId, userId: _bot, orgId: _org, ...run }) => ({
         ...run,
         task: promptOf(conversationId),
         toolCalls: toolCallsOf(toolInvocations),

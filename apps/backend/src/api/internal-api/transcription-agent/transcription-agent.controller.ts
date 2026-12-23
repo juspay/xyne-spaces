@@ -1,3 +1,4 @@
+import type { UnreadableString } from '@xyne/spec';
 import { internalApi } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { transcriptionAgentController, type AgentAnswer } from '@/controllers/transcriptionAgentController';
@@ -33,7 +34,7 @@ export const session = controller(internalApi.transcriptionAgent.session, async 
 export const myTickets = controller(internalApi.transcriptionAgent.myTickets, async ({ params, query }) =>
   answered(
     await transcriptionAgentController.inCallWorkspace(params.callId, { kind: 'myTickets', callId: params.callId, query }),
-  ) as { success: true; tickets: Record<string, unknown>[]; count: number },
+  ) as { success: true; tickets: (Record<string, unknown> & { title: UnreadableString; description: UnreadableString })[]; count: number },
 );
 
 /** GET /internal/transcription-agent/:callId/search-users */

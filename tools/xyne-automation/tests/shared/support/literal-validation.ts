@@ -6,6 +6,8 @@ const allowedChannelAliasPattern = /^channel-[a-zA-Z0-9-]+$/;
 const allowedDmAliasPattern = /^dm-[a-zA-Z0-9-]+$/;
 const allowedMessageAliasPattern = /^message-[a-zA-Z0-9-]+$/;
 const allowedTicketAliasPattern = /^ticket-[a-zA-Z0-9-]+$/;
+const allowedCanvasAliasPattern = /^canvas-[a-zA-Z0-9-]+$/;
+const allowedCallAliasPattern = /^call-[a-zA-Z0-9-]+$/;
 
 export function assertValidStatusCode(statusCode: string): void {
   const code = Number.parseInt(statusCode, 10);
@@ -59,6 +61,18 @@ export function assertValidMessageAlias(messageAlias: string): void {
 export function assertValidTicketAlias(ticketAlias: string): void {
   if (!allowedTicketAliasPattern.test(ticketAlias)) {
     throw new Error(`Invalid ticket alias "${ticketAlias}". Use the format ticket-<string>.`);
+  }
+}
+
+export function assertValidCanvasAlias(canvasAlias: string): void {
+  if (!allowedCanvasAliasPattern.test(canvasAlias)) {
+    throw new Error(`Invalid canvas alias "${canvasAlias}". Use the format canvas-<string>.`);
+  }
+}
+
+export function assertValidCallAlias(callAlias: string): void {
+  if (!allowedCallAliasPattern.test(callAlias)) {
+    throw new Error(`Invalid call alias "${callAlias}". Use the format call-<string>.`);
   }
 }
 

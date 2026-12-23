@@ -1,4 +1,5 @@
 import { route } from '../../../core/api-route.js';
+import { unreadableString } from '../../../core/unreadable-string.js';
 import { z } from 'zod';
 
 // ─── The transcription agent (/internal/transcription-agent): `x-api-key` login. ─────────────
@@ -59,7 +60,12 @@ export const transcriptionAgent = route('/transcription-agent', {
     path: '/:callId/my-tickets',
     params: callId,
     query: z.object({ userId: z.unknown().optional(), status: z.unknown().optional(), limit: z.unknown().optional() }),
-    response: z.object({ success: z.literal(true), tickets: z.array(z.record(z.string(), z.unknown())), count: z.number() }),
+    // A ticket's title and description are sealed (Ticket.title, Ticket.description).
+    response: z.object({
+      success: z.literal(true),
+      tickets: z.array(z.looseObject({ title: unreadableString(), description: unreadableString() })),
+      count: z.number(),
+    }),
   },
   /** Active users whose name or email contains `q` (≥ 2 characters); optional `limit` (≤ 20), `excludeUserIds`. */
   searchUsers: {

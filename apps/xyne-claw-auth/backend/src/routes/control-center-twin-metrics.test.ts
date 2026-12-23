@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { NextFunction, Request, Response } from "express";
 
 // Characterization of GET /control-center/twin-reply-metrics through the public
-// controlCenterRouter: one interleaved event log (admin-scope label, every Prisma
+// twinReplyMetricsRouter: one interleaved event log (admin-scope label, every Prisma
 // call with its args, every warn line) plus the response body, compared strictly.
 // The fake Prisma filters fixture rows by the `where` window, orders and caps them
 // like the real query would, so previous-period reads return different rows from
@@ -66,8 +66,6 @@ vi.mock("../db.js", () => ({
 }));
 vi.mock("../config.js", () => ({ CONFIG: {} }));
 vi.mock("../redis.js", () => ({ redisService: { getConnection: vi.fn() } }));
-vi.mock("../lib/redis-scan.js", () => ({ scanKeys: vi.fn() }));
-vi.mock("../lib/service-assertion.js", () => ({ requireRuntime: vi.fn() }));
 vi.mock("../middleware/agent-acl.js", () => ({
   requireOrgAdmin: function requireOrgAdmin(_req: Request, _res: Response, next: NextFunction) {
     next();
@@ -96,7 +94,7 @@ vi.mock("../logger.js", () => ({
   }),
 }));
 
-import { controlCenterRouter } from "./control-center.js";
+import { twinReplyMetricsRouter } from "./control-center-twin-metrics.js";
 import { requireOrgAdmin } from "../middleware/agent-acl.js";
 import {
   computeBehaviorAgg,
@@ -129,7 +127,7 @@ function findRoute(stack: Layer[], path: string): NonNullable<Layer["route"]> | 
   return undefined;
 }
 
-const route = findRoute((controlCenterRouter as unknown as { stack: Layer[] }).stack, "/twin-reply-metrics");
+const route = findRoute((twinReplyMetricsRouter as unknown as { stack: Layer[] }).stack, "/twin-reply-metrics");
 
 async function call(query: Record<string, unknown>, scope: Scope) {
   h.state.events.length = 0;
@@ -412,9 +410,9 @@ afterAll(() => {
 });
 
 describe("GET /twin-reply-metrics mounting", () => {
-  it("is a GET route behind requireOrgAdmin with the handler last", () => {
+  it("is a GET route behind requireOrgAdmin and a guard() with the handler last", () => {
     expect(route).toBeDefined();
-    expect(route!.stack).toHaveLength(2);
+    expect(route!.stack).toHaveLength(3);
     expect(route!.stack[0]!.handle).toBe(requireOrgAdmin);
   });
 });

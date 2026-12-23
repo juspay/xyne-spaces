@@ -26,6 +26,7 @@ vi.mock("../middleware/agent-acl.js", () => ({
 }));
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => redisClient } }));
 
+const { runAs } = await import("../acl/principal.js");
 const core = await import("./metrics-core.js");
 const { ORPHAN_EXCLUSION, TRIGGER_GROUP, WALL_MS, agentPredicate, windowPredicate, floorToMinute, previousWindow, rate, parseTz, parseDays, snapDays, parseAgentSlugs, parseIntParam, cachedMetric, invalidateMetricsCache, buildScopedWindow, resolveRequestWindow, windowInfo } = core;
 type AnalyticsWindow = import("./metrics-core.js").AnalyticsWindow;
@@ -212,6 +213,19 @@ describe("buildScopedWindow", () => {
     expect(out.scope).toEqual({ level: "own", orgId: "org-1", requesterId: "u-1", isAdmin: false });
     expect(out.window).toMatchObject({ orgId: "org-1", userId: "u-1", allOrgs: false, windowColumn: "completedAt", agentSlugs: ["a", "b"] });
     expect(out.window.windowEnd.getTime() - out.window.windowStart.getTime()).toBe(30 * DAY);
+  });
+
+  it("pins an agent's own run to its own agent, and refuses another's or none", async () => {
+    isAgentAdmin.mockResolvedValue(false);
+    const as = (agentSlug: string | undefined, agentSlugs?: string[]) =>
+      runAs({ kind: "run", userId: "agent", ids: ["agent"], orgId: "org-1", sessionId: "s", agentSlug }, () =>
+        buildScopedWindow({ contextOrgId: "org-1", requesterId: "agent", days: 7, ...(agentSlugs ? { agentSlugs } : {}) }));
+    expect(await as("helper")).toMatchObject({ window: { userId: "agent", agentSlugs: ["helper"] } });
+    expect(await as("helper", ["helper"])).toMatchObject({ window: { agentSlugs: ["helper"] } });
+    expect(await as("helper", ["private-bot"])).toHaveProperty("error");
+    expect(await as(undefined)).toHaveProperty("error");
+    // No principal at all: refused, never every agent's.
+    expect(await buildScopedWindow({ contextOrgId: "org-1", requesterId: "agent", days: 7 })).toHaveProperty("error");
   });
 
   it("gives an admin the whole org only for the org they administer, else downgrades to own runs", async () => {

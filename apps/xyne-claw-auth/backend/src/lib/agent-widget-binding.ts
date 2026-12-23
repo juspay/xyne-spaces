@@ -56,8 +56,8 @@ export interface WidgetBindingInput {
 }
 
 /**
- * Upsert a widget binding keyed on (kind, screenId) — same widget instance ⇒
- * one row, re-written idempotently on every render. Last-writer-wins, which is
+ * Upsert a widget binding keyed on (orgId, kind, screenId) — same widget instance
+ * in an org ⇒ one row, re-written idempotently on every render. Last-writer-wins, which is
  * correct: if the same PR's card is ever re-posted in a different thread, the
  * most recent thread is where a webhook update should land.
  */
@@ -78,7 +78,7 @@ export async function upsertWidgetBinding(input: WidgetBindingInput): Promise<vo
     data: jsonData,
   };
   await prisma.agentWidgetBinding.upsert({
-    where: { kind_screenId: { kind: input.kind, screenId: input.screenId } },
+    where: { orgId_kind_screenId: { orgId: input.orgId, kind: input.kind, screenId: input.screenId } },
     create: { kind: input.kind, screenId: input.screenId, ...common },
     update: common,
   });
@@ -245,8 +245,8 @@ export async function findPlanBindingByMessageId(
   messageId: string,
 ): Promise<AgentWidgetBinding | null> {
   if (!messageId) return null;
-  return prisma.agentWidgetBinding.findUnique({
-    where: { kind_screenId: { kind: "plan", screenId: planScreenId(messageId) } },
+  return prisma.agentWidgetBinding.findFirst({
+    where: { kind: "plan", screenId: planScreenId(messageId) },
   });
 }
 

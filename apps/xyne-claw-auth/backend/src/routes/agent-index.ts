@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { getOrgId, getRequesterId, isRequestAgentAdmin } from "../middleware/agent-acl.js";
+import { getOrgId, getRequesterId } from "../middleware/agent-acl.js";
 import { errMsg } from "../lib/errors.js";
 import { createLogger } from "../logger.js";
 import {
@@ -23,6 +23,13 @@ import {
 } from "../services/usage-patterns/index.js";
 import { enqueueUsagePatternSync } from "../queue/usage-pattern-queue.js";
 import { CONFIG } from "../config.js";
+import { guard } from "../acl/guard.js";
+import { principalOf } from "../acl/principal.js";
+import { see } from "../acl/policies/agent.js";
+import { visibleSlugs } from "../acl/policies/agent-list.js";
+import { agentAdmin } from "../acl/policies/org.js";
+// An agent admin's usage-pattern passes read the org's runs (orgView opens them).
+import { orgView } from "../acl/policies/agent-run.js";
 
 const log = createLogger("agent-index-routes");
 
@@ -45,19 +52,13 @@ function requireOrg(req: Request, res: Response): string | null {
   return orgId;
 }
 
-async function requireAdmin(req: Request, res: Response): Promise<boolean> {
-  if (await isRequestAgentAdmin(req)) return true;
-  res.status(403).json({ success: false, error: "Agent admin access required" });
-  return false;
-}
-
 function fail(res: Response, err: unknown, what: string): void {
   log.warn(`[agent-index] ${what} failed: ${errMsg(err)}`);
   res.status(500).json({ success: false, error: errMsg(err) });
 }
 
 /** Coverage, staleness and the bank's resolved configuration. */
-agentIndexRouter.get("/overview", async (req, res) => {
+agentIndexRouter.get("/overview", guard({ who: ["user"], check: agentAdmin }), async (req, res) => {
   const orgId = requireOrg(req, res);
   if (!orgId) return;
   try {
@@ -72,7 +73,7 @@ agentIndexRouter.get("/overview", async (req, res) => {
 });
 
 /** Every stored entry, for the inventory table. */
-agentIndexRouter.get("/agents/:slug", async (req: Request<{ slug: string }>, res) => {
+agentIndexRouter.get("/agents/:slug", guard({ who: ["user"], params: { slug: see } }), async (req: Request<{ slug: string }>, res) => {
   const orgId = requireOrg(req, res);
   if (!orgId) return;
   try {
@@ -87,10 +88,9 @@ agentIndexRouter.get("/agents/:slug", async (req: Request<{ slug: string }>, res
   }
 });
 
-agentIndexRouter.post("/agents/:slug/sync", async (req: Request<{ slug: string }>, res) => {
+agentIndexRouter.post("/agents/:slug/sync", guard({ who: ["user"], check: agentAdmin }), async (req: Request<{ slug: string }>, res) => {
   const orgId = requireOrg(req, res);
   if (!orgId) return;
-  if (!(await requireAdmin(req, res))) return;
   try {
     const detail = await agentIndexDetail(orgId, req.params.slug);
     if (!detail) {
@@ -103,10 +103,9 @@ agentIndexRouter.post("/agents/:slug/sync", async (req: Request<{ slug: string }
   }
 });
 
-agentIndexRouter.post("/rebuild", async (req, res) => {
+agentIndexRouter.post("/rebuild", guard({ who: ["user"], check: agentAdmin }), async (req, res) => {
   const orgId = requireOrg(req, res);
   if (!orgId) return;
-  if (!(await requireAdmin(req, res))) return;
   try {
     res.json({ success: true, data: await rebuildOrgIndex(orgId) });
   } catch (err) {
@@ -114,8 +113,8 @@ agentIndexRouter.post("/rebuild", async (req, res) => {
   }
 });
 
-/** Recall tester — the debug loop for "why was my agent not found?". */
-agentIndexRouter.post("/search", async (req, res) => {
+/** Recall tester — the debug loop for "why was my agent not found?". Matches are the agents the caller may see. */
+agentIndexRouter.post("/search", guard({ who: ["user"] }), async (req, res) => {
   const orgId = requireOrg(req, res);
   if (!orgId) return;
   const need = typeof req.body?.need === "string" ? req.body.need.trim() : "";
@@ -125,7 +124,9 @@ agentIndexRouter.post("/search", async (req, res) => {
   }
   try {
     const limit = Number(req.body?.limit) || 10;
-    res.json({ success: true, data: { matches: await findAgents(orgId, need, { limit }) } });
+    const visible = await visibleSlugs(principalOf(req)!);
+    const matches = (await findAgents(orgId, need, { limit })).filter((m) => visible.has(m.slug));
+    res.json({ success: true, data: { matches } });
   } catch (err) {
     fail(res, err, "search");
   }
@@ -176,10 +177,9 @@ function parseWindow(body: unknown): { start: Date; end: Date } | string {
  * running this twice, or running it in a week the cron already covered, enqueues
  * nothing the second time. `force: true` overrides that.
  */
-agentIndexRouter.post("/usage-patterns/sync-all", async (req, res) => {
+agentIndexRouter.post("/usage-patterns/sync-all", guard({ who: ["user"], check: orgView }), async (req, res) => {
   const orgId = requireOrg(req, res);
   if (!orgId) return;
-  if (!(await requireAdmin(req, res))) return;
 
   const body = (req.body ?? {}) as Record<string, unknown>;
   // `< 1` rather than `<= 0`, because these are all counts of days or runs and
@@ -324,10 +324,9 @@ agentIndexRouter.post("/usage-patterns/sync-all", async (req, res) => {
 // });
 
 /** Manual synthesis trigger. Does LLM work, so it can take tens of seconds. */
-agentIndexRouter.post("/agents/:slug/usage-patterns", async (req: Request<{ slug: string }>, res) => {
+agentIndexRouter.post("/agents/:slug/usage-patterns", guard({ who: ["user"], check: orgView }), async (req: Request<{ slug: string }>, res) => {
   const orgId = requireOrg(req, res);
   if (!orgId) return;
-  if (!(await requireAdmin(req, res))) return;
 
   const window = parseWindow(req.body);
   if (typeof window === "string") {
@@ -369,10 +368,9 @@ agentIndexRouter.post("/agents/:slug/usage-patterns", async (req: Request<{ slug
  * the synthesizer from overwriting it — the UI advertises that protection, so
  * this is what makes the promise real.
  */
-agentIndexRouter.put("/agents/:slug/usage-patterns", async (req: Request<{ slug: string }>, res) => {
+agentIndexRouter.put("/agents/:slug/usage-patterns", guard({ who: ["user"], check: agentAdmin }), async (req: Request<{ slug: string }>, res) => {
   const orgId = requireOrg(req, res);
   if (!orgId) return;
-  if (!(await requireAdmin(req, res))) return;
 
   const content = typeof req.body?.content === "string" ? req.body.content : null;
   if (content === null) {
@@ -393,7 +391,7 @@ agentIndexRouter.put("/agents/:slug/usage-patterns", async (req: Request<{ slug:
 });
 
 /** The stored shared memory file, which a human may have edited by hand. */
-agentIndexRouter.get("/agents/:slug/usage-patterns", async (req: Request<{ slug: string }>, res) => {
+agentIndexRouter.get("/agents/:slug/usage-patterns", guard({ who: ["user"], params: { slug: see } }), async (req: Request<{ slug: string }>, res) => {
   const orgId = requireOrg(req, res);
   if (!orgId) return;
   try {

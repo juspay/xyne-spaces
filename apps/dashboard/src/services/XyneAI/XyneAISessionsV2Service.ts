@@ -10,11 +10,14 @@ import { clawForkSignature } from '../claw/clawDevice';
 import { logger, Event as LogEvent } from '../../utils/logger';
 import { z } from 'zod';
 import {
+  chatTitleText,
   checkedAnswers,
+  openChatTitles,
   TransitHistory,
   TransitMessage,
   TransitReader,
 } from '../../../../../packages/xyne-claw-shared/browser/transit';
+import { isSealedText } from '../../../../../packages/xyne-claw-shared/browser/device';
 import type {
   ConversationHistory as ConversationHistoryType,
   Message,
@@ -180,8 +183,7 @@ export async function fetchV2Conversations(
       // rowId is unique even when a non-chat thread lists once per agent.
       id: conv.rowId,
       sessionId: conv.conversationId,
-      title: conv.title || 'New Chat',
-      titleGenerated: conv.titleGenerated === true && Boolean(conv.title),
+      ...listedTitle(conv.title, conv.titleGenerated === true),
       channelId: '',
       isStarred: conv.pinned === true,
       lastUpdated: new Date(conv.lastMessageAt),
@@ -195,6 +197,38 @@ export async function fetchV2Conversations(
     agents: response.data.agents ?? [],
     projectCounts: response.data.projectCounts ?? {},
   };
+}
+
+/** A row's title. A sealed one reads as an untitled chat until openV2Titles has opened it. */
+function listedTitle(
+  title: string,
+  generated: boolean,
+): Pick<ConversationHistoryType, 'title' | 'titleGenerated' | 'sealedTitle'> {
+  const text = chatTitleText(title);
+  return {
+    title: text || 'New Chat',
+    titleGenerated: generated && Boolean(text),
+    ...(!text && isSealedText(title) ? { sealedTitle: { marker: title, generated } } : {}),
+  };
+}
+
+/** Opens the sealed titles of these rows, in one request; true when it opened any. */
+export function openV2Titles(rows: ConversationHistoryType[]): Promise<boolean> {
+  return openChatTitles(
+    `${CLAW_API_BASE}/api/v1/agent-chat`,
+    rows.map(row => ({
+      conversationId: row.sessionId,
+      title: row.sealedTitle?.marker ?? '',
+      agentSlugs: row.agentSlugs ?? [],
+    })),
+  );
+}
+
+/** `row` with its sealed title, once opened. */
+export function withOpenedTitle(row: ConversationHistoryType): ConversationHistoryType {
+  const { sealedTitle, ...rest } = row;
+  if (!sealedTitle || !chatTitleText(sealedTitle.marker)) return row;
+  return { ...rest, ...listedTitle(sealedTitle.marker, sealedTitle.generated) };
 }
 
 /** A claw history transit can open: messages carry their agent (a chat can switch agents). */
@@ -444,10 +478,20 @@ export async function fetchV2ConversationMessages(
             : MESSAGE_GONE
           : undefined;
 
+    // A sealed question this browser couldn't open, or one that failed before it was sent.
+    const questionLabel = !isUser
+      ? undefined
+      : isSealedText(msg.content)
+        ? 'Encrypted message'
+        : msg.status === 'failed' && !msg.content
+          ? 'Message not sent'
+          : undefined;
+
     const mappedMessage: Message = {
       id: msg.id,
       type: isUser ? ('user' as const) : ('bot' as const),
-      content: errorInfo ? '' : msg.content,
+      content: errorInfo ? '' : (questionLabel ?? msg.content),
+      ...(questionLabel ? { textUnavailable: true } : {}),
       ...(errorInfo ? { errorInfo } : {}),
       timestamp: new Date(msg.createdAt),
       isStreaming: false,

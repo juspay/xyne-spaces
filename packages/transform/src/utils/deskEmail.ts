@@ -1,6 +1,7 @@
 // Desk email text (emails.subject / emails.body are sealed): the logic the backend ran on the
 // plaintext, now run here as facts (extract.ts) and compose templates (compose.ts).
 import type { SubjectPriority, TelephonyCallState } from '@xyne/spec';
+import DOMPurify from 'isomorphic-dompurify';
 
 /** Leading `Re:` / `Fwd:` / `Fw:` (repeated, any case), as emailService's SUBJECT_PREFIX_REGEX. */
 export const SUBJECT_PREFIX_REGEX = /^(\s*(re|fwd|fw)\s*:\s*)+/i;
@@ -217,4 +218,97 @@ export function deskEmailTagContext(input: {
 }): string {
   const sections = input.emails.map((e) => `${e.label}\nFrom: ${e.from}\nDate: ${e.date}\n\n${tagContextText(e.body)}`);
   return `Subject: ${input.subject}\n\n${sections.join('\n\n---\n\n')}`;
+}
+
+// ─── desk email bodies (moved from the backend's contentUtils, unchanged) ───────────────────────
+
+export function sanitizeEmailBodyHtml(html: string): string {
+  if (!html) return '';
+  return DOMPurify.sanitize(html);
+}
+
+/**
+ * `html` without every `open … close` span (both included), found by plain scans so it stays linear on
+ * any input: an email body is outside input, and a lazy regex over it is quadratic on many unclosed
+ * openings. An opening with no close is kept as it is (DOMPurify below handles what remains).
+ */
+function removeSpans(html: string, open: string, close: string, opensHere: (lower: string, at: number) => boolean = () => true): string {
+  const lower = html.toLowerCase();
+  let out = '';
+  let from = 0;
+  let at = lower.indexOf(open, from);
+  while (at !== -1) {
+    if (!opensHere(lower, at)) {
+      at = lower.indexOf(open, at + 1);
+      continue;
+    }
+    const end = lower.indexOf(close, at + open.length);
+    if (end === -1) break;
+    out += html.slice(from, at);
+    from = end + close.length;
+    at = lower.indexOf(open, from);
+  }
+  return out + html.slice(from);
+}
+
+/** `<tag` starts a tag of that name: the next character ends the name (`\b`), so `<styles>` is not `<style>`. */
+const tagNameEnds = (tag: string) => (lower: string, at: number): boolean => !/[a-z0-9_]/.test(lower.charAt(at + tag.length));
+
+/** `<tag …>…</tag …>` spans removed: the closing tag may carry spaces before its `>` (`</script >`). */
+function removeElements(html: string, tag: string): string {
+  const open = `<${tag}`;
+  const lower = html.toLowerCase();
+  let out = '';
+  let from = 0;
+  let at = lower.indexOf(open, from);
+  while (at !== -1) {
+    if (!tagNameEnds(open)(lower, at)) {
+      at = lower.indexOf(open, at + 1);
+      continue;
+    }
+    const closeAt = lower.indexOf(`</${tag}`, lower.indexOf('>', at));
+    const closeEnd = closeAt === -1 ? -1 : lower.indexOf('>', closeAt);
+    if (lower.indexOf('>', at) === -1 || closeEnd === -1) break;
+    out += html.slice(from, at);
+    from = closeEnd + 1;
+    at = lower.indexOf(open, from);
+  }
+  return out + html.slice(from);
+}
+
+export function cleanEmailBodyHtml(html: string): string {
+  if (!html?.trim()) return html;
+
+  // Comments, <style> and <script> out before sanitizing (DOMPurify is what makes the HTML safe).
+  const working = removeElements(removeElements(removeSpans(html, '<!--', '-->'), 'style'), 'script');
+
+  return sanitizeEmailBodyHtml(working);
+}
+
+export function cleanEmailBodyText(text: string): string {
+  if (!text?.trim()) return text;
+
+  const lines = text.split('\n');
+  const cleanLines: string[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+
+    if (
+      (trimmed.startsWith('From:') &&
+        i + 1 < lines.length &&
+        lines[i + 1].trim().startsWith('Sent:')) ||
+      /\bFrom:.*\bSent:\s/i.test(trimmed)
+    ) {
+      break;
+    }
+
+    if (/^On .+ wrote:/.test(trimmed)) break;
+    if (/^-{5,}/.test(trimmed) || /^_{5,}/.test(trimmed)) break;
+    if (trimmed.startsWith('>')) break;
+
+    cleanLines.push(lines[i]);
+  }
+
+  return cleanLines.join('\n').trimEnd().replace(/\n+/g, '<br>');
 }

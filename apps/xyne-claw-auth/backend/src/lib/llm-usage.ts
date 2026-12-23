@@ -4,13 +4,16 @@
  * provider's own counts; nothing here estimates.
  */
 
+import { rawScope } from "../acl/raw-scope.js";
 import type { Request } from "express";
 import { Prisma, type LlmModelPrice } from "@prisma/client";
 import { prisma } from "../db.js";
+import { addGrant } from "../acl/principal.js";
 import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { runAnalytics } from "./metrics-sql.js";
 import { writeAuditLog } from "./audit.js";
 import { parseTz } from "./metrics-core.js";
+import { isSealedText } from "./transit.js";
 import { createLogger } from "../logger.js";
 import { RESULT_GRACE_SECONDS, verifySessionToken, verifyUsageScope } from "./session-tokens.js";
 
@@ -501,6 +504,9 @@ function filterSql(q: UsageQuery): Prisma.Sql {
 const windowSql = (w: { start: Date; end: Date }): Prisma.Sql =>
   Prisma.sql`u."startedAt" >= ${w.start} AND u."startedAt" < ${w.end}`;
 
+/** filterSql() and the query's own time window. */
+const usageScope = (q: UsageQuery): Prisma.Sql => Prisma.sql`${filterSql(q)} AND ${windowSql(q)}`;
+
 const TOTALS = Prisma.sql`
   COALESCE(SUM(u."costUsd"), 0)::float8 AS "costUsd",
   COALESCE(SUM(u."inputTokens"), 0)::float8 AS "inputTokens",
@@ -590,13 +596,13 @@ export interface UsageSummary {
   costSplit: { rates: RateGroup[]; uncostedCalls: number; uncostedTokens: number };
 }
 
-async function rateGroups(where: Prisma.Sql): Promise<RateGroup[]> {
+async function rateGroups(q: UsageQuery): Promise<RateGroup[]> {
   const groups = await runAnalytics<Omit<RateGroup, "provider" | "model" | (typeof RATE_KEYS)[number]> & { priceId: string }>(Prisma.sql`
     SELECT u."priceId", COALESCE(u."slabOverPromptTokens", 0)::int AS "overPromptTokens",
            SUM(u."inputTokens")::float8 AS "inputTokens", SUM(u."outputTokens")::float8 AS "outputTokens",
            SUM(u."cacheReadTokens")::float8 AS "cacheReadTokens", SUM(u."cacheWriteTokens")::float8 AS "cacheWriteTokens",
            COUNT(*)::int AS calls
-    FROM llm_call_usage u WHERE ${where} AND u."priceId" IS NOT NULL GROUP BY 1, 2`);
+    FROM llm_call_usage u WHERE ${usageScope(q)} AND u."priceId" IS NOT NULL GROUP BY 1, 2`);
   const prices = new Map((await prisma.llmModelPrice.findMany({ where: { id: { in: [...new Set(groups.map((g) => g.priceId))] } } })).map((p) => [p.id, p]));
   return groups.flatMap(({ priceId, ...g }) => {
     const p = prices.get(priceId);
@@ -607,16 +613,15 @@ async function rateGroups(where: Prisma.Sql): Promise<RateGroup[]> {
 }
 
 export async function fetchUsageSummary(q: UsageQuery): Promise<UsageSummary> {
-  const where = Prisma.sql`${filterSql(q)} AND ${windowSql(q)}`;
   const [current, previous, rates, uncosted, billing] = await Promise.all([
     totals(q, q),
     totals(q, q.previous),
-    rateGroups(where),
+    rateGroups(q),
     runAnalytics<{ uncostedCalls: number; uncostedTokens: number }>(Prisma.sql`
       SELECT COUNT(*)::int AS "uncostedCalls",
              COALESCE(SUM(u."inputTokens" + u."outputTokens" + u."cacheReadTokens" + u."cacheWriteTokens"), 0)::float8 AS "uncostedTokens"
-      FROM llm_call_usage u WHERE ${where} AND u."priceId" IS NULL`),
-    runAnalytics<TotalsRow & { key: string }>(Prisma.sql`SELECT u."billingBasis" AS key, ${TOTALS} FROM llm_call_usage u WHERE ${where} GROUP BY 1 ORDER BY 2 DESC`),
+      FROM llm_call_usage u WHERE ${usageScope(q)} AND u."priceId" IS NULL`),
+    runAnalytics<TotalsRow & { key: string }>(Prisma.sql`SELECT u."billingBasis" AS key, ${TOTALS} FROM llm_call_usage u WHERE ${usageScope(q)} GROUP BY 1 ORDER BY 2 DESC`),
   ]);
   return {
     scope: { level: q.isAdmin ? "org" : "own", isAdmin: q.isAdmin },
@@ -729,7 +734,6 @@ export async function fetchUsageBreakdown(
   groupBy: GroupBy,
   opts: { sort?: string | undefined; dir?: string | undefined; limit: number; offset: number; search?: string | undefined },
 ): Promise<UsageBreakdown> {
-  const where = Prisma.sql`${filterSql(q)} AND ${windowSql(q)}`;
   type Raw = TotalsRow & { key: string; firstAt: Date; lastAt: Date; peak?: number; agentSlug?: string; userId?: string; prUrl?: string; prTitle?: string; prStatus?: string; prsInSession?: number };
   const extras = groupBy === "session"
     ? Prisma.sql`, MAX(u."inputTokens" + u."cacheReadTokens" + u."cacheWriteTokens")::float8 AS peak, MIN(u."agentSlug") AS "agentSlug", MIN(u."userId") AS "userId"`
@@ -739,17 +743,17 @@ export async function fetchUsageBreakdown(
         WITH b AS (
           SELECT b.id, b."conversationId", b."externalKey", b.status, b.data,
                  COUNT(*) OVER (PARTITION BY b."conversationId")::int AS "prsInSession"
-          FROM agent_widget_bindings b WHERE b.kind = 'pr' AND b."orgId" = ${q.orgId}
+          FROM agent_widget_bindings b WHERE b.kind = 'pr' AND b."orgId" = ${q.orgId} AND ${rawScope("AgentWidgetBinding", "b")}
         )
         SELECT b.id AS key, MIN(b.data->>'url') AS "prUrl", MIN(b.data->>'title') AS "prTitle", MIN(b.status) AS "prStatus",
                MIN(b."prsInSession")::int AS "prsInSession", ${TOTALS},
                MIN(u."startedAt") AS "firstAt", MAX(u."startedAt") AS "lastAt"
         FROM llm_call_usage u JOIN b ON b."conversationId" = u."conversationId"
-        WHERE ${where} GROUP BY b.id ORDER BY SUM(u."costUsd") DESC NULLS LAST LIMIT ${MAX_GROUPS}`)
+        WHERE ${usageScope(q)} GROUP BY b.id ORDER BY SUM(u."costUsd") DESC NULLS LAST LIMIT ${MAX_GROUPS}`)
     : await runAnalytics<Raw>(Prisma.sql`
         SELECT ${GROUP_KEY[groupBy]} AS key, ${TOTALS},
                MIN(u."startedAt") AS "firstAt", MAX(u."startedAt") AS "lastAt" ${extras}
-        FROM llm_call_usage u WHERE ${where} GROUP BY 1 ORDER BY SUM(u."costUsd") DESC NULLS LAST LIMIT ${MAX_GROUPS}`);
+        FROM llm_call_usage u WHERE ${usageScope(q)} GROUP BY 1 ORDER BY SUM(u."costUsd") DESC NULLS LAST LIMIT ${MAX_GROUPS}`);
   const labels = await labelsFor(q, groupBy, raw.map((r) => r.key));
   let rows: BreakdownRow[] = raw.map((r) => {
     const l = labels.get(r.key);
@@ -788,7 +792,7 @@ function fallbackLabel(groupBy: GroupBy, key: string): string {
   return key;
 }
 
-async function labelsFor(q: Pick<UsageQuery, "orgId" | "workspaceId" | "requesterId" | "tz">, groupBy: GroupBy, keys: string[]): Promise<Map<string, { label: string; sublabel?: string; spacesUserId?: string }>> {
+async function labelsFor(q: Pick<UsageQuery, "orgId" | "workspaceId" | "requesterId" | "isAdmin" | "tz">, groupBy: GroupBy, keys: string[]): Promise<Map<string, { label: string; sublabel?: string; spacesUserId?: string }>> {
   const { orgId } = q;
   const ids = keys.filter((k) => k !== "");
   const out = new Map<string, { label: string; sublabel?: string; spacesUserId?: string }>();
@@ -812,9 +816,12 @@ async function labelsFor(q: Pick<UsageQuery, "orgId" | "workspaceId" | "requeste
       where: { orgId, conversationId: { in: ids }, userId: q.requesterId, title: { not: null } },
       select: { conversationId: true, title: true },
     });
-    for (const m of metas) if (m.title && !out.has(m.conversationId)) out.set(m.conversationId, { label: m.title });
+    for (const m of metas) if (m.title && !isSealedText(m.title) && !out.has(m.conversationId)) out.set(m.conversationId, { label: m.title });
     const untitled = ids.filter((id) => !out.has(id));
     if (untitled.length > 0) {
+      // An agent admin's view (resolveUsageQuery checked it) lists the org's sessions: their runs open
+      // for the request, for the agent, person and start time only. Anyone else sees only their own here.
+      if (q.isAdmin) addGrant("AgentRun", { orgId, conversationId: { in: untitled } }, { read: true });
       const firsts = await prisma.agentRun.findMany({
         where: { orgId, conversationId: { in: untitled } },
         distinct: ["conversationId"],
@@ -883,6 +890,8 @@ export async function fetchSessionTimeline(q: UsageQuery, conversationId: string
   if (rows.length === 0) return null;
   const truncated = rows.length > MAX_SESSION_CALLS;
   const kept = rows.slice(0, MAX_SESSION_CALLS);
+  // As in labelsFor: an agent admin reads which runs the conversation had.
+  if (q.isAdmin) addGrant("AgentRun", { orgId: q.orgId, conversationId }, { read: true });
   const [runs, labels] = await Promise.all([
     prisma.agentRun.findMany({
       where: { orgId: q.orgId, conversationId, ...(q.isAdmin ? {} : { userId: q.requesterId }) },
