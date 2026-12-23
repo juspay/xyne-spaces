@@ -19,7 +19,7 @@ describe('textHash', () => {
 });
 
 describe('textHash for storage: text that holds a DLP token', () => {
-  const TOKEN = 'dlp1.PHONE.CHANNEL.ch_9.Zr8Wq2LmT5vNx0AeQ4tL9w.k8Jd3fA9Lq2XwP0s7Hn4Bv6Cm1Zy5Rt8Ue2Io3Qa4Ws';
+  const TOKEN = 'dlp1.PHONE.form_value.fev_9.Zr8Wq2LmT5vNx0AeQ4tL9w.k8Jd3fA9Lq2XwP0s7Hn4Bv6Cm1Zy5Rt8Ue2Io3Qa4Ws';
 
   it('is not hashed: the writer keeps the stored hash until the DLP scan sets the fingerprint', async () => {
     const { textHashForStorage, TEXT_HASH_KEEP, extractTextHashes, EXTRACTORS } = await import('../dist/extract.js');
