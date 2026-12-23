@@ -85,7 +85,7 @@ const SERVICE_RIGHTS = [
   "GeneratedContent: scheduler read",
   "GlobalMcpCredentials: xyne-claw-data-plane write",
   "LlmCallUsage: xyne-claw write",
-  "LocalHarnessRun: scheduler write",
+  "LocalHarnessRun: scheduler read",
   "MemoryRecallHit: scheduler read",
   "PendingBatchReview: scheduler write",
   "SandboxRepoConfig: xyne-spaces read",

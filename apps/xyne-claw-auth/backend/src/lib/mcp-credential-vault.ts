@@ -18,8 +18,8 @@
  * hands the re-sealed row back (/internal/mcp-credentials/store). The vault refuses claw-auth's
  * own encrypt and decrypt of `creds/mcp/…`, and eslint.config.mjs bans an opener here.
  *
- * Rows written before the vault (iv and authTag set) and global rows with no org resolve to no
- * credential: the person reconnects.
+ * Rows written before the vault (iv and authTag set) resolve to no credential: the person
+ * reconnects.
  */
 import { prisma } from "../db.js";
 import { credentialHandle, type CredentialScope } from "./provider-credential-scope.js";

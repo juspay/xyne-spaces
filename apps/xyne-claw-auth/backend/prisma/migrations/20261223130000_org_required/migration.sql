@@ -1,4 +1,6 @@
--- Every row of these tables belongs to an org. Stops, changing nothing, while any row has none.
+-- Every row of these tables belongs to an org. Stops, changing nothing, while any row has none:
+-- give those rows an org or delete them, then run
+-- `prisma migrate resolve --rolled-back 20261223130000_org_required` and deploy again.
 DO $$
 DECLARE
   target TEXT;
@@ -13,7 +15,7 @@ BEGIN
   LOOP
     EXECUTE format('SELECT count(*) FROM %I WHERE %I IS NULL', target, col) INTO null_count;
     IF null_count > 0 THEN
-      RAISE EXCEPTION '%: % rows have no org. Give them one or delete them, then rerun this migration.', target, null_count;
+      RAISE EXCEPTION '%: % rows have no org. Give them one or delete them, run prisma migrate resolve --rolled-back 20261223130000_org_required, then deploy again.', target, null_count;
     END IF;
   END LOOP;
 END $$;

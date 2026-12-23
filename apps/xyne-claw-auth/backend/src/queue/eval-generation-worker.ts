@@ -224,7 +224,7 @@ export function initEvalGenerationWorker(): Worker<EvalGenerationJobData> {
     const { runId, userId } = job.data;
     void userPrincipal(userId, undefined)
       .then((owner) => runAs(owner, () => evalRepository.updateRunStatus(runId, "failed")))
-      .catch(() => {});
+      .catch((e) => log.warn(`[eval-run] could not mark run ${runId} failed:`, e instanceof Error ? e.message : e));
   });
   log.info("[eval-run] Worker started");
   return worker;

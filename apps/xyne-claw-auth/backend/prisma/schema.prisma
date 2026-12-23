@@ -1422,7 +1422,7 @@ model AgentWidgetBinding {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  @@unique([kind, screenId])
+  @@unique([orgId, kind, screenId])
   @@index([kind, externalKey])
   @@index([orgId])
   @@map("agent_widget_bindings")

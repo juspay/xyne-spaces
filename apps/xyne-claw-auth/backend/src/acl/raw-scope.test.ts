@@ -20,6 +20,10 @@ describe("rawScope", () => {
     expect(await render(person)).toEqual({ text: '("userId" = ANY($1::text[]) AND "orgId" = $2)', values: [["a", "a-spaces"], "org-1"] });
   });
 
+  it("uses the column a field is mapped to", () => {
+    expect(runAs(person, () => rawScope("GatewayServiceRequest", "g").text)).toBe('(g."org_id" = $1)');
+  });
+
   it("an agent's own run: only that agent's rows", async () => {
     expect(await render(agentRun, undefined, "r")).toEqual({
       text: '(r."userId" = ANY($1::text[]) AND r."orgId" = $2 AND r."agentSlug" = $3)', values: [["agent"], "org-1", "helper"],

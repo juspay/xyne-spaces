@@ -97,12 +97,10 @@ const RAW_SQL = /^\$(query|execute)Raw(Unsafe|Typed)?$/;
 
 /** What limits a raw read of a ruled table: rawScope() for its model, or the metrics' own filters. */
 const RUN_FILTER = /\b(windowPredicate|statsWindowPredicate|sessionFilter|filteredSource)\(/;
-/** A stats row may also be joined to its run (`r` or `x` in the metrics SQL), which has the filter. */
-const RUN_STATS_FILTER = new RegExp(`${RUN_FILTER.source}|"runId" = [rx]\\.id\\b`);
 const METRICS_FILTERS = {
   agent_runs: RUN_FILTER,
-  agent_run_stats: RUN_STATS_FILTER,
-  agent_run_tool_stats: RUN_STATS_FILTER,
+  agent_run_stats: RUN_FILTER,
+  agent_run_tool_stats: RUN_FILTER,
   memory_recall_hits: /\brecallScope\(/,
   llm_call_usage: /\b(filterSql|usageScope)\(/,
 };
