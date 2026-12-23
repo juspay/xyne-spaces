@@ -4,6 +4,8 @@
  * can never drift apart per entry point (the phase-4 parity lesson).
  */
 import { isAgentInvocableBy } from "xyne-claw-shared";
+import { userPrincipal } from "../../acl/identity.js";
+import { runAs } from "../../acl/principal.js";
 import { CONFIG } from "../../config.js";
 import { resolveAgentProviderConfigs, resolveSubagentProviderMode } from "../../lib/agent-provider-config.js";
 import { setSession } from "../../lib/session-context.js";
@@ -87,10 +89,9 @@ export async function dispatchSlackRun(input: {
     threadTs: input.threadRootTs,
     slackUserId: input.slackUserId,
   };
-  const providers = await resolveAgentProviderConfigs({
-    id: input.agent.id,
-    config: input.agent.config,
-  });
+  // From here on it is the person's run: the agent's keys are read as them.
+  const providers = await runAs(await userPrincipal(input.userId, input.agent.orgId), () =>
+    resolveAgentProviderConfigs({ id: input.agent.id, config: input.agent.config }));
   const effectiveAgentConfig = withSlackSubagentInjected(input.agent.config);
   // This mirrors the established mention dispatch contract. In particular,
   // provider resolution and the result callback must never be omitted.

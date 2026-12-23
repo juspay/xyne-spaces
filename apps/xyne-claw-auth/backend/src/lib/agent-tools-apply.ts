@@ -35,7 +35,7 @@ import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { resolveAgentCapabilities, toConfigTools, unknownToolsNote } from "./agent-card.js";
 import { writeAuditLog } from "./audit.js";
 import { isBuiltInConnector } from "./connector-visibility.js";
-import { resolvePromptChange } from "./prompt-edits.js";
+import { storeText } from "./data-plane.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("agent-tools-apply");
@@ -92,6 +92,17 @@ async function resolveTools(toolIds: string[], orgId: string, userId: string) {
 
 // ── Agents ───────────────────────────────────────────────────────────────────
 
+/**
+ * The prompt an approved card replaces: a full replacement is put as approved text. Anchored
+ * edits apply at the data plane on the approver's device signature (op text-edit), which a card
+ * click doesn't carry, so they are approved in Claw on the web.
+ */
+function approvedPrompt(params: Record<string, unknown>): { text?: string } | { error: string } {
+  if (params["promptEdits"] !== undefined) return { error: "Prompt edits are approved in Claw on the web: open the agent there to review and approve them." };
+  const text = str(params["systemPrompt"]);
+  return text ? { text } : {};
+}
+
 async function createAgent(params: Record<string, unknown>, userId: string): Promise<ApplyResult> {
   const name = str(params["name"]);
   const description = str(params["description"]);
@@ -117,7 +128,8 @@ async function createAgent(params: Record<string, unknown>, userId: string): Pro
     slug,
     name,
     description,
-    systemPrompt,
+    // The approved prompt is put at the data plane below; the column holds its marker.
+    systemPrompt: "",
     scope: "personal",
     color: str(params["color"]) || "#6366f1",
     modelId: str(params["modelId"]),
@@ -125,6 +137,8 @@ async function createAgent(params: Record<string, unknown>, userId: string): Pro
     owner: { connect: { id: userId } },
     org: { connect: { id: orgId } },
   });
+  const put = await storeText({ orgId, userId }, "agent-prompt", { orgId, agentId: created.id }, { plain: systemPrompt, reason: "agent-tool-approved" });
+  await agentRepository.createAndActivatePromptVersion({ agentId: created.id, put, createdByUserId: userId });
 
   await writeAuditLog({
     actorUserId: userId,
@@ -215,12 +229,12 @@ async function updateAgent(params: Record<string, unknown>, userId: string): Pro
     }
   }
 
-  // Prompt changes go through resolvePromptChange: anchored promptEdits against
-  // the stored prompt, or full replacement only while the prompt is short.
-  const promptChange = resolvePromptChange(params, agent.systemPrompt ?? "");
-  if (promptChange.error) return { ok: false, error: promptChange.error };
-  if (promptChange.prompt !== undefined) {
-    data["systemPrompt"] = promptChange.prompt;
+  // A full replacement is put at the data plane; anchored edits need the approver's device (approvedPrompt).
+  const prompt = approvedPrompt(params);
+  if ("error" in prompt) return { ok: false, error: prompt.error };
+  if (prompt.text !== undefined) {
+    const put = await storeText({ orgId, userId }, "agent-prompt", { orgId, agentId: agent.id }, { plain: prompt.text, reason: "agent-tool-approved" });
+    if (put.changed) await agentRepository.createAndActivatePromptVersion({ agentId: agent.id, put, createdByUserId: userId });
     changed.push("systemPrompt");
   }
 
@@ -279,7 +293,7 @@ async function createSubagent(params: Record<string, unknown>, userId: string): 
   const created = await subagentDefinitionRepository.create({
     name,
     description,
-    systemPrompt,
+    systemPrompt: "",
     paramName,
     paramDescription,
     progressLabels: strList(params["progressLabels"]),
@@ -287,6 +301,8 @@ async function createSubagent(params: Record<string, unknown>, userId: string): 
     createdByUserId: userId,
     org: { connect: { id: orgId } },
   });
+  const put = await storeText({ orgId, userId }, "subagent-prompt", { orgId, subagentId: created.id }, { plain: systemPrompt, reason: "agent-tool-approved" });
+  await subagentDefinitionRepository.update(name, orgId, { systemPrompt: put.marker });
 
   await writeAuditLog({
     actorUserId: userId,
@@ -329,11 +345,11 @@ async function updateSubagent(params: Record<string, unknown>, userId: string): 
     }
   }
 
-  // Same prompt-change contract as update-agent (see resolvePromptChange).
-  const promptChange = resolvePromptChange(params, existing.systemPrompt ?? "");
-  if (promptChange.error) return { ok: false, error: promptChange.error };
-  if (promptChange.prompt !== undefined) {
-    data["systemPrompt"] = promptChange.prompt;
+  // Same prompt-change contract as update-agent (approvedPrompt).
+  const prompt = approvedPrompt(params);
+  if ("error" in prompt) return { ok: false, error: prompt.error };
+  if (prompt.text !== undefined) {
+    data["systemPrompt"] = (await storeText({ orgId, userId }, "subagent-prompt", { orgId, subagentId: existing.id }, { plain: prompt.text, reason: "agent-tool-approved" })).marker;
     changed.push("systemPrompt");
   }
   if (typeof params["enabled"] === "boolean") {

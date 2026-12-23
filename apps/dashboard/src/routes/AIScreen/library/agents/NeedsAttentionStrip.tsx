@@ -10,6 +10,7 @@ import { listIncomingCloneRequests } from '@/services/claw/clawAuthAgentsService
 import { listPendingDelegationRequestsForMe } from '@/services/claw/clawDelegationService';
 import { listOwnFailedRuns } from '@/services/claw/clawRunsService';
 import { runTaskText } from '@/services/claw/clawRunsTypes';
+import { hasAnyMarker } from '../../../../../../../packages/xyne-claw-shared/src/text-refs';
 import type { Agent } from '@/services/claw/clawAuthAgentTypes';
 import { listAllPendingReviews } from './detail/knowledge/agentMemoryService';
 
@@ -206,18 +207,21 @@ export const NeedsAttentionStrip = ({ agents }: { agents: Agent[] }): ReactEleme
                     <span className='shrink-0'>
                       {formatDistanceToNow(new Date(run.startedAt), { addSuffix: true })}
                     </span>
-                    <Link
-                      to={prefixWs('/ai/chat/new')}
-                      state={{
-                        retry: { agentSlug: run.agentSlug, task: run.task },
-                        trackSource: 'needs_attention_retry',
-                      }}
-                      data-track-category='AI Library'
-                      data-track-name='Needs attention: retry run'
-                      className='font-medium hover:text-foreground'
-                    >
-                      Retry
-                    </Link>
+                    {/* A retry sends the task as text: one this browser couldn't open can't be retried. */}
+                    {!hasAnyMarker(run.task) && (
+                      <Link
+                        to={prefixWs('/ai/chat/new')}
+                        state={{
+                          retry: { agentSlug: run.agentSlug, task: run.task },
+                          trackSource: 'needs_attention_retry',
+                        }}
+                        data-track-category='AI Library'
+                        data-track-name='Needs attention: retry run'
+                        className='font-medium hover:text-foreground'
+                      >
+                        Retry
+                      </Link>
+                    )}
                     <Link
                       to={prefixWs(
                         `/ai/library/agent/${encodeURIComponent(run.agentSlug)}?tab=activity`,

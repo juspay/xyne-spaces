@@ -1,5 +1,7 @@
 import { ChannelScopeType } from '@xyne/shared';
 import { apiInstance } from '../clients/apiClient';
+import { fetchOpenedMessageTexts } from '../XyneAI/XyneAISessionsV2Service';
+import { openClawRunText } from './clawRequest';
 
 export interface PreShareStatus {
   previouslyShared: boolean;
@@ -64,6 +66,7 @@ export type ShareErrorCode =
   | 'RESHARE_CONFIRMATION_REQUIRED'
   | 'EMPTY_TRANSCRIPT'
   | 'TRANSCRIPT_TOO_LARGE'
+  | 'TRANSCRIPT_NOT_OPENED'
   | 'NO_NEW_MESSAGES'
   | 'ADD_AGENT_FORBIDDEN'
   | 'AGENT_NOT_INSTALLED';
@@ -97,7 +100,7 @@ export async function getAgentConversationPreview(params: {
   const { data } = await apiInstance.get<AgentConversationPreview>(
     `/xyne-ai/agent-conversation-preview?${search.toString()}`,
   );
-  return data;
+  return openClawRunText(params.agentSlug, params.sourceConversationId, data);
 }
 
 export async function shareAgentConversationToChannel(params: ShareParams): Promise<ShareResult> {
@@ -110,11 +113,14 @@ export async function shareAgentConversationToChannel(params: ShareParams): Prom
     shareOperationId,
     note,
   } = params;
+  // Spaces can't open the sealed messages: this browser sends their text, which Spaces posts.
+  const contents = await fetchOpenedMessageTexts(sourceConversationId, agentSlug);
   const { data } = await apiInstance.post<ShareResult>(
     `/channels/${encodeURIComponent(channelId)}/share-agent-conversation`,
     {
       agentSlug,
       sourceConversationId,
+      contents,
       addAgentConfirmed,
       reShareConfirmed,
       shareOperationId,

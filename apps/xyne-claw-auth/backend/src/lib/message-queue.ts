@@ -33,6 +33,7 @@ import { errMsg } from "./errors.js";
 import { createLogger } from "../logger.js";
 import { twinScopedKey } from "./twin-scope.js";
 import type { CardClick } from "./transit.js";
+import type { SpacesHistoryRequest } from "./data-plane.js";
 
 const log = createLogger("message-queue");
 
@@ -92,6 +93,7 @@ export interface QueuedMessage {
   /** A mention's sender, by their raw Spaces id: who may approve it again if `runApproval` ran out while it waited. */
   spacesUserId?: string;
   context?: string;
+  spacesHistory?: SpacesHistoryRequest;
   resultForwardUrl?: string;
   resolveMentions?: boolean;
   /** Experiment context (/experiment). Carried so a lock-contention re-queue of

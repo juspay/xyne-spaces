@@ -22,7 +22,6 @@ describe("buildSkillUpdateApprovalFlow", () => {
     skillName: "Jenkins Investigation",
     proposerName: "Anurag",
     diffText: diff,
-    summary: "add step",
     agentSlug: "architect",
     spacesBaseUrl: "https://example.org",
   });
@@ -46,12 +45,9 @@ describe("buildSkillUpdateApprovalFlow", () => {
     expect(String(textWithDiff.props.content)).toContain("+new body");
   });
 
-  it("has Approve and Decline submit buttons with the skill-update action ids", () => {
+  it("has no Approve or Decline buttons: the request is decided in Claw, linked from the card", () => {
     const nodes = flatten(flow);
-    const buttons = nodes.filter((n) => n.type === "button");
-    const actionIds = buttons.map((b) => b.props?.action?.actionId);
-    expect(actionIds).toContain("skill-update-approve");
-    expect(actionIds).toContain("skill-update-decline");
-    for (const b of buttons) expect(b.props.action.type).toBe("submit");
+    expect(nodes.filter((n) => n.type === "button")).toHaveLength(0);
+    expect(nodes.some((n) => String(n.props?.content ?? "").includes("https://example.org/ai/admin?tab=requests"))).toBe(true);
   });
 });

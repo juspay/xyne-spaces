@@ -16,11 +16,7 @@ vi.mock("./reveal-answer.js", () => ({
   finishAnswer: vi.fn(async (_sid: unknown, body: Record<string, unknown>) => ({ ...body, revealed: true })),
   revealProgressPost: vi.fn(async (body: Record<string, unknown>) => { body["revealedProgress"] = true; }),
 }));
-vi.mock("../services/canvasContent.js", () => ({
-  CanvasFailure: class CanvasFailure extends Error {},
-  fillDeskCanvas: vi.fn(async () => ({ persisted: true })),
-  reportDeskCanvasStatus: vi.fn(async () => undefined),
-}));
+vi.mock("./desk-canvas-callback.js", () => ({ handleDeskCanvasCallback: vi.fn(async () => ({ success: true, persisted: true })) }));
 
 // The desk canvas runs: sess-a generates canvas cv-a in its own conversation; sess-g is the desk
 // agent's own run (webhook.ts /automation), moved to a conversation of its own, its row bound to
@@ -88,7 +84,7 @@ vi.mock("./agent-conversation.js", () => spies({ relayAgentConversationProgress:
 import { CONFIG } from "../config.js";
 import { mintSessionToken } from "./session-tokens.js";
 import { internalServiceHeaders, postRunCallback, serviceForUrl } from "./internal-service-auth.js";
-import { fillDeskCanvas } from "../services/canvasContent.js";
+import { handleDeskCanvasCallback } from "./desk-canvas-callback.js";
 import {
   agentChatCallback,
   agentConversationProgress,
@@ -107,7 +103,7 @@ const called = (fn: string) => m.calls.filter((c) => c.fn === fn);
 let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   m.calls.length = 0;
-  vi.mocked(fillDeskCanvas).mockClear();
+  vi.mocked(handleDeskCanvasCallback).mockClear();
   fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
   vi.stubGlobal("fetch", fetchMock);
 });
@@ -238,10 +234,10 @@ describe("a run's principal", () => {
 });
 
 describe("a desk canvas result (webhook.ts forwardResult)", () => {
-  it("fills the canvas with no request", async () => {
-    const res = await postRunCallback(runA, own("/internal/desk-canvas/callback/cv-a"), { sessionId: "sess-a", status: "completed", result: "# done" });
+  it("is passed on with the id Spaces gave the run", async () => {
+    const res = await postRunCallback(runA, own("/internal/desk-canvas/callback/cv-a?runId=r-1"), { sessionId: "sess-a", status: "completed", result: "# done" });
     expect(res.status).toBe(200);
-    expect(fillDeskCanvas).toHaveBeenCalledWith("cv-a", "# done");
+    expect(handleDeskCanvasCallback).toHaveBeenCalledWith("cv-a", { sessionId: "sess-a", status: "completed", result: "# done" }, "r-1");
     expect(fetchMock).not.toHaveBeenCalled();
     // As the run, as the route's gate enters it.
     expect(m.seenAs.at(-1)).toMatchObject({ kind: "run", userId: "user-a", sessionId: "sess-a" });
@@ -253,7 +249,7 @@ describe("a desk canvas result (webhook.ts forwardResult)", () => {
     expect((await postRunCallback(runH, own("/internal/desk-canvas/callback/cv-h"), { sessionId: "sess-h", result: "# h" })).status).toBe(404);
     const runG = { sessionId: "sess-g", userId: "agent", agentSlug: "desk" };
     expect((await postRunCallback(runG, own("/internal/desk-canvas/callback/cv-g"), { sessionId: "sess-g", status: "completed", result: "# g" })).status).toBe(200);
-    expect(fillDeskCanvas).toHaveBeenCalledWith("cv-g", "# g");
+    expect(handleDeskCanvasCallback).toHaveBeenCalledWith("cv-g", { sessionId: "sess-g", status: "completed", result: "# g" }, undefined);
     // The binding is that run's only: another canvas stays refused.
     expect((await postRunCallback(runG, own("/internal/desk-canvas/callback/cv-a"), { sessionId: "sess-g", result: "x" })).status).toBe(404);
   });
@@ -261,6 +257,6 @@ describe("a desk canvas result (webhook.ts forwardResult)", () => {
   it("refuses a run that isn't generating that canvas, as its route does", async () => {
     const res = await postRunCallback(runA, own("/internal/desk-canvas/callback/cv-b"), { sessionId: "sess-a", status: "completed", result: "# done" });
     expect(res.status).toBe(404);
-    expect(fillDeskCanvas).not.toHaveBeenCalled();
+    expect(handleDeskCanvasCallback).not.toHaveBeenCalled();
   });
 });

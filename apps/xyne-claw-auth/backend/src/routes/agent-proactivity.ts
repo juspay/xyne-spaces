@@ -12,12 +12,11 @@
 import { randomUUID } from "crypto";
 import { Router, type Request, type Response } from "express";
 import { prisma } from "../db.js";
-import { CONFIG } from "../config.js";
+import { asyncHandler } from "../lib/http.js";
 import { requireSpacesService } from "../lib/service-assertion.js";
 import { runFor } from "../lib/run-control.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { setSession } from "../lib/session-context.js";
-import { fetchConversationHistory, threadAwarenessContext } from "./webhook.js";
 import { ensureUserExists } from "../lib/users-jit.js";
 import { resolveAgentProviderConfigs } from "../lib/agent-provider-config.js";
 import { resolveAgentIdentity, AgentIdentityError } from "../agent-proactivity/identity.js";
@@ -57,7 +56,7 @@ const str = (value: unknown) => (typeof value === "string" && value.trim() ? val
 /**
  * POST /proactivity/draft — the Spaces backend asks an agent for a draft.
  */
-agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), async (req: Request, res: Response) => {
+agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), asyncHandler(async (req: Request, res: Response) => {
   const body = (req.body ?? {}) as DraftBody;
   const agentSlug = str(body.agentSlug);
   const workspaceId = str(body.workspaceId);
@@ -98,7 +97,7 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
     res.status(409).json({ success: false, error: err instanceof AgentIdentityError ? err.message : "agent identity unavailable" });
     return;
   }
-  if (!(await ensureUserExists(identity.spacesAppUserId, "proactivity", agent.orgId))) {
+  if (!(await ensureUserExists(identity.spacesAppUserId, "proactivity", agent.orgId, { clawAgentId: agent.id, workspaceId }))) {
     res.status(409).json({ success: false, error: "could not mirror the agent's Spaces user" });
     return;
   }
@@ -108,13 +107,11 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
   // answered, that it only adds.
   const senderName = str(body.senderName);
   const channelName = str(body.channelName);
-  const history = await fetchConversationHistory(conversationId, identity.bot, identity.spacesAppUserId);
   const context = [
     `Channel: #${channelName ?? channelId} (id ${channelId})`,
     body.onlyAdd === true
       ? "## Already answered\nSomeone has already answered this in the thread. Reply only with what that answer leaves out, without repeating any of it. If it leaves nothing out, reply with nothing."
       : "",
-    history ? threadAwarenessContext(history) : "",
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -134,15 +131,17 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
     // never even offers the write tools.
     toolPermissions: denySpacesWrites(existingPermissions),
   };
-  const { providerConfigs, providerOrder, parent: providerParent } = await resolveAgentProviderConfigs(
-    agent as Parameters<typeof resolveAgentProviderConfigs>[0],
-    { headlessBulk: true },
-  ).catch(() => ({ providerConfigs: {}, providerOrder: [] as string[], parent: undefined as string | undefined }));
+  // The agent's bot, whose run this is: its keys are read, and the run started and written, as that user.
+  const bot = await userPrincipal(identity.spacesAppUserId, agent.orgId);
+  const { providerConfigs, providerOrder, parent: providerParent } = await runAs(bot, () =>
+    resolveAgentProviderConfigs(agent as Parameters<typeof resolveAgentProviderConfigs>[0], { headlessBulk: true }),
+  );
 
-  const dispatched = await runFor({
+  const dispatched = await runAs(bot, () => runFor({
     userId: identity.spacesAppUserId,
     task,
     context,
+    spacesHistory: { conversationId, ...(identity.bot.workspaceId ? { workspaceId: identity.bot.workspaceId } : {}) },
     ...(senderName ? { senderName } : {}),
     ...(channelName ? { channelName } : {}),
     agentSlug: agent.slug,
@@ -162,7 +161,7 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
     ...(providerParent ? { provider: providerParent } : {}),
     ...(Object.keys(providerConfigs).length > 0 ? { providerConfigs } : {}),
     ...(providerOrder.length > 1 ? { providerOrder } : {}),
-  }, { userId: identity.spacesAppUserId }).catch((err: unknown) => {
+  }, { userId: identity.spacesAppUserId })).catch((err: unknown) => {
     log.warn(`[proactivity] dispatch failed agent=${agent.slug}: ${err instanceof Error ? err.message : err}`);
     return null;
   });
@@ -207,8 +206,7 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
 
   res.json({ success: true, sessionId });
 
-  // The draft's conversation and run are the agent's bot's: written as that user.
-  await runAs(await userPrincipal(identity.spacesAppUserId, agent.orgId), async () => {
+  await runAs(bot, async () => {
     await chatMessageRepository
       .create({
         conversationId: runConversationId,
@@ -235,7 +233,7 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
       .catch((err: unknown) => log.warn(`[proactivity] AgentRun.start failed: ${err instanceof Error ? err.message : err}`));
   });
   log.info(`[proactivity] dispatched agent=${agent.slug} episode=${episodeId} session=${sessionId}`);
-});
+}));
 
 /** A run's tool calls as the trace shows them: name, arguments, how it went, the result trimmed. */
 function toolCallsOf(invocations: unknown) {
@@ -263,7 +261,7 @@ agentProactivityRouter.get(
   "/proactivity/episodes/:episodeId/drafts",
   requireSpacesService,
   guard({ who: ["service:xyne-spaces"] }),
-  async (req: Request<{ episodeId: string }>, res: Response) => {
+  asyncHandler(async (req: Request<{ episodeId: string }>, res: Response) => {
     const episodeId = str(req.params.episodeId);
     const channelId = str(req.query["channelId"]);
     if (!episodeId || !channelId) {
@@ -324,5 +322,5 @@ agentProactivityRouter.get(
         toolCalls: toolCallsOf(toolInvocations),
       })),
     });
-  },
+  }),
 );

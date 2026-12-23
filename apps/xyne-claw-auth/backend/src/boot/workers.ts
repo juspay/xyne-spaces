@@ -12,7 +12,6 @@ import { initRunRecoveryWorker, closeRunRecoveryWorker } from "../queue/run-reco
 import { initAgentRunQueue, closeAgentRunQueue } from "../lib/agent-run-queue.js";
 import { initProviderRetryWorker, closeProviderRetryWorker } from "../queue/provider-retry-worker.js";
 import { closeExperimentSupervisor } from "../queue/experiment-supervisor.js";
-import { initDigitalTwinBackfillWorker } from "../queue/digital-twin-backfill-worker.js";
 // Disabled: shared agent memory is off.
 // import { initAgentBackfillWorker, closeAgentBackfillWorker } from "../queue/agent-backfill-worker.js";
 import { closeAgentBackfillQueue } from "../queue/agent-backfill-queue.js";
@@ -22,9 +21,9 @@ import { initSearchEvalRunWorker, closeSearchEvalRunWorker } from "../queue/sear
 import { initEntityExtractionWorker, closeEntityExtractionWorker } from "../queue/entity-extraction-worker.js";
 import { closeEntityExtractionQueue } from "../queue/entity-extraction-queue.js";
 import { initEvalJudgeWorker, closeEvalJudgeWorker } from "../queue/eval-judge-worker.js";
-import { initUsagePatternWorker, closeUsagePatternWorker } from "../queue/usage-pattern-worker.js";
+import { closeUsagePatternWorker } from "../queue/usage-pattern-worker.js";
 import { closeUsagePatternQueue } from "../queue/usage-pattern-queue.js";
-import { initUsagePatternCron, closeUsagePatternCron } from "../services/usagePatternCron.js";
+import { closeUsagePatternCron } from "../services/usagePatternCron.js";
 import { closeBackfillQueue } from "../queue/digital-twin-backfill-queue.js";
 import { bootstrapCustomTools } from "../bootstrap-tools.js";
 import { beginLocalHarnessDrain } from "../routes/local-harness.js";
@@ -37,7 +36,6 @@ import { closeProactiveQueues } from "../queue/proactive-queue.js";
 import { initSlackConfigTokenCron } from "../surfaces/slack/config-token-cron.js";
 // Disabled: WhatsApp is off.
 // import { initMessagingAccountManager, closeMessagingAccountManager } from "../surfaces/messaging/bootstrap.js";
-import { initDigitalTwinDaily } from "../services/digitalTwinDailyCron.js";
 import { startMcpRestartListener } from "../lib/mcp-restart-signal.js";
 import { initRoutingCardCron } from "../agent-proactivity/card-cron.js";
 import {
@@ -68,7 +66,8 @@ const WORKERS: WorkerEntry[] = [
   { name: "provider-retry-worker", init: initProviderRetryWorker, close: closeProviderRetryWorker },
   { name: "experiment-supervisor", /* off: Spaces thread mentions only (2026-11-12) */ // init: initExperimentSupervisor,
     closeSync: closeExperimentSupervisor },
-  { name: "digital-twin-backfill-worker", init: initDigitalTwinBackfillWorker },
+  { name: "digital-twin-backfill-worker", /* off: G4 step 1, curators paused (2026-12) */ // init: initDigitalTwinBackfillWorker,
+  },
   { name: "digital-twin-backfill-queue", close: closeBackfillQueue },
   // Disabled: shared agent memory is off.
   // { name: "agent-backfill-worker", init: initAgentBackfillWorker, close: closeAgentBackfillWorker },
@@ -88,7 +87,8 @@ const WORKERS: WorkerEntry[] = [
   // and the messenger before the shared connection goes away.
   // Disabled: WhatsApp is off.
   // { name: "messaging-account-manager", init: initMessagingAccountManager, close: closeMessagingAccountManager },
-  { name: "digital-twin-daily", init: initDigitalTwinDaily },
+  { name: "digital-twin-daily", /* off: G4 step 1, curators paused (2026-12) */ // init: initDigitalTwinDaily,
+  },
   { name: "agent-proactivity-card-cron", init: initRoutingCardCron },
   // Daily Brief: bounded worker (caps concurrent LLM runs) + leader-locked
   // enqueue cron (fans out opted-in users once/day). See services/dailyBrief*.
@@ -98,9 +98,11 @@ const WORKERS: WorkerEntry[] = [
   // Usage patterns: weekly leader-locked cron enqueues one job per ACTIVE
   // agent, bounded worker drains them. Same two-stage shape as Daily Brief,
   // and the reason synthesis is no longer only whatever a human clicks.
-  { name: "usage-pattern-worker", init: initUsagePatternWorker, close: closeUsagePatternWorker },
+  { name: "usage-pattern-worker", /* off: G4 step 1, curators paused (2026-12) */ // init: initUsagePatternWorker,
+    close: closeUsagePatternWorker },
   { name: "usage-pattern-queue", close: closeUsagePatternQueue },
-  { name: "usage-pattern-cron", init: initUsagePatternCron, closeSync: closeUsagePatternCron },
+  { name: "usage-pattern-cron", /* off: G4 step 1, curators paused (2026-12) */ // init: initUsagePatternCron,
+    closeSync: closeUsagePatternCron },
   { name: "local-harness-expiry", init: initLocalHarnessExpirySweep },
   // Disabled: the Gmail inbox is off.
   // { name: "proactive-workers", init: initProactiveWorkers, close: closeProactiveWorkers },

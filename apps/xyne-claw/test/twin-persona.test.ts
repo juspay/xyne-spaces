@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildTwinPersonaBlock, fetchAgentPromptFiles, formatTwinPersona } from "../src/twin-persona.js";
+import { buildTwinPersonaBlock, fetchAgentPromptFiles, formatTwinPersona, pickPersonaFiles } from "../src/twin-persona.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -54,7 +54,7 @@ describe("fetchAgentPromptFiles", () => {
     await fetchAgentPromptFiles("digital-twin", "u1", { candidates: true });
     await fetchAgentPromptFiles("digital-twin", "u1");
     const urls = fetchMock.mock.calls.map((c) => String((c as unknown[])[0]));
-    expect(urls[0]).toContain("/claw/api/v1/memory/agent-prompt-files?agentSlug=digital-twin&userId=u1&candidates=1");
+    expect(urls[0]).toContain("/claw/api/v1/internal/memory/agent-prompt-files?agentSlug=digital-twin&userId=u1&candidates=1");
     expect(urls[1]).toMatch(/agent-prompt-files\?agentSlug=digital-twin&userId=u1$/);
   });
 
@@ -93,3 +93,21 @@ describe("buildTwinPersonaBlock", () => {
     expect(await buildTwinPersonaBlock("digital-twin", "u1", "hi")).toBe("");
   });
 });
+
+describe("pickPersonaFiles", () => {
+  it("describes each file to the classifier by its description or name, never its content", async () => {
+    const files = [
+      { name: "soul.md", content: "⟦text:t_000000000000000000000001⟧" },
+      { name: "people.md", content: "Asha is my manager (legacy plaintext)", description: "who I work with" },
+      { name: "projects.md", content: "⟦text:t_000000000000000000000003⟧" },
+    ];
+    const ask = vi.fn(async () => ({ f1: { type: "noul", noul: 0.9 } }));
+    expect((await pickPersonaFiles(files, "who's my manager?", { enabled: true, ask: ask as never })).map((f) => f.name)).toEqual(["soul.md", "people.md"]);
+    const asked = (ask.mock.calls[0] as unknown as [{ questions: Record<string, { instructions: string }> }])[0].questions;
+    const questions = Object.values(asked).map((q) => q.instructions).join("\n");
+    expect(questions).toContain('"people.md" (who I work with)');
+    expect(questions).toContain('"projects.md" (projects.md)');
+    expect(questions).not.toMatch(/Asha|⟦text/);
+  });
+});
+

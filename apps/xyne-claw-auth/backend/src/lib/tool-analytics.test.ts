@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { Prisma } from "@prisma/client";
 import {
-  CLF_CAPTURE_RE, CLF_TOKEN_RE, NOT_DROPPED_END, RESULT_TEXT, TOOL_SORT_KEYS, fetchCitations, isDataWriteError, pageToolRows,
-  rankTools, toolRollupSql, uncitedCount, toolCiteRatesSql, type ToolRow,
+  TOOL_SORT_KEYS, isDataWriteError, pageToolRows,
+  rankTools, toolRollupSql, uncitedCount, type ToolRow,
 } from "./tool-analytics.js";
 import { HISTOGRAM_SLOTS } from "./tool-stats.js";
 import { llmCallsSql, llmCoverageSql, llmRunsSql, shapeLlmCalls } from "./llm-call-analytics.js";
@@ -10,32 +10,11 @@ import { statsWindowPredicate, windowPredicate, type AnalyticsWindow } from "./m
 import { clawMetricsFields } from "../repositories/agentRunRepository.js";
 
 const sqlText = (fragment: Prisma.Sql): string => fragment.text;
-const SENTINEL_RESULT = "(no result — tool end event was not received)";
 
 const baseWindow: AnalyticsWindow = {
   windowStart: new Date("2026-08-01T00:00:00.000Z"), windowEnd: new Date("2026-08-08T00:00:00.000Z"), windowColumn: "completedAt",
   userFilter: Prisma.empty, orgFilter: Prisma.empty, allOrgs: false,
 };
-
-describe("NOT_DROPPED_END", () => {
-  it("excludes both dropped-end shapes with a wildcard sentinel, treats a missing status as finished, never keys on durationMs", () => {
-    const text = sqlText(NOT_DROPPED_END);
-    expect(text).toContain("COALESCE(v->>'status', '') <> 'running'");
-    expect(text).toContain("NOT LIKE '(no result%tool end event was not received)'");
-    expect(text).not.toMatch(/—|durationMs/);
-    expect(SENTINEL_RESULT).toMatch(/^\(no result.*tool end event was not received\)$/);
-    expect(sqlText(RESULT_TEXT)).toBe("COALESCE(v->>'result', '')");
-  });
-});
-
-describe("citation token patterns", () => {
-  const answer = "Revenue rose [clf-call_abc123#2] and churn fell [clf-call_xyz789#11].";
-
-  it("detects tokens, rejects one missing its chunk index, and captures every distinct toolCallId", () => {
-    expect([answer, "[clf-call_abc123]"].map((t) => new RegExp(CLF_TOKEN_RE).test(t))).toEqual([true, false]);
-    expect([...answer.matchAll(new RegExp(CLF_CAPTURE_RE, "g"))].map((m) => m[1])).toEqual(["call_abc123", "call_xyz789"]);
-  });
-});
 
 describe("windowPredicate", () => {
   it("binds bounds, switches the window column and adds the agent filter only when scoped", () => {
@@ -58,12 +37,6 @@ describe("toolRollupSql (one pass over agent_run_tool_stats)", () => {
     for (let i = 0; i < HISTOGRAM_SLOTS; i++) expect(text).toContain(`sum(t."durationBuckets"[${i + 1}]) AS h${i}`);
     for (const col of ["s_err", "s_rec", "s_unrec", "s_drop", "s_dup", "s_empty", "s_cited"]) expect(text).toContain(col);
     expect(text).toContain(sqlText(statsWindowPredicate(baseWindow, "t")));
-  });
-
-  it("takes cite-rate denominators from the tool rows and reads blobs only for cited conversations", () => {
-    const rates = sqlText(toolCiteRatesSql(baseWindow));
-    expect(rates).toContain('sum(t."calls" - t."dropped")');
-    expect(rates).toContain('JOIN "agent_run_stats" s ON s."runId" = r."id"');
   });
 });
 
@@ -124,12 +97,6 @@ describe("isDataWriteError", () => {
     const unmapped = (code: string) => new Error(`ConnectorError { kind: QueryError(PostgresError { code: "${code}", message: "x" }) }`);
     for (const e of [{ code: "P2003" }, { code: "P2002" }, unmapped("22P05"), unmapped("22021")]) expect(isDataWriteError(e)).toBe(true);
     for (const e of [unmapped("57014"), { code: "P2024" }, { code: "P2028" }, new Error("Connection reset"), null]) expect(isDataWriteError(e)).toBe(false);
-  });
-});
-
-describe("fetchCitations exact gate", () => {
-  it("refuses exact for a workspace-wide window over 7 days", async () => {
-    await expect(fetchCitations({ ...baseWindow, windowStart: new Date("2026-07-09T00:00:00.000Z") }, { exact: true })).rejects.toMatchObject({ status: 400 });
   });
 });
 

@@ -48,7 +48,7 @@ describe('createLiveKitClient', () => {
   });
 
   it('seals the call and reads only its facts: no name or metadata comes back', async () => {
-    livekitAnswers(200, { rooms: [{ name: 'ENC:a', metadata: 'ENC:b', numParticipants: 2 }] });
+    livekitAnswers(200, { rooms: [{ name: 'ENC:a', metadata: 'ENC:b', num_participants: 2 }] });
     mockGatewayAnswerFacts.mockResolvedValue({ 'rooms[0].name': { externalId: 'room-1' } });
 
     const [room] = await rooms().listRooms(['room-1']);
@@ -79,6 +79,25 @@ describe('createLiveKitClient', () => {
     await createLiveKitClient(EgressClient).listEgress({ egressId: 'EG_1' });
 
     expect(mockGatewayAnswerFacts.mock.calls.map(([name]) => name)).toEqual(['livekitParticipants', 'livekitDispatch', 'livekitEgressList']);
+  });
+
+  it("reads a dispatch's worker and participant from LiveKit's proto field names", async () => {
+    // LiveKit's Twirp JSON keeps the proto names; read as camelCase, the dispatch looked unclaimed.
+    livekitAnswers(200, {
+      agent_dispatches: [{ id: 'ENC:d', agent_name: 'ENC:a', state: { jobs: [{ state: { worker_id: 'ENC:w', participant_identity: 'ENC:p' } }] } }],
+    });
+    mockGatewayAnswerFacts.mockResolvedValue({
+      'agentDispatches[0].id': { externalId: 'AD_1' },
+      'agentDispatches[0].state.jobs[0].state.workerId': { externalId: 'W_1' },
+      'agentDispatches[0].state.jobs[0].state.participantIdentity': { externalId: 'agent-AJ_1' },
+    });
+
+    const dispatch = await createLiveKitClient(AgentDispatchClient).getDispatch('AD_1', 'room-1');
+
+    expect(dispatch?.state?.jobs[0]?.state).toMatchObject({ workerId: 'W_1', participantIdentity: 'agent-AJ_1' });
+    expect((mockGatewayAnswerFacts.mock.calls[0][1] as { body: unknown }).body).toEqual({
+      agentDispatches: [{ id: 'ENC:d', agentName: 'ENC:a', state: { jobs: [{ state: { workerId: 'ENC:w', participantIdentity: 'ENC:p' } }] } }],
+    });
   });
 
   it('does not read the answer of a call whose answer the backend does not use', async () => {

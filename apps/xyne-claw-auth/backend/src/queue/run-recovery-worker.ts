@@ -2,13 +2,14 @@ import { Queue, Worker, type Job } from "bullmq";
 import { errMsg } from "../lib/errors.js";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
-import { spacesAppFetch } from "../lib/spaces-api.js";
+import { postAgentMessage } from "../surfaces/spaces/post-message.js";
 import { enqueueMessage, type QueuedMessage } from "../lib/message-queue.js";
 
 import { systemNote } from "../lib/notice-format.js";
 import { createLogger } from "../logger.js";
 import { isRunWaitingInQueue } from "./run-execution-queue.js";
 import type { BotRef } from "../lib/spaces-bot.js";
+import type { SpacesHistoryRequest } from "../lib/data-plane.js";
 import { runFor } from "../lib/run-control.js";
 import { isAgentRunUser, retrySession } from "../lib/agent-owned-run.js";
 import { runAs, type Principal } from "../acl/principal.js";
@@ -37,6 +38,7 @@ interface RecoveryDispatchPayload {
   progressUrl: string;
   channelId: string;
   context?: string;
+  spacesHistory?: SpacesHistoryRequest;
   detached?: boolean;
   /** Experiment context (/experiment). MUST be carried: xyne-claw injects the
    *  experiment-ledger / experiment-review / end-experiment tools ONLY when this
@@ -319,7 +321,7 @@ async function notifySandboxDeferred(state: RunRecoveryState): Promise<void> {
   const ctx = state.sessionContext;
   if (ctx.responseMode !== "conversation" || !ctx.conversationId || !ctx.channelId) return;
   const waitMinutes = Math.round((CONFIG.maxSandboxDeferrals * CONFIG.sandboxRetryDelayMs) / 60_000);
-  await spacesAppFetch("/chat/postMessage", {
+  await postAgentMessage(ctx.bot, {
     channelId: ctx.channelId,
     conversationId: ctx.conversationId,
     markdownText: [
@@ -327,9 +329,8 @@ async function notifySandboxDeferred(state: RunRecoveryState): Promise<void> {
       "",
       systemNote(`Every dev sandbox is busy. This will start automatically as soon as one frees up, for up to ${waitMinutes} minutes — no need to tag me again.`),
     ].join("\n"),
-    userId: ctx.spacesAppUserId,
     metadata: { contentFormat: "markdown" },
-  }, ctx.bot);
+  });
 }
 
 async function deferSandboxRetry(
@@ -369,6 +370,7 @@ async function enqueueLockContentionRun(state: RunRecoveryState): Promise<boolea
     task: dispatchPayload.task,
     eventType: dispatchPayload.eventType,
     ...(dispatchPayload.context ? { context: dispatchPayload.context } : {}),
+    ...(dispatchPayload.spacesHistory ? { spacesHistory: dispatchPayload.spacesHistory } : {}),
     ...(sessionContext.resultForwardUrl ? { resultForwardUrl: sessionContext.resultForwardUrl } : {}),
     ...(sessionContext.resolveMentions ? { resolveMentions: sessionContext.resolveMentions } : {}),
     ...(sessionContext.runApproval ? { runApproval: sessionContext.runApproval } : {}),
@@ -529,13 +531,12 @@ async function notifyExhausted(state: RunRecoveryState): Promise<void> {
     systemNote(`Session \`${state.activeSessionId}\` (root \`${state.rootSessionId}\`)`),
   ].join("\n");
 
-  await spacesAppFetch("/chat/postMessage", {
+  await postAgentMessage(state.sessionContext.bot, {
     channelId: state.sessionContext.channelId,
     conversationId: state.sessionContext.conversationId,
     markdownText: message,
-    userId: state.sessionContext.spacesAppUserId,
     metadata: { contentFormat: "markdown" },
-  }, state.sessionContext.bot);
+  });
 }
 
 async function markExhausted(state: RunRecoveryState, reason: string): Promise<void> {

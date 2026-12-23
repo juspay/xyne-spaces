@@ -20,6 +20,7 @@ import { Dialog } from "./ui/Dialog";
 import { SelectField } from "./ui/SelectField";
 import { TextField } from "./ui/TextField";
 import { useSnackbar } from "./ui/Snackbar";
+import { openStoredTexts } from "../../lib/transit";
 
 const NAME_RE = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
 
@@ -317,7 +318,7 @@ export function LoopCommandsPage() {
                     {r.mine && catalogue && (
                       <div className="flex justify-end gap-1.5">
                         {isSequence(r) && <Button size="sm" variant="ghost" onClick={() => navigate(`/v3/loop-commands/editor?id=${r.id}`)}>Open in editor</Button>}
-                        <Button size="sm" variant="ghost" onClick={() => { setError(null); setDraft(draftFrom(r, catalogue.templates)); }}>Edit</Button>
+                        <Button size="sm" variant="ghost" onClick={() => { setError(null); void openStoredTexts(r).then((o) => setDraft(draftFrom(o, catalogue.templates))); }}>Edit</Button>
                         <Button size="sm" variant="ghost" onClick={() => void publish(r, !r.published)}>{r.published ? "Unpublish" : "Publish"}</Button>
                         <button type="button" aria-label={`Delete ${r.command}`} onClick={() => void remove(r)} className="px-1 text-xyne-fg-muted hover:text-xyne-error-fg">
                           <TrashIcon size={15} />

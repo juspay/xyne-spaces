@@ -125,13 +125,16 @@ class CallEncryptionService {
    *
    * A HEADLESS recording is encrypted only when its client says it joins encrypted
    * (`clientSupportsEncryption`: the dashboard and mobile recorders, not older builds that
-   * would publish plaintext into it) and the call can be recorded encrypted, since recording
-   * is all a HEADLESS call is for. Its other participants hold the key already: the agent
+   * would publish plaintext into it) and recording would not stop working for it: the call can be
+   * recorded encrypted, or recording is off (CALL_RECORDING_ENABLED) so nothing records it. Its other participants hold the key already: the agent
    * (sealed to its job) and egress (the recording template, see canRecordEncryptedCalls).
    */
   stateForNewCall(params: { callType: CallType; clientSupportsEncryption?: boolean }): CallEncryptionState | undefined {
     if (params.callType !== CallType.HEADLESS) return { enabled: true };
-    return params.clientSupportsEncryption === true && this.canRecordEncryptedCalls() ? { enabled: true } : undefined;
+    const encryptable = config.callRecording.enabled
+      ? this.canRecordEncryptedCalls()
+      : config.livekit.e2eeKeySource === 'encryption-service';
+    return params.clientSupportsEncryption === true && encryptable ? { enabled: true } : undefined;
   }
 
   /**
@@ -171,7 +174,7 @@ class CallEncryptionService {
   }
 
   private hasEncryptedRecorder(): boolean {
-    return config.callRecording.engine === 'recorder' || Boolean(config.callRecording.templateUrl);
+    return Boolean(config.callRecording.templateUrl);
   }
 
   /** An encrypted call keyed by the encryption service (the backend never holds its key). */

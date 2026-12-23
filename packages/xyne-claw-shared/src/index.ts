@@ -60,11 +60,9 @@ export {
   skillHashEquals,
   computeSkillDiff,
   formatSkillDiffForCard,
-  resolveSkillUpdateApprover,
-  authorizeSkillUpdateApproval,
   authorizeSkillFileUpdate,
 } from "./skill-diff/index.js";
-export type { SkillDiff, SkillForAuthz, ApproverResolution, SkillApprovalAuthz, SkillFileUpdateAuthz } from "./skill-diff/index.js";
+export type { SkillDiff, SkillFileUpdateAuthz } from "./skill-diff/index.js";
 export { createSkillTool, updateSkillTool } from "./tools/skill-management/index.js";
 export { FORK_TO_CONVERSATION_TOOL, forkToConversationTool } from "./tools/conversation-fork/index.js";
 export { FlowBuilder, mdToMrkdwn, buildWriteApprovalFlow, buildWriteResultFlow, buildUserQuestionFlow, buildCapacityRetryFlow, buildGoalSuggestionFlow, buildAgentCallProposalFlow, buildCloneApprovalFlow, buildSkillUpdateApprovalFlow, buildMcpSuggestFlow, type McpSuggestConnector, buildProviderSuggestFlow, type ProviderSuggestItem, buildCodeFlow, buildDiffFlow, buildTicketProposalFlow, buildChartFlow, buildScheduledJobApprovalFlow, type ScheduledJobApprovalFlowParams, withSpacesAppId } from "./flow/builder.js";
@@ -235,4 +233,6 @@ export {
   type WorkflowSandboxRunRequest,
   type WorkflowSandboxRunResult,
 } from "./workflow-sandbox/index.js";
+export type { SandboxCallSigner } from "@xyne/kata-sdk";
 export { sanitizeCitations, buildValidClfTokens, extractSessionClfTokens, type ValidClf } from "./citation-sanitizer.js";
+export { TOOL_ERROR_CLASSES, toolErrorClass, artifactSignal, type ToolErrorClass, type ToolArtifact, type ToolFacts } from "./tool-facts.js";

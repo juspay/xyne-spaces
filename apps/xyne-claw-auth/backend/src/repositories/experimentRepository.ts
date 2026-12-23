@@ -99,7 +99,7 @@ export const experimentRepository = {
           WHEN EXISTS (
             SELECT 1
             FROM "experiment_findings" AS finding
-            WHERE finding."experimentId" = run."id"
+            WHERE finding."experimentId" = run."id" AND ${rawScope("ExperimentFinding", "finding")}
           ) THEN 1
           ELSE 2
         END,

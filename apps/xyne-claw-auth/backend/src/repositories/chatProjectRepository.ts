@@ -17,8 +17,11 @@ import { ownerUserIdFilter, userIdFilter } from "./userIdFilter.js";
  */
 
 export interface ChatProjectInput {
+  /** A sealed create's row id (texts/intake). */
+  id?: string | undefined;
   name: string;
   icon?: string | null | undefined;
+  /** A stored text's marker, or "" (put by the route first). */
   instructions?: string | undefined;
   instructionsEnabled?: boolean | undefined;
   /**
@@ -81,6 +84,7 @@ export const chatProjectRepository = {
     });
     return prisma.chatProject.create({
       data: {
+        ...(input.id ? { id: input.id } : {}),
         ownerUserId,
         orgId,
         name: input.name,

@@ -168,11 +168,6 @@ describe("fetchRunDaily", () => {
 describe("sentiment + memory recall", () => {
   const agentWindow: AnalyticsWindow = { ...window, agentSlugs: ["xyne"], userId: "u-1" };
 
-  it("binds the apologetic pattern so its backslashes reach Postgres", () => {
-    expect(ra.sentimentSql(agentWindow).values).toContain(ra.APOLOGETIC_PATTERN);
-    expect(ra.APOLOGETIC_PATTERN.startsWith("\\m(")).toBe(true);
-  });
-
   it("counts only the viewer's own recall hits, also for whether any were captured", () => {
     const { text, values } = ra.memoryRecallSql(agentWindow);
     for (const alias of ["h", "x"]) expect(text).toMatch(new RegExp(`${alias}\\."userId" = \\$\\d+`));
@@ -182,12 +177,12 @@ describe("sentiment + memory recall", () => {
 
   it("divides retries by the runs whose retry count is known", async () => {
     runAnalytics.mockImplementation(async (q: Prisma.Sql) => {
-      if (q.text.includes("total_runs")) return [{ total_runs: 10, rating_up: 1, rating_down: 0, cancelled: 0, failed: 0, retries_known: 2, retried: 1, completed: 10, apologetic: 5 }];
+      if (q.text.includes("total_runs")) return [{ total_runs: 10, rating_up: 1, rating_down: 0, cancelled: 0, failed: 0, retries_known: 2, retried: 1 }];
       if (q.text.includes("recalled")) return [{ recalled: 3, captured: true }];
       return [];
     });
     const { sentiment, memoryRecall } = await ra.fetchSentiment(agentWindow);
-    expect(sentiment).toMatchObject({ retriedRate: 0.5, retriesKnown: 2, apologeticRate: 0.5 });
+    expect(sentiment).toMatchObject({ retriedRate: 0.5, retriesKnown: 2 });
     expect(memoryRecall).toEqual({ recalled: 3, runs: 10, rate: 0.3, captured: true });
   });
 });

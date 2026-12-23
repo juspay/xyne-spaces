@@ -10,6 +10,7 @@ import { bindRun, boundRun, type BoundRun } from "../lib/callback-binding.js";
 import { matchesAuthenticatedUserId, getRequesterAliases } from "../middleware/pin-user-id-param.js";
 import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
+import { requestSpacesAccess } from "../surfaces/spaces/user-auth.js";
 import { resolveProjectInstructions } from "../lib/project-context.js";
 import { guard } from "../acl/guard.js";
 import { currentPrincipal, isPerson, isPersonInOrg, isSelf, type Principal } from "../acl/principal.js";
@@ -78,7 +79,8 @@ import { runStreamCallback, type CallbackOutcome } from "../lib/run-callbacks.js
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { inRootContext } from "../lib/root-context.js";
 import { cancelRun, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
-import { clawUserTokenFromRequest, rememberRunClawUserToken, spacesAuthFromHeaders } from "../lib/spaces-request-auth.js";
+import { clawUserTokenFromRequest, rememberRunClawUserToken } from "../lib/spaces-request-auth.js";
+import { requestSpacesAuth } from "../lib/spaces-session.js";
 import { revealAnswerBody, revealProgressBody } from "../lib/reveal-answer.js";
 /** /webhook/progress's handling, loaded when first needed (webhook.ts is a large module). */
 const runProgress = async (body: Record<string, unknown>) => (await import("./webhook.js")).handleRunProgress(body);
@@ -114,7 +116,6 @@ interface PendingStream {
   }) => void;
   reject: (error: Error) => void;
   setClosed: () => void;
-  cookieHeader: string | undefined;
   /** Whether this subscriber may receive `debug` frames. Debug frames carry the
    *  full system prompt / instructions / tool policy (WAPT PY-JP-012), so they
    *  must only reach the agent's owner/editors or a Claw admin. Resolved once
@@ -860,7 +861,7 @@ publicRouter.post(
         : undefined,
       convId,
       requestWorkspaceHint(req),
-      { cookie: req.headers.cookie },
+      requestSpacesAccess(req),
     );
     if (!sdlcResolution.ok) {
       res.status(sdlcResolution.status).json({ success: false, error: sdlcResolution.error });
@@ -869,7 +870,7 @@ publicRouter.post(
     const sdlcContext =
       sdlcResolution.repository?.agentContext ??
       (typeof channelId === "string"
-        ? await resolveSdlcHubContextForUser(userId, channelId, convId, requestWorkspaceHint(req), undefined, undefined, { cookie: req.headers.cookie })
+        ? await resolveSdlcHubContextForUser(userId, channelId, convId, requestWorkspaceHint(req), undefined, undefined, requestSpacesAccess(req))
         : undefined);
 
     // Resolve the agent's provider credentials so this SSE run uses the agent's
@@ -1457,7 +1458,6 @@ publicRouter.post(
         setClosed: () => {
           closed = true;
         },
-        cookieHeader: req.headers["cookie"] as string | undefined,
         allowDebug,
       });
 
@@ -1735,8 +1735,8 @@ publicRouter.post(
     const UPSTREAM_ABORT_GRACE_MS = 3000;
     const upstreamAbort = new AbortController();
     // The run's calls to Spaces go as this user, with the credentials from this
-    // request (its cookie and the verified workspace).
-    const resolveSpacesAuth = (spacesUserId: string) => spacesAuthFromHeaders(req.headers, spacesUserId);
+    // request (its Claw session token, and the verified workspace).
+    const resolveSpacesAuth = async () => requestSpacesAuth(req);
     req.on("close", () => {
       if (backendKeepalive) { clearInterval(backendKeepalive); backendKeepalive = null; }
       pendingStreams.get(streamId)?.setClosed();
@@ -1767,13 +1767,9 @@ publicRouter.post(
         const { buildAttachedContextPayload, normalizeAttachedContext } = await import(
           "../services/agentChatContextService.js"
         );
-        // Forward the user's own Spaces cookie from this request (no Spaces-DB
-        // session reads). No cookie → no Spaces auth → skip context resolution.
-        const requestCookie = req.headers.cookie;
-        const workspaceHint = requestWorkspaceHint(req);
-        const auth = typeof requestCookie === "string" && requestCookie.trim()
-          ? { cookie: requestCookie, baseUrl: CONFIG.spacesInternalUrl, ...(workspaceHint ? { workspaceId: workspaceHint } : {}) }
-          : null;
+        // The user's own Claw session token from this request. None → no Spaces auth →
+        // skip context resolution.
+        const auth = requestSpacesAuth(req);
         const normalized = normalizeAttachedContext(forwardedAttachedContext);
         if (auth && normalized.items.length > 0) {
           const payload = await buildAttachedContextPayload(normalized.items, auth, { userId });
@@ -2475,13 +2471,12 @@ async function deliverRunStreamCallback(sessionId: string, streamId: string, met
     // attachments all point at the same row.
     // The turn's ordered parts (or, without them, its whole reasoning) — the
     // same value is stored and sent on `done`.
-    const turn = await finalTurnFields({
+    const turn = finalTurnFields({
       status,
       modelAnswer: rawResult,
       storedAnswer: content,
       callbackParts: body["parts"],
       callbackReasoning: body["reasoning"],
-      assistantMessageId,
     });
 
     if (meta?.conversationId && meta.userId) {
@@ -2824,11 +2819,9 @@ internalRouter.post(
       conversationMessageCount,
       agentContextProvided,
       agentContextName,
-      agentContextDescription,
       generationSource,
       generationModel,
       failureCode,
-      failureMessage,
       httpStatus,
     } = parsed.data;
     const invocations = buildLateFollowUpInvocations({
@@ -2842,11 +2835,9 @@ internalRouter.post(
       ...(conversationMessageCount !== undefined ? { conversationMessageCount } : {}),
       ...(agentContextProvided !== undefined ? { agentContextProvided } : {}),
       ...(agentContextName !== undefined ? { agentContextName } : {}),
-      ...(agentContextDescription !== undefined ? { agentContextDescription } : {}),
       ...(generationSource !== undefined ? { generationSource } : {}),
       ...(generationModel !== undefined ? { generationModel } : {}),
       ...(failureCode !== undefined ? { failureCode } : {}),
-      ...(failureMessage !== undefined ? { failureMessage } : {}),
       ...(httpStatus !== undefined ? { httpStatus } : {}),
     });
 
@@ -2952,7 +2943,7 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
         // reads (same convId + slug as this run — no separate viewer bus needed).
         if (CONFIG.liveToolCallsEnabled && !internalFollowUp) {
           // The call's place in the turn's timeline, then the call itself.
-          pushToolPart(sessionId, convId, slug, assistantMessageId, toolInvocation as Record<string, unknown>, userId);
+          pushToolPart(sessionId, convId, slug, toolInvocation as Record<string, unknown>, userId);
           publishLiveEvent(convId, { type: "invocation", conversationId: convId, agentSlug: slug, userId, toolInvocation, ts: Date.now() });
         }
       },
@@ -2960,12 +2951,12 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
         if (!delta) return;
         stream.sendEvent("reasoning", { delta, ...(partId ? { partId } : {}) });
         // Coalesce reasoning → live bus + partial persist (viewers stream it).
-        if (CONFIG.liveToolCallsEnabled && sid) pushDelta(sid, convId, slug, assistantMessageId, undefined, delta, userId, partId);
+        if (CONFIG.liveToolCallsEnabled && sid) pushDelta(sid, convId, slug, undefined, delta, userId, partId);
       },
       onTextDelta: (sid, delta, partId) => {
         if (!delta) return;
         stream.sendEvent("delta", { content: delta, ...(partId ? { partId } : {}) });
-        if (CONFIG.liveToolCallsEnabled && sid) pushDelta(sid, convId, slug, assistantMessageId, delta, undefined, userId, partId);
+        if (CONFIG.liveToolCallsEnabled && sid) pushDelta(sid, convId, slug, delta, undefined, userId, partId);
       },
       onAttachment: (_sid, attachment) => {
         stream.sendEvent("attachment", attachment);

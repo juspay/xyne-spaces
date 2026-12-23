@@ -14,6 +14,7 @@ import {
 } from "@phosphor-icons/react";
 import { RUN_TEXT_HIDDEN, type ScheduledJob } from "../../../../lib/types";
 import type { SpacesChannel } from "../../../../lib/api";
+import { passkeyFailureText } from "../../../../lib/chatFailure";
 import {
   approveScheduledJob,
   approvedScheduledJobIds,
@@ -206,7 +207,7 @@ function JobCard({
   const replyMode = job.replyMode ?? "thread";
 
   const [approving, setApproving] = useState(false);
-  /** Sign this job's delegation, so it runs while its owner is away (approveScheduledJob). */
+  /** Approve this job with the passkey, so it runs while its owner is away (approveScheduledJob). */
   const approve = async (target: ScheduledJob) => {
     setApproving(true);
     try {
@@ -214,7 +215,8 @@ function JobCard({
       approval.onApproved(target.id, true);
     } catch (err) {
       approval.onApproved(target.id, false);
-      showSnackbar({ variant: "error", title: err instanceof Error ? `Couldn't approve the job: ${err.message}` : "Couldn't approve the job" });
+      const title = passkeyFailureText(err, "Couldn't approve the job");
+      if (title) showSnackbar({ variant: "error", title });
     } finally {
       setApproving(false);
     }

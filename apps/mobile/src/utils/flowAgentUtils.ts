@@ -11,6 +11,25 @@ import type {
   FlowTextNormalizationOptions,
 } from '@/src/utils/flowJsonMarkdown';
 
+/** A stored Claw text this app has no key to open (a `⟦text⟧`/`⟦ref⟧` marker) shows this instead. */
+export const SEALED_TEXT_NOTICE = 'Sealed. Open it in Claw on the web.';
+
+// xyne-claw-shared text-refs hasAnyMarker; that package doesn't build under this app's tsconfig.
+const MARKER_START = /⟦(?:text|ref):/;
+
+/** `text`, or the sealed notice when it holds a marker; legacy plain text shows as it is. */
+export const sealedOr = <T extends string | undefined>(text: T): T | string =>
+  text && MARKER_START.test(text) ? SEALED_TEXT_NOTICE : text;
+
+/** `value` with every string that holds a marker (stored run text, history) shown as the notice. */
+export const withSealedNotice = <T>(value: T): T => {
+  if (typeof value === 'string') return sealedOr(value) as T;
+  if (Array.isArray(value)) return value.map(withSealedNotice) as T;
+  if (value && typeof value === 'object')
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withSealedNotice(v)])) as T;
+  return value;
+};
+
 export type AgentCardVariant = 'draft' | 'profile';
 export type AgentDraftPhase = 'pending' | 'created' | 'rejected';
 
@@ -494,7 +513,7 @@ export const createAgentCardViewModel = (
           })
           .filter((link): link is AgentConnectLink => link !== null)
       : [],
-    ...(systemPrompt ? { systemPrompt: normalizeText(systemPrompt) } : {}),
+    ...(systemPrompt ? { systemPrompt: sealedOr(normalizeText(systemPrompt)) } : {}),
     ...(modelId ? { modelId } : {}),
   };
 };

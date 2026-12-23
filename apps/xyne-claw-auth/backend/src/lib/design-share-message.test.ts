@@ -12,7 +12,7 @@ const spacesAppFetch = vi.fn(async (_path: string, _body: Record<string, unknown
 
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => redis } }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
-vi.mock("../surfaces/spaces/client.js", () => ({ spacesAppFetch }));
+vi.mock("../surfaces/spaces/client.js", () => ({ spacesBot: (route: string, input: { body: Record<string, unknown> }, bot?: unknown) => spacesAppFetch(`/${route}`, input.body, bot) }));
 
 const { designShareMessageText, publishDesignShareMessage } = await import("./design-share-message.js");
 

@@ -121,6 +121,8 @@ export const CONFIG = {
    * its task, context and provider keys are sealed there, and claw gets references only.
    */
   clawDataPlaneUrl: (process.env["CLAW_DATA_PLANE_URL"] ?? "").trim().replace(/\/+$/, ""),
+  /** Required for bot posts: the data plane's Spaces lane version (its CLAW_SPACES_TRANSIT_KEY_VERSION); the `claw` manifest is fetched for it. */
+  spacesTransitLane: /^[1-9]\d{0,8}$/.exec((process.env["CLAW_SPACES_TRANSIT_KEY_VERSION"] ?? "").trim())?.[0] ?? "",
   /**
    * Platform LiteLLM keys (the "spaces" provider). claw-auth seals them per run for the data
    * plane; the runtime no longer holds them. The automation key serves automation and

@@ -7,6 +7,10 @@
  *   org       the field holding the org: always the principal's own org
  *   agent     the field holding the agent's slug: a run the agent itself owns (owner "agent",
  *             lib/agent-owned-run.ts) has only its own agent's rows, not every agent's in the org
+ *
+ * Each may be a field of a parent row, for a table that belongs to one: `agent.orgId` is the org of
+ * the row's agent. A create must then name a parent in the principal's scope.
+ *
  *   services  services that act on the model across people, and how ("read" or "write"; write
  *             includes read). A service not listed is refused.
  *
@@ -34,14 +38,17 @@ export interface ModelRule {
 /** A column of `M`, from the generated client: a rule can't name one the schema doesn't have. */
 type Column<M extends Prisma.ModelName> = keyof Prisma.TypeMap["model"][M]["payload"]["scalars"] & string;
 
+/** A column of `M`, or a parent's by way of `M`'s relation to it (models.test.ts checks the whole path). */
+type Path<M extends Prisma.ModelName> = Column<M> | `${keyof Prisma.TypeMap["model"][M]["payload"]["objects"] & string}.${string}`;
+
 /**
- * What an area's rule file satisfies: real model names, each rule naming that model's columns. A rule
- * names an owner, an org, or both.
+ * What an area's rule file satisfies: real model names, each rule naming that model's columns or its
+ * parent's. A rule names an owner, an org, or both.
  */
 export type ModelRules = {
-  [M in Prisma.ModelName]?: { owner?: Column<M>; org?: Column<M>; agent?: Column<M>; services?: ModelRule["services"] } & (
-    | { owner: Column<M> }
-    | { org: Column<M> }
+  [M in Prisma.ModelName]?: { owner?: Path<M>; org?: Path<M>; agent?: Path<M>; services?: ModelRule["services"] } & (
+    | { owner: Path<M> }
+    | { org: Path<M> }
   );
 };
 

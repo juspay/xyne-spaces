@@ -151,8 +151,12 @@ async function processBoundSlackEvent(input: {
  * Slack's ":"-separated ids and "."-form timestamps must be flattened.
  */
 
-// Slack signs every event (checked below with the agent's or the team's signing secret).
-router.post("/events", guard({ who: ["public"] }), async (req: Request, res: Response) => {
+// Slack signs every event (checked in handleEvent with the agent's or the team's signing secret, which it
+// reads as Slack's own caller).
+router.post("/events", guard({ who: ["public"] }), (req: Request, res: Response) =>
+  runAs(servicePrincipal("slack-ingress"), () => handleEvent(req, res)));
+
+async function handleEvent(req: Request, res: Response): Promise<void> {
   let claimedEventKey: string | null = null;
   try {
     const payload = objectPayload(req.body);
@@ -263,13 +267,13 @@ router.post("/events", guard({ who: ["public"] }), async (req: Request, res: Res
     if (surfaceAgent && (event.eventType === "APP_MENTIONED" || event.eventType === "DIRECT_MESSAGE")) {
       // Slack's three-second deadline ends here. Identity auto-link, provider
       // resolution and run dispatch all happen after the response is committed.
-      void runAs(servicePrincipal("slack-ingress"), () => processBoundSlackEvent({
+      void processBoundSlackEvent({
         event,
         surfaceId: tenant.surface.id,
         orgId: tenant.connectedSurface.orgId,
         resolvedUserId: resolved.userId,
         surfaceAgent: surfaceAgent as BoundSlackSurfaceAgent,
-      })).catch(async (error) => {
+      }).catch(async (error) => {
         log.error("[surfaces-slack] asynchronous event dispatch failed", {
           eventId: event.eventId,
           error: errMsg(error),
@@ -311,4 +315,4 @@ router.post("/events", guard({ who: ["public"] }), async (req: Request, res: Res
     log.error("[surfaces-slack] inbound event failed:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}

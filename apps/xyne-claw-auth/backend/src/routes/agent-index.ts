@@ -1,5 +1,8 @@
 import { Router, type Request, type Response } from "express";
-import { getOrgId, getRequesterId } from "../middleware/agent-acl.js";
+import { pausedFor, refusalStatus } from "../lib/http.js";
+import { TEXT_AGENT } from "../lib/data-plane.js";
+import { TextInput, textSource } from "./texts.js";
+import { getOrgId, getRequesterId,  } from "../middleware/agent-acl.js";
 import { errMsg } from "../lib/errors.js";
 import { createLogger } from "../logger.js";
 import {
@@ -54,7 +57,8 @@ function requireOrg(req: Request, res: Response): string | null {
 
 function fail(res: Response, err: unknown, what: string): void {
   log.warn(`[agent-index] ${what} failed: ${errMsg(err)}`);
-  res.status(500).json({ success: false, error: errMsg(err) });
+  // A refusal (seal-in-browser, the data plane's 4xx) keeps its status.
+  res.status(refusalStatus(err) ?? 500).json({ success: false, error: errMsg(err) });
 }
 
 /** Coverage, staleness and the bank's resolved configuration. */
@@ -177,7 +181,7 @@ function parseWindow(body: unknown): { start: Date; end: Date } | string {
  * running this twice, or running it in a week the cron already covered, enqueues
  * nothing the second time. `force: true` overrides that.
  */
-agentIndexRouter.post("/usage-patterns/sync-all", guard({ who: ["user"], check: orgView }), async (req, res) => {
+agentIndexRouter.post("/usage-patterns/sync-all", guard({ who: ["user"], check: orgView }), pausedFor("memory-curation-paused"), async (req, res) => {
   const orgId = requireOrg(req, res);
   if (!orgId) return;
 
@@ -324,7 +328,7 @@ agentIndexRouter.post("/usage-patterns/sync-all", guard({ who: ["user"], check: 
 // });
 
 /** Manual synthesis trigger. Does LLM work, so it can take tens of seconds. */
-agentIndexRouter.post("/agents/:slug/usage-patterns", guard({ who: ["user"], check: orgView }), async (req: Request<{ slug: string }>, res) => {
+agentIndexRouter.post("/agents/:slug/usage-patterns", guard({ who: ["user"], check: orgView }), pausedFor("memory-curation-paused"), async (req: Request<{ slug: string }>, res) => {
   const orgId = requireOrg(req, res);
   if (!orgId) return;
 
@@ -372,8 +376,8 @@ agentIndexRouter.put("/agents/:slug/usage-patterns", guard({ who: ["user"], chec
   const orgId = requireOrg(req, res);
   if (!orgId) return;
 
-  const content = typeof req.body?.content === "string" ? req.body.content : null;
-  if (content === null) {
+  const content = TextInput.safeParse(req.body?.content);
+  if (!content.success) {
     res.status(400).json({ success: false, error: "`content` is required" });
     return;
   }
@@ -384,7 +388,8 @@ agentIndexRouter.put("/agents/:slug/usage-patterns", guard({ who: ["user"], chec
       res.status(404).json({ success: false, error: "Agent not found" });
       return;
     }
-    res.json({ success: true, data: await writeUsagePatternFile(orgId, req.params.slug, content) });
+    const { source, base } = textSource(req, content.data);
+    res.json({ success: true, data: await writeUsagePatternFile(orgId, req.params.slug, source, { orgId, userId: getRequesterId(req) ?? TEXT_AGENT }, base) });
   } catch (err) {
     fail(res, err, `usage-patterns write ${req.params.slug}`);
   }

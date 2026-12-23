@@ -1,10 +1,5 @@
-import { spacesAppFetch } from "./client.js";
+import { spacesBot, type BotFacts } from "./client.js";
 import type { BotRef } from "../../lib/spaces-bot.js";
-
-export interface AgentPostIdentity {
-  spacesAppUserId: string;
-  bot: BotRef;
-}
 
 export interface AgentPostMessageInput {
   channelId: string;
@@ -13,19 +8,16 @@ export interface AgentPostMessageInput {
   metadata?: Record<string, unknown>;
 }
 
-export async function postAgentMessage(
-  identity: AgentPostIdentity,
-  msg: AgentPostMessageInput,
-): Promise<{ messageId?: string }> {
-  return (await spacesAppFetch(
-    "/chat/postMessage",
-    {
+/** A markdown post as the agent's bot (the bot token names the user and workspace). */
+export async function postAgentMessage(bot: BotRef, msg: AgentPostMessageInput): Promise<BotFacts> {
+  return spacesBot(
+    "chat/postMessage",
+    { body: {
       channelId: msg.channelId,
       ...(msg.conversationId ? { conversationId: msg.conversationId } : {}),
       markdownText: msg.markdownText,
-      userId: identity.spacesAppUserId,
       ...(msg.metadata !== undefined ? { metadata: msg.metadata } : {}),
-    },
-    identity.bot,
-  )) as { messageId?: string };
+    } },
+    bot,
+  );
 }

@@ -1,3 +1,4 @@
+import { rawScope } from "../acl/raw-scope.js";
 import { prisma } from "../db.js";
 import { errMsg } from "../lib/errors.js";
 import { createLogger } from "../logger.js";
@@ -22,9 +23,10 @@ export async function claimDueLoops(limit: number): Promise<Array<{ id: string }
   return prisma.$queryRaw<Array<{ id: string }>>`
     UPDATE "open_loops" AS l
        SET "dueAt" = ${lease}
-     WHERE l."id" IN (
+     WHERE ${rawScope("OpenLoop", "l")} AND l."id" IN (
        SELECT "id" FROM "open_loops"
-        WHERE "status" IN ('open', 'nudged')
+        WHERE ${rawScope("OpenLoop")}
+          AND "status" IN ('open', 'nudged')
           AND "dueAt" <= NOW()
         ORDER BY "dueAt" ASC
         LIMIT ${limit}

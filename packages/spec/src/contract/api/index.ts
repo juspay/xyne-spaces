@@ -644,7 +644,6 @@ export const auth = defineAuth(api, {
   recordingTemplate: {
     egressCallKey: 'public',
     egressStorageKey: 'public',
-    recorderEnded: 'public',
   },
   // Joining: the requester is found by the handler (pending-login or workspace JWT cookie), 401 without one.
   joinRequests: {
@@ -682,10 +681,10 @@ export const auth = defineAuth(api, {
     user: 'claw-service',
     groups: 'claw-service',
     passkeyVouch: 'session',
-    clawUserBinding: 'session',
+    clawUserBinding: 'claw-session',
   },
   internal: {
-    // Each controller's access check is the login: INTERNAL_S2S_KEY (s2sKey) or claw-auth's service assertion (clawService).
+    // Each controller's access check is the login: claw-auth's service assertion (clawService).
     sdlc: {
       agent: {
         repositoryContext: 'public',
@@ -693,21 +692,7 @@ export const auth = defineAuth(api, {
         hubSkill: 'public',
         registered: 'public',
       },
-      artifactVersions: {
-        currentList: 'public',
-        currentRead: 'public',
-        list: 'public',
-      },
-      vcs: {
-        pullRequests: 'public',
-      },
-      wiki: {
-        pagesList: 'public',
-        pagesWrite: 'public',
-      },
     },
-    // claw-auth's service assertion: the controllers' access check (clawService).
-    canvas: { read: 'public', update: 'public', content: 'public', write: 'public' },
     transitProxy: {
       verifyToken: 'app',
       // Checks the proxy header itself; infra lets only the proxies reach it.
@@ -728,3 +713,21 @@ export const auth = defineAuth(api, {
     transitKeyOwnerInWorkspace: 'public',
   },
 });
+
+/**
+ * The `session` routes claw-auth may also call for a signed-in user, with its service assertion
+ * and that user's Claw session token (the backend's claw/sessionToken.ts). A route not here
+ * refuses the token.
+ */
+export const clawSessionRoutes = [
+  api.auth.me,
+  api.collections.accessible,
+  api.sdlc.listRepositoryContexts,
+  api.sdlc.channelContext,
+  api.sdlc.repositoryContext,
+  api.appManagement.create,
+  api.appManagement.permissions.list,
+  api.appManagement.permissions.set,
+  api.appManagement.install,
+  api.appManagement.uploadPicture,
+] as const;

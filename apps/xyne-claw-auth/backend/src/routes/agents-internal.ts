@@ -62,7 +62,8 @@ async function spacesWorkspace(_p: Principal, workspaceId: string, req: Request)
  * (automation dispatch and pickers, workflows, proactivity, the email auto-draft picker). Only the
  * workspace's org's enabled global agents that have an install there, each with its app and bot
  * in that workspace. The user-facing `/agents` list stays person-only.
- *   GET /internal/agents/installed?workspaceId=…&spacesOrgId=…&workspaceStatus=…
+ * With `slug`, only that agent, whatever its scope or `enabled`: Spaces is about to run it.
+ *   GET /internal/agents/installed?workspaceId=…&spacesOrgId=…&workspaceStatus=…[&slug=…]
  *     → { success, data: [{ id, slug, name, … }] }; an INACTIVE workspace has none;
  *     a workspace with no Claw org → 404 { error: "workspace_unmapped" }
  */
@@ -81,6 +82,7 @@ agentsInternalRouter.get(
       return;
     }
     const orgId = mapping.orgId;
+    const slug = typeof req.query["slug"] === "string" ? req.query["slug"] : undefined;
     try {
       const installs = await prisma.agentSpacesInstall.findMany({
         where: { workspaceId },
@@ -88,7 +90,7 @@ agentsInternalRouter.get(
       });
       const installByAgent = new Map(installs.map((install) => [install.agentId, install]));
       const agents = installByAgent.size === 0 ? [] : await prisma.agent.findMany({
-        where: { id: { in: [...installByAgent.keys()] }, orgId, scope: "global", enabled: true },
+        where: { id: { in: [...installByAgent.keys()] }, orgId, ...(slug ? { slug } : { scope: "global", enabled: true }) },
         orderBy: { name: "asc" },
       });
       res.json({

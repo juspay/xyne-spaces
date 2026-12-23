@@ -16,6 +16,8 @@ import { dirname, join, resolve } from "node:path";
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import { PATHS } from "./config.js";
 import { documentBufferToMarkdown } from "./attachment-ingest.js";
+import { currentDataPlaneRun, skillFileBytes } from "./data-plane.js";
+import { parseTextMarker } from "./markers.js";
 
 import { createLogger } from "./logger.js";
 const log = createLogger("session-skills");
@@ -237,6 +239,27 @@ export interface SkillInput {
 }
 
 /**
+ * A skill file's content as its row holds it: a stored text's marker is fetched from the data
+ * plane (the one stored text a run's pod holds: scripts and documents must be on disk), else the
+ * legacy plaintext. Null when the run may not have it; the skill still loads without the file.
+ */
+async function skillFileContent(content: string, safePath: string): Promise<string | null> {
+  const text = parseTextMarker(content);
+  if (!text) return content;
+  const run = currentDataPlaneRun();
+  if (!run) {
+    log.warn(`[skill] Skipping sealed skill file ${safePath}: not in a data plane run`);
+    return null;
+  }
+  try {
+    return (await skillFileBytes(run, text.id)).toString("utf8");
+  } catch (err) {
+    log.warn(`[skill] Skipping sealed skill file ${safePath}: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  }
+}
+
+/**
  * Materialize a set of skills onto disk at the session-scoped path.
  * Returns the absolute skills directory (suitable for
  * `additionalSkillPaths`) or `null` when nothing was written.
@@ -294,16 +317,18 @@ export async function writeSessionSkills(
           continue;
         }
         const filePath = join(skillSubdir, safePath);
+        const content = await skillFileContent(f.content, safePath);
+        if (content === null) continue;
         await mkdir(join(filePath, ".."), { recursive: true });
         if (isBinaryContentType(f.contentType, safePath)) {
-          const buf = Buffer.from(f.content, "base64");
+          const buf = Buffer.from(content, "base64");
           await writeFile(filePath, buf);
           // PDF/DOCX/XLSX/PPTX knowledge docs: also emit the extracted-text
           // sibling so the model can read them (chat attachments already get
           // this via the same converters in attachment-ingest.ts).
           await writeMarkdownSibling(skillSubdir, safePath, buf, f.contentType, authorPaths);
         } else {
-          await writeFile(filePath, f.content, "utf8");
+          await writeFile(filePath, content, "utf8");
         }
       }
     }

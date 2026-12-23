@@ -22,7 +22,6 @@ export interface AgentRow {
   enabled: boolean;
   delegationTier: string;
   orgId: string;
-  systemPrompt: string;
   activePromptVersion: number | null;
   updatedAt: Date;
   config: unknown;
@@ -76,21 +75,6 @@ export function capabilityTag(tool: string): string {
 
 export function readCapabilityTags(tags: string[] | undefined): string[] {
   return (tags ?? []).filter((t) => t.startsWith("cap:")).map((t) => t.slice("cap:".length));
-}
-
-/** Prompt version rides in a tag for the same reason the hash does — metadata
- *  does not survive a list read, and the UI compares it against the live row.
- *  An unversioned prompt gets no tag, so absent reads back as absent rather than
- *  as version zero, which would look like drift against a live `null`. */
-export function promptVersionTag(version: number | null): string | null {
-  return version === null ? null : `promptVersion:${version}`;
-}
-
-export function readPromptVersionTag(tags: string[] | undefined): number | null {
-  const raw = readTag(tags, "promptVersion:");
-  if (raw === null) return null;
-  const n = Number(raw);
-  return Number.isFinite(n) ? n : null;
 }
 
 function readTag(tags: string[] | undefined, prefix: string): string | null {
@@ -214,16 +198,6 @@ export function renderAgentBlobs(agent: AgentRow): IndexBlob[] {
 
   const identity = blob(agent, "identity", renderIdentity(agent));
   identity.tags.push(...toolNames(agent).map(capabilityTag));
-  const blobs = [identity];
-
-  const prompt = agent.systemPrompt?.trim();
-  if (prompt) {
-    const persona = blob(agent, "persona", prompt, {
-      promptVersion: String(agent.activePromptVersion ?? 0),
-    });
-    const versionTag = promptVersionTag(agent.activePromptVersion);
-    if (versionTag) persona.tags.push(versionTag);
-    blobs.push(persona);
-  }
-  return blobs;
+  // No persona: the system prompt is sealed and never copied into the index (G4).
+  return [identity];
 }

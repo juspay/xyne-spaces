@@ -265,10 +265,9 @@ export function normalizeAssistantParts(value: unknown): AssistantPart[] | null 
  * text part ends in exactly the stored answer — and no separate `reasoning`
  * (readers fill it from the parts). Anything else (a failure, a stop, an older
  * claw pod, a local-harness run) stores no parts and the run's whole thinking
- * as `reasoning`: from the callback, else from the parts the live stream
- * accumulated on the placeholder. That renders exactly as such turns always did.
+ * as `reasoning` from the callback. That renders exactly as such turns always did.
  */
-export async function finalTurnFields(args: {
+export function finalTurnFields(args: {
   status: "completed" | "failed" | "cancelled";
   /** The model's answer as claw delivered it. */
   modelAnswer: string;
@@ -276,18 +275,10 @@ export async function finalTurnFields(args: {
   storedAnswer: string;
   callbackParts: unknown;
   callbackReasoning: unknown;
-  assistantMessageId?: string | undefined;
-}): Promise<{ parts: AssistantPart[] | null; reasoning?: string }> {
+}): { parts: AssistantPart[] | null; reasoning?: string } {
   const parts = args.status === "completed" ? normalizeAssistantParts(args.callbackParts) : null;
   const aligned = parts ? alignPartsWithAnswer(parts, args.modelAnswer, args.storedAnswer) : null;
   if (aligned) return { parts: aligned };
-
-  let reasoning = typeof args.callbackReasoning === "string" ? args.callbackReasoning.trim() : "";
-  if (!reasoning && args.assistantMessageId) {
-    const partial = normalizeAssistantParts(
-      await chatMessageRepository.partialParts(args.assistantMessageId).catch(() => null),
-    );
-    if (partial) reasoning = reasoningText(partial);
-  }
+  const reasoning = typeof args.callbackReasoning === "string" ? args.callbackReasoning.trim() : "";
   return { parts: null, ...(reasoning ? { reasoning } : {}) };
 }

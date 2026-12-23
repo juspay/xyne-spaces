@@ -288,6 +288,7 @@ export async function linkSdlcHubSkill(channelId: string, userId: string, skillI
     orgId: skill.orgId,
   });
   await writeAuditLog({
+    orgId: skill.orgId,
     actorUserId: skill.ownerUserId,
     eventType: "REQUEST_CREATED",
     targetId: skill.id,

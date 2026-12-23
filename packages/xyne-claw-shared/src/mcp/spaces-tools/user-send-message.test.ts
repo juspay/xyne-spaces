@@ -12,9 +12,6 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../xyne-spaces-client.js", () => mocks);
 const { setMcpServersHost } = await import("./host.js");
 setMcpServersHost({
-  canvas: async () => {
-    throw new Error("unused");
-  },
   ingestAttachments: async () => {
     throw new Error("unused");
   },

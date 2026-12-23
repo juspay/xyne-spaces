@@ -39,7 +39,7 @@ export function makeJobQueue<TData, TProgress extends object>(
           attempts: opts?.attempts ?? 2,
           backoff: { type: "exponential", delay: 30_000 },
           removeOnComplete: 50,
-          removeOnFail: 50,
+          removeOnFail: { age: 86_400 },
         },
       });
     }

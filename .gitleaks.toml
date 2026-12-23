@@ -90,10 +90,13 @@ regexes = [
   # Fixed local-dev CALL_E2EE_MASTER_KEY: base64 of "localdeve2eemasterkey01234567890", the
   # sibling of localdevkey/localdevsecret (apps/backend/.env.example, .env.test, scripts/sandbox.sh).
   '''^bG9jYWxkZXZlMmVlbWFzdGVya2V5MDEyMzQ1Njc4OTA=$''',
-  # Test-only y-sweet `gen-auth` pair for the throwaway Docker test stack (docker-compose.test.yml:
-  # ysweet's Y_SWEET_AUTH, and the Y_SWEET_SERVER_TOKEN it shares with the backend). Not a deployed key.
+  # Old test-only y-sweet `gen-auth` pair of docker-compose.test.yml, still in the git history. Never deployed.
   '''^bYYp3eq0ayQHN_t41KX9uOxSkLqfeo78bbfC6N3U$''',
   '''^AAAghMOh3hLgYRq6pZVKPW0HkdaDRpHUoRz3G3ECgkFxW7o$''',
+  # Test-only private keys of the backend and y-sweet in the throwaway Docker test stack
+  # (docker-compose.test.yml). Not deployed keys. Matched by the end of each key.
+  '''f83KIOJPD2DHDwcUCWvUb5iD''',
+  '''o4RxBh5gU9JKLmgdoPxr/3/H''',
 ]
 
 # ---------------------------------------------------------------------------

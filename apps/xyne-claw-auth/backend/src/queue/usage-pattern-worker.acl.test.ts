@@ -37,15 +37,17 @@ beforeEach(() => {
   };
 });
 
+// The file holds its text's marker (G4); the text itself is at the data plane.
+const NEW = "⟦text:t_000000000000000000000001⟧";
 const write = (agentSlug: string, orgId: string) =>
-  upsertFile({ agentSlug, owner: { orgId }, name: "usage-patterns.md", content: "new", updatedBy: "usage-patterns" });
+  upsertFile({ agentSlug, owner: { orgId }, name: "usage-patterns.md", content: { marker: NEW }, updatedBy: "usage-patterns" });
 
 describe("usage-pattern worker principal", () => {
   it("writes the agent's shared usage file in its org", async () => {
     await asAgentInOrg("org-1", "helper", () => write("helper", "org-1"));
     const rows = state.tables["AgentMemoryFile"]!.filter((r) => r["agentSlug"] === "helper" && r["orgId"] === "org-1");
     expect(rows).toHaveLength(1);
-    expect(rows[0]!["content"]).toBe("new");
+    expect(rows[0]!["content"]).toBe(NEW);
   });
 
   it("can't see or write another agent's files in the org, or its own slug in another org", async () => {
