@@ -169,12 +169,7 @@ export const sdlc = route('/sdlc', {
     params: profileKey,
     response: noContent,
   },
-  /**
-   * Answers 204. Switching a profile on or off takes a Claw org admin's passkey for exactly that, which the Environments
-   * page asks for and sends in the `x-claw-admin-passkey` header: Spaces passes it on to claw-auth unchanged, and
-   * claw-auth's data plane checks it. 403 without one, or for one it refuses; 404 for a profile the workspace doesn't
-   * have.
-   */
+  /** Answers 204. */
   setSandboxProfileEnabled: {
     method: 'POST',
     path: '/sandbox-profiles/:key/enabled',
