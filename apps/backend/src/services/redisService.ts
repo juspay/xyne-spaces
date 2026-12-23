@@ -33,6 +33,8 @@ export type OrgMemberEvent = EventPayload<typeof orgMemberNotificationEvent>;
 
 export interface PresenceEvent {
   userId: string;
+  /** The user's workspace; the event is only delivered to sockets of this workspace. */
+  workspaceId: string;
   status: 'ONLINE' | 'AWAY' | 'OFFLINE';
 }
 

@@ -1031,7 +1031,7 @@ export function markUserOfflineInWorkspace(userId: string, workspaceId: string) 
     'presence cleanup: mark one user offline after the grace period, in their workspace',
     'presence-cleanup-queue',
     workspaceId,
-    async () => await userStatusService.markUserOffline(userId),
+    async () => await userStatusService.markUserOffline(userId, workspaceId),
   );
 }
 
