@@ -11,6 +11,7 @@ import {
   getConversationShare,
   shareConversationValues,
   unshareConversationValues,
+  unshareFailure,
   type DlpConversationShare,
 } from '../../../services/dlpService';
 
@@ -100,22 +101,38 @@ export function ShareHiddenValuesDialog({
           toAdd.map(person => person.userId),
         );
       }
-      for (const person of toRemove) {
-        await unshareConversationValues(person.grantId as string);
-      }
-      toast.success("Access to this thread's hidden values was updated");
-      onOpenChange(false);
     } catch (error) {
-      toast.error(
-        dlpErrorCode(error) === 'CANNOT_UNSHARE'
-          ? 'Only the person who shared it, or an admin, can remove a share.'
-          : shareErrorMessage(error),
-      );
-      // Part of the change may have gone through: show what is true now.
+      toast.error(shareErrorMessage(error));
+      // Show what is true now.
       void load();
-    } finally {
       setSaving(false);
+      return;
     }
+    // Removals are told apart from shares: a failed one says so, and one that is already gone
+    // (someone else removed it, or the mention was edited out) is simply done.
+    let removalProblem: 'forbidden' | 'failed' | null = null;
+    for (const person of toRemove) {
+      try {
+        await unshareConversationValues(person.grantId as string);
+      } catch (error) {
+        const failure = unshareFailure(dlpErrorCode(error));
+        if (failure !== 'done') {
+          removalProblem = failure;
+        }
+      }
+    }
+    setSaving(false);
+    if (removalProblem) {
+      toast.error(
+        removalProblem === 'forbidden'
+          ? 'A share could not be removed: only the person who shared it, or an admin, can remove it.'
+          : 'A share could not be removed. Try again.',
+      );
+      void load();
+      return;
+    }
+    toast.success("Access to this thread's hidden values was updated");
+    onOpenChange(false);
   };
 
   return (

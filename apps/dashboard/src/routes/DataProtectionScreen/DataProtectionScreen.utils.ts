@@ -125,3 +125,82 @@ export const formatAge = (seconds: number): string => {
   }
   return `${Math.round(seconds / 86_400)} days`;
 };
+
+// ── the place picker of the give-access dialog ──────────────────────────────────────────────
+
+/**
+ * What a change of the picker's text means. The combobox reports an empty text on every pick
+ * (once from the library, once from its wrapper), so an empty text while something is selected is
+ * never the user clearing the field: the clear button does that. Other text while something is
+ * selected is the user starting a new search, which drops the selection.
+ */
+export const pickerInputAction = (
+  text: string,
+  selectedName: string | undefined,
+): 'ignore' | 'search' | 'replace' => {
+  if (selectedName === undefined) {
+    return 'search';
+  }
+  return text === '' || text === selectedName ? 'ignore' : 'replace';
+};
+
+/** The selection after a pick (`null` from the combobox means nothing was picked: keep it). */
+export const pickerSelectionAfter = (current: string, picked: string | null): string =>
+  picked ?? current;
+
+const TYPE_VALUE_WORDS: Record<string, string> = {
+  ALL: 'hidden',
+  PAN: 'PAN',
+  AADHAAR: 'Aadhaar',
+  PHONE: 'Phone',
+  EMAIL: 'Email',
+  UPI: 'UPI ID',
+};
+
+/**
+ * The line shown when approving a request would give more than one thread: what the chosen
+ * scope covers. Null for a single thread, which is exactly what was asked for.
+ */
+export const scopeWarning = (
+  scopeType: DlpGrantScopeType,
+  placeName: string | undefined,
+  piiType: string,
+): string | null => {
+  const what = `every ${TYPE_VALUE_WORDS[piiType] ?? piiType} value`;
+  switch (scopeType) {
+    case 'CONVERSATION':
+      return null;
+    case 'CHANNEL':
+      return `Gives access to ${what} in ${placeName ? `channel ${placeName}` : 'the whole channel'}, not only the one asked for.`;
+    case 'BOARD':
+      return `Gives access to ${what} on ${placeName ? `board ${placeName}` : 'the whole board'}, not only the one asked for.`;
+    case 'PROJECT':
+      return `Gives access to ${what} in ${placeName ? `project ${placeName}` : 'the whole project'}, not only the one asked for.`;
+    default:
+      return `Gives access to ${what} in the whole workspace, not only the one asked for.`;
+  }
+};
+
+// ── the Requests tab ────────────────────────────────────────────────────────────────────────
+
+/** The in-app path that opens the place a request is about, or null when there is none to open. */
+export const requestPlacePath = (request: {
+  contextType: string;
+  contextId: string;
+  channelId: string | null;
+  ticketId: string | null;
+}): string | null => {
+  if (request.contextType === 'CONVERSATION' && request.channelId) {
+    return `/chat/dir/${encodeURIComponent(request.channelId)}/${encodeURIComponent(request.contextId)}`;
+  }
+  if (request.contextType === 'CHANNEL') {
+    return `/chat/dir/${encodeURIComponent(request.contextId)}`;
+  }
+  return null;
+};
+
+const TABS = ['access', 'requests', 'log', 'status'] as const;
+export type DataProtectionTab = (typeof TABS)[number];
+/** The tab a `?tab=` value names; null when it names none. */
+export const tabFromQuery = (value: string | null): DataProtectionTab | null =>
+  (TABS as readonly string[]).includes(value ?? '') ? (value as DataProtectionTab) : null;

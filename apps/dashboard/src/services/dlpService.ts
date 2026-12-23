@@ -86,6 +86,14 @@ export const unshareConversationValues = async (grantId: string): Promise<void> 
   await apiInstance.delete(`/dlp/conversation-grants/${encodeURIComponent(grantId)}`);
 };
 
+/** What a failed "remove share" means: a share that is already gone counts as done. */
+export const unshareFailure = (code: string | undefined): 'done' | 'forbidden' | 'failed' => {
+  if (code === 'GRANT_NOT_FOUND') {
+    return 'done';
+  }
+  return code === 'CANNOT_UNSHARE' ? 'forbidden' : 'failed';
+};
+
 // ── Admin: who may reveal, the reveal log, the scan status ─────────────────────────────────
 
 export const DLP_GRANT_PII_TYPES = ['ALL', 'PAN', 'AADHAAR', 'PHONE', 'EMAIL', 'UPI'] as const;
@@ -204,32 +212,116 @@ export const getDlpStatus = async (): Promise<DlpStatus> => {
 /**
  * What asking for access came to. `not_possible` carries no reason, as a refused reveal carries
  * none: the user can already see the value, cannot open the row, or the token is not genuine.
+ * `reason_has_pii`: the reason itself holds personal data and must be reworded. `unavailable`:
+ * the reason could not be checked right now, so nothing was created.
  */
 export type DlpAccessRequestOutcome =
   | 'created'
   | 'pending'
   | 'not_possible'
+  | 'reason_has_pii'
+  | 'unavailable'
   | 'rate_limited'
   | 'failed';
 
-/** Asks a DLP admin for access to the value behind one token. The row sent is the token's origin. */
-export const requestDlpAccess = async (
+export interface DlpAccessRequestResult {
+  outcome: DlpAccessRequestOutcome;
+  /** The new request's id (`created`) or the waiting one's (`pending`): what a cancel names. */
+  requestId?: string;
+}
+
+/** Where a request would ask for access: the row's thread, else its channel, board or workspace. */
+export interface DlpAccessRequestContext {
+  type: DlpAccessRequestContextType;
+  id: string;
+}
+
+/** The outcome an error answer of `POST /dlp/access-requests` stands for. */
+export const accessRequestErrorOutcome = (
+  status: number | undefined,
+  code: string | undefined,
+): DlpAccessRequestOutcome => {
+  if (status === 429) {
+    return 'rate_limited';
+  }
+  if (code === 'REASON_HAS_PII') {
+    return 'reason_has_pii';
+  }
+  if (code === 'DLP_UNAVAILABLE' || status === 503) {
+    return 'unavailable';
+  }
+  return 'failed';
+};
+
+type AccessRequestAnswer = {
+  outcome: 'created' | 'pending' | 'not_possible' | 'preview';
+  request?: { id: string };
+  context?: DlpAccessRequestContext;
+};
+
+const postAccessRequest = async (
   token: string,
-  reason: string,
-): Promise<DlpAccessRequestOutcome> => {
+  extra: { reason: string } | { preview: true },
+): Promise<AccessRequestAnswer | DlpAccessRequestOutcome> => {
   const parsed = parseDlpToken(token);
   if (!parsed) {
     return 'not_possible';
   }
   try {
-    const response = await apiInstance.post<{ outcome: 'created' | 'pending' | 'not_possible' }>(
-      '/dlp/access-requests',
-      { entityType: parsed.originType, entityId: parsed.originId, token, reason: reason.trim() },
-    );
-    return response.data.outcome;
+    const response = await apiInstance.post<AccessRequestAnswer>('/dlp/access-requests', {
+      entityType: parsed.originType,
+      entityId: parsed.originId,
+      token,
+      ...extra,
+    });
+    return response.data;
   } catch (error) {
-    return isAxiosError(error) && error.response?.status === 429 ? 'rate_limited' : 'failed';
+    return accessRequestErrorOutcome(
+      isAxiosError(error) ? error.response?.status : undefined,
+      dlpErrorCode(error),
+    );
   }
+};
+
+/** Asks a DLP admin for access to the value behind one token. The row sent is the token's origin. */
+export const requestDlpAccess = async (
+  token: string,
+  reason: string,
+): Promise<DlpAccessRequestResult> => {
+  const answer = await postAccessRequest(token, { reason: reason.trim() });
+  if (typeof answer === 'string') {
+    return { outcome: answer };
+  }
+  return {
+    outcome: answer.outcome === 'preview' ? 'failed' : answer.outcome,
+    ...(answer.request?.id && { requestId: answer.request.id }),
+  };
+};
+
+/**
+ * Before the form is shown: the place a request would ask for, so the form can name it. Nothing
+ * is created. `pending` and `not_possible` mean there is nothing to ask.
+ */
+export const previewDlpAccessRequest = async (
+  token: string,
+): Promise<
+  | { outcome: 'preview'; context: DlpAccessRequestContext }
+  | { outcome: Exclude<DlpAccessRequestOutcome, 'created' | 'reason_has_pii'>; requestId?: string }
+> => {
+  const answer = await postAccessRequest(token, { preview: true });
+  if (typeof answer === 'string') {
+    return { outcome: answer === 'created' || answer === 'reason_has_pii' ? 'failed' : answer };
+  }
+  if (answer.outcome === 'preview' && answer.context) {
+    return { outcome: 'preview', context: answer.context };
+  }
+  if (answer.outcome === 'pending' || answer.outcome === 'not_possible') {
+    return {
+      outcome: answer.outcome,
+      ...(answer.request?.id && { requestId: answer.request.id }),
+    };
+  }
+  return { outcome: 'failed' };
 };
 
 export const DLP_ACCESS_REQUEST_STATUSES = ['PENDING', 'APPROVED', 'DENIED', 'CANCELLED'] as const;
@@ -247,6 +339,11 @@ export interface DlpAccessRequest {
   /** Where the row belongs: its thread, else its channel, else its board, else the workspace. */
   contextType: DlpAccessRequestContextType;
   contextId: string;
+  /** The row's channel and ticket, when it has them: to name the place and link to it. */
+  channelId: string | null;
+  ticketId: string | null;
+  /** The path that opens the ticket, thread or channel, built by the backend as for notifications. */
+  link?: string | null;
   reason: string;
   status: DlpAccessRequestStatus;
   decidedBy: string | null;
