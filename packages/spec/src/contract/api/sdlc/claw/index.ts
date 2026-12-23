@@ -7,16 +7,18 @@ import {
   createSdlcClawDocumentSchema,
   createSdlcClawLinkSchema,
   createSdlcClawTrackFolderSchema,
+  createSdlcPullRequestSchema,
   createSdlcTrackSchema,
   editSdlcClawArtifactSectionSchema,
   listSdlcEntityLinksSchema,
+  listSdlcWikiPagesSchema,
   moveSdlcClawArtifactSchema,
   updateSdlcClawArtifactSchema,
+  writeSdlcWikiPageSchema,
 } from '../../../types.js';
 
-// ── SDLC hub writes for the dashboard's SDLC screen and Claw (/sdlc/claw) ──
-// Session login only (Claw calls these as the user; an APP/AGENT user names the initiating
-// user in x-xyne-acting-user-id). The answers carry SdlcHubService's rows as they are: the
+// ── SDLC hubs for the dashboard's SDLC screen and Claw (/sdlc/claw) ──
+// Session login, or Claw calling as the user (/internal/claw/user/sdlc). The answers carry SdlcHubService's rows as they are: the
 // entities below are open records so no field the service returns is dropped.
 
 /** A row as SdlcHubService returns it (a link, track, folder, artifact type or artifact), sent as it is. */
@@ -27,6 +29,20 @@ const anyField = z.unknown().optional();
 
 /** A track as the hub service answers it; its fields pass through. */
 const track = z.looseObject({ description: z.string().nullable().optional() });
+
+/** The artifact a read or a version list is about. `title` is the canvas's, sealed. */
+const artifact = z.object({ canvasId: z.string(), title: unreadableString(), artifactKind: z.enum(['WIKI', 'ARTIFACT']) });
+
+const wikiPage = z.object({
+  canvasId: z.string(),
+  title: unreadableString(),
+  folderPath: z.string(),
+  archived: z.boolean(),
+  lastCommitSha: z.string().nullable(),
+  updatedAt: z.string(),
+});
+
+const artifactCanvasId = z.string().trim().min(1).max(256);
 
 /**
  * `/sdlc/claw`. Key order is the mount order: literal paths before `:param` ones.
@@ -128,5 +144,72 @@ export const claw = route('/claw', {
     path: '/artifacts/archive',
     body: archiveSdlcClawArtifactSchema,
     response: z.object({ success: z.literal(true), artifact: row }),
+  },
+  /** A hub's artifacts without their text. Wiki pages are listed by listWikiPages. */
+  listArtifacts: {
+    method: 'POST',
+    path: '/artifacts/list',
+    body: z.object({
+      channelId: z.string().trim().min(1),
+      artifactTypeId: z.string().trim().min(1).optional(),
+      trackId: z.string().trim().min(1).optional(),
+      trackFolderId: z.string().trim().min(1).optional(),
+      includeArchived: z.boolean().optional(),
+    }),
+    response: z.object({ success: z.literal(true), artifacts: z.array(z.looseObject({ canvasId: z.string(), title: unreadableString() })) }),
+  },
+  /**
+   * One artifact or Wiki page, or its `versionId`. `markdown` is null when the canvas is encrypted:
+   * GET /canvas/claw/:canvasId/content answers that text.
+   */
+  readArtifact: {
+    method: 'POST',
+    path: '/artifacts/read',
+    body: z.object({ canvasId: artifactCanvasId, versionId: z.string().trim().min(1).optional() }),
+    response: z.object({
+      success: z.literal(true),
+      artifact,
+      markdown: z.string().nullable().optional(),
+      contentHash: z.string().optional(),
+      version: z.looseObject({ versionId: z.string(), markdown: z.string().nullable() }).optional(),
+    }),
+  },
+  /** An artifact's versions without their text, newest first. */
+  listArtifactVersions: {
+    method: 'POST',
+    path: '/artifacts/versions/list',
+    body: z.object({
+      canvasId: artifactCanvasId,
+      cursor: z.string().trim().min(1).optional(),
+      limit: z.number().int().min(1).max(25).default(10),
+    }),
+    response: z.object({
+      success: z.literal(true),
+      artifact,
+      versions: z.array(row),
+      hasMore: z.boolean(),
+      nextCursor: z.string().nullable(),
+    }),
+  },
+  /** The pages of a repository's Wiki, or of the Hub Wiki when `repoId` is absent. */
+  listWikiPages: {
+    method: 'POST',
+    path: '/wiki-pages/list',
+    body: listSdlcWikiPagesSchema,
+    response: z.object({ success: z.literal(true), pages: z.array(wikiPage) }),
+  },
+  /** One change to a Wiki page (create, update, a section edit, move), for a hub admin. */
+  writeWikiPage: {
+    method: 'POST',
+    path: '/wiki-pages',
+    body: writeSdlcWikiPageSchema,
+    response: z.object({ success: z.literal(true), page: wikiPage }),
+  },
+  /** Opens a pull request with the repository's own credential (201), for a member of one of its hubs. */
+  createPullRequest: {
+    method: 'POST',
+    path: '/pull-requests',
+    body: createSdlcPullRequestSchema,
+    response: z.object({ success: z.literal(true), pullRequest: row }),
   },
 });

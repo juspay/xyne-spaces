@@ -73,7 +73,6 @@ import {
   type ClawWorkflow,
 } from "../spaces-api/canvases-calls.js";
 import { mutateMarkdownSection } from "../markdown-section.js";
-import { isEncryptedBlob, type CanvasStoredContent } from "../canvas-blob.js";
 import { MAX_BULK_TICKETS } from "../bulk-tickets.js";
 import { esc, queryDirect, transformHit, type DirectSearchResponse } from "../vespa-direct.js";
 import { AREA_NAMES, AREA_ALIASES, describeAreasForPrompt } from "../vespa-search-areas.js";
@@ -3169,7 +3168,6 @@ const spacesCreateTicket: ToolDef = {
         try {
           await spacesFetch("/api/sdlc/claw/links", {
             method: "POST",
-            headers: { "x-xyne-acting-user-id": ctx.userId },
             body: JSON.stringify({
               channelId: args["channelId"],
               sourceType: "CANVAS",
@@ -4300,8 +4298,9 @@ const spacesCreateCanvas: ToolDef = {
 };
 
 // ── SDLC tools ─────────────────────────────────────────────────────
-// workspaceId and actorUserId arrive bound from the run's SDLC context; every
-// other argument is the LLM's, and the Spaces backend checks the Actor can reach it.
+// Every call acts as the user its Spaces token names. The run's SDLC context binds workspaceId and
+// actorUserId on each tool; no route takes them. Every other argument is the LLM's, and the Spaces
+// backend checks that user can reach it.
 
 const SDLC_CHANNEL_ID = {
   type: "string",
@@ -4320,36 +4319,19 @@ function pick(args: Record<string, unknown>, keys: readonly string[]): Record<st
   return Object.fromEntries(keys.filter((key) => args[key] !== undefined).map((key) => [key, args[key]]));
 }
 
-/** Hub routes that take the Actor from the acting-user header. */
-async function sdlcClawCall(label: string, path: string, body: Record<string, unknown>, ctx: HandlerContext): Promise<ToolResult> {
+function sdlcFetch(path: string, body: Record<string, unknown>): Promise<unknown> {
+  return spacesFetch(`/api/sdlc/claw${path}`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+async function sdlcClawCall(label: string, path: string, body: Record<string, unknown>): Promise<ToolResult> {
   try {
-    const data = await spacesFetch(`/api/sdlc/claw${path}`, {
-      method: "POST",
-      headers: { "x-xyne-acting-user-id": ctx.userId },
-      body: JSON.stringify(body),
-    });
-    return ok(JSON.stringify(data));
+    return ok(JSON.stringify(await sdlcFetch(path, body)));
   } catch (e) {
     return err(`${label} error: ${errMsg(e)}`);
   }
-}
-
-/** Internal routes that take the bound Actor pair in the body. */
-async function sdlcInternalFetch(path: string, body: Record<string, unknown>, _ctx: HandlerContext): Promise<unknown> {
-  // Needs the user's session: an agent app token is refused here (it never acts as the user).
-  return spacesFetch(path, { method: "POST", body: JSON.stringify(body) });
-}
-
-async function sdlcInternalCall(label: string, path: string, body: Record<string, unknown>, ctx: HandlerContext): Promise<ToolResult> {
-  try {
-    return ok(JSON.stringify(await sdlcInternalFetch(path, body, ctx)));
-  } catch (e) {
-    return err(`${label} error: ${errMsg(e)}`);
-  }
-}
-
-function sdlcActor(args: Record<string, unknown>): Record<string, unknown> {
-  return pick(args, ["workspaceId", "actorUserId"]);
 }
 
 function sdlcTool(def: Omit<ToolDef, "appHandler">): ToolDef {
@@ -4370,8 +4352,8 @@ const spacesSdlcListRepositories = sdlcTool({
     },
     required: ["channelId"],
   },
-  handler: (args, ctx) =>
-    sdlcClawCall("SDLC repositories", "/repositories/list", pick(args, ["channelId", "query", "limit"]), ctx),
+  handler: (args) =>
+    sdlcClawCall("SDLC repositories", "/repositories/list", pick(args, ["channelId", "query", "limit"])),
 });
 
 const SDLC_ARTIFACT_TYPE =
@@ -4388,7 +4370,7 @@ const spacesSdlcListTracks = sdlcTool({
     "List the tracks (workstreams) of one SDLC Hub with each track's folders ({ id, name, parentId }; parentId is the track id for a " +
     "top-level folder). Call it before creating an artifact to resolve its trackId.",
   inputSchema: { type: "object", properties: { channelId: SDLC_CHANNEL_ID }, required: ["channelId"] },
-  handler: (args, ctx) => sdlcClawCall("SDLC tracks", "/tracks/list", pick(args, ["channelId"]), ctx),
+  handler: (args) => sdlcClawCall("SDLC tracks", "/tracks/list", pick(args, ["channelId"])),
 });
 
 const spacesSdlcCreateTrack = sdlcTool({
@@ -4403,7 +4385,7 @@ const spacesSdlcCreateTrack = sdlcTool({
     },
     required: ["channelId", "name"],
   },
-  handler: (args, ctx) => sdlcClawCall("SDLC tracks", "/tracks", pick(args, ["channelId", "name", "description"]), ctx),
+  handler: (args) => sdlcClawCall("SDLC tracks", "/tracks", pick(args, ["channelId", "name", "description"])),
 });
 
 const spacesSdlcCreateTrackFolder = sdlcTool({
@@ -4421,8 +4403,8 @@ const spacesSdlcCreateTrackFolder = sdlcTool({
     },
     required: ["channelId", "trackId", "name"],
   },
-  handler: (args, ctx) =>
-    sdlcClawCall("SDLC track folder", "/track-folders", pick(args, ["channelId", "trackId", "name", "parentTrackFolderId"]), ctx),
+  handler: (args) =>
+    sdlcClawCall("SDLC track folder", "/track-folders", pick(args, ["channelId", "trackId", "name", "parentTrackFolderId"])),
 });
 
 const spacesSdlcListArtifactTypes = sdlcTool({
@@ -4431,7 +4413,7 @@ const spacesSdlcListArtifactTypes = sdlcTool({
     "List the artifact types of one SDLC Hub with their id. PRD and Tech Doc are built in; users add custom types. " +
     "Pass the id as artifactTypeId to spaces-sdlc-write-artifact create. canCreate false means this user cannot create that type (Hub Knowledge for non-admins): never offer it. canWriteWiki false means this user cannot write Wiki pages.",
   inputSchema: { type: "object", properties: { channelId: SDLC_CHANNEL_ID }, required: ["channelId"] },
-  handler: (args, ctx) => sdlcClawCall("SDLC artifact types", "/artifact-types/list", pick(args, ["channelId"]), ctx),
+  handler: (args) => sdlcClawCall("SDLC artifact types", "/artifact-types/list", pick(args, ["channelId"])),
 });
 
 const spacesSdlcCreateArtifactType = sdlcTool({
@@ -4447,7 +4429,7 @@ const spacesSdlcCreateArtifactType = sdlcTool({
     },
     required: ["channelId", "name"],
   },
-  handler: (args, ctx) => sdlcClawCall("SDLC artifact type", "/artifact-types", pick(args, ["channelId", "name"]), ctx),
+  handler: (args) => sdlcClawCall("SDLC artifact type", "/artifact-types", pick(args, ["channelId", "name"])),
 });
 
 const spacesSdlcListEntityLinks = sdlcTool({
@@ -4471,12 +4453,11 @@ const spacesSdlcListEntityLinks = sdlcTool({
     },
     required: ["channelId", "entityType", "entityId"],
   },
-  handler: (args, ctx) =>
+  handler: (args) =>
     sdlcClawCall(
       "SDLC entity links",
       "/entity-links/list",
       pick(args, ["channelId", "entityType", "entityId", "relationType", "otherType", "limit"]),
-      ctx,
     ),
 });
 
@@ -4499,16 +4480,14 @@ const spacesSdlcListArtifacts = sdlcTool({
     },
     required: ["channelId"],
   },
-  handler: (args, ctx) =>
+  handler: (args) =>
     args["kind"] === "WIKI"
-      ? sdlcInternalCall("SDLC Wiki", "/api/internal/sdlc/wiki/pages/list", {
-          ...sdlcActor(args),
-          ...pick(args, ["channelId", "repoId", "includeArchived"]),
-        }, ctx)
-      : sdlcInternalCall("SDLC artifacts", "/api/internal/sdlc/artifact-versions/current/list", {
-          ...sdlcActor(args),
-          ...pick(args, ["channelId", "artifactTypeId", "trackId", "trackFolderId", "includeArchived"]),
-        }, ctx),
+      ? sdlcClawCall("SDLC Wiki", "/wiki-pages/list", pick(args, ["channelId", "repoId", "includeArchived"]))
+      : sdlcClawCall(
+          "SDLC artifacts",
+          "/artifacts/list",
+          pick(args, ["channelId", "artifactTypeId", "trackId", "trackFolderId", "includeArchived"]),
+        ),
 });
 
 const spacesSdlcReadArtifact = sdlcTool({
@@ -4524,17 +4503,15 @@ const spacesSdlcReadArtifact = sdlcTool({
     },
     required: ["canvasId"],
   },
-  handler: withToolErrors("SDLC artifact error", async (args, ctx) => {
-    const data = (await sdlcInternalFetch("/api/internal/sdlc/artifact-versions/current/read", {
-      ...sdlcActor(args),
-      ...pick(args, ["canvasId", "versionId"]),
-    }, ctx)) as { markdown?: string | null; content?: CanvasStoredContent | null; version?: { markdown?: string | null; content?: CanvasStoredContent | null } };
-    // A keyed canvas comes back as a blob; its text comes from the canvas route.
+  handler: withToolErrors("SDLC artifact error", async (args) => {
+    const data = (await sdlcFetch("/artifacts/read", pick(args, ["canvasId", "versionId"]))) as {
+      markdown?: string | null;
+      version?: { markdown?: string | null };
+    };
+    // An encrypted canvas's text comes from the canvas route.
     const target = data.version ?? data;
-    if (isEncryptedBlob(target.content)) {
-      const read = await readCanvas(args["canvasId"], args["versionId"] ? { versionId: String(args["versionId"]) } : {});
-      target.markdown = read.markdown;
-      delete target.content;
+    if (target.markdown === null) {
+      target.markdown = (await readCanvas(args["canvasId"], args["versionId"] ? { versionId: String(args["versionId"]) } : {})).markdown;
     }
     return ok(JSON.stringify(data));
   }),
@@ -4552,11 +4529,8 @@ const spacesSdlcListArtifactVersions = sdlcTool({
     },
     required: ["canvasId"],
   },
-  handler: (args, ctx) =>
-    sdlcInternalCall("SDLC artifact history", "/api/internal/sdlc/artifact-versions/list", {
-      ...sdlcActor(args),
-      ...pick(args, ["canvasId", "cursor", "limit"]),
-    }, ctx),
+  handler: (args) =>
+    sdlcClawCall("SDLC artifact history", "/artifacts/versions/list", pick(args, ["canvasId", "cursor", "limit"])),
 });
 
 const SDLC_WRITE_ACTIONS = ["create", "update", "replace_section", "insert_section", "remove_section", "move"] as const;
@@ -4587,18 +4561,17 @@ function writeSdlcContent(canvasId: unknown, markdown: unknown, sdlc: Record<str
 
 const titleOnly = (args: Record<string, unknown>) => `# ${String(args["title"] ?? "")}\n`;
 
-async function writeSdlcWikiPage(args: Record<string, unknown>, ctx: HandlerContext, action: string): Promise<ToolResult> {
+async function writeSdlcWikiPage(args: Record<string, unknown>, action: string): Promise<ToolResult> {
   const wiki = pick(args, ["workspaceId", "channelId", "repoId", "generationCommit"]);
   try {
     if (action === "update" && args["markdown"] !== undefined) {
       return ok(JSON.stringify(await writeSdlcContent(args["canvasId"], args["markdown"], { wiki }, args["title"])));
     }
     const fill = action === "create" && args["markdown"] !== undefined;
-    const data = (await sdlcInternalFetch("/api/internal/sdlc/wiki/pages/write", {
-      ...sdlcActor(args),
+    const data = (await sdlcFetch("/wiki-pages", {
       ...pick(args, ["channelId", "repoId", "generationCommit"]),
       page: { ...pick(args, ["action", "canvasId", "folderPath", "title", "markdown", "heading"]), ...(fill ? { markdown: titleOnly(args) } : {}) },
-    }, ctx)) as { page: { canvasId: string } };
+    })) as { page: { canvasId: string } };
     if (fill) await writeSdlcContent(data.page.canvasId, args["markdown"], { wiki });
     return ok(JSON.stringify(data));
   } catch (e) {
@@ -4606,47 +4579,46 @@ async function writeSdlcWikiPage(args: Record<string, unknown>, ctx: HandlerCont
   }
 }
 
-async function updateSdlcArtifact(args: Record<string, unknown>, ctx: HandlerContext): Promise<ToolResult> {
+async function updateSdlcArtifact(args: Record<string, unknown>): Promise<ToolResult> {
   if (args["markdown"] === undefined) {
-    return sdlcClawCall("Update SDLC artifact", "/artifacts/update", pick(args, ["canvasId", "title", "relatedCanvasIds"]), ctx);
+    return sdlcClawCall("Update SDLC artifact", "/artifacts/update", pick(args, ["canvasId", "title", "relatedCanvasIds"]));
   }
   try {
     const written = await writeSdlcContent(args["canvasId"], args["markdown"], { artifact: true }, args["title"]);
     if (!(args["relatedCanvasIds"] as unknown[] | undefined)?.length) return ok(JSON.stringify(written));
-    return sdlcClawCall("Update SDLC artifact", "/artifacts/update", pick(args, ["canvasId", "relatedCanvasIds"]), ctx);
+    return sdlcClawCall("Update SDLC artifact", "/artifacts/update", pick(args, ["canvasId", "relatedCanvasIds"]));
   } catch (e) {
     return err(`Update SDLC artifact error: ${errMsg(e)}`);
   }
 }
 
-async function writeSdlcArtifact(args: Record<string, unknown>, ctx: HandlerContext): Promise<ToolResult> {
+async function writeSdlcArtifact(args: Record<string, unknown>): Promise<ToolResult> {
   const action = String(args["action"] ?? "");
   const section = action === "replace_section" || action === "insert_section" || action === "remove_section";
   if (args["kind"] === "WIKI" && section) {
     return editSdlcSection(args, { wiki: pick(args, ["workspaceId", "channelId", "repoId", "generationCommit"]) });
   }
-  if (args["kind"] === "WIKI") return writeSdlcWikiPage(args, ctx, action);
+  if (args["kind"] === "WIKI") return writeSdlcWikiPage(args, action);
   switch (action) {
     case "create":
-      return createSdlcArtifact(args, ctx);
+      return createSdlcArtifact(args);
     case "update":
-      return updateSdlcArtifact(args, ctx);
+      return updateSdlcArtifact(args);
     case "replace_section":
     case "insert_section":
     case "remove_section":
       return editSdlcSection(args, { artifact: true });
     case "move":
-      return sdlcClawCall("Move SDLC artifact", "/artifacts/move", { ...pick(args, ["canvasId", "parentId"]), folderId: args["artifactTypeId"] }, ctx);
+      return sdlcClawCall("Move SDLC artifact", "/artifacts/move", { ...pick(args, ["canvasId", "parentId"]), folderId: args["artifactTypeId"] });
     default:
       return err(`Unsupported SDLC artifact action: ${action}`);
   }
 }
 
-async function createSdlcArtifact(args: Record<string, unknown>, ctx: HandlerContext): Promise<ToolResult> {
+async function createSdlcArtifact(args: Record<string, unknown>): Promise<ToolResult> {
   try {
     const data = (await spacesFetch("/api/sdlc/claw/artifacts", {
       method: "POST",
-      headers: { "x-xyne-acting-user-id": ctx.userId },
       // Spaces stores the artifact type as a folder and names it folderId; the dashboard posts to the same route.
       body: JSON.stringify({
         ...pick(args, ["channelId", "trackId", "trackFolderId", "title", "repoIds", "relatedCanvasIds"]),
@@ -4726,12 +4698,12 @@ const spacesSdlcArchiveArtifact = sdlcTool({
     },
     required: ["canvasId", "action"],
   },
-  handler: (args, ctx) =>
+  handler: (args) =>
     sdlcClawCall("Archive SDLC artifact", "/artifacts/archive", {
       canvasId: args["canvasId"],
       archived: args["action"] === "archive",
       ...pick(args, ["generationCommit", "repoId"]),
-    }, ctx),
+    }),
 });
 
 const spacesSdlcCreatePullRequest = sdlcTool({
@@ -4752,11 +4724,8 @@ const spacesSdlcCreatePullRequest = sdlcTool({
     },
     required: ["repoId", "title", "head", "base"],
   },
-  handler: withToolErrors("Create SDLC pull request error", async (args, ctx) => {
-    const data = (await sdlcInternalFetch("/api/internal/sdlc/vcs/pull-requests", {
-      ...sdlcActor(args),
-      ...pick(args, ["repoId", "title", "body", "head", "base", "draft"]),
-    }, ctx)) as { pullRequest?: { url?: string; number?: number; draft?: boolean; head?: string; base?: string } };
+  handler: withToolErrors("Create SDLC pull request error", async (args) => {
+    const data = (await sdlcFetch("/pull-requests", pick(args, ["repoId", "title", "body", "head", "base", "draft"]))) as { pullRequest?: { url?: string; number?: number; draft?: boolean; head?: string; base?: string } };
     if (!data.pullRequest?.url) return err("Spaces returned an invalid pull request result.");
     return ok(
       [

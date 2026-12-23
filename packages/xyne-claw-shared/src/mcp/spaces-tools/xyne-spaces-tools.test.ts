@@ -253,6 +253,48 @@ describe("spaces-sdlc-write-artifact", () => {
   });
 });
 
+describe("SDLC artifact, Wiki and pull request tools", () => {
+  const ctx = { userId: "u1", authMode: "user" as const };
+  // What the run's SDLC context binds on every tool.
+  const bound = { workspaceId: "w1", actorUserId: "u1" };
+  const run = async (name: string, args: Record<string, unknown>) =>
+    (await import("./xyne-spaces-tools.js")).tools.find((t) => t.name === name)!.handler({ ...bound, ...args }, ctx);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.spacesFetch.mockReset().mockResolvedValue({ success: true });
+  });
+
+  const pr = { repoId: "r", title: "T", head: "h", base: "main" };
+  it.each([
+    ["spaces-sdlc-list-artifacts", { channelId: "ch", trackId: "t" }, "/artifacts/list", { channelId: "ch", trackId: "t" }],
+    ["spaces-sdlc-list-artifacts", { kind: "WIKI", channelId: "ch", repoId: "r" }, "/wiki-pages/list", { channelId: "ch", repoId: "r" }],
+    ["spaces-sdlc-read-artifact", { canvasId: "c1", versionId: "v1" }, "/artifacts/read", { canvasId: "c1", versionId: "v1" }],
+    ["spaces-sdlc-list-artifact-versions", { canvasId: "c1", limit: 5 }, "/artifacts/versions/list", { canvasId: "c1", limit: 5 }],
+    [
+      "spaces-sdlc-write-artifact",
+      { action: "move", kind: "WIKI", channelId: "ch", canvasId: "c1", folderPath: "a/b" },
+      "/wiki-pages",
+      { channelId: "ch", page: { action: "move", canvasId: "c1", folderPath: "a/b" } },
+    ],
+    ["spaces-sdlc-create-pull-request", pr, "/pull-requests", pr],
+  ])("%s %j calls %s and names no user in the body", async (name, args, path, body) => {
+    await run(name, args);
+    expect(mocks.spacesFetch).toHaveBeenCalledTimes(1);
+    expect(mocks.spacesFetch.mock.calls[0]![0]).toBe(`/api/sdlc/claw${path}`);
+    expect(JSON.parse(mocks.spacesFetch.mock.calls[0]![1].body)).toEqual(body);
+  });
+
+  it("reads an encrypted artifact's text through the canvas route", async () => {
+    mocks.spacesFetch
+      .mockResolvedValueOnce({ success: true, artifact: { canvasId: "c1" }, version: { versionId: "v1", markdown: null } })
+      .mockResolvedValueOnce({ id: "c1", title: "PRD", url: "/c1", markdown: "# PRD", rev: 1 });
+    const result = await run("spaces-sdlc-read-artifact", { canvasId: "c1", versionId: "v1" });
+    expect(mocks.spacesFetch.mock.calls[1]![0]).toBe("/api/canvas/claw/c1/content?versionId=v1");
+    expect(JSON.parse(result.content[0]!.text!).version.markdown).toBe("# PRD");
+  });
+});
+
 describe("write tool facts and the call clock", () => {
   const ctx = { userId: "u1", authMode: "user" as const };
   const tool = async (name: string) => (await import("./xyne-spaces-tools.js")).tools.find((t) => t.name === name)!;
