@@ -41,11 +41,11 @@ function menuScreenLayout({
   route,
   children,
 }: {
-  route: { name: string };
+  route: { key: string; name: string; isPreloaded?: true };
   children: ReactElement;
 }): ReactElement {
   if (Platform.OS !== 'android' || !MENU_SCREENS.has(route.name)) return children;
-  return <FreezeOnBlur>{children}</FreezeOnBlur>;
+  return <FreezeOnBlur route={route}>{children}</FreezeOnBlur>;
 }
 
 type SpacesTabsProps = {

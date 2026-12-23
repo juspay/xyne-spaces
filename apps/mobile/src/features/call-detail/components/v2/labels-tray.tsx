@@ -1,12 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import {
-  Pressable,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-  type TextInputInstance,
-} from 'react-native';
+import { Pressable, ScrollView, Text, TextInput, View, type TextInputInstance } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
 import { ICON_SIZE, cssVar, useIsDark } from '@/src/design-system';
