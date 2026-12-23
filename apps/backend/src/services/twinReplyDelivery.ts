@@ -1,13 +1,21 @@
-import { expandMentionShorthand } from '@xyne/shared';
-import { ChatController } from '@/apps/controllers/chatController';
+import { expandMentionShorthand, MessageType } from '@xyne/shared';
+import { api, derivedNames, requestContractOf, UnreadableString, type RequestContract } from '@xyne/spec';
+import { buildBotMarkdown } from '@/apps/core/botMessageContent';
+import { findOrCreateConversation } from '@/apps/core/conversationUtils';
+import { ContentFormat } from '@/apps/types';
 import { unifiedDMService } from '@/bots/unified/services/unified-dm-service';
 import { syncReactionCopyInWorkspace } from '@/bypassAcl/apiRouteServices';
+import { repositories } from '@/database/repositories';
 import { ContractError } from '@/framework/api';
+import { deriveFactsFromPlaintext } from '@/services/encryption/facts';
 import { logger } from '@/utils/logger';
 import { addReactionAsUser } from './reactionService';
 import type { TwinReplyDraft } from './twinReplyDraft';
 
 type Target = { channelId: string; conversationId?: string };
+
+/** The facts postMessage derives from its text (mentions, emoji shortcodes). */
+const messageFacts = derivedNames(requestContractOf(api.apps.chat.postMessage) as RequestContract);
 
 /** Where the reply goes: a thread, or a new message in a channel or DM. Unknown kinds go to the origin thread. */
 async function targetOf(draft: TwinReplyDraft, userId: string): Promise<Target> {
@@ -28,6 +36,24 @@ async function targetOf(draft: TwinReplyDraft, userId: string): Promise<Target> 
       }
   }
   return { channelId: draft.channelId, conversationId: draft.conversationId };
+}
+
+/** Posts markdown as the person (a USER message). */
+async function post(target: Target, userId: string, markdownText: string): Promise<void> {
+  const channel = await repositories.channels.findById(target.channelId);
+  if (!channel) throw new ContractError(404, { error: 'Channel not found' });
+  const facts = deriveFactsFromPlaintext({ markdownText }, messageFacts)?.fields.markdownText;
+  await findOrCreateConversation(
+    target.channelId,
+    userId,
+    await buildBotMarkdown(UnreadableString.make(markdownText), facts, channel.workspaceId),
+    true,
+    target.conversationId,
+    undefined,
+    MessageType.USER,
+    { contentFormat: ContentFormat.MARKDOWN },
+    facts ? { version: 2, fields: { content: facts } } : undefined,
+  );
 }
 
 /**
@@ -53,10 +79,6 @@ export async function deliverTwinReply(
   if (!text) return undefined;
 
   const target = await targetOf(draft, userId);
-  await new ChatController().postAsUser(userId, {
-    ...target,
-    markdownText: expandMentionShorthand(text),
-    metadata: { contentFormat: 'markdown' },
-  });
+  await post(target, userId, expandMentionShorthand(text));
   return target;
 }

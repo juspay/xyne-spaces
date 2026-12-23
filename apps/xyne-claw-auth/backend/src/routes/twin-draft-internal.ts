@@ -42,14 +42,10 @@ interface ForwardedDraft {
   message?: string;
   emoji?: string;
   destinationKind?: string;
-  destinationChannelId?: string;
-  destinationConversationId?: string;
-  destinationUserId?: string;
   sourceMessageId?: string;
   mentionedUserId?: string;
   ownerUserId?: string;
   workspaceId?: string;
-  senderId?: string;
   channelName?: string;
   incomingTask?: string;
 }
@@ -88,7 +84,6 @@ twinDraftInternalRouter.post("/action", guard({ who: ["service:xyne-spaces"] }),
   // destinationKind records NULL.
   const feedbackData: Record<string, unknown> = {
     mentionedUserId: await resolveCanonicalUserIdOrSelf(ownerId, draft.workspaceId),
-    workspaceId: draft.workspaceId,
     targetChannelId: draft.channelId,
     targetConversationId: draft.conversationId,
     sourceMessageId: draft.sourceMessageId,
@@ -96,10 +91,6 @@ twinDraftInternalRouter.post("/action", guard({ who: ["service:xyne-spaces"] }),
     deliveryAction: draft.action ?? "reply",
     deliveryEmoji: draft.emoji,
     destinationKind: draft.destinationKind,
-    destinationChannelId: draft.destinationChannelId,
-    destinationConversationId: draft.destinationConversationId,
-    destinationUserId: draft.destinationUserId,
-    senderId: draft.senderId,
     channelName: draft.channelName,
     incomingTask: draft.incomingTask,
   };

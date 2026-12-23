@@ -2298,11 +2298,9 @@ export function writeSdlcWikiPageForActor(input: Parameters<typeof sdlcWikiPageS
  * Runs `fn` in the user's own workspace, as that user: these service routes act for the user they
  * name. A user that is gone runs unscoped, so its lookups fail and the route answers as before.
  */
-async function asNamedUser<T>(userId: string | undefined, reason: string, fn: () => Promise<T>): Promise<T> {
-  const workspaceId = userId
-    ? await resolveWorkspaceIdFromModel(DatabaseClient.getInstance(), 'user', { id: userId }).catch(() => null)
-    : null;
-  if (!userId || !workspaceId) return fn();
+async function asNamedUser<T>(userId: string, reason: string, fn: () => Promise<T>): Promise<T> {
+  const workspaceId = await resolveWorkspaceIdFromModel(DatabaseClient.getInstance(), 'user', { id: userId }).catch(() => null);
+  if (!workspaceId) return fn();
   return inWorkspace(['User', 'Channel', 'ChannelParticipant', 'Conversation', 'Message'], reason, { userId, workspaceId }, fn);
 }
 

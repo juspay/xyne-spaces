@@ -1,9 +1,17 @@
-const postAsUser = jest.fn();
+const post = jest.fn();
+const channelOf = jest.fn();
 const openDm = jest.fn();
 const reactAs = jest.fn();
 const syncCopy = jest.fn();
-jest.mock('@xyne/shared', () => jest.requireActual('@xyne/shared/utils/mentionShorthand'));
-jest.mock('@/apps/controllers/chatController', () => ({ ChatController: class { postAsUser = postAsUser; } }));
+jest.mock('@xyne/shared', () => ({ ...jest.requireActual('@xyne/shared/utils/mentionShorthand'), MessageType: { USER: 'USER' } }));
+jest.mock('@xyne/spec', () => ({
+  api: { apps: { chat: {} } }, requestContractOf: () => ({}), derivedNames: () => ({}), UnreadableString: { make: (text: string) => text },
+}));
+jest.mock('@/apps/core/botMessageContent', () => ({ buildBotMarkdown: async (text: string, _facts: unknown, ws: string) => `${ws}:${text}` }));
+jest.mock('@/apps/core/conversationUtils', () => ({ findOrCreateConversation: post }));
+jest.mock('@/apps/types', () => ({ ContentFormat: { MARKDOWN: 'markdown' } }));
+jest.mock('@/database/repositories', () => ({ repositories: { channels: { findById: channelOf } } }));
+jest.mock('@/services/encryption/facts', () => ({ deriveFactsFromPlaintext: () => ({ fields: { markdownText: { mentions: [] } } }) }));
 jest.mock('@/bots/unified/services/unified-dm-service', () => ({ unifiedDMService: { getOrCreateDirectMessage: openDm } }));
 jest.mock('@/bypassAcl/apiRouteServices', () => ({ syncReactionCopyInWorkspace: syncCopy }));
 jest.mock('./reactionService', () => ({ addReactionAsUser: reactAs }));
@@ -26,6 +34,7 @@ const draft = (over: Partial<TwinReplyDraft> = {}): TwinReplyDraft => ({
 beforeEach(() => {
   jest.resetAllMocks();
   openDm.mockResolvedValue('dm');
+  channelOf.mockResolvedValue({ workspaceId: 'channel-ws' });
 });
 
 it.each([
@@ -38,7 +47,11 @@ it.each([
   [{ destinationKind: 'dm_sender' }, { channelId: 'dm' }],
 ])('posts %o as the owner', async (over, target) => {
   expect(await deliverTwinReply(draft(over), 'owner')).toEqual(target);
-  expect(postAsUser).toHaveBeenCalledWith('owner', { ...target, markdownText: 'hello', metadata: { contentFormat: 'markdown' } });
+  const { channelId, conversationId } = target as { channelId: string; conversationId?: string };
+  expect(post).toHaveBeenCalledWith(
+    channelId, 'owner', 'channel-ws:hello', true, conversationId, undefined, 'USER', { contentFormat: 'markdown' },
+    { version: 2, fields: { content: { mentions: [] } } },
+  );
   expect(reactAs).not.toHaveBeenCalled();
 });
 
@@ -50,22 +63,28 @@ it('opens the DM between the owner and the chosen person', async () => {
 
 it("sends the owner's edit, with its mentions expanded", async () => {
   await deliverTwinReply(draft(), 'owner', 'hi @Ada[user-ada-1]');
-  expect(postAsUser.mock.calls[0][1].markdownText).toContain('data-user-id="user-ada-1"');
+  expect(post.mock.calls[0][2]).toContain('data-user-id="user-ada-1"');
 });
 
 it("reacts with the owner's own access, and reports a refusal", async () => {
   expect(await deliverTwinReply(draft({ action: 'react' }), 'owner')).toBeUndefined();
   expect(reactAs).toHaveBeenCalledWith('msg', 'owner', '👍', syncCopy);
-  expect(postAsUser).not.toHaveBeenCalled();
+  expect(post).not.toHaveBeenCalled();
 
   reactAs.mockRejectedValue(new Error('not readable'));
   await expect(deliverTwinReply(draft({ action: 'react' }), 'owner')).rejects.toThrow('not readable');
 });
 
+it("refuses a channel the owner can't see", async () => {
+  channelOf.mockResolvedValue(null);
+  await expect(deliverTwinReply(draft(), 'owner')).rejects.toThrow('Channel not found');
+  expect(post).not.toHaveBeenCalled();
+});
+
 it('still replies when the reaction fails, and fails when the reply does', async () => {
   reactAs.mockRejectedValue(new Error('no'));
   await deliverTwinReply(draft({ action: 'react_and_reply' }), 'owner');
-  expect(postAsUser).toHaveBeenCalledTimes(1);
-  postAsUser.mockRejectedValue(new Error('refused'));
+  expect(post).toHaveBeenCalledTimes(1);
+  post.mockRejectedValue(new Error('refused'));
   await expect(deliverTwinReply(draft(), 'owner')).rejects.toThrow('refused');
 });

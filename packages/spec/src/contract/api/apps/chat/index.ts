@@ -83,10 +83,8 @@ export const appsFlowInputSchema = z.object({
   }),
 });
 
-/**
- * postMessage's fields without its cross-field checks, for ChatController.postAsUser.
- */
-export const appsChatPostMessageFields = {
+/** postMessage's fields without its cross-field checks: zod cannot extend a schema that has them. */
+const appsChatPostMessageFields = {
   ...appsChatMessageFields,
   channelId: z.string().min(1, 'Channel ID is required').trim().optional(),
   channelName: z.string().min(1, 'Channel name is required').trim().optional(),
@@ -98,7 +96,7 @@ export const appsChatPostMessageFields = {
 };
 
 /** postMessage's cross-field checks, applied to any object schema with its fields. */
-export function refineAppsChatPostMessage<S extends z.ZodObject<typeof appsChatPostMessageFields>>(schema: S) {
+function refineAppsChatPostMessage<S extends z.ZodObject<typeof appsChatPostMessageFields>>(schema: S) {
   return schema
     .refine(
       (data) => hasText(data.text) || hasText(data.markdownText) || hasJsonContent(data.flow) || hasJsonContent(data.attachments),

@@ -112,8 +112,8 @@ export function twinOutcomeText(delivery: TwinDelivery | undefined): string {
 }
 
 /**
- * Deliver the Twin's structured proposal as an OWNER-ONLY in-thread reply draft
- * (replaces the old approval DM card). Bakes citation metadata from the Twin's
+ * Deliver the Twin's structured proposal as an OWNER-ONLY in-thread reply draft.
+ * Bakes citation metadata from the Twin's
  * private `reasoning` (its `[clf-…#n]` tokens reference the Spaces tools it
  * searched) so the "Why?" panel can render clickable source chips, then creates
  * the draft in Spaces (Redis, owner-partitioned) via S2S. Fail-CLOSED: any
@@ -284,8 +284,8 @@ export async function handleTwinApprovalResult(
 
   // action="ignore" is a CONFIDENT decision to post nothing. It is a valid
   // delivery (isTwinDelivery returns true), so this MUST be checked BEFORE the
-  // draft dispatch — otherwise it would wrongly open an approval DM. Drop it and
-  // end the session; no DM, no post, no pending feedback row.
+  // draft dispatch — otherwise it would wrongly create a draft. Drop it and
+  // end the session; no draft, no post, no pending feedback row.
   if (!delivery) {
     clog.info(`[webhook/result] Digital Twin stayed silent — no twin_deliver delivery (fail-closed), session ${sessionId}`);
     await deleteSession(sessionId);

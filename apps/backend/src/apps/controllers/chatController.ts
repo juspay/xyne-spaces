@@ -1,13 +1,12 @@
 import type { UnreadableString } from '@xyne/spec';
-import { z } from 'zod';
+import type { z } from 'zod';
 import { logger } from '@/utils/logger';
 import { findOrCreateConversation, updateConversation, deleteConversationMessage, getChannelHistory, getConversationReplies } from '../core/conversationUtils';
 import { repositories } from '@/database/repositories';
 import { config } from '@/config/env';
 import { resolveChannelId } from '../utils/channelUtils';
 import { MessageType } from '@xyne/shared';
-import { deriveFactsFromPlaintext } from '@/services/encryption/facts';
-import { api, appsChatPostMessageFields, refineAppsChatPostMessage, copyAtPath, derivedNames, makeUnreadable, parseRequestPath, requestContractOf, type RequestContract, type RouteBody, type DerivedFacts, type FieldFacts, type appsChatPostEphemeralResponseSchema, type appsChatDeleteMessageBodySchema, type appsChatAgentProgressBodySchema, type appsChatAgentProgressResponseSchema } from '@xyne/spec';
+import type { api, RouteBody, DerivedFacts, FieldFacts, appsChatPostEphemeralResponseSchema, appsChatDeleteMessageBodySchema, appsChatAgentProgressBodySchema, appsChatAgentProgressResponseSchema } from '@xyne/spec';
 import { ContractError } from '@/framework/api';
 import { deliverEphemeralMessage } from '../core/ephemeralDelivery';
 import { checkBotMessageDelete } from '../core/botMessageDelete';
@@ -17,14 +16,7 @@ import { ContentFormat, type ChatActionResponse } from '../types';
 import { isAlphanumericId } from '@/utils/contentUtils';
 import { redisService } from '@/services/redisService';
 
-// postAsUser's body: the bot route's (api.apps.chat.postMessage).
-const PostMessageBodySchema = refineAppsChatPostMessage(z.object(appsChatPostMessageFields));
-/** postMessage's encrypted fields and their facts (from the route contract's one body schema). */
-const postMessageRequest = requestContractOf(api.apps.chat.postMessage) as RequestContract;
-
-// The checked body. Plain or ciphertext: the typed route hands over its fields branded as
-// ciphertext (RouteBody), postAsUser plain ones; both are strings here.
-
+// The checked body: the typed route hands over its fields branded as ciphertext (RouteBody).
 type AppsChatPostMessageBody = RouteBody<typeof api.apps.chat.postMessage>;
 type AppsChatUpdateMessageBody = RouteBody<typeof api.apps.chat.updateMessage>;
 type AppsChatPostEphemeralBody = RouteBody<typeof api.apps.chat.postEphemeral>;
@@ -76,52 +68,10 @@ export class ChatController {
   };
 
   /**
-   * Posts as the signed-in human `userId` (a USER message, not a BOT one): a twin reply they
-   * approved (services/twinReplyDelivery.ts). `sent` is the bot route's body. Throws
-   * ContractError when it can't be posted.
-   */
-  postAsUser = async (userId: string, sent: unknown): Promise<ChatActionResponse> => {
-    const bodyResult = PostMessageBodySchema.safeParse(sent);
-    if (!bodyResult.success) {
-      throw new ContractError(400, {
-        error: `Validation error`,
-        code: 'VALIDATION_ERROR',
-        details: bodyResult.error.issues
-      });
-    }
-    try {
-      // As the typed route's framework does: the encrypted fields keep their value as sent (the
-      // parse wrapped them), their facts are derived from it, then they are made unreadable.
-      const sentBody = sent as Record<string, unknown>;
-      let checked = { ...(bodyResult.data as Record<string, unknown>) };
-      for (const field of postMessageRequest.unreadableFields) {
-        checked = copyAtPath(checked, sentBody, parseRequestPath(field) ?? [field]) as Record<string, unknown>;
-      }
-      const derived = deriveFactsFromPlaintext(checked, derivedNames(postMessageRequest));
-      return await this.sendMessage({
-        body: makeUnreadable(postMessageRequest, checked) as AppsChatPostMessageBody,
-        markdownFacts: derived?.fields.markdownText,
-        textFacts: derived?.fields.text,
-        attachmentFacts: derived?.fields.attachments,
-        flowFacts: derived?.fields.flow,
-        senderUserId: userId,
-        workspaceId: undefined,
-        resolvedChannelId: undefined,
-        appId: undefined,
-        isPostAsUser: true,
-      });
-    } catch (error) {
-      throw toChatContractError(error, 'Error posting message:');
-    }
-  };
-
-  /**
-   * Post a message to a channel or conversation: what POST /api/apps/chat/postMessage (and
-   * postAsUser) run once the body is checked. Throws ContractError for the
-   * answers that are not the 201.
+   * Post a message to a channel or conversation: what POST /api/apps/chat/postMessage
+   * runs once the body is checked. Throws ContractError for the answers that are not the 201.
    *
-   * The posting user is taken from the app token (req.user), or for postAsUser is the signed-in
-   * person.
+   * The posting user is the app's bot, from its token (req.user).
    *
    * Body: channelId or channelName or conversationId; text (plain text or Slack BlockKit) or
    * markdownText or flow (v2 Flow UI) or attachments; uploadedFiles; metadata.
@@ -141,7 +91,6 @@ export class ChatController {
     attachmentFacts?: FieldFacts;
     /** Facts of the sealed `flow` (flowErrors). */
     flowFacts?: FieldFacts;
-    isPostAsUser: boolean;
   }): Promise<ChatActionResponse> => {
     try {
       const {
@@ -163,13 +112,11 @@ export class ChatController {
       }
 
       // A `channelId` that names a user was turned into the bot's DM channel by
-      // validateChannelAccessForPostWithDm; postAsUser has no such middleware and
-      // resolves here.
+      // validateChannelAccessForPostWithDm; any other channel is resolved here.
       const resolvedChannelId =
         input.resolvedChannelId ?? (await resolveChannelId(channelId, conversationId, channelName));
 
-      // The workspace whose key the content is stored under: the bot's; postAsUser has no
-      // bot, so its channel's.
+      // The workspace whose key the content is stored under: the bot's, or its channel's.
       const workspaceId =
         input.workspaceId ?? (await repositories.channels.findById(resolvedChannelId))?.workspaceId ?? config.defaultWorkspaceId;
 
@@ -213,14 +160,6 @@ export class ChatController {
       // its content is the flow.
       const derived: DerivedFacts | undefined = contentFacts ? { version: 2, fields: { content: contentFacts } } : undefined;
 
-      // Messages posted by postAsUser are authored
-      // on behalf of a real human user (Digital Twin approvals), so they must be
-      // persisted as USER messages — otherwise the dashboard renders them with the
-      // Xyne bot avatar/name instead of the user's profile picture. Every other
-      // (app-token) caller stays BOT. Only postAsUser sets the marker, so an
-      // app token can never forge a message that appears to come from a human.
-      const messageType = input.isPostAsUser ? MessageType.USER : MessageType.BOT;
-
       return await findOrCreateConversation(
         resolvedChannelId,
         senderUserId,
@@ -228,7 +167,7 @@ export class ChatController {
         isMarkdown,
         conversationId,
         uploadedFiles,
-        messageType,
+        MessageType.BOT,
         { ...(isMarkdown && { contentFormat: ContentFormat.MARKDOWN }), ...metadata },
         derived,
       );

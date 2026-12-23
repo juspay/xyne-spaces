@@ -8,7 +8,7 @@
  *
  * Three patterns handled:
  *   1. approve-write / decline-write  — HITL write tool approval
- *   2b. schedule-approve / schedule-decline — Scheduled-job channel-broadcast approval
+ *   2. schedule-approve / schedule-decline — Scheduled-job channel-broadcast approval
  *   3. user-answer                    — Agent question answered via radio/select
  *
  * A click that starts an agent run (cardClickStartsRun: a write approved and continued, answers,
@@ -1501,7 +1501,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    // ── 2b. Scheduled-job channel-broadcast approval ──────────────────────────
+    // ── 2. Scheduled-job channel-broadcast approval ──────────────────────────
     // A scheduled job whose result posts as a NEW message into a shared channel
     // is created inert (`pending_approval`) by claw-auth; only the creator may
     // arm it. Approve → enqueue in BullMQ + flip to `active`. Decline → cancel.
@@ -2621,7 +2621,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
     // reads routing from flowJSON.data, authz callerUserId === userId, closes the
     // card, then fire-and-forget dispatches a fresh run (runFor) in AUTO mode
     // (Turn 2) with the subset of todos the user kept selected. Never twin (twin
-    // uses the approval DM card, not plan mode).
+    // leaves a reply draft, not plan mode).
     if (actionType === "plan-approval") {
       // Flow JSON is a signed transport envelope, but it is still user-visible
       // mutable state. Use it only to locate the server-side pending plan; all
