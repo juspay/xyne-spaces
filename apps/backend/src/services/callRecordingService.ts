@@ -15,13 +15,6 @@ import { getStorageService } from '@/services/storage';
 import { uploadStitchedRecording } from '@/bypassAcl/callServices';
 import { livekitService } from '@/services/liveKitService';
 import { closeHlsPlaylist, stitchHlsToMp4 } from '@/utils/ffmpeg';
-import {
-  callRecorderJobs,
-  isRecorderId,
-  newRecorderId,
-  RECORDER_JOB_TOKEN_TTL_SECONDS,
-  type RecorderJob,
-} from '@/services/callRecorderJobs';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
 import { MessageType, AttachmentEntityType, RecordingType } from '@xyne/shared';
 import { joinTextTemplate } from '@xyne/spec';
@@ -54,28 +47,6 @@ const SEGMENT_DURATION_SECONDS = 6;
 
 const recordingMimetype = (recordingType: string): string =>
   recordingType === RecordingType.AUDIO_ONLY ? 'audio/mp4' : 'video/mp4';
-
-const RECORDER_SWEEP_AFTER_MS = 2 * 60 * 1000;
-const RECORDER_UNSTARTED_LIMIT_MS = (RECORDER_JOB_TOKEN_TTL_SECONDS + 5 * 60) * 1000;
-
-function recorderJob(
-  room: string,
-  recorderId: string,
-  recordingType: RecordingType,
-  paths: { filenamePrefix: string; playlistPath: string },
-): RecorderJob {
-  const layout =
-    recordingType === RecordingType.AUDIO_ONLY ? undefined
-      : recordingType === RecordingType.AUDIO_SCREEN ? 'speaker-dark' : 'grid-dark';
-  return {
-    room,
-    recorderId,
-    filenamePrefix: paths.filenamePrefix,
-    playlistPath: paths.playlistPath,
-    ...(layout && { layout }),
-    trackFiles: 'none',
-  };
-}
 
 type RecordingAttachmentTarget = Pick<
   CreateMessageAttachmentInput,
@@ -170,6 +141,11 @@ class CallRecordingService {
   }): Promise<StartRecordingResult | null> {
     const { call, recordingType, startedBy, name } = params;
 
+    if (!this.isRecordingEnabled()) {
+      logger.info(`[CallRecording] start ignored — recording is off (CALL_RECORDING_ENABLED), call ${call.externalId}`);
+      return null;
+    }
+
     const { recording, created } = await repositories.callRecordings.startActive({
       callId: call.id,
       recordingType,
@@ -187,15 +163,8 @@ class CallRecordingService {
     await repositories.callRecordings.setSegmentPrefix(recording.id, paths.segmentPrefix);
 
     try {
-      let egressId: string;
-      if (config.callRecording.engine === 'recorder') {
-        egressId = newRecorderId();
-        await repositories.callRecordings.setEgressId(recording.id, egressId);
-        await callRecorderJobs.start(recorderJob(call.externalId, egressId, recordingType, paths));
-      } else {
-        egressId = await this.startEgress(call, recordingType, paths);
-        await repositories.callRecordings.setEgressId(recording.id, egressId);
-      }
+      const egressId = await this.startEgress(call, recordingType, paths);
+      await repositories.callRecordings.setEgressId(recording.id, egressId);
       this.activeEgress.set(recording.id, egressId);
 
       logger.info(`[CallRecording] Started ${recordingType} HLS recording for call ${call.externalId}, recordingId=${recording.id}, egressId=${egressId}, segments=${paths.segmentPrefix}`);
@@ -288,21 +257,12 @@ class CallRecordingService {
 
   /** Tell the egress worker to stop, if it is still running. */
   private async stopEgress(recording: CallRecording, callExternalId: string): Promise<void> {
-    let egressId = this.activeEgress.get(recording.id) ?? recording.egressId ?? undefined;
+    const egressId = this.activeEgress.get(recording.id) ?? recording.egressId ?? undefined;
     if (!egressId) {
       logger.warn('[CallRecording] egress_tracking_lost', { recording: recording.id, call: callExternalId, reason: 'no_egressId_on_row' });
       return;
     }
     this.activeEgress.delete(recording.id);
-    if (isRecorderId(egressId)) {
-      try {
-        await callRecorderJobs.stop(egressId);
-        logger.info(`[CallRecording] Asked the recorder to stop ${egressId} for recording ${recording.id}`);
-      } catch (err) {
-        logger.error(`[CallRecording] Failed to stop recorder ${egressId} for recording ${recording.id}:`, err);
-      }
-      return;
-    }
     try {
       const [egressInfo] = await this.egressClient.listEgress({ egressId });
       const stoppable =
@@ -449,30 +409,6 @@ class CallRecordingService {
       throw err;
     } finally {
       await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
-    }
-  }
-
-  async sweepRecorderJobs(): Promise<void> {
-    const recordings = await repositories.callRecordings.findAwaitingRecorder(new Date(Date.now() - RECORDER_SWEEP_AFTER_MS));
-    for (const recording of recordings) {
-      const recorderId = recording.egressId;
-      if (!isRecorderId(recorderId)) continue;
-      try {
-        const state = await callRecorderJobs.state(recorderId);
-        if (state === 'failed' || state === 'completed' || state === 'unknown') {
-          logger.warn('[CallRecording] recorder_job_ended_unreported', { recording: recording.id, recorderId, state });
-          await this.handleEgressEnded(recorderId, false);
-          continue;
-        }
-        const waitedMs = Date.now() - new Date(recording.startedAt).getTime();
-        const unstarted = state === 'waiting' || state === 'prioritized' || state === 'delayed';
-        if (unstarted && waitedMs > RECORDER_UNSTARTED_LIMIT_MS && (await callRecorderJobs.removeUnstarted(recorderId))) {
-          logger.warn('[CallRecording] recorder_job_never_started', { recording: recording.id, recorderId, waitedMs });
-          await this.handleEgressEnded(recorderId, false);
-        }
-      } catch (err) {
-        logger.error(`[CallRecording] recorder sweep failed for recording ${recording.id}:`, err);
-      }
     }
   }
 

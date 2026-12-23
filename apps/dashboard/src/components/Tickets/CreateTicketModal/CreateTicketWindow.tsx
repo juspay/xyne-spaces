@@ -8,6 +8,7 @@ import {
   type CreateTicketPopoutDraft,
   type PopOutTicketResult,
 } from '../../../utils/electronApp';
+import type { ConversationWithTicket } from '../../ui/MessageBubble/MessageBubble.types';
 
 export const CreateTicketWindow: React.FC = () => {
   const [searchParams] = useSearchParams();
@@ -39,6 +40,12 @@ export const CreateTicketWindow: React.FC = () => {
   }
 
   const f = draft.form ?? {};
+  const sourceConversation: ConversationWithTicket | undefined = draft.sourceConversationId
+    ? ({
+        conversationId: draft.sourceConversationId,
+        ...(draft.initialMessageId ? { initialMessageId: draft.initialMessageId } : {}),
+      } as ConversationWithTicket)
+    : undefined;
 
   return (
     <CreateTicketModal
@@ -59,6 +66,9 @@ export const CreateTicketWindow: React.FC = () => {
       {...(draft.entityLinkContext ? { entityLinkContext: draft.entityLinkContext } : {})}
       standaloneSeed={{
         ...(f.workflowType ? { workflowType: f.workflowType } : {}),
+        ...(draft.excludedChatAttachmentIds
+          ? { excludedChatAttachmentIds: draft.excludedChatAttachmentIds }
+          : {}),
       }}
       {...(f.tags ? { initialTags: f.tags } : {})}
       {...(f.assignee
@@ -66,6 +76,7 @@ export const CreateTicketWindow: React.FC = () => {
         : {})}
       {...(draft.subTickets ? { initialSubTickets: draft.subTickets } : {})}
       {...(f.eta ? { initialEta: new Date(f.eta) } : {})}
+      {...(sourceConversation ? { sourceConversation } : {})}
       {...(draft.parentTicketId ? { parentTicketId: draft.parentTicketId } : {})}
     />
   );

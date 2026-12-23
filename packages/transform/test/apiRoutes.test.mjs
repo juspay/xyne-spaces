@@ -461,8 +461,29 @@ test('/apps is the bot API only; the dashboard side is /app-management', () => {
 
 test('SDLC: no route hands a git login or repository access to a sandbox', () => {
   // a sandbox's git goes through git-gateway; the credential envelope and repository-access routes are gone
-  assert.deepEqual(Object.keys(api.internal.sdlc.vcs).sort(), ['pullRequests']);
-  assert.deepEqual(routeContracts(api.internal.sdlc).filter((c) => /credential|repository-access/i.test(c.path)).map((c) => c.key), []);
+  assert.deepEqual(Object.keys(api.internal.sdlc), ['agent']);
+  assert.deepEqual([...routeContracts(api.internal.sdlc), ...routeContracts(api.sdlc.claw)].filter((c) => /credential|repository-access/i.test(c.path)).map((c) => c.key), []);
+});
+
+test('SDLC: the Claw routes for artifacts, Wiki pages and pull requests act as the caller, not as a user in the body', () => {
+  const { listArtifacts, readArtifact, listArtifactVersions, listWikiPages, writeWikiPage, createPullRequest } = api.sdlc.claw;
+  for (const c of [listArtifacts, readArtifact, listArtifactVersions, listWikiPages, writeWikiPage, createPullRequest]) {
+    assert.equal(auth.of(c), 'session', c.key);
+    assert.deepEqual(Object.keys(c.body.shape).filter((field) => /actor|user|workspace/i.test(field)), [], c.key);
+  }
+  const other = { userId: 'u2', actorUserId: 'u2', workspaceId: 'w2' };
+  for (const [c, body] of [
+    [listArtifacts, { channelId: 'ch' }],
+    [readArtifact, { canvasId: 'c1' }],
+    [listWikiPages, { channelId: 'ch' }],
+    [writeWikiPage, { channelId: 'ch', page: { action: 'move', canvasId: 'c1', folderPath: 'a' } }],
+  ]) {
+    assert.deepEqual(c.body.parse({ ...body, ...other }), body, c.key);
+  }
+  assert.deepEqual(listArtifactVersions.body.parse({ canvasId: 'c1', ...other }), { canvasId: 'c1', limit: 10 });
+  assert.equal(listArtifactVersions.body.safeParse({ canvasId: 'c1', limit: 26 }).success, false);
+  const pr = { repoId: 'r', title: 'T', head: 'h', base: 'main' };
+  assert.deepEqual(createPullRequest.body.parse({ ...pr, ...other }), { ...pr, body: '', draft: true });
 });
 
 test('compose appFlowMessage: a sealed flow card checked, completed and built; flowErrors says why one is not valid', async () => {

@@ -55,12 +55,12 @@ vi.mock("../lib/spaces-delegation.js", () => ({
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => m.stub() } }));
 for (const path of [
   "../lib/safe-fetch.js", "../lib/run-control.js", "../lib/spaces-request-auth.js",
-  "../lib/spaces-agent-client.js", "../repositories/index.js", "../services/twinResponseFeedback.js",
+  "../lib/spaces-agent-client.js", "../repositories/index.js",
   "../lib/session-context.js", "../mcpgateway/services/execution.js", "../lib/gateway-approval.js", "../lib/agent-widget-binding.js",
   "../lib/message-queue.js", "../lib/callable-agent-resolver.js", "../surfaces/spaces/client.js", "../lib/fast-mode.js",
   "../lib/xyne-ai-continuation.js", "../lib/skill-apply.js", "../lib/artifact-app-apply.js", "../middleware/agent-acl.js",
   "../lib/agent-tools-apply.js", "../lib/conversation-fork.js", "../queue/run-recovery-worker.js", "../queue/scheduled-jobs-queue.js",
-  "../lib/spaces-bot.js", "../queue/provider-retry-worker.js", "../lib/twin-approval-delivery.js",
+  "../lib/spaces-bot.js", "../queue/provider-retry-worker.js",
 ]) {
   vi.doMock(path, () => m.stub());
 }

@@ -26,8 +26,9 @@ export function getRunExecutionQueue(): Queue<RunExecutionJobData> {
       defaultJobOptions: {
         attempts: maxAttempts(),
         backoff: { type: "exponential", delay: 15_000 },
-        removeOnComplete: { age: 86_400 },
-        removeOnFail: { age: 604_800 },
+        // The job holds the forward body (G4: markers, but still run context): gone once done, a failed one after an hour.
+        removeOnComplete: true,
+        removeOnFail: { age: 3_600 },
       },
     });
   }

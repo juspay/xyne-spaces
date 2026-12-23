@@ -7,6 +7,7 @@ import { AutomationStatus } from '../automations/types/status';
 import { toDisplayFilename } from '@/utils/filename';
 import { buildAutomationMetadata, parseAutomationMetadata } from '../automations/types/workflow-adapter';
 import {
+  UserType,
   ChannelRole,
   ChannelType,
   ChannelVisibility,
@@ -190,6 +191,7 @@ import { isAgentUser, isClawAgentAppWithin, mayBeClawAgentApp } from '@/claw/age
 import { addChannelParticipant, removeChannelParticipant } from '@/zero/utils/channelParticipantUtils';
 import { typingService } from '@/services/typingService';
 import { logger } from '@/utils/logger';
+import { redisService } from '@/services/redisService';
 import { queueScheduledCallPillSync } from '@/services/scheduledCallPillSync';
 import { callEncryptionService } from '@/services/callEncryptionService';
 import type { CallEncryptionState } from '@/database/repositories/callRepository';
@@ -1157,6 +1159,18 @@ async function createNonParticipantSystemMessages(
   } catch (error) {
     logger.error('❌ [NON-PARTICIPANT] Error creating non-participant system messages:', error);
     // Don't throw - let the message creation succeed even if system message fails
+  }
+}
+
+/**
+ * Close a removed member's open sockets on every pod: a socket is only checked when it opens.
+ * Best-effort, after commit, as bulkUpdateUserStatus does for a deactivation.
+ */
+async function disconnectRemovedUsers(userIds: string[]): Promise<void> {
+  try {
+    await redisService.broadcastUserDisconnect(userIds);
+  } catch (error) {
+    logger.error('[Mutator] Failed to broadcast socket disconnect for removed users:', error);
   }
 }
 
@@ -15207,6 +15221,7 @@ export function createMutators(
             leftAt: timestamp,
             updatedAt: timestamp,
           });
+          asyncTasks.push(() => disconnectRemovedUsers([userId]));
         }
       ),
     },
@@ -15432,6 +15447,11 @@ export function createMutators(
             memberId,
             leftAt: timestamp,
           });
+          // People only: an app or bot keeps working after the person who made it leaves.
+          const accounts = await tx.run(
+            zql.users.where('orgMemberId', memberId).where('userType', UserType.USER),
+          );
+          asyncTasks.push(() => disconnectRemovedUsers(accounts.map(account => account.id)));
         },
       ),
     },

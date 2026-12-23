@@ -48,6 +48,20 @@ const accessTypeOptions = [
   { label: 'Admin', value: AccessType.ADMIN },
 ];
 
+const UNUSED_RESOURCE_NAMES = new Set([
+  'TOOLS',
+  'MODELS',
+  'AGENT-TOOLS-MAPPINGS',
+  'CHANNELS',
+  'CANVASES',
+  'PROJECTS',
+  'DASHBOARDS',
+  'PRODUCT-INSIGHTS',
+  'HEALTH',
+  'AUTH',
+  'KNOWLEDGE-BASE',
+]);
+
 export const ResourceAccessModal = ({
   userId,
   isOpen,
@@ -115,9 +129,12 @@ export const ResourceAccessModal = ({
   // Filter resources based on search
   const filteredResources = useMemo(() => {
     if (!resources) return [];
-    if (!searchTerm.trim()) return resources;
+    const visibleResources = resources.filter(
+      (resource: Resource) => !UNUSED_RESOURCE_NAMES.has(resource.name),
+    );
+    if (!searchTerm.trim()) return visibleResources;
     const searchLower = searchTerm.toLowerCase();
-    return resources.filter(
+    return visibleResources.filter(
       (resource: Resource) =>
         resource.name.toLowerCase().includes(searchLower) ||
         (resource.description && resource.description.toLowerCase().includes(searchLower)),
@@ -267,6 +284,11 @@ export const ResourceAccessModal = ({
           toast.error('Deactivation Failed', {
             description: result.failed[0]?.error || 'Unknown error',
             duration: 5000,
+          });
+        } else if (result.userIdsWithUnrevokedCertificates?.length) {
+          toast.warning('User Deactivated, Certificate Not Revoked Yet', {
+            description: `${userName}'s device certificate may still be valid. It is normally revoked automatically within about 10 minutes.`,
+            duration: 8000,
           });
         } else {
           toast.success('User Deactivated', {

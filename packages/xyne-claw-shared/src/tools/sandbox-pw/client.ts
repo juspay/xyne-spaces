@@ -15,7 +15,8 @@
  *     │       --cdp-endpoint http://<router>:8080
  *     │       --cdp-header "X-Sandbox-ID: <id>"
  *     │       --cdp-header "X-Sandbox-Namespace: <ns>"
- *     │       --cdp-header "X-Sandbox-Port: 9223"`
+ *     │       --cdp-header "X-Sandbox-Port: 9223"
+ *     │       --cdp-header "X-Sandbox-Token: <signed for this sandbox and port>"`
  *     │   over StdioClientTransport. playwright-mcp in turn dials the
  *     │   sandbox-router-test (WS-capable fork) which forwards CDP/WS to
  *     │   chromium running inside the user's sandbox pod.
@@ -46,6 +47,8 @@ interface SandboxPwCacheEntry {
   sessionId: string;
   cdpPort: number;
   lastUsedAt: number;
+  /** When the child's signed headers stop opening new connections. */
+  headersExpireAt: number;
 }
 
 const CACHE = new Map<string, SandboxPwCacheEntry>();
@@ -53,6 +56,10 @@ const INFLIGHT = new Map<string, Promise<SandboxPwClientResult>>();
 
 const IDLE_TTL_MS = Number(process.env["SANDBOX_PW_IDLE_TTL_MS"]) > 0 ? Number(process.env["SANDBOX_PW_IDLE_TTL_MS"]) : 15 * 60_000;
 const SWEEP_INTERVAL_MS = 60_000;
+/** The child gets its headers once, at start, and may reconnect with them: they last a work day. */
+const HEADERS_LIFETIME_SECONDS = 12 * 60 * 60;
+/** A child is replaced this long before its headers expire. */
+const HEADERS_MARGIN_MS = 5 * 60_000;
 
 let sweeperStarted = false;
 function startIdleSweeperOnce(): void {
@@ -127,12 +134,12 @@ async function spawnSandboxPwClient(
   }
 
   const cached = CACHE.get(storeKey);
-  if (cached && cached.sessionId === session.id) {
+  if (cached && cached.sessionId === session.id && Date.now() < cached.headersExpireAt - HEADERS_MARGIN_MS) {
     cached.lastUsedAt = Date.now();
     return { ok: true, client: cached.client, sessionId: session.id };
   }
   if (cached) {
-    // Session changed — respawn against the new sandbox pod.
+    // Session changed, or the headers are about to expire: respawn.
     evict(storeKey);
   }
 
@@ -159,13 +166,12 @@ async function spawnSandboxPwClient(
 
   // Spawn @playwright/mcp wired to the sandbox-router. The playwright-mcp
   // bin is pre-installed globally in the xyne-claw image (see Dockerfile).
+  const headersExpireAt = Date.now() + HEADERS_LIFETIME_SECONDS * 1000;
   const args = [
     "--headless",
     "--isolated",
     "--cdp-endpoint", routerUrl,
-    "--cdp-header", `X-Sandbox-ID: ${session.id}`,
-    "--cdp-header", `X-Sandbox-Namespace: ${session.namespace}`,
-    "--cdp-header", `X-Sandbox-Port: ${cdpPort}`,
+    ...Object.entries(session.sandboxHeaders(cdpPort, HEADERS_LIFETIME_SECONDS)).flatMap(([name, value]) => ["--cdp-header", `${name}: ${value}`]),
   ];
 
   const transport = new StdioClientTransport({
@@ -201,6 +207,7 @@ async function spawnSandboxPwClient(
     sessionId: session.id,
     cdpPort,
     lastUsedAt: Date.now(),
+    headersExpireAt,
   });
   return { ok: true, client, sessionId: session.id };
 }

@@ -376,7 +376,7 @@ async function authorizePublicShare(req: Request): Promise<PublicShare | null> {
   if (!share) return null;
   if (share.kind !== "review_room") return share;
 
-  // requireUserAuth has verified the Spaces session, so x-user-id is set.
+  // requireSpacesUser has verified the Spaces session, so x-user-id is set.
   const requesterId = getRequesterId(req);
   if (!requesterId || !(await isOrgMember(requesterId, share.orgId))) {
     log.warn(`review room denied shareId=${share.id} userId=${requesterId} not an org member`);

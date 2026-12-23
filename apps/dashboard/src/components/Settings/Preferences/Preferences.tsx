@@ -36,6 +36,11 @@ import {
 } from '@xyne/shared';
 import { apiInstance } from '../../../services/clients/apiClient';
 import { format } from 'date-fns';
+import type { AssignmentAvailability } from '@xyne/shared';
+import {
+  SegmentedToggle,
+  type SegmentedToggleOption,
+} from '../../ui/SegmentedToggle/SegmentedToggle';
 
 import { Dialog } from '../../ui/Dialog/Dialog';
 import { Switch } from '../../ui/Switch';
@@ -490,65 +495,35 @@ const NotificationsSection: FC<{ state: PreferencesState }> = () => {
 };
 
 // ─── Availability ───────────────────────────────────────────────────────────
+const AVAILABILITY_OPTIONS: SegmentedToggleOption<AssignmentAvailability>[] = [
+  { value: 'ONLINE', label: 'Online' },
+  { value: 'BREAK', label: 'Break' },
+  { value: 'OFFLINE', label: 'Offline' },
+];
+
+const availabilityDescription = (state: PreferencesState): string => {
+  if (state.availability === 'BREAK' && state.unavailableUntil) {
+    return `On a break until ${format(new Date(state.unavailableUntil), 'dd/MM/yyyy hh:mm a')}. You won't get new tickets; your open tickets stay with you.`;
+  }
+  if (state.availability === 'OFFLINE') {
+    return "You won't get new tickets until you go online. Your open tickets were handed to others in groups that allow it.";
+  }
+  return 'You get new tickets as they come in.';
+};
+
 const AvailabilitySection: FC<{ state: PreferencesState }> = ({ state }) => (
   <div className='space-y-4'>
     <SectionHeader title='Availability' subtitle='Manage your ticket assignment availability' />
     {state.isActiveInAtLeastOneGroup || state.isCurrentlyUnavailable ? (
-      <div className='space-y-1'>
-        <div
-          className={cn(
-            'px-3 py-2 rounded-lg border transition-colors flex items-center justify-between gap-2',
-            state.isCurrentlyUnavailable
-              ? 'border-border bg-transparent hover:bg-muted'
-              : 'border-border bg-muted hover:bg-border cursor-pointer',
-          )}
-          onClick={() => {
-            if (!state.isCurrentlyUnavailable) state.setIsAssignmentModalOpen(true);
-          }}
-          role='button'
-          tabIndex={0}
-          onKeyDown={e => {
-            if (!state.isCurrentlyUnavailable && (e.key === 'Enter' || e.key === ' ')) {
-              e.preventDefault();
-              state.setIsAssignmentModalOpen(true);
-            }
-          }}
-          data-track-category='PREFERENCES'
-          data-track-name='OpenAssignmentModal'
-        >
-          {state.isCurrentlyUnavailable ? (
-            <div className='flex items-center gap-2 min-w-0 flex-1'>
-              <PauseCircle className='size-4 shrink-0 text-muted-foreground' />
-              <span className='text-sm font-medium text-foreground'>
-                Paused from ticket assignment
-              </span>
-            </div>
-          ) : (
-            <div className='flex items-center gap-2 text-muted-foreground'>
-              <PauseCircle className='size-4 shrink-0' />
-              <span className='text-sm'>Pause from ticket assignment</span>
-            </div>
-          )}
-          {state.isCurrentlyUnavailable && (
-            <Button
-              variant='ghost'
-              size='lg'
-              className='shrink-0 p-1 h-auto hover:bg-accent'
-              title='Resume assignment'
-              aria-label='Resume assignment'
-              onClick={state.resumeAssignment}
-              data-track-category='PREFERENCES'
-              data-track-name='ResumeAssignment'
-            >
-              <X className='size-3 text-muted-foreground' />
-            </Button>
-          )}
-        </div>
-        {state.isCurrentlyUnavailable && state.unavailableUntil && (
-          <p className='text-xs text-muted-foreground'>
-            Until {format(new Date(state.unavailableUntil), 'dd/MM/yyyy hh:mm a')}
-          </p>
-        )}
+      <div className='space-y-2'>
+        <SegmentedToggle
+          options={AVAILABILITY_OPTIONS}
+          value={state.availability}
+          onChange={next => void state.changeAssignmentAvailability(next)}
+          trackCategory='PREFERENCES'
+          trackPrefix='AssignmentAvailability'
+        />
+        <p className='text-xs text-muted-foreground'>{availabilityDescription(state)}</p>
       </div>
     ) : (
       <p className='text-sm text-muted-foreground'>You are not part of any assignment groups.</p>
@@ -2039,6 +2014,7 @@ const Preferences = ({ open, onClose, initialSection }: PreferencesProps): React
         )}
       </Dialog>
 
+      <state.AvailabilityConfirmDialog />
       {(state.isActiveInAtLeastOneGroup || state.isCurrentlyUnavailable) && (
         <UpdateAssignmentStatusModal
           isOpen={state.isAssignmentModalOpen}

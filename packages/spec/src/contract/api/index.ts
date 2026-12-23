@@ -644,7 +644,6 @@ export const auth = defineAuth(api, {
   recordingTemplate: {
     egressCallKey: 'public',
     egressStorageKey: 'public',
-    recorderEnded: 'public',
   },
   // Joining: the requester is found by the handler (pending-login or workspace JWT cookie), 401 without one.
   joinRequests: {
@@ -685,7 +684,7 @@ export const auth = defineAuth(api, {
     clawUserBinding: 'session',
   },
   internal: {
-    // Each controller's access check is the login: INTERNAL_S2S_KEY (s2sKey) or claw-auth's service assertion (clawService).
+    // Each controller's access check is the login: claw-auth's service assertion (clawService).
     sdlc: {
       agent: {
         repositoryContext: 'public',
@@ -693,21 +692,7 @@ export const auth = defineAuth(api, {
         hubSkill: 'public',
         registered: 'public',
       },
-      artifactVersions: {
-        currentList: 'public',
-        currentRead: 'public',
-        list: 'public',
-      },
-      vcs: {
-        pullRequests: 'public',
-      },
-      wiki: {
-        pagesList: 'public',
-        pagesWrite: 'public',
-      },
     },
-    // claw-auth's service assertion: the controllers' access check (clawService).
-    canvas: { read: 'public', update: 'public', content: 'public', write: 'public' },
     transitProxy: {
       verifyToken: 'app',
       // Checks the proxy header itself; infra lets only the proxies reach it.
@@ -715,9 +700,6 @@ export const auth = defineAuth(api, {
     },
     // The controllers' access checks: claw-auth's service assertion (clawService), or ENC_S2S_KEY for
     // the transit key routes.
-    postAsUser: 'public',
-    reactAsUser: 'public',
-    getOrCreateDm: 'public',
     twinReplyDraft: 'public',
     conversationAccess: 'public',
     autodraftCallback: 'public',

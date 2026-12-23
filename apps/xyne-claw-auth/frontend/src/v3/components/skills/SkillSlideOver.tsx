@@ -21,6 +21,7 @@ import {
 } from "../../../lib/api";
 import type { Skill, SkillFileMeta } from "../../../lib/api";
 import { readSkillFilesFromFileList } from "../../../lib/skillFileUtils";
+import { useOpenedTexts } from "../../../lib/transit";
 
 /* ── Helpers ─────────────────────────────────────────────────────────── */
 
@@ -63,7 +64,7 @@ interface SkillSlideOverProps {
 }
 
 export function SkillSlideOver({
-  skill,
+  skill: listed,
   userId,
   isAgentAdmin = false,
   onClose,
@@ -72,6 +73,7 @@ export function SkillSlideOver({
   onDeleteRequest,
 }: SkillSlideOverProps) {
   const { show: showSnackbar } = useSnackbar();
+  const skill = useOpenedTexts(listed);
 
   /* Meta editing */
   const [editingMeta, setEditingMeta] = useState(false);
@@ -103,7 +105,7 @@ export function SkillSlideOver({
       setEditingMeta(false);
       setEditingContent(false);
     }
-  }, [skill?.id]);
+  }, [skill?.id, skill?.content]);
 
   /* Load files whenever skill changes */
   useEffect(() => {

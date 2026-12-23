@@ -1,6 +1,6 @@
 import { isCiphertextValue } from '@xyne/shared';
 import { runComposeTemplate } from '@xyne/transform';
-import { keywordMatchesTemplate, textContainsTemplate, type ComposeInputs, type ComposeResult, type ComposeTemplate } from '@xyne/spec';
+import { canvasMarkdownEditTemplate, keywordMatchesTemplate, textContainsTemplate, type ComposeInputs, type ComposeResult, type ComposeTemplate } from '@xyne/spec';
 import { UnreadableString, openForEncryptionService } from '@xyne/spec';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
@@ -292,4 +292,15 @@ async function composeLocally(item: {
 export async function sealedFileChunks(value: UnreadableString, workspaceId: string, chunkSize: number): Promise<FileChunksResult> {
   // heldValue: the one helper here that hands a box's value to the encryption service.
   return getEncryptionProvider().sealFileChunks({ workspaceId, chunkSize, sourceValue: heldValue(value).value as string });
+}
+
+/** A keyed canvas after an edit in sealed `markdown`: its new sealed content, and the encrypted update of its live `doc`. */
+export function composeCanvasMarkdownEdit(input: { workspaceId: string; canvasId: string; markdown: UnreadableString; doc: string }) {
+  const { markdown, doc, ...canvas } = input;
+  return getEncryptionProvider().composeCanvas({
+    ...canvas,
+    template: 'canvasMarkdownEdit',
+    returnType: 'both',
+    inputs: heldInputs(canvasMarkdownEditTemplate, { markdown, doc }) as { markdown: string; doc: string },
+  });
 }

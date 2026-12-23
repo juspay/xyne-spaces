@@ -597,12 +597,16 @@ export class UserService {
       // moment of revocation, so one comparison covers both a lapsed invitation and a
       // withdrawn one. An already-accepted invitation is not a second entry: whoever used it
       // holds an account in the workspace and is resolved before this point.
+      // An invitation still waiting for org-admin approval (isOrgApproved false) is not entry yet:
+      // accepting it is refused until approved, so signing in must not get around that. NULL means
+      // the flow skipped the check (read as approved), so it is written as an OR, not `not: false`.
       const invitation = await this.prisma.invitation.findFirst({
         where: {
           workspaceId: userData.workspaceId,
           email: { equals: userData.email, mode: 'insensitive' },
           acceptedAt: null,
-          expiredAt: { gt: new Date() }
+          expiredAt: { gt: new Date() },
+          OR: [{ isOrgApproved: null }, { isOrgApproved: true }],
         }
       });
 
@@ -625,9 +629,12 @@ export class UserService {
 
       const role = invitation?.role || 'MEMBER';
 
-      // Fetch existing orgMember by email
+      // The org member must belong to this workspace's org. OrgMember.email is unique across orgs,
+      // so an email-only lookup can return a member of another org, whose org role would then apply
+      // in this workspace. A member of another org joins through accepting the invitation, which
+      // moves their membership; here they are refused below ("orgMember not found").
       let orgMember = await this.prisma.orgMember.findFirst({
-        where: { email: { equals: userData.email, mode: 'insensitive' } },
+        where: { orgId: workspace.orgId, email: { equals: userData.email, mode: 'insensitive' } },
         select: { memberId: true }
       });
 

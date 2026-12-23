@@ -25,6 +25,7 @@
  */
 import { z } from "zod";
 import { canonicalJson } from "../src/mcp/canonical-json";
+import { isTextMarker } from "../src/text-refs";
 import { b64url, CryptoKeySchema, enc, fetchData, HttpError, keySlot, randomB64url, unb64url } from "./util";
 import { aesSeal, sealingKey } from "./sealed-box";
 import { chatCommand } from "../src/task-command-names";
@@ -801,4 +802,104 @@ export async function forkSignature(conversationId: string): Promise<string> {
 /** This device's signature copying one model key to a shared row (op "share"). */
 export async function shareSignature(s: { op: "share"; from: string; fromAgent?: string | undefined; to: string }): Promise<string> {
   return deviceSignature({ op: "share", from: s.from, ...(s.fromAgent ? { fromAgent: s.fromAgent } : {}), to: s.to });
+}
+
+// ── Agent texts: prompts, skills, instructions (plane/texts.rs) ───────────────
+// Typed here, sealed to the data plane's intake key under its own HKDF info and AAD (so a text box
+// never opens as a credential box), and the box signed by this device (op "text"); claw-auth relays it.
+
+/** Where a text goes, as claw-auth's POST /texts/intake names it. */
+export type TextIntake = {
+  keyId: string;
+  publicKey: string;
+  org: string;
+  owner: { user: string; agent?: string | undefined };
+  kind: string;
+  slot: string;
+  base?: number | undefined;
+  rowId?: string | undefined;
+};
+
+/** HKDF info, and the start of the AAD, for a text box (src/plane/texts.rs). */
+const TEXT_INFO = "claw-text/v1";
+
+/** What a text box is bound to: intake key, owner, kind, slot and the version it edits (texts.rs). */
+export function textAad(intake: TextIntake): string {
+  return `${TEXT_INFO}|${intake.keyId}|${intake.org}|${intake.owner.user}|${intake.owner.agent ?? ""}|${intake.kind}|${intake.slot}|${intake.base ?? ""}`;
+}
+
+/** The box texts/put opens: `{ text }` sealed for the intake's owner, kind, slot and base. */
+export async function sealText(intake: TextIntake, text: string): Promise<{ keyId: string; epk: string; sealed: string }> {
+  const { epk, key } = await sealingKey(unb64url(intake.publicKey), TEXT_INFO);
+  const sealed = await aesSeal(key, textAad(intake), enc.encode(JSON.stringify({ text })));
+  return { keyId: intake.keyId, epk: b64url(epk), sealed: b64url(sealed) };
+}
+
+/** The row a create call makes: its first text's intake (`create: true`) names the id the create sends. */
+export type NewTextRow = { id?: string };
+
+/**
+ * A create's intake aimed at `row`. The first names its id; each later text of the same row gets
+ * a fresh id from its intake, swapped here for the first's (an id is a whole slot and owner part),
+ * so every text is sealed to the one row the create makes.
+ */
+export function aimAtRow(intake: TextIntake, row: NewTextRow): TextIntake {
+  const fresh = intake.rowId;
+  if (!fresh) throw new Error("texts/intake named no row id for a create");
+  if (!row.id) {
+    row.id = fresh;
+    return intake;
+  }
+  const to = row.id;
+  const aim = (s: string) => s.split(fresh).join(to);
+  return { ...intake, rowId: to, slot: aim(intake.slot), owner: { ...intake.owner, ...(intake.owner.agent ? { agent: aim(intake.owner.agent) } : {}) } };
+}
+
+/** Kinds whose routes keep a field that sends back the marker the row holds; other routes keep a field left out. */
+const MARKER_SENT_BACK = new Set(["subagent-prompt", "subagent-samples", "skill-file", "loop-instruction", "loop-judge"]);
+
+/**
+ * `payload` with each named text field sealed by `seal` for its kind and target, one at a time (a
+ * create's first names its row). A `⟦text⟧` marker this browser couldn't open is never sealed as
+ * the text: it goes back as it came or is left out, so the row keeps its text.
+ */
+export async function withSealedTexts<P extends object>(
+  payload: P,
+  fields: Partial<Record<keyof P, [kind: string, target: Record<string, unknown>]>>,
+  seal: (kind: string, target: Record<string, unknown>, text: string) => Promise<unknown>,
+): Promise<P> {
+  const out = { ...payload } as Record<string, unknown>;
+  for (const [field, [kind, target]] of Object.entries(fields) as Array<[string, [string, Record<string, unknown>]]>) {
+    const text = out[field];
+    if (isTextMarker(text)) {
+      if (!MARKER_SENT_BACK.has(kind)) delete out[field];
+    } else if (typeof text === "string" && text) out[field] = await seal(kind, target, text);
+  }
+  return out as unknown as P;
+}
+
+/** Saving one text (op "text"): `box` is sealText's `sealed`; the signature names its SHA-256 hex. */
+export async function textSignature(t: { kind: string; slot: string; box: string; base?: number | undefined; activate: boolean }): Promise<string> {
+  const sealed = await sha256HexBytes(unb64url(t.box));
+  return deviceSignature({ op: "text", kind: t.kind, slot: t.slot, sealed, ...(t.base !== undefined ? { base: t.base } : {}), activate: t.activate });
+}
+
+/** Opening `ids` (`t_…` or `t_…@n`, in request order) for `transitKey` (the `x-claw-transit-key` value). */
+export async function textOpenSignature(transitKey: string, ids: readonly string[]): Promise<string> {
+  return deviceSignature({ op: "text-open", transitKey, texts: await sha256Hex(ids.join("\n")) });
+}
+
+/** Making a saved or proposed version active (a rollback, an approved proposal), or rejecting a proposal. */
+export async function textActivateSignature(id: string, version: number, action: "activate" | "reject"): Promise<string> {
+  return deviceSignature({ op: "text-activate", id, version, action });
+}
+
+/** Copying text `from` (`t_…` or `t_…@n`) into the text of slot `toSlot`. */
+export async function textCopySignature(from: string, toSlot: string): Promise<string> {
+  return deviceSignature({ op: "text-copy", from, toSlot });
+}
+
+/** Approving anchored edits on version `base` of text `id`: the signature names the edits' canonical SHA-256. */
+export async function textEditSignature(id: string, base: number, edits: ReadonlyArray<{ oldText: string; newText: string }>): Promise<string> {
+  return deviceSignature({ op: "text-edit", id, base, edits: await sha256Hex(canonicalJson(edits)) });
 }

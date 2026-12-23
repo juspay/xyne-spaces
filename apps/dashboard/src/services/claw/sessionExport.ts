@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { CLAW_API_BASE } from './clawRequest';
+import { CLAW_API_BASE, openClawRunText } from './clawRequest';
 
 export type SessionExportFormat = 'claude-project' | 'claude-code' | 'markdown';
 
@@ -16,7 +16,8 @@ export const SESSION_EXPORT_OPTIONS: readonly SessionExportOption[] = [
     format: 'claude-project',
     label: 'Claude Code project',
     extension: '.zip',
-    description: 'Agent prompt, skills and this chat — open it and resume in Claude Code',
+    description:
+      'Agent prompt, skills and this chat — open it and resume in Claude Code. Its chat text stays sealed',
     resumeSteps: `unzip ~/Downloads/<file>.zip -d ~/my-agent-project
 cd ~/my-agent-project
 DIR=~/.claude/projects/$(pwd | tr -c 'A-Za-z0-9\\n' '-')
@@ -83,7 +84,16 @@ export async function downloadSessionExport(
       conversationId,
       format,
     );
-    const url = URL.createObjectURL(res.data);
+    const blob =
+      format === 'claude-project'
+        ? res.data
+        : new Blob(
+            [await openedTranscript(agentSlug, conversationId, format, await res.data.text())],
+            {
+              type: res.data.type,
+            },
+          );
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
     link.download = fileName;
@@ -96,6 +106,22 @@ export async function downloadSessionExport(
   } catch (err) {
     throw new Error(exportErrorMessage(axios.isAxiosError(err) ? err.response?.status : undefined));
   }
+}
+
+/**
+ * The transcript with its run text opened in this browser: markdown as text, jsonl one line at a
+ * time so the text can't break the JSON. The zip is saved as it comes, its run text still sealed.
+ */
+async function openedTranscript(
+  agentSlug: string,
+  conversationId: string,
+  format: SessionExportFormat,
+  text: string,
+): Promise<string> {
+  if (format === 'markdown') return openClawRunText(agentSlug, conversationId, text);
+  const lines = text.split('\n').map(l => (l.trim() ? (JSON.parse(l) as unknown) : l));
+  const opened = await openClawRunText(agentSlug, conversationId, lines);
+  return opened.map(l => (typeof l === 'string' ? l : JSON.stringify(l))).join('\n');
 }
 
 export function resumeStepsFor(format: SessionExportFormat, fileName: string): string | null {

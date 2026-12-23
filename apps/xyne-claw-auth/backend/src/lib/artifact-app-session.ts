@@ -17,6 +17,7 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
+import { actingOrg } from "../acl/principal.js";
 import { prisma } from "../db.js";
 import { gcsService } from "../services/storageService.js";
 import { getWorkspaceIdForUser } from "./spaces-db.js";
@@ -176,8 +177,11 @@ async function createSessionApp(input: {
   manifest: unknown;
   contentHash: string;
 }): Promise<SessionAppResult | null> {
+  const orgId = actingOrg();
+  if (!orgId) return null;
   const app = await prisma.artifactApp.create({
     data: {
+      orgId,
       ...(input.id ? { id: input.id } : {}),
       workspaceId: input.workspaceId,
       ownerUserId: input.userId,

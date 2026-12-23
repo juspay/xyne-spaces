@@ -11,7 +11,7 @@ const livekit = {
 const generateKey = jest.fn();
 const transformResponse = jest.fn();
 
-const callRecording = { templateUrl: '', segmentEncryption: false };
+const callRecording = { enabled: true, templateUrl: '', segmentEncryption: false };
 
 jest.mock('@/config/env', () => ({ config: { livekit, callRecording } }));
 jest.mock('@/utils/logger', () => ({
@@ -85,7 +85,12 @@ describe('callEncryptionService key ring', () => {
       callRecording.segmentEncryption = true;
       callRecording.templateUrl = '';
       expect(headless(true)).toBeUndefined();
+      // Recording off: nothing has to record it, so it is encrypted.
+      callRecording.enabled = false;
+      expect(headless(true)).toEqual({ enabled: true });
+      expect(headless(false)).toBeUndefined();
     } finally {
+      callRecording.enabled = true;
       callRecording.templateUrl = '';
       callRecording.segmentEncryption = false;
       livekit.e2eeKeySource = 'derived';

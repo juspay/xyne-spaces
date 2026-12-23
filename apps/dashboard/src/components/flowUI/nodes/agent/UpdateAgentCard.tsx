@@ -14,7 +14,7 @@ import {
   StatusChip,
 } from '../cardPrimitives';
 
-const PromptDiff: React.FC<{ before: string; after: string }> = ({ before, after }) => {
+export const PromptDiff: React.FC<{ before: string; after: string }> = ({ before, after }) => {
   const rows = useMemo(() => computeLineDiff(before, after), [before, after]);
   const stats = lineDiffStats(rows);
 

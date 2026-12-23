@@ -15,6 +15,7 @@
 import type { SubagentDefinition, Skill, SkillFile } from "@prisma/client";
 import type { AppPrismaClient } from "../db.js";
 import { SUBAGENT_DEFINITIONS, validateDecideQuestions, type DecideQuestion, type SubagentDefinition as BuiltinDef } from "xyne-claw-shared";
+import { isTextMarker } from "xyne-claw-shared/text-refs";
 
 import { createLogger } from "../logger.js";
 import { currentPrincipal, isPerson } from "../acl/principal.js";
@@ -88,7 +89,7 @@ export interface SubagentInput {
   name: string;
   description: string;
   progressLabels: unknown;
-  systemPrompt: string;
+  systemPrompt: unknown;
   paramName?: string;
   paramDescription: string;
   tools: unknown;
@@ -103,11 +104,15 @@ export interface SubagentInput {
   budget?: unknown;
 }
 
+/** A stored text's field as a browser sends it: its sealed box (validated in the browser; the route parses it), or the marker the row holds. */
+export type SealedField = { box: unknown } | string;
+
 export interface ValidatedSubagentInput {
   name: string;
   description: string;
   progressLabels: string[];
-  systemPrompt: string;
+  /** Plaintext, a sealed box or the row's marker. */
+  systemPrompt: SealedField;
   paramName: string;
   paramDescription: string;
   tools: SubagentToolsConfig;
@@ -116,10 +121,13 @@ export interface ValidatedSubagentInput {
   mcpInstanceMap: Record<string, string>;
   fast?: boolean;
   checks?: DecideQuestion[] | null;
-  samples?: SubagentSample[] | null;
+  samples?: SubagentSample[] | null | SealedField;
   model?: string | null;
   budget?: SubagentBudget | null;
 }
+
+const isSealedField = (raw: unknown): raw is SealedField =>
+  isTextMarker(raw) || (!!raw && typeof raw === "object" && !Array.isArray(raw) && "box" in raw);
 
 const BUILTIN_NAMES: ReadonlySet<string> = new Set(SUBAGENT_DEFINITIONS.map((d) => d.name));
 
@@ -163,7 +171,8 @@ function validateProgressLabels(raw: unknown): string[] {
   return out;
 }
 
-function validateSystemPrompt(raw: unknown): string {
+function validateSystemPrompt(raw: unknown): SealedField {
+  if (isSealedField(raw)) return raw;
   const s = asString(raw, "systemPrompt");
   if (s.trim().length === 0) throw new ValidationError("systemPrompt", "cannot be empty");
   return s;
@@ -301,8 +310,9 @@ function validateChecks(raw: unknown): DecideQuestion[] | null | undefined {
   return v.questions;
 }
 
-function validateSamples(raw: unknown, checkIds: Set<string> | null): SubagentSample[] | null | undefined {
+function validateSamples(raw: unknown, checkIds: Set<string> | null): SubagentSample[] | null | SealedField | undefined {
   if (raw === undefined) return undefined;
+  if (isSealedField(raw)) return raw;
   if (raw === null || (Array.isArray(raw) && raw.length === 0)) return null;
   if (!Array.isArray(raw)) throw new ValidationError("samples", "must be an array");
   if (raw.length > MAX_SAMPLES) throw new ValidationError("samples", `at most ${MAX_SAMPLES} samples`);

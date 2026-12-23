@@ -786,7 +786,11 @@ export function AISidebar({
     title: string,
   ): Promise<void> => {
     const agentSlug = rowAgentSlug(session);
-    const rollback = patchSession(session.id, { title, titleGenerated: true });
+    const rollback = patchSession(session.id, {
+      title,
+      titleGenerated: true,
+      sealedTitle: undefined,
+    });
     try {
       await updateV2Conversation(session.sessionId, { title }, agentSlug);
       invalidateV2Sessions();

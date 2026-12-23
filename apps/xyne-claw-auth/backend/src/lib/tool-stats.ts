@@ -12,6 +12,8 @@
  */
 
 import { Prisma } from "@prisma/client";
+import type { ToolFacts } from "xyne-claw-shared";
+import { REF_MARKER_RE } from "xyne-claw-shared/text-refs";
 import { fastSubagentCallRows, reviewSampleRows } from "./fast-subagent-ops.js";
 
 /** Upper bounds in ms; a final overflow bucket is implied. */
@@ -68,16 +70,9 @@ export interface RunToolSummary {
   errors: ToolErrorRow[];
 }
 
-const CLF_TOKEN_RE = /\[clf-[^#\s[\]]+#\d+\]/i;
 const CLF_CAPTURE_RE = /\[clf-([^#\s[\]]+)#\d+\]/gi;
 const DROPPED_END_RE = /^\(no result.*tool end event was not received\)$/;
-const NOT_FOUND_RE = /^tool .+ not found/i;
 const ORPHAN_MARKER = "interrupted (orphaned run)";
-
-const SAMPLE_CHARS = 400;
-/** Well past the 160-char class even after masking, so a cut never lands inside a masked token. */
-const CLASS_INPUT_CHARS = 2000;
-const CLASS_CHARS = 160;
 
 interface RawInvocation {
   toolName?: unknown;
@@ -88,6 +83,8 @@ interface RawInvocation {
   isError?: unknown;
   status?: unknown;
   durationMs?: unknown;
+  /** The runtime's facts on the plain result (xyne-claw-shared ToolFacts): the only result-derived input. */
+  facts?: Partial<ToolFacts>;
 }
 
 function bucketIndex(ms: number): number {
@@ -121,90 +118,6 @@ export function extractCitedToolCallIds(answerText: string | null | undefined): 
     if (m[1]) ids.add(m[1]);
   }
   return ids;
-}
-
-/** Stable key for identical-args detection within one run. */
-function argsKey(args: unknown): string {
-  if (args === undefined) return "";
-  try {
-    return JSON.stringify(args, (_k, v: unknown) => {
-      if (v && typeof v === "object" && !Array.isArray(v)) {
-        return Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)));
-      }
-      return v;
-    }) ?? "";
-  } catch {
-    return "";
-  }
-}
-
-/** Cut by code point so a surrogate pair is never split into invalid text. */
-function cutCodePoints(s: string, max: number): string {
-  if (s.length <= max) return s;
-  return Array.from(s).slice(0, max).join("");
-}
-
-const nonBlank = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
-
-/**
- * The text inside an error result: the first non-empty text part of an MCP
- * `{content:[{text}]}` envelope (later parts are skill injections), else
- * `{error}` / `{error:{message}}` / `{message}`, else the raw text.
- */
-function unwrapErrorText(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed.startsWith("{")) return raw;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch {
-    return raw;
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return raw;
-  const obj = parsed as Record<string, unknown>;
-  if (Array.isArray(obj["content"])) {
-    for (const part of obj["content"]) {
-      const text = part && typeof part === "object" ? (part as Record<string, unknown>)["text"] : undefined;
-      if (nonBlank(text)) return text;
-    }
-  }
-  const err = obj["error"];
-  if (nonBlank(err)) return err;
-  const errMsg = err && typeof err === "object" ? (err as Record<string, unknown>)["message"] : undefined;
-  if (nonBlank(errMsg)) return errMsg;
-  return nonBlank(obj["message"]) ? obj["message"] : raw;
-}
-
-/** Replaces a JSON body embedded in a message by its message, so upstream failures keep distinct classes. */
-const EMBEDDED_JSON_ERROR = /\{[^{}]*"(?:error|message)"\s*:\s*"((?:[^"\\]|\\.)*)"[^{}]*\}/g;
-
-/** Order matters: urls/emails before quoted literals, uuids before generic hex, ids before bare numbers. */
-const CLASS_MASKS: ReadonlyArray<[RegExp, string]> = [
-  [/https?:\/\/[^\s"'<>]+/g, "<url>"],
-  [/[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g, "<email>"],
-  // A single quote after a letter is an apostrophe ("can't"), not a literal.
-  [/"(?:[^"\\]|\\.)*"|(?<![a-z0-9])'(?:[^'\\]|\\.)*'/g, "<str>"],
-  [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g, "<uuid>"],
-  [/\b[0-9a-f]{8,}\b/g, "<id>"],
-  // cuid / nanoid style ids mix letters and digits; a word without a digit is prose.
-  [/\b(?=[a-z_-]*\d)[a-z0-9_-]{16,}\b/g, "<id>"],
-  [/\d+(?:\.\d+)?/g, "#"],
-];
-
-/** Error text to (class, sample, notFound): the class groups one failure mode across ids, numbers and literals. */
-export function normalizeError(raw: string): { errorClass: string; sample: string; notFound: boolean } {
-  // Postgres text rejects NUL.
-  const text = unwrapErrorText(typeof raw === "string" ? raw : "").replace(/\u0000/g, "");
-  const collapsed = text.replace(/\s+/g, " ").trim();
-  // Masked before cutting: a cut through a uuid would leave a fragment that splits one class into many.
-  let cls = collapsed.slice(0, CLASS_INPUT_CHARS).toLowerCase().replace(EMBEDDED_JSON_ERROR, "$1");
-  for (const [re, placeholder] of CLASS_MASKS) cls = cls.replace(re, placeholder);
-  cls = cls.replace(/\s+/g, " ").trim();
-  return {
-    errorClass: cutCodePoints(cls === "" ? "(empty error)" : cls, CLASS_CHARS),
-    sample: cutCodePoints(collapsed, SAMPLE_CHARS),
-    notFound: NOT_FOUND_RE.test(collapsed),
-  };
 }
 
 /**
@@ -249,20 +162,22 @@ export function summarizeRun(invocations: unknown, answerText: string | null | u
       continue; // excluded from every latency/size/behaviour aggregate below
     }
 
+    // Text-derived counters come from the runtime's facts only: a row without them adds none (G4).
+    const facts = inv.facts && typeof inv.facts === "object" ? inv.facts : {};
     const isError = inv.isError === true;
     if (isError) {
       stat.e += 1;
-      const norm = normalizeError(result);
-      if (norm.notFound) stat.nf += 1;
-      errors.push({ tool, pos, ...norm });
+      if (facts.notFound === true) stat.nf += 1;
+      // The sample is the result's marker: the class is the runtime's closed set, never result text.
+      if (typeof facts.errorClass === "string") errors.push({ tool, pos, errorClass: facts.errorClass, sample: result.match(REF_MARKER_RE)?.[0] ?? "", notFound: facts.notFound === true });
     }
     const positions = isError ? errorPositions : successPositions;
     positions.set(tool, [...(positions.get(tool) ?? []), pos]);
 
-    if (result === "") stat.z += 1;
-    stat.b += result.length;
+    if (facts.empty === true) stat.z += 1;
+    if (typeof facts.chars === "number") stat.b += facts.chars;
 
-    if (CLF_TOKEN_RE.test(result)) {
+    if (facts.citeable === true) {
       stat.ce += 1;
       if (typeof inv.toolCallId === "string" && citedIds.has(inv.toolCallId)) stat.ci += 1;
     }
@@ -275,11 +190,12 @@ export function summarizeRun(invocations: unknown, answerText: string | null | u
       stat.h[bucketIndex(ms)]! += 1;
     }
 
-    const key = argsKey(inv.args);
-    let seen = seenArgs.get(tool);
-    if (!seen) { seen = new Set(); seenArgs.set(tool, seen); }
-    if (seen.has(key)) stat.dup += 1;
-    else seen.add(key);
+    if (typeof facts.argsHash === "string") {
+      let seen = seenArgs.get(tool);
+      if (!seen) { seen = new Set(); seenArgs.set(tool, seen); }
+      if (seen.has(facts.argsHash)) stat.dup += 1;
+      else seen.add(facts.argsHash);
+    }
   }
 
   // An errored call is recovered when the same tool later succeeds in the same run.

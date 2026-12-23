@@ -17,6 +17,8 @@
 
 import { internalFetch } from "./safe-fetch.js";
 import { CONFIG } from "../config.js";
+import { agentOfSpacesApp, agentPrincipal } from "../acl/identity.js";
+import { runAs } from "../acl/principal.js";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { SERVICE_ASSERTION_HEADER, ServiceAuthNotConfiguredError, serviceSigningConfigured, signServiceAssertion } from "./service-assertion.js";
@@ -70,7 +72,7 @@ export function mintServiceAssertion(method: string, path: string): string {
 }
 
 /** A signed claw-auth → Spaces service call (throws SpacesAgentError on non-2xx). */
-export async function serviceCall<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+export async function serviceCall<T>(method: "GET" | "POST", path: string, body?: unknown, timeoutMs = SERVICE_TIMEOUT_MS): Promise<T> {
   const url = `${CONFIG.spacesInternalUrl.replace(/\/+$/, "")}${path}`;
   const res = await internalFetch(url, {
     method,
@@ -80,7 +82,7 @@ export async function serviceCall<T>(method: "GET" | "POST", path: string, body?
     },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     redirect: "manual",
-    signal: AbortSignal.timeout(SERVICE_TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const json = (await res.json().catch(() => ({}))) as { error?: string } & T;
   if (!res.ok) throw new SpacesAgentError(json.error ?? `Spaces ${method} ${path} failed (${res.status})`, res.status);
@@ -148,9 +150,13 @@ export async function recordAgentInstall(clawAgentId: string, install: SpacesAge
   tokenCache.delete(`${install.appId}|${install.workspaceId}`);
 }
 
-/** Spaces says the install is gone (removed or disabled there): stop acting in that workspace. */
+/** Spaces says the install is gone (removed or disabled there): stop acting in that workspace. Done as the agent, whoever asked for the token. */
 async function forgetAgentInstall(install: SpacesAgentInstall): Promise<void> {
-  await prisma.agentSpacesInstall.deleteMany({ where: { appId: install.appId, workspaceId: install.workspaceId } });
+  const agent = await agentOfSpacesApp(install.appId);
+  if (agent) {
+    await runAs(agentPrincipal(agent.orgId, agent.slug), () =>
+      prisma.agentSpacesInstall.deleteMany({ where: { appId: install.appId, workspaceId: install.workspaceId } }));
+  }
   tokenCache.delete(`${install.appId}|${install.workspaceId}`);
 }
 

@@ -957,7 +957,7 @@ export class XyneAIControllerV2 {
       }
 
       return await approveClawAction(
-        { headers: input.headers, userId },
+        { headers: input.headers, userId, workspaceId: input.user!.workspaceId },
         {
           sessionId,
           actionId,
@@ -992,9 +992,9 @@ export class XyneAIControllerV2 {
       throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
 
-    // allAgents=1: every agent's chats in pages of 50 (agentSlug filters, q
-    // searches titles, cursor continues). Without it: one agent's whole list
-    // (ask-ai by default) — the shape older dashboard builds ask for.
+    // allAgents=1: every agent's chats in pages of 50 (agentSlug filters, cursor
+    // continues). Without it: one agent's whole list (ask-ai by default) — the
+    // shape older dashboard builds ask for. Titles are sealed: the browser searches them.
     const query = input.query as Record<string, unknown>;
     const param = (name: string): string | undefined =>
       typeof query[name] === 'string' && query[name] ? (query[name] as string) : undefined;
@@ -1006,7 +1006,6 @@ export class XyneAIControllerV2 {
         allAgents
           ? {
               agentSlug: param('agentSlug'),
-              q: param('q'),
               limit: param('limit'),
               cursor: param('cursor'),
               // `none` lists unfiled chats; any other value is a project id.

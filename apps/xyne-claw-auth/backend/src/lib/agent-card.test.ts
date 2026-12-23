@@ -256,11 +256,12 @@ describe("identity builders", () => {
     unknown: [],
   };
 
-  it("produce the SAME shape from a draft spec and from a persisted row", () => {
+  it("produce the SAME shape from a draft spec and from a persisted row, but for the prompt", () => {
     // The reuse invariant: the card a user approves and the card that later
     // describes the created agent must be built from one shape, or the two
-    // surfaces drift apart field by field.
-    const fromDraft = identityFromDraftSpec(
+    // surfaces drift apart field by field. A row's prompt is a stored text,
+    // which a profile card (posted with no run) leaves out.
+    const { systemPrompt: _prompt, ...fromDraft } = identityFromDraftSpec(
       {
         name: "Ticket Triage",
         slug: "ticket-triage",
@@ -276,7 +277,6 @@ describe("identity builders", () => {
         name: "Ticket Triage",
         slug: "ticket-triage",
         description: "Triages tickets",
-        systemPrompt: "You are a triage agent.",
         modelId: "claude-sonnet-5",
       },
       resolved,
@@ -289,7 +289,7 @@ describe("identity builders", () => {
     // key/value rows under the description showed the same two facts twice.
     // `details` stays available for rows that have nowhere else to go.
     const identity = identityFromAgentRow(
-      { name: "A", slug: "a", systemPrompt: "p", modelId: "claude-sonnet-5" },
+      { name: "A", slug: "a", modelId: "claude-sonnet-5" },
       resolved,
     );
     expect(identity.details).toBeUndefined();

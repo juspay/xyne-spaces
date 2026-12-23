@@ -39,7 +39,7 @@ import {
   type LocalFolderContextItem,
 } from "../lib/local-folder-context.js";
 import { gcsService } from "../services/storageService.js";
-import { maybeGenerateConversationTitle } from "../services/chatTitleClient.js";
+import { maybeGenerateConversationTitle, sealedTurnNamesChat } from "../services/chatTitleClient.js";
 import { appendCitations, hydrateInvocationIcons } from "../lib/citations.js";
 import { resolveAgentProviderConfigs, agentDefaultSpeed, parseFastModeProfile } from "../lib/agent-provider-config.js";
 import { personalProviderDispatch, resolveProvidersForDispatch } from "../lib/provider-resolution.js";
@@ -540,16 +540,16 @@ export async function persistRunStreamResult(args: {
     }
   }
 
-  if (args.status === "completed") {
-    void maybeGenerateConversationTitle({
-      conversationId: args.conversationId,
-      agentSlug: args.agentSlug,
-      userId: args.userId,
-      orgId: args.orgId,
-      assistantReply: args.content,
-      ...(args.generateTitle !== undefined ? { generateTitle: args.generateTitle } : {}),
-    }).catch((err) => log.warn("[run-stream] chat title generation failed:", errMsg(err)));
-  }
+  void maybeGenerateConversationTitle({
+    conversationId: args.conversationId,
+    agentSlug: args.agentSlug,
+    userId: args.userId,
+    orgId: args.orgId,
+    assistantReply: args.content,
+    unfinished: args.status !== "completed",
+    ...(args.sessionId ? { sessionId: args.sessionId } : {}),
+    ...(args.generateTitle !== undefined ? { generateTitle: args.generateTitle } : {}),
+  }).catch((err) => log.warn("[run-stream] chat title generation failed:", errMsg(err)));
 
   return { messageId: assistantMsg.id, persistedAttachments };
 }
@@ -1628,10 +1628,11 @@ publicRouter.post(
     const browser: BrowserRun = sealedTask
       ? { ...requestBrowser, signed: { sealedTask, ...(command ? { command } : {}) } }
       : requestBrowser.deviceSignature ? { ...requestBrowser, signed: { task } } : requestBrowser;
-    // A sealed turn's rows get the marker.
+    // A sealed turn's rows get the marker, and its text names a chat that has no title.
     const sealedRun = sealedTask
       ? {
           onTaskSealed: (marker: string) => recordSealedTask({ sessionId: runSessionId, userId, userMessageId: createdUserMessageId, regeneratedMessageId: resolvedParentUserMessageId ?? undefined }, marker),
+          makeTitle: generateTitle !== false && (await sealedTurnNamesChat({ conversationId: convId, agentSlug: slug, userIds: [userId, ...getRequesterAliases(req)], command })),
         }
       : {};
     const runRequestBody: Record<string, unknown> = {
@@ -2476,13 +2477,12 @@ async function deliverRunStreamCallback(sessionId: string, streamId: string, met
     // attachments all point at the same row.
     // The turn's ordered parts (or, without them, its whole reasoning) — the
     // same value is stored and sent on `done`.
-    const turn = await finalTurnFields({
+    const turn = finalTurnFields({
       status,
       modelAnswer: rawResult,
       storedAnswer: content,
       callbackParts: body["parts"],
       callbackReasoning: body["reasoning"],
-      assistantMessageId,
     });
 
     if (meta?.conversationId && meta.userId) {
@@ -2825,11 +2825,9 @@ internalRouter.post(
       conversationMessageCount,
       agentContextProvided,
       agentContextName,
-      agentContextDescription,
       generationSource,
       generationModel,
       failureCode,
-      failureMessage,
       httpStatus,
     } = parsed.data;
     const invocations = buildLateFollowUpInvocations({
@@ -2843,11 +2841,9 @@ internalRouter.post(
       ...(conversationMessageCount !== undefined ? { conversationMessageCount } : {}),
       ...(agentContextProvided !== undefined ? { agentContextProvided } : {}),
       ...(agentContextName !== undefined ? { agentContextName } : {}),
-      ...(agentContextDescription !== undefined ? { agentContextDescription } : {}),
       ...(generationSource !== undefined ? { generationSource } : {}),
       ...(generationModel !== undefined ? { generationModel } : {}),
       ...(failureCode !== undefined ? { failureCode } : {}),
-      ...(failureMessage !== undefined ? { failureMessage } : {}),
       ...(httpStatus !== undefined ? { httpStatus } : {}),
     });
 
@@ -2886,7 +2882,7 @@ interface RunViaSseOpts {
   resolveSpacesAuth: RunFor["resolveSpacesAuth"];
   browser: BrowserRun;
   /** A sealed turn's marker write (run-control.ts RunFor). */
-  sealedRun: Pick<RunFor, "onTaskSealed">;
+  sealedRun: Pick<RunFor, "onTaskSealed" | "makeTitle">;
   res: Response;
   upstreamSignal?: AbortSignal;
   /** Pre-created placeholder assistant row id — the live coalescer debounce-
@@ -2953,7 +2949,7 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
         // reads (same convId + slug as this run — no separate viewer bus needed).
         if (CONFIG.liveToolCallsEnabled && !internalFollowUp) {
           // The call's place in the turn's timeline, then the call itself.
-          pushToolPart(sessionId, convId, slug, assistantMessageId, toolInvocation as Record<string, unknown>, userId);
+          pushToolPart(sessionId, convId, slug, toolInvocation as Record<string, unknown>, userId);
           publishLiveEvent(convId, { type: "invocation", conversationId: convId, agentSlug: slug, userId, toolInvocation, ts: Date.now() });
         }
       },
@@ -2961,12 +2957,12 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
         if (!delta) return;
         stream.sendEvent("reasoning", { delta, ...(partId ? { partId } : {}) });
         // Coalesce reasoning → live bus + partial persist (viewers stream it).
-        if (CONFIG.liveToolCallsEnabled && sid) pushDelta(sid, convId, slug, assistantMessageId, undefined, delta, userId, partId);
+        if (CONFIG.liveToolCallsEnabled && sid) pushDelta(sid, convId, slug, undefined, delta, userId, partId);
       },
       onTextDelta: (sid, delta, partId) => {
         if (!delta) return;
         stream.sendEvent("delta", { content: delta, ...(partId ? { partId } : {}) });
-        if (CONFIG.liveToolCallsEnabled && sid) pushDelta(sid, convId, slug, assistantMessageId, delta, undefined, userId, partId);
+        if (CONFIG.liveToolCallsEnabled && sid) pushDelta(sid, convId, slug, delta, undefined, userId, partId);
       },
       onAttachment: (_sid, attachment) => {
         stream.sendEvent("attachment", attachment);

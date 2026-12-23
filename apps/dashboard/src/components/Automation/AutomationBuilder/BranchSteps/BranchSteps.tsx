@@ -1,6 +1,7 @@
 import { cn } from '../../../../utils/classNames';
 import { CONDITIONAL_STEP_TYPE, SWITCH_STEP_TYPE, makeStepId } from '../../Automation.types';
 import {
+  buildOutputSchemaFromAskJevConfig,
   buildOutputSchemaFromRunAgentConfig,
   buildOutputSchemaFromWebhookConfig,
 } from '../AutomationBuilder.utils';
@@ -98,7 +99,9 @@ function buildBranchVariableSources(
         ? buildOutputSchemaFromRunAgentConfig(s.config)
         : s.type === 'TRIGGER_WEBHOOK'
           ? buildOutputSchemaFromWebhookConfig(s.config)
-          : schema.outputSchema;
+          : s.type === 'ASK_JEV'
+            ? buildOutputSchemaFromAskJevConfig(s.config)
+            : schema.outputSchema;
     sources.push({
       sourceKey: s.id,
       role: 'output',

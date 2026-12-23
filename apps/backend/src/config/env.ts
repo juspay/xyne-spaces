@@ -295,7 +295,6 @@ const envSchema = Joi.object({
   // "<version>:<base64 uncompressed P-256 point>", comma separated.
   CALL_RECORDING_PROXY_SERVER_KEYS: Joi.string().allow('').default(''),
   CALL_RECORDING_RETENTION_DAYS: Joi.number().integer().min(0).default(0).max(365),
-  CALL_RECORDING_ENGINE: Joi.string().valid('egress', 'recorder').default('egress'),
   SCREEN_RECORDING_RETENTION_DAYS: Joi.number().integer().min(0).default(30),
   FCM_PROJECT_ID: Joi.string().allow('').default(''),
   FCM_SERVICE_ACCOUNT_BASE64: Joi.string().allow('').default(''),
@@ -307,7 +306,11 @@ const envSchema = Joi.object({
   APNS_P8_BASE64: Joi.string().allow('').default(''),
   // Y-Sweet Configuration
   Y_SWEET_URL: Joi.string().default('http://localhost:8080'),
-  Y_SWEET_SERVER_TOKEN: Joi.string().allow('').default(''),
+  // The backend's own P-256 private key (PKCS#8 PEM) for its calls to y-sweet, used for nothing else.
+  Y_SWEET_BACKEND_PRIVATE_KEY: Joi.string().allow('').default(''),
+  Y_SWEET_BACKEND_KEY_ID: Joi.string().allow('').default('spaces-ysweet-1'),
+  // y-sweet's public keys for its signed calls: JSON {"<kid>":"<SPKI PEM>"} (not secret).
+  Y_SWEET_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),
   // y-sweet's object prefix in GCS_CANVAS_BUCKET_NAME (its STORAGE_PREFIX, or the path of its
   // gs:// store); docs are at <prefix>/<docId>/data.ysweet.
   Y_SWEET_STORAGE_PREFIX: Joi.string().allow('').default(''),
@@ -622,9 +625,13 @@ const envSchema = Joi.object({
   // The shared key of the non-Claw internal routes (validateS2SKey); Claw services sign instead.
   INTERNAL_S2S_KEY: Joi.string().allow('').default(''),
   CLAW_DELEGATION_KEY_ID: Joi.string().allow('').default('spaces-1'),
+  // Spaces' other public keys during a rotation (docs/setup/service-keys.md): JSON {"<kid>":"<SPKI PEM>"}.
+  CLAW_DELEGATION_PUBLIC_KEYS: Joi.string().allow('').default(''),
   // claw-auth's public keys for its service assertions: JSON {"<kid>":"<SPKI PEM>"} (not secret).
   CLAW_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),
   CLAW_RUNTIME_PUBLIC_KEYS: Joi.string().allow('').default(''),
+  // The /api/claw-agents/service routes answer only with a bot note (claw/botNote.ts).
+  CLAW_BOT_NOTES_REQUIRED: Joi.boolean().default(false),
   XYNE_CLAW_AUTH_URL: Joi.string().uri().default('http://localhost:3003'),
   XYNE_CLAW_WEBHOOK_URL: Joi.string().uri().default('http://localhost:3003/claw/api/v1/webhook'),
   XYNE_CLAW_AUTH_CALLBACK_URL_AUTOMATION: Joi.string()
@@ -671,13 +678,14 @@ const envSchema = Joi.object({
   TRANSIT_PROXY_EGRESS_TIMEOUT_MS: Joi.number().integer().min(1).default(15000),
   // Claw calling as a user (/internal/claw/user/...). CLAW_USER_JWT_SECRET signs the token the backend
   // mints for an agent run (empty: none is minted); the backend verifies it with the same secret in
-  // clawUserTokenClaims once the encryption service opens a call's envelope. Its expiry,
-  // CLAW_USER_JWT_TTL_SECONDS (15 minutes by default), is not enforced yet (no refresh). Each call's
+  // clawUserTokenClaims once the encryption service opens a call's envelope. It expires after
+  // CLAW_USER_JWT_TTL_SECONDS and isn't refreshed: keep that above the 6 hours claw-auth uses a run's
+  // token for (its CLAW_USER_TOKEN_TTL_SECONDS); the default adds 30 minutes for the run to start. Each call's
   // envelope (encrypted to Claw's latest pinned key in the encryption service's
   // PROXY_CLAW_CLIENT_KEYS) carries when it was made, and is refused once older
   // than CLAW_USER_REQUEST_MAX_AGE_SECONDS: Claw and the backend run in one cluster on synced clocks.
   CLAW_USER_JWT_SECRET: Joi.string().allow('').default(''),
-  CLAW_USER_JWT_TTL_SECONDS: Joi.number().integer().min(60).default(900),
+  CLAW_USER_JWT_TTL_SECONDS: Joi.number().integer().min(60).default(6.5 * 60 * 60),
   CLAW_USER_REQUEST_MAX_AGE_SECONDS: Joi.number().integer().min(1).default(60),
   // Shared s2s secret sent as X-Internal-Service-Secret to internal services.
   INTERNAL_SERVICE_SECRET: Joi.string().allow('').default(''),
@@ -1273,7 +1281,6 @@ export const config = {
     segmentEncryption: envVars.CALL_RECORDING_SEGMENT_ENCRYPTION as boolean,
     stitchClientKey: envVars.CALL_RECORDING_STITCH_CLIENT_KEY as string,
     proxyServerKeys: envVars.CALL_RECORDING_PROXY_SERVER_KEYS as string,
-    engine: envVars.CALL_RECORDING_ENGINE as 'egress' | 'recorder',
   },
   screenRecording: {
     retentionDays: envVars.SCREEN_RECORDING_RETENTION_DAYS,
@@ -1292,7 +1299,9 @@ export const config = {
   },
   ysweet: {
     url: envVars.Y_SWEET_URL,
-    serverToken: envVars.Y_SWEET_SERVER_TOKEN,
+    backendPrivateKey: envVars.Y_SWEET_BACKEND_PRIVATE_KEY as string,
+    backendKeyId: envVars.Y_SWEET_BACKEND_KEY_ID as string,
+    servicePublicKeys: envVars.Y_SWEET_SERVICE_PUBLIC_KEYS as string,
     storagePrefix: envVars.Y_SWEET_STORAGE_PREFIX,
     contentEncryption: envVars.CANVAS_CONTENT_ENCRYPTION_ENABLED,
   },
@@ -1567,8 +1576,10 @@ export const config = {
     url: envVars.XYNE_CLAW_URL as string,
     delegationPrivateKey: envVars.CLAW_DELEGATION_PRIVATE_KEY as string,
     delegationKeyId: envVars.CLAW_DELEGATION_KEY_ID as string,
+    delegationPublicKeys: envVars.CLAW_DELEGATION_PUBLIC_KEYS as string,
     servicePublicKeys: envVars.CLAW_SERVICE_PUBLIC_KEYS as string,
     runtimePublicKeys: envVars.CLAW_RUNTIME_PUBLIC_KEYS as string,
+    botNotesRequired: envVars.CLAW_BOT_NOTES_REQUIRED as boolean,
     authUrl: envVars.XYNE_CLAW_AUTH_URL as string,
     webhookUrl: envVars.XYNE_CLAW_WEBHOOK_URL as string,
     clawAuthCallbackUrlAutomation: envVars.XYNE_CLAW_AUTH_CALLBACK_URL_AUTOMATION as string,

@@ -3,11 +3,14 @@
  * and xyne-claw (for execution).
  */
 
+import type { SandboxCallSigner } from "@xyne/kata-sdk";
 import type { Citation } from "../types/citation.js";
 import type { UiWidget, UserQuestion } from "../types/ui-widget.js";
 import type { WebEgressJudge } from "./web-egress-guard.js";
 
 export type { UiWidget, UserQuestion, UserQuestionType } from "../types/ui-widget.js";
+
+export type { SandboxCallSigner } from "@xyne/kata-sdk";
 
 export interface ToolInputSchema {
   type: "object";
@@ -71,6 +74,8 @@ export interface ToolExecutionContext {
    * service assertion, plus the run's session token). Tools never see a key.
    */
   serviceAuth?: (method: string, url: string) => Record<string, string>;
+  /** Signs a call to one sandbox through the sandbox router. Tools never see a key. */
+  signSandboxCall?: SandboxCallSigner;
   /**
    * Per-run HMAC bearer token for authenticating with claw-auth's
    * /sessions/:sessionId/mcp/* endpoints. Minted by claw-auth at /run
@@ -91,6 +96,15 @@ export interface ToolExecutionContext {
   abortRun?: () => void;
   /** The runtime's Jev for web egress checks (xor-decide.ts judgeWebEgress); absent means patterns only. */
   judgeWebEgress?: WebEgressJudge;
+  /**
+   * A proposed version of stored skill text `skill` (`t_…`), made at the data plane from the
+   * model's change; set by the runtime inside a data-plane run (update-skill).
+   */
+  proposeSkillText?: (
+    skill: string,
+    change: { edits: Array<{ oldText: string; newText: string }> } | { content: string },
+    summary?: string,
+  ) => Promise<{ versionMarker: string; base: number; diff: { added: number; removed: number } }>;
 }
 
 export interface ToolDefinition {

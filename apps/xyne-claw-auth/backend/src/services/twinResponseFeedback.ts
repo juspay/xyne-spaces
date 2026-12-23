@@ -1,7 +1,7 @@
 /**
  * Digital Twin response feedback — the DEFERRED learning loop.
  *
- * When the Twin proposes a response (the approve/decline DM), we record a
+ * When the Twin proposes a response (a reply draft), we record a
  * `pending` TwinResponseFeedback row. On approve/decline we update it; if the
  * user never acts, the daily job reconciles it to `ignored`. The daily job then
  * distils the DECIDED-but-unlearned rows into the twin's memory (via the same
@@ -34,7 +34,7 @@ type TwinApprovalDecision = "accepted" | "accepted_edited" | "declined";
 const clip = (value: unknown, max: number): string | null => (typeof value === "string" ? value.slice(0, max) : null);
 
 /**
- * Write the `pending` row when the approval DM is sent. Create-only: a retry
+ * Write the `pending` row when the reply draft is created. Create-only: a retry
  * (same sourceMessageId) must not clobber a row the user already decided.
  * Skipped when we have no stable sourceMessageId — without it we can't reconcile
  * an "ignored" outcome later, so a pending row would be un-resolvable.
@@ -79,9 +79,8 @@ export async function recordTwinApprovalPending(row: {
 }
 
 /**
- * Record the user's accept/decline of a proposed response, from the flow.data of
- * the approval card. Updates the pending row (upsert as a backstop if the pending
- * write was missed). Fire-and-forget from the flow-action handler.
+ * Record the user's accept/decline of a reply draft. Updates the pending row (upsert as a backstop if the pending
+ * write was missed). Fire-and-forget from the twin-draft route.
  */
 export async function recordTwinApprovalOutcome(
   data: Record<string, unknown>,
@@ -106,7 +105,7 @@ export async function recordTwinApprovalOutcome(
     ...decided,
   };
   try {
-    // As the twin's owner: the card's clicker, or the signed callback, must be acting for them.
+    // As the twin's owner: the signed callback must be acting for them.
     await asPerson(userId, undefined, async () => {
       if (sourceMessageId) {
         await prisma.twinResponseFeedback.upsert({
@@ -174,7 +173,7 @@ export function renderTwinFeedbackRecord(
       // Never say "IGNORED" here. That token is the curator's documented cue to
       // mine a genuine non-response into a triage pattern, and this row is not
       // that: it is auto-assigned after a 12h grace, so it mostly means the user
-      // did not open the approval DM in time. It is the highest-volume outcome,
+      // did not open the draft in time. It is the highest-volume outcome,
       // which made it the biggest single source of trigger suppression.
       body = `The Digital Twin drafted this reply${reactNote} on the user's behalf:\n"${draft}"\nThe user did not act on the approval prompt within the grace window, so it expired undecided. This is a WEAK signal about the draft and NOT a decision by the user: an unopened approval says nothing about whether they wanted to reply. Prefer emitting nothing from this record. Never read it as the user staying silent on this sender, channel or topic, and never emit a respond-vs-ignore (triage) pattern from it.`;
       break;

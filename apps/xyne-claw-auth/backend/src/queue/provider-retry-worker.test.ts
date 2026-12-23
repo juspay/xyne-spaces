@@ -6,9 +6,18 @@ const mocks = vi.hoisted(() => ({
   order: [] as string[],
   startRetry: vi.fn(),
   failIfRunning: vi.fn(async () => 1),
+  process: undefined as undefined | ((job: { data: unknown }) => Promise<void>),
+  findBySlug: vi.fn(),
+  getAgentBotAuth: vi.fn(),
 }));
 
-vi.mock("bullmq", () => ({ Queue: class {}, Worker: class {} }));
+vi.mock("bullmq", () => ({
+  Queue: class {},
+  Worker: class {
+    constructor(_name: string, process: (job: { data: unknown }) => Promise<void>) { mocks.process = process; }
+    on() { return this; }
+  },
+}));
 vi.mock("../redis.js", () => ({
   redisService: {
     getConnection: () => ({
@@ -22,10 +31,10 @@ vi.mock("../redis.js", () => ({
   },
 }));
 vi.mock("../config.js", () => ({ CONFIG: { internalUrl: "http://claw-auth", xyneClawUrl: "http://claw" } }));
-vi.mock("../repositories/index.js", () => ({ agentRepository: {}, agentRunRepository: { startRetry: mocks.startRetry, failIfRunning: mocks.failIfRunning } }));
+vi.mock("../repositories/index.js", () => ({ agentRepository: { findBySlug: mocks.findBySlug }, agentRunRepository: { startRetry: mocks.startRetry, failIfRunning: mocks.failIfRunning } }));
 vi.mock("xyne-claw-shared", () => ({ buildCapacityRetryFlow: vi.fn() }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
-vi.mock("../lib/spaces-bot.js", () => ({ getAgentBotAuth: vi.fn(), spacesBotUrl: vi.fn() }));
+vi.mock("../lib/spaces-bot.js", () => ({ getAgentBotAuth: mocks.getAgentBotAuth, spacesBotUrl: vi.fn() }));
 vi.mock("../lib/run-control.js", () => ({ runFor: mocks.runFor }));
 vi.mock("../lib/service-assertion.js", () => ({ serviceAuthHeaders: () => ({}) }));
 vi.mock("../acl/identity.js", () => ({
@@ -34,7 +43,7 @@ vi.mock("../acl/identity.js", () => ({
     ({ kind: "run", userId: "agent", ids: ["agent"], orgId, sessionId, agentSlug, workspaceId }),
 }));
 
-import { cancelRetryByToken, rerun, retryNowByToken } from "./provider-retry-worker.js";
+import { cancelRetryByToken, initProviderRetryWorker, rerun, retryNowByToken } from "./provider-retry-worker.js";
 import { currentPrincipal } from "../acl/principal.js";
 
 const redispatch = { userId: "claw-user-1", task: "hi", agentSlug: "a", orgId: "o", conversationId: "c-1", channelId: "ch" };
@@ -170,5 +179,17 @@ describe("a retry token is its run's person's only", () => {
     stored();
     expect(await cancelRetryByToken("tok", ["claw-user-1"])).toBe(true);
     expect(mocks.store.has("capacity-retry-cancel:tok")).toBe(true);
+  });
+});
+
+describe("the retry card", () => {
+  it("is updated as the person whose run it is", async () => {
+    const seen: unknown[] = [];
+    mocks.findBySlug.mockImplementation(async () => { seen.push(currentPrincipal()); return { id: "agent-1" }; });
+    mocks.getAgentBotAuth.mockImplementation(async () => { seen.push(currentPrincipal()); return null; });
+    initProviderRetryWorker();
+    await mocks.process!({ data: { retryToken: "tok-card", provider: "spaces", automation: false, attempt: 1, startedAt: 0, card: { messageId: "m1" }, redispatch: { ...redispatch, workspaceId: "ws-1" } } });
+    expect(mocks.getAgentBotAuth).toHaveBeenCalledWith("agent-1", "ws-1");
+    expect(seen).toEqual([expect.objectContaining({ userId: "claw-user-1" }), expect.objectContaining({ userId: "claw-user-1" })]);
   });
 });

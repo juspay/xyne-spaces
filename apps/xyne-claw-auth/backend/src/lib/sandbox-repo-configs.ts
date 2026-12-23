@@ -154,7 +154,7 @@ export async function templateDiskRecord(orgId: string | null, exceptKey?: strin
   return templateDiskRecordFromRows(orgId, await orgRows(orgId), DEFAULT_REPO_CONFIGS, exceptKey);
 }
 
-/** The rows of `orgId`; none without an org (a row with no org is never read). */
+/** The rows of `orgId`; none without an org. */
 function ofOrg<T extends StoredRepoConfigRow>(orgId: string | null, rows: readonly T[]): T[] {
   return orgId ? rows.filter((row) => row.orgId === orgId) : [];
 }

@@ -27,6 +27,7 @@ import { spacesRouter } from "../routes/spaces.js";
 import { toolsRouter } from "../routes/tools.js";
 import { researchAgentRouter } from "../routes/research-agent.js";
 import { skillsInternalRouter, skillsRouter } from "../routes/skills.js";
+import { textsRouter } from "../routes/texts.js";
 // gateway: off until its JWT key and service URLs move behind the data plane.
 // import { gatewayRegistryUiRouter } from "../routes/gateway-registry-ui.js";
 import { knowledgeBaseRouter } from "../routes/knowledge-base.js";
@@ -49,7 +50,7 @@ import { organizationsRouter } from "../routes/organizations.js";
 import { adminBackfillDesignSystemsRouter } from "../routes/admin-backfill-design-systems.js";
 import { dashboardRouter } from "../routes/dashboard.js";
 // TODO(claw-enc): move to the claw encryption service
-import { canvasSdkRouter, deskCanvasCallbackRouter, spacesToolsRelayRouter } from "../routes/canvas-internal.js";
+import { deskCanvasCallbackRouter, spacesToolsRelayRouter } from "../routes/canvas-internal.js";
 // Disabled: WhatsApp is off (see the mount below).
 // import { messagingRouter } from "../surfaces/messaging/routes/index.js";
 import { agentChatRouter, agentChatInternalRouter } from "../routes/agent-chat.js";
@@ -93,7 +94,7 @@ import { searchEvalsRouter } from "../routes/search-evals/index.js";
 import { slackRouter } from "../surfaces/slack/routes/index.js";
 // gateway: off until its JWT key and service URLs move behind the data plane.
 // import { mcpGatewayRouter } from "../mcpgateway/index.js";
-import { requireAgentRun, requireAuth, requireUserAuth } from "../middleware/require-auth.js";
+import { requireAgentRun, requireAuth, requireSpacesUser, requireUserAuth } from "../middleware/require-auth.js";
 import { requireOrgAdmin, requireSearchEvalAccess } from "../middleware/agent-acl.js";
 import { apiLimiter, oauthLimiter, sampleClientIp, isUnlimitedSpacesCall } from "../middleware/rate-limiters.js";
 import { requireAnyService, requireRuntime, requireSpacesService } from "../lib/service-assertion.js";
@@ -146,7 +147,7 @@ function mountCoreApi(app: Express): void {
   // token hash and serves HTML under a CSP sandbox.
   // The link alone is not enough: the viewer must be signed in to Spaces, and
   // `review_room` shares additionally require org membership in-router.
-  app.use(`${BASE}/public/design-shares`, requireUserAuth, publicDesignSharesRouter);
+  app.use(`${BASE}/public/design-shares`, requireSpacesUser, publicDesignSharesRouter);
 
   // MCP connector CRUD. requireUserAuth verifies a real Spaces session cookie and
   // sets x-user-id from it — so a client-supplied x-user-id header is ignored and
@@ -176,6 +177,7 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/spaces`, requireAuth, spacesRouter);
   app.use(`${BASE}/tools`, requireAuth, toolsRouter);
   app.use(`${BASE}/skills`, requireAuth, skillsRouter);
+  app.use(`${BASE}/texts`, requireAuth, textsRouter); // stored texts: intake, open, versions (routes/texts.ts)
   // Session-authed UI surface over the MCP Gateway registry (the gateway's own
   // registration key stays server-side; see routes/gateway-registry-ui.ts). Distinct
   // from the `${BASE}/gateway` router below, which external services call.
@@ -249,7 +251,6 @@ function mountCoreApi(app: Express): void {
   // desk result from xyne-claw; SDK markdown routes for keyed canvases.
   app.use(`${BASE}/internal/spaces-tools`, spacesToolsRelayRouter);
   app.use(`${BASE}/internal/desk-canvas`, requireRuntime, deskCanvasCallbackRouter);
-  app.use(`${BASE}/canvases`, requireUserAuth, canvasSdkRouter);
 }
 
 function mountOAuthProviders(app: Express): void {

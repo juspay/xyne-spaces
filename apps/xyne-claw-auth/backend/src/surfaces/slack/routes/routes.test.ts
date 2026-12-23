@@ -244,6 +244,7 @@ vi.mock("../../../db.js", () => ({
       upsert: mocks.installUpsert,
     },
     user: {
+      findUnique: vi.fn(async () => ({ orgId: "org-1" })),
       findFirst: vi.fn(async (args: Record<string, unknown>) => {
         mocks.userFindFirstArgs = args;
         return mocks.userByEmail;

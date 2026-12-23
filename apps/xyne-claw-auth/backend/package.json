@@ -19,8 +19,6 @@
     "db:studio": "prisma studio"
   },
   "dependencies": {
-    "@blocknote/core": "0.54.0",
-    "@blocknote/server-util": "0.54.0",
     "@modelcontextprotocol/sdk": "1.32.0",
     "@napi-rs/canvas": "1.0.7",
     "@opentelemetry/api": "1.9.1",
@@ -35,7 +33,6 @@
     "@xyne/icons": "workspace:*",
     "@xyne/shared": "workspace:*",
     "@xyne/storage": "workspace:*",
-    "blocknote-layout-server-utils": "4.2.0",
     "bullmq": "5.81.2",
     "cron-parser": "4.9.0",
     "exceljs": "4.4.0",
@@ -57,7 +54,6 @@
     "undici": "7.30.1",
     "xyne-claw-shared": "workspace:*",
     "yaml": "2.9.0",
-    "yjs": "13.6.31",
     "zod": "4.3.6"
   },
   "devDependencies": {

@@ -24,7 +24,7 @@ import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { gcsService } from "../services/storageService.js";
-import { getRequesterId } from "../middleware/agent-acl.js";
+import { getRequesterId, requireOrg } from "../middleware/agent-acl.js";
 import { addGrant, isPerson, principalOf } from "../acl/principal.js";
 import { isSpacesThreadId } from "../lib/conversation-kind.js";
 import { orgView } from "../acl/policies/agent-run.js";
@@ -250,6 +250,7 @@ artifactAppsRouter.post("/blank", guard({ who: ["user"] }), async (req: Request,
   const app = await prisma.artifactApp.create({
     data: {
       workspaceId,
+      orgId: requireOrg(req),
       ownerUserId: requesterId,
       title: parsed.data.title,
       description: parsed.data.description,
@@ -295,6 +296,7 @@ artifactAppsRouter.post("/upload", guard({ who: ["user"] }), async (req: Request
   const app = await prisma.artifactApp.create({
     data: {
       workspaceId,
+      orgId: requireOrg(req),
       ownerUserId: requesterId,
       title: built.title,
       ...(meta.data.description ? { description: meta.data.description } : {}),
@@ -457,6 +459,7 @@ artifactAppsRouter.post("/", guard({ who: ["user"] }), async (req: Request, res:
   const app = await prisma.artifactApp.create({
     data: {
       workspaceId,
+      orgId: requireOrg(req),
       ownerUserId: requesterId,
       title: parsed.data.title,
       ...(parsed.data.description ? { description: parsed.data.description } : {}),

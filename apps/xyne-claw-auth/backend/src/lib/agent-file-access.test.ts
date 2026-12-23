@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Principal } from "../acl/principal.js";
 import type { AgentFile } from "./agent-file-access.js";
 
@@ -124,6 +124,11 @@ function member(conversationId: string, spacesUserId: string, verdict: "ok" | "d
 }
 
 describe("who can open an agent file", () => {
+  beforeAll(async () => {
+    await import("../acl/policies/attachment.js");
+    await import("../acl/principal.js");
+  }, 60_000);
+
   beforeEach(() => {
     state.messages = [];
     state.items = [];

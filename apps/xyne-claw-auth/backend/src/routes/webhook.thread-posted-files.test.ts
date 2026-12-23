@@ -20,7 +20,7 @@ describe("/webhook/result marks agent files posted to the thread", () => {
       "} else if (prepared.attachments.length > 0) {",
       "// The attachment upload (Spaces /files/filesUpload) failed",
     );
-    expect(upload).toContain('postFilesToThread(\n            () => spacesAppFetchMultipart("/files/filesUpload", form, token),');
+    expect(upload).toContain('postFilesToThread(\n            () => spacesBot("files/filesUpload", {');
   });
 
   it("never marks automation and forwarded results", () => {

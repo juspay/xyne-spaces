@@ -507,17 +507,17 @@ model SurfaceTenantLink {
 /// Membership of a User in an Organization. Keyed by `userId` (not email — the
 /// email-keying in the abandoned workspace design was a workspace-era artifact).
 model OrgMember {
-  id        String    @id @default(cuid())
-  orgId     String
-  userId    String
-  role      OrgRole   @default(MEMBER)
+  id         String    @id @default(cuid())
+  orgId      String
+  userId     String
+  role       OrgRole   @default(MEMBER)
   /// May run all of the org's agents (edit, review requests, jobs, metrics, shared model
   /// credentials), without being an org admin. Set only by an org admin (middleware/agent-acl.ts
   /// isAgentAdmin). Org admins are agent admins anyway.
-  agentAdmin Boolean  @default(false)
-  invitedBy String?
-  joinedAt  DateTime  @default(now())
-  leftAt    DateTime?
+  agentAdmin Boolean   @default(false)
+  invitedBy  String?
+  joinedAt   DateTime  @default(now())
+  leftAt     DateTime?
 
   organization Organization @relation(fields: [orgId], references: [id])
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -769,6 +769,7 @@ model DailyBriefActivity {
 
 model AgentChainWorkflow {
   id               String                     @id @default(cuid())
+  orgId            String
   name             String
   definition       Json
   isPublished      Boolean                    @default(true)
@@ -790,8 +791,8 @@ model AgentChainWorkflow {
   /// When non-null, this is the auto-managed SINGLE-NODE backing workflow for an
   /// agent's page-level triggers (entry node = this agent). It is hidden from
   /// the Workflows list and edited only via the agent page's Triggers section.
-  /// One per agent (unique). Null = a normal user-authored chain workflow.
-  agentTriggerSlug String?                    @unique
+  /// One per agent (unique in its org). Null = a normal user-authored chain workflow.
+  agentTriggerSlug String?
   createdByUserId  String
   createdByUser    User                       @relation("CreatedChainWorkflows", fields: [createdByUserId], references: [id], onDelete: Cascade)
   createdAt        DateTime                   @default(now())
@@ -805,6 +806,7 @@ model AgentChainWorkflow {
   // other's workflows; lookups are by id.) The composite index also serves the
   // per-user list query, so a standalone @@index([createdByUserId]) is redundant.
   @@unique([createdByUserId, name])
+  @@unique([orgId, agentTriggerSlug])
   @@map("agent_chain_workflows")
 }
 
@@ -833,6 +835,7 @@ model WorkflowGlobalRequest {
 
 model ChannelAgentChainBinding {
   id              String             @id @default(cuid())
+  orgId           String
   channelId       String
   entryAgentSlug  String
   // User this binding applies to (the triggering user's id == Spaces user id ==
@@ -850,7 +853,7 @@ model ChannelAgentChainBinding {
   createdAt       DateTime           @default(now())
   updatedAt       DateTime           @updatedAt
 
-  @@unique([channelId, entryAgentSlug, userId])
+  @@unique([orgId, channelId, entryAgentSlug, userId])
   @@index([workflowId])
   @@index([channelId])
   @@index([userId])
@@ -1168,6 +1171,8 @@ model AgentSpacesInstall {
 /// See xyne-claw/src/agent-delegation.ts for the runtime governor this feeds.
 model AgentDelegationGrant {
   id               String    @id @default(cuid())
+  /// The org of both agents.
+  orgId            String
   callerAgentId    String
   calleeAgentId    String
   /// 'user' (default) = the callee runs under the SAME human end-user identity
@@ -1186,6 +1191,7 @@ model AgentDelegationGrant {
   updatedAt        DateTime  @updatedAt
 
   @@unique([callerAgentId, calleeAgentId])
+  @@index([orgId, status])
   @@index([callerAgentId])
   @@index([calleeAgentId, status])
   @@map("agent_delegation_grants")
@@ -1228,86 +1234,86 @@ model AgentShare {
 }
 
 model AgentRun {
-  id               String    @id @default(cuid())
-  sessionId        String    @unique
-  userId           String
-  agentSlug        String
-  provider         String? /// LLM provider used for the run: spaces|codex|claude|copilot|openrouter
-  model            String? /// Concrete model id, e.g. private-large, open-large, gpt-5.5
-  triggerSource    String /// "spaces" | "scheduled" | "chat" | "api" | "automation" | "slack"
-  status           String    @default("running") /// "running" | "completed" | "failed" | "cancelled"
-  currentToolLabel String?
-  task             String    @db.Text
-  conversationId   String?
-  scheduledJobId   String?
-  channelId        String?
-  projectId        String?
-  projectName      String?
-  result           String?   @db.Text
-  error            String?   @db.Text
-  reasoning        String?   @db.Text
-  toolsUsed        String[]  @default([])
-  toolInvocations  Json? /// Array<ToolInvocation> with args, result (truncated), durationMs, isError
-  metadata         Json? /// Additive per-run integration metadata (for example external result callback configuration)
-  tokensIn         Int?
-  tokensOut        Int?
-  tokensCacheRead  Int?
-  tokensCacheWrite Int?
+  id                   String         @id @default(cuid())
+  sessionId            String         @unique
+  userId               String
+  agentSlug            String
+  provider             String? /// LLM provider used for the run: spaces|codex|claude|copilot|openrouter
+  model                String? /// Concrete model id, e.g. private-large, open-large, gpt-5.5
+  triggerSource        String /// "spaces" | "scheduled" | "chat" | "api" | "automation" | "slack"
+  status               String         @default("running") /// "running" | "completed" | "failed" | "cancelled"
+  currentToolLabel     String?
+  task                 String         @db.Text
+  conversationId       String?
+  scheduledJobId       String?
+  channelId            String?
+  projectId            String?
+  projectName          String?
+  result               String?        @db.Text
+  error                String?        @db.Text
+  reasoning            String?        @db.Text
+  toolsUsed            String[]       @default([])
+  toolInvocations      Json? /// Array<ToolInvocation> with args, result (truncated), durationMs, isError
+  metadata             Json? /// Additive per-run integration metadata (for example external result callback configuration)
+  tokensIn             Int?
+  tokensOut            Int?
+  tokensCacheRead      Int?
+  tokensCacheWrite     Int?
   /// Wall-clock breakdown from xyne-claw. See `LatencyMetrics` in
   /// xyne-claw/src/agent.ts. Populated on /webhook/result.
-  totalMs          Int?
-  llmTotalMs       Int?
-  llmDecodeMs      Int?
-  llmWaitMs        Int?
-  llmTurns         Int?
-  llmRetries       Int?
-  ttftMs           Int?
-  tokensPerSec     Int?
-  toolMs           Int?
-  lastRetryReason  String?   @db.Text
-  rating           String? /// "up" | "down"
-  ratingComment    String?   @db.Text
-  ratedAt          DateTime?
+  totalMs              Int?
+  llmTotalMs           Int?
+  llmDecodeMs          Int?
+  llmWaitMs            Int?
+  llmTurns             Int?
+  llmRetries           Int?
+  ttftMs               Int?
+  tokensPerSec         Int?
+  toolMs               Int?
+  lastRetryReason      String?        @db.Text
+  rating               String? /// "up" | "down"
+  ratingComment        String?        @db.Text
+  ratedAt              DateTime?
   /// The agent's active prompt version number at run-start. Lets quality /
   /// latency be correlated to a specific prompt version. Null for runs created
   /// before prompt versioning, or if the agent has no versioned prompt.
-  promptVersion    Int?
+  promptVersion        Int?
   /// True when the run used a user-scoped credential (the user's OAuth/session
   /// token — e.g. a per-user OAuth connector fetch). Such runs touch the user's
   /// private data, so the admin "All Runs" view hides OTHER users' runs where
   /// this is true. Default false (app/shared identity → safe to surface).
-  usedUserToken    Boolean   @default(false)
-  startedAt        DateTime  @default(now())
-  completedAt      DateTime?
+  usedUserToken        Boolean        @default(false)
+  startedAt            DateTime       @default(now())
+  completedAt          DateTime?
   /// Links a completed run to the specific assistant ChatMessage it produced.
   /// Needed for branching: one user message may have multiple assistant
   /// siblings (regenerate / edit-user branches), so chronological pairing of
   /// runs ↔ assistant messages is ambiguous. Populated in the chat-callback.
-  chatMessageId    String?
-  orgId            String
+  chatMessageId        String?
+  orgId                String
   /// Set when another run spawned this one through A2A `call-agent`: the
   /// caller's sessionId. Null for a user-invoked run.
-  parentSessionId  String?
+  parentSessionId      String?
   /// The caller's slug, denormalized so listing child runs needs no second
   /// lookup per row.
-  parentAgentSlug  String?
+  parentAgentSlug      String?
   /// The `call-agent` tool call that spawned this run, lining a child row up
   /// with its row in the caller's trace.
-  parentToolCallId String?
+  parentToolCallId     String?
   // What the run is bound to, recorded when its row is written (before dispatch where a callback
   // depends on it). A recovery or capacity retry copies its root's.
   /// The first run of its retry chain: its own sessionId, or a retry's root's.
-  rootSessionId    String?
+  rootSessionId        String?
   /// The desk canvas the run generates (`desk-canvas-<id>`), when it does: its canvas callback is
   /// this run's (acl/policies/runtime.ts canvasRun). An agent's own run's conversation is its own.
   canvasConversationId String?
   /// The Spaces workspace the run started in (its token's `ws`).
-  workspaceId      String?
-  judgeBackend     String?
-  judgeCalls       Int?
-  judgeFailed      Int?
-  compactionCalls  Int?
-  stats            AgentRunStats?
+  workspaceId          String?
+  judgeBackend         String?
+  judgeCalls           Int?
+  judgeFailed          Int?
+  compactionCalls      Int?
+  stats                AgentRunStats?
 
   @@index([userId, status, startedAt])
   @@index([parentSessionId])
@@ -1422,7 +1428,7 @@ model AgentWidgetBinding {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  @@unique([kind, screenId])
+  @@unique([orgId, kind, screenId])
   @@index([kind, externalKey])
   @@index([orgId])
   @@map("agent_widget_bindings")
@@ -1479,8 +1485,8 @@ model ChatAttachment {
   id               String   @id @default(cuid())
   chatMessageId    String?
   uploaderUserId   String
-  /// The uploader's org (acl/models/conversation.ts). A row without one is readable by no one.
-  orgId            String?
+  /// The uploader's org (acl/models/conversation.ts).
+  orgId            String
   storageProvider  String   @default("gcs")
   url              String // GCS object path (bucket-relative)
   thumbnailUrl     String?
@@ -1559,6 +1565,7 @@ model ArtifactApp {
   /// this once published — claw-auth's own tenant key (orgId) is a different
   /// identifier space and is not interchangeable with it.
   workspaceId        String
+  orgId              String
   ownerUserId        String
   /// DEPRECATED — do not read or write. Apps are addressed by id, not owned by
   /// a conversation, so nothing sets this any more. Kept only because columns
@@ -1598,6 +1605,7 @@ model ArtifactApp {
 
   @@index([workspaceId, visibility])
   @@index([ownerUserId])
+  @@index([orgId])
   @@map("artifact_apps")
 }
 
@@ -1739,6 +1747,7 @@ model ArtifactAppRecord {
   /// Denormalized tenant key, stamped from the parent app on insert — same
   /// discipline as ArtifactAppVersion.
   workspaceId String
+  orgId       String
   appId       String
   baseKey     String
   dynamicKey  String
@@ -1756,6 +1765,7 @@ model ArtifactAppRecord {
   /// and paging index-only. Also what `put` upserts against.
   @@unique([workspaceId, appId, baseKey, owner, dynamicKey])
   @@index([workspaceId, appId])
+  @@index([orgId])
   @@map("artifact_app_records")
 }
 
@@ -1919,6 +1929,7 @@ enum AgentAuditEvent {
 
 model AgentAuditLog {
   id          String          @id @default(cuid())
+  orgId       String
   actorUserId String?
   eventType   AgentAuditEvent
   targetId    String
@@ -1926,6 +1937,7 @@ model AgentAuditLog {
   metadata    Json?
   createdAt   DateTime        @default(now())
 
+  @@index([orgId, createdAt])
   @@map("agent_audit_logs")
 }
 
@@ -2066,36 +2078,36 @@ model GatewayIdentity {
 }
 
 model McpServer {
-  id                   String                    @id @default(cuid())
-  name                 String
-  type                 String
-  url                  String
-  description          String?
-  enabled              Boolean                   @default(true)
-  transport            String                    @default("stdio")
+  id                  String                  @id @default(cuid())
+  name                String
+  type                String
+  url                 String
+  description         String?
+  enabled             Boolean                 @default(true)
+  transport           String                  @default("stdio")
   /// Explicitly marks if this connector requires an OAuth browser flow.
-  isOauth              Boolean                   @default(false)
+  isOauth             Boolean                 @default(false)
   /// Whether this server type can fall back to admin-managed global
   /// credentials when a user has no personal connection. Off by default —
   /// admins must opt-in per server (e.g. enable it for shared infra creds
   /// like a corporate Bitbucket bot, but never for per-user OAuth like
   /// google/microsoft/xyne-spaces).
-  allowGlobalFallback  Boolean                   @default(false)
+  allowGlobalFallback Boolean                 @default(false)
   /// When true, binary content this server's tools return (EmbeddedResource
   /// blob / image / audio) is forwarded to the user as a file attachment
   /// instead of being dropped. Server-level because the runner only ever
   /// extracts binary blocks — a text/data tool on the same server returns text
   /// and is unaffected. Admin-toggleable; surfaced via the resolved connector
   /// definition so the runner reads it without a per-tool catalog query.
-  forwardFiles         Boolean                   @default(false)
-  createdAt            DateTime                  @default(now())
-  updatedAt            DateTime                  @updatedAt
-  connections          UserMcpConnection[]
-  agentConnections     AgentMcpConnection[]
-  globalCredentials    GlobalMcpCredentials[]
+  forwardFiles        Boolean                 @default(false)
+  createdAt           DateTime                @default(now())
+  updatedAt           DateTime                @updatedAt
+  connections         UserMcpConnection[]
+  agentConnections    AgentMcpConnection[]
+  globalCredentials   GlobalMcpCredentials[]
   /// Set only for a custom HTTP connector: its definition and org. A built-in has none (code).
-  custom               CustomConnector?
-  subagentConnections  SubagentMcpConnection[]
+  custom              CustomConnector?
+  subagentConnections SubagentMcpConnection[]
 
   @@unique([type])
   @@index([enabled])
@@ -2103,21 +2115,16 @@ model McpServer {
   @@map("mcp_servers")
 }
 
-
 /// Admin-managed global credentials per MCP server. At call time, user-level
 /// credentials take precedence; this row is the fallback when a user hasn't
 /// connected the server personally AND McpServer.allowGlobalFallback=true.
 ///
-/// Org-scoped (2026-07-14): orgId=NULL is the deployment-wide default row
-/// (legacy behavior); a row with orgId set overrides the default for that
-/// org's agents/users. Uniqueness of the NULL-org default is enforced by a
-/// partial unique index in the migration — Postgres treats NULLs as distinct,
-/// so the composite @@unique alone would allow duplicate default rows.
+/// One row per connector and org.
 model GlobalMcpCredentials {
   id             String    @id @default(cuid())
   mcpServerId    String
   mcpServer      McpServer @relation(fields: [mcpServerId], references: [id], onDelete: Cascade)
-  orgId          String?
+  orgId          String
   encryptedCreds String
   iv             String? /// null: sealed by the vault (lib/mcp-credential-vault.ts)
   authTag        String?
@@ -2583,6 +2590,7 @@ model ExperimentReview {
 /// when an ingestion pipeline or webhook starts feeding rows in.
 model EvalFolder {
   id              String             @id @default(cuid())
+  orgId           String
   name            String
   conversations   EvalConversation[]
   source          String? // e.g. "spaces"
@@ -2592,7 +2600,7 @@ model EvalFolder {
   createdAt       DateTime           @default(now())
   updatedAt       DateTime           @updatedAt
 
-  @@index([sourceChannelId])
+  @@index([orgId, sourceChannelId])
   @@map("eval_folders")
 }
 
@@ -2690,6 +2698,7 @@ model EvalGeneratedTurn {
 /// lets you switch which judge's scores drive the view (turns + report).
 model EvalJudge {
   id        String   @id @default(cuid())
+  orgId     String
   name      String
   prompt    String   @db.Text
   model     String   @default("")
@@ -2698,6 +2707,7 @@ model EvalJudge {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@index([orgId])
   @@map("eval_judges")
 }
 
@@ -2864,13 +2874,11 @@ model ServiceRegistry {
 /// Pending self-service MCP-gateway registrations awaiting admin approval.
 /// A UI registration lands here as `pending`; on approval it is written to
 /// `service_registry` (which is therefore always "approved and live").
-/// Scoped by `tenantUniqueId` (the gateway tenant), like `service_registry` —
-/// this is platform gateway config, not spaces workspace/org data.
-// workspace-check:ignore
+/// Each belongs to the org that sent it; `tenantUniqueId` is the gateway tenant, as in `service_registry`.
 model GatewayServiceRequest {
   id                String    @id @default(uuid())
   tenantUniqueId    String    @map("tenant_unique_id")
-  orgId             String?   @map("org_id")
+  orgId             String    @map("org_id")
   serviceName       String    @map("service_name")
   backendId         String    @map("backend_id")
   backendUrl        String    @map("backend_url")
@@ -2891,19 +2899,18 @@ model GatewayServiceRequest {
 
 // One org's sandbox profile: its override of a built-in (key of a built-in, no workspace) or a workspace's own.
 model SandboxRepoConfig {
-  id              String        @id @default(cuid())
-  // Null only on rows from before profiles were per org; those are never read.
-  orgId           String?
-  organization    Organization? @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  id              String       @id @default(cuid())
+  orgId           String
+  organization    Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
   key             String
   config          Json
-  enabled         Boolean       @default(true)
+  enabled         Boolean      @default(true)
   // Spaces workspace that owns it. Null: shows nowhere until assigned, unless the key overrides a built-in.
   workspaceId     String?
   createdByUserId String?
   updatedByUserId String?
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
 
   @@unique([orgId, key])
   @@index([orgId])
@@ -3275,14 +3282,14 @@ model ChatProjectItem {
 /// A file, KB collection or Spaces entity attached to a project, injected as
 /// context into every run in that project (XYNE-66810).
 model ChatProjectKnowledge {
-  id        String @id @default(cuid())
-  projectId String
+  id            String @id @default(cuid())
+  projectId     String
   /// Copied from the parent ChatProject row, never read from the request body.
   orgId         String
   addedByUserId String
 
   /// file | kb_collection | channel | ticket | canvas
-  type String
+  type  String
   /// Attachment id, collection id, or Spaces entity id.
   refId String
   title String
@@ -3364,31 +3371,31 @@ model ChatConversationDesignSystem {
 /// One row per fast subagent call (custom `fast` subagents and ui-tester), copied from the
 /// wrapper invocation's debug.fastSubagent when the parent run's stats are written.
 model FastSubagentCall {
-  id             String   @id @default(cuid())
-  runId          String
-  orgId          String
-  agentSlug      String
-  subagentName   String
-  toolCallId     String
-  completedAt    DateTime
-  durationMs     Int
-  isError        Boolean
-  fast           Boolean
-  model          String?
-  parentModel    String?
-  tokensIn       Int
-  tokensOut      Int
-  tokensCacheRead  Int     @default(0)
-  tokensCacheWrite Int     @default(0)
-  turns          Int
-  fallbacks      Int
-  xorCalls       Int
-  xorItems       Int
-  xorAnswers     Int
-  xorUnsure      Int
-  xorUnavailable Int
-  xorCached      Int
-  quotaBlocked   Int
+  id               String   @id @default(cuid())
+  runId            String
+  orgId            String
+  agentSlug        String
+  subagentName     String
+  toolCallId       String
+  completedAt      DateTime
+  durationMs       Int
+  isError          Boolean
+  fast             Boolean
+  model            String?
+  parentModel      String?
+  tokensIn         Int
+  tokensOut        Int
+  tokensCacheRead  Int      @default(0)
+  tokensCacheWrite Int      @default(0)
+  turns            Int
+  fallbacks        Int
+  xorCalls         Int
+  xorItems         Int
+  xorAnswers       Int
+  xorUnsure        Int
+  xorUnavailable   Int
+  xorCached        Int
+  quotaBlocked     Int
 
   @@unique([runId, toolCallId])
   @@index([orgId, subagentName, completedAt])

@@ -1,4 +1,5 @@
 import { isChatConversation, isDirectChatConversation } from "./conversation-kind.js";
+import { sliceOutsideMarkers } from "xyne-claw-shared/text-refs";
 
 /**
  * Multi-agent direct chats.
@@ -117,7 +118,7 @@ function isUsable(message: HandoffMessage): boolean {
 function renderLine(message: HandoffMessage, agentSlug: string): string {
   const raw = message.content.trim();
   const content = raw.length > HANDOFF_MAX_MESSAGE_CHARS
-    ? `${raw.slice(0, HANDOFF_MAX_MESSAGE_CHARS)}… (truncated)`
+    ? `${sliceOutsideMarkers(raw, 0, HANDOFF_MAX_MESSAGE_CHARS)}… (truncated)`
     : raw;
   if (message.role === "user") return `[User]: ${content}`;
   if (message.agentSlug === agentSlug) return `[You (@${agentSlug})]: ${content}`;
@@ -362,7 +363,7 @@ export function buildConversationList(args: {
     return {
       rowId: entry.rowId,
       conversationId: entry.conversationId,
-      title: meta?.title ?? (fallback ?? "").slice(0, TITLE_FALLBACK_CHARS),
+      title: meta?.title ?? sliceOutsideMarkers(fallback ?? "", 0, TITLE_FALLBACK_CHARS),
       titleGenerated: Boolean(meta?.title),
       pinned: meta?.pinned ?? false,
       messageCount: entry.messageCount,

@@ -6,7 +6,6 @@ import { logger } from '@/utils/logger';
 import {
   egressCallKeyInRecordedCallWorkspaceData,
   egressStorageKeyInRecordedCallWorkspaceData,
-  recorderEndedInRecordedCallWorkspaceData,
 } from '@/bypassAcl/appCoreServices';
 
 const egressKeyBodySchema = z.object({
@@ -15,12 +14,6 @@ const egressKeyBodySchema = z.object({
   egressId: z.string().min(1).max(128),
   /** Version of the egress's pinned key in the encryption service (PROXY_RECORDING_CLIENT_KEYS). */
   keyVersion: z.number().int().positive(),
-});
-
-const recorderEndedBodySchema = z.object({
-  token: z.string().min(1).max(8192),
-  egressId: z.string().min(1).max(128),
-  completedSuccessfully: z.boolean(),
 });
 
 /** An answer's status and JSON body (every answer is also `Cache-Control: no-store`). */
@@ -116,31 +109,6 @@ export class RecordingTemplateController {
 
     // Runs in the recorded call's own workspace (the verified token names the call).
     return await egressStorageKeyInRecordedCallWorkspaceData(room, egressId, keyVersion);
-  };
-
-  recorderEndedAnswer = async (body: unknown): Promise<RecordingTemplateAnswer> => {
-    const parsed = recorderEndedBodySchema.safeParse(body);
-    if (!parsed.success) {
-      return { status: 400, body: { success: false, error: 'token, egressId and completedSuccessfully are required' } };
-    }
-    const { token, egressId, completedSuccessfully } = parsed.data;
-
-    let room: string;
-    try {
-      const claims = await this.verifier.verify(token);
-      if (claims.video?.recorder !== true || !claims.video.room || claims.sub !== egressId) {
-        throw new Error('not this recorder');
-      }
-      room = claims.video.room;
-    } catch (error) {
-      logger.warn(
-        `[RecordingTemplate] recorder_ended_refused | reason=invalid_token, error=${(error as Error).message}`
-      );
-      return { status: 403, body: { success: false, error: 'Not this recorder' } };
-    }
-
-    // Runs in the recorded call's own workspace (the verified token names the call).
-    return await recorderEndedInRecordedCallWorkspaceData(room, egressId, completedSuccessfully);
   };
 }
 

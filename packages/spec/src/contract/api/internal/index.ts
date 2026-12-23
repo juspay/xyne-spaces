@@ -1,11 +1,9 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
 import { sdlc } from './sdlc/index.js';
-import { canvas } from './canvas/index.js';
 import { transitProxy } from './transit-proxy/index.js';
-import { appsChatActionResponseSchema } from '../apps/chat/index.js';
 
-// ─── The S2S routes app.ts wrote inline (/internal/postAsUser, the ────────────────────────────
+// ─── The S2S routes app.ts wrote inline (the twin reply draft, the ─────────────────────────
 // ─── Claw run callbacks): claw-auth calls them with its service assertion, checked by the ───────
 // ─── controllers. Bodies are open here: the controllers check them as app.ts did, ───────────────
 // ─── with the same answers. Their plaintext bodies are never logged. ────────────────────────────
@@ -21,22 +19,7 @@ const callbackResponse = z.object({ success: z.literal(true), persisted: z.boole
  */
 export const internal = route('/internal', {
   sdlc,
-  canvas,
   transitProxy,
-  /** Posts a message as the human user `userId` (claw-auth's twin approvals): the bot route's body plus `userId`. */
-  postAsUser: {
-    method: 'POST',
-    path: '/postAsUser',
-    body,
-    response: appsChatActionResponseSchema,
-  },
-  /** Adds the reaction `emojiName` to `messageId` as the user `userId`. */
-  reactAsUser: {
-    method: 'POST',
-    path: '/reactAsUser',
-    body,
-    response: z.object({ success: z.literal(true), reactions: z.unknown() }),
-  },
   /**
    * The encryption service's check before it uses or deletes registered transit keys: which of these
    * workspace logins (`auth_session_workspace_access` ids, the JWT `wsa`) are gone or expired. Only the
@@ -60,13 +43,6 @@ export const internal = route('/internal', {
     path: '/transit-key-owners/in-workspace',
     body: z.object({ workspaceAccessId: z.string().min(1), workspaceId: z.string().min(1) }),
     response: z.object({ active: z.boolean() }),
-  },
-  /** The DM channel between `userId` and `targetUserId` in `workspaceId`, created when missing. */
-  getOrCreateDm: {
-    method: 'POST',
-    path: '/getOrCreateDm',
-    body,
-    response: z.object({ channelId: z.string() }),
   },
   /** Stores a twin reply draft for the user to review. */
   twinReplyDraft: {
@@ -102,11 +78,12 @@ export const internal = route('/internal', {
     body,
     response: callbackResponse,
   },
-  /** Claw's result for a desk thread canvas run. */
+  /** Claw's result for a desk thread canvas run. `runId` is the run Spaces dispatched for this canvas. */
   deskCanvasCallback: {
     method: 'POST',
     path: '/desk-canvas/callback/:canvasId',
     params: z.object({ canvasId: z.string() }),
+    query: z.object({ runId: z.string().optional() }),
     body,
     response: callbackResponse,
   },
@@ -115,6 +92,7 @@ export const internal = route('/internal', {
     method: 'POST',
     path: '/automations/claw-callback/:executionId/:stepName',
     params: z.object({ executionId: z.string(), stepName: z.string() }),
+    query: z.object({ runId: z.string().optional() }),
     body,
     response: z.object({ success: z.literal(true) }),
   },
@@ -128,6 +106,7 @@ export const internal = route('/internal', {
     path: '/workflows-v2/claw-callback/:executionId',
     params: z.object({ executionId: z.string() }),
     query: z.object({
+      runId: z.string().optional(),
       nodePath: z.unknown().optional(),
       attempt: z.unknown().optional(),
       turn: z.unknown().optional(),

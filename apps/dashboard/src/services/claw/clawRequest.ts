@@ -6,6 +6,13 @@
 // clawSkillsService) inline their own fetch calls; anything with request
 // bodies / error surfaces (the create wizard) routes through this instead.
 
+import {
+  openRows,
+  openTextMarkers,
+  TransitReader,
+  type RunTextRow,
+} from '../../../../../packages/xyne-claw-shared/browser/transit';
+
 // Same base as the other claw services: same-origin `/claw` by default (the
 // dashboard host routes `/claw/*` to claw-auth; local dev uses the Vite proxy
 // for `/claw/api/v1`).
@@ -37,6 +44,17 @@ export const clawErrorText = (error: unknown, fallback: string): string => {
 export interface ClawApiRequestInit extends Omit<RequestInit, 'headers'> {
   userId?: string;
   headers?: Record<string, string>;
+  /** false: keep `⟦text⟧` markers (a caller that needs the ids, e.g. to diff two versions). */
+  openTexts?: boolean;
+}
+
+/**
+ * `value` with its stored agent texts (`⟦text⟧` markers: prompts, skills, files, instructions)
+ * opened for this browser; plain text passes through and a marker it can't open stays.
+ */
+export function openClawTexts<T>(value: T): Promise<T> {
+  // A marker this browser can't open (not approved yet, a refused id) stays, as the screen shows.
+  return openTextMarkers(`${CLAW_API_BASE}/api/v1`, {}, value).catch(() => value);
 }
 
 /**
@@ -44,7 +62,29 @@ export interface ClawApiRequestInit extends Omit<RequestInit, 'headers'> {
  * Throws `ClawApiError` on non-2xx, reading `{ error }` from the body when
  * present. Returns the parsed JSON body as `T`.
  */
-export async function clawRequest<T>(path: string, init?: RequestInit): Promise<T> {
+/** Listed runs or chats with their run text (`⟦ref⟧`: task, answer, title, cards) opened for this browser. */
+export const openClawRuns = <R extends RunTextRow>(rows: R[]): Promise<R[]> =>
+  openRows(`${CLAW_API_BASE}/api/v1`, rows);
+
+/** `value`'s run text opened in conversation `conv` of agent `slug`; as it came without one. */
+export function openClawRunText<T>(
+  slug: string,
+  conv: string | null | undefined,
+  value: T,
+): Promise<T> {
+  if (!conv) return Promise.resolve(value);
+  return new TransitReader(
+    `${CLAW_API_BASE}/api/v1/agent-chat/${encodeURIComponent(slug)}/chat`,
+    {},
+  )
+    .openMarkers(conv, value)
+    .catch(() => value);
+}
+
+export async function clawRequest<T>(
+  path: string,
+  init?: RequestInit & { openTexts?: boolean },
+): Promise<T> {
   // Central claw transport predates the dashboard's axios-only service rule.
   // eslint-disable-next-line local-rules/no-fetch-use-axios
   const res = await fetch(`${CLAW_API_BASE}${path}`, {
@@ -61,7 +101,8 @@ export async function clawRequest<T>(path: string, init?: RequestInit): Promise<
     throw new ClawApiError(res.status, body.error ?? `Request failed: ${res.status}`);
   }
 
-  return res.json() as Promise<T>;
+  const body = (await res.json()) as T;
+  return init?.openTexts === false ? body : openClawTexts(body);
 }
 
 /** Calls a standard `/api/v1` endpoint and unwraps its `{ success, data }` envelope. */
