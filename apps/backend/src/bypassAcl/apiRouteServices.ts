@@ -92,11 +92,8 @@ import { startJob, oauthConfig, oauthTokenSource, type PersonalTokenPass } from 
 import { superpositionClient } from '@/services/superpositionClient';
 import { canvasAuthService } from '@/services/canvasAuthService';
 import { SdlcHubService } from '@/sdlc/SdlcHubService';
-import { SdlcArtifactVersionStore } from '@/sdlc/SdlcArtifactVersionStore';
 import { linkHubSkill, readHubKnowledge } from '@/sdlc/hubKnowledge';
 import { promoteRegisteredAgent } from '@/sdlc/sdlcHubAgents';
-import { sdlcVcs } from '@/sdlc/vcs';
-import { sdlcWikiPageStore } from '@/sdlc/wiki/SdlcWikiPageStore';
 import { syncReactionCopy } from '@/services/reactionService';
 import { createTwinReplyDraft, destinationNameLookup } from '@/services/twinReplyDraftService';
 import { workspaceJoinRequestService } from '@/services/workspaceJoinRequestService';
@@ -2165,7 +2162,6 @@ export async function answerWorkflowWebhookInWorkflowWorkspace(
 
 const sdlcPrisma = DatabaseClient.getInstance();
 const sdlcHub = new SdlcHubService();
-const sdlcArtifactStore = new SdlcArtifactVersionStore();
 
 /**
  * Runs `fn` in the acting user's own workspace, as that user: every SDLC service route acts for the
@@ -2237,43 +2233,6 @@ export function linkSdlcHubSkillForActor(input: { channelId: string; actorUserId
 /** Relocated from api/internal/sdlc.controller.ts (internalSdlcAgentRegistered). Hub-created agents join their hub, as the agent's bot user, in its workspace. */
 export function promoteRegisteredSdlcAgentForBot(agentId: string, botUserId: string) {
   return asSdlcActor(botUserId, async () => await promoteRegisteredAgent(sdlcPrisma, agentId, botUserId));
-}
-
-/** Relocated from api/internal/sdlc.controller.ts (internalSdlcArtifactsCurrentList). Lists current artifacts as the bound user, in their workspace. */
-export function listSdlcArtifactsForActor(args: Parameters<SdlcArtifactVersionStore['listArtifacts']>[0]) {
-  return asSdlcActor(args.userId, async () => await sdlcArtifactStore.listArtifacts(args));
-}
-
-/** Relocated from api/internal/sdlc.controller.ts (internalSdlcArtifactsCurrentRead). Reads one artifact (or one of its versions) as the bound user, in their workspace. */
-export function readSdlcArtifactForActor(
-  trusted: { workspaceId: string; userId: string },
-  canvasId: string,
-  versionId: string,
-) {
-  return asSdlcActor(trusted.userId, async () =>
-    versionId
-      ? await sdlcArtifactStore.readVersion({ ...trusted, canvasId, versionId })
-      : await sdlcArtifactStore.readArtifact({ ...trusted, canvasId }));
-}
-
-/** Relocated from api/internal/sdlc.controller.ts (internalSdlcArtifactsList). Lists an artifact's versions as the bound user, in their workspace. */
-export function listSdlcArtifactVersionsForActor(args: Parameters<SdlcArtifactVersionStore['listVersions']>[0]) {
-  return asSdlcActor(args.userId, async () => await sdlcArtifactStore.listVersions(args));
-}
-
-/** Relocated from api/internal/sdlc.controller.ts (internalSdlcPullRequests). Creates a pull request as the acting user, in their workspace. */
-export function createSdlcPullRequestForActor(actorUserId: string, input: Parameters<typeof sdlcVcs.createPullRequest>[0]) {
-  return asSdlcActor(actorUserId, async () => await sdlcVcs.createPullRequest(input));
-}
-
-/** Relocated from api/internal/sdlc.controller.ts (internalSdlcWikiPagesList). Lists wiki pages as the actor, in their workspace. */
-export function listSdlcWikiPagesForActor(input: Parameters<typeof sdlcWikiPageStore.listPages>[0]) {
-  return asSdlcActor(input.actorUserId, async () => await sdlcWikiPageStore.listPages(input));
-}
-
-/** Relocated from api/internal/sdlc.controller.ts (internalSdlcWikiPagesWrite). Writes a wiki page as the actor, in their workspace. */
-export function writeSdlcWikiPageForActor(input: Parameters<typeof sdlcWikiPageStore.write>[0]) {
-  return asSdlcActor(input.actorUserId, async () => await sdlcWikiPageStore.write(input));
 }
 
 // ---------------------------------------------------------------------------

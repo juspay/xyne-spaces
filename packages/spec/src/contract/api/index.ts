@@ -684,25 +684,13 @@ export const auth = defineAuth(api, {
     clawUserBinding: 'session',
   },
   internal: {
-    // Each controller's access check is the login: INTERNAL_S2S_KEY (s2sKey) or claw-auth's service assertion (clawService).
+    // Each controller's access check is the login: claw-auth's service assertion (clawService).
     sdlc: {
       agent: {
         repositoryContext: 'public',
         hubKnowledge: 'public',
         hubSkill: 'public',
         registered: 'public',
-      },
-      artifactVersions: {
-        currentList: 'public',
-        currentRead: 'public',
-        list: 'public',
-      },
-      vcs: {
-        pullRequests: 'public',
-      },
-      wiki: {
-        pagesList: 'public',
-        pagesWrite: 'public',
       },
     },
     transitProxy: {
