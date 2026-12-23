@@ -14,7 +14,7 @@ import { unreadableText, type UnreadableText } from '@/services/encryption/egres
 import { chatCompletionFacts } from '@/services/llm/llmTransport';
 import { shapedText } from '@/services/llm/unreadablePrompt';
 import { logger } from '@/utils/logger';
-import { superpositionClient } from '@/services/superpositionClient';
+import { config as envConfig } from '@/config/env';
 import { askDecision } from '@/services/decision/ask';
 import { isPrivateDecisionEngineConfigured, decisionEngineModel } from '@/services/decision/targets';
 import type { RunRole } from '@/services/otel/decisionMetrics';
@@ -166,19 +166,11 @@ ${candidateList}
 // Jev
 // ============================================================================
 
-const JEV_CONFIG_KEY = 'ticket_duplicate_jev_config';
-
-interface TicketDuplicateJevConfig {
-  similarThreshold: number;
-  shadow: boolean;
+const JEV_CONFIG = {
+  similarThreshold: envConfig.deskAi.ticketDuplicateXorSimilarThreshold,
+  shadow: envConfig.deskAi.ticketDuplicateXorShadow,
   /** false => with Jev enabled, the LLM is not called even if Jev gives no answer. */
-  llmFallback: boolean;
-}
-
-const DEFAULT_JEV_CONFIG: TicketDuplicateJevConfig = {
-  similarThreshold: 0.5,
-  shadow: false,
-  llmFallback: true,
+  llmFallback: envConfig.deskAi.ticketDuplicateLlmFallback,
 };
 
 const LLM_MIN_CONFIDENCE = 0.7;
@@ -186,18 +178,9 @@ const JEV_CANDIDATE_DESCRIPTION_LENGTH = 1200;
 const JEV_NEW_TICKET_DESCRIPTION_LENGTH = 2000;
 const JEV_MAX_CANDIDATES = 32;
 
-const getJevConfig = async (): Promise<TicketDuplicateJevConfig> => {
-  try {
-    const remote = (await superpositionClient.getObjectValue(JEV_CONFIG_KEY, {}, {})) as Partial<TicketDuplicateJevConfig> | null;
-    return { ...DEFAULT_JEV_CONFIG, ...remote };
-  } catch {
-    return DEFAULT_JEV_CONFIG;
-  }
-};
-
 /**
- * Same bar as SYSTEM_INSTRUCTIONS. Re-tune ticket_duplicate_jev_threshold and
- * ticket_duplicate_jev_config.similarThreshold whenever this wording or RELATION_CRITERIA changes.
+ * Same bar as SYSTEM_INSTRUCTIONS. Re-tune TICKET_DUPLICATE_XOR_THRESHOLD and
+ * TICKET_DUPLICATE_XOR_SIMILAR_THRESHOLD whenever this wording or RELATION_CRITERIA changes.
  */
 const SAME_ISSUE_INSTRUCTIONS =
   'Is this existing ticket the same issue as `new_ticket` — the same problem with effectively ' +
@@ -380,7 +363,7 @@ export async function analyzeTicketDuplicates(
   // unconfigured or can't answer. An answer is final either way: a "no" under the
   // threshold does not go on to the LLM — that is what saves the LLM call.
   // `source` is logged so Jev and LLM verdicts can be compared when tuning the threshold.
-  const jevConfig = await getJevConfig();
+  const jevConfig = JEV_CONFIG;
   const thresholds = {
     likely: cacConfig.ticketDuplicateJevThreshold,
     similar: jevConfig.similarThreshold,

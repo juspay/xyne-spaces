@@ -32,17 +32,10 @@ const DEFAULT_XYNE_AI_MODEL_NAME = 'private-large';
 const DEFAULT_XYNE_AI_VISION_MODEL_NAME = 'private-large';
 
 // Other agents defaults
-const DEFAULT_TITLE_GENERATOR_MODEL = 'glm-flash-experimental';
-const DEFAULT_TAG_GENERATION_MODEL = 'glm-flash-experimental';
-const DEFAULT_SHADOW_TAG_GENERATION_ENABLED = false;
-const DEFAULT_SHADOW_TAG_GENERATION_LOG_ENABLED = false;
-const DEFAULT_TAG_GENERATION_JEV_ENABLED = false;
-const DEFAULT_TICKET_BOARD_MODEL = 'glm-flash-experimental';
 const DEFAULT_RELEASE_NOTES_GENERATOR_MODEL = 'glm-latest';
 const DEFAULT_RELEASE_AI_MODEL = 'glm-flash-experimental';
 const DEFAULT_SUMMARY_TEMPLATE_SELECTION_XOR_ENABLED = false;
 const DEFAULT_SUMMARISER_MODEL = 'glm-flash-experimental';
-const DEFAULT_EMAIL_QUICK_REWRITE_MODEL = 'glm-flash-experimental';
 
 // Desk AI: from env only (config/env.ts deskAi), never Superposition.
 const DESK_AI = envConfig.deskAi;
@@ -55,6 +48,13 @@ const DEFAULT_TICKET_FIELD_SUGGESTIONS_XOR_ENABLED = DESK_AI.ticketFieldSuggesti
 const DEFAULT_ATTACHMENT_SUMMARISER_MODEL = DESK_AI.attachmentSummariserModel;
 const DEFAULT_DESK_SUMMARISER_MODEL = DESK_AI.deskSummariserModel;
 const DEFAULT_CLASSIFICATION_MODEL = DESK_AI.classificationModel;
+const DEFAULT_TITLE_GENERATOR_MODEL = DESK_AI.titleGeneratorModel;
+const DEFAULT_TAG_GENERATION_MODEL = DESK_AI.tagGenerationModel;
+const DEFAULT_SHADOW_TAG_GENERATION_ENABLED = DESK_AI.shadowTagGenerationEnabled;
+const DEFAULT_SHADOW_TAG_GENERATION_LOG_ENABLED = DESK_AI.shadowTagGenerationLogEnabled;
+const DEFAULT_TAG_GENERATION_JEV_ENABLED = DESK_AI.tagGenerationXorEnabled;
+const DEFAULT_TICKET_BOARD_MODEL = DESK_AI.ticketBoardModel;
+const DEFAULT_EMAIL_QUICK_REWRITE_MODEL = DESK_AI.emailQuickRewriteModel;
 
 // Nudge agents defaults
 const DEFAULT_NUDGE_CREATE_TICKET_MODEL = 'glm-flash-experimental';
@@ -89,20 +89,13 @@ const CAC_KEYS = {
   xyneAiModelName: 'xyne_ai_model_name',
   xyneAiVisionModelName: 'xyne_ai_vision_model_name',
   // Other agents keys
-  titleGeneratorModel: 'title_generator_model_name',
-  tagGenerationModel: 'tag_generation_model_name',
-  shadowTagGenerationEnabled: 'shadow_tag_generation_enabled',
-  shadowTagGenerationLogEnabled: 'shadow_tag_generation_log_enabled',
-  tagGenerationJevEnabled: 'tag_generation_jev_enabled',
   summaryTemplateSelectionXorEnabled: 'summary_template_selection_xor_enabled',
-  ticketBoardModel: 'ticket_board_model_name',
   releaseNotesGeneratorModel: 'release_notes_generator_model_name',
   releaseAiModel: 'release_ai_model_name',
   summariserModel: 'summariser_model_name',
   nudgeCreateTicketModel: 'nudge_create_ticket_model_name',
   nudgeRelatedTicketModel: 'nudge_related_ticket_model_name',
   nudgeRelatedMessageModel: 'nudge_related_message_model_name',
-  emailQuickRewriteModel: 'email_quick_rewrite_model_name',
   // Xyne AI per-tool soft token budgets
   xyneAiToolBudgetSearchRelevantContent: 'xyne_ai_tool_budget_search_relevant_content',
   xyneAiToolBudgetFetchChannelMessages: 'xyne_ai_tool_budget_fetch_channel_messages',
@@ -294,12 +287,12 @@ export class AgentsConfig {
 
       // Extract other agents values
       const ticketDuplicateModelName = DEFAULT_TICKET_DUPLICATE_MODEL;
-      const titleGeneratorModelName = getValue<string>(CAC_KEYS.titleGeneratorModel, DEFAULT_TITLE_GENERATOR_MODEL);
-      const tagGenerationModelName = getValue<string>(CAC_KEYS.tagGenerationModel, DEFAULT_TAG_GENERATION_MODEL);
-      const shadowTagGenerationEnabled = getValue<boolean>(CAC_KEYS.shadowTagGenerationEnabled, DEFAULT_SHADOW_TAG_GENERATION_ENABLED);
-      const shadowTagGenerationLogEnabled = getValue<boolean>(CAC_KEYS.shadowTagGenerationLogEnabled, DEFAULT_SHADOW_TAG_GENERATION_LOG_ENABLED);
-      const tagGenerationJevEnabled = getValue<boolean>(CAC_KEYS.tagGenerationJevEnabled, DEFAULT_TAG_GENERATION_JEV_ENABLED);
-      const ticketBoardModelName = getValue<string>(CAC_KEYS.ticketBoardModel, DEFAULT_TICKET_BOARD_MODEL);
+      const titleGeneratorModelName = DEFAULT_TITLE_GENERATOR_MODEL;
+      const tagGenerationModelName = DEFAULT_TAG_GENERATION_MODEL;
+      const shadowTagGenerationEnabled = DEFAULT_SHADOW_TAG_GENERATION_ENABLED;
+      const shadowTagGenerationLogEnabled = DEFAULT_SHADOW_TAG_GENERATION_LOG_ENABLED;
+      const tagGenerationJevEnabled = DEFAULT_TAG_GENERATION_JEV_ENABLED;
+      const ticketBoardModelName = DEFAULT_TICKET_BOARD_MODEL;
       const releaseNotesGeneratorModelName = getValue<string>(CAC_KEYS.releaseNotesGeneratorModel, DEFAULT_RELEASE_NOTES_GENERATOR_MODEL);
       const releaseAiModelName = getValue<string>(CAC_KEYS.releaseAiModel, DEFAULT_RELEASE_AI_MODEL);
       const ticketDuplicateJevEnabled = DEFAULT_TICKET_DUPLICATE_JEV_ENABLED;
@@ -317,7 +310,7 @@ export class AgentsConfig {
       const nudgeRelatedTicketModelName = getValue<string>(CAC_KEYS.nudgeRelatedTicketModel, DEFAULT_NUDGE_RELATED_TICKET_MODEL);
       const nudgeRelatedMessageModelName = getValue<string>(CAC_KEYS.nudgeRelatedMessageModel, DEFAULT_NUDGE_RELATED_MESSAGE_MODEL);
       const classificationModelName = DEFAULT_CLASSIFICATION_MODEL;
-      const emailQuickRewriteModelName = getValue<string>(CAC_KEYS.emailQuickRewriteModel, DEFAULT_EMAIL_QUICK_REWRITE_MODEL);
+      const emailQuickRewriteModelName = DEFAULT_EMAIL_QUICK_REWRITE_MODEL;
 
       // Extract Xyne AI tool budget values
       const xyneAiToolBudgetSearchRelevantContent = getValue<number>(CAC_KEYS.xyneAiToolBudgetSearchRelevantContent, DEFAULT_XYNE_AI_TOOL_BUDGET_SEARCH_RELEVANT_CONTENT);
@@ -361,24 +354,6 @@ export class AgentsConfig {
       }
 
       // Check other agents keys
-      if (CAC_KEYS.titleGeneratorModel in allConfigs) {
-        fromCAC.push(CAC_KEYS.titleGeneratorModel);
-      } else {
-        usingDefaults.push(CAC_KEYS.titleGeneratorModel);
-      }
-
-      if (CAC_KEYS.tagGenerationModel in allConfigs) {
-        fromCAC.push(CAC_KEYS.tagGenerationModel);
-      } else {
-        usingDefaults.push(CAC_KEYS.tagGenerationModel);
-      }
-
-      if (CAC_KEYS.ticketBoardModel in allConfigs) {
-        fromCAC.push(CAC_KEYS.ticketBoardModel);
-      } else {
-        usingDefaults.push(CAC_KEYS.ticketBoardModel);
-      }
-
       if (CAC_KEYS.releaseNotesGeneratorModel in allConfigs) {
         fromCAC.push(CAC_KEYS.releaseNotesGeneratorModel);
       } else {
@@ -465,9 +440,6 @@ export class AgentsConfig {
           xyneAiModelName: `${xyneAiModelName} (default)`,
           xyneAiVisionModelName: `${xyneAiVisionModelName} (default)`,
           ticketDuplicateModelName: `${ticketDuplicateModelName} (default)`,
-          titleGeneratorModelName: `${titleGeneratorModelName} (default)`,
-          tagGenerationModelName: `${tagGenerationModelName} (default)`,
-          ticketBoardModelName: `${ticketBoardModelName} (default)`,
           releaseNotesGeneratorModelName: `${releaseNotesGeneratorModelName} (default)`,
           summariserModelName: `${summariserModelName} (default)`,
         });
@@ -485,15 +457,6 @@ export class AgentsConfig {
           xyneAiVisionModelName: usingDefaults.includes(CAC_KEYS.xyneAiVisionModelName)
             ? `${xyneAiVisionModelName} (default)`
             : `${xyneAiVisionModelName} (CAC)`,
-          titleGeneratorModelName: usingDefaults.includes(CAC_KEYS.titleGeneratorModel)
-            ? `${titleGeneratorModelName} (default)`
-            : `${titleGeneratorModelName} (CAC)`,
-          tagGenerationModelName: usingDefaults.includes(CAC_KEYS.tagGenerationModel)
-            ? `${tagGenerationModelName} (default)`
-            : `${tagGenerationModelName} (CAC)`,
-          ticketBoardModelName: usingDefaults.includes(CAC_KEYS.ticketBoardModel)
-            ? `${ticketBoardModelName} (default)`
-            : `${ticketBoardModelName} (CAC)`,
           releaseNotesGeneratorModelName: usingDefaults.includes(CAC_KEYS.releaseNotesGeneratorModel)
             ? `${releaseNotesGeneratorModelName} (default)`
             : `${releaseNotesGeneratorModelName} (CAC)`,
@@ -509,9 +472,6 @@ export class AgentsConfig {
           xyneAiMaskingEnabled: `${xyneAiMaskingEnabled} (CAC)`,
           xyneAiModelName: `${xyneAiModelName} (CAC)`,
           xyneAiVisionModelName: `${xyneAiVisionModelName} (CAC)`,
-          titleGeneratorModelName: `${titleGeneratorModelName} (CAC)`,
-          tagGenerationModelName: `${tagGenerationModelName} (CAC)`,
-          ticketBoardModelName: `${ticketBoardModelName} (CAC)`,
           releaseNotesGeneratorModelName: `${releaseNotesGeneratorModelName} (CAC)`,
           summariserModelName: `${summariserModelName} (CAC)`,
         });
