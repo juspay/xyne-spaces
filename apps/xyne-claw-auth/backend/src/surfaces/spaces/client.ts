@@ -169,26 +169,23 @@ async function planeBotCall(route: BotRoute, input: BotInput, bot: BotRef, marke
   throw new SpacesApiError(reply.status, `Spaces app API ${reply.status}: ${reply.error?.code ?? "unknown"}`);
 }
 
-/** Of one upload: the data plane's MAX_PIPED_FORM_BYTES (spaces_bot.rs), less what sealing adds. */
-const MAX_STORED_BYTES = 240 * 1024 * 1024;
-/** Of the files sent as bytes in one upload: its MAX_FORM_BYTES, less the same. */
-const MAX_INLINE_BYTES = 9 * 1024 * 1024;
+/** Of the files in one upload: the data plane's MAX_FORM_BYTES (spaces_bot.rs), less what sealing adds. */
+const MAX_UPLOAD_BYTES = 9 * 1024 * 1024;
 /** Of the files in one upload: Spaces' limit, and the data plane's MAX_FILES. */
 const MAX_UPLOAD_FILES = 10;
 
 /** `files` in as few uploads as take them, in order. A file over a limit goes alone, to be refused alone. */
 export function uploadGroups(files: readonly BotFile[]): BotFile[][] {
   const groups: BotFile[][] = [];
-  let [stored, inline] = [0, 0];
+  let total = 0;
   for (const f of files) {
-    const [s, i] = f.file ? [f.size ?? 0, 0] : [0, f.dataB64 !== undefined ? Math.ceil((f.dataB64.length * 3) / 4) : Buffer.byteLength(f.text ?? "")];
-    if (groups.length === 0 || groups.at(-1)!.length === MAX_UPLOAD_FILES || stored + s > MAX_STORED_BYTES || inline + i > MAX_INLINE_BYTES) {
+    const size = f.file ? (f.size ?? 0) : f.dataB64 !== undefined ? Math.ceil((f.dataB64.length * 3) / 4) : Buffer.byteLength(f.text ?? "");
+    if (groups.length === 0 || groups.at(-1)!.length === MAX_UPLOAD_FILES || total + size > MAX_UPLOAD_BYTES) {
       groups.push([]);
-      [stored, inline] = [0, 0];
+      total = 0;
     }
     groups.at(-1)!.push(f);
-    stored += s;
-    inline += i;
+    total += size;
   }
   return groups;
 }

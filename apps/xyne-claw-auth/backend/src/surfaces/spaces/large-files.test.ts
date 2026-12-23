@@ -11,7 +11,7 @@ const { botFiles, spacesBot, uploadGroups } = await import("./client.js");
 const { prepareAgentResultForPosting } = await import("./attachments.js");
 
 const file = { runId: "run_1", ref: "r_00000000000000000000000a" };
-const large = (n: number) => ({ fileName: `big-${n}.zip`, mimeType: "application/zip", data: "", size: 20_000_000, file });
+const large = (n: number) => ({ fileName: `big-${n}.zip`, mimeType: "application/zip", data: "", size: 8_000_000, file });
 const small = (n: number) => ({ fileName: `${n}.txt`, mimeType: "text/plain", data: "aGk=" });
 
 it("sends the file's name with a token that may read it, and waits for the upload", async () => {
@@ -38,7 +38,7 @@ it("bundles the small files beside the large ones, within the message's limit", 
 
 it("sends files too large for one upload in more messages of the thread, and names one that fails", async () => {
   call.mockReset();
-  const big = (n: number) => ({ ...large(n), size: 100_000_000 });
+  const big = (n: number) => ({ ...large(n), size: 4_500_000 });
   call.mockResolvedValueOnce({ status: 201, facts: { messageId: "m1", conversationId: "t1" } }).mockResolvedValueOnce({ status: 500, error: { code: "x" } }).mockResolvedValue({ status: 200, facts: {} });
   const facts = await spacesBot("files/filesUpload", { body: { channelId: "c1", markdownText: "Here" }, files: botFiles([big(1), big(2), big(3), small(1)]) }, { clawAgentId: "a1", workspaceId: "w1" });
   expect(facts.messageId).toBe("m1");
