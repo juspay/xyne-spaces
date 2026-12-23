@@ -98,7 +98,7 @@ export const transitConfig = controller(api.transit.config, async () => {
   try {
     return {
       ...(await getEncryptionProvider().getClientConfig()),
-      fileChunkSize: config.enc.enableStorageEncryption ? config.enc.storageFileChunkSize : 0,
+      fileChunkSize: config.enc.enableDbEncryption ? config.enc.storageFileChunkSize : 0,
     };
   } catch {
     throw unavailable();

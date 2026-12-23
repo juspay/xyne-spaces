@@ -43,10 +43,6 @@ const KEY_CACHE_MAX_ENTRIES = 1024;
 const KEY_CACHE_TTL_MS = 5 * 60 * 1000;
 
 type SafeStorageOptions = {
-  /** Encrypt new objects (as storage containers). */
-  encryptWrites: boolean;
-  /** Decrypt objects that say they are encrypted. Objects that do not are read as plaintext. */
-  decryptReads: boolean;
   /** Plaintext bytes per chunk of a newly encrypted file. */
   chunkSize: number;
 };
@@ -133,11 +129,9 @@ export class SafeStorageService implements StorageService {
 
   /**
    * A sealed file (SealedFileSource) stored as `workspaceId`'s storage container: the encryption service
-   * opens it and seals it under the storage key. Refused while writes are not encrypted, since the file
-   * could then only be stored readable.
+   * opens it and seals it under the storage key.
    */
   async uploadSealed(source: SealedFileSource, workspaceId: string, options: UploadOptions): Promise<UploadResult> {
-    if (!this.options.encryptWrites) throw new Error('A sealed file is stored only while storage encryption is on');
     let bytes: Buffer;
     let plaintextBytes: number;
     if (source.kind === 'transit') {
@@ -249,7 +243,7 @@ export class SafeStorageService implements StorageService {
 
   /** Whether a write now is encrypted: on, unless the request's route stores files unencrypted. */
   private encrypts(): boolean {
-    return this.options.encryptWrites && !isUnencryptedFileWrite();
+    return !isUnencryptedFileWrite();
   }
 
   private sealStream(source: NodeJS.ReadableStream): ReturnType<typeof sealFile> {
@@ -313,7 +307,6 @@ export class SafeStorageService implements StorageService {
 
   /** How the object at `path` is stored; a missing object reads as plaintext (the read then reports it). */
   private async storedAs(path: string): Promise<StoredAs> {
-    if (!this.options.decryptReads) return { kind: 'plaintext' };
     const metadata = (await this.inner.headObject(path))?.metadata;
     const version = metadata?.[META_VERSION];
     if (version === CONTAINER_VERSION) return { kind: 'container' };

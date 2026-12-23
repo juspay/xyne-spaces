@@ -517,19 +517,17 @@ const envSchema = Joi.object({
   // custom-field filters match on. Changing it means recomputing every stored textHash. Not needed by the
   // orchestrator process (ORCHESTRATOR_PORT): the Vespa gateway hashes form fields there.
   FORM_FIELD_TEXT_HASH_KEY: Joi.string().hex().length(64).empty('').when('ORCHESTRATOR_PORT', { is: Joi.exist(), then: Joi.optional(), otherwise: Joi.required() }),
-  // Stored text encrypted at rest, clients through their transit keys both ways (needs the
-  // encryption service with transit keys; the backend stops at boot without it). One-way in production.
+  // Stored text and stored files encrypted at rest, clients through their transit keys both ways (needs
+  // the encryption service with transit keys; the backend stops at boot without it). One-way in production.
   ENABLE_DB_ENCRYPTION: Joi.boolean().default(false),
-  // Files encrypted at rest are read only by a client, under its transit key: there is no plaintext
-  // read. So file encryption is on only together with ENABLE_DB_ENCRYPTION.
+  // Removed: files are encrypted exactly when ENABLE_DB_ENCRYPTION is on. A manifest that still asks for
+  // file encryption without it is refused, so it cannot read as "files are encrypted".
   ENABLE_STORAGE_ENCRYPTION: Joi.boolean()
-    .default(false)
     .when('ENABLE_DB_ENCRYPTION', { is: false, then: Joi.valid(false) })
-    .messages({ 'any.only': 'ENABLE_STORAGE_ENCRYPTION needs ENABLE_DB_ENCRYPTION true' }),
+    .messages({ 'any.only': 'ENABLE_STORAGE_ENCRYPTION is removed: files are encrypted when ENABLE_DB_ENCRYPTION is true' }),
   ENABLE_STORAGE_DECRYPTION: Joi.boolean()
-    .default(false)
     .when('ENABLE_DB_ENCRYPTION', { is: false, then: Joi.valid(false) })
-    .messages({ 'any.only': 'ENABLE_STORAGE_DECRYPTION needs ENABLE_DB_ENCRYPTION true' }),
+    .messages({ 'any.only': 'ENABLE_STORAGE_DECRYPTION is removed: files are encrypted when ENABLE_DB_ENCRYPTION is true' }),
   // Plaintext bytes per chunk of an encrypted file (@xyne/shared file-container), for files
   // encrypted from now on: each file records its own chunk size, so changing this leaves
   // existing files readable.
@@ -1522,8 +1520,6 @@ export const config = {
   },
   enc: {
     enableDbEncryption: envVars.ENABLE_DB_ENCRYPTION as boolean,
-    enableStorageEncryption: envVars.ENABLE_STORAGE_ENCRYPTION as boolean,
-    enableStorageDecryption: envVars.ENABLE_STORAGE_DECRYPTION as boolean,
     storageFileChunkSize: envVars.STORAGE_FILE_CHUNK_SIZE as number,
     encryptedFieldsCacheTtlMs: envVars.ENCRYPTED_FIELDS_CACHE_TTL_MS as number,
     requestRulesCacheTtlMs: envVars.REQUEST_RULES_CACHE_TTL_MS as number,
