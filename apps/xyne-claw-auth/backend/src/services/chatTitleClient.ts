@@ -120,14 +120,16 @@ const UNNAMING_COMMANDS = new Set(["/stop", "/cancel", "/clear", "/compact"]);
 
 /**
  * Whether a sealed turn is to name its chat: the caller (`userIds`, their ids) has no title yet for
- * their chat with `agentSlug`, of the kind that gets a generated one. When that can't be read the
- * answer is true: a title the chat doesn't need is dropped (`fillTitleIfEmpty`).
+ * their chat with `agentSlug`, of the kind that gets a generated one. Only the agent whose row keeps
+ * the title (`metaAgentSlug`) makes one: a title opens only for the agent that made it. When the
+ * lookup fails the answer is true: a title the chat doesn't need is dropped (`fillTitleIfEmpty`).
  */
 export async function sealedTurnNamesChat(turn: { conversationId: string; agentSlug: string; userIds: string[]; command?: string | undefined }): Promise<boolean> {
   const { conversationId, userIds } = turn;
   if (!CONFIG.chatTitleGenerationEnabled || !isChatConversation(conversationId) || UNNAMING_COMMANDS.has(turn.command ?? "")) return false;
   try {
     const agentSlug = await chatConversationMetaRepository.metaAgentSlug(conversationId, turn.agentSlug);
+    if (agentSlug !== turn.agentSlug) return false;
     const rows = await chatConversationMetaRepository.forConversationsAnyAgent([conversationId], userIds);
     return !rows.some((row) => row.agentSlug === agentSlug && row.title);
   } catch (err) {

@@ -25,12 +25,12 @@ beforeEach(() => vi.clearAllMocks());
 
 describe("sealedTurnNamesChat", () => {
   it("is true until the chat's row has a title, under any of the caller's ids", async () => {
-    expect(await names(chat, "other", ["u1", "u1-spaces"])).toBe(true);
+    expect(await names(chat, "home-agent", ["u1", "u1-spaces"])).toBe(true);
     expect(rows).toHaveBeenCalledWith([chat], ["u1", "u1-spaces"]);
     rows.mockResolvedValueOnce([{ agentSlug: "home-agent", title: null }]);
-    expect(await names(chat, "other", ["u1"])).toBe(true);
+    expect(await names(chat, "home-agent", ["u1"])).toBe(true);
     rows.mockResolvedValueOnce([{ agentSlug: "home-agent", title: "Launch plan" }]);
-    expect(await names(chat, "other", ["u1"])).toBe(false);
+    expect(await names(chat, "home-agent", ["u1"])).toBe(false);
   });
 
   it("asks for each agent of a Spaces thread", async () => {
@@ -40,15 +40,19 @@ describe("sealedTurnNamesChat", () => {
     rows.mockResolvedValue([]);
   });
 
+  it("is false for an agent the chat switched to: the title stays with its home agent", async () => {
+    expect(await names(chat, "other", ["u1"])).toBe(false);
+  });
+
   it("is false for a command that says nothing to name the chat by", async () => {
-    for (const command of ["/stop", "/cancel", "/clear", "/compact"]) expect(await names(chat, "agent-a", ["u1"], command)).toBe(false);
-    expect(await names(chat, "agent-a", ["u1"], "/goal")).toBe(true);
+    for (const command of ["/stop", "/cancel", "/clear", "/compact"]) expect(await names(chat, "home-agent", ["u1"], command)).toBe(false);
+    expect(await names(chat, "home-agent", ["u1"], "/goal")).toBe(true);
   });
 
   it("is false for a conversation that gets no title, and true when the title can't be read", async () => {
     expect(await names(`scheduled_${uuid}`, "agent-a", ["u1"])).toBe(false);
     rows.mockRejectedValueOnce(new Error("db down"));
-    expect(await names(chat, "agent-a", ["u1"])).toBe(true);
+    expect(await names(chat, "home-agent", ["u1"])).toBe(true);
   });
 });
 

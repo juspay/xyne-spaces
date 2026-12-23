@@ -304,6 +304,8 @@ export interface ConversationHistory {
   threadConversationId?: string;
   title: string;
   titleGenerated?: boolean;
+  /** The title's reference while this browser hasn't opened it (XyneAISessionsV2Service). */
+  sealedTitle?: { marker: string; generated: boolean };
   messages: StoredMessage[];
   createdAt: Date;
   lastUpdated: Date;

@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   runs: [] as Array<Run>,
   sealedTitle: undefined as string | undefined,
   titleOf: [] as string[],
+  opened: [] as unknown[][],
 }));
 
 vi.hoisted(async () => {
@@ -31,11 +32,21 @@ vi.mock("../redis.js", () => ({
 }));
 vi.mock("../acl/policies/agent.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
+  see: async () => true,
   invoke: async () => ({ ok: true as const, value: { id: "ag-1", slug: "helper", orgId: "org-1", config: {} } }),
 }));
 vi.mock("../lib/data-plane.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
+  openForBrowser: async (scopeToken: string, refs: string[], key: unknown, signature: string) => {
+    state.opened.push([scopeToken, refs, key, signature]);
+    if (signature === "dev.bad.sig") throw new Error("signature-used");
+    return { epk: "e", items: { [refs[0]!]: "box" } };
+  },
   sealedTitleOf: async (sessionId: string) => (state.titleOf.push(sessionId), state.sealedTitle),
+}));
+vi.mock("../lib/encryption-scope-token.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  runEncryptionScopeToken: (s: { conversationId: string; agentId: string; orgId: string }) => `scope:${s.conversationId}:${s.agentId}:${s.orgId}`,
 }));
 vi.mock("../lib/turn-text.js", async (importOriginal) => ({ ...(await importOriginal<object>()), turnRunsOnDevice: async () => false, textShouldBeSealed: async () => false }));
 vi.mock("../lib/callback-binding.js", () => ({
@@ -90,6 +101,7 @@ beforeEach(() => {
   state.redis.clear();
   state.runs.length = 0;
   state.titleOf.length = 0;
+  state.opened.length = 0;
   state.sealedTitle = undefined;
   state.tables = { Conversation: [{ id: "chat-a", ownerUserId: "user-a", orgId: "org-1", kind: "direct" }] };
   vi.spyOn(agentRepository, "findBySlugVisibleTo").mockResolvedValue({ id: "ag-1", slug: "helper", orgId: "org-1", config: {} } as never);
@@ -113,5 +125,24 @@ describe("a sealed chat's title", () => {
     await runAs(A, async () => out.after?.());
     await vi.waitFor(() => expect(state.tables["ChatConversationMeta"]).toEqual([expect.objectContaining({ agentSlug: "helper", title: state.sealedTitle })]));
     expect(state.titleOf).toEqual(["s1"]);
+  });
+
+  it("is opened with the other titles of a list, each chat on its own", async () => {
+    const ref = (c: string) => `r_${c.repeat(24)}`;
+    const point = Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 1)]).toString("base64url");
+    const key = { id: "key-1", publicKey: point };
+    state.tables["Conversation"]!.push(
+      { id: "chat-b", ownerUserId: "user-b", orgId: "org-1", kind: "direct" },
+      { id: "chat-c", ownerUserId: "user-a", orgId: "org-1", kind: "direct" },
+      { id: "chat-d", ownerUserId: "user-a", orgId: "org-1", kind: "direct" },
+    );
+    state.tables["ChatMessage"] = ["chat-a", "chat-b", "chat-d"].map((conversationId) => ({ id: `m-${conversationId}`, conversationId, agentSlug: "helper", userId: "user-a", orgId: "org-1" }));
+    const chat = (conversationId: string, c: string, deviceSignature = "dev.ok.sig") => ({ agentSlug: "helper", conversationId, ref: ref(c), deviceSignature });
+    // Someone else's chat, one with no messages of the caller's, and one whose signature is refused.
+    const chats = [chat("chat-b", "b"), chat("chat-a", "a"), chat("chat-c", "c"), chat("chat-d", "d", "dev.bad.sig")];
+    expect(await call("POST", "/conversations/open", { key, chats })).toEqual({ success: true, data: { chats: [{}, { epk: "e", items: { [ref("a")]: "box" } }, {}, {}] } });
+    expect(state.opened.map(([scope, refs]) => [scope, refs])).toEqual(expect.arrayContaining([["scope:chat-a:ag-1:org-1", [ref("a")]], ["scope:chat-d:ag-1:org-1", [ref("d")]]]));
+    expect(state.opened).toHaveLength(2);
+    expect(await call("POST", "/conversations/open", { key, chats: [{ ...chats[1], ref: "nope" }] })).toMatchObject({ success: false });
   });
 });
