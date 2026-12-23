@@ -5,7 +5,7 @@
 # Instead of starting ~16 containers at once, this script asks which features you
 # need and starts only those services. Each one is a separate container from its
 # own upstream image (docker-compose.dev.yml), so nothing is built from scratch
-# beyond three thin local images, and a failure in one service cannot take the
+# beyond two thin local images, and a failure in one service cannot take the
 # rest of the environment down with it.
 #
 # Feature → service mapping:
@@ -14,7 +14,6 @@
 #   Xyne-Claw                    → no extra container (claw_auth_db lives in postgres)
 #   Canvas                       → ysweet
 #   Calls                        → livekit
-#   Transcription                → transcription-agent
 #   Call Recording               → livekit-egress (pulls in livekit)
 #   Search                       → vespa (its own compose file)
 #   Observability                → otel-collector, victoriametrics, grafana
@@ -195,12 +194,13 @@ FEATURE_LABELS=(
     "Xyne-Claw         (AI agents — no extra container)"
     "Canvas            (y-sweet collaborative editing)"
     "Calls             (livekit)"
-    "Transcription     (transcription-agent)"
     "Call Recording    (livekit-egress)"
     "Search            (vespa full-text search)"
     "Observability     (otel-collector, victoriametrics, grafana)"
     "Feature Flags     (superposition)"
 )
+# The number XYNE_FEATURES uses for each label. 5 was the removed Python transcription agent.
+FEATURE_NUMBERS=(1 2 3 4 6 7 8 9)
 NUM_FEATURES=${#FEATURE_LABELS[@]}
 
 if [ -n "${XYNE_FEATURES:-}" ]; then
@@ -213,7 +213,7 @@ elif [ ! -t 0 ]; then
 else
 
 CURSOR=1                          # start on Xyne-Claw (first toggleable item)
-declare -a CHECKED=(1 0 0 0 0 0 0 0 0)  # index 0 = Chat & Tickets, always on
+declare -a CHECKED=(1 0 0 0 0 0 0 0)  # index 0 = Chat & Tickets, always on
 
 render_menu() {
     echo ""
@@ -281,7 +281,7 @@ tput cnorm 2>/dev/null || true     # restore cursor
 SELECTED_FEATURES="1"
 for i in $(seq 1 $((NUM_FEATURES - 1))); do
     if [ "${CHECKED[$i]}" = "1" ]; then
-        SELECTED_FEATURES="${SELECTED_FEATURES},$((i + 1))"
+        SELECTED_FEATURES="${SELECTED_FEATURES},${FEATURE_NUMBERS[$i]}"
     fi
 done
 
@@ -309,12 +309,6 @@ fi
 if echo "$SELECTED_FEATURES" | grep -qw "4"; then
     ENABLE_CALLS=1
     SERVICES="$SERVICES livekit"
-fi
-if echo "$SELECTED_FEATURES" | grep -qw "5"; then
-    ENABLE_TRANSCRIPTION=1
-    # transcription-agent-cache is a named volume, not a service — compose
-    # creates it automatically when transcription-agent starts.
-    SERVICES="$SERVICES transcription-agent"
 fi
 if echo "$SELECTED_FEATURES" | grep -qw "6"; then
     ENABLE_EGRESS=1
@@ -358,18 +352,17 @@ export ENABLE_STORAGE
 export ENABLE_OBSERVABILITY
 export ENABLE_CALLS
 export ENABLE_FEATURE_FLAGS
-export ENABLE_TRANSCRIPTION
 export ENABLE_EGRESS
 export COMPOSE_PROFILES
 
 # =============================================================================
 # 4. Start the selected containers
 # =============================================================================
-# Compose pulls upstream images and builds only the three thin local ones
-# (postgres, livekit, transcription-agent) — and only when they are selected.
+# Compose pulls upstream images and builds only the two thin local ones
+# (postgres, livekit) — and only when they are selected.
 # --build is deliberate: without it compose reuses whatever image already carries
 # the tag, so a postgres image built from an older docker/init-db.sh keeps
-# initialising new volumes with the old script. The three images are a COPY on
+# initialising new volumes with the old script. The two images are a COPY on
 # top of an upstream base, so a no-op rebuild is nearly free.
 echo -e "${BLUE}Starting containers...${NC}"
 echo -e "${CYAN}  $(echo "$SERVICES" | wc -w | tr -d ' ') services: ${SERVICES}${NC}"
@@ -945,9 +938,6 @@ if [ "$ENABLE_OBSERVABILITY" = "1" ]; then
 fi
 if [ "$ENABLE_CALLS" = "1" ]; then
     echo -e "  LiveKit:             ${GREEN}localhost:7880${NC}"
-fi
-if [ "$ENABLE_TRANSCRIPTION" = "1" ]; then
-    echo -e "  Transcription:       ${GREEN}localhost:8001${NC}"
 fi
 if [ "$ENABLE_EGRESS" = "1" ]; then
     echo -e "  Call Recording:      ${GREEN}livekit-egress${NC}"

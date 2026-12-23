@@ -436,55 +436,6 @@ services:
         source: ./streamgres/scripts/sql
         target: /streamgres-sql
         type: bind
-  transcription-agent:
-    build:
-      context: ./apps/backend/python-agent
-      dockerfile: Dockerfile
-    container_name: ${COMPOSE_PROJECT_NAME:-xyne}-transcription-agent
-    depends_on:
-      livekit:
-        condition: service_started
-        required: true
-      redis:
-        condition: service_started
-        required: true
-    env_file:
-      - path: ./apps/backend/.env.local
-        required: false
-    environment:
-      - LIVEKIT_URL=ws://livekit:7880
-      - LIVEKIT_API_KEY=localdevkey
-      - LIVEKIT_API_SECRET=localdevsecret
-      - BACKEND_URL=http://host.containers.internal:3001
-      - REDIS_URL=redis://redis:6379
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
-      - STORAGE_EMULATOR_HOST=http://fake-gcs:4443
-    extra_hosts:
-      - host.containers.internal:host-gateway
-    networks:
-      default: null
-    ports:
-      - ${TRANSCRIPTION_AGENT_BIND_PORT:-8001}:8080
-    profiles:
-      - disabled
-    restart: unless-stopped
-    shm_size: 512mb
-    volumes:
-      - bind:
-          create_host_path: true
-        source: ./apps/backend/python-agent/transcriptions
-        target: /app/transcriptions
-        type: bind
-      - bind:
-          create_host_path: true
-        source: ./apps/backend/python-agent
-        target: /app
-        type: bind
-      - source: transcription-agent-cache
-        target: /app/.cache/huggingface
-        type: volume
-        volume: {}
   victorialogs-errors:
     command:
       - --storageDataPath=/storage
@@ -675,12 +626,6 @@ volumes:
   postgres_data:
     driver: local
   redis_data:
-    driver: local
-  transcription-agent-app:
-    driver: local
-  transcription-agent-cache:
-    driver: local
-  transcription-agent-test-data:
     driver: local
   victorialogs_errors_data:
     driver: local

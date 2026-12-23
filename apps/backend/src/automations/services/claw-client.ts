@@ -159,66 +159,6 @@ class ClawClient {
     }
     return json;
   }
-
-  /**
-   * One turn of an agent-owned conversation (claw-auth POST /webhook/agent-conversation), with
-   * `context` as background for the run (e.g. the call so far as the colleague heard it): the raw response, an SSE
-   * stream on 2xx. No timeout: the turn lasts as long as the run; `signal` ends it.
-   */
-  async streamAgentConversation(req: AgentConversationRef & { message: string; context?: string }, signal: AbortSignal): Promise<Response> {
-    const url = `${this.authUrl}/claw/api/v1/webhook/agent-conversation`;
-    const note = await agentRunNote(req.workspaceId, req.agentSlug, { kind: 'call' });
-    return fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...this.serviceHeaders('POST', url), ...note },
-      body: JSON.stringify(req),
-      signal,
-    });
-  }
-
-  /** Cancels the conversation's active run(s); answers how many were cancelled. */
-  async cancelAgentConversation(req: AgentConversationRef): Promise<number> {
-    const url = `${this.authUrl}/claw/api/v1/webhook/agent-conversation/cancel`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...this.serviceHeaders('POST', url) },
-      body: JSON.stringify(req),
-      signal: AbortSignal.timeout(15_000),
-    });
-    const json = (await res.json().catch(() => ({}))) as { cancelled?: number; error?: string };
-    if (!res.ok) {
-      throw new Error(`[claw-client] cancelAgentConversation: HTTP ${res.status} (error=${json.error ?? 'unknown'})`);
-    }
-    return typeof json.cancelled === 'number' ? json.cancelled : 0;
-  }
-
-  /** Xyne Colleague's prompts as a claw admin set them (null = the worker's built-in one). */
-  async getXyneColleagueConfig(): Promise<{ voicePrompt: string | null; routerPrompt: string | null }> {
-    const url = `${this.authUrl}/claw/api/v1/internal/xyne-colleague/config`;
-    let res: Response;
-    try {
-      res = await fetch(url, { method: 'GET', headers: this.serviceHeaders('GET', url), signal: AbortSignal.timeout(5_000) });
-    } catch (err) {
-      throw new Error(`[claw-client] getXyneColleagueConfig: failed to reach claw-auth at ${url}: ${err instanceof Error ? err.message : String(err)}`);
-    }
-    if (!res.ok) {
-      throw new Error(`[claw-client] getXyneColleagueConfig: HTTP ${res.status} — ${await safeReadText(res)}`);
-    }
-    const json = (await res.json().catch(() => null)) as { success?: unknown; data?: { voicePrompt?: unknown; routerPrompt?: unknown } } | null;
-    const data = json?.success === true ? json.data : undefined;
-    const ok = (v: unknown): v is string | null => v === null || typeof v === 'string';
-    if (!data || !ok(data.voicePrompt) || !ok(data.routerPrompt)) {
-      throw new Error(`[claw-client] getXyneColleagueConfig: bad response shape — ${JSON.stringify(json)?.slice(0, 200)}`);
-    }
-    return { voicePrompt: data.voicePrompt, routerPrompt: data.routerPrompt };
-  }
-}
-
-/** An agent-owned conversation in claw-auth: the agent added to `workspaceId`, keyed by the caller. */
-export interface AgentConversationRef {
-  agentSlug: string;
-  workspaceId: string;
-  conversationKey: string;
 }
 
 async function resolveAppSigningSecret(spacesAppId: string, agentSlug: string): Promise<string> {
@@ -232,14 +172,6 @@ async function resolveAppSigningSecret(spacesAppId: string, agentSlug: string): 
     );
   }
   return decrypt(app.signingSecret);
-}
-
-async function safeReadText(res: Response): Promise<string> {
-  try {
-    return await res.text();
-  } catch {
-    return '<unreadable>';
-  }
 }
 
 export const clawClient = new ClawClient();

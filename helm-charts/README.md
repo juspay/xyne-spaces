@@ -39,7 +39,6 @@ helm-charts/charts/
 ├── xyne-claw/                 agent runtime
 ├── xyne-claw-auth/            agent auth and control plane
 ├── xyne-claw-auth-frontend/   agent auth UI, served under /claw
-├── xyne-transcription-agent/  LiveKit transcription worker (Python)
 ├── xyne-lighton-ocr/          OCR wrapper service (Python)
 ├── xyne-vespa/                Vespa node, one install per role
 ├── xyne-vespa-embedder/       GPU text-embeddings-inference server
@@ -259,11 +258,6 @@ kubectl -n xyne create secret generic xyne-claw-auth-secrets \
 kubectl -n xyne create secret generic xyne-sandbox-router-secrets \
   --from-file=SANDBOX_ROUTER_PRIVATE_KEY=sandbox-router.key
 
-kubectl -n xyne create secret generic xyne-transcription-agent-secrets \
-  --from-literal=LIVEKIT_API_KEY="<livekit api key>" \
-  --from-literal=LIVEKIT_API_SECRET="<livekit api secret>" \
-  --from-literal=TRANSCRIPTION_AGENT_API_KEY="$(openssl rand -hex 32)"
-
 kubectl -n xyne create secret generic xyne-lighton-ocr-secrets \
   --from-literal=LIGHTON_ACCESS_TOKEN="<ocr model endpoint token>" \
   --from-literal=REDIS_PASSWORD="${REDIS_PASSWORD}"
@@ -274,7 +268,6 @@ kubectl -n xyne create secret generic xyne-lighton-ocr-secrets \
 | `xyne-claw-secrets` | `CLAW_RUNTIME_PRIVATE_KEY`, `CLAW_SERVICE_PUBLIC_KEYS`, `LITELLM_API_KEY` | `REDIS_PASSWORD`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` |
 | `xyne-claw-auth-secrets` | `DATABASE_URL`, `ENCRYPTION_KEY` (64 hex), `CLAW_SERVICE_PRIVATE_KEY`, `SPACES_DELEGATION_PUBLIC_KEYS`, `CLAW_RUNTIME_PUBLIC_KEYS` | `REDIS_PASSWORD`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` |
 | `xyne-sandbox-router-secrets` | `SANDBOX_ROUTER_PRIVATE_KEY` (the router also reads `CLAW_RUNTIME_PUBLIC_KEYS` from `xyne-claw-auth-secrets` and `CLAW_DATA_PLANE_PUBLIC_KEYS` from `xyne-claw-mcp-service-secrets`) | - |
-| `xyne-transcription-agent-secrets` | `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `TRANSCRIPTION_AGENT_API_KEY` | `REDIS_PASSWORD`, `AZURE_OPENAI_STT_API_KEY`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_TTS_API_KEY`, `DEEPGRAM_API_KEY`, `CHUTES_STT_API_KEY`, `GOOGLE_VOICE_CREDENTIALS_JSON`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` |
 | `xyne-lighton-ocr-secrets` | - | `LIGHTON_ACCESS_TOKEN`, `REDIS_PASSWORD` |
 
 Anything else you need in a pod's environment goes through the same two keys on any chart:
@@ -839,7 +832,6 @@ Images built from this repository and the charts that use them:
 | `xyne-spaces-claw` | `apps/xyne-claw/Dockerfile` | `xyne-claw` |
 | `xyne-spaces-claw-auth-backend` | `apps/xyne-claw-auth/backend/Dockerfile` | `xyne-claw-auth` |
 | `xyne-spaces-claw-auth-frontend` | `apps/xyne-claw-auth/frontend/Dockerfile` | `xyne-claw-auth-frontend` |
-| `xyne-spaces-transcription-agent` | `apps/backend/python-agent/Dockerfile` | `xyne-transcription-agent` |
 | `xyne-spaces-lighton-ocr-server` | `lighton-ocr-server/Dockerfile` | `xyne-lighton-ocr` |
 | `xyne-spaces-sandbox-router` | `claw-deployments/kata-infra/sandbox-router-ws/Dockerfile` | `xyne-sandbox-router` |
 
