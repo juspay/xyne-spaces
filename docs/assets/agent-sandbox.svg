@@ -74,7 +74,7 @@
   <text x="82" y="879" font-size="15" font-weight="700" fill="#c2410c">4  SANDBOX LAYER — Kata / QEMU microVM · isolated coding environment</text>
 
   <rect x="100" y="901" width="720" height="86" rx="10" fill="#ffffff" stroke="#ea580c" stroke-width="2"/>
-  <text x="460" y="931" font-size="15" font-weight="700" fill="#c2410c" text-anchor="middle">Isolated Linux VM · bash + noVNC live preview</text>
+  <text x="460" y="931" font-size="15" font-weight="700" fill="#c2410c" text-anchor="middle">Isolated Linux VM · bash + browser</text>
   <text x="460" y="953" font-size="11.5" fill="#9a3412" text-anchor="middle">EGRESS CLOSED · no network · no gateway credentials</text>
   <text x="460" y="972" font-size="11.5" font-weight="600" fill="#9a3412" text-anchor="middle">safe by isolation, not by permission</text>
 

@@ -104,8 +104,6 @@ The same image runs on every cloud. Inside, as uid 1000:
 | Port | Service |
 |---|---|
 | 8888 | the workspace API claw drives: run commands, read and write files |
-| 6080 | the noVNC live view of a headed Chromium (not routed outside the cluster) |
-| 8443 | code-server (VS Code in the browser) |
 | 9223 | a Chromium DevTools endpoint for browser automation |
 
 To have each warm sandbox clone and prepare a repository before it is claimed:

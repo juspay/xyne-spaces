@@ -34,14 +34,14 @@ export const REPO_CONFIGS: Record<string, RepoSetupConfig> = {
   // Lightweight browser sandbox with NO repository. Pin a browser-only agent
   // (e.g. one that drives external sites via sandbox-pw-*) to this in the agent
   // UI; the pin routes sandbox-create / sandbox-run / sandbox-pw to the
-  // browser-only template (headless chromium + CDP + noVNC), without cloning a
+  // browser-only template (headless chromium + CDP), without cloning a
   // repo or starting dev servers. No repoUrl ⇒ the no-repo branch in
   // makeRepoSetupTool just provisions the template. See tools.ts.
   "browser": {
     slug: "sandbox-browser-setup",
     name: "Browser (no repo)",
     description:
-      "Provision a lightweight browser sandbox (headless chromium + CDP + noVNC) with NO repository. " +
+      "Provision a lightweight browser sandbox (headless chromium + CDP) with NO repository. " +
       "Use for web automation against external sites via the sandbox-pw-* tools. No clone, no dev servers.",
     defaultBranch: "",
     workDir: "/workspace",

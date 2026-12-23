@@ -3717,7 +3717,7 @@ async function processBoundTask(
           // No-repo profile (e.g. "Browser (no repo)") — no clone, no dev
           // servers. The sandbox is a browser-only environment.
           sandboxLines.push(
-            `- Pinned sandbox: **${pinnedRepoName}** — a browser-only sandbox (headless chromium + CDP + noVNC), NO repository and NO dev servers. Use the \`sandbox-pw-*\` tools for web automation; do not expect a repo at \`${pinnedRepo.workDir}\`.`,
+            `- Pinned sandbox: **${pinnedRepoName}** — a browser-only sandbox (headless chromium + CDP), NO repository and NO dev servers. Use the \`sandbox-pw-*\` tools for web automation; do not expect a repo at \`${pinnedRepo.workDir}\`.`,
           );
         } else {
           sandboxLines.push(
