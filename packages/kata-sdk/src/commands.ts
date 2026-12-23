@@ -55,6 +55,18 @@ export class CommandsModule {
     return answer;
   }
 
+  /** Post a call for a file, sealed to the sandbox router (its /sealed/file); returns its sealed records as they come. */
+  async streamSealed(call: string, timeoutMs: number): Promise<ReadableStream<Uint8Array>> {
+    const response = await this.session.request("/sealed/file", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ call }),
+      signal: AbortSignal.timeout(timeoutMs + 15_000),
+    });
+    if (!response.body) throw new Error("Invalid response from the sandbox router: missing file.");
+    return response.body;
+  }
+
   async runDetached(cmd: string): Promise<string> {
     if (cmd.trim().length === 0) {
       throw new Error("Command must be a non-empty string.");

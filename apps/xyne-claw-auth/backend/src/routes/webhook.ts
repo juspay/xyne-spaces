@@ -5,6 +5,7 @@
  * POST /webhook/result — callback from xyne-claw, sends result to mentioned user's DM with approve/decline
  */
 
+import { leftOutNote, openFiles, withNote, type RunAttachment } from "../lib/delivered-files.js";
 import { sealCard } from "../lib/card-signing.js";
 import { AGENT_RUN_USER, agentRunConversationId, isAgentRunUser, retrySession } from "../lib/agent-owned-run.js";
 import { agentAppId, findAgentInstall } from "../lib/spaces-agent-client.js";
@@ -170,7 +171,7 @@ import type { Todo } from "xyne-claw-shared";
 import { countTrailingBase64Padding, safePathSegment } from "../lib/url-path.js";
 import { callbackFetch, internalFetch, safeFetch } from "../lib/safe-fetch.js";
 import { asyncHandler, usageHeaders, type UsageScope } from "../lib/http.js";
-import { revealAnswerBody, revealProgressBody } from "../lib/reveal-answer.js";
+import { revealAnswerKeepFiles, revealProgressBody } from "../lib/reveal-answer.js";
 
 const clog = createLogger("webhook");
 
@@ -2949,6 +2950,7 @@ export async function forwardResult(
   const isAutomationCallback = url.includes("/automations/claw-callback/");
   const resultField = isAutomationCallback ? coerceAutomationForwardResult(result) : result;
   const forwardToInternal = isInternalCallbackOrigin(url);
+  const files = await openFiles(payload.attachments);
   // Origin only — the full URL can carry a secret path segment.
   const targetOrigin = (() => { try { return new URL(url).origin; } catch { return "(unparseable)"; } })();
   // A dropped forward means the automation upstream waits forever for a result
@@ -2982,7 +2984,7 @@ export async function forwardResult(
     status: payload.status,
     result: resultField,
     ...(payload.error ? { error: payload.error } : {}),
-    ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
+    ...(files.attachments.length ? { attachments: files.attachments } : {}),
     // What the run looked things up with, for an internal caller judging the result
     // (agent proactivity's check before posting).
     ...(forwardToInternal && payload.toolsUsed?.length ? { toolsUsed: payload.toolsUsed } : {}),
@@ -3065,7 +3067,7 @@ export async function forwardResult(
 async function persistCallbackAttachments(
   chatMessageId: string,
   uploaderUserId: string,
-  attachments: Array<{ fileName: string; mimeType: string; data: string }> | undefined,
+  attachments: RunAttachment[] | undefined,
 ): Promise<Array<{ id: string; originalFilename: string; mimeType: string }>> {
   return persistBase64ChatAttachments(chatMessageId, uploaderUserId, attachments);
 }
@@ -3119,7 +3121,7 @@ async function publishThreadArtifactShare(
   }
 }
 
-router.post("/result", requireRuntime, requireResultToken((req) => (req.body as { sessionId?: string })?.sessionId), guard(session.RUN_SESSION_BODY), revealAnswerBody, async (req: Request, res: Response) => {
+router.post("/result", requireRuntime, requireResultToken((req) => (req.body as { sessionId?: string })?.sessionId), guard(session.RUN_SESSION_BODY), revealAnswerKeepFiles, async (req: Request, res: Response) => {
   // Acknowledge immediately (per-run token already verified by
   // requireResultToken middleware).
   res.json({ success: true });
@@ -3159,7 +3161,7 @@ export interface RunResultPayload {
   };
   /** Per-LLM-call series, stored verbatim (shape owned by xyne-claw's llm-turn-stats.ts). */
   llmCalls?: unknown;
-  attachments?: Array<{ fileName: string; mimeType: string; data: string }>;
+  attachments?: RunAttachment[];
   pendingResponses?: Array<{ responseId: string; message: string }>;
   // Set when the worker called the suggest-goal tool. claw-auth renders a
   // one-click button below the agent's reply so the user can promote the
@@ -3676,12 +3678,13 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
     // What the result already said was not queued has no card.
     const queued = pendingActionList.filter((a) => !pendingActionValidation.get(a)?.error);
     const approveNote = queued.length > 0 ? approvalCardsNote(await postSlackRunCards(queued, ctx), queued.length) : "";
+    const files = await openFiles(payload.attachments);
     await deliverSlackResult({
       target: ctx.slackDelivery,
       status: payload.status ?? "failed",
-      result: resultWithCitations,
+      result: withNote(resultWithCitations, leftOutNote(files.left)),
       ...(approveNote ? { note: approveNote } : {}),
-      ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
+      ...(files.attachments.length ? { attachments: files.attachments } : {}),
     }).catch((err) => {
       clog.warn(`[webhook/result] Slack delivery failed for session ${sessionId}: ${errMsg(err)}`);
     });
@@ -3728,11 +3731,12 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
       clog.info(`[webhook/result] silent channel run finished session=${sessionId}`);
       return;
     }
+    const files = await openFiles(payload.attachments);
     await deliverChannelResult({
       target: channelTarget,
       status: channelStatus,
-      result: resultWithCitations,
-      ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
+      result: withNote(resultWithCitations, leftOutNote(files.left)),
+      ...(files.attachments.length ? { attachments: files.attachments } : {}),
     }).catch((err) => {
       clog.warn(`[webhook/result] channel delivery failed for session ${sessionId}: ${errMsg(err)}`);
     });
@@ -4936,15 +4940,16 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
           if (rootFiles.failed.length > 0) {
             log.warn(`Chain: could not carry original file(s) to ${targetAgentSlug}: ${rootFiles.failed.join(", ")}`);
           }
+          const files = await openFiles(payload.attachments);
           const handoffContext = buildHandoffContext({
             rootTask: originalTask,
             senderName: ctx.senderName,
             rootFileNames: rootFiles.attachments.map((att) => att.fileName),
             failedFileNames: rootFiles.failed,
             previousAgentSlug: ctx.agentSlug ?? "",
-            previousOutput: resultText,
+            previousOutput: withNote(resultText, leftOutNote(files.left)),
           });
-          const forwardedAttachments = mergeHandoffAttachments(rootFiles.attachments, payload.attachments ?? []);
+          const forwardedAttachments = mergeHandoffAttachments(rootFiles.attachments, files.attachments);
 
           const run = await runFor({
             userId: ctx.senderId,
@@ -5339,7 +5344,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
           const turnAttachments = (payload.attachments ?? []).map((a) => ({
             fileName: a.fileName,
             mimeType: a.mimeType,
-            sizeBytes: typeof a.data === "string"
+            sizeBytes: a.file ? (a.size ?? 0) : typeof a.data === "string"
               // base64 → bytes: ceil(len * 3/4), minus padding "="s
               ? Math.max(0, Math.floor(a.data.length * 3 / 4) - countTrailingBase64Padding(a.data))
               : 0,

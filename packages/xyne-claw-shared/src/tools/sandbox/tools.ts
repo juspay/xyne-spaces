@@ -1097,6 +1097,7 @@ async function callSealed(
     ...(positiveInt(offset) ? { offset: positiveInt(offset)! } : {}),
     ...(positiveInt(limit) ? { limit: positiveInt(limit)! } : {}),
     send: (call) => session.commands.runSealed(call, timeoutMs),
+    sendFile: (call, ms) => session.commands.streamSealed(call, ms),
   });
   if ("timedOut" in done) return { text: tool === "run" ? commandTimedOut(timeoutMs) : "Error: the sandbox did not answer in time.", ok: false };
   if ("refused" in done) return { text: done.refused, ok: false };

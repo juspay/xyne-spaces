@@ -251,13 +251,13 @@ function post(path: string, body: string, run: DataPlaneRun | undefined, signal:
 async function postJson<T>(
   url: string,
   headers: Record<string, string>,
-  body: string,
+  body: string | ReadableStream<Uint8Array>,
   schema: z.ZodType<T>,
   what: string,
   signal: AbortSignal,
   refused?: (status: number, err: ErrorReply) => Error | undefined,
 ): Promise<T> {
-  const res = await internalFetch(url, { method: "POST", headers, body, signal });
+  const res = await internalFetch(url, { method: "POST", headers, body, signal, ...(typeof body === "string" ? {} : { duplex: "half" }) } as RequestInit);
   const reply: unknown = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = ErrorReply.parse(reply);
@@ -1032,6 +1032,7 @@ const FinishReply = z.strictObject({
   chars: z.number().nullish(),
   image: z.object({ ref: RefSchema, mimeType: z.string() }).nullish(),
   attachment: SealedJsonSchema.nullish(),
+  stream: z.boolean().nullish(),
 });
 const sandboxCallRefused = (status: number, err: ErrorReply) => new ToolCallRefused(status, err.error ?? `sandbox call failed: HTTP ${status}`);
 
@@ -1053,6 +1054,26 @@ export function finishSandboxCall(
     refused: sandboxCallRefused,
     learn: (o) => [o.inline, o.spilled?.full, o.spilled?.preview],
   });
+}
+
+const FILE_HEADER = "x-claw-sandbox-file";
+
+/**
+ * A file the router sends as sealed records, passed on to the data plane as it comes. The proof
+ * covers the header that names the call; the data plane checks each record itself.
+ */
+export async function receiveSandboxFile(
+  run: DataPlaneRun,
+  call: { sandbox: string; namespace: string; id: string; cap: number; previewBytes: number },
+  records: ReadableStream<Uint8Array>,
+  timeoutMs: number,
+) {
+  const path = "/v1/sandbox/file";
+  const named = Buffer.from(JSON.stringify(call)).toString("base64url");
+  const headers = { ...dataPlaneHeaders(path, named, run), "content-type": "application/octet-stream", [FILE_HEADER]: named };
+  const out = await postJson(`${SERVER.dataPlaneUrl}${path}`, headers, records, FinishReply, `data plane ${path}`, AbortSignal.timeout(timeoutMs), sandboxCallRefused);
+  for (const r of [out.inline, out.spilled?.full, out.spilled?.preview]) if (r) run.facts.set(r.ref, r.facts);
+  return out;
 }
 
 /** A saved result the data plane doesn't have, named for the model. */

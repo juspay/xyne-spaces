@@ -10,8 +10,9 @@
 
 import { exec, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { Readable } from "node:stream";
 import { promisify } from "node:util";
 
 const execAsync = promisify(exec);
@@ -20,8 +21,10 @@ export const WORKSPACE_ROOT = process.env["WORKSPACE_ROOT"] ?? "/workspace";
 export const MAX_COMMAND_BUFFER = 100 * 1024 * 1024;
 /** Of each of stdout and stderr. The whole answer, sealed, must fit the data plane's 16 MiB body. */
 const MAX_STREAM_CHARS = 1_000_000;
-/** Of a file read or delivered whole, for the same reason. */
+/** Of a file read or delivered whole, for the same reason. A larger one is delivered as a stream (POST /file). */
 const MAX_FILE_BYTES = 7 * 1024 * 1024;
+/** Of a file delivered as a stream: the data plane's MAX_FILE_BYTES (run_files.rs). */
+const MAX_STREAMED_BYTES = 100 * 1024 * 1024;
 const MAX_TEXT_BYTES = 5 * 1024 * 1024;
 /** Of each stream of a background job kept: the end of it. */
 const MAX_JOB_CHARS = 20_000_000;
@@ -103,9 +106,11 @@ async function job(args: Args): Promise<Result> {
 
 async function sizeWithin(file: string, limit: number): Promise<number> {
   const { size } = await stat(file);
-  if (size > limit) throw new Error(`${file} is ${size} bytes, over the ${limit} byte limit. Read or send a part of it.`);
+  if (size > limit) throw new Error(tooLarge(file, size, limit));
   return size;
 }
+
+const tooLarge = (file: string, size: number, limit: number) => `${file} is ${size} bytes, over the ${limit} byte limit. Read or send a part of it.`;
 
 async function read(args: Args): Promise<Result> {
   const file = pathOf(args);
@@ -134,10 +139,39 @@ async function edit(args: Args): Promise<Result> {
   return { path: file, replaced: count };
 }
 
+/** The file, or `{ stream: true }` for one too large for an answer: the caller asks for it at POST /file. */
 async function deliver(args: Args): Promise<Result> {
   const file = pathOf(args);
-  await sizeWithin(file, MAX_FILE_BYTES);
+  if ((await sizeWithin(file, MAX_STREAMED_BYTES)) > MAX_FILE_BYTES) return { stream: true };
   return fileOf(file, await readFile(file));
+}
+
+export interface StreamedFile {
+  name: string;
+  mimeType: string;
+  size: number;
+  body: Readable;
+}
+
+/** A file to deliver as a stream of exactly `size` bytes; one cut short while it is sent ends early. */
+export async function openFile(args: unknown): Promise<StreamedFile | { error: string }> {
+  try {
+    const file = pathOf((args ?? {}) as Args);
+    const handle = await open(file);
+    try {
+      const stats = await handle.stat();
+      if (!stats.isFile()) throw new Error(`${file} is not a file.`);
+      if (stats.size > MAX_STREAMED_BYTES) throw new Error(tooLarge(file, stats.size, MAX_STREAMED_BYTES));
+      const body = stats.size > 0 ? handle.createReadStream({ start: 0, end: stats.size - 1 }) : Readable.from([]);
+      if (stats.size === 0) await handle.close();
+      return { name: path.basename(file), mimeType: mimeTypeOf(file), size: stats.size, body };
+    } catch (err) {
+      await handle.close().catch(() => undefined);
+      throw err;
+    }
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "The file could not be read." };
+  }
 }
 
 const fileOf = (file: string, bytes: Buffer): Result => ({ name: path.basename(file), mimeType: mimeTypeOf(file), data: bytes.toString("base64") });

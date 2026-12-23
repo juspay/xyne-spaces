@@ -7,7 +7,7 @@ import { createReadStream } from "node:fs";
 import path from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
 import multer from "multer";
-import { jobs, MAX_COMMAND_BUFFER, runTool, startJob, WORKSPACE_ROOT } from "./tools.js";
+import { jobs, MAX_COMMAND_BUFFER, openFile, runTool, startJob, WORKSPACE_ROOT } from "./tools.js";
 
 const PORT = 8888;
 
@@ -152,6 +152,22 @@ app.post("/tool", async (request: Request<unknown, unknown, { tool?: unknown; ar
     return;
   }
   response.json(result);
+});
+
+// A file to deliver, as a stream: what it is in x-file (base64url JSON), its bytes as the body.
+app.post("/file", async (request: Request, response: Response) => {
+  const file = await openFile(request.body);
+  if ("error" in file) {
+    response.status(422).json(file);
+    return;
+  }
+  const { body, ...about } = file;
+  response.setHeader("Content-Type", "application/octet-stream");
+  response.setHeader("X-File", Buffer.from(JSON.stringify(about)).toString("base64url"));
+  // A read that fails closes the connection, so what was sent is never taken for the whole file.
+  body.on("error", () => response.destroy());
+  response.on("close", () => body.destroy());
+  body.pipe(response);
 });
 
 app.post("/execute", async (request: Request<unknown, unknown, ExecuteRequestBody>, response: Response<ExecuteResponseBody | { message: string }>) => {

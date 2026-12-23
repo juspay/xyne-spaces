@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, truncateSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -7,7 +7,7 @@ import { test } from "node:test";
 
 const root = mkdtempSync(path.join(tmpdir(), "workspace-"));
 process.env["WORKSPACE_ROOT"] = root;
-const { runTool } = await import("../src/tools.js");
+const { openFile, runTool } = await import("../src/tools.js");
 const at = (name: string) => path.join(root, name);
 
 test("a command gives its output and exit code", async () => {
@@ -52,7 +52,22 @@ test("a binary file and a delivered one come as bytes with a type", async () => 
   assert.deepEqual(await runTool("read", { path: at("a.PNG") }), file);
   assert.deepEqual(await runTool("deliver", { path: at("a.PNG") }), file);
   writeFileSync(at("big.bin"), Buffer.alloc(7 * 1024 * 1024 + 1));
+  assert.match((await runTool("read", { path: at("big.bin") }))!["error"] as string, /over the/);
+  assert.deepEqual(await runTool("deliver", { path: at("big.bin") }), { stream: true });
+  truncateSync(at("big.bin"), 100 * 1024 * 1024 + 1);
   assert.match((await runTool("deliver", { path: at("big.bin") }))!["error"] as string, /over the/);
+});
+
+test("a file is streamed as it is, up to the limit", async () => {
+  for (const size of [0, 3, 200_000]) {
+    writeFileSync(at("out.zip"), Buffer.alloc(size, 7));
+    const file = await openFile({ path: at("out.zip") });
+    assert.ok(!("error" in file));
+    const { body, ...about } = file;
+    assert.deepEqual(about, { name: "out.zip", mimeType: "application/zip", size });
+    assert.deepEqual(Buffer.concat(await body.toArray()), Buffer.alloc(size, 7));
+  }
+  for (const args of [{ path: at("big.bin") }, { path: root }, { path: at("none") }, {}, null]) assert.ok("error" in (await openFile(args)), JSON.stringify(args));
 });
 
 test("only a named tool with arguments runs", async () => {

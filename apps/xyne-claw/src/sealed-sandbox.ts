@@ -12,11 +12,13 @@
  */
 
 import type { SealedSandboxCall } from "xyne-claw-shared";
-import { finishSandboxCall, prepareSandboxCall, sealArgsFor, ToolCallRefused, type DataPlaneRun } from "./data-plane.js";
+import { finishSandboxCall, prepareSandboxCall, receiveSandboxFile, sealArgsFor, ToolCallRefused, type DataPlaneRun } from "./data-plane.js";
 import { createLogger } from "./logger.js";
 import { dataPlaneResultText, TOOL_RESULT_INLINE_CAP_BYTES, TOOL_RESULT_PREVIEW_BYTES } from "./tool-output.js";
 
 const log = createLogger("sealed-sandbox");
+/** For a file sent as records: as long as the router gives a call (sealed_calls.py). */
+const FILE_TIMEOUT_MS = 300_000;
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 const text = { type: "string" };
@@ -32,6 +34,7 @@ const SEALED_ARGS: Record<string, Record<string, unknown>> = {
 };
 
 const REFUSED: Record<string, string> = {
+  "file-incomplete": "the file could not be sent whole. Try again.",
   "sandbox-held": "this sandbox belongs to another conversation.",
   "call-too-large": "that is too long for one call. Write it in parts.",
   "not-the-models-text": "the call could not be verified. Call the tool again with its arguments written out.",
@@ -47,17 +50,33 @@ export function sealedSandboxCalls(run: DataPlaneRun, slugs: string[]): SealedSa
   const used = slugs.filter((slug) => Object.hasOwn(SEALED_ARGS, slug));
   if (used.length === 0) return undefined;
   for (const slug of used) sealArgsFor(slug, { type: "object", properties: SEALED_ARGS[slug] });
-  return async ({ target, tool, args, timeoutMs, offset, limit, send }) => {
+  return async ({ target, tool, args, timeoutMs, offset, limit, send, sendFile }) => {
     const sandbox = { sandbox: target.sandboxId, namespace: target.namespace };
+    const shown = { cap: TOOL_RESULT_INLINE_CAP_BYTES, previewBytes: TOOL_RESULT_PREVIEW_BYTES };
+    const prepare = (name: string, ms: number) => prepareSandboxCall(run, {
+      ...sandbox,
+      tool: name,
+      args,
+      timeoutSeconds: Math.max(1, Math.ceil(ms / 1000)),
+      readOnly: target.readOnly,
+      shared: target.shared,
+    });
+    /** The file `args` names, from the router to the data plane; once more when it breaks off. */
+    const passFile = async (again = true): Promise<Awaited<ReturnType<typeof receiveSandboxFile>> | { refused: string }> => {
+      const call = await prepare("stream", FILE_TIMEOUT_MS);
+      if ("refused" in call) return call;
+      if (!sendFile) throw new Error("this sandbox sends no files");
+      const records = await sendFile(call.call, FILE_TIMEOUT_MS);
+      try {
+        return await receiveSandboxFile(run, { ...sandbox, id: call.id, ...shown }, records, FILE_TIMEOUT_MS + 15_000);
+      } catch (err) {
+        if (!again) throw err;
+        log.warn(`file broke off, sent again: ${errorText(err)}`);
+        return passFile(false);
+      }
+    };
     try {
-      const call = await prepareSandboxCall(run, {
-        ...sandbox,
-        tool,
-        args,
-        timeoutSeconds: Math.max(1, Math.ceil(timeoutMs / 1000)),
-        readOnly: target.readOnly,
-        shared: target.shared,
-      }).catch((err: unknown) => {
+      const call = await prepare(tool, timeoutMs).catch((err: unknown) => {
         if (err instanceof ToolCallRefused) throw err;
         log.warn(`${tool} not prepared: ${errorText(err)}`);
         return { refused: "Error: the call could not be prepared, so nothing ran. Try again." };
@@ -69,18 +88,19 @@ export function sealedSandboxCalls(run: DataPlaneRun, slugs: string[]): SealedSa
         ...sandbox,
         id: call.id,
         answer,
-        cap: TOOL_RESULT_INLINE_CAP_BYTES,
-        previewBytes: TOOL_RESULT_PREVIEW_BYTES,
+        ...shown,
         ...(offset ? { offset } : {}),
         ...(limit ? { limit } : {}),
       });
-      const done = await finish().catch((err: unknown) => {
+      const finished = await finish().catch((err: unknown) => {
         if (err instanceof ToolCallRefused && err.status < 500) throw err;
         return finish();
       }).catch((err: unknown) => {
         log.warn(`${tool} ran, result not opened: ${errorText(err)}`);
         return undefined;
       });
+      const done = finished?.stream ? await passFile() : finished;
+      if (done && "refused" in done) return { refused: done.refused };
       if (!done) return { refused: "Error: the call ran, but its result could not be fetched. Check what it did before you repeat it." };
       if (done.error === "timeout") return { timedOut: true };
       if (done.error) return { refused: `Error: ${FAILED[done.error]}` };

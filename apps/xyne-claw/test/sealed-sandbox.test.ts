@@ -1,9 +1,9 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
-const m = vi.hoisted(() => ({ seal: vi.fn(), prepare: vi.fn(), finish: vi.fn(), save: vi.fn() }));
+const m = vi.hoisted(() => ({ seal: vi.fn(), prepare: vi.fn(), finish: vi.fn(), receive: vi.fn(), save: vi.fn() }));
 vi.mock("../src/data-plane.js", async (original) => {
   const real = await original<typeof import("../src/data-plane.js")>();
-  return { ...real, requireRun: () => ({ runId: "run_1" }), sealArgsFor: m.seal, prepareSandboxCall: m.prepare, finishSandboxCall: m.finish, saveFile: m.save };
+  return { ...real, requireRun: () => ({ runId: "run_1" }), sealArgsFor: m.seal, prepareSandboxCall: m.prepare, finishSandboxCall: m.finish, receiveSandboxFile: m.receive, saveFile: m.save };
 });
 
 const { freeTextPointers, ToolCallRefused } = await import("../src/data-plane.js");
@@ -18,6 +18,7 @@ const run = () => make({ target, tool: "run", args: { command: marker(1) }, time
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.receive.mockReset();
   m.prepare.mockResolvedValue({ id: "n.run.1", call: "sealed call" });
 });
 
@@ -84,4 +85,28 @@ it("says nothing ran when a call could not be prepared", async () => {
   m.prepare.mockRejectedValue(new Error("timed out"));
   expect(await run()).toEqual({ refused: expect.stringContaining("nothing ran") });
   expect(send).not.toHaveBeenCalled();
+});
+
+const records = () => new ReadableStream<Uint8Array>();
+const sendFile = vi.fn(async (_call: string, _ms: number) => records());
+const deliver = () => make({ target, tool: "deliver", args: { path: marker(1) }, timeoutMs: 1500, send, sendFile });
+
+it("passes a large file from the router to the data plane, once more when it breaks off", async () => {
+  const attachment = { sealedJson: marker(5) };
+  m.finish.mockResolvedValue({ stream: true });
+  m.prepare.mockResolvedValueOnce({ id: "n.deliver.1", call: "deliver call" }).mockResolvedValueOnce({ id: "n.stream.2", call: "stream call" }).mockResolvedValueOnce({ id: "n.stream.3", call: "stream again" });
+  m.receive.mockRejectedValueOnce(new ToolCallRefused(400, "file-incomplete")).mockResolvedValueOnce({ inline: ref(2), chars: 5, attachment });
+  expect(await deliver()).toEqual({ text: marker(2), failed: false, attachment });
+  expect(m.prepare.mock.calls.map(([, req]) => [req.tool, req.args])).toEqual([["deliver", { path: marker(1) }], ["stream", { path: marker(1) }], ["stream", { path: marker(1) }]]);
+  expect(sendFile.mock.calls.map(([call]) => call)).toEqual(["stream call", "stream again"]);
+  expect(m.receive.mock.calls[1]![1]).toMatchObject({ sandbox: "box-1", namespace: "sandboxes", id: "n.stream.3" });
+});
+
+it("says so when a large file can't be sent whole", async () => {
+  m.finish.mockResolvedValue({ stream: true });
+  m.receive.mockRejectedValue(new ToolCallRefused(400, "file-incomplete"));
+  expect(await deliver()).toEqual({ refused: "Error: the file could not be sent whole. Try again." });
+  expect(m.receive).toHaveBeenCalledTimes(2);
+  m.receive.mockResolvedValue({ inline: ref(2), chars: 5, failed: true });
+  expect(await deliver()).toEqual({ text: marker(2), failed: true });
 });

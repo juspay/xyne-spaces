@@ -10,7 +10,7 @@
 # router doesn't start.
 #
 # POST /sealed/tool makes a tool call the claw data plane sealed to this router
-# (sealed_calls.py). SANDBOX_ROUTER_PRIVATE_KEY (P-256, PKCS#8) and
+# (sealed_calls.py), and POST /sealed/file one that sends a large file. SANDBOX_ROUTER_PRIVATE_KEY (P-256, PKCS#8) and
 # CLAW_DATA_PLANE_PUBLIC_KEYS are for it; without them the router doesn't start.
 
 import asyncio
@@ -28,7 +28,7 @@ from cryptography.hazmat.primitives.serialization import load_pem_public_key
 from fastapi import FastAPI, Request, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from sealed_calls import CallRefused, SealedCalls, run_tool
+from sealed_calls import FILE_TOOL, CallRefused, SealedCalls, file_records, open_file, run_tool
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -197,8 +197,8 @@ async def health_check():
     return {"status": "ok"}
 
 
-@app.post("/sealed/tool")
-async def sealed_tool(request: Request):
+async def _sealed_call(request: Request) -> tuple:
+    """A sealed call for the sandbox the request names, opened: (sandbox, namespace, port, call id, work, timeout, reply key)."""
     try:
         sandbox_id, namespace, port = _target(request.headers)
     except Refused as e:
@@ -217,10 +217,15 @@ async def sealed_tool(request: Request):
     except (ValueError, KeyError, TypeError, RecursionError):
         raise HTTPException(status_code=400, detail="Expected { call }.")
     try:
-        call_id, work, timeout, reply_key = SEALED_CALLS.open(call, sandbox_id, namespace)
+        return sandbox_id, namespace, port, *SEALED_CALLS.open(call, sandbox_id, namespace)
     except CallRefused as e:
         print(f"Refused a sealed call for sandbox {sandbox_id!r}: {e}")
         raise HTTPException(status_code=403, detail="Call refused.")
+
+
+@app.post("/sealed/tool")
+async def sealed_tool(request: Request):
+    sandbox_id, namespace, port, call_id, work, timeout, reply_key = await _sealed_call(request)
     url = f"http://{sandbox_id}.{namespace}.svc.cluster.local:{port}/tool"
     try:
         answer = await run_tool(client, url, {"host": f"127.0.0.1:{port}"}, work, timeout)
@@ -232,6 +237,23 @@ async def sealed_tool(request: Request):
         print(f"Sealed call to sandbox {sandbox_id!r} failed: {type(e).__name__}")
         answer = {"error": "sandbox-error"}
     return {"answer": SealedCalls.seal_answer(answer, reply_key, call_id, sandbox_id, namespace)}
+
+
+@app.post("/sealed/file")
+async def sealed_file(request: Request):
+    """A file too large for an answer, as sealed records (sealed_calls.py file_records)."""
+    sandbox_id, namespace, port, call_id, work, timeout, reply_key = await _sealed_call(request)
+    if work["tool"] != FILE_TOOL:
+        raise HTTPException(status_code=403, detail="Call refused.")
+    url = f"http://{sandbox_id}.{namespace}.svc.cluster.local:{port}/file"
+    try:
+        resp, first, deadline = await open_file(client, url, {"host": f"127.0.0.1:{port}"}, work["args"], timeout)
+    except (httpx.ConnectError, httpx.ConnectTimeout):
+        raise HTTPException(status_code=502, detail=f"Could not connect to the backend sandbox: {sandbox_id}")
+    except httpx.HTTPError as e:
+        print(f"Sealed file from sandbox {sandbox_id!r} failed: {type(e).__name__}")
+        resp, first, deadline = None, {"error": "sandbox-error"}, 0
+    return StreamingResponse(file_records(resp, first, deadline, reply_key, call_id, sandbox_id, namespace), media_type="application/octet-stream")
 
 
 @app.api_route("/{full_path:path}", methods=['GET', 'POST', 'PUT', 'DELETE', 'PATCH'])

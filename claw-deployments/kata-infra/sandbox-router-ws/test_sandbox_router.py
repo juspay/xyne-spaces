@@ -5,6 +5,7 @@ import contextlib
 import gzip
 import json
 import os
+import struct
 import socket
 import threading
 import time
@@ -406,3 +407,82 @@ def test_a_plain_answer_is_passed_on_as_it_came(monkeypatch):
     workspace(monkeypatch, unread(200, packed, **{"content-encoding": "gzip"}))
     r = http.get("/files", headers=headers())
     assert r.text == "hello" and int(r.headers["content-length"]) == len(packed)
+
+
+class Pieces(httpx.AsyncByteStream):
+    def __init__(self, *pieces):
+        self.pieces = pieces
+
+    async def __aiter__(self):
+        for piece in self.pieces:
+            if isinstance(piece, Exception):
+                raise piece
+            yield piece
+
+
+def a_file(size, *pieces, **about):
+    said = {"name": "report \u2713.zip", "mimeType": "application/zip", "size": size, **about}
+    return httpx.Response(200, headers={"x-file": sealed_calls._b64(json.dumps(said).encode())}, stream=Pieces(*pieces))
+
+
+def records(call, body):
+    """The records of a file, opened as the data plane does: [(last, bytes)]."""
+    call_id, out = jwt.decode(call, options={"verify_signature": False})["jti"], []
+    while body:
+        last, length = struct.unpack(">BI", body[:5])
+        box, body = body[5:5 + length], body[5 + length:]
+        aad = f"claw-sandbox-file/v1|{call_id}|sandboxes|box-1|".encode() + struct.pack(">IB", len(out), last)
+        out.append((last, AESGCM(REPLY_KEY).decrypt(box[:12], box[12:], aad)))
+    return out
+
+
+def fetch(call):
+    return http.post("/sealed/file", headers=headers(), json={"call": call})
+
+
+MIB = 1024 * 1024
+
+
+@pytest.mark.parametrize("size,pieces", [(0, [0]), (5, [5]), (MIB, [MIB]), (2 * MIB + 9, [MIB, MIB, 9])])
+def test_a_large_file_comes_as_sealed_records(monkeypatch, size, pieces):
+    data = os.urandom(size)
+    seen = workspace(monkeypatch, a_file(size, data[:1000], data[1000:]))
+    call = sealed_call("stream", {"path": "/workspace/report.zip"})
+    r = fetch(call)
+    first, *rest = records(call, r.content)
+    assert first[0] == 0 and json.loads(first[1]) == {"name": "report \u2713.zip", "mimeType": "application/zip", "size": size}
+    assert [len(b) for _, b in rest] == pieces and [last for last, _ in rest] == [0] * (len(pieces) - 1) + [1]
+    assert b"".join(b for _, b in rest) == data
+    assert str(seen[0].url).endswith(":8888/file") and json.loads(seen[0].content) == {"path": "/workspace/report.zip"}
+    assert "x-sandbox-token" not in seen[0].headers
+    assert fetch(call).status_code == 403
+
+
+@pytest.mark.parametrize("size,pieces", [(10, [b"short"]), (3, [b"more than it said"]), (10, [b"abc", httpx.ReadError("reset")])])
+def test_a_file_not_read_whole_has_no_last_record(monkeypatch, size, pieces):
+    workspace(monkeypatch, a_file(size, *pieces))
+    call = sealed_call("stream", {"path": "a"})
+    assert all(last == 0 for last, _ in records(call, fetch(call).content))
+
+
+@pytest.mark.parametrize("answer,first", [
+    (lambda: unread(422, b'{"error": "a.zip is too large"}'), {"told": "a.zip is too large"}),
+    (lambda: unread(404, b"Cannot POST /file"), {"error": "sandbox-outdated"}),
+    (lambda: unread(500, b"words"), {"error": "sandbox-error"}),
+    (lambda: unread(200, b"no header"), {"error": "sandbox-error"}),
+    (lambda: a_file(100 * MIB + 1), {"error": "sandbox-error"}),
+    (lambda: a_file("9"), {"error": "sandbox-error"}),
+    (lambda: httpx.ReadError("reset"), {"error": "sandbox-error"}),
+])
+def test_no_file_is_one_record_that_says_why(monkeypatch, answer, first):
+    workspace(monkeypatch, answer())
+    call = sealed_call("stream", {"path": "a"})
+    [(last, said)] = records(call, fetch(call).content)
+    assert last == 1 and json.loads(said) == first
+
+
+def test_only_a_files_call_gets_a_file(monkeypatch, sent):
+    assert fetch(sealed_call("deliver", {"path": "a"})).status_code == 403
+    assert sent == []
+    workspace(monkeypatch, httpx.ConnectError("no such host"))
+    assert fetch(sealed_call("stream", {"path": "a"})).status_code == 502

@@ -24,6 +24,7 @@ import { REF_MARKER_RE, REF_MARKER_START, collectRefMarkers, fillRefMarkers, fil
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 import { dataPlaneRunFor, isTransitRun, revealRefs } from "./data-plane.js";
+import { answerWithFiles, namesFile, ownFiles } from "./delivered-files.js";
 import { takeUnfinished, type ReplyDelta } from "./data-plane-reply.js";
 
 const log = createLogger("reveal-answer");
@@ -161,10 +162,14 @@ function withUnfinished<T>(payload: T, unfinished: ReplyDelta[]): T {
   } as T;
 }
 
-/** The run's result as it is stored and forwarded: stopped words added, markers filled, citations checked. */
-export async function finishAnswer<T>(sessionId: string | undefined, payload: T): Promise<T> {
+/**
+ * The run's result as it is stored and forwarded: stopped words added, markers filled, citations
+ * checked, large files opened. `keepFiles`: those stay named, for a result that goes to Spaces.
+ */
+export async function finishAnswer<T>(sessionId: string | undefined, payload: T, { keepFiles = false } = {}): Promise<T> {
   // Sealed MCP metadata opens in every run (pending actions, files, sources).
-  let out = await openSealedJson(sessionId, payload);
+  let out = await ownFiles(sessionId, await openSealedJson(sessionId, payload));
+  if (!keepFiles) out = await answerWithFiles(out);
   // The data plane sends a stopped block's words as markers: add them before filling.
   if (sessionId && Stopped.safeParse(out).success) {
     out = withUnfinished(out, await takeUnfinished(sessionId).catch(() => []));
@@ -181,10 +186,15 @@ export async function finishAnswer<T>(sessionId: string | undefined, payload: T)
 const RuntimePost = z.object({ sessionId: z.string().optional().catch(undefined), toolInvocation: z.unknown().optional(), attachment: z.unknown().optional() });
 
 /** For a result route: fill the body's markers before the handler reads it; 503 so the runtime retries. */
-export async function revealAnswerBody(req: Request, res: Response, next: NextFunction): Promise<void> {
+export const revealAnswerBody = (req: Request, res: Response, next: NextFunction): Promise<void> => revealBody(req, res, next, false);
+
+/** revealAnswerBody for a result that goes to Spaces: its large files stay named (delivered-files.ts). */
+export const revealAnswerKeepFiles = (req: Request, res: Response, next: NextFunction): Promise<void> => revealBody(req, res, next, true);
+
+async function revealBody(req: Request, res: Response, next: NextFunction, keepFiles: boolean): Promise<void> {
   const sessionId = RuntimePost.safeParse(req.body).data?.sessionId;
   try {
-    req.body = await finishAnswer(sessionId, req.body as unknown);
+    req.body = await finishAnswer(sessionId, req.body as unknown, { keepFiles });
     next();
   } catch (err) {
     log.error(`[reveal-answer] session=${sessionId ?? "?"}: ${errMsg(err)}`);
@@ -220,7 +230,10 @@ export async function revealProgressPost(body: unknown): Promise<void> {
     (body as { toolInvocation: unknown }).toolInvocation = await revealProgress(post.sessionId, post.toolInvocation);
   }
   if (post?.attachment !== undefined) {
-    (body as { attachment: unknown }).attachment = await revealProgress(post.sessionId, post.attachment);
+    const attachment = await revealProgress(post.sessionId, post.attachment);
+    // A large file comes with the answer.
+    if (namesFile(attachment)) delete (body as { attachment?: unknown }).attachment;
+    else (body as { attachment: unknown }).attachment = attachment;
   }
 }
 

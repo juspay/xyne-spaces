@@ -12,7 +12,8 @@ import { SpacesApiError, isFlowSchemaRejection } from "xyne-claw-shared/mcp/xyne
 import { hasAnyMarker } from "xyne-claw-shared/text-refs";
 import { botBearer, spacesBotUrl, type BotRef } from "../../lib/spaces-bot.js";
 import { internalFetch } from "../../lib/safe-fetch.js";
-import { DataPlaneError, spacesBotCall } from "../../lib/data-plane.js";
+import { DataPlaneError, spacesBotCall, SPACES_FILE_TIMEOUT_MS } from "../../lib/data-plane.js";
+import type { DeliveredFile, RunAttachment } from "../../lib/delivered-files.js";
 
 // Re-export so callers (webhook.ts) can branch on `err.status` / detect a
 // flow-schema rejection from the same module they import the fetch helpers.
@@ -78,6 +79,8 @@ export interface BotFile {
   mimeType: string;
   dataB64?: string;
   text?: string;
+  /** A file the agent's run delivered, which the data plane holds (lib/delivered-files.ts). */
+  file?: DeliveredFile;
 }
 /** What Spaces answered, facts only (spec contract api/apps/chat, files). */
 export interface BotFacts {
@@ -88,8 +91,8 @@ export interface BotFacts {
   ticketId?: string;
 }
 /** Base64 attachments (a run's, a job's) as upload files. */
-export const botFiles = (atts: ReadonlyArray<{ fileName: string; mimeType: string; data: string }>): BotFile[] =>
-  atts.map((a) => ({ name: a.fileName, mimeType: a.mimeType, dataB64: a.data }));
+export const botFiles = (atts: ReadonlyArray<RunAttachment>): BotFile[] =>
+  atts.map((a) => ({ name: a.fileName, mimeType: a.mimeType, ...(a.file ? { file: a.file } : { dataB64: a.data }) }));
 export interface BotInput {
   /** filesUpload: each value is one form field (non-strings as JSON). */
   body: Record<string, unknown>;
@@ -145,7 +148,7 @@ async function planeBotCall(route: BotRoute, input: BotInput, bot: BotRef, marke
       runId: input.runId ?? undefined,
       manifest: await clawManifest(fresh),
       markers,
-      ...(input.quick ? { timeoutMs: QUICK_TIMEOUT_MS } : {}),
+      ...(input.files?.some((f) => f.file) ? { timeoutMs: SPACES_FILE_TIMEOUT_MS } : input.quick ? { timeoutMs: QUICK_TIMEOUT_MS } : {}),
     });
   let reply;
   try {
@@ -166,7 +169,8 @@ async function planeBotCall(route: BotRoute, input: BotInput, bot: BotRef, marke
 
 /** Post, update or upload as the agent's bot. A plane 4xx keeps its status; a 5xx is SpacesApiError(502). */
 export async function spacesBot(route: BotRoute, input: BotInput, bot: BotRef): Promise<BotFacts> {
-  const markers = hasAnyMarker([input.body, input.files?.map((f) => f.text)]);
+  // A delivered file is read as the run's text is: the token must allow it.
+  const markers = hasAnyMarker([input.body, input.files?.map((f) => f.text)]) || !!input.files?.some((f) => f.file);
   try {
     return await planeBotCall(route, input, bot, markers);
   } catch (err) {

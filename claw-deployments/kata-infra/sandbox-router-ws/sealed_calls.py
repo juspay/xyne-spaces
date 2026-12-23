@@ -13,6 +13,15 @@ X-Sandbox-Token, and hands the answer back. Both ways it carries ciphertext.
 The router doesn't know the tools: the workspace server in the sandbox runs them (POST /tool,
 agent-workspace/src/tools.ts), and `result` is its JSON answer.
 
+A file to deliver that is too large for an answer goes as a stream of records instead
+(`file_records`), each sealed under the call's replyKey, so nobody holds the whole file:
+
+  record  last u8 | length u32 BE | box, with last and the record's number in the box's AAD
+  first   { name, mimeType, size }, or { error } or { told } (the sandbox's words for the model) as the last record
+  then    the file in FILE_CHUNK_BYTES pieces, the last one marked (an empty one for no bytes)
+
+A stream that stops early has no last record, so it never passes for a whole file.
+
 A box is iv || ciphertext || tag, base64url. The data plane's half is
 apps/claw-encryption/src/plane/sandbox_calls.rs; the two must agree byte for byte.
 """
@@ -21,6 +30,7 @@ import asyncio
 import base64
 import json
 import os
+import struct
 import time
 
 import httpx
@@ -37,11 +47,15 @@ CALL_ISSUER = "xyne-claw-data-plane"
 CALL_AUDIENCE = "xyne-sandbox-router"
 CALL_INFO = b"claw-sandbox-call/v1"
 ANSWER_INFO = b"claw-sandbox-answer/v1"
+FILE_INFO = b"claw-sandbox-file/v1"
 MAX_CALL_SECONDS = 120
 CLOCK_SKEW_SECONDS = 30
 MAX_COMMAND_SECONDS = 290
 # The workspace server's JSON answer, read whole. In base64 it fits the data plane's 16 MiB body.
 MAX_ANSWER_BYTES = 12_500_000
+FILE_TOOL = "stream"
+FILE_CHUNK_BYTES = 1024 * 1024
+MAX_FILE_BYTES = 100 * 1024 * 1024
 
 
 class CallRefused(Exception):
@@ -141,3 +155,80 @@ async def _run_tool(client: httpx.AsyncClient, url: str, headers: dict, work: di
     except (ValueError, RecursionError):
         return {"error": "sandbox-error"}
     return {"result": result} if isinstance(result, dict) else {"error": "sandbox-error"}
+
+
+def _seal_record(reply_key: bytes, about: tuple, index: int, last: bool, plain: bytes) -> bytes:
+    iv = os.urandom(12)
+    aad = _aad(FILE_INFO, *about) + b"|" + struct.pack(">IB", index, last)
+    box = iv + AESGCM(reply_key).encrypt(iv, plain, aad)
+    return struct.pack(">BI", last, len(box)) + box
+
+
+async def _within(deadline: float, step):
+    return await asyncio.wait_for(step, max(0.001, deadline - time.monotonic()))
+
+
+def _file_about(resp: httpx.Response) -> dict:
+    """What the workspace server says the file is; ValueError when it doesn't."""
+    about = json.loads(_unb64(resp.headers["x-file"]))
+    name, mime, size = about["name"], about["mimeType"], about["size"]
+    if not isinstance(name, str) or not isinstance(mime, str) or type(size) is not int or not 0 <= size <= MAX_FILE_BYTES:
+        raise ValueError
+    return {"name": name, "mimeType": mime, "size": size}
+
+
+async def open_file(client: httpx.AsyncClient, url: str, headers: dict, args: dict, timeout: float) -> tuple:
+    """(open response or None, the first record's JSON, deadline). Connection failures are the caller's."""
+    deadline = time.monotonic() + timeout
+    request = client.build_request("POST", url, headers={**headers, "accept-encoding": "identity"}, json=args, timeout=httpx.Timeout(timeout, connect=10))
+    try:
+        resp = await _within(deadline, client.send(request, stream=True))
+    except asyncio.TimeoutError:
+        return None, {"error": "timeout"}, deadline
+    try:
+        if resp.status_code == 200 and "content-encoding" not in resp.headers:
+            return resp, _file_about(resp), deadline
+        first = {"error": "sandbox-outdated" if resp.status_code == 404 else "sandbox-error"}
+        if resp.status_code == 422:
+            body = bytearray()
+            async for chunk in resp.aiter_raw():
+                body += chunk
+                if len(body) > 64 * 1024:
+                    raise ValueError
+            told = json.loads(body)["error"]
+            first = {"told": told} if isinstance(told, str) else first
+    except (KeyError, TypeError, ValueError, RecursionError, httpx.HTTPError):
+        first = {"error": "sandbox-error"}
+    except BaseException:
+        await resp.aclose()
+        raise
+    await resp.aclose()
+    return None, first, deadline
+
+
+async def file_records(resp, first: dict, deadline: float, reply_key: bytes, call_id: str, sandbox_id: str, namespace: str):
+    """The sealed records of a file `open_file` opened. Stops without a last record when the file can't be read whole."""
+    about = (call_id, namespace, sandbox_id)
+    head = json.dumps(first, ensure_ascii=False).encode(errors="replace")
+    yield _seal_record(reply_key, about, 0, resp is None, head)
+    if resp is None:
+        return
+    try:
+        left, index, held = first["size"], 1, bytearray()
+        chunks = resp.aiter_raw(64 * 1024)
+        while left > 0:
+            chunk = await _within(deadline, anext(chunks))
+            left -= len(chunk)
+            if left < 0:
+                return  # more than it said
+            held += chunk
+            # The last piece is kept back, to be marked.
+            while len(held) > FILE_CHUNK_BYTES:
+                yield _seal_record(reply_key, about, index, False, bytes(held[:FILE_CHUNK_BYTES]))
+                del held[:FILE_CHUNK_BYTES]
+                index += 1
+        yield _seal_record(reply_key, about, index, True, bytes(held))
+    except (StopAsyncIteration, asyncio.TimeoutError, httpx.HTTPError) as e:
+        print(f"File from sandbox {sandbox_id!r} not sent whole: {type(e).__name__}")
+    finally:
+        await resp.aclose()

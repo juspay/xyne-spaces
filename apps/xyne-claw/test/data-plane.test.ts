@@ -64,7 +64,9 @@ beforeAll(async () => {
       podKey = createPublicKey(JSON.parse(body).podKey);
       return json(200, { leaseUntil: 1 });
     }
-    checkProof(req, body);
+    // A file's proof covers the header that names its call, not the bytes.
+    checkProof(req, String(req.headers["x-claw-sandbox-file"] ?? body));
+    if (req.url === "/v1/sandbox/file") return json(200, { inline: { ref: "r_file", marker: "⟦ref:r_file⟧", facts: { chars: body.length, tokens: 1, empty: false } }, chars: body.length });
     if (req.url === "/v1/runs/end") return json(200, { ok: true });
     if (req.url === "/v1/decide") return json(200, { answers: { multiStep: { type: "noul", noul: 0.91 } } });
     if (req.url === "/v1/refs/seal") {
@@ -558,6 +560,27 @@ describe("citation tokens", () => {
       expect(sealed.details).toEqual({ kept: true, clfTokens: ["[clf-call_9#1]", "[clf-call_9#2]"] });
       const { extractSessionClfTokens } = await import("xyne-claw-shared");
       expect(extractSessionClfTokens([{ role: "toolResult", content: sealed.content, details: sealed.details }])).toEqual(["[clf-call_9#1]", "[clf-call_9#2]"]);
+    });
+  });
+});
+
+describe("a file from a sandbox", () => {
+  it("is passed on as it comes, its proof over the call it names", async () => {
+    await dp.withDataPlaneRun("sess-17", "tok", async () => {
+      const run = dp.currentDataPlaneRun()!;
+      let sent = 0;
+      const records = new ReadableStream<Uint8Array>({
+        pull(c) {
+          if (sent++ < 5) c.enqueue(new TextEncoder().encode("record;"));
+          else c.close();
+        },
+      });
+      const call = { sandbox: "box-1", namespace: "sandboxes", id: "n.stream.1", cap: 100, previewBytes: 10 };
+      expect(await dp.receiveSandboxFile(run, call, records, 5_000)).toMatchObject({ inline: { ref: "r_file" }, chars: 35 });
+      const got = seen.find((s) => s.path === "/v1/sandbox/file")!;
+      expect(got.body).toBe("record;".repeat(5));
+      expect(got.headers["content-type"]).toBe("application/octet-stream");
+      expect(JSON.parse(Buffer.from(String(got.headers["x-claw-sandbox-file"]), "base64url").toString())).toEqual(call);
     });
   });
 });
