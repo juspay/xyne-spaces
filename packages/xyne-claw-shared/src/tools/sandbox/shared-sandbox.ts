@@ -443,6 +443,29 @@ function shortOptionLetters(sub: string, arg: string): string {
   return letters;
 }
 
+/** The options that make git branch and git tag list: a name after one is a pattern, not a new branch or tag. */
+const LISTS = /^(?:-l|--list|--(?:no-)?contains|--(?:no-)?merged|--points-at)(?:=|$)/;
+
+/**
+ * Why these git-read arguments (the subcommand first) would change a branch or tag, or null.
+ * fetch takes the remote's name and refs only: "a:b" says which local ref to write. branch and tag
+ * take a name only once a listing option came, with nothing before it that could take it as a value.
+ */
+export function gitReadRefProblem(args: readonly string[]): string | null {
+  const [sub, ...rest] = args;
+  if (sub === "fetch") {
+    const bad = rest.find((a) => a.startsWith("+") || (!a.startsWith("-") && a.includes(":")) || /^--(?:refm|stdi)/.test(a));
+    return bad === undefined ? null : `'${bad}' can write a local ref: fetch a branch by its name`;
+  }
+  if (sub !== "branch" && sub !== "tag") return null;
+  const unlist = rest.find((a) => /^--no-l/.test(a));
+  if (unlist) return `option '${unlist}' turns listing off`;
+  const first = rest.find((a) => !/^-[avrq]+$/.test(a));
+  if (first !== undefined && LISTS.test(first)) return null;
+  const name = rest.find((a) => !a.startsWith("-"));
+  return name === undefined ? null : `git ${sub} would create '${name}': pass --list first to look for it`;
+}
+
 /**
  * Why a git-read argument is refused, or null when it may pass. Checked for every argument after
  * the subcommand. `sub` is the subcommand; `afterSeparator` says a "--" came before this argument.
