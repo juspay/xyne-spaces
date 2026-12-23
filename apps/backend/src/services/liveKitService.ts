@@ -1,12 +1,11 @@
 import {
   RoomServiceClient,
-  AccessToken,
   AgentDispatchClient,
   TrackSource,
   TwirpError,
   type ParticipantInfo,
 } from 'livekit-server-sdk';
-import { createLiveKitClient, livekitThroughGateway, mergeRoomMetadataSealed } from './livekitGateway';
+import { createLiveKitClient, gatewayToken, mergeRoomMetadataSealed } from './livekitGateway';
 import { isHumanParticipant, isTranscriptionAgentParticipant } from './livekitParticipants';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
@@ -118,6 +117,13 @@ export interface LiveKitTokenOptions {
   canPublishSources?: TrackSource[];
 }
 
+/** A token lifetime as the SDK takes it (`10m`, `1h`), in seconds. */
+function ttlSeconds(ttl: string): number {
+  const [, count, unit] = /^(\d+)([smh])$/.exec(ttl) ?? [];
+  if (!count) throw new Error(`Unsupported LiveKit token lifetime: ${ttl}`);
+  return Number(count) * { s: 1, m: 60, h: 3600 }[unit as 's' | 'm' | 'h'];
+}
+
 export function allowedSourcesForHostControls(hostControls: HostControls): TrackSource[] {
   const allowed: TrackSource[] = [];
   if (!hostControls.turnOffAudio) allowed.push(TrackSource.MICROPHONE);
@@ -153,30 +159,6 @@ export function getHostControls(call: { metadata: unknown } | null): HostControl
   return normalizeHostControls(stored) ?? DEFAULT_HOST_CONTROLS;
 }
 
-function parseRoomMetadata(
-  roomName: string,
-  rawMetadata: string | undefined,
-  operation: string,
-): Record<string, unknown> {
-  if (!rawMetadata) return {};
-
-  try {
-    const parsed = JSON.parse(rawMetadata) as unknown;
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-    logger.warn(
-      `[LiveKit] Ignoring non-object room metadata | room=${roomName}, operation=${operation}`,
-    );
-  } catch (error) {
-    logger.warn(
-      `[LiveKit] Failed to parse room metadata | room=${roomName}, operation=${operation}, error=${error}`,
-    );
-  }
-
-  return {};
-}
-
 export class LiveKitService {
   private static instance: LiveKitService;
   private roomService: RoomServiceClient;
@@ -184,15 +166,11 @@ export class LiveKitService {
   /** Rooms being watched for a missing transcription agent — one retry chain per room. */
   private redispatchWatchers = new Map<string, NodeJS.Timeout>();
   private joinCheckTimers = new Map<string, NodeJS.Timeout>();
-  private apiKey: string;
-  private apiSecret: string;
   private serverUrl: string;
   private clientUrl: string;
   private livekitUrl: string;
 
   private constructor() {
-    this.apiKey = config.livekit.apiKey;
-    this.apiSecret = config.livekit.apiSecret;
     this.livekitUrl = config.livekit.url;
     this.serverUrl = config.livekit.serverUrl;
     this.clientUrl = config.livekit.clientUrl;
@@ -708,29 +686,26 @@ export class LiveKitService {
   }
   async generateAccessToken(options: LiveKitTokenOptions): Promise<string> {
     try {
-      const at = new AccessToken(this.apiKey, this.apiSecret, {
-        identity: options.userIdentity,
-        name: options.userName,
-        ttl: options.ttl || '10m',
-        metadata: options.metadata,
-      });
-
-      at.addGrant({
-        roomJoin: true,
+      const token = await gatewayToken({
+        type: 'join-token',
         room: options.roomName,
-        canPublish: options.canPublishSources === undefined || options.canPublishSources.length > 0,
-        canSubscribe: true,
-        canPublishData: true,
-        ...(options.canPublishSources && { canPublishSources: options.canPublishSources }),
+        identity: options.userIdentity,
+        ttlSecs: ttlSeconds(options.ttl || '10m'),
+        ...(options.userName !== undefined && { name: options.userName }),
+        ...(options.metadata !== undefined && { metadata: options.metadata }),
+        ...(options.canPublishSources && { canPublishSources: options.canPublishSources.map((source) => TrackSource[source].toLowerCase()) }),
       });
-
-      const token = await at.toJwt();
       logger.info(`[${options.roomName}] access_token_generated | user_id=${options.userIdentity}, ttl=${options.ttl || '10m'}`);
       return token;
     } catch (error) {
       logger.error(`[${options.roomName}] access_token_generation_failed | user_id=${options.userIdentity}, error=${error}`);
       throw error;
     }
+  }
+
+  /** The call agent's token to register with LiveKit as a worker, and nothing else; long enough to connect. */
+  async generateAgentToken(): Promise<string> {
+    return gatewayToken({ type: 'agent-token' });
   }
 
   async deleteRoom(roomName: string): Promise<void> {
@@ -794,21 +769,14 @@ export class LiveKitService {
   }
 
   /**
-   * Sets the backend's own keys over the room's metadata; false when the room does not exist. Through
-   * the gateway the metadata is never read here: it comes back sealed for the call's workspace and is
-   * merged by compose (mergeRoomMetadataSealed). Direct (a local ws:// LiveKit) it is read and merged here.
+   * Sets the backend's own keys over the room's metadata; false when the room does not exist. The
+   * metadata is never read here: it comes back sealed for the call's workspace and is merged by
+   * compose (mergeRoomMetadataSealed).
    */
-  private async mergeRoomMetadata(roomName: string, operation: string, patch: Record<string, unknown>): Promise<boolean> {
-    if (livekitThroughGateway()) {
-      const workspaceId = (await repositories.calls.findByExternalId(roomName))?.workspaceId;
-      if (!workspaceId) throw new Error(`No call workspace for room ${roomName}`);
-      return mergeRoomMetadataSealed(roomName, workspaceId, patch);
-    }
-    const rooms = await this.roomService.listRooms([roomName]);
-    if (!rooms || rooms.length === 0) return false;
-    const existing = parseRoomMetadata(roomName, rooms[0].metadata, operation);
-    await this.roomService.updateRoomMetadata(roomName, JSON.stringify({ ...existing, ...patch }));
-    return true;
+  private async mergeRoomMetadata(roomName: string, patch: Record<string, unknown>): Promise<boolean> {
+    const workspaceId = (await repositories.calls.findByExternalId(roomName))?.workspaceId;
+    if (!workspaceId) throw new Error(`No call workspace for room ${roomName}`);
+    return mergeRoomMetadataSealed(roomName, workspaceId, patch);
   }
 
   /**
@@ -817,7 +785,7 @@ export class LiveKitService {
    */
   async sendParticipantsChanged(roomName: string): Promise<void> {
     try {
-      if (!(await this.mergeRoomMetadata(roomName, 'participants_changed', { participantsVersion: Date.now() }))) {
+      if (!(await this.mergeRoomMetadata(roomName, { participantsVersion: Date.now() }))) {
         logger.debug(`[LiveKit] Room ${roomName} not found, skipping participants changed notification`);
         return;
       }
@@ -838,7 +806,7 @@ export class LiveKitService {
     state: { recordingId: string; startedBy: string | null; startedByName?: string | null; startedAt: number; recordingType: string } | null,
   ): Promise<void> {
     try {
-      if (!(await this.mergeRoomMetadata(roomName, 'recording_state', { activeRecording: state, recordingVersion: Date.now() }))) {
+      if (!(await this.mergeRoomMetadata(roomName, { activeRecording: state, recordingVersion: Date.now() }))) {
         logger.debug(`[LiveKit] Room ${roomName} not found, skipping recording-state update`);
         return;
       }
@@ -855,7 +823,7 @@ export class LiveKitService {
    */
   async notifyRecordingStartFailure(roomName: string): Promise<void> {
     try {
-      await this.mergeRoomMetadata(roomName, 'recording_start_failure', {
+      await this.mergeRoomMetadata(roomName, {
         recordingStartFailure: true,
         recordingStartFailureVersion: Date.now(),
       });
@@ -892,7 +860,7 @@ export class LiveKitService {
   /** Persist host controls into LiveKit room metadata. */
   async setRoomHostControls(roomName: string, hostControls: HostControls): Promise<boolean> {
     try {
-      if (!(await this.mergeRoomMetadata(roomName, 'host_controls', { hostControls, hostControlsVersion: Date.now() }))) {
+      if (!(await this.mergeRoomMetadata(roomName, { hostControls, hostControlsVersion: Date.now() }))) {
         logger.debug(`[LiveKit] Room ${roomName} not found, skipping host controls update`);
         return false;
       }
@@ -912,7 +880,7 @@ export class LiveKitService {
    */
   async setRoomTranscriptionEnabled(roomName: string, enabled: boolean): Promise<void> {
     try {
-      if (!(await this.mergeRoomMetadata(roomName, 'transcription_state', { transcriptionEnabled: enabled, transcriptionVersion: Date.now() }))) {
+      if (!(await this.mergeRoomMetadata(roomName, { transcriptionEnabled: enabled, transcriptionVersion: Date.now() }))) {
         logger.debug(`[LiveKit] Room ${roomName} not found, skipping transcription-state update`);
         return;
       }
