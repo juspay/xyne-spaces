@@ -22,6 +22,9 @@
  *   args   MCP tools register their free-text argument fields (sealArgsFor, mcp.ts); every
  *          model call of the run sends them as `sealArgs`, and the data plane seals what the
  *          model writes there. Those arguments reach claw as markers; `tool` fills them.
+ *   sign   before a sandbox claim is created, the run asks for its signed git list
+ *          (sealSandboxClaim, git-scope-signer.ts in xyne-claw-shared): the data plane says
+ *          whether the run may push and the vault signs. An agent the run called asks as the run.
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -35,7 +38,7 @@ import { createLogger } from "./logger.js";
 import { clawAuthHeaders } from "./run-credentials.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
 import { REF_MARKER_RE, TEXT_MARKER_RE, collectRefMarkers, collectTextMarkers, hasMarker, isTextId, refOf } from "./markers.js";
-import { artifactSignal, checkReplyFormat, isSealedJson, runPush, toolErrorClass, type ReplyFormatCheck, type ResultSectionLimits, type RunPush, type ToolFacts } from "xyne-claw-shared";
+import { artifactSignal, checkReplyFormat, isSealedJson, runPush, toolErrorClass, type ReplyFormatCheck, type ResultSectionLimits, type RunPush, type SealForClaimRequest, type ToolFacts } from "xyne-claw-shared";
 import { heldFor, type HeldCitation, type HeldDebug } from "./citations.js";
 import { internalFetch, registerInternalOrigin } from "./safe-fetch.js";
 
@@ -195,7 +198,7 @@ export interface DataPlaneRun {
   holds: Set<Promise<unknown>>;
   /** Per tool name, the JSON pointers of the argument strings the data plane seals. */
   sealArgs: Map<string, string[]>;
-  /** Whether the run may push from a sandbox; asked at most once, when it first matters. */
+  /** Whether the run may push from a sandbox (sandbox/may-push); asked at most once, when it first matters. */
   push: RunPush;
 }
 
@@ -345,16 +348,20 @@ async function claimDataPlaneRun(sessionId: string, sessionToken: string, stop?:
     cards: new Map(),
     holds: new Set(),
     sealArgs: new Map(),
-    push: runPush({
-      authUrl: SERVER.authServiceUrl,
-      serviceAuth: (method, url) => clawAuthHeaders(method, url, sessionToken),
-      runSessionId: sessionId,
-      sessionToken,
-    }),
+    push: runPush(sessionId, () => op(run, "/v1/sandbox/may-push", {}, z.unknown())),
   };
   runsByHandle.set(run.handle, run);
   log.info(`[data-plane] claimed run session=${sessionId}`);
   return run;
+}
+
+/**
+ * The signed git list for a sandbox claim `run` is about to create, by name, and whether the run may
+ * push: `{ token, mayPush, reason? }`, checked by the caller (requestGitScope). Rejects when the data
+ * plane or the vault refuses.
+ */
+export function sealSandboxClaim(run: DataPlaneRun, request: SealForClaimRequest): Promise<unknown> {
+  return op(run, "/v1/sandbox/seal-for-claim", request, z.unknown());
 }
 
 /** End the run at the data plane and forget it here (best effort: it also expires). */

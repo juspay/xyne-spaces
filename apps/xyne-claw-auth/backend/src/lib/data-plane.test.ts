@@ -70,7 +70,7 @@ const fakeDb = new Proxy({} as Record<string, unknown>, { get: (_t, k: string) =
 vi.mock("../db.js", () => ({ prisma: fakeDb, asSealedImport: (fn: () => unknown) => fn() }));
 
 const { credentialHandle } = await import("./provider-credential-scope.js");
-const { textTarget, putText, copyText, deleteTexts, ensureText, addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, spacesBotCall, runStartText, approvedRunIn, sealHeld, sessionMayPush } = await import("./data-plane.js");
+const { textTarget, putText, copyText, deleteTexts, ensureText, addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, spacesBotCall, runStartText, approvedRunIn, sealHeld } = await import("./data-plane.js");
 const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
 
 describe("taskCommandName", () => {
@@ -92,7 +92,6 @@ let nextRef = 0;
 let onTexts: (path: string, body: Record<string, unknown>) => unknown = () => ({});
 
 /** A data plane that mints ids and remembers what it was sent. */
-let planeAnswer: Record<string, unknown> = {};
 function fakePlane(status = 200) {
   vi.stubGlobal(
     "fetch",
@@ -123,7 +122,6 @@ function fakePlane(status = 200) {
         });
       }
       if (path === "/v1/runs/title") return json({ made: titleMade });
-      if (path === "/v1/runs/may-push") return json(planeAnswer);
       if (path === "/v1/runs/cancel" || path === "/v1/runs/credentials") return json({ ok: true });
       if (path === "/v1/runs/reissue") return json({ runId: body["runId"], claimTicket: "ticket-2", expiresAt: 2 });
       if (path.startsWith("/v1/texts/")) return json(onTexts(path, body));
@@ -288,34 +286,6 @@ describe("spacesBotCall", () => {
     fakePlane(409);
     rows["agent"] = [{ id: "agent-1", orgId: "org-a" }];
     await expect(spacesBotCall({ ...input, body: {}, markers: false })).rejects.toMatchObject({ status: 409, reason: "nope" });
-  });
-});
-
-describe("sessionMayPush", () => {
-  const prepare = () => prepareDataPlaneRun({ sessionId: "sess-1", scopeToken: "t", task: "x", context: undefined, providerConfigs: undefined, tokenScope: scope() });
-
-  it("asks about the session's own run and passes the answer on, reason included", async () => {
-    fakePlane();
-    await prepare();
-    for (const answer of [{ mayPush: true }, { mayPush: false, reason: "not-listed" }]) {
-      planeAnswer = answer;
-      expect(await sessionMayPush("sess-1")).toEqual(answer);
-      expect(calls.at(-1)).toMatchObject({ path: "/v1/runs/may-push", body: { runId: "run_1" } });
-      expect(Object.keys(calls.at(-1)!.body as object)).toEqual(["runId"]);
-    }
-  });
-
-  it("false with no run, a refusal or an answer it can't read", async () => {
-    fakePlane();
-    await prepare();
-    const asked = calls.length;
-    expect(await sessionMayPush("unknown")).toEqual({ mayPush: false });
-    expect(calls).toHaveLength(asked);
-    planeAnswer = { mayPush: "yes" };
-    expect(await sessionMayPush("sess-1")).toEqual({ mayPush: false });
-    vi.unstubAllGlobals();
-    fakePlane(500);
-    expect(await sessionMayPush("sess-1")).toEqual({ mayPush: false });
   });
 });
 

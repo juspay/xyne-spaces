@@ -2,10 +2,10 @@
  * Who uses which of a thread's sandboxes, end to end through the real tools (fakes as in
  * git-scope-sandbox.test.ts): one that can push goes to runs that may push, the rest get a fetch-only one.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { ToolExecutionContext } from "../types.js";
-import { runPush } from "./git-scope-signer.js";
 import { setRepoConfigLoader } from "./repo-config-source.js";
+import { REPO_CONFIGS } from "./repo-configs.js";
 import {
   getSandboxSession,
   gitRead,
@@ -20,39 +20,44 @@ import {
   sandboxWriteFile,
   type RepoSetupConfig,
 } from "./tools.js";
-import { startFakeK8s, startFakeRouter, startFakeSigner, type FakeK8s, type FakeRouter, type FakeSigner } from "./__tests__/fakes.js";
+import { startFakeK8s, startFakeRouter, fakeSigner, type FakeK8s, type FakeRouter, type FakeSigner } from "./__tests__/fakes.js";
 
 const base: RepoSetupConfig = {
   slug: "sandbox-app-setup", name: "app", description: "app", repoUrl: "ssh://git@example.test/acme/app.git",
   defaultBranch: "main", workDir: "/workspace/app", template: "test-tpl", steps: [],
 };
 const { repoUrl: _none, ...noRepo } = base;
-const PROFILES: Record<string, RepoSetupConfig> = { app: base, browser: { ...noRepo, slug: "sandbox-browser-setup", template: "test-browser-tpl" } };
+const noRepoProfile = { ...noRepo, slug: "sandbox-browser-setup", template: "test-browser-tpl" };
+const PROFILES: Record<string, RepoSetupConfig> = { app: base, "no-repo": noRepoProfile, custom: { ...base, slug: "sandbox-custom-setup", workspaceId: "ws-1" }, "custom-no-repo": { ...noRepoProfile, workspaceId: "ws-1" } };
 
 let k8s: FakeK8s;
 let router: FakeRouter;
-let signer: FakeSigner;
+const signer: FakeSigner = fakeSigner();
 let n = 0;
 /** Session ids whose runs may push. */
 const listed = new Set<string>();
 let reason = "not-listed";
 
 beforeAll(async () => {
-  [k8s, router, signer] = await Promise.all([startFakeK8s(), startFakeRouter(), startFakeSigner()]);
+  [k8s, router] = await Promise.all([startFakeK8s(), startFakeRouter()]);
   k8s.useAsKubeconfig();
+  REPO_CONFIGS["app"] = base;
   setRepoConfigLoader(async () => PROFILES);
   signer.reposFor["app"] = [{ repo: "example.test/acme/app", access: "rw" }];
 });
 afterAll(async () => {
   setRepoConfigLoader(null);
+  delete REPO_CONFIGS["app"];
   k8s.unref();
-  await Promise.all([router.close(), signer.close()]);
+  await router.close();
 });
 beforeEach(() => {
   n += 1;
   reason = "not-listed";
   listed.clear();
   signer.pushAsked.length = 0;
+  signer.requests.length = 0;
+  signer.mode = "sign";
   signer.pushAnswer = (sessionId) => (listed.has(sessionId) ? { mayPush: true } : { mayPush: false, reason });
 });
 
@@ -60,19 +65,11 @@ beforeEach(() => {
 function run(name: string, onList: boolean, profile = "app"): ToolExecutionContext {
   const sessionId = `run-${n}-${name}`;
   if (onList) listed.add(sessionId);
-  const transport = {
-    authUrl: signer.url,
-    serviceAuth: (method: string, url: string) => ({ "x-service-assertion": `proof ${method} ${new URL(url).pathname}` }),
-    runSessionId: sessionId,
-    sessionToken: `token-of-${name}`,
-  };
   return {
-    config: { KATA_ROUTER_URL: router.url, KATA_NAMESPACE: "test-ns", KATA_TEMPLATE: "kata-workspace-template", XYNE_CLAW_AUTH_URL: signer.url },
-    meta: { userId: name, conversationId: `push-conv-${n}`, agentSlug: "test-agent", sandboxRepo: profile },
+    config: { KATA_ROUTER_URL: router.url, KATA_NAMESPACE: "test-ns", KATA_TEMPLATE: "kata-workspace-template" },
+    meta: { userId: name, conversationId: `push-conv-${n}`, agentSlug: "test-agent", sandboxRepo: profile, workspaceId: "ws-1" },
     sessionId,
-    sessionToken: transport.sessionToken,
-    serviceAuth: transport.serviceAuth,
-    push: runPush(transport),
+    ...signer.forRun(sessionId),
   };
 }
 const setup = async (ctx: ToolExecutionContext) => JSON.parse(await sandboxRepoSetup.execute({ write: true, branchName: "feat/x" }, ctx)) as { sessionId: string; push?: string; reused?: boolean };
@@ -148,7 +145,7 @@ describe("one thread, two people", () => {
 
 describe("where the answer can't matter", () => {
   it("a profile with no repository, and no profile at all, are shared as before and nothing is asked", async () => {
-    for (const profile of ["browser", ""]) {
+    for (const profile of ["no-repo", "custom-no-repo", ""]) {
       n += 1;
       const first = await create(run("asha", true, profile));
       const second = await create(run("ben", false, profile));
@@ -171,7 +168,7 @@ describe("the answer", () => {
     expect((await create(run("ben", false))).push).toMatch(text);
   });
 
-  it("a claw-auth that can't say counts as no", async () => {
+  it("a may-push that fails counts as no", async () => {
     const { sessionId } = await create(run("asha", true));
     signer.pushAnswer = null;
     expect(await sandboxRun.execute({ cmd: "ls", sessionId }, run("asha-again", true))).toMatch(/couldn't be confirmed/);
@@ -180,5 +177,53 @@ describe("the answer", () => {
   it("a one-shot sandbox-run says when it is fetch only", async () => {
     expect(JSON.parse(await sandboxRun.execute({ cmd: "ls" }, run("ben", false)))).toMatchObject({ exitCode: 0, push: expect.stringContaining("Fetch only") });
     expect(JSON.parse(await sandboxRun.execute({ cmd: "ls" }, run("asha", true)))).not.toHaveProperty("push");
+  });
+});
+
+describe("a custom profile", () => {
+  it.each([["sandbox-create", create], ["sandbox-repo-setup", setup]])("%s: one fetch-only sandbox for everyone in the thread, and the run's own answer is left as it is", async (_tool, make) => {
+    const asha = run("asha", true, "custom");
+    const first = await make(asha);
+    expect(first.push).toMatch(/^Fetch only: This agent uses a custom sandbox profile/);
+    const again = await make(run("ben", false, "custom"));
+    expect(again).toMatchObject({ sessionId: first.sessionId, reused: true, push: first.push });
+    expect(await make(run("asha-again", true, "custom"))).toMatchObject({ sessionId: first.sessionId, reused: true });
+    expect(signer.requests.map((r) => r.repos)).toEqual([["example.test/acme/app"]]);
+    expect(await asha.push!.get()).toEqual({ mayPush: true });
+  }, 30_000);
+
+  it("setups at the same time by both kinds of run make one sandbox", async () => {
+    const [a, b] = await Promise.all([setup(run("asha", true, "custom")), setup(run("ben", false, "custom"))]);
+    expect(a.sessionId).toBe(b.sessionId);
+  }, 30_000);
+
+  it("on a template nothing is on record for: the refusal is passed on, with what an admin can do", async () => {
+    signer.mode = new Error('data plane /v1/sandbox/seal-for-claim: 403 template-disk: what the disk of template "test-tpl" holds is not on record');
+    const out = await sandboxCreate.execute({}, run("asha", true, "custom"));
+    expect(out).toContain('403 template-disk: what the disk of template "test-tpl"');
+    expect(out).toMatch(/An admin has to move the profile to a template that holds no code \(kata-workspace-template, .*built-in profile's template with all of that profile's repositories/);
+  });
+
+  it("a one-shot sandbox-run says it is fetch only", async () => {
+    expect(JSON.parse(await sandboxRun.execute({ cmd: "ls" }, run("asha", true, "custom")))).toMatchObject({ push: expect.stringContaining("custom sandbox profile") });
+  });
+});
+
+describe("a built-in the org edited", () => {
+  const edited = (over: Partial<RepoSetupConfig>) => setRepoConfigLoader(async () => ({ ...PROFILES, app: { ...base, ...over } }));
+  afterEach(() => setRepoConfigLoader(async () => PROFILES));
+
+  it("is asked for as the built-in: nothing of the edit is sent", async () => {
+    edited({ repoUrl: "ssh://git@example.test/acme/other.git" });
+    expect((await create(run("asha", true))).push).toBeUndefined();
+    expect(Object.keys(signer.requests[0]!).sort()).toEqual(["claim", "exp", "ns", "profileKey", "tpl"]);
+  });
+
+  it("another template: the refusal is passed on, and says what to change", async () => {
+    edited({ template: "test-other-tpl" });
+    signer.mode = new Error('data plane /v1/sandbox/seal-for-claim: 400 tpl is not the template of profile "app"');
+    const out = await sandboxCreate.execute({}, run("asha", true));
+    expect(out).toContain('400 tpl is not the template of profile "app"');
+    expect(out).toContain('This organization\'s edit of the built-in profile "app" uses template "test-other-tpl", but a built-in profile only gets a sandbox on its own, "test-tpl".');
   });
 });

@@ -181,6 +181,9 @@ import {
   getRepoConfigsFor,
   getSandboxSession,
   fetchOnlyNote,
+  CUSTOM_PROFILE_ANSWER,
+  DEFAULT_REPO_CONFIGS,
+  isBuiltInProfile,
   isLimitedSandbox,
   probeSession,
   buildSandboxStoreKey,
@@ -3660,8 +3663,12 @@ async function processBoundTask(
         ? // Same scope as the sandbox tools: built-ins plus this run's workspace.
           (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[pinnedRepoName]
         : undefined;
-      // Asked only when the pinned sandbox has a repository to push to.
-      const push = pinnedRepo?.repoUrl ? await requireRun().push.get() : undefined;
+      // Asked only when the pinned sandbox has a repository to push to; a custom profile's only fetches.
+      const push = !pinnedRepo?.repoUrl
+        ? undefined
+        : isBuiltInProfile(pinnedRepo)
+          ? await requireRun().push.get()
+          : CUSTOM_PROFILE_ANSWER;
       const fetchOnly = push && !push.mayPush ? fetchOnlyNote(push) : undefined;
       const sandboxLines: string[] = [
         "## Sandbox usage",
@@ -3730,7 +3737,7 @@ async function processBoundTask(
           );
         } else {
           sandboxLines.push(
-            `- Pinned repo: **${pinnedRepoName}** — repo \`${cleanRepoAddress(pinnedRepo.repoUrl)}\`, default branch \`${pinnedRepo.defaultBranch}\`, workdir in VM \`${pinnedRepo.workDir}\`. ${fetchOnly ? "This run only fetches it." : pushBranchesNote(pinnedRepo, branchPrefix(conversationId || sessionId))}` +
+            `- Pinned repo: **${pinnedRepoName}** — repo \`${cleanRepoAddress(pinnedRepo.repoUrl)}\`, default branch \`${pinnedRepo.defaultBranch}\`, workdir in VM \`${pinnedRepo.workDir}\`. ${fetchOnly ? "This run only fetches it." : pushBranchesNote(DEFAULT_REPO_CONFIGS[pinnedRepoName] ?? pinnedRepo, branchPrefix(conversationId || sessionId))}` +
               (setupLines.length > 0
                 ? `\n  \`sandbox-repo-setup\` auto-runs:\n${setupLines.join("\n")}`
                 : "") +
