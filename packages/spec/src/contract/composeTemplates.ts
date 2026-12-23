@@ -852,7 +852,7 @@ export const canvasSealedMarkdownTemplate = declareComposeTemplate({
  */
 export const canvasMarkdownEditTemplate = declareComposeTemplate({
   name: 'canvasMarkdownEdit',
-  inputs: z.object({ markdown: z.string(), doc: z.string() }),
+  inputs: z.object({ markdown: unreadableString(), doc: z.string() }),
 });
 
 /**

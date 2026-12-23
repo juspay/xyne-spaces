@@ -13,7 +13,7 @@
  *                               +unsubscribe +ping +info +client +select`
  *   MCP_MAX_SESSIONS            optional cap on live sessions
  *   MCP_NPM_DIR / MCP_PY_DIR    installed npm / Python MCP servers
- *   XYNE_CLAW_AUTH_URL          claw-auth, for the Spaces tools' canvas and attachment ingest relay
+ *   XYNE_CLAW_AUTH_URL          claw-auth, for the Spaces tools' attachment ingest relay
  *                               (default http://localhost:3003)
  *   SPACES_BACKEND_URL          the only Spaces origin the Spaces tools call (this process only;
  *                               not passed to MCP servers)
@@ -46,14 +46,13 @@ if (!verifier.configured) {
 log.info(`[mcp-service] accepting calls from: ${verifier.callerNames.join(", ")}`);
 
 const clawAuthBase = clawAuthUrl();
-const CANVAS_RELAY_TIMEOUT_MS = 60_000;
 /** As long as claw-auth's attachment ingest may take (routes/attachments.ts). */
 const INGEST_RELAY_TIMEOUT_MS = 120_000;
 
 /** A Spaces tool's host op, through claw-auth's relay with the host token claw-auth minted for this call. */
 async function hostRelay<T>(op: string, body: unknown, timeoutMs: number): Promise<T> {
   const token = callEnv("XYNE_SPACES_HOST_TOKEN");
-  if (!token) throw new Error("Canvas and attachment tools are not available here.");
+  if (!token) throw new Error("Attachment tools are not available here.");
   const url = `${clawAuthBase}${SPACES_HOST_RELAY_PATH}${op}`;
   const res = await configuredFetch(url, {
     method: "POST",
@@ -68,7 +67,6 @@ async function hostRelay<T>(op: string, body: unknown, timeoutMs: number): Promi
 }
 
 setMcpServersHost({
-  canvas: (op, body) => hostRelay(`/canvas/${op}`, body, CANVAS_RELAY_TIMEOUT_MS),
   ingestAttachments: (attachments) => hostRelay("/attachments/ingest", { attachments }, INGEST_RELAY_TIMEOUT_MS),
 });
 

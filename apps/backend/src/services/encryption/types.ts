@@ -308,6 +308,14 @@ export type ComposeCanvasItem =
   /** The egress proxy's `rawSummary` blob (AAD `canvas-raw/v1|<canvasId>`) → the summary canvas. */
   | { template: 'canvasSealedCallSummary'; inputs: CanvasReplyCompose['inputs'] & { reply: CanvasBlobEnvelope; doc?: string } };
 
+/** A keyed canvas's content for a Claw reader the backend authorized: the markdown comes back sealed to that Claw key. */
+export type CanvasMarkdownForClawInput = {
+  workspaceId: string;
+  canvasId: string;
+  content: CanvasBlobEnvelope;
+  proxyClient: { role: 'claw'; version: number };
+};
+
 export type ComposeCanvasInput<T extends ComposeCanvasItem = ComposeCanvasItem> = { workspaceId: string; canvasId: string } & T;
 
 /** Sealed blobs carry `contentHash` (over the blocks), but a call summary's. */
@@ -763,4 +771,6 @@ export interface EncryptionProvider {
   grantCanvasKeyToIngress(input: GrantCanvasKeyToIngressInput): Promise<CanvasProxyGrant | null>;
   /** Enc's compose-batch in canvas mode: all canvas content in and out, never plaintext back. Never makes a key. */
   composeCanvas<T extends ComposeCanvasItem>(input: ComposeCanvasInput<T>): Promise<ComposeCanvasAnswer<T>>;
+  /** A keyed canvas's markdown as transit ciphertext for Claw (see CanvasMarkdownForClawInput). */
+  canvasMarkdownForClaw(input: CanvasMarkdownForClawInput): Promise<string>;
 }

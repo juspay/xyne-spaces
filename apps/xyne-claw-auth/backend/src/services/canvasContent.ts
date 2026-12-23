@@ -20,7 +20,6 @@ import { HttpError } from "../lib/http.js";
 import { internalFetch } from "../lib/safe-fetch.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
 import { createLogger } from "../logger.js";
-import type { SectionAction } from "@xyne/shared/canvas/markdownSection";
 import type { LooseBlock } from "./canvasMarkdown.js";
 
 // ── Pinned key and grant  ──
@@ -388,34 +387,6 @@ async function editCanvasOnce(
     body,
   });
   return { ...written, persisted: written.persisted !== false };
-}
-
-export function editCanvasMarkdown(
-  canvasId: string,
-  userId: string,
-  input: { markdown?: string; section?: { action: SectionAction; heading: string } | undefined } & EditOptions,
-): Promise<EditResult> {
-  const { section, markdown = "" } = input;
-  return editCanvas(
-    canvasId,
-    userId,
-    async (live) => {
-      if (!section) return markdown;
-      const { mutateMarkdownSection } = await import("@xyne/shared/canvas/markdownSection");
-      const current = await live.markdown();
-      try {
-        return mutateMarkdownSection({
-          markdown: current,
-          action: section.action,
-          heading: section.heading,
-          ...(section.action === "remove_section" ? {} : { sectionMarkdown: markdown }),
-        });
-      } catch (error) {
-        throw new HttpError((error as { status: number }).status, (error as Error).message);
-      }
-    },
-    { title: input.title, sdlc: input.sdlc },
-  );
 }
 
 // ── Desk canvas: result of a claw run dispatched by the backend ──

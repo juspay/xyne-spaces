@@ -12,18 +12,19 @@ const mocks = vi.hoisted(() => ({
   spacesFetch: vi.fn(),
   recordedHostOp: vi.fn((_op: string, run: () => Promise<unknown>) => run()),
   spacesNow: vi.fn(() => 1_000_000_000_000),
-  canvas: vi.fn(),
   search: vi.fn(),
   memorySearch: vi.fn(),
   appFetch: vi.fn(),
   ingestAttachments: vi.fn(),
 }));
 
-vi.mock("../xyne-spaces-client.js", () => mocks);
+vi.mock("../xyne-spaces-client.js", async (original) => ({
+  ...mocks,
+  SpacesApiError: (await original<typeof import("../xyne-spaces-client.js")>()).SpacesApiError,
+}));
 vi.mock("../spaces-api/messages.js", () => ({ getClawAttachment: mocks.getClawAttachment }));
 const { setMcpServersHost } = await import("./host.js");
 setMcpServersHost({
-  canvas: mocks.canvas,
   ingestAttachments: mocks.ingestAttachments,
 });
 
@@ -203,13 +204,14 @@ describe("spaces-fetch-attachment", () => {
 describe("spaces-sdlc-write-artifact", () => {
   const ctx = { userId: "u1", authMode: "user" as const };
   const tool = async () => (await import("./xyne-spaces-tools.js")).tools.find((t) => t.name === "spaces-sdlc-write-artifact")!;
+  const call = (n: number) => [mocks.spacesFetch.mock.calls[n]![0], JSON.parse(mocks.spacesFetch.mock.calls[n]![1].body)];
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.canvas.mockResolvedValue({ id: "c1", title: "PRD", url: "/c1" });
+    mocks.spacesFetch.mockReset().mockResolvedValue({ id: "c1", title: "PRD", url: "/c1" });
   });
 
-  it("creates with the title only and seals the content through claw-auth", async () => {
+  it("creates with the title only and writes the content through the canvas route", async () => {
     mocks.spacesFetch.mockResolvedValueOnce({ artifact: { canvasId: "c1" } });
     const result = await (await tool()).handler(
       { action: "create", channelId: "ch", artifactTypeId: "f", trackId: "t", title: "PRD", markdown: "# PRD\n\nsecret" },
@@ -217,15 +219,37 @@ describe("spaces-sdlc-write-artifact", () => {
     );
     expect(result.isError).toBeFalsy();
     expect(JSON.parse(mocks.spacesFetch.mock.calls[0]![1].body).markdown).toBe("# PRD\n");
-    expect(mocks.canvas.mock.calls).toEqual([
-      ["edit", { canvasId: "c1", userId: "u1", markdown: "# PRD\n\nsecret", sdlc: { artifact: true } }],
-    ]);
+    expect(call(1)).toEqual(["/api/canvas/claw/c1/write", { markdown: "# PRD\n\nsecret", sdlc: { artifact: true } }]);
   });
 
-  it("updates wiki content through claw-auth, never the backend", async () => {
+  it("updates wiki content through the canvas route", async () => {
     await (await tool()).handler({ action: "update", kind: "WIKI", channelId: "ch", repoId: "r", canvasId: "c1", markdown: "secret" }, ctx);
-    expect(mocks.spacesFetch).not.toHaveBeenCalled();
-    expect(mocks.canvas.mock.calls[0]![1]).toEqual({ canvasId: "c1", userId: "u1", markdown: "secret", sdlc: { wiki: { channelId: "ch", repoId: "r" } } });
+    expect(mocks.spacesFetch).toHaveBeenCalledTimes(1);
+    expect(call(0)).toEqual(["/api/canvas/claw/c1/write", { markdown: "secret", sdlc: { wiki: { channelId: "ch", repoId: "r" } } }]);
+  });
+
+  it("changes one section, and reads again when the canvas changed meanwhile", async () => {
+    const { SpacesApiError } = await import("../xyne-spaces-client.js");
+    const doc = (rev: number, a: string) => ({ id: "c1", title: "PRD", url: "/c1", markdown: `# A\n\n${a}\n\n# B\n\nold`, rev });
+    mocks.spacesFetch
+      .mockResolvedValueOnce(doc(3, "one"))
+      .mockRejectedValueOnce(new SpacesApiError(409, 'Spaces API 409: {"code":"CANVAS_REV_CONFLICT"}'))
+      .mockResolvedValueOnce(doc(4, "two"));
+    const result = await (await tool()).handler({ action: "replace_section", canvasId: "c1", heading: "B", markdown: "# B\n\nnew" }, ctx);
+    expect(result.isError).toBeFalsy();
+    expect(mocks.spacesFetch.mock.calls[2]![0]).toBe("/api/canvas/claw/c1/content?try=2");
+    expect(call(3)).toEqual(["/api/canvas/claw/c1/write", { markdown: "# A\n\ntwo\n\n# B\n\nnew\n", baseRev: 4, sdlc: { artifact: true } }]);
+  });
+
+  it("sends the text plain only when the canvas has no key", async () => {
+    const { SpacesApiError } = await import("../xyne-spaces-client.js");
+    mocks.spacesFetch.mockRejectedValueOnce(new SpacesApiError(409, 'Spaces API 409: {"code":"CANVAS_NOT_KEYED"}'));
+    const result = await (await tool()).handler({ action: "update", canvasId: "c1", markdown: "text" }, ctx);
+    expect(result.isError).toBeFalsy();
+    expect([call(0)[1], call(1)[1]]).toEqual([
+      { markdown: "text", sdlc: { artifact: true } },
+      { plainMarkdown: "text", sdlc: { artifact: true } },
+    ]);
   });
 });
 
@@ -253,7 +277,7 @@ describe("write tool facts and the call clock", () => {
     ],
   ])("%s returns only non-sealed facts", async (name, args, answer, facts) => {
     mocks.spacesFetch.mockResolvedValueOnce(answer);
-    mocks.canvas.mockResolvedValueOnce({});
+    if (name === "spaces-create-canvas") mocks.spacesFetch.mockResolvedValueOnce({});
     const result = await (await tool(name)).handler(args, ctx);
     expect(result._meta?.["facts"]).toEqual(facts);
   });
