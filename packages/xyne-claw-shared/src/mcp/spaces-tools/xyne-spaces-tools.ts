@@ -78,6 +78,7 @@ import { esc, queryDirect, transformHit, type DirectSearchResponse } from "../ve
 import { AREA_NAMES, AREA_ALIASES, describeAreasForPrompt } from "../vespa-search-areas.js";
 import { brainTools } from "./brain-tools.js";
 import { brainBuildTools } from "./brain-build-tools.js";
+import { brainChatTools } from "./brain-chat-tools.js";
 import { serversHost, type SpacesAttachmentIngestResult, type SpacesAttachmentSource } from "./host.js";
 import { SPACES_FACT_MAX_CHARS, type SpacesFacts } from "../protocol.js";
 import { configuredFetch, safeFetch } from "../safe-fetch.js";
@@ -9114,6 +9115,8 @@ export const tools: ToolDef[] = [
   ...(CONFIG.brainSearch ? brainTools : []),
   // Building it (BRAIN_WRITE; the backend's ENABLE_BRAIN_INGEST too).
   ...(CONFIG.brainSearch && CONFIG.brainWrite ? brainBuildTools : []),
+  // Saving a note of what an Ask AI chat taught into the user's brain: asks for approval each time.
+  ...(CONFIG.brainSearch && CONFIG.brainWrite ? brainChatTools : []),
   // Benchmark-only (EnterpriseRAG-Bench). Catalogued ONLY on the bench lane —
   // its handler already refused elsewhere, but listing it put a fictional-corpus
   // search tool in every real agent's palette.

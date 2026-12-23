@@ -106,6 +106,26 @@ export function formatActionDescription(tool: string, params: Record<string, unk
     return lines.join("\n");
   }
 
+  if (tool === "spaces-brain-add-chat-note") {
+    // The person approves what goes into their brain, so the card shows the note whole (the tool takes at
+    // most 20,000 characters; the card scrolls), as code like any other tool's arguments: the note is the
+    // model's text, and must not render as a link or image on the card.
+    const title = typeof params["title"] === "string" ? params["title"] : "";
+    const full = typeof params["note"] === "string" ? params["note"] : "";
+    // A longer note is refused when it runs; the card still never grows past the cap.
+    const note = full.length > MAX_APPROVAL_VALUE_CHARS ? `${full.slice(0, MAX_APPROVAL_VALUE_CHARS)}\n… (too long: it will be refused)` : full;
+    const fence = (text: string): string => "`".repeat(Math.max(3, longestBacktickRun(text) + 1));
+    return [
+      `**Save to your brain**`,
+      `Your next Build all adds this note to your brain's pages.`,
+      ``,
+      `**Title:**`,
+      fence(title), title, fence(title),
+      `**Note:**`,
+      fence(note), note, fence(note),
+    ].join("\n");
+  }
+
   if (tool === "spaces-create-ticket") {
     const title = params["title"] as string ?? "";
     const desc = (params["description"] as string ?? "").slice(0, 300);
