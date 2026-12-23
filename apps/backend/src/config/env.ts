@@ -520,8 +520,16 @@ const envSchema = Joi.object({
   // Stored text encrypted at rest, clients through their transit keys both ways (needs the
   // encryption service with transit keys; the backend stops at boot without it). One-way in production.
   ENABLE_DB_ENCRYPTION: Joi.boolean().default(false),
-  ENABLE_STORAGE_ENCRYPTION: Joi.boolean().default(false),
-  ENABLE_STORAGE_DECRYPTION: Joi.boolean().default(false),
+  // Files encrypted at rest are read only by a client, under its transit key: there is no plaintext
+  // read. So file encryption is on only together with ENABLE_DB_ENCRYPTION.
+  ENABLE_STORAGE_ENCRYPTION: Joi.boolean()
+    .default(false)
+    .when('ENABLE_DB_ENCRYPTION', { is: false, then: Joi.valid(false) })
+    .messages({ 'any.only': 'ENABLE_STORAGE_ENCRYPTION needs ENABLE_DB_ENCRYPTION true' }),
+  ENABLE_STORAGE_DECRYPTION: Joi.boolean()
+    .default(false)
+    .when('ENABLE_DB_ENCRYPTION', { is: false, then: Joi.valid(false) })
+    .messages({ 'any.only': 'ENABLE_STORAGE_DECRYPTION needs ENABLE_DB_ENCRYPTION true' }),
   // Plaintext bytes per chunk of an encrypted file (@xyne/shared file-container), for files
   // encrypted from now on: each file records its own chunk size, so changing this leaves
   // existing files readable.
