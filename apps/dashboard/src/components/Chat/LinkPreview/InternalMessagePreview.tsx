@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import React, { useState } from 'react';
 import { Hash, Lock, X } from 'lucide-react';
 import {
@@ -27,8 +28,10 @@ interface InternalMessagePreviewProps {
   onClose?: () => void;
 }
 
-const getInlinePreviewText = (html: string): string => {
-  if (!html) return '';
+const getInlinePreviewText = (rawHtml: string): string => {
+  if (!rawHtml) return '';
+  // A hidden-value token becomes its placeholder (`[PHONE]`).
+  const html = stripDlpTokens(rawHtml);
 
   try {
     const doc = new DOMParser().parseFromString(html, 'text/html');

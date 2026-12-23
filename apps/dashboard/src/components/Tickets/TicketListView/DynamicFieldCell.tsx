@@ -1,6 +1,7 @@
 import { ReactElement } from 'react';
-import { FormFieldType } from '@xyne/shared';
+import { FormFieldType, stripDlpTokens } from '@xyne/shared';
 import { cn } from '../../../utils/classNames';
+import { TextWithPiiChips } from '../../ui/PiiChip';
 import { TruncatedTooltip } from '../../ui/Tooltip/TruncatedTooltip';
 import { useUsersById } from '../../../hooks/useUsers';
 import { getUserDisplayName } from '../../../utils/userDisplayName';
@@ -44,14 +45,14 @@ const CellText = ({
   text: string;
   className?: string | undefined;
 }): ReactElement => (
-  <TruncatedTooltip content={text}>
+  <TruncatedTooltip content={stripDlpTokens(text)}>
     <span
       className={cn(
         'min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-xs text-muted-foreground',
         className,
       )}
     >
-      {text}
+      <TextWithPiiChips text={text} />
     </span>
   </TruncatedTooltip>
 );

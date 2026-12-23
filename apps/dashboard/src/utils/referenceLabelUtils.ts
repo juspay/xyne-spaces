@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { detectFieldType } from './queryBuilderFieldMappings';
 
 export type ReferenceLabels = Record<string, Record<string, string>>;
@@ -23,7 +24,7 @@ export function formatUnknownValue(value: unknown): string {
   }
 }
 
-export function formatReferenceDisplayValue(
+function formatReferenceValue(
   fieldName: string,
   rawValue: unknown,
   referenceLabels?: ReferenceLabels,
@@ -89,4 +90,20 @@ export function collectReferenceIdsFromRows(
   }
 
   return idsByField;
+}
+
+/**
+ * What a cell, a chart label or a tooltip shows for a value. These are plain strings, so a
+ * hidden-value (DLP) token in the value (a title, a custom text field) shows as its placeholder.
+ */
+export function formatReferenceDisplayValue(
+  fieldName: string,
+  rawValue: unknown,
+  referenceLabels?: ReferenceLabels,
+): { display: string; tooltip?: string } {
+  const { display, tooltip } = formatReferenceValue(fieldName, rawValue, referenceLabels);
+  return {
+    display: stripDlpTokens(display),
+    ...(tooltip !== undefined && { tooltip: stripDlpTokens(tooltip) }),
+  };
 }

@@ -184,8 +184,17 @@ export const getMerchants = async (
   return { merchants: response.data.merchants ?? [], hasMore: response.data.hasMore ?? false };
 };
 
+export interface FormFieldValueOption {
+  /** Set for text values: a filter on a hidden value sends `fp` + textHash. */
+  textHash: string | null;
+  /** The stored text holds a DLP token (the server cannot tell in an encrypted workspace). */
+  tokenized: boolean;
+}
+
 export interface FormFieldValuesResponse {
   values: string[];
+  /** One entry per value, in the same order. */
+  options: FormFieldValueOption[];
   hasMore: boolean;
 }
 
@@ -202,6 +211,7 @@ export const getFormFieldValues = async (params: {
   const response = await apiInstance.get<{
     success: boolean;
     values: string[];
+    options?: FormFieldValueOption[];
     hasMore: boolean;
   }>('/form-field-values', {
     params: {
@@ -210,5 +220,24 @@ export const getFormFieldValues = async (params: {
       ...(params.limit ? { limit: params.limit } : {}),
     },
   });
-  return { values: response.data.values ?? [], hasMore: response.data.hasMore ?? false };
+  return {
+    values: response.data.values ?? [],
+    options: response.data.options ?? [],
+    hasMore: response.data.hasMore ?? false,
+  };
+};
+
+/**
+ * The filter form of typed text values for one text field: `fingerprint` is `fp` + the value's
+ * textHash, and `pii` says DLP would hide the value, so the filter keeps the fingerprint and not
+ * the text. Results are in the order of `values`.
+ */
+export const getFormFieldFingerprints = async (
+  fieldId: string,
+  values: string[],
+): Promise<Array<{ fingerprint: string; pii: boolean }>> => {
+  const response = await apiInstance.post<{
+    results: Array<{ fingerprint: string; pii: boolean }>;
+  }>('/form-field-values/fingerprints', { fieldId, values });
+  return response.data.results ?? [];
 };

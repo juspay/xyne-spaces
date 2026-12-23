@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { isDeskChannelType, type Channel } from '@xyne/shared';
 import type { DisplaySearchResult, DisplayEntityType } from '../../../../types/search';
 import type { SidePanelState } from './PanelTypes';
@@ -57,7 +58,9 @@ const DEFAULT_ATTACHMENT_MIME_TYPE = 'application/octet-stream';
 
 // Vespa wraps query matches in <hi> tags; strip them before the name is shown in the pane
 // header or used for file-type detection — a highlighted ".md" would break extension matching.
-const stripHighlightTags = (value: string): string => value.replace(/<\/?hi>/gi, '');
+// A hidden-value token in the name becomes its placeholder (`[PHONE]`): the pane shows a plain string.
+const stripHighlightTags = (value: string): string =>
+  stripDlpTokens(value.replace(/<\/?hi>/gi, ''));
 
 // True when the channel is an EMAIL/Desk channel — those route to /support, not a pane.
 const isDeskChannel = (channels: readonly Channel[], channelId?: string): boolean =>

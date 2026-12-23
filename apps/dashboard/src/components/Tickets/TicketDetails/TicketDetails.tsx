@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { logger, Event as LogEvent } from '../../../utils/logger';
 import React, { useMemo, useState, useRef, useEffect, useCallback, useContext } from 'react';
 import { useZero } from '../../../hooks/useZero';
@@ -154,6 +155,8 @@ import { StageFormInlinePanel } from '../StageFormInlinePanel/StageFormInlinePan
 import { getFlowMeta } from '../../Board/FlowRun/flowRun.utils';
 import { FormViewerDialog } from './FormViewerDialog';
 import Tooltip from '../../ui/Tooltip';
+import { PiiTextEditor, TextWithPiiChips, editablePieces } from '../../ui/PiiChip';
+import { cancelledTitleChange } from '../../ui/PiiChip/piiEditorRules';
 import { useShareableOrigin } from '../../../hooks/useShareableOrigin';
 import { useEmailChannelPreference } from '../../../hooks/useEmailChannelPreference';
 import { isReleaseTicket, isDeskChannelType } from '@xyne/shared';
@@ -965,7 +968,8 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
     return {
       planNodeId,
       formId: gate.formId,
-      stepTitle: snapshot?.title ?? planNode?.title ?? ticket.title,
+      // Used in plain strings (form header): a hidden value shows as its placeholder.
+      stepTitle: stripDlpTokens(snapshot?.title ?? planNode?.title ?? ticket.title ?? ''),
       settled:
         ticket.statusV2 === TicketStatusV2.COMPLETED ||
         ticket.statusV2 === TicketStatusV2.CANCELLED,
@@ -1422,6 +1426,34 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
 
   // Ref hooks
   const titleInputRef = useRef<HTMLInputElement>(null);
+  // The title text this edit last sent (the stored title when editing starts). A save compares
+  // with this, not with `ticket.title`: the stored title can change under an open edit (the DLP
+  // scan replaces a value the user just typed with a token), and comparing with it would send
+  // the same text again and write a second and third "title updated" activity.
+  const lastSentTitleRef = useRef('');
+  // Set when an edit is thrown away (Escape, Cancel) and cleared when the next one starts: the
+  // save handlers return while it is set, so a blur after Escape never saves.
+  const titleEditCancelled = useRef(false);
+  const descriptionEditCancelled = useRef(false);
+  useEffect(() => {
+    if (editingTitle) titleEditCancelled.current = false;
+  }, [editingTitle]);
+  useEffect(() => {
+    if (editingDescription) descriptionEditCancelled.current = false;
+  }, [editingDescription]);
+  // Whether the text held a hidden value when editing started: that edit uses the chip editor
+  // throughout, also after the last chip is removed.
+  const titleChipEdit = useMemo(
+    () => editingTitle && editablePieces(titleValue).some(piece => piece.kind === 'chip'),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [editingTitle],
+  );
+  const descriptionChipEdit = useMemo(
+    () =>
+      editingDescription && editablePieces(descriptionValue).some(piece => piece.kind === 'chip'),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [editingDescription],
+  );
   const descriptionTextareaRef = useRef<HTMLTextAreaElement>(null);
   const tagDropdownRef = useRef<HTMLDivElement>(null);
   const tagInputRef = useRef<HTMLInputElement>(null);
@@ -2077,6 +2109,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
   useEffect(() => {
     if (ticket && !editingTitle) {
       setTitleValue(ticket.title);
+      lastSentTitleRef.current = (ticket.title ?? '').trim();
     }
   }, [ticket, editingTitle]);
   useEffect(() => {
@@ -2236,9 +2269,10 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
   useEffect(() => {
     if (!ticket || !editingTitle || isEmailDeskTicket) return;
     const trimmed = titleValue.trim();
-    if (!trimmed || trimmed === ticket.title) return;
+    if (!trimmed || trimmed === lastSentTitleRef.current) return;
     const ticketId = ticket.id;
     const timeoutId = setTimeout(() => {
+      lastSentTitleRef.current = trimmed;
       void applyTicketUpdate(
         { id: ticketId, title: trimmed, updatedAt: Date.now() },
         'Failed to update title',
@@ -2412,7 +2446,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
       )
       .map(candidate => ({
         value: candidate.id,
-        label: candidate.title || candidate.xyneId || candidate.id,
+        label: stripDlpTokens(candidate.title ?? '') || candidate.xyneId || candidate.id,
         subtitle: candidate.xyneId || candidate.id,
         icon: null,
       }));
@@ -2547,8 +2581,24 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
     }
   };
 
+  // Cancel in "Confirm Title Change" (email desk): the field shows the stored title again at
+  // once, and the edit is over. The open editor only reads its value when it mounts, so it is closed.
+  const cancelTitleChange = (): void => {
+    const reset = cancelledTitleChange(ticket.title);
+    titleEditCancelled.current = true;
+    setTitleValue(reset.titleValue);
+    setEditingTitle(reset.editing);
+    setPendingTitleValue(reset.pendingTitle);
+  };
+
   const handleSaveTitle = (): void => {
-    if (titleValue.trim() && titleValue !== ticket.title) {
+    // Escape (or Cancel) ended this edit: nothing is saved, whatever blur follows.
+    if (titleEditCancelled.current) {
+      return;
+    }
+    const trimmedTitle = titleValue.trim();
+    if (trimmedTitle && trimmedTitle !== lastSentTitleRef.current) {
+      if (!isEmailDeskTicket) lastSentTitleRef.current = trimmedTitle;
       if (isEmailDeskTicket) {
         const newTitle = titleValue.trim();
         setPendingTitleValue(newTitle);
@@ -2569,6 +2619,9 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
   };
 
   const handleSaveDescription = (): void => {
+    if (descriptionEditCancelled.current) {
+      return;
+    }
     const nextDescription = descriptionValue.trim();
     // Send it only when it changed: the server treats a sent description as changed (it
     // cannot compare encrypted text), so the comparison happens here, on what is sent.
@@ -3430,7 +3483,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
               data-track-category='Tickets'
               data-track-name='NavigateToRelatedTicket'
             >
-              {title}
+              <TextWithPiiChips text={title} />
             </button>
           ) : (
             <Link
@@ -3438,12 +3491,12 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
               to={link}
               state={{ trackSource: 'related_ticket' }}
             >
-              {title}
+              <TextWithPiiChips text={title} />
             </Link>
           )
         ) : (
           <span className='min-w-0 flex-1 truncate text-[13.5px] font-semibold text-foreground'>
-            {title}
+            <TextWithPiiChips text={title} />
           </span>
         )}
 
@@ -3637,7 +3690,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
               {displayId}
             </span>
             <span className='truncate text-[13.5px] font-semibold text-foreground'>
-              {displayTitle}
+              <TextWithPiiChips text={displayTitle} />
             </span>
           </div>
           <div className='flex items-center gap-3 shrink-0'>
@@ -3797,7 +3850,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
             {parentTicket.xyneId || parentTicket.id.substring(0, 8).toUpperCase()}
           </span>
           <span className='truncate text-[13.5px] font-semibold text-foreground'>
-            {parentTicket.title || 'Untitled Ticket'}
+            <TextWithPiiChips text={parentTicket.title || 'Untitled Ticket'} />
           </span>
         </div>
         <div className='flex shrink-0 items-center gap-3'>
@@ -4177,24 +4230,42 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
         <div className={cn('flex items-start gap-3', expandedView ? 'pt-[22px]' : 'pt-[24px]')}>
           {editingTitle ? (
             <div className='flex-1 flex items-center gap-2'>
-              <input
-                ref={titleInputRef}
-                type='text'
-                value={titleValue}
-                onChange={e => setTitleValue(e.target.value)}
-                onBlur={handleSaveTitle}
-                onKeyDown={e => {
-                  if (e.key === 'Enter') handleSaveTitle();
-                  if (e.key === 'Escape') {
+              {titleChipEdit ? (
+                // A title that holds hidden values: each one is a chip, as in the message composer.
+                <PiiTextEditor
+                  value={titleValue}
+                  onChange={setTitleValue}
+                  onSubmit={handleSaveTitle}
+                  onBlur={handleSaveTitle}
+                  onCancel={() => {
+                    titleEditCancelled.current = true;
                     setTitleValue(ticket.title);
                     setEditingTitle(false);
-                  }
-                }}
-                className='flex-1 mx-[-7px] rounded-lg bg-muted/50 px-[7px] py-[3px] text-[24px] font-semibold leading-[1.32] tracking-[-0.5px] text-foreground outline-hidden ring-1 ring-inset ring-border'
-                data-track-category='Tickets'
-                data-track-name='EditTicketTitle'
-                data-track-metadata={JSON.stringify({ ticketId: ticket.id })}
-              />
+                  }}
+                  autoFocus
+                  className='flex-1 mx-[-7px] rounded-lg bg-muted/50 px-[7px] py-[3px] text-[24px] font-semibold leading-[1.32] tracking-[-0.5px] text-foreground ring-1 ring-inset ring-border'
+                />
+              ) : (
+                <input
+                  ref={titleInputRef}
+                  type='text'
+                  value={titleValue}
+                  onChange={e => setTitleValue(e.target.value)}
+                  onBlur={handleSaveTitle}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') handleSaveTitle();
+                    if (e.key === 'Escape') {
+                      titleEditCancelled.current = true;
+                      setTitleValue(ticket.title);
+                      setEditingTitle(false);
+                    }
+                  }}
+                  className='flex-1 mx-[-7px] rounded-lg bg-muted/50 px-[7px] py-[3px] text-[24px] font-semibold leading-[1.32] tracking-[-0.5px] text-foreground outline-hidden ring-1 ring-inset ring-border'
+                  data-track-category='Tickets'
+                  data-track-name='EditTicketTitle'
+                  data-track-metadata={JSON.stringify({ ticketId: ticket.id })}
+                />
+              )}
             </div>
           ) : (
             <div
@@ -4211,7 +4282,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
               data-track-category='Tickets'
               data-track-name='StartEditTitle'
             >
-              {ticket.title}
+              <TextWithPiiChips text={ticket.title} />
             </div>
           )}
         </div>
@@ -4771,27 +4842,46 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
         <div className='mx-[-9px] rounded-xl border border-transparent bg-background transition-colors hover:border-border'>
           {editingDescription ? (
             <div className='rounded-xl border border-border bg-background'>
-              <textarea
-                ref={descriptionTextareaRef}
-                value={descriptionValue}
-                onChange={e => setDescriptionValue(e.target.value)}
-                onBlur={handleSaveDescription}
-                onKeyDown={e => {
-                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                    e.preventDefault();
-                    handleSaveDescription();
-                    return;
-                  }
-                  if (e.key === 'Escape') {
+              {descriptionChipEdit ? (
+                // A description that holds hidden values: each one is a chip, saved as stored.
+                <PiiTextEditor
+                  multiline
+                  value={descriptionValue}
+                  onChange={setDescriptionValue}
+                  onSubmit={handleSaveDescription}
+                  onBlur={handleSaveDescription}
+                  onCancel={() => {
+                    descriptionEditCancelled.current = true;
                     setDescriptionValue(resolveTicketDescription(ticket));
                     setEditingDescription(false);
-                  }
-                }}
-                className='min-h-[150px] w-full resize-none overflow-y-auto bg-transparent px-[15px] py-[11px] text-[14px] leading-[1.7] text-foreground outline-hidden'
-                data-track-category='Tickets'
-                data-track-name='EditDescription'
-                data-track-metadata={JSON.stringify({ ticketId: ticket.id })}
-              />
+                  }}
+                  autoFocus
+                  className='min-h-[150px] max-h-[40vh] w-full overflow-y-auto bg-transparent px-[15px] py-[11px] text-[14px] leading-[1.7] text-foreground'
+                />
+              ) : (
+                <textarea
+                  ref={descriptionTextareaRef}
+                  value={descriptionValue}
+                  onChange={e => setDescriptionValue(e.target.value)}
+                  onBlur={handleSaveDescription}
+                  onKeyDown={e => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                      e.preventDefault();
+                      handleSaveDescription();
+                      return;
+                    }
+                    if (e.key === 'Escape') {
+                      descriptionEditCancelled.current = true;
+                      setDescriptionValue(resolveTicketDescription(ticket));
+                      setEditingDescription(false);
+                    }
+                  }}
+                  className='min-h-[150px] w-full resize-none overflow-y-auto bg-transparent px-[15px] py-[11px] text-[14px] leading-[1.7] text-foreground outline-hidden'
+                  data-track-category='Tickets'
+                  data-track-name='EditDescription'
+                  data-track-metadata={JSON.stringify({ ticketId: ticket.id })}
+                />
+              )}
               <div className='flex items-center gap-[9px] border-t border-border/60 px-[14px] py-2.5'>
                 <Button
                   onClick={handleSaveDescription}
@@ -4804,6 +4894,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                   type='button'
                   onMouseDown={e => e.preventDefault()}
                   onClick={() => {
+                    descriptionEditCancelled.current = true;
                     setDescriptionValue(resolveTicketDescription(ticket));
                     setEditingDescription(false);
                   }}
@@ -4987,7 +5078,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                 note='no longer defined on this board'
               >
                 <span className='wrap-break-word text-[13px] font-medium text-muted-foreground'>
-                  {formatLeftoverFieldValue(field, leftoverFieldUserById)}
+                  <TextWithPiiChips text={formatLeftoverFieldValue(field, leftoverFieldUserById)} />
                 </span>
               </DetailFieldRow>
             ))}
@@ -5784,7 +5875,8 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
           projectId={ticket.projectId}
           isFromSubTicket={true}
           trackSource='sub_ticket_modal'
-          initialTitle={selectedSubTicket?.title ?? ''}
+          // A new ticket starts from plain text: a hidden value is seeded as its placeholder.
+          initialTitle={stripDlpTokens(selectedSubTicket?.title ?? '')}
           initialDescription={selectedSubTicket?.description ?? ''}
           onTicketCreated={createdTicket => {
             // Update subticket with mappedTicketId and assignedTo
@@ -6007,7 +6099,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
         <Dialog
           open={showTitleChangeConfirmDialog}
           onOpenChange={open => {
-            if (!open) setTitleValue(ticket.title);
+            if (!open) cancelTitleChange();
             setShowTitleChangeConfirmDialog(open);
           }}
           title='Confirm Title Change'
@@ -6020,7 +6112,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
               <Button
                 variant='secondary'
                 onClick={() => {
-                  setTitleValue(ticket.title);
+                  cancelTitleChange();
                   setShowTitleChangeConfirmDialog(false);
                 }}
                 data-track-category='Support'
@@ -6038,6 +6130,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                     }),
                   );
                   setShowTitleChangeConfirmDialog(false);
+                  setEditingTitle(false);
                 }}
                 data-track-category='Support'
                 data-track-name='ConfirmTitleChange'

@@ -13,6 +13,8 @@ import {
 } from '@xyne/icons';
 import { DisplaySearchResult } from '../../../types/search';
 import { RenderMessageWithHTML } from '../RenderMessageWithHTML/RenderMessageWithHTML';
+import { PiiRevealScope, TextWithPiiChips } from '../../ui/PiiChip';
+import { stripDlpTokens } from '@xyne/shared';
 import UserAvatar from '../../UserAvatar/UserAvatar';
 import Avatar from '../../ui/Avatar/Avatar';
 import { SearchSnippetRenderer } from '../RenderMessageWithHTML/searchSnippetRender';
@@ -328,7 +330,7 @@ const UserSearchResultItem = ({
       value={`backend-${result.type}-${result.id}`}
       data-result-id={result.id}
       data-result-type={result.type}
-      data-item-label={result.title}
+      data-item-label={stripDlpTokens(result.title ?? '')}
       onSelect={() => void onSelect(result)}
       onMouseDownCapture={handleMouseDown}
       className='flex items-center gap-3 p-3 rounded-lg cursor-pointer hover:bg-accent aria-selected:bg-accent mt-1.5'
@@ -338,7 +340,7 @@ const UserSearchResultItem = ({
         <span
           className={`min-w-0 truncate text-[15px] leading-[1.2] tracking-[-0.1px] ${isDeactivated ? 'text-muted-foreground' : 'text-foreground'}`}
         >
-          {result.title}
+          <TextWithPiiChips text={result.title} />
         </span>
         {!isDeactivated && (user?.activityStatus || user?.statusEmoji || user?.statusContent) && (
           <StatusIndicator
@@ -355,7 +357,9 @@ const UserSearchResultItem = ({
           </span>
         )}
         {result.subtitle && (
-          <span className='min-w-0 truncate text-xs text-muted-foreground'>{result.subtitle}</span>
+          <span className='min-w-0 truncate text-xs text-muted-foreground'>
+            <TextWithPiiChips text={result.subtitle} />
+          </span>
         )}
       </div>
       {isSelected && <SelectedBadge />}
@@ -363,7 +367,7 @@ const UserSearchResultItem = ({
   );
 };
 
-const SearchResultItem = ({
+const SearchResultItemContent = ({
   result,
   channelTag,
   onSelect,
@@ -382,9 +386,12 @@ const SearchResultItem = ({
   const handleMouseEnter = onItemMouseEnter ? () => onItemMouseEnter(result) : undefined;
   const handleMouseLeave = onItemMouseLeave || undefined;
 
-  // Plain-text title for the Cmd+K data-item-label; strip <hi> tags (regex, not a
-  // DOM parser, since it runs per result row per keystroke).
-  const itemLabel = (result.title || '').replace(/<[^>]*>/g, '');
+  // Plain-text title for the Cmd+K data-item-label. A regex, not a DOM parser, since it runs per
+  // result row per keystroke: tags go first (the `<hi>` match marks), then any angle bracket
+  // left over, so no tag can be put back together from what remains.
+  const itemLabel = stripDlpTokens(
+    (result.title || '').replace(/<[^>]*>/g, '').replace(/[<>]/g, ''),
+  );
 
   switch (result.type) {
     case 'user':
@@ -517,7 +524,7 @@ const SearchResultItem = ({
                   </span>
                   <span className='shrink-0 text-xs text-muted-foreground'>{preposition}</span>
                   <span className='text-xs font-medium text-foreground truncate'>
-                    {result.title}
+                    <TextWithPiiChips text={result.title} />
                   </span>
                 </span>
                 <span className='shrink-0 whitespace-nowrap text-xs text-muted-foreground'>
@@ -642,14 +649,25 @@ const SearchResultItem = ({
           {getResultIcon(result)}
           <div className='flex-1 min-w-0'>
             <div className='text-[15px] leading-[1.2] tracking-[-0.1px] text-foreground truncate'>
-              {result.title}
+              <TextWithPiiChips text={result.title} />
             </div>
-            <div className='text-xs text-muted-foreground'>{result.subtitle}</div>
+            <div className='text-xs text-muted-foreground'>
+              <TextWithPiiChips text={result.subtitle} />
+            </div>
           </div>
           {isSelected && <SelectedBadge />}
         </Command.Item>
       );
   }
 };
+
+/** A search result row. Hidden values show as chips that only name the type: no value is shown here. */
+const SearchResultItem = (
+  props: Parameters<typeof SearchResultItemContent>[0],
+): ReactElement | null => (
+  <PiiRevealScope allowed={false}>
+    <SearchResultItemContent {...props} />
+  </PiiRevealScope>
+);
 
 export default SearchResultItem;

@@ -1,3 +1,4 @@
+import { TextWithPiiChips } from '../PiiChip';
 import { logger, Event as LogEvent } from '../../../utils/logger';
 import React, { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -141,7 +142,9 @@ export const TicketSuggestions: React.FC<TicketSuggestionsProps> = ({
             >
               <span className='font-semibold text-primary'>{created.xyneId}</span>
               <span className='mx-1.5 text-muted-foreground'>•</span>
-              <span className='font-normal text-foreground'>{created.title}</span>
+              <span className='font-normal text-foreground'>
+                <TextWithPiiChips text={created.title} />
+              </span>
             </button>
           </div>
         </div>

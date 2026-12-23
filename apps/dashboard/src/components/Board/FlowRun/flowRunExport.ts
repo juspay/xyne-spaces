@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { FlowPlanModel, TicketStatusV2 } from '@xyne/shared';
 import { apiInstance } from '../../../services/clients/apiClient';
 import { getStatusOption } from '../BoardStageConfigScreen/BoardStageConfigScreen.types';
@@ -66,7 +67,7 @@ export function buildFlowRunExportRows({
       rows.push({
         sequence,
         mainTicketId: rootTicket.xyneId,
-        mainTicketTitle: rootTicket.title,
+        mainTicketTitle: stripDlpTokens(rootTicket.title ?? ''),
         mainTicketStatus,
         subTicketId: '-',
         subTicketTitle: '-',
@@ -84,10 +85,10 @@ export function buildFlowRunExportRows({
       rows.push({
         sequence,
         mainTicketId: rootTicket.xyneId,
-        mainTicketTitle: rootTicket.title,
+        mainTicketTitle: stripDlpTokens(rootTicket.title ?? ''),
         mainTicketStatus,
         subTicketId: stepTicket?.xyneId ?? '-',
-        subTicketTitle: stepTicket?.title ?? node.title,
+        subTicketTitle: stripDlpTokens(stepTicket?.title ?? node.title),
         subTicketGroup: node.groupId ? (runModel.getGroup(node.groupId)?.name ?? 'Group') : '-',
         subTicketStatus: stepTicket
           ? isFlowStepBacklogged(stepTicket)

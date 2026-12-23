@@ -1,3 +1,4 @@
+import { TextWithPiiChips } from '../../../components/ui/PiiChip';
 import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -263,16 +264,20 @@ export const RCADetailsView = ({
 
               return (
                 <div key={attribution.id} className='rounded-lg border border-border p-4'>
-                  <p className='text-sm font-semibold text-foreground'>{releaseLabel}</p>
+                  <p className='text-sm font-semibold text-foreground'>
+                    <TextWithPiiChips text={releaseLabel} />
+                  </p>
                   <div className='mt-2 space-y-1 text-sm text-muted-foreground'>
                     {appLabel && (
                       <div>
-                        <span className='font-medium'>App Release:</span> {appLabel}
+                        <span className='font-medium'>App Release:</span>{' '}
+                        <TextWithPiiChips text={appLabel} />
                       </div>
                     )}
                     {rootCauseTicket && (
                       <div>
-                        <span className='font-medium'>Root Cause Ticket:</span> {rootCauseLabel}
+                        <span className='font-medium'>Root Cause Ticket:</span>{' '}
+                        <TextWithPiiChips text={rootCauseLabel} />
                       </div>
                     )}
                     <div>

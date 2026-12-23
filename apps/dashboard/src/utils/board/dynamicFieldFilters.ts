@@ -1,4 +1,8 @@
-import { FormFieldType, type TypedFormEntityValueRow } from '@xyne/shared';
+import {
+  FormFieldType,
+  textHashOfFingerprintFilterValue,
+  type TypedFormEntityValueRow,
+} from '@xyne/shared';
 
 export type DynamicFieldFilterValue = string[] | { start?: number; end?: number };
 
@@ -36,6 +40,8 @@ export const matchesDynamicFieldValue = (
   fieldType: FormFieldType,
   filterValue: DynamicFieldFilterValue,
   rawValue: unknown,
+  /** The row's `textHash`: what a fingerprint filter value (`fp…`, a hidden value) is matched on. */
+  textHash?: string | null,
 ): boolean => {
   if (Array.isArray(filterValue)) {
     if (fieldType === FormFieldType.MULTI_SELECT) {
@@ -56,7 +62,10 @@ export const matchesDynamicFieldValue = (
       // could never list. Mirrored by kanbanCountsService.matchesDynamicFilter and by
       // matchesRequest in useKanbanCounts, so a filter counts the same tickets it shows.
       const needle = ticketValue.toLowerCase();
-      return filterValue.some(value => value.toLowerCase() === needle);
+      return filterValue.some(value => {
+        const fingerprint = textHashOfFingerprintFilterValue(value);
+        return fingerprint ? fingerprint === textHash : value.toLowerCase() === needle;
+      });
     }
     if (fieldType === FormFieldType.NUMBER) {
       const ticketValue =

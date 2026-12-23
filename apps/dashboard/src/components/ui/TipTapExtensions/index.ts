@@ -40,3 +40,5 @@ export type {
   FormattingShortcut,
   FormattingShortcutsOptions,
 } from './FormattingShortcutsExtension';
+
+export { DlpTokenExtensions, DlpTokenNode, DlpRedactedNode } from './DlpTokenExtension';

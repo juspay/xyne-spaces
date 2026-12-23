@@ -9,6 +9,7 @@ import React, {
 import { useEditor, EditorContent } from '@tiptap/react';
 import { NodeType as PMNodeType, Node as PMNode } from '@tiptap/pm/model';
 import StarterKit from '@tiptap/starter-kit';
+import { DlpTokenExtensions } from '../TipTapExtensions/DlpTokenExtension';
 import Code from '@tiptap/extension-code';
 import Highlight from '@tiptap/extension-highlight';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
@@ -660,6 +661,7 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
 
     const editor = useEditor({
       extensions: [
+        ...DlpTokenExtensions,
         StarterKit.configure({
           codeBlock: false,
           trailingNode: false,

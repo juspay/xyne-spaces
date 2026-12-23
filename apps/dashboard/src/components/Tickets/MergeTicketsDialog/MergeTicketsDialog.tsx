@@ -1,3 +1,5 @@
+import { stripDlpTokens } from '@xyne/shared';
+import { TextWithPiiChips } from '../../ui/PiiChip';
 import React, { useState, useMemo, useEffect } from 'react';
 import * as RadioGroupPrimitive from '@radix-ui/react-radio-group';
 import { UserDefault as User, MultipleCrossCancelDefault as X } from '@xyne/icons';
@@ -227,7 +229,7 @@ export const MergeTicketsDialog: React.FC<MergeTicketsDialogProps> = ({
                         handleRemoveTicket(ticket.id);
                       }}
                       className='absolute -left-1.5 -top-1.5 flex size-4 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-xs hover:text-foreground hover:border-input'
-                      aria-label={`Remove ${plainTitle || 'ticket'} from merge`}
+                      aria-label={`Remove ${stripDlpTokens(plainTitle || 'ticket')} from merge`}
                       data-track-category='Support'
                       data-track-name='RemoveTicketFromMerge'
                     >
@@ -238,9 +240,9 @@ export const MergeTicketsDialog: React.FC<MergeTicketsDialogProps> = ({
                       <span className='font-mono text-xs text-muted-foreground shrink-0'>
                         {ticket.xyneId || ticket.id.slice(0, 8)}
                       </span>
-                      <TruncatedTooltip content={plainTitle || 'No subject'}>
+                      <TruncatedTooltip content={stripDlpTokens(plainTitle || 'No subject')}>
                         <h3 className='flex-1 min-w-0 truncate text-[15px] font-semibold text-foreground'>
-                          {plainTitle || 'No subject'}
+                          <TextWithPiiChips text={plainTitle || 'No subject'} revealable={false} />
                         </h3>
                       </TruncatedTooltip>
                       <span

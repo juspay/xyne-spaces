@@ -1,3 +1,5 @@
+import { stripDlpTokens } from '@xyne/shared';
+import { TextWithPiiChips } from '../../ui/PiiChip';
 import { logger, Event as LogEvent } from '../../../utils/logger';
 import {
   isAiOriginatedSource,
@@ -244,7 +246,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
   projectId,
   selectedBoardId,
   initialTitle = '',
-  initialDescription = '',
+  initialDescription: seedDescription = '',
   initialSubTickets,
   initialAssignee = null,
   initialEta = null,
@@ -273,6 +275,9 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
   standaloneSeed,
   enableUrlSync = false,
 }) => {
+  // The description starts as plain text in a textarea: a hidden value in the seed (a copied
+  // sub-ticket or message) is shown as its placeholder, never as a token string.
+  const initialDescription = stripDlpTokens(seedDescription);
   const noun = useTicketNoun();
   const zero = useZero();
   const { user } = useAuth();
@@ -1736,7 +1741,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                 ...(masterConversationId ? { conversationId: masterConversationId } : {}),
               }),
             ),
-            `Failed to create sub-${noun.singular} "${subTicket.title}"`,
+            `Failed to create sub-${noun.singular} "${stripDlpTokens(subTicket.title)}"`,
           );
         });
       }
@@ -2768,7 +2773,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                                   {index + 1}
                                 </span>
                                 <div className='truncate text-[14px] font-medium leading-[18px] text-foreground'>
-                                  {subTicket.title}
+                                  <TextWithPiiChips text={subTicket.title} />
                                 </div>
                               </div>
                               {subTicket.description && (

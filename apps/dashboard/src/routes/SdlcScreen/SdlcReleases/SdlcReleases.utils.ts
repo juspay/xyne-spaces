@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { format } from 'date-fns';
 import { v4 as uuidv4 } from 'uuid';
 import { ReleaseTrackingMode } from '@xyne/shared';
@@ -51,7 +52,8 @@ export const plural = (count: number, word: string, pluralWord = `${word}s`): st
   `${count} ${count === 1 ? word : pluralWord}`;
 
 export const releaseTitle = (ticket: { xyneId?: string | null; title: string }): string =>
-  [ticket.xyneId, ticket.title].filter(Boolean).join(' · ');
+  // A plain label (lists, breadcrumbs, tooltips): a hidden value shows as its placeholder.
+  [ticket.xyneId, stripDlpTokens(ticket.title ?? '')].filter(Boolean).join(' · ');
 
 export function formatReleaseDate(timestamp: number): string {
   const date = new Date(timestamp);

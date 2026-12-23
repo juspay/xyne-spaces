@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { useMemo, useState } from 'react';
 import { useTicketFieldSearch } from '../../../hooks/useTicketFieldSearch';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
@@ -63,7 +64,7 @@ export const TicketFieldSelector: React.FC<TicketFieldSelectorProps> = ({
   const options = useMemo<SelectorOption[]>(() => {
     const base: SelectorOption[] = results.map(ticket => ({
       value: ticket.xyneId || ticket.id,
-      label: ticket.title || ticket.xyneId || ticket.id,
+      label: stripDlpTokens(ticket.title ?? '') || ticket.xyneId || ticket.id,
       subtitle: ticket.xyneId || ticket.id,
       icon: null,
     }));
@@ -71,7 +72,8 @@ export const TicketFieldSelector: React.FC<TicketFieldSelectorProps> = ({
     if (selectedValue && selectedTicket && !base.some(option => option.value === selectedValue)) {
       base.unshift({
         value: selectedValue,
-        label: selectedTicket.title || selectedTicket.xyneId || selectedTicket.id,
+        label:
+          stripDlpTokens(selectedTicket.title ?? '') || selectedTicket.xyneId || selectedTicket.id,
         subtitle: selectedTicket.xyneId || selectedTicket.id,
         icon: null,
       });
