@@ -955,7 +955,7 @@ export class XyneAIControllerV2 {
       }
 
       return await approveClawAction(
-        { headers: input.headers, userId },
+        { headers: input.headers, userId, workspaceId: input.user!.workspaceId },
         {
           sessionId,
           actionId,

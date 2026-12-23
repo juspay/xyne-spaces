@@ -10,6 +10,7 @@ import { SNS_CONFIRM_ACTION_ID } from './amazonSnsWebhookParser';
 import { mintFlowToken, verifyFlowToken } from '@/apps/core/flowToken';
 import { incomingWebhookController } from './incomingWebhookController';
 import { findAgentInstall } from '@/claw/agentApps';
+import { botNoteHeader } from '@/claw/botNote';
 import { mintRunAgentToken, postAgentFlowAction } from '@/claw/events';
 import { clawUserTokenHeader } from '@/services/clawUserToken';
 import {
@@ -117,6 +118,8 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
     // persisted flow message and the appId is read back from its stored content,
     // exactly as before.
     let appId: string | null;
+    // The stored card; none for an ephemeral one.
+    let card: { senderId: string; conversationId: string } | null = null;
     if (context.token) {
       if (!userId) {
         throw flowError(401, 'SESSION_EXPIRED', 'Unauthenticated');
@@ -135,6 +138,7 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
           'This message no longer exists.'
         );
       }
+      card = message;
       // The content is sealed: the appId of its <div data-flow-appid="..."> tag comes as a fact.
       const facts = await readRowFacts('Message', message, { content: { flowAppId: derive.flowAppId } }, message.workspaceId);
       appId = facts.content?.flowAppId ?? null;
@@ -192,7 +196,13 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
     if (agent) {
       logger.info('[FLOW-ACTION] Calling Claw agent', { appId, actionId, type, messageId });
       // The clicking user's Claw user token: an approved write then runs as them, as their runs' calls do.
-      appResponse = await postAgentFlowAction(agent, userId!, body, clawUserTokenHeader(input.user));
+      // The bot note for the answer (claw/botNote.ts), for a stored card the agent's own bot posted.
+      // An ephemeral card has no stored sender to check, so it gets none.
+      const note =
+        card?.senderId === agent.botUserId
+          ? botNoteHeader(agent, { kind: 'event', person: userId!, thread: card.conversationId, msg: messageId })
+          : {};
+      appResponse = await postAgentFlowAction(agent, userId!, body, { ...clawUserTokenHeader(input.user), ...note });
     } else {
       // 4. Look up the installed app to get its webhook/action URL. Multiple InstalledApps
       // rows can exist for the same appId (one per workspace) and only some carry a

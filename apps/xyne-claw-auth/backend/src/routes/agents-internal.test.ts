@@ -192,6 +192,15 @@ describe("GET /internal/agents/installed", () => {
     });
   });
 
+  it("with a slug, answers for that one agent added there, whatever its scope or enabled", async () => {
+    const slugs = async (workspaceId: string, slug: string) =>
+      ((await get(spaces, { workspaceId, slug })).body as { data: Array<{ slug: string }> }).data.map((a) => a.slug);
+    expect(await slugs("ws-a", "personal")).toEqual(["personal"]);
+    expect(await slugs("ws-a", "paused")).toEqual(["paused"]);
+    expect(await slugs("ws-a", "not-added")).toEqual([]);
+    expect(await slugs("ws-a", "beta")).toEqual([]);
+  });
+
   it("keeps each org to its own workspace", async () => {
     const b = await get(spaces, { workspaceId: "ws-b" });
     expect((b.body as { data: Array<{ slug: string; spacesAppId: string }> }).data).toEqual([expect.objectContaining({ slug: "beta", spacesAppId: "app-beta-b" })]);

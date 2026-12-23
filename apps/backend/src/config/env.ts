@@ -622,9 +622,13 @@ const envSchema = Joi.object({
   // The shared key of the non-Claw internal routes (validateS2SKey); Claw services sign instead.
   INTERNAL_S2S_KEY: Joi.string().allow('').default(''),
   CLAW_DELEGATION_KEY_ID: Joi.string().allow('').default('spaces-1'),
+  // Spaces' other public keys during a rotation (docs/setup/service-keys.md): JSON {"<kid>":"<SPKI PEM>"}.
+  CLAW_DELEGATION_PUBLIC_KEYS: Joi.string().allow('').default(''),
   // claw-auth's public keys for its service assertions: JSON {"<kid>":"<SPKI PEM>"} (not secret).
   CLAW_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),
   CLAW_RUNTIME_PUBLIC_KEYS: Joi.string().allow('').default(''),
+  // The /api/claw-agents/service routes answer only with a bot note (claw/botNote.ts).
+  CLAW_BOT_NOTES_REQUIRED: Joi.boolean().default(false),
   XYNE_CLAW_AUTH_URL: Joi.string().uri().default('http://localhost:3003'),
   XYNE_CLAW_WEBHOOK_URL: Joi.string().uri().default('http://localhost:3003/claw/api/v1/webhook'),
   XYNE_CLAW_AUTH_CALLBACK_URL_AUTOMATION: Joi.string()
@@ -1567,8 +1571,10 @@ export const config = {
     url: envVars.XYNE_CLAW_URL as string,
     delegationPrivateKey: envVars.CLAW_DELEGATION_PRIVATE_KEY as string,
     delegationKeyId: envVars.CLAW_DELEGATION_KEY_ID as string,
+    delegationPublicKeys: envVars.CLAW_DELEGATION_PUBLIC_KEYS as string,
     servicePublicKeys: envVars.CLAW_SERVICE_PUBLIC_KEYS as string,
     runtimePublicKeys: envVars.CLAW_RUNTIME_PUBLIC_KEYS as string,
+    botNotesRequired: envVars.CLAW_BOT_NOTES_REQUIRED as boolean,
     authUrl: envVars.XYNE_CLAW_AUTH_URL as string,
     webhookUrl: envVars.XYNE_CLAW_WEBHOOK_URL as string,
     clawAuthCallbackUrlAutomation: envVars.XYNE_CLAW_AUTH_CALLBACK_URL_AUTOMATION as string,
