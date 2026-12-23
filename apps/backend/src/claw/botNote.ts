@@ -9,15 +9,21 @@
  * "xyne-spaces-api", ws, kind, app?, bot?, person?, channel?, thread?, msg?, iat, exp, jti }.
  * `person` is absent when nobody triggered the run; `app` and `bot` on a person's own note. A note
  * lasts a day.
+ *
+ * A scheduled job runs with nobody there, so its note comes from Claw's data plane: a job ticket, in
+ * the same header, for each run a person's passkey approval started. Typ "claw-job-ticket+jwt",
+ * claims { iss "xyne-claw-data-plane", aud "xyne-spaces-api", ws, om, job, iat, exp, jti }: `ws` the
+ * workspace they approved, `om` the org member Spaces vouched for when the passkey was made.
  */
 
 import { randomUUID } from 'crypto';
 import { z } from 'zod';
 import type { AgentInstall } from './agentApps';
-import { SPACES_API_AUDIENCE, SPACES_ISSUER, signSpacesJwt, spacesPublicKey, verifyEs256 } from './jwt';
+import { DATA_PLANE_ISSUER, dataPlanePublicKey, SPACES_API_AUDIENCE, SPACES_ISSUER, signSpacesJwt, spacesPublicKey, verifyEs256 } from './jwt';
 
 export const BOT_NOTE_HEADER = 'x-claw-bot-note';
 const BOT_NOTE_TYP = 'claw-bot-note+jwt';
+const JOB_TICKET_TYP = 'claw-job-ticket+jwt';
 const DAY_SECONDS = 24 * 60 * 60;
 
 const NoteClaims = z.object({
@@ -31,6 +37,8 @@ const NoteClaims = z.object({
   msg: z.string().min(1).optional(),
 });
 type NoteClaims = z.infer<typeof NoteClaims>;
+
+const TicketClaims = z.object({ ws: z.string().min(1), om: z.string().min(1) });
 
 /** What a note is for, beyond the install. */
 export type BotNotePlace = Pick<NoteClaims, 'kind' | 'person' | 'channel' | 'thread' | 'msg'>;
@@ -53,14 +61,16 @@ export function personBotNote(user: { id: string; workspaceId: string }): string
   return signNote({ ws: user.workspaceId, kind: 'person', person: user.id });
 }
 
-/** What a note says: its workspace, and the install it names if any. */
+/** What a note says: its workspace, the install it names if any, and for a job ticket whose job it is. */
 export interface BotNote {
   workspaceId: string;
   appId?: string;
   botUserId?: string;
+  /** The org member who approved the job. */
+  orgMemberId?: string;
 }
 
-/** Null when the note isn't valid. Whether the install is still live is the caller's check. */
+/** Null when the note isn't valid. Whether the install and the member are still active is the caller's check. */
 export function readBotNote(note: unknown): BotNote | null {
   const result = verifyEs256(note, spacesPublicKey, {
     issuer: SPACES_ISSUER,
@@ -68,9 +78,21 @@ export function readBotNote(note: unknown): BotNote | null {
     typ: BOT_NOTE_TYP,
     maxLifetimeSeconds: DAY_SECONDS,
   });
-  if (typeof result === 'string') return null;
+  if (typeof result === 'string') return readJobTicket(note);
   const claims = NoteClaims.safeParse(result.payload);
   if (!claims.success) return null;
   const { app, bot, ws } = claims.data;
   return { workspaceId: ws, ...(app && bot ? { appId: app, botUserId: bot } : {}) };
+}
+
+function readJobTicket(ticket: unknown): BotNote | null {
+  const result = verifyEs256(ticket, dataPlanePublicKey, {
+    issuer: DATA_PLANE_ISSUER,
+    audience: SPACES_API_AUDIENCE,
+    typ: JOB_TICKET_TYP,
+    maxLifetimeSeconds: DAY_SECONDS,
+  });
+  if (typeof result === 'string') return null;
+  const claims = TicketClaims.safeParse(result.payload);
+  return claims.success ? { workspaceId: claims.data.ws, orgMemberId: claims.data.om } : null;
 }

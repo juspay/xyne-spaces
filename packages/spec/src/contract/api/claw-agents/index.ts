@@ -38,7 +38,7 @@ export const clawGroupHit = z.object({ id: z.string(), name: z.string(), alias: 
 export const clawAgents = route('/claw-agents', {
   /**
    * A 10-minute app token for the agent install `{ appId, workspaceId, botUserId }` (claw-auth), in the
-   * workspace of its bot note (`x-claw-bot-note`); the agent uses it on /api/apps.
+   * workspace of its bot note or a scheduled job's ticket (`x-claw-bot-note`); the agent uses it on /api/apps.
    * 403 for another workspace than the note's, or a required note that is missing or invalid. 404 when the agent is not active in that workspace, 503
    * when Spaces has no signing key.
    */

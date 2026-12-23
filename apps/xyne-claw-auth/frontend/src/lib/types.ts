@@ -208,6 +208,8 @@ export interface ScheduledJob {
   /** Override target channel for `replyMode = "channel"`. Null = use the
    *  originating `channelId`. Settable from the Scheduled Jobs UI. */
   readonly targetChannelId: string | null;
+  /** The Spaces workspace it posts in. */
+  readonly workspaceId: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 }

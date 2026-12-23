@@ -1,12 +1,14 @@
 import { generateKeyPairSync } from 'crypto';
 
 const spaces = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+const dataPlane = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 const mockConfig = {
   xyneClaw: {
     delegationPrivateKey: spaces.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
     delegationKeyId: 'spaces-1',
     delegationPublicKeys: '',
     servicePublicKeys: '',
+    dataPlanePublicKeys: JSON.stringify({ 'data-plane-1': dataPlane.publicKey.export({ type: 'spki', format: 'pem' }).toString() }),
     authUrl: 'http://claw-auth.internal:3003/',
   },
   digitalTwinAppEmail: 'twin@app.example',
@@ -20,7 +22,7 @@ jest.mock('@/database/tenant/context', () => ({ runAsSystem: (fn: () => unknown)
 jest.mock('./runApproval', () => ({ runApprovalFor: jest.fn(async () => undefined) }));
 
 import { UnreadableString } from '@xyne/spec';
-import { signSpacesJwt, spacesPublicKey, verifyEs256 } from './jwt';
+import { signEs256, signSpacesJwt, spacesPublicKey, verifyEs256 } from './jwt';
 import { personBotNote, readBotNote } from './botNote';
 import { agentEventUrl, agentFlowActionUrl, bodyHash, dispatchAgentEvent, mintEventToken, postAgentFlowAction } from './events';
 
@@ -147,6 +149,24 @@ describe('claw events', () => {
     expect(readBotNote(note)).toEqual({ workspaceId: 'ws1' });
     const long = { iss: 'xyne-spaces', aud: 'xyne-spaces-api', ws: 'ws1', kind: 'person', person: 'alice', iat, exp: iat + 2 * 86_400 };
     expect(readBotNote(signSpacesJwt(long, 'claw-bot-note+jwt'))).toBeNull();
+  });
+
+  it('a job ticket names the workspace and who approved the job, signed by the data plane only', () => {
+    const now = Math.floor(Date.now() / 1000);
+    const claims = { iss: 'xyne-claw-data-plane', aud: 'xyne-spaces-api', ws: 'ws1', om: 'om-1', job: 'job-1', iat: now, exp: now + 86_400 };
+    const ticket = (over: object, typ = 'claw-job-ticket+jwt', key = dataPlane.privateKey) => signEs256({ ...claims, ...over }, key, 'data-plane-1', typ);
+    expect(readBotNote(ticket({}))).toEqual({ workspaceId: 'ws1', orgMemberId: 'om-1' });
+    for (const bad of [
+      ticket({ exp: now + 2 * 86_400 }),
+      ticket({ iat: now - 200, exp: now - 100 }),
+      ticket({ aud: 'xyne-claw-auth' }),
+      ticket({ iss: 'xyne-spaces' }),
+      ticket({ om: undefined }),
+      ticket({}, 'claw-preview-ticket+jwt'),
+      ticket({ iss: 'xyne-spaces', kind: 'event' }, 'claw-bot-note+jwt'),
+      ticket({}, 'claw-job-ticket+jwt', spaces.privateKey),
+      signSpacesJwt(claims, 'claw-job-ticket+jwt'),
+    ]) expect(readBotNote(bad)).toBeNull();
   });
 
   it('only a bot note names an install', async () => {

@@ -3,10 +3,12 @@
  * claw/botNote.ts). Sent back when claw-auth asks Spaces for a bot's token or a directory read
  * (lib/spaces-agent-client.ts). They come from:
  *   - `x-claw-bot-note` on an event, a card click, a chat or a run Spaces starts (a day),
- *   - the session of a person using Claw's own pages (a day).
+ *   - the session of a person using Claw's own pages (a day),
+ *   - the data plane, for a run a person's scheduled-job approval started: its job ticket (a day),
+ *     which names the workspace they approved (its plane/devices.rs `job_ticket`).
  *
  * Kept in Redis, as a retry, a callback or a job may run on another replica: per workspace, the
- * note that lasts longest, as `<exp>|<note>`.
+ * note and the job ticket that last longest, as `<exp>|<note>`.
  */
 
 import type { NextFunction, Request, Response } from "express";
@@ -20,7 +22,12 @@ import { errMsg } from "./errors.js";
 const log = createLogger("bot-notes");
 
 export const BOT_NOTE_HEADER = "x-claw-bot-note";
-const BOT_NOTE_TYP = "claw-bot-note+jwt";
+type Slot = "note" | "job";
+/** What claw-auth keeps, by the token's `typ`: who signs it, and its slot in Redis. */
+const KINDS: Record<string, { issuer: string; keys: () => Record<string, string>; slot: Slot }> = {
+  "claw-bot-note+jwt": { issuer: "xyne-spaces", keys: () => CONFIG.spacesDelegationPublicKeys, slot: "note" },
+  "claw-job-ticket+jwt": { issuer: "xyne-claw-data-plane", keys: () => CONFIG.clawDataPlanePublicKeys, slot: "job" },
+};
 /** While Redis is down its client queues commands: a request waits this long once, then none does for a while. */
 const REDIS_WAIT_MS = 300;
 const REDIS_PAUSE_MS = 10_000;
@@ -29,7 +36,7 @@ const RENEW_BEFORE_SECONDS = 12 * 60 * 60;
 
 const NoteClaims = z.object({ ws: z.string().min(1), exp: z.number() });
 
-const noteKey = (workspaceId: string): string => `spaces-bot-note:${workspaceId}`;
+const noteKey = (workspaceId: string, slot: Slot): string => `spaces-bot-${slot}:${workspaceId}`;
 const nowSeconds = (): number => Math.floor(Date.now() / 1000);
 
 /** SET unless the kept note lasts at least as long. ARGV: exp, note, now. */
@@ -59,19 +66,20 @@ async function onRedis<T>(run: (redis: ReturnType<typeof redisService.getConnect
   }
 }
 
-/** Keeps `note` for its workspace; false when it couldn't. A note Spaces didn't sign is dropped. Never throws. */
+/** Keeps `note` for its workspace; false when it couldn't. One not signed by Spaces or the data plane is dropped. Never throws. */
 export async function keepBotNote(note: string): Promise<boolean> {
   try {
     const { kid, typ } = decodeProtectedHeader(note);
-    const pem = kid ? CONFIG.spacesDelegationPublicKeys[kid] : undefined;
-    if (!pem || typ !== BOT_NOTE_TYP) throw new Error("unknown key or type");
+    const kind = typ && Object.hasOwn(KINDS, typ) ? KINDS[typ] : undefined;
+    const pem = kid ? kind?.keys()[kid] : undefined;
+    if (!kind || !pem) throw new Error("unknown key or type");
     const { payload } = await jwtVerify(note, await importSPKI(pem, "ES256"), {
       algorithms: ["ES256"],
-      issuer: "xyne-spaces",
+      issuer: kind.issuer,
       audience: "xyne-spaces-api",
     });
     const { ws, exp } = NoteClaims.parse(payload);
-    await onRedis((redis) => redis.eval(KEEP_LUA, 1, noteKey(ws), String(exp), note, String(nowSeconds())));
+    await onRedis((redis) => redis.eval(KEEP_LUA, 1, noteKey(ws, kind.slot), String(exp), note, String(nowSeconds())));
     return true;
   } catch (err) {
     log.warn(`[bot-notes] note not kept: ${errMsg(err)}`);
@@ -79,35 +87,38 @@ export async function keepBotNote(note: string): Promise<boolean> {
   }
 }
 
-async function keptNote(workspaceId: string): Promise<{ exp: number; note: string } | null> {
-  const entry = await onRedis((redis) => redis.get(noteKey(workspaceId)));
-  if (!entry) return null;
-  const at = entry.indexOf("|");
-  const exp = Number(entry.slice(0, at));
-  return exp > nowSeconds() ? { exp, note: entry.slice(at + 1) } : null;
+/** What the workspace has in `slots` that is still live, in that order. */
+async function keptNotes(workspaceId: string, slots: Slot[]): Promise<Array<{ exp: number; note: string }>> {
+  const entries = await onRedis((redis) => redis.mget(...slots.map((slot) => noteKey(workspaceId, slot))));
+  return entries.flatMap((entry) => {
+    const at = entry?.indexOf("|") ?? -1;
+    const exp = Number(entry?.slice(0, at));
+    return entry && exp > nowSeconds() ? [{ exp, note: entry.slice(at + 1) }] : [];
+  });
 }
 
-/** Whether `workspaceId` has a note with enough time left for a run started now. */
+/** Whether `workspaceId` has a note of Spaces' with enough time left for a run started now. */
 export async function hasBotNote(workspaceId: string): Promise<boolean> {
-  return ((await keptNote(workspaceId))?.exp ?? 0) > nowSeconds() + RENEW_BEFORE_SECONDS;
+  return (await keptNotes(workspaceId, ["note"])).some(({ exp }) => exp > nowSeconds() + RENEW_BEFORE_SECONDS);
 }
 
 /**
- * Runs a Spaces call with the workspace's note; without one when there is none or Spaces refuses
- * it (`refused`): Spaces decides whether it needs a note.
+ * Runs a Spaces call with the workspace's notes in turn while Spaces refuses them (`refused`), and
+ * last without one: Spaces decides whether it needs a note.
  */
 export async function withBotNote<T>(workspaceId: string, refused: (err: unknown) => boolean, call: (headers: Record<string, string>) => Promise<T>): Promise<T> {
-  const kept = await keptNote(workspaceId).catch((err) => {
-    log.warn(`[bot-notes] note not read: ${errMsg(err)}`);
-    return null;
+  const notes = await keptNotes(workspaceId, ["note", "job"]).catch((err) => {
+    log.warn(`[bot-notes] notes not read: ${errMsg(err)}`);
+    return [];
   });
-  if (!kept) return call({});
-  try {
-    return await call({ [BOT_NOTE_HEADER]: kept.note });
-  } catch (err) {
-    if (!refused(err)) throw err;
-    return call({});
+  for (const { note } of notes) {
+    try {
+      return await call({ [BOT_NOTE_HEADER]: note });
+    } catch (err) {
+      if (!refused(err)) throw err;
+    }
   }
+  return call({});
 }
 
 /** Keeps the bot note a request carries before its route runs. Its signature is the check: any route may bring one. */

@@ -39,6 +39,7 @@ import { runtimeKey } from "./providers.js";
 import { credentialClaim, credentialHandle, type CredentialScope } from "./provider-credential-scope.js";
 import { mintEncryptionScopeToken } from "./encryption-scope-token.js";
 import type { DispatchRequest } from "xyne-claw-shared/mcp/protocol";
+import { keepBotNote } from "./bot-notes.js";
 import { getAgentBotAuth } from "./spaces-bot.js";
 
 const log = createLogger("data-plane");
@@ -269,6 +270,8 @@ const StartReply = z.object({
   streamKeys: z.array(z.unknown()).optional(),
   /** Where the chat's title will be, when the run was asked for one. */
   title: z.object({ marker: z.string().min(1) }).optional(),
+  /** A scheduled job's run: the data plane's ticket for Spaces (lib/bot-notes.ts). */
+  jobTicket: z.string().min(1).optional(),
 });
 
 /** A transit run's wrapped run key, for `userIds` (the requester's ids) only; null otherwise. */
@@ -579,7 +582,7 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
   const spacesHistory = !continuation && input.spacesHistory ? await spacesHistoryFor(input.tokenScope.agentId, input.spacesHistory) : undefined;
   // Everything the run starts from is sealed at the data plane here: the task, the context
   // and what the user attached (run-files.ts). claw gets references and names.
-  const { runId, streamKeys, task, context: sealedContext, files, title } = await call(
+  const { runId, streamKeys, task, context: sealedContext, files, title, jobTicket } = await call(
     "/v1/runs/start",
     {
       ...(continuation || cardClick ? {} : input.sealedTask ? { sealedTask: input.sealedTask, ...(input.command ? { command: input.command } : {}), ...(input.makeTitle ? { title: true } : {}) } : { task: start.task }),
@@ -596,6 +599,8 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
     { [ENCRYPTION_SCOPE_TOKEN_HEADER]: input.scopeToken },
     START_TIMEOUT_MS,
   );
+  // Kept before the run can answer: its reply asks Spaces for the bot's token.
+  if (jobTicket) await keepBotNote(jobTicket);
   if (transit) {
     // The browser fetches the wrapped run key by run id (GET …/chat/stream-keys/:runId).
     if (!streamKeys?.length) throw new DataPlaneError(502, "data plane: no stream keys for a transit run");

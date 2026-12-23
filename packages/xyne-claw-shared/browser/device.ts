@@ -119,7 +119,7 @@ const ConnectionDelegationList = z
   .union([z.array(ConnectionDelegation), z.object({ delegations: z.array(ConnectionDelegation) })])
   .transform((v) => (Array.isArray(v) ? v : v.delegations));
 /** A scheduled job to approve: its agent, id, and the exact task and context it will run with. */
-export type ScheduledJob = { agentId: string; jobId: string; task: string; context?: string; label?: string };
+export type ScheduledJob = { agentId: string; jobId: string; task: string; context?: string; workspaceId?: string; label?: string };
 
 const slot = keySlot("xyne-claw-device", StoredDevice);
 let checkedAt = 0;
@@ -660,7 +660,8 @@ export const DELEGATION_SECONDS = 90 * 24 * 3600 - 3600;
 
 /**
  * What the passkey approves for `job`: it may start runs of its agent without this browser, only
- * with this task and context (the data plane compares their SHA-256), for 90 days or until revoked.
+ * with this task and context (the data plane compares their SHA-256), for 90 days or until revoked,
+ * and its agent may post in this workspace.
  */
 async function jobDelegation(job: ScheduledJob): Promise<Record<string, unknown>> {
   return {
@@ -668,6 +669,7 @@ async function jobDelegation(job: ScheduledJob): Promise<Record<string, unknown>
     job: job.jobId,
     task: await sha256Hex(job.task),
     ...(job.context !== undefined ? { context: await sha256Hex(job.context) } : {}),
+    ...(job.workspaceId ? { workspace: job.workspaceId } : {}),
     ...(job.label ? { label: [...job.label].slice(0, 64).join("") } : {}),
     until: nowSeconds() + DELEGATION_SECONDS,
   };

@@ -33,8 +33,8 @@ Put each value in its service's secret store, then delete the `*.key` files.
 
 | Service | Its own private key | Public keys it holds |
 |---|---|---|
-| Spaces backend (and worker) | `CLAW_DELEGATION_PRIVATE_KEY` = `spaces.key` (KMS-encrypted in prod), `CLAW_DELEGATION_KEY_ID=spaces-1` | `CLAW_SERVICE_PUBLIC_KEYS` = `{"claw-1": claw-auth.pub}`, `CLAW_RUNTIME_PUBLIC_KEYS` = `{"runtime-1": claw-runtime.pub}` |
-| claw-auth | `CLAW_SERVICE_PRIVATE_KEY` = `claw-auth.key`, `CLAW_SERVICE_KEY_ID=claw-1` | `SPACES_DELEGATION_PUBLIC_KEYS` = `{"spaces-1": spaces.pub}`, `CLAW_RUNTIME_PUBLIC_KEYS` = `{"runtime-1": claw-runtime.pub}` |
+| Spaces backend (and worker) | `CLAW_DELEGATION_PRIVATE_KEY` = `spaces.key` (KMS-encrypted in prod), `CLAW_DELEGATION_KEY_ID=spaces-1` | `CLAW_SERVICE_PUBLIC_KEYS` = `{"claw-1": claw-auth.pub}`, `CLAW_RUNTIME_PUBLIC_KEYS` = `{"runtime-1": claw-runtime.pub}`, `CLAW_DATA_PLANE_PUBLIC_KEYS` = `{"data-plane-1": <the data plane's public key>}` |
+| claw-auth | `CLAW_SERVICE_PRIVATE_KEY` = `claw-auth.key`, `CLAW_SERVICE_KEY_ID=claw-1` | `SPACES_DELEGATION_PUBLIC_KEYS` = `{"spaces-1": spaces.pub}`, `CLAW_RUNTIME_PUBLIC_KEYS` = `{"runtime-1": claw-runtime.pub}`, `CLAW_DATA_PLANE_PUBLIC_KEYS` as Spaces' |
 | xyne-claw runtime | `CLAW_RUNTIME_PRIVATE_KEY` = `claw-runtime.key`, `CLAW_RUNTIME_KEY_ID=runtime-1` | `CLAW_SERVICE_PUBLIC_KEYS` = `{"claw-1": claw-auth.pub}` (and `SPACES_DELEGATION_PUBLIC_KEYS` only if Spaces calls the runtime directly) |
 | sandbox router | none | `CLAW_RUNTIME_PUBLIC_KEYS` = `{"runtime-1": claw-runtime.pub}` |
 
