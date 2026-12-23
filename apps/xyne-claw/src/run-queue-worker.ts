@@ -1,3 +1,5 @@
+import type { Redis } from "ioredis";
+import { connectRedis, redisOptionsFromEnv } from "xyne-claw-shared/redis-login";
 import { DelayedError, Worker, type Job } from "bullmq";
 import { toolErrorClass } from "xyne-claw-shared";
 import { executeRunFromPayload, type InternalRunPayload, type RunOutcome } from "./run-execution.js";
@@ -222,28 +224,20 @@ async function runClaimedJob(
 
 export const RUN_EXECUTION_QUEUE_NAME = "run-execution";
 
-export function runQueueConnectionOptions(): {
-  host: string;
-  port: number;
-  username?: string;
-  password?: string;
-  tls?: { rejectUnauthorized: boolean };
-  maxRetriesPerRequest: null;
-} | null {
-  const host = process.env["REDIS_HOST"];
-  if (!host) return null;
-  return {
-    host,
-    port: Number(process.env["REDIS_PORT"] ?? 6379),
-    ...(process.env["REDIS_USERNAME"] ? { username: process.env["REDIS_USERNAME"] } : {}),
-    ...(process.env["REDIS_PASSWORD"] ? { password: process.env["REDIS_PASSWORD"] } : {}),
-    ...(process.env["REDIS_TLS"] ? { tls: { rejectUnauthorized: false } } : {}),
-    maxRetriesPerRequest: null,
-  };
+let connection: Redis | null = null;
+
+/** The run queue's connection, shared by its worker and the queue metrics; null without REDIS_HOST. */
+export function runQueueConnection(): Redis | null {
+  if (connection) return connection;
+  const options = redisOptionsFromEnv();
+  if (!options) return null;
+  connection = connectRedis({ ...options, maxRetriesPerRequest: null });
+  connection.on("error", (err: Error) => clog.warn(`[run-queue] connection error: ${err.message}`));
+  return connection;
 }
 
 export function startRunQueueWorker(): Worker<InternalRunPayload> | null {
-  const connection = runQueueConnectionOptions();
+  const connection = runQueueConnection();
   if (!connection) {
     clog.error("[run-queue] REDIS_HOST is not set — run queue worker not started");
     return null;
@@ -350,6 +344,6 @@ export function startRunQueueWorker(): Worker<InternalRunPayload> | null {
     metric.observe("claw_active_runs", getActiveRunCount(), { cap: concurrency, automation: activeAutomationRuns() });
   }, SLOT_METRIC_INTERVAL_MS).unref();
 
-  clog.info(`[run-queue] worker started queue=${RUN_EXECUTION_QUEUE_NAME} redis=${connection.host}:${connection.port} concurrency=${concurrency} automationConcurrency=${automationConcurrencyLimit() || "unlimited"}`);
+  clog.info(`[run-queue] worker started queue=${RUN_EXECUTION_QUEUE_NAME} redis=${connection.options.host}:${connection.options.port} concurrency=${concurrency} automationConcurrency=${automationConcurrencyLimit() || "unlimited"}`);
   return worker;
 }

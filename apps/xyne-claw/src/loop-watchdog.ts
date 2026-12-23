@@ -1,3 +1,4 @@
+import { onRedisToken, redisOptionsFromEnv } from "xyne-claw-shared/redis-login";
 import { Worker } from "node:worker_threads";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -186,7 +187,8 @@ function startRedisDuties() {
   if (parentPort) {
     parentPort.on("message", (msg) => {
       if (!msg || typeof msg !== "object") return;
-      if (msg.type === "own" && msg.sessionId && msg.ownerToken) owned.set(msg.sessionId, msg.ownerToken);
+      if (msg.type === "redis-token" && msg.token) redisClient.options.password = msg.token; // read at the next connect
+      else if (msg.type === "own" && msg.sessionId && msg.ownerToken) owned.set(msg.sessionId, msg.ownerToken);
       else if (msg.type === "release" && msg.sessionId) owned.delete(msg.sessionId);
     });
     try { parentPort.postMessage({ type: "ownership-ready" }); } catch {}
@@ -374,8 +376,8 @@ export interface WatchdogRedisConfig {
 }
 
 export function redisWorkerConfig(env: NodeJS.ProcessEnv = process.env): WatchdogRedisConfig | null {
-  const host = env["REDIS_HOST"];
-  if (!host) return null;
+  const options = redisOptionsFromEnv(env);
+  if (!options) return null;
   let modulePath: string;
   try {
     modulePath = createRequire(import.meta.url).resolve("ioredis");
@@ -385,11 +387,7 @@ export function redisWorkerConfig(env: NodeJS.ProcessEnv = process.env): Watchdo
   return {
     modulePath,
     options: {
-      host,
-      port: Number(env["REDIS_PORT"] ?? 6379),
-      ...(env["REDIS_USERNAME"] ? { username: env["REDIS_USERNAME"] } : {}),
-      ...(env["REDIS_PASSWORD"] ? { password: env["REDIS_PASSWORD"] } : {}),
-      ...(env["REDIS_TLS"] ? { tls: { rejectUnauthorized: false } } : {}),
+      ...options,
       connectTimeout: 3_000,
       maxRetriesPerRequest: 1,
     },
@@ -452,6 +450,7 @@ export function startLoopWatchdog(): void {
       },
     });
     const spawned = worker;
+    onRedisToken((token) => spawned.postMessage({ type: "redis-token", token }));
     spawned.on("message", (msg: unknown) => {
       if (!msg || typeof msg !== "object") return;
       const m = msg as { type?: string; sessionId?: string; ownerToken?: string };

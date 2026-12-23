@@ -82,10 +82,6 @@ secretEnv:
   CLAW_RUNTIME_PUBLIC_KEYS:
     name: xyne-claw-auth-secrets
     key: CLAW_RUNTIME_PUBLIC_KEYS
-  REDIS_PASSWORD:
-    name: xyne-claw-auth-secrets
-    key: REDIS_PASSWORD
-    optional: true
   AWS_ACCESS_KEY_ID:
     name: xyne-claw-auth-secrets
     key: AWS_ACCESS_KEY_ID

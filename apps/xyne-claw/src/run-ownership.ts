@@ -30,7 +30,8 @@
  * Fail-open on every Redis error: a registry outage must never block execution.
  */
 
-import { Redis } from "ioredis";
+import type { Redis } from "ioredis";
+import { connectRedis, redisOptionsFromEnv } from "xyne-claw-shared/redis-login";
 import { randomUUID } from "node:crypto";
 import { hostname, networkInterfaces } from "node:os";
 import { createLogger } from "./logger.js";
@@ -129,19 +130,15 @@ function warnFailOpen(op: string, err: unknown): void {
 function getClient(): Redis | null {
   if (disabled) return null;
   if (client) return client;
-  const host = process.env["REDIS_HOST"];
-  if (!host) {
+  const options = redisOptionsFromEnv();
+  if (!options) {
     disabled = true;
     clog.warn("[run-ownership] REDIS_HOST not set — ownership fencing disabled");
     return null;
   }
   if (!client) {
-    client = new Redis({
-      host,
-      port: Number(process.env["REDIS_PORT"] ?? 6379),
-      ...(process.env["REDIS_USERNAME"] ? { username: process.env["REDIS_USERNAME"] } : {}),
-      ...(process.env["REDIS_PASSWORD"] ? { password: process.env["REDIS_PASSWORD"] } : {}),
-      ...(process.env["REDIS_TLS"] ? { tls: { rejectUnauthorized: false } } : {}),
+    client = connectRedis({
+      ...options,
       connectTimeout: 3_000,
       maxRetriesPerRequest: 1,
     });

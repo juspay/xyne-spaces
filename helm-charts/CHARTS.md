@@ -465,7 +465,7 @@ use `XYNE_CLAW_URL=http://xyne-claw:8081`.
 `GET /health` and `GET /healthz/ready` exist if you prefer httpGet probes.
 
 **Secrets.** `xyne-claw-secrets`: `CLAW_RUNTIME_PRIVATE_KEY` (the runtime's own signing key; never
-put in tool or sandbox env), `CLAW_SERVICE_PUBLIC_KEYS`, `LITELLM_API_KEY` (required), and optional `REDIS_PASSWORD`,
+put in tool or sandbox env), `CLAW_SERVICE_PUBLIC_KEYS`, `LITELLM_API_KEY` (required), and optional
 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`.
 
 **Environment.**
@@ -477,7 +477,7 @@ put in tool or sandbox env), `CLAW_SERVICE_PUBLIC_KEYS`, `LITELLM_API_KEY` (requ
 | `XYNE_CLAW_AUTH_URL` | `http://xyne-claw-auth:3003` | the auth service |
 | `SPACES_BACKEND_URL` | `http://xyne-backend` | the API |
 | `REDIS_HOST`, `REDIS_PORT` | `redis`, `"6379"` | the run queue |
-| `REDIS_USERNAME` | unset | the Redis user; the server's default user when unset. Keys it needs: `docs/setup/claw-redis.md` |
+| `REDIS_IAM_AUTH`, `REDIS_USERNAME`, `REDIS_TLS`, `REDIS_TLS_CA` | unset | log in to Redis as a Google service account; unset, no login. Passwords aren't supported: `docs/setup/claw-redis.md` |
 | `XYNE_CLAW_DATA_DIR`, `XYNE_PGM_DATA_PATH` | `/repo/apps/xyne-claw/data`, `.../data/pgm` | session data |
 | `LITELLM_URL`, `LITELLM_MODEL` | `http://litellm:4000`, `claude-sonnet-4-20250514` | the LLM gateway; the URL is a placeholder |
 | `STORAGE_PROVIDER` | `s3` | attachments; `s3`, `gcs` or `azure` |
@@ -524,7 +524,7 @@ BullMQ workers in front of `xyne-claw`. Everything it serves lives under `/claw`
 
 **Secrets.** `xyne-claw-auth-secrets`. Required: `DATABASE_URL` (the `claw_auth` database),
 `ENCRYPTION_KEY` (32 bytes as 64 hex characters or the process refuses to boot),
-`CLAW_SERVICE_PRIVATE_KEY`, `SPACES_DELEGATION_PUBLIC_KEYS`, `CLAW_RUNTIME_PUBLIC_KEYS`. Optional: `REDIS_PASSWORD`,
+`CLAW_SERVICE_PRIVATE_KEY`, `SPACES_DELEGATION_PUBLIC_KEYS`, `CLAW_RUNTIME_PUBLIC_KEYS`. Optional:
 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`.
 
 **Environment.**
@@ -537,7 +537,7 @@ BullMQ workers in front of `xyne-claw`. Everything it serves lives under `/claw`
 | `XYNE_CLAW_URL` | `http://xyne-claw:8081` | the runtime |
 | `SPACES_BACKEND_URL` | `http://xyne-backend` | the Spaces API |
 | `REDIS_HOST`, `REDIS_PORT` | `redis`, `"6379"` | BullMQ, SSE pub/sub, cron locks |
-| `REDIS_USERNAME` | unset | the Redis user; the server's default user when unset. Keys it needs: `docs/setup/claw-redis.md` |
+| `REDIS_IAM_AUTH`, `REDIS_USERNAME`, `REDIS_TLS`, `REDIS_TLS_CA` | unset | log in to Redis as a Google service account; unset, no login. Passwords aren't supported: `docs/setup/claw-redis.md` |
 | `DEFAULT_AGENT_SLUG` | `digital-twin` | |
 | `CLAW_ADMIN_EMAILS` | `""` | comma-separated admin users |
 | `STORAGE_PROVIDER`, `S3_BUCKET_NAME`, `GCS_PROJECT_ID`, `GCS_BUCKET_NAME` | `s3`, `xyne-claw-chat-attachments`, `""`, `xyne-claw-chat-attachments` | chat attachments; with `azure` use `AZURE_STORAGE_ACCOUNT` and `AZURE_STORAGE_CONTAINER` |

@@ -1,9 +1,19 @@
 # Claw services and Redis
 
-claw-auth, the claw runtime and the MCP service read `REDIS_HOST`, `REDIS_PORT`, `REDIS_USERNAME`,
-`REDIS_PASSWORD` and `REDIS_TLS`. Without `REDIS_USERNAME` they connect as the server's default user.
-The data plane takes one URL, `CLAW_DATA_PLANE_REDIS_URL`, which can hold a user:
-`rediss://<user>:<password>@<host>:<port>` (percent-encode the password).
+The Claw services log in to Redis with Google IAM. Passwords aren't supported; without IAM they
+connect with no login, for a local server.
+
+| | claw-auth, runtime, MCP service | Data plane |
+|---|---|---|
+| Server | `REDIS_HOST`, `REDIS_PORT` | `CLAW_DATA_PLANE_REDIS_URL` (`rediss://<host>:<port>`) |
+| Service account email | `REDIS_IAM_AUTH=true` and `REDIS_USERNAME` | `CLAW_DATA_PLANE_REDIS_IAM_USER` |
+| TLS and the server's CA | `REDIS_TLS=true` and `REDIS_TLS_CA` (PEM) | `CLAW_DATA_PLANE_REDIS_CA` (PEM) |
+
+Each service has its own service account, which needs `roles/memorystore.dbConnectionUser` on this
+instance only. Its email is the ACL user's name. Give the server's `default` user no access: an
+account without a rule of its own gets that user's.
+
+Access tokens last about an hour. The services renew them, and each new connection uses the newest.
 
 On a server with one ACL user per service, each user needs the keys and channels below. **A new key
 or channel goes in this list, and in the deployment's rules, in the same change.**

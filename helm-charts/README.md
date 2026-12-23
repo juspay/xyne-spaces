@@ -244,16 +244,14 @@ marked *optional* are referenced with `optional: true` and may be absent.
 kubectl -n xyne create secret generic xyne-claw-secrets \
   --from-file=CLAW_RUNTIME_PRIVATE_KEY=claw-runtime.key \
   --from-literal=CLAW_SERVICE_PUBLIC_KEYS="$(jq -cn --rawfile k claw-auth.pub '{"claw-1": $k}')" \
-  --from-literal=LITELLM_API_KEY="<llm gateway key>" \
-  --from-literal=REDIS_PASSWORD="${REDIS_PASSWORD}"
+  --from-literal=LITELLM_API_KEY="<llm gateway key>"
 
 kubectl -n xyne create secret generic xyne-claw-auth-secrets \
   --from-literal=DATABASE_URL="${PG}/claw_auth?sslmode=require" \
   --from-literal=ENCRYPTION_KEY="$(openssl rand -hex 32)" \
   --from-file=CLAW_SERVICE_PRIVATE_KEY=claw-auth.key \
   --from-literal=SPACES_DELEGATION_PUBLIC_KEYS="$(jq -cn --rawfile k spaces.pub '{"spaces-1": $k}')" \
-  --from-literal=CLAW_RUNTIME_PUBLIC_KEYS="$(jq -cn --rawfile k claw-runtime.pub '{"runtime-1": $k}')" \
-  --from-literal=REDIS_PASSWORD="${REDIS_PASSWORD}"
+  --from-literal=CLAW_RUNTIME_PUBLIC_KEYS="$(jq -cn --rawfile k claw-runtime.pub '{"runtime-1": $k}')"
 
 kubectl -n xyne create secret generic xyne-lighton-ocr-secrets \
   --from-literal=LIGHTON_ACCESS_TOKEN="<ocr model endpoint token>" \
@@ -262,8 +260,8 @@ kubectl -n xyne create secret generic xyne-lighton-ocr-secrets \
 
 | Secret | Required keys | Optional keys |
 |---|---|---|
-| `xyne-claw-secrets` | `CLAW_RUNTIME_PRIVATE_KEY`, `CLAW_SERVICE_PUBLIC_KEYS`, `LITELLM_API_KEY` | `REDIS_PASSWORD`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` |
-| `xyne-claw-auth-secrets` | `DATABASE_URL`, `ENCRYPTION_KEY` (64 hex), `CLAW_SERVICE_PRIVATE_KEY`, `SPACES_DELEGATION_PUBLIC_KEYS`, `CLAW_RUNTIME_PUBLIC_KEYS` | `REDIS_PASSWORD`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` |
+| `xyne-claw-secrets` | `CLAW_RUNTIME_PRIVATE_KEY`, `CLAW_SERVICE_PUBLIC_KEYS`, `LITELLM_API_KEY` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` |
+| `xyne-claw-auth-secrets` | `DATABASE_URL`, `ENCRYPTION_KEY` (64 hex), `CLAW_SERVICE_PRIVATE_KEY`, `SPACES_DELEGATION_PUBLIC_KEYS`, `CLAW_RUNTIME_PUBLIC_KEYS` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` |
 | `xyne-lighton-ocr-secrets` | - | `LIGHTON_ACCESS_TOKEN`, `REDIS_PASSWORD` |
 
 Anything else you need in a pod's environment goes through the same two keys on any chart:

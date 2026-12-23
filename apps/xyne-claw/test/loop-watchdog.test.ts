@@ -177,8 +177,6 @@ describe("redisWorkerConfig", () => {
     const cfg = redisWorkerConfig({
       REDIS_HOST: "redis.internal",
       REDIS_PORT: "6380",
-      REDIS_USERNAME: "runtime",
-      REDIS_PASSWORD: "hunter2",
       REDIS_TLS: "1",
     });
 
@@ -193,9 +191,7 @@ describe("redisWorkerConfig", () => {
     expect(cfg?.options).toMatchObject({
       host: "redis.internal",
       port: 6380,
-      username: "runtime",
-      password: "hunter2",
-      tls: { rejectUnauthorized: false },
+      tls: {},
     });
     expect(cfg?.modulePath).toMatch(/ioredis/);
     expect(cfg?.refreshScript).toContain("redis.call('GET', KEYS[1])");

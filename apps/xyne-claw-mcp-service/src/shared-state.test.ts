@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
-import { memoryClaimOnce, parseClose, redisOptionsFromEnv, redisSharedState } from "./shared-state.js";
+import { memoryClaimOnce, parseClose, redisSharedState } from "./shared-state.js";
 
 /** One Redis as several pods see it. */
 function fakeRedis() {
@@ -67,13 +67,5 @@ describe("closes", () => {
     for (const raw of ["", "{}", "null", '{"restart":{}}', '{"from":"a"}', '{"from":"a","restart":true}', '{"from":"a","restart":{"serverType":5}}', '{"from":"a","evict":{"scopedKeys":[""],"prefixes":[]}}']) {
       expect(parseClose(raw), raw).toBeNull();
     }
-  });
-});
-
-describe("redisOptionsFromEnv", () => {
-  it("is null without a host, and takes the usual settings", () => {
-    expect(redisOptionsFromEnv({})).toBeNull();
-    expect(redisOptionsFromEnv({ REDIS_HOST: "r", REDIS_USERNAME: "mcp", REDIS_TLS: "true" })).toMatchObject({ host: "r", port: 6379, username: "mcp", tls: {} });
-    expect(redisOptionsFromEnv({ REDIS_HOST: "r", REDIS_TLS: "false" })).not.toHaveProperty("tls");
   });
 });

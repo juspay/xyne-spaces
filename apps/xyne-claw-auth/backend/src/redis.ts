@@ -3,14 +3,14 @@
  *
  * Follows the same pattern as the Spaces backend RedisService:
  * - Class-based singleton with getRedisConfig()
- * - Same env vars: REDIS_HOST, REDIS_PORT, REDIS_USERNAME, REDIS_PASSWORD, REDIS_TLS
+ * - Settings: xyne-claw-shared/redis-login; a server on localhost without REDIS_HOST
  * - Lazy connection with connect/disconnect lifecycle
  *
  * Only exposes a single connection (no pub/sub needed — BullMQ manages its own).
  */
 
-import { Redis } from "ioredis";
-import { CONFIG } from "./config.js";
+import type { Redis } from "ioredis";
+import { connectRedis, redisOptionsFromEnv } from "xyne-claw-shared/redis-login";
 import { retryForever } from "./retry.js";
 
 import { createLogger } from "./logger.js";
@@ -21,11 +21,7 @@ class RedisService {
 
   getRedisConfig() {
     return {
-      host: CONFIG.redisHost,
-      port: CONFIG.redisPort,
-      ...(CONFIG.redisUsername ? { username: CONFIG.redisUsername } : {}),
-      ...(CONFIG.redisPassword ? { password: CONFIG.redisPassword } : {}),
-      ...(CONFIG.redisTls ? { tls: { rejectUnauthorized: false } } : {}),
+      ...redisOptionsFromEnv({ ...process.env, REDIS_HOST: process.env["REDIS_HOST"] || "localhost" }),
       maxRetriesPerRequest: null as null, // required by BullMQ
       lazyConnect: true,
       retryStrategy: (times: number) => Math.min(times * 200, 5_000),
@@ -53,7 +49,7 @@ class RedisService {
   async connect(): Promise<void> {
     if (this.redis) return;
 
-    this.redis = new Redis(this.getRedisConfig());
+    this.redis = connectRedis(this.getRedisConfig());
     this.attachHandlers(this.redis);
 
     const client = this.redis;
@@ -71,7 +67,7 @@ class RedisService {
   /** Get the shared connection (creates lazily if needed). */
   getConnection(): Redis {
     if (!this.redis) {
-      this.redis = new Redis(this.getRedisConfig());
+      this.redis = connectRedis(this.getRedisConfig());
       this.attachHandlers(this.redis);
     }
     return this.redis;

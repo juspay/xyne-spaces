@@ -7,6 +7,7 @@ const log = createLogger("main");
 process.env.SERVICE_NAME ||= "xyne-claw-auth";
 
 import express from "express";
+import { startRedisLogin } from "xyne-claw-shared/redis-login";
 import { CONFIG, encryptionKeys } from "./config.js";
 import { installParsers } from "./http/parsers.js";
 import { mountRoutes } from "./http/routes.js";
@@ -25,6 +26,8 @@ import { openCanvasChunks } from "./services/canvasContent.js";
 encryptionKeys();
 // Canvas hits in Vespa search carry chunks sealed to each canvas's key; open them here (Spaces tools, evals).
 setCanvasChunkOpener((res, workspaceId) => openCanvasChunks(res, workspaceId));
+
+await startRedisLogin();
 
 const app = express();
 // How many reverse proxies sit in front of this process. Without it Express

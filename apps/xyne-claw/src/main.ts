@@ -2,6 +2,7 @@
 process.env.SERVICE_NAME ||= "xyne-claw";
 
 import express from "express";
+import { startRedisLogin } from "xyne-claw-shared/redis-login";
 import { DATA_DIR_IS_EXPLICIT, PATHS, SERVER } from "./config.js";
 import { initStore } from "./store.js";
 import { runRouter, getActiveRunCount, getActiveSessionIds, cancelActiveRunsForDrain, describeActiveRuns, requestActiveRunHandoffs } from "./routes/run.js";
@@ -22,7 +23,7 @@ import { litellmModelsRouter } from "./routes/litellm-models.js";
 import { workflowSandboxRouter } from "./routes/workflow-sandbox.js";
 import { startSessionCleanup, flushAllActiveSessions } from "./session-store.js";
 import { beginDraining, isDraining } from "./drain.js";
-import { RUN_EXECUTION_QUEUE_NAME, markRunQueueDrainPaused, runQueueConcurrency, runQueueConnectionOptions, startRunQueueWorker } from "./run-queue-worker.js";
+import { RUN_EXECUTION_QUEUE_NAME, markRunQueueDrainPaused, runQueueConcurrency, runQueueConnection, startRunQueueWorker } from "./run-queue-worker.js";
 import { startLoopWatchdog, stopLoopWatchdog } from "./loop-watchdog.js";
 import { startPressureMetrics } from "./pressure.js";
 import { startTelemetry, stopTelemetry } from "./telemetry.js";
@@ -72,13 +73,14 @@ if (!DATA_DIR_IS_EXPLICIT && process.env["NODE_ENV"] === "production") {
 }
 
 
+await startRedisLogin();
 startLoopWatchdog();
 startPressureMetrics(getActiveRunCount);
-const runQueueConnection = runQueueConnectionOptions();
+const queueConnection = runQueueConnection();
 startTelemetry({
   activeRuns: getActiveRunCount,
   runCapacity: runQueueConcurrency(),
-  runQueue: runQueueConnection ? { name: RUN_EXECUTION_QUEUE_NAME, connection: runQueueConnection } : null,
+  runQueue: queueConnection ? { name: RUN_EXECUTION_QUEUE_NAME, connection: queueConnection } : null,
 });
 initStore();
 installSandboxRepoConfigLoader();

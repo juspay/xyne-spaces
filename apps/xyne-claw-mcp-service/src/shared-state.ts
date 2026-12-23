@@ -6,8 +6,9 @@
  * Keys and the channel start with `claw-mcp:`, so its Redis user can be limited to them.
  */
 import { randomUUID } from "node:crypto";
-import { Redis, type RedisOptions } from "ioredis";
+import type { Redis, RedisOptions } from "ioredis";
 import { createLogger } from "xyne-claw-shared";
+import { connectRedis, redisOptionsFromEnv } from "xyne-claw-shared/redis-login";
 import { errMsg } from "xyne-claw-shared/mcp/errors";
 
 const log = createLogger("mcp-shared-state");
@@ -62,21 +63,12 @@ export function parseClose(raw: string): { from: string; message: CloseMessage }
   }
 }
 
-/** The connection settings, as the other claw services name them; null without REDIS_HOST. */
-export function redisOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): RedisOptions | null {
-  const host = env["REDIS_HOST"]?.trim();
-  if (!host) return null;
-  return {
-    host,
-    port: Number(env["REDIS_PORT"] || 6379),
-    ...(env["REDIS_USERNAME"] ? { username: env["REDIS_USERNAME"] } : {}),
-    ...(env["REDIS_PASSWORD"] ? { password: env["REDIS_PASSWORD"] } : {}),
-    ...(/^(1|true)$/i.test(env["REDIS_TLS"] ?? "") ? { tls: { rejectUnauthorized: false } } : {}),
-    maxRetriesPerRequest: null,
-    retryStrategy: (times) => Math.min(times * 200, 5_000),
-    reconnectOnError: (err) => /READONLY/.test(err.message),
-  };
-}
+/** How a dropped connection comes back. */
+const RECONNECT: RedisOptions = {
+  maxRetriesPerRequest: null,
+  retryStrategy: (times) => Math.min(times * 200, 5_000),
+  reconnectOnError: (err) => /READONLY/.test(err.message),
+};
 
 type Connection = Pick<Redis, "set" | "get" | "publish" | "subscribe" | "on" | "disconnect">;
 
@@ -129,5 +121,6 @@ export function sharedStateFromEnv(env: NodeJS.ProcessEnv = process.env): Shared
     log.warn("[mcp-service] REDIS_HOST is not set: used assertions and session closes are this pod's own; run a single pod");
     return localSharedState();
   }
-  return redisSharedState(new Redis({ ...options, commandTimeout: COMMAND_TIMEOUT_MS }), new Redis(options));
+  const connect = (extra: RedisOptions = {}) => connectRedis({ ...options, ...RECONNECT, ...extra }, env);
+  return redisSharedState(connect({ commandTimeout: COMMAND_TIMEOUT_MS }), connect());
 }
