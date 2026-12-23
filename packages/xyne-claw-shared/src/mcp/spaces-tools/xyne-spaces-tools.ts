@@ -4320,10 +4320,7 @@ function pick(args: Record<string, unknown>, keys: readonly string[]): Record<st
 }
 
 function sdlcFetch(path: string, body: Record<string, unknown>): Promise<unknown> {
-  return spacesFetch(`/api/sdlc/claw${path}`, {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
+  return spacesFetch(`/api/sdlc/claw${path}`, { method: "POST", body: JSON.stringify(body) }, undefined, { sessionFallback: false });
 }
 
 async function sdlcClawCall(label: string, path: string, body: Record<string, unknown>): Promise<ToolResult> {
@@ -4562,17 +4559,23 @@ function writeSdlcContent(canvasId: unknown, markdown: unknown, sdlc: Record<str
 const titleOnly = (args: Record<string, unknown>) => `# ${String(args["title"] ?? "")}\n`;
 
 async function writeSdlcWikiPage(args: Record<string, unknown>, action: string): Promise<ToolResult> {
-  const wiki = pick(args, ["workspaceId", "channelId", "repoId", "generationCommit"]);
+  const wiki = pick(args, ["channelId", "repoId", "generationCommit"]);
   try {
     if (action === "update" && args["markdown"] !== undefined) {
       return ok(JSON.stringify(await writeSdlcContent(args["canvasId"], args["markdown"], { wiki }, args["title"])));
     }
     const fill = action === "create" && args["markdown"] !== undefined;
     const data = (await sdlcFetch("/wiki-pages", {
-      ...pick(args, ["channelId", "repoId", "generationCommit"]),
+      ...wiki,
       page: { ...pick(args, ["action", "canvasId", "folderPath", "title", "markdown", "heading"]), ...(fill ? { markdown: titleOnly(args) } : {}) },
     })) as { page: { canvasId: string } };
-    if (fill) await writeSdlcContent(data.page.canvasId, args["markdown"], { wiki });
+    if (fill) {
+      try {
+        await writeSdlcContent(data.page.canvasId, args["markdown"], { wiki });
+      } catch (e) {
+        return err(`SDLC Wiki page ${data.page.canvasId} was created, but writing its content failed: ${errMsg(e)}. Retry with action update.`);
+      }
+    }
     return ok(JSON.stringify(data));
   } catch (e) {
     return err(`SDLC Wiki page error: ${errMsg(e)}`);
@@ -4596,7 +4599,7 @@ async function writeSdlcArtifact(args: Record<string, unknown>): Promise<ToolRes
   const action = String(args["action"] ?? "");
   const section = action === "replace_section" || action === "insert_section" || action === "remove_section";
   if (args["kind"] === "WIKI" && section) {
-    return editSdlcSection(args, { wiki: pick(args, ["workspaceId", "channelId", "repoId", "generationCommit"]) });
+    return editSdlcSection(args, { wiki: pick(args, ["channelId", "repoId", "generationCommit"]) });
   }
   if (args["kind"] === "WIKI") return writeSdlcWikiPage(args, action);
   switch (action) {
@@ -4617,14 +4620,11 @@ async function writeSdlcArtifact(args: Record<string, unknown>): Promise<ToolRes
 
 async function createSdlcArtifact(args: Record<string, unknown>): Promise<ToolResult> {
   try {
-    const data = (await spacesFetch("/api/sdlc/claw/artifacts", {
-      method: "POST",
+    const data = (await sdlcFetch("/artifacts", {
+      ...pick(args, ["channelId", "trackId", "trackFolderId", "title", "repoIds", "relatedCanvasIds"]),
+      markdown: titleOnly(args),
       // Spaces stores the artifact type as a folder and names it folderId; the dashboard posts to the same route.
-      body: JSON.stringify({
-        ...pick(args, ["channelId", "trackId", "trackFolderId", "title", "repoIds", "relatedCanvasIds"]),
-        markdown: titleOnly(args),
-        folderId: args["artifactTypeId"],
-      }),
+      folderId: args["artifactTypeId"],
     })) as { artifact: { canvasId: string; viewAccessId?: string; url?: string } };
     const artifact = data.artifact;
     if (args["markdown"] !== undefined) {
@@ -4655,13 +4655,14 @@ const spacesSdlcWriteArtifact = sdlcTool({
     "create: artifacts take channelId, artifactTypeId (from spaces-sdlc-list-artifact-types), trackId (every type except Hub Knowledge), " +
     "optional trackFolderId (a folder inside that track, from spaces-sdlc-list-tracks), title, markdown, optional repoIds and relatedCanvasIds; " +
     "Wiki pages take channelId, repoId of the repository's Wiki, omitted only when the user named the Hub Wiki, folderPath, title, markdown. " +
-    "update: canvasId plus any of markdown, title, relatedCanvasIds (links are added, never removed). " +
+    "update: artifacts take canvasId plus any of markdown, title, relatedCanvasIds (links are added, never removed); " +
+    "Wiki pages take canvasId, markdown and optionally title. " +
     "replace_section / insert_section: canvasId, heading (an existing heading), markdown starting with a heading; remove_section: canvasId, heading. " +
     "Prefer section actions for focused edits so unrelated content survives. " +
     "move: artifacts take canvasId plus parentId (a track folder in the same track, or the track id for its root) and/or artifactTypeId to change its type; " +
     "artifactTypeId of Hub Knowledge takes the artifact out of its track into Hub Knowledge (no parentId). " +
     "move can't file a canvas that isn't in the hub yet (a personal canvas): its owner does that in Spaces. " +
-    "Wiki pages take canvasId and folderPath. " +
+    "Wiki pages take canvasId, folderPath and optionally title, to rename. " +
     "Wiki actions always take channelId and the repoId of that Wiki. Cite code as markdown links pinned to a commit.",
   inputSchema: {
     type: "object",

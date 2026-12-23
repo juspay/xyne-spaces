@@ -215,8 +215,7 @@ async function resolveSession(
         credentials = rest;
       }
       if (live) {
-        // The child's ctx.userId powers Spaces-facing headers
-        // (x-user-id), createdBy, whoami and every
+        // The child's ctx.userId powers createdBy, whoami and every
         // Vespa ACL filter — all keyed by the workspace-scoped Spaces id.
         // A canonical Claw id is a guaranteed miss in Spaces' users table, so
         // hand the child the Spaces id; the Claw-canonical `userId` argument

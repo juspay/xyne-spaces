@@ -18,8 +18,8 @@ import {
 } from '../../../types.js';
 
 // ── SDLC hubs for the dashboard's SDLC screen and Claw (/sdlc/claw) ──
-// Session login, or Claw calling as the user (/internal/claw/user/sdlc). The answers carry SdlcHubService's rows as they are: the
-// entities below are open records so no field the service returns is dropped.
+// Session login, or Claw calling as the user (/internal/claw/user/sdlc). SdlcHubService's
+// rows are answered as they are: their entities are open records, so no field it returns is dropped.
 
 /** A row as SdlcHubService returns it (a link, track, folder, artifact type or artifact), sent as it is. */
 const row = z.unknown();

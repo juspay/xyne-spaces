@@ -199,7 +199,7 @@ export const sdlcClawArchiveArtifact = controller(api.sdlc.claw.archiveArtifact,
 
 /** POST /sdlc/claw/artifacts/list */
 export const sdlcClawListArtifacts = controller(api.sdlc.claw.listArtifacts, { invalidRequest, encryptAnswer: true }, async ({ body, user }) => {
-  const artifacts = await artifactStore.listArtifacts({ ...callerOf(user), ...body });
+  const artifacts = await artifactStore.listArtifacts({ ...body, ...callerOf(user) });
   return { success: true as const, artifacts };
 });
 
@@ -217,7 +217,7 @@ export const sdlcClawListArtifactVersions = controller(
   api.sdlc.claw.listArtifactVersions,
   { invalidRequest, encryptAnswer: true },
   async ({ body, user }) => {
-    const page = await artifactStore.listVersions({ ...callerOf(user), ...body });
+    const page = await artifactStore.listVersions({ ...body, ...callerOf(user) });
     return { success: true as const, ...page };
   },
 );

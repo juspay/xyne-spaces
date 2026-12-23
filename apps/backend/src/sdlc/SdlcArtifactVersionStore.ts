@@ -219,5 +219,5 @@ export class SdlcArtifactVersionStore {
     return { canvasId: canvas.id, title: canvas.title, artifactKind };
   }
 
-  // Every canvas in a hub is readable by the hub today; per-canvas privacy would need a canvas check here.
+  // Which of a hub's canvases the caller sees is the canvas table's own access rule (canvases-acl.ts).
 }

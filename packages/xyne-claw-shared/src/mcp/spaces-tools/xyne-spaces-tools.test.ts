@@ -222,6 +222,26 @@ describe("spaces-sdlc-write-artifact", () => {
     expect(call(1)).toEqual(["/api/canvas/claw/c1/write", { markdown: "# PRD\n\nsecret", sdlc: { artifact: true } }]);
   });
 
+  const wikiPage = { action: "create", kind: "WIKI", channelId: "ch", repoId: "r", folderPath: "a", title: "T", markdown: "# T\n\nsecret" };
+
+  it("creates a Wiki page with the title only and writes its content through the canvas route", async () => {
+    mocks.spacesFetch.mockResolvedValueOnce({ page: { canvasId: "c9" } });
+    const result = await (await tool()).handler(wikiPage, ctx);
+    expect(result.isError).toBeFalsy();
+    expect(call(0)).toEqual([
+      "/api/sdlc/claw/wiki-pages",
+      { channelId: "ch", repoId: "r", page: { action: "create", folderPath: "a", title: "T", markdown: "# T\n" } },
+    ]);
+    expect(call(1)).toEqual(["/api/canvas/claw/c9/write", { markdown: "# T\n\nsecret", sdlc: { wiki: { channelId: "ch", repoId: "r" } } }]);
+  });
+
+  it("names the Wiki page it created when writing the content fails", async () => {
+    mocks.spacesFetch.mockResolvedValueOnce({ page: { canvasId: "c9" } }).mockRejectedValueOnce(new Error("nope"));
+    const result = await (await tool()).handler(wikiPage, ctx);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toMatch(/c9 was created.*Retry with action update/);
+  });
+
   it("updates wiki content through the canvas route", async () => {
     await (await tool()).handler({ action: "update", kind: "WIKI", channelId: "ch", repoId: "r", canvasId: "c1", markdown: "secret" }, ctx);
     expect(mocks.spacesFetch).toHaveBeenCalledTimes(1);
@@ -262,10 +282,10 @@ describe("SDLC artifact, Wiki and pull request tools", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.spacesFetch.mockReset().mockResolvedValue({ success: true });
+    mocks.spacesFetch.mockReset().mockResolvedValue({ success: true, pullRequest: { url: "https://git.test/pr/7", number: 7 } });
   });
 
-  const pr = { repoId: "r", title: "T", head: "h", base: "main" };
+  const pr = { repoId: "r", title: "T", body: "B", head: "h", base: "main", draft: false };
   it.each([
     ["spaces-sdlc-list-artifacts", { channelId: "ch", trackId: "t" }, "/artifacts/list", { channelId: "ch", trackId: "t" }],
     ["spaces-sdlc-list-artifacts", { kind: "WIKI", channelId: "ch", repoId: "r" }, "/wiki-pages/list", { channelId: "ch", repoId: "r" }],
@@ -277,15 +297,31 @@ describe("SDLC artifact, Wiki and pull request tools", () => {
       "/wiki-pages",
       { channelId: "ch", page: { action: "move", canvasId: "c1", folderPath: "a/b" } },
     ],
+    ["spaces-sdlc-archive-artifact", { canvasId: "c1", action: "archive" }, "/artifacts/archive", { canvasId: "c1", archived: true }],
+    ["spaces-sdlc-write-artifact", { action: "move", canvasId: "c1", artifactTypeId: "f" }, "/artifacts/move", { canvasId: "c1", folderId: "f" }],
     ["spaces-sdlc-create-pull-request", pr, "/pull-requests", pr],
   ])("%s %j calls %s and names no user in the body", async (name, args, path, body) => {
-    await run(name, args);
+    const result = await run(name, args);
+    expect(result.isError).toBeFalsy();
+    if (path === "/pull-requests") expect(result.content[0]!.text).toContain("https://git.test/pr/7");
     expect(mocks.spacesFetch).toHaveBeenCalledTimes(1);
-    expect(mocks.spacesFetch.mock.calls[0]![0]).toBe(`/api/sdlc/claw${path}`);
-    expect(JSON.parse(mocks.spacesFetch.mock.calls[0]![1].body)).toEqual(body);
+    const [url, init] = mocks.spacesFetch.mock.calls[0]!;
+    expect(url).toBe(`/api/sdlc/claw${path}`);
+    expect(Object.keys(init).sort()).toEqual(["body", "method"]);
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body)).toEqual(body);
   });
 
-  it("reads an encrypted artifact's text through the canvas route", async () => {
+  it("reads an encrypted artifact's current text through the canvas route", async () => {
+    mocks.spacesFetch
+      .mockResolvedValueOnce({ success: true, artifact: { canvasId: "c1" }, markdown: null })
+      .mockResolvedValueOnce({ id: "c1", title: "PRD", url: "/c1", markdown: "# PRD", rev: 1 });
+    const result = await run("spaces-sdlc-read-artifact", { canvasId: "c1" });
+    expect(mocks.spacesFetch.mock.calls[1]![0]).toBe("/api/canvas/claw/c1/content");
+    expect(JSON.parse(result.content[0]!.text!).markdown).toBe("# PRD");
+  });
+
+  it("reads an encrypted artifact version's text through the canvas route", async () => {
     mocks.spacesFetch
       .mockResolvedValueOnce({ success: true, artifact: { canvasId: "c1" }, version: { versionId: "v1", markdown: null } })
       .mockResolvedValueOnce({ id: "c1", title: "PRD", url: "/c1", markdown: "# PRD", rev: 1 });
