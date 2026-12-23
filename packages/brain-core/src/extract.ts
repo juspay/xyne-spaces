@@ -1,8 +1,8 @@
-// A Brain file's index data, built next to its plaintext (the transformer, behind the encryption
-// service), so the backend that stores and links it never reads the file. `plain` is what the backend
-// may read (ids, enums, dates, and digests of page names and people's names), and only in those shapes:
-// packExtract (extract-answer.ts) refuses anything else before the answer leaves the transformer. `sealed` and `chunks` are
-// the written text, which the encryption service encrypts.
+// A Brain file's index data. `plain` is what the backend may read (ids, enums, dates, and digests of page names and
+// people's names); `sealed` and `chunks` are the written text. The backend runs this only with client encryption off.
+// With it on, the transformer (behind the encryption service) builds the same from the opened file, with its own copy
+// of this file and of what it reads with (apps/transformer/src/brain), so the backend never reads the file: change
+// both together. apps/transformer/src/brainExtract.test.ts fails when they read a file differently.
 import { isName, nameDigest, normalizeName, pageDigest, SOURCE_ID_RE } from "./ids.js";
 import { dayOf, embedText, EVENT_KINDS, parsePage, SLUG_RE, stripGenerated, THING_KINDS, type Footnote, type Page } from "./pages.js";
 import { chunkSource, sourceIdentifiers, titleFor } from "./sources.js";
@@ -11,10 +11,6 @@ import { parseTask, TASK_ID_RE, TASK_STATES, TICKET_KEY_RE, type Task } from "./
 /** The `x-extract-profile` names, one per kind of Brain file (1–32 of `[a-z-]`). */
 export const BRAIN_EXTRACT_PROFILES = ["brain-thing", "brain-event", "brain-source", "brain-task"] as const;
 export type BrainExtractProfile = (typeof BRAIN_EXTRACT_PROFILES)[number];
-
-export function isBrainExtractProfile(profile: unknown): profile is BrainExtractProfile {
-  return typeof profile === "string" && (BRAIN_EXTRACT_PROFILES as readonly string[]).includes(profile);
-}
 
 /** Values the encryption service seals: a string, or a list of strings. */
 export type SealedValues = Record<string, string | string[] | null>;
@@ -96,7 +92,7 @@ const searchName = (name: string): string => name.trim().toLowerCase();
 
 /**
  * How many entries a row field may have, as the backend's contract (brainPageRowFields in @xyne/spec) and
- * packExtract check. The file keeps them all; only its row stops at these.
+ * the transformer's packExtract check. The file keeps them all; only its row stops at these.
  */
 export const ROW_LIMITS = { refs: 200, participants: 200, aliases: 100, links: 2000, sourceIds: 2000 } as const;
 

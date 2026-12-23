@@ -8,7 +8,7 @@
  *   tasks/…    → brain_page (pageType task) + its index row
  *
  * The backend never reads a Brain file (review R-3): the stored ciphertext goes to the encryption
- * service, which opens it and has the transformer parse it (@xyne/brain-core brainExtract); the
+ * service, which opens it and has the transformer parse it (its brainExtract); the
  * structure comes back plain, the written text (title, one-liner, body, chunks) encrypted. Without
  * client encryption the same parse runs here.
  *

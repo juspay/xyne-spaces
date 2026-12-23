@@ -1,8 +1,11 @@
-import { brainExtract, packExtract } from '@xyne/brain-core';
 import { sealedExtract } from '../brainExtractGuard';
 import type { ExtractFileResult } from '@/services/encryption/types';
 
-const source = packExtract('brain-source', brainExtract('brain-source', 'launch.md', '# Secret launch\n\nWe ship on Friday.\n'));
+/** A source's extract as the transformer answers it: all its text in `chunks`, and which is which by position. */
+const source = {
+  chunks: ['Secret launch\n\n# Secret launch\n\nWe ship on Friday.', 'Secret launch'],
+  brain: { plain: { chunkSpans: ['L1-4'] }, texts: { chunks: [0], title: 1, identifiers: [] } },
+};
 /** As the encryption service returns it: every chunk encrypted, the rest as the transformer built it. */
 const sealed = (text: string) => `ENC:v1|key1|${Buffer.from(text.padEnd(28)).toString('base64')}`;
 const answer = (over: Record<string, unknown> = {}) => ({ ...source, chunks: source.chunks.map(sealed), size: 1, ...over }) as unknown as ExtractFileResult;

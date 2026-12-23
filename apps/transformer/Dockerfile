@@ -18,7 +18,6 @@ COPY apps/transformer/package.json apps/transformer/
 COPY packages/spec/package.json packages/spec/
 COPY packages/transform/package.json packages/transform/
 COPY packages/file-extract/package.json packages/file-extract/
-COPY packages/brain-core/package.json packages/brain-core/
 
 # Drop the root workspace package's deps (release tooling etc.); the lockfile stays frozen for everything else.
 RUN awk 'BEGIN{skip=0} /^importers:/{imp=1} imp&&/^  \.:/{print "  .: {}"; skip=1; next} skip&&/^  [^ ]/{skip=0} skip&&/^[^ ]/{skip=0} !skip{print}' pnpm-lock.yaml > /tmp/lock \
@@ -31,14 +30,13 @@ COPY apps/transformer apps/transformer
 COPY packages/spec packages/spec
 COPY packages/transform packages/transform
 COPY packages/file-extract packages/file-extract
-COPY packages/brain-core packages/brain-core
-RUN rm -rf apps/transformer/dist packages/spec/dist packages/transform/dist packages/file-extract/dist packages/brain-core/dist
+RUN rm -rf apps/transformer/dist packages/spec/dist packages/transform/dist packages/file-extract/dist
 
-RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/file-extract --filter @xyne/brain-core run build
+RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/file-extract run build
 RUN pnpm --filter xyne-transformer run build
 
 # Reinstall with production deps only.
-RUN rm -rf node_modules apps/transformer/node_modules packages/spec/node_modules packages/transform/node_modules packages/file-extract/node_modules packages/brain-core/node_modules \
+RUN rm -rf node_modules apps/transformer/node_modules packages/spec/node_modules packages/transform/node_modules packages/file-extract/node_modules \
     && pnpm install --frozen-lockfile --prod --ignore-scripts --filter xyne-transformer... \
     && pnpm store prune
 
@@ -61,9 +59,6 @@ COPY --from=builder --chown=0:0 /repo/packages/transform/dist                   
 COPY --from=builder --chown=0:0 /repo/packages/file-extract/package.json        /repo/packages/file-extract/package.json
 COPY --from=builder --chown=0:0 /repo/packages/file-extract/node_modules        /repo/packages/file-extract/node_modules
 COPY --from=builder --chown=0:0 /repo/packages/file-extract/dist                /repo/packages/file-extract/dist
-COPY --from=builder --chown=0:0 /repo/packages/brain-core/package.json          /repo/packages/brain-core/package.json
-COPY --from=builder --chown=0:0 /repo/packages/brain-core/node_modules          /repo/packages/brain-core/node_modules
-COPY --from=builder --chown=0:0 /repo/packages/brain-core/dist                  /repo/packages/brain-core/dist
 COPY --from=builder --chown=0:0 /repo/apps/transformer/package.json    ./package.json
 COPY --from=builder --chown=0:0 /repo/apps/transformer/node_modules    ./node_modules
 COPY --from=builder --chown=0:0 /repo/apps/transformer/dist            ./dist

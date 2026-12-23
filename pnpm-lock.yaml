@@ -1738,9 +1738,6 @@ importers:
       '@google-cloud/kms':
         specifier: 6.3.0
         version: 6.3.0
-      '@xyne/brain-core':
-        specifier: workspace:*
-        version: link:../../packages/brain-core
       '@xyne/file-extract':
         specifier: workspace:*
         version: link:../../packages/file-extract
@@ -1750,6 +1747,9 @@ importers:
       '@xyne/transform':
         specifier: workspace:*
         version: link:../../packages/transform
+      yaml:
+        specifier: 2.9.0
+        version: 2.9.0
     devDependencies:
       '@types/node':
         specifier: 22.20.1

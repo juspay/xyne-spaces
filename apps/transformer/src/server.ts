@@ -7,7 +7,9 @@ import { timingSafeEqual, createHash } from 'node:crypto';
 import { forgetParsedGmailMessage, runComposeTemplate, runExtractors } from '@xyne/transform';
 import { EXTRACTORS, isComposeTemplateName, type ExtractorName, type ExtractorParams } from '@xyne/spec';
 import { extractFile } from '@xyne/file-extract';
-import { brainExtract, isBrainExtractProfile, packExtract, toText } from '@xyne/brain-core';
+import { packExtract } from './brain/answer.js';
+import { brainExtract, isBrainExtractProfile } from './brain/extract.js';
+import { toText } from './brain/source.js';
 import type { KmsSecrets } from './kmsSecrets.js';
 
 export type TransformerConfig = {
@@ -219,7 +221,7 @@ async function handle(config: TransformerConfig, req: IncomingMessage, res: Serv
     const mimeType = String(req.headers['x-mime-type'] ?? '');
     const requestedProfile = req.headers['x-extract-profile'];
     // A Brain file (brain-thing, brain-event, brain-source, brain-task): its index data, all written text in
-    // `chunks` for the encryption service to seal, the rest checked (packages/brain-core/src/extract-answer.ts).
+    // `chunks` for the encryption service to seal, the rest checked (brain/answer.ts).
     if (isBrainExtractProfile(requestedProfile)) {
       try {
         const converted = toText(fileName, bytes);

@@ -1,0 +1,145 @@
+// The transformer reads Brain files with its own copy of @xyne/brain-core's reading code (brain/extract.ts). The backend
+// and Claw's tools read the same files with the package: these tests run both on the same files. The package is imported
+// by its path, for the tests only: it is no dependency of this app.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as core from '../../../packages/brain-core/src/index.js';
+import { packExtract } from './brain/answer.js';
+import { BRAIN_EXTRACT_PROFILES, brainExtract, ROW_LIMITS, type BrainExtractProfile } from './brain/extract.js';
+import { EVENT_KINDS, PAGE_TYPES, STATES, THING_KINDS } from './brain/page.js';
+import { toText } from './brain/source.js';
+import { TASK_STATES } from './brain/task.js';
+
+type File = [profile: BrainExtractProfile, fileName: string, text: string];
+
+const S1 = 's_0123456789ab';
+const S2 = 's_ba9876543210';
+const ONE_LINER = 'The team decided to move brain search from Postgres to Vespa for speed';
+
+/** A page's text. `fields` are its frontmatter lines, over the ones every page has. */
+function page(slug: string, fields: Record<string, string>, body = `It moved to [Vespa][1][^1].\n\n[1]: [[vespa|Vespa]]\n[^1]: ${S1} · 2026-12-07\n`): string {
+  const all = { slug, title: 'Moved brain search to Vespa', oneLiner: ONE_LINER, ...fields };
+  return `---\n${Object.entries(all).map(([name, value]) => `${name}: ${value}`).join('\n')}\n---\n${body}`;
+}
+const thing = (slug: string, fields: Record<string, string> = {}, body?: string): File => ['brain-thing', `${slug}.md`, page(slug, { type: 'thing', kind: 'tool', ...fields }, body)];
+const event = (slug: string, fields: Record<string, string> = {}, body?: string): File => ['brain-event', `${slug}.md`, page(slug, { type: 'event', kind: 'decision', date: '2026-12-07', affects: '[vespa]', ...fields }, body)];
+const task = (fields: Record<string, string>, history = [`- 2026-09-02 · committed · Asha took it on [${S1}]`]): File => [
+  'brain-task',
+  't_0123456789ab.md',
+  `---\n${Object.entries({ taskId: 't_0123456789ab', task: 'Fix the Acme login', owner: 'Asha K', for: 'Ravi', due: 'null', state: 'committed', track: 'acme-deal', ticket: 'XYNE-1', createdFrom: S1, updatedAt: '2026-09-02', ...fields }).map(([name, value]) => `${name}: ${value}`).join('\n')}\n---\n## History\n${history.join('\n')}\n`,
+];
+const source = (fileName: string, text: string): File => ['brain-source', fileName, text];
+const many = (count: number, item: (n: number) => string): string => Array.from({ length: count }, (_, n) => item(n)).join('\n');
+const both = <T>(ours: readonly T[], theirs: readonly T[]): T[] => [...new Set([...ours, ...theirs])];
+
+const FILES: File[] = [
+  // Every kind and state either copy knows.
+  ...both<string>(THING_KINDS, core.THING_KINDS).map((kind) => thing(`a-${kind}`, { kind, partOf: 'acme-deal', owner: 'Asha K', aliases: '[Ash, "Asha  K."]' })),
+  ...both<string>(EVENT_KINDS, core.EVENT_KINDS).map((kind) => event(`2026-12-07-${kind}`, { kind, participants: '[Asha K, asha-k, Ravi]', state: 'done' })),
+  ...both<string>(STATES, core.STATES).map((state) => event(`2026-12-07-is-${state}`, { kind: 'status', state })),
+  ...both<string>(TASK_STATES, core.TASK_STATES).map((state) => task({ state }, [`- 2026-09-02 · ${state} · Asha said so [${S1}]`])),
+  // Names, dates and lists as people write them.
+  event('2026-12-07-moved', { date: '2026-12-07T10:00:00Z', causedBy: '[2026-12-01-asked]', supersedes: '2026-11-01-old', participants: `[ "Zoë Müller", "आशा", "—", "${'x'.repeat(101)}", "zoë müller" ]`, identifiers: '[XYNE-1, xyne-1, API]' }),
+  event('2026-12-07-words', { kind: 'status', state: 'blocked on Acme', date: 'when Asha says', affects: '[Acme deal, vespa]', updatedAt: 'soon' }),
+  thing('vespa', { status: 'validated', updatedAt: '2026-12-07', url: 'https://docs.example/vespa', partOf: 'The Acme deal' }),
+  // Text the rules find fault with (how many faults is part of the extract), and a generated block.
+  thing('vespa', { title: 'Notes', oneLiner: 'Too short' }, `## Rollout (2026-09-04)\n\nSee [here][2], [[vespa]] and[^3].\n\n[1]: [[vespa|Vespa]]\n[1]: [[other|Other]]\n[^1]: ${S1} L10-24 · 2026-12-07\n[^1]: ${S2} · 2026-12-08\n[^2]: a call\n`),
+  thing('vespa', { kind: 'product' }, `${'word '.repeat(300)}\n`),
+  thing('vespa', {}, `${'word '.repeat(700)}[^1]\n\n[^1]: ${S1} · 2026-12-07\n`),
+  thing('vespa', { kind: 'concept' }, `${'word '.repeat(1300)}\n`),
+  thing('asha-k', { kind: 'person' }, `She runs it[^1].\n\n## Notes about Asha\n${'word '.repeat(1300)}\n\n[^1]: ${S1} · 2026-12-07\n`),
+  thing('vespa', {}, `**Vespa** \`serves\` | search[^1].\n\n<!-- generated: do not edit -->\n## Timeline\n- old\n<!-- /generated -->\n\n[^1]: ${S1} – 2026-12-07\n`),
+  // More than a row keeps.
+  event('2026-12-07-big', { affects: `[${Array.from({ length: 205 }, (_, n) => `page-${n}`).join(', ')}]`, participants: `[${Array.from({ length: 205 }, (_, n) => `Person ${n}`).join(', ')}]` }),
+  thing('vespa', {}, `${many(2005, (n) => `[Page ${n}][${n}][^${n}]`)}\n\n${many(2005, (n) => `[${n}]: [[page-${n}|Page]]\n[^${n}]: s_${String(n).padStart(12, '0')} · 2026-12-07`)}\n`),
+  thing('asha-k', { kind: 'person', aliases: `[${Array.from({ length: 105 }, (_, n) => `Name ${n}`).join(', ')}]` }),
+  // A stored page's file is named by its id; Windows line ends.
+  ['brain-thing', 'p_0123456789abcdef0123.md', page('vespa', { type: 'thing', kind: 'tool' })],
+  ['brain-thing', 'vespa.md', page('vespa', { type: 'thing', kind: 'tool' }).replace(/\n/g, '\r\n')],
+  // Tasks: history out of order, and words where a fixed value goes.
+  task({}, [`- 2026-09-09 · done · fixed [${S2}]`, `- 2026-09-02 · committed · took it on [${S1}]`, 'not a history line']),
+  task({ due: '2026-10-01', track: 'null', ticket: 'the Acme one', createdFrom: 'a call', owner: 'null', updatedAt: 'soon' }, []),
+  task({ due: 'after Acme signs', track: 'The Acme deal', state: 'asha' }, []),
+  // Sources: headings, long sections, no title.
+  source('acme-notes.md', `# Acme notes\n\nXYNE-17198 closes on Friday.\n\n## Risks\n\n### Login\n\n${many(900, (n) => `line ${n} of the login notes${n % 3 === 0 ? '\n' : ''}`)}\n\n## No blank lines\n${many(900, (n) => `line ${n}`)}\n\n## Next\nAsha calls.\n`),
+  source('2026-12-07_call-notes.txt', `${'one long line '.repeat(500)}\n`),
+  source('empty.md', ''),
+  // Files that aren't what they are asked for as.
+  event('2026-12-07-x', { type: 'thing' }),
+  thing('Not A Slug'),
+  thing('vespa', { kind: 'gadget' }),
+  ['brain-thing', 'notes.md', '---\ntitle: Deal notes\n---\nThe Acme deal closes in March.\n'],
+  ['brain-thing', 'notes.md', '---\ntitle: [\n---\nThe Acme deal closes in March.\n'],
+  ['brain-event', 'notes.md', 'no frontmatter'],
+  ['brain-task', 'notes.md', 'no frontmatter'],
+  task({ taskId: 'asha' }),
+];
+
+/** What a call gives, or the message it fails with. */
+function outcome(run: () => unknown): unknown {
+  try {
+    return { gives: run() };
+  } catch (err) {
+    return { fails: (err as Error).message };
+  }
+}
+
+test('the fixed words and limits are the ones of @xyne/brain-core', () => {
+  assert.deepEqual([PAGE_TYPES, THING_KINDS, EVENT_KINDS, STATES, TASK_STATES], [core.PAGE_TYPES, core.THING_KINDS, core.EVENT_KINDS, core.STATES, core.TASK_STATES]);
+  assert.deepEqual([BRAIN_EXTRACT_PROFILES, ROW_LIMITS], [core.BRAIN_EXTRACT_PROFILES, core.ROW_LIMITS]);
+});
+
+test('a Brain file is read as @xyne/brain-core reads it', () => {
+  let read = 0;
+  for (const [profile, fileName, text] of FILES) {
+    const ours = outcome(() => brainExtract(profile, fileName, text));
+    assert.deepEqual(ours, outcome(() => core.brainExtract(profile, fileName, text)), `${profile} ${fileName}: ${text.slice(0, 120)}`);
+    if ('gives' in (ours as object)) read += 1;
+  }
+  // The refused files at the end of the list, and no other.
+  assert.equal(FILES.length - read, 8);
+});
+
+test("a file's bytes become the text @xyne/brain-core makes of them", () => {
+  const bytes = (text: string) => new TextEncoder().encode(text);
+  for (const [name, content] of [['a.md', bytes('\uFEFFone\r\ntwo\rthree')], ['a.TXT', bytes('plain')], ['a.markdown', bytes('# आशा')], ['a.text', bytes('')], ['a.pdf', bytes('%PDF')], ['a', bytes('x')], ['a.md', new Uint8Array([65, 0, 66])], ['a.md', new Uint8Array([0xff, 0xfe])]] as const) {
+    assert.deepEqual(toText(name, content), core.toText(name, content), name);
+  }
+});
+
+const PERSON: File = ['brain-thing', 'asha-k.md', `---\nslug: asha-k\ntitle: Asha K\ntype: thing\nkind: person\naliases: [Ash]\npartOf: acme-deal\noneLiner: Asha runs the Acme deal and everything about it here\n---\nAsha runs [Acme][1][^1].\n\n[1]: [[acme-deal|Acme deal]]\n[^1]: ${S1} · 2026-12-07\n`];
+const EVENT = event('moved-to-vespa', { participants: '[Asha K]' });
+const SAMPLES: File[] = [EVENT, PERSON, task({}), source('acme-notes.md', '# Acme notes\n\nAsha said the deal closes on Friday.\n')];
+
+test("an answer has all its text in chunks, and nothing of the file's words beside them", () => {
+  for (const [profile, fileName, text] of SAMPLES) {
+    const extract = brainExtract(profile, fileName, text);
+    const answer = JSON.parse(JSON.stringify(packExtract(profile, extract))) as core.BrainAnswer;
+    assert.ok(!/asha|acme|ravi|vespa|postgres|friday|login/i.test(JSON.stringify(answer.brain)), profile);
+    assert.ok(answer.chunks.length > 0, profile);
+    // As the backend reads it: only chunks changed (encrypted), each field gets its own text again.
+    const { chunks, plain, sealed } = core.unpackExtract({ ...answer, chunks: answer.chunks.map((chunk) => `<${chunk}>`) });
+    const lock = (value: string | string[]) => (Array.isArray(value) ? value.map((v) => `<${v}>`) : `<${value}>`);
+    assert.deepEqual(chunks, extract.chunks.map((chunk) => `<${chunk}>`));
+    assert.deepEqual(plain, extract.brain.plain);
+    assert.deepEqual(sealed, Object.fromEntries(Object.entries(extract.brain.sealed).flatMap(([name, value]) => (value === null ? [] : [[name, lock(value)]]))));
+  }
+});
+
+test('a readable half with anything but ids, digests, dates and fixed words is refused, never quoted', () => {
+  const D = core.pageDigest('x');
+  const bad: Partial<Record<BrainExtractProfile, Record<string, unknown>[]>> = {
+    'brain-thing': [{ digest: 'asha-k' }, { type: 'Asha' }, { kind: 'asha' }, { date: 'when Asha says' }, { partOf: 'acme-deal' }, { affects: [D, 'acme-deal'] }, { people: ['Asha K'] }, { ownerDigest: 'Asha K' }, { links: { 1: 'acme-deal' } }, { links: { asha: D } }, { links: null }, { state: 'blocked on Acme' }, { status: 'asha' }, { updatedAt: 'Asha' }, { footnotes: [{ sourceId: S1, span: '', date: '2026-12-07', note: 'Asha' }] }, { footnotes: [{ sourceId: S1, span: 'Acme', date: '2026-12-07' }] }, { sourceIds: ['asha'] }, { problems: 'Asha' }, { people: Array(ROW_LIMITS.participants + 1).fill(D) }, { slug: 'asha-k' }, { asha: 1 }, { kind: undefined }],
+    'brain-task': [{ taskId: 'asha' }, { ownerDigest: 'Asha K' }, { forDigest: 'Ravi' }, { due: 'after Acme signs' }, { state: 'asha' }, { track: 'acme-deal' }, { ticket: 'the Acme one' }, { createdFrom: 'asha' }, { sourceIds: ['asha'] }, { owner: 'Asha K' }],
+    'brain-source': [{ chunkSpans: ['Asha'] }, { contentHash: D }],
+  };
+  for (const [profile, fileName, text] of SAMPLES) {
+    for (const over of bad[profile] ?? []) {
+      const extract = brainExtract(profile, fileName, text);
+      Object.assign(extract.brain.plain, over);
+      assert.throws(() => packExtract(profile, extract), (err: Error) => /is refused/.test(err.message) && !/asha|acme|ravi/i.test(err.message), `${profile} ${JSON.stringify(over)}`);
+    }
+  }
+  // One kind of file's answer never passes for another's.
+  assert.throws(() => packExtract('brain-task', brainExtract(...EVENT)), /is refused/);
+});

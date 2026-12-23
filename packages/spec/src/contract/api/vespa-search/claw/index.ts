@@ -34,7 +34,7 @@ const pageKind = z.enum([
 
 /**
  * A brain page's row fields, as @xyne/brain-core `pageFieldsOf` reads them from the page. The list limits are
- * its ROW_LIMITS, which an extracted file is held to as well (packExtract there).
+ * its ROW_LIMITS, which an extracted file is held to as well (the transformer's packExtract).
  */
 const brainPageRowFields = z.object({
   kind: pageKind,
