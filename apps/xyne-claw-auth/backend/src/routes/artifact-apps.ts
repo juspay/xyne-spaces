@@ -1418,7 +1418,7 @@ const putVersionPicture = async (req: Request<{ id: string; versionId: string }>
     return;
   }
 
-  const bytes = Buffer.isBuffer(req.body) ? req.body : null;
+  const bytes = Buffer.isBuffer(req.body) && !Array.isArray(req.body) ? Buffer.from(req.body) : null;
   const picture = bytes ? readPicture(bytes) : null;
   if (!bytes || !picture) {
     res.status(422).json({ success: false, error: "Send a PNG or JPEG of at most 2 MB and 4096 px a side" });
