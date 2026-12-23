@@ -79,7 +79,7 @@ import { MessagesSideEffectHandler } from '@/zero/side-effects/tables/messages-h
 import { cleanupDelayedMessageAttachmentsPrisma } from '@/zero/utils/attachmentEntityCleanup';
 import { deliverDelayedMessage } from '@/zero/utils/delayedMessageDelivery';
 import { validateVespaJob } from '@/zero/vespa-injection/core/jobValidation';
-import { computeCanvasPermissions, fetchAndMapBySchema, fetchDataBySchema, mapBySchema } from '@/zero/vespa-injection/core/mapper';
+import { computeCanvasPermissions, computeCollectionFilePermissions, fetchAndMapBySchema, fetchDataBySchema, mapBySchema } from '@/zero/vespa-injection/core/mapper';
 import type { VespaJob, VespaJobType } from '@/zero/vespa-injection/core/types';
 import { vespaPostIngestHooks } from '@/workers/vespaPostIngestHooks';
 
@@ -2863,6 +2863,14 @@ export async function processVespaFileJob(job: Bull.Job<VespaJob>): Promise<any>
 				}
 				updateWorkspaceId = vespaWorkspaceOf(canvas);
 				mappedData = { permissions: await computeCanvasPermissions(docId) } as Partial<InsertDocument>;
+			} else if (app === SubApp.COLLECTIONS && fields.length === 1 && fields[0] === 'permissions') {
+				// A collection's access list changed: recompute just permissions from the file's row, without its content.
+				const item = await fetchDataBySchema(schema, docId, app);
+				if (!item) {
+					throw new Error(`Data not found for ${schema}/${docId}`);
+				}
+				updateWorkspaceId = vespaWorkspaceOf(item);
+				mappedData = { permissions: await computeCollectionFilePermissions(item as { rootCollectionId: string }) } as Partial<InsertDocument>;
 			} else {
 				const rawData = await fetchDataBySchema(schema, docId, app);
 				if (!rawData) {
