@@ -845,7 +845,8 @@ export const SANDBOX_CONFIG_SCHEMA = {
   },
 };
 
-function makeClient(config: Record<string, string>, templateOverride?: string): KataClient {
+function makeClient(context: ToolExecutionContext, templateOverride?: string): KataClient {
+  const { config, signSandboxCall } = context;
   const routerUrl = config["KATA_ROUTER_URL"];
   if (!routerUrl) throw new Error("KATA_ROUTER_URL is required");
   return new KataClient({
@@ -855,6 +856,7 @@ function makeClient(config: Record<string, string>, templateOverride?: string): 
     // agent-config KATA_TEMPLATE > the previous default. Browser/repo sandboxes
     // come through the pin (templateOverride).
     template: templateOverride || config["KATA_TEMPLATE"] || "kata-workspace-template",
+    ...(signSandboxCall ? { signCall: signSandboxCall } : {}),
   });
 }
 
@@ -1038,7 +1040,7 @@ export const sandboxCreate: ToolDefinition = {
     }
 
     try {
-      const client = makeClient(context.config, template);
+      const client = makeClient(context, template);
       const session = await client.createSession({
         timeoutMs,
         idleTimeoutMs,
@@ -1209,7 +1211,7 @@ export const sandboxRun: ToolDefinition = {
       // template's snapshot, so an un-rotated base name concentrates clones
       // the same way sandbox-create did.
       const oneShotTemplate = pinnedTemplate ? rotateTemplate(pinnedTemplate) : pinnedTemplate;
-      const client = makeClient(context.config, oneShotTemplate);
+      const client = makeClient(context, oneShotTemplate);
       const result = await client.exec(cmd, {
         timeoutMs,
         // the one-shot sandbox gets its profile's signed list too
@@ -2115,7 +2117,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
           evictSession(existing, storeKey);
         }
         const noRepoDuration = (params["sessionDurationMs"] as number | undefined) ?? (config.sessionTimeoutMs || 60 * 60 * 1000);
-        const client = makeClient(context.config, config.template);
+        const client = makeClient(context, config.template);
         const session = await client.createSession({
           timeoutMs: noRepoDuration,
           idleTimeoutMs: idleTimeoutForSessionCreation(context, undefined, config.idleTimeoutMs || 60 * 60 * 1000),
@@ -2270,7 +2272,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       // templates pass through unchanged. Remember the ACTUAL variant so reuse
       // (isSameTemplateFamily) and resume find the same pod.
       const claimTemplate = rotateTemplate(config.template);
-      const client = makeClient(context.config, claimTemplate);
+      const client = makeClient(context, claimTemplate);
       const session = await client.createSession({
         timeoutMs: sessionDurationMs,
         idleTimeoutMs: idleTimeoutForSessionCreation(context, undefined, config.idleTimeoutMs || 60 * 60 * 1000),
@@ -2862,7 +2864,7 @@ async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContex
     let creating = SHARED_SANDBOX_CREATING.get(key);
     if (!creating) {
       const started = (async (): Promise<Session> => {
-        const client = makeClient(context.config, sandbox.template);
+        const client = makeClient(context, sandbox.template);
         const session = await client.createSession({
           timeoutMs: SBX_GIT.sessionTimeoutMs,
           idleTimeoutMs: idleTimeoutForSessionCreation(context, undefined, 10 * 60 * 1000),

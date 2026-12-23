@@ -8,9 +8,6 @@ WORKSPACE_REPO_REF="${WORKSPACE_REPO_REF:-main}"
 WORKSPACE_SETUP_COMMAND="${WORKSPACE_SETUP_COMMAND:-}"
 CDP_PORT=9222
 CDP_EXTERNAL_PORT="${CDP_EXTERNAL_PORT:-9223}"
-PREVIEW_VNC_PORT=5900
-PREVIEW_HTTP_PORT="${PREVIEW_HTTP_PORT:-6080}"
-CODE_SERVER_PORT="${CODE_SERVER_PORT:-8443}"
 
 mkdir -p "$SSH_DIR" "$WORKSPACE_ROOT"
 chmod 700 "$SSH_DIR"
@@ -94,51 +91,6 @@ EOF
   disown
 }
 
-start_preview() {
-  ( setsid Xvfb :99 -screen 0 1280x720x24 -nolisten tcp </dev/null ) > /tmp/workspace-xvfb.log 2>&1 &
-  disown
-  for _ in $(seq 1 20); do
-    [ -e /tmp/.X11-unix/X99 ] && break
-    sleep 0.5
-  done
-
-  rm -rf /tmp/chrome-preview-profile
-  ( DISPLAY=:99 setsid /usr/bin/chromium \
-      --no-sandbox \
-      --disable-dev-shm-usage \
-      --user-data-dir=/tmp/chrome-preview-profile \
-      --no-first-run \
-      --no-default-browser-check \
-      about:blank </dev/null
-  ) > /tmp/workspace-chromium-headed.log 2>&1 &
-  disown
-
-  ( setsid x11vnc -display :99 -forever -shared -rfbport ${PREVIEW_VNC_PORT} -localhost -nopw -quiet \
-      -defer 5 -wait 5 -threads -noxrecord -noxfixes </dev/null
-  ) > /tmp/workspace-x11vnc.log 2>&1 &
-  disown
-
-  ( setsid websockify --web=/usr/share/novnc ${PREVIEW_HTTP_PORT} localhost:${PREVIEW_VNC_PORT} </dev/null
-  ) > /tmp/workspace-websockify.log 2>&1 &
-  disown
-
-  ( wait_for preview /tmp/preview-up "curl -sf -m 2 -o /dev/null http://127.0.0.1:${PREVIEW_HTTP_PORT}/vnc.html" \
-      && printf '%s' "${PREVIEW_HTTP_PORT}" > /tmp/preview-port ) &
-  disown
-}
-
-start_code_server() {
-  local dir="$1"
-  ( setsid code-server --bind-addr 0.0.0.0:${CODE_SERVER_PORT} --auth none \
-      --disable-telemetry --disable-update-check "$dir" </dev/null
-  ) > /tmp/workspace-code-server.log 2>&1 &
-  disown
-
-  ( wait_for code-server /tmp/code-server-up "curl -sf -m 2 -o /dev/null http://127.0.0.1:${CODE_SERVER_PORT}/healthz" \
-      && printf '%s' "${CODE_SERVER_PORT}" > /tmp/code-server-port ) &
-  disown
-}
-
 prepare_repo() {
   local dir="$1"
   if [ ! -d "$dir/.git" ]; then
@@ -171,8 +123,6 @@ run_background() {
   touch /tmp/prebake-done
   log "workspace ready at $dir"
   start_browser
-  start_preview
-  start_code_server "$dir"
 }
 
 ( run_background > /tmp/workspace-main.log 2>&1 ) &
