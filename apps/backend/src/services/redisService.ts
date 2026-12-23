@@ -612,6 +612,31 @@ class RedisService {
 
   private readonly SDLC_RESOURCE_CHANGED_CHANNEL = 'global:sdlc-resource-changed';
 
+  private readonly USER_DISCONNECT_CHANNEL = 'global:user-disconnect';
+
+  /**
+   * Ask every pod to close the sockets of users who were deactivated or removed. Socket rooms are
+   * per pod (no shared adapter), so each pod hears this and disconnects its own sockets; the
+   * reconnect then fails the handshake's leftAt/status check.
+   */
+  async broadcastUserDisconnect(userIds: string[]): Promise<void> {
+    if (!this.publisher) throw new Error('Redis publisher not initialized');
+    if (userIds.length === 0) return;
+    await this.publisher.publish(this.USER_DISCONNECT_CHANNEL, JSON.stringify({ userIds }));
+  }
+
+  async subscribeToUserDisconnect(callback: (event: { userIds: string[] }) => void): Promise<void> {
+    if (!this.subscriber) throw new Error('Redis subscriber not initialized');
+    const channel = this.USER_DISCONNECT_CHANNEL;
+    if (!this.subscriptionCallbacks.has(channel)) this.subscriptionCallbacks.set(channel, []);
+    this.subscriptionCallbacks.get(channel)!.push(callback);
+    this.setupGlobalMessageHandler();
+    if (!this.activeSubscriptions.has(channel)) {
+      await this.subscriber.subscribe(channel);
+      this.activeSubscriptions.add(channel);
+    }
+  }
+
   /** Room membership is per pod, like label-unread counts, so every pod hears it and emits locally. */
   async broadcastSdlcResourceChanged(event: SdlcResourceChangedEvent): Promise<void> {
     if (!this.publisher) throw new Error('Redis publisher not initialized');
