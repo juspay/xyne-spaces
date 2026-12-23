@@ -137,6 +137,19 @@ export const SPACES_USER_TOKEN_REQUIRED = {
 export const isSpacesUserTokenRequired = (err: unknown): boolean =>
   (err as { reason?: unknown } | null)?.reason === SPACES_USER_TOKEN_REQUIRED.reason;
 
+/** The data plane's refusals of the approver's Claw user token (devices.rs `check_user_token`): nothing ran. */
+const SPACES_USER_TOKEN_REFUSED: Record<string, string> = {
+  "spaces-user-token-invalid": "Spaces couldn't confirm it's you, so nothing ran. Refresh the page and approve again.",
+  "spaces-user-token-wrong-person": "Your Claw passkey was set up with a different Spaces account, so nothing ran. Remove your passkeys in Settings → Devices, add one again, then approve.",
+};
+
+/** What to tell the approver when the data plane refused their Claw user token; undefined for any other error. */
+export function spacesUserTokenRefusal(err: unknown): { reason: string; message: string } | undefined {
+  const reason = (err as { reason?: unknown } | null)?.reason;
+  const message = typeof reason === "string" ? SPACES_USER_TOKEN_REFUSED[reason] : undefined;
+  return message ? { reason: reason as string, message } : undefined;
+}
+
 /** The bot can't post in a channel it isn't in, and can't add itself (lib/bot-send.ts). */
 export class BotNotInChannelError extends Error {
   override name = "BotNotInChannelError";
@@ -147,6 +160,8 @@ export function classifyToolError(err: unknown, ctx: ClassifyToolErrorContext): 
   if (isSpacesUserTokenRequired(err)) {
     return flowActionError("PERMISSION_DENIED", SPACES_USER_TOKEN_REQUIRED.message);
   }
+  const refused = spacesUserTokenRefusal(err);
+  if (refused) return flowActionError("PERMISSION_DENIED", refused.message);
   if (err instanceof BotNotInChannelError) {
     return flowActionError("PERMISSION_DENIED", "The bot isn't part of that channel. Add it to the channel, then try again.");
   }

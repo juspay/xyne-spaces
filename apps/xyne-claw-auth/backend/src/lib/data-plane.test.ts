@@ -263,6 +263,15 @@ describe("executeSpacesCall", () => {
       { path: "/v1/mcp/execute", headers: expect.objectContaining({ "x-claw-scope-token": "scope-u1-0-creds" }), body: { dispatch, argsJson: "{}", proof: { spacesUser: true } } },
     ]);
   });
+
+  it("sends the approver's signature and only the claims it names", async () => {
+    fakePlane();
+    const dispatch = { tool: "spaces-create-ticket" } as never;
+    const approval = { proof: { deviceSignature: "sig" }, claims: { conversation: "conv-1", agent: "ask-ai", subagent: undefined } };
+    await executeSpacesCall({ actor: { orgId: "o1", userId: "u1" }, dispatch, argsJson: "{}", approval });
+    expect(calls.at(-1)).toMatchObject({ body: { proof: { spacesUser: true, deviceSignature: "sig" }, conversation: "conv-1", agent: "ask-ai" } });
+    expect(calls.at(-1)?.body).not.toHaveProperty("subagent");
+  });
 });
 
 describe("spacesBotCall", () => {

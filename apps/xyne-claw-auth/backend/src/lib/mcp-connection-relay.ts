@@ -23,6 +23,7 @@ import {
   type ConnectionProof,
   type ConnectionTarget,
   type DataPlaneToolDescriptor,
+  type ToolClaims,
 } from "./data-plane.js";
 import type { SealedMcpCredential } from "./mcp-credential-vault.js";
 
@@ -82,10 +83,11 @@ export interface ApprovedMcpWrite {
   agentSlug?: string | undefined;
   agentOrgId?: string | undefined;
   subagentId?: string | undefined;
-  /** Required for a stored connection (DeviceSignatureRequiredError without it); unused for an issued one. */
+  /** Required for a stored connection (DeviceSignatureRequiredError without it) and for a Spaces
+   *  write (the data plane refuses one without a device signature); unused for other issued ones. */
   proof: ConnectionProof | undefined;
   /** What the person's tool signature names (data-plane executeApproved). */
-  claims?: { conversation?: string | undefined; agent?: string | undefined; subagent?: string | undefined } | undefined;
+  claims?: ToolClaims | undefined;
   /** Where the approver's Claw user token is kept (rememberRunClawUserToken): the write then runs as them. */
   runId?: string | undefined;
 }
@@ -93,7 +95,7 @@ export interface ApprovedMcpWrite {
 /**
  * Run a write a person approved on the identity /mcp/call resolved when it queued it (the
  * subagent pin, the agent, the user, the org). A stored row runs at the data plane under the
- * person's proof; an issued credential goes through callTool. Throws NoConnectionError when nothing
+ * person's proof; an issued credential goes through callTool, a Spaces write with the proof too. Throws NoConnectionError when nothing
  * resolves, DeviceSignatureRequiredError with no proof for a stored row, and the tool's error
  * otherwise.
  */
@@ -101,7 +103,7 @@ export async function runApprovedMcpWrite(write: ApprovedMcpWrite): Promise<{ re
   const effective = await loadEffectiveCredentials(write.ownerUserId, write.serverType, write.agentSlug, undefined, write.agentOrgId, write.subagentId);
   if (!effective) throw new NoConnectionError(`No ${write.serverType} connection for this user.`);
   if (!effective.sealed) {
-    const result = await callTool(write.ownerUserId, write.serverType, effective.credentials, write.tool, write.params, write.agentSlug, undefined, effective.instance, write.runId);
+    const result = await callTool(write.ownerUserId, write.serverType, effective.credentials, write.tool, write.params, write.agentSlug, undefined, effective.instance, write.runId, { proof: write.proof, claims: write.claims });
     return { result, effective };
   }
   if (!write.proof) throw new DeviceSignatureRequiredError();

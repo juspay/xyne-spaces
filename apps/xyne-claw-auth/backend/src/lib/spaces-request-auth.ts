@@ -20,14 +20,14 @@ const log = createLogger("spaces-request-auth");
 export const CLAW_USER_TOKEN_HEADER = "x-xyne-claw-user-token";
 /**
  * How long a run's token is kept: a run token's life. Spaces mints it to last longer than this
- * (CLAW_USER_JWT_TTL_SECONDS), so a long run keeps its person to the end.
+ * (services/clawUserToken.ts), so a long run keeps its person to the end.
  */
 const CLAW_USER_TOKEN_TTL_SECONDS = 6 * 60 * 60;
 const runTokenKey = (runId: string) => `claw:run-user-token:${runId}`;
 
 const ClawUserClaims = z.object({ sub: z.string().min(1), workspaceId: z.string().min(1) });
 
-/** A Claw user token's claims, read without verifying: Spaces checks the signature when Claw calls with it. */
+/** A Claw user token's claims, read without verifying: the data plane checks the signature, and that it is the run's own user's; so does Spaces when Claw calls with it. */
 function clawUserClaims(token: unknown): z.infer<typeof ClawUserClaims> | undefined {
   if (typeof token !== "string" || !token || token.length > 8192) return undefined;
   try {

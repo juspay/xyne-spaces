@@ -61,10 +61,11 @@ describe("runApprovedMcpWrite", () => {
     expect(executeApproved).not.toHaveBeenCalled();
   });
 
-  it("runs an issued credential (Spaces) here, needing no proof", async () => {
+  it("runs a Spaces write through callTool with the person's proof and claims", async () => {
     state.effective = { source: "user", connectionId: "c", credentials: { agentToken: "t" }, isUserOwned: true };
-    const { result } = await runApprovedMcpWrite({ ...write, serverType: "xyne-spaces", proof: undefined });
+    const { result } = await runApprovedMcpWrite({ ...write, serverType: "xyne-spaces", runId: "flow-action:m1" });
     expect(result).toEqual({ content: "spaces done" });
+    expect((callTool.mock.calls[0] as unknown[]).slice(8)).toEqual(["flow-action:m1", { proof: { deviceSignature: "sig" }, claims: write.claims }]);
     expect(executeApproved).not.toHaveBeenCalled();
   });
 

@@ -21,7 +21,7 @@
 import { randomUUID } from "node:crypto";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
-import { classifyToolError, flowActionError } from "../lib/flow-action-error.js";
+import { classifyToolError, flowActionError, spacesUserTokenRefusal } from "../lib/flow-action-error.js";
 import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { verifySpacesSignature } from "../middleware/verify-spaces-signature.js";
@@ -1447,6 +1447,13 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
             ? "The automation's owner hasn't allowed others to approve this connector's actions. Ask them to approve it, or to allow approvals by others."
             : "Approve this action from a browser that can sign it.";
           res.status(403).json({ type: "error", code: proofReason, message } satisfies AppActionResponse);
+          return;
+        }
+        // Nothing ran, and a new click brings a new token: the card stays as it is.
+        const tokenRefused = spacesUserTokenRefusal(err);
+        if (tokenRefused) {
+          log.warn(`[flow-action] write ${tool} refused: ${tokenRefused.reason} approver=${callerUserId}`);
+          res.status(403).json(flowActionError("PERMISSION_DENIED", tokenRefused.message) satisfies AppActionResponse);
           return;
         }
         // Classify from the RAW error: sanitizeApprovalToolError collapses JSON

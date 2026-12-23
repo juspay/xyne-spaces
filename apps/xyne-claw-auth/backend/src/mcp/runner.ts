@@ -18,7 +18,7 @@ import { PER_CALL_AUTH_SERVER_TYPES, spacesCallAuthMeta } from "xyne-claw-shared
 import { getAgentBotAuth, type AgentBotAuth } from "../lib/spaces-bot.js";
 import { EXTRA_CONNECTORS } from "./extra-connectors.js";
 import { mcpExecutor, mcpServiceConfigured } from "./executor.js";
-import { connectionActor, executeSpacesCall } from "../lib/data-plane.js";
+import { connectionActor, executeSpacesCall, type ToolApproval } from "../lib/data-plane.js";
 import { SPACES_USER_TOKEN_REQUIRED } from "../lib/flow-action-error.js";
 import { canonicalJson } from "xyne-claw-shared/mcp/canonical-json";
 import type { DispatchFlags, DispatchRequest } from "xyne-claw-shared/mcp/protocol";
@@ -533,6 +533,8 @@ export async function callTool(
    *  Flow card's `flow-action:<messageId>`: the call runs as that person. Not a run's session id,
    *  so the host token names no run and the relay acts as the token's person. */
   userTokenKey?: string,
+  /** The person's approval of a Spaces write, which the data plane checks; other servers ignore it. */
+  approval?: ToolApproval,
 ): Promise<McpCallResult> {
   const { ref, credentials: resolved } = await resolveSession(userId, serverType, credentials, agentSlug, lane, instance, userTokenKey);
   const forgetIfMissing = (message: string) => {
@@ -555,7 +557,7 @@ export async function callTool(
     throw Object.assign(new Error(SPACES_USER_TOKEN_REQUIRED.message), { reason: SPACES_USER_TOKEN_REQUIRED.reason });
   }
   const dispatch = await buildDispatch(userId, ref, resolved, serverType, { credentials }, tool, params, {});
-  const reply = await executeSpacesCall({ actor: await connectionActor(userId), dispatch, argsJson: canonicalJson(params) });
+  const reply = await executeSpacesCall({ actor: await connectionActor(userId), dispatch, argsJson: canonicalJson(params), approval });
   if (reply.isError) {
     // Callers like /flow-action classify the failure by the upstream HTTP status.
     throw Object.assign(new Error(`${tool} failed`), reply.httpStatus !== undefined ? { httpStatus: reply.httpStatus } : {});

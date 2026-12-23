@@ -11,7 +11,7 @@ const state = vi.hoisted(() => ({
   userToken: undefined as string | undefined,
   tokenLookups: [] as unknown[][],
   // What the data plane is asked to run, and its answer.
-  executed: [] as Array<{ actor: unknown; dispatch: Record<string, unknown>; argsJson: string }>,
+  executed: [] as Array<{ actor: unknown; dispatch: Record<string, unknown>; argsJson: string; approval?: unknown }>,
   reply: { facts: { id: "t1" } } as Record<string, unknown>,
 }));
 
@@ -96,13 +96,15 @@ describe("xyne-spaces per-call auth", () => {
   it("runs a Spaces call at the data plane as the run's user, with the current agent token, and answers its facts", async () => {
     state.userToken = "user-jwt";
     const user = `u-${run}`;
-    expect(await callTool(user, "xyne-spaces", CREDS, "spaces-create-ticket", { q: "a" }, undefined, undefined, undefined, "run-1")).toEqual({
+    const approval = { proof: { deviceSignature: "sig" }, claims: { conversation: "conv-1" } };
+    expect(await callTool(user, "xyne-spaces", CREDS, "spaces-create-ticket", { q: "a" }, undefined, undefined, undefined, "run-1", approval)).toEqual({
       content: "spaces-create-ticket done (id: t1).",
       facts: { id: "t1" },
     });
     state.live = { agentToken: "tok-2", workspaceId: "ws-1" };
     await callTool(user, "xyne-spaces", CREDS, "spaces-create-ticket", { q: "b" }, undefined, undefined, undefined, "run-1");
     expect(state.spawns).toBe(0);
+    expect(state.executed[0]?.approval).toEqual(approval);
     expect(state.executed.map((e) => [e.actor, e.argsJson, e.dispatch["meta"]])).toEqual([
       [{ orgId: "o1", userId: user }, '{"q":"a"}', { xyneSpacesAuth: { agentToken: "tok-1", clawUserToken: "user-jwt" } }],
       [{ orgId: "o1", userId: user }, '{"q":"b"}', { xyneSpacesAuth: { agentToken: "tok-2", clawUserToken: "user-jwt" } }],

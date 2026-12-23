@@ -80,8 +80,9 @@ sequenceDiagram
   participant D as data plane
   participant M as MCP service
   participant S as Spaces API
-  P->>A: Approve, a signed event with the approver's Claw user token
-  A->>D: POST /v1/mcp/execute, proof spacesUser, no stored credential
+  P->>A: Approve, a signed event with the approver's Claw user token and their browser's signature over the call
+  A->>D: POST /v1/mcp/execute, proof spacesUser + deviceSignature, no stored credential
+  Note over D: checks the signature: server, tool, arguments, conversation, agent, subagent, used once
   D->>M: round 1, empty record
   M->>S: GET /internal/claw/user/client-manifest
   M-->>D: needs.seal "bodies 0": POST /internal/claw/user/tickets, its body, digest and manifest
@@ -102,6 +103,13 @@ sequenceDiagram
   `spaces-user-token-required`. There is no fallback to the agent. Paths that have no such token
   fail by design: claw v3 and AI-screen chat approvals, WhatsApp, a card approved by someone other
   than the write's owner, and Spaces connector health checks.
+- The token must be the run's (or the approver's) own user's. Spaces signs it for 6.5 hours, and the data
+  plane checks that it names the person Spaces vouched for at that user's first passkey: 403
+  `spaces-user-token-wrong-person` or `spaces-user-token-invalid` otherwise, for reads in a run too.
+  Only `xyne-spaces` takes one; the other Spaces servers act as the agent's bot.
+- The approver's browser signs the exact call, as for other connectors, and the data plane checks it.
+  The browser signs before it sends, asking for the passkey first when it isn't approved. A call
+  without a signature gets 403 `device-signature-required`. A signature runs one write.
 - The data plane returns `{ isError?, httpStatus?, facts? }` and never the result's text. Facts are
   the keys `id`, `xyneId`, `url`, `kind` and `count`, each a short string (512 at most). The
   card and the run's continuation are built from them. The agent reads details with a tool if it
@@ -169,7 +177,7 @@ loop has no round cap; these rules end it:
 | A second door refusal in a row with nothing else new means Spaces refused the user | 403 `Spaces refused the call as the user` |
 
 One audit row per call, with no content: `rounds`, `tokensOpened`, `requestsSealed` and `fieldsSealed` are added to
-the `tool` and `mcp-execute` rows (`approval: "spaces-user"` for an approved write).
+the `tool` and `mcp-execute` rows (`approval: "device"` for an approved write).
 
 **In the MCP service**, for every request of every round (`xyne-spaces-client.ts`):
 
@@ -275,10 +283,14 @@ token reuses claw-auth's action-signing key.
 Spaces backend; only the benchmark lane's `onyx-bench-search` reaches Vespa itself. Where the mesh limits callers, allow those
 paths, and consider limiting the relay paths to the MCP service's service account.
 
-**Order.** (1) The data plane: additive, and it keeps serving an older claw-auth. (2) The MCP service
-with its env. (3) The Spaces backend, which now encrypts Claw-lane answers even with the transit
-proxy off; it can go any time before claw-auth. (4) claw-auth, last: this is the cutover. Rollback
-is the previous claw-auth image.
+**Keys.** Spaces signs the Claw user token with `CLAW_DELEGATION_PRIVATE_KEY`; the data plane checks it
+with `CLAW_SPACES_PUBLIC_KEYS`, which must list that key's id.
+
+**Order.** The Spaces backend (every process), the data plane and claw-auth go
+out together and roll back together: they agree on the user token's signature and the
+approver's signature. Between the first and the last, Spaces calls as a person fail; none falls back
+to the agent. AI chat and mention runs already going lose their Spaces tools until they end; a new run
+is fine. The MCP service can go before or after. Cards posted earlier still work.
 
 **Later cleanup**, once the cutover is stable: remove the data plane's `open_text` for results
 claw-auth answers itself, the lane header the data plane
@@ -289,6 +301,10 @@ sends to claw-auth, and claw-auth's `CLAW_SPACES_TRANSIT_VERSION`.
 | Message | Where | Meaning |
 |---|---|---|
 | `spaces-user-token-required` / `This Spaces action runs only as the person who approves it…` | data plane / claw-auth | An approved Spaces write without the approver's Claw user token |
+| `spaces-user-token-invalid` (403) | data plane | The Claw user token has expired, or Spaces didn't sign it with a key the data plane lists |
+| `spaces-user-token-wrong-person` (403) | data plane | The token names another person than the user's passkey, or the passkey names none (added while the data plane had no Spaces keys): remove the passkeys and add one again |
+| `spaces-user-token-wrong-server` (403) | data plane | A dispatch sent a person's token to a server that acts as the bot |
+| `device-signature-required` (403) | data plane | An approved write without the approver's device signature |
 | `Spaces refused the call as the user` (403) | data plane | Spaces refused the door twice in a row, fresh each time |
 | `Spaces call has no claw manifest rule` | data plane | A Claw user call with a body whose route has no rule in the `claw` manifest (or no manifest named): never sent |
 | `Spaces tool made no progress` | data plane | A `needs` reply asked for nothing new |
@@ -314,7 +330,7 @@ sends to claw-auth, and claw-auth's `CLAW_SPACES_TRANSIT_VERSION`.
   `apps/xyne-claw-mcp-service` (`mcp-service.test.ts`), claw-auth (`mcp/runner.*.test.ts`,
   `lib/data-plane.test.ts`), and the data plane's `tests/plane.rs`. The data plane tests cover a
   2-round read, a 3-round write sent once, the no-progress failure, an unknown token, two differing
-  user tokens, a leftover token, `spaces` from claw-auth, and an execute with `spacesUser`.
+  user tokens, a leftover token, `spaces` from claw-auth, and an execute with `spacesUser` and its signature.
 - Locally, run the MCP service with `pnpm -C apps/xyne-claw-mcp-service dev`. Point the data plane's
   `CLAW_MCP_URL` at it, and give it `XYNE_CLAW_AUTH_URL`, `SPACES_BACKEND_URL` and
   the data plane's public keys. The data plane's audit lines show the rounds, tokens opened and bodies
