@@ -3,6 +3,8 @@ import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';
 import { addTestChannelParticipantsData } from '@/bypassAcl/testAuthServices';
+import { WebhookEvent } from 'livekit-server-sdk';
+import { handleLivekitWebhookEventInCallWorkspaceData } from '@/bypassAcl/appCoreServices';
 import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { ContractError, controller } from '@/framework/api';
 
@@ -71,4 +73,60 @@ export class TestFixturesController {
       });
     }
   });
+
+  /**
+   * Make a call /api/calls/initiate left PENDING live without a browser in its LiveKit room: the
+   * creator's participant_joined, run through the webhook's own handler in the call's workspace.
+   * Lets a test have a live call (channel message, Join button, history row) without a host
+   * browser. Nobody is really in the room, so LiveKit never sends room_finished; end it with endCall.
+   */
+  activateCall = controller(api.test.activateCall, async (input) => {
+    assertTestEnv();
+    const { callId, userId } = input.body as { callId?: unknown; userId?: unknown };
+    if (typeof callId !== 'string' || !callId || typeof userId !== 'string' || !userId) {
+      throw new ContractError(400, {
+        error: 'Invalid request',
+        message: 'callId (the externalId) and userId (the creator) are required',
+      });
+    }
+    const event = WebhookEvent.fromJson({
+      event: 'participant_joined',
+      room: { name: callId },
+      participant: { identity: userId, kind: 'STANDARD' },
+    });
+    return runWebhookEvent('activate', callId, event);
+  });
+
+  /** End a live call with the room_finished LiveKit sends, for tests that need an ended call. */
+  endCall = controller(api.test.endCall, async (input) => {
+    assertTestEnv();
+    const { callId } = input.body as { callId?: unknown };
+    if (typeof callId !== 'string' || !callId) {
+      throw new ContractError(400, { error: 'Invalid request', message: 'callId (the externalId) is required' });
+    }
+    return runWebhookEvent('end', callId, WebhookEvent.fromJson({ event: 'room_finished', room: { name: callId } }));
+  });
+}
+
+/** Runs a LiveKit event for the call through the webhook handler, in the call's workspace. */
+async function runWebhookEvent(action: 'activate' | 'end', callId: string, event: WebhookEvent) {
+  const workspaceId = await resolveWorkspaceIdFromModel(DatabaseClient.getInstance(), 'call', { externalId: callId }).catch(() => null);
+  if (!workspaceId) {
+    throw new ContractError(404, { error: 'Call not found', message: `No call ${callId}` });
+  }
+  const result = await handleLivekitWebhookEventInCallWorkspaceData(workspaceId, event);
+  if (result.status !== 200) {
+    logger.error(`[TEST_FIXTURE_CALL] ${action} failed for ${callId}:`, result.body);
+    throw new ContractError(500, { error: `Failed to ${action} call`, message: 'Internal server error' });
+  }
+  return { success: true as const, callId };
+}
+
+function assertTestEnv(): void {
+  if (!config.isTestEnv) {
+    throw new ContractError(403, {
+      error: 'Forbidden',
+      message: 'Test fixture endpoints are only available when NODE_ENV=test',
+    });
+  }
 }

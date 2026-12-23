@@ -39,6 +39,21 @@ function callLinks(externalId: string): { url: string; guestUrl: string } {
   };
 }
 
+async function postCallFixture(
+  action: 'activate' | 'end',
+  body: { callId: string; userId?: string }
+): Promise<void> {
+  const response = await testContext.activePage.request.post(
+    `${config.dashboard.baseUrl}/api/test/fixtures/calls/${action}`,
+    { data: body, timeout: 60000 }
+  );
+  assert.equal(
+    response.ok(),
+    true,
+    `Expected the ${action} call fixture to succeed, got ${response.status()}: ${await response.text()}`
+  );
+}
+
 function minutesFromNow(minutes: string): number {
   const value = Number.parseInt(String(minutes), 10);
   assert.ok(!Number.isNaN(value), `Expected a number of minutes, got "${minutes}".`);
@@ -412,5 +427,33 @@ export default class CallsSteps {
         timeout: 60000,
       }
     );
+  }
+
+  // ===========================================
+  // TEST FIXTURES (test env only)
+  // ===========================================
+
+  // POST /api/test/fixtures/calls/activate: makes a call started through the API live with no
+  // browser in its LiveKit room, by sending the creator's participant_joined through the LiveKit
+  // webhook handler. The creator counts as joined.
+  @Step('making call <callAlias> of user <userAlias> live through the test fixture')
+  public async makeCallLive(callAlias: string, userAlias: string): Promise<void> {
+    assertValidCallAlias(callAlias);
+    assertValidUserAlias(userAlias);
+    const creator = getStoredUser(userAlias);
+    assert.ok(creator.id, `Log in "${userAlias}" before making their call live.`);
+    await postCallFixture('activate', {
+      callId: storedCall(userAlias, callAlias).externalId,
+      userId: creator.id,
+    });
+  }
+
+  // POST /api/test/fixtures/calls/end: ends a live call as LiveKit's room_finished does, which
+  // writes the final channel message and the history row.
+  @Step('ending call <callAlias> of user <userAlias> through the test fixture')
+  public async endCallThroughFixture(callAlias: string, userAlias: string): Promise<void> {
+    assertValidCallAlias(callAlias);
+    assertValidUserAlias(userAlias);
+    await postCallFixture('end', { callId: storedCall(userAlias, callAlias).externalId });
   }
 }

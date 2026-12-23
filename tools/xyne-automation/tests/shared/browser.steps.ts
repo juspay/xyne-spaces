@@ -1781,6 +1781,59 @@ export default class BrowserSteps {
     };
   }
 
+  // Same request with two or more people: the backend makes a GROUP_DM for more than two
+  // participants. The members must be logged in first so their ids are stored.
+  @Step('creating group dm <dmAlias> via API for user <userAlias> with users <memberAliases>')
+  public async createGroupDmViaApi(
+    dmAlias: string,
+    userAlias: string,
+    memberAliases: string
+  ): Promise<void> {
+    assertValidDmAlias(dmAlias);
+    assertValidUserAlias(userAlias);
+    const user = getStoredUser(userAlias);
+    const members = memberAliases
+      .split(',')
+      .map((alias) => alias.trim())
+      .filter(Boolean)
+      .map((alias) => {
+        assertValidUserAlias(alias);
+        const member = getStoredUser(alias);
+        assert.ok(member.id, `Log in "${alias}" before adding them to a group DM.`);
+        return member;
+      });
+    assert.ok(
+      members.length >= 2,
+      `A group DM needs at least two other people, got ${memberAliases}.`
+    );
+    const response = await testContext.activePage.request.post(
+      `${config.dashboard.baseUrl}/api/users/me/dms`,
+      {
+        data: {
+          participantIds: members.map((member) => member.id),
+          message: `group-dm-seed-${buildRandomSuffix()}`,
+        },
+        timeout: 60000,
+      }
+    );
+    assert.equal(
+      response.ok(),
+      true,
+      `Expected group DM creation to succeed, got ${response.status()}.`
+    );
+    const body = (await response.json()) as { id?: string };
+    assert.ok(
+      body.id,
+      `Expected group DM creation response to contain id, got ${JSON.stringify(body)}.`
+    );
+    user.dms[dmAlias] = {
+      id: body.id,
+      name: members.map((member) => member.name).join(', '),
+      url: `${config.dashboard.baseUrl}/${user.workspaceId}/chat/dir/${body.id}`,
+      messages: {},
+    };
+  }
+
   @Step(
     'uploading fixture file <fileName> as attachment <attachmentAlias> for stored user <userAlias> channel <channelAlias>'
   )

@@ -1576,6 +1576,8 @@ export const routes = implement(api, {
     login: testAuthController.testLogin,
     logout: testAuthController.testLogout,
     channelParticipants: testFixturesController.addChannelParticipants,
+    activateCall: testFixturesController.activateCall,
+    endCall: testFixturesController.endCall,
   }),
   sdk: group({ enabled: () => config.sdk.enabled }, {
     authSso: {

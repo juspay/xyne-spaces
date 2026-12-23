@@ -29,9 +29,8 @@
 * Logging in user "user-64" on temp browser "member-browser-1"
 * Logging in user "user-65" on temp browser "member-browser-2"
 * Ensuring user "user-63" is logged in
-* Opening group DM with users "user-64" and "user-65"
-* typing "Hello team" in "[data-testid='message-input']"
-* clicking on "[data-testid='send-message-button']"
+* creating group dm "dm-call-25" via API for user "user-63" with users "user-64,user-65"
+* opening stored path "user-63.dms.dm-call-25.url"
 * Starting call in current DM
 * switching to temp browser "member-browser-1"
 * waiting up to "60" seconds for "[data-testid='incoming-call-modal']" to appear
@@ -81,9 +80,8 @@
 * Logging in user "user-157" on temp browser "member-browser-3"
 * Logging in user "user-158" on temp browser "member-browser-4"
 * Ensuring user "user-156" is logged in
-* Opening group DM with users "user-157" and "user-158"
-* typing "Hello team" in "[data-testid='message-input']"
-* clicking on "[data-testid='send-message-button']"
+* creating group dm "dm-call-26" via API for user "user-156" with users "user-157,user-158"
+* opening stored path "user-156.dms.dm-call-26.url"
 * Starting call in current DM
 * switching to temp browser "member-browser-3"
 * Accepting incoming call
@@ -98,9 +96,8 @@
 * Logging in user "user-160" on temp browser "member-browser-5"
 * Logging in user "user-161" on temp browser "member-browser-6"
 * Ensuring user "user-159" is logged in
-* Opening group DM with users "user-160" and "user-161"
-* typing "Hello team" in "[data-testid='message-input']"
-* clicking on "[data-testid='send-message-button']"
+* creating group dm "dm-call-29c" via API for user "user-159" with users "user-160,user-161"
+* opening stored path "user-159.dms.dm-call-29c.url"
 * Starting call in current DM
 * switching to temp browser "member-browser-5"
 * Declining incoming call
