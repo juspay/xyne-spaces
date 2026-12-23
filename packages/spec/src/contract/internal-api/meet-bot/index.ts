@@ -57,4 +57,15 @@ export const meetBot = route('/meet-bot', {
       sealedKey: z.object({ ephemeralPublicKey: z.string(), nonce: z.string(), ciphertext: z.string() }).optional(),
     }),
   },
+  /**
+   * Instead of `livekit`, before the bot joins: the call's ticket for the gateway's Meet relay, which
+   * hears the meeting in the bot's place. Only the gateway can open it.
+   */
+  relay: {
+    method: 'POST',
+    path: '/sessions/:sessionId/relay',
+    params: sessionParams,
+    body: z.object({}),
+    response: z.object({ success: z.literal(true), ticket: z.string() }),
+  },
 });

@@ -194,6 +194,10 @@ const provider: EncryptionProvider = {
     return unsupported('openTranscriptionSession');
   },
 
+  async openMeetTicket(_input: OpenTranscriptionSessionInput): Promise<{ ticket: string }> {
+    return unsupported('openMeetTicket');
+  },
+
   async sealRecordingStorageKey(_input: SealRecordingStorageKeyInput): Promise<RecordingStorageKey> {
     return unsupported('sealRecordingStorageKey');
   },

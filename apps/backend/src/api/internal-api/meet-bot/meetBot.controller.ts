@@ -27,6 +27,16 @@ async function meetBotSession(input: CheckInput<typeof internalApi.meetBot.statu
 
 const options = { checks: { meetBotSession } };
 
+/** The service's refusals as the route's answers. */
+async function answered<T>(work: Promise<T>): Promise<T> {
+  try {
+    return await work;
+  } catch (error) {
+    if (error instanceof MeetBotError) throw new ContractError(error.status, { error: error.code });
+    throw error;
+  }
+}
+
 /** POST /internal/meet-bot/sessions/:sessionId/status: the bot's progress in the meeting. */
 export const meetBotStatus = controller(internalApi.meetBot.status, options, async ({ body, access }) => {
   await meetBotService.reportStatus(access.meetBotSession, {
@@ -39,14 +49,17 @@ export const meetBotStatus = controller(internalApi.meetBot.status, options, asy
 
 /** POST /internal/meet-bot/sessions/:sessionId/livekit: LiveKit credentials for the bot (or one speaker). */
 export const meetBotLivekit = controller(internalApi.meetBot.livekit, options, async ({ body, access }) => {
-  try {
-    const credentials = await meetBotService.livekitCredentials(access.meetBotSession, body.speaker, {
+  const credentials = await answered(
+    meetBotService.livekitCredentials(access.meetBotSession, body.speaker, {
       publicKey: body.publicKey,
       ...(body.transitKeyVersion !== undefined && { transitKeyVersion: body.transitKeyVersion }),
-    });
-    return { success: true as const, ...credentials };
-  } catch (error) {
-    if (error instanceof MeetBotError) throw new ContractError(error.status, { error: error.code });
-    throw error;
-  }
+    }),
+  );
+  return { success: true as const, ...credentials };
 });
+
+/** POST /internal/meet-bot/sessions/:sessionId/relay: the call's ticket for the gateway's Meet relay. */
+export const meetBotRelay = controller(internalApi.meetBot.relay, options, async ({ access }) => ({
+  success: true as const,
+  ticket: await answered(meetBotService.relayTicket(access.meetBotSession)),
+}));
