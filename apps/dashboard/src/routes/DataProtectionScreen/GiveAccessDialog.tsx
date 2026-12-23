@@ -16,8 +16,10 @@ import { useAuth } from '../../hooks/useAuth';
 import { useActiveUsers } from '../../hooks/useUsers';
 import {
   DLP_GRANT_PII_TYPES,
+  approveDlpAccessRequest,
   createDlpGrant,
   dlpErrorCode,
+  type DlpAccessRequest,
   type DlpGrantPiiType,
   type DlpGrantScopeType,
 } from '../../services/dlpService';
@@ -83,7 +85,23 @@ export interface GiveAccessDialogProps {
   onOpenChange: (open: boolean) => void;
   names: DlpNames;
   onCreated: () => void;
+  /**
+   * Approving an access request: the dialog starts from what was asked for (the requester, fixed;
+   * the PII type and the place, which the admin may widen) and confirming approves the request
+   * instead of creating a grant on its own. Mount the dialog fresh for each request (`key`).
+   */
+  request?: DlpAccessRequest;
 }
+
+const isPiiType = (value: string): value is DlpGrantPiiType =>
+  (DLP_GRANT_PII_TYPES as readonly string[]).includes(value);
+
+const SAVE_ERRORS: Record<string, string> = {
+  GRANT_EXISTS: 'This access already exists',
+  ALREADY_DECIDED: 'Someone already decided this request',
+  OWN_REQUEST: 'You cannot approve your own request',
+  SUBJECT_NOT_ELIGIBLE: 'This person can no longer be given access',
+};
 
 /** Gives a person or a user group the right to see hidden values in one place. */
 export function GiveAccessDialog({
@@ -91,15 +109,26 @@ export function GiveAccessDialog({
   onOpenChange,
   names,
   onCreated,
+  request,
 }: GiveAccessDialogProps): ReactElement {
   const { user } = useAuth();
   const activeUsers = useActiveUsers();
   const [subjectType, setSubjectType] = useState<SubjectType>('USER');
-  const [subjectId, setSubjectId] = useState('');
-  const [scopeType, setScopeType] = useState<AdminScope>('CHANNEL');
-  const [scopeId, setScopeId] = useState('');
-  const [piiType, setPiiType] = useState<DlpGrantPiiType>('ALL');
+  const [subjectId, setSubjectId] = useState(request?.requesterId ?? '');
+  const [scopeType, setScopeType] = useState<DlpGrantScopeType>(request?.contextType ?? 'CHANNEL');
+  // A thread is never picked from a list: it is the request's own thread.
+  const [scopeId, setScopeId] = useState(
+    request && request.contextType !== 'CONVERSATION' && request.contextType !== 'WORKSPACE'
+      ? request.contextId
+      : '',
+  );
+  const [piiType, setPiiType] = useState<DlpGrantPiiType>(
+    request && isPiiType(request.piiType) ? request.piiType : 'ALL',
+  );
   const [saving, setSaving] = useState(false);
+  // "This thread only" is offered only when the request came from a thread.
+  const scopes: DlpGrantScopeType[] =
+    request?.contextType === 'CONVERSATION' ? ['CONVERSATION', ...ADMIN_SCOPES] : ADMIN_SCOPES;
 
   const userOptions = useMemo<NamedOption[]>(
     () => activeUsers.flatMap(u => (u.name ? [{ id: u.id, name: u.name }] : [])),
@@ -110,71 +139,101 @@ export function GiveAccessDialog({
     BOARD: names.boards,
     CHANNEL: names.channels,
   };
-  const targetId = scopeType === 'WORKSPACE' ? (user?.workspaceId ?? '') : scopeId;
+  const targetId =
+    scopeType === 'WORKSPACE'
+      ? (user?.workspaceId ?? '')
+      : scopeType === 'CONVERSATION'
+        ? (request?.contextId ?? '')
+        : scopeId;
   const canSave = subjectId !== '' && targetId !== '';
 
   const save = async (): Promise<void> => {
     setSaving(true);
     try {
-      await createDlpGrant({
-        subjectType,
-        ...(subjectType === 'USER' ? { userId: subjectId } : { userGroupId: subjectId }),
-        scopeType,
-        scopeId: targetId,
-        piiType,
-      });
-      toast.success('Access given');
-      setSubjectId('');
-      setScopeId('');
+      if (request) {
+        await approveDlpAccessRequest(request.id, { scopeType, scopeId: targetId, piiType });
+        toast.success('Request approved');
+      } else {
+        await createDlpGrant({
+          subjectType,
+          ...(subjectType === 'USER' ? { userId: subjectId } : { userGroupId: subjectId }),
+          scopeType,
+          scopeId: targetId,
+          piiType,
+        });
+        toast.success('Access given');
+        setSubjectId('');
+        setScopeId('');
+      }
       onCreated();
       onOpenChange(false);
     } catch (error) {
       toast.error(
-        dlpErrorCode(error) === 'GRANT_EXISTS'
-          ? 'This access already exists'
-          : 'The access could not be given. Check the choices and try again.',
+        SAVE_ERRORS[dlpErrorCode(error) ?? ''] ??
+          (request
+            ? 'The request could not be approved. The person may no longer be able to open that place. The request is still waiting.'
+            : 'The access could not be given. Check the choices and try again.'),
       );
+      // A request someone else decided is no longer what this dialog shows.
+      if (request && dlpErrorCode(error) === 'ALREADY_DECIDED') {
+        onCreated();
+        onOpenChange(false);
+      }
     } finally {
       setSaving(false);
     }
   };
+  const heading = request ? 'Approve access request' : 'Give access to hidden values';
 
   return (
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title='Give access to hidden values'
+      title={heading}
       description='The person or group will be able to see hidden values in the place you pick. They still need to be able to open that place. Every value they see is recorded in the reveal log.'
       className='w-full max-w-md'
     >
       {/* The Dialog's own title and description are for screen readers only: show them here. */}
       <div className='flex flex-col gap-4 p-6'>
         <div className='flex flex-col gap-1.5'>
-          <h2 className='text-base font-semibold text-foreground'>Give access to hidden values</h2>
+          <h2 className='text-base font-semibold text-foreground'>{heading}</h2>
           <p className='text-sm text-muted-foreground'>
-            The person or group will be able to see hidden values in the place you pick. They still
-            need to be able to open that place. Every value they see is recorded in the reveal log.
+            {request
+              ? 'The place and type below are what was asked for. You can widen either before you approve.'
+              : 'The person or group will be able to see hidden values in the place you pick.'}{' '}
+            They still need to be able to open that place. Every value they see is recorded in the
+            reveal log.
           </p>
         </div>
-        <div className='flex flex-col gap-1.5'>
-          <span className='text-sm font-medium text-foreground'>Give access to</span>
-          <Select
-            value={subjectType}
-            onValueChange={(value): void => {
-              setSubjectType(value as SubjectType);
-              setSubjectId('');
-            }}
-          >
-            <SelectTrigger className='w-full' aria-label='Person or user group'>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value='USER'>A person</SelectItem>
-              <SelectItem value='GROUP'>A user group</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        {subjectType === 'USER' ? (
+        {request && (
+          <div className='flex flex-col gap-1 rounded-md border border-border bg-muted/40 p-3'>
+            <span className='text-sm font-medium text-foreground'>
+              {names.userName(request.requesterId)}
+            </span>
+            <span className='text-sm text-muted-foreground'>Reason: {request.reason}</span>
+          </div>
+        )}
+        {!request && (
+          <div className='flex flex-col gap-1.5'>
+            <span className='text-sm font-medium text-foreground'>Give access to</span>
+            <Select
+              value={subjectType}
+              onValueChange={(value): void => {
+                setSubjectType(value as SubjectType);
+                setSubjectId('');
+              }}
+            >
+              <SelectTrigger className='w-full' aria-label='Person or user group'>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value='USER'>A person</SelectItem>
+                <SelectItem value='GROUP'>A user group</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+        {request ? null : subjectType === 'USER' ? (
           <Picker
             key='user'
             label='Person'
@@ -199,7 +258,7 @@ export function GiveAccessDialog({
           <Select
             value={scopeType}
             onValueChange={(value): void => {
-              setScopeType(value as AdminScope);
+              setScopeType(value as DlpGrantScopeType);
               setScopeId('');
             }}
           >
@@ -207,15 +266,15 @@ export function GiveAccessDialog({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {ADMIN_SCOPES.map(scope => (
+              {scopes.map(scope => (
                 <SelectItem key={scope} value={scope}>
-                  {SCOPE_LABELS[scope]}
+                  {scope === 'CONVERSATION' ? 'This thread only' : SCOPE_LABELS[scope]}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
         </div>
-        {scopeType !== 'WORKSPACE' && (
+        {scopeType !== 'WORKSPACE' && scopeType !== 'CONVERSATION' && (
           <Picker
             key={scopeType}
             label={SCOPE_LABELS[scopeType]}
@@ -250,7 +309,7 @@ export function GiveAccessDialog({
             Cancel
           </Button>
           <Button size='sm' disabled={!canSave} loading={saving} onClick={(): void => void save()}>
-            Give access
+            {request ? 'Approve' : 'Give access'}
           </Button>
         </div>
       </div>

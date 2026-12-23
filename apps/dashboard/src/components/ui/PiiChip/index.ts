@@ -15,3 +15,11 @@ export {
 export { PiiTextEditor } from './PiiTextEditor';
 export type { PiiTextEditorProps } from './PiiTextEditor';
 export { editablePieces } from './piiEditableText';
+export { RequestAccessHost, RequestAccessPopover } from './RequestAccessPopover';
+export {
+  offersRequestAccess,
+  openRequestAccess,
+  requestAccessSubject,
+  requestOutcomeView,
+  requestReasonProblem,
+} from './requestAccess';

@@ -2,10 +2,12 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import type { KeyboardEvent, MouseEvent, ReactElement, ReactNode } from 'react';
 import { Eye, EyeOff, Loader2, Lock } from 'lucide-react';
 import { parseDlpToken } from '@xyne/shared';
-import { revealDlpToken } from '../../../services/dlpService';
+import { revealDlpToken, type DlpAccessRequestOutcome } from '../../../services/dlpService';
 import { cn } from '../../../utils/classNames';
 import { Tooltip } from '../Tooltip';
 import { cardLabel, piiTypeLabel } from './piiText';
+import { RequestAccessPopover } from './RequestAccessPopover';
+import { offersRequestAccess, requestOutcomeView } from './requestAccess';
 
 /** A revealed value is shown for this long, then hidden again. */
 const REVEAL_VISIBLE_MS = 60_000;
@@ -92,6 +94,11 @@ export function PiiChip({ token, revealable, className }: PiiChipProps): ReactEl
   // A different token in the same place must never show the previous token's value.
   useEffect(() => hide, [token, hide]);
 
+  // What asking for access came to. Kept here only: after a reload the chip starts over, and
+  // asking again answers "already requested".
+  const [requested, setRequested] = useState<DlpAccessRequestOutcome | null>(null);
+  useEffect(() => setRequested(null), [token]);
+
   const toggle = useCallback(async (): Promise<void> => {
     if (state.status === 'loading') {
       return;
@@ -144,7 +151,7 @@ export function PiiChip({ token, revealable, className }: PiiChipProps): ReactEl
   const message = state.status in MESSAGES ? MESSAGES[state.status as keyof typeof MESSAGES] : null;
   const hint = revealed ? `Hide ${label}` : (message ?? `Show ${label}`);
 
-  return (
+  const chip = (
     <Tooltip content={hint} delayDuration={200}>
       <span
         role='button'
@@ -177,6 +184,30 @@ export function PiiChip({ token, revealable, className }: PiiChipProps): ReactEl
         )}
       </span>
     </Tooltip>
+  );
+
+  if (state.status !== 'denied') {
+    return chip;
+  }
+  // Refused: the chip, then what the user can do about it or what they already did. The request
+  // control sits beside the chip, not inside it, so each is its own button.
+  return (
+    <span className='inline-flex max-w-full flex-wrap items-baseline gap-x-1'>
+      {chip}
+      {requested && (
+        <span className='text-[0.92em] text-muted-foreground' role='status'>
+          · {requestOutcomeView(requested).text}
+        </span>
+      )}
+      {offersRequestAccess(canReveal, state.status, requested) && (
+        <>
+          <span className='text-[0.92em] text-muted-foreground' aria-hidden>
+            ·
+          </span>
+          <RequestAccessPopover token={token} onDone={setRequested} />
+        </>
+      )}
+    </span>
   );
 }
 

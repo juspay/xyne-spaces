@@ -7,7 +7,13 @@
 import { toast } from 'sonner';
 import { revealDlpToken } from '../../../services/dlpService';
 import { parseDlpToken } from '@xyne/shared';
-import { PII_DENIED_MESSAGE, cardLabel, liftTextPiiTokens, piiTypeLabel } from '../../ui/PiiChip';
+import {
+  PII_DENIED_MESSAGE,
+  cardLabel,
+  liftTextPiiTokens,
+  openRequestAccess,
+  piiTypeLabel,
+} from '../../ui/PiiChip';
 
 const REVEAL_VISIBLE_MS = 60_000;
 
@@ -109,7 +115,11 @@ export function attachEmailPiiReveal(doc: Document): () => void {
         setTimeout(() => hide(span), REVEAL_VISIBLE_MS),
       );
     } else if (result.status === 'denied') {
-      toast.error(PII_DENIED_MESSAGE);
+      // No popover can be anchored inside the iframe: the request form opens in the app's own
+      // dialog (RequestAccessHost), from the toast.
+      toast.error(PII_DENIED_MESSAGE, {
+        action: { label: 'Request access', onClick: (): void => void openRequestAccess(token) },
+      });
     } else if (result.status === 'rate_limited') {
       toast.error('Too many values shown in a short time. Try again in a minute.');
     } else {
