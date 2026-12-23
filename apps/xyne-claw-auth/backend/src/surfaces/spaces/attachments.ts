@@ -4,6 +4,7 @@
  * bundle / PDF gallery), and resolve bare @Name mentions before posting.
  * Extracted from routes/webhook.ts (2026-07-22 refactor session 1.4).
  */
+import type { RunAttachment } from "../../lib/delivered-files.js";
 import JSZip from "jszip";
 import { createLogger } from "../../logger.js";
 import { renderAttachmentsToPdf } from "../../lib/result-pdf.js";
@@ -38,11 +39,8 @@ export const MAX_MESSAGE_CHARS = 9500;
  */
 export const MAX_ATTACHMENTS_PER_MESSAGE = 10;
 
-export interface OutgoingAttachment {
-  data: string;       // base64
-  mimeType: string;
-  fileName: string;
-}
+/** A file on its way out: base64, or named when the data plane holds it (lib/delivered-files.ts). */
+export type OutgoingAttachment = RunAttachment;
 
 export function isImageAttachment(a: OutgoingAttachment): boolean {
   return a.mimeType.toLowerCase().startsWith("image/");
@@ -161,10 +159,13 @@ export async function prepareAgentResultForPosting(
   //        fixing.
   //    Worst case this yields 2 bundle files (gallery + zip), both under cap.
   //    Length-HTML (if any) is kept separate and re-prepended after this step.
-  if (attachments.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+  if (attachments.length > MAX_ATTACHMENTS_PER_MESSAGE - (lengthAttachment ? 1 : 0)) {
     const originalCount = attachments.length;
-    const screenshots = attachments.filter(isImageAttachment);
-    const others = attachments.filter((a) => !isImageAttachment(a));
+    // A file the data plane holds goes as it is, beside the bundles and the full answer.
+    const large = attachments.filter((a) => a.file);
+    const sent = large.slice(0, MAX_ATTACHMENTS_PER_MESSAGE - 3);
+    const screenshots = attachments.filter((a) => !a.file && isImageAttachment(a));
+    const others = attachments.filter((a) => !a.file && !isImageAttachment(a));
     const bundled: OutgoingAttachment[] = [];
 
     if (screenshots.length > 0) {
@@ -192,8 +193,10 @@ export async function prepareAgentResultForPosting(
       });
     }
 
-    attachments = bundled;
+    attachments = [...bundled, ...sent];
     const parts: string[] = [];
+    if (sent.length > 0) parts.push(`${sent.length} large file(s) attached`);
+    if (large.length > sent.length) parts.push(`not attached: ${large.slice(sent.length).map((a) => a.fileName).join(", ")}`);
     if (screenshots.length > 0) parts.push(`${screenshots.length} screenshot(s) bundled as a PDF`);
     if (others.length > 0) parts.push(`${others.length} file(s) zipped`);
     text +=

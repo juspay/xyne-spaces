@@ -8,7 +8,7 @@ import { formatSandboxUnavailable, isSandboxUnavailableDeferEnabled } from "./un
 import { createLogger } from "../../logger.js";
 import { createReadStream } from "node:fs";
 import { resolve, join, sep } from "node:path";
-import { hasRange, sliceLines } from "./read-range.js";
+import { hasRange, positiveInt, sliceLines } from "./read-range.js";
 import { cleanRepoAddress, normalizeRepoUrl } from "./repo-url.js";
 // asks for a sandbox's signed repo list
 import { CUSTOM_PROFILE_ANSWER, fetchOnlyNote, requestGitScope, whyNoPush, type PushAnswer, type RunPush } from "./git-scope-signer.js";
@@ -26,6 +26,7 @@ import {
   sharedSandboxResultMessage,
 } from "./shared-sandbox.js";
 import { serviceFetch } from "../../mcp/outbound.js";
+import { refIdOf } from "../../text-refs.js";
 
 const sandboxLog = createLogger("sandbox-tools");
 
@@ -1178,6 +1179,61 @@ export const sandboxCreate: ToolDefinition = {
   },
 };
 
+/** For a sealed call that isn't a command: a file, a job's start or its state. */
+const SEALED_CALL_TIMEOUT_MS = 60_000;
+const DELIVER_TIMEOUT_MS = 120_000;
+
+/** The longest a sealed call runs (the data plane's MAX_COMMAND_SECONDS). */
+const MAX_SEALED_CALL_MS = 290_000;
+
+const commandTimedOut = (timeoutMs: number, longest = false): string =>
+  `Error: Command exceeded the ${timeoutMs}ms sandbox-run timeout and was abandoned (the VM is still alive; the command may still be running). Do NOT just retry the same command with sandbox-run — it will time out again. Re-run it with sandbox-run-detached and poll with sandbox-poll-job${longest ? " (no timeoutMs is longer than this)" : ", or pass a larger timeoutMs if you are sure it finishes sooner"}. DO NOT attempt to destroy the session.`;
+
+const sealedText = (value: unknown): boolean => typeof value === "string" && refIdOf(value.trim()) !== undefined;
+
+/**
+ * Make a call the runtime can't read: `args` holds the model's text as reference markers. The tool
+ * runs in the sandbox, whose workspace server replaces the secrets in its result, and the data
+ * plane applies the rules on commands and paths.
+ */
+async function callSealed(
+  session: Session,
+  context: ToolExecutionContext,
+  tool: string,
+  args: Record<string, unknown>,
+  wantedMs = SEALED_CALL_TIMEOUT_MS,
+): Promise<{ text: string; ok: boolean }> {
+  if (!context.sealedSandboxCall) return { text: "Error: this run can't make sealed sandbox calls.", ok: false };
+  const timeoutMs = Math.min(wantedMs, MAX_SEALED_CALL_MS);
+  const done = await context.sealedSandboxCall({
+    target: { sandboxId: session.id, namespace: session.namespace, readOnly: READONLY_SESSIONS.has(session.id), shared: SHARED_SESSIONS.has(session.id) },
+    tool,
+    args,
+    timeoutMs,
+    send: (call) => session.commands.runSealed(call, timeoutMs),
+    sendFile: (call, ms) => session.commands.streamSealed(call, ms),
+  });
+  if ("timedOut" in done) return { text: tool === "run" ? commandTimedOut(timeoutMs, timeoutMs === MAX_SEALED_CALL_MS) : "Error: the sandbox did not answer in time.", ok: false };
+  if ("refused" in done) return { text: done.refused, ok: false };
+  if (done.image) context.sealedFiles?.images.push(done.image);
+  if (done.attachment) context.sealedFiles?.attachments.push(done.attachment);
+  return { text: done.text, ok: !done.failed };
+}
+
+/** Run `cmd` in `session`, sealed when it is the model's; what the model is told. */
+async function runCommand(session: Session, cmd: string, timeoutMs: number, context: ToolExecutionContext, notes: { push?: string; note?: string } = {}): Promise<string> {
+  if (!sealedText(cmd)) {
+    const { stdout, stderr, exitCode } = await session.commands.run(cmd, timeoutMs);
+    return redactAndStringify({ stdout, stderr, exitCode, ...notes });
+  }
+  const ran = await callSealed(session, context, "run", { command: cmd.trim() }, timeoutMs).catch((err: unknown) => {
+    // The router didn't answer in time either: told here, with the limit a sealed call has.
+    if (!/aborted due to timeout|operation was aborted/i.test(err instanceof Error ? err.message : String(err))) throw err;
+    return { ok: false, text: commandTimedOut(Math.min(timeoutMs, MAX_SEALED_CALL_MS), timeoutMs >= MAX_SEALED_CALL_MS) };
+  });
+  return ran.ok ? [ran.text, ...Object.values(notes).map((note) => `Note: ${note}`)].join("\n\n") : ran.text;
+}
+
 /**
  * Run a command in a sandbox. Auto-detects session or runs one-shot.
  */
@@ -1256,8 +1312,7 @@ export const sandboxRun: ToolDefinition = {
         }
       }
       try {
-        const result = await session.commands.run(cmd, timeoutMs);
-        return redactAndStringify({ stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode });
+        return await runCommand(session, cmd, timeoutMs, context);
       } catch (err) {
         if (isStaleSessionError(err)) {
           evictSession(session);
@@ -1265,7 +1320,7 @@ export const sandboxRun: ToolDefinition = {
         } else {
           const msg = err instanceof Error ? err.message : String(err);
           if (/aborted due to timeout|operation was aborted/i.test(msg)) {
-            return `Error: Command exceeded the ${timeoutMs}ms sandbox-run timeout and was abandoned (the VM is still alive; the command may still be running). Do NOT just retry the same command with sandbox-run — it will time out again. Re-run it with sandbox-run-detached and poll with sandbox-poll-job, or pass a larger timeoutMs if you are sure it finishes sooner. DO NOT attempt to destroy the session.`;
+            return commandTimedOut(timeoutMs);
           }
           return `Error: ${redactSecrets(msg)}`;
         }
@@ -1291,8 +1346,7 @@ export const sandboxRun: ToolDefinition = {
           }
         }
         try {
-          const result = await session.commands.run(cmd, timeoutMs);
-          return redactAndStringify({ stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode, ...(await otherSandboxNote(session, context)) });
+          return await runCommand(session, cmd, timeoutMs, context, await otherSandboxNote(session, context));
         } catch (err) {
           if (isStaleSessionError(err)) {
             evictSession(session, slot);
@@ -1300,7 +1354,7 @@ export const sandboxRun: ToolDefinition = {
           } else {
             const msg = err instanceof Error ? err.message : String(err);
             if (/aborted due to timeout|operation was aborted/i.test(msg)) {
-              return `Error: Command exceeded the ${timeoutMs}ms sandbox-run timeout and was abandoned (the VM is still alive; the command may still be running). Do NOT just retry the same command with sandbox-run — it will time out again. Re-run it with sandbox-run-detached and poll with sandbox-poll-job, or pass a larger timeoutMs if you are sure it finishes sooner. DO NOT attempt to destroy the session.`;
+              return commandTimedOut(timeoutMs);
             }
             return `Error: ${redactSecrets(msg)}`;
           }
@@ -1327,22 +1381,16 @@ export const sandboxRun: ToolDefinition = {
       const oneShotTemplate = pinnedTemplate ? rotateTemplate(pinnedTemplate) : pinnedTemplate;
       const client = makeClient(context, oneShotTemplate);
       const signed = byRepo ? gitScopeOptions(context, byRepo.key, byRepo.config) : undefined;
-      const result = await client.exec(cmd, {
+      const oneShot = {
         timeoutMs,
         // the one-shot sandbox gets its profile's signed list too
         ...(signed ? { gitScope: signed.gitScope } : {}),
-      });
-      return redactAndStringify({
-        stdout: result.stdout,
-        stderr: result.stderr,
-        exitCode: result.exitCode,
-        ...(await pushNote(signed?.scope, context)),
-        ...(replacedDeadSession
-          ? {
-              note: `Previous sandbox session ${replacedDeadSession} was dead (pod replaced); this command ran on a fresh one-shot VM from the pinned template. Repo state is the template baseline — if you need a specific branch or the services running, call sandbox-repo-setup once and reuse the session it returns.`,
-            }
-          : {}),
-      });
+      };
+      const note = replacedDeadSession
+        ? `Previous sandbox session ${replacedDeadSession} was dead (pod replaced); this command ran on a fresh one-shot VM from the pinned template. Repo state is the template baseline — if you need a specific branch or the services running, call sandbox-repo-setup once and reuse the session it returns.`
+        : undefined;
+      return await client.withSession(oneShot, async (session) =>
+        runCommand(session, cmd, timeoutMs, context, { ...(await pushNote(signed?.scope, context)), ...(note ? { note } : {}) }));
     } catch (err) {
       if (replacedDeadSession) {
         return `Error: Sandbox session ${replacedDeadSession} was dead (pod replaced) and the fallback one-shot VM also failed: ${sandboxErr(err)}`;
@@ -1409,6 +1457,7 @@ export const sandboxRunDetached: ToolDefinition = {
       }
     }
     try {
+      if (sealedText(cmd)) return (await callSealed(session, context, "start", { command: cmd.trim() })).text;
       const jobId = await session.commands.runDetached(cmd);
       return JSON.stringify({ jobId });
     } catch (err) {
@@ -1458,6 +1507,7 @@ export const sandboxPollJob: ToolDefinition = {
     if (roPoll) return roPoll;
 
     try {
+      if (context.sealedSandboxCall) return (await callSealed(session, context, "job", { jobId })).text;
       const status = await session.commands.pollJob(jobId);
       // status shape varies by job state; redact across whatever string fields
       // it carries (stdout/stderr typically).
@@ -1520,6 +1570,7 @@ export const sandboxWriteFile: ToolDefinition = {
     if (roWrite) return roWrite;
 
     try {
+      if ([path, content].some(sealedText)) return (await callSealed(session, context, "write", { path, content, encoding })).text;
       const buf = encoding === "base64" ? Buffer.from(content, "base64") : Buffer.from(content, "utf8");
       await session.files.write(path, buf);
       return JSON.stringify({ path, written: true });
@@ -1593,6 +1644,7 @@ export const sandboxEditFile: ToolDefinition = {
     if (oldString === newString) return "Error: oldString and newString are identical.";
 
     try {
+      if ([path, oldString, newString].some(sealedText)) return (await callSealed(session, context, "edit", { path, oldString, newString, replaceAll })).text;
       const current = (await session.files.read(path)).toString("utf8");
       const count = current.split(oldString).length - 1;
       if (count === 0) {
@@ -1601,7 +1653,7 @@ export const sandboxEditFile: ToolDefinition = {
       if (count > 1 && !replaceAll) {
         return `Error: oldString matches ${count} times in ${path}. Add surrounding context to make it unique, or pass replaceAll: true.`;
       }
-      const next = replaceAll ? current.split(oldString).join(newString) : current.replace(oldString, newString);
+      const next = replaceAll ? current.split(oldString).join(newString) : current.replace(oldString, () => newString);
       await session.files.write(path, Buffer.from(next, "utf8"));
       return JSON.stringify({ path, replaced: replaceAll ? count : 1 });
     } catch (err) {
@@ -1900,6 +1952,10 @@ export const sandboxReadFile: ToolDefinition = {
     if (problem) return problem;
 
     try {
+      if (sealedText(path)) {
+        const [offset, limit] = [positiveInt(params["offset"]), positiveInt(params["limit"])];
+        return (await callSealed(session, context, "read", { path, ...(offset ? { offset } : {}), ...(limit ? { limit } : {}) })).text;
+      }
       const buf = await session.files.read(await readablePath(session, path));
       const isText = !buf.slice(0, 512).some((b) => b === 0);
       if (isText) {
@@ -1982,6 +2038,31 @@ export const sandboxDeliverFiles: ToolDefinition = {
     if (!session) return `Error: Session ${sessionId} not found.`;
     const problem = await sessionProblem(session, sessionId, context);
     if (problem) return problem;
+
+    if (paths.some(sealedText)) {
+      const names: string[] = [];
+      const failed: string[] = [];
+      for (const path of paths) {
+        if (!sealedText(path)) {
+          failed.push("An empty path names no file.");
+          continue;
+        }
+        try {
+          const sent = await callSealed(session, context, "deliver", { path }, DELIVER_TIMEOUT_MS);
+          (sent.ok ? names : failed).push(sent.text);
+        } catch (err) {
+          if (isStaleSessionError(err)) {
+            evictSession(session);
+            failed.push(`Session ${sessionId} died (sandbox pod replaced), so the files after the delivered ones were not sent. Call sandbox-repo-setup to re-provision.`);
+            break;
+          }
+          failed.push(sandboxErr(err));
+        }
+      }
+      const note = failed.length > 0 ? `${paths.length - names.length} file(s) failed:\n${failed.join("\n")}` : "";
+      if (names.length === 0) return `Error: ${note}`;
+      return `Delivered ${names.length} file(s) to the user: ${names.join(", ")}${note ? `\n\nNote: ${note}` : ""}`;
+    }
 
     const blocks: string[] = [];
     const errors: string[] = [];

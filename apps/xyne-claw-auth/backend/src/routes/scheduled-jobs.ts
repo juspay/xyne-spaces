@@ -8,6 +8,7 @@
  * POST   /scheduled-jobs/:id/result — callback from xyne-claw after scheduled run
  */
 
+import { answerWithFiles, type RunAttachment } from "../lib/delivered-files.js";
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import { prisma } from "../db.js";
@@ -57,7 +58,7 @@ import { notifyUser } from "../surfaces/messaging/agent-tools.js";
 import { WHATSAPP_REPLY_MODE } from "../surfaces/messaging/const.js";
 import { channelOfConversationId } from "../surfaces/messaging/ids.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
-import { revealAnswerBody } from "../lib/reveal-answer.js";
+import { revealAnswerKeepFiles } from "../lib/reveal-answer.js";
 import { sealCard } from "../lib/card-signing.js";
 import { guard } from "../acl/guard.js";
 import { AGENT_RUN_USER, isAgentRunUser } from "../lib/agent-owned-run.js";
@@ -1184,7 +1185,7 @@ router.delete("/:id", guard({ who: ["user", "run"], params: { id: job.control } 
 // management, so without this an ordinary logged-in user could POST a forged
 // result that posts a message as the agent into the job owner's channel.
 // The job is checked against the run in handleScheduledJobResult, before the ack.
-router.post("/:id/result", requireRuntime, requireResultToken((req) => req.body?.sessionId), guard({ who: ["run"] }), revealAnswerBody, async (req: Request<{ id: string }>, res: Response) => {
+router.post("/:id/result", requireRuntime, requireResultToken((req) => req.body?.sessionId), guard({ who: ["run"] }), revealAnswerKeepFiles, async (req: Request<{ id: string }>, res: Response) => {
   const out = await handleScheduledJobResult(resultRun(res), req.params.id, req.body as ScheduledJobResultPayload);
   res.status(out.status).json(out.body);
   await out.after?.();
@@ -1200,7 +1201,7 @@ export interface ScheduledJobResultPayload {
   toolsUsed?: string[];
   toolInvocations?: unknown;
   tokenUsage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
-  attachments?: Array<{ fileName: string; mimeType: string; data: string }>;
+  attachments?: RunAttachment[];
   /** Writes the run queued for approval. */
   pendingActions?: unknown;
   provider?: string;
@@ -1408,11 +1409,12 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
   }
 
   if (row.replyMode === WHATSAPP_REPLY_MODE && (payload.result?.trim() || payload.attachments?.length)) {
+    const answer = await answerWithFiles({ result: payload.result?.trim() || "Here's what you asked for.", attachments: payload.attachments ?? [] });
     const sent = await notifyUser({
       userId: row.userId,
       orgId: row.orgId,
-      text: payload.result?.trim() || "Here's what you asked for.",
-      ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
+      text: answer.result,
+      ...(answer.attachments.length ? { attachments: answer.attachments } : {}),
     });
     if (sent.ok) {
       log.info(`[scheduled-jobs/result] Job ${id}: delivered on WhatsApp${sent.viaTemplate ? " (template)" : ""}`);

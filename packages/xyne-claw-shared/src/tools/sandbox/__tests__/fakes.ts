@@ -134,7 +134,8 @@ export interface RouterJob {
 /** One thing the runtime sent into a sandbox: a command it ran, or a file it wrote (content decoded). */
 export type SentToSandbox =
   | { kind: "command"; sandbox: string; command: string }
-  | { kind: "file"; sandbox: string; path: string; content: string };
+  | { kind: "file"; sandbox: string; path: string; content: string }
+  | { kind: "sealed"; sandbox: string; call: string };
 
 export interface FakeRouter {
   url: string;
@@ -183,6 +184,10 @@ export async function startFakeRouter(): Promise<FakeRouter> {
       const content = file.encoding === "base64" ? Buffer.from(file.content, "base64").toString("utf8") : file.content;
       sent.push({ kind: "file", sandbox, path: file.path, content });
       return send({ ok: true });
+    }
+    if (req.method === "POST" && path === "/sealed/tool") {
+      sent.push({ kind: "sealed", sandbox, call: (JSON.parse(raw) as { call: string }).call });
+      return send({ answer: "sealed answer" });
     }
     if (req.method === "POST" && path === "/execute") {
       const { command } = JSON.parse(raw) as { command: string };

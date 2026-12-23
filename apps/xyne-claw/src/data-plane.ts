@@ -217,7 +217,7 @@ export function requireRun(): DataPlaneRun {
 }
 
 const b64url = (b: Buffer | string) => Buffer.from(b).toString("base64url");
-const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+export const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 function proof(runId: string, path: string, body: string): string {
   const now = Math.floor(Date.now() / 1000);
@@ -256,14 +256,18 @@ function post(path: string, body: string, run: DataPlaneRun | undefined, signal:
 async function postJson<T>(
   url: string,
   headers: Record<string, string>,
-  body: string,
+  body: string | ReadableStream<Uint8Array>,
   schema: z.ZodType<T>,
   what: string,
   signal: AbortSignal,
   refused?: (status: number, err: ErrorReply) => Error | undefined,
 ): Promise<T> {
-  const res = await internalFetch(url, { method: "POST", headers, body, signal });
-  const reply: unknown = await res.json().catch(() => ({}));
+  const res = await internalFetch(url, { method: "POST", headers, body, signal, ...(typeof body === "string" ? {} : { duplex: "half" }) } as RequestInit);
+  // A reply cut off on its way is no reply: read as an empty one it would pass for a call that did nothing.
+  const reply: unknown = await res.json().catch((err: unknown) => {
+    if (res.ok) throw new Error(`${what}: unreadable reply: ${errorText(err)}`);
+    return {};
+  });
   if (!res.ok) {
     const err = ErrorReply.parse(reply);
     throw refused?.(res.status, err) ?? new Error(`${what}: ${res.status} ${err.error ?? ""}`.trim());
@@ -994,10 +998,11 @@ export function refTokenAdjustment(value: unknown): number {
 /**
  * Learn the facts of every reference in `value` this run doesn't know yet (a resumed
  * history), so token estimates count them. Never throws: unknown ones just count as their
- * marker.
+ * marker. An image's marker stands for its bytes, which are no text tokens: left out.
  */
-export async function learnRefFacts(value: unknown): Promise<void> {
+export async function learnRefFacts(all: unknown): Promise<void> {
   const run = requireRun();
+  const value = JSON.stringify(all ?? null, (_key, v: unknown) => (v && typeof v === "object" && (v as { type?: unknown }).type === "image" ? null : v));
   const ids = collectRefMarkers(value);
   const texts = collectTextMarkers(value).filter(isTextId);
   await measure(run, ids).catch((err) => log.warn(`[data-plane] facts for some references unavailable: ${errorText(err)}`));
@@ -1035,6 +1040,59 @@ export async function callTool(
     refused: (status, err) => new ToolCallRefused(status, err.error ?? `tool call failed: HTTP ${status}`),
     learn: (o) => [o.inline, o.spilled?.full, o.spilled?.preview, o.sift?.clean, o.sift?.full],
   });
+}
+
+const PrepareReply = z.union([z.strictObject({ refused: z.string() }), z.strictObject({ id: z.string(), call: z.string() })]);
+const FinishReply = z.strictObject({
+  error: z.enum(["timeout", "output-too-large", "sandbox-outdated", "sandbox-error"]).nullish(),
+  failed: z.boolean().nullish(),
+  inline: RefSchema.nullish(),
+  spilled: z.object({ full: RefSchema, preview: RefSchema }).nullish(),
+  chars: z.number().nullish(),
+  image: z.object({ ref: RefSchema, mimeType: z.string() }).nullish(),
+  attachment: SealedJsonSchema.nullish(),
+  stream: z.boolean().nullish(),
+});
+const sandboxCallRefused = (status: number, err: ErrorReply) => new ToolCallRefused(status, err.error ?? `sandbox call failed: HTTP ${status}`);
+
+/** The call that runs `tool` in a sandbox, sealed to the sandbox router, or why it may not be made. Texts in `args` are markers. */
+export function prepareSandboxCall(
+  run: DataPlaneRun,
+  req: { sandbox: string; namespace: string; tool: string; args: Record<string, unknown>; timeoutSeconds: number; readOnly: boolean; shared: boolean },
+) {
+  return op(run, "/v1/sandbox/prepare", req, PrepareReply, { refused: sandboxCallRefused });
+}
+
+/** The router's sealed answer to call `id`, as a tool result's references. */
+export function finishSandboxCall(
+  run: DataPlaneRun,
+  req: { sandbox: string; namespace: string; id: string; answer: string; cap: number; previewBytes: number },
+) {
+  return op(run, "/v1/sandbox/finish", req, FinishReply, {
+    timeoutMs: LONG_CALL_TIMEOUT_MS,
+    refused: sandboxCallRefused,
+    learn: (o) => [o.inline, o.spilled?.full, o.spilled?.preview],
+  });
+}
+
+const FILE_HEADER = "x-claw-sandbox-file";
+
+/**
+ * A file the router sends as sealed records, passed on to the data plane as it comes. The proof
+ * covers the header that names the call; the data plane checks each record itself.
+ */
+export async function receiveSandboxFile(
+  run: DataPlaneRun,
+  call: { sandbox: string; namespace: string; id: string; cap: number; previewBytes: number },
+  records: ReadableStream<Uint8Array>,
+  timeoutMs: number,
+) {
+  const path = "/v1/sandbox/file";
+  const named = Buffer.from(JSON.stringify(call)).toString("base64url");
+  const headers = { ...dataPlaneHeaders(path, named, run), "content-type": "application/octet-stream", [FILE_HEADER]: named };
+  const out = await postJson(`${SERVER.dataPlaneUrl}${path}`, headers, records, FinishReply, `data plane ${path}`, AbortSignal.timeout(timeoutMs), sandboxCallRefused);
+  for (const r of [out.inline, out.spilled?.full, out.spilled?.preview]) if (r) run.facts.set(r.ref, r.facts);
+  return out;
 }
 
 /** A saved result the data plane doesn't have, named for the model. */

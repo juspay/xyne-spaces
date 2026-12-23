@@ -123,10 +123,10 @@ async function settle(label: string, fn: () => Promise<CallbackOutcome>): Promis
 }
 
 /** The body with its answer filled (revealAnswerBody), or undefined when the data plane can't. */
-async function revealedAnswer(body: Body): Promise<Body | undefined> {
+async function revealedAnswer(body: Body, keepFiles = false): Promise<Body | undefined> {
   const sessionId = typeof body["sessionId"] === "string" ? body["sessionId"] : undefined;
   try {
-    return await finishAnswer(sessionId, body);
+    return await finishAnswer(sessionId, body, { keepFiles });
   } catch (err) {
     log.error(`[reveal-answer] session=${sessionId ?? "?"}: ${errMsg(err)}`);
     return undefined;
@@ -136,7 +136,7 @@ async function revealedAnswer(body: Body): Promise<Body | undefined> {
 /** POST /webhook/result. */
 export function runResult(run: CallbackRun, body: unknown): Promise<CallbackOutcome> {
   return asRun(run, body, namedSession, async (_claims, b) => {
-    const payload = await revealedAnswer(b);
+    const payload = await revealedAnswer(b, true);
     if (!payload) return UNREVEALED;
     const { handleRunResult } = await import("../routes/webhook.js");
     return { ...ACK, after: () => handleRunResult(payload as RunResultPayload) };
@@ -164,7 +164,7 @@ export function agentConversationProgress(run: CallbackRun, sessionId: string, b
 /** POST /scheduled-jobs/:id/result. */
 export function scheduledJobResult(run: CallbackRun, jobId: string, body: unknown): Promise<CallbackOutcome> {
   return asRun(run, body, namedSession, async (claims, b) => {
-    const payload = await revealedAnswer(b);
+    const payload = await revealedAnswer(b, true);
     if (!payload) return UNREVEALED;
     const { handleScheduledJobResult } = await import("../routes/scheduled-jobs.js");
     return handleScheduledJobResult(claims, jobId, payload as ScheduledJobResultPayload);

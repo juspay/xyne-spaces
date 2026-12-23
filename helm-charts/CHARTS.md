@@ -976,7 +976,10 @@ calls it; nothing routes it outside the cluster.
 **Health.** Liveness and readiness `GET /healthz` (initial 10 s / 5 s).
 
 **Secrets.** `xyne-claw-auth-secrets`: `CLAW_RUNTIME_PUBLIC_KEYS`, the map claw-auth already holds.
-The router doesn't start without it. Each call carries `X-Sandbox-Token`, which the runtime signs for
+`xyne-claw-mcp-service-secrets`: `CLAW_DATA_PLANE_PUBLIC_KEYS`, the MCP service's map. `xyne-sandbox-router-secrets`:
+`SANDBOX_ROUTER_PRIVATE_KEY`, the router's own P-256 key; the data plane holds its public half as
+`CLAW_SANDBOX_ROUTER_PUBLIC_KEY` and seals sandbox tool calls to it. The router doesn't start without
+all three. Each call carries `X-Sandbox-Token`, which the runtime signs for
 one port of one sandbox; any other call is refused.
 
 **Environment.** `PROXY_TIMEOUT_SECONDS` (`"300"`; 180 in code). `SANDBOX_NAMESPACES`: comma-separated

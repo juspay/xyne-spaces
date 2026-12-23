@@ -255,6 +255,13 @@ kubectl -n xyne create secret generic xyne-claw-auth-secrets \
   --from-literal=CLAW_RUNTIME_PUBLIC_KEYS="$(jq -cn --rawfile k claw-runtime.pub '{"runtime-1": $k}')" \
   --from-literal=REDIS_PASSWORD="${REDIS_PASSWORD}"
 
+kubectl -n xyne create secret generic xyne-sandbox-router-secrets \
+  --from-file=SANDBOX_ROUTER_PRIVATE_KEY=sandbox-router.key
+
+# The claw data plane's public key: the xyne-claw-mcp-service and xyne-sandbox-router charts read it.
+kubectl -n xyne create secret generic xyne-claw-mcp-service-secrets \
+  --from-literal=CLAW_DATA_PLANE_PUBLIC_KEYS="$(jq -cn --rawfile k claw-data-plane.pub '{"data-plane-1": $k}')"
+
 kubectl -n xyne create secret generic xyne-lighton-ocr-secrets \
   --from-literal=LIGHTON_ACCESS_TOKEN="<ocr model endpoint token>" \
   --from-literal=REDIS_PASSWORD="${REDIS_PASSWORD}"
@@ -264,6 +271,7 @@ kubectl -n xyne create secret generic xyne-lighton-ocr-secrets \
 |---|---|---|
 | `xyne-claw-secrets` | `CLAW_RUNTIME_PRIVATE_KEY`, `CLAW_SERVICE_PUBLIC_KEYS`, `LITELLM_API_KEY` | `REDIS_PASSWORD`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` |
 | `xyne-claw-auth-secrets` | `DATABASE_URL`, `ENCRYPTION_KEY` (64 hex), `CLAW_SERVICE_PRIVATE_KEY`, `SPACES_DELEGATION_PUBLIC_KEYS`, `CLAW_RUNTIME_PUBLIC_KEYS` | `REDIS_PASSWORD`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` |
+| `xyne-sandbox-router-secrets` | `SANDBOX_ROUTER_PRIVATE_KEY` (the router also reads `CLAW_RUNTIME_PUBLIC_KEYS` from `xyne-claw-auth-secrets` and `CLAW_DATA_PLANE_PUBLIC_KEYS` from `xyne-claw-mcp-service-secrets`) | - |
 | `xyne-lighton-ocr-secrets` | - | `LIGHTON_ACCESS_TOKEN`, `REDIS_PASSWORD` |
 
 Anything else you need in a pod's environment goes through the same two keys on any chart:

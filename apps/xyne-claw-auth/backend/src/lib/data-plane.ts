@@ -47,6 +47,8 @@ const log = createLogger("data-plane");
 const TIMEOUT_MS = 10_000;
 /** runs/start seals every attached file (vault, GCS, database) before it answers. */
 const START_TIMEOUT_MS = 60_000;
+/** A delivered file read whole. */
+const FILE_TIMEOUT_MS = 120_000;
 /** As long as the run's session token. */
 const RUN_KEY_TTL_SECONDS = 6 * 60 * 60;
 const runKey = (sessionId: string) => `claw:data-plane-run:${sessionId}`;
@@ -685,6 +687,19 @@ export async function revealRefs(runId: string, refs: string[]): Promise<Record<
   return (await call("/v1/refs/reveal", { runId, refs }, z.object({ texts: z.record(z.string(), z.string()) }))).texts;
 }
 
+/** A delivered file's bytes, at most `max` (lib/delivered-files.ts). */
+export async function fileBytes(file: { runId: string; ref: string }, max: number): Promise<Buffer> {
+  if (!CONFIG.clawDataPlaneUrl) throw new DataPlaneError(503, "CLAW_DATA_PLANE_URL not configured");
+  const path = "/v1/files/bytes";
+  const res = await internalFetch(
+    `${CONFIG.clawDataPlaneUrl}${path}`,
+    { method: "POST", headers: { "content-type": "application/json", ...serviceAuthHeaders("xyne-claw-data-plane", "POST", path) }, body: JSON.stringify(file) },
+    { timeoutMs: FILE_TIMEOUT_MS, maxResponseBytes: max },
+  );
+  if (!res.ok) throw new DataPlaneError(res.status, `data plane: ${path} ${res.status}`);
+  return Buffer.from(await res.arrayBuffer());
+}
+
 /** Why claw-auth seals text it holds (the data plane's PUT_REASONS). */
 export type HeldReason = "backfill" | "rating" | "title" | "note" | "goal" | "flow" | "brief" | "inbound" | "held";
 /** The row's owner: its user (AGENT_RUN_USER for an agent-owned row), agent and conversation. */
@@ -834,6 +849,8 @@ const SpacesBotReply = z.object({
 export type SpacesBotReply = z.infer<typeof SpacesBotReply>;
 /** The plane's whole op has a 70 s deadline (manifest and one retry included). */
 const SPACES_BOT_TIMEOUT_MS = 75_000;
+/** And 240 s when it sends a delivered file on. */
+export const SPACES_FILE_TIMEOUT_MS = 245_000;
 
 /**
  * A post, update or upload as `agentId`'s bot (POST /v1/spaces/bot): the data plane fills the
