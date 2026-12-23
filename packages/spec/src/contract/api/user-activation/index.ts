@@ -16,6 +16,7 @@ export const userActivation = route('/user-activation', {
       message: z.string(),
       successful: z.array(z.string()),
       failed: z.array(z.object({ userId: z.string(), error: z.string() })),
+      userIdsWithUnrevokedCertificates: z.array(z.string()),
     }),
   },
 });

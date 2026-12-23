@@ -268,6 +268,11 @@ export const ResourceAccessModal = ({
             description: result.failed[0]?.error || 'Unknown error',
             duration: 5000,
           });
+        } else if (result.userIdsWithUnrevokedCertificates?.length) {
+          toast.warning('User Deactivated, Certificate Not Revoked Yet', {
+            description: `${userName}'s device certificate may still be valid. It is normally revoked automatically within about 10 minutes.`,
+            duration: 8000,
+          });
         } else {
           toast.success('User Deactivated', {
             description: `${userName} has been deactivated successfully`,

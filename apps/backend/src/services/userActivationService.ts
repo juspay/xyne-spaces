@@ -14,6 +14,7 @@ import type { Db } from '@/database/db';
 export interface BulkStatusUpdateResult {
   successful: string[];
   failed: { userId: string; error: string }[];
+  userIdsWithUnrevokedCertificates: string[];
 }
 
 /**
@@ -67,7 +68,8 @@ export class UserActivationService {
   async bulkUpdateUserStatus(userIds: string[], status: UserStatus, workspaceId: string): Promise<BulkStatusUpdateResult> {
     const result: BulkStatusUpdateResult = {
       successful: [],
-      failed: []
+      failed: [],
+      userIdsWithUnrevokedCertificates: []
     };
 
     // Split into batches of 10
@@ -152,19 +154,21 @@ export class UserActivationService {
           await Promise.all(existingUsers.map(user => this.endWorkspaceAccess(user.id, user.orgMemberId, workspaceId)));
         }
 
-        // The status change is committed by now, so a failed mTLS call is only logged. The mTLS service also polls for
-        // deactivated users.
+        // The status change is committed by now, so a failed mTLS call does not fail it. The mTLS service also polls
+        // for deactivated users.
         await Promise.all(existingUsers.map(async u => {
+          let synced = false;
           try {
             // mTLS certificates are per email, not per workspace: revoke only when no workspace keeps the user active.
             if (status === UserStatus.INACTIVE && !(await emailHasOnlyRemovedUserRows(u.email))) return;
-            const synced = status === UserStatus.ACTIVE
+            synced = status === UserStatus.ACTIVE
               ? await mtlsCertificateService.reactivateUser(u.email)
               : await mtlsCertificateService.deactivateUser(u.email);
             if (!synced) logger.error(`[bulkUpdateUserStatus] mTLS service not updated to ${status} for user ${u.id}`);
           } catch (error) {
             logger.error(`[bulkUpdateUserStatus] mTLS service not updated to ${status} for user ${u.id}`, error);
           }
+          if (!synced && status === UserStatus.INACTIVE) result.userIdsWithUnrevokedCertificates.push(u.id);
         }));
 
         result.successful.push(...batch);
