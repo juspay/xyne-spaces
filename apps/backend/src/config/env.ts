@@ -520,14 +520,6 @@ const envSchema = Joi.object({
   // Stored text and stored files encrypted at rest, clients through their transit keys both ways (needs
   // the encryption service with transit keys; the backend stops at boot without it). One-way in production.
   ENABLE_DB_ENCRYPTION: Joi.boolean().default(false),
-  // Removed: files are encrypted exactly when ENABLE_DB_ENCRYPTION is on. A manifest that still asks for
-  // file encryption without it is refused, so it cannot read as "files are encrypted".
-  ENABLE_STORAGE_ENCRYPTION: Joi.boolean()
-    .when('ENABLE_DB_ENCRYPTION', { is: false, then: Joi.valid(false) })
-    .messages({ 'any.only': 'ENABLE_STORAGE_ENCRYPTION is removed: files are encrypted when ENABLE_DB_ENCRYPTION is true' }),
-  ENABLE_STORAGE_DECRYPTION: Joi.boolean()
-    .when('ENABLE_DB_ENCRYPTION', { is: false, then: Joi.valid(false) })
-    .messages({ 'any.only': 'ENABLE_STORAGE_DECRYPTION is removed: files are encrypted when ENABLE_DB_ENCRYPTION is true' }),
   // Plaintext bytes per chunk of an encrypted file (@xyne/shared file-container), for files
   // encrypted from now on: each file records its own chunk size, so changing this leaves
   // existing files readable.
