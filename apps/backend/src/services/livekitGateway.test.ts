@@ -6,7 +6,7 @@ const mockConfig = {
   livekit: { url: LIVEKIT, apiKey: 'ck', apiSecret: 'cs' },
   internal: { transitProxyEgressUrl: 'http://egress:3021', transitProxyEgressKeyVersion: 3, transitProxyEgressTimeoutMs: 15000 },
 };
-const mockSealLivekit = jest.fn(async (input: unknown) => ({ sealed: JSON.stringify(input) }));
+const mockSealEvent = jest.fn(async (input: unknown) => ({ sealed: JSON.stringify(input) }));
 const mockGatewayAnswerFacts = jest.fn();
 const mockGatewayAnswerUnreadable = jest.fn();
 const mockComposeSafe = jest.fn();
@@ -16,7 +16,7 @@ jest.mock('@/config/env', () => ({ config: mockConfig }));
 jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
 jest.mock('@/services/otel/apiMetrics', () => ({ recordApiEgress: jest.fn() }));
 // A LiveKit answer is never decrypted here: the provider has no decrypt.
-jest.mock('@/services/encryption/provider', () => ({ getEncryptionProvider: () => ({ sealLivekit: mockSealLivekit }) }));
+jest.mock('@/services/encryption/provider', () => ({ getEncryptionProvider: () => ({ sealEvent: mockSealEvent }) }));
 jest.mock('@/services/callAi/gatewayLlm', () => ({
   gatewayAnswerFacts: (...args: unknown[]) => mockGatewayAnswerFacts(...args),
   gatewayAnswerUnreadable: (...args: unknown[]) => mockGatewayAnswerUnreadable(...args),
@@ -28,7 +28,7 @@ jest.mock('@/services/encryption/unreadableBuilder', () => ({ composeSafe: (...a
 import { createLiveKitClient, gatewayToken, gatewayVerifiesWebhook, mergeRoomMetadataSealed } from './livekitGateway';
 
 const rooms = () => createLiveKitClient(RoomServiceClient);
-const operation = (call: number) => (mockSealLivekit.mock.calls[call][0] as { operation: Record<string, unknown> }).operation;
+const operation = (call: number) => (mockSealEvent.mock.calls[call][0] as { target: { operation: Record<string, unknown> } }).target.operation;
 
 describe('createLiveKitClient', () => {
   const realFetch = global.fetch;
@@ -139,7 +139,7 @@ describe('createLiveKitClient', () => {
       { workspaceId: 'ws-1' },
     );
     expect(operation(1)).toMatchObject({ service: 'RoomService', method: 'UpdateRoomMetadata' });
-    expect(mockSealLivekit.mock.calls[1][0]).toMatchObject({ workspaceId: 'ws-1' });
+    expect(mockSealEvent.mock.calls[1][0]).toMatchObject({ workspaceId: 'ws-1' });
   });
 
   it('says a room does not exist when ListRooms has no room of that name', async () => {
@@ -156,7 +156,7 @@ describe('createLiveKitClient', () => {
     arrange();
     await expect(rooms().listRooms()).rejects.toThrow(/LiveKit needs/);
     await expect(gatewayToken({ type: 'agent-token' })).rejects.toThrow(/LiveKit needs/);
-    expect(mockSealLivekit).not.toHaveBeenCalled();
+    expect(mockSealEvent).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -172,7 +172,7 @@ describe('signing by the gateway', () => {
   const realFetch = global.fetch;
   const fetchMock = jest.fn();
   const answers = (body: unknown) => fetchMock.mockImplementation(async () => new Response(JSON.stringify({ status: 200, body })));
-  const seals = () => mockSealLivekit.mock.calls.map(([input]) => input as Record<string, unknown>);
+  const seals = () => mockSealEvent.mock.calls.map(([input]) => input as Record<string, unknown>);
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -192,9 +192,12 @@ describe('signing by the gateway', () => {
     expect(seals()).toEqual([
       {
         proxyClient: { role: 'egress', version: 3 },
-        apiKey: 'ck',
-        apiSecret: 'cs',
-        operation: { type: 'api', service: 'RoomService', method: 'RemoveParticipant', timeoutSecs: expect.any(Number) },
+        target: {
+          type: 'livekit',
+          apiKey: 'ck',
+          apiSecret: 'cs',
+          operation: { type: 'api', service: 'RoomService', method: 'RemoveParticipant', timeoutSecs: expect.any(Number) },
+        },
         body: expect.stringContaining('"room":"room-1"'),
       },
     ]);
@@ -210,7 +213,7 @@ describe('signing by the gateway', () => {
   it('gets its tokens from the gateway, and fails without one', async () => {
     answers({ token: 'signed' });
     await expect(gatewayToken({ type: 'agent-token' })).resolves.toBe('signed');
-    expect(seals()[0]).not.toHaveProperty('body');
+    expect(seals()[0].body).toBe('{}');
     answers({});
     await expect(gatewayToken({ type: 'agent-token' })).rejects.toThrow(/no agent-token/);
   });
@@ -218,7 +221,7 @@ describe('signing by the gateway', () => {
   it('has a webhook checked by its hash, never sending the event', async () => {
     answers({ valid: true });
     await expect(gatewayVerifiesWebhook(Buffer.from('{"event":"room_started"}'), 'jwt')).resolves.toBe(true);
-    expect(seals()[0].operation).toEqual({ type: 'verify-webhook', token: 'jwt', bodySha256: createHash('sha256').update('{"event":"room_started"}').digest('base64') });
+    expect(operation(0)).toEqual({ type: 'verify-webhook', token: 'jwt', bodySha256: createHash('sha256').update('{"event":"room_started"}').digest('base64') });
     expect(JSON.stringify(seals()[0])).not.toContain('room_started');
     answers({ valid: false });
     await expect(gatewayVerifiesWebhook(Buffer.from('{}'), 'forged')).resolves.toBe(false);

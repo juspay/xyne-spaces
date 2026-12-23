@@ -225,12 +225,10 @@ export async function sendLivekit(
       throw new Error('LiveKit needs TRANSIT_PROXY_EGRESS_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET');
     }
     const signal = AbortSignal.timeout(timeoutMs);
-    const { sealed } = await getEncryptionProvider().sealLivekit({
+    const { sealed } = await getEncryptionProvider().sealEvent({
       proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
-      apiKey: config.livekit.apiKey,
-      apiSecret: config.livekit.apiSecret,
-      operation,
-      ...(body === undefined ? {} : { body: JSON.stringify(withStoredValues(body)) }),
+      target: { type: 'livekit', apiKey: config.livekit.apiKey, apiSecret: config.livekit.apiSecret, operation },
+      body: externalBody(body ?? {}),
       ...(workspaceId ? { workspaceId } : {}),
     });
     const response = await deliver(sealed, name, 'livekit', signal);
