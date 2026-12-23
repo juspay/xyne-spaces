@@ -1193,6 +1193,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
         shareConversationId &&
         containsDlpToken(message.content) && {
           onShareHiddenValues: (): void => setIsShareHiddenValuesOpen(true),
+          shareHiddenValuesConversationId: shareConversationId,
         }),
       isPinned: conversation?.pinned || false,
       ...(shouldShowSendToChannel && !isMessageDeleted && { onSendToChannel: handleSendToChannel }),

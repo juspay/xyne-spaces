@@ -54,6 +54,8 @@ export const revealDlpToken = async (token: string): Promise<DlpRevealResult> =>
 
 export interface DlpSharePerson {
   userId: string;
+  /** Already sees every value of the thread by a role (its creator, a channel admin, …). */
+  hasAccessByRole: boolean;
   /** Set when the thread is already shared with this person. */
   grantId?: string;
   sharedBy?: string;
