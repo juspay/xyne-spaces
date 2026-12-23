@@ -12,16 +12,26 @@
  * and in the recipient's browser.
  */
 import crypto from 'node:crypto';
-import { MessageType } from '@xyne/shared';
-import type { MessageDelivery } from '@xyne/shared';
+import { MessageType, flowFallbackLabel } from '@xyne/shared';
+import type { FlowDefinition, MessageDelivery } from '@xyne/shared';
 import type { FieldFacts, UnreadableString } from '@xyne/spec';
 import { repositories } from '@/database/repositories';
 import { redisService } from '@/services/redisService';
 import { openForSocket } from '@/services/websocketService';
-import { isAlphanumericId } from '@/utils/contentUtils';
+import { isAlphanumericId, encodeHtmlAttr } from '@/utils/contentUtils';
 import { buildBotFlow, flowCheck } from './botMessageContent';
 import { ContentFormat } from '../types';
 import { mintFlowToken } from './flowToken';
+
+/**
+ * A card message's content: the FlowJSON in a `data-flow-json` tag naming the app it belongs to
+ * (which is how a click on it reaches that app), around a fallback text for previews.
+ */
+export function flowMessageContent(flow: FlowDefinition, appId: string, flowId: string): string {
+  const escapedJSON = JSON.stringify(flow).replace(/"/g, '&quot;');
+  const fallback = encodeHtmlAttr(flowFallbackLabel(flow));
+  return `<div data-flow-json="${escapedJSON}" data-flow-appid="${encodeHtmlAttr(appId)}" data-flow-id="${encodeHtmlAttr(flowId)}">${fallback}</div>`;
+}
 
 export interface EphemeralDeliveryArgs {
   /** Already resolved by the caller — this function does no channel lookup. */

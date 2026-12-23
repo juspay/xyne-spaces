@@ -36,13 +36,14 @@ export const CommandSelector: React.FC<CommandSelectorProps> = ({
       const trigger = detectCommandTrigger(editor);
       if (!trigger) return;
 
-      // Replace the typed /query with just /{commandName} so the user can
+      // Replace the typed /query with /{commandName} and a space so the user can
       // review it in the input box. Dispatch happens when they press Enter/send.
+      // Without the space the list opens again, matching the command just picked.
       editor
         .chain()
         .focus()
         .deleteRange({ from: trigger.triggerStart, to: trigger.triggerEnd })
-        .insertContent(command.kind === 'slash-command-artifact' ? '' : `/${command.name}`)
+        .insertContent(command.kind === 'slash-command-artifact' ? '' : `/${command.name} `)
         .run();
 
       if (command.kind === 'slash-command-artifact') {

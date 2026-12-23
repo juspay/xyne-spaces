@@ -11,6 +11,7 @@ import { externalBody, isEgressGatewayOn, sendExternal } from '@/services/encryp
 import { decrypt } from '@/services/encryptionService';
 import { logger } from '@/utils/logger';
 import { SsrfBlockedError, safeWebhookFetch } from '@/utils/ssrfGuard';
+import { WORKFLOW_COMMAND, openWorkflowPicker } from '@/services/workflowChat/adapters/spaces/spacesChatHandlers';
 import { appCommandRepository, internal } from '../dashboard.helpers';
 
 /** GET /app-management/channel/:channelId/commands: commands or shortcuts available in a channel (shortcuts carry appName). */
@@ -184,6 +185,12 @@ export const dispatchChannelCommand = controller(
           error: `${commandType === CommandType.COMMAND ? `Command "/${commandName}"` : `Shortcut "${commandName}"`} not found in this channel`,
           code: commandType === CommandType.COMMAND ? 'COMMAND_NOT_FOUND' : 'SHORTCUT_NOT_FOUND',
         });
+      }
+
+      // Answered by Spaces itself, not the app's webhook.
+      if (userId && commandType === CommandType.COMMAND && commandName === WORKFLOW_COMMAND) {
+        await openWorkflowPicker({ userId, workspaceId: input.user!.workspaceId }, channelId, match);
+        return { message: 'Command dispatched' as const };
       }
 
       if (!match.webhookUrl) {

@@ -14,6 +14,7 @@ import { findAgentInstall } from '@/claw/agentApps';
 import { botNoteHeader } from '@/claw/botNote';
 import { mintRunAgentToken, postAgentFlowAction } from '@/claw/events';
 import { clawUserTokenHeader } from '@/services/clawUserToken';
+import { handleWorkflowClick, isWorkflowChatAction } from '@/services/workflowChat/adapters/spaces/spacesChatHandlers';
 import {
   validateActionRequest,
   validateFlowDefinition,
@@ -194,7 +195,11 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
     // Serialize exactly once: the HMAC must cover the same bytes fetch sends.
     const body = JSON.stringify(appPayload);
     let appResponse: globalThis.Response;
-    if (agent) {
+    if (userId && isWorkflowChatAction(actionId)) {
+      // A /workflow card: answered by Spaces itself, not the app.
+      const click = { actionId, values, cardData: outboundFlowJSON.data };
+      appResponse = Response.json(await handleWorkflowClick({ userId, workspaceId }, click));
+    } else if (agent) {
       logger.info('[FLOW-ACTION] Calling Claw agent', { appId, actionId, type, messageId });
       // The clicking user's Claw user token: an approved write then runs as them, as their runs' calls do.
       // The bot note for the answer (claw/botNote.ts), for a stored card the agent's own bot posted.
