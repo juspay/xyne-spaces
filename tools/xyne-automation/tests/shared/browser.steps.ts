@@ -763,7 +763,9 @@ export default class BrowserSteps {
 
   @Step('waiting for text <text> to appear in <selector>')
   public async waitForTextInSelector(text: string, selector: string): Promise<void> {
-    const resolvedText = text.startsWith('user:') ? resolveStoredText(text) : text;
+    // Gauge hands a numeric literal such as "2" over as a number.
+    const value = String(text);
+    const resolvedText = value.startsWith('user:') ? resolveStoredText(value) : value;
     const container = testContext.activePage.locator(selector).first();
     await container.waitFor({ state: 'visible', timeout: 10000 });
     // Wait for text to appear (optimistic update after send)

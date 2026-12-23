@@ -45,7 +45,15 @@ export interface ClawRunRequest {
   spacesWorkspaceId?: string;
   userName: string;
   userEmail: string;
-  query: string;
+  /** The turn's typed text, sent as `task`. Absent on a sealed turn. */
+  query?: string;
+  /**
+   * The typed text sealed in the browser for Claw's data plane, in place of `query`: relayed to
+   * claw-auth as received and never opened here.
+   */
+  sealedTask?: { keyId: string; epk: string; sealed: string };
+  /** The sealed text's command (`/design`), in the open. Only with `sealedTask`. */
+  command?: string;
   agentSlug: string;
   provider: string;
   conversationId: string;
@@ -731,7 +739,10 @@ export async function runClawAgentStream(
     ...(request.spacesWorkspaceId && { spacesWorkspaceId: request.spacesWorkspaceId }),
     userName: request.userName,
     userEmail: request.userEmail,
-    task: request.query,
+    // A sealed turn carries its box and no `task`.
+    ...(request.sealedTask
+      ? { sealedTask: request.sealedTask, ...(request.command && { command: request.command }) }
+      : { task: request.query }),
     agentSlug: request.agentSlug,
     provider: request.provider,
     ...(request.providerOverride && { providerOverride: request.providerOverride }),
@@ -794,7 +805,7 @@ export async function runClawAgentStream(
             agentSlug: request.agentSlug,
             userId: request.userId,
             provider: request.provider,
-            task: request.query,
+            ...(!request.sealedTask && { task: request.query }),
           },
         },
       })}\n\n`
@@ -992,6 +1003,8 @@ export async function runClawAgentStream(
                   ...(Array.isArray(parsed.parts) && { parts: parsed.parts }),
                   // A transit run: the browser checks the opened answer's citations.
                   ...ClawCitationTokens.safeParse(parsed).data,
+                  // Why a turn failed, as claw-auth names it; the dashboard decides what to do.
+                  ...(typeof parsed.errorCode === 'string' && { errorCode: parsed.errorCode }),
                 })}\n\n`
               );
               if (typeof (res as any).flush === 'function') (res as any).flush();
@@ -1011,6 +1024,7 @@ export async function runClawAgentStream(
                 `data: ${JSON.stringify({
                   type: 'error',
                   error: parsed.error || 'Unknown error',
+                  ...(typeof parsed.errorCode === 'string' && { errorCode: parsed.errorCode }),
                 })}\n\n`
               );
               if (typeof (res as any).flush === 'function') (res as any).flush();

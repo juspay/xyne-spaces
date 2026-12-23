@@ -886,6 +886,32 @@ export const replyJsonTextTemplate = declareComposeTemplate({
   }),
 });
 
+/**
+ * One text of a desk mailbox's Gmail message (users.messages.get, format `full`, as JSON), for the
+ * sealed columns it goes to: `subject` (emails.subject), `ticketTitle` (the subject without reply /
+ * forward prefixes, else the subject), `body` (the cleaned HTML, else the text with `<br>`), `senderName`
+ * (the From display name, else its address, else 'Unknown'), `attachmentName` (the `index`th
+ * attachment's file name, as fact `gmailMessage` lists them). '' when the part is missing.
+ */
+export const gmailMessageTextTemplate = declareComposeTemplate({
+  name: 'gmailMessageText',
+  inputs: z.object({
+    message: unreadableString(),
+    part: z.enum(['subject', 'ticketTitle', 'body', 'senderName', 'attachmentName', 'attachmentData']),
+    index: z.number().int().nonnegative().optional(),
+  }),
+});
+
+/**
+ * A sealed JSON object with the backend's own keys set over it (`{ ...json, ...patch }`): LiveKit room
+ * metadata updated without the backend reading it. A `json` that is null, not JSON or not an object
+ * counts as `{}` (as parseRoomMetadata did).
+ */
+export const jsonMergeTemplate = declareComposeTemplate({
+  name: 'jsonMerge',
+  inputs: z.object({ json: unreadableString().nullable(), patch: z.record(z.string(), z.json()) }),
+});
+
 /** Every compose template, by name: the names the encryption service and the transformer accept. */
 export const COMPOSE_TEMPLATES = {
   linkPreview: linkPreviewTemplate,
@@ -943,6 +969,8 @@ export const COMPOSE_TEMPLATES = {
   callInvitationHtml: callInvitationHtmlTemplate,
   callInvitationIcs: callInvitationIcsTemplate,
   mailMime: mailMimeTemplate,
+  gmailMessageText: gmailMessageTextTemplate,
+  jsonMerge: jsonMergeTemplate,
   // the indexing orchestrator's search documents (indexingTemplates.ts)
   vespaMessageText: vespaMessageTextTemplate,
   vespaMessageLinks: vespaMessageLinksTemplate,

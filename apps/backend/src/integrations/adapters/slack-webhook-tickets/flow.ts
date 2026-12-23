@@ -2,7 +2,7 @@
  * Slack Flow - Dynamic source routing based on channel ID
  */
 
-import { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { BaseFlow } from '../../core/baseFlow';
 import { TestPayloadResult } from '../../core/types';
 import { decrypt } from '../../../services/encryptionService';
@@ -22,7 +22,7 @@ export class SlackFlow extends BaseFlow {
   /**
    * Preprocess Slack payload to resolve user mentions
    */
-  async preprocess(payload: any, source?: ExternalSource): Promise<any> {
+  async preprocess(payload: any, source?: DbExternalSource): Promise<any> {
     try {
       if (!source) {
         return payload;

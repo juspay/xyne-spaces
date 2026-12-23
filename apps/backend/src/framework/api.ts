@@ -1,4 +1,4 @@
-import express, { type Application, type CookieOptions, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
+import express, { type Application, type CookieOptions, type ErrorRequestHandler, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import type { IncomingHttpHeaders } from 'node:http';
 import { Readable, pipeline } from 'node:stream';
 import { z } from 'zod';
@@ -32,9 +32,12 @@ import {
   clawSessionRoutes,
   internalRouteNames,
   routeNames,
+  sdkApiAuth,
+  sdkRouteNames,
 } from '@xyne/spec';
 import { config } from '@/config/env';
 import { authMiddleware } from '@/middleware/auth';
+import { authenticateSdk } from '@/middleware/sdkAuth';
 import { internalServiceAuth } from '@/middleware/internalServiceAuth';
 import { verifySamCallback } from '@/middleware/samCallbackAuth';
 import { requireYSweetServerToken } from '@/middleware/ysweetServerAuth';
@@ -55,7 +58,7 @@ import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProx
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
 import { clawUserLogin, clawUserPath } from './clawUser';
-import { API_PREFIX, INTERNAL_API_PREFIX, ROUTER_OPTIONS, registerContract } from './contractGate';
+import { API_PREFIX, INTERNAL_API_PREFIX, ROUTER_OPTIONS, SDK_API_PREFIX, findContract, productRouteOf, registerContract, registerCopyOf } from './contractGate';
 import { isAllowedRedirect } from './redirectTargets';
 import { openResponseFields, UnreadableResponseError } from './unreadableResponse';
 import { answerForCaller } from './answerEncryption';
@@ -201,10 +204,12 @@ function applyCookies(res: Response, contract: AnyRouteContract, cookies: readon
 export type RouteAuth = SharedRouteAuth;
 
 /**
- * The login a mounted route runs: its own, or `claw-user` for a Claw route's copy at
- * /internal/claw/user/... (framework/clawUser.ts), which the auth map never names.
+ * The login a mounted route runs: its own, `claw-user` for a Claw route's copy at
+ * /internal/claw/user/... (framework/clawUser.ts), or `sdk` for an SDK API route at
+ * /api/sdk/v3/... (authenticateSdk: a session as a cookie or a Bearer header, or an app guest
+ * token). The auth maps never name the last two.
  */
-type MountAuth = RouteAuth | 'claw-user';
+type MountAuth = RouteAuth | 'claw-user' | 'sdk';
 
 /**
  * The `guest` login: its caller is the ingress transit proxy that relayed the guest's request
@@ -460,7 +465,24 @@ type RouteImpl = {
   checks?: AccessChecks;
   invalidRequest?: InvalidRequest;
   encryptAnswer?: boolean | { seal: readonly SealPath[] };
+  /** An SDK API route's own steps (mountSdkApi, mountSdkCopy). */
+  sdk?: SdkRouteSteps;
   run: ControllerFn<AnyRouteContract, AccessChecks>;
+};
+
+/**
+ * What an SDK API route (/api/sdk/v3/...) runs besides a typed route's own steps. The SDK's code
+ * (api/sdk/) supplies them; the route is built like every other (build).
+ */
+export type SdkRouteSteps = {
+  /** First, after the response encryption step: the request's id and call log, and the SDK's error envelope for every refusal a later step writes. */
+  readonly start: readonly RequestHandler[];
+  /** After the login, the rate limit and upload parsing, before the request is checked against its contract: the SDK's own checks and adjustments. */
+  readonly before: readonly RequestHandler[];
+  /** The JSON answer in the SDK's shape, after it is checked against the contract. */
+  readonly unwrap?: (body: unknown) => unknown;
+  /** The answer to an error any step passes on, in place of typedRouteErrors. */
+  readonly errors: ErrorRequestHandler;
 };
 
 declare const mountedBrand: unique symbol;
@@ -483,8 +505,20 @@ const clawUserRouter = express.Router(ROUTER_OPTIONS);
 /** The internal API's typed router (`/internal/...` addresses), mounted at the app's root. */
 const internalTypedRouter = express.Router(ROUTER_OPTIONS);
 
+/**
+ * The SDK API's routes (/api/sdk/v3/...): its own (`sdkApi`) and its copies of product routes,
+ * mounted only when the SDK API is on (mountSdkApi, mountSdkCopy).
+ */
+const sdkRouter = express.Router(ROUTER_OPTIONS);
+
 /** Where a tree of routes is mounted: its router, the prefix the gate matches it with, and its auth map. */
-type Mounting = { router: express.Router; prefix: string; auth: RouteAuths };
+type Mounting = {
+  router: express.Router;
+  prefix: string;
+  auth: RouteAuths;
+  /** The SDK API's routes: each runs the SDK API's login and these steps (mountSdkApi). */
+  sdk?: (contract: AnyRouteContract) => SdkRouteSteps;
+};
 
 /** Body parsing as app.ts does it for its routes (same limits), on typed routes only. */
 const parseBody: RequestHandler[] = [express.json({ limit: '10mb' }), express.urlencoded({ extended: true, limit: '10mb' })];
@@ -544,7 +578,7 @@ type RequestParts = { params: unknown; query: unknown; body: unknown };
 
 /**
  * Params, query and body checked against the contract (the checked copies), or the refusal as a
- * ContractError. The one request check: the typed route's `validate` step and `callTyped` use it.
+ * ContractError. The one request check: the typed route's `validate` step uses it.
  */
 function checkRequest(contract: AnyRouteContract, raw: RequestParts, invalidRequest?: InvalidRequest): RequestParts {
   const params = contract.params ? (contract.params as z.ZodType).safeParse(raw.params) : undefined;
@@ -622,6 +656,21 @@ function validate(contract: AnyRouteContract, invalidRequest?: InvalidRequest): 
   };
 }
 
+/**
+ * The method and path a route's checks and controller see. For a copy of a product route (an SDK
+ * API address, mountSdkCopy) that is the product route, with this request's ids
+ * (`POST /api/tickets/t1` for `PATCH /api/sdk/v3/tickets/t1`), so a check keyed by the URL (the
+ * route ACL, which names the resource after the path's first segment) decides as it does for the
+ * product's own callers. Any other route sees its request's own method and path.
+ */
+function routeOf(req: Request, params: unknown): { method: string; path: string } {
+  const product = req.apiContract ? productRouteOf(req.apiContract) : undefined;
+  if (!product) return { method: req.method, path: req.originalUrl.split('?')[0] ?? '' };
+  const values = (params ?? req.params) as Record<string, unknown>;
+  const path = product.path.replace(/:(\w+)/g, (_, name: string) => encodeURIComponent(String(values[name] ?? '')));
+  return { method: product.method, path: `${API_PREFIX}${path}` };
+}
+
 function checkInput(req: Request): CheckInput<AnyRouteContract> {
   const state = checked.get(req);
   return {
@@ -630,7 +679,7 @@ function checkInput(req: Request): CheckInput<AnyRouteContract> {
     body: (state ? state.body : req.body) as never,
     user: req.user,
     app: appCaller(req),
-    route: { method: req.method, path: req.originalUrl.split('?')[0] },
+    route: routeOf(req, state?.params),
     headers: req.headers,
     cookies: (req.cookies ?? {}) as Record<string, string | undefined>,
     protocol: req.protocol,
@@ -785,7 +834,7 @@ function contractFieldsAndFacts(contract: AnyRouteContract, encryption: RequestC
 
 /** A route's name, which its manifest rule is keyed by: `tickets.update`, `internalApi.ysweet.validate`. */
 function nameOf(contract: AnyRouteContract): string | undefined {
-  return routeNames.of(contract) ?? internalRouteNames.of(contract);
+  return routeNames.of(contract) ?? internalRouteNames.of(contract) ?? sdkRouteNames.of(contract);
 }
 
 /** A refusal of the encryption service's answer, counted only when transform-request ran (encryptedRoute marks it). */
@@ -1062,7 +1111,7 @@ function respond(contract: AnyRouteContract, impl: RouteImpl): RequestHandler {
           userAgent: req.get('user-agent') },
         reply,
       );
-      await sendAnswer(req, res, contract, result, state);
+      await sendAnswer(req, res, contract, result, state, impl.sdk?.unwrap);
     } catch (error) {
       if (error instanceof ContractError) {
         try {
@@ -1086,7 +1135,14 @@ function respond(contract: AnyRouteContract, impl: RouteImpl): RequestHandler {
  * does not allow, an unlisted cookie or a disallowed target is a server error (thrown), never sent.
  * The JSON goes out through the answer step (sendJson): its stored ciphertext encrypted for the caller.
  */
-async function sendAnswer(req: Request, res: Response, contract: AnyRouteContract, result: unknown, state: ReplyState): Promise<void> {
+async function sendAnswer(
+  req: Request,
+  res: Response,
+  contract: AnyRouteContract,
+  result: unknown,
+  state: ReplyState,
+  unwrap?: (body: unknown) => unknown,
+): Promise<void> {
   if (result instanceof Redirect) {
     if (!contract.redirect) throw new Error(`[api] ${contract.key} answered a redirect, but its contract does not allow redirects`);
     if (!isAllowedRedirect(result.url, req)) {
@@ -1136,9 +1192,15 @@ async function sendAnswer(req: Request, res: Response, contract: AnyRouteContrac
     return;
   }
   const shaped = shapeAnswer(contract, result);
+  // An SDK API route's answer in the SDK's shape (SdkRouteSteps.unwrap), once it fits its contract.
+  const body = unwrap ? unwrap(shaped) : shaped;
   applyCookies(res, contract, state.cookies);
   res.set(state.headers);
-  await sendJson(req, res, state.status, shaped);
+  if (body === undefined) {
+    res.status(state.status).end();
+    return;
+  }
+  await sendJson(req, res, state.status, body);
 }
 
 /**
@@ -1163,9 +1225,10 @@ function behindTransitProxy(path: string, auth: MountAuth): boolean {
 /**
  * The handlers of one typed route, in this order and no other:
  * gate check → transit proxy check (/apps and the Claw app routes) → body parsing (or the raw
- * body) → response encryption (encryptResponseBodyMiddleware) → login (the Claw user login for a
- * Claw route's /internal/claw/user copy) → rate limit → workspace scope → upload parsing →
- * validation → access checks →
+ * body) → response encryption (encryptResponseBodyMiddleware) → (an SDK API route's start steps) →
+ * login (the Claw user login for a Claw route's /internal/claw/user copy, the SDK API's login for
+ * an SDK API route) → rate limit → workspace scope → upload parsing → (an SDK API route's own
+ * checks) → validation → access checks →
  * the route's manifest rule (requestRuleGate: skip, transform-request, or refused) → encryption
  * pipeline → handler → response (its stored ciphertext re-encrypted for the caller:
  * answerEncryption.ts), and the error answer for anything a step passes on.
@@ -1190,18 +1253,27 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl, ruleNam
         ? [express.json({ limit: impl.bodyLimit }), express.urlencoded({ extended: true, limit: impl.bodyLimit })]
         : parseBody),
     encryptResponseBodyMiddleware as RequestHandler,
-    ...(auth === 'claw-user' ? clawUserLogin(clawDoorStep(contract, ruleName), (req) => rawBodies.get(req)) : auth === 'session' && CLAW_SESSION_ROUTES.has(contract) ? SESSION_OR_CLAW : AUTH_STEPS[auth]),
+    ...(impl.sdk?.start ?? []),
+    ...(auth === 'claw-user'
+      ? clawUserLogin(clawDoorStep(contract, ruleName), (req) => rawBodies.get(req))
+      : auth === 'sdk'
+        ? [authenticateSdk as RequestHandler]
+        : auth === 'session' && CLAW_SESSION_ROUTES.has(contract)
+          ? SESSION_OR_CLAW
+          : AUTH_STEPS[auth]),
     ...(impl.rateLimit ? [impl.rateLimit] : []),
     ...(impl.workspaceScoped ? [typedRouteWorkspaceScope(contract.key)] : []),
     ...(impl.upload ? [impl.upload] : []),
+    ...(impl.sdk?.before ?? []),
     validate(contract, impl.invalidRequest),
     ...(impl.checks && Object.keys(impl.checks).length > 0 ? [runAccess(impl.checks, contract)] : []),
     ...requestRuleGate(contract, auth, ruleName, steps),
     ...(impl.encryptAnswer ? answerSteps(contract, auth, impl.encryptAnswer === true ? [] : impl.encryptAnswer.seal) : []),
     respond(contract, impl),
     // Last: an error any step passes on (anything not a ContractError) is answered here, in the
-    // route itself, so a typed request never reaches anything app.ts adds.
-    typedRouteErrors as unknown as RequestHandler,
+    // route itself, so a typed request never reaches anything app.ts adds. An SDK API route
+    // answers it in the SDK's error envelope.
+    (impl.sdk?.errors ?? typedRouteErrors) as unknown as RequestHandler,
   ];
   return { contract, handlers, impl } as unknown as MountedRoute<C>;
 }
@@ -1255,7 +1327,7 @@ function typedRouteErrors(err: unknown, req: Request, res: Response, next: NextF
   res.status(500).json({ success: false, error: 'Internal server error', timestamp: new Date().toISOString() });
 }
 
-/** Every mounted route's setup, with its routers' defaults merged in (access checks included), for callTyped. */
+/** Every mounted route's setup, with its routers' defaults merged in (access checks included), for its copies (mountSdkCopy). */
 const mountedImpls = new Map<AnyRouteContract, RouteImpl>();
 
 function mount(route: MountedRoute<AnyRouteContract>, at: Pick<Mounting, 'router' | 'prefix'> = { router: typedRouter, prefix: API_PREFIX }): void {
@@ -1279,19 +1351,6 @@ function mountClawUser(contract: AnyRouteContract, impl: RouteImpl): void {
   clawUserRouter[method](path, ...build(copy, { ...impl, auth: 'claw-user' }, nameOf(contract)).handlers);
 }
 
-// DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
-// /** A typed route's answer for another caller of the same API: status, the shaped body, headers. */
-// export type TypedAnswer = { status: number; body: unknown; headers?: Record<string, string> };
-
-// DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
-// /**
-//  * A mounted typed route's rate limit, for another caller of the same route (the SDK dispatcher),
-//  * which runs it as Express middleware before `callTyped`. Undefined when the route has none.
-//  */
-// export function typedRateLimit(contract: AnyRouteContract): RequestHandler | undefined {
-//   return mountedImpls.get(contract)?.rateLimit;
-// }
-
 /**
  * express-rate-limit's `handler` for a typed route's limiter: the limiter's own 429 answer, unless
  * the request's other caller set `res.locals.onRateLimited` (the SDK API, which answers in its
@@ -1305,91 +1364,6 @@ export const rateLimitRefusal = (_req: Request, res: Response, next: NextFunctio
   }
   res.status(options.statusCode).send(options.message);
 };
-
-// DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
-// /**
-//  * Runs a mounted typed route's own steps for another caller of the same API (the SDK
-//  * dispatcher), so the two cannot drift: the request check, the route's access checks (its
-//  * routers' included), its controller, and the answer check. The caller has already logged the
-//  * user in and passes the raw params, query and body. A ContractError is the route's refusal.
-//  * A workspace-scoped route is scoped here as it is when mounted.
-//  *
-//  * Not for routes with encrypted fields (their encryption pipeline is Express middleware), for
-//  * app-token routes (`app`, `slack-app`), or for the SAM login: those throw, so
-//  * they fail loudly instead of running without their steps. Nor for a route with a rate limit
-//  * unless the caller ran it first (`typedRateLimit`) and says so with `rateLimited`.
-//  */
-// export function callTyped(
-//   contract: AnyRouteContract,
-//   req: Request,
-//   raw: RequestParts,
-//   options: { rateLimited?: boolean } = {},
-// ): Promise<TypedAnswer> {
-//   return runWithRoute(contract.key, () => callTypedRoute(contract, req, raw, options));
-// }
-
-// DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
-// async function callTypedRoute(
-//   contract: AnyRouteContract,
-//   req: Request,
-//   raw: RequestParts,
-//   options: { rateLimited?: boolean },
-// ): Promise<TypedAnswer> {
-//   const impl = mountedImpls.get(contract);
-//   if (!impl) throw new Error(`[api] ${contract.key} is not a mounted typed route`);
-//   if (impl.rateLimit && !options.rateLimited) {
-//     throw new Error(`[api] ${contract.key} has a rate limit; run typedRateLimit(contract) before callTyped and pass rateLimited`);
-//   }
-//   if (requestContractOf(contract)) throw new Error(`[api] ${contract.key} has encrypted fields; callTyped has no encryption step`);
-//   if (impl.auth === 'app' || impl.auth === 'slack-app') throw new Error(`[api] ${contract.key} is an app-token route; callTyped serves user routes`);
-//   if (impl.auth !== 'session' && impl.auth !== 'public') {
-//     throw new Error(`[api] ${contract.key} is a ${impl.auth} route; callTyped serves user routes`);
-//   }
-//   if (impl.rawBody || impl.keepRawBody) throw new Error(`[api] ${contract.key} reads the raw body; callTyped has none`);
-//   if (impl.workspaceScoped) typedRouteWorkspaceScope(contract.key)(req, undefined as never, () => undefined);
-//
-//   const parts = checkRequest(contract, raw, impl.invalidRequest);
-//   const input: CheckInput<AnyRouteContract> = {
-//     params: parts.params as never,
-//     query: parts.query as never,
-//     body: parts.body as never,
-//     user: req.user,
-//     app: appCaller(req),
-//     route: { method: req.method, path: req.originalUrl.split('?')[0] },
-//     headers: req.headers,
-//     cookies: (req.cookies ?? {}) as Record<string, string | undefined>,
-//     protocol: req.protocol,
-//     transitCaller: transitCaller(req),
-//     rawBody: undefined,
-//   };
-//   const access = impl.checks ? await runChecks(impl.checks, input) : {};
-//   const { reply, state } = newReply(contract);
-//   const result = await impl.run({ ...input, derived: undefined as never, access, files: undefined, rawBody: undefined, ip: req.ip, userAgent: req.get('user-agent') }, reply);
-//   // The SDK answers JSON only: a redirect, a page or a cookie would be lost, so it fails loudly.
-//   if (result instanceof Redirect || result instanceof Html || result instanceof FileAnswer || result instanceof StreamAnswer || state.cookies.length > 0) {
-//     throw new Error(`[api] ${contract.key} answered a redirect, a page, a file, a stream or cookies; callTyped serves JSON answers only`);
-//   }
-//   // The answer step, as sendJson: the caller sends this body as it is.
-//   const answer = await answerForCaller(req, shapeAnswer(contract, result));
-//   if (answer.kind === 'no-key') throw new ContractError(400, TRANSIT_KEY_REQUIRED);
-//   return {
-//     status: state.status,
-//     body: answer.body,
-//     ...(Object.keys(state.headers).length > 0 ? { headers: state.headers } : {}),
-//   };
-// }
-
-// DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
-// /**
-//  * A typed route's answer step alone (its contract's sealed fields opened, the answer checked,
-//  * then re-encrypted for the caller), for an Express handler that answers with the same contract
-//  * where callTyped cannot run the route (the SDK's multipart upload: callTyped has no files).
-//  */
-// export async function answerAsContract(contract: AnyRouteContract, req: Request, result: unknown): Promise<unknown> {
-//   const answer = await runWithRoute(contract.key, () => answerForCaller(req, shapeAnswer(contract, result)));
-//   if (answer.kind === 'no-key') throw new ContractError(400, TRANSIT_KEY_REQUIRED);
-//   return answer.body;
-// }
 
 // ─── Controllers and the routes file ────────────────────────────────────────────
 
@@ -1540,7 +1514,9 @@ function mountTree(table: RouteTable, node: unknown, inherited: GroupDefaults, w
     if (!routeAuth) throw new Error(`[api] ${contract.key} has no login in its auth map (packages/spec/src/contract/api/index.ts, packages/spec/src/contract/internal-api/index.ts)`);
     const enabled = (entry.options as { enabled?: () => boolean }).enabled;
     if (enabled && !enabled()) continue;
-    const impl = implOf(entry, routeAuth, defaults);
+    const own = implOf(entry, routeAuth, defaults);
+    if (at.sdk && routeAuth !== 'session') throw new Error(`[api] ${contract.key}: the SDK API's own routes are session routes`);
+    const impl: RouteImpl = at.sdk ? { ...own, auth: 'sdk', sdk: at.sdk(contract) } : own;
     mount(build(contract, impl), at);
     // The API's Claw routes only: the internal API has no Claw user copies.
     if (at.router === typedRouter) mountClawUser(contract, impl);
@@ -1557,6 +1533,50 @@ export function mountInternalApi(implemented: ImplementedApi): void {
   mountTree(implemented.api, implemented.tree, {}, 'internalApi', { router: internalTypedRouter, prefix: INTERNAL_API_PREFIX, auth: internalAuth });
 }
 
+/**
+ * Mounts the SDK API's own routes file (`sdkApi`, at /api/sdk/v3/...), each with the SDK API's
+ * login and its `steps`. Called once, at startup, when the SDK API is on.
+ */
+export function mountSdkApi(implemented: ImplementedApi, steps: (contract: AnyRouteContract) => SdkRouteSteps): void {
+  mountTree(implemented.api, implemented.tree, {}, 'sdkApi', { router: sdkRouter, prefix: SDK_API_PREFIX, auth: sdkApiAuth, sdk: steps });
+}
+
+/**
+ * Serves a product route at an SDK API address too (`POST /tickets` → /api/sdk/v3/tickets), as
+ * mountClawUser serves the Claw routes: a copy of the contract at that method and path, built with
+ * the product route's own steps (its rate limit, upload parsing, access checks, controller) and
+ * the SDK API's login and `steps`. The copy follows the product route's manifest rule by its name,
+ * under the `default` tag. The product route must be mounted already (mountApi), as a session route.
+ */
+export function mountSdkCopy(contract: AnyRouteContract, address: { method: AnyRouteContract['method']; path: string }, steps: SdkRouteSteps): void {
+  const impl = mountedImpls.get(contract);
+  if (!impl) throw new Error(`[api] ${contract.key} is not a mounted typed route: mount the API before the SDK API`);
+  if (impl.auth !== 'session') throw new Error(`[api] ${contract.key} is a ${impl.auth} route; the SDK API serves session routes`);
+  const ruleName = nameOf(contract);
+  if (!ruleName) throw new Error(`[api] ${contract.key} has no name, so no manifest rule`);
+  const copy = { ...contract, method: address.method, path: address.path, key: `${address.method} ${address.path}` } as AnyRouteContract;
+  registerCopyOf(copy, contract);
+  // encryptAnswer is for the transit proxy's and Claw's callers (answerSteps); an SDK caller is
+  // answered by the answer step, as the product route's own callers are.
+  mount(build(copy, { ...impl, auth: 'sdk', encryptAnswer: undefined, sdk: steps }, ruleName), { router: sdkRouter, prefix: SDK_API_PREFIX });
+}
+
+/**
+ * Runs the SDK API route at `method` `path` (relative to /api/sdk/v3) on this request, from inside
+ * another SDK API route (an operation id that resolves to a direct route): the request is
+ * re-entered into the SDK API's router under that address, so the route's own steps all run. False
+ * when no SDK API route serves the address.
+ */
+export function runSdkRoute(req: Request, res: Response, method: AnyRouteContract['method'], path: string, next: NextFunction): boolean {
+  const contract = findContract(method, `${SDK_API_PREFIX}${path}`);
+  if (!contract) return false;
+  req.apiContract = contract;
+  req.method = method;
+  req.url = path;
+  sdkRouter(req, res, next);
+  return true;
+}
+
 /** Mount one controller outside the routes file (tests), with its login given here. */
 export function mountRoute<C extends AnyRouteContract>(ctrl: Controller<C>, auth: RouteAuth): void {
   mount(build(ctrl.contract, implOf(ctrl as unknown as Controller<AnyRouteContract>, auth, {})));
@@ -1564,16 +1584,18 @@ export function mountRoute<C extends AnyRouteContract>(ctrl: Controller<C>, auth
 
 /** Whether `router` is one of the typed routers, whose every route has its contract: checkNoExpressRoutes skips them. */
 export function isTypedRouter(router: unknown): boolean {
-  return router === typedRouter || router === internalTypedRouter || router === clawUserRouter;
+  return router === typedRouter || router === internalTypedRouter || router === clawUserRouter || router === sdkRouter;
 }
 
 /**
- * createApp only: mounts the typed routers, the API's at /api, and the internal API's and the
- * Claw user routes (/internal/claw/user/...) at the root.
+ * createApp only: mounts the typed routers, the API's at /api, the internal API's and the
+ * Claw user routes (/internal/claw/user/...) at the root, and the SDK API's at /api/sdk/v3.
  */
 export function mountTypedRoutes(app: Application): void {
   app.use('/api', typedRouter);
   app.use(internalTypedRouter);
   app.use(clawUserRouter);
+  // Empty unless the SDK API is on (mountSdkApi, mountSdkCopy).
+  app.use(SDK_API_PREFIX, sdkRouter);
 }
 

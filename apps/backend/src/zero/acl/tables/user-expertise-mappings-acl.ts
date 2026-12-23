@@ -123,6 +123,9 @@ export class UserExpertiseMappingsACL extends BaseACL<'user_expertise_mappings'>
       throw new MutationACLError('User expertise mapping upsert failed: you can only modify your own expertise unless you have ADMIN access to USER-GROUPS', 'user_expertise_mappings');
     }
     const existing = await tx.run(zql.user_expertise_mappings.where('id', args.id).one());
+    if (existing) {
+      await this.verifyUserGroupInWorkspace(existing.userGroupId, tx);
+    }
     if (existing && existing.userId !== this.ctx.userID && !hasAdminAccess) {
       throw new MutationACLError('User expertise mapping upsert failed: cannot modify another user\'s expertise', 'user_expertise_mappings');
     }

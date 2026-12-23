@@ -6,7 +6,6 @@
  *
  * Sources today:
  *   - failure   ← runs[status="failed"]
- *   - approval  ← approvals[]
  *   - agent_approval ← clone/delegation requests for agents I administer
  *   - outlier   ← dashboard30d.agentTable (success-rate threshold)
  *   - dt_review ← (no API yet — emitted empty)
@@ -31,17 +30,6 @@ export interface FailureAttentionItem extends AttentionBase {
   agentName: string;
   sessionId: string;
   errorSummary: string;
-}
-
-export interface ApprovalAttentionItem extends AttentionBase {
-  kind: "approval";
-  approvalId: string;
-  agentSlug: string;
-  agentName: string;
-  sessionId: string;
-  action: string;
-  targetSystem: string;
-  canQuickApprove: boolean;
 }
 
 export interface AgentApprovalAttentionItem extends AttentionBase {
@@ -82,7 +70,6 @@ export interface AckAttentionItem extends AttentionBase {
 
 export type AttentionItem =
   | FailureAttentionItem
-  | ApprovalAttentionItem
   | AgentApprovalAttentionItem
   | OutlierAttentionItem
   | DtReviewAttentionItem
@@ -135,26 +122,6 @@ export function deriveAttentionItems(data: HomeData): UseAttentionItemsResult {
           r.error?.slice(0, 80) ?? r.task?.slice(0, 80) ?? "Run failed",
       });
     });
-
-  // ── Approvals: HITL gates ─────────────────────────────────────
-  data.approvals.forEach((a) => {
-    items.push({
-      kind: "approval",
-      id: `approval-${a.id}`,
-      severity: "high",
-      occurredAt: a.createdAt,
-      dismissible: false,
-      approvalId: a.id,
-      agentSlug: a.agentSlug,
-      agentName: a.agentName,
-      sessionId: a.sessionId,
-      // Null unless the run is the viewer's own: the card then reads "An action on <system>".
-      action: a.action ?? "An action",
-      targetSystem: a.targetSystem,
-      // Without the action text there is nothing to judge a quick approve on.
-      canQuickApprove: a.action !== null && !a.action.toLowerCase().includes("edit"),
-    });
-  });
 
   // ── Agent approvals: clone and A2A delegation requests ───────────
   data.cloneApprovals.forEach((r) => {

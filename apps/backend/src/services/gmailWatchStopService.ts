@@ -1,12 +1,9 @@
-import { GoogleService } from '@/services/googleService';
+import { GoogleService, type GmailSourceRow } from '@/services/googleService';
 import { logger } from '@/utils/logger';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 
-export type GmailWatchSource = {
-  id: string;
-  sourceType: string;
-  credentials: unknown;
-};
+/** The mailbox row: the stop goes with its sealed token. */
+export type GmailWatchSource = GmailSourceRow & { sourceType: string };
 
 /**
  * Best-effort stop for Gmail Pub/Sub watches before a Google mailbox source is
@@ -21,14 +18,13 @@ export async function stopGmailWatchBeforeDeactivation(
   if (
     !source
     || source.sourceType !== ExternalSourcePlatform.GOOGLE
-    || typeof source.credentials !== 'string'
     || !source.credentials
   ) {
     return;
   }
 
   try {
-    const svc = GoogleService.fromEncryptedCredentials(source.credentials, source.id);
+    const svc = GoogleService.forSource(source);
     await svc.stopGmailWatch();
   } catch (err) {
     logger.warn(`${tag} Best-effort Gmail watch stop failed`, {

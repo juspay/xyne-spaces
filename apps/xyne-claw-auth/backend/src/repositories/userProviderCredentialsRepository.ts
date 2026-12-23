@@ -4,7 +4,7 @@ import { sharedCredentialScope, userCredentialScope, type CredentialFields, type
 import type { UserProviderCredentials, SharedProviderCredential } from "@prisma/client";
 import type { SealedCredential } from "../lib/data-plane.js";
 
-/** A user's credential row as used: its key's vault scope attached (provider-credential-vault.ts). */
+/** A user's credential row as used: its key's vault scope attached (provider-credential-scope.ts). */
 export type EffectiveUserCredRow = UserProviderCredentials & { vaultScope: CredentialScope };
 
 const withOwner = { sharedCredential: true, user: { select: { orgId: true } } } as const;

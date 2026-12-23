@@ -10,6 +10,7 @@ import {
   WorkspaceRole,
   CanvasVisibility,
   SDLC_HUB_KNOWLEDGE_FOLDER,
+  UserStatus,
 } from '@xyne/shared';
 import { type UnreadableString } from '@xyne/spec';
 import { logger } from '@/utils/logger';
@@ -56,9 +57,9 @@ class CanvasAuthService {
   ): Promise<{ role: WorkspaceRole; workspaceId: string } | null> {
     const user = await dbClient.user.findUnique({
       where: { id: userId },
-      select: { role: true, workspaceId: true },
+      select: { role: true, workspaceId: true, status: true, leftAt: true },
     });
-    if (!user?.workspaceId) {
+    if (!user?.workspaceId || user.status !== UserStatus.ACTIVE || user.leftAt) {
       return null;
     }
     return { role: user.role as WorkspaceRole, workspaceId: user.workspaceId };
@@ -185,7 +186,7 @@ class CanvasAuthService {
     try {
       const currentUserContext = await this.getCurrentUserContext(userId, dbClient);
       if (!currentUserContext) {
-        logger.warn(`[CanvasAuth] User ${userId} has no workspace; denying canvas ${canvasId}`);
+        logger.warn(`[CanvasAuth] User ${userId} has no workspace or is not active in it; denying canvas ${canvasId}`);
         return {
           hasAccess: false,
           canEdit: false,

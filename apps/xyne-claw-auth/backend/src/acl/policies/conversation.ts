@@ -171,6 +171,14 @@ export async function write(p: Principal, rawId: string): Promise<Verdict> {
   return { ok: true, claim: ownerClaim(p, id, kind) };
 }
 
+/**
+ * Could `p` write in this conversation? The same answer as write(), without making them the owner:
+ * for a request that only prepares a turn. The turn's own request claims a new chat.
+ */
+export async function mayWrite(p: Principal, rawId: string): Promise<boolean> {
+  return Boolean(await write(p, rawId));
+}
+
 /** May `p` read this conversation? The owner, or for a thread the same rule as write(). Never claims. */
 export async function read(p: Principal, rawId: string): Promise<boolean> {
   const id = baseConversationId(rawId);

@@ -712,21 +712,25 @@ export function sentimentCommentsSql(w: AnalyticsWindow): Prisma.Sql {
   `;
 }
 
+/** The recall hits a viewer may count: the window's agents, org and (own scope) person. */
+function recallScope(w: AnalyticsWindow, alias: "h" | "x"): Prisma.Sql {
+  const col = (name: string): Prisma.Sql => Prisma.raw(`${alias}."${name}"`);
+  const org = !w.allOrgs && w.orgId !== undefined ? Prisma.sql`AND ${col("orgId")} = ${w.orgId}` : Prisma.empty;
+  const user = w.userId !== undefined ? Prisma.sql`AND ${col("userId")} = ${w.userId}` : Prisma.empty;
+  return Prisma.sql`TRUE ${agentPredicate(w.agentSlugs, alias)} ${org} ${user}`;
+}
+
 /** Sessions that recalled >= 1 memory, scoped like the runs they are divided by (else the rate could exceed 1). */
 export function memoryRecallSql(w: AnalyticsWindow): Prisma.Sql {
-  const orgOf = (a: string): Prisma.Sql => (!w.allOrgs && w.orgId !== undefined ? Prisma.sql`AND ${Prisma.raw(a)}."orgId" = ${w.orgId}` : Prisma.empty);
-  const org = orgOf("h");
-  const user = w.userId !== undefined ? Prisma.sql`AND h."userId" = ${w.userId}` : Prisma.empty;
-  const capturedOrg = orgOf("x");
   return Prisma.sql`
     SELECT
       count(DISTINCT h."sessionId")::int AS recalled,
       EXISTS (
         SELECT 1 FROM "memory_recall_hits" x
-        WHERE TRUE ${agentPredicate(w.agentSlugs, "x")} ${capturedOrg}
+        WHERE ${recallScope(w, "x")}
       ) AS captured
     FROM "memory_recall_hits" h
-    WHERE TRUE ${agentPredicate(w.agentSlugs, "h")} ${org} ${user}
+    WHERE ${recallScope(w, "h")}
       AND h."sessionId" IN (SELECT r."sessionId" FROM "agent_runs" r WHERE ${windowPredicate(w)})
   `;
 }

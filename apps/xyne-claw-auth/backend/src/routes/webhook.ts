@@ -7,7 +7,7 @@
 
 import { sealCard } from "../lib/card-signing.js";
 import { AGENT_RUN_USER, agentRunConversationId, isAgentRunUser, retrySession } from "../lib/agent-owned-run.js";
-import { findAgentInstall } from "../lib/spaces-agent-client.js";
+import { agentAppId, findAgentInstall } from "../lib/spaces-agent-client.js";
 import { handleAgentConversationCancel, handleAgentConversationProgress, handleAgentConversationTurn } from "../lib/agent-conversation.js";
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
@@ -104,7 +104,7 @@ import {
 } from "../lib/chain-workflow.js";
 import { persistBase64ChatAttachments } from "../services/chatAttachmentService.js";
 import { getSpacesUserWorkspaceId, getWorkspaceIdForUser } from "../lib/spaces-db.js";
-import { ensureUserExists, orgIdForSpacesUser, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
+import { ensureUserExists, orgIdForSpacesUser, resolveClawUserIdForSpacesIdentity, spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { finalizeOrphanedRun } from "../services/orphan-run-finalizer.js";
 import { requireResultToken, resultRun } from "../middleware/require-auth.js";
 import { guard } from "../acl/guard.js";
@@ -631,7 +631,7 @@ function pendingActionTargetChannelId(action: Record<string, unknown>): string |
 
 async function pendingActionTargetValidation(
   action: Record<string, unknown>,
-  ctx: SessionContext,
+  ctx: ApprovalCardTarget,
   bot: BotRef,
 ): Promise<{ error: string | null; channelName?: string }> {
   const conversationId = pendingActionTargetConversationId(action);
@@ -775,13 +775,107 @@ function rendersAgentDraftCard(action: Record<string, unknown>, ctx: SessionCont
   return draftSpecFromCreateAgentParams(params) !== null;
 }
 
+/** Where a run's approval cards go, and as which agent. */
+export type ApprovalCardTarget = Pick<
+  SessionContext,
+  "agentSlug" | "agentOrgId" | "senderId" | "channelId" | "conversationId" | "spacesAppUserId" | "spacesAppId" | "workspaceId"
+>;
+
+/**
+ * The approval cards of a run whose result isn't posted to a thread by /webhook/result
+ * (scheduled jobs, forwarded automations): in its thread or channel, else in the person's DM.
+ * Never throws: a card that can't be posted is logged, and its write never runs.
+ * Returns how many can be approved.
+ */
+export async function postRunApprovalCards(actions: unknown, target: ApprovalCardTarget, bot: BotRef): Promise<number> {
+  if (!Array.isArray(actions) || actions.length === 0) return 0;
+  let ctx = target;
+  let sent = 0;
+  try {
+    if (!ctx.channelId) {
+      // An agent's own run has no person to DM.
+      if (isAgentRunUser(ctx.senderId)) {
+        clog.warn(`[approval-cards] ${actions.length} write(s) of agent=${ctx.agentSlug} have no channel to be approved in`);
+        return 0;
+      }
+      const targetUserId = await spacesUserIdForClawUser(ctx.senderId, ctx.workspaceId ?? null);
+      const dm = (await spacesAppFetch("/channel/openDm", { targetUserId, ...(ctx.workspaceId ? { workspaceId: ctx.workspaceId } : {}) }, bot)) as { channelId?: string };
+      if (!dm.channelId) throw new Error("Spaces opened no DM");
+      ctx = { ...ctx, channelId: dm.channelId, conversationId: "" };
+    }
+    // Whoever can see its thread approves an agent's own write, so the card must be in one.
+    if (isAgentRunUser(ctx.senderId) && !ctx.conversationId) {
+      clog.warn(`[approval-cards] ${actions.length} write(s) of agent=${ctx.agentSlug} have no thread to be approved in`);
+      return 0;
+    }
+    for (const action of actions as Array<Record<string, unknown>>) {
+      try {
+        const targetValidation = await pendingActionTargetValidation(action, ctx, bot);
+        if (targetValidation.error) {
+          clog.info(`[approval-cards] skipped tool=${String(action["tool"] ?? "")}: ${targetValidation.error}`);
+          continue;
+        }
+        if (await postWriteApprovalAction({ action, ctx, token: bot, targetValidation })) sent += 1;
+      } catch (err) {
+        clog.warn(`[approval-cards] card failed tool=${String(action["tool"] ?? "")}: ${errMsg(err)}`);
+      }
+    }
+  } catch (err) {
+    clog.warn(`[approval-cards] nowhere to post for agent=${ctx.agentSlug}: ${errMsg(err)}`);
+  }
+  clog.info(`[approval-cards] posted ${sent}/${actions.length} agent=${ctx.agentSlug} channelId=${ctx.channelId}`);
+  return sent;
+}
+
+/** What a person outside Spaces (Slack, WhatsApp) is told about their run's approval cards. */
+export function approvalCardsNote(sent: number, total: number): string {
+  if (sent === 0) return "This needs your approval, but I couldn't send you the approval card in Xyne Spaces, so it won't run.";
+  const where = `This needs your approval before it runs. The approval card${sent > 1 ? "s are" : " is"} in your DM with me in Xyne Spaces.`;
+  return sent < total ? `${where} I couldn't send ${total - sent} of ${total}, so ${total - sent > 1 ? "those" : "that one"} won't run.` : where;
+}
+
+/** Callbacks of the runs an automation started (Spaces run-agent.step.ts, workflows v2). Other
+ *  forwarded runs (email drafts, desk reports, untagged messages) answer in a draft nobody asked
+ *  for: a write they want gets no card. */
+const AUTOMATION_CALLBACK = /^\/api\/internal\/(?:automations|workflows-v2)\/claw-callback\//;
+function isAutomationCallback(url: string): boolean {
+  try {
+    return AUTOMATION_CALLBACK.test(new URL(url).pathname);
+  } catch {
+    return false;
+  }
+}
+
+/** A Slack run's approval cards, in the person's Spaces DM: Slack can't carry the approver's browser signature. */
+async function postSlackRunCards(actions: unknown, ctx: SessionContext): Promise<number> {
+  try {
+    if (!ctx.agentId) return 0;
+    const workspaceId = await getWorkspaceIdForUser(ctx.senderId);
+    if (!workspaceId) {
+      clog.warn(`[approval-cards] no single Spaces workspace for Slack user=${ctx.senderId} agent=${ctx.agentSlug}`);
+      return 0;
+    }
+    const bot: BotRef = { clawAgentId: ctx.agentId, workspaceId };
+    const [spacesAppId, spacesAppUserId] = await Promise.all([agentAppId(ctx.agentId), botUserIdFor(bot)]);
+    return await postRunApprovalCards(
+      actions,
+      { ...ctx, channelId: "", conversationId: "", workspaceId, spacesAppId: spacesAppId ?? "", spacesAppUserId },
+      bot,
+    );
+  } catch (err) {
+    clog.warn(`[approval-cards] Slack run's cards not posted agent=${ctx.agentSlug}: ${errMsg(err)}`);
+    return 0;
+  }
+}
+
+/** False when the agent draft of a create-agent write could not be put up for approval (the person was told). */
 async function postWriteApprovalAction(args: {
   action: Record<string, unknown>;
-  ctx: SessionContext;
+  ctx: ApprovalCardTarget;
   token: BotRef;
   targetValidation: { channelName?: string };
   runOwnerId?: string | undefined;
-}): Promise<void> {
+}): Promise<boolean> {
   const { action, ctx, token, targetValidation } = args;
   const params = action["params"] as Record<string, unknown>;
 
@@ -791,7 +885,7 @@ async function postWriteApprovalAction(args: {
   if (action["tool"] === "create-agent" && ctx.agentSlug && ctx.agentOrgId) {
     const spec = draftSpecFromCreateAgentParams(params);
     if (spec) {
-      await postAgentDraftCard({
+      const draft = await postAgentDraftCard({
         spec,
         ctx: {
           agentSlug: ctx.agentSlug,
@@ -806,7 +900,7 @@ async function postWriteApprovalAction(args: {
         runOwnerId: args.runOwnerId ?? ctx.senderId,
         log: clog,
       });
-      return;
+      return draft.status === "posted";
     }
     clog.warn(`[agent-card] create-agent params were not a usable draft; falling back to the write card`);
   }
@@ -884,6 +978,7 @@ async function postWriteApprovalAction(args: {
 
   try {
     await postCard(writeFlow);
+    return true;
   } catch (err) {
     // The rich `ticket` component isn't rendered by every deployed Spaces
     // backend; when it isn't, /chat/postMessage rejects the ENTIRE card with a
@@ -899,7 +994,8 @@ async function postWriteApprovalAction(args: {
     clog.warn(
       `[webhook/result] rich approval card rejected by Spaces flow schema; falling back to generic approval card tool=${cardAction.tool} channelId=${ctx.channelId} conversationId=${ctx.conversationId ?? ""}`,
     );
-    await postCard(withSpacesAppId(buildWriteApprovalFlow(actionDesc, cardAction), spacesAppId));
+    await postCard(withSpacesAppId(buildWriteApprovalFlow(actionDesc, cardAction, { canContinue: !isAgentRunUser(cardAction.userId) }), spacesAppId));
+    return true;
   }
 }
 
@@ -3436,7 +3532,8 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
     const rejected = pendingActionList.filter((a) => pendingActionValidation.get(a)?.error);
 
     const lines: string[] = [];
-    if (queued.length > 0) {
+    // Slack is told once its cards are posted (approveNote); a forwarded draft gets no cards.
+    if (queued.length > 0 && !ctx.slackDelivery && (!ctx.resultForwardUrl || isAutomationCallback(ctx.resultForwardUrl))) {
       const names = [...new Set(queued.map(toolOf))].slice(0, 6).map((t) => `\`${t}\``);
       const noun = queued.length === 1 ? "action is" : "actions are";
       lines.push(
@@ -3717,10 +3814,14 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
   // then delivered to the originating thread instead of a Spaces conversation.
   if (ctx?.slackDelivery) {
     await deleteSession(sessionId);
+    // What the result already said was not queued has no card.
+    const queued = pendingActionList.filter((a) => !pendingActionValidation.get(a)?.error);
+    const approveNote = queued.length > 0 ? approvalCardsNote(await postSlackRunCards(queued, ctx), queued.length) : "";
     await deliverSlackResult({
       target: ctx.slackDelivery,
       status: payload.status ?? "failed",
       result: resultWithCitations,
+      ...(approveNote ? { note: approveNote } : {}),
       ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
     }).catch((err) => {
       clog.warn(`[webhook/result] Slack delivery failed for session ${sessionId}: ${errMsg(err)}`);
@@ -4146,6 +4247,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
       await scheduleCapacityRetryIfNeeded(ctx, payload, false).catch(() => false);
     }
     await forwardResult(ctx.resultForwardUrl, payload, forwardText);
+    if (ctx.bot && isAutomationCallback(ctx.resultForwardUrl)) await postRunApprovalCards((payload as { pendingActions?: unknown }).pendingActions, ctx, ctx.bot);
     return;
   }
 
@@ -6776,6 +6878,12 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
   }
 }
 
+/**
+ * How long a message waits for Redis: Spaces sends it once and stops listening after 15 seconds,
+ * but its run still starts. Well inside the five minutes the sender's approval lasts.
+ */
+const EVENT_CLAIM_WAIT_MS = 2 * 60_000;
+
 // ── Claw agents (Spaces apps with an AGENT bot) ─────────────────────────────
 // Spaces delivers mentions / DMs for an agent's bot user here, with an event
 // token (x-spaces-event) it signed: names the sender (sub), the agent's app
@@ -6800,7 +6908,12 @@ async function verifyAppEvent(req: Request, res: Response, next: () => void): Pr
     res.status(401).json({ success: false, error: "invalid event token" });
     return;
   }
-  if (!(await claimEventJti(ev.jti))) {
+  const claim = await claimEventJti(ev.jti, EVENT_CLAIM_WAIT_MS);
+  if (claim === "unavailable") {
+    res.status(503).json({ success: false, error: "Service authentication unavailable" });
+    return;
+  }
+  if (claim === "replay") {
     clog.warn(`[webhook/app] event replayed app=${appId} jti=${ev.jti}`);
     res.status(401).json({ success: false, error: "event replayed" });
     return;

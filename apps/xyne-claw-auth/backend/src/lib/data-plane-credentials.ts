@@ -1,6 +1,6 @@
 /**
  * What the runtime gets in place of a provider key: a handle to the stored credential
- * (provider-credential-vault.ts credentialHandle), shaped so its model client behaves as it
+ * (provider-credential-scope.ts credentialHandle), shaped so its model client behaves as it
  * would with the real key. The data plane sends the real key, to the URL sealed with it.
  */
 

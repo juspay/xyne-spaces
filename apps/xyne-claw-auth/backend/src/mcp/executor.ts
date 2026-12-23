@@ -1,48 +1,53 @@
 /**
- * Client of the MCP service at CLAW_MCP_URL, signing requests with claw-auth's key. claw-auth
- * dispatches only with credentials it holds itself (issued ones, or ones a person just typed);
- * a stored connection is listed and called by the data plane.
+ * How claw-auth reaches MCP servers itself: through the data plane, never the MCP service. Only
+ * with credentials claw-auth issued (`inline`); a stored connection is listed and called by the
+ * data plane, which opens it.
  */
-import { createMcpServiceClient, McpServiceError, type McpServiceClient } from "xyne-claw-shared/mcp/client";
-import { MCP_REQUEST_TIMEOUT_MS, MCP_SERVICE_NAME } from "xyne-claw-shared/mcp/protocol";
+import { z } from "zod";
+import { ToolResultError } from "xyne-claw-shared/mcp/shape";
+import type { DispatchRequest } from "xyne-claw-shared/mcp/protocol";
 import { CONFIG } from "../config.js";
+import { closeMcpSessions, connectionActor, dispatchIssued } from "../lib/data-plane.js";
 import { errMsg } from "../lib/errors.js";
-import { internalFetch } from "../lib/safe-fetch.js";
-import { signServiceAssertion } from "../lib/service-assertion.js";
 import { createLogger } from "../logger.js";
-
-export { McpServiceError };
-export type McpExecutor = McpServiceClient;
+import type { McpCallResult, McpToolInfo } from "./types.js";
 
 const log = createLogger("mcp-executor");
 
-const MAX_RESPONSE_BYTES = Number(process.env["CLAW_MCP_MAX_RESPONSE_BYTES"] ?? 50 * 1024 * 1024);
-
-/** True when CLAW_MCP_URL is set. */
-export function mcpServiceConfigured(): boolean {
-  return CONFIG.clawMcpUrl !== "";
+export interface McpExecutor {
+  /** The server's tools, for `userId` (`agentOrgId`: the agent's org, for a run it owns). */
+  listTools(userId: string, dispatch: DispatchRequest, agentOrgId?: string): Promise<McpToolInfo[]>;
+  /** One tool call for `userId`; throws ToolResultError when the tool failed it. */
+  callTool(userId: string, dispatch: DispatchRequest): Promise<McpCallResult>;
+  /** Best effort. */
+  evict(scopedKeys: string[]): Promise<void>;
+  /** Closes a server type's sessions, or all of them. → how many. */
+  restart(serverType?: string): Promise<number>;
 }
 
-let cached: { baseUrl: string; client: McpServiceClient } | null = null;
+const ToolList = z.object({
+  tools: z.array(z.object({ name: z.string(), description: z.string().catch(""), inputSchema: z.record(z.string(), z.unknown()).catch({}) })),
+});
+const CallResult = z.looseObject({ content: z.string(), isError: z.boolean().optional() });
+
+/** True when the data plane is configured. */
+export function mcpServiceConfigured(): boolean {
+  return CONFIG.clawDataPlaneUrl !== "";
+}
+
+const executor: McpExecutor = {
+  listTools: async (userId, dispatch, agentOrgId) => (await dispatchIssued(await connectionActor(userId, agentOrgId), { ...dispatch, action: "list" }, ToolList)).tools,
+  callTool: async (userId, dispatch) => {
+    const { isError, ...result } = await dispatchIssued(await connectionActor(userId), { ...dispatch, action: "call" }, CallResult);
+    if (isError) throw new ToolResultError(result.content || `${dispatch.tool} failed`);
+    return result as unknown as McpCallResult;
+  },
+  evict: async (scopedKeys) => {
+    await closeMcpSessions({ scopedKeys }).catch((err: unknown) => log.warn(`[mcp-executor] evict failed: ${errMsg(err)}`));
+  },
+  restart: (serverType) => closeMcpSessions({ serverType: serverType ?? "*" }),
+};
 
 export function mcpExecutor(): McpExecutor {
-  const baseUrl = CONFIG.clawMcpUrl;
-  if (!baseUrl) {
-    throw new McpServiceError("MCP servers are unavailable: CLAW_MCP_URL is not set", "not-configured", 503);
-  }
-  if (cached?.baseUrl === baseUrl) return cached.client;
-  const client = createMcpServiceClient({
-    baseUrl,
-    sign: (method, path, claims) => signServiceAssertion(MCP_SERVICE_NAME, method, path, claims),
-    send: (url, init) =>
-      internalFetch(url, init, {
-        // Service timeout plus 15 s.
-        timeoutMs: MCP_REQUEST_TIMEOUT_MS + 15_000,
-        maxRedirects: 0,
-        maxResponseBytes: MAX_RESPONSE_BYTES,
-      }),
-    onEvictError: (err) => log.warn(`[mcp-executor] evict failed: ${errMsg(err)}`),
-  });
-  cached = { baseUrl, client };
-  return client;
+  return executor;
 }

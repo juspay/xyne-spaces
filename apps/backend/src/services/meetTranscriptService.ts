@@ -24,6 +24,7 @@ import {
   meetParticipantName,
 } from '@/services/googleMeetApi';
 import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptService';
+import type { GoogleAccessToken } from '@/services/googleCalendarApi';
 import { redisService } from '@/services/redisService';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { sealedTranscriptDocumentTemplate, type UnreadableString } from '@xyne/spec';
@@ -125,7 +126,7 @@ export type MeetTranscriptFetch =
 
 /** Reads Meet's transcript of this event, as transcript entries in time order. */
 export async function fetchMeetTranscript(
-  accessToken: string,
+  accessToken: GoogleAccessToken,
   workspaceId: string,
   meetingCode: string,
   call: Pick<MeetTranscriptCall, 'startsAt' | 'endsAt'>,
@@ -138,7 +139,7 @@ export async function fetchMeetTranscript(
  * (an attendee cannot list them). A sitting that can no longer be read is skipped.
  */
 export async function fetchMeetTranscriptByRecords(
-  accessToken: string,
+  accessToken: GoogleAccessToken,
   workspaceId: string,
   recordNames: string[],
   call: Pick<MeetTranscriptCall, 'startsAt' | 'endsAt'>,
@@ -154,7 +155,7 @@ export async function fetchMeetTranscriptByRecords(
   return readMeetTranscript(accessToken, workspaceId, recordsOfEvent(records, call));
 }
 
-async function readMeetTranscript(accessToken: string, workspaceId: string, records: MeetConferenceRecord[]): Promise<MeetTranscriptFetch> {
+async function readMeetTranscript(accessToken: GoogleAccessToken, workspaceId: string, records: MeetConferenceRecord[]): Promise<MeetTranscriptFetch> {
   if (records.length === 0) return { state: 'waiting', reason: 'no_meeting' };
   if (records.some((record) => !record.endTime)) return { state: 'waiting', reason: 'still_running' };
 
@@ -235,7 +236,7 @@ class MeetTranscriptService {
     return runInRequestContext(identityRequest(identity), fn);
   }
 
-  private async accessTokenFor(call: Pick<MeetTranscriptCall, 'createdByUserId' | 'workspaceId'>): Promise<string | null> {
+  private async accessTokenFor(call: Pick<MeetTranscriptCall, 'createdByUserId' | 'workspaceId'>): Promise<GoogleAccessToken | null> {
     const sourceId = await this.asOrganiser(call, () => findGoogleCalendarSourceId(call.createdByUserId));
     if (!sourceId) return null;
     const credentials = await getCalendarCredentialsBySourceId(sourceId, AuthProvider.GOOGLE);

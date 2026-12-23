@@ -6,7 +6,8 @@
  * shaped as the service shapes it.
  */
 import { evictMatches, type DispatchRequest } from "xyne-claw-shared/mcp/protocol";
-import type { McpCallResult, McpServiceClient } from "xyne-claw-shared/mcp/client";
+import type { McpExecutor } from "./executor.js";
+import type { McpCallResult } from "./types.js";
 import { shapeCallResult } from "xyne-claw-shared/mcp/shape";
 
 export interface FakeMcpClient {
@@ -15,7 +16,7 @@ export interface FakeMcpClient {
   close(): Promise<void>;
 }
 
-export function createFakeMcpService(connect: (connector: DispatchRequest["connector"]) => Promise<FakeMcpClient>): McpServiceClient {
+export function createFakeMcpService(connect: (connector: DispatchRequest["connector"]) => Promise<FakeMcpClient>): McpExecutor {
   const sessions = new Map<string, { serverType: string; fingerprint: string; client: FakeMcpClient }>();
   const starting = new Map<string, Promise<FakeMcpClient>>();
 
@@ -39,7 +40,7 @@ export function createFakeMcpService(connect: (connector: DispatchRequest["conne
   }
 
   return {
-    async listTools(req) {
+    async listTools(_userId, req) {
       const { tools } = await (await session(req)).listTools();
       return tools.map((t) => ({
         name: String(t["name"]),
@@ -47,14 +48,14 @@ export function createFakeMcpService(connect: (connector: DispatchRequest["conne
         inputSchema: (t["inputSchema"] ?? {}) as Record<string, unknown>,
       }));
     },
-    async callTool(req) {
+    async callTool(_userId, req) {
       const client = await session(req);
       const raw = await client.callTool({ name: req.tool, arguments: req.arguments, ...(req.meta ? { _meta: req.meta } : {}) });
       return shapeCallResult(raw, { tool: req.tool, serverType: req.session.serverType, forwardFiles: req.flags.forwardFiles === true }) as McpCallResult;
     },
-    async evict(req) {
+    async evict(scopedKeys) {
       for (const [key, s] of [...sessions]) {
-        if (!evictMatches(key, req)) continue;
+        if (!evictMatches(key, { scopedKeys })) continue;
         sessions.delete(key);
         await s.client.close();
       }

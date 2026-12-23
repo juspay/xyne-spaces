@@ -1,8 +1,8 @@
 /**
  * Request and response shapes of the MCP service (apps/xyne-claw-mcp-service).
  * Every list or call is a dispatch: it carries the connector and the service builds the
- * launch. The data plane dispatches with stored credentials it opened; claw-auth only with
- * credentials it issued itself or a person just typed (`inline`), and evicts or restarts.
+ * launch. Only the data plane calls the service: with credentials it opened, or ones claw-auth
+ * issued (`inline`), and to close sessions.
  */
 import { createHash } from "node:crypto";
 import type { ConnectorSpec } from "./connectors/launch.js";
@@ -206,7 +206,7 @@ export interface ToolDescriptor {
   inputSchema: Record<string, unknown>;
 }
 
-export type ServiceErrorCode = "launch-required" | "launch-not-allowed" | "tool-error" | "bad-request" | "unauthorized";
+export type ServiceErrorCode = "launch-required" | "launch-not-allowed" | "tool-error" | "bad-request" | "unauthorized" | "unavailable";
 
 export type ServiceResponse<T> =
   | { ok: true; result: T }

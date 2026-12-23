@@ -1,7 +1,14 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { mkdtemp, mkdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+
+// Storage takes nothing: every archive fails.
+vi.mock("../src/storage.js", async (original) => ({
+  ...(await original<typeof import("../src/storage.js")>()),
+  gcsUploadSessionFromDisk: vi.fn(async () => false),
+  gcsListSessionObjects: vi.fn(async () => []),
+}));
 
 let root: string;
 let store: typeof import("../src/session-store.js");
@@ -28,7 +35,6 @@ beforeAll(async () => {
   process.env["XYNE_CLAW_DATA_DIR"] = root;
   process.env["SESSION_ARCHIVE_RETRY_ATTEMPTS"] = "1";
   process.env["SESSION_ARCHIVE_RETRY_BACKOFF_MS"] = "0";
-  process.env["SESSION_ARCHIVE_TIMEOUT_MS"] = "1000";
   store = await import("../src/session-store.js");
 });
 

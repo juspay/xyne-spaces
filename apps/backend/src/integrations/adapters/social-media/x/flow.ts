@@ -1,4 +1,4 @@
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { BaseFlow } from '@/integrations/core/baseFlow';
 import { SourceBusyError } from '@/integrations/core/errors';
 import type { IngestionOptions } from '@/integrations/core/types';
@@ -18,7 +18,7 @@ export const X_MAX_CURSOR_LOOKBACK_MS = 7 * 24 * 60 * 60_000;
  * - otherwise from the cursor (minus overlap), at most 7 days back.
  * Never before the source was connected, except for an explicit backfill.
  */
-export function xPollWindow(source: ExternalSource, options: IngestionOptions | undefined, now = new Date()): XPollWindow {
+export function xPollWindow(source: DbExternalSource, options: IngestionOptions | undefined, now = new Date()): XPollWindow {
   if (options?.backfill) return { start: options.backfill.startDate, end: options.backfill.endDate };
   const connectedAt = source.createdAt.getTime();
   if (options?.ignoreSyncCursor) {
@@ -38,7 +38,7 @@ export function xPollWindow(source: ExternalSource, options: IngestionOptions | 
  * (While the stream runs it saves the cursor itself; see streamWorker.)
  */
 export function xCursorAdvance(
-  source: Pick<ExternalSource, 'lastSyncCursor' | 'createdAt'>,
+  source: Pick<DbExternalSource, 'lastSyncCursor' | 'createdAt'>,
   window: XPollWindow,
   complete: boolean,
   syncStartedAt: Date,
@@ -63,7 +63,7 @@ export class XFlow extends BaseFlow {
     super();
   }
 
-  async preprocess(rawPayload: unknown, source?: ExternalSource, options?: IngestionOptions): Promise<unknown> {
+  async preprocess(rawPayload: unknown, source?: DbExternalSource, options?: IngestionOptions): Promise<unknown> {
     if (rawPayload !== undefined) return rawPayload;
     if (!source) throw new Error('X source is required for polling');
     // A gap repair is reading this account right now: a parallel manual fetch would only read the
@@ -75,7 +75,7 @@ export class XFlow extends BaseFlow {
     return items;
   }
 
-  resolveNextCursor(source: ExternalSource, syncStartedAt: Date): string | null {
+  resolveNextCursor(source: DbExternalSource, syncStartedAt: Date): string | null {
     const complete = this.coverage.get(source.id) ?? false;
     this.coverage.delete(source.id);
     return complete ? syncStartedAt.toISOString() : null;

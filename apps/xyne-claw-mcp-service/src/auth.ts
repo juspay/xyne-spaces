@@ -2,10 +2,11 @@
  * Verifies the `x-service-assertion` header: ES256, typ xyne-service+jwt, an
  * issuer from the configured callers, audience xyne-claw-mcp, a lifetime of at
  * most 120 s, the request's method and path, the sha256 of the body (`bh`), and
- * a jti not seen before by this process.
+ * a jti not used before (shared-state.ts).
  */
 import { createPublicKey, verify, type KeyObject } from "node:crypto";
 import { bodyHash, MCP_SERVICE_NAME } from "xyne-claw-shared/mcp/protocol";
+import { memoryClaimOnce, type ClaimOnce } from "./shared-state.js";
 
 export const SERVICE_ASSERTION_HEADER = "x-service-assertion";
 const SERVICE_ASSERTION_TYP = "xyne-service+jwt";
@@ -13,7 +14,6 @@ const SERVICE_ASSERTION_TYP = "xyne-service+jwt";
 /** Caller service name → env var holding its public keys. */
 export const CALLER_KEY_ENV = {
   "xyne-claw-data-plane": "CLAW_DATA_PLANE_PUBLIC_KEYS",
-  "xyne-claw-auth": "CLAW_SERVICE_PUBLIC_KEYS",
 } as const;
 
 export type CallerName = keyof typeof CALLER_KEY_ENV;
@@ -33,7 +33,9 @@ export type AssertionError =
   | "lifetime-too-long"
   | "not-bound-to-request"
   | "body-mismatch"
-  | "replay";
+  | "replay"
+  /** It can't be told whether the assertion was used: not the caller's fault, ask again. */
+  | "unavailable";
 
 /** `{"<kid>": "<SPKI PEM>"}` → P-256 public keys. Bad entries are dropped. */
 export function parsePublicKeys(raw: string | undefined): Map<string, KeyObject> {
@@ -81,9 +83,10 @@ export function callerKeysFromEnv(env: NodeJS.ProcessEnv = process.env): Map<str
 }
 
 export class AssertionVerifier {
-  private readonly seen = new Map<string, number>();
-
-  constructor(private readonly callers: Map<string, Map<string, KeyObject>>) {}
+  constructor(
+    private readonly callers: Map<string, Map<string, KeyObject>>,
+    private readonly claimOnce: ClaimOnce = memoryClaimOnce(),
+  ) {}
 
   get configured(): boolean {
     return this.callers.size > 0;
@@ -93,11 +96,11 @@ export class AssertionVerifier {
     return [...this.callers.keys()];
   }
 
-  verify(
+  async verify(
     raw: unknown,
     req: { method: string; path: string; body: Buffer | string },
     now = Math.floor(Date.now() / 1000),
-  ): { caller: string } | AssertionError {
+  ): Promise<{ caller: string } | AssertionError> {
     if (typeof raw !== "string" || !raw.trim()) return "missing";
     const parts = raw.trim().split(".");
     if (parts.length !== 3 || !parts[2]) return "malformed";
@@ -130,18 +133,7 @@ export class AssertionVerifier {
     if (payload["bh"] !== bodyHash(req.body)) return "body-mismatch";
     const jti = payload["jti"];
     if (typeof jti !== "string" || !jti) return "malformed";
-    if (!this.claim(jti)) return "replay";
-    return { caller: iss };
-  }
-
-  private claim(jti: string): boolean {
-    const nowMs = Date.now();
-    if (this.seen.size > 10_000) {
-      for (const [id, expiresAt] of this.seen) if (expiresAt <= nowMs) this.seen.delete(id);
-    }
-    const expiresAt = this.seen.get(jti);
-    if (expiresAt && expiresAt > nowMs) return false;
-    this.seen.set(jti, nowMs + JTI_TTL_MS);
-    return true;
+    const claim = await this.claimOnce(jti, JTI_TTL_MS);
+    return claim === "fresh" ? { caller: iss } : claim;
   }
 }

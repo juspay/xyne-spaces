@@ -7,9 +7,6 @@
  */
 
 import { Router, type Request, type Response } from "express";
-import { Prisma } from "@prisma/client";
-import { prisma } from "../db.js";
-import { getOrgId } from "../middleware/agent-acl.js";
 import { getRequesterAliases } from "../middleware/pin-user-id-param.js";
 import { fetchToolRollup } from "../lib/tool-analytics.js";
 import { fetchMetricSessions } from "../lib/metric-sessions.js";
@@ -46,10 +43,9 @@ import {
 import { createLogger } from "../logger.js";
 import { guard } from "../acl/guard.js";
 import { isPerson, isPersonInOrg, type Principal, principalOf } from "../acl/principal.js";
-import { edit, see } from "../acl/policies/agent.js";
+import { see } from "../acl/policies/agent.js";
 import { seeById, visibleWhere } from "../acl/policies/agent-list.js";
 import { member } from "../acl/policies/org.js";
-import * as candidateAcl from "../acl/policies/improvement-candidate.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
 import { isChatConversation } from "../lib/conversation-kind.js";
 const log = createLogger("metrics");
@@ -555,151 +551,3 @@ metricsRouter.get("/global", guard({ who: ["user"], check: member }), async (req
     sendError(res, "/global", err);
   }
 });
-
-// ── Improvement candidates (FailureCurator) ────────────────────────────
-//
-// Three endpoints powering the /v3/metrics improvement-suggestions card:
-//   GET    /agent/:slug/improvements         — list pending for the agent
-//   POST   /improvements/:id/apply           — mark applied
-//   POST   /improvements/:id/dismiss         — mark dismissed (7d cool-down)
-//
-// All three accept agent admins, the agent's owner, and contributors (an
-// AgentShare of role EDITOR or CONTRIBUTOR): acl/policies/agent.ts `edit`, on
-// the slug or on the candidate's agent (acl/policies/improvement-candidate.ts).
-
-/** The caller the guard let edit the agent. */
-function authorizeAgentEdit(req: Request, res: Response): { userId: string; orgId: string } | null {
-  const userId = String(req.headers["x-user-id"] ?? "");
-  const orgId = getOrgId(req);
-  if (!userId || !orgId) { res.status(401).json({ error: "x-user-id header is required" }); return null; }
-  return { userId, orgId };
-}
-
-metricsRouter.get("/agent/:slug/improvements", guard({ who: ["user"], params: { slug: edit } }), async (req: Request<{ slug: string }>, res: Response) => {
-  try {
-    const authorized = await authorizeAgentEdit(req, res);
-    if (!authorized) return;
-    const slug = req.params.slug;
-    const candidates = await prisma.agentImprovementCandidate.findMany({
-      where: { orgId: authorized.orgId, agentSlug: slug, status: "pending" },
-      orderBy: [{ confidence: "desc" }, { updatedAt: "desc" }],
-      take: 100,
-    });
-    res.json({
-      agentSlug: slug,
-      candidates: candidates.map((c) => ({
-        id: c.id,
-        bucket: c.bucket,
-        rootCause: c.rootCause,
-        finding: c.finding,
-        evidence: Array.isArray(c.evidence) ? c.evidence : [],
-        proposedFix: c.proposedFix,
-        confidence: c.confidence,
-        metadata: c.metadata ?? null,
-        createdAt: c.createdAt.toISOString(),
-        updatedAt: c.updatedAt.toISOString(),
-      })),
-    });
-  } catch (err) {
-    log.error("[metrics/improvements] list error:", err);
-    res.status(500).json({ error: err instanceof Error ? err.message : "Internal server error" });
-  }
-});
-
-metricsRouter.post("/improvements/:id/apply", guard({ who: ["user"], params: { id: candidateAcl.edit } }), async (req: Request<{ id: string }>, res: Response) => {
-  try {
-    // Resolve the candidate first so we know which agent to gate on.
-    const candidate = await prisma.agentImprovementCandidate.findUnique({
-      where: { id: req.params.id },
-      select: { agentSlug: true, orgId: true },
-    });
-    if (!candidate) { res.status(404).json({ error: "Candidate not found" }); return; }
-    const authorized = await authorizeAgentEdit(req, res);
-    if (!authorized) return;
-    if (candidate.orgId !== authorized.orgId) {
-      log.warn(`[metrics/improvements] candidate org mismatch; refusing apply candidateId=${req.params.id} candidateOrgId=${candidate.orgId} orgId=${authorized.orgId} agentSlug=${candidate.agentSlug}`);
-      res.status(404).json({ error: "Candidate not found" });
-      return;
-    }
-    const updated = await prisma.agentImprovementCandidate.update({
-      where: { id: req.params.id },
-      data: {
-        status: "applied",
-        metadata: { appliedBy: authorized.userId, appliedAt: new Date().toISOString() } as unknown as Prisma.InputJsonValue,
-      },
-    });
-    res.json({ ok: true, id: updated.id, status: updated.status });
-  } catch (err) {
-    log.error("[metrics/improvements] apply error:", err);
-    res.status(500).json({ error: err instanceof Error ? err.message : "Internal server error" });
-  }
-});
-
-metricsRouter.post("/improvements/:id/dismiss", guard({ who: ["user"], params: { id: candidateAcl.edit } }), async (req: Request<{ id: string }>, res: Response) => {
-  try {
-    const candidate = await prisma.agentImprovementCandidate.findUnique({
-      where: { id: req.params.id },
-      select: { agentSlug: true, orgId: true },
-    });
-    if (!candidate) { res.status(404).json({ error: "Candidate not found" }); return; }
-    const authorized = await authorizeAgentEdit(req, res);
-    if (!authorized) return;
-    if (candidate.orgId !== authorized.orgId) {
-      log.warn(`[metrics/improvements] candidate org mismatch; refusing dismiss candidateId=${req.params.id} candidateOrgId=${candidate.orgId} orgId=${authorized.orgId} agentSlug=${candidate.agentSlug}`);
-      res.status(404).json({ error: "Candidate not found" });
-      return;
-    }
-    const reason = String((req.body ?? {})["reason"] ?? "");
-    const updated = await prisma.agentImprovementCandidate.update({
-      where: { id: req.params.id },
-      data: {
-        status: "dismissed",
-        metadata: {
-          dismissedBy: authorized.userId,
-          dismissedAt: new Date().toISOString(),
-          ...(reason ? { dismissReason: reason.slice(0, 500) } : {}),
-        } as unknown as Prisma.InputJsonValue,
-      },
-    });
-    res.json({ ok: true, id: updated.id, status: updated.status });
-  } catch (err) {
-    log.error("[metrics/improvements] dismiss error:", err);
-    res.status(500).json({ error: err instanceof Error ? err.message : "Internal server error" });
-  }
-});
-
-/**
- * POST /api/v1/metrics/improvements/backfill
- *
- * Manually re-run the FailureCurator over the last N days for one or all
- * agents. Useful for initial rollout (don't wait an hour for first findings)
- * or after a major prompt change (regenerate suggestions immediately).
- *
- * Body (all optional):
- *   { agentSlug?: string, days?: number  (1..30, default 7) }
- *
- * Returns a summary report — per-agent emitted counts + skipped reasons.
- * Watermark is NOT advanced; the hourly worker continues its own cadence.
- *
- * Long-running for large workspaces — sequential per chunk of CONCURRENCY=3
- * agents. Typical wall-clock at p95 ~10-30s per agent (LLM call), so 50
- * agents ≈ 3-5 min. Sync response.
- */
-// Disabled: not org-scoped (failure-curator backfill over every org's agents, shared by every org). Re-enable per org or for platform operators.
-// metricsRouter.post("/improvements/backfill", async (req: Request, res: Response) => {
-//   try {
-//     const userId = String(req.headers["x-user-id"] ?? "");
-//     if (!userId) { res.status(401).json({ error: "x-user-id header is required" }); return; }
-//     if (!(await isOrgAdmin(userId, getOrgId(req)))) { res.status(403).json({ error: "Admin required" }); return; }
-//
-//     const body = (req.body ?? {}) as { agentSlug?: string; days?: number };
-//     const report = await backfillFailureCurator({
-//       ...(typeof body.agentSlug === "string" && body.agentSlug ? { agentSlug: body.agentSlug } : {}),
-//       ...(typeof body.days === "number" ? { days: body.days } : {}),
-//     });
-//     res.json(report);
-//   } catch (err) {
-//     log.error("[metrics/improvements/backfill] error:", err);
-//     res.status(500).json({ error: err instanceof Error ? err.message : "Internal server error" });
-//   }
-// });

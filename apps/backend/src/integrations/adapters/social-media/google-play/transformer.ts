@@ -1,7 +1,7 @@
 import { SOCIAL_MEDIA_INTERACTION_TYPES } from '@/integrations/social-media/constants';
 import { BaseTransformer } from '@/integrations/core/baseTransformer';
 import type { NormalizedData, ParseResult } from '@/integrations/core/types';
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { EmailType, FormFieldType } from '@xyne/shared';
 import type { NormalizedGooglePlayReview } from './client';
 import {
@@ -15,7 +15,7 @@ export const GOOGLE_PLAY_DEVELOPER_REPLY_SUFFIX = ':developer-reply';
 export class GooglePlayReviewsTransformer extends BaseTransformer<unknown, NormalizedData[]> {
   async transform(
     payload: unknown,
-    source?: ExternalSource
+    source?: DbExternalSource
   ): Promise<ParseResult<NormalizedData[]>> {
     const review = payload as Partial<NormalizedGooglePlayReview>;
     if (

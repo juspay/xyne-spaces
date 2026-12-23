@@ -8,7 +8,7 @@ import { db } from '@/database/client';
 import { catchUpFromCursor } from '@/integrations/adapters/google/refetch';
 import { socialMediaService } from '@/integrations/social-media/socialMediaService';
 import { emailService } from '@/services/emailService';
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import type { ExternalSourceAdapter, RefetchOptions } from '@/integrations/core/types';
 import type { EmailClassificationWorker } from '@/workers/emailClassificationWorker';
 
@@ -78,7 +78,7 @@ export function updateSourceSyncCursorLocked(
 export function refetchEmailSource(
   workspaceId: string,
   adapter: ExternalSourceAdapter,
-  source: ExternalSource,
+  source: DbExternalSource,
   options: RefetchOptions | undefined,
 ) {
   return asService(
@@ -166,13 +166,13 @@ export function classifyAndAssignTicket(
  * Relocated from workers/autoDraftWorker.ts's processJob. Background job → no request context;
  * draft generation writes email/ticket rows that need workspaceId stamped.
  */
-export function retriggerAutoDraft(workspaceId: string, ticketId: string): Promise<boolean> {
+export function retriggerAutoDraft(workspaceId: string, ticketId: string, channelId?: string): Promise<boolean> {
   return asService(
     ['Email', 'Ticket'],
     'auto-draft worker: background job has no request context, draft writes need workspaceId stamped',
     'auto-draft-worker',
     workspaceId,
-    () => emailService.retriggerAutoDraftForTicket(ticketId),
+    () => emailService.retriggerAutoDraftForTicket(ticketId, channelId),
   );
 }
 

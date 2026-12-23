@@ -6,7 +6,7 @@ import { asQueryInternals } from '#zero-internal/query-internals';
 import { executePostgresQuery } from '#zero-internal/pg-query-executor';
 import { getServerSchema } from '#zero-internal/schema';
 import { Pool } from 'pg';
-import { Context, schema, setConnectQueryEnabledCanvas, getConnectQueryEnabledCanvas } from '@xyne/shared';
+import { Context, schema, setConnectQueryEnabledCanvas, getConnectQueryEnabledCanvas, UserStatus } from '@xyne/shared';
 import { AuthData, createMutators } from './mutators';
 import { queries } from './queries';
 import { scopeQueryToTenant } from './tenant-scope';
@@ -131,11 +131,11 @@ export async function extractAuthDataFromJWT(encodedJWT?: string): Promise<AuthD
     const [user, orgMember] = await Promise.all([
       db.user.findUnique({
         where: { id: decoded.sub },
-        select: { role: true, displayName: true },
+        select: { role: true, displayName: true, status: true, leftAt: true },
       }),
       db.orgMember.findUnique({
         where: { memberId: decoded.memberId },
-        select: { role: true },
+        select: { role: true, leftAt: true },
       }),
     ]);
   
@@ -148,6 +148,13 @@ export async function extractAuthDataFromJWT(encodedJWT?: string): Promise<AuthD
         orgMemberExists: !!orgMember,
       });
       throw new Error('User authentication data inconsistent');
+    }
+
+    // Same checks as the session login (middleware/auth.ts): a removed or deactivated member gets
+    // no Zero identity, even with a token minted before the removal.
+    if (user.leftAt || user.status === UserStatus.INACTIVE || orgMember.leftAt) {
+      logger.warn('Zero auth refused: user removed or inactive', { userId: decoded.sub });
+      return undefined;
     }
 
     return {

@@ -1,6 +1,9 @@
 import { convert } from 'html-to-text';
 import DOMPurify from 'isomorphic-dompurify';
 import { logger } from '@/utils/logger';
+// Desk email bodies: moved to @xyne/transform (utils/deskEmail.ts), where the Gmail reader cleans a sealed
+// message's body (compose gmailMessageText); re-exported so the plaintext callers (Outlook) keep this import.
+export { cleanEmailBodyHtml, cleanEmailBodyText, sanitizeEmailBodyHtml } from '@xyne/transform';
 
 const CUSTOM_EMOJI_IMG_REGEX = /<img\b(?=[^>]*\bdata-emoji-id=["'][^"']+["'])([^>]*)>/gi;
 
@@ -43,10 +46,6 @@ export function sanitizeHtml(text: string): string {
 }
 
 // Strips scripts/handlers/unsafe URLs while keeping formatting tags.
-export function sanitizeEmailBodyHtml(html: string): string {
-  if (!html) return '';
-  return DOMPurify.sanitize(html);
-}
 
 // IDs like appId (Apps.id / cuid) are alphanumeric only. Reject anything else
 export function isAlphanumericId(value: unknown): value is string {
@@ -128,44 +127,7 @@ export function stripDangerousMessageMarkup(content: string): string {
   return DOMPurify.removed.some(isDangerousRemoval) ? sanitized : content;
 }
 
-export function cleanEmailBodyHtml(html: string): string {
-  if (!html?.trim()) return html;
 
-  const working = html
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
-
-  return sanitizeEmailBodyHtml(working);
-}
-
-export function cleanEmailBodyText(text: string): string {
-  if (!text?.trim()) return text;
-
-  const lines = text.split('\n');
-  const cleanLines: string[] = [];
-
-  for (let i = 0; i < lines.length; i++) {
-    const trimmed = lines[i].trim();
-
-    if (
-      (trimmed.startsWith('From:') &&
-        i + 1 < lines.length &&
-        lines[i + 1].trim().startsWith('Sent:')) ||
-      /\bFrom:.*\bSent:\s/i.test(trimmed)
-    ) {
-      break;
-    }
-
-    if (/^On .+ wrote:/.test(trimmed)) break;
-    if (/^-{5,}/.test(trimmed) || /^_{5,}/.test(trimmed)) break;
-    if (trimmed.startsWith('>')) break;
-
-    cleanLines.push(lines[i]);
-  }
-
-  return cleanLines.join('\n').trimEnd().replace(/\n+/g, '<br>');
-}
 
 /**
  * Converts HTML content to plain text for search indexing

@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import type { ExternalSource, Prisma } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
+import type { Prisma } from '@prisma/client';
 import { ChannelType } from '@xyne/shared';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
@@ -69,7 +70,7 @@ function sourceNameFor(providerId: string, workspaceId: string, webhookSecret: s
   return `${providerId}-${workspaceId}-${webhookSecret}`;
 }
 
-function readStored(source: ExternalSource): StoredCredentials | null {
+function readStored(source: DbExternalSource): StoredCredentials | null {
   try {
     const parsed = JSON.parse(decrypt(source.credentials)) as unknown;
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
@@ -127,7 +128,7 @@ function uniqueTrimmed(values: readonly unknown[]): string[] {
 
 /** Moves pre-desk-settings routing onto the desks, then drops it from the credentials. Safe to repeat. */
 async function migrateLegacyTicketRules(
-  source: ExternalSource,
+  source: DbExternalSource,
   provider: CallProvider,
   stored: StoredCredentials,
   rules: LegacyTicketRules,
@@ -193,7 +194,7 @@ async function migrateLegacyTicketRules(
 
 export const callConnectionService = {
   /** Decrypts an active call connection; null for other or unreadable sources. Read-only. */
-  async fromSource(source: ExternalSource): Promise<CallConnection | null> {
+  async fromSource(source: DbExternalSource): Promise<CallConnection | null> {
     const provider = getCallProvider(source.sourceType);
     if (!provider || !source.isActive) return null;
     const stored = readStored(source);
@@ -241,12 +242,12 @@ export const callConnectionService = {
   },
 
   /** For the one-time backfill: true while the connection still holds routing saved before desk settings. */
-  hasLegacyRouting(source: ExternalSource): boolean {
+  hasLegacyRouting(source: DbExternalSource): boolean {
     return !!readStored(source)?.ticketRules;
   },
 
   /** For the one-time backfill: moves that routing onto the desks; false if there is none. Safe to repeat. */
-  async migrateLegacyRouting(source: ExternalSource): Promise<boolean> {
+  async migrateLegacyRouting(source: DbExternalSource): Promise<boolean> {
     const provider = getCallProvider(source.sourceType);
     const stored = readStored(source);
     if (!provider || !stored?.ticketRules) return false;

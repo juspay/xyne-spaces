@@ -25,12 +25,13 @@ vi.mock("../redis.js", () => ({
         m.seen.add(k);
         return "OK";
       },
+      get: async () => "another call's value",
     }),
   },
 }));
 
 import { CONFIG } from "../config.js";
-import { authenticateCaller, queryHash, requireService, serviceAuthHeaders, signServiceAssertion, signedQuery, verifyServiceAssertion } from "./service-assertion.js";
+import { authenticateCaller, queryHash, requireDataPlaneSave, requireService, serviceAuthHeaders, signServiceAssertion, signedQuery, verifyServiceAssertion } from "./service-assertion.js";
 
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
 function forge(key: ReturnType<typeof generateKeyPairSync>["privateKey"], claims: Record<string, unknown>, header: Record<string, unknown> = {}) {
@@ -100,6 +101,34 @@ describe("service assertions", () => {
     m.redisDown = true;
     const fresh = forge(runtime.privateKey, {});
     expect(await authenticateCaller({ method: "POST", originalUrl: opts.path, headers: { "x-service-assertion": fresh } } as never, ["xyne-claw"])).toBe("unavailable");
+  });
+
+  it("requireDataPlaneSave: waits for Redis, and takes only the data plane", async () => {
+    const plane = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    (CONFIG as unknown as Record<string, unknown>)["clawDataPlanePublicKeys"] = { "plane-1": plane.publicKey.export({ type: "spki", format: "pem" }) };
+    const send = (token: string) => {
+      const res = { status: vi.fn(() => res), json: vi.fn() } as { status: ReturnType<typeof vi.fn>; json: ReturnType<typeof vi.fn> };
+      const next = vi.fn();
+      return { res, next, done: requireDataPlaneSave({ method: "POST", originalUrl: opts.path, headers: { "x-service-assertion": token } } as never, res as never, next) };
+    };
+    vi.useFakeTimers();
+    try {
+      const claims = { iss: "xyne-claw-data-plane" };
+      m.redisDown = true;
+      const save = send(forge(plane.privateKey, claims, { kid: "plane-1" }));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect([save.next.mock.calls.length, save.res.status.mock.calls.length]).toEqual([0, 0]);
+      m.redisDown = false;
+      await vi.advanceTimersByTimeAsync(1_000);
+      await save.done;
+      expect(save.next).toHaveBeenCalledOnce();
+
+      const other = send(forge(runtime.privateKey, {}));
+      await other.done;
+      expect(other.res.status).toHaveBeenCalledWith(401);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a request is verified once even when two gates check it", async () => {

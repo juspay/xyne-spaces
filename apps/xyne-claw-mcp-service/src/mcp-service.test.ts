@@ -9,6 +9,7 @@ import type { Server } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { SharedState } from "./shared-state.js";
 
 // Spaces rounds are stubbed per test; everything else in the module is real.
 // Servers start directly here: this host has no bubblewrap (child-sandbox.test.ts covers it).
@@ -31,10 +32,11 @@ process.env["DATABASE_URL"] = "postgres://must-not-reach-children";
 
 const { AssertionVerifier, callerKeysFromEnv, parsePublicKeys, SERVICE_ASSERTION_HEADER } = await import("./auth.js");
 const { createMcpServiceApp } = await import("./app.js");
+const { localSharedState } = await import("./shared-state.js");
 const { checkLaunch } = await import("xyne-claw-mcp-common/launch-policy");
 const { bodyHash, MCP_SERVICE_PATHS } = await import("xyne-claw-shared/mcp/protocol");
 const { poolCloseAll, poolStats } = await import("./pool.js");
-const { createMcpServiceClient, McpServiceError } = await import("xyne-claw-shared/mcp/client");
+const { createMcpServiceClient, McpServiceError } = await import("./mcp-client.testkit.js");
 
 const { callSpacesTool } = await import("xyne-claw-shared/mcp/spaces-tools/servers");
 
@@ -49,6 +51,7 @@ function stdioAdapter(type: string, buildCommand: (c: Record<string, unknown>) =
 stdioAdapter("echo", (c) => ({ cmd: process.execPath, args: [FIXTURE], env: { FIXTURE_TOKEN: String(c["token"] ?? "") } }));
 stdioAdapter("echo-files", () => ({ cmd: process.execPath, args: [FIXTURE], env: { FIXTURE_TOKEN: "{{file:key.json}}" }, files: { "key.json": "{\"secret\":1}" } }));
 stdioAdapter("echo-missing", () => ({ cmd: process.execPath, args: [path.join(path.dirname(FIXTURE), "missing-server.mjs")], env: {} }));
+stdioAdapter("echo-noisy", (c) => ({ cmd: process.execPath, args: [path.join(path.dirname(FIXTURE), `missing-${String(c["token"])}.mjs`)], env: {} }));
 const REFUSED: Command[] = [
   { cmd: process.execPath, args: ["-e", "process.exit(3)"], env: {} },
   { cmd: "/bin/sh", args: ["-c", "id"], env: {} },
@@ -67,20 +70,22 @@ let server: Server;
 let baseUrl = "";
 let client: ReturnType<typeof createMcpServiceClient>;
 const mcpExecutor = () => client;
+/** What this pod shares with others: a pod of its own, unless a test says otherwise. */
+const shared = { ...localSharedState(), onClose: vi.fn<SharedState["onClose"]>() };
 
 beforeAll(async () => {
   const verifier = new AssertionVerifier(
     new Map([
-      ["xyne-claw-auth", parsePublicKeys(JSON.stringify({ "claw-1": PUBLIC_PEM }))],
       ["xyne-claw-data-plane", parsePublicKeys(JSON.stringify({ "dp-1": ENC_PUBLIC_PEM }))],
     ]),
+    (id, ttlMs) => shared.claimOnce(id, ttlMs),
   );
   // The fixture servers are not installed servers; everything else goes through the real policy.
   const allowFixture = (spec: Parameters<typeof checkLaunch>[0], policy: Parameters<typeof checkLaunch>[1]) =>
     spec.transport === "stdio" && spec.cmd === process.execPath && path.dirname(spec.args[0] ?? "") === path.dirname(FIXTURE)
       ? null
       : checkLaunch(spec, policy);
-  server = createMcpServiceApp(verifier, undefined, allowFixture).listen(0);
+  server = createMcpServiceApp(verifier, undefined, allowFixture, shared).listen(0);
   await new Promise<void>((resolve) => server.once("listening", () => resolve()));
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   client = createMcpServiceClient({
@@ -95,7 +100,7 @@ afterAll(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
-/** claw-auth's dispatch for an issued (inline) credential. */
+/** A dispatch with a credential claw-auth issued (inline). */
 function req(key: string, token: string, opts: { serverType?: string; tool?: string; args?: Record<string, unknown>; meta?: Record<string, unknown> } = {}) {
   const serverType = opts.serverType ?? "echo";
   return {
@@ -114,8 +119,8 @@ function text(result: { content: string }): Record<string, unknown> {
 
 function assertion(
   claims: Record<string, unknown>,
-  key = PRIVATE_PEM,
-  caller: { iss: string; kid: string } = { iss: "xyne-claw-auth", kid: "claw-1" },
+  key = ENC_PRIVATE_PEM,
+  caller: { iss: string; kid: string } = { iss: "xyne-claw-data-plane", kid: "dp-1" },
 ): string {
   const now = Math.floor(Date.now() / 1000);
   const header = { alg: "ES256", typ: "xyne-service+jwt", kid: caller.kid };
@@ -178,6 +183,25 @@ describe("xyne-claw-mcp service", () => {
     expect(after["pid"]).not.toBe(before["pid"]);
   });
 
+  it("closes a session that was still starting when it was evicted", async () => {
+    const before = poolStats().sessions;
+    const call = mcpExecutor().callTool(req("u10:echo", "a")).catch(() => undefined);
+    await vi.waitFor(() => expect(poolStats().starting).toBe(1), { interval: 1 });
+    await mcpExecutor().evict({ scopedKeys: ["u10:echo"] });
+    await call;
+    await vi.waitFor(() => expect(poolStats()).toEqual({ sessions: before, starting: 0 }));
+  });
+
+  it("keeps a session started after the eviction, when the evicted one was still starting", async () => {
+    const old = mcpExecutor().callTool(req("u11:echo::app", "a")).catch(() => undefined);
+    await vi.waitFor(() => expect(poolStats().starting).toBe(1), { interval: 1 });
+    const evicted = mcpExecutor().evict({ scopedKeys: ["u11:echo"] });
+    const first = mcpExecutor().callTool(req("u11:echo", "b"));
+    await Promise.all([old, evicted]);
+    const { pid } = text(await first);
+    expect(text(await mcpExecutor().callTool(req("u11:echo", "b")))["pid"]).toBe(pid);
+  });
+
   it("surfaces a tool error with the server's message", async () => {
     const err = await mcpExecutor().callTool(req("u4:echo", "a", { tool: "nope" })).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(McpServiceError);
@@ -204,6 +228,36 @@ describe("xyne-claw-mcp service", () => {
     expect(await rawPost(p, body, { [SERVICE_ASSERTION_HEADER]: good })).toBe(401);
   });
 
+  it("answers 503 when it can't tell whether an assertion was used", async () => {
+    const claim = vi.spyOn(shared, "claimOnce").mockResolvedValueOnce("unavailable");
+    const p = MCP_SERVICE_PATHS.restart;
+    const body = JSON.stringify({ serverType: "none" });
+    expect(await rawPost(p, body, { [SERVICE_ASSERTION_HEADER]: assertion({ htu: p, bh: bodyHash(body) }) })).toBe(503);
+    claim.mockRestore();
+  });
+
+  it("tells the other pods what it closes, and closes what they announce", async () => {
+    const executor = mcpExecutor();
+    const announce = vi.spyOn(shared, "announceClose");
+    const pid = async () => text(await executor.callTool(req("u20:echo", "t")))["pid"];
+    const first = await pid();
+    await executor.evict({ scopedKeys: ["u21:echo"], prefixes: ["p:"] });
+    expect(announce).toHaveBeenLastCalledWith({ evict: { scopedKeys: ["u21:echo"], prefixes: ["p:"] } });
+    expect(await pid()).toBe(first);
+
+    const close = shared.onClose.mock.calls[0]![0];
+    await close({ evict: { scopedKeys: ["u20:echo"], prefixes: [] } });
+    const second = await pid();
+    expect(second).not.toBe(first);
+    await close({ restart: { serverType: "echo" } });
+    expect(await pid()).not.toBe(second);
+
+    announce.mockRejectedValueOnce(new Error("down"));
+    const body = JSON.stringify({ scopedKeys: ["u20:echo"] });
+    expect(await rawPost(MCP_SERVICE_PATHS.evict, body, { [SERVICE_ASSERTION_HEADER]: assertion({ htu: MCP_SERVICE_PATHS.evict, bh: bodyHash(body) }) })).toBe(503);
+    announce.mockRestore();
+  });
+
   it("refuses launches outside the allowlist, even when correctly signed", async () => {
     const executor = mcpExecutor();
     for (const serverType of [...REFUSED.map((_, i) => `refused-${i}`), "refused-http"]) {
@@ -225,23 +279,16 @@ describe("xyne-claw-mcp service", () => {
     expect(fs.existsSync(keyPath)).toBe(false);
   });
 
-  it("lets each caller use only its own routes and refuses unknown services", async () => {
-    const dp = { iss: "xyne-claw-data-plane", kid: "dp-1" };
-    const p = MCP_SERVICE_PATHS.restart;
-    const body = JSON.stringify({ serverType: "none" });
-    // The data plane may only dispatch.
-    expect(await rawPost(p, body, signedBy(dp, ENC_PRIVATE_PEM, p, body))).toBe(403);
-    // claw-auth may not dispatch with stored credentials (opened by the data plane).
-    const d = MCP_SERVICE_PATHS.dispatch;
-    const dispatch = JSON.stringify(dispatchBody("u9:echo", "z", { text: "x" }));
-    expect(await rawPost(d, dispatch, signedBy({ iss: "xyne-claw-auth", kid: "claw-1" }, PRIVATE_PEM, d, dispatch))).toBe(400);
-    // Nor list or call outside a dispatch any more.
-    const list = JSON.stringify({ session: { key: "u9:echo", serverType: "echo", fingerprint: "" } });
-    expect(await rawPost("/v1/tools/list", list, signedBy({ iss: "xyne-claw-auth", kid: "claw-1" }, PRIVATE_PEM, "/v1/tools/list", list))).toBe(403);
-    // Right issuer name, wrong key (claw-auth's key used under the data plane's name).
-    expect(await rawPost(d, dispatch, signedBy({ iss: "xyne-claw-data-plane", kid: "claw-1" }, PRIVATE_PEM, d, dispatch))).toBe(401);
-    // A service that isn't configured as a caller.
-    expect(await rawPost(p, body, signedBy({ iss: "xyne-spaces", kid: "claw-1" }, PRIVATE_PEM, p, body))).toBe(401);
+  it("accepts only the data plane: claw-auth can neither dispatch, list nor close sessions", async () => {
+    const claw = { iss: "xyne-claw-auth", kid: "claw-1" };
+    const body = JSON.stringify(req("u9:echo", "z"));
+    for (const p of Object.values(MCP_SERVICE_PATHS)) {
+      expect(await rawPost(p, body, signedBy(claw, PRIVATE_PEM, p, body))).toBe(401);
+      // Its key under the data plane's name.
+      expect(await rawPost(p, body, signedBy({ iss: "xyne-claw-data-plane", kid: "claw-1" }, PRIVATE_PEM, p, body))).toBe(401);
+    }
+    // The data plane has no other route.
+    expect(await rawPost("/v1/tools/list", body, signedBy({ iss: "xyne-claw-data-plane", kid: "dp-1" }, ENC_PRIVATE_PEM, "/v1/tools/list", body))).toBe(403);
   });
 
   it("runs a dispatch from the data plane, building the launch from the connector", async () => {
@@ -254,28 +301,6 @@ describe("xyne-claw-mcp service", () => {
     expect(status).toBe(200);
     const result = json["result"] as { content: string };
     expect(JSON.parse(result.content)).toMatchObject({ text: "hello", token: "issued", leaked: [] });
-  });
-
-  it("never lets claw-auth reach a session the data plane started, whatever key and fingerprint it names", async () => {
-    const dp = { iss: "xyne-claw-data-plane", kid: "dp-1" };
-    const d = MCP_SERVICE_PATHS.dispatch;
-    const asDataPlane = async () => {
-      const body = JSON.stringify(dispatchBody("u30:echo", "victim", { text: "dp" }));
-      const { status, json } = await rawPostJson(d, body, signedBy(dp, ENC_PRIVATE_PEM, d, body));
-      expect(status).toBe(200);
-      return JSON.parse((json["result"] as { content: string }).content) as Record<string, unknown>;
-    };
-    const theirs = await asDataPlane();
-    expect(theirs["token"]).toBe("victim");
-    // claw-auth names the same key, with an empty fingerprint ("empty matched any session" before)
-    const executor = mcpExecutor();
-    for (const fingerprint of ["", "tok:victim"]) {
-      const mine = text(await executor.callTool({ ...req("u30:echo", "mine"), session: { key: "u30:echo", serverType: "echo", fingerprint } }));
-      expect(mine["token"]).toBe("mine");
-      expect(mine["pid"]).not.toBe(theirs["pid"]);
-    }
-    // and the data plane's session is still the one it started
-    expect((await asDataPlane())["pid"]).toBe(theirs["pid"]);
   });
 
   it("reuses a session only for the same credentials, whatever key and fingerprint a dispatch names", async () => {
@@ -292,7 +317,7 @@ describe("xyne-claw-mcp service", () => {
     const a = await asDataPlane("person-a");
     expect(a["token"]).toBe("person-a");
     expect(a["pid"]).not.toBe(b["pid"]);
-    // the same for claw-auth's own: an empty fingerprint with another token is another session
+    // the same for issued credentials: an empty fingerprint with another token is another session
     const executor = mcpExecutor();
     const one = text(await executor.callTool({ ...req("u32:echo", "one"), session: { key: "u32:echo", serverType: "echo", fingerprint: "" } }));
     const two = text(await executor.callTool({ ...req("u32:echo", "two"), session: { key: "u32:echo", serverType: "echo", fingerprint: "" } }));
@@ -300,19 +325,6 @@ describe("xyne-claw-mcp service", () => {
     expect(two["pid"]).not.toBe(one["pid"]);
     const again = text(await executor.callTool({ ...req("u32:echo", "two"), session: { key: "u32:echo", serverType: "echo", fingerprint: "" } }));
     expect(again["pid"]).toBe(two["pid"]);
-  });
-
-  it("evicts the sessions of every caller under a key", async () => {
-    const dp = { iss: "xyne-claw-data-plane", kid: "dp-1" };
-    const d = MCP_SERVICE_PATHS.dispatch;
-    const body = JSON.stringify(dispatchBody("u33:echo:ws:w1", "stored", {}));
-    const dataPlanePid = async () => JSON.parse(((await rawPostJson(d, body, signedBy(dp, ENC_PRIVATE_PEM, d, body))).json["result"] as { content: string }).content)["pid"];
-    const executor = mcpExecutor();
-    const before = [await dataPlanePid(), text(await executor.callTool(req("u33:echo:ws:w1", "issued")))["pid"]];
-    await executor.evict({ scopedKeys: ["u33:echo"] });
-    const after = [await dataPlanePid(), text(await executor.callTool(req("u33:echo:ws:w1", "issued")))["pid"]];
-    expect(after[0]).not.toBe(before[0]);
-    expect(after[1]).not.toBe(before[1]);
   });
 
   it("lists a connection's tools for the data plane", async () => {
@@ -331,6 +343,33 @@ describe("xyne-claw-mcp service", () => {
     const { status, json } = await rawPostJson(d, body, signedBy(dp, ENC_PRIVATE_PEM, d, body));
     expect(status).toBe(502);
     expect(json).toMatchObject({ ok: false, code: "tool-error", error: "Unknown tool: nope" });
+  });
+
+  it("leaves the credential's value out of an error, in the reply and in the log", async () => {
+    const written: string[] = [];
+    // Where the logger's console transport writes.
+    const { _stdout, _stderr } = console as unknown as Record<"_stdout" | "_stderr", NodeJS.WriteStream>;
+    const spies = [_stdout, _stderr].map((s) => vi.spyOn(s, "write").mockImplementation((chunk) => (written.push(String(chunk)), true)));
+    try {
+      const token = "typed-token-1";
+      const d = MCP_SERVICE_PATHS.dispatch;
+      const run = async (connector: Record<string, unknown>, rest: Record<string, unknown>) => {
+        const body = JSON.stringify({ ...dispatchBody("u40:echo", "h", {}), connector: { ...connector, credentials: { opened: { token } } }, ...rest });
+        return (await rawPostJson(d, body, signedBy({ iss: "xyne-claw-data-plane", kid: "dp-1" }, ENC_PRIVATE_PEM, d, body))).json;
+      };
+      // A server that repeats it; a header the client can't send, refused before any request.
+      expect(await run({ serverType: "echo" }, { tool: token })).toMatchObject({ code: "tool-error", error: "Unknown tool: [hidden]" });
+      const httpTemplate = { url: "https://1.1.1.1/mcp", fallbackUrl: "", headers: { "x-key": "a\n{{token}}" } };
+      const listed = await run({ serverType: "acme", httpTemplate }, { session: { key: "u40:acme", serverType: "acme", fingerprint: "" }, action: "list", tool: "" });
+      expect(listed).toMatchObject({ code: "tool-error", error: expect.stringMatching(/\[hidden\].*invalid header value/s) });
+      // What its process writes.
+      await run({ serverType: "echo-noisy" }, { session: { key: "u40:noisy", serverType: "echo-noisy", fingerprint: "" } });
+      await vi.waitFor(() => expect(written.join("")).toContain("stderr"));
+      expect(written.join("")).toContain("list acme failed");
+      expect(written.join("")).not.toContain(token);
+    } finally {
+      for (const s of spies) s.mockRestore();
+    }
   });
 
   it("refuses a dispatch with an unopened credential, a launch of its own, an unknown connector or bad flags", async () => {
@@ -372,7 +411,6 @@ describe("xyne-claw-mcp service", () => {
 
 describe("Spaces dispatches", () => {
   const dp = { iss: "xyne-claw-data-plane", kid: "dp-1" };
-  const claw = { iss: "xyne-claw-auth", kid: "claw-1" };
   const d = MCP_SERVICE_PATHS.dispatch;
   const BODY = { k: 0, method: "POST", path: "/api/tickets/claw", digest: "dg", status: 200, answer: {} };
   const SPACES = { round: 2, lane: "1", opened: {}, sealed: { "bodies 1": { digest: "dg", door: "door", body: "{}" } }, record: { gets: [], bodies: [BODY], host: [] } };
@@ -384,26 +422,24 @@ describe("Spaces dispatches", () => {
     flags: {},
     ...extra,
   });
-  const post = (caller: typeof dp, value: unknown) => {
+  const post = (value: unknown) => {
     const body = JSON.stringify(value);
-    return rawPostJson(d, body, signedBy(caller, caller === dp ? ENC_PRIVATE_PEM : PRIVATE_PEM, d, body));
+    return rawPostJson(d, body, signedBy(dp, ENC_PRIVATE_PEM, d, body));
   };
 
   it.each([
-    ["a call from claw-auth", claw, spacesBody(), 403],
-    ["a call record from claw-auth", claw, spacesBody({ spaces: SPACES }), 400],
-    ["a data plane call without a record", dp, spacesBody(), 400],
-    ["a malformed record", dp, spacesBody({ spaces: { ...SPACES, sealed: { first: "x" } } }), 400],
-    ["a sealed call without its door", dp, spacesBody({ spaces: { ...SPACES, sealed: { "bodies 1": { digest: "dg" } } } }), 400],
-    ["a sealed call under another id", dp, spacesBody({ spaces: { ...SPACES, sealed: { "1": { digest: "dg", door: "door" } } } }), 400],
-    ["a body entry without its digest", dp, spacesBody({ spaces: { ...SPACES, record: { ...SPACES.record, bodies: [{ ...BODY, digest: undefined }] } } }), 400],
-    ["a record for another server type", dp, { ...dispatchBody("u21:echo", "s", {}), spaces: SPACES }, 400],
-  ])("refuses %s", async (_name, caller, value, status) => {
-    expect((await post(caller, value)).status).toBe(status);
+    ["a call without a record", spacesBody(), 400],
+    ["a malformed record", spacesBody({ spaces: { ...SPACES, sealed: { first: "x" } } }), 400],
+    ["a sealed call without its door", spacesBody({ spaces: { ...SPACES, sealed: { "bodies 1": { digest: "dg" } } } }), 400],
+    ["a sealed call under another id", spacesBody({ spaces: { ...SPACES, sealed: { "1": { digest: "dg", door: "door" } } } }), 400],
+    ["a body entry without its digest", spacesBody({ spaces: { ...SPACES, record: { ...SPACES.record, bodies: [{ ...BODY, digest: undefined }] } } }), 400],
+    ["a record for another server type", { ...dispatchBody("u21:echo", "s", {}), spaces: SPACES }, 400],
+  ])("refuses %s", async (_name, value, status) => {
+    expect((await post(value)).status).toBe(status);
   });
 
-  it.each([["claw-auth", claw], ["the data plane", dp]])("lists the static tools for %s", async (_name, caller) => {
-    const { status, json } = await post(caller, spacesBody({ action: "list", tool: "" }));
+  it("lists the static tools", async () => {
+    const { status, json } = await post(spacesBody({ action: "list", tool: "" }));
     expect(status).toBe(200);
     expect((json["result"] as { tools: Array<{ name: string }> }).tools.map((t) => t.name)).toContain("spaces-whoami");
   });
@@ -417,14 +453,13 @@ describe("Spaces dispatches", () => {
   ])("passes on %s", async (_name, round, status, reply) => {
     if (round instanceof Error) vi.mocked(callSpacesTool).mockRejectedValueOnce(round);
     else vi.mocked(callSpacesTool).mockResolvedValueOnce(round as Awaited<ReturnType<typeof callSpacesTool>>);
-    expect(await post(dp, spacesBody({ spaces: SPACES }))).toEqual({ status, json: reply });
+    expect(await post(spacesBody({ spaces: SPACES }))).toEqual({ status, json: reply });
     expect(vi.mocked(callSpacesTool)).toHaveBeenLastCalledWith("xyne-spaces", expect.objectContaining({ transport: "stdio" }), "spaces-whoami", {}, undefined, SPACES);
   });
 });
 
 describe("in-process tools: the knowledge base and webfetch", () => {
   const dp = { iss: "xyne-claw-data-plane", kid: "dp-1" };
-  const claw = { iss: "xyne-claw-auth", kid: "claw-1" };
   const d = MCP_SERVICE_PATHS.dispatch;
   const body = (serverType: string, tool: string, args: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => ({
     session: { key: serverType, serverType, fingerprint: "" },
@@ -434,32 +469,26 @@ describe("in-process tools: the knowledge base and webfetch", () => {
     flags: {},
     ...extra,
   });
-  const post = (caller: typeof dp, value: unknown) => {
+  const post = (value: unknown) => {
     const raw = JSON.stringify(value);
-    return rawPostJson(d, raw, signedBy(caller, caller === dp ? ENC_PRIVATE_PEM : PRIVATE_PEM, d, raw));
+    return rawPostJson(d, raw, signedBy(dp, ENC_PRIVATE_PEM, d, raw));
   };
 
   it.each([
     ["knowledge-base", "kb-search"],
     ["mcp-builtin", "webfetch"],
-  ])("lists %s for either caller", async (serverType, tool) => {
-    for (const caller of [claw, dp]) {
-      const { status, json } = await post(caller, body(serverType, "", {}, { action: "list" }));
-      expect(status).toBe(200);
-      expect((json["result"] as { tools: Array<{ name: string }> }).tools.map((t) => t.name)).toContain(tool);
-    }
+  ])("lists %s", async (serverType, tool) => {
+    const { status, json } = await post(body(serverType, "", {}, { action: "list" }));
+    expect(status).toBe(200);
+    expect((json["result"] as { tools: Array<{ name: string }> }).tools.map((t) => t.name)).toContain(tool);
   });
 
-  it("runs the knowledge base only for the data plane, under its call record", async () => {
-    const kb = (extra: Record<string, unknown> = {}) => body("knowledge-base", "kb-search", { query: "q" }, extra);
-    expect((await post(claw, kb())).status).toBe(403);
-    expect((await post(claw, kb({ spaces: { round: 1, lane: "1", opened: {}, sealed: {}, record: { gets: [], bodies: [], host: [] } } }))).status).toBe(400);
-    expect((await post(dp, kb())).status).toBe(400);
+  it("runs the knowledge base only under a call record", async () => {
+    expect((await post(body("knowledge-base", "kb-search", { query: "q" }))).status).toBe(400);
   });
 
-  it("runs webfetch only for the data plane, and never fetches a private address", async () => {
-    expect((await post(claw, body("mcp-builtin", "webfetch", { url: "https://example.com" }))).status).toBe(403);
-    const { status, json } = await post(dp, body("mcp-builtin", "webfetch", { url: "http://127.0.0.1:9/admin" }));
+  it("never fetches a private address with webfetch", async () => {
+    const { status, json } = await post(body("mcp-builtin", "webfetch", { url: "http://127.0.0.1:9/admin" }));
     expect(status).toBe(200);
     expect((json["result"] as { content: string }).content).toMatch(/^Error:/);
   });
@@ -468,18 +497,12 @@ describe("in-process tools: the knowledge base and webfetch", () => {
 describe("AssertionVerifier", () => {
   it("refuses to run without caller keys", () => {
     expect(new AssertionVerifier(callerKeysFromEnv({})).configured).toBe(false);
-    expect(new AssertionVerifier(callerKeysFromEnv({ CLAW_SERVICE_PUBLIC_KEYS: "not json" })).configured).toBe(false);
+    expect(new AssertionVerifier(callerKeysFromEnv({ CLAW_DATA_PLANE_PUBLIC_KEYS: "not json" })).configured).toBe(false);
   });
 
-  it("loads each caller from its own env var and can be narrowed", () => {
+  it("takes the data plane's keys only, whatever other keys are set", () => {
     const keys = JSON.stringify({ k: PUBLIC_PEM });
-    const both = callerKeysFromEnv({ CLAW_SERVICE_PUBLIC_KEYS: keys, CLAW_DATA_PLANE_PUBLIC_KEYS: keys });
-    expect([...both.keys()].sort()).toEqual(["xyne-claw-auth", "xyne-claw-data-plane"]);
-    const planeOnly = callerKeysFromEnv({
-      CLAW_SERVICE_PUBLIC_KEYS: keys,
-      CLAW_DATA_PLANE_PUBLIC_KEYS: keys,
-      MCP_ALLOWED_CALLERS: "xyne-claw-data-plane",
-    });
-    expect([...planeOnly.keys()]).toEqual(["xyne-claw-data-plane"]);
+    expect([...callerKeysFromEnv({ CLAW_SERVICE_PUBLIC_KEYS: keys, CLAW_DATA_PLANE_PUBLIC_KEYS: keys }).keys()]).toEqual(["xyne-claw-data-plane"]);
+    expect(callerKeysFromEnv({ CLAW_DATA_PLANE_PUBLIC_KEYS: keys, MCP_ALLOWED_CALLERS: "someone-else" }).size).toBe(0);
   });
 });

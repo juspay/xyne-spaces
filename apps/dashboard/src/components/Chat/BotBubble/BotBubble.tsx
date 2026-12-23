@@ -120,7 +120,7 @@ const TicketDisplayModeV2: React.FC<{
 
   return (
     <div
-      className='w-full mt-2'
+      className='w-full mt-1'
       data-track-category='CHAT_BUBBLE'
       data-track-name='OPEN_TICKET_FROM_BOT_BUBBLE'
     >
@@ -128,6 +128,7 @@ const TicketDisplayModeV2: React.FC<{
         ticket={ticket}
         onClick={e => openTicketCard(ticket, e)}
         isConversation={true}
+        width='max-w-2xl w-full'
       />
     </div>
   );
@@ -174,6 +175,7 @@ const SubTicketsTree: React.FC<{
                 <TicketCardV2
                   ticket={child}
                   isConversation
+                  width='max-w-2xl w-full'
                   {...(canOpen && {
                     onClick: (e: React.MouseEvent | KeyboardEvent) => openTicketCard(child, e),
                   })}

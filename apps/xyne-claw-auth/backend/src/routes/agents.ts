@@ -1,10 +1,10 @@
 import { Router, type Request, type RequestHandler, type Response } from "express";
-import { sealedMcpCredential, sealMcpCredentials } from "../lib/mcp-credential-vault.js";
+import { sealedMcpCredential } from "../lib/mcp-credential-vault.js";
 import { DataPlaneError, deviceCall, type ConnectionActor } from "../lib/data-plane.js";
 import { deviceSignatureOf, storedConnectionHealth, storedConnectionTools, type StoredConnection } from "../lib/mcp-connection-relay.js";
 import { recordServerTools } from "../tool-sync.js";
 import { mayPruneCatalog } from "../lib/catalog-prune.js";
-import { agentCredentialScope, userCredentialScope } from "../lib/provider-credential-vault.js";
+import { agentCredentialScope, userCredentialScope } from "../lib/provider-credential-scope.js";
 import { copyToShared, credentialIntake, dataPlaneStatus, finishConnect, IntakeQuery, orgOfUser, SaveCredentialBody, saveBodyError, saveTypedKey, startConnect } from "../lib/model-credential-flows.js";
 import { z } from "zod";
 import { errMsg } from "../lib/errors.js";
@@ -33,8 +33,7 @@ import { DEFAULT_NEW_AGENT_TOOL_SOURCES, mergeNewAgentToolDefaults } from "../li
 import { grantRequests } from "../lib/agent-grants.js";
 import { CONFIG } from "../config.js";
 import { encrypt, decrypt } from "../crypto.js";
-import { verifyMcpCredentials } from "../lib/mcp-credential-verify.js";
-import { validateCredentials } from "../validation.js";
+import { connectorBox, connectorIntake, sealTypedConnector } from "../lib/connector-credentials.js";
 import { extractCodexBearer } from "../lib/codex-creds.js";
 import { extractClaudeBearer } from "../lib/claude-creds.js";
 import { resolveClaudeModelsCredential } from "../lib/claude-models-credential.js";
@@ -79,6 +78,7 @@ import { requestWorkspaceHint } from "../lib/spaces-db.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
 import { findAgentInstall, findAgentInstalls, getSpacesAuthForAgent, recordAgentInstall, SpacesAgentError } from "../lib/spaces-agent-client.js";
+import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
 const log = createLogger("agents");
 
 const router = Router();
@@ -3252,7 +3252,7 @@ router.get("/:slug/mcp/connections", guard({ who: ["user"], params: { slug: edit
   try {
     const agent = req.agentContext!.agent;
     const connections = await prisma.agentMcpConnection.findMany({
-      where: { agentId: agent.id },
+      where: { agentId: agent.id, mcpServer: { type: { notIn: [...SPACES_SERVERS] } } },
       include: { mcpServer: { select: { id: true, type: true, name: true } } },
       orderBy: [{ mcpServerId: "asc" }, { createdAt: "asc" }],
     });
@@ -3276,6 +3276,16 @@ router.get("/:slug/mcp/connections", guard({ who: ["user"], params: { slug: edit
   }
 });
 
+// What the browser encrypts a pinned instance's credentials to (?mcpServerType=&slug=).
+router.get("/:slug/mcp/connections/intake", guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerContributorOrAdmin, asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
+  const agent = req.agentContext!.agent;
+  const { mcpServerType, slug = "default" } = req.query;
+  if (typeof mcpServerType !== "string" || typeof slug !== "string" || !isValidSlug(slug)) throw badRequest("mcpServerType and a valid slug are required");
+  const server = await prisma.mcpServer.findUnique({ where: { type: mcpServerType } });
+  if (!server) throw notFound(`Unknown mcpServerType: ${mcpServerType}`);
+  ok(res, await connectorIntake({ kind: "agent", agentId: agent.id, mcpServerId: server.id, slug }, server.type));
+}));
+
 // Create a new agent-MCP instance OR update an existing one in place.
 // Identified by (agent, mcpServerType, slug). slug defaults to 'default'
 // (same key the backfill migration writes), so old single-instance callers
@@ -3284,20 +3294,16 @@ router.post("/:slug/mcp/connections", guard({ who: ["user"], params: { slug: edi
   try {
     const agent = req.agentContext!.agent;
     const requesterId = getRequesterId(req);
-    const { mcpServerType, slug: rawSlug, displayName, credentials } = req.body as {
+    const { mcpServerType, slug: rawSlug, displayName } = req.body as {
       mcpServerType?: string;
       slug?: string;
       displayName?: string;
-      credentials?: Record<string, unknown>;
     };
     if (!mcpServerType || typeof mcpServerType !== "string") {
       res.status(400).json({ success: false, error: "mcpServerType is required" });
       return;
     }
-    if (!credentials || typeof credentials !== "object") {
-      res.status(400).json({ success: false, error: "credentials object is required" });
-      return;
-    }
+    const box = connectorBox(req.body);
     const instanceSlug = rawSlug ?? "default";
     if (!isValidSlug(instanceSlug)) {
       res.status(400).json({ success: false, error: "slug must be lowercase alphanumeric + hyphen, 1-32 chars" });
@@ -3309,29 +3315,12 @@ router.post("/:slug/mcp/connections", guard({ who: ["user"], params: { slug: edi
       return;
     }
 
-    const shape = await validateCredentials(server.type, agent.orgId, credentials as Record<string, unknown>);
-    if (!shape.valid) {
-      res.status(400).json({ success: false, error: shape.error });
-      return;
-    }
-
-    const verifySessionKey = `agent:${agent.id}:${instanceSlug}`;
-    const verification = await verifyMcpCredentials({
-      sessionKey: verifySessionKey,
-      serverType: server.type,
-      orgId: agent.orgId,
-      serverName: server.name,
-      credentials: credentials as Record<string, unknown>,
+    const sealed = await sealTypedConnector({
+      actorUserId: requesterId!,
+      ref: { kind: "agent", agentId: agent.id, mcpServerId: server.id, slug: instanceSlug },
+      server,
+      box,
     });
-    if (!verification.ok) {
-      res.status(verification.kind === "rejected" ? 400 : 502).json({ success: false, error: verification.message });
-      return;
-    }
-
-    const sealed = await sealMcpCredentials(
-      { kind: "agent", agentId: agent.id, mcpServerId: server.id, slug: instanceSlug },
-      credentials as Record<string, unknown>,
-    );
     const cleanDisplayName = typeof displayName === "string" && displayName.trim().length > 0
       ? displayName.trim()
       : null;
@@ -3376,6 +3365,10 @@ router.post("/:slug/mcp/connections", guard({ who: ["user"], params: { slug: edi
       },
     });
   } catch (err) {
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ success: false, error: err.message });
+      return;
+    }
     log.error("[agents] upsert mcp connection error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }

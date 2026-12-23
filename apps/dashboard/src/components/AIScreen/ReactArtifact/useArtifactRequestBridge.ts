@@ -6,12 +6,17 @@ import {
 } from './artifactData.constants';
 import { API_BASE_URL } from '../../../config';
 import { refetchClientManifest } from '@xyne/shared';
-import { AxiosHeaders } from 'axios';
+import { decryptResponseText } from '../../../services/encryptionInterceptors';
+import { forgetRules, isStaleManifestReply, SDK_MUTATE_PATH } from './sdkMutationEncryption';
+import { encryptSdkRequest } from './sdkRequestEncryption';
 import {
-  decryptResponseText,
-  encryptionRequestInterceptor,
-} from '../../../services/encryptionInterceptors';
-import { encryptSdkMutation, isStaleManifestReply, SDK_MUTATE_PATH } from './sdkMutationEncryption';
+  canvasMarkdownAddress,
+  createCanvasFromMarkdown,
+  isCanvasCreate,
+  openCanvasRead,
+  writeCanvasMarkdown,
+  type BridgeSend,
+} from './sdkCanvasBridge';
 import type { PreviewClientRef } from './useArtifactDataBridge';
 
 // The backend origin the dashboard's own api client talks to. On localhost that
@@ -35,33 +40,13 @@ interface BridgeArgs {
 /** Storage requests carry appId in their JSON body; the host owns that value. */
 const STORAGE_PREFIX = '/claw/api/v1/artifact-app-storage/';
 
-/** The SDK API, whose JSON writes are sent encrypted. */
+/** The SDK API, whose JSON writes are sent encrypted by their routes' manifest rules. */
 const SDK_API_PREFIX = '/api/sdk/v3/';
 
 /** A request header's value, whatever case the app wrote its name in. */
 function headerValue(headers: Record<string, string>, name: string): string | undefined {
   const key = Object.keys(headers).find(k => k.toLowerCase() === name);
   return key === undefined ? undefined : headers[key];
-}
-
-/**
- * A JSON body for `path`, encrypted by the api client's own request interceptor; returned
- * unchanged when the interceptor leaves it as it is (encryption off, not JSON).
- */
-async function encryptJsonBody(method: string, path: string, body: string): Promise<string> {
-  let data: unknown;
-  try {
-    data = JSON.parse(body);
-  } catch {
-    return body;
-  }
-  const config = await encryptionRequestInterceptor({
-    method,
-    url: path,
-    data,
-    headers: new AxiosHeaders(),
-  });
-  return config.data === data ? body : JSON.stringify(config.data);
 }
 
 /** The only request headers forwarded from the (untrusted) app. Everything else
@@ -275,10 +260,27 @@ export function useArtifactRequestBridge({ previewRef, appId }: BridgeArgs): voi
             signal: controller.signal,
           });
 
-        // SDK writes are sent encrypted for the viewer, as the dashboard's own are: a
-        // `/mutate` call's fields by its mutator's manifest rule, any other JSON write to
-        // the SDK API by the api client's own request interceptor. A refusal for a stale
-        // manifest is sent once more after refetching it, re-encrypted from the app's plaintext.
+        // A request the bridge makes itself, as the viewer (a keyed canvas's read before its
+        // write): to the backend origin, JSON, with the workspace header.
+        const call: BridgeSend = (callMethod, path, callBody) => {
+          const callHeaders: Record<string, string> = {};
+          if (outHeaders['x-workspace-id'])
+            callHeaders['x-workspace-id'] = outHeaders['x-workspace-id'];
+          if (callBody !== undefined) callHeaders['content-type'] = 'application/json';
+          // eslint-disable-next-line local-rules/no-fetch-use-axios
+          return fetch(`${API_ORIGIN}${path}`, {
+            method: callMethod,
+            headers: callHeaders,
+            ...(callBody !== undefined ? { body: callBody } : {}),
+            credentials: 'include',
+            signal: controller.signal,
+          });
+        };
+
+        // SDK writes are sent encrypted for the viewer, as the dashboard's own are: each by
+        // the manifest rule of its route (a `/mutate` call by its mutator's), named by
+        // `GET /api/sdk/v3/encryption-rules`. A refusal for a stale manifest is sent once more
+        // after refetching the manifest and the rules, re-encrypted from the app's plaintext.
         const plainWrite =
           outBody &&
           ['POST', 'PUT', 'PATCH'].includes(method.toUpperCase()) &&
@@ -288,12 +290,30 @@ export function useArtifactRequestBridge({ previewRef, appId }: BridgeArgs): voi
             ? outBody
             : undefined;
         const encryptWrite = (plain: string): Promise<string> =>
-          url.pathname === SDK_MUTATE_PATH
-            ? encryptSdkMutation(plain)
-            : encryptJsonBody(method, url.pathname, plain);
-        let res = await send(plainWrite ? await encryptWrite(plainWrite) : outBody);
-        if (plainWrite && (await isStaleManifestReply(res)) && (await refetchClientManifest())) {
-          res = await send(await encryptWrite(plainWrite));
+          encryptSdkRequest(method, url.pathname, plain);
+        // A keyed canvas's content is read and written sealed under its key, never readable:
+        // the bridge opens and seals it for the app (sdkCanvasBridge.ts).
+        const canvas = canvasMarkdownAddress(method, url.pathname);
+        let res: Response | undefined;
+        if (canvas?.write && plainWrite) {
+          let markdown: unknown;
+          try {
+            markdown = (JSON.parse(plainWrite) as { markdown?: unknown }).markdown;
+          } catch {
+            /* not JSON: sent as it is, for the server to refuse */
+          }
+          if (typeof markdown === 'string' && markdown) {
+            res = await writeCanvasMarkdown(call, canvas.canvasId, markdown);
+          }
+        } else if (plainWrite && isCanvasCreate(method, url.pathname)) {
+          res = await createCanvasFromMarkdown(call, plainWrite);
+        }
+        if (!res) {
+          res = await send(plainWrite ? await encryptWrite(plainWrite) : outBody);
+          if (plainWrite && (await isStaleManifestReply(res)) && (await refetchClientManifest())) {
+            forgetRules();
+            res = await send(await encryptWrite(plainWrite));
+          }
         }
         // Only an event stream is piped; anything else (including an error answered
         // as JSON) is one `request-result`, which a streaming app also accepts.
@@ -309,9 +329,11 @@ export function useArtifactRequestBridge({ previewRef, appId }: BridgeArgs): voi
         streams.delete(requestId);
         const raw = await res.text();
         const responseHeaders = Object.fromEntries(res.headers.entries());
-        const text = (responseHeaders['content-type'] ?? '').includes('json')
+        const decrypted = (responseHeaders['content-type'] ?? '').includes('json')
           ? await decryptResponseText(raw)
           : raw;
+        const text =
+          canvas && !canvas.write && res.ok ? await openCanvasRead(decrypted) : decrypted;
         if (text !== raw) delete responseHeaders['content-length'];
         reply(requestId, res.status, responseHeaders, text);
       } catch (err) {

@@ -257,7 +257,6 @@ const bridgeRouter = Router();
 bridgeRouter.use(requireFeature);
 
 declare global {
-  // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace Express {
     interface Request {
       localHarnessDevice?: LocalHarnessDevice;

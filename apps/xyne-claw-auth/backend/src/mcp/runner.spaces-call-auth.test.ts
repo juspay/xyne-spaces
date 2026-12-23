@@ -74,7 +74,7 @@ vi.mock("../logger.js", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
 
-const { callTool, evictAllSessionsForUser, prepareDispatch } = await import("./runner.js");
+const { callTool, evictSessionLocal, prepareDispatch } = await import("./runner.js");
 const { applySpacesCallAuth } = await import("xyne-claw-shared/mcp/spaces-call-auth");
 
 const CREDS = { url: "https://spaces.example", clawAgentId: "agent-1" };
@@ -152,7 +152,7 @@ describe("xyne-spaces per-call auth", () => {
     const user = `u-${run}`;
     await callTool(user, "bitbucket", { token: "bb-1" }, "list", {});
     expect(state.calls[0]?.["_meta"]).toBeUndefined();
-    await evictAllSessionsForUser(user);
+    await evictSessionLocal(user, "bitbucket");
   });
 });
 

@@ -20,6 +20,12 @@ export const API_PREFIX = '/api';
  */
 export const INTERNAL_API_PREFIX = '';
 
+/**
+ * The SDK API's address: its own routes' contracts (`sdkApi`) carry paths relative to it, as do
+ * the SDK API's copies of product routes (framework/api.ts mountSdkCopy).
+ */
+export const SDK_API_PREFIX = '/api/sdk/v3';
+
 declare global {
   namespace Express {
     interface Request {
@@ -57,6 +63,19 @@ export function registerContract(contract: AnyRouteContract, prefix: string = AP
   list.push({ contract, regexp });
   byMethod.set(contract.method, list);
   return true;
+}
+
+/** The product route each copy serves (a copy at another address: framework/api.ts mountSdkCopy). */
+const productRoutes = new WeakMap<AnyRouteContract, AnyRouteContract>();
+
+/** Records that `copy` serves the product route `product` at another address. */
+export function registerCopyOf(copy: AnyRouteContract, product: AnyRouteContract): void {
+  productRoutes.set(copy, product);
+}
+
+/** The product route `contract` is a copy of, or undefined when it is not a copy. */
+export function productRouteOf(contract: AnyRouteContract): AnyRouteContract | undefined {
+  return productRoutes.get(contract);
 }
 
 /** The contracts registered so far, by method and full address . */

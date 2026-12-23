@@ -1,18 +1,15 @@
 import { Router, type Request, type Response } from "express";
-import { sealedMcpCredential, sealMcpCredentials } from "../lib/mcp-credential-vault.js";
-import { asyncHandler, ok, badRequest, notFound, HttpError, unauthorized } from "../lib/http.js";
+import { sealedMcpCredential } from "../lib/mcp-credential-vault.js";
+import { asyncHandler, ok, badRequest, notFound, unauthorized } from "../lib/http.js";
 import { isUsableInOrg, isVisibleInOrg, userOrgId } from "../lib/connector-visibility.js";
 import { prisma } from "../db.js";
-import { CONFIG } from "../config.js";
-import { validateCredentials } from "../validation.js";
-import { verifyMcpCredentials } from "../lib/mcp-credential-verify.js";
+import { connectorBox, connectorIntake, sealTypedConnector } from "../lib/connector-credentials.js";
 import { availabilityForServerIds } from "../lib/connector-availability.js";
 import { evictSession } from "../mcp/runner.js";
 import { recordServerTools } from "../tool-sync.js";
 import { DataPlaneError } from "../lib/data-plane.js";
 import { deviceSignatureOf, storedConnectionHealth, storedConnectionTools, type StoredConnection } from "../lib/mcp-connection-relay.js";
 import { getCanonicalRequesterId } from "../middleware/pin-user-id-param.js";
-import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
 import { guard } from "../acl/guard.js";
 import { isPerson, principalOf, type Principal } from "../acl/principal.js";
 import { mayPruneCatalog } from "../lib/catalog-prune.js";
@@ -20,6 +17,7 @@ import * as userAcl from "../acl/policies/user.js";
 import * as mcpConnection from "../acl/policies/mcp-connection.js";
 
 import { createLogger } from "../logger.js";
+import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
 const log = createLogger("connections");
 
 const router = Router();
@@ -37,7 +35,7 @@ router.get("/:userId/connections", guard({ who: ["user"], params: { userId: user
   const userId = canonicalUserId(req);
 
   const connections = await prisma.userMcpConnection.findMany({
-    where: { userId },
+    where: { userId, mcpServer: { type: { notIn: [...SPACES_SERVERS] } } },
     include: { mcpServer: true },
     orderBy: { createdAt: "desc" },
   });
@@ -57,7 +55,7 @@ router.get("/:userId/connections", guard({ who: ["user"], params: { userId: user
 // GET /:userId/connections/availability
 router.get("/:userId/connections/availability", guard({ who: ["user"], params: { userId: userAcl.self } }), asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
   const userId = canonicalUserId(req);
-  const servers = await prisma.mcpServer.findMany({ where: { enabled: true }, select: { id: true, type: true } });
+  const servers = await prisma.mcpServer.findMany({ where: { enabled: true, type: { notIn: [...SPACES_SERVERS] } }, select: { id: true, type: true } });
   const availability = await availabilityForServerIds(userId, servers.map((s) => s.id));
 
   ok(
@@ -71,62 +69,43 @@ router.get("/:userId/connections/availability", guard({ who: ["user"], params: {
   );
 }));
 
+/** A connector this person may connect. */
+async function connectableServer(userId: string, mcpServerId: unknown) {
+  if (typeof mcpServerId !== "string" || !mcpServerId) throw badRequest("mcpServerId is required");
+  const server = await prisma.mcpServer.findUnique({ where: { id: mcpServerId }, include: { custom: { select: { orgId: true, status: true } } } });
+  const orgId = await userOrgId(userId);
+  if (!server || !isVisibleInOrg(server, orgId)) throw notFound("MCP server not found");
+  if (!isUsableInOrg(server, orgId)) throw badRequest("This MCP server is waiting for an org admin's approval");
+  return server;
+}
+
+// GET /:userId/connections/intake?mcpServerId=: what the browser encrypts the typed credentials to.
+router.get("/:userId/connections/intake", guard({ who: ["user"], params: { userId: userAcl.self } }), asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
+  const userId = canonicalUserId(req);
+  const server = await connectableServer(userId, req.query["mcpServerId"]);
+  ok(res, await connectorIntake({ kind: "user", userId, mcpServerId: server.id }, server.type));
+}));
+
+// The typed credentials come as a box only the data plane opens (lib/connector-credentials.ts).
 router.post("/:userId/connections", guard({ who: ["user"], params: { userId: userAcl.self } }), asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
   const userId = canonicalUserId(req);
-  const { mcpServerId, credentials } = req.body as {
-    mcpServerId?: string;
-    credentials?: Record<string, unknown>;
-  };
-
-  if (!mcpServerId || typeof mcpServerId !== "string") {
-    throw badRequest("mcpServerId is required");
-  }
-
-  if (!credentials || typeof credentials !== "object") {
-    throw badRequest("credentials is required and must be an object");
-  }
-
-  const serverExists = await prisma.mcpServer.findUnique({ where: { id: mcpServerId }, include: { custom: { select: { orgId: true, status: true } } } });
-  const orgId = await userOrgId(userId);
-  if (!serverExists || !isVisibleInOrg(serverExists, orgId)) {
-    throw notFound("MCP server not found");
-  }
-  if (!isUsableInOrg(serverExists, orgId)) {
-    throw badRequest("This MCP server is waiting for an org admin's approval");
-  }
-
-  const validation = await validateCredentials(serverExists.type, orgId, credentials);
-  if (!validation.valid) {
-    throw badRequest(validation.error);
-  }
-
-  await evictSession(userId, serverExists.type).catch(() => {});
-  const verification = await verifyMcpCredentials({
-    sessionKey: userId,
-    serverType: serverExists.type,
-    orgId,
-    serverName: serverExists.name,
-    credentials: credentials as Record<string, unknown>,
-  });
-  if (!verification.ok) {
-    throw new HttpError(verification.kind === "rejected" ? 400 : 502, verification.message);
-  }
-
-  const sealed = await sealMcpCredentials({ kind: "user", userId, mcpServerId }, credentials as Record<string, unknown>);
+  const { mcpServerId } = req.body as { mcpServerId?: string };
+  const box = connectorBox(req.body);
+  const server = await connectableServer(userId, mcpServerId);
+  const sealed = await sealTypedConnector({ actorUserId: userId, ref: { kind: "user", userId, mcpServerId: server.id }, server, box });
 
   const connection = await prisma.userMcpConnection.upsert({
-    where: { userId_mcpServerId: { userId, mcpServerId } },
-    create: { userId, mcpServerId, ...sealed },
+    where: { userId_mcpServerId: { userId, mcpServerId: server.id } },
+    create: { userId, mcpServerId: server.id, ...sealed },
     update: sealed,
     include: { mcpServer: true },
   });
 
   // Evict any cached MCP session for this user+server: it was started with
   // the old credentials. The tool catalog is filled from the connect screen's
-  // signed list (POST …/tools) or the first run's listing: nothing here uses
-  // the credentials after sealing them.
-  await evictSession(userId, serverExists.type).catch((err) => {
-    log.error(`[connections] evictSession failed for ${serverExists.type}:`, err);
+  // signed list (POST …/tools) or the first run's listing.
+  await evictSession(userId, server.type).catch((err) => {
+    log.error(`[connections] evictSession failed for ${server.type}:`, err);
   });
 
   res.status(201).json({
@@ -244,41 +223,5 @@ router.post("/:userId/connections/:id/tools", guard({ who: ["user"], params: { u
     sendDataPlaneFailure(res, err, "tool list error");
   }
 });
-
-router.post("/:userId/connections/auto-connect-spaces", guard({ who: ["user"], params: { userId: userAcl.self } }), asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
-  const userId = canonicalUserId(req);
-
-  const serverType = "xyne-spaces";
-  let server = await prisma.mcpServer.findFirst({ where: { type: serverType } });
-  if (!server) {
-    server = await prisma.mcpServer.create({
-      data: { name: "Xyne Spaces", type: serverType, url: "", description: "Internal Xyne Spaces platform integration" },
-    });
-  }
-
-  // The row marks Spaces as connected and holds no user credential: Spaces
-  // tools run as the run's agent (lib/credentials-loader.ts).
-  const credentials: Record<string, string> = { url: CONFIG.spacesInternalUrl };
-  const resolvedWorkspaceId = await getWorkspaceIdForUser(userId, "require-auth", requestWorkspaceHint(req)).catch(() => null);
-  if (resolvedWorkspaceId) credentials["workspaceId"] = resolvedWorkspaceId;
-  // TEMP [sid-debug] — remove after verifying
-  log.info(`[sid-debug] auto-connect-spaces storing credentials keys=[${Object.keys(credentials).join(",")}] (no values)`);
-  const sealed = await sealMcpCredentials({ kind: "user", userId, mcpServerId: server.id }, credentials);
-
-  const connection = await prisma.userMcpConnection.upsert({
-    where: { userId_mcpServerId: { userId, mcpServerId: server.id } },
-    create: { userId, mcpServerId: server.id, ...sealed },
-    update: sealed,
-    include: { mcpServer: true },
-  });
-
-  // Evict the cached MCP child so the next mcp/call spawns it afresh.
-  await evictSession(userId, serverType).catch((err) => {
-    log.error(`[connections] evictSession failed for ${serverType}:`, err);
-  });
-
-  log.info(`[connections] Auto-connected xyne-spaces for user ${userId}`);
-  ok(res, { id: connection.id, mcpServer: connection.mcpServer });
-}));
 
 export { router as connectionsRouter };

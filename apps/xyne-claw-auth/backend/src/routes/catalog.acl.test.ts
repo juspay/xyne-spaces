@@ -27,6 +27,7 @@ const fn = vi.hoisted(() => ({
   skillDelete: vi.fn(async () => ({})),
   agentRequestCreate: vi.fn(),
   userUpdate: vi.fn(async () => ({})),
+  sealTypedConnector: vi.fn(async () => ({ encryptedCreds: "ct", iv: null, authTag: null })),
   connectionUpsert: vi.fn(async () => ({ id: "conn-new", mcpServer: {} })),
   agentCredFindUnique: vi.fn(async () => null),
   recordServerTools: vi.fn(async () => undefined),
@@ -69,7 +70,6 @@ vi.mock("../db.js", () => ({
       upsert: fn.connectionUpsert,
     },
     mcpServer: {
-      findFirst: vi.fn(async () => ({ id: "srv-spaces", type: "xyne-spaces" })),
       findMany: vi.fn(async () => state.servers),
       // lib/catalog-prune.ts: the connector's custom org.
       findUnique: vi.fn(async ({ where }: { where: { type: string } }) => state.servers.find((s) => s["type"] === where.type) ?? null),
@@ -102,6 +102,7 @@ vi.mock("../middleware/agent-acl.js", () => {
 });
 vi.mock("../middleware/require-auth.js", () => ({
   requireAgentRun: (_req: Request, _res: Response, next: () => void) => next(),
+  verifiedUser: () => ({ userId: "user-a", via: "session" }),
 }));
 vi.mock("../lib/users-jit.js", () => ({
   ensureUserExists: vi.fn(async () => true),
@@ -112,8 +113,12 @@ vi.mock("../lib/users-jit.js", () => ({
   userIdAliasesFor: vi.fn(async (id: string) => [id]),
 }));
 vi.mock("../lib/mcp-credential-vault.js", () => ({
-  sealMcpCredentials: vi.fn(async () => ({ sealedCredentials: "sealed" })),
   sealedMcpCredential: vi.fn(async () => "sealed"),
+}));
+vi.mock("../lib/connector-credentials.js", () => ({
+  connectorBox: vi.fn(),
+  connectorIntake: vi.fn(async () => ({})),
+  sealTypedConnector: fn.sealTypedConnector,
 }));
 vi.mock("../lib/mcp-connection-relay.js", () => ({
   deviceSignatureOf: () => "sig",
@@ -125,7 +130,6 @@ vi.mock("../mcp/runner.js", () => ({ evictSession: vi.fn(async () => undefined) 
 vi.mock("../lib/spaces-db.js", () => ({ getWorkspaceIdForUser: vi.fn(async () => "ws-1"), requestWorkspaceHint: () => undefined }));
 vi.mock("../lib/audit.js", () => ({ writeAuditLog: vi.fn(async () => undefined) }));
 
-const { sealMcpCredentials } = await import("../lib/mcp-credential-vault.js");
 const { runAs } = await import("../acl/principal.js");
 const subagentsRouter = (await import("./subagents.js")).default;
 const { skillsRouter, skillsInternalRouter } = await import("./skills.js");
@@ -133,6 +137,7 @@ const { usersRouter } = await import("./users.js");
 const { connectionsRouter } = await import("./connections.js");
 const { adminRouter } = await import("./admin.js");
 const { toolsRouter } = await import("./tools.js");
+const { serversRouter } = await import("./servers.js");
 
 const person = (userId: string, orgId: string | undefined): Principal => ({ kind: "user", userId, ids: [userId], orgId });
 const A = person("user-a", "org-1");
@@ -250,16 +255,15 @@ describe("users", () => {
 });
 
 describe("connections", () => {
-  it("connects Spaces without storing any user's token", async () => {
-    const got = await call(connectionsRouter, A, "POST", "/user-a/connections/auto-connect-spaces", { body: { spacesToken: "someone.elses.jwt" } });
-    expect(got.status).toBe(200);
-    expect(fn.connectionUpsert).toHaveBeenCalledTimes(1);
-    expect(sealMcpCredentials).toHaveBeenCalledTimes(1);
-    expect(Object.keys(vi.mocked(sealMcpCredentials).mock.calls[0]![1]).sort()).toEqual(["url", "workspaceId"]);
+  it("lists no connector for Spaces, which every run already has", async () => {
+    state.servers = ["xyne-spaces", "xyne-spaces-app-tools", "github"].map((type) => ({ id: `srv-${type}`, type, enabled: true, custom: null, globalCredentials: [] }));
+    const types = (got: Call) => (got.body as { data: Array<{ type: string }> }).data.map((s) => s.type);
+    expect(types(await call(serversRouter, A, "GET", "/"))).toEqual(["github"]);
+    expect(types(await call(adminRouter, ADMIN, "GET", "/mcp-servers"))).toEqual(["github"]);
   });
 
   it("refuses another person's connection routes", async () => {
-    expect((await call(connectionsRouter, B, "POST", "/user-a/connections/auto-connect-spaces")).status).toBe(404);
+    expect((await call(connectionsRouter, B, "GET", "/user-a/connections")).status).toBe(404);
     expect((await call(connectionsRouter, B, "POST", "/user-b/connections/conn-1/tools")).status).toBe(404);
     expect(fn.connectionUpsert).not.toHaveBeenCalled();
   });

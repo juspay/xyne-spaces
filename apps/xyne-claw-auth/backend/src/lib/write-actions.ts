@@ -43,6 +43,8 @@ export interface SignedWriteAction {
   /** Covered by the signature when a subagent's credential decided the call;
    *  see writeActionPayload in routes/mcp.ts. */
   subagentId?: string;
+  /** Covered by the signature when a called agent queued the write. */
+  queuedBy?: string;
 }
 
 export interface WriteActionResult {

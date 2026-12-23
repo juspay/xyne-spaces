@@ -108,13 +108,9 @@ class ScheduledCallNotificationService {
 
   /** One call's reminder job; runs in the call's workspace (see runScheduledCallReminderInCallWorkspace). */
   async processReminderJob(data: ScheduledCallReminderData): Promise<void> {
-    const { callId, callExternalId, title, startsAt, participantIds } = data;
+    const { callExternalId } = data;
 
-    logger.info(`📢 Processing call reminder for call ${callExternalId}`, {
-      title,
-      startsAt,
-      participantCount: participantIds.length,
-    });
+    logger.info(`📢 Processing call reminder for call ${callExternalId}`);
 
     try {
       // Verify the call still exists and is scheduled
@@ -129,6 +125,10 @@ class ScheduledCallNotificationService {
         logger.info(`Call ${callExternalId} has been cancelled, skipping reminder`);
         return;
       }
+
+      // The call row's id and its participant rows, as they are now: the job's copies were taken when it was scheduled.
+      const callId = call.id;
+      const participantIds = (await repositories.calls.findParticipants(callId)).map((participant) => participant.userId);
 
       // Filter out participants who declined, hidden the call, or have already joined
       const [declinedUserIds, hiddenUserIds, joinedUserIds] = await Promise.all([
@@ -168,7 +168,7 @@ class ScheduledCallNotificationService {
 
   /** One call's auto-end job; runs in the call's workspace (see runScheduledCallAutoEndInCallWorkspace). */
   async processAutoEndJob(data: ScheduledCallAutoEndData): Promise<void> {
-    const { callId, callExternalId, endsAt } = data;
+    const { callExternalId, endsAt } = data;
 
     logger.info(`⏰ Processing auto-end for call ${callExternalId}`, {
       endsAt,
@@ -182,6 +182,8 @@ class ScheduledCallNotificationService {
         logger.warn(`Call ${callExternalId} not found, skipping auto-end`);
         return;
       }
+      // The call row's own id, not the job's copy of it.
+      const callId = call.id;
 
       // ── Attempt to end the call if applicable ──
       if (call.status === CallStatus.CANCELLED) {
