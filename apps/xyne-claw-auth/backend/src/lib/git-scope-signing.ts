@@ -168,7 +168,7 @@ export async function resolveGitScopeBranchKey(session: GitScopeSession): Promis
 }
 
 export type GitScopeDecision =
-  | { ok: true; token: string; repoCount: number }
+  | { ok: true; token: string; repoCount: number; mayPush: boolean }
   | { ok: false; status: 400 | 403 | 404 | 500; error: string };
 
 /**
@@ -186,6 +186,8 @@ export function decideGitScope(input: {
   diskRecord: RepoConfigMap;
   /** resolveGitScopeBranchKey: a repo the profile names no branches for may be pushed under branchPrefix(it) only. */
   branchKey: string;
+  /** The profile the run may push with, from its token (git-write-permission.ts); any other profile's list only fetches. */
+  pushProfile: string | undefined;
 }): GitScopeDecision {
   const { request, configs, key, now } = input;
   // is the profile in this run's list (built-ins + its workspace's own, without switched-off ones)?
@@ -213,6 +215,7 @@ export function decideGitScope(input: {
     throw err;
   }
   if (templateProblem) return { ok: false, status: 403, error: templateProblem };
+  const mayPush = request.profile === input.pushProfile && !isSharedSandboxProfileKey(request.profile);
   // sign: this claim, namespace, template, profile, now, end time, and every repo with that access
   const token = signGitScope(
     {
@@ -223,12 +226,12 @@ export function decideGitScope(input: {
       profile: request.profile,
       iat: now,
       exp: request.endTime,
-      // A shared read-only sandbox may only fetch; every other profile's repos are fetch-and-push, the push only to
-      // the branches the profile names (none named: this conversation's claw/<tag>/* only).
-      repos: isSharedSandboxProfileKey(request.profile) ? repos.map(({ repo }) => ({ repo, access: "r" as const })) : repos,
+      // The run's push profile is fetch-and-push, the push only to the branches the profile names (none named:
+      // this conversation's claw/<tag>/* only). Any other list, a shared read-only sandbox's included, only fetches.
+      repos: mayPush ? repos : repos.map(({ repo }) => ({ repo, access: "r" as const })),
     },
     key.privateKeyPem,
     key.kid,
   );
-  return { ok: true, token, repoCount: repos.length };
+  return { ok: true, token, repoCount: repos.length, mayPush };
 }

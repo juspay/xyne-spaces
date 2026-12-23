@@ -35,11 +35,13 @@ import {
   parseToolsConfig,
   stripPlatformConfigKeys,
   isAgentInvocableBy,
+  isReadOnlyJob,
   SDLC_AGENT_SLUG,
 } from "xyne-claw-shared";
 import { markSdlcRun, SDLC_AGENT_TOOL_PROFILE } from "./sdlc-run-tools.js";
 import { getSessionByConv } from "./session-context.js";
 import { mintSessionToken } from "./session-tokens.js";
+import { calleePushProfile, pushProfileOf } from "./git-write-permission.js";
 import { runEncryptionScopeToken, runScopeOwner } from "./encryption-scope-token.js";
 import type { BrowserRun, RunSigned } from "./transit.js";
 import { runFiles } from "./run-files.js";
@@ -1061,6 +1063,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     const runWorkspaceId = isAgentRunUser(resolved.userId)
       ? (dispatchedWorkspaceId ?? null)
       : await getWorkspaceIdForUser(resolved.userId, "start-run", dispatchedWorkspaceId).catch(() => null);
+    const readOnlyJob = isReadOnlyJob(eventType, conversationId);
     const sessionToken = mintSessionToken({
       sessionId,
       userId: resolved.userId,
@@ -1069,6 +1072,8 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       ...(runWorkspaceId ? { workspaceId: runWorkspaceId } : {}),
       orgId: agent.orgId,
       sessionConversationId: piSessionConversationId ?? conversationId,
+      pushProfile: pushProfileOf({ agentConfig: agent.agentConfig, runConfig: mergedAgentConfig, readOnlyJob }),
+      readOnlyJob,
       ttlSeconds: 6 * 60 * 60,
     });
     if (normalizedRecordingRefs.length > 0) {
@@ -1090,7 +1095,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         log.error(`[run] Failed to mark SDLC run ${sessionId}; the MCP gate will refuse its SDLC tools:`, error);
       }
     }
-    const standardCallableAgents = callableAgents as Array<{ slug: string; spacesAppId?: string | null }>;
+    const standardCallableAgents = callableAgents as Array<{ slug: string; spacesAppId?: string | null; agentConfig?: Record<string, unknown> }>;
     const callableAgentsWithSession =
       agent.delegationTier === "orchestrator"
         ? callableAgents
@@ -1103,6 +1108,8 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
               ...(spec.spacesAppId ? { spacesAppId: spec.spacesAppId } : {}),
               orgId: agent.orgId,
               callee: true,
+              pushProfile: calleePushProfile(spec.agentConfig, readOnlyJob),
+              readOnlyJob,
               ttlSeconds: 6 * 60 * 60,
             }),
           }));
