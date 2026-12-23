@@ -1,6 +1,7 @@
 import type { UnreadableString } from '@xyne/spec';
 import { internalApi } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
+import { livekitService } from '@/services/liveKitService';
 import { transcriptionAgentController, type AgentAnswer } from '@/controllers/transcriptionAgentController';
 
 /**
@@ -14,6 +15,12 @@ function answered(answer: AgentAnswer): Record<string, unknown> {
   if (answer.status !== 200) throw new ContractError(answer.status, answer.body as ConstructorParameters<typeof ContractError>[1]);
   return answer.body;
 }
+
+/** POST /internal/transcription-agent/worker-token: names no call, takes nothing from the request. */
+export const workerToken = controller(internalApi.transcriptionAgent.workerToken, async (_input, reply) => {
+  reply.header('Cache-Control', 'no-store');
+  return { success: true as const, token: await livekitService.generateAgentToken() };
+});
 
 /** POST /internal/transcription-agent/:callId/transcript-ready */
 export const transcriptReady = controller(internalApi.transcriptionAgent.transcriptReady, async ({ params, body }) =>

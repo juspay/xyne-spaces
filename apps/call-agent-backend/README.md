@@ -15,6 +15,9 @@ LiveKit ── encrypted audio ──► call-agent-backend ── encrypted cap
 - **Dispatch.** It registers with LiveKit under `AGENT_NAME`, `xyne-transcriber`. The backend's
   `TRANSCRIPTION_AGENT_NAME` picks the agent for every call: this one or the transcription agent
   (`xyne-automatic`). The backend health-checks `PYTHON_AGENT_URL` before either.
+- **Registering.** `POST /internal/transcription-agent/worker-token` gives a LiveKit token for each
+  connection, which allows registering as a worker and nothing else. LiveKit gives the token for each
+  call. This service holds no LiveKit key.
 - **Session.** `POST /internal/transcription-agent/:callId/session` answers this agent's dispatches
   with the call key for the media service, the recogniser for the gateway and a grant for the
   encryption service. This needs `CALL_E2EE_KEY_SOURCE=encryption-service` and
@@ -34,7 +37,7 @@ LiveKit ── encrypted audio ──► call-agent-backend ── encrypted cap
 
 | Variable | Default | |
 |---|---|---|
-| `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | required | |
+| `LIVEKIT_URL` | required | |
 | `AGENT_NAME` | required | `xyne-transcriber`, the name the backend dispatches |
 | `BACKEND_URL`, `TRANSCRIPTION_AGENT_API_KEY` | required | |
 | `MEDIA_SERVICE_URL`, `MEDIA_SERVICE_TOKEN` | required | |

@@ -196,6 +196,29 @@ export type SealRecordingStorageKeyInput = {
   proxyClient: { role: 'recording' | 'stitch'; version: number };
 };
 
+/** LiveKit work done by the egress gateway with our LiveKit API key pair (see EncryptionProvider.sealLivekit). */
+export type LivekitOperation =
+  /** A server API call; the gateway signs it with the permission the method needs, and allows only the methods it knows. */
+  | { type: 'api'; service: string; method: string; timeoutSecs?: number }
+  /** Answers `{ token }`: to join one room. `canPublishSources` as LiveKit names them; absent: all. */
+  | { type: 'join-token'; room: string; identity: string; name?: string; metadata?: string; ttlSecs: number; canPublishSources?: string[] }
+  /** Answers `{ token }`: for the call agent to register as a worker. */
+  | { type: 'agent-token' }
+  /** Answers `{ valid }`: whether LiveKit signed this webhook token over a body with this SHA-256 (base64). */
+  | { type: 'verify-webhook'; token: string; bodySha256: string };
+
+export type SealLivekitInput = {
+  proxyClient: { role: 'egress'; version: number };
+  /** The pair as KMS ciphertext (base64) that only the encryption service can open. */
+  apiKey: string;
+  apiSecret: string;
+  operation: LivekitOperation;
+  /** `api` only: the request's JSON. */
+  body?: string;
+  /** Whose workspace-DEK values `body` may carry. */
+  workspaceId?: string;
+};
+
 /** Where a sealed request goes, and how (see EncryptionProvider.sealEvent). */
 export type SealEventTarget =
   /** An app's bot webhook, signed with the app's signing secret (`X-Xyne-Signature`). */
@@ -709,6 +732,11 @@ export interface EncryptionProvider {
    * proxy can open it, and whoever relays it can't change where it goes or what it says.
    */
   sealEvent(input: SealEventInput): Promise<{ sealed: string }>;
+  /**
+   * Seal one LiveKit operation for the egress gateway's `POST /deliver`, with our LiveKit API key
+   * pair opened inside the seal: nothing but the encryption service and the gateway ever reads it.
+   */
+  sealLivekit(input: SealLivekitInput): Promise<{ sealed: string }>;
   /**
    * Transit-encrypted fields the rule marks
    * `client: true` come back as workspace-DEK ciphertext (`transform: MASTER_DEK`, ready to

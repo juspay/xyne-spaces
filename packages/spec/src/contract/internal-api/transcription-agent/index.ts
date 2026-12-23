@@ -4,7 +4,7 @@ import { z } from 'zod';
 
 // ─── The transcription agent (/internal/transcription-agent): `x-api-key` login. ─────────────
 // The Python transcription agent's webhooks and tool calls, each for the call named in the URL.
-// The agent's key is shared across tenants, so every route first resolves the call (404
+// The agent's key is shared across tenants, so every route for a call first resolves it (404
 // `{ success: false, error: 'Call not found' }`) and acts in its workspace. The request is
 // checked by the handlers themselves, after that lookup, so its parts are open here. Refusals
 // are `{ success: false, error }`.
@@ -13,6 +13,15 @@ const callId = z.object({ callId: z.string() });
 
 /** `/transcription-agent/:callId/...`. Key order is the mount order. */
 export const transcriptionAgent = route('/transcription-agent', {
+  /**
+   * For the call agent (apps/call-agent-backend) to register with LiveKit as a worker: a token that
+   * allows only that, for minutes, so the agent holds no LiveKit key. Not about a call. `no-store`.
+   */
+  workerToken: {
+    method: 'POST',
+    path: '/worker-token',
+    response: z.object({ success: z.literal(true), token: z.string() }),
+  },
   /**
    * The transcript file is uploaded (optional boolean `hasTranscript`): processes it. A sealed
    * transcript comes with `sealed: { path, identifiedPath?, wrappedKey, stats }`: where the

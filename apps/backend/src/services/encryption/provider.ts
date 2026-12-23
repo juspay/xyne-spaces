@@ -27,6 +27,7 @@ import type {
   ProvisionEntityInput,
   ProvisionEntityResult,
   SealEventInput,
+  SealLivekitInput,
   SealFileChunksInput,
   StorageObjectKey,
   TransformRequestInput,
@@ -201,6 +202,10 @@ const provider: EncryptionProvider = {
 
   async sealEvent(_input: SealEventInput): Promise<{ sealed: string }> {
     return unsupported('sealEvent');
+  },
+
+  async sealLivekit(_input: SealLivekitInput): Promise<{ sealed: string }> {
+    return unsupported('sealLivekit');
   },
   async sealFileChunks(_input: SealFileChunksInput): Promise<FileChunksResult> {
     return unsupported('sealFileChunks');

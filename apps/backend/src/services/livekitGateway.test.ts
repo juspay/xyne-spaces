@@ -1,12 +1,14 @@
+import { createHash } from 'node:crypto';
 import { AgentDispatchClient, EgressClient, RoomServiceClient, TwirpError } from 'livekit-server-sdk';
 
 const LIVEKIT = 'wss://livekit.example.com';
 const mockConfig = {
-  livekit: { url: LIVEKIT, apiKey: 'key', apiSecret: 'secret' },
+  livekit: { url: LIVEKIT, apiKey: 'key', apiSecret: 'secret', signing: 'local', sealedApiKey: '', sealedApiSecret: '' },
   enc: { enableDbEncryption: true },
   internal: { transitProxyEgressUrl: 'http://egress:3021', transitProxyEgressKeyVersion: 3, transitProxyEgressTimeoutMs: 15000 },
 };
 const mockSealEvent = jest.fn(async (input: unknown) => ({ sealed: JSON.stringify(input) }));
+const mockSealLivekit = jest.fn(async (input: unknown) => ({ sealed: JSON.stringify(input) }));
 const mockGatewayAnswerFacts = jest.fn();
 const mockGatewayAnswerUnreadable = jest.fn();
 const mockComposeSafe = jest.fn();
@@ -16,7 +18,7 @@ jest.mock('@/config/env', () => ({ config: mockConfig }));
 jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
 jest.mock('@/services/otel/apiMetrics', () => ({ recordApiEgress: jest.fn() }));
 // A LiveKit answer is never decrypted here: the provider has no decrypt.
-jest.mock('@/services/encryption/provider', () => ({ getEncryptionProvider: () => ({ sealEvent: mockSealEvent }) }));
+jest.mock('@/services/encryption/provider', () => ({ getEncryptionProvider: () => ({ sealEvent: mockSealEvent, sealLivekit: mockSealLivekit }) }));
 jest.mock('@/services/callAi/gatewayLlm', () => ({
   gatewayAnswerFacts: (...args: unknown[]) => mockGatewayAnswerFacts(...args),
   gatewayAnswerUnreadable: (...args: unknown[]) => mockGatewayAnswerUnreadable(...args),
@@ -25,7 +27,7 @@ jest.mock('@/services/callAi/gatewayLlm', () => ({
 }));
 jest.mock('@/services/encryption/unreadableBuilder', () => ({ composeSafe: (...args: unknown[]) => mockComposeSafe(...args) }));
 
-import { createLiveKitClient, mergeRoomMetadataSealed } from './livekitGateway';
+import { createLiveKitClient, gatewayToken, gatewayVerifiesWebhook, mergeRoomMetadataSealed } from './livekitGateway';
 
 const rooms = () => createLiveKitClient(RoomServiceClient);
 const target = (call: number) => (mockSealEvent.mock.calls[call][0] as { target: Record<string, unknown> }).target;
@@ -34,7 +36,7 @@ describe('createLiveKitClient', () => {
   const realFetch = global.fetch;
   const fetchMock = jest.fn();
   /** The gateway's answer: LiveKit's status, and its body with every string encrypted (numbers and booleans as they are). */
-  const livekitAnswers = (status: number, body: unknown) => fetchMock.mockResolvedValue(new Response(JSON.stringify({ status, body })));
+  const livekitAnswers = (status: number, body: unknown) => fetchMock.mockImplementation(async () => new Response(JSON.stringify({ status, body })));
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -151,5 +153,73 @@ describe('createLiveKitClient', () => {
     await rooms().listRooms();
     expect(String(fetchMock.mock.calls[0][0])).toBe(`${mockConfig.livekit.url.replace('ws', 'http')}/twirp/livekit.RoomService/ListRooms`);
     expect(mockSealEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe('LIVEKIT_SIGNING=gateway', () => {
+  const realFetch = global.fetch;
+  const fetchMock = jest.fn();
+  const answers = (body: unknown) => fetchMock.mockImplementation(async () => new Response(JSON.stringify({ status: 200, body })));
+  const seals = () => mockSealLivekit.mock.calls.map(([input]) => input as Record<string, unknown>);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    fetchMock.mockReset();
+    global.fetch = fetchMock;
+    mockConfig.internal.transitProxyEgressUrl = 'http://egress:3021';
+    mockConfig.enc.enableDbEncryption = true;
+    // As in production: this process has no pair, only its ciphertext.
+    mockConfig.livekit = { url: LIVEKIT, apiKey: '', apiSecret: '', signing: 'gateway', sealedApiKey: 'ck', sealedApiSecret: 'cs' };
+  });
+  afterAll(() => {
+    global.fetch = realFetch;
+  });
+
+  it('sends an API call unsigned, with the ciphertext of the pair, to be signed by the gateway', async () => {
+    answers({});
+    await rooms().removeParticipant('room-1', 'user-1');
+    expect(seals()).toEqual([
+      {
+        proxyClient: { role: 'egress', version: 3 },
+        apiKey: 'ck',
+        apiSecret: 'cs',
+        operation: { type: 'api', service: 'RoomService', method: 'RemoveParticipant', timeoutSecs: expect.any(Number) },
+        body: expect.stringContaining('"room":"room-1"'),
+      },
+    ]);
+    expect(mockSealEvent).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls[0][0]).toBe('http://egress:3021/deliver');
+  });
+
+  it("keeps LiveKit's error", async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ status: 404, body: { code: 'ENC:c' } })));
+    mockGatewayAnswerFacts.mockResolvedValue({ code: { externalId: 'not_found' } });
+    await expect(rooms().deleteRoom('gone')).rejects.toMatchObject({ status: 404, code: 'not_found' });
+  });
+
+  it('gets its tokens from the gateway, and fails without one', async () => {
+    answers({ token: 'signed' });
+    await expect(gatewayToken({ type: 'agent-token' })).resolves.toBe('signed');
+    expect(seals()[0]).not.toHaveProperty('body');
+    answers({});
+    await expect(gatewayToken({ type: 'agent-token' })).rejects.toThrow(/no agent-token/);
+  });
+
+  it('has a webhook checked by its hash, never sending the event', async () => {
+    answers({ valid: true });
+    await expect(gatewayVerifiesWebhook(Buffer.from('{"event":"room_started"}'), 'jwt')).resolves.toBe(true);
+    expect(seals()[0].operation).toEqual({ type: 'verify-webhook', token: 'jwt', bodySha256: createHash('sha256').update('{"event":"room_started"}').digest('base64') });
+    expect(JSON.stringify(seals()[0])).not.toContain('room_started');
+    answers({ valid: false });
+    await expect(gatewayVerifiesWebhook(Buffer.from('{}'), 'forged')).resolves.toBe(false);
+  });
+
+  it('asks again when the check fails, and never takes a failure for an answer', async () => {
+    fetchMock.mockRejectedValueOnce(new Error('connect')).mockResolvedValue(new Response(JSON.stringify({ status: 200, body: { valid: true } })));
+    await expect(gatewayVerifiesWebhook(Buffer.from('{}'), 'jwt')).resolves.toBe(true);
+    fetchMock.mockReset();
+    fetchMock.mockRejectedValue(new Error('connect'));
+    await expect(gatewayVerifiesWebhook(Buffer.from('{}'), 'jwt')).rejects.toThrow('connect');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });

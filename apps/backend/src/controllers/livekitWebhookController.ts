@@ -10,6 +10,7 @@ import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { v4 as uuidv4 } from 'uuid';
 import { callSideEffectService } from '@/services/callSideEffectService';
 import { callActivationService } from '@/services/callActivationService';
+import { gatewaySigns, gatewayVerifiesWebhook } from '@/services/livekitGateway';
 import { livekitWebhookACL } from './livekitWebhookACL';
 import { transcriptService } from '@/services/transcriptService';
 import {
@@ -101,13 +102,28 @@ export class LiveKitWebhookController {
 
     logger.info('[LiveKit Webhook] webhook_received', { body_bytes: body.length });
 
+    // With the gateway holding the key pair, it checks the signature. An event nobody could check is
+    // refused as unavailable, not as forged, and never handled.
+    const checkedByGateway = gatewaySigns();
+    let signed = false;
+    if (checkedByGateway && authorization) {
+      try {
+        signed = await gatewayVerifiesWebhook(body, authorization);
+      } catch (error) {
+        logger.error('[LiveKit Webhook] webhook_check_unavailable', { error });
+        return { status: 503, body: { error: 'Webhook signature could not be checked' } };
+      }
+    }
+
     // Separate the signature verification from handler errors so auth failures
     // are distinguishable from processing errors in logs.
     let event: WebhookEvent;
     try {
+      if (checkedByGateway && !signed) throw new Error('not signed by LiveKit');
       event = await this.receiver.receive(
         body.toString('utf8'),
-        authorization
+        authorization,
+        checkedByGateway,
       );
     } catch (authError) {
       logger.error('[LiveKit Webhook] webhook_auth_failed', {

@@ -17,7 +17,7 @@
 import { UnreadableString, openForEgress } from '@xyne/spec';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption/provider';
-import type { SealEventTarget } from '@/services/encryption/types';
+import type { LivekitOperation, SealEventTarget } from '@/services/encryption/types';
 import { logger } from '@/utils/logger';
 import { recordApiEgress } from '@/services/otel/apiMetrics';
 
@@ -209,6 +209,57 @@ export async function sendExternal(request: ExternalRequest): Promise<ExternalRe
   }
 }
 
+/**
+ * A LiveKit operation, done by the egress gateway with our LiveKit API key pair, which this process
+ * holds only as ciphertext (LIVEKIT_SIGNING=gateway). An `api` call's answer comes back as sendExternal's.
+ */
+export async function sendLivekit(
+  operation: LivekitOperation,
+  { body, workspaceId, timeoutMs }: { body?: unknown; workspaceId?: string; timeoutMs: number },
+): Promise<ExternalResponse> {
+  const name = operation.type === 'api' ? `livekit.${operation.service}.${operation.method}` : `livekit.${operation.type}`;
+  let ok = false;
+  try {
+    const signal = AbortSignal.timeout(timeoutMs);
+    const { sealed } = await getEncryptionProvider().sealLivekit({
+      proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
+      apiKey: config.livekit.sealedApiKey,
+      apiSecret: config.livekit.sealedApiSecret,
+      operation,
+      ...(body === undefined ? {} : { body: JSON.stringify(withStoredValues(body)) }),
+      ...(workspaceId ? { workspaceId } : {}),
+    });
+    const response = await deliver(sealed, name, 'livekit', signal);
+    ok = response.status < 400;
+    return response;
+  } finally {
+    recordApiEgress({ operation: name, via: 'gateway', status: ok ? 'ok' : 'error' });
+  }
+}
+
+/** Hands a seal to the gateway: the target's answer. */
+async function deliver(sealed: string, operation: string, target: string, signal: AbortSignal): Promise<ExternalResponse> {
+  const response = await fetch(`${config.internal.transitProxyEgressUrl}/deliver`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sealed }),
+    redirect: 'manual',
+    signal,
+  });
+  const text = await response.text().catch(() => '');
+  if (!response.ok) {
+    // The proxy's own errors are short reasons, never request text.
+    logger.warn('[egress] gateway refused the request', { operation, target, status: response.status });
+    throw new EgressGatewayRefusal(operation, target, response.status, text.slice(0, 200));
+  }
+  const delivered = JSON.parse(text) as { status?: unknown; body?: unknown; headers?: unknown };
+  const headers = safeHeaders((name) => {
+    const value = (delivered.headers as Record<string, unknown> | undefined)?.[name];
+    return typeof value === 'string' ? value : null;
+  });
+  return { status: typeof delivered.status === 'number' ? delivered.status : 0, body: delivered.body, viaGateway: true, ...(headers ? { headers } : {}) };
+}
+
 async function sendExternalRequest(request: ExternalRequest): Promise<ExternalResponse> {
   const json = JSON.stringify(withStoredValues(request.body));
   // A raw body goes direct as its text; through the gateway as one JSON string, opened there.
@@ -232,25 +283,7 @@ async function sendExternalRequest(request: ExternalRequest): Promise<ExternalRe
       ...(request.workspaceId ? { workspaceId: request.workspaceId } : {}),
       target,
     });
-    const response = await fetch(`${config.internal.transitProxyEgressUrl}/deliver`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sealed }),
-      redirect: 'manual',
-      signal: timeout,
-    });
-    const text = await response.text().catch(() => '');
-    if (!response.ok) {
-      // The proxy's own errors are short reasons, never request text.
-      logger.warn('[egress] gateway refused the request', { operation: request.operation, target: target.type, status: response.status });
-      throw new EgressGatewayRefusal(request.operation, target.type, response.status, text.slice(0, 200));
-    }
-    const delivered = JSON.parse(text) as { status?: unknown; body?: unknown; headers?: unknown };
-    const headers = safeHeaders((name) => {
-      const value = (delivered.headers as Record<string, unknown> | undefined)?.[name];
-      return typeof value === 'string' ? value : null;
-    });
-    return { status: typeof delivered.status === 'number' ? delivered.status : 0, body: delivered.body, viaGateway: true, ...(headers ? { headers } : {}) };
+    return deliver(sealed, request.operation, target.type, timeout);
   }
 
   const method = request.direct.method ?? 'POST';

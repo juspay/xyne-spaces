@@ -6,7 +6,7 @@ import {
   TwirpError,
   type ParticipantInfo,
 } from 'livekit-server-sdk';
-import { createLiveKitClient, livekitThroughGateway, mergeRoomMetadataSealed } from './livekitGateway';
+import { createLiveKitClient, gatewaySigns, gatewayToken, livekitThroughGateway, mergeRoomMetadataSealed } from './livekitGateway';
 import { isHumanParticipant, isTranscriptionAgentParticipant, isVoiceAgentIdentity } from './livekitParticipants';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
@@ -117,6 +117,13 @@ export interface LiveKitTokenOptions {
   metadata?: string;
   /** Restricts publishable track sources. */
   canPublishSources?: TrackSource[];
+}
+
+/** A token lifetime as the SDK takes it (`10m`, `1h`), in seconds. */
+function ttlSeconds(ttl: string): number {
+  const [, count, unit] = /^(\d+)([smh])$/.exec(ttl) ?? [];
+  if (!count) throw new Error(`Unsupported LiveKit token lifetime: ${ttl}`);
+  return Number(count) * { s: 1, m: 60, h: 3600 }[unit as 's' | 'm' | 'h'];
 }
 
 export function allowedSourcesForHostControls(hostControls: HostControls): TrackSource[] {
@@ -731,6 +738,19 @@ export class LiveKitService {
   }
   async generateAccessToken(options: LiveKitTokenOptions): Promise<string> {
     try {
+      if (gatewaySigns()) {
+        const token = await gatewayToken({
+          type: 'join-token',
+          room: options.roomName,
+          identity: options.userIdentity,
+          ttlSecs: ttlSeconds(options.ttl || '10m'),
+          ...(options.userName !== undefined && { name: options.userName }),
+          ...(options.metadata !== undefined && { metadata: options.metadata }),
+          ...(options.canPublishSources && { canPublishSources: options.canPublishSources.map((source) => TrackSource[source].toLowerCase()) }),
+        });
+        logger.info(`[${options.roomName}] access_token_generated | user_id=${options.userIdentity}, ttl=${options.ttl || '10m'}, signed_by=gateway`);
+        return token;
+      }
       const at = new AccessToken(this.apiKey, this.apiSecret, {
         identity: options.userIdentity,
         name: options.userName,
@@ -754,6 +774,14 @@ export class LiveKitService {
       logger.error(`[${options.roomName}] access_token_generation_failed | user_id=${options.userIdentity}, error=${error}`);
       throw error;
     }
+  }
+
+  /** The call agent's token to register with LiveKit as a worker, and nothing else; long enough to connect. */
+  async generateAgentToken(): Promise<string> {
+    if (gatewaySigns()) return gatewayToken({ type: 'agent-token' });
+    const at = new AccessToken(this.apiKey, this.apiSecret, { ttl: '5m' });
+    at.addGrant({ agent: true });
+    return at.toJwt();
   }
 
   async deleteRoom(roomName: string): Promise<void> {

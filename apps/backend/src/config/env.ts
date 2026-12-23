@@ -227,6 +227,11 @@ const envSchema = Joi.object({
   LIVEKIT_API_SECRET: Joi.string().allow('').invalid('devsecret').default('').messages({
     'any.invalid': 'LIVEKIT_API_SECRET must not be the published development secret',
   }),
+  // Who uses the pair. `local`: this process, with the two above. `gateway`: the egress gateway; this
+  // process holds only LIVEKIT_SEALED_*, KMS ciphertext that the encryption service alone can open.
+  LIVEKIT_SIGNING: Joi.string().valid('local', 'gateway').default('local'),
+  LIVEKIT_SEALED_API_KEY: Joi.when('LIVEKIT_SIGNING', { is: 'gateway', then: Joi.string().required(), otherwise: Joi.string().allow('').default('') }),
+  LIVEKIT_SEALED_API_SECRET: Joi.when('LIVEKIT_SIGNING', { is: 'gateway', then: Joi.string().required(), otherwise: Joi.string().allow('').default('') }),
   LIVEKIT_URL: Joi.string().default('ws://localhost:7880'),
   LIVEKIT_CLIENT_URL: Joi.string().default('http://localhost:7880'),
   LIVEKIT_SERVER_URL: Joi.string().default('ws://localhost:7880'),
@@ -943,6 +948,18 @@ if (error) {
   throw new Error(`Config validation error: ${error.message}`);
 }
 
+if (envVars.LIVEKIT_SIGNING === 'gateway') {
+  const refuse = (why: string): never => {
+    throw new Error(`Config validation error: LIVEKIT_SIGNING=gateway ${why}`);
+  };
+  if (!envVars.TRANSIT_PROXY_EGRESS_URL || !envVars.ENABLE_DB_ENCRYPTION) refuse('needs TRANSIT_PROXY_EGRESS_URL and ENABLE_DB_ENCRYPTION');
+  if (!/^(wss|https):/i.test(envVars.LIVEKIT_URL as string)) refuse('needs a wss:// or https:// LIVEKIT_URL');
+  // Recording signs and checks its own tokens with the pair; the gateway does none of that.
+  if (envVars.CALL_RECORDING_ENABLED) refuse('does not support CALL_RECORDING_ENABLED');
+  // CALL_E2EE_MASTER_KEY is otherwise required with LIVEKIT_API_SECRET, which this mode goes without.
+  if (envVars.CALL_E2EE_KEY_SOURCE !== 'encryption-service' && !envVars.CALL_E2EE_MASTER_KEY) refuse('needs CALL_E2EE_MASTER_KEY, or CALL_E2EE_KEY_SOURCE=encryption-service');
+}
+
 /** SUPERPOSITION_DEFAULTS as a key -> value map; a malformed value stops the boot. */
 function parseSuperpositionDefaults(raw: string): Readonly<Record<string, unknown>> {
   if (!raw.trim()) return {};
@@ -1256,6 +1273,9 @@ export const config = {
   livekit: {
     apiKey: envVars.LIVEKIT_API_KEY,
     apiSecret: envVars.LIVEKIT_API_SECRET,
+    signing: envVars.LIVEKIT_SIGNING as 'local' | 'gateway',
+    sealedApiKey: envVars.LIVEKIT_SEALED_API_KEY as string,
+    sealedApiSecret: envVars.LIVEKIT_SEALED_API_SECRET as string,
     url: envVars.LIVEKIT_URL,
     clientUrl: envVars.LIVEKIT_CLIENT_URL,
     serverUrl: envVars.LIVEKIT_SERVER_URL,
