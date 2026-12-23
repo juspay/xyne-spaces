@@ -50,12 +50,17 @@ export const dlp = route('/dlp', {
       /** Full token strings, as they appear in the stored text. */
       tokens: z.array(z.string().min(1).max(256)).min(1).max(20),
     }),
+    // One object shape, not a union of two: the answer step finds `unreadableString()` fields
+    // through objects, arrays and `.optional()` only, and refuses to send one it cannot find.
+    // An entry holds either `piiType` and `value`, or `error`.
     response: z.object({
       results: z.array(
-        z.union([
-          z.object({ token: z.string(), piiType: z.string(), value: unreadableString() }),
-          z.object({ token: z.string(), error: z.literal('not_authorized') }),
-        ]),
+        z.object({
+          token: z.string(),
+          piiType: z.string().optional(),
+          value: unreadableString().optional(),
+          error: z.literal('not_authorized').optional(),
+        }),
       ),
     }),
   },
