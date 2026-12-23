@@ -189,8 +189,8 @@ export function sharedSandboxResultMessage(args: {
     repoLine,
     scopeLine,
     "",
-    "You CAN: read files, grep/ripgrep, find, and query Bitbucket / Grafana via their tools.",
-    "You CANNOT: start services, build, run `npm`, edit/write files, or commit/push — those tools are disabled here. Do code inspection only.",
+    "You CAN: search, list and read any branch with `git-read`, read files in /workspace with `sandbox-read-file`, and query Bitbucket / Grafana via their tools.",
+    "You CANNOT: run commands (`sandbox-run` is refused here), start services, build, run `npm`, edit/write files, or commit/push — those tools are disabled here. Do code inspection only.",
     "",
     "READING A SPECIFIC BRANCH (do NOT `git checkout` — this sandbox is shared & read-only; checkout would corrupt other runs):",
     "• For a PR's diff / files on its source branch, use the Bitbucket tools (get_pull_request_diff, file-at-ref) — they serve any branch live, no local checkout.",
@@ -396,6 +396,12 @@ const GIT_READ_DENY_LONG: ReadonlyArray<{ readonly option: string; readonly why:
   { option: "--git-dir", why: "changes which repository (and config) git reads" },
   { option: "--work-tree", why: "changes which folder git works in" },
   { option: "--namespace", why: "changes which refs git reads" },
+  // read a file that is not the repository's
+  { option: "--no-index", why: "reads files outside the repository" },
+  { option: "--contents", why: "reads a file outside the repository" },
+  { option: "--ignore-revs-file", why: "reads a file outside the repository" },
+  { option: "--exclude-from", why: "reads a file outside the repository" },
+  { option: "--file", why: "reads a file outside the repository" },
   // write a file
   { option: "--output", why: "writes the result to a file" },
   // change a local branch or tag: the long spellings of the short flags tools.ts refuses
@@ -408,20 +414,22 @@ const GIT_READ_DENY_LONG: ReadonlyArray<{ readonly option: string; readonly why:
   { option: "--update-head-ok", why: "lets a fetch move the checked-out branch" },
 ];
 // Real options whose name is the start of a refused one, and that git therefore never reads as a
-// shortening of it: --text (of --textconv), --filter (of --filters).
-const GIT_READ_REAL_OPTIONS = new Set(["--text", "--filter"]);
+// shortening of it: --text (of --textconv), --filter (of --filters), --exclude (of --exclude-from).
+const GIT_READ_REAL_OPTIONS = new Set(["--text", "--filter", "--exclude"]);
 
 // Short options that take a value, per subcommand: in "-xVALUE" what follows x is x's value, not
 // more options ("-eTODO" is a pattern, not -e -T -O -D -O).
-const GIT_READ_SHORT_WITH_VALUE: Readonly<Record<string, string>> = { grep: "efABCmO", fetch: "jo", branch: "u", tag: "mFun" };
+const GIT_READ_SHORT_WITH_VALUE: Readonly<Record<string, string>> = { grep: "efABCmO", blame: "L", fetch: "jo", branch: "u", tag: "mFun" };
 // Short options refused inside a group of short options ("-vD" is "-v -D"), per subcommand. The
 // single flags (-d, -D, -m, -M, -f, -u) are refused in tools.ts; this is the same flags, and the
 // ones below, when they are written inside a group.
 const GIT_READ_SHORT_DENIED: Readonly<Record<string, { readonly letters: string; readonly why: string }>> = {
-  grep: { letters: "O", why: "makes git grep open the matching files in a program" },
+  grep: { letters: "Of", why: "makes git grep open the matching files in a program, or reads patterns from a file" },
+  blame: { letters: "S", why: "reads a file outside the repository" },
+  "ls-files": { letters: "X", why: "reads a file outside the repository" },
   fetch: { letters: "fu", why: "lets a fetch overwrite a branch or move the checked-out one" },
   branch: { letters: "dDmMcCfu", why: "deletes, renames, copies or overwrites a branch, or changes its settings" },
-  tag: { letters: "dfmusvea", why: "deletes, overwrites, signs, checks or writes a tag, which can run a program" },
+  tag: { letters: "dfmFusvea", why: "deletes, overwrites, signs, checks or writes a tag, which can run a program" },
 };
 
 /** The option letters of a group of short options, up to and including the first one that takes a value. */
@@ -442,7 +450,7 @@ function shortOptionLetters(sub: string, arg: string): string {
  * Refused: every way of making git run a program (an option that names one, a helper transport,
  * an editor, a signing or diff program), every option that says where git reads config or finds
  * its programs, an option that writes a file, and every spelling of the flags that change a
- * local branch or tag. Reading stays as it was.
+ * local branch or tag, and every way of reading a file that is not the repository's.
  */
 export function gitReadArgProblem(sub: string, arg: string, afterSeparator: boolean): string | null {
   if (sub === "fetch") {
@@ -451,6 +459,10 @@ export function gitReadArgProblem(sub: string, arg: string, afterSeparator: bool
     if (/^[A-Za-z0-9+.-]+::/.test(arg)) return `'${arg}' names a helper transport, which runs a program`;
     // after "--" every argument is a repository or a ref: one that starts with "-" is an option in disguise
     if (afterSeparator && arg.startsWith("-")) return `'${arg}' starts with "-" where a repository or ref is expected`;
+  }
+  // git diff compares any two files when one is outside the repository
+  if (sub === "diff" && (afterSeparator || !arg.startsWith("-")) && (arg.startsWith("/") || /(?:^|\/)\.\.(?:\/|$)/.test(arg))) {
+    return `'${arg}' is not a path inside the repository`;
   }
   // after "--" nothing is an option
   if (afterSeparator || !arg.startsWith("-") || arg === "-" || arg === "--") return null;
