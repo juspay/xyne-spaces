@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { Step } from 'gauge-ts';
 import { config } from '@/config';
 import { buildRandomSuffix, getStoredUser } from '@/fixtures/fixture-helpers';
-import { testContext } from '@/tests/shared/runtime/test-context';
+import { parseStepArgs } from '@/tests/shared/browser.steps';
+import { type StoredCall, testContext } from '@/tests/shared/runtime/test-context';
 import {
   assertValidCallAlias,
   assertValidChannelAlias,
@@ -10,6 +11,39 @@ import {
 } from '@/tests/shared/support/literal-validation';
 
 const SCHEDULED_CALL_LENGTH_MS = 30 * 60 * 1000;
+
+function storedCall(userAlias: string, callAlias: string): StoredCall {
+  const call = getStoredUser(userAlias).calls?.[callAlias];
+  assert.ok(call, `Expected stored call "${callAlias}" for "${userAlias}".`);
+  return call;
+}
+
+function storedChannelId(userAlias: string, channelAlias: string): string {
+  const channel = getStoredUser(userAlias).channels[channelAlias];
+  assert.ok(
+    channel?.id,
+    `Expected stored channel "${channelAlias}" with an id for "${userAlias}".`
+  );
+  return channel.id;
+}
+
+// Chat only turns text into a link when its host has a top-level domain and no port (see
+// URL_REGEX in packages/transform), so the test stack's dashboard:5173 never becomes a link.
+// The guest link form is recognized on any host, so it uses a reserved example domain.
+const GUEST_LINK_HOST = 'https://xyne.example.com';
+
+function callLinks(externalId: string): { url: string; guestUrl: string } {
+  return {
+    url: `${config.dashboard.baseUrl}/call/${externalId}`,
+    guestUrl: `${GUEST_LINK_HOST}/external/call/${externalId}`,
+  };
+}
+
+function minutesFromNow(minutes: string): number {
+  const value = Number.parseInt(String(minutes), 10);
+  assert.ok(!Number.isNaN(value), `Expected a number of minutes, got "${minutes}".`);
+  return Date.now() + value * 60 * 1000;
+}
 
 function memberIds(memberAliases: string): string[] {
   return memberAliases
@@ -87,6 +121,7 @@ async function scheduleCallViaApi(
       title,
       channelId: body.channelId,
       conversationUrl: `${config.dashboard.baseUrl}/${user.workspaceId}/chat/dir/${body.channelId}`,
+      ...callLinks(body.externalId),
       startsAt,
     },
   };
@@ -175,5 +210,207 @@ export default class CallsSteps {
       `Call "${callAlias}" starts in ${Math.round(remainingMs / 1000)}s; schedule it closer to wait for it.`
     );
     if (remainingMs > 0) await testContext.activePage.waitForTimeout(remainingMs + 2000);
+  }
+
+  // ===========================================
+  // API
+  // ===========================================
+
+  // POST /api/calls/initiate as the active browser's user. The call stays PENDING (nobody joins
+  // the LiveKit room), which is enough for checks on who may act on it.
+  @Step('starting call <callAlias> via API for user <userAlias> in channel <channelAlias>')
+  public async startCallViaApi(
+    callAlias: string,
+    userAlias: string,
+    channelAlias: string
+  ): Promise<void> {
+    assertValidCallAlias(callAlias);
+    assertValidUserAlias(userAlias);
+    assertValidChannelAlias(channelAlias);
+    const user = getStoredUser(userAlias);
+    const channelId = storedChannelId(userAlias, channelAlias);
+    const response = await testContext.activePage.request.post(
+      `${config.dashboard.baseUrl}/api/calls/initiate`,
+      { data: { channelId, callType: 'AUDIO' }, timeout: 60000 }
+    );
+    assert.equal(
+      response.ok(),
+      true,
+      `Expected starting the call to succeed, got ${response.status()}: ${await response.text()}`
+    );
+    const body = (await response.json()) as { externalId?: string };
+    assert.ok(body.externalId, `Expected an externalId, got ${JSON.stringify(body)}.`);
+    user.calls = {
+      ...user.calls,
+      [callAlias]: {
+        alias: callAlias,
+        id: body.externalId,
+        externalId: body.externalId,
+        title: '',
+        channelId,
+        conversationUrl: user.channels[channelAlias]?.url ?? '',
+        ...callLinks(body.externalId),
+        startsAt: Date.now(),
+      },
+    };
+  }
+
+  // Calls a /api/calls/:externalId route as the active browser's user and keeps the response
+  // for the response assertions. An empty endpoint targets /api/calls/:externalId itself.
+  @Step(
+    'sending <method> to call <callAlias> of user <userAlias> at <endpoint> with args <requestArgs>'
+  )
+  public async sendCallRequest(
+    method: string,
+    callAlias: string,
+    userAlias: string,
+    endpoint: string,
+    requestArgs: string
+  ): Promise<void> {
+    assertValidCallAlias(callAlias);
+    assertValidUserAlias(userAlias);
+    const call = storedCall(userAlias, callAlias);
+    const route = String(endpoint).trim();
+    const url = `${config.dashboard.baseUrl}/api/calls/${call.externalId}${route ? `/${route}` : ''}`;
+    const request = testContext.activePage.request;
+    const options = { timeout: 60000 };
+    switch (String(method).toUpperCase()) {
+      case 'GET':
+        testContext.lastResponse = await request.get(url, options);
+        break;
+      case 'DELETE':
+        testContext.lastResponse = await request.delete(url, options);
+        break;
+      case 'POST':
+        testContext.lastResponse = await request.post(url, {
+          ...options,
+          data: parseStepArgs(String(requestArgs)),
+        });
+        break;
+      default:
+        assert.fail(`Method must be GET, POST or DELETE. Got: ${method}`);
+    }
+  }
+
+  @Step('sending call start request for channel <channelAlias> of user <userAlias>')
+  public async sendCallStartRequest(channelAlias: string, userAlias: string): Promise<void> {
+    assertValidChannelAlias(channelAlias);
+    assertValidUserAlias(userAlias);
+    testContext.lastResponse = await testContext.activePage.request.post(
+      `${config.dashboard.baseUrl}/api/calls/initiate`,
+      {
+        data: { channelId: storedChannelId(userAlias, channelAlias), callType: 'AUDIO' },
+        timeout: 60000,
+      }
+    );
+  }
+
+  // Minutes may be negative, so a start or end in the past can be sent on purpose.
+  @Step(
+    'sending schedule request for channel <channelAlias> of user <userAlias> titled <title> from <startMinutes> to <endMinutes> minutes from now'
+  )
+  public async sendScheduleRequest(
+    channelAlias: string,
+    userAlias: string,
+    title: string,
+    startMinutes: string,
+    endMinutes: string
+  ): Promise<void> {
+    assertValidChannelAlias(channelAlias);
+    assertValidUserAlias(userAlias);
+    testContext.lastResponse = await testContext.activePage.request.post(
+      `${config.dashboard.baseUrl}/api/calls/schedule`,
+      {
+        data: {
+          title: String(title),
+          startsAt: minutesFromNow(startMinutes),
+          endsAt: minutesFromNow(endMinutes),
+          channelId: storedChannelId(userAlias, channelAlias),
+        },
+        timeout: 60000,
+      }
+    );
+  }
+
+  // POST /api/calls/series with a daily rule starting tomorrow, so its occurrences are all in
+  // the future. The series id is stored as the call's id.
+  @Step(
+    'creating recurring call series <callAlias> via API for user <userAlias> in channel <channelAlias> with invitees <memberAliases>'
+  )
+  public async createRecurringSeries(
+    callAlias: string,
+    userAlias: string,
+    channelAlias: string,
+    memberAliases: string
+  ): Promise<void> {
+    assertValidCallAlias(callAlias);
+    assertValidUserAlias(userAlias);
+    assertValidChannelAlias(channelAlias);
+    const user = getStoredUser(userAlias);
+    const channelId = storedChannelId(userAlias, channelAlias);
+    const title = `Recurring call ${buildRandomSuffix()}`;
+    const tomorrow = new Date();
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+    tomorrow.setUTCHours(0, 0, 0, 0);
+    const response = await testContext.activePage.request.post(
+      `${config.dashboard.baseUrl}/api/calls/series`,
+      {
+        data: {
+          title,
+          timezone: 'UTC',
+          recurrenceRule: 'FREQ=DAILY;COUNT=5',
+          startTime: '10:00',
+          endTime: '10:30',
+          startsOn: tomorrow.getTime(),
+          channelId,
+          targetUserIds: memberIds(memberAliases),
+        },
+        timeout: 60000,
+      }
+    );
+    assert.equal(
+      response.ok(),
+      true,
+      `Expected creating the series to succeed, got ${response.status()}: ${await response.text()}`
+    );
+    const body = (await response.json()) as { seriesId?: string };
+    assert.ok(body.seriesId, `Expected a seriesId, got ${JSON.stringify(body)}.`);
+    user.calls = {
+      ...user.calls,
+      [callAlias]: {
+        alias: callAlias,
+        id: body.seriesId,
+        externalId: body.seriesId,
+        title,
+        channelId,
+        conversationUrl: user.channels[channelAlias]?.url ?? '',
+        ...callLinks(body.seriesId),
+        startsAt: tomorrow.getTime(),
+      },
+    };
+  }
+
+  @Step('sending DELETE to series <callAlias> of user <userAlias>')
+  public async cancelSeries(callAlias: string, userAlias: string): Promise<void> {
+    assertValidCallAlias(callAlias);
+    assertValidUserAlias(userAlias);
+    const series = storedCall(userAlias, callAlias);
+    testContext.lastResponse = await testContext.activePage.request.delete(
+      `${config.dashboard.baseUrl}/api/calls/series/${series.id}`,
+      { timeout: 60000 }
+    );
+  }
+
+  // The LiveKit webhook route verifies the Authorization signature before it reads the event.
+  @Step('sending LiveKit webhook with an invalid signature')
+  public async sendUnsignedWebhook(): Promise<void> {
+    testContext.lastResponse = await testContext.activePage.request.post(
+      `${config.dashboard.baseUrl}/api/livekit/webhook`,
+      {
+        headers: { 'Content-Type': 'application/webhook+json', Authorization: 'invalid-signature' },
+        data: JSON.stringify({ event: 'room_finished', room: { name: 'not-a-room' } }),
+        timeout: 60000,
+      }
+    );
   }
 }

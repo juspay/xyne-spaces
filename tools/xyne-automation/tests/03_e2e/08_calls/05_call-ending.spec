@@ -1,7 +1,9 @@
 # Call Ending E2E Flow
-> CL-30, CL-31, CL-32 and CL-33 in docs/test-plans/calls.md. Each scenario makes its own channel
-> and owns its users (user-37 to user-40, user-85 to user-88).
-> A host alone in the call gets the transcript choice before leaving when transcription is off;
+> CL-30 to CL-33 and CL-36 in docs/test-plans/calls.md. Each scenario makes its own channel and owns
+> its users (user-37 to user-40, user-85 to user-88, user-124 and user-125).
+> CL-39 (the transcript choice) needs the transcription agent, which the Docker test stack doesn't
+> run: transcription stays "Connecting…", so a host alone always leaves without the choice.
+> A host alone in the call with transcription off gets the transcript choice before leaving;
 > a host with others gets "End for everyone" / "Just leave the call".
 
 ## CL-30 Last person leaving ends the call
@@ -63,3 +65,17 @@
 * verifying "[data-testid='end-call-modal']" is not visible
 * Switching to main browser
 * Verifying participant count is "1"
+
+## CL-36 The ended call message names who was in the call and for how long
+* Using browser
+* Logging in user "user-125" on temp browser "member-browser-5"
+* Ensuring user "user-124" is logged in
+* creating "private" channel "channel-call-36" via API for user "user-124" in project "project-1" with members "user-125"
+* Starting call in current channel
+* switching to temp browser "member-browser-5"
+* opening stored path "user-124.channels.channel-call-36.url"
+* Joining live call in current conversation
+* Switching to main browser
+* Verifying participant count is "2"
+* Ending call for everyone
+* waiting for text "were in the call for" to appear in "[data-testid='virtuoso-item-list']"

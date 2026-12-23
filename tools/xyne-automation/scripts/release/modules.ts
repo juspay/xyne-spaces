@@ -30,7 +30,7 @@ export const RELEASE_MODULES: ReleaseModule[] = [
     folders: ['tests/02_ui/03_tickets-ui', 'tests/03_e2e/06_tickets'],
   },
   { key: 'canvas', label: 'Canvas', folders: ['tests/03_e2e/07_canvas'] },
-  { key: 'calls', label: 'Calls', folders: ['tests/03_e2e/08_calls'] },
+  { key: 'calls', label: 'Calls', folders: ['tests/03_e2e/08_calls', 'tests/01_api/02_calls'] },
   { key: 'user-groups', label: 'User groups', folders: ['tests/03_e2e/09_user-groups'] },
   { key: 'navigation', label: 'Navigation', folders: ['tests/02_ui/02_navigation'] },
   { key: 'api', label: 'API health', folders: ['tests/01_api/01_health'] },

@@ -86,7 +86,7 @@ function messageBubbleIn(selector: string, messageText: string): Locator {
 // `user:<alias>.<path>` stored text; `$uuid` and `$now` generate an id and a timestamp;
 // `true`/`false` become booleans; `[a|b]` becomes an array of resolved values.
 // `$uuid:<name>` generates an id and remembers it; `$id:<name>` reuses it in a later step.
-function parseStepArgs(args: string): Record<string, unknown> {
+export function parseStepArgs(args: string): Record<string, unknown> {
   const body: Record<string, unknown> = {};
   if (args.trim() === '') return body;
   for (const pair of args.split(/,\s+/)) {
@@ -372,6 +372,14 @@ export default class BrowserSteps {
     await testContext.activePage.locator(selector).first().waitFor({
       state: 'hidden',
     });
+  }
+
+  @Step('waiting up to <seconds> seconds for <selector> to disappear')
+  public async waitForSelectorToDisappearWithin(seconds: string, selector: string): Promise<void> {
+    await testContext.activePage
+      .locator(selector)
+      .first()
+      .waitFor({ state: 'hidden', timeout: Number(seconds) * 1000 });
   }
 
   @Step('waiting for <selector> to disappear fast')
@@ -1463,6 +1471,28 @@ export default class BrowserSteps {
       .locator(fillSelector(selector, text))
       .first()
       .click({ timeout: config.timeout });
+  }
+
+  // Playwright dismisses native confirm() dialogs by default; this accepts the next one instead.
+  @Step('accepting the next browser dialog')
+  public async acceptNextBrowserDialog(): Promise<void> {
+    testContext.activePage.once('dialog', (dialog) => {
+      void dialog.accept();
+    });
+  }
+
+  // Cuts the active browser's network, then brings it back, to check what survives a drop.
+  @Step('going offline for <seconds> seconds')
+  public async goOfflineFor(seconds: string): Promise<void> {
+    const durationMs = Number.parseInt(String(seconds), 10) * 1000;
+    assert.ok(
+      durationMs > 0 && durationMs <= 120000,
+      `Offline time must be 1 to 120s. Got: ${seconds}`
+    );
+    const context = testContext.activePage.context();
+    await context.setOffline(true);
+    await testContext.activePage.waitForTimeout(durationMs);
+    await context.setOffline(false);
   }
 
   @Step('hovering over <selector> filled with <text>')

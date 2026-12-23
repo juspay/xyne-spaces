@@ -30,6 +30,15 @@ export default class ApiHealthSteps {
     testContext.lastResponse = await apiRequestContext.get(urlPath);
   }
 
+  // Sent without any session, so an endpoint that needs a logged-in user can be checked.
+  @Step('sending POST request to <urlPath>')
+  public async sendPostRequest(urlPath: string): Promise<void> {
+    assertValidUrlPath(urlPath);
+
+    const apiRequestContext = await ensureApiRequestContext();
+    testContext.lastResponse = await apiRequestContext.post(urlPath, { data: {} });
+  }
+
   // ===========================================
   // ASSERTION
   // ===========================================
@@ -62,6 +71,18 @@ export default class ApiHealthSteps {
 
     const responseRecord = body as Record<string, unknown>;
     assert.equal(String(responseRecord[propertyName]), String(value));
+  }
+
+  @Step('verifying response list <propertyName> is empty')
+  public async assertResponseListEmpty(propertyName: string): Promise<void> {
+    const response = testContext.lastResponse;
+    assert.ok(response, 'Expected an API response to be available');
+
+    const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    assert.ok(body && typeof body === 'object', 'Expected response body to be an object');
+    const list = body[propertyName];
+    assert.ok(Array.isArray(list), `Expected response property "${propertyName}" to be a list`);
+    assert.equal(list.length, 0, `Expected "${propertyName}" to be empty, got ${list.length}`);
   }
 
   @Step('verifying response contains property <propertyName>')
