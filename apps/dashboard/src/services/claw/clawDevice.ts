@@ -124,11 +124,11 @@ export async function currentClawDeviceId(): Promise<string | undefined> {
 
 /**
  * Revoke `target`. When that includes this browser's device, its key is forgotten too, so the
- * next send asks for the passkey again.
+ * next send asks for the passkey again. Asks for the passkey: call from a click.
  */
 export async function revokeClawDevice(target: ClawDeviceRevokeTarget): Promise<void> {
   const current = await currentClawDeviceId();
-  await devices.revoke(target);
+  await saidPlainly(() => devices.revoke(passkeyUser(signedInPasskeyUser()), target));
   if ('all' in target || ('deviceId' in target && target.deviceId === current))
     await forgetDevice();
 }
@@ -324,17 +324,17 @@ export function listClawConnectionDelegations(): Promise<ConnectionDelegation[]>
   return devices.connectionDelegations();
 }
 
-/** Allow (with the passkey, from a click; for 90 days) or stop `feature` using the `server` connection. */
+/** Allow (for 90 days) or stop `feature` using the `server` connection, with the passkey, from a click. */
 export async function setClawConnectionDelegation(
   grant: { server: string; feature: ConnectionFeature },
   allowed: boolean,
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<void> {
-  if (!allowed) {
-    await devices.revokeConnectionDelegation(grant);
-    return;
-  }
-  await saidPlainly(() => devices.delegateConnection(passkeyUser(user), grant));
+  await saidPlainly(() =>
+    allowed
+      ? devices.delegateConnection(passkeyUser(user), grant)
+      : devices.revoke(passkeyUser(user), grant),
+  );
 }
 
 /** Admin actions claw-auth gates on the admin's passkey (lib/admin-passkey.ts). */

@@ -1262,7 +1262,7 @@ export class AuthV2Controller {
         logger.info(`[${requestId}] Ending auth session for user ${input.user.email}`);
         trackLogout(input, input.user.id, sessionId, 'USER_LOGOUT');
         // Claw device keys approved with the user's passkey stop working too.
-        await revokeClawDevices(input.user.id, input.user.workspaceId).catch((err) =>
+        await revokeClawDevices({ id: input.user.id, memberId: input.user.memberId }, input.user.workspaceId).catch((err) =>
           logger.warn(`[${requestId}] Claw device revoke failed`, { error: err instanceof Error ? err.message : String(err) })
         );
       }

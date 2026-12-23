@@ -60,13 +60,16 @@ export function promptForCode({ sentTo, confirm, resend }: CodePrompt): Promise<
 
     // Escape is this dialog's: one open underneath listens for it on the document.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") e.stopPropagation();
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      // A second Escape closes a dialog whatever its cancel event says: not while a code is checked.
+      if (cancel.disabled) e.preventDefault();
     };
     window.addEventListener("keydown", onKey, true);
     const finish = (settle: () => void) => {
       window.removeEventListener("keydown", onKey, true);
       dialog.close(); // gives the focus back
-      dialog.remove();
+      dialog.remove(); // before its close event, which then does nothing
       settle();
     };
     const run = async (work: () => Promise<void>, done: () => void) => {
@@ -101,6 +104,10 @@ export function promptForCode({ sentTo, confirm, resend }: CodePrompt): Promise<
     dialog.addEventListener("cancel", (e) => {
       e.preventDefault();
       if (!cancel.disabled) closed();
+    });
+    // Closed any other way: still settle, or the approval would wait forever.
+    dialog.addEventListener("close", () => {
+      if (dialog.isConnected) closed();
     });
     document.body.append(dialog);
     dialog.showModal();

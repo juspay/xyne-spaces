@@ -254,7 +254,7 @@ describe("deviceClient: what needs a passkey", () => {
     if (purpose === "register") return [200, { challenge: "cmVnaXN0ZXI" }];
     if (!passkeys.length) return [409, "no-passkey"];
     const bound = body["passkey"] ?? (body["target"] ? undefined : await sha256Hex(canonicalJson(body["delegation"])));
-    const approved = bound ? [bound as string] : ["org-1", body["target"] as string];
+    const approved = bound ? [bound as string] : purpose === "revoke" ? [body["target"] as string] : ["org-1", body["target"] as string];
     return [200, { challenge: await boundChallenge(purpose as "add-passkey", approved, "n"), nonce: "n", credentialIds: passkeys }];
   };
   beforeEach(() => {
@@ -318,6 +318,28 @@ describe("deviceClient: what needs a passkey", () => {
     expect(sent("revoke")[0]).toMatchObject({ passkeyId: "b2xk", challenge: await boundChallenge("remove-passkey", ["b2xk"], "n") });
     await client().resetPasskeys(user, "org-1", "claw-user-2");
     expect(sent("passkeys-reset")[0]).toMatchObject({ target: "claw-user-2", challenge: await boundChallenge("passkeys-reset", ["org-1", "claw-user-2"], "n") });
+  });
+
+  it("each revoke names the one thing it ends", async () => {
+    const cases = [
+      [{ deviceId: "dev_1" }, "device:dev_1"],
+      [{ delegationId: "dlg_1" }, "delegation:dlg_1"],
+      [{ server: "github", feature: "app-connectors" }, "connection:github:app-connectors"],
+      [{ all: true }, "all"],
+    ] as const;
+    for (const [ending, target] of cases) {
+      await client().revoke(user, ending);
+      const challenge = await boundChallenge("revoke", [target], "n");
+      expect(sent("challenge").at(-1)).toEqual({ purpose: "revoke", target });
+      expect(sent("revoke").at(-1)).toMatchObject({ target, challenge });
+      expect(signed.at(-1)).toBe(challenge);
+    }
+  });
+
+  it("a revoke with no passkey left sets none up", async () => {
+    passkeys = [];
+    await client().revoke(user, { all: true });
+    expect(calls.map((c) => c.op)).toEqual(["list"]);
   });
 
   it("a first passkey is vouched for by its hash, then waits for the emailed code", async () => {

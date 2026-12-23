@@ -19,6 +19,7 @@ import {
   toolSignature,
   type ConnectionDelegation,
   type ConnectionFeature,
+  type Revoke,
   type ConnectionOwner,
   PASSKEY_SETUP_FAILURES,
 } from "./device";
@@ -3350,7 +3351,7 @@ export const listConnectionDelegations = devices.connectionDelegations;
 
 /**
  * Allow `feature` to use the user's `server` connection for 90 days (asks for the passkey, so call
- * from a click), or stop it (no passkey).
+ * from a click), or stop it (asks for it too).
  */
 export async function setConnectionDelegation(
   userId: string,
@@ -3358,7 +3359,7 @@ export async function setConnectionDelegation(
   allowed: boolean,
 ): Promise<void> {
   if (allowed) await devices.delegateConnection(currentPasskeyAccount(userId), grant);
-  else await devices.revokeConnectionDelegation(grant);
+  else await devices.revoke(currentPasskeyAccount(userId), grant);
 }
 
 /** Plain copy for claw-auth's proof refusals (by exact reason code), else the reason itself. */
@@ -3408,7 +3409,7 @@ export async function llmEndpoints(userId: string): Promise<{ pending: string[];
 export async function changeLlmEndpoint(userId: string, orgId: string, origin: string, approve: boolean): Promise<void> {
   await devices.changeLlmEndpoint(currentPasskeyAccount(userId), orgId, approve ? "add" : "remove", origin);
 }
-export const revokeDevice = devices.revoke;
+export const revokeDevice = (userId: string, ending: Revoke): Promise<void> => devices.revoke(currentPasskeyAccount(userId), ending);
 /** Add a backup passkey, or remove one and everything it approved; both with a passkey the user has. From a click. */
 export const addPasskey = (userId: string): Promise<void> => devices.addPasskey(currentPasskeyAccount(userId));
 export const removePasskey = (userId: string, passkeyId: string): Promise<void> => devices.removePasskey(currentPasskeyAccount(userId), passkeyId);

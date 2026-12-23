@@ -42,7 +42,7 @@ const RECHECK_MS = 10 * 60 * 1000;
 
 type DeviceOp =
   | "challenge" | "register" | "register-confirm" | "register-resend" | "passkeys-reset" | "approve" | "list" | "revoke" | "delegate"
-  | "delegate-connection" | "connection-delegations" | "revoke-connection-delegation" | "admins" | "admins-change" | "agent-grants" | "agent-grants-change"
+  | "delegate-connection" | "connection-delegations" | "admins" | "admins-change" | "agent-grants" | "agent-grants-change"
   | "llm-endpoints" | "llm-endpoints-change";
 /** claw-auth's /devices/:op, its `data` checked against `schema`; rejects with an HttpError. */
 type DeviceApi = <S extends z.ZodType>(op: DeviceOp, body: Record<string, unknown>, schema: S) => Promise<z.output<S>>;
@@ -78,7 +78,7 @@ const Challenge = z.object({ challenge: z.string(), nonce: z.string().optional()
  */
 type BoundPurpose =
   | "approve" | "admin" | "org-admin" | "agent-grant" | "llm-endpoint"
-  | "add-passkey" | "remove-passkey" | "passkeys-reset" | "delegate" | "delegate-connection";
+  | "add-passkey" | "remove-passkey" | "passkeys-reset" | "revoke" | "delegate" | "delegate-connection";
 
 export async function boundChallenge(purpose: BoundPurpose, approved: string[], nonce: string): Promise<string> {
   const text = ["claw-webauthn/v1", purpose, ...approved, nonce].join("\n");
@@ -314,6 +314,21 @@ function ensureDevice(api: DeviceApi, user: User, vouch: SpacesVouch, recheck = 
   return approving;
 }
 
+/** What a revoke ends: one browser, one scheduled job, one connection's grant, or everything. */
+export type Revoke =
+  | { deviceId: string }
+  | { delegationId: string }
+  | { server: string; feature: ConnectionFeature }
+  | { all: true };
+
+/** `ending` as the passkey approves it (the data plane's devices.rs `revoke_target`). */
+function revokeTarget(ending: Revoke): string {
+  if ("deviceId" in ending) return `device:${ending.deviceId}`;
+  if ("delegationId" in ending) return `delegation:${ending.delegationId}`;
+  if ("server" in ending) return `connection:${ending.server}:${ending.feature}`;
+  return "all";
+}
+
 type PasskeyProof = { challenge: string; assertion: { id: string; clientDataJSON: string; authenticatorData: string; signature: string } };
 
 /**
@@ -465,8 +480,14 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
       const proof = await passkeyProof(api, user, vouch, "passkeys-reset", { target }, [org, target]);
       await api("passkeys-reset", { target, ...proof }, z.unknown());
     },
-    revoke: async (target: { deviceId: string } | { delegationId: string } | { all: true }) => {
-      await api("revoke", target, z.unknown());
+    /** End one approval, or all of them, with the user's passkey. Call from a click. */
+    revoke: async (user: User, ending: Revoke) => {
+      // No passkey left: nothing is approved, so don't set one up only to end nothing.
+      const { passkeys } = await api("list", {}, DeviceList);
+      if (passkeys.length === 0) return;
+      const target = revokeTarget(ending);
+      const proof = await passkeyProof(api, user, vouch, "revoke", { target }, [target]);
+      await api("revoke", { target, ...proof }, z.unknown());
     },
     /**
      * Approve one scheduled job of `agentId` with the user's passkey: it may then start runs without a browser, only
@@ -486,10 +507,6 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
       await delegateWith("delegate-connection", user, { server, feature, until: nowSeconds() + DELEGATION_SECONDS });
     },
     connectionDelegations: () => api("connection-delegations", {}, ConnectionDelegationList),
-    /** Removing a grant needs no signature. */
-    revokeConnectionDelegation: async (grant: { server: string; feature: ConnectionFeature }) => {
-      await api("revoke-connection-delegation", grant, z.unknown());
-    },
   };
 }
 

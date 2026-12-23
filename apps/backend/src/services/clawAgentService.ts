@@ -10,6 +10,7 @@ import { logger } from '@/utils/logger';
 import { findAgentBotInstall } from '@/bypassAcl/workspace/claw';
 import { findAgentInstall } from '@/claw/agentApps';
 import { botNoteHeader, type BotNoteInstall, type BotNotePlace } from '@/claw/botNote';
+import { mintClawRevoke } from '@/claw/deviceRevoke';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import { spacesCanSign } from '@/claw/jwt';
 import { isWorkspaceUnmapped, workspaceFacts, workspaceQuery } from '@/claw/workspaceFacts';
@@ -2594,14 +2595,15 @@ async function dispatchClawAgent(
 
 /**
  * Revoke every Claw device and delegation of the user (logout, deactivation): their browsers'
- * device keys stop starting runs and opening history at once (Claw's data plane, devices.rs).
+ * device keys stop starting runs and opening history at once (Claw's data plane, devices.rs, which
+ * checks the signed revoke that claw-auth relays).
  */
-export async function revokeClawDevices(userId: string, workspaceId?: string): Promise<void> {
+export async function revokeClawDevices(user: { id: string; memberId: string }, workspaceId?: string): Promise<void> {
   const url = `${getClawBaseUrl()}/claw/api/v1/devices/revoke`;
   const response = await clawFetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...extractUserIdHeader(userId, workspaceId) },
-    body: JSON.stringify({ all: true }),
+    headers: { 'Content-Type': 'application/json', ...extractUserIdHeader(user.id, workspaceId) },
+    body: JSON.stringify({ spacesRevoke: mintClawRevoke(user) }),
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) throw new Error(`claw-auth devices/revoke: HTTP ${response.status}`);

@@ -5,7 +5,7 @@
  *
  *   POST /devices/challenge { purpose: "register" | "approve" | "admin" | "org-admin" | "agent-grant"
  *                             | "llm-endpoint" | "add-passkey" | "remove-passkey" | "passkeys-reset"
- *                             | "delegate" | "delegate-connection", devicePublicKey?, label?, action?,
+ *                             | "revoke" | "delegate" | "delegate-connection", devicePublicKey?, label?, action?,
  *                             target?, agent?, grants?, origin?, passkey?, delegation? }  ("admin":
  *                             lib/admin-passkey.ts; the admin route that needs it, not the browser,
  *                             confirms it. "org-admin" and "agent-grant": confirmed by admins-change
@@ -38,28 +38,28 @@
  *                             with their passkey ("llm-endpoint" challenge). The data plane keeps the
  *                             list and checks it on every model call; claw-auth's llm_endpoints rows
  *                             are only the request queue (lib/llm-endpoints.ts).
- *   POST /devices/revoke    { deviceId | delegationId | all: true } | { passkeyId, challenge, assertion }
+ *   POST /devices/revoke    { target | passkeyId, challenge, assertion } | { spacesRevoke }: with the
+ *                             user's passkey, or everything on Spaces' signed word
  *   POST /devices/delegate  { delegation: { agent, job, task, context?, label?, until }, challenge,
  *                             assertion } → { delegationId }: one scheduled job
  *   POST /devices/delegate-connection         { delegation: { server, feature, until }, challenge,
  *        assertion }: a standing grant on one connection for one feature ("whatsapp" | "gmail-inbox"
  *        | "app-connectors" | "automation-approve"). Both end at most 90 days ahead.
  *   POST /devices/connection-delegations      → the user's connection grants
- *   POST /devices/revoke-connection-delegation { server, feature }: removing a grant needs no proof
  *
- * Spaces calls revoke { all: true } for the user on logout and deactivation. Before a register
+ * Spaces calls revoke { spacesRevoke } for the user on logout and deactivation. Before a register
  * challenge, claw-auth binds the user's Claw id to them in Spaces (on their own session), so
  * Spaces' first-passkey vouch can name it.
  *
  * Callers: the user's browser session, for every op; a Spaces delegation token, for revoke only.
- * Nothing else names the user here: a run token (the Claw runtime, acting in a run) could
- * otherwise revoke all of the user's devices and scheduled-job delegations. The data plane is told
+ * Nothing else names the user here: a run token (the Claw runtime, acting in a run) has no
+ * say over the user's devices and scheduled-job delegations. The data plane is told
  * only the caller's own user and org; which of their devices or delegations a body id names is
  * the data plane's to check. An `agent` must be an agent of the caller's org.
  */
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
-import { CONNECTION_FEATURES, DataPlaneError, deviceCall } from "../lib/data-plane.js";
+import { DataPlaneError, deviceCall } from "../lib/data-plane.js";
 import { bindClawUserInSpaces, SpacesAgentError } from "../lib/spaces-agent-client.js";
 import { clawSessionToken } from "../lib/spaces-session.js";
 import { verifiedUser } from "../middleware/require-auth.js";
@@ -91,7 +91,7 @@ const Delegation = z.record(z.string().max(32), z.union([z.string().max(256), z.
 const Proof = { challenge: b64, assertion: Assertion };
 const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
   challenge: z.object({
-    purpose: z.enum(["register", "approve", "admin", "org-admin", "agent-grant", "llm-endpoint", "add-passkey", "remove-passkey", "passkeys-reset", "delegate", "delegate-connection"]),
+    purpose: z.enum(["register", "approve", "admin", "org-admin", "agent-grant", "llm-endpoint", "add-passkey", "remove-passkey", "passkeys-reset", "revoke", "delegate", "delegate-connection"]),
     devicePublicKey: b64.optional(),
     label: str,
     action: z.string().regex(/^[a-z-]{1,64}$/).optional(),
@@ -125,11 +125,14 @@ const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
     challenge: b64,
     assertion: Assertion,
   }),
-  revoke: z.object({ deviceId: str, delegationId: str, all: z.literal(true).optional(), passkeyId: str, challenge: b64.optional(), assertion: Assertion.optional() }),
+  revoke: z.union([
+    z.object({ spacesRevoke: z.string().min(1).max(4096) }),
+    z.object({ passkeyId: z.string().min(1).max(512), ...Proof }),
+    z.object({ target: z.string().min(1).max(256), ...Proof }),
+  ]),
   delegate: z.object({ delegation: Delegation, ...Proof }),
   "delegate-connection": z.object({ delegation: Delegation, ...Proof }),
   "connection-delegations": z.object({}),
-  "revoke-connection-delegation": z.object({ server: z.string().min(1).max(128), feature: z.enum(CONNECTION_FEATURES) }),
 };
 
 const ReasonCode = z.string().regex(/^[\w-]+$/);

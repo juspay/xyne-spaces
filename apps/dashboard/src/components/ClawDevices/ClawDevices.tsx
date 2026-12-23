@@ -23,8 +23,10 @@ export function ClawDevices({ className }: ClawDevicesProps): ReactElement {
     try {
       await revoke(target);
       toast.success(done);
-    } catch {
-      toast.error("Couldn't revoke. Try again.");
+    } catch (err) {
+      const said = err instanceof ClawDeviceSigningError;
+      if (said && err.reason === 'passkey-cancelled') return;
+      toast.error(said ? err.message : "Couldn't revoke. Try again.");
     }
   };
 

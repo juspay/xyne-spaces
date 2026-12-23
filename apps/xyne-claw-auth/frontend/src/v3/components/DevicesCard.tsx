@@ -33,16 +33,6 @@ export function DevicesCard({ userId }: { userId: string }) {
     void listAgents(userId).then(setAgents).catch(() => setAgents([]));
   }, [load, userId]);
 
-  const revoke = async (target: { deviceId: string } | { delegationId: string } | { all: true }) => {
-    try {
-      await revokeDevice(target);
-      if ("all" in target || ("deviceId" in target && target.deviceId === thisDevice)) await forgetDevice();
-      await load();
-    } catch {
-      setError("Couldn't revoke. Try again.");
-    }
-  };
-
   const [approving, setApproving] = useState(false);
   /** A change that asks for the passkey. */
   const withPasskey = async (change: () => Promise<void>, failed: string) => {
@@ -58,6 +48,11 @@ export function DevicesCard({ userId }: { userId: string }) {
       setApproving(false);
     }
   };
+  const revoke = (target: { deviceId: string } | { delegationId: string } | { all: true }) =>
+    withPasskey(async () => {
+      await revokeDevice(userId, target);
+      if ("all" in target || ("deviceId" in target && target.deviceId === thisDevice)) await forgetDevice();
+    }, "Couldn't revoke. Try again.");
   const approve = () => withPasskey(() => approveThisBrowser(userId), "Couldn't approve this browser.");
   const thisApproved = !!list && list.devices.some((d) => d.id === thisDevice);
 
@@ -77,7 +72,7 @@ export function DevicesCard({ userId }: { userId: string }) {
             </Button>
           )}
           {list && list.passkeys.length > 0 && (
-            <Button variant="secondary" size="sm" onClick={() => void revoke({ all: true })}>
+            <Button variant="secondary" size="sm" disabled={approving} onClick={() => void revoke({ all: true })}>
               Sign out everywhere
             </Button>
           )}
@@ -95,7 +90,7 @@ export function DevicesCard({ userId }: { userId: string }) {
                 </p>
                 <p className="text-[11px] text-xyne-fg-muted">Approved {date(d.createdAt)} · expires {date(d.expiresAt)}</p>
               </div>
-              <Button variant="ghost" size="sm" onClick={() => void revoke({ deviceId: d.id })}>
+              <Button variant="ghost" size="sm" disabled={approving} onClick={() => void revoke({ deviceId: d.id })}>
                 Revoke
               </Button>
             </li>
@@ -109,7 +104,7 @@ export function DevicesCard({ userId }: { userId: string }) {
                   {d.until * 1000 > Date.now() ? ` · until ${date(d.until)}` : " · ended"}
                 </p>
               </div>
-              <Button variant="ghost" size="sm" onClick={() => void revoke({ delegationId: d.id })}>
+              <Button variant="ghost" size="sm" disabled={approving} onClick={() => void revoke({ delegationId: d.id })}>
                 Revoke
               </Button>
             </li>
