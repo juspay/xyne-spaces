@@ -40,6 +40,7 @@ import {
 import { markSdlcRun, SDLC_AGENT_TOOL_PROFILE } from "./sdlc-run-tools.js";
 import { getSessionByConv } from "./session-context.js";
 import { mintSessionToken } from "./session-tokens.js";
+import { pushProfileOf } from "./git-write-permission.js";
 import { runEncryptionScopeToken, runScopeOwner } from "./encryption-scope-token.js";
 import type { BrowserRun, RunSigned } from "./transit.js";
 import { runFiles } from "./run-files.js";
@@ -1069,6 +1070,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       ...(runWorkspaceId ? { workspaceId: runWorkspaceId } : {}),
       orgId: agent.orgId,
       sessionConversationId: piSessionConversationId ?? conversationId,
+      pushProfile: pushProfileOf({ agentConfig: agent.agentConfig, runConfig: mergedAgentConfig, eventType, conversationId }),
       ttlSeconds: 6 * 60 * 60,
     });
     if (normalizedRecordingRefs.length > 0) {

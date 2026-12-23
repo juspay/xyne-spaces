@@ -10,7 +10,7 @@ const log = createLogger("require-session-token");
 declare global {
   namespace Express {
     interface Request {
-      session?: { userId: string; sessionId: string; agentSlug?: string; spacesAppId?: string; sessionConversationId?: string; callee?: true; runIssuedAt?: number };
+      session?: { userId: string; sessionId: string; agentSlug?: string; spacesAppId?: string; sessionConversationId?: string; pushProfile?: string; callee?: true; runIssuedAt?: number };
     }
   }
 }
@@ -44,6 +44,7 @@ export function requireSessionToken(req: Request, res: Response, next: NextFunct
     ...(session.aslug ? { agentSlug: session.aslug } : {}),
     ...(session.appid ? { spacesAppId: session.appid } : {}),
     ...(session.callee ? { callee: session.callee } : {}),
+    ...(session.push ? { pushProfile: session.push } : {}),
   };
   Promise.all([runEnded(session), runPrincipal(session)]).then(([ended, principal]) => {
     if (ended) {

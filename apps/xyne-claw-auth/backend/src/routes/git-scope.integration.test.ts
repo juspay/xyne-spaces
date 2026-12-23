@@ -143,6 +143,7 @@ describe.skipIf(!DB_URL)("POST /claw/api/v1/sessions/:sessionId/git-scope (real 
   async function call(opts: {
     user?: string;
     agentSlug?: string;
+    pushProfile?: string;
     sessionId?: string;
     tokenSessionId?: string;
     body?: unknown;
@@ -155,6 +156,7 @@ describe.skipIf(!DB_URL)("POST /claw/api/v1/sessions/:sessionId/git-scope (real 
       sessionId: opts.tokenSessionId ?? sessionId,
       userId: opts.user ?? userA,
       ...(opts.agentSlug ? { agentSlug: opts.agentSlug } : {}),
+      ...(opts.pushProfile ? { pushProfile: opts.pushProfile } : {}),
       ttlSeconds: 600,
     });
     const headers: Record<string, string> = { "content-type": "application/json" };
@@ -168,7 +170,7 @@ describe.skipIf(!DB_URL)("POST /claw/api/v1/sessions/:sessionId/git-scope (real 
 
   it("signs for the run's own workspace profile; the token verifies with the public key", async () => {
     const b = body();
-    const res = await call({ body: b });
+    const res = await call({ body: b, pushProfile: keyA });
     expect(res.status).toBe(200);
     expect(Object.keys(res.json)).toEqual(["token"]);
     const verified = verifyGitScope(res.json["token"], {
@@ -195,7 +197,20 @@ describe.skipIf(!DB_URL)("POST /claw/api/v1/sessions/:sessionId/git-scope (real 
     expect((await call({ body: body({ profile: "xyne-spaces", template: "euler-workspace-template" }) })).status).toBe(400);
   });
 
-  it("an agent's pin does not limit signing; the workspace still does", async () => {
+  it("a run whose token names no push profile, or another one, gets a list that only fetches", async () => {
+    for (const pushProfile of [undefined, keyB]) {
+      const b = body();
+      const res = await call({ body: b, ...(pushProfile ? { pushProfile } : {}) });
+      const verified = verifyGitScope(res.json["token"], {
+        keys: { "git-scope-1": keys.scopePublicPem },
+        expected: { claim: b.claimName, namespace: NS, template: "kata-workspace-template" },
+      });
+      if (!verified.ok) throw new Error(verified.reason);
+      expect(verified.scope.repos).toEqual([{ repo: "github.com/acme/alpha", access: "r" }]);
+    }
+  });
+
+  it("which profile a list is signed for depends on the workspace, not the agent's pin", async () => {
     expect((await call({ agentSlug: "pinned", body: body() })).status).toBe(200);
     expect((await call({ agentSlug: "pinned", body: body({ profile: "xyne-spaces", template: builtInTemplate }) })).status).toBe(200);
     // The token's user is in workspace B: workspace A's profile stays closed.
