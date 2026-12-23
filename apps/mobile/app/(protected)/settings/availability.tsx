@@ -1,4 +1,5 @@
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
+import { isAssignmentOfflineUntil } from '@xyne/shared';
 import { Fragment, useCallback, useMemo, useState, type ReactElement } from 'react';
 import {
   ActivityIndicator,
@@ -76,6 +77,7 @@ export default function AssignmentAvailabilityScreen(): ReactElement {
     userWithPresence?.presenceStatus?.assignmentUnavailableUntil,
   );
   const isPaused = Boolean(unavailableUntil && unavailableUntil > Date.now());
+  const isOffline = isAssignmentOfflineUntil(unavailableUntil);
   const hasAssignmentStates = assignmentStates.length > 0;
   const isActiveInAtLeastOneGroup = useMemo(
     () => assignmentStates.some(state => state.onCall || state.isActiveForAssignment),
@@ -180,12 +182,18 @@ export default function AssignmentAvailabilityScreen(): ReactElement {
             </View>
             <View className='min-w-0 flex-1'>
               <Text className='text-[18px] font-semibold' style={{ color: labelColor }}>
-                {isPaused ? 'Paused from ticket assignment' : 'Ticket assignment'}
+                {isOffline
+                  ? 'Offline for ticket assignment'
+                  : isPaused
+                    ? 'Paused from ticket assignment'
+                    : 'Ticket assignment'}
               </Text>
               <Text className='mt-1 text-[14px] leading-5' style={{ color: descriptionColor }}>
-                {isPaused && unavailableUntil
-                  ? `Until ${formatDateTime(unavailableUntil)}`
-                  : 'Control whether assignment groups can auto-assign tickets to you.'}
+                {isOffline
+                  ? 'Until you go online again.'
+                  : isPaused && unavailableUntil
+                    ? `Until ${formatDateTime(unavailableUntil)}`
+                    : 'Control whether assignment groups can auto-assign tickets to you.'}
               </Text>
             </View>
           </View>
