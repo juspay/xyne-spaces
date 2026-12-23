@@ -1,15 +1,20 @@
 import { useEffect, type ReactElement, type ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { TriangleAlert } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { KeyRound, TriangleAlert } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import {
   getSandboxEnvironmentRequest,
+  isPasskeyCancelled,
   isStoredProfile,
   NEW_GIT_ORG_TEXT,
+  orgTokensToRead,
   personLabel,
   pushText,
+  readSandboxRequestOrgTokens,
   replacedTokenHash,
+  sandboxAdminActionErrorText,
   sandboxOrgLabel,
   shownOrgs,
   type SandboxApprovalWarnings,
@@ -258,6 +263,8 @@ const ORG_STATE_TEXT: Record<SandboxOrgState['state'], string> = {
   taken: 'another request already added its token',
   unknown: 'could not see whether your organization has a token',
 };
+/** An org's state while the list is not read: not a failure, a step still to take. */
+const UNREAD_ORG_TEXT = 'not shown yet: confirm with your passkey above';
 /* eslint-enable @typescript-eslint/naming-convention */
 
 /** New by claw-auth's word, or by what this browser sees itself: their first token comes with the request. */
@@ -267,12 +274,15 @@ const isNewOrg = (entry: SandboxOrgState, warnings: SandboxApprovalWarnings | nu
 function GitOrgs({
   orgs,
   orgTokens,
+  unread,
   warnings,
   canPush,
 }: {
   /** null: an address of the request can't be read, so its orgs are not known. */
   orgs: SandboxOrgState[] | null;
   orgTokens: SandboxEnvironmentRequestDetail['orgTokens'];
+  /** The org's list of git tokens is not read yet (OrgTokensStep). */
+  unread: boolean;
   warnings: SandboxApprovalWarnings | null;
   /** Whether one of the repositories is read and write: its sandboxes can push to it. */
   canPush: boolean;
@@ -303,7 +313,9 @@ function GitOrgs({
                   state === 'missing' || state === 'taken' ? 'text-destructive' : 'text-foreground'
                 }
               >
-                {ORG_STATE_TEXT[state] ?? ORG_STATE_TEXT.unknown}
+                {unread && state === 'unknown'
+                  ? UNREAD_ORG_TEXT
+                  : (ORG_STATE_TEXT[state] ?? ORG_STATE_TEXT.unknown)}
               </span>
               {state === 'new-token' && (
                 <span className='block font-mono'>hash of its box: {String(orgTokens[org])}</span>
@@ -432,6 +444,7 @@ function Settings({ detail }: { detail: SandboxEnvironmentRequestDetail }): Reac
       <GitOrgs
         orgs={orgs}
         orgTokens={orgTokens}
+        unread={detail.orgTokensUnread}
         warnings={warnings}
         canPush={fields.repos.some(repo => repo.access === 'rw')}
       />
@@ -754,6 +767,7 @@ function ProfileEdit({
           detail,
         )}
         orgTokens={orgTokens}
+        unread={detail.orgTokensUnread}
         warnings={warnings}
         canPush={
           added.some(repo => repo.access === 'rw') ||
@@ -906,6 +920,11 @@ function warningsOf(detail: SandboxEnvironmentRequestDetail, isStored: boolean):
       list.push(`Unknown workspace: ${workspaceId}`);
     }
     if (warnings && compares && !warnings.isNew) list.push(NOT_COMPARED_TEXT);
+    if (orgTokensToRead(detail)) {
+      list.push(
+        'Which git orgs already have a token is not shown yet: confirm with your passkey below.',
+      );
+    }
     // null: an address can't be read, which is drawn below as a problem
     const orgs = shownOrgs(
       repos.map(repo => repo.url),
@@ -1001,6 +1020,48 @@ function WarningsBox({ warnings }: { warnings: string[] }): ReactElement {
 }
 
 /**
+ * The step that reads which of a request's git orgs already have a token: the org's list of git tokens, with the
+ * admin's passkey, from this click. The answer is the request again, with them.
+ */
+function OrgTokensStep({ userId, requestId }: { userId: string; requestId: string }): ReactElement {
+  const queryClient = useQueryClient();
+  const read = useMutation({
+    mutationFn: () => readSandboxRequestOrgTokens(userId, requestId),
+    onSuccess: detail => queryClient.setQueryData(sandboxEnvironmentRequestKey(requestId), detail),
+  });
+  return (
+    <div className='flex flex-col gap-2 rounded-lg border border-border bg-background p-3 text-xs'>
+      <span className='flex items-center gap-2 font-medium text-foreground'>
+        <KeyRound className='size-4' aria-hidden />
+        Confirm with your passkey to see which git orgs already have a token
+      </span>
+      <span className='text-muted-foreground'>
+        Approve works after that: a git org that is new for your organization is marked here first.
+      </span>
+      {read.isError && (
+        <span role='alert' className='text-destructive'>
+          {isPasskeyCancelled(read.error)
+            ? 'Passkey prompt cancelled, so the git orgs were not shown. Nothing was changed.'
+            : sandboxAdminActionErrorText(read.error, 'Could not see which git orgs have a token')}
+        </span>
+      )}
+      <div>
+        <Button
+          variant='outline'
+          size='sm'
+          disabled={read.isPending || !userId}
+          onClick={() => read.mutate()}
+          data-track-category='Claw Admin'
+          data-track-name='Sandbox request: show git org tokens'
+        >
+          {read.isPending ? 'Checking…' : 'Confirm with passkey'}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/**
  * What a reviewer reads before approving a sandbox environment request. Loaded when the row is opened. `onShown` gets
  * the request as it is drawn here, and null while it is read, when that fails and when the row closes: an approval is
  * for that and for nothing else (sandboxApproval.ts).
@@ -1059,6 +1120,7 @@ export function SandboxRequestDetail({
             request={visible(detail.data)}
             warnings={detail.data.warnings ? visible(detail.data.warnings) : null}
           />
+          {orgTokensToRead(detail.data) && <OrgTokensStep userId={userId} requestId={requestId} />}
           {detail.data.alreadyApproved && (
             <span role='status' className='text-xs text-foreground'>
               This was approved already, but the request stayed here. Approve takes it off the list;

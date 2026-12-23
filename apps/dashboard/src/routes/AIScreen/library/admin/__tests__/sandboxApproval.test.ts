@@ -1,10 +1,32 @@
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { SandboxEnvironmentRequestDetail } from '@/services/claw/sandboxEnvironmentRequestsService';
-import { sandboxApproveStep, shownDetail, type ShownSandboxRequest } from '../sandboxApproval';
+
+// the service itself, so that whether the git orgs are read first is the approval's own rule
+vi.mock('@/services/claw/sandboxEnvironmentRequestsService', async () => {
+  vi.doMock('../../../../../services/claw/clawRequest', () => ({
+    CLAW_API_BASE: '/claw',
+    ClawApiError: class extends Error {},
+    clawErrorText: () => '',
+    clawApiRequest: () => Promise.reject(new Error('TEST ONLY: no call here')),
+  }));
+  vi.doMock('../../../../../services/claw/clawDevice', () => ({}));
+  vi.doMock('../../../../../services/claw/gitOrgTokenKey', () => ({ GIT_ORG_TOKEN_KEY: null }));
+  return import('../../../../../services/claw/sandboxEnvironmentRequestsService');
+});
+
+const { sandboxApproveStep, shownDetail } = await import('../sandboxApproval');
+type ShownSandboxRequest = import('../sandboxApproval').ShownSandboxRequest;
 
 const detail = (id: string, kind = 'environment', name = 'acme-web') =>
-  ({ id, kind, name, requestedByYou: false }) as unknown as SandboxEnvironmentRequestDetail;
+  ({
+    id,
+    kind,
+    name,
+    requestedByYou: false,
+    orgs: [],
+    orgTokensUnread: false,
+  }) as unknown as SandboxEnvironmentRequestDetail;
 const request = { id: 'r1', requestedByYou: false };
 
 describe('Approve on a sandbox request', () => {
@@ -22,6 +44,27 @@ describe('Approve on a sandbox request', () => {
       const next = sandboxApproveStep(request, true, shown);
       expect(next, kind).toEqual({ step: 'approve', shown });
       expect(next.step === 'approve' && next.shown, kind).toBe(shown);
+    }
+  });
+
+  it('waits for the git orgs to be read with the passkey, unless there are none or it is approved already', () => {
+    const orgs = [{ org: 'github.com/acme', state: 'unknown' }];
+    for (const kind of ['environment', 'profile-edit']) {
+      const unread = { ...detail('r1', kind), orgs, orgTokensUnread: true };
+      expect(sandboxApproveStep(request, true, unread), kind).toEqual({ step: 'read-orgs' });
+      // not saying is not "read"
+      const unsaid = { ...unread, orgTokensUnread: undefined } as unknown as typeof unread;
+      expect(sandboxApproveStep(request, true, unsaid), kind).toEqual({ step: 'read-orgs' });
+      for (const fine of [
+        { ...unread, orgTokensUnread: false },
+        { ...unread, orgs: [] },
+        { ...unread, alreadyApproved: true },
+      ]) {
+        expect(sandboxApproveStep(request, true, fine), kind).toEqual({
+          step: 'approve',
+          shown: fine,
+        });
+      }
     }
   });
 

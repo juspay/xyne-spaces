@@ -5,6 +5,9 @@
  * (stand-in-data-plane.ts, which checks a proof for the action and the target it builds from the call's own body, once,
  * as plane/sandbox.rs does) and the request queue's table (kept in memory here). claw-auth checks no proof itself, so
  * whatever these routes refuse, the data plane refused.
+ *
+ * Every read of the org's list of git tokens takes a passkey of its own (sandbox-org-tokens-list on the org), in its own
+ * header: `call` sends a fresh one for the person and their session's org unless a test names it (NO_LIST sends none).
  */
 import { createHash, randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
@@ -120,6 +123,8 @@ const DOWNLOAD = "sandbox-env-download";
 const REJECT = "sandbox-env-reject";
 const REPLACE = "sandbox-org-token-replace";
 const COPY = "sandbox-org-token-copy";
+const LIST = "sandbox-org-tokens-list";
+const LIST_PATH = "/v1/sandbox-org-tokens/list";
 const EDIT = "sandbox-profile-edit";
 /** The orgs of testSettings()'s two repositories. */
 const ORGS = ["git.example.net/acme", "github.com/acme-org"];
@@ -176,8 +181,18 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
   type Proof = ReturnType<NonNullable<typeof plane.dp>["passkey"]>;
   /** A proof in the header the browser sends it in (base64url parts, as admin-passkey.ts reads them). */
   const header = (proof: Proof) => ({ "x-claw-admin-passkey": Buffer.from(JSON.stringify(proof)).toString("base64url") });
+  /** A proof for reading the org's list of git tokens, in the header the browser sends that one in. */
+  const listHeader = (proof: Proof) => ({ "x-claw-org-tokens-passkey": Buffer.from(JSON.stringify(proof)).toString("base64url") });
+  /** No passkey for the org's list of git tokens. */
+  const NO_LIST = { "x-claw-org-tokens-passkey": "" };
+  /** How many times the data plane was asked for the org's list of git tokens. */
+  const listReads = () => plane.calls.filter((path) => path === LIST_PATH).length;
   const call = async (method: string, path: string, user: string, headers: Record<string, string> = {}, body?: unknown) => {
-    const res = await fetch(`${base}${path}`, { method, headers: { "content-type": "application/json", "x-user-id": user, "x-org-id": "org-1", ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const org = headers["x-org-id"] ?? "org-1";
+    const list = "x-claw-org-tokens-passkey" in headers ? {} : listHeader(plane.dp!.passkey(user, LIST, org, org));
+    const sent: Record<string, string> = { "content-type": "application/json", "x-user-id": user, "x-org-id": "org-1", ...list, ...headers };
+    if (sent["x-claw-org-tokens-passkey"] === "") delete sent["x-claw-org-tokens-passkey"];
+    const res = await fetch(`${base}${path}`, { method, headers: sent, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     const text = await res.text();
     return { status: res.status, text, json: () => JSON.parse(text) as { data: Record<string, unknown>; code?: string; error?: string } };
   };
@@ -308,7 +323,7 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
     const theirs = { "x-org-id": "org-2" };
     plane.dp!.state.orgAdmins = { "org-1": ["admin"], "org-2": ["their-admin"] };
     plane.dp!.addProfile(standInEnvironment("team-web", { slug: "team-web", name: "Team web", description: "", repoUrl: "https://github.com/acme-org/web.git", defaultBranch: "main", workDir: "/workspace/web", template: "team-web-workspace-template", steps: [] }, { workspaceId: "ws_1" }));
-    const passkeys = (action: string, target: string) => ({ ...theirs, ...header(plane.dp!.passkey("their-admin", action, target)) });
+    const passkeys = (action: string, target: string) => ({ ...theirs, ...header(plane.dp!.passkey("their-admin", action, target, "org-2")) });
     const { approval } = await prepare();
     const tries = async () => {
       const state = () => JSON.stringify([queue.rows, queue.audits, [...plane.dp!.profiles], [...plane.dp!.orgTokens]]);
@@ -372,7 +387,7 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
       }
     }
     // the list and the detail need no proof, and show no file text
-    for (const res of [await call("GET", "/", "admin"), await call("GET", "/req-1", "admin")]) {
+    for (const res of [await call("GET", "/", "admin", NO_LIST), await call("GET", "/req-1", "admin", NO_LIST)]) {
       expect(res.status).toBe(200);
       expect(res.text).not.toContain(part);
     }
@@ -525,6 +540,82 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
     const withdrawn = await call("POST", "/req-1/reject", "asker", proof, {});
     expect([withdrawn.status, withdrawn.json().data["status"], plane.dp!.asks.size, queue.rows]).toEqual([200, "rejected", 0, []]);
     expect(queue.audits.map((entry) => [entry.eventType, entry.actorUserId])).toEqual([["SANDBOX_ENVIRONMENT_REJECTED", "asker"]]);
+  });
+
+  it("reads the org's git token list only with a passkey for exactly that, each time: no other passkey, org or person's", async () => {
+    const tokensOf = (user: string, headers: Record<string, string>) => call("GET", "/org-tokens", user, headers);
+    const used = plane.dp!.passkey("admin", LIST, "org-1");
+    const first = await tokensOf("admin", listHeader(used));
+    expect([first.status, (first.json().data["orgs"] as Array<{ org: string }>).map((entry) => entry.org)]).toEqual([200, ORGS]);
+    // what each is refused with: no proof never leaves claw-auth, every other one is the data plane's refusal
+    const proofs: Record<string, [Record<string, string>, string]> = {
+      none: [NO_LIST, "admin-passkey-required"],
+      "not a proof": [{ "x-claw-org-tokens-passkey": "bm90LWEtcHJvb2Y" }, "admin-passkey-required"],
+      "in the header of an action": [{ ...NO_LIST, ...header(plane.dp!.passkey("admin", LIST, "org-1")) }, "admin-passkey-required"],
+      "used before": [listHeader(used), "challenge-unknown"],
+      "for copying a token": [listHeader(plane.dp!.passkey("admin", COPY, ORGS[0]!)), "challenge-wrong-action"],
+      "for copying, on the org": [listHeader(plane.dp!.passkey("admin", COPY, "org-1")), "challenge-wrong-action"],
+      "for rejecting a request": [listHeader(plane.dp!.passkey("admin", REJECT, "org-1")), "challenge-wrong-action"],
+      "for another Claw org's list": [listHeader(plane.dp!.passkey("admin", LIST, "org-2")), "challenge-wrong-action"],
+      "made in another Claw org": [listHeader(plane.dp!.passkey("admin", LIST, "org-1", "org-2")), "challenge-not-yours"],
+      "another admin's": [listHeader(plane.dp!.passkey("other-admin", LIST, "org-1")), "challenge-not-yours"],
+    };
+    for (const [what, [headers, reason]] of Object.entries(proofs)) {
+      plane.calls.length = 0;
+      const res = await tokensOf("admin", headers);
+      expect([res.status, res.json().code ?? res.json().error], what).toEqual([403, reason]);
+      expect(listReads(), what).toBe(reason === "admin-passkey-required" ? 0 : 1);
+      for (const org of ORGS) expect(res.text, what).not.toContain(org);
+    }
+    // the right one, from somebody who is no admin of the org on the data plane's own list
+    plane.dp!.state.orgAdmins = { "org-1": ["other-admin"] };
+    const notOne = await tokensOf("admin", listHeader(plane.dp!.passkey("admin", LIST, "org-1")));
+    expect([notOne.status, notOne.json().code]).toEqual([403, "not-an-org-admin"]);
+    expect(ORGS.some((org) => notOne.text.includes(org))).toBe(false);
+  });
+
+  it("asks the passkey for the org's git token list on every route that reads it, reads it once there, and nothing changes without it", async () => {
+    const urls = fixtures.testSettings().repos.map((repo) => repo.url);
+    const state = () => JSON.stringify([queue.rows, queue.audits, [...plane.dp!.profiles], [...plane.dp!.orgTokens], [...plane.dp!.asks], [...plane.dp!.pendingTokens]]);
+    const needed = (res: Awaited<ReturnType<typeof call>>, what: string) => expect([res.status, res.json().code, listReads()], what).toEqual([403, "admin-passkey-required", 0]);
+    const once = (res: Awaited<ReturnType<typeof call>>, what: string) => expect([res.status, listReads()], `${what}: ${res.text}`).toEqual([200, 1]);
+    const before = state();
+    const { approval } = await prepare();
+    const form = fixtures.testSettings();
+    const tries: Record<string, (list: Record<string, string>) => Promise<Awaited<ReturnType<typeof call>>>> = {
+      "which orgs need a token": (list) => call("POST", "/orgs", "asker", list, { repos: urls }),
+      "a request with git orgs": async (list) => call("POST", "/", "asker", list, { fields: { ...form, name: "acme-api" }, requestId: ID, ask: await ask(ID, { ...form, name: "acme-api" }) }),
+      "a new token for an org": (list) => call("POST", "/org-tokens/replace", "asker", list, { org: ORGS[0], requestId: randomUUID(), ...token("new") }),
+      "the approval's first step": (list) => call("POST", "/req-1/approval", "admin", list, {}),
+      "the approval": (list) => call("POST", "/req-1/approve", "admin", { ...header(plane.dp!.passkey("admin", APPROVE, targetOf(approval))), ...list }, {}),
+    };
+    for (const [what, attempt] of Object.entries(tries)) {
+      plane.calls.length = 0;
+      needed(await attempt(NO_LIST), what);
+      for (const acting of ["/v1/sandbox-env/ask", "/v1/sandbox-env/org-token", "/v1/sandbox-env/approve"]) expect(plane.calls, what).not.toContain(acting);
+      expect(state(), what).toBe(before);
+    }
+    for (const [what, attempt] of Object.entries(tries)) {
+      plane.calls.length = 0;
+      once(await attempt(listHeader(plane.dp!.passkey(what === "the approval" || what === "the approval's first step" ? "admin" : "asker", LIST, "org-1"))), what);
+    }
+    expect(plane.dp!.profiles.has("org-1:acme-web")).toBe(true);
+  });
+
+  it("shows a request's git orgs as unknown until the admin confirms with the passkey for the list, and reads none for a rejection", async () => {
+    plane.calls.length = 0;
+    const unread = await call("GET", "/req-1", "admin", NO_LIST);
+    expect(unread.json().data).toMatchObject({ orgTokensUnread: true, orgs: ORGS.map((org) => ({ org, state: "unknown" })), preview: { ok: true } });
+    expect(listReads()).toBe(0);
+    const read = await call("GET", "/req-1", "admin", listHeader(plane.dp!.passkey("admin", LIST, "org-1")));
+    expect(read.json().data).toMatchObject({ orgTokensUnread: false, orgs: ORGS.map((org) => ({ org, state: "has-token" })) });
+    expect(listReads()).toBe(1);
+    // one that the data plane refuses is said so: never shown as if the list were read
+    const refused = await call("GET", "/req-1", "admin", listHeader(plane.dp!.passkey("admin", COPY, "org-1")));
+    expect([refused.status, refused.json().code]).toEqual([403, "challenge-wrong-action"]);
+    plane.calls.length = 0;
+    expect((await call("POST", "/req-1/reject", "admin", { ...NO_LIST, ...header(plane.dp!.passkey("admin", REJECT, "req-1")) }, {})).status).toBe(200);
+    expect(listReads()).toBe(0);
   });
 
   it("acts on nothing when the data plane can't be reached", async () => {
@@ -782,8 +873,10 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
       const withToken = { requestId: ID, orgTokens: [{ org, ...token("first") }] };
       expect((await send(add, withToken)).status).toBe(200);
       expect([...plane.dp!.pendingTokens.keys()]).toEqual([`org-1:team-web:${ID}:${org}`]);
-      // a rejection drops it
-      expect((await reject(ID)).status).toBe(200);
+      // a rejection drops it, without reading the org's list of git tokens
+      plane.calls.length = 0;
+      expect((await call("POST", `/${ID}/reject`, "admin", { ...NO_LIST, ...header(plane.dp!.passkey("admin", REJECT, ID)) }, {})).status).toBe(200);
+      expect(listReads()).toBe(0);
       expect([plane.dp!.pendingTokens.size, plane.dp!.orgTokens.has(`org-1:${org}`)]).toEqual([0, false]);
 
       expect((await send(add, withToken)).status).toBe(200);
@@ -856,9 +949,11 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
       expect((await reject(id, "other-admin")).status).toBe(409);
       expect((await call("POST", `/${id}/approval`, "asker", {}, {})).status).toBe(403);
       plane.calls.length = 0;
-      const finished = await call("POST", `/${id}/approval`, "other-admin", {}, {});
+      // nothing to check against the org's list of git tokens: the vault has the change
+      const finished = await call("POST", `/${id}/approval`, "other-admin", NO_LIST, {});
       expect([finished.status, finished.json().data]).toMatchObject([200, { approved: { id, kind: "profile-edit", status: "approved" } }]);
       expect(plane.calls).not.toContain("/v1/sandbox-env/profile-edit");
+      expect(listReads()).toBe(0);
       expect([queue.rows, queue.audits.map((entry) => [entry.eventType, entry.actorUserId])]).toEqual([[], [["SANDBOX_PROFILE_EDITED", "admin"]]]);
     });
 

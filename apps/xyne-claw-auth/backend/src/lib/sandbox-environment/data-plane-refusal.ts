@@ -19,7 +19,7 @@ import { HttpError } from "../http.js";
 const REFUSAL_TEXT: Readonly<Record<string, string>> = {
   "not-an-org-admin": "only an admin of your organization may do this",
   "self-approval": "the person who asked for this can't approve it; another admin of your organization must",
-  "challenge-wrong-action": "the passkey was for something else than what would be approved now; review the request again, then approve it",
+  "challenge-wrong-action": "the passkey was confirmed for something other than this; look at it again, then confirm with your passkey again",
   "profile-exists": "this name is already taken; ask again under another one",
   "template-exists": "another environment already uses the template this name gives; ask again under another name",
   "request-approved-otherwise": "this request was already approved with other settings or files",

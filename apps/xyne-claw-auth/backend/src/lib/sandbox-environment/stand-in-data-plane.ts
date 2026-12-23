@@ -9,10 +9,10 @@
  *                       keeps every profile row (the vault's sandbox_repo_configs) in its own store, a generated
  *                       environment's settings and files with it. Every call names its `actor`, who must own the
  *                       scope token, and a body takes the fields it knows and no other. An approval, a rejection, a
- *                       download, and turning a profile on or off or resetting one need the admin's passkey for the
- *                       action and the target built from the call's own body (each challenge once), and that admin in
- *                       the org's `state.orgAdmins`; asking, typing a token and listing the org's tokens need the
- *                       actor there. Every row and token is one Claw org's, the actor's: another org's is as if
+ *                       download, listing the org's tokens, and turning a profile on or off or resetting one need the
+ *                       admin's passkey for the action and the target built from the call's own body (each challenge
+ *                       once, and only in the org it was made in), and that admin in the org's `state.orgAdmins`;
+ *                       asking and typing a token need the actor there. Every row and token is one Claw org's, the actor's: another org's is as if
  *                       it weren't there, but a name is taken once for all of them and the list is every org's, each
  *                       row with its org. An approval by the person who asked is refused, the same one again answers
  *                       with the row it made, and a taken name is refused. A git org token's box is kept for its
@@ -121,7 +121,7 @@ const BODY_FIELDS: Readonly<Record<string, readonly string[]>> = {
   "/v1/sandbox-env/reject": ["actor", "passkey", "environment", "requestId"],
   "/v1/sandbox-org-tokens/replace": ["actor", "passkey", "requestId", "org"],
   "/v1/sandbox-org-tokens/copy": ["actor", "passkey", "org"],
-  "/v1/sandbox-org-tokens/list": ["actor"],
+  "/v1/sandbox-org-tokens/list": ["actor", "passkey"],
   "/v1/sandbox-profiles/files": ["actor", "passkey", "requestId"],
   "/v1/sandbox-profiles/list": ["actor", "workspaceId"],
   "/v1/sandbox-profiles/enabled": ["actor", "passkey", "key", "enabled"],
@@ -130,8 +130,8 @@ const BODY_FIELDS: Readonly<Record<string, readonly string[]>> = {
 
 /**
  * The data plane's sandbox calls, for a test's fetch stand-in, with its own store. `passkey` makes an admin's proof
- * for one action and target; each proof works once, and only for the action and target the data plane builds from the
- * call's body.
+ * for one action and target, in their Claw org (TEST_CLAW_ORG unless named); each proof works once, only in that org,
+ * and only for the action and target the data plane builds from the call's body.
  */
 export function standInDataPlane() {
   /** Every profile row by "<claw org>:<key>", as the vault's sandbox_repo_configs keeps it (a generated environment's with `environment`). */
@@ -142,7 +142,8 @@ export function standInDataPlane() {
   const pendingTokens = new Map<string, { box: string; by: string }>();
   /** What each request's person signed: "<claw org>:<environment>:<request>" → the hash of it and who. */
   const asks = new Map<string, { hash: string; by: string }>();
-  const challenges = new Map<string, { admin: string; action: string; target: string }>();
+  /** Each challenge given, with the org it was made in (devices.rs keeps the org and the person with it). */
+  const challenges = new Map<string, { org: string; admin: string; action: string; target: string }>();
   const state = {
     unreachable: false,
     loseAnswer: false,
@@ -157,16 +158,17 @@ export function standInDataPlane() {
   const addProfile = (row: StandInProfile): void => void profiles.set(at(row.clawOrg, row.key), row);
   const profileOf = (org: string, key: string): StandInProfile | undefined => profiles.get(at(org, key));
 
-  function passkey(admin: string, action: string, target: string): AdminPasskeyProof {
+  function passkey(admin: string, action: string, target: string, org: string = TEST_CLAW_ORG): AdminPasskeyProof {
     const testOnly = (what: string) => Buffer.from(`TEST ONLY ${what}`).toString("base64url");
     const challenge = testOnly(randomBytes(8).toString("hex"));
-    challenges.set(challenge, { admin, action, target });
+    challenges.set(challenge, { org, admin, action, target });
     return { challenge, assertion: { id: testOnly("passkey"), clientDataJSON: testOnly("client data"), authenticatorData: testOnly("authenticator data"), signature: testOnly("signature") } };
   }
 
   /**
    * The passkey's check, for the action and the target built from the call's own body (the challenge is used up whether
-   * it matches or not), then the org's list of admins.
+   * it matches or not): the person and the org it was made for, as devices.rs take_challenge, then the action and
+   * target; then the org's list of admins.
    */
   function passkeyRefusal(body: Record<string, unknown>, action: string, target: string): Reply | null {
     const challenge = (body["passkey"] as Partial<AdminPasskeyProof> | undefined)?.challenge;
@@ -174,7 +176,7 @@ export function standInDataPlane() {
     if (!issued) return refuse(403, "challenge-unknown");
     challenges.delete(challenge!);
     const { org, user: admin } = actorOf(body);
-    if (issued.admin !== admin) return refuse(403, "challenge-not-yours");
+    if (issued.admin !== admin || issued.org !== org) return refuse(403, "challenge-not-yours");
     if (issued.action !== action || issued.target !== target) return refuse(403, "challenge-wrong-action");
     // the org's own list, after the passkey
     return state.orgAdmins[org]?.includes(admin) ? null : refuse(403, "not-an-org-admin");
@@ -289,7 +291,7 @@ export function standInDataPlane() {
 
   const pendingPrefix = (body: Record<string, unknown>): string => `${actorOf(body).org}:${(body["environment"] as string | undefined) ?? "-"}:${body["requestId"] as string}:`;
 
-  /** Who asks, types a token, drops a request's or lists the org's tokens is an admin of the org they say. */
+  /** Who asks, types a token, drops a request's or lists the org's tokens is an admin of the org they say: checked first, before any passkey. */
   const adminRefusal = ({ org, user }: Actor): Reply | null => (state.orgAdmins[org]?.includes(user) ? null : refuse(403, "not-an-org-admin"));
 
   /** sandbox-env/ask: what the actor's device signed, kept for this request. */
@@ -341,9 +343,13 @@ export function standInDataPlane() {
     return { status: 200, body: { org, file: `${clawOrg}.${org.replace("/", ".")}.kms`, content: JSON.stringify({ v: 2, box: token.box, sig: "TEST-ONLY.vault.signature" }), version: token.version } };
   }
 
-  /** sandbox-org-tokens/list: the actor's org's, for an admin of it only; names, versions and people only. */
+  /**
+   * sandbox-org-tokens/list: the actor's org's, for an admin of it only (the org's list first, as admins.rs require), with
+   * their passkey for sandbox-org-tokens-list on that org; names, versions and people only.
+   */
   function listTokensCall(body: Record<string, unknown>): Reply {
-    const refused = adminRefusal(actorOf(body));
+    if (body["passkey"] === undefined) return refuse(400, "missing field `passkey`");
+    const refused = adminRefusal(actorOf(body)) ?? passkeyRefusal(body, "sandbox-org-tokens-list", actorOf(body).org);
     if (refused) return refused;
     const own = at(actorOf(body).org, "");
     const orgs = [...orgTokens].filter(([place]) => place.startsWith(own)).map(([place, { version, requestedBy, approvedBy, approvedAt }]) => ({ org: place.slice(own.length), version, requestedBy, approvedBy, approvedAt: Math.floor(new Date(approvedAt).getTime() / 1000) }));

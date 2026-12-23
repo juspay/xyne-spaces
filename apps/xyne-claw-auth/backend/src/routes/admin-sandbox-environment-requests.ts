@@ -31,6 +31,12 @@
  * does the work, and the data plane checks it there: for approving, sandbox-env-approve on `<id>:<sha256 of the
  * approval>`; for rejecting, sandbox-env-reject on `<id>`; for downloading, sandbox-env-download on `<id>`.
  *
+ * So does every read of the org's list of git tokens (which git orgs have one, names only): sandbox-org-tokens-list on
+ * the session's Claw org, in its own header (x-claw-org-tokens-passkey), each time, and used once. Every route that needs
+ * the list reads it once at most, and only for a git org to look up: GET /org-tokens, POST /orgs with a repository of a git
+ * org, a request or change sent with one (POST /, POST /profiles/:key/edits), POST /org-tokens/replace, and an
+ * approval's two steps. GET /:id reads it only when the header came; without it, each git org is "unknown".
+ *
  * Git org tokens. The git gateway fetches with one token per Claw org and GitHub owner or Bitbucket project. A request
  * with a repository of a git org the Claw org has none for must bring one, also when another Claw org has one; POST /orgs says which, and gives the id of the request it is for.
  * The browser encrypts it for the gateway, with a key that comes with the dashboard and never from here, so claw-auth
@@ -45,7 +51,7 @@
  */
 import { Router, type Request, type Response } from "express";
 import { HttpError, asyncHandler, badRequest, ok } from "../lib/http.js";
-import { adminPasskeyActor } from "../lib/admin-passkey.js";
+import { adminPasskeyActor, orgTokensPasskeyOf } from "../lib/admin-passkey.js";
 import { copySandboxOrgToken, type SandboxActor } from "../lib/data-plane.js";
 import { requireRequester, requireSessionOrg } from "../middleware/agent-acl.js";
 import { writeAuditLog } from "../lib/audit.js";
@@ -86,9 +92,10 @@ const actorOf = (req: Request): SandboxActor => ({ org: requireSessionOrg(req), 
 
 /**
  * The requests, profiles and git tokens of the session's own org: what every route here works on, and nothing else. The
- * data plane's list of the org's git tokens is read for the signed-in admin, who must be on its list of the org's admins.
+ * data plane's list of the org's git tokens is read for the signed-in admin, who must be on its list of the org's admins,
+ * with their passkey for reading it, which the request carries in its own header; without that it is never read.
  */
-const storeOf = (req: Request) => requestStoreOf(actorOf(req));
+const storeOf = (req: Request) => requestStoreOf(actorOf(req), orgTokensPasskeyOf(req));
 
 /** The same admin with their passkey approval; the proof is the session's, so its org is the store's. */
 async function approverOf(req: Request): ReturnType<typeof adminPasskeyActor> {
@@ -113,8 +120,9 @@ adminSandboxEnvironmentRequestsRouter.get(
 );
 
 // ── POST /orgs — { repos, forEdit? } → the git orgs of these addresses and which have a token; an id for a request ──
-// Nothing is written. The form asks it as addresses are typed, and once more right before it sends the request. For a
-// new environment it also says which addresses its builder leaves off the disk (GitHub is asked, with no login).
+// Nothing is written. The form asks it when its person checks the repositories (with the passkey for the org's list of
+// git tokens, when there is a git org), and for an empty list only for the id and the Claw org (no passkey). For a new
+// environment it also says which addresses its builder leaves off the disk (GitHub is asked, with no login).
 adminSandboxEnvironmentRequestsRouter.post(
   "/orgs",
   guard({ who: ["user"], check: admin }),
@@ -129,7 +137,7 @@ adminSandboxEnvironmentRequestsRouter.post(
   }),
 );
 
-// ── GET /org-tokens — which git orgs have a token: version, who asked and who approved. Never a token ──
+// ── GET /org-tokens — which git orgs have a token: version, who asked and who approved. Never a token. With the passkey for the list ──
 adminSandboxEnvironmentRequestsRouter.get(
   "/org-tokens",
   guard({ who: ["user"], check: admin }),
@@ -266,7 +274,7 @@ adminSandboxEnvironmentRequestsRouter.post(
   guard({ who: ["user"], check: admin }),
   asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
     const reviewerId = requireRequester(req);
-    const prepared = await prepareApproval(storeOf(req), await loadSandboxEnvironmentPlatform(), reviewerId, req.params.id, async () => actorOf(req));
+    const prepared = await prepareApproval(storeOf(req), await loadSandboxEnvironmentPlatform(), reviewerId, req.params.id);
     res.setHeader("Cache-Control", "no-store");
     ok(res, prepared);
   }),
@@ -274,7 +282,8 @@ adminSandboxEnvironmentRequestsRouter.post(
 
 // ── POST /:id/approve — nothing of the body is read ──
 // Never by the admin who asked for it (403, nothing changes). A request that only replaces an org's token has no first
-// step: its passkey is for sandbox-org-token-replace, on this request, org and the hash of the token's box.
+// step: its passkey is for sandbox-org-token-replace, on this request, org and the hash of the token's box. An approval
+// with a git org also carries the passkey for the org's list of git tokens, as the first step does.
 adminSandboxEnvironmentRequestsRouter.post(
   "/:id/approve",
   guard({ who: ["user"], check: admin }),

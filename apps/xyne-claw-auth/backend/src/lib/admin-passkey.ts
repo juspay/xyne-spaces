@@ -8,12 +8,17 @@
  * header: base64url JSON { challenge, assertion }. The data plane checks it (devices.rs
  * admin-confirm) and uses the challenge once; claw-auth only relays it.
  *
+ * Reading the org's list of git tokens (sandbox-org-tokens-list on the Claw org) takes a passkey of its own, each time,
+ * in the `x-claw-org-tokens-passkey` header: an approval reads the list too, so it carries both.
+ *
  *   requireAdminPasskey -> claw-auth asks the data plane to confirm the passkey before it acts itself
  *   adminPasskeyActor   -> the proof read and handed on whole, for a data plane call that checks it itself
  *                          (every sandbox environment action): claw-auth can't skip that check
+ *   orgTokensPasskeyOf  -> the list's proof, read and handed on whole the same way; null when the request has none
  */
 import type { Request } from "express";
 import { z } from "zod";
+import { SANDBOX_ORG_TOKENS_PASSKEY_HEADER } from "xyne-claw-shared/sandbox-env/passkey-actions";
 import { DataPlaneError, connectionActor, deviceCall, type AdminPasskeyProof, type SandboxActor } from "./data-plane.js";
 import { HttpError } from "./http.js";
 import { verifiedUser } from "../middleware/require-auth.js";
@@ -26,22 +31,38 @@ const Proof = z.object({
   assertion: z.object({ id: b64, clientDataJSON: b64, authenticatorData: b64, signature: b64 }),
 });
 
+/** The proof in `header`, from a browser session only (403 for anything else); undefined when it is none. */
+function proofIn(req: Request, header: string): { user: { orgId: string | undefined; userId: string }; proof: AdminPasskeyProof | undefined } {
+  const user = verifiedUser(req);
+  if (!user || user.via !== "session") throw new HttpError(403, "browser-session-required");
+  const raw = req.headers[header];
+  try {
+    return { user: { orgId: user.orgId, userId: user.userId }, proof: typeof raw === "string" ? Proof.parse(JSON.parse(Buffer.from(raw, "base64url").toString("utf8"))) : undefined };
+  } catch {
+    return { user: { orgId: user.orgId, userId: user.userId }, proof: undefined };
+  }
+}
+
 /**
  * The admin's passkey approval the request carries, read but not checked: for a data plane call that checks it
  * itself, in the same call that acts. Throws 403 when the caller is not a browser session or sent none.
  */
 export function adminPasskeyProof(req: Request): { user: { orgId: string | undefined; userId: string }; proof: AdminPasskeyProof } {
-  const user = verifiedUser(req);
-  if (!user || user.via !== "session") throw new HttpError(403, "browser-session-required");
-  const raw = req.headers[ADMIN_PASSKEY_HEADER];
-  let proof: z.output<typeof Proof> | undefined;
-  try {
-    proof = typeof raw === "string" ? Proof.parse(JSON.parse(Buffer.from(raw, "base64url").toString("utf8"))) : undefined;
-  } catch {
-    proof = undefined;
-  }
+  const { user, proof } = proofIn(req, ADMIN_PASSKEY_HEADER);
   if (!proof) throw new HttpError(403, "admin-passkey-required");
-  return { user: { orgId: user.orgId, userId: user.userId }, proof };
+  return { user, proof };
+}
+
+/**
+ * The admin's passkey for reading the org's list of git tokens, read but not checked (the data plane checks it, in the
+ * call that reads the list, for sandbox-org-tokens-list on the actor's Claw org): null when the request carries none,
+ * and then nothing reads the list for it. Throws 403 for one sent by anything but a browser session, or that is no proof.
+ */
+export function orgTokensPasskeyOf(req: Request): AdminPasskeyProof | null {
+  if (req.headers[SANDBOX_ORG_TOKENS_PASSKEY_HEADER] === undefined) return null;
+  const { proof } = proofIn(req, SANDBOX_ORG_TOKENS_PASSKEY_HEADER);
+  if (!proof) throw new HttpError(403, "admin-passkey-required");
+  return proof;
 }
 
 /**

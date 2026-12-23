@@ -14,6 +14,16 @@ describe("a refusal of the data plane, in words", () => {
     expect(refusalCode(new DataPlaneError(403, "x", `${"a".repeat(65)}`))).toBe("refused");
   });
 
+  it("says a passkey for something else in words that fit any action: an approval, a rejection, or reading the org's git tokens", () => {
+    for (const what of ["approval", "rejection", "git org tokens"]) {
+      expect(dataPlaneRefusal(what, new DataPlaneError(403, "data plane", "challenge-wrong-action"))).toMatchObject({
+        status: 403,
+        code: "challenge-wrong-action",
+        message: `${what}: the passkey was confirmed for something other than this; look at it again, then confirm with your passkey again (challenge-wrong-action); nothing changed`,
+      });
+    }
+  });
+
   it("takes any 5xx for a failure, whatever code it names", async () => {
     for (const [status, reason] of [[503, "overloaded"], [503, undefined], [500, "not-found"], [502, "not-an-org-admin"]] as const) {
       expect(said(status, reason), `${status} ${reason}`).toBeNull();

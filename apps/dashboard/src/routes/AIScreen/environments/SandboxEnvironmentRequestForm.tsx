@@ -17,6 +17,7 @@ import Textarea from '@/components/ui/Textarea';
 import { useClawUserId } from '@/hooks/useIsAgentAdmin';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import {
+  CHECK_REPOSITORIES_TEXT,
   getSandboxEnvironmentOptions,
   NEW_SANDBOX_REPO,
   PUSH_BRANCHES_HINT,
@@ -35,7 +36,12 @@ import {
   sandboxEnvironmentOptionsKey,
   sandboxEnvironmentRequestsPrefix,
 } from '../library/admin/hooks/adminQueryKeys';
-import { orgTokenFieldId, OrgTokenFields, useSandboxOrgs } from './SandboxOrgTokens';
+import {
+  CHECK_REPOSITORIES_ID,
+  orgTokenFieldId,
+  OrgTokenFields,
+  useSandboxOrgs,
+} from './SandboxOrgTokens';
 import { adminSandboxTabUrl } from './sandboxPaths';
 import { useSandboxWorkspaces, type SandboxWorkspace } from './useSandboxWorkspaces';
 
@@ -593,7 +599,8 @@ function RequestForm({
   const patch = (next: Partial<FormState>): void => setState(current => ({ ...current, ...next }));
 
   const submit = useMutation({
-    mutationFn: () => submitSandboxEnvironmentRequest(userId, toFields(state), tokens),
+    mutationFn: () =>
+      submitSandboxEnvironmentRequest(userId, toFields(state), tokens, gitOrgs.checked),
     onSuccess: request => {
       void queryClient.invalidateQueries({ queryKey: sandboxEnvironmentRequestsPrefix() });
       toast.success(`"${request.name}" was sent for review`);
@@ -618,6 +625,11 @@ function RequestForm({
     if (problem) {
       setProblems([problem.message]);
       document.getElementById(problem.field)?.focus();
+      return;
+    }
+    if (gitOrgs.needsCheck) {
+      setProblems([CHECK_REPOSITORIES_TEXT]);
+      document.getElementById(CHECK_REPOSITORIES_ID)?.focus();
       return;
     }
     for (const [index, repo] of state.repos.entries()) {
@@ -836,9 +848,7 @@ function RequestForm({
               onClick={() => patch({ repos: [...state.repos, NEW_SANDBOX_REPO] })}
             />
             <OrgTokenFields
-              orgs={gitOrgs.orgs}
-              error={gitOrgs.error}
-              retry={gitOrgs.retry}
+              gitOrgs={gitOrgs}
               tokens={tokens}
               onChange={(org, value) => setTokens(current => ({ ...current, [org]: value }))}
             />
