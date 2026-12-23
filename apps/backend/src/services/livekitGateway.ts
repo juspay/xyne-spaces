@@ -131,19 +131,6 @@ const READS: Record<string, { answer: GatewayAnswerName; build: (facts: Facts, b
     answer: 'livekitDispatches',
     build: (facts, body) => ({ agentDispatches: items(body.agentDispatches, 'agentDispatches', (at, raw) => dispatchOf(facts, `${at}.`, raw)) }),
   },
-  'Egress/StartRoomCompositeEgress': {
-    answer: 'livekitEgress',
-    build: (facts, body) => ({ egressId: answerFact(facts, 'egressId', 'externalId'), status: enumValue(facts, 'status', body.status) }),
-  },
-  'Egress/ListEgress': {
-    answer: 'livekitEgressList',
-    build: (facts, body) => ({
-      items: items(body.items, 'items', (at, raw) => ({
-        egressId: answerFact(facts, `${at}.egressId`, 'externalId'),
-        status: enumValue(facts, `${at}.status`, raw.status),
-      })),
-    }),
-  },
 };
 
 /** Without the undefined values (a field whose fact was not shaped), so the SDK's fromJson takes it. */
@@ -198,7 +185,7 @@ export async function mergeRoomMetadataSealed(roomName: string, workspaceId: str
 }
 
 /**
- * A livekit-server-sdk client (RoomServiceClient, AgentDispatchClient, EgressClient) for our LiveKit,
+ * A livekit-server-sdk client (RoomServiceClient, AgentDispatchClient) for our LiveKit,
  * with its calls sent through the egress gateway.
  */
 export function createLiveKitClient<T extends object>(Client: new (host: string, apiKey: string, secret: string) => T): T {

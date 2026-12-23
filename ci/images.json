@@ -103,12 +103,5 @@
     "dockerfile": "livekit-server/Dockerfile",
     "context": "livekit-server",
     "charts": []
-  },
-  {
-    "name": "livekit-egress",
-    "image": "xyne-spaces-livekit-egress",
-    "dockerfile": "livekit-egress/Dockerfile",
-    "context": "livekit-egress",
-    "charts": []
   }
 ]

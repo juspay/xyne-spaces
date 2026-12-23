@@ -137,7 +137,8 @@ checks, applies Prisma migrations, and seeds baseline data. Expect a few minutes
 on the first run while images download.
 
 Scripted runs skip the prompt: `XYNE_FEATURES=1,4,7 pnpm run services` starts
-Chat & Tickets, Calls, and Search directly (the numbers match the picker's order).
+Chat & Tickets, Calls, and Search directly (1 Chat & Tickets, 2 Xyne-Claw, 3 Canvas, 4 Calls,
+5 Transcription, 7 Search, 8 Observability, 9 Feature Flags).
 
 See [Services](services.md) for what each container does and which port it uses.
 

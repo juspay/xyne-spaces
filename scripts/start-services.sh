@@ -15,7 +15,6 @@
 #   Canvas                       → ysweet
 #   Calls                        → livekit
 #   Transcription                → transcription-agent
-#   Call Recording               → livekit-egress (pulls in livekit)
 #   Search                       → vespa (its own compose file)
 #   Observability                → otel-collector, victoriametrics, grafana
 #   Feature Flags                → superposition
@@ -196,11 +195,12 @@ FEATURE_LABELS=(
     "Canvas            (y-sweet collaborative editing)"
     "Calls             (livekit)"
     "Transcription     (transcription-agent)"
-    "Call Recording    (livekit-egress)"
     "Search            (vespa full-text search)"
     "Observability     (otel-collector, victoriametrics, grafana)"
     "Feature Flags     (superposition)"
 )
+# The number XYNE_FEATURES uses for each label (6 was call recording; the others keep theirs).
+FEATURE_NUMBERS=(1 2 3 4 5 7 8 9)
 NUM_FEATURES=${#FEATURE_LABELS[@]}
 
 if [ -n "${XYNE_FEATURES:-}" ]; then
@@ -213,7 +213,7 @@ elif [ ! -t 0 ]; then
 else
 
 CURSOR=1                          # start on Xyne-Claw (first toggleable item)
-declare -a CHECKED=(1 0 0 0 0 0 0 0 0)  # index 0 = Chat & Tickets, always on
+declare -a CHECKED=(1 0 0 0 0 0 0 0)  # index 0 = Chat & Tickets, always on
 
 render_menu() {
     echo ""
@@ -281,7 +281,7 @@ tput cnorm 2>/dev/null || true     # restore cursor
 SELECTED_FEATURES="1"
 for i in $(seq 1 $((NUM_FEATURES - 1))); do
     if [ "${CHECKED[$i]}" = "1" ]; then
-        SELECTED_FEATURES="${SELECTED_FEATURES},$((i + 1))"
+        SELECTED_FEATURES="${SELECTED_FEATURES},${FEATURE_NUMBERS[$i]}"
     fi
 done
 
@@ -316,12 +316,6 @@ if echo "$SELECTED_FEATURES" | grep -qw "5"; then
     # creates it automatically when transcription-agent starts.
     SERVICES="$SERVICES transcription-agent"
 fi
-if echo "$SELECTED_FEATURES" | grep -qw "6"; then
-    ENABLE_EGRESS=1
-    # Egress records what LiveKit is serving, so it is useless without it.
-    echo "$SERVICES" | grep -qw livekit || SERVICES="$SERVICES livekit"
-    SERVICES="$SERVICES livekit-egress"
-fi
 if echo "$SELECTED_FEATURES" | grep -qw "7"; then
     START_VESPA=1
 fi
@@ -343,7 +337,6 @@ for f in $(echo "$SELECTED_FEATURES" | tr ',' ' '); do
         3) SELECTED_NAMES="${SELECTED_NAMES}Canvas " ;;
         4) SELECTED_NAMES="${SELECTED_NAMES}Calls " ;;
         5) SELECTED_NAMES="${SELECTED_NAMES}Transcription " ;;
-        6) SELECTED_NAMES="${SELECTED_NAMES}Call-Recording " ;;
         7) SELECTED_NAMES="${SELECTED_NAMES}Search " ;;
         8) SELECTED_NAMES="${SELECTED_NAMES}Observability " ;;
         9) SELECTED_NAMES="${SELECTED_NAMES}Feature-Flags " ;;
@@ -359,7 +352,6 @@ export ENABLE_OBSERVABILITY
 export ENABLE_CALLS
 export ENABLE_FEATURE_FLAGS
 export ENABLE_TRANSCRIPTION
-export ENABLE_EGRESS
 export COMPOSE_PROFILES
 
 # =============================================================================
@@ -948,9 +940,6 @@ if [ "$ENABLE_CALLS" = "1" ]; then
 fi
 if [ "$ENABLE_TRANSCRIPTION" = "1" ]; then
     echo -e "  Transcription:       ${GREEN}localhost:8001${NC}"
-fi
-if [ "$ENABLE_EGRESS" = "1" ]; then
-    echo -e "  Call Recording:      ${GREEN}livekit-egress${NC}"
 fi
 if [ "${START_VESPA:-0}" = "1" ]; then
     echo -e "  Vespa feed:          ${GREEN}localhost:8083${NC}"

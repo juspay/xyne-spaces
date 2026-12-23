@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { AgentDispatchClient, EgressClient, RoomServiceClient, TwirpError } from 'livekit-server-sdk';
+import { AgentDispatchClient, RoomServiceClient, TwirpError } from 'livekit-server-sdk';
 
 const LIVEKIT = 'wss://livekit.example.com';
 const mockConfig = {
@@ -59,7 +59,7 @@ describe('createLiveKitClient', () => {
     expect(operation(0)).toEqual({ type: 'api', service: 'RoomService', method: 'ListRooms', timeoutSecs: expect.any(Number) });
   });
 
-  it('reads participants, dispatches and recordings as ids, enum names, numbers and booleans', async () => {
+  it('reads participants and dispatches as ids, enum names, numbers and booleans', async () => {
     livekitAnswers(200, { participants: [{ identity: 'ENC:i', name: 'ENC:n', kind: 'ENC:k', tracks: [{ sid: 'ENC:s', source: 'ENC:src', muted: false }] }] });
     mockGatewayAnswerFacts.mockResolvedValue({
       'participants[0].identity': { externalId: 'user-1' },
@@ -74,11 +74,7 @@ describe('createLiveKitClient', () => {
     mockGatewayAnswerFacts.mockResolvedValue({ id: { externalId: 'AD_1' } });
     expect((await createLiveKitClient(AgentDispatchClient).createDispatch('room-1', 'agent')).id).toBe('AD_1');
 
-    livekitAnswers(200, { items: [] });
-    mockGatewayAnswerFacts.mockResolvedValue({});
-    await createLiveKitClient(EgressClient).listEgress({ egressId: 'EG_1' });
-
-    expect(mockGatewayAnswerFacts.mock.calls.map(([name]) => name)).toEqual(['livekitParticipants', 'livekitDispatch', 'livekitEgressList']);
+    expect(mockGatewayAnswerFacts.mock.calls.map(([name]) => name)).toEqual(['livekitParticipants', 'livekitDispatch']);
   });
 
   it("reads a dispatch's worker and participant from LiveKit's proto field names", async () => {

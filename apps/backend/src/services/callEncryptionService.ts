@@ -125,24 +125,15 @@ class CallEncryptionService {
    *
    * A HEADLESS recording is encrypted only when its client says it joins encrypted
    * (`clientSupportsEncryption`: the dashboard and mobile recorders, not older builds that
-   * would publish plaintext into it) and recording would not stop working for it: the call can be
-   * recorded encrypted, or recording is off (CALL_RECORDING_ENABLED) so nothing records it. Its other participants hold the key already: the agent
-   * (sealed to its job) and egress (the recording template, see canRecordEncryptedCalls).
+   * would publish plaintext into it) and its key comes from the encryption service. Its other
+   * participant, the agent, holds the key already (sealed to its job).
    */
   stateForNewCall(params: { callType: CallType; clientSupportsEncryption?: boolean }): CallEncryptionState | undefined {
     if (params.callType !== CallType.HEADLESS) return { enabled: true };
-    const encryptable = config.callRecording.enabled
-      ? this.canRecordEncryptedCalls()
-      : config.livekit.e2eeKeySource === 'encryption-service';
+    const encryptable = config.livekit.e2eeKeySource === 'encryption-service';
     return params.clientSupportsEncryption === true && encryptable ? { enabled: true } : undefined;
   }
 
-  /**
-   * Whether egress can record the end-to-end encrypted calls created now. The recording
-   * template gets a call's key only from the encryption service, through the Xyne egress (its
-   * pinned `recording` client, deployed with CALL_RECORDING_SEGMENT_ENCRYPTION): the backend
-   * never hands one out. So calls must be keyed by the service and the template configured.
-   */
   /**
    * The Meet bot's call (its carrier) is always end-to-end encrypted: the bot publishes the
    * meeting's audio with the call key, so LiveKit forwards ciphertext it can't read. Only the bot
@@ -153,34 +144,6 @@ class CallEncryptionService {
    */
   stateForMeetBotCall(): CallEncryptionState {
     return { enabled: true, keyVersion: this.currentKeyVersion() };
-  }
-
-  canRecordEncryptedCalls(): boolean {
-    return (
-      this.hasEncryptedRecorder() &&
-      config.livekit.e2eeKeySource === 'encryption-service' &&
-      config.callRecording.segmentEncryption
-    );
-  }
-
-  /** Same, for one call: a call keeps the key source it was activated with. */
-  canRecordCall(call: Pick<DbCall, 'externalId' | 'metadata' | 'status'>): boolean {
-    if (!this.isCallEncrypted(call)) return true;
-    return (
-      this.hasEncryptedRecorder() &&
-      this.isServiceKeyed(call) &&
-      config.callRecording.segmentEncryption
-    );
-  }
-
-  private hasEncryptedRecorder(): boolean {
-    return Boolean(config.callRecording.templateUrl);
-  }
-
-  /** An encrypted call keyed by the encryption service (the backend never holds its key). */
-  isServiceKeyed(call: Pick<DbCall, 'metadata'>): boolean {
-    const state = encryptionStateOf(call);
-    return state?.enabled === true && state.keyVersion === SERVICE_KEY_VERSION;
   }
 
   /**
@@ -290,35 +253,6 @@ class CallEncryptionService {
     if (!isNotYetActivated(call)) return LEGACY_KEY_VERSION;
     const current = this.currentKeyVersion();
     return (await pinKeyVersion(call.id, current)) ?? current;
-  }
-
-  /**
-   * The key of a call keyed by the encryption service, for the Xyne egress recording it:
-   * the service re-encrypts the call key to egress's pinned `recording` client key (version
-   * `clientVersion`, PROXY_RECORDING_CLIENT_KEYS), the same way the transcription agent gets
-   * its key, and the backend only relays the result. Egress opens it and hands it to the
-   * recording template. Null for any other call (unencrypted, or a key the backend derives).
-   */
-  async recordingClientCallKey(
-    call: Pick<DbCall, 'externalId' | 'metadata' | 'workspaceId'>,
-    clientVersion: number,
-  ): Promise<string | null> {
-    if (!this.isServiceKeyed(call)) return null;
-    const roomName = call.externalId;
-    try {
-      const provider = getEncryptionProvider();
-      const { wrappedKey } = await provider.generateKey({ keyType: 'CALL', workspaceId: call.workspaceId, keyValue: roomName });
-      const { body } = await provider.transformResponse(
-        { encryptedKey: wrappedKey },
-        { proxyClient: { role: 'recording', version: clientVersion } },
-        call.workspaceId,
-      );
-      if (!body.encryptedKey.startsWith(TRANSIT_CIPHERTEXT_PREFIX)) throw new Error('Call key was not re-encrypted to the recording client');
-      return body.encryptedKey;
-    } catch (error) {
-      logger.error(`[${roomName}] e2ee_key_unavailable | recipient=recording, client_version=${clientVersion}`, error);
-      throw error;
-    }
   }
 
   /** Same, for a call whose row is being written in the same request (not activated yet). */

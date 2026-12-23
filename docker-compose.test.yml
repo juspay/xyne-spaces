@@ -242,33 +242,6 @@ services:
         source: ./docker/livekit.yaml
         target: /etc/livekit.yaml
         type: bind
-  livekit-egress:
-    container_name: ${COMPOSE_PROJECT_NAME:-xyne}-livekit-egress
-    depends_on:
-      fake-gcs:
-        condition: service_healthy
-        required: true
-      livekit:
-        condition: service_healthy
-        required: true
-      redis:
-        condition: service_healthy
-        required: true
-    environment:
-      - EGRESS_CONFIG_FILE=/etc/egress.yaml
-      - STORAGE_EMULATOR_HOST=http://fake-gcs:4443
-    image: mirror.gcr.io/livekit/egress:latest
-    networks:
-      default: null
-    profiles:
-      - disabled
-    restart: unless-stopped
-    volumes:
-      - bind:
-          create_host_path: true
-        source: ./docker/egress.yaml
-        target: /etc/egress.yaml
-        type: bind
   # RustFS replaces unavailable MinIO images, keeping the minio hostname, ports,
   # and credentials so existing S3 endpoint settings continue to work.
   minio:

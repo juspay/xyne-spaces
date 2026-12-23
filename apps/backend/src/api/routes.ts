@@ -269,8 +269,6 @@ import {
   dlMemberSyncInit,
   dlMemberSyncStatus,
   draftAttachmentController,
-  egressCallKey,
-  egressStorageKey,
   email,
   emailAlias,
   emailAuthController,
@@ -2135,10 +2133,6 @@ export const routes = implement(api, {
   },
   sam: {
     transcript: samTranscript,
-  },
-  recordingTemplate: {
-    egressCallKey,
-    egressStorageKey,
   },
   joinRequests: {
     list: listJoinRequests,
