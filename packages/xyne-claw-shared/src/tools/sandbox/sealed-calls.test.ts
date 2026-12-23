@@ -39,13 +39,12 @@ it.each([
   [sandboxRun, { cmd: marker(1), timeoutMs: 5000 }, "run", { command: marker(1) }],
   [sandboxRunDetached, { cmd: marker(1) }, "start", { command: marker(1) }],
   [sandboxPollJob, { jobId: "0123456789abcdef" }, "job", { jobId: "0123456789abcdef" }],
-  [sandboxReadFile, { path: marker(1), offset: 3, limit: 2 }, "read", { path: marker(1) }],
+  [sandboxReadFile, { path: marker(1), offset: 3, limit: 2 }, "read", { path: marker(1), offset: 3, limit: 2 }],
   [sandboxWriteFile, { path: marker(1), content: marker(2) }, "write", { path: marker(1), content: marker(2), encoding: "utf8" }],
   [sandboxEditFile, { path: marker(1), oldString: marker(2), newString: "" }, "edit", { path: marker(1), oldString: marker(2), newString: "", replaceAll: false }],
 ])("a call of the model's is only carried ($slug)", async (tool, params, name, args) => {
   expect(await tool.execute({ sessionId, ...params }, context)).toBe("sealed answer");
   expect(seal.mock.calls[0]![0]).toMatchObject({ tool: name, args, target: { namespace: "test-ns", readOnly: false, shared: false } });
-  if (name === "read") expect(seal.mock.calls[0]![0]).toMatchObject({ offset: 3, limit: 2 });
   expect(router.sent.map((s) => s.kind)).toEqual(["sealed"]);
 });
 
@@ -68,8 +67,23 @@ it("keeps what was delivered when a later file fails", async () => {
 });
 
 it("a read-only sandbox takes commands that can't write", () => {
-  for (const good of ["cat a", "rg --pretty x", "rg -n pre src", "file a.png"]) expect(isReadOnlyCommand(good), good).toBe(true);
-  for (const bad of ["sort -o a b", "uniq a b", "yq -i .a=1 f", "tree -o a", "rg --pre sh x", "rg x '--pr'e=sh", "rg --hostname-bin=x y", "file -C -m a", "file --compile"]) expect(isReadOnlyCommand(bad), bad).toBe(false);
+  for (const good of ["cat a", "rg --pretty x", "rg -n pre src", "file a.png", "/usr/bin/grep x a", "/bin/ls"]) expect(isReadOnlyCommand(good), good).toBe(true);
+  for (const bad of ["sort -o a b", "uniq a b", "yq -i .a=1 f", "tree -o a", "rg --pre sh x", "rg x '--pr'e=sh", "rg --hostname-bin=x y", "file -C -m a", "file --compile", "A=/cat touch a", "/workspace/cat a", "./cat a"]) expect(isReadOnlyCommand(bad), bad).toBe(false);
+});
+
+it("a call with any of its texts sealed is a sealed one", async () => {
+  await sandboxWriteFile.execute({ sessionId, path: "/workspace/a", content: marker(2) }, context);
+  await sandboxEditFile.execute({ sessionId, path: "/workspace/a", oldString: "x", newString: marker(2) }, context);
+  expect(seal.mock.calls.map(([call]) => call.tool)).toEqual(["write", "edit"]);
+  expect(router.sent.map((s) => s.kind)).toEqual(["sealed", "sealed"]);
+});
+
+it("a command is given as long as a sealed call lasts, and the model is told so", async () => {
+  seal.mockResolvedValueOnce({ timedOut: true });
+  const out = await sandboxRun.execute({ sessionId, cmd: marker(1), timeoutMs: 600_000 }, context);
+  expect(seal.mock.calls[0]![0].timeoutMs).toBe(290_000);
+  expect(out).toContain("290000ms");
+  expect(out).not.toContain("larger timeoutMs");
 });
 
 it("tells the model why a call was refused", async () => {

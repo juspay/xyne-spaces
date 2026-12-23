@@ -8,7 +8,7 @@
  * POST   /scheduled-jobs/:id/result — callback from xyne-claw after scheduled run
  */
 
-import { leftOutNote, openFiles, withNote, type RunAttachment } from "../lib/delivered-files.js";
+import { answerWithFiles, type RunAttachment } from "../lib/delivered-files.js";
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import { prisma } from "../db.js";
@@ -1374,12 +1374,12 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
   }
 
   if (row.replyMode === WHATSAPP_REPLY_MODE && (payload.result?.trim() || payload.attachments?.length)) {
-    const files = await openFiles(payload.attachments);
+    const answer = await answerWithFiles({ result: payload.result?.trim() || "Here's what you asked for.", attachments: payload.attachments ?? [] });
     const sent = await notifyUser({
       userId: row.userId,
       orgId: row.orgId,
-      text: withNote(payload.result?.trim() || "Here's what you asked for.", leftOutNote(files.left)),
-      ...(files.attachments.length ? { attachments: files.attachments } : {}),
+      text: answer.result,
+      ...(answer.attachments.length ? { attachments: answer.attachments } : {}),
     });
     if (sent.ok) {
       log.info(`[scheduled-jobs/result] Job ${id}: delivered on WhatsApp${sent.viaTemplate ? " (template)" : ""}`);

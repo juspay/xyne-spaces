@@ -12,14 +12,13 @@
  */
 
 import type { SealedSandboxCall } from "xyne-claw-shared";
-import { finishSandboxCall, prepareSandboxCall, receiveSandboxFile, sealArgsFor, ToolCallRefused, type DataPlaneRun } from "./data-plane.js";
+import { errorText, finishSandboxCall, prepareSandboxCall, receiveSandboxFile, sealArgsFor, ToolCallRefused, type DataPlaneRun } from "./data-plane.js";
 import { createLogger } from "./logger.js";
 import { dataPlaneResultText, TOOL_RESULT_INLINE_CAP_BYTES, TOOL_RESULT_PREVIEW_BYTES } from "./tool-output.js";
 
 const log = createLogger("sealed-sandbox");
 /** For a file sent as records: as long as the router gives a call (sealed_calls.py). */
 const FILE_TIMEOUT_MS = 300_000;
-const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 const text = { type: "string" };
 /** The arguments the model writes text in, by tool; the data plane's TOOLS names the same ones. */
@@ -42,15 +41,18 @@ const REFUSED: Record<string, string> = {
 const FAILED: Record<string, string> = {
   "output-too-large": "the result is too large. Write it to a file and read the part you need.",
   "sandbox-outdated": "this sandbox is from an older image. Call sandbox-destroy, then set it up again.",
-  "sandbox-error": "the sandbox could not run the call.",
+  "sandbox-error": "the sandbox gave no result. The call may have run: check what it did before you repeat it.",
 };
+
+/** For a sandbox the agent can't replace. */
+const SHARED_OUTDATED = "this shared sandbox is from an older image, and only an operator can replace it. Tell the user.";
 
 /** Seal what the model writes in the sandbox tools among `slugs`, and return how they are called; undefined with none. */
 export function sealedSandboxCalls(run: DataPlaneRun, slugs: string[]): SealedSandboxCall | undefined {
   const used = slugs.filter((slug) => Object.hasOwn(SEALED_ARGS, slug));
   if (used.length === 0) return undefined;
   for (const slug of used) sealArgsFor(slug, { type: "object", properties: SEALED_ARGS[slug] });
-  return async ({ target, tool, args, timeoutMs, offset, limit, send, sendFile }) => {
+  return async ({ target, tool, args, timeoutMs, send, sendFile }) => {
     const sandbox = { sandbox: target.sandboxId, namespace: target.namespace };
     const shown = { cap: TOOL_RESULT_INLINE_CAP_BYTES, previewBytes: TOOL_RESULT_PREVIEW_BYTES };
     const prepare = (name: string, ms: number) => prepareSandboxCall(run, {
@@ -65,11 +67,11 @@ export function sealedSandboxCalls(run: DataPlaneRun, slugs: string[]): SealedSa
     const passFile = async (again = true): Promise<Awaited<ReturnType<typeof receiveSandboxFile>> | { refused: string }> => {
       const call = await prepare("stream", FILE_TIMEOUT_MS);
       if ("refused" in call) return call;
-      if (!sendFile) throw new Error("this sandbox sends no files");
       const records = await sendFile(call.call, FILE_TIMEOUT_MS);
       try {
         return await receiveSandboxFile(run, { ...sandbox, id: call.id, ...shown }, records, FILE_TIMEOUT_MS + 15_000);
       } catch (err) {
+        void records.cancel().catch(() => undefined);
         if (!again) throw err;
         log.warn(`file broke off, sent again: ${errorText(err)}`);
         return passFile(false);
@@ -89,8 +91,6 @@ export function sealedSandboxCalls(run: DataPlaneRun, slugs: string[]): SealedSa
         id: call.id,
         answer,
         ...shown,
-        ...(offset ? { offset } : {}),
-        ...(limit ? { limit } : {}),
       });
       const finished = await finish().catch((err: unknown) => {
         if (err instanceof ToolCallRefused && err.status < 500) throw err;
@@ -103,9 +103,14 @@ export function sealedSandboxCalls(run: DataPlaneRun, slugs: string[]): SealedSa
       if (done && "refused" in done) return { refused: done.refused };
       if (!done) return { refused: "Error: the call ran, but its result could not be fetched. Check what it did before you repeat it." };
       if (done.error === "timeout") return { timedOut: true };
-      if (done.error) return { refused: `Error: ${FAILED[done.error]}` };
+      if (done.error) return { refused: `Error: ${done.error === "sandbox-outdated" && target.shared ? SHARED_OUTDATED : FAILED[done.error]}` };
+      if (tool === "deliver" && !done.failed && !done.attachment) return { refused: "Error: the file did not arrive. Try again." };
+      const shownText = await dataPlaneResultText("", "sandbox", `sandbox-${tool}`, done).catch((err: unknown) => {
+        log.warn(`${tool} ran, result not saved: ${errorText(err)}`);
+        return `${done.spilled?.preview.marker ?? ""}\n\n[The call ran. This is the start of its result: the whole could not be saved.]`;
+      });
       return {
-        text: await dataPlaneResultText("", "sandbox", `sandbox-${tool}`, done),
+        text: shownText,
         failed: done.failed === true,
         ...(done.image ? { image: { data: done.image.ref.marker, mimeType: done.image.mimeType } } : {}),
         ...(done.attachment ? { attachment: done.attachment } : {}),

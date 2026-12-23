@@ -81,6 +81,8 @@ export interface BotFile {
   text?: string;
   /** A file the agent's run delivered, which the data plane holds (lib/delivered-files.ts). */
   file?: DeliveredFile;
+  /** Of `file`, in bytes. */
+  size?: number | undefined;
 }
 /** What Spaces answered, facts only (spec contract api/apps/chat, files). */
 export interface BotFacts {
@@ -92,7 +94,7 @@ export interface BotFacts {
 }
 /** Base64 attachments (a run's, a job's) as upload files. */
 export const botFiles = (atts: ReadonlyArray<RunAttachment>): BotFile[] =>
-  atts.map((a) => ({ name: a.fileName, mimeType: a.mimeType, ...(a.file ? { file: a.file } : { dataB64: a.data }) }));
+  atts.map((a) => ({ name: a.fileName, mimeType: a.mimeType, ...(a.file ? { file: a.file, size: a.size } : { dataB64: a.data }) }));
 export interface BotInput {
   /** filesUpload: each value is one form field (non-strings as JSON). */
   body: Record<string, unknown>;
@@ -104,7 +106,7 @@ export interface BotInput {
 }
 
 /** The plane takes a bare type and a name of at most 255 bytes with no control characters. */
-const planeFile = (f: BotFile): BotFile => {
+const planeFile = ({ size: _size, ...f }: BotFile): BotFile => {
   let name = f.name.replace(/[\u0000-\u001f\u007f]/g, "_");
   while (Buffer.byteLength(name) > 255) name = [...name].slice(0, -1).join("");
   return { ...f, name, mimeType: f.mimeType.split(";")[0]!.trim() || "application/octet-stream" };
@@ -137,11 +139,11 @@ async function clawManifest(fresh = false): Promise<string> {
 
 async function planeBotCall(route: BotRoute, input: BotInput, bot: BotRef, markers: boolean): Promise<BotFacts> {
   const body = Object.fromEntries(Object.entries(input.body).filter(([k, v]) => !TOKEN_FIELDS.has(k) && v !== undefined));
-  const token = await botBearer(bot);
   const send = async (fresh: boolean) =>
     spacesBotCall({
       agentId: bot.clawAgentId,
-      token,
+      // Asked for each time: a large upload can outlive most of a token's minutes.
+      token: await botBearer(bot),
       route,
       body,
       files: input.files?.map(planeFile),
@@ -167,8 +169,54 @@ async function planeBotCall(route: BotRoute, input: BotInput, bot: BotRef, marke
   throw new SpacesApiError(reply.status, `Spaces app API ${reply.status}: ${reply.error?.code ?? "unknown"}`);
 }
 
-/** Post, update or upload as the agent's bot. A plane 4xx keeps its status; a 5xx is SpacesApiError(502). */
+/** Of one upload: the data plane's MAX_PIPED_FORM_BYTES (spaces_bot.rs), less what sealing adds. */
+const MAX_STORED_BYTES = 240 * 1024 * 1024;
+/** Of the files sent as bytes in one upload: its MAX_FORM_BYTES, less the same. */
+const MAX_INLINE_BYTES = 9 * 1024 * 1024;
+
+/** `files` in as few uploads as take them, in order. A file over a limit goes alone, to be refused alone. */
+export function uploadGroups(files: readonly BotFile[]): BotFile[][] {
+  const groups: BotFile[][] = [];
+  let [stored, inline] = [0, 0];
+  for (const f of files) {
+    const [s, i] = f.file ? [f.size ?? 0, 0] : [0, f.dataB64 !== undefined ? Math.ceil((f.dataB64.length * 3) / 4) : Buffer.byteLength(f.text ?? "")];
+    if (groups.length === 0 || stored + s > MAX_STORED_BYTES || inline + i > MAX_INLINE_BYTES) {
+      groups.push([]);
+      [stored, inline] = [0, 0];
+    }
+    groups.at(-1)!.push(f);
+    stored += s;
+    inline += i;
+  }
+  return groups;
+}
+
+/**
+ * Post, update or upload as the agent's bot. Files too large for one upload follow in more
+ * messages of the same thread; when one of those fails the thread is told which files it had.
+ */
 export async function spacesBot(route: BotRoute, input: BotInput, bot: BotRef): Promise<BotFacts> {
+  const [first, ...rest] = uploadGroups(input.files ?? []);
+  if (rest.length === 0) return callBot(route, input, bot);
+  const facts = await callBot(route, { ...input, files: first }, bot);
+  const { channelId, conversationId = facts.conversationId, userId } = input.body;
+  const where = { channelId, conversationId, userId };
+  const missing: string[] = [];
+  for (const files of rest) {
+    await callBot(route, { body: where, files, runId: input.runId }, bot).catch((err: unknown) => {
+      log.warn(`[spaces] ${files.length} more file(s) not uploaded: ${errMsg(err)}`);
+      missing.push(...files.map((f) => f.name));
+    });
+  }
+  if (missing.length > 0) {
+    const markdownText = `_Couldn't attach ${missing.join(", ")} (upload failed)._`;
+    await callBot("chat/postMessage", { body: { ...where, markdownText, metadata: { contentFormat: "markdown" } } }, bot).catch((err: unknown) => log.warn(`[spaces] missing files not told: ${errMsg(err)}`));
+  }
+  return facts;
+}
+
+/** One call as the agent's bot. A plane 4xx keeps its status; a 5xx is SpacesApiError(502). */
+async function callBot(route: BotRoute, input: BotInput, bot: BotRef): Promise<BotFacts> {
   // A delivered file is read as the run's text is: the token must allow it.
   const markers = hasAnyMarker([input.body, input.files?.map((f) => f.text)]) || !!input.files?.some((f) => f.file);
   try {

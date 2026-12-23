@@ -2,18 +2,23 @@
  * The tools a sealed sandbox call can name (POST /tool). The claw data plane seals
  * { tool, args } to the sandbox router, which hands it to this server: the agent's runtime
  * carries the call without reading it. The names and arguments are the data plane's TOOLS
- * (apps/claw-encryption/src/plane/sandbox_calls.rs), which also applies the rules on commands,
- * paths and secrets; here a tool only does its work.
+ * (apps/claw-encryption/src/plane/sandbox_calls.rs), which applies the rules on commands and
+ * paths. What a tool answers is ready for the model: secrets are replaced in the whole output
+ * (redact.ts), then the lines asked for are picked, then it is cut if it is still too long. The
+ * data plane seals it, and saves and previews it as it does any tool result.
  *
  * A tool answers with its result, or { error } with what the model is told.
  */
 
 import { exec, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdir, open, readFile, stat, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { mkdir, open, stat, writeFile, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { promisify } from "node:util";
+import { hasRange, sliceLines } from "./read-range.js";
+import { outsideSecrets, redactSecrets } from "./redact.js";
 
 const execAsync = promisify(exec);
 
@@ -23,10 +28,11 @@ export const MAX_COMMAND_BUFFER = 100 * 1024 * 1024;
 const MAX_STREAM_CHARS = 1_000_000;
 /** Of a file read or delivered whole, for the same reason. A larger one is delivered as a stream (POST /file). */
 const MAX_FILE_BYTES = 7 * 1024 * 1024;
-/** Of a file delivered as a stream: the data plane's MAX_FILE_BYTES (run_files.rs). */
+/** Of a file delivered as a stream (the data plane's MAX_FILE_BYTES, run_files.rs), or read in part. */
 const MAX_STREAMED_BYTES = 100 * 1024 * 1024;
-const MAX_TEXT_BYTES = 5 * 1024 * 1024;
-/** Of each stream of a background job kept: the end of it. */
+/** Of the text a read gives. */
+const MAX_TEXT_CHARS = 5 * 1024 * 1024;
+/** Of each stream of a background job kept: past it, the older half is dropped. */
 const MAX_JOB_CHARS = 20_000_000;
 
 type Args = Record<string, unknown>;
@@ -37,6 +43,8 @@ export interface Job {
   stdout: string;
   stderr: string;
   exitCode: number | null;
+  /** The start of its output was dropped. */
+  truncated: boolean;
 }
 
 /** Background jobs by id: a sealed call's and a plain one's. */
@@ -44,13 +52,19 @@ export const jobs = new Map<string, Job>();
 
 export function startJob(command: string): string {
   const jobId = randomBytes(8).toString("hex");
-  const job: Job = { done: false, stdout: "", stderr: "", exitCode: null };
+  const job: Job = { done: false, stdout: "", stderr: "", exitCode: null, truncated: false };
   jobs.set(jobId, job);
   const child = spawn("/bin/bash", ["-c", command], { cwd: WORKSPACE_ROOT, stdio: ["ignore", "pipe", "pipe"] });
   for (const name of ["stdout", "stderr"] as const) {
     child[name].setEncoding("utf8").on("data", (chunk: string) => {
       const all = job[name] + chunk;
-      job[name] = all.length > MAX_JOB_CHARS ? all.slice(-MAX_JOB_CHARS / 2) : all;
+      if (all.length <= MAX_JOB_CHARS) {
+        job[name] = all;
+        return;
+      }
+      // Never through a secret: the half left would no longer read as one.
+      job[name] = all.slice(outsideSecrets(all, all.length - MAX_JOB_CHARS / 2));
+      job.truncated = true;
     });
   }
   child.on("error", (err) => {
@@ -71,17 +85,22 @@ const text = (args: Args, name: string): string => {
   return value;
 };
 
-const pathOf = (args: Args): string => path.resolve(WORKSPACE_ROOT, text(args, "path").trim());
+/** The path as given, one that isn't absolute being in the workspace. Not normalized: `link/..` is the filesystem's to resolve. */
+function pathOf(args: Args): string {
+  const given = text(args, "path").trim();
+  if (!given) throw new Error("path must not be empty.");
+  return given.startsWith("/") ? given : `${WORKSPACE_ROOT}/${given}`;
+}
 
-/** `result` with each stream cut to its first MAX_STREAM_CHARS, or its last (`tail`), saying whether one was. */
-function streams<T extends { stdout: string; stderr: string }>(result: T, tail = false): T & { truncated: boolean } {
+/**
+ * `result` with the secrets in each stream replaced, then each cut to its first MAX_STREAM_CHARS,
+ * or its last (`tail`), saying whether any of it is missing.
+ */
+function streams<T extends { stdout: string; stderr: string; truncated?: boolean }>(result: T, tail = false): T & { truncated: boolean } {
+  const [stdout, stderr] = [redactSecrets(result.stdout), redactSecrets(result.stderr)];
   const cut = (s: string) => (tail ? s.slice(-MAX_STREAM_CHARS) : s.slice(0, MAX_STREAM_CHARS));
-  return {
-    ...result,
-    stdout: cut(result.stdout),
-    stderr: cut(result.stderr),
-    truncated: result.stdout.length > MAX_STREAM_CHARS || result.stderr.length > MAX_STREAM_CHARS,
-  };
+  const truncated = result.truncated === true || stdout.length > MAX_STREAM_CHARS || stderr.length > MAX_STREAM_CHARS;
+  return { ...result, stdout: cut(stdout), stderr: cut(stderr), truncated };
 }
 
 async function run(args: Args): Promise<Result> {
@@ -104,21 +123,53 @@ async function job(args: Args): Promise<Result> {
   return found ? { ...streams(found, true) } : { error: "Job not found." };
 }
 
-async function sizeWithin(file: string, limit: number): Promise<number> {
-  const { size } = await stat(file);
-  if (size > limit) throw new Error(tooLarge(file, size, limit));
-  return size;
+const tooLarge = (file: string, size: number, limit: number) => new Error(`${file} is ${size} bytes, over the ${limit} byte limit. Read or send a part of it.`);
+
+/** `file` opened for reading, and its size: a regular file of at most `limit` bytes. */
+async function openWithin(file: string, limit: number): Promise<{ handle: FileHandle; size: number }> {
+  // Without O_NONBLOCK, opening a pipe waits for a writer.
+  const handle = await open(file, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const stats = await handle.stat();
+    if (!stats.isFile()) throw new Error(`${file} is not a file.`);
+    if (stats.size > limit) throw tooLarge(file, stats.size, limit);
+    return { handle, size: stats.size };
+  } catch (err) {
+    await handle.close().catch(() => undefined);
+    throw err;
+  }
 }
 
-const tooLarge = (file: string, size: number, limit: number) => `${file} is ${size} bytes, over the ${limit} byte limit. Read or send a part of it.`;
+/** The bytes of `file`, at most `limit` even when it grows as it is read. */
+async function bytesOf(file: string, limit: number): Promise<Buffer> {
+  const { handle } = await openWithin(file, limit);
+  try {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of handle.createReadStream({ autoClose: false })) {
+      size += (chunk as Buffer).length;
+      if (size > limit) throw tooLarge(file, size, limit);
+      chunks.push(chunk as Buffer);
+    }
+    return Buffer.concat(chunks);
+  } finally {
+    await handle.close();
+  }
+}
 
+/** A text file, or lines `offset` to `offset + limit` of it; a binary one as its bytes. */
 async function read(args: Args): Promise<Result> {
   const file = pathOf(args);
-  await sizeWithin(file, MAX_FILE_BYTES);
-  const bytes = await readFile(file);
-  if (bytes.subarray(0, 512).includes(0)) return fileOf(file, bytes);
-  if (bytes.length > MAX_TEXT_BYTES) throw new Error(`${file} is ${bytes.length} bytes of text, over the ${MAX_TEXT_BYTES} byte limit. Read a part of it with sandbox-run.`);
-  return { path: file, content: bytes.toString("utf8") };
+  const bytes = await bytesOf(file, MAX_STREAMED_BYTES);
+  if (bytes.subarray(0, 512).includes(0)) {
+    if (bytes.length > MAX_FILE_BYTES) throw tooLarge(file, bytes.length, MAX_FILE_BYTES);
+    return fileOf(file, bytes);
+  }
+  // Replaced in the whole text, so a secret the lines asked for start inside is gone too.
+  const content = redactSecrets(bytes.toString("utf8"));
+  const given = hasRange(args["offset"], args["limit"]) ? sliceLines(content, args["offset"], args["limit"]) : { content, totalLines: content.split("\n").length };
+  if (given.content.length > MAX_TEXT_CHARS) throw new Error(`That is ${given.content.length} characters of ${file}, over the ${MAX_TEXT_CHARS} limit. Pass offset and limit to read fewer of its ${given.totalLines} lines.`);
+  return { path: file, ...given, encoding: "utf8" };
 }
 
 async function write(args: Args): Promise<Result> {
@@ -131,7 +182,7 @@ async function write(args: Args): Promise<Result> {
 async function edit(args: Args): Promise<Result> {
   const [file, from, to] = [pathOf(args), text(args, "oldString"), text(args, "newString")];
   const all = args["replaceAll"] === true;
-  const parts = (await readFile(file, "utf8")).split(from);
+  const parts = (await bytesOf(file, MAX_STREAMED_BYTES)).toString("utf8").split(from);
   const count = parts.length - 1;
   if (count === 0) return { error: `oldString not found in ${file}. Read the file and copy the exact text (including whitespace).` };
   if (count > 1 && !all) return { error: `oldString matches ${count} times in ${file}. Add surrounding context to make it unique, or pass replaceAll: true.` };
@@ -142,8 +193,9 @@ async function edit(args: Args): Promise<Result> {
 /** The file, or `{ stream: true }` for one too large for an answer: the caller asks for it at POST /file. */
 async function deliver(args: Args): Promise<Result> {
   const file = pathOf(args);
-  if ((await sizeWithin(file, MAX_STREAMED_BYTES)) > MAX_FILE_BYTES) return { stream: true };
-  return fileOf(file, await readFile(file));
+  const { size } = await stat(file);
+  if (size > MAX_STREAMED_BYTES) throw tooLarge(file, size, MAX_STREAMED_BYTES);
+  return size > MAX_FILE_BYTES ? { stream: true } : fileOf(file, await bytesOf(file, MAX_FILE_BYTES));
 }
 
 export interface StreamedFile {
@@ -157,22 +209,17 @@ export interface StreamedFile {
 export async function openFile(args: unknown): Promise<StreamedFile | { error: string }> {
   try {
     const file = pathOf((args ?? {}) as Args);
-    const handle = await open(file);
-    try {
-      const stats = await handle.stat();
-      if (!stats.isFile()) throw new Error(`${file} is not a file.`);
-      if (stats.size > MAX_STREAMED_BYTES) throw new Error(tooLarge(file, stats.size, MAX_STREAMED_BYTES));
-      const body = stats.size > 0 ? handle.createReadStream({ start: 0, end: stats.size - 1 }) : Readable.from([]);
-      if (stats.size === 0) await handle.close();
-      return { name: path.basename(file), mimeType: mimeTypeOf(file), size: stats.size, body };
-    } catch (err) {
-      await handle.close().catch(() => undefined);
-      throw err;
-    }
+    const { handle, size } = await openWithin(file, MAX_STREAMED_BYTES);
+    const body = size > 0 ? handle.createReadStream({ start: 0, end: size - 1 }) : Readable.from([]);
+    if (size === 0) await handle.close();
+    return { name: path.basename(file), mimeType: mimeTypeOf(file), size, body };
   } catch (err) {
-    return { error: err instanceof Error ? err.message : "The file could not be read." };
+    return told(err, "The file could not be read.");
   }
 }
+
+/** What the model is told of an error: a message can hold what the tool was given or read. */
+const told = (err: unknown, otherwise: string): { error: string } => ({ error: err instanceof Error ? redactSecrets(err.message) : otherwise });
 
 const fileOf = (file: string, bytes: Buffer): Result => ({ name: path.basename(file), mimeType: mimeTypeOf(file), data: bytes.toString("base64") });
 
@@ -184,7 +231,7 @@ export async function runTool(tool: unknown, args: unknown): Promise<Result | un
   try {
     return await TOOLS[tool]!(args as Args);
   } catch (err) {
-    return { error: err instanceof Error ? err.message : "The tool failed." };
+    return told(err, "The tool failed.");
   }
 }
 

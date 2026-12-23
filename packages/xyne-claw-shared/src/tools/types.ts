@@ -51,11 +51,9 @@ export type SealedSandboxCall = (call: {
   tool: string;
   args: Record<string, unknown>;
   timeoutMs: number;
-  offset?: number;
-  limit?: number;
   send: (call: string) => Promise<string>;
   /** Posts the call for a file too large for an answer; returns its sealed records as they come. */
-  sendFile?: (call: string, timeoutMs: number) => Promise<ReadableStream<Uint8Array>>;
+  sendFile: (call: string, timeoutMs: number) => Promise<ReadableStream<Uint8Array>>;
 }) => Promise<
   | { text: string; failed: boolean; image?: { data: string; mimeType: string }; attachment?: SealedJson }
   | { refused: string }

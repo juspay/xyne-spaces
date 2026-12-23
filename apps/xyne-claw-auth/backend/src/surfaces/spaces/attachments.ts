@@ -159,7 +159,7 @@ export async function prepareAgentResultForPosting(
   //        fixing.
   //    Worst case this yields 2 bundle files (gallery + zip), both under cap.
   //    Length-HTML (if any) is kept separate and re-prepended after this step.
-  if (attachments.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+  if (attachments.length > MAX_ATTACHMENTS_PER_MESSAGE - (lengthAttachment ? 1 : 0)) {
     const originalCount = attachments.length;
     // A file the data plane holds goes as it is, beside the bundles and the full answer.
     const large = attachments.filter((a) => a.file);

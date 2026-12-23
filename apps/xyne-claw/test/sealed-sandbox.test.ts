@@ -102,6 +102,22 @@ it("passes a large file from the router to the data plane, once more when it bre
   expect(m.receive.mock.calls[1]![1]).toMatchObject({ sandbox: "box-1", namespace: "sandboxes", id: "n.stream.3" });
 });
 
+it("a delivered file that never came is no success, and a result not saved still shows its start", async () => {
+  m.finish.mockResolvedValue({ inline: ref(2), chars: 5 });
+  expect(await deliver()).toEqual({ refused: "Error: the file did not arrive. Try again." });
+  m.finish.mockResolvedValue({ spilled: { full: ref(3, 900), preview: ref(4, 100) }, chars: 900 });
+  m.save.mockRejectedValueOnce(new Error("no answer"));
+  const out = (await run()) as { text: string };
+  expect(out.text).toContain(marker(4));
+  expect(out.text).toContain("The call ran");
+});
+
+it("tells the agent it can't replace a shared sandbox", async () => {
+  m.finish.mockResolvedValue({ error: "sandbox-outdated" });
+  const out = await make({ target: { ...target, shared: true }, tool: "run", args: { command: marker(1) }, timeoutMs: 1500, send, sendFile });
+  expect(out).toEqual({ refused: expect.stringContaining("only an operator") });
+});
+
 it("says so when a large file can't be sent whole", async () => {
   m.finish.mockResolvedValue({ stream: true });
   m.receive.mockRejectedValue(new ToolCallRefused(400, "file-incomplete"));

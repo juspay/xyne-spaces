@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, truncateSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -39,10 +40,10 @@ test("a file is written, edited and read", async () => {
   assert.match((await runTool("edit", { path: file, oldString: "zz", newString: "c" }))!["error"] as string, /not found/);
   assert.deepEqual(await runTool("edit", { path: file, oldString: "b", newString: "$& $1" }), { path: file, replaced: 1 });
   assert.deepEqual(await runTool("edit", { path: file, oldString: "a", newString: "", replaceAll: true }), { path: file, replaced: 2 });
-  assert.deepEqual(await runTool("read", { path: file }), { path: file, content: " $& $& $1 " });
+  assert.deepEqual(await runTool("read", { path: file }), { path: file, content: " $& $& $1 ", totalLines: 1, encoding: "utf8" });
   await runTool("write", { path: file, content: "aGk=", encoding: "base64" });
   assert.equal(await readFile(file, "utf8"), "hi");
-  assert.deepEqual(await runTool("read", { path: " notes/plan.md " }), { path: file, content: "hi" });
+  assert.deepEqual(await runTool("read", { path: " notes/plan.md " }), { path: file, content: "hi", totalLines: 1, encoding: "utf8" });
   assert.match((await runTool("read", { path: at("none") }))!["error"] as string, /ENOENT/);
 });
 
@@ -68,6 +69,59 @@ test("a file is streamed as it is, up to the limit", async () => {
     assert.deepEqual(Buffer.concat(await body.toArray()), Buffer.alloc(size, 7));
   }
   for (const args of [{ path: at("big.bin") }, { path: root }, { path: at("none") }, {}, null]) assert.ok("error" in (await openFile(args)), JSON.stringify(args));
+});
+
+const token = "a1".repeat(24);
+const key = `-----BEGIN ${"PRIVATE"} KEY-----\n${`${"k9".repeat(32)}\n`.repeat(20)}-----END ${"PRIVATE"} KEY-----`;
+const jobDone = async (command: string) => {
+  const { jobId } = (await runTool("start", { command })) as { jobId: string };
+  for (let i = 0; i < 1000; i++) {
+    const job = (await runTool("job", { jobId }))!;
+    if (job["done"]) return job;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  throw new Error("the job did not end");
+};
+
+test("secrets are replaced before anything is cut", async () => {
+  writeFileSync(at("env"), `MY_TOKEN=${token}\n`);
+  for (const result of [await runTool("run", { command: "cat env; cat env >&2; exit 1" }), await jobDone("cat env; cat env >&2"), await runTool("read", { path: at("env") })]) {
+    assert.ok(!JSON.stringify(result).includes(token) && JSON.stringify(result).includes("[REDACTED_ENV_SECRET]"), JSON.stringify(result));
+  }
+  // One the cut falls inside, at the end of a command's output and at the start of a job's.
+  writeFileSync(at("late"), `${"x".repeat(999_960)}\n${key}`);
+  assert.ok(!((await runTool("run", { command: "cat late" }))!["stdout"] as string).includes("k9k9"));
+  writeFileSync(at("early"), `${key}\n${"x".repeat(1_000_000 - 700)}`);
+  assert.ok(!((await jobDone("cat early"))["stdout"] as string).includes("k9k9"));
+  assert.match((await runTool("read", { path: `/none/MY_TOKEN=${token}` }))!["error"] as string, /REDACTED/);
+});
+
+test("a job that drops the start of a long output drops no half of a secret", async () => {
+  writeFileSync(at("long"), `${key}\n`.repeat(17_000));
+  const job = await jobDone("cat long; echo end");
+  assert.ok(job["truncated"] === true && (job["stdout"] as string).endsWith("end\n") && !(job["stdout"] as string).includes("k9k9"));
+});
+
+test("lines of a large text are read, and not all of it", async () => {
+  writeFileSync(at("log"), "a line of the log\n".repeat(400_000));
+  assert.deepEqual(await runTool("read", { path: at("log"), offset: 399_999, limit: 1 }), { path: at("log"), content: "a line of the log", startLine: 399_999, endLine: 399_999, totalLines: 400_001, encoding: "utf8" });
+  assert.match((await runTool("read", { path: at("log") }))!["error"] as string, /offset and limit/);
+  writeFileSync(at("key"), key);
+  assert.ok(!JSON.stringify(await runTool("read", { path: at("key"), offset: 3, limit: 2 })).includes("k9k9"), "lines inside a secret");
+});
+
+test("a path goes to the filesystem as it is given", async () => {
+  mkdirSync(at("real/deep"), { recursive: true });
+  symlinkSync(at("real/deep"), at("link"));
+  writeFileSync(at("real/a.txt"), "through the link");
+  writeFileSync(at("a.txt"), "beside it");
+  for (const file of [`${root}/link/../a.txt`, "link/../a.txt"]) assert.equal((await runTool("read", { path: file }))!["content"], "through the link");
+  assert.match((await runTool("read", { path: " " }))!["error"] as string, /empty/);
+});
+
+test("only a regular file is read", async () => {
+  execFileSync("mkfifo", [at("pipe")]);
+  for (const tool of ["read", "deliver"]) for (const file of [at("pipe"), root]) assert.match((await runTool(tool, { path: file }))!["error"] as string, /not a file/);
 });
 
 test("only a named tool with arguments runs", async () => {

@@ -5,7 +5,7 @@
  * POST /webhook/result — callback from xyne-claw, sends result to mentioned user's DM with approve/decline
  */
 
-import { leftOutNote, openFiles, withNote, type RunAttachment } from "../lib/delivered-files.js";
+import { answerWithFiles, openFiles, type RunAttachment } from "../lib/delivered-files.js";
 import { sealCard } from "../lib/card-signing.js";
 import { AGENT_RUN_USER, agentRunConversationId, isAgentRunUser, retrySession } from "../lib/agent-owned-run.js";
 import { agentAppId, findAgentInstall } from "../lib/spaces-agent-client.js";
@@ -2950,7 +2950,6 @@ export async function forwardResult(
   const isAutomationCallback = url.includes("/automations/claw-callback/");
   const resultField = isAutomationCallback ? coerceAutomationForwardResult(result) : result;
   const forwardToInternal = isInternalCallbackOrigin(url);
-  const files = await openFiles(payload.attachments);
   // Origin only — the full URL can carry a secret path segment.
   const targetOrigin = (() => { try { return new URL(url).origin; } catch { return "(unparseable)"; } })();
   // A dropped forward means the automation upstream waits forever for a result
@@ -2979,6 +2978,7 @@ export async function forwardResult(
     forwardFailure("refused_origin", "target origin is neither internal nor an allowed external callback — result DROPPED");
     return;
   }
+  const files = await openFiles(payload.attachments);
   const forwardBody = {
     sessionId: payload.sessionId,
     status: payload.status,
@@ -3678,13 +3678,13 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
     // What the result already said was not queued has no card.
     const queued = pendingActionList.filter((a) => !pendingActionValidation.get(a)?.error);
     const approveNote = queued.length > 0 ? approvalCardsNote(await postSlackRunCards(queued, ctx), queued.length) : "";
-    const files = await openFiles(payload.attachments);
+    const answer = await answerWithFiles({ result: resultWithCitations, attachments: payload.attachments ?? [] });
     await deliverSlackResult({
       target: ctx.slackDelivery,
       status: payload.status ?? "failed",
-      result: withNote(resultWithCitations, leftOutNote(files.left)),
+      result: answer.result,
       ...(approveNote ? { note: approveNote } : {}),
-      ...(files.attachments.length ? { attachments: files.attachments } : {}),
+      ...(answer.attachments.length ? { attachments: answer.attachments } : {}),
     }).catch((err) => {
       clog.warn(`[webhook/result] Slack delivery failed for session ${sessionId}: ${errMsg(err)}`);
     });
@@ -3731,12 +3731,12 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
       clog.info(`[webhook/result] silent channel run finished session=${sessionId}`);
       return;
     }
-    const files = await openFiles(payload.attachments);
+    const answer = await answerWithFiles({ result: resultWithCitations, attachments: payload.attachments ?? [] });
     await deliverChannelResult({
       target: channelTarget,
       status: channelStatus,
-      result: withNote(resultWithCitations, leftOutNote(files.left)),
-      ...(files.attachments.length ? { attachments: files.attachments } : {}),
+      result: answer.result,
+      ...(answer.attachments.length ? { attachments: answer.attachments } : {}),
     }).catch((err) => {
       clog.warn(`[webhook/result] channel delivery failed for session ${sessionId}: ${errMsg(err)}`);
     });
@@ -4940,16 +4940,16 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
           if (rootFiles.failed.length > 0) {
             log.warn(`Chain: could not carry original file(s) to ${targetAgentSlug}: ${rootFiles.failed.join(", ")}`);
           }
-          const files = await openFiles(payload.attachments);
+          const answer = await answerWithFiles({ result: resultText, attachments: payload.attachments ?? [] });
           const handoffContext = buildHandoffContext({
             rootTask: originalTask,
             senderName: ctx.senderName,
             rootFileNames: rootFiles.attachments.map((att) => att.fileName),
             failedFileNames: rootFiles.failed,
             previousAgentSlug: ctx.agentSlug ?? "",
-            previousOutput: withNote(resultText, leftOutNote(files.left)),
+            previousOutput: answer.result,
           });
-          const forwardedAttachments = mergeHandoffAttachments(rootFiles.attachments, files.attachments);
+          const forwardedAttachments = mergeHandoffAttachments(rootFiles.attachments, answer.attachments);
 
           const run = await runFor({
             userId: ctx.senderId,

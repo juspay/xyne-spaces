@@ -213,7 +213,7 @@ const READONLY_CMD_WRITES = /^(?:\S*\/)?(?:rg\s(?:.*\s)?--(?:pre(?:[\s=]|$)|host
 export function isReadOnlyCommand(cmd: string): boolean {
   const t = (cmd ?? "").trim();
   if (!t || READONLY_SHELL_META.test(t)) return false;
-  const bin = t.split(/\s+/)[0]?.replace(/^.*\//, ""); // basename of the binary
+  const bin = t.split(/\s+/)[0]?.replace(/^\/(?:usr\/)?bin\//, ""); // by name or from a system directory, nothing else
   return !!bin && READONLY_CMD_ALLOW.has(bin) && !READONLY_CMD_WRITES.test(t.replace(/["'\\]/g, ""));
 }
 
@@ -228,7 +228,8 @@ function readOnlyGuard(session: Session, opts: { command?: string; write?: boole
   if (!READONLY_SESSIONS.has(session.id)) return null;
   if (opts.write) return "Error: cannot write files in the read-only sbx-git sandbox.";
   if (opts.destroy) return "Error: refusing to destroy the shared read-only sbx-git sandbox.";
-  if (opts.command !== undefined && !isReadOnlyCommand(opts.command)) return READONLY_REJECT_RUN;
+  // A sealed command is a marker here: the data plane applies the command rules to its text.
+  if (opts.command !== undefined && !sealedText(opts.command) && !isReadOnlyCommand(opts.command)) return READONLY_REJECT_RUN;
   return null;
 }
 
@@ -1194,34 +1195,37 @@ export const sandboxCreate: ToolDefinition = {
 const SEALED_CALL_TIMEOUT_MS = 60_000;
 const DELIVER_TIMEOUT_MS = 120_000;
 
-const commandTimedOut = (timeoutMs: number): string =>
-  `Error: Command exceeded the ${timeoutMs}ms sandbox-run timeout and was abandoned (the VM is still alive; the command may still be running). Do NOT just retry the same command with sandbox-run — it will time out again. Re-run it with sandbox-run-detached and poll with sandbox-poll-job, or pass a larger timeoutMs if you are sure it finishes sooner. DO NOT attempt to destroy the session.`;
+/** The longest a sealed call runs (the data plane's MAX_COMMAND_SECONDS). */
+const MAX_SEALED_CALL_MS = 290_000;
+
+const commandTimedOut = (timeoutMs: number, longest = false): string =>
+  `Error: Command exceeded the ${timeoutMs}ms sandbox-run timeout and was abandoned (the VM is still alive; the command may still be running). Do NOT just retry the same command with sandbox-run — it will time out again. Re-run it with sandbox-run-detached and poll with sandbox-poll-job${longest ? " (no timeoutMs is longer than this)" : ", or pass a larger timeoutMs if you are sure it finishes sooner"}. DO NOT attempt to destroy the session.`;
 
 const sealedText = (value: unknown): boolean => typeof value === "string" && refIdOf(value.trim()) !== undefined;
 
 /**
  * Make a call the runtime can't read: `args` holds the model's text as reference markers. The tool
- * runs in the sandbox, and the data plane applies the rules on commands, paths and secrets.
+ * runs in the sandbox, whose workspace server replaces the secrets in its result, and the data
+ * plane applies the rules on commands and paths.
  */
 async function callSealed(
   session: Session,
   context: ToolExecutionContext,
   tool: string,
   args: Record<string, unknown>,
-  { timeoutMs = SEALED_CALL_TIMEOUT_MS, offset, limit }: { timeoutMs?: number; offset?: unknown; limit?: unknown } = {},
+  wantedMs = SEALED_CALL_TIMEOUT_MS,
 ): Promise<{ text: string; ok: boolean }> {
   if (!context.sealedSandboxCall) return { text: "Error: this run can't make sealed sandbox calls.", ok: false };
+  const timeoutMs = Math.min(wantedMs, MAX_SEALED_CALL_MS);
   const done = await context.sealedSandboxCall({
     target: { sandboxId: session.id, namespace: session.namespace, readOnly: READONLY_SESSIONS.has(session.id), shared: SHARED_SESSIONS.has(session.id) },
     tool,
     args,
     timeoutMs,
-    ...(positiveInt(offset) ? { offset: positiveInt(offset)! } : {}),
-    ...(positiveInt(limit) ? { limit: positiveInt(limit)! } : {}),
     send: (call) => session.commands.runSealed(call, timeoutMs),
     sendFile: (call, ms) => session.commands.streamSealed(call, ms),
   });
-  if ("timedOut" in done) return { text: tool === "run" ? commandTimedOut(timeoutMs) : "Error: the sandbox did not answer in time.", ok: false };
+  if ("timedOut" in done) return { text: tool === "run" ? commandTimedOut(timeoutMs, timeoutMs === MAX_SEALED_CALL_MS) : "Error: the sandbox did not answer in time.", ok: false };
   if ("refused" in done) return { text: done.refused, ok: false };
   if (done.image) context.sealedFiles?.images.push(done.image);
   if (done.attachment) context.sealedFiles?.attachments.push(done.attachment);
@@ -1234,7 +1238,7 @@ async function runCommand(session: Session, cmd: string, timeoutMs: number, cont
     const { stdout, stderr, exitCode } = await session.commands.run(cmd, timeoutMs);
     return redactAndStringify({ stdout, stderr, exitCode, ...notes });
   }
-  const ran = await callSealed(session, context, "run", { command: cmd.trim() }, { timeoutMs });
+  const ran = await callSealed(session, context, "run", { command: cmd.trim() }, timeoutMs);
   return ran.ok ? [ran.text, ...Object.values(notes).map((note) => `Note: ${note}`)].join("\n\n") : ran.text;
 }
 
@@ -1295,8 +1299,6 @@ export const sandboxRun: ToolDefinition = {
     if (!cmd?.trim()) return "Error: cmd or command is required.";
     const destructive = destructiveCommandGuard(cmd);
     if (destructive) return destructive;
-    // A sealed command is a marker here: the data plane applies the command rules to its text.
-    const guarded = sealedText(cmd) ? {} : { command: cmd };
     const waitReady = params["waitReady"] === true;
 
     // Try explicit sessionId first
@@ -1307,7 +1309,7 @@ export const sandboxRun: ToolDefinition = {
       if (!session) return `Error: Session ${explicitSessionId} not found.`;
       const problem = await sessionProblem(session, explicitSessionId, context);
       if (problem) return problem;
-      const roExplicit = readOnlyGuard(session, guarded);
+      const roExplicit = readOnlyGuard(session, { command: cmd });
       if (roExplicit) return roExplicit;
 
       if (waitReady) {
@@ -1342,7 +1344,7 @@ export const sandboxRun: ToolDefinition = {
       if (session) {
         const problem = await sessionProblem(session, slot, context);
         if (problem) return problem;
-        const roStore = readOnlyGuard(session, guarded);
+        const roStore = readOnlyGuard(session, { command: cmd });
         if (roStore) return roStore;
         if (waitReady) {
           try {
@@ -1452,7 +1454,7 @@ export const sandboxRunDetached: ToolDefinition = {
     if (!session) return `Error: Session ${sessionId} not found. Create one with sandbox-create first.`;
     const problem = await sessionProblem(session, sessionId, context);
     if (problem) return problem;
-    const roDetached = readOnlyGuard(session, sealedText(cmd) ? {} : { command: cmd });
+    const roDetached = readOnlyGuard(session, { command: cmd });
     if (roDetached) return roDetached;
 
     if (waitReady) {
@@ -1574,7 +1576,7 @@ export const sandboxWriteFile: ToolDefinition = {
     if (roWrite) return roWrite;
 
     try {
-      if (sealedText(path)) return (await callSealed(session, context, "write", { path, content, encoding })).text;
+      if ([path, content].some(sealedText)) return (await callSealed(session, context, "write", { path, content, encoding })).text;
       const buf = encoding === "base64" ? Buffer.from(content, "base64") : Buffer.from(content, "utf8");
       await session.files.write(path, buf);
       return JSON.stringify({ path, written: true });
@@ -1648,7 +1650,7 @@ export const sandboxEditFile: ToolDefinition = {
     if (oldString === newString) return "Error: oldString and newString are identical.";
 
     try {
-      if (sealedText(path)) return (await callSealed(session, context, "edit", { path, oldString, newString, replaceAll })).text;
+      if ([path, oldString, newString].some(sealedText)) return (await callSealed(session, context, "edit", { path, oldString, newString, replaceAll })).text;
       const current = (await session.files.read(path)).toString("utf8");
       const count = current.split(oldString).length - 1;
       if (count === 0) {
@@ -1657,7 +1659,7 @@ export const sandboxEditFile: ToolDefinition = {
       if (count > 1 && !replaceAll) {
         return `Error: oldString matches ${count} times in ${path}. Add surrounding context to make it unique, or pass replaceAll: true.`;
       }
-      const next = replaceAll ? current.split(oldString).join(newString) : current.replace(oldString, newString);
+      const next = replaceAll ? current.split(oldString).join(newString) : current.replace(oldString, () => newString);
       await session.files.write(path, Buffer.from(next, "utf8"));
       return JSON.stringify({ path, replaced: replaceAll ? count : 1 });
     } catch (err) {
@@ -1956,7 +1958,10 @@ export const sandboxReadFile: ToolDefinition = {
     if (problem) return problem;
 
     try {
-      if (sealedText(path)) return (await callSealed(session, context, "read", { path }, { offset: params["offset"], limit: params["limit"] })).text;
+      if (sealedText(path)) {
+        const [offset, limit] = [positiveInt(params["offset"]), positiveInt(params["limit"])];
+        return (await callSealed(session, context, "read", { path, ...(offset ? { offset } : {}), ...(limit ? { limit } : {}) })).text;
+      }
       const buf = await session.files.read(path);
       const isText = !buf.slice(0, 512).some((b) => b === 0);
       if (isText) {
@@ -2049,7 +2054,7 @@ export const sandboxDeliverFiles: ToolDefinition = {
           continue;
         }
         try {
-          const sent = await callSealed(session, context, "deliver", { path }, { timeoutMs: DELIVER_TIMEOUT_MS });
+          const sent = await callSealed(session, context, "deliver", { path }, DELIVER_TIMEOUT_MS);
           (sent.ok ? names : failed).push(sent.text);
         } catch (err) {
           if (isStaleSessionError(err)) {
@@ -2060,7 +2065,7 @@ export const sandboxDeliverFiles: ToolDefinition = {
           failed.push(sandboxErr(err));
         }
       }
-      const note = failed.length > 0 ? `${failed.length} file(s) failed:\n${failed.join("\n")}` : "";
+      const note = failed.length > 0 ? `${paths.length - names.length} file(s) failed:\n${failed.join("\n")}` : "";
       if (names.length === 0) return `Error: ${note}`;
       return `Delivered ${names.length} file(s) to the user: ${names.join(", ")}${note ? `\n\nNote: ${note}` : ""}`;
     }

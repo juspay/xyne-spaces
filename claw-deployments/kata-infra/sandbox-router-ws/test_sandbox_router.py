@@ -393,7 +393,7 @@ def test_an_answer_that_never_ends_times_out(monkeypatch):
 
 @pytest.mark.parametrize("asked,given", [(0, 1), (60, 60), (10_000, 290)])
 def test_a_calls_timeout_is_bounded(asked, given):
-    assert router.SEALED_CALLS.open(sealed_call(timeout=asked), "box-1", "sandboxes")[2] == given
+    assert router.SEALED_CALLS.open(sealed_call(timeout=asked), "box-1", "sandboxes").timeout == given
 
 
 def test_a_call_over_the_size_limit_is_refused(sent):
@@ -479,6 +479,20 @@ def test_no_file_is_one_record_that_says_why(monkeypatch, answer, first):
     call = sealed_call("stream", {"path": "a"})
     [(last, said)] = records(call, fetch(call).content)
     assert last == 1 and json.loads(said) == first
+
+
+def test_a_refusal_that_never_ends_is_a_timeout():
+    class Slow(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{"error": '
+            await asyncio.sleep(30)
+
+    async def open_slow():
+        client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(422, stream=Slow())))
+        return await sealed_calls.open_file(client, "http://sandbox.test/file", {}, {}, 0.2)
+
+    resp, first, _ = asyncio.run(open_slow())
+    assert resp is None and first == {"error": "timeout"}
 
 
 def test_only_a_files_call_gets_a_file(monkeypatch, sent):

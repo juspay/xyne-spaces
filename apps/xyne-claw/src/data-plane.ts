@@ -217,7 +217,7 @@ export function requireRun(): DataPlaneRun {
 }
 
 const b64url = (b: Buffer | string) => Buffer.from(b).toString("base64url");
-const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+export const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 function proof(runId: string, path: string, body: string): string {
   const now = Math.floor(Date.now() / 1000);
@@ -263,7 +263,11 @@ async function postJson<T>(
   refused?: (status: number, err: ErrorReply) => Error | undefined,
 ): Promise<T> {
   const res = await internalFetch(url, { method: "POST", headers, body, signal, ...(typeof body === "string" ? {} : { duplex: "half" }) } as RequestInit);
-  const reply: unknown = await res.json().catch(() => ({}));
+  // A reply cut off on its way is no reply: read as an empty one it would pass for a call that did nothing.
+  const reply: unknown = await res.json().catch((err: unknown) => {
+    if (res.ok) throw new Error(`${what}: unreadable reply: ${errorText(err)}`);
+    return {};
+  });
   if (!res.ok) {
     const err = ErrorReply.parse(reply);
     throw refused?.(res.status, err) ?? new Error(`${what}: ${res.status} ${err.error ?? ""}`.trim());
@@ -1062,7 +1066,7 @@ export function prepareSandboxCall(
 /** The router's sealed answer to call `id`, as a tool result's references. */
 export function finishSandboxCall(
   run: DataPlaneRun,
-  req: { sandbox: string; namespace: string; id: string; answer: string; cap: number; previewBytes: number; offset?: number; limit?: number },
+  req: { sandbox: string; namespace: string; id: string; answer: string; cap: number; previewBytes: number },
 ) {
   return op(run, "/v1/sandbox/finish", req, FinishReply, {
     timeoutMs: LONG_CALL_TIMEOUT_MS,

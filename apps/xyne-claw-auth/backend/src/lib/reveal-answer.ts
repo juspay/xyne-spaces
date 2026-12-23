@@ -30,13 +30,15 @@ import { takeUnfinished, type ReplyDelta } from "./data-plane-reply.js";
 const log = createLogger("reveal-answer");
 
 const MAX_REFS = 500;
+/** Sealed files opened in one call: each is up to 7 MiB in base64, a reply at most 64 MiB. */
+const MAX_FILES = 5;
 
 /** The texts of `ids` in `sessionId`'s data-plane run; null when the session has none. */
-async function revealed(sessionId: string | undefined, ids: string[]): Promise<Map<string, string> | null> {
+async function revealed(sessionId: string | undefined, ids: string[], batch = MAX_REFS): Promise<Map<string, string> | null> {
   const runId = sessionId ? await dataPlaneRunFor(sessionId) : null;
   if (!runId) return null;
   const texts = new Map<string, string>();
-  for (let i = 0; i < ids.length; i += MAX_REFS) for (const [id, text] of Object.entries(await revealRefs(runId, ids.slice(i, i + MAX_REFS)))) texts.set(id, text);
+  for (let i = 0; i < ids.length; i += batch) for (const [id, text] of Object.entries(await revealRefs(runId, ids.slice(i, i + batch)))) texts.set(id, text);
   return texts;
 }
 
@@ -65,7 +67,9 @@ function stampIconKeys(v: unknown): void {
 export async function openSealedJson<T>(sessionId: string | undefined, payload: T): Promise<T> {
   const ids = [...sealedJsonIds(payload)];
   if (ids.length === 0) return payload;
-  const texts = await revealed(sessionId, ids);
+  const files = sealedJsonIds((payload as { attachments?: unknown } | null)?.attachments);
+  const texts = await revealed(sessionId, ids.filter((id) => !files.has(id)));
+  for (const [id, text] of (texts && (await revealed(sessionId, [...files], MAX_FILES))) ?? []) texts!.set(id, text);
   if (!texts) {
     log.warn(`[reveal-answer] ${ids.length} sealed item(s) but no data-plane run for session=${sessionId ?? "?"}`);
     return payload;
@@ -139,6 +143,15 @@ function dropUnrevealed<T>(payload: T): T {
   } as T;
 }
 
+const WithFiles = z.looseObject({ attachments: z.array(z.unknown()) });
+
+/** An answer without the files that did not open: one has no name or bytes, and would fail the upload of the rest. */
+function dropUnopenedFiles<T>(payload: T): T {
+  const p = WithFiles.safeParse(payload);
+  if (!p.success || !p.data.attachments.some(isSealedJson)) return payload;
+  return { ...p.data, attachments: p.data.attachments.filter((a) => !isSealedJson(a)) } as T;
+}
+
 /** A run that stopped or failed: its answer may lack blocks the data plane holds. */
 const Stopped = z.object({ status: z.enum(["cancelled", "failed"]) });
 const StoppedAnswer = z.looseObject({
@@ -168,7 +181,7 @@ function withUnfinished<T>(payload: T, unfinished: ReplyDelta[]): T {
  */
 export async function finishAnswer<T>(sessionId: string | undefined, payload: T, { keepFiles = false } = {}): Promise<T> {
   // Sealed MCP metadata opens in every run (pending actions, files, sources).
-  let out = await ownFiles(sessionId, await openSealedJson(sessionId, payload));
+  let out = await ownFiles(sessionId, dropUnopenedFiles(await openSealedJson(sessionId, payload)));
   if (!keepFiles) out = await answerWithFiles(out);
   // The data plane sends a stopped block's words as markers: add them before filling.
   if (sessionId && Stopped.safeParse(out).success) {

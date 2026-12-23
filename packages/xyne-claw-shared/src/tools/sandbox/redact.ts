@@ -25,6 +25,10 @@
  * `[\s\S]+?` bounded by a literal terminator, or bounded character classes
  * with single quantifiers — no nested/overlapping quantifiers that could
  * backtrack catastrophically. Keep new patterns linear.
+ *
+ * The sandbox's workspace server applies the same rules to a sealed call's output, from its own
+ * copy of this file (claw-deployments/kata-infra/agent-workspace/src/redact.ts, and the private
+ * repo's agent-workspace): change them together. workspace-copies.test.ts compares them.
  */
 
 const PATTERNS: Array<{ re: RegExp; tag: string }> = [
@@ -187,6 +191,19 @@ export function redactSecrets(text: string): string {
     out = out.replace(re, tag);
   }
   return out;
+}
+
+/** Longer than any match of PATTERNS that has a bound. */
+const NEAR = 20_000;
+
+/** The first place from `at` on that no secret in `text` spans: where its start may be dropped. */
+export function outsideSecrets(text: string, at: number): number {
+  const from = Math.max(0, at - NEAR);
+  const near = text.slice(from, at + NEAR);
+  const spans = PATTERNS.flatMap(({ re }) => [...near.matchAll(re)].map((m) => [m.index, m.index + m[0].length] as const)).sort((a, b) => a[0] - b[0]);
+  let end = at - from;
+  for (const [start, stop] of spans) if (start < end && stop > end) end = stop;
+  return from + end;
 }
 
 /** Names of the secret patterns found in `text` (e.g. "GITHUB_PAT_CLASSIC"), never the values. */

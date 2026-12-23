@@ -66,10 +66,10 @@ export async function openFiles<A extends RunAttachment>(attachments: readonly A
 }
 
 /** What the person is told about files left out; "" with none. */
-export const leftOutNote = (left: readonly string[]): string =>
+const leftOutNote = (left: readonly string[]): string =>
   left.length > 0 ? `_Couldn't attach ${left.join(", ")}: too large to send here, or not available._` : "";
 
-export const withNote = (text: string, note: string): string => [text, note].filter((t) => t.trim()).join("\n\n");
+const withNote = (text: string, note: string): string => [text, note].filter((t) => t.trim()).join("\n\n");
 
 /** `payload` with only the files that are `sessionId`'s run's own. */
 export async function ownFiles<T>(sessionId: string | undefined, payload: T): Promise<T> {
