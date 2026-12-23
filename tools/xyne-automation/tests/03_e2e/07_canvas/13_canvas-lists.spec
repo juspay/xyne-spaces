@@ -2,6 +2,8 @@
 > CV-112–114, 126, the row menu's Duplicate and Open in new tab, and the list header's
 > Shared by person, search scope, Label filter, only-archived option and panel toggle.
 > Each scenario finds its own canvases by their unique titles.
+> The Shared by menu lists only the first 25 active users in the workspace (not just the people
+> who shared), so the Shared by scenario searches the sharer's name before picking them.
 
 ## CV-112 The Mine, Shared and All filters show the right canvases
 * Using browser
@@ -101,6 +103,7 @@
 * Switching to main browser
 * navigating via sidebar to "my-canvas"
 * clicking on "[data-testid='canvas-filter-shared']"
+* typing "user:user-15.name" in "[data-testid='canvas-shared-by-search']"
 * clicking on "[data-testid='canvas-shared-by-user-{}']" filled with "user:user-15.id"
 * waiting for text "user:user-15.canvases.canvas-from-15.title" to appear in "[data-testid='canvas-list']"
 * verifying text containing "user:user-16.canvases.canvas-from-16.title" is not visible in "[data-testid='canvas-list']"
