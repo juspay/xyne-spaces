@@ -607,7 +607,6 @@ def test_transcript_report_for_sealed_call():
     assert report["has_transcript"] is True
     assert report["sealed"] == {
         "path": "transcriptions/room-abc.sealed",
-        "wrappedKey": WRAPPED,
         "stats": s.last_stats,
     }
     assert _report(storage(FakeBucket(), None, required=True)) == {"has_transcript": False}

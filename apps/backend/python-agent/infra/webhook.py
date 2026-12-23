@@ -22,7 +22,7 @@ class WebhookNotifier:
         sealed: Optional[dict] = None,
         not_stored: Optional[dict] = None,
     ) -> bool:
-        """`sealed` ({path, identifiedPath?, wrappedKey, stats}) says the transcript is a sealed
+        """`sealed` ({path, identifiedPath?, stats}) says the transcript is a sealed
         object (transcription.sealed): the backend must not look for a plaintext .jsonl, and
         `stats` (counts only) is all it gets to see. `not_stored` ({reason}) says this session's
         transcript could not be stored without overwriting what is there."""

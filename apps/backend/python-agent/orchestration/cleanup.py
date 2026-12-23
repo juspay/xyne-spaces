@@ -151,9 +151,9 @@ class CleanupManager:
             return {}
         if storage.last_stats is None:
             return {"has_transcript": False}
+        # Not the wrapped key: it is on the object, and the backend refuses ciphertext in a request.
         sealed = {
             "path": storage.storage_filename,
-            "wrappedKey": storage.transcript_key.wrapped_key,
             "stats": storage.last_stats,
         }
         for extra in self.additional_storages:
