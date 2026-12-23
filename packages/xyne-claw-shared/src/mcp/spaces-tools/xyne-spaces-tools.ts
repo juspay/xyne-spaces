@@ -9313,12 +9313,13 @@ const spacesWorkflowsList: ToolDef = {
   description:
     "List the workflows the user can see, normal and conversational (name, id, status, trigger type, folder, step count), newest first. " +
     "Start here to turn a name into an id; every other spaces-workflow-* tool takes an id. " +
-    "Filter by `folderId` and/or `nameContains` (case-insensitive).",
+    "Filter by `folderId`, `nameContains` (case-insensitive) and/or `status`.",
   inputSchema: {
     type: "object",
     properties: {
       folderId: { type: "string", description: "Only this folder (from spaces-workflow-folders)." },
       nameContains: { type: "string", description: "Keep workflows whose name contains this text." },
+      status: { type: "string", description: "Keep workflows in this status, e.g. ACTIVE, DRAFT, DISABLED, PENDING_APPROVAL." },
       limit: { type: "number", minimum: 1, maximum: 200, default: 25, description: "Page size (default 25)." },
       cursor: { type: "string", description: "nextCursor from a previous call." },
     },
@@ -9327,13 +9328,14 @@ const spacesWorkflowsList: ToolDef = {
     const q = new URLSearchParams({ view: "summary", limit: String(Math.min(Math.max(Number(args["limit"] ?? 25) || 25, 1), 200)) });
     if (wfStr(args["folderId"])) q.set("folderId", wfStr(args["folderId"]));
     const needle = wfStr(args["nameContains"]).toLowerCase();
+    const status = wfStr(args["status"]).toUpperCase();
     let cursor = wfStr(args["cursor"]);
     const rows: WorkflowRow[] = [];
-    // A name filter scans on until it has a page of matches (at most WF_MAX_SCAN_PAGES pages).
-    for (let page = 0; page < (needle ? WF_MAX_SCAN_PAGES : 1); page++) {
+    // A name or status filter scans on until it has a page of matches (at most WF_MAX_SCAN_PAGES pages).
+    for (let page = 0; page < (needle || status ? WF_MAX_SCAN_PAGES : 1); page++) {
       if (cursor) q.set("cursor", cursor);
       const res = (await wfCall(`/workflows?${q}`)) as { workflows?: WorkflowRow[]; nextCursor?: string };
-      rows.push(...(res.workflows ?? []).filter((w) => !needle || wfNameOf(w.metadata).toLowerCase().includes(needle)));
+      rows.push(...(res.workflows ?? []).filter((w) => (!needle || wfNameOf(w.metadata).toLowerCase().includes(needle)) && (!status || w.status === status)));
       cursor = res.nextCursor ?? "";
       if (!cursor || rows.length >= 50) break;
     }
@@ -9828,16 +9830,165 @@ interface ExecRow {
   workflowName?: string;
   status: string;
   createdAt: string;
+  updatedAt?: string;
+  /** When a scheduled run becomes eligible. */
+  fireAt?: string;
+  sourceExecutionId?: string;
+  origin?: { event?: { type?: string } };
   endReason?: string;
   progress?: { done: number; total: number; currentStep?: string };
+}
+
+// The SDK's ExecutionStatus values. A run in one of WF_RUN_ENDED does not change again.
+const WF_RUN_STATUSES = ["PENDING", "SCHEDULED", "RUNNING", "EXTERNAL_WAIT", "COMPLETED", "FAILED", "CANCELLED", "SKIPPED"];
+const WF_RUN_ENDED = ["COMPLETED", "FAILED", "CANCELLED"];
+const WF_DAY_MS = 86_400_000;
+
+/** One status or several (a list, or comma-separated). An unknown one is refused: the backend would answer it with no runs. */
+function wfStatuses(v: unknown): string[] {
+  const list = (Array.isArray(v) ? v.map(wfStr) : wfStr(v).split(",")).map((s) => s.trim().toUpperCase()).filter(Boolean);
+  const bad = list.filter((s) => !WF_RUN_STATUSES.includes(s));
+  if (bad.length) throw new Error(`Unknown status ${bad.join(", ")}. A run's status is one of: ${WF_RUN_STATUSES.join(", ")} (EXTERNAL_WAIT: paused, waiting on an approval, a person, a callback or a delay).`);
+  return [...new Set(list)];
+}
+
+/** An ISO 8601 date or date-time argument as epoch ms. */
+function wfTime(args: WfArgs, k: string): number | undefined {
+  if (!wfStr(args[k])) return undefined;
+  const ms = Date.parse(wfStr(args[k]));
+  if (Number.isNaN(ms)) throw new Error(`${k} must be an ISO 8601 date or date-time, e.g. 2026-12-01 or 2026-12-01T09:30:00Z.`);
+  return ms;
+}
+
+const wfDur = (ms: number): string =>
+  ms < 1000 ? `${Math.round(ms)}ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : ms < 3_600_000 ? `${(ms / 60_000).toFixed(1)}m` : `${(ms / 3_600_000).toFixed(1)}h`;
+
+/**
+ * When a finished run ended and how long it took. A run row has no end time of its own: the row is
+ * written only when its status changes, so a finished run's last update is its end. A scheduled run is timed from when it
+ * became eligible. Nothing for a run still going.
+ */
+function wfRunTiming(r: ExecRow): { endedAt?: string; durationMs?: number } {
+  if (!WF_RUN_ENDED.includes(r.status) || !r.updatedAt) return {};
+  const ms = Date.parse(r.updatedAt) - Date.parse(r.fireAt ?? r.createdAt);
+  return { endedAt: r.updatedAt, ...(ms >= 0 ? { durationMs: ms } : {}) };
+}
+
+const wfRunTimes = (r: ExecRow): string => {
+  const t = wfRunTiming(r);
+  return `started ${r.createdAt}${t.endedAt ? ` · ended ${t.endedAt}` : ""}${t.durationMs === undefined ? "" : ` · took ${wfDur(t.durationMs)}`}${r.fireAt ? ` · scheduled for ${r.fireAt}` : ""}`;
+};
+
+const wfRunLine = (r: ExecRow): string =>
+  `- ${r.id} — ${r.workflowName ?? r.workflowId} [${r.status}] ${wfRunTimes(r)}` +
+  `${r.origin?.event?.type ? ` · event ${r.origin.event.type}` : ""}` +
+  `${r.progress ? ` · ${r.progress.done}/${r.progress.total} steps${r.progress.currentStep ? ` at ${r.progress.currentStep}` : ""}` : ""}` +
+  `${r.endReason ? ` · ${r.endReason}` : ""}${r.sourceExecutionId ? ` · rerun of ${r.sourceExecutionId}` : ""}`;
+
+function wfGroup<T>(rows: T[], key: (r: T) => string): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const r of rows) {
+    const list = groups.get(key(r));
+    if (list) list.push(r);
+    else groups.set(key(r), [r]);
+  }
+  return groups;
+}
+
+const wfTally = (rows: ExecRow[]): string => [...wfGroup(rows, (r) => r.status)].map(([status, list]) => `${status} ${list.length}`).join(" · ");
+
+// The backend pages runs by start time and its cursor is that time (workflowsV2/utils.ts encodeCursor).
+const wfCursor = (ms: number): string => Buffer.from(String(ms)).toString("base64");
+
+/**
+ * Runs newest first, started from `from` up to (not including) `to`. The list route takes neither:
+ * `to` goes in as the cursor and the scan stops at the first run older than `from`. Several statuses
+ * are one scan each, merged. At most `max` runs; `more` says older ones were left out.
+ */
+async function wfScanRuns(f: {
+  workflowId: string;
+  folderId: string;
+  statuses: string[];
+  from: number | undefined;
+  to: number | undefined;
+  cursor: string;
+  max: number;
+}): Promise<{ rows: ExecRow[]; more: boolean }> {
+  const scan = async (status: string | undefined): Promise<{ rows: ExecRow[]; more: boolean }> => {
+    const q = new URLSearchParams({ limit: String(Math.min(f.max, 200)) });
+    if (f.workflowId) q.set("workflowId", f.workflowId);
+    if (status) q.set("status", status);
+    if (f.folderId) q.set("folderId", f.folderId);
+    let cursor = f.cursor || (f.to === undefined ? "" : wfCursor(f.to));
+    const rows: ExecRow[] = [];
+    for (let page = 0; page < WF_MAX_SCAN_PAGES; page++) {
+      if (cursor) q.set("cursor", cursor);
+      const res = (await wfCall(`/executions?${q}`)) as { items?: ExecRow[]; nextCursor?: string };
+      const items = res.items ?? [];
+      for (const [i, r] of items.entries()) {
+        const at = Date.parse(r.createdAt);
+        if (f.from !== undefined && at < f.from) return { rows, more: false };
+        // Checked here too, so a change in the backend's cursor cannot let a later run through.
+        if (f.to !== undefined && at >= f.to) continue;
+        rows.push(r);
+        if (rows.length >= f.max) return { rows, more: i < items.length - 1 || !!res.nextCursor };
+      }
+      cursor = res.nextCursor ?? "";
+      if (!cursor) return { rows, more: false };
+    }
+    return { rows, more: true };
+  };
+  const parts = await Promise.all(f.statuses.length ? f.statuses.map(scan) : [scan(undefined)]);
+  if (parts.length === 1 && parts[0]) return parts[0];
+  const rows = parts.flatMap((p) => p.rows).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  return { rows: rows.slice(0, f.max), more: parts.some((p) => p.more) || rows.length > f.max };
+}
+
+/** avg, median, p90, min and max of how long the finished runs among `rows` took. */
+function wfDurations(rows: ExecRow[]): string {
+  const ms = rows
+    .map((r) => wfRunTiming(r).durationMs)
+    .filter((d): d is number => d !== undefined)
+    .sort((a, b) => a - b);
+  if (ms.length === 0) return "no finished run";
+  const at = (p: number): number => ms[Math.max(0, Math.min(ms.length - 1, Math.ceil(p * ms.length) - 1))] ?? 0;
+  return `avg ${wfDur(ms.reduce((a, b) => a + b, 0) / ms.length)} · median ${wfDur(at(0.5))} · p90 ${wfDur(at(0.9))} · min ${wfDur(at(0))} · max ${wfDur(at(1))} (${ms.length} finished)`;
+}
+
+/** What a set of runs (newest first) adds up to: counts, success rate, durations, by day and by workflow. */
+function wfRunStats(rows: ExecRow[]): string {
+  const finished = rows.filter((r) => WF_RUN_ENDED.includes(r.status));
+  const completed = rows.filter((r) => r.status === "COMPLETED").length;
+  const out = [
+    `total ${rows.length} · ${wfTally(rows)}`,
+    `success rate: ${finished.length ? `${Math.round((completed / finished.length) * 100)}% (COMPLETED of ${finished.length} finished)` : "no finished run"}`,
+    `first started ${rows.at(-1)?.createdAt ?? "-"} · last started ${rows[0]?.createdAt ?? "-"}`,
+    `duration (start to end, time spent waiting included): ${wfDurations(rows)}`,
+  ];
+  for (const [status, list] of wfGroup(finished, (r) => r.status)) out.push(`  ${status}: ${wfDurations(list)}`);
+  out.push("", "## By day (UTC, by start time)", ...[...wfGroup(rows, (r) => r.createdAt.slice(0, 10))].map(([day, list]) => `- ${day}: ${list.length} · ${wfTally(list)}`));
+  const byWorkflow = [...wfGroup(rows, (r) => r.workflowId)].sort((a, b) => b[1].length - a[1].length);
+  if (byWorkflow.length > 1) {
+    out.push("", `## By workflow (${byWorkflow.length}${byWorkflow.length > 30 ? ", the 30 with most runs" : ""})`);
+    for (const [id, list] of byWorkflow.slice(0, 30)) out.push(`- ${id} — ${list[0]?.workflowName ?? id}: ${list.length} · ${wfTally(list)} · ${wfDurations(list)}`);
+  }
+  const slowest = finished
+    .map((r) => ({ r, ms: wfRunTiming(r).durationMs ?? -1 }))
+    .filter((x) => x.ms >= 0)
+    .sort((a, b) => b.ms - a.ms)
+    .slice(0, 5);
+  if (slowest.length) out.push("", "## Slowest finished runs", ...slowest.map((x) => wfRunLine(x.r)));
+  const failed = rows.filter((r) => r.status === "FAILED").slice(0, 5);
+  if (failed.length) out.push("", "## Latest failed runs (read one with spaces-workflow-runs executionId, onlyFailedSteps)", ...failed.map(wfRunLine));
+  return out.join("\n");
 }
 
 const spacesWorkflowRuns: ToolDef = {
   name: "spaces-workflow-runs",
   description:
-    "Runs (executions) of workflows, either kind. Without executionId: list them, newest first (id, status, start time, progress) — the first stop for 'did it run?' and 'what failed?'; " +
-    "filter by workflowId, status (FAILED, COMPLETED, CANCELLED, RUNNING) or folderId. With executionId: that run in detail — status, the trigger payload it received and every step with its status and input/output/error, " +
-    "to find which step failed and why.",
+    "Runs (executions) of workflows, either kind. Without executionId: list them, newest first — id, status, start time, end time and duration once finished, the event that started it, progress — the first stop for 'did it run?', 'what failed?' and 'what ran on that day?'; " +
+    `filter by workflowId, folderId, status (one or several of ${WF_RUN_STATUSES.join(", ")}) and by start time with from / to. For totals, success rate and average duration over many runs use spaces-workflow-analytics metric='runs', not this list. ` +
+    "With executionId: that run in detail — status, timing, the trigger payload it received and every step with its status and input/output/error, to find which step failed and why (a step has no timing of its own).",
   inputSchema: {
     type: "object",
     properties: {
@@ -9846,27 +9997,29 @@ const spacesWorkflowRuns: ToolDef = {
       stepName: { type: "string", description: "Detail: show only this step." },
       fullStepData: { type: "boolean", description: "Detail: do not clip step data (up to 100k characters each); use with stepName." },
       workflowId: { type: "string" },
-      status: { type: "string", description: "List: one status, e.g. FAILED." },
+      status: { type: "string", description: "List: one status, or several comma-separated, e.g. FAILED or FAILED,CANCELLED. EXTERNAL_WAIT is a run paused on an approval, a person, a callback or a delay." },
       folderId: { type: "string" },
+      from: { type: "string", description: "List: only runs started at or after this ISO 8601 date or date-time (a date alone is 00:00 UTC)." },
+      to: { type: "string", description: "List: only runs started before this ISO 8601 date or date-time (not included; a date alone is 00:00 UTC, so for all of 14 Dec pass from=2026-12-14, to=2026-12-15)." },
       limit: { type: "number", minimum: 1, maximum: 200, default: 25 },
-      cursor: { type: "string" },
+      cursor: { type: "string", description: "nextCursor from a previous call with the same filters." },
     },
   },
   handler: withToolErrors("Workflow runs error", async (args) => {
     const id = wfStr(args["executionId"]);
     if (!id) {
-      const q = new URLSearchParams({ limit: String(Math.min(Math.max(Number(args["limit"] ?? 25) || 25, 1), 200)) });
-      for (const k of ["workflowId", "status", "folderId", "cursor"]) if (wfStr(args[k])) q.set(k, wfStr(args[k]));
-      const res = (await wfCall(`/executions?${q}`)) as { items?: ExecRow[]; nextCursor?: string };
-      const rows = res.items ?? [];
+      const { rows, more } = await wfScanRuns({
+        workflowId: wfStr(args["workflowId"]),
+        folderId: wfStr(args["folderId"]),
+        statuses: wfStatuses(args["status"]),
+        from: wfTime(args, "from"),
+        to: wfTime(args, "to"),
+        cursor: wfStr(args["cursor"]),
+        max: Math.min(Math.max(Number(args["limit"] ?? 25) || 25, 1), 200),
+      });
       if (rows.length === 0) return ok("No runs found with those filters.");
-      const lines = rows.map(
-        (r) =>
-          `- ${r.id} — ${r.workflowName ?? r.workflowId} [${r.status}] started ${r.createdAt}` +
-          `${r.progress ? ` · ${r.progress.done}/${r.progress.total} steps${r.progress.currentStep ? ` at ${r.progress.currentStep}` : ""}` : ""}` +
-          `${r.endReason ? ` · ${r.endReason}` : ""}`,
-      );
-      return ok(`${rows.length} run(s):\n${lines.join("\n")}${res.nextCursor ? `\n\nnextCursor=${res.nextCursor}` : ""}`);
+      const oldest = Date.parse(rows.at(-1)?.createdAt ?? "");
+      return ok(`${rows.length} run(s) (${wfTally(rows)}), newest first:\n${rows.map(wfRunLine).join("\n")}${more && !Number.isNaN(oldest) ? `\n\nnextCursor=${wfCursor(oldest)}` : ""}`);
     }
     const e = (await wfCall(`/executions/${wfEnc(id)}`)) as ExecRow & {
       triggerData?: unknown;
@@ -9894,29 +10047,69 @@ const spacesWorkflowRuns: ToolDef = {
     });
     const header = shown.length === all.length ? `${all.length} step(s)` : `${shown.length} of ${all.length} step(s) shown${all.length > WF_MAX_STEPS && shown.length === WF_MAX_STEPS ? " (capped; use stepName or onlyFailedSteps)" : " (filtered)"}`;
     return ok(
-      `${e.workflowName ?? e.workflowId} — run ${e.id} [${e.status}] started ${e.createdAt}${e.endReason ? `\nendReason: ${e.endReason}` : ""}\n\n` +
+      `${e.workflowName ?? e.workflowId} — run ${e.id} [${e.status}] ${wfRunTimes(e)}${e.origin?.event?.type ? ` · event ${e.origin.event.type}` : ""}` +
+        `${e.sourceExecutionId ? ` · rerun of ${e.sourceExecutionId}` : ""}${e.endReason ? `\nendReason: ${e.endReason}` : ""}\n\n` +
         `trigger payload:\n${wfJson(e.triggerData ?? null, full ? 100_000 : 3000)}\n\n## ${header}\n${steps.join("\n\n") || "(none)"}` +
         `${shown.length < all.length && !stepName && !onlyFailed ? `\n\nnot shown (read one with stepName): ${all.slice(WF_MAX_STEPS).map((s) => `${s.stepName} [${s.status}]`).join(", ")}` : ""}`,
     );
   }),
 };
 
-const WF_METRICS = ["summary", "top-errors", "approvals", "conversations", "counts"];
+const WF_METRICS = ["summary", "runs", "top-errors", "approvals", "conversations", "counts"];
+// ponytail: 'runs' is counted here from the run list, so it stops at this many; a route that aggregates in the database lifts it.
+const WF_MAX_STAT_RUNS = WF_MAX_SCAN_PAGES * 200;
+
+interface WfSummary {
+  totalRuns: number;
+  successRate: number;
+  byStatus?: Record<string, number>;
+  runsByDay?: Array<{ date: string; COMPLETED: number; FAILED: number; RUNNING: number; CANCELLED: number }>;
+  byWorkflow?: Array<{ workflowId: string; name: string; status: string; eventType: string; totalRuns: number; failedRuns: number; lastRunAt: string | null }>;
+  recentFailures?: Array<{ executionId: string; workflowId: string; workflowName: string; createdAt: string }>;
+  activeWorkflows: number;
+  totalWorkflows: number;
+}
+
+/** The dashboard's summary a line a fact: as JSON a workspace's worth of workflows is clipped before its totals. */
+function wfSummaryText(s: WfSummary): string {
+  const workflows = [...(s.byWorkflow ?? [])].sort((a, b) => b.totalRuns - a.totalRuns);
+  return [
+    `total runs ${s.totalRuns} · success rate ${s.successRate}% of finished runs · ${Object.entries(s.byStatus ?? {}).map(([status, n]) => `${status} ${n}`).join(" · ") || "no runs"}`,
+    `workflows: ${s.activeWorkflows} active of ${s.totalWorkflows}`,
+    "",
+    "## By day",
+    ...(s.runsByDay ?? []).map((d) => `- ${d.date}: COMPLETED ${d.COMPLETED} · FAILED ${d.FAILED} · RUNNING ${d.RUNNING} · CANCELLED ${d.CANCELLED}`),
+    "",
+    `## By workflow (${workflows.length}${workflows.length > 50 ? ", the 50 with most runs" : ""})`,
+    ...workflows.slice(0, 50).map((w) => `- ${w.workflowId} — ${w.name} [${w.status}] trigger=${w.eventType}: ${w.totalRuns} run(s), ${w.failedRuns} failed${w.lastRunAt ? ` · last run ${w.lastRunAt}` : ""}`),
+    "",
+    "## Recent failures",
+    ...(s.recentFailures ?? []).map((f) => `- ${f.executionId} — ${f.workflowName} (${f.workflowId}) at ${f.createdAt}`),
+    "",
+    "[Durations, one workflow, or a window with an end: metric='runs'.]",
+  ].join("\n");
+}
 
 const spacesWorkflowAnalytics: ToolDef = {
   name: "spaces-workflow-analytics",
   description:
-    "Workflow analytics over the last `sinceDays` (default 7), as the workflow dashboard shows them. `metric`: 'summary' runs by status and by day (optionally one folderId) · " +
-    "'top-errors' the most frequent failure messages (limit, folderId) · 'approvals' approvals decided, on time or late · " +
-    "'conversations'{workflowId} one conversational flow's journey: started, finished, abandoned, where people drop off, per-screen use, timing and turns (the backend cuts it to the newest week) · " +
+    "Workflow analytics over a window: the last `sinceDays` (default 7), or from `from`. `metric`: " +
+    "'summary' the dashboard's totals up to now: total runs, success rate, runs by status and by day, runs and failures per workflow, recent failures (optionally one folderId) · " +
+    "'runs'{workflowId?,folderId?,status?,from?,to?} counted from the runs themselves, so it takes one workflow, chosen statuses and a window with an end: total, by status, success rate, " +
+    `average / median / p90 / min / max duration, by day, by workflow, the slowest and the latest failed runs (reads at most the ${WF_MAX_STAT_RUNS} newest runs of the window, and says when it stopped there) · ` +
+    "'top-errors' the most frequent failure messages with the runs that hit them (limit, folderId) · 'approvals' approvals decided, on time or late, and the mean time to decide · " +
+    "'conversations'{workflowId,to?} one conversational flow's journey: started, finished, abandoned, where people drop off, per-screen use, timing and turns (the backend cuts it to the newest week) · " +
     "'counts' how many workflows exist and are active, in all and per folder.",
   inputSchema: {
     type: "object",
     properties: {
       metric: { type: "string", enum: WF_METRICS },
-      sinceDays: { type: "number", minimum: 1, maximum: 90, default: 7 },
-      folderId: { type: "string", description: "summary / top-errors: only this folder." },
-      workflowId: { type: "string", description: "conversations: the conversational flow." },
+      sinceDays: { type: "number", minimum: 1, maximum: 90, default: 7, description: "The window starts this many days ago. Ignored when `from` is given." },
+      from: { type: "string", description: "The window's start, an ISO 8601 date or date-time (a date alone is 00:00 UTC), instead of sinceDays." },
+      to: { type: "string", description: "runs / conversations: the window's end (not included), an ISO 8601 date or date-time. Default now." },
+      folderId: { type: "string", description: "summary / runs / top-errors: only this folder." },
+      workflowId: { type: "string", description: "runs: only this workflow. conversations: the conversational flow (required)." },
+      status: { type: "string", description: "runs: only these statuses, one or several comma-separated, e.g. FAILED,CANCELLED." },
       limit: { type: "number", minimum: 1, maximum: 50, default: 5, description: "top-errors: how many." },
     },
     required: ["metric"],
@@ -9925,15 +10118,32 @@ const spacesWorkflowAnalytics: ToolDef = {
     const metric = wfStr(args["metric"]);
     if (!WF_METRICS.includes(metric)) return err(`metric must be one of: ${WF_METRICS.join(", ")}`);
     if (metric === "counts") return ok(wfJson(await wfCall("/workflows/counts")));
-    const days = Math.min(Math.max(Number(args["sinceDays"] ?? 7) || 7, 1), 90);
-    const q = new URLSearchParams({ since: new Date(spacesNow() - days * 86_400_000).toISOString() });
+    const now = spacesNow();
+    const from = wfTime(args, "from") ?? now - Math.min(Math.max(Number(args["sinceDays"] ?? 7) || 7, 1), 90) * WF_DAY_MS;
+    const to = wfTime(args, "to");
+    if (from >= (to ?? now)) return err("from must be before to (and before now).");
+    const [workflowId, folderId] = [wfStr(args["workflowId"]), wfStr(args["folderId"])];
+    if (metric === "runs") {
+      const span = `from ${new Date(from).toISOString()} to ${to === undefined ? "now" : new Date(to).toISOString()}`;
+      const { rows, more } = await wfScanRuns({ workflowId, folderId, statuses: wfStatuses(args["status"]), from, to, cursor: "", max: WF_MAX_STAT_RUNS });
+      if (rows.length === 0) return ok(`No runs started ${span} with those filters.`);
+      const capped = more ? `\nNOT THE WHOLE WINDOW: only its ${rows.length} newest runs were read, back to ${rows.at(-1)?.createdAt ?? "-"}. Narrow the window, or add workflowId or status.` : "";
+      return ok(`Runs started ${span}${capped}\n\n${wfRunStats(rows)}`);
+    }
+    // Refused, not dropped: an answer for a wider set than was asked for reads as the answer.
+    if (to !== undefined && metric !== "conversations") return err(`metric '${metric}' always runs up to now. For a window with an end use metric='runs'.`);
+    if (workflowId && metric !== "conversations") return err(`metric '${metric}' cannot be narrowed to one workflow. Use metric='runs' with workflowId.`);
+    if (wfStr(args["status"])) return err("status is for metric='runs'.");
+    const q = new URLSearchParams({ since: new Date(from).toISOString() });
     if (metric === "conversations") {
-      if (!wfStr(args["workflowId"])) return err("workflowId is required for conversations");
-      q.set("workflowId", wfStr(args["workflowId"]));
-    } else if (metric !== "approvals" && wfStr(args["folderId"])) q.set("folderId", wfStr(args["folderId"]));
-    if (metric === "summary") q.set("rangeDays", String(days));
+      if (!workflowId) return err("workflowId is required for conversations");
+      q.set("workflowId", workflowId);
+      if (to !== undefined) q.set("until", new Date(to).toISOString());
+    } else if (metric !== "approvals" && folderId) q.set("folderId", folderId);
+    if (metric === "summary") q.set("rangeDays", String(Math.min(Math.ceil((now - from) / WF_DAY_MS), 90)));
     if (metric === "top-errors") q.set("limit", String(Math.min(Math.max(Number(args["limit"] ?? 5) || 5, 1), 50)));
-    return ok(wfJson(await wfCall(`/analytics/${metric}?${q}`)));
+    const res = await wfCall(`/analytics/${metric}?${q}`);
+    return ok(metric === "summary" ? wfSummaryText(res as WfSummary) : wfJson(res));
   }),
 };
 

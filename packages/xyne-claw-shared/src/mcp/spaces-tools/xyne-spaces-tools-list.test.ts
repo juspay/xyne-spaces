@@ -1219,6 +1219,46 @@ describe("workflow tools", () => {
     expect(r).toContain("not shown (read one with stepName): s50 [COMPLETED]");
   });
 
+  it("lists runs of a day: `to` as the cursor, stopping at the first run older than `from`, with end time and duration", async () => {
+    const run = (id: string, status: string, createdAt: string, updatedAt: string) => ({ id, workflowId: "w1", workflowName: "Triage", status, createdAt, updatedAt });
+    mocks.spacesFetch.mockResolvedValueOnce({
+      items: [run("e3", "FAILED", "2026-12-14T10:00:00.000Z", "2026-12-14T10:00:30.000Z"), run("e1", "FAILED", "2026-12-13T23:00:00.000Z", "2026-12-13T23:00:01.000Z")],
+      nextCursor: "older",
+    });
+    const r = await text("spaces-workflow-runs", { status: "failed", from: "2026-12-14", to: "2026-12-15" });
+    const cursor = Buffer.from(String(Date.parse("2026-12-15"))).toString("base64");
+    expect(mocks.spacesFetch.mock.calls[0]?.[0]).toBe(`/api/workflows-v2/claw/executions?limit=25&status=FAILED&cursor=${encodeURIComponent(cursor)}`);
+    expect(mocks.spacesFetch).toHaveBeenCalledTimes(1);
+    expect(r.text).toContain("1 run(s) (FAILED 1)");
+    expect(r.text).toContain("e3 — Triage [FAILED] started 2026-12-14T10:00:00.000Z · ended 2026-12-14T10:00:30.000Z · took 30.0s");
+    expect(r.text).not.toContain("e1");
+    expect(r.text).not.toContain("nextCursor");
+  });
+
+  it("refuses a status no run has, which the backend would answer with no runs", async () => {
+    const r = await text("spaces-workflow-runs", { status: "SUCCESS" });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain("COMPLETED");
+    expect(mocks.spacesFetch).not.toHaveBeenCalled();
+  });
+
+  it("adds the runs of a window up: counts, success rate and durations of the finished ones", async () => {
+    const run = (id: string, status: string, seconds: number) => ({ id, workflowId: "w1", workflowName: "Triage", status, createdAt: "2026-12-14T10:00:00.000Z", updatedAt: new Date(Date.parse("2026-12-14T10:00:00.000Z") + seconds * 1000).toISOString() });
+    mocks.spacesFetch.mockResolvedValueOnce({ items: [run("e1", "COMPLETED", 10), run("e2", "COMPLETED", 20), run("e3", "FAILED", 60), run("e4", "RUNNING", 5)] });
+    const r = await text("spaces-workflow-analytics", { metric: "runs", workflowId: "w1", from: "2026-12-14", to: "2026-12-15" });
+    expect(mocks.spacesFetch.mock.calls[0]?.[0]).toContain("/executions?limit=200&workflowId=w1&cursor=");
+    expect(r.text).toContain("total 4 · COMPLETED 2 · FAILED 1 · RUNNING 1");
+    expect(r.text).toContain("success rate: 67% (COMPLETED of 3 finished)");
+    expect(r.text).toContain("avg 30.0s · median 20.0s · p90 1.0m · min 10.0s · max 1.0m (3 finished)");
+    expect(r.text).toContain("- 2026-12-14: 4");
+    expect(r.text).not.toContain("NOT THE WHOLE WINDOW");
+  });
+
+  it("refuses an end date on a metric that always runs up to now", async () => {
+    expect((await text("spaces-workflow-analytics", { metric: "summary", from: "1969-12-01", to: "1969-12-02" })).isError).toBe(true);
+    expect(mocks.spacesFetch).not.toHaveBeenCalled();
+  });
+
   it("reads a whole config without clipping it", async () => {
     const config = { trigger: { type: "MANUAL" }, steps: [{ id: "a", type: "CODE", config: { code: "x".repeat(30_000) } }] };
     mocks.spacesFetch.mockResolvedValueOnce({ id: "w1", status: "DRAFT", eventType: "MANUAL", folderId: "f", metadata: '{"name":"N"}', summary: null, config: JSON.stringify(config) });
