@@ -20,6 +20,7 @@ import { usePlatform } from '../../hooks/usePlatform';
 import { useZero } from '../../hooks/useZero';
 import { mutators } from '../../zero/mutators';
 import { cn } from '../../utils/classNames';
+import { isNonHumanUser } from '../../utils/userDisplayName';
 import type { User as UserType } from '../../machines/stateMachine';
 
 const isWorkspaceAdmin = (role: WorkspaceRole | null | undefined): boolean =>
@@ -53,7 +54,10 @@ const WorkspaceRoleBadge = ({ role }: { role: WorkspaceRole | null }): ReactElem
 export const MembersTab = (): ReactElement => {
   const self = useSelf();
   const z = useZero();
-  const users = useUsers();
+  // Bots, apps and agents are workspace users so they can post messages, but they are not
+  // people: they are not listed or counted here (installed apps are managed on the Apps page).
+  const allUsers = useUsers();
+  const users = useMemo(() => allUsers.filter(u => !isNonHumanUser(u)), [allUsers]);
   const { isMobile } = usePlatform();
   const canEditAccess = useHasResourceAccess('USERS');
   const [searchQuery, setSearchQuery] = useState('');
