@@ -64,6 +64,7 @@ beforeEach(() => {
   router.sharedRepoFailReason = "";
   router.jobStatus = null;
   router.execute = null;
+  router.files = {};
 });
 
 /** The tools, loaded afresh, with these profiles as what claw-auth gives the runtime. */
@@ -369,4 +370,43 @@ describe("git-read in a shared sandbox", () => {
     await gitRead.execute({ repo: "billing", args: ["log", "--oneline"] }, ctx);
     expect(seen).toEqual(["git -C '/workspace/src/billing-service' 'log' '--oneline'"]);
   }, 30_000);
+});
+
+describe("what an agent may use in a shared read-only sandbox", () => {
+  const shared = async () => {
+    const tools = await freshTools();
+    const ctx = chat();
+    const out = await tools.sandboxRepoSetup.execute({ repoName: "proj-priv" }, ctx);
+    const sessionId = /sessionId: (\S+)/.exec(out)![1]!;
+    router.sent.length = 0;
+    return { tools, ctx, sessionId };
+  };
+
+  it("runs no command of the agent's", async () => {
+    const { tools, ctx, sessionId } = await shared();
+    for (const cmd of ["cat /workspace/billing/a", "ls", "id"]) {
+      expect(await tools.sandboxRun.execute({ sessionId, cmd }, ctx)).toMatch(/runs no commands/);
+      expect(await tools.sandboxRunDetached.execute({ sessionId, cmd }, ctx)).toMatch(/runs no commands/);
+    }
+    expect(await tools.sandboxRun.execute({ cmd: "ls" }, ctx)).toMatch(/runs no commands/);
+    expect(await tools.sandboxPollJob.execute({ sessionId, jobId: "job-0" }, ctx)).toMatch(/runs no commands/);
+    expect(router.sent).toEqual([]);
+  });
+
+  it("reads and delivers only files in /workspace, links followed", async () => {
+    const { tools, ctx, sessionId } = await shared();
+    const real: Record<string, string> = { "/workspace/link": "/etc/hosts", "/workspace/key": "/workspace/.ssh/id_rsa", "/workspace/none": "" };
+    router.execute = (_sandbox, command) => {
+      const path = /^realpath -- '(.*)'$/.exec(command)?.[1];
+      return path === undefined ? undefined : { stdout: `${real[path] ?? path}\n`, stderr: "", exit_code: real[path] === "" ? 1 : 0 };
+    };
+    for (const path of ["/proc/1/cmdline", "/workspace/../etc/hosts", "workspace/a", "/workspacex/a", "/workspace/link"]) {
+      expect(await tools.sandboxReadFile.execute({ sessionId, path }, ctx), path).toMatch(/not in \/workspace/);
+      expect(await tools.sandboxDeliverFiles.execute({ sessionId, paths: [path] }, ctx), path).toMatch(/not in \/workspace/);
+    }
+    expect(await tools.sandboxReadFile.execute({ sessionId, path: "/workspace/key" }, ctx)).toMatch(/credential file/);
+    expect(await tools.sandboxReadFile.execute({ sessionId, path: "/workspace/none" }, ctx)).toMatch(/was not found/);
+    router.files = { "/workspace/billing/a.txt": "hello" };
+    expect(JSON.parse(await tools.sandboxReadFile.execute({ sessionId, path: "/workspace/billing/a.txt" }, ctx))).toMatchObject({ content: "hello" });
+  });
 });
