@@ -58,26 +58,20 @@ const str = (value: unknown): string => (typeof value === 'string' ? value.trim(
 type InstallNames = { appId?: unknown; workspaceId?: unknown; botUserId?: unknown };
 
 /**
- * The agent install claw-auth acts for: the one it names (`appId`, `workspaceId`, `botUserId`), in
- * the workspace of its bot note or job ticket (`x-claw-bot-note` header); the note's own install when it names
- * none. Without a note, the named one until notes are required.
+ * The agent install claw-auth names (`appId`, `workspaceId`, `botUserId`), when its bot note or job
+ * ticket (`x-claw-bot-note` header) is for that workspace. Without one, too, until notes are required.
  */
 async function installClaim(headers: Record<string, unknown>, names: InstallNames): Promise<{ appId: string; workspaceId: string; botUserId: string }> {
-  const [appId, workspaceId, botUserId] = [str(names.appId), str(names.workspaceId), str(names.botUserId)];
+  const claim = { appId: str(names.appId), workspaceId: str(names.workspaceId), botUserId: str(names.botUserId) };
+  if (!claim.appId || !claim.workspaceId || !claim.botUserId) throw new ClawAgentError('appId, workspaceId and botUserId are required', 400);
   const note = readBotNote(headers[BOT_NOTE_HEADER]);
   // 403s, not 404s: claw-auth takes a 404 as the agent being removed.
-  if (note) {
-    if (workspaceId && workspaceId !== note.workspaceId) throw new ClawAgentError('the bot note is for another workspace', 403);
-    const install = appId || botUserId ? { appId, botUserId } : { appId: note.appId, botUserId: note.botUserId };
-    if (!install.appId || !install.botUserId) throw new ClawAgentError('appId, workspaceId and botUserId are required', 400);
-    const claim = { appId: install.appId, botUserId: install.botUserId, workspaceId: note.workspaceId };
-    // A job's ticket: only while the person who approved the job is active in that workspace.
-    if (!note.orgMemberId || found(await agentBotFindUsers(claim, { orgMemberId: note.orgMemberId })).length) return claim;
-  }
+  if (note && note.workspaceId !== claim.workspaceId) throw new ClawAgentError('the bot note is for another workspace', 403);
+  // A job's ticket: only while the person who approved the job is active in that workspace.
+  if (note && (!note.orgMemberId || found(await agentBotFindUsers(claim, { orgMemberId: note.orgMemberId })).length)) return claim;
   if (config.xyneClaw.botNotesRequired) throw new ClawAgentError('a valid bot note is required', 403);
-  if (!appId || !workspaceId || !botUserId) throw new ClawAgentError('appId, workspaceId and botUserId are required', 400);
-  logger.info('[ClawAgents] asked for without a valid bot note', { appId, workspaceId });
-  return { appId, workspaceId, botUserId };
+  logger.info('[ClawAgents] asked for without a valid bot note', { appId: claim.appId, workspaceId: claim.workspaceId });
+  return claim;
 }
 
 /** A directory read's value; 404 when the named bot isn't the agent's live install there. */

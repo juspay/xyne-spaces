@@ -4,13 +4,14 @@ import { z } from 'zod';
 // ─── Claw agents (/claw-agents/...): Claw agents are Spaces apps with an AGENT bot ───────────
 // (claw/agentApps.ts). The service routes are claw-auth's (`claw-service` login: its signed
 // one-shot assertion in `x-service-assertion`, claw/serviceAuth.ts); they name the agent install
-// claw-auth acts for (a bot note in `x-claw-bot-note`, or `appId`, `workspaceId`, `botUserId`) and Spaces reads as that bot, so every
-// answer covers only that workspace. The user routes take the Spaces session; the Claw user
-// binding is claw-auth calling on the user's own session, so it also checks claw-auth's assertion.
+// claw-auth acts for (`appId`, `workspaceId`, `botUserId`, with a bot note for that workspace in
+// `x-claw-bot-note`) and Spaces reads as that bot, so every answer covers only that workspace. The
+// user routes take the Spaces session; the Claw user binding is claw-auth calling on the user's own
+// session, so it also checks claw-auth's assertion.
 // Bodies and queries are checked by the handlers, as before: their 400 `{ success: false, error }`.
 // Every refusal is `{ success: false, error }` (the logins' own: `{ error }`).
 
-/** The agent install claw-auth acts for (query of the directory reads); each required without a bot note, checked by the handler. */
+/** The agent install claw-auth acts for (query of the directory reads); each required, checked by the handler. */
 const installQuery = {
   appId: z.unknown().optional(),
   workspaceId: z.unknown().optional(),

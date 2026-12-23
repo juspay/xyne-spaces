@@ -104,7 +104,7 @@ describe('claw events', () => {
     const { note, claims } = await noteOf(mention);
     expect(claims).toMatchObject({ app: 'app1', bot: 'bot1', ws: 'ws1', kind: 'event', person: 'alice', channel: 'c1', thread: 't1', msg: 'm1' });
     expect(Number(claims.exp) - Number(claims.iat)).toBe(86_400);
-    expect(readBotNote(note)).toEqual({ appId: 'app1', botUserId: 'bot1', workspaceId: 'ws1' });
+    expect(readBotNote(note)).toEqual({ workspaceId: 'ws1' });
   });
 
   it('a message an agent sent carries no note', async () => {
@@ -138,7 +138,7 @@ describe('claw events', () => {
     Object.assign(mockConfig.xyneClaw, { delegationPrivateKey: next.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(), delegationKeyId: 'spaces-2' });
     expect(readBotNote(note)).toBeNull();
     mockConfig.xyneClaw.delegationPublicKeys = JSON.stringify({ 'spaces-1': spaces.publicKey.export({ type: 'spki', format: 'pem' }).toString() });
-    expect(readBotNote(note)).toMatchObject({ appId: 'app1' });
+    expect(readBotNote(note)).toEqual({ workspaceId: 'ws1' });
     Object.assign(mockConfig.xyneClaw, before);
   });
 
@@ -169,7 +169,7 @@ describe('claw events', () => {
     ]) expect(readBotNote(bad)).toBeNull();
   });
 
-  it('only a bot note names an install', async () => {
+  it('only an unchanged bot note is read as one', async () => {
     const { note } = await noteOf(mention);
     const [h, p, sig] = note.split('.') as [string, string, string];
     const other = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(p, 'base64url').toString()), app: 'app2' })).toString('base64url');

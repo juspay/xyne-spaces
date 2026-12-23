@@ -131,7 +131,10 @@ export async function dispatchAgentEvent(
   const payload = event.payload as unknown as Record<string, unknown>;
   const senderUserId = typeof payload?.userId === 'string' ? payload.userId : undefined;
   // The sender's approval for the run this event starts (claw/runApproval.ts), signed with the body.
-  const approval = senderUserId && typeof payload?.messageId === 'string' ? await runApprovalFor(payload.messageId, senderUserId) : undefined;
+  const [approval, note] = await Promise.all([
+    senderUserId && typeof payload?.messageId === 'string' ? runApprovalFor(payload.messageId, senderUserId) : undefined,
+    eventNote(agent, event),
+  ]);
   // Sealed fields (message content, file names) go as the values they hold, as app webhooks send
   // them (apps/core/eventSubscriptionUtils.ts): JSON.stringify throws on an UnreadableString.
   // With it, which agent the message went to: this one (mintRunAgentToken).
@@ -143,7 +146,6 @@ export async function dispatchAgentEvent(
   const token = mintEventToken({ agent, ...(senderUserId ? { senderUserId } : {}), eventType: String(event.eventType), body });
   if (!token) throw new Error('Spaces signing key not configured; cannot deliver agent events');
 
-  const note = await eventNote(agent, event);
   const response = await fetch(agentEventUrl(agent.appId), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', [CLAW_EVENT_HEADER]: token, ...note, 'X-Source': 'XyneSpaces' },

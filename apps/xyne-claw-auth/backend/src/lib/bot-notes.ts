@@ -13,12 +13,12 @@
  */
 
 import type { NextFunction, Request, Response } from "express";
-import { decodeProtectedHeader, importSPKI, jwtVerify } from "jose";
+import { decodeProtectedHeader, jwtVerify } from "jose";
 import { z } from "zod";
-import { CONFIG } from "../config.js";
 import { createLogger } from "../logger.js";
 import { redisService } from "../redis.js";
 import { errMsg } from "./errors.js";
+import { issuerKey } from "./service-assertion.js";
 
 const log = createLogger("bot-notes");
 
@@ -26,9 +26,9 @@ export const BOT_NOTE_HEADER = "x-claw-bot-note";
 /** The field of Spaces' own note; a job ticket's is `job:<approver>`. */
 const NOTE = "note";
 /** What claw-auth keeps, by the token's `typ`: who signs it, and its field in the workspace's hash. */
-const KINDS: Record<string, { issuer: string; keys: () => Record<string, string>; field: (om?: string) => string }> = {
-  "claw-bot-note+jwt": { issuer: "xyne-spaces", keys: () => CONFIG.spacesDelegationPublicKeys, field: () => NOTE },
-  "claw-job-ticket+jwt": { issuer: "xyne-claw-data-plane", keys: () => CONFIG.clawDataPlanePublicKeys, field: (om) => `job:${om}` },
+const KINDS: Record<string, { issuer: string; field: (om?: string) => string }> = {
+  "claw-bot-note+jwt": { issuer: "xyne-spaces", field: () => NOTE },
+  "claw-job-ticket+jwt": { issuer: "xyne-claw-data-plane", field: (om) => `job:${om}` },
 };
 /** While Redis is down its client queues commands: a request waits this long once, then none does for a while. */
 const REDIS_WAIT_MS = 300;
@@ -79,9 +79,9 @@ export async function keepBotNote(note: string): Promise<boolean> {
   try {
     const { kid, typ } = decodeProtectedHeader(note);
     const kind = typ && Object.hasOwn(KINDS, typ) ? KINDS[typ] : undefined;
-    const pem = kid ? kind?.keys()[kid] : undefined;
-    if (!kind || !pem) throw new Error("unknown key or type");
-    const { payload } = await jwtVerify(note, await importSPKI(pem, "ES256"), {
+    const key = kind && kid ? issuerKey(kind.issuer, kid) : null;
+    if (!kind || !key) throw new Error("unknown key or type");
+    const { payload } = await jwtVerify(note, key, {
       algorithms: ["ES256"],
       issuer: kind.issuer,
       audience: "xyne-spaces-api",

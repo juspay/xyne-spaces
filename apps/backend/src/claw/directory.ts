@@ -91,7 +91,6 @@ export async function usersByHandle(handle: string): Promise<UserHit[]> {
 
 /** The active user of this org member. */
 export async function usersByOrgMember(orgMemberId: string): Promise<UserHit[]> {
-  if (!orgMemberId) return [];
   return db.user.findMany({ where: { status: 'ACTIVE', orgMemberId }, select: { id: true, name: true }, take: LIMIT });
 }
 

@@ -61,16 +61,14 @@ export function personBotNote(user: { id: string; workspaceId: string }): string
   return signNote({ ws: user.workspaceId, kind: 'person', person: user.id });
 }
 
-/** What a note says: its workspace, the install it names if any, and for a job ticket whose job it is. */
+/** What a note says: its workspace, and for a job ticket whose job it is. */
 export interface BotNote {
   workspaceId: string;
-  appId?: string;
-  botUserId?: string;
   /** The org member who approved the job. */
   orgMemberId?: string;
 }
 
-/** Null when the note isn't valid. Whether the install and the member are still active is the caller's check. */
+/** Null when the note isn't valid. Whether the member is still active is the caller's check. */
 export function readBotNote(note: unknown): BotNote | null {
   const result = verifyEs256(note, spacesPublicKey, {
     issuer: SPACES_ISSUER,
@@ -80,9 +78,7 @@ export function readBotNote(note: unknown): BotNote | null {
   });
   if (typeof result === 'string') return readJobTicket(note);
   const claims = NoteClaims.safeParse(result.payload);
-  if (!claims.success) return null;
-  const { app, bot, ws } = claims.data;
-  return { workspaceId: ws, ...(app && bot ? { appId: app, botUserId: bot } : {}) };
+  return claims.success ? { workspaceId: claims.data.ws } : null;
 }
 
 function readJobTicket(ticket: unknown): BotNote | null {
