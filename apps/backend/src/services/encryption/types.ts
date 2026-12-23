@@ -669,6 +669,11 @@ export interface EncryptionProvider {
   /** Opens a call for the split transcription pipeline. */
   openTranscriptionSession(input: OpenTranscriptionSessionInput): Promise<TranscriptionSession>;
   /**
+   * The same for a Google Meet, with the call key, in one ticket only the egress proxy opens: it hears
+   * the meeting. The Meet bot carries the ticket there and can read none of it.
+   */
+  openMeetTicket(input: OpenTranscriptionSessionInput): Promise<{ ticket: string }>;
+  /**
    * A call recording's storage key for its recorder or stitch worker: one key per recording
    * under the workspace's storage key, created by the recorder's first request. The backend
    * relaying `grant` can read neither the key nor the recording.

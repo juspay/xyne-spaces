@@ -1,7 +1,7 @@
 import { internalApi } from '@xyne/spec';
 import { implement } from '@/framework/api';
 import { emailLogin } from './internal-api/auth/auth.controller';
-import { meetBotLivekit, meetBotStatus } from './internal-api/meet-bot/meetBot.controller';
+import { meetBotLivekit, meetBotRelay, meetBotStatus } from './internal-api/meet-bot/meetBot.controller';
 import { orgMemberCheck, orgMembersDeactivated } from './internal-api/org-members/org-members.controller';
 import { myTickets, searchUsers, session, transcriptReady } from './internal-api/transcription-agent/transcription-agent.controller';
 import { colleagueConfig, colleagueReset, colleagueStop, colleagueTurn } from './internal-api/xyne-colleague/xyne-colleague.controller';
@@ -35,6 +35,7 @@ export const internalRoutes = implement(internalApi, {
   meetBot: {
     status: meetBotStatus,
     livekit: meetBotLivekit,
+    relay: meetBotRelay,
   },
   claw: {
     clientManifest: clawClientManifest,

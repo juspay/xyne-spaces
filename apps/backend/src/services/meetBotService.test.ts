@@ -7,7 +7,10 @@ jest.mock('@xyne/shared', () => ({
   CallOrigin: { GOOGLE_CALENDAR: 'GOOGLE_CALENDAR', MEET_BOT: 'MEET_BOT' },
 }));
 jest.mock('@/config/env', () => ({
-  config: { meetBot: { enabled: true, url: 'http://bot:3010', apiKey: 'k'.repeat(32) } },
+  config: {
+    meetBot: { enabled: true, url: 'http://bot:3010', apiKey: 'k'.repeat(32) },
+    internal: { transcriptSealingEnabled: true, transitProxyEgressKeyVersion: 3 },
+  },
 }));
 jest.mock('@/bypassAcl/meetBotServices', () => ({
   createMeetBotCarrier: jest.fn(),
@@ -51,11 +54,15 @@ jest.mock('@/services/liveKitService', () => ({
     resolveAgentNameForUser: jest.fn(async () => 'agent-a'),
   },
 }));
+jest.mock('@/bypassAcl/workspace/transcriptionAgent', () => ({ processTranscriptReadyInCallWorkspace: jest.fn() }));
+const mockOpenMeetTicket = jest.fn();
+jest.mock('@/services/encryption', () => ({ getEncryptionProvider: () => ({ openMeetTicket: mockOpenMeetTicket }) }));
 jest.mock('@/bypassAcl/callServices', () => ({ pinCallEncryptionKeyVersion: jest.fn() }));
 jest.mock('@/services/callEncryptionService', () => ({
   callEncryptionService: {
     stateForMeetBotCall: jest.fn(() => ({ enabled: true, keyVersion: 0 })),
     isUsableAgentPublicKey: jest.fn((value: string) => value === mockBotPublicKey),
+    isServiceKeyedForJoin: jest.fn(async () => true),
     credentialsForMeetBot: jest.fn(async () => ({ encryptedKey: 'ENC:v1|tk-1|c2VhbGVk' })),
     sealKeyForAgent: jest.fn(() => ({ ephemeralPublicKey: 'e', nonce: 'n', ciphertext: 'c' })),
   },
@@ -90,6 +97,7 @@ import { processMeetTranscriptAsOwner, storeMeetTranscriptAsOwner } from '@/bypa
 import { setMeetBotTranscriptSource } from '@/bypassAcl/meetBotTranscriptSource';
 import { findMeetTranscriptCall, findMeetTranscriptUserIds } from '@/services/meetTranscriptQueries';
 import { livekitService } from '@/services/liveKitService';
+import { processTranscriptReadyInCallWorkspace } from '@/bypassAcl/workspace/transcriptionAgent';
 import type { DbCall } from '@/database/db';
 import {
   MeetBotError,
@@ -568,6 +576,50 @@ describe("the bot's callbacks", () => {
     await expect(meetBotService.livekitCredentials(pending, undefined, { publicKey: 'nope' })).rejects.toMatchObject({ status: 400 });
     expect(livekitService.createRoom).not.toHaveBeenCalled();
     expect(livekitService.generateAccessToken).not.toHaveBeenCalled();
+  });
+
+  it("gives the bot a ticket for the gateway's relay, and remembers that there is no room", async () => {
+    const joining = carrier('PENDING', { status: 'joining' });
+    (findMeetBotCarrierByExternalId as jest.Mock).mockResolvedValue(joining);
+    mockOpenMeetTicket.mockResolvedValue({ ticket: 'sealed' });
+    await expect(meetBotService.relayTicket(joining)).resolves.toBe('sealed');
+    expect(mockOpenMeetTicket).toHaveBeenCalledWith({ workspaceId: 'ws', callId: 'room-1', proxyClient: { role: 'egress', version: 3 } });
+    expect((updateMeetBotCarrier as jest.Mock).mock.calls[0][1].metadata.meetBot.relayed).toBe(true);
+    expect(livekitService.createRoom).not.toHaveBeenCalled();
+  });
+
+  it('gives no ticket for a call the gateway could not transcribe, or that is over', async () => {
+    const joining = carrier('PENDING', { status: 'joining' });
+    (callEncryptionService.isServiceKeyedForJoin as jest.Mock).mockResolvedValueOnce(false);
+    await expect(meetBotService.relayTicket(joining)).rejects.toMatchObject({ status: 409, code: 'not_service_keyed' });
+    mockOpenMeetTicket.mockRejectedValueOnce(new Error('down'));
+    await expect(meetBotService.relayTicket(joining)).rejects.toMatchObject({ status: 503 });
+    await expect(meetBotService.relayTicket(carrier('ENDED', { status: 'ended' }))).rejects.toMatchObject({ status: 409, code: 'session_over' });
+    expect(updateMeetBotCarrier).not.toHaveBeenCalled();
+  });
+
+  it('runs a relayed meeting without a room, and takes what was stored if no transcript comes', async () => {
+    jest.useFakeTimers();
+    try {
+      const joining = carrier('PENDING', { status: 'joining', relayed: true });
+      (updateMeetBotCarrier as jest.Mock).mockResolvedValue(joining);
+      const activated = [joining, expect.objectContaining({ status: 'ACTIVE', startedAt: expect.any(Date) }), ['PENDING']];
+      await meetBotService.reportStatus(joining, { status: 'waiting_room' });
+      expect(updateMeetBotCarrier).not.toHaveBeenCalledWith(...activated);
+      await meetBotService.reportStatus(joining, { status: 'in_call' });
+      expect(updateMeetBotCarrier).toHaveBeenCalledWith(...activated);
+
+      const live = carrier('ACTIVE', { status: 'in_call', relayed: true });
+      (findMeetBotCarrierByExternalId as jest.Mock).mockResolvedValue(live);
+      await meetBotService.reportStatus(live, { status: 'ended', reason: 'meeting_ended' });
+      expect(livekitService.deleteRoom).not.toHaveBeenCalled();
+      expect((updateMeetBotCarrier as jest.Mock).mock.calls.at(-1)[1]).toMatchObject({ status: 'ENDED' });
+      expect(processTranscriptReadyInCallWorkspace).not.toHaveBeenCalled();
+      await jest.runAllTimersAsync();
+      expect(processTranscriptReadyInCallWorkspace).toHaveBeenCalledWith(live, true);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('closes the room when the bot is done, so the pipeline ends the call and transcribes', async () => {

@@ -41,6 +41,7 @@ import { isPollableSource, POLL_CATCH_UP_OPTIONS, type CatchUpOptions } from '@/
 import { toGooglePlayErrorResponse } from '@/integrations/adapters/social-media/google-play/client';
 import { reconcilePendingResponses } from '@/integrations/adapters/social-media/app-store';
 import { socialMediaService } from '@/integrations/social-media/socialMediaService';
+import { meetBotOf } from '@/services/meetBotService';
 import { notificationService as callNotificationService } from '@/services/notificationService';
 import { notificationService } from '@/notification-service';
 import { nudgeEvaluationEngine } from '@/nudges/engine';
@@ -835,7 +836,8 @@ const IN_CALL_SWEEP_BATCH_SIZE = 500;
 
 async function validateLiveActiveCalls(): Promise<void> {
   try {
-    const activeCalls = await repositories.calls.findAllActiveCalls(ACTIVE_CALL_BATCH_SIZE);
+    // A Google Meet the gateway hears has no room to look for; meetBotService ends it with its bot.
+    const activeCalls = (await repositories.calls.findAllActiveCalls(ACTIVE_CALL_BATCH_SIZE)).filter((call) => !meetBotOf(call)?.relayed);
 
     if (activeCalls.length === 0) {
       logger.debug('[CallValidationWorker] No active calls to validate');

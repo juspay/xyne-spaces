@@ -30,7 +30,7 @@ export const internalAuth = defineAuth(internalApi, {
   auth: 'internal-service',
   ysweet: 'ysweet-token',
   // The bot's key and the session's callback token: the controllers' access check (meetBotSession).
-  meetBot: { status: 'public', livekit: 'public' },
+  meetBot: { status: 'public', livekit: 'public', relay: 'public' },
   // Checks the Claw key header itself; the answer is encrypted to that key.
   claw: { clientManifest: 'public' },
 });

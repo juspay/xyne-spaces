@@ -26,9 +26,11 @@ import { countLiveMeetLinkCalls, createMeetLinkCall, findOwnCalendarMeetsBetween
 import { resolveCallSttRouting } from '@/services/callSttRouting';
 import { LIVEKIT_ROOM_MAX_PARTICIPANTS, livekitService } from '@/services/liveKitService';
 import type { SealedTranscript, TranscriptEntry } from '@/services/transcriptService';
+import { processTranscriptReadyInCallWorkspace } from '@/bypassAcl/workspace/transcriptionAgent';
 import { setMeetBotTranscriptSource } from '@/bypassAcl/meetBotTranscriptSource';
 import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
 import { callEncryptionService, type SealedCallKey } from '@/services/callEncryptionService';
+import { getEncryptionProvider } from '@/services/encryption';
 import { acquireLock, releaseLock } from '@/utils/distributedLock';
 import { logger } from '@/utils/logger';
 
@@ -46,6 +48,8 @@ import { logger } from '@/utils/logger';
  *    step to /internal/meet-bot/sessions/:id/status. Once in, it asks /livekit for credentials:
  *    the carrier's LiveKit room is made and the transcription agent sent there only then,
  *    and every speaker gets their own participant, named after them.
+ *    With the gateway's Meet relay (MEET_RELAY_URL in the bot) it asks /relay instead, before it
+ *    joins: the gateway hears the meeting, the bot has none of its audio, and there is no room.
  * 3. The carrier is a HEADLESS call, so the note-taker pipeline takes it from there
  *    (noteTakerWebhookController, transcript-ready), except that a carrier is never a
  *    recording: no canvases, no audio recording, no automations, never listed. Its
@@ -68,6 +72,8 @@ export interface MeetBotMetadata {
   tokenHash: string;
   /** The LiveKit room exists (made on the bot's first /livekit request). */
   roomCreated: boolean;
+  /** The gateway hears the meeting (the bot asked /relay): there is no room. */
+  relayed?: boolean;
   /** People who sent the bot by hand (their calendar meeting or a link): they get the transcript. */
   requestedBy: string[];
   /**
@@ -128,6 +134,8 @@ const BOT_IDENTITY_PREFIX = 'meet-bot-';
 const DEFAULT_PARTICIPANT_NAME = 'Google Meet';
 const BOT_TOKEN_TTL = '1h';
 const BOT_REQUEST_TIMEOUT_MS = 15_000;
+/** How long the call agent has to send a relayed meeting's transcript before what it stored is taken. */
+const RELAYED_TRANSCRIPT_GRACE_MS = 6 * 60_000;
 const MEET_CODE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
 
 const LIVE_CARRIER = [CallStatus.PENDING, CallStatus.ACTIVE];
@@ -715,6 +723,11 @@ class MeetBotService {
       { metadata: withMeetBot(carrier, { status: event.status, reason: event.reason ?? null, message: event.message ?? null }) },
       LIVE_CARRIER,
     );
+    // Without a room nobody joins one: being in the meeting is what makes the carrier live.
+    if (updated && meetBot.relayed && event.status === 'in_call') {
+      const now = new Date();
+      await updateMeetBotCarrier(carrier, { status: CallStatus.ACTIVE, startedAt: now, lastActivityAt: now }, [CallStatus.PENDING]);
+    }
     if (updated) await this.mirrorOnLinkCalls(carrier, { status: event.status, reason: event.reason ?? null });
   }
 
@@ -742,10 +755,7 @@ class MeetBotService {
     speaker: { key: string; name: string } | undefined,
     keyRequest: { publicKey: string; transitKeyVersion?: number },
   ): Promise<{ livekitUrl: string; token: string; encrypted: true; encryptedKey?: string; sealedKey?: SealedCallKey }> {
-    const meetBot = meetBotOf(carrier)!;
-    if (!LIVE_CARRIER.includes(carrier.status as CallStatus) || isTerminal(meetBot.status)) {
-      throw new MeetBotError(409, 'session_over', 'This session is over');
-    }
+    const meetBot = this.assertLive(carrier);
     if (!callEncryptionService.isUsableAgentPublicKey(keyRequest.publicKey)) {
       throw new MeetBotError(400, 'bad_public_key', 'publicKey must be a 32-byte X25519 key');
     }
@@ -758,6 +768,44 @@ class MeetBotService {
       ttl: BOT_TOKEN_TTL,
     });
     return { livekitUrl: livekitService.getServerUrl(), token, encrypted: true, ...key };
+  }
+
+  /** The session's state, while it is still going. */
+  private assertLive(carrier: DbCall): MeetBotMetadata {
+    const meetBot = meetBotOf(carrier)!;
+    if (!LIVE_CARRIER.includes(carrier.status as CallStatus) || isTerminal(meetBot.status)) {
+      throw new MeetBotError(409, 'session_over', 'This session is over');
+    }
+    return meetBot;
+  }
+
+  /**
+   * The call's ticket for the gateway's Meet relay: with it the gateway hears the meeting and has the
+   * call agent transcribe it. The backend and the bot only pass it on; neither can open it. Needs what
+   * the split transcription pipeline does: a key from the encryption service and a sealed transcript.
+   */
+  async relayTicket(carrier: DbCall): Promise<string> {
+    this.assertLive(carrier);
+    if (!config.internal.transcriptSealingEnabled || !(await callEncryptionService.isServiceKeyedForJoin(carrier, pinCallEncryptionKeyVersion))) {
+      logger.error('[MEET-BOT] relay_refused', { callId: carrier.externalId, reason: 'not_service_keyed_and_sealed' });
+      throw new MeetBotError(409, 'not_service_keyed', 'This call cannot be transcribed through the gateway');
+    }
+    let ticket: string;
+    try {
+      ({ ticket } = await getEncryptionProvider().openMeetTicket({
+        workspaceId: carrier.workspaceId!,
+        callId: carrier.externalId,
+        proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
+      }));
+    } catch (error) {
+      logger.error('[MEET-BOT] relay_ticket_unavailable', { callId: carrier.externalId, error });
+      throw new MeetBotError(503, 'relay_ticket_unavailable', 'The ticket is unavailable');
+    }
+    // As it is now: pinning the key version has just changed the metadata.
+    const latest = (await findMeetBotCarrierByExternalId(carrier.externalId, carrier.workspaceId!)) ?? carrier;
+    await updateMeetBotCarrier(latest, { metadata: withMeetBot(latest, { relayed: true }) }, LIVE_CARRIER);
+    logger.info('[MEET-BOT] relay_ticket_issued', { callId: carrier.externalId });
+    return ticket;
   }
 
   /** The call key for the bot, as `livekitCredentials` describes; refuses rather than answer without one. */
@@ -823,8 +871,8 @@ class MeetBotService {
 
   /**
    * Closes a session. With a room, deleting it ends the carrier through the note-taker
-   * pipeline (room_finished: end, then the transcript); without one there is nothing to
-   * transcribe, so the carrier is retired here.
+   * pipeline (room_finished: end, then the transcript); without one the carrier is retired
+   * here. The call agent then sends a relayed meeting's transcript by itself (transcript-ready).
    */
   private async finish(carrier: DbCall, status: 'ended' | 'failed', reason: string | null, message: string | null = null): Promise<void> {
     const latest = (await findMeetBotCarrierByExternalId(carrier.externalId, carrier.workspaceId!)) ?? carrier;
@@ -847,6 +895,20 @@ class MeetBotService {
       LIVE_CARRIER,
     );
     logger.info('[MEET-BOT] session_closed', { callId: latest.externalId, status, reason, updated: !!updated });
+    if (meetBotOf(latest)?.relayed && latest.status === CallStatus.ACTIVE) {
+      // As after room_finished (noteTakerWebhookController), in case it never does.
+      setTimeout(() => void this.reconcileRelayedTranscript(latest), RELAYED_TRANSCRIPT_GRACE_MS).unref();
+    }
+  }
+
+  /** Delivers what was stored of a relayed meeting, if the call agent never said it was ready. */
+  private async reconcileRelayedTranscript(carrier: DbCall): Promise<void> {
+    try {
+      const latest = await findMeetBotCarrierByExternalId(carrier.externalId, carrier.workspaceId!);
+      if (latest) await processTranscriptReadyInCallWorkspace(latest, true);
+    } catch (error) {
+      logger.error('[MEET-BOT] relayed_transcript_reconcile_failed', { callId: carrier.externalId, error });
+    }
   }
 
   // ── The note-taker pipeline's hooks ──
