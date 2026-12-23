@@ -17,6 +17,8 @@ const state = vi.hoisted(() => ({
   /** Conversation owner rows (acl/policies/conversation.ts). */
   conversations: [] as Array<{ id: string; ownerUserId: string; orgId: string; kind?: string }>,
   invocable: true,
+  /** What each run's end told the chat's title (services/chatTitleClient.ts). */
+  titled: [] as Array<Record<string, unknown>>,
   /** Ordered trace of the two events whose ORDER is the whole bug. */
   order: [] as string[],
   config: {
@@ -125,6 +127,8 @@ vi.mock("../repositories/index.js", () => ({
   chatAttachmentRepository: { linkToMessage: vi.fn(async () => ({})) },
   userAgentConfigRepository: { findByUserAndAgent: vi.fn(async () => null) },
 }));
+
+vi.mock("../services/chatTitleClient.js", () => ({ maybeGenerateConversationTitle: vi.fn(async (args: Record<string, unknown>) => void state.titled.push(args)), sealedTurnNamesChat: vi.fn(async () => true) }));
 
 vi.mock("../services/storageService.js", () => ({
   gcsService: { uploadFile: vi.fn(async () => undefined), getFileBuffer: vi.fn(async () => Buffer.alloc(0)) },
@@ -295,6 +299,15 @@ describe("run/stream local harness", () => {
     }));
   });
 
+  it("tells the chat's title which run ended, and whether it was stopped or failed", async () => {
+    const { persistRunStreamResult } = await import("./run-stream.js");
+    const ended = { conversationId: "chat-conv-1", agentSlug: "assistant", userId: "user-1", orgId: "org-1", content: "hi", assistantMessageId: "assistant-1" };
+    state.titled = [];
+    await persistRunStreamResult({ ...ended, sessionId: "s1", status: "completed" });
+    await persistRunStreamResult({ ...ended, sessionId: "s2", status: "cancelled" });
+    expect(state.titled).toEqual([expect.objectContaining({ sessionId: "s1", unfinished: false }), expect.objectContaining({ sessionId: "s2", unfinished: true })]);
+  });
+
   it("leaves the server path untouched when no harness target resolves", async () => {
     const { runStreamRouter } = await import("./run-stream.js");
     const { res, capture } = makeResponse();
@@ -333,18 +346,21 @@ describe("run/stream local harness", () => {
       await vi.waitFor(() => expect(state.dispatchArgs).toHaveLength(1));
     });
 
-    it("takes a sealed turn's command from the field beside the box", async () => {
+    it("starts a sealed turn with the command beside the box, and asks for the chat's title unless told not to", async () => {
       const { runFor } = await import("../lib/run-control.js");
       const { runStreamRouter } = await import("./run-stream.js");
       handle(runStreamRouter, signed({ ...sealedBody, command: "/compact" }), makeResponse().res);
       await vi.waitFor(() => expect(state.fetchBodies).toHaveLength(1));
       expect(state.fetchBodies[0]).toMatchObject({ task: "", compactBeforeRun: true });
-      expect(vi.mocked(runFor).mock.lastCall?.[1]).toMatchObject({ browser: { signed: { sealedTask: sealedBody.sealedTask, command: "/compact" } } });
+      expect(vi.mocked(runFor).mock.lastCall?.[1]).toMatchObject({ browser: { signed: { sealedTask: sealedBody.sealedTask, command: "/compact" } }, makeTitle: true });
+      handle(runStreamRouter, signed({ ...sealedBody, generateTitle: false }), makeResponse().res);
+      await vi.waitFor(() => expect(state.fetchBodies).toHaveLength(2));
+      expect(vi.mocked(runFor).mock.lastCall?.[1]).toMatchObject({ makeTitle: false });
 
       const { res } = makeResponse();
       handle(runStreamRouter, signed({ ...sealedBody, command: "/compact the salary report" }), res);
       await vi.waitFor(() => expect(res.status).toHaveBeenCalledWith(400));
-      expect(state.fetchBodies).toHaveLength(1);
+      expect(state.fetchBodies).toHaveLength(2);
     });
 
     it("runs on the server when sealed, and fails when a local model was picked for it", async () => {

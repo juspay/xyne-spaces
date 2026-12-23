@@ -38,6 +38,7 @@ type BrowserKey = z.infer<typeof BrowserKey>;
 const StreamKeys = z.object({ streamKeys: z.array(z.object({ keyId: z.string(), epk: z.string(), box: z.string() })) });
 /** History for this key: each reference's text sealed to it (`items` empty when none was found). */
 const Opened = z.object({ epk: z.string(), items: z.record(z.string(), z.string()) }).partial();
+const OpenedTitles = z.object({ chats: z.array(Opened) });
 /** A streamed `ENC:s1|<run>|<step>.<seq>|<body>` delta, split. */
 const SealedDelta = z
   .string()
@@ -104,6 +105,15 @@ async function unlockRunKey(key: BrowserKey, locked: { epk: string; box: string 
   return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]); // decrypt-only, can't be read out
 }
 
+/** Adds the texts of an open's answer to `texts`, by reference id. */
+async function unlockTexts(key: BrowserKey, out: z.output<typeof Opened>, texts: Map<string, string>): Promise<void> {
+  if (!out.epk || !out.items) return;
+  const aes = await openingKey(key.privateKey, key.point, unb64url(out.epk), OPEN_INFO);
+  for (const [id, sealed] of Object.entries(out.items)) {
+    texts.set(id, dec.decode(await aesOpen(aes, `${OPEN_INFO}|${id}`, unb64url(sealed))));
+  }
+}
+
 /** One chat's transit reader: decrypts streamed deltas and opens markers. Run keys are fetched once per run. */
 export class TransitReader {
   private runKeys = new Map<string, Promise<CryptoKey>>();
@@ -161,11 +171,7 @@ export class TransitReader {
         { refs, key: { id: key.id, publicKey: b64url(key.point) }, deviceSignature },
         this.headers,
       );
-      if (!out.epk || !out.items) continue;
-      const aes = await openingKey(key.privateKey, key.point, unb64url(out.epk), OPEN_INFO);
-      for (const [id, sealed] of Object.entries(out.items)) {
-        texts.set(id, dec.decode(await aesOpen(aes, `${OPEN_INFO}|${id}`, unb64url(sealed))));
-      }
+      await unlockTexts(key, out, texts);
     }
     const fill = (v: unknown): unknown => {
       if (typeof v === "string") return v.includes(MARKER_START) ? v.replace(MARKER, (m, id: string) => texts.get(id) ?? m) : v;
@@ -175,6 +181,56 @@ export class TransitReader {
     };
     return fill(value) as T;
   }
+}
+
+/** A chat list's row, as claw-auth lists it: its title is text or one marker (the made title, else the first message). */
+export interface ListedChat {
+  conversationId: string;
+  title: string;
+  /** First is the agent the title was sealed for. */
+  agentSlugs: string[];
+}
+/** The most chats one request may name (routes/agent-chat.ts conversations/open). */
+const TITLE_BATCH = 100;
+/** As long as claw-auth's own title from a first message. */
+const TITLE_CHARS = 80;
+/** Titles opened since the page loaded, by reference id; and the ones being opened now. */
+const titles = new Map<string, string>();
+const opening = new Set<string>();
+const titleRef = (title: string): string | undefined => /^⟦ref:(r_[0-9a-f]{24})⟧$/.exec(title)?.[1];
+
+/** A listed chat's title as text; "" while it is a marker `openChatTitles` hasn't opened. */
+export function chatTitleText(title: string): string {
+  const ref = titleRef(title);
+  return ref ? (titles.get(ref) ?? "").trim().slice(0, TITLE_CHARS) : title;
+}
+
+/**
+ * Opens the listed chats' titles that are markers, in one request (`baseUrl`: claw-auth's
+ * agent-chat routes), for `chatTitleText`. True when it opened any.
+ */
+export async function openChatTitles(baseUrl: string, listed: readonly ListedChat[]): Promise<boolean> {
+  const chats = listed.flatMap((c) => {
+    const ref = titleRef(c.title);
+    return ref && c.agentSlugs[0] && !titles.has(ref) && !opening.has(ref) ? [{ agentSlug: c.agentSlugs[0], conversationId: c.conversationId, ref }] : [];
+  });
+  if (chats.length === 0) return false;
+  // Before the first await: another view of the same list doesn't ask again.
+  for (const c of chats) opening.add(c.ref);
+  try {
+    const key = await browserKey();
+    if (!key) return false;
+    for (let i = 0; i < chats.length; i += TITLE_BATCH) {
+      const signed = await Promise.all(
+        chats.slice(i, i + TITLE_BATCH).map(async (c) => ({ ...c, deviceSignature: await openSignature(c.conversationId, publicKey(key), [c.ref]) })),
+      );
+      const out = await fetchData(`${baseUrl}/conversations/open`, OpenedTitles, { key: { id: key.id, publicKey: b64url(key.point) }, chats: signed });
+      for (const opened of out.chats) await unlockTexts(key, opened, titles);
+    }
+  } finally {
+    for (const c of chats) opening.delete(c.ref);
+  }
+  return chats.some((c) => titles.has(c.ref));
 }
 
 /** The run's citation check, as the runtime does it on plain text. */

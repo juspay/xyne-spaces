@@ -19,6 +19,7 @@ vi.mock("../config.js", () => ({
 vi.mock("../lib/users-jit.js", () => ({
   ensureUserExists: vi.fn(async () => undefined),
   resolveClawUserIdForSpacesIdentity: vi.fn(async () => state.clawUserId),
+  userIdAliasesFor: vi.fn(async (id: string) => [id]),
 }));
 
 vi.mock("../db.js", () => ({
@@ -165,6 +166,64 @@ describe("requireAuth: unverifiable identity is 503, not 401", () => {
 
     expect(res._status).toBe(503);
     vi.unstubAllGlobals();
+  });
+
+  describe("a signed-in person's Claw user", () => {
+    type Gate = "requireAuth" | "requireUserAuth" | "requireSpacesUser";
+    async function signedInRequest(gate: Gate) {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ user: { id: "spaces-1", workspaceId: "ws-1" } }), { status: 200, headers: { "content-type": "application/json" } })));
+      const auth = await import("./require-auth.js");
+      const res = mockRes();
+      const next: NextFunction = vi.fn();
+      await auth[gate]({ ...COOKIE, headers: { ...COOKIE.headers } } as Request, res, next);
+      vi.unstubAllGlobals();
+      return { status: res._status, code: (res._body as { code?: string } | undefined)?.code, next };
+    }
+    const jit = () => import("../lib/users-jit.js");
+    beforeEach(async () => {
+      state.clawUserId = undefined;
+      vi.mocked((await jit()).ensureUserExists).mockClear();
+    });
+
+    it.each(["requireAuth", "requireUserAuth"] as const)("%s links them, and refuses with 409 when they have none", async (gate) => {
+      const { status, code, next } = await signedInRequest(gate);
+      expect((await jit()).ensureUserExists).toHaveBeenCalledWith("spaces-1", "require-auth", undefined, { signedInTo: "ws-1" });
+      expect([status, code]).toEqual([409, "NOT_LINKED_TO_CLAW"]);
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    it.each(["requireAuth", "requireUserAuth"] as const)("%s lets a linked person through", async (gate) => {
+      state.clawUserId = "claw-1";
+      const { status, next } = await signedInRequest(gate);
+      expect(status).toBeUndefined();
+      expect(next).toHaveBeenCalledOnce();
+    });
+
+    it("answers 503, not 409, when linking could not be tried", async () => {
+      vi.mocked((await jit()).ensureUserExists).mockRejectedValueOnce(new Error("timeout"));
+      const { status, code, next } = await signedInRequest("requireAuth");
+      expect([status, code]).toEqual([503, "AUTH_UPSTREAM_UNAVAILABLE"]);
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    it("a failed read of the link is not taken for having none", async () => {
+      vi.mocked((await jit()).resolveClawUserIdForSpacesIdentity).mockRejectedValueOnce(new Error("db"));
+      expect((await signedInRequest("requireAuth")).status).not.toBe(409);
+    });
+
+    it("requireSpacesUser lets them through without one", async () => {
+      const { status, next } = await signedInRequest("requireSpacesUser");
+      expect(status).toBeUndefined();
+      expect(next).toHaveBeenCalledOnce();
+    });
+
+    it("signedInUserId links them too", async () => {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ user: { id: "spaces-1", workspaceId: "ws-1" } }), { status: 200 })));
+      const { signedInUserId } = await import("./require-auth.js");
+      await signedInUserId({ ...COOKIE, headers: { ...COOKIE.headers } } as Request);
+      expect((await jit()).ensureUserExists).toHaveBeenCalledWith("spaces-1", "require-auth", undefined, { signedInTo: "ws-1" });
+      vi.unstubAllGlobals();
+    });
   });
 
   it("still returns 401 when Spaces actively rejects the session", async () => {

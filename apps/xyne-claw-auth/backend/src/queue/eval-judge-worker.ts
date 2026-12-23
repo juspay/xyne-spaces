@@ -4,6 +4,8 @@
  * judge into the legacy single-score fields), and streams progress so the UI
  * shows a strip instead of a blocking modal. Cancellable between pairs.
  */
+import { userPrincipal } from "../acl/identity.js";
+import { runAs } from "../acl/principal.js";
 import { Worker, type Job } from "bullmq";
 import { redisService } from "../redis.js";
 import { judgeEvalTurn, listEvalModels } from "../services/evalJudgeClient.js";
@@ -31,7 +33,12 @@ interface GradableTurn {
   matchScore: number | null;
 }
 
+/** As the person who started it: the run is their org's. */
 async function processJob(job: Job<EvalJudgeJobData>): Promise<EvalJudgeProgress> {
+  return runAs(await userPrincipal(job.data.userId, undefined), () => runJob(job));
+}
+
+async function runJob(job: Job<EvalJudgeJobData>): Promise<EvalJudgeProgress> {
   const data = job.data;
   const jobId = job.id!;
 
@@ -62,7 +69,7 @@ async function processJob(job: Job<EvalJudgeJobData>): Promise<EvalJudgeProgress
   // "prov:copilot" = run this judge on the user's Copilot connection (their
   // configured model). Resolved once per job.
   const needsCopilot = judges.some((j) => j.passModel === COPILOT_MODEL_SENTINEL);
-  const copilotCfg = needsCopilot && data.userId ? await getUserCopilotConfig(data.userId) : null;
+  const copilotCfg = needsCopilot ? await getUserCopilotConfig(data.userId) : null;
   if (needsCopilot && !copilotCfg) {
     throw new Error("Copilot can't be used for judging: Claw never holds a Copilot token outside the data plane. Pick another judge model.");
   }

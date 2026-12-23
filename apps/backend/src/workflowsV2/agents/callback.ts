@@ -6,6 +6,7 @@ import { WORKFLOWS_TYPE } from '@/workflowsV2/constants';
 import { resumeWorkflowClawCallback } from '@/bypassAcl/workflowOperations';
 import { ContractError } from '@/framework/api';
 import { logger } from '@/utils/logger';
+import { workflowAgentRuns } from './agent-runs';
 
 /**
  * A stale callback answers 200, not an error. Claw did nothing wrong, and a
@@ -27,16 +28,17 @@ import { logger } from '@/utils/logger';
  * one. Both checks are cheap: one indexed read, one integer comparison.
  *
  * Guarded by claw-auth's service assertion (claw/serviceAuth.ts) on its
- * typed route (api/internal/s2s.controller.ts), like the automations and SDLC callbacks: the
- * assertion is the authorization, and the execution id is not treated as a secret.
+ * typed route (api/internal/s2s.controller.ts), like the automations and SDLC callbacks, and
+ * answered only for a run recorded at dispatch (agent-runs.ts).
  * Throws ContractError for the 400, 404 and 500.
  */
 export async function handleWorkflowClawCallback(
   params: { executionId: string },
-  query: { nodePath?: unknown; attempt?: unknown; turn?: unknown; workspaceId?: string; userId?: string },
+  query: { runId?: string; nodePath?: unknown; attempt?: unknown; turn?: unknown; workspaceId?: string; userId?: string },
   body: unknown,
 ): Promise<{ success: true; ignored?: string }> {
   const { executionId } = params;
+  const { runId } = query;
   const nodePath = typeof query.nodePath === 'string' ? query.nodePath : undefined;
   const attempt = Number(query.attempt);
   // Which turn of a step's conversation this answers, when the step keeps one.
@@ -48,6 +50,13 @@ export async function handleWorkflowClawCallback(
   }
 
   try {
+    if (!runId || !(await workflowAgentRuns.isPending(runId, executionId, nodePath))) {
+      logger.warn(
+        `[workflows] claw-callback dropped: not a run waiting for execution=${executionId} node=${nodePath} hasRunId=${String(!!runId)}`,
+      );
+      return { success: true, ignored: 'not a waiting run' };
+    }
+
     // Resolve which tenant to become BEFORE opening a scope. `db` scopes every
     // read to the ambient workspace, and a callback arrives with nothing but an
     // id — the same ordering constraint the worker has.
@@ -63,13 +72,18 @@ export async function handleWorkflowClawCallback(
     }
 
     const outcome = await resumeWorkflowClawCallback(execution, executionId, nodePath, attempt, turn, payload);
-    return outcome.kind === 'ignored' ? { success: true, ignored: outcome.reason } : { success: true };
+    if (outcome.kind === 'ignored') return { success: true, ignored: outcome.reason };
+    // The gate is closed by now, so a run that can't be taken off the record is harmless.
+    await workflowAgentRuns.claim(runId, executionId, nodePath).catch((err: unknown) =>
+      logger.warn(`[workflows] claw-callback: run not cleared execution=${executionId} node=${nodePath}:`, { error: err }),
+    );
+    return { success: true };
   } catch (err) {
     // The 404 decided above, answered as it is.
     if (err instanceof ContractError) throw err;
     logger.error(
       `[workflows] claw-callback failed execution=${executionId} node=${nodePath ?? '?'}:`,
-      err,
+      { error: err },
     );
     throw new ContractError(500, { success: false, error: 'failed to resume execution' });
   }

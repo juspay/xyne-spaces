@@ -127,6 +127,8 @@ const StoredRun = z.object({
   progress: ProgressTarget.optional(),
   token: RunTokenScope.optional(),
   task: TaskMeta.optional(),
+  /** The marker of the chat's title, when the run was asked for one (sealedTitleOf). */
+  title: z.string().optional(),
 });
 type StoredRun = z.infer<typeof StoredRun>;
 
@@ -262,12 +264,29 @@ const StartReply = z.object({
   /** The names the run's files were saved under (a taken name gets a suffix). */
   files: z.array(z.string()).optional(),
   streamKeys: z.array(z.unknown()).optional(),
+  /** Where the chat's title will be, when the run was asked for one. */
+  title: z.object({ marker: z.string().min(1) }).optional(),
 });
 
 /** A transit run's wrapped run key, for `userIds` (the requester's ids) only; null otherwise. */
 export async function streamKeysForRun(runId: string, userIds: readonly string[]): Promise<unknown[] | null> {
   const record = fromJson(TransitRunRecord, await redisService.getConnection().get(transitRunKey(runId)));
   return record && userIds.includes(record.userId) ? record.streamKeys : null;
+}
+
+/** A little over the data plane's own wait for a title being made (its plane/title.rs `outcome`). */
+const TITLE_TIMEOUT_MS = 40_000;
+
+/**
+ * The marker of the chat title the session's run made at the data plane, which says whether it did:
+ * the marker is known from the run's start, the title is made beside its first model call. Undefined
+ * when the run was asked for none, or none was made.
+ */
+export async function sealedTitleOf(sessionId: string): Promise<string | undefined> {
+  const run = await storedRun(sessionId);
+  if (!run?.title) return undefined;
+  const { made } = await call("/v1/runs/title", { runId: run.runId }, z.object({ made: z.boolean() }), {}, TITLE_TIMEOUT_MS);
+  return made ? run.title : undefined;
 }
 
 /** The session's run is a transit run: its answer and cards stay markers (lib/transit.ts). */
@@ -470,6 +489,8 @@ interface DataPlaneRunInput {
   signedTask?: string | undefined;
   /** The task as the browser sealed it (lib/transit.ts), sent in place of any text. */
   sealedTask?: SealedTask | undefined;
+  /** Ask for the chat's title, made from the sealed task at the data plane. */
+  makeTitle?: boolean | undefined;
   /** The command the runtime expands for this run, when claw-auth names it (runStartText). */
   command?: string | undefined;
   /** The thread message a mention run replies to (TaskMeta `message`). */
@@ -520,10 +541,10 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
   const start = input.sealedTask ? runStartText({ task: "", command: input.command }) : runStartText(input);
   // Everything the run starts from is sealed at the data plane here: the task, the context
   // and what the user attached (run-files.ts). claw gets references and names.
-  const { runId, streamKeys, task, context: sealedContext, files } = await call(
+  const { runId, streamKeys, task, context: sealedContext, files, title } = await call(
     "/v1/runs/start",
     {
-      ...(continuation || cardClick ? {} : input.sealedTask ? { sealedTask: input.sealedTask, ...(input.command ? { command: input.command } : {}) } : { task: start.task }),
+      ...(continuation || cardClick ? {} : input.sealedTask ? { sealedTask: input.sealedTask, ...(input.command ? { command: input.command } : {}), ...(input.makeTitle ? { title: true } : {}) } : { task: start.task }),
       ...(context ? { context } : {}),
       ...(!continuation && input.files?.length ? { files: input.files } : {}),
       ...(transit ? { transitKeys: [transit.key] } : {}),
@@ -560,6 +581,7 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
     ...(input.progress ? { progress: input.progress } : {}),
     token: input.tokenScope,
     task: taskMeta,
+    ...(title ? { title: title.marker } : {}),
   });
   return {
     runId,

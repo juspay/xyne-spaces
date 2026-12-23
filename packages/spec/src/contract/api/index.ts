@@ -715,9 +715,6 @@ export const auth = defineAuth(api, {
     },
     // The controllers' access checks: claw-auth's service assertion (clawService), or ENC_S2S_KEY for
     // the transit key routes.
-    postAsUser: 'public',
-    reactAsUser: 'public',
-    getOrCreateDm: 'public',
     twinReplyDraft: 'public',
     conversationAccess: 'public',
     autodraftCallback: 'public',

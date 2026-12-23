@@ -2254,6 +2254,7 @@ export const agentRunRepository = {
       JOIN agents a ON a.slug = ar."agentSlug" AND a."orgId" = ${orgId}
       JOIN agent_skills aks ON aks."agentId" = a.id
       JOIN skills s ON s.id = aks."skillId"
+      WHERE ${rawScope("Skill", "s")}
       GROUP BY s.id, s.slug, s.name, s.source
       ORDER BY agent_count DESC, s.name ASC
     `;
