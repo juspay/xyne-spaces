@@ -167,8 +167,10 @@ export const pushText = (push: readonly string[] | undefined): string =>
   push && push.length > 0 ? push.join(', ') : DEFAULT_PUSH_TEXT;
 
 /** A form row's branches as they are sent: only for read and write, and left out when none are named. */
-export const sentPush = (access: SandboxRepoAccess, push: readonly string[]): { push?: string[] } =>
-  access === 'rw' && push.length > 0 ? { push: [...push] } : {};
+export const sentPush = (
+  access: SandboxRepoAccess,
+  push: readonly string[],
+): { push?: string[] } => (access === 'rw' && push.length > 0 ? { push: [...push] } : {});
 
 export interface SandboxEnvironmentFields {
   name: string;

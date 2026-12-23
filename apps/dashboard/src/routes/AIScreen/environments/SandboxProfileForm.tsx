@@ -494,7 +494,10 @@ function firstProblem(
       return {
         message: `${repo.repo}, branches to push: ${reason}`,
         // a read only repository has no list to go to: its access does
-        field: set?.access === 'rw' ? `profile-edit-push-${repo.repo}` : `profile-edit-access-${repo.repo}`,
+        field:
+          set?.access === 'rw'
+            ? `profile-edit-push-${repo.repo}`
+            : `profile-edit-access-${repo.repo}`,
       };
     }
   }

@@ -15,7 +15,11 @@ vi.mock('@/components/ui/Badge', () => ({
   Badge: ({ children }: { children?: ReactNode }) => children ?? null,
 }));
 // a token box: its id is what the form focuses
-vi.mock('@/components/ui/Input', () => ({ default: ({ id }: { id: string }) => <input id={id} /> }));
+vi.mock('@/components/ui/Input', () => ({
+  default: ({ id }: { id: string }) => (
+    <input id={id} data-track-category='TEST-ONLY' data-track-name='TEST-ONLY' />
+  ),
+}));
 vi.mock('@/utils/classNames', () => ({ cn: (...names: unknown[]) => names.join(' ') }));
 // the unit run has no '@' alias (vitest.config.ts): the real service and hook, by their paths
 vi.mock(

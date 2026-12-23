@@ -493,7 +493,11 @@ describe('sandbox environment requests in the dashboard service', () => {
     const refused = [{ url: personal, problem: 'the git gateway doesn’t serve git.example.net' }];
     answers.byPath[`${REQUESTS}/orgs`] = { ...CHOICES, refused };
     expect(
-      await typedAddressRefusals('asker', [' https://github.com/acme/web.git ', ` ${personal} `, ' ', 'not an address'], true),
+      await typedAddressRefusals(
+        'asker',
+        [' https://github.com/acme/web.git ', ` ${personal} `, ' ', 'not an address'],
+        true,
+      ),
     ).toEqual(refused);
     expect(
       sent.map(call => [call.path, JSON.parse(call.init.body!) as unknown, call.init.headers]),
@@ -501,7 +505,9 @@ describe('sandbox environment requests in the dashboard service', () => {
     expect(device.passkeys).toEqual([]);
     // every address names a git org, or none is typed: nothing is asked
     sent.length = 0;
-    expect(await typedAddressRefusals('asker', ['https://github.com/acme/web.git', ' '])).toEqual([]);
+    expect(await typedAddressRefusals('asker', ['https://github.com/acme/web.git', ' '])).toEqual(
+      [],
+    );
     expect([sent, device.passkeys]).toEqual([[], []]);
   });
 
@@ -678,7 +684,10 @@ describe('sandbox environment requests in the dashboard service', () => {
     answers.byPath[APPROVAL_PATH] = { approval };
     await approveSandboxEnvironmentRequest('admin', shownRequest({ fields: named }));
     // the approval reads the org's list of git tokens with a passkey of its own, then the approval's
-    expect(device.passkeys).toEqual([LIST, ['sandbox-env-approve', await sandboxEnvApproveTarget(approval)]]);
+    expect(device.passkeys).toEqual([
+      LIST,
+      ['sandbox-env-approve', await sandboxEnvApproveTarget(approval)],
+    ]);
     // claw-auth prepares other branches than the screen showed, or none
     await refusedWithoutPasskey(
       shownRequest({ fields: named }),

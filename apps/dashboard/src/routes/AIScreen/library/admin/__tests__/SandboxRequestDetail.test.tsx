@@ -274,7 +274,9 @@ describe('what an approver reads before approving', () => {
     );
     expect(page).toContain('https://github.com/acme/lib.git @ v2 → common · Read only');
     expect(page).not.toMatch(/lib\.git @ v2 → common · Read only · branches/);
-    expect(page).toContain('Branches named in place of claw/*: https://github.com/acme/web.git: dev, fix/*');
+    expect(page).toContain(
+      'Branches named in place of claw/*: https://github.com/acme/web.git: dev, fix/*',
+    );
   });
 
   describe("a change of a repository's access and branches", () => {
@@ -316,7 +318,9 @@ describe('what an approver reads before approving', () => {
 
     it("draws an added repository's branches with it", () => {
       const config = editedConfig(stored, {
-        addRepos: [{ url: 'https://github.com/acme/api.git', branch: 'main', access: 'rw', push: ['api/*'] }],
+        addRepos: [
+          { url: 'https://github.com/acme/api.git', branch: 'main', access: 'rw', push: ['api/*'] },
+        ],
       });
       const page = textOf(drawn(edited(config, { before: stored })));
       expect(page).toContain(
@@ -326,7 +330,9 @@ describe('what an approver reads before approving', () => {
 
     it('says in red that it cannot be approved when the stored profile has no record of what was approved', () => {
       const { approvedRequest: _record, ...bare } = stored;
-      const config = editedConfig(bare, { repoAccess: [{ repo: 'github.com/acme/web', access: 'r' }] });
+      const config = editedConfig(bare, {
+        repoAccess: [{ repo: 'github.com/acme/web', access: 'r' }],
+      });
       const page = textOf(drawn(edited(config, { before: bare })));
       expect(page).toContain(
         'What this change does to the access of its repositories cannot be worked out here, so it cannot be approved.',

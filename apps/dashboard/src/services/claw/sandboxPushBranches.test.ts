@@ -12,7 +12,17 @@ describe("a repository's branches to push, before the form sends them", () => {
   });
 
   it('names each branch that is refused, and why', () => {
-    for (const refused of ['*', 'main', 'master', 'Main', 'release*', 'release/x', 'Release-1', 'm*', 'rel*']) {
+    for (const refused of [
+      '*',
+      'main',
+      'master',
+      'Main',
+      'release*',
+      'release/x',
+      'Release-1',
+      'm*',
+      'rel*',
+    ]) {
       expect(pushBranchReasons('rw', ['dev', refused], 'trunk'), refused).toEqual([
         `"${refused}" ${NOT_A_PATTERN}`,
       ]);
