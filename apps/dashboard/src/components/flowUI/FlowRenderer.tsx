@@ -23,6 +23,7 @@ import {
   clawProofErrorText,
   clawToolSignature,
   ClawDeviceSigningError,
+  forgetRevokedClawDevice,
 } from '@/services/claw/clawDevice';
 import { toast } from 'sonner';
 import {
@@ -358,7 +359,10 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
         });
 
         if (response.type === 'error') {
-          showFlowActionError(withProofCopy(presentFlowActionError(response), response), action);
+          showFlowActionError(
+            await withProofCopy(presentFlowActionError(response), response),
+            action,
+          );
           return false;
         }
         if (draftClaimsFlow && action.type === 'submit') {
@@ -379,7 +383,7 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
               ? (action as { errorMessage?: string }).errorMessage
               : undefined;
           showFlowActionError(
-            withProofCopy(
+            await withProofCopy(
               presentThrownFlowActionError(error, authorMessage),
               (error as { responseData?: unknown } | null)?.responseData,
             ),
@@ -591,10 +595,12 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
  * Claw's refusal of a write that needed this browser's signature (or a connection delegation)
  * comes back as its reason code; show what to do instead of the code.
  */
-function withProofCopy(
+async function withProofCopy(
   presented: PresentedFlowActionError,
   body: unknown,
-): PresentedFlowActionError {
+): Promise<PresentedFlowActionError> {
+  const revoked = await forgetRevokedClawDevice(body);
+  if (revoked) return { ...presented, text: revoked, retryable: false };
   const fields =
     body && typeof body === 'object' ? (body as { message?: unknown; error?: unknown }) : {};
   const text = clawProofErrorText(fields.message) ?? clawProofErrorText(fields.error);

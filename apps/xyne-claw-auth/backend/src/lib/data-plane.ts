@@ -729,6 +729,24 @@ export type ConnectionFeature = (typeof CONNECTION_FEATURES)[number];
 /** The person's approval for one use of a connection. */
 export type ConnectionProof = { deviceSignature: string } | { delegation: { feature: ConnectionFeature } };
 
+/** What a person's `tool` signature names besides the call itself. */
+export interface ToolClaims {
+  conversation?: string | undefined;
+  agent?: string | undefined;
+  subagent?: string | undefined;
+}
+
+/** A person's approval of one tool call: their proof, and what their signature names. */
+export interface ToolApproval {
+  proof?: ConnectionProof | undefined;
+  claims?: ToolClaims | undefined;
+}
+
+/** The claims a call sends: only those the signature names. */
+function signedClaims({ conversation, agent, subagent }: ToolClaims = {}): ToolClaims {
+  return { ...(conversation ? { conversation } : {}), ...(agent ? { agent } : {}), ...(subagent ? { subagent } : {}) };
+}
+
 /** Whose row a connection list or health check is on, as the browser signs it. */
 export type ConnectionOwner = "user" | "org" | `agent:${string}:${string}` | `subagent:${string}:${string}`;
 
@@ -776,24 +794,19 @@ export type McpToolResult = z.infer<typeof McpToolResult>;
  * sha256 is what a device signature covers. `conversation`, `agent` and `subagent` go in only
  * when the person's signature names them.
  */
-export async function executeApproved(input: {
+export async function executeApproved(input: ToolClaims & {
   actor: ConnectionActor;
   credential: CredentialScope;
   dispatch: DispatchRequest;
   argsJson: string;
   proof: ConnectionProof;
-  conversation?: string | undefined;
-  agent?: string | undefined;
-  subagent?: string | undefined;
 }): Promise<McpToolResult> {
   const body = {
     credential: credentialClaim(input.credential),
     dispatch: input.dispatch,
     argsJson: input.argsJson,
     proof: input.proof,
-    ...(input.conversation ? { conversation: input.conversation } : {}),
-    ...(input.agent ? { agent: input.agent } : {}),
-    ...(input.subagent ? { subagent: input.subagent } : {}),
+    ...signedClaims(input),
   };
   const headers = { [ENCRYPTION_SCOPE_TOKEN_HEADER]: connectionScopeToken(input.actor, input.credential) };
   return (await call("/v1/mcp/execute", body, z.object({ result: McpToolResult }), headers, MCP_TIMEOUT_MS)).result;
@@ -808,11 +821,13 @@ export type SpacesCallResult = z.infer<typeof SpacesCallResult>;
 
 /**
  * A Spaces tool call claw-auth makes (an approved write): POST /v1/mcp/execute with the `spacesUser`
- * proof. It runs as the person whose Claw user token rides in `dispatch`, with no stored credential,
- * and the data plane answers facts only, never the result's text.
+ * proof and the approver's device signature over exactly this call (403 "device-signature-required"
+ * without one). It runs as the person whose Claw user token rides in `dispatch`, with no stored
+ * credential, and the data plane answers facts only, never the result's text.
  */
-export async function executeSpacesCall(input: { actor: ConnectionActor; dispatch: DispatchRequest; argsJson: string }): Promise<SpacesCallResult> {
-  const body = { dispatch: input.dispatch, argsJson: input.argsJson, proof: { spacesUser: true } };
+export async function executeSpacesCall(input: { actor: ConnectionActor; dispatch: DispatchRequest; argsJson: string; approval?: ToolApproval | undefined }): Promise<SpacesCallResult> {
+  const { proof, claims } = input.approval ?? {};
+  const body = { dispatch: input.dispatch, argsJson: input.argsJson, proof: { spacesUser: true, ...proof }, ...signedClaims(claims) };
   const headers = { [ENCRYPTION_SCOPE_TOKEN_HEADER]: connectionScopeToken(input.actor, undefined) };
   return (await call("/v1/mcp/execute", body, z.object({ result: SpacesCallResult }), headers, MCP_TIMEOUT_MS)).result;
 }

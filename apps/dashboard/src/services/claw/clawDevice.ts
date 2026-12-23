@@ -188,6 +188,18 @@ async function saidPlainly(work: () => Promise<void>): Promise<void> {
   }
 }
 
+/**
+ * What to tell the user when Claw answered that it no longer knows this browser (it was revoked from
+ * another one); null for any other answer. The key kept here is forgotten, so the next click asks for
+ * the passkey again.
+ */
+export async function forgetRevokedClawDevice(body: unknown): Promise<string | null> {
+  const code = body && typeof body === 'object' ? (body as { code?: unknown }).code : undefined;
+  if (code !== 'device-unknown') return null;
+  await forgetDevice();
+  return "This browser's approval was revoked. Click again to approve it with your passkey.";
+}
+
 const notApproved = (err: unknown): boolean =>
   err instanceof HttpError && err.reason === 'device-not-approved';
 

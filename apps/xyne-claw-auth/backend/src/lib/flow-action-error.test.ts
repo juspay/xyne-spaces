@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SpacesApiError } from "xyne-claw-shared/mcp/xyne-spaces-client";
-import { classifyToolError, extractErrorStatus, extractUpstreamMessage, flowActionError } from "./flow-action-error.js";
+import { classifyToolError, extractErrorStatus, extractUpstreamMessage, flowActionError, spacesUserTokenRefusal } from "./flow-action-error.js";
 
 describe("classifyToolError (XYNE-66467)", () => {
   it("maps the 13 Oct canvas incident (read-only user, Spaces 403) to PERMISSION_DENIED with readable copy", () => {
@@ -55,6 +55,15 @@ describe("classifyToolError (XYNE-66467)", () => {
     for (const err of [Object.assign(new Error(message), { reason: "spaces-user-token-required" }), { status: 403, reason: "spaces-user-token-required" }]) {
       expect(classifyToolError(err, { tool: "spaces-create-ticket" })).toMatchObject({ code: "PERMISSION_DENIED", message });
     }
+  });
+
+  it("says why the data plane refused the approver's token, never that they lack access to the ticket", () => {
+    for (const [reason, says] of [["spaces-user-token-invalid", /Refresh the page and approve again/], ["spaces-user-token-wrong-person", /different Spaces account/]] as const) {
+      const err = { status: 403, reason };
+      expect(spacesUserTokenRefusal(err)).toMatchObject({ reason, message: expect.stringMatching(says) });
+      expect(classifyToolError(err, { tool: "spaces-create-ticket" }).message).toMatch(says);
+    }
+    expect(spacesUserTokenRefusal({ status: 403, reason: "spaces-user-token-required" })).toBeUndefined();
   });
 
   it("keeps the old conversation-not-found guidance", () => {
