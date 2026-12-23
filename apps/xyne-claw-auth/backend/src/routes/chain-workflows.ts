@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { errMsg } from "../lib/errors.js";
 import { Router, type Request, type Response } from "express";
 import { agentChainWorkflowRepository, agentRepository } from "../repositories/index.js";
-import { getRequesterId, getOrgId, isAgentAdmin, isRequestAgentAdmin, requireRequester } from "../middleware/agent-acl.js";
+import { getRequesterId, getOrgId, requireOrg, isAgentAdmin, isRequestAgentAdmin, requireRequester } from "../middleware/agent-acl.js";
 import { requireService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { CLAW_SESSION_HEADER, clawSessionToken } from "../lib/spaces-session.js";
 import { runFor } from "../lib/run-control.js";
@@ -283,6 +283,7 @@ function buildSpacesConfig(
 
 // Upsert a binding row for chain executor, and remove stale bindings for deleted channels.
 async function syncBindings(
+  orgId: string,
   workflowId: string,
   entryAgentSlug: string,
   oldChannelIds: Set<string>,
@@ -305,7 +306,7 @@ async function syncBindings(
     // Bitbucket push) isn't attributed to a specific user, so bind with the
     // userId="*" sentinel so findActiveWorkflowForChannel matches regardless
     // of which user the trigger is dispatched as.
-    await agentChainWorkflowRepository.upsertBinding(channelId, entryAgentSlug, workflowId, createdByUserId, true, "*");
+    await agentChainWorkflowRepository.upsertBinding(orgId, channelId, entryAgentSlug, workflowId, createdByUserId, true, "*");
     log.info(`[chain-workflows] upserted binding channelId=${channelId} entryAgent=${entryAgentSlug}`);
   }
 }
@@ -442,12 +443,12 @@ export async function syncWorkflowTriggers(params: {
     }
   }
 
-  await agentChainWorkflowRepository.updateWorkflow(workflowId, {
+  const { orgId } = await agentChainWorkflowRepository.updateWorkflow(workflowId, {
     triggers: newTriggersJson as unknown as Prisma.InputJsonValue,
   });
 
   if (entryAgentSlug) {
-    await syncBindings(workflowId, entryAgentSlug, oldChannelIds, newChannelIds, requesterId);
+    await syncBindings(orgId, workflowId, entryAgentSlug, oldChannelIds, newChannelIds, requesterId);
   }
 }
 
@@ -513,6 +514,7 @@ router.post("/", asyncHandler(async (req: Request, res: Response) => {
 
   // Create the workflow first so we have its id for Spaces config.
   const workflow = await agentChainWorkflowRepository.createWorkflow({
+    orgId: requireOrg(req),
     name: uniqueName,
     definition: JSON.parse(JSON.stringify(parsed)) as Prisma.InputJsonValue,
     triggers: [],
@@ -554,7 +556,7 @@ router.post("/", asyncHandler(async (req: Request, res: Response) => {
   });
 
   // Sync bindings for chain executor.
-  await syncBindings(workflow.id, parsed.nodes[0]!.agentSlug, new Set(), allNewChannelIds, requesterId);
+  await syncBindings(requireOrg(req), workflow.id, parsed.nodes[0]!.agentSlug, new Set(), allNewChannelIds, requesterId);
 
   const created = await agentChainWorkflowRepository.findWorkflowById(workflow.id);
   res.status(201).json({ success: true, data: created });
@@ -627,6 +629,7 @@ router.put("/bindings/upsert", async (req: Request, res: Response) => {
     const rows = await Promise.all(
       channels.map((c) =>
         agentChainWorkflowRepository.upsertBinding(
+          requireOrg(req),
           c,
           entryAgentSlug.trim(),
           workflowId.trim(),
@@ -690,7 +693,7 @@ router.get("/bindings/resolve", asyncHandler(async (req: Request, res: Response)
     throw badRequest("channelId and entryAgentSlug are required");
   }
 
-  const row = await agentChainWorkflowRepository.getBinding(channelId, entryAgentSlug, userId);
+  const row = await agentChainWorkflowRepository.getBinding(requireOrg(req), channelId, entryAgentSlug, userId);
   if (!row) {
     ok(res, null);
     return;

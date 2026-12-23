@@ -4,7 +4,7 @@
  */
 import { Router, type Request, type Response } from "express";
 import { evalRepository } from "../../repositories/index.js";
-import { getRequesterId } from "../../middleware/agent-acl.js";
+import { getRequesterId, requireOrg } from "../../middleware/agent-acl.js";
 import { requestWorkspaceHint } from "../../lib/spaces-db.js";
 import { requestSpacesAuth } from "../../lib/spaces-session.js";
 import { listSpacesChannels, type ImportKind } from "../../services/spacesEvalImport.js";
@@ -152,7 +152,7 @@ router.post("/import-from-channel", async (req: Request, res: Response) => {
     // Resolve the channel's display name for the folder label (best-effort).
     const channels = await listSpacesChannels(spacesAuth);
     const name = channels.find((c) => c.id === channelId)?.name?.trim() || channelId;
-    const folder = await evalRepository.findOrCreateChannelFolder({ channelId, name, sourceKind: kind, createdBy: userId });
+    const folder = await evalRepository.findOrCreateChannelFolder({ orgId: requireOrg(req), channelId, name, sourceKind: kind, createdBy: userId });
 
     const { from, to } = rangeToWindow(range ?? "30d");
     const data: EvalImportJobData = {

@@ -1482,6 +1482,7 @@ router.post(
           },
         },
         create: {
+          orgId: caller.orgId,
           callerAgentId: caller.id,
           calleeAgentId: callee.id,
           identityMode: mode,

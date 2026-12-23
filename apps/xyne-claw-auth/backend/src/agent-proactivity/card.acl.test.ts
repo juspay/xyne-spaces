@@ -9,6 +9,7 @@ type Row = Record<string, any>;
 const state = vi.hoisted(() => ({
   agents: [] as Row[],
   runsReadAs: [] as unknown[],
+  savedAs: [] as unknown[],
   generated: [] as Row[],
   saved: [] as Row[],
 }));
@@ -31,6 +32,8 @@ vi.mock("../acl/policies/agent-run.js", () => ({
 }));
 vi.mock("../acl/identity.js", () => ({
   userPrincipal: async (userId: string, orgId: string) => ({ kind: "user", userId, ids: [userId], orgId }),
+  agentPrincipal: (orgId: string, agentSlug: string) => ({ kind: "run", userId: "agent", ids: ["agent"], orgId, agentSlug, sessionId: "s" }),
+  servicePrincipal: (name: string) => ({ kind: "service", name }),
 }));
 vi.mock("../db.js", async () => {
   const { currentPrincipal } = await import("../acl/principal.js");
@@ -42,7 +45,7 @@ vi.mock("../db.js", async () => {
           const a = state.agents.find((row) => row["id"] === where.id);
           return a ? { ...a, skills: [], updatedAt: new Date(0) } : null;
         }),
-        updateMany: vi.fn(async ({ data }: { data: Row }) => { state.saved.push(data); return { count: 1 }; }),
+        updateMany: vi.fn(async ({ data }: { data: Row }) => { state.savedAs.push(currentPrincipal()); state.saved.push(data); return { count: 1 }; }),
       },
       agentRun: {
         findMany: vi.fn(async () => {
@@ -65,6 +68,7 @@ beforeEach(() => {
   state.runsReadAs = [];
   state.generated = [];
   state.saved = [];
+  state.savedAs = [];
 });
 
 describe("nightly routing-card sweep", () => {
@@ -83,5 +87,12 @@ describe("nightly routing-card sweep", () => {
     expect(state.runsReadAs).toEqual([]);
     expect(state.generated).toEqual([]);
     expect(state.saved).toEqual([]);
+  });
+
+  it("an agent with no owner and no card writes its first one as itself, in its org", async () => {
+    state.agents = [agent({ ownerUserId: null })];
+    expect(await refreshStaleRoutingCards()).toEqual({ checked: 1, failed: 0 });
+    expect(state.runsReadAs).toEqual([]);
+    expect(state.savedAs).toEqual([expect.objectContaining({ kind: "run", userId: "agent", orgId: "org-1", agentSlug: "acme-legal" })]);
   });
 });

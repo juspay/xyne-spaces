@@ -32,7 +32,6 @@ import { DeviceSignature, type BrowserRun } from "../lib/transit.js";
 import { EVENT_HEADER, FLOW_ACTION_PURPOSE, verifySpacesEvent } from "../lib/spaces-delegation.js";
 import { clawUserTokenFromRequest, rememberRunClawUserToken } from "../lib/spaces-request-auth.js";
 import { claimEventJti } from "../lib/spaces-event-replay.js";
-import { findAgentInstall } from "../lib/spaces-agent-client.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import type { FlowDefinition } from "xyne-claw-shared";
 import { FORK_TO_CONVERSATION_TOOL, cardClickStartsRun } from "xyne-claw-shared";
@@ -91,7 +90,7 @@ import { guard } from "../acl/guard.js";
 import { member } from "../acl/policies/org.js";
 import { currentPrincipal, enterAs, isSelf, principalOf, type PersonPrincipal } from "../acl/principal.js";
 import { cardSealed, hasCardSignature } from "../lib/card-signing.js";
-import { userPrincipal } from "../acl/identity.js";
+import { agentOfAppIn, userPrincipal } from "../acl/identity.js";
 import { unregisteredUserTemplate } from "../constants.js";
 const log = createLogger("flow-action");
 
@@ -3033,8 +3032,9 @@ async function verifyAgentFlowClick(req: Request, res: Response, next: NextFunct
     res.status(401).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
     return;
   }
-  const agent = await prisma.agent.findUnique({ where: { spacesAppId: appId }, select: { id: true, slug: true } });
-  if (!agent || !(await findAgentInstall(agent.id, ev.workspaceId).catch(() => null))) {
+  // Spaces' signed token names the app; the clicker acts from the next step on (actAsClicker).
+  const agent = await agentOfAppIn(appId, ev.workspaceId);
+  if (!agent) {
     res.status(404).json({ type: "error", message: "This agent is no longer available." } satisfies AppActionResponse);
     return;
   }

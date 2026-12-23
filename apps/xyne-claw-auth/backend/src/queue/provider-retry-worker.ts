@@ -306,7 +306,9 @@ export async function rerun(r: RetryRedispatch, deviceSignature = r.runApproval)
 /** Update the interactive card in place. No-op for automation / no card. */
 async function updateCard(job: ProviderRetryJob, phase: "retrying" | "exhausted" | "cancelled"): Promise<void> {
   if (!job.card?.messageId) return;
-  const agent = await agentRepository.findBySlug(job.redispatch.agentSlug, job.redispatch.orgId).catch(() => null);
+  const principal = await retryPrincipal(job.redispatch).catch(() => null);
+  if (!principal) return;
+  const agent = await runAs(principal, () => agentRepository.findBySlug(job.redispatch.agentSlug, job.redispatch.orgId)).catch(() => null);
   if (!agent) return;
   const botAuth = await getAgentBotAuth(agent.id, job.redispatch.workspaceId);
   if (!botAuth) return;
