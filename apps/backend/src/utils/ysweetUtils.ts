@@ -40,7 +40,8 @@ function withDocId(base: string, path: string, docId: string): string {
 function authHeaders(method: string, url: string): Record<string, string> {
   const { pathname, search } = new URL(url);
   const assertion = signServiceAssertion('xyne-ysweet', method, `${pathname}${search}`);
-  return assertion ? { [SERVICE_ASSERTION_HEADER]: assertion } : {};
+  if (!assertion) throw new Error('Y_SWEET_BACKEND_PRIVATE_KEY is missing or invalid; cannot call y-sweet');
+  return { [SERVICE_ASSERTION_HEADER]: assertion };
 }
 
 type YSweetRequest = { method: 'GET' | 'POST'; headers?: Record<string, string>; body?: RequestInit['body'] };

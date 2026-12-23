@@ -6,7 +6,7 @@
  * senders' public keys, one set per sender, so one service's key can never
  * sign as another. Each assertion:
  *   - lives at most 120 s (senders use 60 s),
- *   - is single-use (its jti is recorded in Redis; refused if Redis is down),
+ *   - is single-use (its jti is recorded in Redis; refused if Redis is down), except on y-sweet's validate route,
  *   - is bound to one request: `htm` (method) and `htu` (path) must match.
  *
  * Header `x-service-assertion: <JWT>`, typ "xyne-service+jwt", ES256, kid.

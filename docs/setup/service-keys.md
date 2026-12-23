@@ -3,7 +3,7 @@
 Spaces, claw-auth and the xyne-claw runtime authenticate each other without a shared key.
 Each service has its **own** P-256 key pair. It signs a short, single-use assertion per request
 (`x-service-assertion`, 60 seconds, bound to the method and path) with its private key, and the
-others verify it with its public key. User identity never comes from a header: it comes from a
+others verify it with its public key. Only y-sweet's access check is not single-use. User identity never comes from a header: it comes from a
 Spaces delegation or agent token, or from the run's session token that claw-auth issued.
 
 `XYNE_CLAW_S2S_KEY`, `INTERNAL_S2S_KEY` and `CLAW_S2S_USER_PIN` no longer exist. Remove them from

@@ -2121,7 +2121,7 @@ export async function validateYSweetAccess(body: unknown): Promise<{ allowed: bo
 
 /**
  * Relocated from api/ysweet/ysweet.controller.ts (ysweetValidateLegacy). Y-Sweet asks for the user it
- * names (its server token is the auth); the check runs in that user's workspace, as that user.
+ * names (its signed service assertion is the auth); the check runs in that user's workspace, as that user.
  */
 export async function validateYSweetAccessForNamedUser(body: unknown): Promise<{ allowed: boolean }> {
   const userId = (body as { userId?: unknown } | undefined)?.userId;

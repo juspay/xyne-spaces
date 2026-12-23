@@ -355,6 +355,9 @@ export class App {
           'if y-sweet auth validation is enabled in this environment, canvas collaboration will be down.'
       );
     }
+    if (!config.ysweet.backendPrivateKey) {
+      logger.warn('Y_SWEET_BACKEND_PRIVATE_KEY is not set. Canvases will not open: the backend cannot call y-sweet.');
+    }
 
     if (config.enableExternalSourceRegistration) {
       try {
