@@ -198,3 +198,111 @@ export const getDlpStatus = async (): Promise<DlpStatus> => {
   const response = await apiInstance.get<DlpStatus>('/dlp/status');
   return response.data;
 };
+
+// ── Asking for access to a hidden value, and deciding such requests (admins) ────────────────
+
+/**
+ * What asking for access came to. `not_possible` carries no reason, as a refused reveal carries
+ * none: the user can already see the value, cannot open the row, or the token is not genuine.
+ */
+export type DlpAccessRequestOutcome =
+  | 'created'
+  | 'pending'
+  | 'not_possible'
+  | 'rate_limited'
+  | 'failed';
+
+/** Asks a DLP admin for access to the value behind one token. The row sent is the token's origin. */
+export const requestDlpAccess = async (
+  token: string,
+  reason: string,
+): Promise<DlpAccessRequestOutcome> => {
+  const parsed = parseDlpToken(token);
+  if (!parsed) {
+    return 'not_possible';
+  }
+  try {
+    const response = await apiInstance.post<{ outcome: 'created' | 'pending' | 'not_possible' }>(
+      '/dlp/access-requests',
+      { entityType: parsed.originType, entityId: parsed.originId, token, reason: reason.trim() },
+    );
+    return response.data.outcome;
+  } catch (error) {
+    return isAxiosError(error) && error.response?.status === 429 ? 'rate_limited' : 'failed';
+  }
+};
+
+export const DLP_ACCESS_REQUEST_STATUSES = ['PENDING', 'APPROVED', 'DENIED', 'CANCELLED'] as const;
+export type DlpAccessRequestStatus = (typeof DLP_ACCESS_REQUEST_STATUSES)[number];
+export type DlpAccessRequestContextType = Exclude<DlpGrantScopeType, 'PROJECT'>;
+
+export interface DlpAccessRequest {
+  id: string;
+  requesterId: string;
+  entityType: string;
+  entityId: string;
+  /** The id part of the token only, never the token. */
+  tokenId: string;
+  piiType: string;
+  /** Where the row belongs: its thread, else its channel, else its board, else the workspace. */
+  contextType: DlpAccessRequestContextType;
+  contextId: string;
+  reason: string;
+  status: DlpAccessRequestStatus;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+  grantId: string | null;
+  createdAt: string;
+}
+export interface DlpAccessRequestPage {
+  requests: DlpAccessRequest[];
+  nextCursor?: string;
+  /** Pending requests in the whole workspace, whatever the filter. */
+  pendingCount: number;
+}
+
+export const listDlpAccessRequests = async (params: {
+  status?: DlpAccessRequestStatus;
+  requesterId?: string;
+  cursor?: string;
+  limit?: number;
+}): Promise<DlpAccessRequestPage> => {
+  const response = await apiInstance.get<DlpAccessRequestPage>('/dlp/access-requests', {
+    params: {
+      ...(params.status && { status: params.status }),
+      ...(params.requesterId && { requesterId: params.requesterId }),
+      ...(params.cursor && { cursor: params.cursor }),
+      limit: String(params.limit ?? 50),
+    },
+  });
+  return response.data;
+};
+
+export const approveDlpAccessRequest = async (
+  requestId: string,
+  grant: { scopeType: DlpGrantScopeType; scopeId: string; piiType: DlpGrantPiiType },
+): Promise<{ request: DlpAccessRequest; grant: DlpGrant }> => {
+  const response = await apiInstance.post<{ request: DlpAccessRequest; grant: DlpGrant }>(
+    `/dlp/access-requests/${encodeURIComponent(requestId)}/approve`,
+    grant,
+  );
+  return response.data;
+};
+
+export const denyDlpAccessRequest = async (
+  requestId: string,
+  note?: string,
+): Promise<DlpAccessRequest> => {
+  const trimmed = note?.trim();
+  const response = await apiInstance.post<{ request: DlpAccessRequest }>(
+    `/dlp/access-requests/${encodeURIComponent(requestId)}/deny`,
+    trimmed ? { note: trimmed } : {},
+  );
+  return response.data.request;
+};
+
+/** The requester takes back a request that is still pending. */
+export const cancelDlpAccessRequest = async (requestId: string): Promise<void> => {
+  await apiInstance.delete(`/dlp/access-requests/${encodeURIComponent(requestId)}`);
+};
