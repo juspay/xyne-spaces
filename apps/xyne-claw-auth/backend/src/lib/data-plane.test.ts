@@ -702,13 +702,14 @@ describe("the sandbox calls, as the data plane takes them", () => {
     await expect(replaceSandboxOrgToken({ actor, passkey, requestId: "req-2", org })).rejects.toMatchObject({ status: 502 });
     const held = { org, version: 1, requestedBy: "asker", approvedBy: "admin-1", approvedAt: 1_797_000_000 };
     answer({ orgs: [held] });
-    expect(await listSandboxOrgTokens(actor)).toEqual([{ ...held, approvedAt: new Date(1_797_000_000_000) }]);
-    // asked for the signed-in admin, under their own scope token: never by claw-auth itself, which is no org's admin
-    expect(calls.at(-1)).toMatchObject({ path: "/v1/sandbox-org-tokens/list", body: { actor } });
+    expect(await listSandboxOrgTokens({ actor, passkey })).toEqual([{ ...held, approvedAt: new Date(1_797_000_000_000) }]);
+    // asked for the signed-in admin, with their passkey and under their own scope token: never by claw-auth itself, which is no org's admin
+    expect(calls.at(-1)).toMatchObject({ path: "/v1/sandbox-org-tokens/list", body: { actor, passkey } });
+    expect(Object.keys(calls.at(-1)!.body as object).sort()).toEqual(["actor", "passkey"]);
     expect(calls.at(-1)!.headers["x-claw-scope-token"]).toBe("scope-admin-1-0-creds");
     for (const wrong of [{}, { orgs: null }, { orgs: [{ ...held, org: "acme" }] }]) {
       answer(wrong);
-      await expect(listSandboxOrgTokens(actor), JSON.stringify(wrong)).rejects.toMatchObject({ status: 502 });
+      await expect(listSandboxOrgTokens({ actor, passkey }), JSON.stringify(wrong)).rejects.toMatchObject({ status: 502 });
     }
   });
 

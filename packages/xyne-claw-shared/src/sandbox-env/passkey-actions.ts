@@ -14,6 +14,10 @@
  *   sandbox-org-token-replace  on <requestId>:<org>:<box hash>   a replace request approved: the org's new token takes
  *                                                    the old one's place ("<org>" is "<host>/<org>", repo-orgs.ts)
  *   sandbox-org-token-copy     on <org>               "copy for gateway": the org's token, encrypted for the git gateway
+ *   sandbox-org-tokens-list    on <claw org>          which git orgs the Claw org has a token for (names only), read once:
+ *                                                    each read of the list takes its own passkey, sent in the
+ *                                                    x-claw-org-tokens-passkey header (SANDBOX_ORG_TOKENS_PASSKEY_HEADER),
+ *                                                    so that a request can carry it beside another action's
  *   sandbox-profile-edit  on <requestId>:<sha256 of the canonical edit>   edit = { key, baseHash, config, requestedBy,
  *                                                                        orgTokens } (profile_edit.rs): a change of
  *                                                                        an existing profile
@@ -36,6 +40,9 @@ export const SANDBOX_ENV_DOWNLOAD_ACTION = "sandbox-env-download";
 export const SANDBOX_ENV_REJECT_ACTION = "sandbox-env-reject";
 export const SANDBOX_ORG_TOKEN_REPLACE_ACTION = "sandbox-org-token-replace";
 export const SANDBOX_ORG_TOKEN_COPY_ACTION = "sandbox-org-token-copy";
+export const SANDBOX_ORG_TOKENS_LIST_ACTION = "sandbox-org-tokens-list";
+/** The header a request carries the passkey for sandbox-org-tokens-list in; any other action's goes in x-claw-admin-passkey. */
+export const SANDBOX_ORG_TOKENS_PASSKEY_HEADER = "x-claw-org-tokens-passkey";
 export const SANDBOX_PROFILE_EDIT_ACTION = "sandbox-profile-edit";
 export const SANDBOX_PROFILE_ENABLE_ACTION = "sandbox-profile-enable";
 export const SANDBOX_PROFILE_DISABLE_ACTION = "sandbox-profile-disable";
@@ -47,6 +54,7 @@ export type SandboxEnvPasskeyAction =
   | typeof SANDBOX_ENV_REJECT_ACTION
   | typeof SANDBOX_ORG_TOKEN_REPLACE_ACTION
   | typeof SANDBOX_ORG_TOKEN_COPY_ACTION
+  | typeof SANDBOX_ORG_TOKENS_LIST_ACTION
   | typeof SANDBOX_PROFILE_EDIT_ACTION
   | typeof SANDBOX_PROFILE_ENABLE_ACTION
   | typeof SANDBOX_PROFILE_DISABLE_ACTION
@@ -133,6 +141,11 @@ export function sandboxOrgTokenReplaceTarget(requestId: string, org: string, box
 /** sandbox-org-token-copy's target: the org. */
 export function sandboxOrgTokenCopyTarget(org: string): string {
   return org;
+}
+
+/** sandbox-org-tokens-list's target: the Claw org whose list is read (the signed-in admin's). */
+export function sandboxOrgTokensListTarget(clawOrg: string): string {
+  return clawOrg;
 }
 
 /** What an admin's passkey approves for a change of an existing profile, exactly the data plane's `ProfileEdit`. */

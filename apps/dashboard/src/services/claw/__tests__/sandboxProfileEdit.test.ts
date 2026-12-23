@@ -15,10 +15,12 @@ import type {
 } from '../sandboxEnvironmentRequestsService';
 
 const passkey = vi.fn<(action: string, target: string) => Promise<Record<string, string>>>();
+const listPasskey = vi.fn<(clawOrg: string) => Promise<Record<string, string>>>();
 const asked = vi.fn<(what: { environment: string; requestId: string; hash: string }) => void>();
 const sealed = vi.fn<(key: unknown, typed: unknown) => void>();
 vi.mock('../clawDevice', () => ({
   clawAdminPasskeyHeaders: passkey,
+  clawOrgTokensPasskeyHeaders: listPasskey,
   clawSandboxAsk: (what: { environment: string; requestId: string; hash: string }) => {
     asked(what);
     return Promise.resolve({ hash: what.hash, deviceSignature: 'TEST-ONLY-ask' });
@@ -32,6 +34,7 @@ vi.mock('../gitOrgTokenKey', () => ({ GIT_ORG_TOKEN_KEY: { kid: '7' } }));
 
 const {
   approveSandboxEnvironmentRequest,
+  CHECK_REPOSITORIES_TEXT,
   isStoredProfile,
   NEW_SANDBOX_REPO,
   repoAccessForm,
@@ -98,6 +101,7 @@ beforeEach(() => {
   calls = [];
   answers = {};
   passkey.mockReset().mockResolvedValue({ 'x-claw-admin-passkey': 'proof' });
+  listPasskey.mockReset().mockResolvedValue({ 'x-claw-org-tokens-passkey': 'list-proof' });
   asked.mockReset();
   sealed.mockReset();
   vi.stubGlobal('fetch', (url: string, init: RequestInit = {}) => {
@@ -260,8 +264,11 @@ describe('sending a change', () => {
       requestId: 'r1',
       hash,
     });
+    // no repository added: no git org to check, and no passkey for the org's list of git tokens
+    expect(listPasskey).not.toHaveBeenCalled();
+    expect(calls[1]?.headers).not.toHaveProperty('x-claw-org-tokens-passkey');
     expect(calls.map(call => [`${call.method} ${call.path}`, call.body])).toEqual([
-      ['POST /orgs', { repos: [], forEdit: true }],
+      ['POST /orgs', { repos: [], forEdit: false }],
       [
         'POST /profiles/acme-web/edits',
         {
@@ -281,7 +288,34 @@ describe('sending a change', () => {
     ];
     const baseHash = await sandboxProfileConfigHash(STORED);
     const token = `github_pat_${'TESTONLY'.repeat(4)}`;
-    await submitSandboxProfileEdit('u1', profile({ baseHash }), { addRepos }, { [ORG]: token });
+    // the form's check of the added repository: its org has no token
+    const checked = {
+      orgs: [{ org: ORG, state: 'missing' as const }],
+      refused: [],
+      requestId: 'r0',
+      clawOrg: 'org-1',
+      repos: [addRepos[0]!.url],
+    };
+    // not checked, or another address checked: nothing is signed or sent
+    for (const notChecked of [null, { ...checked, repos: ['https://github.com/acme/web.git'] }]) {
+      await expect(
+        submitSandboxProfileEdit(
+          'u1',
+          profile({ baseHash }),
+          { addRepos },
+          { [ORG]: token },
+          notChecked,
+        ),
+      ).rejects.toThrow(CHECK_REPOSITORIES_TEXT);
+    }
+    expect([calls, asked.mock.calls, listPasskey.mock.calls]).toEqual([[], [], []]);
+    await submitSandboxProfileEdit(
+      'u1',
+      profile({ baseHash }),
+      { addRepos },
+      { [ORG]: token },
+      checked,
+    );
     const hash = await profileEditAskHash({
       key: 'acme-web',
       baseHash,
@@ -299,7 +333,10 @@ describe('sending a change', () => {
       },
       orgTokens: { [ORG]: hashed('TEST-ONLY-box') },
     });
-    expect(calls[0]?.body).toEqual({ repos: [addRepos[0]!.url], forEdit: true });
+    // a fresh id for the request, read with no address; claw-auth checks the orgs again with the passkey
+    expect(calls[0]?.body).toEqual({ repos: [], forEdit: false });
+    expect(listPasskey).toHaveBeenCalledExactlyOnceWith('org-1');
+    expect(calls[1]?.headers).toMatchObject({ 'x-claw-org-tokens-passkey': 'list-proof' });
     expect(calls[1]?.body).toEqual({
       baseHash,
       changes: { addRepos },

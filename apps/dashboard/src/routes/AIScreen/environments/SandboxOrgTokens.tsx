@@ -1,18 +1,18 @@
 import { useState, type ReactElement } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { formatDistanceToNow } from 'date-fns';
 import { Copy, KeyRound } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import Input from '@/components/ui/Input';
-import { useDebouncedValue } from '@/hooks/useDebouncedValue';
-import { clawErrorText } from '@/services/claw/clawRequest';
 import {
   canTypeOrgTokens,
+  checkSandboxOrgs,
   copySandboxOrgTokenForGateway,
-  getSandboxOrgs,
+  isPasskeyCancelled,
   listSandboxOrgTokens,
+  namesGitOrg,
   NEW_GIT_ORG_TEXT,
   NO_ORG_TOKEN_KEY_TEXT,
   orgTokenText,
@@ -21,19 +21,16 @@ import {
   sandboxAdminActionErrorText,
   sandboxOrgLabel,
   sandboxOrgTokenProblem,
+  typedRepoUrls,
+  type CheckedSandboxOrgs,
   type SandboxOrgState,
   type SandboxOrgToken,
+  type SandboxOrgTokenList,
 } from '@/services/claw/sandboxEnvironmentRequestsService';
 import { cn } from '@/utils/classNames';
-import {
-  sandboxEnvironmentRequestsPrefix,
-  sandboxOrgsKey,
-  sandboxOrgTokensKey,
-} from '../library/admin/hooks/adminQueryKeys';
+import { sandboxEnvironmentRequestsPrefix } from '../library/admin/hooks/adminQueryKeys';
 
 const TRACK = 'Environments';
-/** Long enough that an address being typed is not asked about at every key. */
-const TYPING_MS = 600;
 
 export const orgTokenFieldId = (org: string): string => `env-request-org-token-${org}`;
 
@@ -68,78 +65,99 @@ function TokenInput({
   );
 }
 
-/**
- * The git orgs of the addresses typed into the form, whether the viewer's organization has a token for each, and which addresses can't be used.
- * `forEdit`: the addresses are added to an existing profile.
- */
-export function useSandboxOrgs(
-  userId: string,
-  urls: string[],
-  forEdit = false,
-): {
+/** The form's check of its repositories (useSandboxOrgs). */
+export interface SandboxOrgsCheck {
+  /** The git orgs of the addresses as checked; none until they are. */
   orgs: SandboxOrgState[];
   /** Why this address can't be used, or undefined. */
   refusalOf: (url: string) => string | undefined;
   /** What a new environment's builder does not do for this address (it leaves it off the disk), or undefined. */
   warningOf: (url: string) => string | undefined;
+  /** The last check, when it was of exactly the addresses typed now; null else. What a request is sent with. */
+  checked: CheckedSandboxOrgs | null;
+  /** An address names a git org, and the addresses typed now were not checked: Send needs a check first. */
+  needsCheck: boolean;
+  /** "Check repositories", from its click: asks for the passkey for the org's list of git tokens. */
+  check: () => void;
   isPending: boolean;
   error: unknown;
-  retry: () => void;
-} {
-  const typed = useDebouncedValue(
-    urls
-      .map(url => url.trim())
-      .filter(Boolean)
-      .join('\n'),
-    TYPING_MS,
-  );
-  const query = useQuery({
-    queryKey: sandboxOrgsKey(typed, forEdit),
-    queryFn: () => getSandboxOrgs(userId, typed.split('\n'), forEdit),
-    enabled: Boolean(userId && typed),
-    // the answer also has an id for one request; a request asks for its own when it is sent
-    select: ({ orgs, refused, offDisk }) => ({ orgs, refused, offDisk }),
-    placeholderData: previous => previous,
+}
+
+/** Element id of the form's "Check repositories" button, to focus when a check is needed. */
+export const CHECK_REPOSITORIES_ID = 'env-request-check-repositories';
+
+/**
+ * The git orgs of the addresses typed into the form, whether the viewer's organization has a token for each, and which
+ * addresses can't be used: asked when the person presses "Check repositories", with their passkey for the org's list
+ * of git tokens, never while they type. `forEdit`: the addresses are added to an existing profile.
+ */
+export function useSandboxOrgs(userId: string, urls: string[], forEdit = false): SandboxOrgsCheck {
+  const repos = typedRepoUrls(urls);
+  const typed = repos.join('\n');
+  const [last, setLast] = useState<CheckedSandboxOrgs | null>(null);
+  const run = useMutation({
+    mutationFn: (addresses: string[]) => checkSandboxOrgs(userId, addresses, forEdit),
+    onSuccess: setLast,
   });
+  const checked = last && last.repos.join('\n') === typed ? last : null;
+  // an error is of the addresses it was for
+  const failed = run.isError && (run.variables ?? []).join('\n') === typed;
   return {
-    orgs: typed ? (query.data?.orgs ?? []) : [],
-    refusalOf: url => query.data?.refused.find(refused => refused.url === url.trim())?.problem,
-    warningOf: url => query.data?.offDisk.find(off => off.url === url.trim())?.warning,
-    isPending: Boolean(typed) && query.isPending,
-    error: query.error,
-    retry: () => void query.refetch(),
+    orgs: checked?.orgs ?? [],
+    refusalOf: url => checked?.refused.find(refused => refused.url === url.trim())?.problem,
+    warningOf: url => checked?.offDisk.find(off => off.url === url.trim())?.warning,
+    checked,
+    needsCheck: !checked && namesGitOrg(repos),
+    check: () => run.mutate(repos),
+    isPending: run.isPending,
+    error: failed ? run.error : null,
   };
 }
 
-/** Part of the request form: the token of each git org that has none. */
+/** Part of the request form: "Check repositories", then the token of each git org that has none. */
 export function OrgTokenFields({
-  orgs,
-  error,
-  retry,
+  gitOrgs,
   tokens,
   onChange,
 }: {
-  orgs: SandboxOrgState[];
-  error: unknown;
-  retry: () => void;
+  gitOrgs: SandboxOrgsCheck;
   tokens: Readonly<Record<string, string>>;
   onChange: (org: string, value: string) => void;
 }): ReactElement | null {
-  if (error) {
+  const { orgs, error, needsCheck, checked, isPending } = gitOrgs;
+  if (!needsCheck && !checked && !error && !isPending) return null;
+  const checkButton = (
+    <Button
+      id={CHECK_REPOSITORIES_ID}
+      variant='outline'
+      size='sm'
+      disabled={isPending}
+      onClick={gitOrgs.check}
+      data-track-category={TRACK}
+      data-track-name='Environment request: check repositories'
+    >
+      {isPending ? 'Checking…' : checked ? 'Check again' : 'Check repositories'}
+    </Button>
+  );
+  if (error || !checked) {
     return (
-      <div className='flex items-center gap-3 text-sm'>
-        <span role='alert' className='text-destructive'>
-          {clawErrorText(error, 'Could not see which git orgs have a token')}
+      <div className='flex flex-col gap-2 rounded-lg border border-border p-3 text-sm'>
+        <span className='flex items-center gap-2 font-medium'>
+          <KeyRound className='size-4' aria-hidden />
+          Git tokens
         </span>
-        <Button
-          variant='outline'
-          size='sm'
-          onClick={retry}
-          data-track-category={TRACK}
-          data-track-name='Environment request: retry git orgs'
-        >
-          Try again
-        </Button>
+        <p className='text-xs text-muted-foreground'>
+          Check which git orgs of these repositories need a token. It asks for your passkey, as
+          seeing which git orgs your organization has a token for does.
+        </p>
+        {Boolean(error) && (
+          <p role='alert' className='text-xs text-destructive'>
+            {isPasskeyCancelled(error)
+              ? 'Passkey prompt cancelled, so the repositories were not checked. Nothing was changed.'
+              : sandboxAdminActionErrorText(error, 'Could not see which git orgs have a token')}
+          </p>
+        )}
+        <div>{checkButton}</div>
       </div>
     );
   }
@@ -191,6 +209,7 @@ export function OrgTokenFields({
           />
         </label>
       ))}
+      <div>{checkButton}</div>
     </div>
   );
 }
@@ -228,7 +247,16 @@ export function CopyForGatewayButton({
   );
 }
 
-function OrgTokenRow({ token, userId }: { token: SandboxOrgToken; userId: string }): ReactElement {
+function OrgTokenRow({
+  token,
+  userId,
+  onReplaced,
+}: {
+  token: SandboxOrgToken;
+  userId: string;
+  /** A new token for it was sent for review. */
+  onReplaced: (org: string) => void;
+}): ReactElement {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState('');
@@ -244,6 +272,7 @@ function OrgTokenRow({ token, userId }: { token: SandboxOrgToken; userId: string
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: sandboxEnvironmentRequestsPrefix() });
       toast.success(`The new token for ${org} was sent for review`);
+      onReplaced(org);
       close();
     },
     onError: error => setProblem(sandboxAdminActionErrorText(error, 'Could not send the token')),
@@ -286,7 +315,8 @@ function OrgTokenRow({ token, userId }: { token: SandboxOrgToken; userId: string
           <p className='text-xs text-foreground'>
             Another admin of your organization approves the new token. The old one stays in use
             until then: once the new one is copied to the gateway, revoke the old one at{' '}
-            {sandboxOrgLabel(org) === 'GitHub org' ? 'GitHub' : 'Bitbucket'}.
+            {sandboxOrgLabel(org) === 'GitHub org' ? 'GitHub' : 'Bitbucket'}. Sending it asks for
+            your passkey, to see that your organization has a token for {org}.
           </p>
           <TokenInput id={`org-token-replace-${org}`} org={org} value={value} onChange={setValue} />
           {problem && (
@@ -321,13 +351,38 @@ function OrgTokenRow({ token, userId }: { token: SandboxOrgToken; userId: string
   );
 }
 
-/** Org admins only: which git orgs their org has a token for, who approved it, and how to replace it or copy it. */
+/**
+ * Org admins only: which git orgs their org has a token for, who approved it, and how to replace it or copy it. The list
+ * is read when the admin asks for it, with their passkey, each time: never on its own.
+ */
 export function SandboxOrgTokensPanel({ userId }: { userId: string }): ReactElement {
-  const tokens = useQuery({
-    queryKey: sandboxOrgTokensKey(),
-    queryFn: () => listSandboxOrgTokens(userId),
-    enabled: Boolean(userId),
+  const [list, setList] = useState<SandboxOrgTokenList | null>(null);
+  const load = useMutation({
+    mutationFn: () => listSandboxOrgTokens(userId),
+    onSuccess: setList,
   });
+  const replaced = (org: string): void =>
+    setList(
+      current =>
+        current && {
+          ...current,
+          orgs: current.orgs.map(token =>
+            token.org === org ? { ...token, replacementWaiting: true } : token,
+          ),
+        },
+    );
+  const loadButton = (
+    <Button
+      variant='outline'
+      size='sm'
+      disabled={load.isPending || !userId}
+      onClick={() => load.mutate()}
+      data-track-category={TRACK}
+      data-track-name={list ? 'Reload git tokens' : 'Show git tokens'}
+    >
+      {load.isPending ? 'Loading…' : list ? 'Load again' : 'Show git tokens'}
+    </Button>
+  );
   return (
     <section className='mt-5 rounded-xl border border-border'>
       <header className='border-b border-border px-4 py-3'>
@@ -338,50 +393,47 @@ export function SandboxOrgTokensPanel({ userId }: { userId: string }): ReactElem
           here, and no sandbox ever has one.
         </p>
       </header>
-      {tokens.isPending && (
-        <p className='px-4 py-3 text-sm text-muted-foreground'>Loading the git tokens…</p>
-      )}
-      {tokens.isError && (
-        <div className='flex items-center gap-3 px-4 py-3 text-sm'>
-          <span role='alert' className='text-destructive'>
-            {clawErrorText(tokens.error, 'Could not load the git tokens')}
-          </span>
-          <Button
-            variant='outline'
-            size='sm'
-            onClick={() => void tokens.refetch()}
-            data-track-category={TRACK}
-            data-track-name='Retry loading git tokens'
-          >
-            Try again
-          </Button>
+      {!list && (
+        <div className='flex flex-col gap-2 px-4 py-3 text-sm'>
+          <p className='text-xs text-muted-foreground'>
+            Confirm with your passkey to see which git orgs your organization has a token for.
+          </p>
+          <div>{loadButton}</div>
         </div>
       )}
-      {tokens.data && (
+      {load.isError && (
+        <p role='alert' className='px-4 pb-3 text-xs text-destructive'>
+          {isPasskeyCancelled(load.error)
+            ? 'Passkey prompt cancelled, so the git tokens were not loaded. Nothing was changed.'
+            : sandboxAdminActionErrorText(load.error, 'Could not load the git tokens')}
+        </p>
+      )}
+      {list && (
         <>
           {!canTypeOrgTokens && (
             <p className='border-b border-border px-4 py-3 text-xs text-destructive'>
               {NO_ORG_TOKEN_KEY_TEXT}
             </p>
           )}
-          {tokens.data.orgs.length > 0 && (
+          {list.orgs.length > 0 && (
             <ul className='divide-y divide-border'>
-              {tokens.data.orgs.map(token => (
-                <OrgTokenRow key={token.org} token={token} userId={userId} />
+              {list.orgs.map(token => (
+                <OrgTokenRow key={token.org} token={token} userId={userId} onReplaced={replaced} />
               ))}
             </ul>
           )}
-          {tokens.data.orgs.length === 0 && (
+          {list.orgs.length === 0 && (
             <p className='px-4 py-3 text-sm text-muted-foreground'>
               No token yet. A request for an environment asks for one when its git org has none.
             </p>
           )}
-          {tokens.data.setUpByHand.length > 0 && (
+          {list.setUpByHand.length > 0 && (
             <p className='border-t border-border px-4 py-3 text-xs text-muted-foreground'>
               Set up on the gateway by hand, and replaced there:{' '}
-              <span className='font-mono'>{tokens.data.setUpByHand.join(', ')}</span>
+              <span className='font-mono'>{list.setUpByHand.join(', ')}</span>
             </p>
           )}
+          <div className='border-t border-border px-4 py-3'>{loadButton}</div>
         </>
       )}
     </section>

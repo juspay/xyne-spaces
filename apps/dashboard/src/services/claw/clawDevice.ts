@@ -14,7 +14,12 @@ import {
   type OrgTokenPublicKey,
 } from '../../../../../packages/xyne-claw-shared/src/sandbox-env/org-token-box';
 import { SANDBOX_ORG_TOKEN_OP } from '../../../../../packages/xyne-claw-shared/src/sandbox-env/org-tokens';
-import type { SandboxEnvPasskeyAction } from '../../../../../packages/xyne-claw-shared/src/sandbox-env/passkey-actions';
+import {
+  SANDBOX_ORG_TOKENS_LIST_ACTION,
+  SANDBOX_ORG_TOKENS_PASSKEY_HEADER,
+  sandboxOrgTokensListTarget,
+  type SandboxEnvPasskeyAction,
+} from '../../../../../packages/xyne-claw-shared/src/sandbox-env/passkey-actions';
 import {
   cardRunSignature,
   connectionSignatureHeaders,
@@ -399,6 +404,23 @@ export async function clawAdminPasskeyHeaders(
   const proof = await devices.adminPasskey(passkeyUser(user), action, target);
   // eslint-disable-next-line @typescript-eslint/naming-convention -- an HTTP header name
   return { 'x-claw-admin-passkey': proof };
+}
+
+/**
+ * The `x-claw-org-tokens-passkey` header for one read of the Claw org's list of git tokens (which git orgs have one):
+ * asks for the admin's passkey (Touch ID) every time, for sandbox-org-tokens-list on `clawOrg`. Call from the click that
+ * asked for it. It has a header of its own, so that one request can carry it beside another action's passkey.
+ */
+export async function clawOrgTokensPasskeyHeaders(
+  clawOrg: string,
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<Record<string, string>> {
+  const proof = await devices.adminPasskey(
+    passkeyUser(user),
+    SANDBOX_ORG_TOKENS_LIST_ACTION,
+    sandboxOrgTokensListTarget(clawOrg),
+  );
+  return { [SANDBOX_ORG_TOKENS_PASSKEY_HEADER]: proof };
 }
 
 /* eslint-disable @typescript-eslint/naming-convention -- keyed by claw-auth's reason codes */

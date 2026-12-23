@@ -169,7 +169,10 @@ export const sdlc = route('/sdlc', {
     params: profileKey,
     response: noContent,
   },
-  /** Answers 204. */
+  /**
+   * Never switches anything: answers 403 every time (404 for a profile the workspace doesn't have), as switching a
+   * profile on or off takes an admin's passkey, which only the Environments page asks for and sends to claw-auth.
+   */
   setSandboxProfileEnabled: {
     method: 'POST',
     path: '/sandbox-profiles/:key/enabled',

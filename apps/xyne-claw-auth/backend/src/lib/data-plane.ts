@@ -1191,12 +1191,13 @@ export type SandboxOrgToken = z.infer<typeof SandboxOrgToken>;
 
 /**
  * The git orgs the actor's Claw org has a token for in the vault (sandbox-org-tokens/list), asked for the signed-in
- * admin: the data plane answers an admin of that org only, by its own list (403 "not-an-org-admin"), and lists that
- * org's only. Throws when the data plane can't be reached or answers anything else: a caller must never take that for
- * "no org has one".
+ * admin: the data plane answers an admin of that org only, by its own list (403 "not-an-org-admin"), with their
+ * passkey for sandbox-org-tokens-list on that org, which it takes once, and lists that org's only. Throws when the data
+ * plane can't be reached or answers anything else: a caller must never take that for "no org has one".
  */
-export async function listSandboxOrgTokens(actor: SandboxActor): Promise<SandboxOrgToken[]> {
-  const reply = await call("/v1/sandbox-org-tokens/list", { actor }, z.object({ orgs: z.array(SandboxOrgToken).max(10_000) }), sandboxActorHeaders(actor));
+export async function listSandboxOrgTokens(input: { actor: SandboxActor; passkey: AdminPasskeyProof }): Promise<SandboxOrgToken[]> {
+  const { actor, passkey } = input;
+  const reply = await call("/v1/sandbox-org-tokens/list", { actor, passkey }, z.object({ orgs: z.array(SandboxOrgToken).max(10_000) }), sandboxActorHeaders(actor));
   return reply.orgs;
 }
 

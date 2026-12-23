@@ -31,6 +31,7 @@ import Textarea from '@/components/ui/Textarea';
 import { useClawUserId } from '@/hooks/useIsAgentAdmin';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import {
+  CHECK_REPOSITORIES_TEXT,
   getSandboxProfileToEdit,
   NEW_SANDBOX_REPO,
   PUSH_BRANCHES_HINT,
@@ -49,7 +50,12 @@ import {
   sandboxEnvironmentRequestsPrefix,
   sandboxProfileToEditKey,
 } from '../library/admin/hooks/adminQueryKeys';
-import { orgTokenFieldId, OrgTokenFields, useSandboxOrgs } from './SandboxOrgTokens';
+import {
+  CHECK_REPOSITORIES_ID,
+  orgTokenFieldId,
+  OrgTokenFields,
+  useSandboxOrgs,
+} from './SandboxOrgTokens';
 import { WordList } from './SandboxEnvironmentRequestForm';
 import { adminSandboxTabUrl } from './sandboxPaths';
 
@@ -596,7 +602,7 @@ function EditForm({
   const changed = Object.keys(changes).length > 0;
 
   const submit = useMutation({
-    mutationFn: () => submitSandboxProfileEdit(userId, profile, changes, tokens),
+    mutationFn: () => submitSandboxProfileEdit(userId, profile, changes, tokens, gitOrgs.checked),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: sandboxEnvironmentRequestsPrefix() });
       toast.success(`The change of "${profile.key}" was sent for review`);
@@ -620,6 +626,11 @@ function EditForm({
     if (problem) {
       setProblems([problem.message]);
       if (problem.field) document.getElementById(problem.field)?.focus();
+      return;
+    }
+    if (gitOrgs.needsCheck) {
+      setProblems([CHECK_REPOSITORIES_TEXT]);
+      document.getElementById(CHECK_REPOSITORIES_ID)?.focus();
       return;
     }
     for (const [index, repo] of addRepos.entries()) {
@@ -872,9 +883,7 @@ function EditForm({
               Add repository
             </Button>
             <OrgTokenFields
-              orgs={gitOrgs.orgs}
-              error={gitOrgs.error}
-              retry={gitOrgs.retry}
+              gitOrgs={gitOrgs}
               tokens={tokens}
               onChange={(org, value) => setTokens(current => ({ ...current, [org]: value }))}
             />

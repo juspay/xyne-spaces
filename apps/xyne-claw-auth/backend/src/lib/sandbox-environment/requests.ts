@@ -73,6 +73,7 @@ import {
   replaceSandboxOrgToken,
   type AdminPasskeyProof,
   type SandboxActor,
+  type SandboxOrgToken,
 } from "../data-plane.js";
 import { HttpError } from "../http.js";
 import { workspaceOrgId } from "../workspace-org.js";
@@ -90,8 +91,10 @@ const log = createLogger("sandbox-environment-requests");
  * request can be for a workspace of its own org only. A request, or a change of a profile, is sent only by a member of
  * its workspace, and approved only while that person is still one. Who is an admin of the org is checked by the routes
  * and by the data plane, from its own list: with the passkey, and for the org's git tokens and a request's ask and
- * tokens (the list is read for the signed-in admin, never for claw-auth itself). What every org shares is the cluster:
- * a name is taken once for all of them.
+ * tokens. The list of the org's git tokens is read for the signed-in admin, never for claw-auth itself, and only with
+ * their passkey for reading it (sandbox-org-tokens-list on the org), which the request carries and the data plane takes
+ * once: so a request reads it once at most, and only when it has a git org to look up. What every org shares is the
+ * cluster: a name is taken once for all of them.
  *
  *   submit   → a pending row. What is asked for, signed by the device of the person who asks (claw-shared asks.ts),
  *              goes to the data plane first: it approves nothing else, and nobody else as the one who asked. So do
@@ -161,6 +164,8 @@ export interface RequestStore extends WarningSources {
   readonly clawOrg: string;
   /** The signed-in admin of that org (its org is `clawOrg`): who the data plane's list of the org's git tokens is read for. */
   readonly admin: SandboxActor;
+  /** Whether this request carries the admin's passkey for reading that list (sandbox-org-tokens-list on the org). */
+  readonly readsOrgTokens: boolean;
   /** A waiting request, or the approved environment a request made (from the data plane). */
   find(id: string): Promise<RequestRow | null>;
   /** Waiting requests and approved environments ("approved": the data plane's). */
@@ -177,8 +182,11 @@ export interface RequestStore extends WarningSources {
   isWorkspaceMember(workspaceId: string, userId: string): Promise<boolean>;
   /** The environment the data plane has for this request id, or null (sandbox-profile-store.ts). */
   approvedOf(id: string): Promise<RequestRow | null>;
-  /** The git orgs this Claw org has a token for in the vault (the data plane's list). Throws when it can't be read. */
-  orgTokens(): Promise<string[]>;
+  /**
+   * The git orgs this Claw org has a token for in the vault (the data plane's list), read once for this request with the
+   * admin's passkey it carries. 403 (admin-passkey-required) when it carries none; throws when it can't be read.
+   */
+  orgTokens(): Promise<SandboxOrgToken[]>;
   /** The row deleted and the audit entry written, then confirm (the data plane drops what it keeps for it). */
   reject(input: { id: string; audit: AuditLogEntry }, confirm: () => Promise<void>): Promise<boolean>;
   /** The row deleted and the audit entry written, then confirm (the data plane's approval). */
@@ -215,9 +223,18 @@ function approvedRow(environment: ApprovedEnvironmentRecord): RequestRow {
   };
 }
 
-/** The requests, profiles and git tokens of the signed-in admin's Claw org. */
-export function requestStoreOf(admin: SandboxActor): RequestStore {
+/** What a request that reads the org's list of git tokens without the admin's passkey for it is refused with. */
+export const orgTokensPasskeyNeeded = (): HttpError =>
+  new HttpError(403, "Confirm with your passkey to see which git orgs already have a token; nothing was changed", "admin-passkey-required");
+
+/**
+ * The requests, profiles and git tokens of the signed-in admin's Claw org. `orgTokensPasskey`: the admin's passkey for
+ * reading the org's list of git tokens, as this request carries it; null when it carries none.
+ */
+export function requestStoreOf(admin: SandboxActor, orgTokensPasskey: AdminPasskeyProof | null = null): RequestStore {
   const clawOrg = admin.org;
+  // the data plane takes the passkey once: read once, and the same answer for every caller of this request
+  let tokens: Promise<SandboxOrgToken[]> | null = null;
   const queue = sandboxRepoConfigRequestRepository;
   const approvedWhere = async (wanted: (environment: ApprovedEnvironmentRecord) => boolean): Promise<RequestRow | null> => {
     const environment = (await approvedEnvironments(clawOrg)).find(wanted);
@@ -226,6 +243,7 @@ export function requestStoreOf(admin: SandboxActor): RequestStore {
   return {
     clawOrg,
     admin,
+    readsOrgTokens: orgTokensPasskey !== null,
     find: async (id) => (await queue.find(clawOrg, id)) ?? approvedWhere((environment) => environment.id === id),
     list: async (status) => {
       const waiting = status === "approved" ? [] : await queue.list(clawOrg, status);
@@ -238,7 +256,11 @@ export function requestStoreOf(admin: SandboxActor): RequestStore {
     ownsWorkspace: async (workspaceId) => (await workspaceOrgId(workspaceId)) === clawOrg,
     isWorkspaceMember: queue.isWorkspaceMember,
     approvedOf: (id) => approvedWhere((environment) => environment.id === id),
-    orgTokens: async () => (await onDataPlane("git org tokens", () => listSandboxOrgTokens(admin))).map((token) => token.org),
+    orgTokens: async () => {
+      if (!orgTokensPasskey) throw orgTokensPasskeyNeeded();
+      tokens ??= onDataPlane("git org tokens", () => listSandboxOrgTokens({ actor: admin, passkey: orgTokensPasskey }));
+      return tokens;
+    },
     reject: (input, confirm) => queue.reject(clawOrg, input, confirm),
     approve: (input, confirm) => queue.approve(clawOrg, input, confirm),
     people: queue.people,
@@ -514,7 +536,7 @@ async function editOffDisk(store: RequestStore, profile: EditableProfile | null,
  * when they can't be read: an org without a token is never taken for one that has it, nor the other way round.
  */
 async function orgsWithToken(store: RequestStore, cluster: Cluster): Promise<ReadonlySet<string>> {
-  return new Set([...orgsSetUpByHand(cluster, store.clawOrg), ...(await store.orgTokens())]);
+  return new Set([...orgsSetUpByHand(cluster, store.clawOrg), ...(await store.orgTokens()).map((token) => token.org)]);
 }
 
 /** A request is for a workspace of its own org: another org's, or one nobody knows, is refused alike. */
@@ -625,14 +647,14 @@ async function signedOrRefuse(ask: SentAsk, saved: () => Promise<string>): Promi
 /**
  * Refuses a request whose tokens are not exactly the ones it needs: one for each git org this Claw org has none for. Before the
  * platform's cluster values are filled in nobody can say which orgs have one: then none is taken, and the approval
- * (which needs those values too) checks it.
+ * (which needs those values too) checks it. The org's list of git tokens is read only when the request has a git org.
  */
 async function checkSentTokens(store: RequestStore, platform: SandboxEnvironmentPlatform, orgs: readonly string[], sent: readonly string[]): Promise<void> {
   if (!platform.cluster) {
     if (sent.length > 0) throw badRequest("Git org tokens cannot be taken until the platform's cluster values are filled in");
     return;
   }
-  const needed = neededOrgTokens(orgs, await orgsWithToken(store, platform.cluster));
+  const needed = orgs.length > 0 ? neededOrgTokens(orgs, await orgsWithToken(store, platform.cluster)) : [];
   const problems = [
     ...needed.filter((org) => !sent.includes(org)).map((org) => `${org}: your organization has no git token for this org yet, so this request must bring one`),
     ...sent.filter((org) => !needed.includes(org)).map((org) => `${org}: no token is needed for this org`),
@@ -644,10 +666,11 @@ async function checkSentTokens(store: RequestStore, platform: SandboxEnvironment
 /**
  * Hands what came with a request to the data plane (what is asked for, as signed, and the tokens in their boxes), then
  * saves the request (`save`). An id in use is refused before anything is sent, so one request's never stands in another's
- * place. When either fails, what the data plane kept for this id stays there: dropping it takes an admin's passkey
- * (sandbox-env/reject), which a request does not carry. Nothing approves it without a saved row and a passkey for
- * exactly that approval, and the same id sent again replaces it. `environment`: null for a request that only replaces
- * an org's token. Its box is all it asks for, so it has no `ask`.
+ * place. When either fails, the data plane keeps what it was given for this id (the ask and the token boxes), with no
+ * time limit: dropping it takes an admin's passkey (sandbox-env/reject on the id), which a request does not carry, and
+ * nothing here can reject it, as there is no row. Nothing can approve it either: an approval is made from a saved row.
+ * The same id sent again puts its own in their place. `environment`: null for a request that only replaces an org's
+ * token. Its box is all it asks for, so it has no `ask`.
  */
 async function keepThen(
   store: RequestStore,
@@ -665,7 +688,7 @@ async function keepThen(
     for (const { org, box, deviceSignature } of tokens) await onDataPlane(`git token of ${org}`, () => plane.keepToken({ actor, environment, requestId, org, box, deviceSignature }));
     return await save();
   } catch (err) {
-    log.warn(`[request] request ${requestId} was not saved; what the data plane kept for it stays until the same id is sent again: ${errMsg(err)}`);
+    log.warn(`[request] request ${requestId} was not saved; the data plane keeps what it was given for it (its ask and token boxes), with no time limit, and nothing can approve them: ${errMsg(err)}`);
     throw err;
   }
 }
@@ -708,7 +731,7 @@ export async function submitReplacement(
 ): Promise<RequestView> {
   const { actor, requestId, org, box, deviceSignature } = sent;
   if (orgsSetUpByHand(platform.cluster, store.clawOrg).includes(org)) throw badRequest(`${org}: this org's token was set up on the git gateway by hand; an operator replaces it there`);
-  if (!(await store.orgTokens()).includes(org)) throw notFound(`${org} has no git token to replace`);
+  if (!(await store.orgTokens()).some((token) => token.org === org)) throw notFound(`${org} has no git token to replace`);
   if (await store.activeForKey(org)) throw conflict(`a new token for ${org} is already waiting for review`);
   const row = await keepThen(store, plane, { actor, requestId, environment: null, tokens: [{ org, box, deviceSignature }] }, () =>
     store.create({ id: requestId, key: org, workspaceId: NO_WORKSPACE, fields: replacementFields(org, orgTokenBoxHash(box)), requestedByUserId: userId }),
@@ -799,8 +822,9 @@ export interface OrgTokenList {
   setUpByHand: string[];
 }
 
-export async function orgTokenList(store: RequestStore, platform: SandboxEnvironmentPlatform, list: typeof listSandboxOrgTokens = listSandboxOrgTokens): Promise<OrgTokenList> {
-  const tokens = await onDataPlane("git org tokens", () => list(store.admin));
+/** The org's git tokens, read with the admin's passkey for exactly that, which this request carries. */
+export async function orgTokenList(store: RequestStore, platform: SandboxEnvironmentPlatform): Promise<OrgTokenList> {
+  const tokens = await store.orgTokens();
   const people = new Map((await store.people([...new Set(tokens.flatMap((token) => [token.requestedBy, token.approvedBy]))])).map((person) => [person.id, person]));
   const person = (id: string): Person => ({ id, name: people.get(id)?.name ?? null, email: people.get(id)?.email ?? null });
   const waiting = new Set((await store.list("pending")).flatMap((row) => replacedOrg(row) ?? []));
@@ -865,8 +889,16 @@ export async function listRequests(store: RequestStore, viewerId: string, status
 export interface RequestDetail extends RequestView {
   /** The files a waiting environment's request would give; null for any other request. */
   preview: Preview | null;
-  /** The git orgs of a waiting environment's repositories, and whether this Claw org has a token for each. */
+  /**
+   * The git orgs of a waiting environment's repositories, or of the ones a change adds, and whether this Claw org has a
+   * token for each: "unknown" for each while `orgTokensUnread`.
+   */
   orgs: OrgTokenState[] | null;
+  /**
+   * The org's list of git tokens was not read, as the request for this came without the admin's passkey for it: which
+   * of `orgs` have a token is not known, nor whether a problem with one stops the approval. Ask again with the passkey.
+   */
+  orgTokensUnread: boolean;
   /**
    * What the approval screen points out about a waiting request (approval-warnings.ts): to read, never to refuse. What
    * refuses it is in `preview` or `edit`'s problems: a person who asked and is not a member of the workspace now is
@@ -880,27 +912,35 @@ export interface RequestDetail extends RequestView {
 }
 
 /**
- * A waiting change against the profile as it is now, its git orgs, and every reason it can't be approved but the disk's
- * (editOffDisk). `profile`: the profile as it can be changed now; null when it can't be.
+ * A waiting change against the profile as it is now, and that profile as it can be changed now (`profile`; null when it
+ * can't be), for the disk's check (editOffDisk). The org's list of git tokens is not read.
  */
-async function editOfRow(
-  store: RequestStore,
-  platform: SandboxEnvironmentPlatform,
-  row: RequestRow,
-): Promise<{ state: EditState; orgs: OrgTokenState[]; problems: string[]; profile: EditableProfile | null }> {
-  const { orgTokens } = savedRequest(row.fields);
+async function editStateOfRow(store: RequestStore, platform: SandboxEnvironmentPlatform, row: RequestRow): Promise<{ state: EditState; profile: EditableProfile | null }> {
   const profiles = await store.vaultProfiles();
-  const state = editState(profiles, row, orgTokens, platform);
   const found = editableProfile(profiles, row.key);
-  const withToken = platform.cluster && state.orgs.length > 0 ? await orgsWithToken(store, platform.cluster) : new Set<string>();
+  return { state: editState(profiles, row, savedRequest(row.fields).orgTokens, platform), profile: found.ok ? found.profile : null };
+}
+
+/**
+ * A waiting change's git orgs and every reason it can't be approved but the disk's (editOffDisk). The org's list of git
+ * tokens is read when the change adds a repository of a git org, unless `unread`: then each org is "unknown", and no
+ * problem of a token is known.
+ */
+async function editOfRow(store: RequestStore, platform: SandboxEnvironmentPlatform, row: RequestRow, state: EditState, unread = false): Promise<{ orgs: OrgTokenState[]; problems: string[] }> {
+  const { orgTokens } = savedRequest(row.fields);
+  const read = platform.cluster && state.orgs.length > 0;
+  const withToken = unread && read ? null : read ? await orgsWithToken(store, platform.cluster!) : new Set<string>();
   const brought = Object.keys(orgTokens);
   const orgs = orgStates(state.orgs, brought, withToken);
   const unneeded = brought.filter((org) => !state.orgs.includes(org)).map((org) => `${org}: a token came for this org, but no added repository is in it`);
-  return { state, orgs, problems: [...state.problems, ...(state.edit && state.before ? [...orgTokenProblems(orgs), ...unneeded] : [])], profile: found.ok ? found.profile : null };
+  return { orgs, problems: [...state.problems, ...(state.edit && state.before ? [...orgTokenProblems(orgs), ...unneeded] : [])] };
 }
 
-/** The orgs of a waiting request and their tokens, for the approver; "unknown" when the lists can't be read. */
-async function orgsOfRow(store: RequestStore, platform: SandboxEnvironmentPlatform, row: RequestRow): Promise<OrgTokenState[]> {
+/**
+ * The orgs of a waiting request and their tokens, for the approver. The org's list of git tokens is read when there is
+ * an org, unless `unread`: then each is "unknown".
+ */
+async function orgsOfRow(store: RequestStore, platform: SandboxEnvironmentPlatform, row: RequestRow, unread: boolean): Promise<OrgTokenState[]> {
   const { settings, orgTokens } = savedRequest(row.fields);
   let orgs: string[];
   try {
@@ -909,23 +949,32 @@ async function orgsOfRow(store: RequestStore, platform: SandboxEnvironmentPlatfo
     // settings that no longer read: the preview says what is wrong with them
     return [];
   }
-  const withToken = platform.cluster ? await orgsWithToken(store, platform.cluster).catch(() => null) : null;
+  const withToken = platform.cluster && orgs.length > 0 && !unread ? await orgsWithToken(store, platform.cluster) : null;
   return orgStates(orgs, Object.keys(orgTokens), withToken);
 }
 
+/** Whether the detail of `orgs` would read the org's list of git tokens, and the request carries no passkey for that. */
+const unreadFor = (store: RequestStore, platform: SandboxEnvironmentPlatform, orgs: readonly string[]): boolean => !store.readsOrgTokens && platform.cluster !== null && orgs.length > 0;
+
 const alreadyWithToken = (orgs: readonly OrgTokenState[]): string[] => orgs.flatMap(({ org, state }) => (state === "has-token" || state === "taken" ? [org] : []));
 
-/** One request. A pending one also carries the files it would give, and its git orgs, to look at. */
+/**
+ * One request. A pending one also carries the files it would give, and its git orgs, to look at. Which of those orgs
+ * have a token is read only when the request for this carries the admin's passkey for the org's list of git tokens:
+ * without one, each is "unknown" and `orgTokensUnread` says so.
+ */
 export async function requestDetail(store: RequestStore, platform: SandboxEnvironmentPlatform, id: string, viewerId: string): Promise<RequestDetail> {
   const row = await store.find(id);
   if (!row) throw notFound("Request not found");
   const [view] = await views(store, [row], viewerId);
-  const nothing = { preview: null, orgs: null, edit: null, alreadyApproved: false };
+  const nothing = { preview: null, orgs: null, orgTokensUnread: false, edit: null, alreadyApproved: false };
   if (row.status !== "pending") return { ...view!, ...nothing, warnings: null };
   const { id: rowId, workspaceId, requestedByUserId } = row;
   if (replacedOrg(row)) return { ...view!, ...nothing, warnings: await approvalWarnings(store, { id: rowId, workspaceId: null, requestedByUserId, settings: null }) };
   if (isEditRequest(row)) {
-    const { state, orgs, problems, profile } = await editOfRow(store, platform, row);
+    const { state, profile } = await editStateOfRow(store, platform, row);
+    const orgTokensUnread = unreadFor(store, platform, state.orgs);
+    const { orgs, problems } = await editOfRow(store, platform, row, state, orgTokensUnread);
     const warnings = await approvalWarnings(store, { id: rowId, workspaceId: state.workspaceId, requestedByUserId, settings: null, change: { orgs: state.newOrgs }, withToken: alreadyWithToken(orgs) });
     // the approval refuses it (editFor), unless the vault has the change already
     const open = state.done === null ? state.workspaceId : null;
@@ -939,11 +988,18 @@ export async function requestDetail(store: RequestStore, platform: SandboxEnviro
       workspaceId: state.workspaceId,
       problems: [...problems, ...(notOurs ? [NOT_OUR_WORKSPACE_SHOWN] : []), ...(disk ? [disk.message] : []), ...(left ? [NOT_A_MEMBER.shown] : [])],
     };
-    return { ...view!, ...nothing, orgs, warnings, edit, alreadyApproved: state.done !== null };
+    return { ...view!, ...nothing, orgs, orgTokensUnread, warnings, edit, alreadyApproved: state.done !== null };
   }
   // the request is still shown when the data plane can't be read; it can't be approved then either
   const alreadyApproved = (await store.approvedOf(rowId).catch(() => null)) !== null;
-  const orgs = await orgsOfRow(store, platform, row);
+  let orgsOfRequest: string[] = [];
+  try {
+    orgsOfRequest = orgsOf(savedRequest(row.fields).settings as EnvironmentSettings);
+  } catch {
+    // settings that no longer read: the preview says what is wrong with them
+  }
+  const orgTokensUnread = unreadFor(store, platform, orgsOfRequest);
+  const orgs = await orgsOfRow(store, platform, row, orgTokensUnread);
   const problems = orgTokenProblems(orgs);
   // a token missing, or one another request added first: the approval refuses it, so it is not shown as approvable
   const generated: Preview = problems.length > 0 ? { ok: false, problems } : previewOf(platform, row, await store.repoVisibility(listedRepos(savedRequest(row.fields).settings)));
@@ -954,7 +1010,7 @@ export async function requestDetail(store: RequestStore, platform: SandboxEnviro
   const preview: Preview = shown.length > 0 ? { ok: false, problems: [...(generated.ok ? [] : generated.problems), ...shown] } : generated;
   // settings that no longer pass can't be approved: the preview says why, and there is nothing to point out in them
   const parsed = platform.lists ? parseEnvironmentSettings(savedRequest(row.fields).settings, platform.lists, ownCluster(platform, row.orgId)) : null;
-  return { ...view!, preview, orgs, edit: null, alreadyApproved, warnings: await approvalWarnings(store, { id: rowId, workspaceId, requestedByUserId, settings: parsed?.ok ? parsed.settings : null, withToken: alreadyWithToken(orgs) }) };
+  return { ...view!, preview, orgs, orgTokensUnread, edit: null, alreadyApproved, warnings: await approvalWarnings(store, { id: rowId, workspaceId, requestedByUserId, settings: parsed?.ok ? parsed.settings : null, withToken: alreadyWithToken(orgs) }) };
 }
 
 /**
@@ -977,7 +1033,7 @@ export async function rejectRequest(
   if (row.status !== "pending") throw badRequest(`Request is ${row.status}, not pending`);
   if (note !== undefined && note !== null && typeof note !== "string") throw badRequest("note must be text");
   // the vault has it already (an approval cut short): approving takes it off the queue
-  const inVault = isEditRequest(row) ? (await editOfRow(store, platform, row)).state.done : await store.approvedOf(id);
+  const inVault = isEditRequest(row) ? (await editStateOfRow(store, platform, row)).state.done : await store.approvedOf(id);
   if (inVault) throw conflict("This request was approved; it can no longer be rejected");
   const text = typeof note === "string" && note.trim() ? note.trim().slice(0, 2000) : null;
   const audit: AuditLogEntry = {
@@ -1030,7 +1086,8 @@ async function approvalFor(
   const taken = await nameProblem(store, settings.name, { exceptRequestId: row.id, reservedNames: platform.cluster.reservedNames });
   if (taken) throw conflict(taken);
   // every org has a token, or this request brings its first one; the vault refuses one that came too late as well
-  const orgProblems = orgTokenProblems(orgStates(orgsOf(settings), Object.keys(orgTokens), await orgsWithToken(store, platform.cluster)));
+  const orgs = orgsOf(settings);
+  const orgProblems = orgTokenProblems(orgStates(orgs, Object.keys(orgTokens), orgs.length > 0 ? await orgsWithToken(store, platform.cluster) : new Set<string>()));
   if (orgProblems.length > 0) throw conflict(orgProblems.join("\n"));
 
   const profile = parseRepoSetupConfig(profileFromSettings(settings));
@@ -1121,9 +1178,11 @@ async function finishEdit(store: RequestStore, row: RequestRow, edit: SandboxPro
  * for a new environment, and the person who asked still a member of it; or that the vault already has it.
  */
 async function editFor(store: RequestStore, platform: SandboxEnvironmentPlatform, row: RequestRow): Promise<{ edit: SandboxProfileEdit; before: Record<string, unknown> | null; done: EditState["done"] }> {
-  const { state, problems, profile } = await editOfRow(store, platform, row);
+  const { state, profile } = await editStateOfRow(store, platform, row);
   const { edit, before, done, workspaceId } = state;
+  // the vault has it already: nothing to check against the org's list of git tokens
   if (edit && done) return { edit, before: null, done };
+  const { problems } = await editOfRow(store, platform, row, state);
   // a profile with no workspace has a problem already
   if (problems.length > 0 || !edit || !workspaceId) throw conflict(problems.join("\n"));
   await ownWorkspaceOrRefuse(store, workspaceId);
@@ -1137,14 +1196,7 @@ async function editFor(store: RequestStore, platform: SandboxEnvironmentPlatform
  * The first step of an approval: what it would send the data plane, for another admin than the one who asked. Nothing
  * is written, unless the vault already has what the request asked for: then this takes it off the queue.
  */
-export async function prepareApproval(
-  store: RequestStore,
-  platform: SandboxEnvironmentPlatform,
-  userId: string,
-  id: string,
-  actorOf: () => Promise<SandboxActor>,
-  plane: ApprovalPlane = defaultApprovalPlane,
-): Promise<PreparedApproval> {
+export async function prepareApproval(store: RequestStore, platform: SandboxEnvironmentPlatform, userId: string, id: string): Promise<PreparedApproval> {
   const row = await store.find(id);
   if (!row) throw notFound("Request not found");
   refuseSelfApproval(row, userId);

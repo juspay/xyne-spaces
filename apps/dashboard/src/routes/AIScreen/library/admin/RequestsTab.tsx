@@ -35,6 +35,7 @@ import {
 } from '@/services/claw/clawAdminService';
 import {
   approveSandboxEnvironmentRequest,
+  isPasskeyCancelled,
   listSandboxEnvironmentRequests,
   OWN_SANDBOX_REQUEST_TEXT,
   sandboxAdminActionErrorText,
@@ -67,6 +68,7 @@ import { clawAgentDetailKey } from '@/hooks/useClawAgentDetail';
 import { orgLabel } from './orgLabel';
 import {
   READ_BEFORE_APPROVING_TEXT,
+  READ_ORG_TOKENS_TEXT,
   sandboxApproveStep,
   type ShownSandboxRequest,
 } from './sandboxApproval';
@@ -487,10 +489,11 @@ export function RequestsTab({
       void queryClient.invalidateQueries({ queryKey: SANDBOX_PROFILES_KEY });
       void queryClient.invalidateQueries({ queryKey: ['claw-sandbox-repos'] });
     },
-    // a passkey refusal or cancel in plain words; the open row is read again, in case it changed
+    // a passkey refusal or cancel in plain words; after a refusal the open row is read again, in case it changed
+    // (and asks for its git orgs again); a closed prompt sent nothing, so the row stays as it is
     onError: error => {
       toast.error(sandboxAdminActionErrorText(error, 'Approve failed'));
-      refreshSandbox();
+      if (!isPasskeyCancelled(error)) refreshSandbox();
     },
   });
   const rejectSandbox = useMutation({
@@ -640,13 +643,16 @@ export function RequestsTab({
         ),
         approveLabel: next.step === 'open' ? 'Open to read before approving' : 'Approve',
         // no self-approval: another admin of the org approves; the person who asked may still reject (withdraw) it
-        approveDisabled: next.step === 'not-theirs' || next.step === 'wait',
+        approveDisabled:
+          next.step === 'not-theirs' || next.step === 'wait' || next.step === 'read-orgs',
         approveNote:
           next.step === 'not-theirs'
             ? OWN_SANDBOX_REQUEST_TEXT
-            : next.step !== 'open' && openedByApprove === key
-              ? READ_BEFORE_APPROVING_TEXT
-              : null,
+            : next.step === 'read-orgs'
+              ? READ_ORG_TOKENS_TEXT
+              : next.step !== 'open' && openedByApprove === key
+                ? READ_BEFORE_APPROVING_TEXT
+                : null,
         onApprove: () => {
           if (next.step === 'approve') runApproveSandbox(next.shown);
           if (next.step === 'open') {

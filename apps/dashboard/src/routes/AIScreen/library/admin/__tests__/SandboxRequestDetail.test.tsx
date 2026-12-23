@@ -6,6 +6,9 @@ import { describe, expect, it, vi } from 'vitest';
 // the test run turns JSX into React.createElement, and the component has no React of its own in scope
 vi.stubGlobal('React', React);
 vi.mock('@/components/ui/Badge', () => ({ Badge: () => null }));
+vi.mock('@/components/ui/Button', () => ({
+  Button: ({ children }: { children?: React.ReactNode }) => <button>{children}</button>,
+}));
 vi.mock('@/services/claw/clawRequest', () => ({
   clawErrorText: () => '',
   clawApiRequest: () => Promise.reject(new Error('TEST ONLY: no call here')),
@@ -51,6 +54,7 @@ function drawn(detail: Record<string, unknown>, stored: boolean | null = true): 
     requestedBy: { id: 'asker-id', name: 'Asha Example', email: null },
     orgTokens: {},
     orgs: [],
+    orgTokensUnread: false,
     edit: null,
     preview: null,
     alreadyApproved: false,
@@ -495,6 +499,40 @@ describe('what an approver reads before approving', () => {
       const page = textOf(drawn(request));
       expect(page.includes(`New for your organization: ${ORG}`)).toBe(marked);
       expect(page.includes('never another organization’s')).toBe(marked);
+    }
+  });
+
+  it('asks for the passkey to show which git orgs already have a token, and says each is not shown yet', () => {
+    const step = 'Confirm with your passkey to see which git orgs already have a token';
+    const unknown = [{ org: ORG, state: 'unknown' }];
+    const added = {
+      name: 'x',
+      url: `https://${ORG}/x.git`,
+      defaultBranch: 'main',
+      workDir: '/workspace/x',
+      access: 'r',
+    };
+    for (const request of [
+      environment({}, { orgs: unknown, orgTokensUnread: true }),
+      edited({ ...before, auxRepos: [added] }, {}, { orgs: unknown, orgTokensUnread: true }),
+    ]) {
+      const page = textOf(drawn(request));
+      expect(page).toContain(step);
+      expect(page).toContain('Confirm with passkey');
+      expect(page).toContain(`${ORG} · not shown yet: confirm with your passkey above`);
+      expect(page).toContain('Which git orgs already have a token is not shown yet');
+      expect(page).not.toContain('could not see whether');
+    }
+    // read: no step, and the orgs as the list has them
+    const read = textOf(drawn(environment({}, { orgTokensUnread: false })));
+    expect(read).not.toContain(step);
+    expect(read).toContain(`${ORG} · your organization has a token`);
+    // approved already, or no git org: nothing to read
+    for (const rest of [
+      { orgs: unknown, orgTokensUnread: true, alreadyApproved: true },
+      { orgs: [], orgTokensUnread: true },
+    ]) {
+      expect(textOf(drawn(environment({}, rest)))).not.toContain(step);
     }
   });
 

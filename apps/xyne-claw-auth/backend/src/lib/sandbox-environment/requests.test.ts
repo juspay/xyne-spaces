@@ -12,6 +12,7 @@ import {
   offDiskWarning,
   orgChoices,
   orgTokenList,
+  orgTokensPasskeyNeeded,
   prepareApproval,
   previewOf,
   rejectRequest as reject,
@@ -58,7 +59,7 @@ const submitRequest = async (store: RequestStore, platform: SandboxEnvironmentPl
 let PLANE = recordingPlane().plane;
 /** The first step of an approval; `approval` is what the browser is given, when there is one to give. */
 const prepare = async (store: RequestStore, platform: SandboxEnvironmentPlatform, user: string, id: string): Promise<{ approval: Approval }> => {
-  const prepared = await prepareApproval(store, platform, user, id, async () => actor(user, store.clawOrg), PLANE);
+  const prepared = await prepareApproval(store, platform, user, id);
   if (!("approval" in prepared)) throw new Error(`TEST-ONLY: prepared ${Object.keys(prepared)[0]}`);
   return prepared;
 };
@@ -119,6 +120,8 @@ function memoryStore() {
   /**
    * `orgs`: the git orgs ORG has a token for in the vault (another Claw org has none); null: its list can't be read. `unread`: the data plane can't be asked, so nothing the vault keeps can be read.
    * `outsiders`: "<workspace>/<person>" for each person who is no member of a workspace (everyone else is a member of each).
+   * `readsOrgTokens`: the request carries the admin's passkey for reading `orgs` (without it, reading is refused 403, as
+   * the real store does); `listReads`: how many times `orgs` was read.
    */
   const state = {
     failCommit: false,
@@ -126,6 +129,8 @@ function memoryStore() {
     orgs: new Set(ORGS) as Set<string> | null,
     unread: false,
     outsiders: new Set<string>(),
+    readsOrgTokens: true,
+    listReads: 0,
     // what GitHub says, asked with no login: testSettings' github.com repository is public
     visibility: new Map(TEST_VISIBILITY) as Map<string, "public" | "private" | "unknown">,
     askedGitHub: [] as string[][],
@@ -169,6 +174,9 @@ function memoryStore() {
     return {
       clawOrg: orgId,
       admin: actor("admin", orgId),
+      get readsOrgTokens() {
+        return state.readsOrgTokens;
+      },
       waitingInAnyOrg: async (key) => requests.find((row) => row.key === key)?.id ?? null,
       ownsWorkspace: async (workspaceId) => WORKSPACES[workspaceId] === orgId,
       isWorkspaceMember: async (workspaceId, userId) => !state.outsiders.has(`${workspaceId}/${userId}`),
@@ -222,9 +230,11 @@ function memoryStore() {
         return { rows: ours(live).map((row) => ({ ...row, approvedConfig: row.approvedConfig ?? null, createdAt: at, updatedAt: at, generated: true, invalid: false, offMark: false })), environments: [], stored: new Map(ours(live).map((row) => [row.key, row.config as Record<string, unknown>])) };
       },
       orgTokens: async () => {
+        if (!state.readsOrgTokens) throw orgTokensPasskeyNeeded();
+        state.listReads += 1;
         askVault();
         if (!state.orgs) throw new HttpError(502, "git org tokens: the data plane could not be reached or failed; nothing changed");
-        return orgId === ORG ? [...state.orgs] : [];
+        return orgId === ORG ? [...state.orgs].map((org) => ({ org, version: 1, requestedBy: "asker", approvedBy: "admin", approvedAt: at })) : [];
       },
       approvedInUse: async () => {
         askVault();
@@ -844,7 +854,7 @@ describe("an approval through the data plane", () => {
     const refusing = recordingPlane({ approve: new DataPlaneError(403, "data plane 403: challenge-wrong-action", "challenge-wrong-action") });
     await expect(approve(db.store, PLATFORM, "admin", request.id, db.vault(refusing.plane))).rejects.toMatchObject({
       status: 403,
-      message: "approval: the passkey was for something else than what would be approved now; review the request again, then approve it (challenge-wrong-action); nothing changed",
+      message: "approval: the passkey was confirmed for something other than this; look at it again, then confirm with your passkey again (challenge-wrong-action); nothing changed",
     });
     // an odd reason is not repeated, and a data plane out of reach is a 502
     const odd = recordingPlane({ approve: new DataPlaneError(400, "odd", "a reason with spaces") });
@@ -1104,21 +1114,47 @@ describe("git org tokens", () => {
     expect([db.environments, db.requests.length]).toEqual([[], 1]);
   });
 
-  it("shows the approver each org's state; a list that can't be read is 'unknown', and the approval is refused then", async () => {
+  it("shows the approver each org's state; a list that can't be read is said so, and the approval is refused then", async () => {
     await submit(["github.com/acme-org"]);
-    expect((await requestDetail(db.store, PLATFORM, ID, "admin")).orgs).toEqual([
-      { org: "git.example.net/acme", state: "has-token" },
-      { org: "github.com/acme-org", state: "new-token" },
-    ]);
+    expect(await requestDetail(db.store, PLATFORM, ID, "admin")).toMatchObject({
+      orgs: [
+        { org: "git.example.net/acme", state: "has-token" },
+        { org: "github.com/acme-org", state: "new-token" },
+      ],
+      orgTokensUnread: false,
+    });
     db.state.orgs = new Set();
     const missing = await requestDetail(db.store, PLATFORM, ID, "admin");
     expect(missing.orgs![0]).toEqual({ org: "git.example.net/acme", state: "missing" });
     expect(missing.preview).toEqual({ ok: false, problems: [expect.stringContaining("git.example.net/acme: your organization has no git token for this org")] });
+    // the admin confirmed with their passkey and the list can't be read: they are told, never shown "unknown" as if it were read
     db.state.orgs = null;
-    const unread = await requestDetail(db.store, PLATFORM, ID, "admin");
-    expect(unread.orgs!.map((entry) => entry.state)).toEqual(["unknown", "unknown"]);
-    expect(unread.preview).toMatchObject({ ok: true });
+    await expect(requestDetail(db.store, PLATFORM, ID, "admin")).rejects.toMatchObject({ status: 502 });
     await expect(approve(db.store, PLATFORM, "admin", ID, db.vault(dp.plane))).rejects.toMatchObject({ status: 502 });
+  });
+
+  it("reads the org's git token list only with the admin's passkey for it: without one nothing is kept, saved or approved, and the detail reads none", async () => {
+    const urls = testSettings().repos.map((repo) => repo.url);
+    db.state.readsOrgTokens = false;
+    const needed = { status: 403, code: "admin-passkey-required", message: expect.stringContaining("Confirm with your passkey to see which git orgs already have a token") };
+    await expect(submit(["github.com/acme-org"])).rejects.toMatchObject(needed);
+    await expect(orgChoices(db.store, PLATFORM, urls)).rejects.toMatchObject(needed);
+    // an empty list of addresses needs no list: only a new id, and the Claw org a token is encrypted for
+    expect(await orgChoices(db.store, PLATFORM, [])).toMatchObject({ clawOrg: ORG, orgs: [], refused: [] });
+    expect([dp.calls, db.requests, db.state.listReads]).toEqual([[], [], 0]);
+
+    db.state.readsOrgTokens = true;
+    await submit(["github.com/acme-org"]);
+    expect(db.state.listReads).toBe(1);
+    db.state.readsOrgTokens = false;
+    const detail = await requestDetail(db.store, PLATFORM, ID, "admin");
+    expect(detail).toMatchObject({ orgTokensUnread: true, orgs: [{ org: "git.example.net/acme", state: "unknown" }, { org: "github.com/acme-org", state: "unknown" }] });
+    await expect(prepare(db.store, PLATFORM, "admin", ID)).rejects.toMatchObject(needed);
+    await expect(approve(db.store, PLATFORM, "admin", ID, db.vault(dp.plane))).rejects.toMatchObject(needed);
+    expect([db.environments, db.requests.length, db.state.listReads]).toEqual([[], 1, 1]);
+    // a rejection needs no list
+    expect((await rejectRequest(db.store, "admin", ID, null, dp.plane)).status).toBe("rejected");
+    expect([db.requests, db.state.listReads]).toEqual([[], 1]);
   });
 
   it("tells the form which orgs its addresses belong to, with a fresh id each time; addresses that are none are left out", async () => {
@@ -1218,12 +1254,12 @@ describe("git org tokens", () => {
         { org: "github.com/zeta", version: 1, requestedBy: "asker", approvedBy: "ghost", approvedAt: at },
         { org: ORG, version: 3, requestedBy: "asker", approvedBy: "admin", approvedAt: at },
       ];
-      const askedFor: unknown[] = [];
-      const list = async (who: unknown) => {
-        askedFor.push(who);
+      let reads = 0;
+      const list = async () => {
+        reads += 1;
         return tokens;
       };
-      expect(await orgTokenList(db.store, PLATFORM, list)).toEqual({
+      expect(await orgTokenList({ ...db.store, orgTokens: list }, PLATFORM)).toEqual({
         clawOrg: actor("x").org,
         orgs: [
           { org: ORG, version: 3, requestedBy: { id: "asker", name: "Name of asker", email: "asker@example.com" }, approvedBy: { id: "admin", name: "Name of admin", email: "admin@example.com" }, approvedAt: at, replacementWaiting: true },
@@ -1231,10 +1267,12 @@ describe("git org tokens", () => {
         ],
         setUpByHand: ["github.com/by-hand-org"],
       });
-      // read for the store's signed-in admin, whom the data plane checks against its own list of the org's admins
-      expect(askedFor).toEqual([actor("admin")]);
-      await expect(orgTokenList(db.store, PLATFORM, async () => Promise.reject(new Error("connect ECONNREFUSED")))).rejects.toMatchObject({ status: 502 });
-      await expect(orgTokenList(db.store, PLATFORM, async () => Promise.reject(new DataPlaneError(403, "data plane refused: 403", "not-an-org-admin")))).rejects.toMatchObject({ status: 403, code: "not-an-org-admin" });
+      // read once, through the store, which reads it for its signed-in admin with their passkey for it
+      expect(reads).toBe(1);
+      db.state.orgs = null;
+      await expect(orgTokenList(db.store, PLATFORM)).rejects.toMatchObject({ status: 502 });
+      db.state.readsOrgTokens = false;
+      await expect(orgTokenList(db.store, PLATFORM)).rejects.toMatchObject({ status: 403, code: "admin-passkey-required" });
     });
   });
 });
@@ -1269,11 +1307,14 @@ describe("what the approval screen points out", () => {
   it("still shows the request when the vault's list can't be read: it says it could not compare, never that nothing is new; the files, which need no list, are shown, and the approval is refused", async () => {
     const request = await submitRequest(db.store, PLATFORM, "asker", testSettings({ workspaceId: "ws_2" }));
     db.state.unread = true;
+    // loaded without the passkey for the org's git tokens, as the screen first loads it
+    db.state.readsOrgTokens = false;
     const detail = await requestDetail(db.store, PLATFORM, request.id, "admin");
     expect(detail.warnings).toMatchObject({ isNew: null, requester: { place: null, otherPending: 0, approvedBefore: null }, workspace: null });
     expect(detail).toMatchObject({ fields: testSettings({ workspaceId: "ws_2" }), orgs: [{ state: "unknown" }, { state: "unknown" }] });
     expect(detail.preview).toMatchObject({ ok: true });
     // an approval reads the same list, and does not go on without it
+    db.state.readsOrgTokens = true;
     await expect(prepare(db.store, PLATFORM, "admin", request.id)).rejects.toMatchObject({ status: 502 });
     db.state.unread = false;
     expect((await requestDetail(db.store, PLATFORM, request.id, "admin")).preview).toMatchObject({ ok: true });

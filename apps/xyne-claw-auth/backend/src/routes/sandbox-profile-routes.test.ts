@@ -132,8 +132,8 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
   const spacesList = async (workspaceId = WS) =>
     ((await http("GET", `/profiles?workspaceId=${workspaceId}`)).json.data ?? []) as Array<{ key: string; builtIn: boolean; enabled: boolean; config: { repoUrl?: string; name: string } }>;
   const adminList = async (org = "org-1") => (await http("GET", "/admin", undefined, { "x-org-id": org })).json.data as Array<{ key: string; source: string; enabled: boolean; active: boolean; config: unknown }>;
-  /** The admin's passkey for one action on one target, in the header their browser sends it in. TEST ONLY, and the stand-in's. */
-  const proof = (action: string, target: string) => ({ "x-claw-admin-passkey": Buffer.from(JSON.stringify(vault().passkey("admin-1", action, target))).toString("base64url") });
+  /** The admin's passkey for one action on one target, made in `org`, in the header their browser sends it in. TEST ONLY, and the stand-in's. */
+  const proof = (action: string, target: string, org = "org-1") => ({ "x-claw-admin-passkey": Buffer.from(JSON.stringify(vault().passkey("admin-1", action, target, org))).toString("base64url") });
   /** On or off, with the admin's passkey for exactly that unless `headers` say otherwise. */
   const adminSwitch = (k: string, enabled: unknown, headers = typeof enabled === "boolean" ? proof(enabled ? "sandbox-profile-enable" : "sandbox-profile-disable", k) : {}) => http("POST", `/admin/${k}/enabled`, { enabled }, headers);
   const adminReset = (k: string, headers: Record<string, string> = proof("sandbox-profile-reset", k)) => http("POST", `/admin/${k}/reset`, {}, headers);
@@ -398,7 +398,7 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
     try {
       // the same person is an admin of the second org too, by its own list
       vault().state.orgAdmins = { ...orgAdmins, "org-2": ["admin-1"] };
-      expect((await http("POST", `/admin/${builtInKey}/enabled`, { enabled: false }, { "x-org-id": "org-2", ...proof("sandbox-profile-disable", builtInKey) })).status).toBe(200);
+      expect((await http("POST", `/admin/${builtInKey}/enabled`, { enabled: false }, { "x-org-id": "org-2", ...proof("sandbox-profile-disable", builtInKey, "org-2") })).status).toBe(200);
       vault().state.orgAdmins = orgAdmins;
       const theirs = JSON.stringify(rowOf(builtInKey, "org-2"));
       expect((await adminList()).find((p) => p.key === builtInKey)).toMatchObject({ enabled: true, active: true });

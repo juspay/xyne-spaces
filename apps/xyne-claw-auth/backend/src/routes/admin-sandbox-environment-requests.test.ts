@@ -14,8 +14,8 @@ vi.mock("../lib/sandbox-environment/requests.js", async (importOriginal) => ({
   requestBody: (await importOriginal<typeof import("../lib/sandbox-environment/requests.js")>()).requestBody,
   editBody: (await importOriginal<typeof import("../lib/sandbox-environment/requests.js")>()).editBody,
   replacementBody: (await importOriginal<typeof import("../lib/sandbox-environment/requests.js")>()).replacementBody,
-  // made for the signed-in admin: the data plane's list of the org's git tokens is read for them
-  requestStoreOf: (admin: { org: string; user: string }) => ({ clawOrg: admin.org, admin }),
+  // made for the signed-in admin: the data plane's list of the org's git tokens is read for them, with their passkey for it
+  requestStoreOf: (admin: { org: string; user: string }, orgTokensPasskey: unknown) => ({ clawOrg: admin.org, admin, orgTokensPasskey }),
   orgChoices: vi.fn(async (...args: unknown[]) => (calls.orgs.push(args), { requestId: REQUEST_ID, orgs: [{ org: "github.com/acme", state: "missing" }], refused: [] })),
   orgTokenList: vi.fn(async (...args: unknown[]) => (calls.tokens.push(args), { orgs: [], setUpByHand: ["github.com/by-hand-org"] })),
   submitReplacement: vi.fn(async (...args: unknown[]) => (calls.replace.push(args), { ...view, kind: "org-token", name: "github.com/acme" })),
@@ -46,6 +46,10 @@ vi.mock("../lib/admin-passkey.js", () => ({
     const proof = req.headers["x-claw-admin-passkey"];
     if (typeof proof !== "string") throw new HttpError(403, "admin-passkey-required");
     return { actor: { org: String(req.headers["x-passkey-org"] ?? "org-test"), user: String(req.headers["x-user-id"]) }, passkey: { challenge: proof } };
+  }),
+  orgTokensPasskeyOf: vi.fn((req: { headers: Record<string, unknown> }) => {
+    const proof = req.headers["x-claw-org-tokens-passkey"];
+    return typeof proof === "string" ? { challenge: proof } : null;
   }),
 }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn() }) }));
@@ -106,11 +110,17 @@ describe("sandbox environment request routes", () => {
     audits.length = 0;
   });
 
-  /** What a route works on: the requests, profiles and tokens of the session's org, for the signed-in admin `user`. */
-  const storeFor = (user: string) => ({ clawOrg: "org-test", admin: { org: "org-test", user } });
+  /**
+   * What a route works on: the requests, profiles and tokens of the session's org, for the signed-in admin `user`, with
+   * their passkey for the org's list of git tokens when the request carried one.
+   */
+  const storeFor = (user: string, orgTokensPasskey: unknown = null) => ({ clawOrg: "org-test", admin: { org: "org-test", user }, orgTokensPasskey });
   const STORE = storeFor("admin");
   const ORG = { "x-org-id": "org-test" };
   const PROOF = { "x-claw-admin-passkey": "TEST-ONLY-proof" };
+  /** The passkey for reading the org's list of git tokens, in its own header. */
+  const LIST_PROOF = { "x-claw-org-tokens-passkey": "TEST-ONLY-list-proof" };
+  const LISTED = storeFor("admin", { challenge: "TEST-ONLY-list-proof" });
   const who = { actor: { org: "org-test", user: "admin" }, passkey: { challenge: "TEST-ONLY-proof" } };
   const post = (path: string, body: unknown, userId: string | null = "admin", headers: Record<string, string> = {}) =>
     fetch(`${base}${path}`, {
@@ -124,7 +134,7 @@ describe("sandbox environment request routes", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
     expect(((await res.json()) as { data: unknown }).data).toEqual({ approval: { settings: { requestId: "req-1" } } });
-    expect(calls.prepare).toEqual([[STORE, "PLATFORM", "admin", "req-1", expect.any(Function)]]);
+    expect(calls.prepare).toEqual([[STORE, "PLATFORM", "admin", "req-1"]]);
     expect((await post("/req-1/approval", {}, null)).status).toBe(403);
     expect(calls.prepare).toHaveLength(1);
   });
@@ -135,6 +145,15 @@ describe("sandbox environment request routes", () => {
     // claw-auth does not check it itself: the data plane does, in the call that approves
     expect(calls.passkey).toEqual([]);
     expect(calls.approve).toEqual([[STORE, "PLATFORM", who, "req-1"]]);
+  });
+
+  it("hands each route the passkey for the org's list of git tokens when the request carries one, beside the action's own", async () => {
+    expect((await post("/req-1/approval", {}, "admin", LIST_PROOF)).status).toBe(200);
+    expect((await post("/req-1/approve", {}, "admin", { ...PROOF, ...LIST_PROOF })).status).toBe(200);
+    expect((await post("/orgs", { repos: ["https://github.com/acme/web.git"] }, "admin", LIST_PROOF)).status).toBe(200);
+    expect((await fetch(`${base}/org-tokens`, { headers: { ...ORG, "x-user-id": "admin", ...LIST_PROOF } })).status).toBe(200);
+    expect((await fetch(`${base}/req-1`, { headers: { ...ORG, "x-user-id": "admin", ...LIST_PROOF } })).status).toBe(200);
+    expect([calls.prepare[0]![0], calls.approve[0]![0], calls.approve[0]![2], calls.orgs[0]![0], calls.tokens[0]![0], calls.detail[0]![0]]).toEqual([LISTED, LISTED, who, LISTED, LISTED, LISTED]);
   });
 
   it("does not approve without a passkey", async () => {

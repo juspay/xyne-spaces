@@ -4,7 +4,7 @@ import { DEFAULT_REPO_CONFIGS } from "xyne-claw-shared";
 import { canonicalJson } from "xyne-claw-shared/mcp/canonical-json";
 
 /** The data plane's answers, set per test: rows, or an error to throw (unreachable, refused). */
-const dp = vi.hoisted(() => ({ rows: [] as unknown[], error: null as null | Error, filesError: null as null | Error, files: {} as Record<string, string>, fingerprint: "", asked: [] as unknown[] }));
+const dp = vi.hoisted(() => ({ rows: [] as unknown[], error: null as null | Error, filesError: null as null | Error, files: {} as Record<string, string>, fingerprint: "", asked: [] as unknown[], lists: [] as unknown[] }));
 const logged = vi.hoisted(() => [] as string[]);
 vi.mock("../logger.js", async (original) => ({
   ...((await original()) as Record<string, unknown>),
@@ -15,6 +15,11 @@ vi.mock("./data-plane.js", async (original) => ({
   listSandboxProfiles: vi.fn(async () => {
     if (dp.error) throw dp.error;
     return dp.rows;
+  }),
+  listSandboxOrgTokens: vi.fn(async (input: unknown) => {
+    dp.lists.push(input);
+    if (dp.error) throw dp.error;
+    return [{ org: "github.com/acme", version: 1, requestedBy: "test-only-asker", approvedBy: "test-only-admin", approvedAt: new Date(0) }];
   }),
   sandboxEnvironmentFiles: vi.fn(async (input: unknown) => {
     dp.asked.push(input);
@@ -73,7 +78,29 @@ describe("the one profile store: every read from the data plane, failing closed"
     dp.files = { "a.yaml": "kind: x\n" };
     dp.fingerprint = createHash("sha256").update(canonicalJson(dp.files)).digest("hex");
     dp.asked.length = 0;
+    dp.lists.length = 0;
     logged.length = 0;
+  });
+
+  it("reads the org's list of git tokens only with the admin's passkey for it, for that admin, and once for one request", async () => {
+    const without = requestStoreOf(adminOf(ORG));
+    expect(without.readsOrgTokens).toBe(false);
+    await expect(without.orgTokens()).rejects.toMatchObject({ status: 403, code: "admin-passkey-required" });
+    expect(dp.lists).toEqual([]);
+    const ours = requestStoreOf(adminOf(ORG), who.passkey);
+    expect(ours.readsOrgTokens).toBe(true);
+    // the data plane takes the passkey once: every caller of this request gets the one answer
+    const [first, second] = await Promise.all([ours.orgTokens(), ours.orgTokens()]);
+    expect([first.map((token) => token.org), await ours.orgTokens()]).toEqual([["github.com/acme"], second]);
+    expect(dp.lists).toEqual([{ actor: adminOf(ORG), passkey: who.passkey }]);
+    // another request reads it with its own
+    await requestStoreOf(adminOf(ORG), who.passkey).orgTokens();
+    expect(dp.lists).toHaveLength(2);
+    // a refusal says what it means, a failure only that it failed
+    dp.error = new DataPlaneError(403, "data plane refused: 403", "challenge-wrong-action");
+    await expect(requestStoreOf(adminOf(ORG), who.passkey).orgTokens()).rejects.toMatchObject({ status: 403, code: "challenge-wrong-action" });
+    dp.error = new DataPlaneError(503, "data plane unreachable");
+    await expect(requestStoreOf(adminOf(ORG), who.passkey).orgTokens()).rejects.toMatchObject({ status: 502 });
   });
 
   it("reads every row once, and the generated environments among them", async () => {

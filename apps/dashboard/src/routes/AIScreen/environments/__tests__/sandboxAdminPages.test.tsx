@@ -77,6 +77,7 @@ vi.mock('@/components/ui/Textarea', () => ({ default: nothing }));
 vi.mock('@/hooks/useIsAgentAdmin', () => ({ useClawUserId: () => signedIn.userId }));
 vi.mock('@/services/claw/clawRequest', () => ({ clawErrorText: () => 'could not load it' }));
 vi.mock('@/services/claw/sandboxEnvironmentRequestsService', () => ({
+  CHECK_REPOSITORIES_TEXT: 'check first',
   downloadSandboxEnvironmentFiles: nothing,
   getSandboxEnvironmentOptions: nothing,
   getSandboxProfileToEdit: nothing,
@@ -102,6 +103,7 @@ vi.mock('@/services/claw/sandboxEnvironmentRequestsService', () => ({
 vi.mock('@/utils/classNames', () => ({ cn: (...names: unknown[]) => names.join(' ') }));
 vi.mock('../useSandboxWorkspaces', () => ({ useSandboxWorkspaces: () => offered }));
 vi.mock('../SandboxOrgTokens', () => ({
+  CHECK_REPOSITORIES_ID: 'check-repositories',
   CopyForGatewayButton: nothing,
   OrgTokenFields: nothing,
   orgTokenFieldId: () => '',
@@ -111,9 +113,11 @@ vi.mock('../SandboxOrgTokens', () => ({
     orgs: [],
     refusalOf: () => undefined,
     warningOf: () => offDisk.warning,
+    checked: null,
+    needsCheck: false,
+    check: nothing,
     isPending: false,
     error: null,
-    retry: nothing,
   }),
 }));
 

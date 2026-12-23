@@ -1,6 +1,7 @@
-import type {
-  SandboxEnvironmentRequest,
-  SandboxEnvironmentRequestDetail,
+import {
+  orgTokensToRead,
+  type SandboxEnvironmentRequest,
+  type SandboxEnvironmentRequestDetail,
 } from '@/services/claw/sandboxEnvironmentRequestsService';
 
 // What Approve does on the row of a sandbox request. An admin can only approve what they
@@ -27,6 +28,8 @@ export type SandboxApproveStep =
   | { step: 'open' }
   /** The row is open, and its details are not there yet or could not be read. */
   | { step: 'wait' }
+  /** The row is open, and which of its git orgs have a token is not read yet (with the passkey, in the row). */
+  | { step: 'read-orgs' }
   | { step: 'approve'; shown: SandboxEnvironmentRequestDetail };
 
 export function sandboxApproveStep(
@@ -36,8 +39,13 @@ export function sandboxApproveStep(
 ): SandboxApproveStep {
   if (request.requestedByYou) return { step: 'not-theirs' };
   if (!isOpen) return { step: 'open' };
-  return shown?.id === request.id ? { step: 'approve', shown } : { step: 'wait' };
+  if (shown?.id !== request.id) return { step: 'wait' };
+  return orgTokensToRead(shown) ? { step: 'read-orgs' } : { step: 'approve', shown };
 }
+
+/** Shown in a row whose git orgs are not read yet. */
+export const READ_ORG_TOKENS_TEXT =
+  'Confirm with your passkey below to see which git orgs already have a token. Approve works after that.';
 
 /** Shown in a row that Approve opened. */
 export const READ_BEFORE_APPROVING_TEXT =

@@ -5,6 +5,8 @@ import {
   SANDBOX_ENV_REJECT_ACTION,
   SANDBOX_ORG_TOKEN_COPY_ACTION,
   SANDBOX_ORG_TOKEN_REPLACE_ACTION,
+  SANDBOX_ORG_TOKENS_LIST_ACTION,
+  SANDBOX_ORG_TOKENS_PASSKEY_HEADER,
   SANDBOX_PROFILE_DISABLE_ACTION,
   SANDBOX_PROFILE_EDIT_ACTION,
   SANDBOX_PROFILE_ENABLE_ACTION,
@@ -13,6 +15,7 @@ import {
   sandboxEnvRejectTarget,
   sandboxOrgTokenCopyTarget,
   sandboxOrgTokenReplaceTarget,
+  sandboxOrgTokensListTarget,
   sandboxProfileConfigHash,
   sandboxProfileEditTarget,
 } from "./passkey-actions.js";
@@ -61,6 +64,12 @@ describe("sandbox environment passkey actions", () => {
     expect([SANDBOX_ORG_TOKEN_REPLACE_ACTION, SANDBOX_ORG_TOKEN_COPY_ACTION]).toEqual(["sandbox-org-token-replace", "sandbox-org-token-copy"]);
     expect(sandboxOrgTokenReplaceTarget("req-1", "github.com/acme", "0".repeat(64))).toBe(`req-1:github.com/acme:${"0".repeat(64)}`);
     expect(sandboxOrgTokenCopyTarget("github.com/acme")).toBe("github.com/acme");
+  });
+
+  it("reading the org's token list has its own action, on the Claw org, in its own header (plane/sandbox.rs ORG_TOKENS_LIST)", () => {
+    expect(SANDBOX_ORG_TOKENS_LIST_ACTION).toBe("sandbox-org-tokens-list");
+    expect(sandboxOrgTokensListTarget("org-1")).toBe("org-1");
+    expect(SANDBOX_ORG_TOKENS_PASSKEY_HEADER).toBe("x-claw-org-tokens-passkey");
   });
 
   it("a profile's change: its action, its base and its target are the data plane's (the contract's own example)", async () => {

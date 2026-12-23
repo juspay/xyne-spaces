@@ -22,10 +22,18 @@
 // as switching an MCP connector does. claw-auth hands the passkey on, and the
 // data plane checks it in the call that acts, for the same action names and
 // targets (xyne-claw-shared sandbox-env/passkey-actions.ts).
+//
+// So does every read of the Claw org's list of git tokens (which git orgs have
+// one): its own passkey each time (sandbox-org-tokens-list on the Claw org), in
+// its own header, asked from the click that needs the list: checking the
+// repositories of a form, sending a request or change with a git org, a new
+// token for an org, the token screen, a request's git orgs, and each of an
+// approval's two steps. A prompt that is closed sends nothing.
 import axios from 'axios';
 import {
   clawAdminPasskeyHeaders,
   clawOrgTokenBox,
+  clawOrgTokensPasskeyHeaders,
   clawProofErrorText,
   clawSandboxAsk,
 } from './clawDevice';
@@ -195,12 +203,23 @@ export interface SandboxEnvironmentFields {
  * own, or the data plane's that it hands on) already says what to do, so it is shown as it is.
  */
 export function sandboxAdminActionErrorText(error: unknown, fallback: string): string {
+  if (isPasskeyCancelled(error)) return PASSKEY_CANCELLED_TEXT;
   const reason =
     error instanceof Error ? ('reason' in error ? String(error.reason) : error.message) : '';
   if (error instanceof ClawApiError && error.code) {
     return clawProofErrorText(error.code) ?? error.message;
   }
   return clawProofErrorText(reason) ?? clawErrorText(error, fallback);
+}
+
+/** Said when the person closes a passkey prompt: what it was for is not sent. */
+export const PASSKEY_CANCELLED_TEXT = 'Passkey prompt cancelled. Nothing was changed.';
+
+/** Whether `error` is a passkey prompt the person closed (device.ts says "passkey-cancelled"). */
+export function isPasskeyCancelled(error: unknown): boolean {
+  const reason =
+    error instanceof Error ? ('reason' in error ? String(error.reason) : error.message) : '';
+  return reason.trim() === 'passkey-cancelled';
 }
 
 export interface SandboxEnvironmentPerson {
@@ -272,7 +291,7 @@ export type SandboxEnvironmentPreview =
 /**
  * A git org of a request's repositories, and the Claw org's token for it (another Claw org's never counts). has-token:
  * the gateway has one · new-token: comes with this request · missing: none, and this request brought none · taken: this request brought one, but another request's was
- * approved first · unknown: the list could not be read.
+ * approved first · unknown: not known (the list was not read: no passkey for it yet, or no cluster values).
  */
 export interface SandboxOrgState {
   org: string;
@@ -303,6 +322,11 @@ export interface SandboxApprovalWarnings {
 export interface SandboxEnvironmentRequestDetail extends SandboxEnvironmentRequest {
   preview: SandboxEnvironmentPreview | null;
   orgs: SandboxOrgState[] | null;
+  /**
+   * The detail was read without the passkey for the org's list of git tokens: each of `orgs` is "unknown", and a
+   * problem with a token is not known yet. readSandboxRequestOrgTokens reads it with one.
+   */
+  orgTokensUnread: boolean;
   warnings: SandboxApprovalWarnings | null;
   /** A waiting change of a profile. */
   edit: {
@@ -340,14 +364,27 @@ export function listSandboxEnvironmentRequests(
   });
 }
 
+/** A request as the screen first shows it: its git orgs without the org's list of git tokens, which takes a passkey. */
 export function getSandboxEnvironmentRequest(
   userId: string,
   requestId: string,
+  headers: Record<string, string> = {},
 ): Promise<SandboxEnvironmentRequestDetail> {
   return clawApiRequest<SandboxEnvironmentRequestDetail>(
     `${BASE}/${encodeURIComponent(requestId)}`,
-    { userId },
+    { userId, headers },
   );
+}
+
+/**
+ * A request again, with which of its git orgs already have a token: asks for the admin's passkey (from the click) for
+ * one read of the org's list of git tokens.
+ */
+export async function readSandboxRequestOrgTokens(
+  userId: string,
+  requestId: string,
+): Promise<SandboxEnvironmentRequestDetail> {
+  return getSandboxEnvironmentRequest(userId, requestId, await orgTokensPasskey(userId));
 }
 
 /** The git orgs of some repositories, and an id for a new request. */
@@ -373,12 +410,89 @@ export function getSandboxOrgs(
   userId: string,
   repos: string[],
   forEdit = false,
+  headers: Record<string, string> = {},
 ): Promise<SandboxOrgChoices> {
   return clawApiRequest<SandboxOrgChoices>(`${BASE}/orgs`, {
     userId,
     method: 'POST',
+    headers,
     body: JSON.stringify({ repos, forEdit }),
   });
+}
+
+/**
+ * The header for one read of the Claw org's list of git tokens: asks for the admin's passkey (from the click), for
+ * sandbox-org-tokens-list on their Claw org. `clawOrg`: when it is known; else claw-auth says it (POST /orgs with no
+ * address reads no list).
+ */
+async function orgTokensPasskey(userId: string, clawOrg?: string): Promise<Record<string, string>> {
+  return clawOrgTokensPasskeyHeaders(clawOrg ?? (await getSandboxOrgs(userId, [])).clawOrg);
+}
+
+/** The addresses of a form as they are checked: each trimmed, empty ones left out. */
+export const typedRepoUrls = (urls: readonly string[]): string[] =>
+  urls.map(url => url.trim()).filter(Boolean);
+
+/** The git orgs these addresses name, as the form reads them; an address that names none adds none. */
+function orgsNamed(urls: readonly string[]): string[] {
+  return [
+    ...new Set(
+      urls.flatMap(url => {
+        try {
+          return gatewayOrgsOf([url]);
+        } catch {
+          return [];
+        }
+      }),
+    ),
+  ];
+}
+
+/** Whether some of these addresses name a git org: then a form checks them (with the passkey) before it sends them. */
+export const namesGitOrg = (urls: readonly string[]): boolean => orgsNamed(urls).length > 0;
+
+/** The git orgs of the addresses a form checked, and the addresses as they were checked. */
+export interface CheckedSandboxOrgs extends SandboxOrgChoices {
+  repos: string[];
+}
+
+/** Said when a form is sent with addresses that are not the ones it checked. */
+export const CHECK_REPOSITORIES_TEXT =
+  'Press Check repositories first: which git orgs need a token is checked with your passkey. Nothing was sent.';
+
+/**
+ * "Check repositories": which git orgs these addresses belong to, and which the Claw org needs a token for. Asks for the
+ * admin's passkey (from the click) for the org's list of git tokens, unless no address names a git org.
+ */
+export async function checkSandboxOrgs(
+  userId: string,
+  urls: readonly string[],
+  forEdit = false,
+): Promise<CheckedSandboxOrgs> {
+  const repos = typedRepoUrls(urls);
+  const headers = orgsNamed(repos).length > 0 ? await orgTokensPasskey(userId) : {};
+  return { ...(await getSandboxOrgs(userId, repos, forEdit, headers)), repos };
+}
+
+/**
+ * What a form sends with, from its last check: a new request's id, and which orgs need a token. Refused when the
+ * addresses that name a git org are not the ones checked. `headers`: the passkey for the org's list of git tokens, which
+ * claw-auth reads again when the request has a git org (asked here, from the click).
+ */
+async function sendingWith(
+  userId: string,
+  urls: readonly string[],
+  checked: CheckedSandboxOrgs | null,
+): Promise<{ choices: SandboxOrgChoices; headers: () => Promise<Record<string, string>> }> {
+  const repos = typedRepoUrls(urls);
+  const named = orgsNamed(repos).length > 0;
+  if (named && (!checked || !same(checked.repos, repos))) throw new Error(CHECK_REPOSITORIES_TEXT);
+  // an id of its own for this request, and the Claw org; no list is read for it
+  const { requestId, clawOrg } = await getSandboxOrgs(userId, []);
+  return {
+    choices: { requestId, clawOrg, orgs: named ? (checked?.orgs ?? []) : [], refused: [], offDisk: [] },
+    headers: async () => (named ? orgTokensPasskey(userId, clawOrg) : {}),
+  };
 }
 
 /** Who makes tokens for an org, as its host calls it. */
@@ -467,13 +581,15 @@ async function sealedOrgTokens(
 }
 
 /**
- * Sends a request for review, signed as it will be saved. `tokens`: the git org tokens typed for it, by org. Which orgs
- * need one is asked again right before.
+ * Sends a request for review, signed as it will be saved. `tokens`: the git org tokens typed for it, by org. `checked`:
+ * the form's last check of its repositories, which says which orgs need one; claw-auth checks it again, with the
+ * admin's passkey for the org's list of git tokens (asked here, from the click).
  */
 export async function submitSandboxEnvironmentRequest(
   userId: string,
   fields: SandboxEnvironmentFields,
   tokens: Readonly<Record<string, string>> = {},
+  checked: CheckedSandboxOrgs | null = null,
 ): Promise<SandboxEnvironmentRequest> {
   // nothing can be signed for these; said as claw-auth says it, which names the field
   const addresses = fields.repos.flatMap(({ url }, index) => {
@@ -483,9 +599,10 @@ export async function submitSandboxEnvironmentRequest(
       : [];
   });
   if (addresses.length > 0) throw new Error(addresses.join('\n'));
-  const choices = await getSandboxOrgs(
+  const { choices, headers } = await sendingWith(
     userId,
     fields.repos.map(repo => repo.url),
+    checked,
   );
   const { requestId } = choices;
   const { sent, hashes } = await sealedOrgTokens(choices, fields.name, tokens);
@@ -495,6 +612,7 @@ export async function submitSandboxEnvironmentRequest(
   return clawApiRequest<SandboxEnvironmentRequest>(BASE, {
     userId,
     method: 'POST',
+    headers: await headers(),
     body: JSON.stringify({ fields, requestId, ask, ...sent }),
   });
 }
@@ -649,22 +767,23 @@ export const SANDBOX_PROFILE_CHANGED_TEXT =
   'This profile is not the one a change would be made of, so nothing was sent. Open it again and make the change there.';
 
 /**
- * Sends a change of a profile for review, signed: another admin of the org approves it. `tokens`: as for a new
- * environment. What is signed is the whole profile after the change, so it starts from the stored one, and only from the
- * one `baseHash` names.
+ * Sends a change of a profile for review, signed: another admin of the org approves it. `tokens` and `checked`: as for
+ * a new environment, of the repositories it adds. What is signed is the whole profile after the change, so it starts
+ * from the stored one, and only from the one `baseHash` names.
  */
 export async function submitSandboxProfileEdit(
   userId: string,
   profile: Pick<SandboxProfileToEdit, 'key' | 'baseHash' | 'stored'>,
   changes: SandboxProfileChanges,
   tokens: Readonly<Record<string, string>> = {},
+  checked: CheckedSandboxOrgs | null = null,
 ): Promise<SandboxEnvironmentRequest> {
   const { key, baseHash, stored } = profile;
   if (!isObject(stored) || !(await isStoredProfile(stored, { baseHash }))) {
     throw new Error(SANDBOX_PROFILE_CHANGED_TEXT);
   }
   const added = (changes.addRepos ?? []).map(repo => repo.url);
-  const choices = await getSandboxOrgs(userId, added, true);
+  const { choices, headers } = await sendingWith(userId, added, checked);
   const { requestId } = choices;
   const { sent, hashes } = await sealedOrgTokens(choices, key, tokens);
   const hash = await profileEditAskHash({
@@ -677,6 +796,7 @@ export async function submitSandboxProfileEdit(
   return clawApiRequest<SandboxEnvironmentRequest>(`${profilePath(key)}/edits`, {
     userId,
     method: 'POST',
+    headers: await headers(),
     body: JSON.stringify({ baseHash, changes, requestId, ask, ...sent }),
   });
 }
@@ -706,11 +826,18 @@ export interface SandboxOrgTokenList {
   setUpByHand: string[];
 }
 
-export function listSandboxOrgTokens(userId: string): Promise<SandboxOrgTokenList> {
-  return clawApiRequest<SandboxOrgTokenList>(`${BASE}/org-tokens`, { userId });
+/** The org's git tokens (never a token): asks for the admin's passkey (from the click) for this one read. */
+export async function listSandboxOrgTokens(userId: string): Promise<SandboxOrgTokenList> {
+  return clawApiRequest<SandboxOrgTokenList>(`${BASE}/org-tokens`, {
+    userId,
+    headers: await orgTokensPasskey(userId),
+  });
 }
 
-/** Asks for an org's token to be replaced by `value`. The old one stays in use until another admin of the org approves. */
+/**
+ * Asks for an org's token to be replaced by `value`. The old one stays in use until another admin of the org approves.
+ * claw-auth reads the org's list of git tokens to see that the org has one: asks for the admin's passkey for that.
+ */
 export async function replaceSandboxOrgToken(
   userId: string,
   org: string,
@@ -721,6 +848,7 @@ export async function replaceSandboxOrgToken(
   return clawApiRequest<SandboxEnvironmentRequest>(`${BASE}/org-tokens/replace`, {
     userId,
     method: 'POST',
+    headers: await orgTokensPasskey(userId, choices.clawOrg),
     body: JSON.stringify({ requestId: choices.requestId, ...token }),
   });
 }
@@ -744,6 +872,24 @@ export async function copySandboxOrgTokenForGateway(userId: string, org: string)
 /** Why the Approve of one's own request is off, shown next to it. */
 export const OWN_SANDBOX_REQUEST_TEXT =
   'You asked for this, so another admin of your organization must approve it. You can still reject it to withdraw it.';
+
+/**
+ * Whether approving `shown` reads the org's list of git tokens in claw-auth: it has a git org, and is not approved
+ * already (one cut short is only taken off the queue).
+ */
+const approvalReadsOrgTokens = (shown: SandboxEnvironmentRequestDetail): boolean =>
+  shown.alreadyApproved !== true && (shown.orgs?.length ?? 0) > 0;
+
+/**
+ * Whether `shown` is drawn without which of its git orgs already have a token, and is not approved before they are:
+ * readSandboxRequestOrgTokens reads them.
+ */
+export const orgTokensToRead = (shown: SandboxEnvironmentRequestDetail): boolean =>
+  approvalReadsOrgTokens(shown) && shown.orgTokensUnread !== false;
+
+/** Shown when Approve is pressed before the request's git orgs were read with the passkey. */
+export const READ_ORG_TOKENS_FIRST_TEXT =
+  'Confirm with your passkey to see which git orgs already have a token first, then approve. Nothing was changed.';
 
 /** Shown when what would be approved is not what was on the screen. */
 export const SANDBOX_REQUEST_CHANGED_TEXT =
@@ -930,6 +1076,10 @@ export function replacedTokenHash(shown: SandboxEnvironmentRequestDetail): strin
  *
  * A request that only replaces a git org's token has nothing to prepare: its passkey is for sandbox-org-token-replace
  * on `<id>:<org>:<hash of the token's box>`, and the data plane takes no other box.
+ *
+ * Each of the two steps of a request with a git org reads the org's list of git tokens in claw-auth, so each asks for the
+ * admin's passkey for one read of it first: the list for the first step, then the list and the approval for the second.
+ * One whose git orgs were not shown with the list (`orgTokensUnread`) is not approved: they are read first.
  */
 export async function approveSandboxEnvironmentRequest(
   userId: string,
@@ -954,9 +1104,15 @@ export async function approveSandboxEnvironmentRequest(
   if (!isApprovable(shown)) {
     throw new Error('This request can no longer be approved as it is: its details say why');
   }
+  const listed = approvalReadsOrgTokens(shown);
+  if (orgTokensToRead(shown)) throw new Error(READ_ORG_TOKENS_FIRST_TEXT);
+  const clawOrg = listed ? (await getSandboxOrgs(userId, [])).clawOrg : '';
+  const listHeaders = async (): Promise<Record<string, string>> =>
+    listed ? orgTokensPasskey(userId, clawOrg) : {};
   const prepared = await clawApiRequest<PreparedApproval>(`${path}/approval`, {
     userId,
     method: 'POST',
+    headers: await listHeaders(),
     body: '{}',
   });
   if (!isObject(prepared)) throw new Error(SANDBOX_REQUEST_CHANGED_TEXT);
@@ -967,7 +1123,8 @@ export async function approveSandboxEnvironmentRequest(
     Object.keys(prepared).length === 1
   )
     return prepared.approved;
-  const headers = await clawAdminPasskeyHeaders(...(await shownApprovalPasskey(prepared, shown)));
+  const passkey = await shownApprovalPasskey(prepared, shown);
+  const headers = { ...(await listHeaders()), ...(await clawAdminPasskeyHeaders(...passkey)) };
   return clawApiRequest<SandboxEnvironmentRequest>(`${path}/approve`, {
     userId,
     method: 'POST',
