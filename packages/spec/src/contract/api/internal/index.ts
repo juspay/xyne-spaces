@@ -93,6 +93,7 @@ export const internal = route('/internal', {
     method: 'POST',
     path: '/automations/claw-callback/:executionId/:stepName',
     params: z.object({ executionId: z.string(), stepName: z.string() }),
+    query: z.object({ runId: z.string().optional() }),
     body,
     response: z.object({ success: z.literal(true) }),
   },
@@ -106,6 +107,7 @@ export const internal = route('/internal', {
     path: '/workflows-v2/claw-callback/:executionId',
     params: z.object({ executionId: z.string() }),
     query: z.object({
+      runId: z.string().optional(),
       nodePath: z.unknown().optional(),
       attempt: z.unknown().optional(),
       turn: z.unknown().optional(),
