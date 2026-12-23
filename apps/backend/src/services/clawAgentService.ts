@@ -13,6 +13,7 @@ import { botNoteHeader, type BotNoteInstall, type BotNotePlace } from '@/claw/bo
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import { spacesCanSign } from '@/claw/jwt';
 import { isWorkspaceUnmapped, workspaceFacts, workspaceQuery } from '@/claw/workspaceFacts';
+import { clawSessionHeaderFor } from '@/services/accessTokenService';
 import { clawDelegationHeaders } from '@/services/clawDelegationToken';
 import { db } from '@/database/client';
 import type { Response } from 'express';
@@ -468,9 +469,12 @@ function inferMimeType(filename: string | undefined, existingMimeType: string): 
   return mimeMap[ext || ''] || 'application/octet-stream';
 }
 
+/**
+ * The signed-in user's Claw session token for a claw-auth call made on their request
+ * (services/accessTokenService.ts clawSessionHeaderFor). claw-auth never gets their cookie.
+ */
 function extractCookieHeader(req: { headers?: { cookie?: string } }): Record<string, string> {
-  const cookie = req.headers?.cookie;
-  return cookie ? { Cookie: cookie } : {};
+  return clawSessionHeaderFor(req.headers);
 }
 
 /**
@@ -2427,7 +2431,7 @@ export async function listScopedClawAgents(
       ...clawServiceHeaders('GET', url),
       ...extractUserIdHeader(identity.userId, identity.workspaceId),
       ...(identity.orgId ? { 'x-org-id': identity.orgId } : {}),
-      ...(identity.cookie ? { Cookie: identity.cookie } : {}),
+      ...clawSessionHeaderFor(identity.cookie ? { cookie: identity.cookie, 'x-workspace-id': identity.workspaceId } : undefined),
     },
     signal: AbortSignal.timeout(15_000),
   });

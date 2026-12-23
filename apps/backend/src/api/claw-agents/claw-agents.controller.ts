@@ -1,6 +1,5 @@
 import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
-import { clawService } from '@/api/internal/clawService';
 import { logger } from '@/utils/logger';
 import { agentBotDirectoryUser, agentBotFindUsers, agentBotGroupsByAlias, findAgentBotInstall } from '@/bypassAcl/workspace/claw';
 import { BindBody, bindClawUser, mintPasskeyVouch, VouchBody } from '@/claw/passkeyVouch';
@@ -25,8 +24,10 @@ import { config } from '@/config/env';
  * accepts it), through the ingress transit proxy.
  *
  * User routes (Spaces session):
- *   POST /passkey-vouch                              vouch for my first Claw passkey { challenge }
- *   POST /claw-user-binding  (+ claw-auth assertion) bind my Claw user id to me { clawUserId }
+ *   POST /passkey-vouch                              vouch for my first Claw passkey { challenge, passkey }
+ *
+ * claw-auth for a user (`claw-session` login: its assertion and that user's Claw session token):
+ *   POST /claw-user-binding                          bind the user's Claw user id to them { clawUserId }
  *
  * Adding an agent to a workspace uses the normal app routes (/api/app-management create,
  * permissions, install, upload-picture): installApp makes the bot AGENT when claw-auth says the
@@ -132,14 +133,14 @@ export const clawAgentDirectoryGroups = controller(api.clawAgents.groups, async 
 
 /**
  * POST /api/claw-agents/passkey-vouch: Spaces' vouch for the user's first Claw passkey
- * (claw/passkeyVouch.ts), for the data plane's register challenge. Only within minutes of signing
- * in: otherwise 403 "sign-in-again" and the browser sends the user through sign-in first.
+ * (claw/passkeyVouch.ts), for that passkey and the data plane's register challenge. On the user's
+ * own Spaces session only; 403 "sign-in-again" when it has ended.
  */
 export const clawAgentPasskeyVouch = controller(api.clawAgents.passkeyVouch, async ({ body, user }) =>
   answering(async () => {
     const parsed = VouchBody.safeParse(body ?? {});
-    if (!parsed.success) throw new ClawAgentError('challenge is required', 400);
-    const out = await mintPasskeyVouch(user!, parsed.data.challenge);
+    if (!parsed.success) throw new ClawAgentError('challenge and passkey are required', 400);
+    const out = await mintPasskeyVouch(user!, parsed.data);
     if (!out.ok) throw refuse(out.status, out.error);
     logger.info('[ClawAgents] passkey vouch issued', { userId: user!.id });
     return { success: true as const, spacesVouch: out.spacesVouch };
@@ -149,10 +150,10 @@ export const clawAgentPasskeyVouch = controller(api.clawAgents.passkeyVouch, asy
 /**
  * POST /api/claw-agents/claw-user-binding: binds the user's Claw user id to them, once
  * (claw/passkeyVouch.ts), so their first-passkey vouch names it. claw-auth calls it on the user's
- * own session (the `session` login), signed as claw-auth (the clawService check): a browser alone
- * can't bind an id to itself. An id bound to someone else is refused with 409.
+ * Claw session token, signed as claw-auth (the `claw-session` login): a browser alone can't bind
+ * an id to itself. An id bound to someone else is refused with 409.
  */
-export const clawAgentUserBinding = controller(api.clawAgents.clawUserBinding, { checks: { clawService } }, async ({ body, user }) =>
+export const clawAgentUserBinding = controller(api.clawAgents.clawUserBinding, async ({ body, user }) =>
   answering(async () => {
     const parsed = BindBody.safeParse(body ?? {});
     if (!parsed.success) throw new ClawAgentError('clawUserId is required', 400);

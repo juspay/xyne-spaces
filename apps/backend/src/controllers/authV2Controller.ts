@@ -654,7 +654,7 @@ export class AuthV2Controller {
           message: 'Please re-authenticate',
         });
       }
-      const minted = issueAccessCookies(reply, {
+      const minted = issueAccessCookies(input, reply, {
         user,
         sessionId: session.id,
         workspaceAccessId,
@@ -1709,7 +1709,7 @@ export class AuthV2Controller {
           message: 'Please re-authenticate',
         });
       }
-      const minted = issueAccessCookies(reply, {
+      const minted = issueAccessCookies(input, reply, {
         user: { ...targetUser, workspaceId },
         sessionId: session.id,
         workspaceAccessId,
@@ -1962,7 +1962,7 @@ export class AuthV2Controller {
           message: 'Please re-authenticate',
         });
       }
-      issueAccessCookies(reply, {
+      issueAccessCookies(input, reply, {
         user: { ...workspaceUser, workspaceId: workspace.id },
         sessionId: session.id,
         workspaceAccessId,

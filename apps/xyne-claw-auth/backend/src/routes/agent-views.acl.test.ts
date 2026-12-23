@@ -42,6 +42,7 @@ vi.mock("xyne-claw-shared/mcp/spaces-api/channels", () => ({
   }),
 }));
 vi.mock("../surfaces/spaces/user-auth.js", () => ({
+  requestSpacesAccess: () => ({}),
   clawAgentIdForSlug: async (slug: string | undefined, orgId: string | undefined) =>
     (state.tables["Agent"] ?? []).find((a) => a["slug"] === slug && a["orgId"] === orgId)?.["id"] ?? null,
   resolveSpacesAccess: async (_userId: string, _ws: unknown, access: { clawAgentId?: string | null }) =>

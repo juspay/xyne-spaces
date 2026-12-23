@@ -101,6 +101,16 @@ describe("boundChallenge", () => {
     expect(grants).toBe("1dbc3e81c2b7bc4b0558e8617ac90e0f38f85be55760aa29cd674c96f5024cdc");
     expect(await boundChallenge("agent-grant", ["org-1", "agent-grant-add", "agent-5", grants], "nonce-5")).toBe("8iBR2Rr6PQ7A-xOpr7HY2w0kkeS5S7JaAhabKcWqS-4");
   });
+
+  it("matches the data plane's for a passkey added, removed or reset, and a delegation", async () => {
+    expect(await boundChallenge("add-passkey", ["ab".repeat(32)], "nonce-6")).toBe("3XZkFS1fKzT8nCVIb5FrupJOjW8FPhV6j3G8tYK4V3c");
+    expect(await boundChallenge("remove-passkey", ["cred-1"], "nonce-7")).toBe("1HosrOR2wNgddpN5iuk-aH17S6m_CNr8DqRJEaOQ9NY");
+    expect(await boundChallenge("passkeys-reset", ["org-1", "claw-user-2"], "nonce-8")).toBe("NBGWb9UiKvQCcXCl0eiZNO98Uc1ZbsE8eCjjfy8JKa8");
+    // A delegation: approved by the SHA-256 of its canonical JSON.
+    const delegation = await sha256Hex(canonicalJson({ until: 1800000000, agent: "agent-1", job: "job-1", label: "Daily digest", task: await sha256Hex("digest") }));
+    expect(delegation).toBe("d01e62327ba6c5bd3d2114cd9e881a37b4097b7c64a3590272584dea945f0d96");
+    expect(await boundChallenge("delegate", [delegation], "nonce-9")).toBe("xSfA8NBy9I--44byGP5l4s6k_wV39kE0rwS1jblKyMU");
+  });
 });
 
 describe("ownChallenge", () => {

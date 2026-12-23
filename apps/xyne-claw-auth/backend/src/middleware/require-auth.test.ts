@@ -22,6 +22,11 @@ vi.mock("../lib/users-jit.js", () => ({
   userIdAliasesFor: vi.fn(async (id: string) => [id]),
 }));
 
+vi.mock("../lib/service-assertion.js", async (original) => ({
+  ...(await original<typeof import("../lib/service-assertion.js")>()),
+  serviceAuthHeaders: () => ({ "x-service-assertion": "signed" }),
+}));
+
 vi.mock("../db.js", () => ({
   prisma: {
     user: { findUnique: vi.fn() },
@@ -118,7 +123,7 @@ describe("x-spaces-* header trust boundary", () => {
  * "not you" (or no cookie at all) is a 401.
  */
 describe("requireAuth: unverifiable identity is 503, not 401", () => {
-  const COOKIE = { headers: { cookie: "xyne-session=abc" } } as unknown as Request;
+  const COOKIE = { headers: { cookie: "xyne_last_workspace=ws-1; xyne_claw_ws-1_token=claw-session" } } as unknown as Request;
 
   function mockRes(): Response & { _status?: number; _body?: unknown } {
     const res = {
@@ -227,7 +232,7 @@ describe("requireAuth: unverifiable identity is 503, not 401", () => {
   });
 
   it("still returns 401 when Spaces actively rejects the session", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 401 })));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ code: "TOKEN_INVALID" }, { status: 401 })));
     const { requireAuth } = await import("./require-auth.js");
     const res = mockRes();
     const next: NextFunction = vi.fn();
@@ -235,6 +240,44 @@ describe("requireAuth: unverifiable identity is 503, not 401", () => {
     await requireAuth({ ...COOKIE, headers: { ...COOKIE.headers } } as Request, res, next);
 
     expect(res._status).toBe(401);
+    vi.unstubAllGlobals();
+  });
+
+  it("returns 503 when Spaces refuses claw-auth itself, not the user", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "unauthorized" }, { status: 401 })));
+    const { requireAuth } = await import("./require-auth.js");
+    const res = mockRes();
+    await requireAuth({ ...COOKIE, headers: { ...COOKIE.headers } } as Request, res, vi.fn());
+    expect(res._status).toBe(503);
+    vi.unstubAllGlobals();
+  });
+
+  it("sends Spaces the Claw session token with claw-auth's assertion, and no cookie", async () => {
+    const fetchMock = vi.fn(async (_url: unknown, _init?: RequestInit) => ({ ok: false, status: 503 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { requireAuth } = await import("./require-auth.js");
+    await requireAuth({ ...COOKIE, headers: { ...COOKIE.headers } } as Request, mockRes(), vi.fn());
+    const sent = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
+    expect(sent.get("x-xyne-claw-session")).toBe("claw-session");
+    expect(sent.get("x-service-assertion")).toBeTruthy();
+    expect(sent.get("cookie")).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it("a Spaces session cookie signs nobody in, and never leaves claw-auth", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const { requireAuth } = await import("./require-auth.js");
+    const res = mockRes();
+    const next: NextFunction = vi.fn();
+    await requireAuth(
+      { headers: { cookie: "xyne_last_workspace=ws-1; xyne_ws_ws-1_token=spaces-session" } } as unknown as Request,
+      res,
+      next,
+    );
+    expect(next).not.toHaveBeenCalled();
+    expect(res._status).toBe(401);
+    expect(fetchMock).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
 
@@ -259,7 +302,7 @@ describe("requireAuth: unverifiable identity is 503, not 401", () => {
     const next: NextFunction = vi.fn();
 
     await requireAuth(
-      { headers: { cookie: "xyne-session=abc", "x-s2s-key": "s2s-secret" } } as unknown as Request,
+      { headers: { cookie: "xyne_last_workspace=ws-1; xyne_claw_ws-1_token=claw-session", "x-s2s-key": "s2s-secret" } } as unknown as Request,
       res,
       next,
     );
