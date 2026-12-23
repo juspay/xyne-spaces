@@ -1,4 +1,5 @@
 import { route } from '../../../core/api-route.js';
+import { unreadableFile } from '../../../core/unreadable-file.js';
 import { unreadableString } from '../../../core/unreadable-string.js';
 import { z } from 'zod';
 import { CalendarVisibility } from '../../enums.js';
@@ -190,7 +191,7 @@ export const users = route('/users', {
   uploadPicture: {
     method: 'POST',
     path: '/me/picture',
-    body: z.object({}),
+    body: z.object({ picture: unreadableFile() }),
     response: z.object({ picture: z.string() }),
   },
   removePicture: {
@@ -202,7 +203,8 @@ export const users = route('/users', {
   uploadVoiceSignature: {
     method: 'POST',
     path: '/me/voice-signature',
-    body: z.object({}),
+    // `audio` reaches only the transcription agent: re-encrypted for its key (agentFile.ts).
+    body: z.object({ audio: unreadableFile() }),
     response: z.object({ hasVoiceSignature: z.boolean() }),
   },
   deleteVoiceSignature: {

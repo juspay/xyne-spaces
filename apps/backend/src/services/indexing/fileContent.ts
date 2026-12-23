@@ -5,7 +5,7 @@ import { getEncryptionProvider } from '@/services/encryption/provider';
 import { indexesBehindEncryption } from '@/services/encryption/transformForRecipient';
 import { composeIndexValues } from '@/services/encryption/unreadableBuilder';
 import type { CanvasIndexChunksResult, ExtractFileInput } from '@/services/encryption/types';
-import type { ProcessingResult } from '@/services/fileProcessor/types';
+import type { ProcessingResult } from '@xyne/file-extract';
 import { getStorageService } from '@/services/storage';
 import { SafeStorageService } from '@/services/storage/safeStorageService';
 import { logger } from '@/utils/logger';
@@ -92,7 +92,7 @@ async function extractHere(storageService: ReturnType<typeof getStorageService>,
   if (file.profile === 'text') {
     result = await new TextStrategy().parse(buffer, file.docId);
   } else {
-    const { FileProcessor } = await import('@/services/fileProcessor');
+    const { FileProcessor } = await import('@xyne/transform/file-processor');
     result = await FileProcessor.processBufferWithFallback(buffer, file.docId, file.fileName, file.mimeType);
   }
   return { result, size: buffer.length };

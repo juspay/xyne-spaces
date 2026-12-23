@@ -1,4 +1,5 @@
 import { route } from '../../../core/api-route.js';
+import { unreadableFile } from '../../../core/unreadable-file.js';
 import { unreadableString } from '../../../core/unreadable-string.js';
 import { z } from 'zod';
 import { claw } from './claw/index.js';
@@ -203,6 +204,8 @@ export const channels = route('/channels', {
       msgType: z.unknown().optional(),
       visibleTo: z.unknown().optional(),
       fileMetadata: z.unknown().optional(),
+      files: unreadableFile(),
+      thumbnails: unreadableFile(),
     }),
     // The message text is sealed: `initialMessage.content` for a conversation, `content` for a bot command's trigger message.
     response: z

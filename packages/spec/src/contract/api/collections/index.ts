@@ -1,5 +1,6 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
+import { unreadableFile } from '../../../core/unreadable-file.js';
 import { accessibleAnswer, accessibleQuery } from './accessible.js';
 import { claw } from './claw/index.js';
 import { items } from './items/index.js';
@@ -72,18 +73,19 @@ export const collections = route('/collections', {
     method: 'POST',
     path: '/:collectionId/upload',
     params: collectionId,
-    body: z.object({ ...uploadFields, paths: z.unknown().optional() }),
+    /** Multipart `files`: the caller's transit containers while file encryption is on (stored sealed, never read here). */
+    body: z.object({ ...uploadFields, files: unreadableFile(), paths: z.unknown().optional() }),
     response: uploadAnswer,
   },
   /**
    * Uploads .txt and .md files (at most 1 MB each) into the caller's own Brain, under sources/uploads; anything else is refused and
-   * named in `errors`. A route of its own because the browser encrypts its files (`upload` is one of PLAINTEXT_FILE_ROUTES).
+   * named in `errors`.
    */
   uploadToBrain: {
     method: 'POST',
     path: '/:collectionId/brain-upload',
     params: collectionId,
-    body: z.object({ ...uploadFields, paths: z.unknown().optional() }),
+    body: z.object({ ...uploadFields, files: unreadableFile(), paths: z.unknown().optional() }),
     response: uploadAnswer,
   },
   /** Starts a background Google Drive import (202 with a sessionId; 200 with a null one when there is nothing to import). */

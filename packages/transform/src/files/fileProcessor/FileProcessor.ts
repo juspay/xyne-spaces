@@ -1,18 +1,17 @@
-import { getStorageService } from "@/services/storage"
-import { logger } from "@/utils/logger"
-import { config } from "@/config/env"
-import type { ProcessingResult, StrategyConfig } from "./types"
-import { BaseStrategy } from "./strategies/BaseStrategy"
-import { TextStrategy } from "./strategies/TextStrategy"
-import { PdfJsStrategy } from "./strategies/PdfJsStrategy"
-import { DocxStrategy } from "./strategies/DocxStrategy"
-import { PptxStrategy } from "./strategies/PptxStrategy"
+import { logger, config } from "./runtime.js";
+import { Buffer } from "node:buffer"
+import type { ProcessingResult, StrategyConfig } from "./types.js"
+import { BaseStrategy } from "./strategies/BaseStrategy.js"
+import { TextStrategy } from "./strategies/TextStrategy.js"
+import { PdfJsStrategy } from "./strategies/PdfJsStrategy.js"
+import { DocxStrategy } from "./strategies/DocxStrategy.js"
+import { PptxStrategy } from "./strategies/PptxStrategy.js"
 // Disabled (LLM)
-// import { ImageDescriptionStrategy } from "./strategies/ImageStrategy"
-import { SpreadsheetStrategy } from "./strategies/SpreadsheetStrategy"
-import { PdfFallbackProcessor } from "./PdfFallbackProcessor"
-import { DoclingService } from "./DoclingService"
-import { convertToPdf } from "@/services/officeConversionService"
+// import { ImageDescriptionStrategy } from "./strategies/ImageStrategy.js"
+import { SpreadsheetStrategy } from "./strategies/SpreadsheetStrategy.js"
+import { PdfFallbackProcessor } from "./PdfFallbackProcessor.js"
+import { DoclingService } from "./DoclingService.js"
+// import { convertOfficeToPdf } from "../officePdf.js" // Disabled: LibreOffice is in no image (see below).
 
 /**
  * Supported MIME types for file processing.
@@ -86,48 +85,6 @@ export class FileProcessor {
     }
 
     /**
-     * Factory method: Load a file from GCS and process it
-     * 
-     * Auto-detects the parsing strategy based on the file extension.
-     * Parses spreadsheets locally; other formats try Docling before local fallback strategies.
-     * Falls back to TextStrategy for unknown extensions.
-     * 
-     * @param gcsPath - Path to the file in GCS (e.g., "uploads/org123/report.pdf")
-     * @param vespaDocId - Document ID for Vespa ingestion
-     * @param config - Optional strategy configuration
-     * @returns Processing result with text chunks
-     */
-    static async fromGcs(
-        gcsPath: string,
-        vespaDocId: string,
-        strategyConfig?: StrategyConfig
-    ): Promise<ProcessingResult> {
-        const storage = getStorageService()
-        const buffer = await storage.getFileBuffer(gcsPath)
-
-        // Spreadsheets are already structured data. Parse them locally first so
-        // sheet boundaries, cell coordinates, formulas, and links are stable.
-        if (FileProcessor.isSpreadsheet(gcsPath)) {
-            const processor = new FileProcessor(new SpreadsheetStrategy(strategyConfig))
-            return processor.processBuffer(buffer, vespaDocId)
-        }
-
-        // Try Docling first if enabled
-        // Disabled (LLM)
-        // const doclingResult = await FileProcessor.tryDocling(buffer, gcsPath, vespaDocId)
-        const doclingResult = (false as boolean) ? await FileProcessor.tryDocling(buffer, gcsPath, vespaDocId) : null
-        if (doclingResult) {
-            return doclingResult
-        }
-
-        // Fall back to local strategy detection
-        const strategy = FileProcessor.detectStrategy(gcsPath, strategyConfig)
-        const processor = new FileProcessor(strategy)
-
-        return processor.processBuffer(buffer, vespaDocId)
-    }
-
-    /**
      * Factory method: Create a FileProcessor from a MIME type
      * 
      * Note: For buffer-based processing, use processBufferWithFallback for Docling support.
@@ -180,17 +137,23 @@ export class FileProcessor {
         // only ever reach the plain generic Docling endpoint, never
         // LightOnOCR. Falls back to native slide-XML parsing (PptxStrategy)
         // if the conversion or the whole PDF ladder fails outright.
+        // Disabled: LibreOffice is in no image, so the PPTX-to-PDF conversion always failed and fell
+        // back to the native slide parser; PPTX goes there directly until a sandboxed converter exists.
+        // if (FileProcessor.isPptx(filename, mimeType)) {
+        //     try {
+        //         const pdfBuffer = await convertOfficeToPdf(buffer, filename)
+        //         return await PdfFallbackProcessor.processWithFallback(pdfBuffer, filename, vespaDocId)
+        //     } catch (err) {
+        //         logger.warn(`[FileProcessor] PPTX-to-PDF OCR route failed for ${vespaDocId}, falling back to native slide parser`, {
+        //             error: err instanceof Error ? err.message : String(err),
+        //         })
+        //         const processor = new FileProcessor(new PptxStrategy(config))
+        //         return processor.processBuffer(buffer, vespaDocId)
+        //     }
+        // }
         if (FileProcessor.isPptx(filename, mimeType)) {
-            try {
-                const pdfBuffer = await convertToPdf(buffer, filename)
-                return await PdfFallbackProcessor.processWithFallback(pdfBuffer, filename, vespaDocId)
-            } catch (err) {
-                logger.warn(`[FileProcessor] PPTX-to-PDF OCR route failed for ${vespaDocId}, falling back to native slide parser`, {
-                    error: err instanceof Error ? err.message : String(err),
-                })
-                const processor = new FileProcessor(new PptxStrategy(config))
-                return processor.processBuffer(buffer, vespaDocId)
-            }
+            const processor = new FileProcessor(new PptxStrategy(config))
+            return processor.processBuffer(buffer, vespaDocId)
         }
 
         // Prefer deterministic, coordinate-aware parsing over Docling for Excel.

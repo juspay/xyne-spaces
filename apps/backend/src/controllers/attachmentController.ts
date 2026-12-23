@@ -27,7 +27,7 @@ import { vespaQueue } from '@/queues/vespaQueue';
 import { fileSchema, SubApp } from '@/vespa/src/types';
 import { DatabaseClient } from '../database/client';
 import { NAMESPACE } from '@/vespa/vespaConfig';
-import { isSupportedMimeType } from '@/services/fileProcessor';
+import { isSupportedMimeType } from '@xyne/transform/file-processor';
 import { cacheManager } from '../utils/cacheManager';
 import type { IncomingHttpHeaders } from 'node:http';
 import type { Readable } from 'node:stream';

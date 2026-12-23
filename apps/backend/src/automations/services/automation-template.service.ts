@@ -6,12 +6,15 @@ import { z } from 'zod';
 import { db } from '@/database/client';
 import { config } from '@/config/env';
 import type { UploadedFileResult } from '@/services/fileUploadService';
-import { storageService } from '@/services/storage';
+import { getStorageService, storageService } from '@/services/storage';
+import { SafeStorageService } from '@/services/storage/safeStorageService';
 import { normalizeStoragePath } from '@xyne/storage';
 import { logger } from '@/utils/logger';
 import type { AutomationContext } from '../types/context';
 import { resolveAutomationPath } from '../engine/variable-resolver';
 import { tokenize } from '../util/variable-ref';
+import { decodeTemplateUtf8, extractTemplatePaths, sameTemplatePaths } from '@xyne/transform';
+import { transformStoredFile } from '@/services/encryption/fileTransform';
 import { releaseAutomationTemplateTx } from '@/bypassAcl/transactions/automationTemplateService';
 
 export const AUTOMATION_TEMPLATE_MAX_FILES = 10;
@@ -55,7 +58,10 @@ export interface PreparedAutomationTemplateFile {
   originalName: string;
   mimeType: AutomationTemplateAttachment['mimetype'];
   sourceAttachmentId: string;
-  buffer: Buffer;
+  /** The rendered text (plaintext storage). */
+  buffer?: Buffer;
+  /** A rendered container the encryption service already sealed; stored as is, never read here. */
+  stored?: Readable;
 }
 
 function extensionOf(filename: string): keyof typeof TEMPLATE_TYPES | null {
@@ -67,30 +73,11 @@ function extensionOf(filename: string): keyof typeof TEMPLATE_TYPES | null {
 }
 
 function decodeUtf8(buffer: Buffer, filename: string): string {
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(buffer);
-  } catch {
+  const content = decodeTemplateUtf8(buffer);
+  if (content === null) {
     throw new AutomationTemplateInputError(`${filename} must contain valid UTF-8 text`);
   }
-}
-
-export function extractTemplatePaths(content: string): string[] {
-  return Array.from(
-    new Set(
-      tokenize(content)
-        .filter(
-          (token): token is Extract<ReturnType<typeof tokenize>[number], { kind: 'ref' }> =>
-            token.kind === 'ref'
-        )
-        .map((token) => token.path)
-    )
-  );
-}
-
-function samePaths(left: string[], right: string[]): boolean {
-  if (left.length !== right.length) return false;
-  const rightSet = new Set(right);
-  return left.every((path) => rightSet.has(path));
+  return content;
 }
 
 async function removeUploadedPaths(files: Express.Multer.File[]): Promise<void> {
@@ -130,20 +117,45 @@ export async function storeAutomationTemplates(params: {
             `${file.originalname}: only .txt, .md, and .html are allowed`
           );
         if (!file.path) throw new Error(`${file.originalname}: uploaded storage path is missing`);
-        const buffer = await storageService.getFileBuffer(normalizeStoragePath(file.path));
-        if (buffer.byteLength > AUTOMATION_TEMPLATE_MAX_FILE_BYTES) {
+        const storagePath = normalizeStoragePath(file.path);
+        // An encrypted container is read only in the encryption service (facts come back, never
+        // content); a plaintext object is read here as before.
+        let size: number;
+        let templatePaths: string[];
+        try {
+          const transformed = await transformStoredFile({
+            path: storagePath,
+            workspaceId,
+            transform: 'automationTemplatePaths',
+            inputs: { maxBytes: AUTOMATION_TEMPLATE_MAX_FILE_BYTES },
+            output: 'facts',
+          });
+          if (transformed && 'facts' in transformed && transformed.facts) {
+            size = transformed.facts.size as number;
+            templatePaths = transformed.facts.templatePaths as string[];
+          } else {
+            const buffer = await storageService.getFileBuffer(storagePath);
+            if (buffer.byteLength > AUTOMATION_TEMPLATE_MAX_FILE_BYTES) {
+              throw new AutomationTemplateInputError(
+                'Maximum file size is 10MB',
+                413
+              );
+            }
+            size = buffer.byteLength;
+            templatePaths = extractTemplatePaths(decodeUtf8(buffer, file.originalname));
+          }
+        } catch (error) {
+          if (error instanceof AutomationTemplateInputError) throw error;
           throw new AutomationTemplateInputError(
-            `${file.originalname}: maximum file size is 10MB`,
-            413
+            'Template must be UTF-8 text of at most 10MB'
           );
         }
-        const content = decodeUtf8(buffer, file.originalname);
         return {
           originalFilename: file.originalname,
           mimetype: TEMPLATE_TYPES[extension],
-          size: buffer.byteLength,
-          storagePath: normalizeStoragePath(file.path),
-          templatePaths: extractTemplatePaths(content),
+          size,
+          storagePath,
+          templatePaths,
         };
       })
     );
@@ -186,10 +198,10 @@ export async function storeAutomationTemplates(params: {
   }
 }
 
-export async function readAutomationTemplate(params: {
+async function loadTemplateRecord(params: {
   descriptor: AutomationTemplateAttachment;
   workspaceId: string;
-}): Promise<StoredTemplate> {
+}) {
   const { descriptor, workspaceId } = params;
   const record = await db.messageAttachment.findFirst({
     where: {
@@ -216,14 +228,22 @@ export async function readAutomationTemplate(params: {
   if (!extension || TEMPLATE_TYPES[extension] !== record.mimetype) {
     throw new Error(`Automation template ${descriptor.attachmentId} has an invalid file type`);
   }
-  const storagePath = normalizeStoragePath(record.url);
+  return { record, mimetype: TEMPLATE_TYPES[extension], storagePath: normalizeStoragePath(record.url) };
+}
+
+export async function readAutomationTemplate(params: {
+  descriptor: AutomationTemplateAttachment;
+  workspaceId: string;
+}): Promise<StoredTemplate> {
+  const { descriptor } = params;
+  const { record, mimetype, storagePath } = await loadTemplateRecord(params);
   const buffer = await storageService.getFileBuffer(storagePath);
   if (buffer.byteLength > AUTOMATION_TEMPLATE_MAX_FILE_BYTES) {
     throw new Error(`${descriptor.originalFilename}: maximum file size is 10MB`);
   }
   const content = decodeUtf8(buffer, descriptor.originalFilename);
   const actualPaths = extractTemplatePaths(content);
-  if (!samePaths(actualPaths, descriptor.templatePaths)) {
+  if (!sameTemplatePaths(actualPaths, descriptor.templatePaths)) {
     throw new Error(
       `${descriptor.originalFilename}: template variables changed; reopen and save the file`
     );
@@ -232,12 +252,18 @@ export async function readAutomationTemplate(params: {
     descriptor: {
       attachmentId: record.id,
       originalFilename: descriptor.originalFilename,
-      mimetype: TEMPLATE_TYPES[extension],
+      mimetype,
       size: buffer.byteLength,
       templatePaths: actualPaths,
     },
     content,
   };
+}
+
+/** A value as JSON for the render transform: a Date as stringifyTemplateValue prints it, nothing as null. */
+function templateValueForTransform(value: unknown): unknown {
+  if (value === undefined) return null;
+  return value instanceof Date ? String(value) : value;
 }
 
 function stringifyTemplateValue(value: unknown): string {
@@ -263,30 +289,63 @@ export async function prepareRenderedAutomationFiles(params: {
   context: AutomationContext;
 }): Promise<PreparedAutomationTemplateFile[]> {
   const { attachments, context } = params;
-  const stored = await Promise.all(
-    attachments.map((descriptor) =>
-      readAutomationTemplate({ descriptor, workspaceId: context.automation.workspaceId })
-    )
+  const workspaceId = context.automation.workspaceId;
+  const prepared = await Promise.all(
+    attachments.map(async (descriptor): Promise<PreparedAutomationTemplateFile | null> => {
+      const { record, mimetype, storagePath } = await loadTemplateRecord({ descriptor, workspaceId });
+      // An encrypted template is rendered only in the encryption service: the output comes back
+      // already sealed under the workspace's key, to be stored as is.
+      // As resolved, not stringified: a sealed value (ENC:…) stays a string of its own, for the
+      // encryption service to open; the transformer stringifies each value.
+      const values: Record<string, unknown> = {};
+      for (const path of descriptor.templatePaths) {
+        values[path] = templateValueForTransform(resolveAutomationPath(context, path));
+      }
+      const transformed = await transformStoredFile({
+        path: storagePath,
+        workspaceId,
+        transform: 'automationTemplateRender',
+        inputs: {
+          maxBytes: AUTOMATION_TEMPLATE_MAX_FILE_BYTES,
+          expectedPaths: descriptor.templatePaths,
+          values,
+        },
+        output: 'stored',
+      });
+      if (!transformed || !('file' in transformed)) return null;
+      return {
+        originalName: descriptor.originalFilename,
+        mimeType: mimetype,
+        sourceAttachmentId: record.id,
+        stored: transformed.file,
+      };
+    })
   );
-  const rendered = stored.map((file) => {
-    const content = renderAutomationTemplate(file.content, context);
-    const buffer = Buffer.from(content, 'utf8');
+
+  const rendered: PreparedAutomationTemplateFile[] = [];
+  for (const [index, encrypted] of prepared.entries()) {
+    if (encrypted) {
+      rendered.push(encrypted);
+      continue;
+    }
+    const file = await readAutomationTemplate({ descriptor: attachments[index]!, workspaceId });
+    const buffer = Buffer.from(renderAutomationTemplate(file.content, context), 'utf8');
     if (buffer.byteLength > AUTOMATION_TEMPLATE_MAX_FILE_BYTES) {
       throw new Error(`${file.descriptor.originalFilename}: rendered file exceeds 10MB`);
     }
-    return { file, buffer };
-  });
-  const totalSize = rendered.reduce((sum, file) => sum + file.buffer.byteLength, 0);
+    rendered.push({
+      originalName: file.descriptor.originalFilename,
+      mimeType: file.descriptor.mimetype,
+      sourceAttachmentId: file.descriptor.attachmentId,
+      buffer,
+    });
+  }
+  // Sealed outputs have no size yet: they are checked against both limits once stored.
+  const totalSize = rendered.reduce((sum, file) => sum + (file.buffer?.byteLength ?? 0), 0);
   if (totalSize > AUTOMATION_TEMPLATE_MAX_TOTAL_BYTES) {
     throw new Error('Rendered attachments exceed the 25MB total limit');
   }
-
-  return rendered.map(({ file, buffer }) => ({
-    originalName: file.descriptor.originalFilename,
-    mimeType: file.descriptor.mimetype,
-    sourceAttachmentId: file.descriptor.attachmentId,
-    buffer,
-  }));
+  return rendered;
 }
 
 export async function createAutomationDeliveryFiles(params: {
@@ -302,10 +361,24 @@ export async function createAutomationDeliveryFiles(params: {
         scopeId: params.automationId,
         metadata: { sourceAttachmentId: file.sourceAttachmentId },
       };
-      const upload =
-        file.buffer.byteLength === 0
-          ? await storageService.uploadStream(Readable.from(file.buffer), uploadOptions)
-          : await storageService.uploadFile(file.buffer, uploadOptions);
+      let upload;
+      if (file.stored) {
+        const storage = getStorageService();
+        if (!(storage instanceof SafeStorageService)) {
+          throw new Error('A sealed rendered file needs encrypted storage to be stored');
+        }
+        upload = await storage.storeContainer(file.stored, uploadOptions);
+        if (upload.size > AUTOMATION_TEMPLATE_MAX_FILE_BYTES) {
+          await storageService.deleteFile(upload.path).catch(() => undefined);
+          throw new Error('Rendered file exceeds 10MB');
+        }
+      } else {
+        const buffer = file.buffer ?? Buffer.alloc(0);
+        upload =
+          buffer.byteLength === 0
+            ? await storageService.uploadStream(Readable.from(buffer), uploadOptions)
+            : await storageService.uploadFile(buffer, uploadOptions);
+      }
       return {
         originalName: file.originalName,
         fileName: file.originalName,

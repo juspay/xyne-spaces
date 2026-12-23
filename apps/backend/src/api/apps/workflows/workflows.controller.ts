@@ -14,6 +14,7 @@ import type { ConversationStreamEvent, Turn } from '@xyne/workflow-sdk/conversat
 import { appPermission } from '@/apps/access';
 import { type AccessCheck, type CheckInput, ContractError, controller, type InvalidRequest, type Reply, stream, type StreamAnswer } from '@/framework/api';
 import { requirePermission } from '@/middleware/requirePermission';
+import { clientEncryptedUploads } from '@/middleware/clientFileEncryption';
 import { workflowAttachmentUpload } from '@/middleware/upload';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
@@ -128,6 +129,7 @@ function workflowUpload(key: Key, find: (params: Record<string, string>) => Prom
     requirePermission('workflows:start'),
     triggerableWorkflowGuard(key, (req) => find(req.params)),
     resolveWorkflowUploadScope,
+    clientEncryptedUploads('workflow'),
     workflowAttachmentUpload.any(),
   ]);
 }

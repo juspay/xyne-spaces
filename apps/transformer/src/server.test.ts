@@ -50,10 +50,12 @@ test('only /health answers without the key; nothing else is served', () =>
 test('the key and a valid port are required', () => {
   assert.throws(() => loadConfig({}), /TRANSFORMER_S2S_KEY/);
   assert.throws(() => loadConfig({ TRANSFORMER_S2S_KEY: 'k', TRANSFORMER_PORT: 'x' }), /TRANSFORMER_PORT/);
-  assert.deepEqual(loadConfig({ TRANSFORMER_S2S_KEY: 'k' }), { port: 3014, s2sKey: 'k' });
+  assert.deepEqual(loadConfig({ TRANSFORMER_S2S_KEY: 'k' }), { port: 3014, s2sKey: 'k', fileJsonLimit: 64 * 1024 * 1024 });
   // The Brain's key may be missing, but not wrong.
   assert.equal(loadConfig({ TRANSFORMER_S2S_KEY: 'k', BRAIN_HASH_KEY: '0a'.repeat(32) }).brainHashKey, '0a'.repeat(32));
   assert.throws(() => loadConfig({ TRANSFORMER_S2S_KEY: 'k', BRAIN_HASH_KEY: 'short' }), /BRAIN_HASH_KEY/);
+  assert.equal(loadConfig({ TRANSFORMER_S2S_KEY: 'k', FILE_JSON_LIMIT_MB: '40' }).fileJsonLimit, 40 * 1024 * 1024);
+  assert.throws(() => loadConfig({ TRANSFORMER_S2S_KEY: 'k', FILE_JSON_LIMIT_MB: '5' }), /FILE_JSON_LIMIT_MB/);
 });
 
 test('extract-file with a brain profile answers the page structure plain and its text for sealing', async () => {
@@ -81,6 +83,36 @@ test('extract-file with a brain profile answers the page structure plain and its
     const bad = await send('brain-thing', 'x.md', 'secret words, no frontmatter');
     assert.equal(bad.status, 400);
     assert.ok(!(await bad.text()).includes('secret'));
+  } finally {
+    server.close();
+  }
+});
+
+test('transform-file takes its inputs as a frame before the file, and stringifies template values', async () => {
+  const server = createTransformerServer({ port: 0, s2sKey: 'k' });
+  await new Promise<void>((resolve) => server.listen(0, resolve));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const inputs = Buffer.from(
+      JSON.stringify({ maxBytes: 1024, expectedPaths: ['a', 'b', 'c'], values: { a: 'x'.repeat(20000), b: { n: 1 }, c: null } }),
+    );
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(inputs.length, 0);
+    const body = Buffer.concat([length, inputs, Buffer.from('{{a}}|{{b}}|{{c}}')]);
+    const res = await fetch(`${base}/transform-file`, {
+      method: 'POST',
+      headers: { 'x-s2s-key': 'k', 'x-transform': 'automationTemplateRender' },
+      body,
+    });
+    assert.equal(res.status, 200);
+    assert.equal(await res.text(), `${'x'.repeat(20000)}|{\n  "n": 1\n}|`);
+
+    const missing = await fetch(`${base}/transform-file`, {
+      method: 'POST',
+      headers: { 'x-s2s-key': 'k', 'x-transform': 'automationTemplateRender' },
+      body: Buffer.from([0, 0]),
+    });
+    assert.equal(missing.status, 400);
   } finally {
     server.close();
   }

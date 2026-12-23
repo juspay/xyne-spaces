@@ -1,5 +1,6 @@
 import { route } from '../../../../../core/api-route.js';
 import { z } from 'zod';
+// import { unreadableFile } from '../../../../../core/unreadable-file.js'; (the versions upload is commented out)
 
 // ── A collection file's version history (/collections/items/:itemId/versions) ──
 
@@ -20,14 +21,14 @@ const version = z.object({
 
 /** `/collections/items/:itemId/versions`: upload (multipart `file`), list, restore and download versions. Key order is the mount order. */
 export const versions = route('/:itemId/versions', {
-  /** Uploads a new version (multipart, one `file`; no text fields). Editors and owners only. */
-  upload: {
-    method: 'POST',
-    path: '',
-    params: itemId,
-    body: z.object({}),
-    response: versionNumber,
-  },
+  // /** Uploads a new version (multipart, one `file`; no text fields). Editors and owners only. */
+  // upload: {
+    // method: 'POST',
+    // path: '',
+    // params: itemId,
+    // body: z.object({ file: unreadableFile() }),
+    // response: versionNumber,
+  // },
   list: {
     method: 'GET',
     path: '',

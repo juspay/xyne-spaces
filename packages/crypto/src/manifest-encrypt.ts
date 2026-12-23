@@ -38,10 +38,14 @@ export async function encryptBodyWithRule(
   return { body, unknownKeys: [] };
 }
 
+/** Encrypts one file of a multipart field into its transit container (same name and type). */
+export type FileEncryptor = (file: File, fieldName: string) => Promise<File>;
+
 export async function encryptFormDataWithRule(
   _formData: FormData,
   _rule: ClientManifestRule,
   _encrypt: FieldEncryptor,
+  _encryptFile?: FileEncryptor,
 ): Promise<{ unknownKeys: string[] }> {
   return { unknownKeys: [] };
 }

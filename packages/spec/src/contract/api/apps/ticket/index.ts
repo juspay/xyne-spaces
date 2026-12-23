@@ -1,4 +1,5 @@
 import { route } from '../../../../core/api-route.js';
+import { unreadableFile } from '../../../../core/unreadable-file.js';
 import { z } from 'zod';
 import { unreadableString } from '../../../../core/unreadable-string.js';
 import { TicketPriority, TicketStatusV2 } from '../../../enums.js';
@@ -142,6 +143,8 @@ const appDeskInboundBody = z.object({
   timestamp: z.string().datetime({ offset: true, message: 'timestamp must be an ISO 8601 timestamp' }).optional(),
   assignedToEmail: z.string().email('Invalid email format').trim().optional(),
   assignedUserGroupAlias: z.string().trim().optional(),
+  files: unreadableFile(),
+  thumbnails: unreadableFile(),
 });
 
 /**

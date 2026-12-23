@@ -1,6 +1,7 @@
-import { logger } from "@/utils/logger";
-import { config } from "@/config/env";
-import type { ProcessingResult, ChunkMetadata } from "./types";
+import { Buffer } from 'node:buffer'
+import { logger } from "./runtime.js";
+import { config } from "./runtime.js";
+import type { ProcessingResult, ChunkMetadata } from "./types.js";
 
 /**
  * Response from Docling /health endpoint
@@ -167,7 +168,7 @@ export class DoclingService {
 
     // Create form data
     const formData = new FormData();
-    const blob = new Blob([buffer]);
+    const blob = new Blob([buffer as unknown as Uint8Array<ArrayBuffer>]);
     formData.append("file", blob, filename);
     formData.append("do_ocr", this.doOcr.toString());
 

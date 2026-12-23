@@ -51,7 +51,7 @@ import { vespaQueue } from '@/queues/vespaQueue';
 import { radarExecutionQueue } from '@/queues/radarExecutionQueue';
 import { proactiveEpisodeQueue } from '@/queues/proactiveEpisodeQueue';
 import { fileSchema, SubApp } from '@/vespa/src/types';
-import { isSupportedMimeType } from '@/services/fileProcessor';
+import { isSupportedMimeType } from '@xyne/transform/file-processor';
 import {
   extractAllUsersForNotificationFromDerived,
   getChannelParticipantsForMention,

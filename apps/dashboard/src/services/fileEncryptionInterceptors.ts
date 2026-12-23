@@ -5,16 +5,18 @@ import {
   decryptDownloadedFile,
   encryptFileForUpload,
   hasFileContainerMagic,
-  isClientEncryptedFileRoute,
+  clientEncryptsField,
+  findRequestRule,
+  getClientManifest,
   isValidFileChunkSize,
 } from '@xyne/shared';
 import { getEncryptionState, isEncryptionReady } from '../machines/encryptionMachine';
 
 /**
- * Files travel as transit containers on every route but @xyne/shared's PLAINTEXT_FILE_ROUTES
- * (the list the backend marks requests by): the files of a multipart upload are encrypted,
- * and a file download (blob or arraybuffer response) is asked for as a container. JSON and
- * other requests are left alone.
+ * Uploads: the files of a multipart upload are encrypted by the route's manifest rule, with the
+ * text fields (encryptionInterceptors.ts, with uploadFileContainer below). Downloads: a file
+ * download (blob or arraybuffer response) on a route whose manifest rule encrypts its `file` is
+ * asked for as a container (a route with no rule is plaintext). JSON and other requests are left alone.
  */
 function pathOf(config: InternalAxiosRequestConfig): string {
   return new URL(config.url ?? '', 'http://localhost').pathname;
@@ -27,59 +29,33 @@ export function fileEncryptionActive(): boolean {
   return keyring !== null && apiClientEncryptionEnabled && isValidFileChunkSize(fileChunkSize);
 }
 
-/** Whether `data` is a multipart body holding at least one file. */
-function hasFiles(data: FormData): boolean {
-  let found = false;
-  data.forEach(value => {
-    if (typeof value !== 'string') found = true;
-  });
-  return found;
-}
-
-/** The FormData with every file replaced by its transit container (same name and type). */
-async function encryptFormDataFiles(source: FormData): Promise<FormData> {
+/** `file` as its transit container (same name and type), for a field its rule encrypts. */
+export async function uploadFileContainer(file: File): Promise<File> {
+  // A request re-sent after a stale-manifest retry already carries containers.
+  if (hasFileContainerMagic(new Uint8Array(await file.slice(0, 4).arrayBuffer()))) return file;
   const { keyring, fileChunkSize } = getEncryptionState();
-  const entries: [string, FormDataEntryValue][] = [];
-  source.forEach((value, key) => entries.push([key, value]));
-  const out = new FormData();
-  for (const [key, value] of entries) {
-    if (typeof value === 'string') {
-      out.append(key, value);
-      continue;
-    }
-    // A request re-sent after a stale-manifest retry already carries containers.
-    if (hasFileContainerMagic(new Uint8Array(await value.slice(0, 4).arrayBuffer()))) {
-      out.append(key, value);
-      continue;
-    }
-    const container = await encryptFileForUpload(value, keyring!, fileChunkSize);
-    out.append(key, new File([container], value.name, { type: value.type }));
-  }
-  return out;
+  const container = await encryptFileForUpload(file, keyring!, fileChunkSize);
+  return new File([container], file.name, { type: file.type });
 }
 
-export async function fileEncryptionRequestInterceptor(
+/** Whether the manifest has a rule for `GET path` that does not list `file` as plaintext. */
+function downloadRuleEncryptsFile(path: string): boolean {
+  const manifest = getClientManifest();
+  const rule = manifest ? findRequestRule(manifest, 'GET', path) : undefined;
+  return rule !== undefined && clientEncryptsField(rule, 'file') === true;
+}
+
+export function fileEncryptionRequestInterceptor(
   config: InternalAxiosRequestConfig,
-): Promise<InternalAxiosRequestConfig> {
+): InternalAxiosRequestConfig {
   if (!fileEncryptionActive()) return config;
   const method = config.method?.toLowerCase();
   const path = pathOf(config);
 
   if (
-    (method === 'post' || method === 'put' || method === 'patch') &&
-    config.data instanceof FormData &&
-    hasFiles(config.data) &&
-    isClientEncryptedFileRoute(method, path)
-  ) {
-    config.data = await encryptFormDataFiles(config.data);
-    config.headers.set(FILE_ENCRYPTION_HEADER, FILE_ENCRYPTION_HEADER_VALUE);
-    return config;
-  }
-
-  if (
     method === 'get' &&
     (config.responseType === 'blob' || config.responseType === 'arraybuffer') &&
-    isClientEncryptedFileRoute('GET', path)
+    downloadRuleEncryptsFile(path)
   ) {
     config.headers.set(FILE_ENCRYPTION_HEADER, FILE_ENCRYPTION_HEADER_VALUE);
   }

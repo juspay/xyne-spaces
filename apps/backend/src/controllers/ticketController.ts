@@ -45,7 +45,7 @@ import { createFormEntityValues } from '@/database/repositories/formEntityValueR
 import { entityLinkOwnerSchema, type EntityLinkOwner } from '@xyne/shared';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { ticketSchema, fileSchema, SubApp } from '@/vespa/src/types';
-import { isSupportedMimeType } from '@/services/fileProcessor';
+import { isSupportedMimeType } from '@xyne/transform/file-processor';
 import { logger } from '@/utils/logger';
 import { resolveChannelDefaultBoard } from '@/utils/channelDefaultBoard';
 import { maybeCreateEntryApprovalRequest } from '@/services/stageTransition/stageEntryApproval';

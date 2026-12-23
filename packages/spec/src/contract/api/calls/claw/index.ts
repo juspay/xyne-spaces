@@ -1,4 +1,5 @@
 import { route } from '../../../../core/api-route.js';
+import { unreadableFile } from '../../../../core/unreadable-file.js';
 import { unreadableString } from '../../../../core/unreadable-string.js';
 import { z } from 'zod';
 import { CallType } from '../../../enums.js';
@@ -157,6 +158,7 @@ export const claw = route('/claw', {
       pageOrder: z.unknown().optional(),
       width: z.unknown().optional(),
       height: z.unknown().optional(),
+      file: unreadableFile(),
     }),
     response: z.object({
       success: z.literal(true),
