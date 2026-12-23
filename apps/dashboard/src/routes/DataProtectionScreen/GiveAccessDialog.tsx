@@ -1,5 +1,6 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
+import { X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '../../components/ui/Button/Button';
 import { Combobox } from '../../components/ui/Combobox/Combobox';
@@ -23,7 +24,15 @@ import {
   type DlpGrantPiiType,
   type DlpGrantScopeType,
 } from '../../services/dlpService';
-import { SCOPE_LABELS } from './DataProtectionScreen.utils';
+import { SearchUserV2 } from '../../components/ui/SearchUser/SearchUserV2';
+import { matchesUserQuery } from '../../utils/userDisplayName';
+import { SearchUserGroups } from '../../components/ui/SearchUserGroups/SearchUserGroups';
+import {
+  SCOPE_LABELS,
+  pickerInputAction,
+  pickerSelectionAfter,
+  scopeWarning,
+} from './DataProtectionScreen.utils';
 import type { DlpNames, NamedOption } from './useDlpNames';
 
 type SubjectType = 'USER' | 'GROUP';
@@ -31,6 +40,8 @@ type SubjectType = 'USER' | 'GROUP';
 type AdminScope = Exclude<DlpGrantScopeType, 'CONVERSATION'>;
 const ADMIN_SCOPES: AdminScope[] = ['WORKSPACE', 'PROJECT', 'BOARD', 'CHANNEL'];
 const MAX_OPTIONS = 50;
+/** Below the shared person picker's own switch to a virtualised list (more than 30 options). */
+const USER_OPTIONS_SHOWN = 25;
 
 interface PickerProps {
   label: string;
@@ -40,12 +51,10 @@ interface PickerProps {
   onSelect: (id: string) => void;
 }
 
-/** One searchable single choice. */
+/** One searchable single choice of a place (project, board or channel), with a clear button. */
 function Picker({ label, placeholder, options, selectedId, onSelect }: PickerProps): ReactElement {
   const [query, setQuery] = useState('');
   const selected = options.find(option => option.id === selectedId);
-  // The combobox reports an empty input right after a pick. That one is not the user clearing.
-  const justPicked = useRef(false);
   const items = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return options
@@ -55,28 +64,45 @@ function Picker({ label, placeholder, options, selectedId, onSelect }: PickerPro
   }, [options, query]);
 
   return (
-    <Combobox
-      label={label}
-      placeholder={placeholder}
-      queryString={selected?.name ?? query}
-      onInputValueChange={(value): void => {
-        if (justPicked.current) {
-          justPicked.current = false;
-          return;
-        }
-        setQuery(value);
-        if (selected && value !== selected.name) {
-          onSelect('');
-        }
-      }}
-      items={items}
-      value={selected ? { label: selected.name, value: selected.id } : null}
-      onValueChange={(value): void => {
-        justPicked.current = true;
-        onSelect(value ?? '');
-        setQuery('');
-      }}
-    />
+    <div className='flex items-end gap-2'>
+      <div className='min-w-0 flex-1'>
+        <Combobox
+          label={label}
+          placeholder={placeholder}
+          queryString={selected?.name ?? query}
+          onInputValueChange={(value): void => {
+            const action = pickerInputAction(value, selected?.name);
+            if (action === 'ignore') {
+              return;
+            }
+            setQuery(value);
+            if (action === 'replace') {
+              onSelect('');
+            }
+          }}
+          items={items}
+          value={selected ? { label: selected.name, value: selected.id } : null}
+          onValueChange={(value): void => {
+            onSelect(pickerSelectionAfter(selectedId, value));
+            setQuery('');
+          }}
+        />
+      </div>
+      {selected && (
+        <Button
+          variant='ghost'
+          size='sm'
+          aria-label={`Clear ${label.toLowerCase()}`}
+          data-testid='dlp-picker-clear'
+          onClick={(): void => {
+            onSelect('');
+            setQuery('');
+          }}
+        >
+          <X className='size-4' aria-hidden />
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -101,6 +127,7 @@ const SAVE_ERRORS: Record<string, string> = {
   ALREADY_DECIDED: 'Someone already decided this request',
   OWN_REQUEST: 'You cannot approve your own request',
   SUBJECT_NOT_ELIGIBLE: 'This person can no longer be given access',
+  SCOPE_DOES_NOT_COVER: 'This scope would not let them see the value they asked for',
 };
 
 /** Gives a person or a user group the right to see hidden values in one place. */
@@ -126,14 +153,30 @@ export function GiveAccessDialog({
     request && isPiiType(request.piiType) ? request.piiType : 'ALL',
   );
   const [saving, setSaving] = useState(false);
+  const [userQuery, setUserQuery] = useState('');
+  // The people offered: those matching the typed text, at most USER_OPTIONS_SHOWN. The shared
+  // picker switches to a virtualised list above 30 options, and that list comes up empty inside
+  // this dialog, so it is always given a short list and the user types to narrow it.
+  const matchingUsers = useMemo(
+    () =>
+      userQuery.trim()
+        ? activeUsers.filter(user => matchesUserQuery(user, userQuery))
+        : activeUsers,
+    [activeUsers, userQuery],
+  );
+  const selectedUser = useMemo(
+    () => activeUsers.filter(user => user.id === subjectId),
+    [activeUsers, subjectId],
+  );
+  const userOptions = useMemo(
+    () => matchingUsers.filter(user => user.id !== subjectId).slice(0, USER_OPTIONS_SHOWN),
+    [matchingUsers, subjectId],
+  );
+  const [userPickerOpen, setUserPickerOpen] = useState(false);
   // "This thread only" is offered only when the request came from a thread.
   const scopes: DlpGrantScopeType[] =
     request?.contextType === 'CONVERSATION' ? ['CONVERSATION', ...ADMIN_SCOPES] : ADMIN_SCOPES;
 
-  const userOptions = useMemo<NamedOption[]>(
-    () => activeUsers.flatMap(u => (u.name ? [{ id: u.id, name: u.name }] : [])),
-    [activeUsers],
-  );
   const scopeOptions: Record<Exclude<AdminScope, 'WORKSPACE'>, NamedOption[]> = {
     PROJECT: names.projects,
     BOARD: names.boards,
@@ -146,6 +189,17 @@ export function GiveAccessDialog({
         ? (request?.contextId ?? '')
         : scopeId;
   const canSave = subjectId !== '' && targetId !== '';
+  // Approving with a scope wider than one thread gives more than was asked for: say what.
+  const coverage =
+    request && targetId !== ''
+      ? scopeWarning(
+          scopeType,
+          scopeType === 'WORKSPACE' || scopeType === 'CONVERSATION'
+            ? undefined
+            : scopeOptions[scopeType].find(option => option.id === scopeId)?.name,
+          piiType,
+        )
+      : null;
 
   const save = async (): Promise<void> => {
     setSaving(true);
@@ -234,22 +288,28 @@ export function GiveAccessDialog({
           </div>
         )}
         {request ? null : subjectType === 'USER' ? (
-          <Picker
-            key='user'
-            label='Person'
-            placeholder='Search people'
-            options={userOptions}
-            selectedId={subjectId}
-            onSelect={setSubjectId}
-          />
+          <div className='flex flex-col gap-1.5'>
+            <span className='text-sm font-medium text-foreground'>Person</span>
+            <div className='rounded border border-input'>
+              <SearchUserV2
+                options={userOptions}
+                selectedUsers={selectedUser}
+                searchQuery={userQuery}
+                onSearchChange={setUserQuery}
+                // Single choice: the picker appends, so keep only the latest pick. Removing the
+                // pill empties the list, which clears the choice.
+                onSelect={(picked): void => setSubjectId(picked[picked.length - 1]?.id ?? '')}
+                isOpen={userPickerOpen}
+                setIsOpen={setUserPickerOpen}
+              />
+            </div>
+          </div>
         ) : (
-          <Picker
-            key='group'
+          <SearchUserGroups
             label='User group'
             placeholder='Search user groups'
-            options={names.groups}
-            selectedId={subjectId}
-            onSelect={setSubjectId}
+            selectedGroups={names.groups.filter(group => group.id === subjectId)}
+            onGroupsChange={(picked): void => setSubjectId(picked[picked.length - 1]?.id ?? '')}
           />
         )}
 
@@ -283,6 +343,15 @@ export function GiveAccessDialog({
             selectedId={scopeId}
             onSelect={setScopeId}
           />
+        )}
+
+        {coverage && (
+          <p
+            role='note'
+            className='rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-foreground'
+          >
+            {coverage}
+          </p>
         )}
 
         <div className='flex flex-col gap-1.5'>
