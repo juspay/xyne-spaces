@@ -50,25 +50,14 @@ type KeyedCall = Pick<DbCall, 'id' | 'externalId' | 'metadata' | 'status' | 'wor
 
 /**
  * Whom a service-issued call key is encrypted to: a signed-in user's session key, or the key
- * pinned in the encryption service for the transcription agent, the voice agent (Xyne
- * Colleague) or the Meet bot (Xyne Automatic). An agent or the bot names the version it holds; the service only accepts versions ops pinned,
- * so agents can roll keys one pod at a time. Guests have neither, so they are refused one for now.
+ * pinned in the encryption service for the Meet bot (Xyne Automatic), which names the version it
+ * holds; the service only accepts versions ops pinned, so the bot can roll keys one pod at a time. Guests have neither, so they are refused one for now.
  */
 type KeyRecipient =
   | { authToken: string | undefined }
-  | { agentKeyVersion: number | undefined }
-  | { voiceAgentKeyVersion: number | undefined }
   | { meetBotKeyVersion: number | undefined };
 
 const transitCallerOf = (recipient: KeyRecipient): TransitCaller => {
-  if ('agentKeyVersion' in recipient) {
-    if (recipient.agentKeyVersion === undefined) throw new Error('The agent has no transit key for a service-issued call key');
-    return { proxyClient: { role: 'transcription', version: recipient.agentKeyVersion } };
-  }
-  if ('voiceAgentKeyVersion' in recipient) {
-    if (recipient.voiceAgentKeyVersion === undefined) throw new Error('The voice agent has no transit key for a service-issued call key');
-    return { proxyClient: { role: 'voice-agent', version: recipient.voiceAgentKeyVersion } };
-  }
   if ('meetBotKeyVersion' in recipient) {
     if (recipient.meetBotKeyVersion === undefined) throw new Error('The Meet bot has no transit key for a service-issued call key');
     return { proxyClient: { role: 'meet-bot', version: recipient.meetBotKeyVersion } };
@@ -229,35 +218,8 @@ class CallEncryptionService {
   }
 
   /**
-   * Same, for the transcription agent: a service-issued key comes back encrypted to the agent's
-   * pinned key, a derived one in clear (the controller seals it to the job's one-time key).
-   */
-  async credentialsForAgent(
-    call: KeyedCall,
-    pinKeyVersion: (callId: string, keyVersion: number) => Promise<number | null>,
-    agentKeyVersion: number | undefined,
-  ): Promise<CallEncryptionCredentials | undefined> {
-    const keyVersion = await this.keyVersionForJoin(call, pinKeyVersion);
-    return keyVersion === undefined ? undefined : this.credentials(call, keyVersion, { agentKeyVersion });
-  }
-
-  /**
-   * Same, for the voice agent (Xyne Colleague): a service-issued key comes back encrypted to its
-   * own pinned key (role `voice-agent`, never the transcription agent's), a derived one in clear
-   * for the caller to seal to the agent's one-time key.
-   */
-  async credentialsForVoiceAgent(
-    call: KeyedCall,
-    pinKeyVersion: (callId: string, keyVersion: number) => Promise<number | null>,
-    voiceAgentKeyVersion: number | undefined,
-  ): Promise<CallEncryptionCredentials | undefined> {
-    const keyVersion = await this.keyVersionForJoin(call, pinKeyVersion);
-    return keyVersion === undefined ? undefined : this.credentials(call, keyVersion, { voiceAgentKeyVersion });
-  }
-
-  /**
    * Same, for the Meet bot: a service-issued key comes back encrypted to the bot's own pinned
-   * key (role `meet-bot`, never an agent's), a derived one in clear for the caller to seal to the
+   * key (role `meet-bot`), a derived one in clear for the caller to seal to the
    * bot's one-time key.
    */
   async credentialsForMeetBot(
@@ -394,7 +356,7 @@ class CallEncryptionService {
       return { encryptedKey: body.encryptedKey };
     } catch (error) {
       // An encrypted call with no usable key would leave every client in silence; fail loudly.
-      logger.error(`[${roomName}] e2ee_key_unavailable | key_version=${keyVersion}, recipient=${'agentKeyVersion' in recipient ? 'agent' : 'voiceAgentKeyVersion' in recipient ? 'voice-agent' : 'meetBotKeyVersion' in recipient ? 'meet-bot' : recipient.authToken ? 'user' : 'none'}`, error);
+      logger.error(`[${roomName}] e2ee_key_unavailable | key_version=${keyVersion}, recipient=${'meetBotKeyVersion' in recipient ? 'meet-bot' : recipient.authToken ? 'user' : 'none'}`, error);
       throw error;
     }
   }
