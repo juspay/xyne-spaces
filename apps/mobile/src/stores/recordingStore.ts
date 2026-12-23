@@ -285,7 +285,7 @@ export function sendRecordingAction(action: RecordingStoreAction): void {
           startingRoom = room;
           if (encryption && session.encryption) {
             attachRoomEncryption(room, encryption);
-            await applyRoomEncryption(room, session.encryption);
+            await applyRoomEncryption(room, session.encryption, session.externalId);
           }
           await room.connect(session.serverUrl, session.token, { autoSubscribe: true });
           await room.localParticipant.setMicrophoneEnabled(true);
