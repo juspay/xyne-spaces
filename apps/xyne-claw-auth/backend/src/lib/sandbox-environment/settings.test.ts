@@ -86,6 +86,25 @@ describe("a request's settings", () => {
     ]);
   });
 
+  it("works out a package's folder under /workspace, as the sandbox's cd does: a way round through /workspace still names the repository, a path out of it names none", () => {
+    // the main repository is public on GitHub; the one in lib is on a Bitbucket server, so off the disk
+    const withLib = (packages: string[]) =>
+      testSettings({
+        repos: [
+          { url: "https://github.com/acme-org/shared-lib.git", branch: "main", folder: "shared", access: "r" },
+          { url: "ssh://git@ssh.git.example.net/acme/web.git", branch: "main", folder: "lib", access: "rw" },
+        ],
+        steps: [{ type: "install", packages }],
+      });
+    // cd /workspace/shared/../../workspace/lib is /workspace/lib
+    expect(offDiskProblems(withLib(["../../workspace/lib"]), TEST_VISIBILITY)).toEqual([
+      "steps.0: installs packages in lib, which is not on the disk (it is on git.example.net, not on GitHub). Packages are installed only for a repository on the disk; remove this step",
+    ]);
+    // out of /workspace: no repository is there
+    for (const outside of ["../../etc", "../..", "../../../lib"]) expect(offDiskProblems(withLib([outside]), TEST_VISIBILITY), outside).toEqual([]);
+    expect(offDiskProblems(withLib(["../../workspace/shared/app"]), TEST_VISIBILITY)).toEqual([]);
+  });
+
   it("tells a refusal that only GitHub's missing answer makes from one that stays whatever GitHub says", () => {
     const steps = [{ type: "install" as const, packages: ["../shared"] }];
     // the shared library is on GitHub, which said nothing

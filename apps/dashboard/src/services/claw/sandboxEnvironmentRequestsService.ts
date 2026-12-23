@@ -27,8 +27,9 @@
 // one): its own passkey each time (sandbox-org-tokens-list on the Claw org), in
 // its own header, asked from the click that needs the list: checking the
 // repositories of a form, sending a request or change with a git org, a new
-// token for an org, the token screen, a request's git orgs, and each of an
-// approval's two steps. A prompt that is closed sends nothing.
+// token for an org, the token screen, a request's git orgs, and an approval
+// (its second step; the first reads no list). A prompt that is closed sends
+// nothing.
 import axios from 'axios';
 import {
   clawAdminPasskeyHeaders,
@@ -285,6 +286,8 @@ export type SandboxEnvironmentPreview =
       fingerprint: string;
       files: SandboxEnvironmentFile[];
       offDisk: SandboxOffDiskRepo[];
+      /** Said when every repository is off the disk, so the builder puts none on it. Only to read: never a refusal. */
+      emptyDisk: string | null;
     }
   | { ok: false; problems: string[] };
 
@@ -400,6 +403,8 @@ export interface SandboxOrgChoices {
   refused: Array<{ url: string; problem: string }>;
   /** The addresses a new environment's builder leaves off the disk, and what that means. Only to read: never a refusal. */
   offDisk: Array<{ url: string; warning: string }>;
+  /** Said when none of these addresses would be on a new environment's disk, so it holds no repository. Only to read: never a refusal. */
+  emptyDisk: string | null;
 }
 
 /**
@@ -451,6 +456,21 @@ function orgsNamed(urls: readonly string[]): string[] {
 /** Whether some of these addresses name a git org: then a form checks them (with the passkey) before it sends them. */
 export const namesGitOrg = (urls: readonly string[]): boolean => orgsNamed(urls).length > 0;
 
+/**
+ * Why addresses that name no git org can't be used (a git host the gateway does not serve), as they are typed: claw-auth
+ * reads no list of git tokens for them, so no passkey is asked. Only those addresses are sent; none is asked about when
+ * there are none. The others are said by "Check repositories".
+ */
+export async function typedAddressRefusals(
+  userId: string,
+  urls: readonly string[],
+  forEdit = false,
+): Promise<SandboxOrgChoices['refused']> {
+  const repos = typedRepoUrls(urls).filter(url => !namesGitOrg([url]));
+  if (repos.length === 0) return [];
+  return (await getSandboxOrgs(userId, repos, forEdit)).refused;
+}
+
 /** The git orgs of the addresses a form checked, and the addresses as they were checked. */
 export interface CheckedSandboxOrgs extends SandboxOrgChoices {
   repos: string[];
@@ -490,7 +510,14 @@ async function sendingWith(
   // an id of its own for this request, and the Claw org; no list is read for it
   const { requestId, clawOrg } = await getSandboxOrgs(userId, []);
   return {
-    choices: { requestId, clawOrg, orgs: named ? (checked?.orgs ?? []) : [], refused: [], offDisk: [] },
+    choices: {
+      requestId,
+      clawOrg,
+      orgs: named ? (checked?.orgs ?? []) : [],
+      refused: [],
+      offDisk: [],
+      emptyDisk: null,
+    },
     headers: async () => (named ? orgTokensPasskey(userId, clawOrg) : {}),
   };
 }
@@ -1077,9 +1104,10 @@ export function replacedTokenHash(shown: SandboxEnvironmentRequestDetail): strin
  * A request that only replaces a git org's token has nothing to prepare: its passkey is for sandbox-org-token-replace
  * on `<id>:<org>:<hash of the token's box>`, and the data plane takes no other box.
  *
- * Each of the two steps of a request with a git org reads the org's list of git tokens in claw-auth, so each asks for the
- * admin's passkey for one read of it first: the list for the first step, then the list and the approval for the second.
- * One whose git orgs were not shown with the list (`orgTokensUnread`) is not approved: they are read first.
+ * The second step of a request with a git org reads the org's list of git tokens in claw-auth, and checks every org's
+ * token again there, so it asks for the admin's passkey for one read of it first: the list, then the approval. The first
+ * step reads no list and asks for no passkey. One whose git orgs were not shown with the list (`orgTokensUnread`) is not
+ * approved: they are read first.
  */
 export async function approveSandboxEnvironmentRequest(
   userId: string,
@@ -1107,12 +1135,10 @@ export async function approveSandboxEnvironmentRequest(
   const listed = approvalReadsOrgTokens(shown);
   if (orgTokensToRead(shown)) throw new Error(READ_ORG_TOKENS_FIRST_TEXT);
   const clawOrg = listed ? (await getSandboxOrgs(userId, [])).clawOrg : '';
-  const listHeaders = async (): Promise<Record<string, string>> =>
-    listed ? orgTokensPasskey(userId, clawOrg) : {};
+  // the first step reads no list of git tokens: no passkey for it
   const prepared = await clawApiRequest<PreparedApproval>(`${path}/approval`, {
     userId,
     method: 'POST',
-    headers: await listHeaders(),
     body: '{}',
   });
   if (!isObject(prepared)) throw new Error(SANDBOX_REQUEST_CHANGED_TEXT);
@@ -1124,7 +1150,8 @@ export async function approveSandboxEnvironmentRequest(
   )
     return prepared.approved;
   const passkey = await shownApprovalPasskey(prepared, shown);
-  const headers = { ...(await listHeaders()), ...(await clawAdminPasskeyHeaders(...passkey)) };
+  const list = listed ? await orgTokensPasskey(userId, clawOrg) : {};
+  const headers = { ...list, ...(await clawAdminPasskeyHeaders(...passkey)) };
   return clawApiRequest<SandboxEnvironmentRequest>(`${path}/approve`, {
     userId,
     method: 'POST',

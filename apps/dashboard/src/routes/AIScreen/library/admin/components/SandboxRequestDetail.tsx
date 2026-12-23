@@ -440,6 +440,11 @@ function Settings({ detail }: { detail: SandboxEnvironmentRequestDetail }): Reac
           </span>
         ))}
       </Entry>
+      {detail.preview?.ok && detail.preview.emptyDisk && (
+        <Notice title='The disk holds no repository'>
+          <span className='text-xs text-muted-foreground'>{detail.preview.emptyDisk}</span>
+        </Notice>
+      )}
       {detail.preview?.ok && <OffDisk repos={detail.preview.offDisk} />}
       <GitOrgs
         orgs={orgs}

@@ -318,4 +318,11 @@ describe("a change's new install steps and the environment's disk", () => {
       { problem: refusal(2, "lib", "it is on git.example.net, not on GitHub"), waitsFor: [] },
     ]);
   });
+
+  it("says nothing of the disk of a profile this system did not make, and asks GitHub nothing for it: it knows nothing of that disk", () => {
+    const found = editableProfile(profilesOf([{ key: "team-web", config: base, over: { generated: false, approvedConfig: null } }]), "team-web");
+    if (!found.ok) throw new Error(found.problem);
+    const config = withSteps([{ type: "install", packages: ["."] }, { type: "install", packages: ["../lib"] }]);
+    expect([editVisibilityAsks(found.profile, config), editOffDiskProblems(found.profile, config, new Map())]).toEqual([null, []]);
+  });
 });

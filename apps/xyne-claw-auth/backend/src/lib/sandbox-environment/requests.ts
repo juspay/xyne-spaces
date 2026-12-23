@@ -402,8 +402,8 @@ export interface RequestView {
   files: ApprovedFileSummary[] | null;
 }
 
-/** `offDisk`: the repositories the files leave off the disk, for the approver to read. */
-export type Preview = { ok: true; fingerprint: string; files: GeneratedFile[]; offDisk: OffDiskRepo[] } | { ok: false; problems: string[] };
+/** `offDisk`: the repositories the files leave off the disk, for the approver to read. `emptyDisk`: EMPTY_DISK_WARNING when that is all of them. */
+export type Preview = { ok: true; fingerprint: string; files: GeneratedFile[]; offDisk: OffDiskRepo[]; emptyDisk: string | null } | { ok: false; problems: string[] };
 
 /** An approved request's files: name, size and checksum. */
 const savedFiles = (row: RequestRow): ApprovedFileSummary[] | null => (row.status === "approved" && Array.isArray(row.files) ? (row.files as unknown as ApprovedFileSummary[]) : null);
@@ -609,7 +609,9 @@ export function previewOf(platform: SandboxEnvironmentPlatform, row: RequestRow,
   }
   try {
     const set = generate(platform, row, parsed.settings, visibility);
-    return { ok: true, fingerprint: set.fingerprint, files: set.files, offDisk: set.offDisk };
+    // files are made only once GitHub has said of every github.com repository, so each one off the disk stays off it
+    const emptyDisk = set.offDisk.length === resolveRepos(parsed.settings).length ? EMPTY_DISK_WARNING : null;
+    return { ok: true, fingerprint: set.fingerprint, files: set.files, offDisk: set.offDisk, emptyDisk };
   } catch (err) {
     if (err instanceof GenerationRefused) return { ok: false, problems: err.problems };
     if (err instanceof GitScopeError) return { ok: false, problems: [err.message] };
@@ -873,11 +875,21 @@ export interface OrgChoices {
   refused: Array<{ url: string; problem: string }>;
   /** The addresses a new environment's builder would leave off the disk, and what that means: to read, never a refusal. */
   offDisk: Array<{ url: string; warning: string }>;
+  /** Said when no repository would be on a new environment's disk (EMPTY_DISK_WARNING): to read, never a refusal. */
+  emptyDisk: string | null;
 }
 
 /** What the form says under a repository the builder leaves off the disk. */
 export const offDiskWarning = (repo: { reason: OffDiskReason; host: string }): string =>
   `not put on the disk (${offDiskWhy(repo)}). Each sandbox clones it when it starts, through the git gateway; no packages are installed for it in advance. ${MIXED_LIST_NOTE}`;
+
+/**
+ * What the form and the approval screen say when GitHub says no repository of a new environment is public, or none is
+ * on GitHub: the builder puts nothing on the disk, and the disk is still made. Only to read: the request may be sent,
+ * and its files are made as for any other list (generate.ts).
+ */
+export const EMPTY_DISK_WARNING =
+  "No repository on this list is public on GitHub, so the builder puts no code on the disk. The environment still gets a disk of the size chosen, its snapshot, and a disk of that size for each sandbox, none with a repository on it; each sandbox clones every repository when it starts, through the git gateway.";
 
 /**
  * Which git orgs these repositories belong to, and whether this Claw org has a token for each: what the form asks a token
@@ -904,8 +916,11 @@ export async function orgChoices(store: RequestStore, platform: SandboxEnvironme
   const orgs = orgsOf({ repos: readable.map(({ url }) => ({ url, branch: "main" })) });
   const withToken = platform.cluster && orgs.length > 0 ? await orgsWithToken(store, platform.cluster) : null;
   const visibility = forEdit || readable.length === 0 ? new Map() : await store.repoVisibility(readable.map((repo) => repo.scopeRepo));
-  const offDisk = forEdit ? [] : diskPlan(readable, visibility).offDisk.map((repo) => ({ url: repo.url, warning: offDiskWarning(repo) }));
-  return { requestId: randomUUID(), clawOrg: store.clawOrg, orgs: orgStates(orgs, [], withToken), refused, offDisk };
+  const plan = diskPlan(readable, visibility);
+  const offDisk = forEdit ? [] : plan.offDisk.map((repo) => ({ url: repo.url, warning: offDiskWarning(repo) }));
+  // while GitHub has not said of a repository, it may yet go on the disk
+  const emptyDisk = !forEdit && readable.length > 0 && plan.onDisk.length === 0 && plan.offDisk.every((repo) => repo.reason !== "unknown") ? EMPTY_DISK_WARNING : null;
+  return { requestId: randomUUID(), clawOrg: store.clawOrg, orgs: orgStates(orgs, [], withToken), refused, offDisk, emptyDisk };
 }
 
 export async function listRequests(store: RequestStore, viewerId: string, status?: string): Promise<RequestView[]> {
@@ -1094,12 +1109,15 @@ function refuseSelfApproval(row: RequestRow, userId: string): void {
 
 /**
  * What approving `row` sends the data plane, made from the saved row and checked again: the settings, the name, the
- * files, the profile, the template rule. A request that no longer passes is refused.
+ * files, the profile, the template rule, and each git org's token. A request that no longer passes is refused.
+ * `readsOrgTokens`: false for the approval's first step, which reads no list of git tokens (so it needs no passkey for
+ * one): the approval itself reads it and checks every org again before anything is written.
  */
 async function approvalFor(
   store: RequestStore,
   platform: SandboxEnvironmentPlatform,
   row: RequestRow,
+  readsOrgTokens = true,
 ): Promise<{ approval: Approval; filesFingerprint: string; files: ApprovedFileSummary[] }> {
   const { settings: saved, orgTokens } = savedRequest(row.fields);
   const settings = settingsOrRefuse(saved, platform, store.clawOrg);
@@ -1113,8 +1131,10 @@ async function approvalFor(
   if (taken) throw conflict(taken);
   // every org has a token, or this request brings its first one; the vault refuses one that came too late as well
   const orgs = orgsOf(settings);
-  const orgProblems = orgTokenProblems(orgStates(orgs, Object.keys(orgTokens), orgs.length > 0 ? await orgsWithToken(store, platform.cluster) : new Set<string>()));
-  if (orgProblems.length > 0) throw conflict(orgProblems.join("\n"));
+  if (readsOrgTokens) {
+    const orgProblems = orgTokenProblems(orgStates(orgs, Object.keys(orgTokens), orgs.length > 0 ? await orgsWithToken(store, platform.cluster) : new Set<string>()));
+    if (orgProblems.length > 0) throw conflict(orgProblems.join("\n"));
+  }
 
   const profile = parseRepoSetupConfig(profileFromSettings(settings));
   if (!profile.ok) throw badRequest(`The profile of this request is not valid — ${profile.error}`);
@@ -1243,13 +1263,14 @@ async function finishEdit(store: RequestStore, row: RequestRow, edit: SandboxPro
 /**
  * The change an approval would make, checked again against the profile as it is now: its workspace one of the org's, as
  * for a new environment, and the person who asked still a member of it; or that the vault already has it.
+ * `readsOrgTokens`: false for the approval's first step, which reads no list of git tokens; the approval does.
  */
-async function editFor(store: RequestStore, platform: SandboxEnvironmentPlatform, row: RequestRow): Promise<{ edit: SandboxProfileEdit; before: Record<string, unknown> | null; done: EditState["done"] }> {
+async function editFor(store: RequestStore, platform: SandboxEnvironmentPlatform, row: RequestRow, readsOrgTokens = true): Promise<{ edit: SandboxProfileEdit; before: Record<string, unknown> | null; done: EditState["done"] }> {
   const { state, profile } = await editStateOfRow(store, platform, row);
   const { edit, before, done, workspaceId } = state;
   // the vault has it already: nothing to check against the org's list of git tokens
   if (edit && done) return { edit, before: null, done };
-  const { problems } = await editOfRow(store, platform, row, state);
+  const { problems } = await editOfRow(store, platform, row, state, !readsOrgTokens);
   // a profile with no workspace has a problem already
   if (problems.length > 0 || !edit || !workspaceId) throw conflict(problems.join("\n"));
   await ownWorkspaceOrRefuse(store, workspaceId);
@@ -1261,7 +1282,9 @@ async function editFor(store: RequestStore, platform: SandboxEnvironmentPlatform
 
 /**
  * The first step of an approval: what it would send the data plane, for another admin than the one who asked. Nothing
- * is written, unless the vault already has what the request asked for: then this takes it off the queue.
+ * is written, unless the vault already has what the request asked for: then this takes it off the queue. It reads no
+ * list of git tokens, so it needs no passkey for one: the approval reads the list, and checks every org again, before
+ * anything is written.
  */
 export async function prepareApproval(store: RequestStore, platform: SandboxEnvironmentPlatform, userId: string, id: string): Promise<PreparedApproval> {
   const row = await store.find(id);
@@ -1270,12 +1293,12 @@ export async function prepareApproval(store: RequestStore, platform: SandboxEnvi
   if (row.status !== "pending") throw badRequest(`Request is ${row.status}, not pending`);
   if (replacedOrg(row)) throw badRequest("This request replaces a git org's token: there is nothing to prepare, it is approved with a passkey");
   if (isEditRequest(row)) {
-    const { edit, done } = await editFor(store, platform, row);
+    const { edit, done } = await editFor(store, platform, row, false);
     return done ? { approved: await finishEdit(store, row, edit, done.approvedByUserId ?? userId, userId) } : { edit };
   }
   const approved = await finishApproved(store, row, userId);
   if (approved) return { approved };
-  const { approval } = await approvalFor(store, platform, row);
+  const { approval } = await approvalFor(store, platform, row, false);
   return { approval };
 }
 

@@ -156,6 +156,13 @@ describe("sandbox environment request routes", () => {
     expect([calls.prepare[0]![0], calls.approve[0]![0], calls.approve[0]![2], calls.orgs[0]![0], calls.tokens[0]![0], calls.detail[0]![0]]).toEqual([LISTED, LISTED, who, LISTED, LISTED, LISTED]);
   });
 
+  it("keeps no copy of what was read with the passkey for the list: the token list and a request's detail are never cached", async () => {
+    for (const path of ["/org-tokens", "/req-1"]) {
+      const res = await fetch(`${base}${path}`, { headers: { ...ORG, "x-user-id": "admin", ...LIST_PROOF } });
+      expect([res.status, res.headers.get("cache-control")], path).toEqual([200, "no-store"]);
+    }
+  });
+
   it("does not approve without a passkey", async () => {
     expect((await post("/req-1/approve", {}, "admin")).status).toBe(403);
     expect(calls.approve).toEqual([]);

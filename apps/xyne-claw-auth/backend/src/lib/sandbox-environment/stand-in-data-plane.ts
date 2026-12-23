@@ -180,10 +180,12 @@ export function standInDataPlane() {
    * target; then the org's list of admins.
    */
   function passkeyRefusal(body: Record<string, unknown>, action: string, target: string): Reply | null {
-    const challenge = (body["passkey"] as Partial<AdminPasskeyProof> | undefined)?.challenge;
-    const issued = typeof challenge === "string" ? challenges.get(challenge) : undefined;
+    const challenge = (body["passkey"] as Partial<AdminPasskeyProof> | null | undefined)?.challenge;
+    // as take_challenge's str_field: a challenge that is not a string (or is empty, or longer than 64) is a bad request
+    if (typeof challenge !== "string" || challenge.length === 0 || challenge.length > 64) return refuse(400, "challenge must be a string");
+    const issued = challenges.get(challenge);
     if (!issued) return refuse(403, "challenge-unknown");
-    challenges.delete(challenge!);
+    challenges.delete(challenge);
     const { org, user: admin } = actorOf(body);
     if (issued.admin !== admin || issued.org !== org) return refuse(403, "challenge-not-yours");
     if (issued.action !== action || issued.target !== target) return refuse(403, "challenge-wrong-action");

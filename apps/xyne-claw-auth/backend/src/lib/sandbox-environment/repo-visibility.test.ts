@@ -53,6 +53,28 @@ describe("whether GitHub shows a repository to somebody who is not signed in", (
     }
   });
 
+  it("lets go of the body of every answer it does not read, so no connection is held for it", async () => {
+    const cancelled: string[] = [];
+    /** An answer whose body says when it is let go of. */
+    const answer = (name: string, status: number, headers: Record<string, string> = {}) => () =>
+      new Response(
+        new ReadableStream({
+          start: (controller) => controller.enqueue(new TextEncoder().encode('{"message":"TEST-ONLY"}')),
+          cancel: () => void cancelled.push(name),
+        }),
+        { status, headers },
+      );
+    const { fetchOf } = standInGitHub({
+      "/repos/acme/closed": answer("closed", 404),
+      "/repos/acme/renamed": answer("renamed", 301, { location: "https://api.github.com/repositories/1" }),
+      "/repos/acme/limited": answer("limited", 403),
+      "/repos/acme/busy": answer("busy", 429),
+    });
+    const seen = await githubVisibility(["closed", "renamed", "limited", "busy"].map((name) => `github.com/acme/${name}`), fetchOf);
+    expect(Object.fromEntries(seen)).toEqual({ "github.com/acme/closed": "private", "github.com/acme/renamed": "private", "github.com/acme/limited": "unknown", "github.com/acme/busy": "unknown" });
+    expect(cancelled.sort()).toEqual(["busy", "closed", "limited", "renamed"]);
+  });
+
   it("asks nothing when no repository is on github.com", async () => {
     const { fetchOf, asked } = standInGitHub({});
     expect(await githubVisibility(["git.example.net/acme/web"], fetchOf)).toEqual(new Map());

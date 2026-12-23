@@ -74,8 +74,14 @@ const profile = (over: Partial<SandboxProfileToEdit> = {}): SandboxProfileToEdit
   ...over,
 });
 
-const omitFolder = ({ folder: _folder, ...rest }: { url: string; branch: string; folder: string }) =>
-  rest;
+const omitFolder = ({
+  folder: _folder,
+  ...rest
+}: {
+  url: string;
+  branch: string;
+  folder: string;
+}) => rest;
 
 const form = (over: Partial<SandboxProfileForm> = {}): SandboxProfileForm => ({
   name: STORED.name,
@@ -186,7 +192,10 @@ describe('what the form sends of a changed profile', () => {
     expect(form().repoAccess).toEqual({ [web]: { access: 'rw', push: [] } });
     // read and write to read only: no list goes with it, whatever was typed
     expect(
-      sandboxProfileChanges(profile(), form({ repoAccess: { [web]: { access: 'r', push: ['dev'] } } })),
+      sandboxProfileChanges(
+        profile(),
+        form({ repoAccess: { [web]: { access: 'r', push: ['dev'] } } }),
+      ),
     ).toEqual({ repoAccess: [{ repo: web, access: 'r' }] });
     expect(
       sandboxProfileChanges(
@@ -200,9 +209,16 @@ describe('what the form sends of a changed profile', () => {
       sandboxProfileChanges(fetchOnly, form({ repoAccess: { [web]: { access: 'rw', push: [] } } })),
     ).toEqual({ repoAccess: [{ repo: web, access: 'rw' }] });
     // as it is: nothing
-    expect(sandboxProfileChanges(fetchOnly, form({ repoAccess: repoAccessForm(fetchOnly.repos) }))).toEqual({});
+    expect(
+      sandboxProfileChanges(fetchOnly, form({ repoAccess: repoAccessForm(fetchOnly.repos) })),
+    ).toEqual({});
     // claw-auth could not say what they get: nothing about access is sent
-    expect(sandboxProfileChanges(profile({ repos: null }), form({ repoAccess: { [web]: { access: 'r', push: [] } } }))).toEqual({});
+    expect(
+      sandboxProfileChanges(
+        profile({ repos: null }),
+        form({ repoAccess: { [web]: { access: 'r', push: [] } } }),
+      ),
+    ).toEqual({});
   });
 
   it('is only the changed fields; an emptied timeout goes back to the default', () => {
@@ -243,7 +259,14 @@ describe('sending a change', () => {
   const ORG = 'github.com/acme';
   const hashed = (text: string): string => createHash('sha256').update(text).digest('hex');
   const choices = (orgs: unknown[] = []): void => {
-    answers['POST /orgs'] = { orgs, refused: [], offDisk: [], requestId: 'r1', clawOrg: 'org-1' };
+    answers['POST /orgs'] = {
+      orgs,
+      refused: [],
+      offDisk: [],
+      emptyDisk: null,
+      requestId: 'r1',
+      clawOrg: 'org-1',
+    };
   };
 
   it('signs the whole profile after the change, made of the stored one, and sends only what changed', async () => {

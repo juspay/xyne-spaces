@@ -67,6 +67,13 @@ export const sandboxProfileAccessKey = (key: string): unknown[] => [
   key,
 ];
 
+/** Why typed addresses that name no git org can't be used (`repos`: one per line): no list of git tokens is read for them. */
+export const sandboxAddressRefusalsKey = (repos: string, forEdit: boolean): unknown[] => [
+  'claw-admin-sandbox-address-refusals',
+  forEdit,
+  repos,
+];
+
 export const sandboxEnvironmentOptionsKey = (): unknown[] => [
   'claw-admin-sandbox-environment-options',
 ];

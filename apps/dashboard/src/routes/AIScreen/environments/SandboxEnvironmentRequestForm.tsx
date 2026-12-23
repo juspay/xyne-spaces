@@ -894,6 +894,15 @@ function RequestForm({
                 </p>
               ) : null;
             })}
+            {gitOrgs.diskWarning && (
+              // only to read: it never stops the request
+              <p
+                role='status'
+                className='rounded-lg border border-warning/50 bg-warning/5 p-2 text-sm text-foreground'
+              >
+                {gitOrgs.diskWarning}
+              </p>
+            )}
             <AddButton
               what='repository'
               onClick={() => patch({ repos: [...state.repos, NEW_SANDBOX_REPO] })}

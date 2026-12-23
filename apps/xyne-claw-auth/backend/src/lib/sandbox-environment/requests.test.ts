@@ -8,6 +8,7 @@ import { parseSandboxEnvironmentPlatform } from "./platform.js";
 import {
   approveRequest,
   downloadFiles,
+  EMPTY_DISK_WARNING,
   listRequests,
   offDiskWarning,
   orgChoices,
@@ -511,6 +512,32 @@ describe("sandbox environment requests", () => {
     ]);
     const job = preview.files.find((file) => file.path.endsWith("Job.acme-web-golden-builder.yaml"))!.content;
     expect(job).not.toMatch(/acme-org|acme\/web/);
+    await approve(db.store, PLATFORM, "admin", request.id, db.vault(PLANE));
+    expect(db.requests).toEqual([]);
+  });
+
+  it("warns, and never refuses, when no repository of a request can be on the disk: the form and the approval screen say its disk is empty", async () => {
+    const urls = testSettings().repos.map((repo) => repo.url);
+    // the shared library is public on GitHub, so it goes on the disk
+    expect((await orgChoices(db.store, PLATFORM, urls)).emptyDisk).toBeNull();
+    const first = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    const shown = await requestDetail(db.store, PLATFORM, first.id, "admin");
+    expect(shown.preview).toMatchObject({ ok: true, emptyDisk: null });
+    await rejectRequest(db.store, "admin", first.id, null);
+    // while GitHub says nothing of it, it may yet go on the disk
+    db.state.visibility = new Map();
+    expect((await orgChoices(db.store, PLATFORM, urls)).emptyDisk).toBeNull();
+    // private on GitHub, and the other one on a Bitbucket server: nothing can go on the disk
+    db.state.visibility = new Map([["github.com/acme-org/shared-lib", "private"]]);
+    expect((await orgChoices(db.store, PLATFORM, urls)).emptyDisk).toBe(EMPTY_DISK_WARNING);
+    // a profile's new repositories are never on a disk: nothing is said of one
+    expect((await orgChoices(db.store, PLATFORM, urls, true)).emptyDisk).toBeNull();
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    const { preview } = await requestDetail(db.store, PLATFORM, request.id, "admin");
+    expect(preview).toMatchObject({ ok: true, emptyDisk: EMPTY_DISK_WARNING });
+    // the files are made as for any other list: the disk is still made, with no repository on it
+    if (!preview?.ok) throw new Error(`TEST-ONLY: no files: ${JSON.stringify(preview)}`);
+    expect(preview.files.some((file) => file.path.endsWith("PersistentVolumeClaim.acme-web-golden-pvc.yaml"))).toBe(true);
     await approve(db.store, PLATFORM, "admin", request.id, db.vault(PLANE));
     expect(db.requests).toEqual([]);
   });
@@ -1161,8 +1188,10 @@ describe("git org tokens", () => {
       { org: "github.com/acme-org", state: "taken" },
     ]);
     expect(detail.preview).toEqual({ ok: false, problems: [expect.stringContaining(reason)] });
-    await expect(prepare(db.store, PLATFORM, "admin", ID)).rejects.toMatchObject({ status: 409, message: expect.stringContaining(reason) });
-    await expect(approveRequest(db.store, PLATFORM, { actor: actor("admin"), passkey: PASSKEY }, ID, db.vault(dp.plane))).rejects.toMatchObject({ status: 409 });
+    // the approval's first step reads no list; the approval reads it, and refuses before anything is written
+    expect(await prepare(db.store, PLATFORM, "admin", ID)).toMatchObject({ approval: { settings: { requestId: ID } } });
+    await expect(approveRequest(db.store, PLATFORM, { actor: actor("admin"), passkey: PASSKEY }, ID, db.vault(dp.plane))).rejects.toMatchObject({ status: 409, message: expect.stringContaining(reason) });
+    expect([db.environments, db.requests.length]).toEqual([[], 1]);
     // at the same moment: claw-auth's list does not have it yet, the vault refuses
     db.state.orgs!.delete("github.com/acme-org");
     const late = recordingPlane({ approve: new DataPlaneError(409, "data plane 409", "org-token-exists: settings.orgTokens[0] already has a token; replace it instead") });
@@ -1205,7 +1234,9 @@ describe("git org tokens", () => {
     db.state.readsOrgTokens = false;
     const detail = await requestDetail(db.store, PLATFORM, ID, "admin");
     expect(detail).toMatchObject({ orgTokensUnread: true, orgs: [{ org: "git.example.net/acme", state: "unknown" }, { org: "github.com/acme-org", state: "unknown" }] });
-    await expect(prepare(db.store, PLATFORM, "admin", ID)).rejects.toMatchObject(needed);
+    // the approval's first step reads no list: the approval reads it, and checks every org again then
+    expect(await prepare(db.store, PLATFORM, "admin", ID)).toMatchObject({ approval: { settings: { requestId: ID } } });
+    expect(db.state.listReads).toBe(1);
     await expect(approve(db.store, PLATFORM, "admin", ID, db.vault(dp.plane))).rejects.toMatchObject(needed);
     expect([db.environments, db.requests.length, db.state.listReads]).toEqual([[], 1, 1]);
     // a rejection needs no list
@@ -1256,6 +1287,12 @@ describe("git org tokens", () => {
     expect(choices).toMatchObject({ orgs: [{ org: "github.com/acme-org", state: "missing" }], refused: bitbucket.map((url) => ({ url, problem })) });
     await expect(submitRequest(db.store, githubOnly, "asker", testSettings())).rejects.toMatchObject({ status: 400, message: `repos.0.url: ${problem}` });
     expect(db.requests).toEqual([]);
+    // an address that names no git org (a personal space) is refused as it is typed: no list is read, so no passkey is needed
+    db.state.readsOrgTokens = false;
+    const listReads = db.state.listReads;
+    const personal = "https://git.example.net/scm/~someone/own.git";
+    expect(await orgChoices(db.store, githubOnly, [personal])).toMatchObject({ orgs: [], refused: [{ url: personal, problem }] });
+    expect(db.state.listReads).toBe(listReads);
   });
 
   it("refuses a repository of a Bitbucket personal space: it has no project, so no token can be made for it", async () => {
@@ -1369,7 +1406,7 @@ describe("what the approval screen points out", () => {
     expect(detail.warnings).toMatchObject({ isNew: null, requester: { place: null, otherPending: 0, approvedBefore: null }, workspace: null });
     expect(detail).toMatchObject({ fields: testSettings({ workspaceId: "ws_2" }), orgs: [{ state: "unknown" }, { state: "unknown" }] });
     expect(detail.preview).toMatchObject({ ok: true });
-    // an approval reads the same list, and does not go on without it
+    // an approval reads the vault, and does not go on without it
     db.state.readsOrgTokens = true;
     await expect(prepare(db.store, PLATFORM, "admin", request.id)).rejects.toMatchObject({ status: 502 });
     db.state.unread = false;
