@@ -360,7 +360,7 @@ export function OrganizationsPageV3({ userId }: { userId: string }) {
         title="Reset passkeys"
         description={
           resetTarget
-            ? `Only for someone who lost their passkeys. ${resetTarget.email}'s browsers and scheduled jobs stop working until they set up a new passkey with a code we email them. Check with them first that they asked for this.`
+            ? `Only for someone who lost their passkeys. ${resetTarget.email}'s approved browsers, scheduled jobs and connections stop working. They set up a new passkey with a code we email them, then approve those again. Check with them first that they asked for this.`
             : ""
         }
         confirmLabel="Reset"
