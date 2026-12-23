@@ -16,6 +16,16 @@ import {
 } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import { lazy, Suspense, type ReactElement } from 'react';
+
+import { useFlag } from '@/src/flags';
+
+// Loaded only when the redesign is on, so a classic start never evaluates it.
+const RedesignedReportIssue = lazy(() =>
+  import('@/src/features/report-issue/report-issue-screen').then(m => ({
+    default: m.ReportIssueScreen,
+  })),
+);
 
 function AttachmentThumbnail({
   attachment,
@@ -52,7 +62,7 @@ function AttachmentThumbnail({
   );
 }
 
-export default function ReportIssue() {
+function ClassicReportIssue() {
   const router = useRouter();
   const inputColor = useCSSVariable('--color-muted') as string;
   const { headerHeight, topSafeHeight } = useHeaderHeight();
@@ -209,5 +219,17 @@ export default function ReportIssue() {
         )}
       </KeyboardAvoidingView>
     </View>
+  );
+}
+
+/** The redesign comes with the new navigation, like the rest of the menu's screens. */
+export default function ReportIssueRoute(): ReactElement {
+  const isRedesign = useFlag('ui.shell');
+  return isRedesign ? (
+    <Suspense fallback={null}>
+      <RedesignedReportIssue />
+    </Suspense>
+  ) : (
+    <ClassicReportIssue />
   );
 }

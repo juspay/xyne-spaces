@@ -614,3 +614,327 @@ export function UserAddGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactE
     </Line>
   );
 }
+
+/** A compass with a needle and a crown, for finding your way. */
+export function CompassGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Circle cx={12} cy={13} r={9} fill='none' strokeLinecap='round' />
+      <Stroke {...ROUND} d='M12 3.5V2m-2 0h4' />
+      <Stroke d='M14.773 10.257c.733.727-.44 6.636-1.644 6.74c-1.01.088-1.325-1.904-1.538-2.536c-.21-.623-.443-.847-1.061-1.052c-1.57-.519-2.355-.779-2.51-1.19c-.412-1.089 5.816-2.89 6.753-1.962Z' />
+    </Line>
+  );
+}
+
+/** An arrow going in at a door, for signing in. */
+export function SignInGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M8 8c0-.575 0-.822.045-1.075A2.98 2.98 0 0 1 9.833 4.7c.24-.1.523-.165 1.09-.294l2.728-.623c3.39-.774 5.084-1.161 6.217-.27C21 4.405 21 6.126 21 9.568v4.864c0 3.442 0 5.164-1.132 6.055c-1.133.891-2.827.504-6.217-.27l-2.728-.623c-.567-.13-.85-.194-1.09-.294a2.98 2.98 0 0 1-1.788-2.225C8 16.822 8 16.575 8 16'
+      />
+      <Stroke {...ROUND} d='M13 9s3 2.21 3 3s-3 3-3 3m2.5-3H3' />
+    </Line>
+  );
+}
+
+/** A finger tapping, for gestures. */
+export function TapGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M16.25 22.001c.03-1.865-.037-1.48.115-1.954c.153-.475.743-1.299 1.109-2.349c1.022-2.938.478-4.144-1.036-5.08c-1.596-.987-3.206-1.37-4.617-1.248V6.734c0-.962-.546-1.705-1.51-1.705c-.963 0-1.449.838-1.449 1.8l.05 4.835m-.017 10.337v-.668c0-.785-.258-1.12-1.348-2.697c-1.202-1.738-1.197-1.82-1.472-2.578c-.049-.353-.347-1.178.757-2.328l2.08-2.066m0 3.527v-3.527'
+      />
+      <Stroke
+        {...ROUND}
+        d='M6.497 6.023c-.066-.92.5-2.74 2.054-3.5c.64-.39 2.398-.993 4.08.081c1.656 1.06 1.768 2.62 1.873 3.409'
+      />
+    </Line>
+  );
+}
+
+/** A siren on its base, for an SOS alert. */
+export function SirenGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke {...ROUND} d='M4.992 17v-7a7 7 0 1 1 14 0v7' />
+      <Stroke {...ROUND} d='M11.492 6.5a3 3 0 0 0-3 3' />
+      <Stroke d='M2.992 19a2 2 0 0 1 2-2h14a2 2 0 1 1 0 4h-14a2 2 0 0 1-2-2Z' />
+    </Line>
+  );
+}
+
+/** A pointer clicking, for acting on something. */
+export function PointerClickGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        strokeLinejoin='round'
+        d='m12.661 8.358l5.028 1.968c2.9 1.134 4.35 1.702 4.302 2.602s-1.561 1.313-4.588 2.138c-.9.246-1.351.369-1.664.68c-.312.313-.435.764-.68 1.665c-.826 3.026-1.239 4.54-2.139 4.588s-1.467-1.402-2.602-4.302L8.35 12.669C7.162 9.633 6.568 8.115 7.338 7.345c.769-.769 2.287-.175 5.323 1.013Z'
+      />
+      <Stroke {...ROUND} d='M8.992 4V2m-4 3l-1.5-1.5m.5 5.5h-2m3 4l-1.5 1.5m11-11l-1.5 1.5' />
+    </Line>
+  );
+}
+
+/** A smile with a plus, for adding a reaction. */
+export function SmilePlusGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M21.3 10.5q.198.97.2 2c0 5.523-4.477 10-10 10s-10-4.477-10-10s4.477-10 10-10q1.03.002 2 .2m5.994-1.2v6M22.5 4.494h-6'
+      />
+      <Stroke
+        {...ROUND}
+        d='M7.5 15.5a5 5 0 0 0 4 2a5 5 0 0 0 4-2m-.375-6.613v.53m-7.25-.53v.53m.375-.167c0-.414-.168-.75-.375-.75s-.375.336-.375.75s.168.75.375.75s.375-.336.375-.75m7.25 0c0-.414-.168-.75-.375-.75s-.375.336-.375.75s.168.75.375.75s.375-.336.375-.75'
+      />
+    </Line>
+  );
+}
+
+/** A calendar with a clock, for scheduled things. */
+export function CalendarClockGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M16 2v4M8 2v4m12.899 2c-.128-1.3-.417-2.175-1.07-2.828C18.656 4 16.77 4 13 4h-2C7.229 4 5.343 4 4.172 5.172S3 8.229 3 12v2c0 3.771 0 5.657 1.172 6.828c.808.809 1.956 1.06 3.828 1.137M3 10h5'
+      />
+      <Stroke {...ROUND} d='M16 22a6 6 0 1 0 0-12a6 6 0 0 0 0 12' />
+      <Stroke {...ROUND} d='M16 13v3l2 1' />
+    </Line>
+  );
+}
+
+/** An i in a circle, for information. */
+export function InfoGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Circle cx={12} cy={12} r={10} fill='none' {...ROUND} />
+      <Stroke {...ROUND} d='M12 16v-4m-.125-3.75H12m-.25 0a.25.25 0 1 1 .5 0a.25.25 0 0 1-.5 0' />
+    </Line>
+  );
+}
+
+/** A ringing bell, for notifications. */
+export function BellRingGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke {...ROUND} d='M22 8c0-2.3-.8-4.3-2-6M4 2C2.8 3.7 2 5.7 2 8m14 10a4 4 0 0 1-8 0' />
+      <Stroke d='M4.437 18h15.125c.728 0 1.092 0 1.303-.105a1 1 0 0 0 .531-1.106c-.05-.23-.277-.514-.731-1.082l-.17-.213c-.456-.57-.684-.854-.877-1.153a7 7 0 0 1-1.082-3.087c-.037-.354-.037-.719-.037-1.448V8.5c0-.464 0-.696-.012-.892a6 6 0 0 0-5.595-5.595C12.696 2 12.464 2 11.999 2c-.464 0-.696 0-.892.013a6 6 0 0 0-5.595 5.595c-.012.196-.012.428-.012.892v1.306c0 .73 0 1.094-.037 1.448a7 7 0 0 1-1.082 3.087c-.193.299-.421.584-.877 1.153l-.17.213c-.454.568-.682.852-.731 1.082a1 1 0 0 0 .531 1.106c.21.105.575.105 1.303.105Z' />
+    </Line>
+  );
+}
+
+/** A phone with an arrow coming in, for an incoming call. */
+export function PhoneIncomingGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        strokeLinejoin='round'
+        d='m7.542 10.39l.287-.344c.803-.963 1.204-1.444 1.348-1.98a2.53 2.53 0 0 0-.022-1.388c-.161-.532-.578-1-1.41-1.937c-.604-.68-.906-1.019-1.267-1.15a1.5 1.5 0 0 0-.95-.028c-.368.11-.69.431-1.332 1.074l-.821.82c-.45.451-.676.676-.791.99s-.092.594-.046 1.155c.604 7.375 6.485 13.256 13.86 13.86c.56.046.841.07 1.155-.046c.314-.115.539-.34.99-.79l.82-.822c.643-.642.964-.964 1.074-1.332a1.5 1.5 0 0 0-.028-.95c-.131-.361-.47-.663-1.15-1.267c-.937-.832-1.405-1.249-1.937-1.41a2.53 2.53 0 0 0-1.387-.022c-.537.144-1.018.545-1.981 1.348l-.345.287a9.49 9.49 0 0 1-6.067-6.067Z'
+      />
+      <Stroke
+        strokeLinecap='round'
+        d='M15.5 3.5v2c0 1.414 0 2.121.44 2.56c.439.44 1.146.44 2.56.44h2m-4-1l5-5'
+      />
+    </Line>
+  );
+}
+
+/** A microphone, for recordings. */
+export function MicGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M7 6.5a4.5 4.5 0 0 1 9 0v5a4.5 4.5 0 1 1-9 0zM11.5 19h-.417A7.18 7.18 0 0 1 4 13m7.5 6h.417A7.18 7.18 0 0 0 19 13m-7.5 6v3'
+      />
+    </Line>
+  );
+}
+
+/** A pulse line, for activity. */
+export function PulseGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke {...ROUND} d='M2 12h4l1.5-4l2 7L13 6l2.5 12l2.5-6h4' />
+    </Line>
+  );
+}
+
+/** A life buoy, for support. */
+export function LifeBuoyGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M11.997 22c5.523 0 10-4.477 10-10s-4.477-10-10-10s-10 4.477-10 10s4.477 10 10 10'
+      />
+      <Stroke
+        {...ROUND}
+        d='M11.997 17a5 5 0 1 0 0-10a5 5 0 0 0 0 10m3.536-8.536l3.536-3.535m-3.536 10.606l3.536 3.536M8.462 15.535l-3.536 3.536M8.462 8.464L4.926 4.93'
+      />
+    </Line>
+  );
+}
+
+/** Three linked dots, for sharing. */
+export function ShareGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke d='M21 6.5a3 3 0 1 1-6 0a3 3 0 0 1 6 0ZM9 12a3 3 0 1 1-6 0a3 3 0 0 1 6 0Zm12 5.5a3 3 0 1 1-6 0a3 3 0 0 1 6 0ZM8.729 10.75l6.5-3m-6.5 5.5l6.5 3' />
+    </Line>
+  );
+}
+
+/** A person with a tick, for status and availability. */
+export function UserCheckGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Circle cx={10} cy={7} r={4} fill='none' {...ROUND} />
+      <Stroke
+        {...ROUND}
+        d='M10 14c-5 0-8 2.5-8 5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2c0-2.5-3-5-8-5m6-3.167s1.011.338 1.5 1.667c0 0 2.382-3.333 4.5-4'
+      />
+    </Line>
+  );
+}
+
+/** A question mark in a circle, for help. */
+export function QuestionGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Circle cx={12} cy={12} r={10} fill='none' {...ROUND} />
+      <Stroke
+        {...ROUND}
+        d='M9.5 9.5a2.5 2.5 0 1 1 3.912 2.064C12.728 12.032 12 12.672 12 13.5m.125 3.25H12m.25 0a.25.25 0 1 1-.5 0a.25.25 0 0 1 .5 0'
+      />
+    </Line>
+  );
+}
+
+/** The sun coming up, for the morning brief. */
+export function SunriseGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M9.5 6.5C9.992 5.994 11.3 4 12 4m2.5 2.5C14.008 5.994 12.7 4 12 4m0 0v6'
+      />
+      <Stroke
+        strokeLinecap='round'
+        d='M18.363 10.636L16.95 12.05M3 17h2m.637-6.364L7.05 12.05M21 17h-2m2 3H3m13-3a4 4 0 0 0-8 0'
+      />
+    </Line>
+  );
+}
+
+/** A bookmark ribbon. */
+export function BookmarkGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M4.5 18.212V8.235c0-2.703 0-4.055.824-4.895s2.15-.84 4.801-.84h3.75c2.652 0 3.977 0 4.801.84s.824 2.192.824 4.895v9.977c0 1.915 0 2.873-.601 3.196c-.602.322-1.376-.22-2.924-1.306l-1.85-1.297c-1.029-.72-1.543-1.081-2.125-1.081s-1.096.36-2.124 1.081l-1.851 1.297C6.477 21.187 5.703 21.73 5.1 21.408c-.601-.323-.601-1.28-.601-3.196'
+      />
+    </Line>
+  );
+}
+
+/** A play button in a circle, for a video. */
+export function PlayCircleGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Circle cx={12} cy={12} r={10} fill='none' />
+      <Stroke
+        strokeLinejoin='round'
+        d='M15.945 12.395c-.176.627-1.012 1.07-2.682 1.955c-1.615.856-2.422 1.285-3.073 1.113a1.66 1.66 0 0 1-.712-.393C9 14.62 9 13.746 9 12s0-2.62.478-3.07c.198-.186.443-.321.712-.392c.65-.173 1.458.256 3.073 1.112c1.67.886 2.506 1.329 2.682 1.955c.073.259.073.531 0 .79Z'
+      />
+    </Line>
+  );
+}
+
+/** A lit bulb, for a tip. */
+export function IdeaGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        strokeLinejoin='round'
+        d='M9 17.75h6v1a3 3 0 1 1-6 0zm9.5-8.5c0 2.034-.798 3.487-1.772 4.672c-.687.835-1.03 1.253-1.188 1.587c-.159.334-.237.728-.395 1.515L15 17.75H9l-.264-1.317c-.111-.56-.167-.84-.289-1.081c-.12-.241-.34-.485-.78-.973C6.522 13.11 5.5 11.553 5.5 9.25c0-3.855 2.634-7 6.5-7s6.5 3.145 6.5 7Z'
+      />
+      <Stroke
+        {...ROUND}
+        d='M8.552 8.25c.228-1.362 1.19-2.463 2.45-2.85m10.497 8.212l-.714-.294M21.5 3.32l-.714.293M2.501 13.75l.714-.294M2.5 3.457l.714.293'
+      />
+    </Line>
+  );
+}
+
+/** A warning triangle, for a caution. */
+export function AlertGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M13.925 21h-3.85c-4.63 0-6.945 0-7.799-1.506c-.853-1.506.331-3.503 2.7-7.495L6.9 8.753C9.176 4.918 10.313 3 12 3s2.824 1.918 5.1 5.753L19.023 12c2.369 3.992 3.553 5.989 2.7 7.495C20.87 21 18.555 21 13.924 21M12 9v4'
+      />
+      <Stroke {...ROUND} d='M12.125 16.75H12m.25 0a.25.25 0 1 1-.5 0a.25.25 0 0 1 .5 0' />
+    </Line>
+  );
+}
+
+/** A thumb up, for yes. */
+export function ThumbsUpGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M2 12.5v6c0 .465 0 .697.038.89a2 2 0 0 0 1.572 1.572c.193.038.425.038.89.038s.697 0 .89-.038a2 2 0 0 0 1.572-1.572C7 19.197 7 18.965 7 18.5v-6c0-.465 0-.697-.038-.89a2 2 0 0 0-1.572-1.572C5.197 10 4.965 10 4.5 10s-.697 0-.89.038a2 2 0 0 0-1.572 1.572C2 11.803 2 12.035 2 12.5M14 10h5.51A2.49 2.49 0 0 1 22 12.49a10.8 10.8 0 0 1-.415 2.963l-.652 2.283A4.5 4.5 0 0 1 16.606 21H13.5c-2.8 0-5.667-1.167-6.5-2v-7c0-1 1.232-2.732 3-4.5c1.385-1.385 1.73-2.61 1.868-3.51c.088-.574.55-.99 1.132-.99c1 0 2.5 1 2.5 3s-1 3-1.5 4'
+      />
+    </Line>
+  );
+}
+
+/** A thumb down, for no. */
+export function ThumbsDownGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M22 11.5v-6c0-.465 0-.697-.038-.89a2 2 0 0 0-1.572-1.572C20.197 3 19.965 3 19.5 3s-.697 0-.89.038a2 2 0 0 0-1.572 1.572C17 4.803 17 5.035 17 5.5v6c0 .465 0 .697.038.89a2 2 0 0 0 1.572 1.572c.193.038.425.038.89.038s.697 0 .89-.038a2 2 0 0 0 1.572-1.572c.038-.193.038-.425.038-.89M10 14H4.49A2.49 2.49 0 0 1 2 11.51c0-1.001.14-1.999.415-2.963l.652-2.283A4.5 4.5 0 0 1 7.395 3H10.5c2.8 0 5.667 1.167 6.5 2v7c0 1-1.232 2.732-3 4.5c-1.385 1.385-1.73 2.61-1.868 3.51c-.088.574-.55.99-1.132.99c-1 0-2.5-1-2.5-3s1-3 1.5-4'
+      />
+    </Line>
+  );
+}
+
+/** An open book with lines of text, for a guide. */
+export function BookOpenGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M8 3.5H6.6c-2.168 0-3.252 0-3.926.674C2 4.847 2 5.93 2 8.1v5.3c0 2.168 0 3.253.674 3.926C3.347 18 4.43 18 6.6 18h2.35A3.11 3.11 0 0 1 12 20.5v-15c-.944-1.259-2-2-4-2m8 0h1.4c2.168 0 3.252 0 3.926.674C22 4.847 22 5.93 22 8.1v5.3c0 2.168 0 3.253-.674 3.926C20.653 18 19.568 18 17.4 18h-2.35A3.11 3.11 0 0 0 12 20.5v-15c.944-1.259 2-2 4-2m-.5 10.75h3m-3-3.5h3m-3-3.5h3m-13 7h3m-3-3.5h3m-3-3.5h3'
+      />
+    </Line>
+  );
+}
+
+/** A picture in a frame, for photos and videos. */
+export function ImageGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='m3 16l4.47-4.47a1.81 1.81 0 0 1 2.56 0L14 15.5m1.5 1.5L14 15.5m7 .5l-2.47-2.47a1.81 1.81 0 0 0-2.56 0L14 15.5M15.5 8a.5.5 0 0 0 0-1m0 1a.5.5 0 0 1 0-1m0 1V7'
+      />
+      <Stroke
+        {...ROUND}
+        d='M3.698 19.747C2.5 18.345 2.5 16.23 2.5 12s0-6.345 1.198-7.747q.256-.3.555-.555C5.655 2.5 7.77 2.5 12 2.5s6.345 0 7.747 1.198q.3.256.555.555C21.5 5.655 21.5 7.77 21.5 12s0 6.345-1.198 7.747q-.256.3-.555.555C18.345 21.5 16.23 21.5 12 21.5s-6.345 0-7.747-1.198q-.3-.256-.555-.555'
+      />
+    </Line>
+  );
+}
