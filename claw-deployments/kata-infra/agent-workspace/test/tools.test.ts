@@ -128,3 +128,16 @@ test("only a named tool with arguments runs", async () => {
   for (const [tool, args] of [["toString", {}], ["setup", {}], [1, {}], ["run", null]] as const) assert.equal(await runTool(tool, args), undefined);
   assert.deepEqual(await runTool("run", { command: 1 }), { error: "command must be a string." });
 });
+
+test("a call kept to one folder reads nothing outside it, through a link either", async () => {
+  mkdirSync(at("repos"), { recursive: true });
+  writeFileSync(at("repos/a"), "inside");
+  writeFileSync(at("beside"), "outside");
+  symlinkSync(at("beside"), at("repos/link"));
+  const within = at("repos");
+  assert.equal((await runTool("read", { path: at("repos/a"), within }))!["content"], "inside");
+  for (const path of [at("beside"), at("repos/link"), `${within}/../beside`, "/proc/self/cmdline", "/etc/hosts"]) {
+    for (const tool of ["read", "deliver"]) assert.ok((await runTool(tool, { path, within }))!["error"], `${tool} ${path}`);
+    assert.ok("error" in (await openFile({ path, within })), path);
+  }
+});

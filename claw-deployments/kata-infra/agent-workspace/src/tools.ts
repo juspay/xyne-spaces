@@ -13,7 +13,7 @@
 import { exec, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdir, open, stat, writeFile, type FileHandle } from "node:fs/promises";
+import { mkdir, open, realpath, stat, writeFile, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { promisify } from "node:util";
@@ -93,6 +93,16 @@ function pathOf(args: Args): string {
   return given.startsWith("/") ? given : `${WORKSPACE_ROOT}/${given}`;
 }
 
+/** The file a call reads. With `within`, only one in that folder, where its links lead too. */
+async function readPath(args: Args): Promise<string> {
+  const file = pathOf(args);
+  const within = args["within"];
+  if (within === undefined) return file;
+  const real = file.split("/").includes("..") ? "" : await realpath(file);
+  if (!real.startsWith(`${await realpath(String(within))}/`)) throw new Error(`${file} is not in ${String(within)}, the only folder that can be read in this sandbox.`);
+  return real;
+}
+
 /**
  * `result` with the secrets in each stream replaced, then each cut to its first MAX_STREAM_CHARS,
  * or its last (`tail`), saying whether any of it is missing.
@@ -160,7 +170,7 @@ async function bytesOf(file: string, limit: number): Promise<Buffer> {
 
 /** A text file, or lines `offset` to `offset + limit` of it; a binary one as its bytes. */
 async function read(args: Args): Promise<Result> {
-  const file = pathOf(args);
+  const file = await readPath(args);
   const bytes = await bytesOf(file, MAX_STREAMED_BYTES);
   if (bytes.subarray(0, 512).includes(0)) {
     if (bytes.length > MAX_FILE_BYTES) throw tooLarge(file, bytes.length, MAX_FILE_BYTES);
@@ -193,7 +203,7 @@ async function edit(args: Args): Promise<Result> {
 
 /** The file, or `{ stream: true }` for one too large for an answer: the caller asks for it at POST /file. */
 async function deliver(args: Args): Promise<Result> {
-  const file = pathOf(args);
+  const file = await readPath(args);
   const { size } = await stat(file);
   if (size > MAX_STREAMED_BYTES) throw tooLarge(file, size, MAX_STREAMED_BYTES);
   return size > MAX_FILE_BYTES ? { stream: true } : fileOf(file, await bytesOf(file, MAX_FILE_BYTES));
@@ -209,7 +219,7 @@ export interface StreamedFile {
 /** A file to deliver as a stream of exactly `size` bytes; one cut short while it is sent ends early. */
 export async function openFile(args: unknown): Promise<StreamedFile | { error: string }> {
   try {
-    const file = pathOf((args ?? {}) as Args);
+    const file = await readPath((args ?? {}) as Args);
     const { handle, size } = await openWithin(file, MAX_STREAMED_BYTES);
     const body = size > 0 ? handle.createReadStream({ start: 0, end: size - 1 }) : Readable.from([]);
     if (size === 0) await handle.close();

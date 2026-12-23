@@ -157,13 +157,15 @@ export interface FakeRouter {
   jobStatus: ((job: RouterJob) => { done: boolean; exitCode: number | null } | undefined) | null;
   /** When set and it returns a result, a command is REALLY run by the test (stdout, stderr, exit code). */
   execute: ((sandbox: string, command: string) => { stdout: string; stderr: string; exit_code: number } | undefined) | null;
+  /** The text files in a sandbox, by path. */
+  files: Record<string, string>;
   close(): Promise<void>;
 }
 
 export async function startFakeRouter(): Promise<FakeRouter> {
   const jobs: RouterJob[] = [];
   const sent: SentToSandbox[] = [];
-  const router: FakeRouter = { url: "", jobs, refuseFetch: null, sharedRepoState: null, sharedRepoFailReason: "", jobStatus: null, execute: null, sent, stdoutFor: null, close: async () => undefined };
+  const router: FakeRouter = { url: "", jobs, refuseFetch: null, sharedRepoState: null, sharedRepoFailReason: "", jobStatus: null, execute: null, files: {}, sent, stdoutFor: null, close: async () => undefined };
   const server = createServer(async (req, res) => {
     const raw = await readBody(req);
     const path = req.url ?? "";
@@ -173,6 +175,10 @@ export async function startFakeRouter(): Promise<FakeRouter> {
       res.end(JSON.stringify(body));
     };
     if (req.method === "GET" && path === "/") return send({ ok: true });
+    if (req.method === "GET" && path.startsWith("/read?")) {
+      const content = router.files[new URL(req.url ?? "", "http://sandbox.test").searchParams.get("path") ?? ""];
+      if (content !== undefined) return send({ content: Buffer.from(content).toString("base64"), encoding: "base64" });
+    }
     if (req.method === "POST" && path === "/write") {
       const file = JSON.parse(raw) as { path: string; content: string; encoding?: string };
       const content = file.encoding === "base64" ? Buffer.from(file.content, "base64").toString("utf8") : file.content;

@@ -187,50 +187,38 @@ const SHARED_SESSIONS = new Set<string>();
 // Session ids that are READ-ONLY (sbx-git). Any exec/write against them is
 // enforced here at execution time — not only by removing the tool from the
 // palette — so an explicit sessionId, a bypassed tool-strip, or a dev agent
-// reusing the shared session still cannot mutate it. sandbox-run only permits
-// the read-only command allowlist below; write/destroy are rejected outright.
+// reusing the shared session still cannot mutate it. The agent runs no command of its
+// own there: it reads with git-read and sandbox-read-file, inside /workspace.
 const READONLY_SESSIONS = new Set<string>();
 
-// Binaries that write and run nothing whatever their arguments, but for the
-// options in READONLY_CMD_WRITES (redirection + command-chaining are blocked
-// separately below). Not sort, uniq, yq or tree: each can write a file.
-// Deliberately EXCLUDES find/sed/awk/git/xargs/interpreters — agents use the
-// dedicated read/grep/find tools, and `git-read` for any git (its own allowlist).
-const READONLY_CMD_ALLOW = new Set([
-  "cat", "ls", "head", "tail", "wc", "cut", "tr", "nl", "tac",
-  "rev", "grep", "egrep", "fgrep", "rg", "diff", "comm", "column", "basename",
-  "dirname", "pwd", "echo", "printf", "file", "stat", "jq",
-  "readlink", "realpath",
-]);
-// Block redirection (`>`), pipes (`|`), chaining (`;`/`&&`), and subshells
-// (`$(`/backtick) so a single whitelisted binary can't be turned into a write.
-const READONLY_SHELL_META = /[;&|`$(){}<>\n\r]/;
-
-/** Matched without quotes and backslashes, which the shell drops from an option. */
-const READONLY_CMD_WRITES = /^(?:\S*\/)?(?:rg\s(?:.*\s)?--(?:pre(?:[\s=]|$)|hostname-bin)|file\s(?:.*\s)?(?:-[a-zA-Z0-9]*C|--c))/;
-
-/** True only for a single whitelisted read-only command (no chaining/redirection). */
-export function isReadOnlyCommand(cmd: string): boolean {
-  const t = (cmd ?? "").trim();
-  if (!t || READONLY_SHELL_META.test(t)) return false;
-  const bin = t.split(/\s+/)[0]?.replace(/^\/(?:usr\/)?bin\//, ""); // by name or from a system directory, nothing else
-  return !!bin && READONLY_CMD_ALLOW.has(bin) && !READONLY_CMD_WRITES.test(t.replace(/["'\\]/g, ""));
-}
-
 const READONLY_REJECT_RUN =
-  "Error: This is the READ-ONLY git sandbox (sbx-git). `sandbox-run` only allows read-only commands here " +
-  `(${[...READONLY_CMD_ALLOW].slice(0, 12).join(", ")}, …) with no pipes/redirection/chaining. ` +
-  "Use the dedicated read/grep/find tools for inspection, and the `git-read` tool for any git " +
-  "(read a branch by ref — never checkout). To write or build, the run must use a per-project dev sandbox.";
+  "Error: this is the shared read-only git sandbox (sbx-git), which runs no commands. Use `git-read` " +
+  "(['grep', '<ref>', '<pattern>'] to search, ['ls-files'] or ['ls-tree', '-r', '--name-only', '<ref>'] to list files, " +
+  "['show', '<ref>:<path>'] to read any branch) and `sandbox-read-file`. To run, write or build, use a per-project dev sandbox.";
 
 /** Reject any mutating op against a read-only (sbx-git) session. Returns an error string, or null if allowed. */
-function readOnlyGuard(session: Session, opts: { command?: string; write?: boolean; destroy?: boolean }): string | null {
+function readOnlyGuard(session: Session, opts: { run?: boolean; write?: boolean; destroy?: boolean }): string | null {
   if (!READONLY_SESSIONS.has(session.id)) return null;
   if (opts.write) return "Error: cannot write files in the read-only sbx-git sandbox.";
   if (opts.destroy) return "Error: refusing to destroy the shared read-only sbx-git sandbox.";
-  // A sealed command is a marker here: the data plane applies the command rules to its text.
-  if (opts.command !== undefined && !sealedText(opts.command) && !isReadOnlyCommand(opts.command)) return READONLY_REJECT_RUN;
+  if (opts.run) return READONLY_REJECT_RUN;
   return null;
+}
+
+/**
+ * The file `path` names, as the agent may read it: in the shared read-only sandbox only one in
+ * /workspace, where its links lead too. Throws, saying why, for another.
+ */
+async function readablePath(session: Session, path: string): Promise<string> {
+  if (!READONLY_SESSIONS.has(session.id)) return path;
+  const refused = `${path} is not in /workspace, the only folder that can be read in the shared read-only sandbox.`;
+  if (!path.startsWith("/workspace/") || path.split("/").includes("..")) throw new Error(refused);
+  const { stdout, exitCode } = await session.commands.run(`realpath -- '${path.replace(/'/g, "'\\''")}'`, 15_000);
+  const real = stdout.replace(/\n$/, "");
+  if (exitCode !== 0 || !real) throw new Error(`${path} was not found.`);
+  if (!real.startsWith("/workspace/")) throw new Error(refused);
+  if (isCredentialPath(real)) throw new Error("Refused: path looks like a credential file");
+  return real;
 }
 
 // Narrow set of destructive command patterns blocked on the sandbox shell path.
@@ -1313,7 +1301,7 @@ export const sandboxRun: ToolDefinition = {
       if (!session) return `Error: Session ${explicitSessionId} not found.`;
       const problem = await sessionProblem(session, explicitSessionId, context);
       if (problem) return problem;
-      const roExplicit = readOnlyGuard(session, { command: cmd });
+      const roExplicit = readOnlyGuard(session, { run: true });
       if (roExplicit) return roExplicit;
 
       if (waitReady) {
@@ -1348,7 +1336,7 @@ export const sandboxRun: ToolDefinition = {
       if (session) {
         const problem = await sessionProblem(session, slot, context);
         if (problem) return problem;
-        const roStore = readOnlyGuard(session, { command: cmd });
+        const roStore = readOnlyGuard(session, { run: true });
         if (roStore) return roStore;
         if (waitReady) {
           try {
@@ -1458,7 +1446,7 @@ export const sandboxRunDetached: ToolDefinition = {
     if (!session) return `Error: Session ${sessionId} not found. Create one with sandbox-create first.`;
     const problem = await sessionProblem(session, sessionId, context);
     if (problem) return problem;
-    const roDetached = readOnlyGuard(session, { command: cmd });
+    const roDetached = readOnlyGuard(session, { run: true });
     if (roDetached) return roDetached;
 
     if (waitReady) {
@@ -1515,6 +1503,8 @@ export const sandboxPollJob: ToolDefinition = {
     if (!session) return `Error: Session ${sessionId} not found.`;
     const problem = await sessionProblem(session, sessionId, context);
     if (problem) return problem;
+    const roPoll = readOnlyGuard(session, { run: true });
+    if (roPoll) return roPoll;
 
     try {
       if (context.sealedSandboxCall) return (await callSealed(session, context, "job", { jobId })).text;
@@ -1966,7 +1956,7 @@ export const sandboxReadFile: ToolDefinition = {
         const [offset, limit] = [positiveInt(params["offset"]), positiveInt(params["limit"])];
         return (await callSealed(session, context, "read", { path, ...(offset ? { offset } : {}), ...(limit ? { limit } : {}) })).text;
       }
-      const buf = await session.files.read(path);
+      const buf = await session.files.read(await readablePath(session, path));
       const isText = !buf.slice(0, 512).some((b) => b === 0);
       if (isText) {
         // Redact known secret patterns in text-file reads. Catches the obvious
@@ -2079,7 +2069,7 @@ export const sandboxDeliverFiles: ToolDefinition = {
     const deliveredNames: string[] = [];
     for (const p of paths) {
       try {
-        const buf = await session.files.read(p);
+        const buf = await session.files.read(await readablePath(session, p));
         const fileName = p.split("/").pop() ?? "file";
         deliveredNames.push(fileName);
         const mimeType = sandboxContentType(fileName);
@@ -2944,7 +2934,7 @@ export const gitRead: ToolDefinition = {
     const repo = ((params["repo"] as string) || "").trim();
     const args = (params["args"] as string[]) || [];
     const timeoutMs = (params["timeoutMs"] as number | undefined) ?? 60_000;
-    if (!repo || !/^[\w.-]+$/.test(repo)) return "Error: invalid repo name.";
+    if (!repo || !/^[\w.-]+$/.test(repo) || /^\.+$/.test(repo)) return "Error: invalid repo name.";
     if (!Array.isArray(args) || args.length === 0) return "Error: args required.";
     const sub = String(args[0]);
     if (!GIT_READ_SUBCMDS.has(sub)) {

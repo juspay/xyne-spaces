@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { SealedSandboxCall, ToolExecutionContext } from "../types.js";
 import { setRepoConfigLoader } from "./repo-config-source.js";
-import { sandboxCreate, sandboxDeliverFiles, isReadOnlyCommand, sandboxEditFile, sandboxPollJob, sandboxReadFile, sandboxRun, sandboxRunDetached, sandboxWriteFile } from "./tools.js";
+import { sandboxCreate, sandboxDeliverFiles, sandboxEditFile, sandboxPollJob, sandboxReadFile, sandboxRun, sandboxRunDetached, sandboxWriteFile } from "./tools.js";
 import { startFakeK8s, startFakeRouter, type FakeK8s, type FakeRouter } from "./__tests__/fakes.js";
 
 const marker = (n: number) => `⟦ref:r_${String(n).padStart(24, "0")}⟧`;
@@ -64,11 +64,6 @@ it("keeps what was delivered when a later file fails", async () => {
   expect(out).toMatch(/^Delivered 2 file\(s\)/);
   expect(out).toMatch(/2 file\(s\) failed:\nAn empty path names no file\.\n.*no answer/);
   expect(context.sealedFiles!.attachments).toHaveLength(2);
-});
-
-it("a read-only sandbox takes commands that can't write", () => {
-  for (const good of ["cat a", "rg --pretty x", "rg -n pre src", "file a.png", "/usr/bin/grep x a", "/bin/ls"]) expect(isReadOnlyCommand(good), good).toBe(true);
-  for (const bad of ["sort -o a b", "uniq a b", "yq -i .a=1 f", "tree -o a", "rg --pre sh x", "rg x '--pr'e=sh", "rg --hostname-bin=x y", "file -C -m a", "file --compile", "file -0C -m a", "A=/cat touch a", "/workspace/cat a", "./cat a"]) expect(isReadOnlyCommand(bad), bad).toBe(false);
 });
 
 it("a call with any of its texts sealed is a sealed one", async () => {
