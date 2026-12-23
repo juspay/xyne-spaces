@@ -301,6 +301,8 @@ export type ComposeCanvasItem =
   | { template: 'canvasPlainBlockNote'; returnType: 'both'; inputs: { blocks: unknown[]; doc: string } }
   /** An SDK write's sealed content → the update that replaces the doc's body with its markdown. */
   | { template: 'canvasSealedMarkdown'; inputs: { content: CanvasBlobEnvelope; doc: string } }
+  /** New markdown (a sealed value of the workspace) over the live doc; blocks markdown can't hold are kept. */
+  | { template: 'canvasMarkdownEdit'; inputs: { markdown: string; doc: string } }
   /** M1: a plain pinned snapshot `doc` (or `blocks`) as fresh encrypted items, every older item deleted. */
   | { template: 'canvasPlainYsweetDoc'; inputs: { doc: string; blocks?: unknown[] } }
   /** The egress proxy's `rawSummary` blob (AAD `canvas-raw/v1|<canvasId>`) → the summary canvas. */

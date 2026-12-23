@@ -846,6 +846,16 @@ export const canvasSealedMarkdownTemplate = declareComposeTemplate({
 });
 
 /**
+ * An edit in markdown (Claw's) of a keyed canvas: the encryption service decrypts `markdown` and the live `doc`.
+ * → `{ blocks, markdown, update }`, the update replacing `doc`'s body. Blocks markdown can't hold (a whiteboard's
+ * drawing, a diagram) are kept from `doc`.
+ */
+export const canvasMarkdownEditTemplate = declareComposeTemplate({
+  name: 'canvasMarkdownEdit',
+  inputs: z.object({ markdown: z.string(), doc: z.string() }),
+});
+
+/**
  * M1's plain snapshot `doc` → `{ blocks, markdown, update }`: the update copies its body (or puts `blocks` in its
  * place) as fresh items and deletes every older item.
  */
@@ -920,6 +930,7 @@ export const COMPOSE_TEMPLATES = {
   canvasSealedYsweetDoc: canvasSealedYsweetDocTemplate,
   canvasPlainBlockNote: canvasPlainBlockNoteTemplate,
   canvasSealedMarkdown: canvasSealedMarkdownTemplate,
+  canvasMarkdownEdit: canvasMarkdownEditTemplate,
   canvasPlainYsweetDoc: canvasPlainYsweetDocTemplate,
   canvasSealedCallSummary: canvasSealedCallSummaryTemplate,
   forwardedMessage: forwardedMessageTemplate,
