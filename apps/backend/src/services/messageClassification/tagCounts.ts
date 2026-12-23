@@ -68,7 +68,7 @@ const groupedCounts = async (
       // Grouping only — the hit list is not wanted and would be pure transfer cost.
       hits: 0,
       'ranking.profile': 'unranked',
-    });
+    }, { workspaceId });
 
     // Vespa nests grouplists arbitrarily deep depending on the query shape, so walk rather
     // than index into a fixed path.

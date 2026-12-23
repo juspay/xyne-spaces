@@ -7,6 +7,7 @@ import type { InsertDocument, VespaSchema } from '../types';
 import { config as appConfig } from '@/config/env';
 import { gatewayTwinsToDek } from '@/services/encryption/transformForRecipient';
 import { isCanvasChunk } from '@xyne/shared/crypto/canvasBlob';
+import { currentWorkspaceId } from '@/database/tenant/context';
 
 /** Canvas chunks come sealed under the canvas key, which only claw-auth holds: drop them so a canvas hit shows no text. */
 function dropCanvasChunks(v: unknown): void {
@@ -365,22 +366,29 @@ class VespaClient {
    * pins where it may be set.
    *
    * With ORCHESTRATOR_URL the search goes to the orchestrator, which runs it (searchDirect).
+   *
+   * `workspaceId`: the workspace the search is for, sent to the gateway as `X-Workspace-Id`. Defaults to the open
+   * request/job context's workspace; with neither, the header is left out.
    */
   async search<T>(
     payload: object,
-    { privateQuery = false, encryptedSummaries = false }: { privateQuery?: boolean; encryptedSummaries?: boolean } = {},
+    { privateQuery = false, encryptedSummaries = false, workspaceId }: { privateQuery?: boolean; encryptedSummaries?: boolean; workspaceId?: string } = {},
   ): Promise<T> {
+    const workspace = workspaceId ?? currentWorkspaceId() ?? undefined;
     if (!this.searchServiceUrl) {
-      return this.searchDirect<T>(payload, { privateQuery, encryptedSummaries });
+      return this.searchDirect<T>(payload, { privateQuery, encryptedSummaries, workspaceId: workspace });
     }
-    return this.searchThroughOrchestrator<T>(payload, encryptedSummaries);
+    return this.searchThroughOrchestrator<T>(payload, encryptedSummaries, workspace);
   }
 
-  private async searchThroughOrchestrator<T>(payload: object, encryptedSummaries: boolean): Promise<T> {
+  private async searchThroughOrchestrator<T>(payload: object, encryptedSummaries: boolean, workspaceId?: string): Promise<T> {
     const url = `${this.searchServiceUrl}${ORCHESTRATOR_SEARCH_PATH}`;
     const headers: Record<string, string> = { 'Content-Type': 'application/json', 'Accept-Encoding': 'identity' };
     if (encryptedSummaries) {
       headers[SUMMARIES_HEADER] = ENCRYPTED_SUMMARIES;
+    }
+    if (workspaceId) {
+      headers['X-Workspace-Id'] = workspaceId;
     }
     try {
       const response = await this.fetchWithRetry(url, { method: 'POST', headers, body: JSON.stringify(payload) });
@@ -399,7 +407,7 @@ class VespaClient {
   /** The search run on Vespa from this process (through the transform-only gateway when configured). */
   async searchDirect<T>(
     payload: object,
-    { privateQuery = false, encryptedSummaries = false }: { privateQuery?: boolean; encryptedSummaries?: boolean } = {},
+    { privateQuery = false, encryptedSummaries = false, workspaceId }: { privateQuery?: boolean; encryptedSummaries?: boolean; workspaceId?: string } = {},
   ): Promise<T> {
     const url = `${this.queryEndpoint}/search/`;
 
@@ -411,7 +419,7 @@ class VespaClient {
         if (encryptedSummaries) {
           summaries[SUMMARIES_HEADER] = ENCRYPTED_SUMMARIES;
         }
-        rewritten = await this.gateway<{ request: object; encSummaries: boolean }>(GATEWAY_SEARCH_REQUEST_PATH, payload, undefined, summaries);
+        rewritten = await this.gateway<{ request: object; encSummaries: boolean }>(GATEWAY_SEARCH_REQUEST_PATH, payload, workspaceId, summaries);
       }
       const request = rewritten?.request ?? payload;
       const response = await this.fetchWithRetry(url, {
