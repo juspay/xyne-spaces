@@ -11,7 +11,7 @@ import { DELEGATION_HEADER, verifySpacesDelegation } from "../lib/spaces-delegat
 import { claimDelegationJti } from "../lib/spaces-event-replay.js";
 import { prisma } from "../db.js";
 import { enterAs, isPerson, principalOf, type PersonPrincipal, type Principal } from "../acl/principal.js";
-import { activeOrgOfUser, runPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
+import { activeOrgOfUser, runOrg, runPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
 import { runEnded } from "../lib/run-ended.js";
 
@@ -68,7 +68,7 @@ async function runPrincipalFor(req: Request, run: SessionTokenPayload, orgId?: s
   if (run.uid === AGENT_RUN_USER) return runPrincipal(run);
   const person = remembered(req, run.uid) ?? (orgId ? ((await userPrincipal(run.uid, orgId)) as PersonPrincipal) : undefined);
   if (!person) return remember(req, await runPrincipal(run));
-  const org = orgId ?? person.orgId;
+  const org = runOrg(run, orgId ?? person.orgId);
   return remember(req, { kind: "run", userId: run.uid, ids: person.ids, orgId: org, sessionId: run.sid, agentSlug: run.aslug, ...(run.ws ? { workspaceId: run.ws } : {}) });
 }
 

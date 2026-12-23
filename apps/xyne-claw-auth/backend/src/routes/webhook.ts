@@ -2816,6 +2816,7 @@ async function handleAutomationWebhookAs(
         userId: clawUserId,
         agentSlug,
         ...(agent.spacesAppId ? { spacesAppId: agent.spacesAppId } : {}),
+        orgId: agent.orgId,
         ttlSeconds: 3600,
       })
     : undefined;
