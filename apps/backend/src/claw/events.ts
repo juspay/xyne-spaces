@@ -104,12 +104,20 @@ async function eventNote(agent: AgentInstall, event: BaseAppEvent): Promise<Reco
     return botNoteHeader(agent, { ...place, person: id(payload?.userId) });
   }
   if (event.eventType !== AppEventType.USER_MENTIONED || !config.digitalTwinAppEmail) return {};
-  const twin = await db.user.findFirst({
-    where: { id: agent.botUserId, email: { equals: config.digitalTwinAppEmail, mode: 'insensitive' } },
-    select: { id: true },
-  });
-  // The twin runs for each person mentioned, not for the sender: no one person to name.
-  return twin ? botNoteHeader(agent, place) : {};
+  // A newer install's bot has the workspace id in its email (apps/core/appUtils.ts installApp).
+  const emails = [config.digitalTwinAppEmail, config.digitalTwinAppEmail.replace('@', `-${agent.workspaceId}@`)];
+  try {
+    const twin = await db.user.findFirst({
+      where: { id: agent.botUserId, OR: emails.map((email) => ({ email: { equals: email, mode: 'insensitive' as const } })) },
+      select: { id: true },
+    });
+    // The twin runs for each person mentioned, not for the sender: no one person to name.
+    return twin ? botNoteHeader(agent, place) : {};
+  } catch (error) {
+    // The event is delivered either way.
+    logger.warn('[ClawAgents] no bot note for the event', { appId: agent.appId, error: error instanceof Error ? error.message : String(error) });
+    return {};
+  }
 }
 
 /** Deliver one event to one Claw agent. Returns the HTTP status and parsed body. */

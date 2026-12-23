@@ -57,20 +57,21 @@ type InstallNames = { appId?: unknown; workspaceId?: unknown; botUserId?: unknow
 
 /**
  * The agent install claw-auth acts for: the bot note's (`x-claw-bot-note` header), or, until notes
- * are required, the one it names (`appId`, `workspaceId`, `botUserId`, all required).
+ * are required, the one it names (`appId`, `workspaceId`, `botUserId`, all required). Ids sent with
+ * a note must be the note's: claw-auth keeps the token under the install it named.
  */
 function installClaim(headers: Record<string, unknown>, names: InstallNames): { appId: string; workspaceId: string; botUserId: string } {
-  const note = headers[BOT_NOTE_HEADER];
-  if (note !== undefined) {
-    const named = readBotNote(note);
-    // Not a 404: claw-auth takes that as the agent being removed.
-    if (!named) throw new ClawAgentError('invalid bot note', 403);
+  const [appId, workspaceId, botUserId] = [str(names.appId), str(names.workspaceId), str(names.botUserId)];
+  const named = readBotNote(headers[BOT_NOTE_HEADER]);
+  // 403s, not 404s: claw-auth takes a 404 as the agent being removed.
+  if (named) {
+    const differs = (appId && appId !== named.appId) || (workspaceId && workspaceId !== named.workspaceId) || (botUserId && botUserId !== named.botUserId);
+    if (differs) throw new ClawAgentError('the bot note is for another agent', 403);
     return named;
   }
-  if (config.xyneClaw.botNotesRequired) throw new ClawAgentError('a bot note is required', 403);
-  const [appId, workspaceId, botUserId] = [str(names.appId), str(names.workspaceId), str(names.botUserId)];
+  if (config.xyneClaw.botNotesRequired) throw new ClawAgentError('a valid bot note is required', 403);
   if (!appId || !workspaceId || !botUserId) throw new ClawAgentError('appId, workspaceId and botUserId are required', 400);
-  logger.info('[ClawAgents] asked for without a bot note', { appId, workspaceId });
+  logger.info('[ClawAgents] asked for without a valid bot note', { appId, workspaceId });
   return { appId, workspaceId, botUserId };
 }
 

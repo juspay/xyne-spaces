@@ -11,11 +11,11 @@ const mockConfig = {
   },
   digitalTwinAppEmail: 'twin@app.example',
 };
-const mockTwin = jest.fn(async (): Promise<{ id: string } | null> => null);
+const mockTwin = jest.fn(async (_args: unknown): Promise<{ id: string } | null> => null);
 jest.mock('@/config/env', () => ({ config: mockConfig }));
 jest.mock('@xyne/shared', () => ({ UserType: { AGENT: 'AGENT' }, UserStatus: { ACTIVE: 'ACTIVE', INACTIVE: 'INACTIVE' } }));
 jest.mock('@/utils/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn() } }));
-jest.mock('@/database/client', () => ({ db: { user: { findFirst: () => mockTwin() } } }));
+jest.mock('@/database/client', () => ({ db: { user: { findFirst: (args: unknown) => mockTwin(args) } } }));
 jest.mock('@/database/tenant/context', () => ({ runAsSystem: (fn: () => unknown) => fn() }));
 jest.mock('./runApproval', () => ({ runApprovalFor: jest.fn(async () => undefined) }));
 
@@ -112,6 +112,14 @@ describe('claw events', () => {
     const { claims } = await noteOf(mention, 'USER_MENTIONED');
     expect(claims).toMatchObject({ bot: 'bot1', thread: 't1' });
     expect(claims.person).toBeUndefined();
+    const { where } = mockTwin.mock.lastCall![0] as { where: { id: string; OR: Array<{ email: { equals: string } }> } };
+    expect(where.id).toBe('bot1');
+    expect(where.OR.map((o) => o.email.equals)).toEqual(['twin@app.example', 'twin-ws1@app.example']);
+  });
+
+  it('an event is delivered without a note when the twin can not be looked up', async () => {
+    mockTwin.mockRejectedValueOnce(new Error('db down'));
+    expect((await noteOf(mention, 'USER_MENTIONED')).note).toBeUndefined();
   });
 
   it('a note signed with an earlier Spaces key is read while that key is listed', async () => {
@@ -134,5 +142,6 @@ describe('claw events', () => {
     // The same claims as another kind of token.
     expect(readBotNote(signSpacesJwt(JSON.parse(Buffer.from(p, 'base64url').toString()), 'claw-app+jwt'))).toBeNull();
     expect(readBotNote(undefined)).toBeNull();
+    expect(readBotNote('bnVsbA.bnVsbA.x')).toBeNull(); // null header and payload
   });
 });

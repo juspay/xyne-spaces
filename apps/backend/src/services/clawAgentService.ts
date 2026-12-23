@@ -8,6 +8,7 @@ import { config } from '@/config/env';
 import { clawUserTokenHeader } from '@/services/clawUserToken';
 import { logger } from '@/utils/logger';
 import { findAgentBotInstall } from '@/bypassAcl/workspace/claw';
+import { findAgentInstall } from '@/claw/agentApps';
 import { botNoteHeader, type BotNoteInstall, type BotNotePlace } from '@/claw/botNote';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import { spacesCanSign } from '@/claw/jwt';
@@ -2218,7 +2219,8 @@ async function agentInstallBySlug(workspaceId: string, slug: string): Promise<Bo
   const key = `${workspaceId}|${slug}`;
   const hit = agentInstalls.get(key);
   if (hit && Date.now() - hit.at < AGENT_LIST_TTL_MS) return hit.install;
-  const url = `${getClawBaseUrl()}/claw/api/v1/internal/agents/installed?${await workspaceQuery(workspaceId)}&slug=${encodeURIComponent(slug)}`;
+  // Without the workspace's facts (workspaceQuery): a workspace with an agent is mapped already, and a call's turn has no tenant context to read them in.
+  const url = `${getClawBaseUrl()}/claw/api/v1/internal/agents/installed?${new URLSearchParams({ workspaceId, slug })}`;
   const res = await clawFetch(url, { headers: clawServiceHeaders('GET', url), signal: AbortSignal.timeout(AGENT_INSTALL_TIMEOUT_MS) });
   if (await isWorkspaceUnmapped(res)) return null;
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -2236,10 +2238,11 @@ async function agentInstallBySlug(workspaceId: string, slug: string): Promise<Bo
 /**
  * The bot note header (claw/botNote.ts) for a run Spaces asks the agent `slug` of `workspaceId` for;
  * `{}` when the agent isn't added there or can't be looked up in time. The run starts either way.
+ * A caller that has already found the agent gives its `appId`, which saves the lookup.
  */
-export async function agentRunNote(workspaceId: string, slug: string, place: BotNotePlace): Promise<Record<string, string>> {
+export async function agentRunNote(workspaceId: string, slug: string, place: BotNotePlace, appId?: string): Promise<Record<string, string>> {
   try {
-    const install = await agentInstallBySlug(workspaceId, slug);
+    const install = await (appId ? findAgentInstall(appId, workspaceId) : agentInstallBySlug(workspaceId, slug));
     return install ? botNoteHeader(install, place) : {};
   } catch (error) {
     logger.warn('[ClawAgentService] no bot note for the run', { slug, workspaceId, error: error instanceof Error ? error.message : String(error) });
@@ -2499,7 +2502,7 @@ export async function runS2SClawAgent(req: S2SRunAgentRequest): Promise<S2SRunAg
  */
 async function dispatchClawAgent(
   req: S2SRunAgentRequest,
-  _spacesAppId: string,
+  spacesAppId: string,
   caller: string,
 ): Promise<S2SRunAgentResponse> {
   const workspaceId = req.workspaceId ?? req.spacesWorkspaceId;
@@ -2509,7 +2512,7 @@ async function dispatchClawAgent(
   const url = getS2SAutomationUrl();
   const sessionId = req.sessionId ?? randomUUID();
   const task = await runTextValue(req.task, workspaceId, 'task');
-  const note = await agentRunNote(workspaceId, req.agentSlug, { kind: 'automation', channel: req.channelId });
+  const note = await agentRunNote(workspaceId, req.agentSlug, { kind: 'automation', channel: req.channelId }, spacesAppId);
   const payload = {
     sessionId,
     agentSlug: req.agentSlug,

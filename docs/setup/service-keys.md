@@ -59,5 +59,6 @@ Public-key maps accept several kids, so a rotation needs no downtime:
 
 Spaces also reads tokens it signed itself (agents' app tokens and bot notes), so it is a receiver of
 its own key: for `spaces-*`, step 2 includes `CLAW_DELEGATION_PUBLIC_KEYS` on the Spaces backend and
-worker, with both the old and the new public key. Bot notes last a day, so wait a day after step 3
-before step 4.
+worker, with both the old and the new public key. Claw's data plane is a receiver too
+(`CLAW_SPACES_PUBLIC_KEYS`). Bot notes last a day, so wait a little over a day after step 3 before
+step 4. If the old key leaked, don't wait: remove it everywhere at once.

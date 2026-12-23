@@ -1,3 +1,4 @@
+import { MessageType } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { logger } from '@/utils/logger';
@@ -119,7 +120,7 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
     // exactly as before.
     let appId: string | null;
     // The stored card; none for an ephemeral one.
-    let card: { senderId: string; conversationId: string } | null = null;
+    let card: { senderId: string; conversationId: string; msgType: string } | null = null;
     if (context.token) {
       if (!userId) {
         throw flowError(401, 'SESSION_EXPIRED', 'Unauthenticated');
@@ -199,7 +200,7 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
       // The bot note for the answer (claw/botNote.ts), for a stored card the agent's own bot posted.
       // An ephemeral card has no stored sender to check, so it gets none.
       const note =
-        card?.senderId === agent.botUserId
+        card?.senderId === agent.botUserId && card.msgType === MessageType.BOT
           ? botNoteHeader(agent, { kind: 'event', person: userId!, thread: card.conversationId, msg: messageId })
           : {};
       appResponse = await postAgentFlowAction(agent, userId!, body, { ...clawUserTokenHeader(input.user), ...note });

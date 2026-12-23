@@ -116,6 +116,7 @@ export function verifyEs256(
   } catch {
     return 'malformed';
   }
+  if (!header || typeof header !== 'object' || !payload || typeof payload !== 'object') return 'malformed';
   if (header.alg !== 'ES256') return 'malformed';
   if (opts.typ && header.typ !== opts.typ) return 'bad-claims';
   const kid = typeof header.kid === 'string' ? header.kid : '';
