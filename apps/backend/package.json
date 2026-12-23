@@ -106,7 +106,7 @@
     "@xyne/workflow-sdk": "4.0.9",
     "@y-sweet/sdk": "0.9.1",
     "archiver": "7.0.1",
-    "axios": "1.18.1",
+    "axios": "1.21.0",
     "blocknote-layout-server-utils": "4.2.0",
     "bull": "4.16.5",
     "compression": "1.8.2",
