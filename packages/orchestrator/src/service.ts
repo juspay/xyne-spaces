@@ -163,9 +163,9 @@ export function serveOrchestrator(options: OrchestratorServerOptions): Server {
   }
   const verifier = options.callers ? createRequestVerifier(options.callers) : null;
 
-  /** Checks a signed request's body once it is read: a 401 unless the signature is the caller's for this request. */
-  function checkSigned(req: IncomingMessage, claim: SignatureClaim | null, raw: string): void {
-    if (claim && !verifier!.accept(claim, req.method ?? '', req.url ?? '', raw)) {
+  /** Checks a signed request's body once it is read: a 401 unless it is the body the caller signed for. */
+  function checkSigned(claim: SignatureClaim | null, raw: string): void {
+    if (claim && !verifier!.accept(claim, raw)) {
       throw new SearchError(401, 'unauthorized');
     }
   }
@@ -178,7 +178,7 @@ export function serveOrchestrator(options: OrchestratorServerOptions): Server {
   async function handleSearch(req: IncomingMessage, res: ServerResponse, claim: SignatureClaim | null): Promise<void> {
     try {
       const raw = await readBody(req, limit);
-      checkSigned(req, claim, raw);
+      checkSigned(claim, raw);
       const request = parseSearchRequest(raw);
       const encryptedSummaries = req.headers[SUMMARIES_HEADER] === ENCRYPTED_SUMMARIES;
       const workspaceHeader = req.headers[WORKSPACE_HEADER];
@@ -200,7 +200,7 @@ export function serveOrchestrator(options: OrchestratorServerOptions): Server {
   async function handleIndex(req: IncomingMessage, res: ServerResponse, index: IndexFn, files: boolean, claim: SignatureClaim | null): Promise<void> {
     try {
       const raw = await readBody(req, indexLimit);
-      checkSigned(req, claim, raw);
+      checkSigned(claim, raw);
       const items = parseIndexRequest(raw);
       const results = await index(items);
       const written = results.filter(result => result.ok).length;
@@ -224,7 +224,7 @@ export function serveOrchestrator(options: OrchestratorServerOptions): Server {
   async function handleGet(req: IncomingMessage, res: ServerResponse, get: GetFn, claim: SignatureClaim | null): Promise<void> {
     try {
       const raw = await readBody(req, limit);
-      checkSigned(req, claim, raw);
+      checkSigned(claim, raw);
       const { schema, docId } = parseGetRequest(raw);
       const document = await get(schema, docId);
       sendJson(res, 200, { document: document ?? null });
@@ -258,11 +258,12 @@ export function serveOrchestrator(options: OrchestratorServerOptions): Server {
     } else if (isGet) {
       route = 'get';
     }
-    // A signed request is checked against its body once that is read; one with the token needs no more.
+    // A signed request's signature is checked here, before its body is read, and the body against it once read; one
+    // with the token needs no more.
     let claim: SignatureClaim | null = null;
     if (!isAuthorized(req, options.token)) {
       const header = req.headers[SIGNATURE_HEADER];
-      claim = verifier?.claim(typeof header === 'string' ? header : undefined, route) ?? null;
+      claim = verifier?.claim(typeof header === 'string' ? header : undefined, route, req.method ?? '', req.url ?? '') ?? null;
       if (!claim) {
         sendJson(res, 401, { error: 'unauthorized' });
         return;

@@ -1,4 +1,4 @@
-import { createHash, createPrivateKey, createPublicKey, randomBytes, sign, verify, type KeyObject } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, randomBytes, sign, timingSafeEqual, verify, type KeyObject } from 'node:crypto';
 
 /**
  * Signed requests to the orchestrator. Each caller has its own key pair: it signs every request with its private key,
@@ -8,9 +8,12 @@ import { createHash, createPrivateKey, createPublicKey, randomBytes, sign, verif
  * Signing method: ES256 (ECDSA on curve P-256 with SHA-256), as the other service-to-service proofs in this repository.
  * A key is given as PEM, or as one line of base64 of its DER form (PKCS#8 for a private key, SPKI for a public key).
  *
- * The header is `v1.<caller>.<time in ms>.<nonce>.<signature>`. The signature covers the caller, the method, the path,
- * the time, the nonce and the SHA-256 of the body, so it is good for that one request only: it is refused once it is
- * older than MAX_AGE_MS, and a second time within that window.
+ * The header is `v1.<caller>.<time in ms>.<nonce>.<SHA-256 of the body, hex>.<signature>`. The signature covers the
+ * caller, the method, the path, the time, the nonce and that hash, so it is good for that one request only: it is
+ * refused once it is older than MAX_AGE_MS, and a second time within that window.
+ *
+ * The hash travels in the header so the signature is checked before the body is read (a request that is not a listed
+ * caller's is refused without holding its body); the body is then compared with the hash.
  */
 
 /** What a caller may be listed for: `index` is both POST /index and POST /index-files. */
@@ -23,6 +26,7 @@ const ROUTES: readonly OrchestratorRoute[] = ['search', 'get', 'index'];
 const CALLER_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const NONCE_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
 const TIME_PATTERN = /^[0-9]{13}$/;
+const BODY_HASH_PATTERN = /^[0-9a-f]{64}$/;
 const SIGNATURE_PATTERN = /^[A-Za-z0-9_-]{86}$/;
 const NONCE_BYTES = 16;
 /** How long a signature is accepted after it was made, and how far ahead of this clock it may be. */
@@ -47,8 +51,11 @@ function keyMaterial(text: string, kind: 'private' | 'public'): KeyObject {
   return key;
 }
 
-function signedText(caller: string, method: string, path: string, time: string, nonce: string, body: string): Buffer {
-  const bodyHash = createHash('sha256').update(body).digest('hex');
+function hashOf(body: string): string {
+  return createHash('sha256').update(body).digest('hex');
+}
+
+function signedText(caller: string, method: string, path: string, time: string, nonce: string, bodyHash: string): Buffer {
   return Buffer.from([VERSION, caller, method, path, time, nonce, bodyHash].join('\n'));
 }
 
@@ -69,8 +76,9 @@ export function createRequestSigner(caller: string, privateKey: string): Request
     sign(method, path, body) {
       const time = String(Date.now());
       const nonce = randomBytes(NONCE_BYTES).toString('base64url');
-      const signature = sign('sha256', signedText(caller, method, path, time, nonce, body), { key, dsaEncoding: 'ieee-p1363' });
-      return [VERSION, caller, time, nonce, signature.toString('base64url')].join('.');
+      const bodyHash = hashOf(body);
+      const signature = sign('sha256', signedText(caller, method, path, time, nonce, bodyHash), { key, dsaEncoding: 'ieee-p1363' });
+      return [VERSION, caller, time, nonce, bodyHash, signature.toString('base64url')].join('.');
     },
   };
 }
@@ -113,20 +121,21 @@ export function parseCallers(json: string): Map<string, CallerEntry> {
   return callers;
 }
 
-/** A header that names a listed caller, for a route it may use, at an acceptable time. Its body is not checked yet. */
+/** A request whose header is a listed caller's signature for it, for a route that caller may use. Its body is not read yet. */
 export interface SignatureClaim {
   caller: string;
-  time: string;
-  nonce: string;
-  signature: Buffer;
-  key: KeyObject;
+  /** The SHA-256 (hex) the caller signed for the body. */
+  bodyHash: string;
 }
 
 export interface RequestVerifier {
-  /** The claim a header makes for `route`, or null when it is malformed, unknown, not listed for the route or out of time. */
-  claim(header: string | undefined, route: OrchestratorRoute): SignatureClaim | null;
-  /** Whether the claim's signature is the caller's for this request, and seen for the first time. */
-  accept(claim: SignatureClaim, method: string, path: string, body: string): boolean;
+  /**
+   * The claim a header makes for this request: null when it is malformed, names no listed caller or not for `route`, is
+   * out of time, is not that caller's signature for the method and path, or was used before.
+   */
+  claim(header: string | undefined, route: OrchestratorRoute, method: string, path: string): SignatureClaim | null;
+  /** Whether `body` is the one the claim was signed for. */
+  accept(claim: SignatureClaim, body: string): boolean;
 }
 
 export function createRequestVerifier(callers: Map<string, CallerEntry>, now: () => number = Date.now): RequestVerifier {
@@ -142,13 +151,18 @@ export function createRequestVerifier(callers: Map<string, CallerEntry>, now: ()
     }
   }
 
-  function claim(header: string | undefined, route: OrchestratorRoute): SignatureClaim | null {
+  function claim(header: string | undefined, route: OrchestratorRoute, method: string, path: string): SignatureClaim | null {
     const parts = (header ?? '').split('.');
-    if (parts.length !== 5) {
+    if (parts.length !== 6) {
       return null;
     }
-    const [version, caller, time, nonce, signature] = parts as [string, string, string, string, string];
-    const wellFormed = version === VERSION && TIME_PATTERN.test(time) && NONCE_PATTERN.test(nonce) && SIGNATURE_PATTERN.test(signature);
+    const [version, caller, time, nonce, bodyHash, signature] = parts as [string, string, string, string, string, string];
+    const wellFormed =
+      version === VERSION &&
+      TIME_PATTERN.test(time) &&
+      NONCE_PATTERN.test(nonce) &&
+      BODY_HASH_PATTERN.test(bodyHash) &&
+      SIGNATURE_PATTERN.test(signature);
     if (!wellFormed) {
       return null;
     }
@@ -156,26 +170,26 @@ export function createRequestVerifier(callers: Map<string, CallerEntry>, now: ()
     if (!entry || !entry.routes.has(route)) {
       return null;
     }
-    const age = now() - Number(time);
+    const current = now();
+    const age = current - Number(time);
     if (age > MAX_AGE_MS || age < -MAX_AHEAD_MS) {
       return null;
     }
-    return { caller, time, nonce, signature: Buffer.from(signature, 'base64url'), key: entry.key };
+    const text = signedText(caller, method, path, time, nonce, bodyHash);
+    if (!verify('sha256', text, { key: entry.key, dsaEncoding: 'ieee-p1363' }, Buffer.from(signature, 'base64url'))) {
+      return null;
+    }
+    forget(current);
+    const id = `${caller}.${nonce}`;
+    if (seen.has(id)) {
+      return null;
+    }
+    seen.set(id, Number(time) + MAX_AGE_MS + MAX_AHEAD_MS);
+    return { caller, bodyHash };
   }
 
-  function accept(given: SignatureClaim, method: string, path: string, body: string): boolean {
-    const text = signedText(given.caller, method, path, given.time, given.nonce, body);
-    if (!verify('sha256', text, { key: given.key, dsaEncoding: 'ieee-p1363' }, given.signature)) {
-      return false;
-    }
-    const time = now();
-    forget(time);
-    const id = `${given.caller}.${given.nonce}`;
-    if (seen.has(id)) {
-      return false;
-    }
-    seen.set(id, Number(given.time) + MAX_AGE_MS + MAX_AHEAD_MS);
-    return true;
+  function accept(given: SignatureClaim, body: string): boolean {
+    return timingSafeEqual(Buffer.from(hashOf(body)), Buffer.from(given.bodyHash));
   }
 
   return { claim, accept };
