@@ -470,7 +470,7 @@ describe("sandbox environment requests", () => {
     const { preview } = await requestDetail(db.store, PLATFORM, request.id, "admin");
     if (!preview?.ok) throw new Error(`TEST-ONLY: no files: ${JSON.stringify(preview)}`);
     expect(preview.offDisk).toEqual([
-      { repo: "git.example.net/acme/web", folder: "web", reason: "bitbucket" },
+      { repo: "git.example.net/acme/web", folder: "web", reason: "not-github" },
       { repo: "github.com/acme-org/shared-lib", folder: "shared", reason: "private" },
     ]);
     const job = preview.files.find((file) => file.path.endsWith("Job.acme-web-golden-builder.yaml"))!.content;
@@ -483,7 +483,7 @@ describe("sandbox environment requests", () => {
     // the main repository is on a Bitbucket server
     await expect(submitRequest(db.store, PLATFORM, "asker", testSettings({ steps: [{ type: "install", packages: ["."] }] }))).rejects.toMatchObject({
       status: 400,
-      message: "steps.0: installs packages in web, which is not on the disk (it is on Bitbucket). Packages are installed only for a repository on the disk; remove this step",
+      message: "steps.0: installs packages in web, which is not on the disk (it is on git.example.net, not on GitHub). Packages are installed only for a repository on the disk; remove this step",
     });
     await expect(submitRequest(db.store, PLATFORM, "asker", testSettings({ extraBuildCommands: "npm run build" }))).rejects.toMatchObject({ status: 400, message: expect.stringContaining("extraBuildCommands: they run in the main repository, which is not on the disk") });
     expect(db.requests).toEqual([]);
@@ -491,6 +491,36 @@ describe("sandbox environment requests", () => {
     db.state.askedGitHub = [];
     await submitRequest(db.store, PLATFORM, "asker", testSettings());
     expect(db.state.askedGitHub).toEqual([]);
+  });
+
+  it("answers a request whose install step only GitHub's missing answer refuses with 503, try again, as the approval does", async () => {
+    const steps = [{ type: "install" as const, packages: ["../shared"] }];
+    db.state.visibility = new Map();
+    await expect(submitRequest(db.store, PLATFORM, "asker", testSettings({ steps }))).rejects.toMatchObject({
+      status: 503,
+      message: "GitHub did not say whether github.com/acme-org/shared-lib is public, so this can't be checked yet; try again in a few minutes",
+    });
+    // a problem that stays whatever GitHub says is a 400, with every problem
+    await expect(submitRequest(db.store, PLATFORM, "asker", testSettings({ steps: [...steps, { type: "install", packages: ["."] }] }))).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringContaining("steps.1: installs packages in web, which is not on the disk (it is on git.example.net, not on GitHub)"),
+    });
+    expect(db.requests).toEqual([]);
+    // once GitHub says it is public, it is sent
+    db.state.visibility = new Map(TEST_VISIBILITY);
+    expect(await submitRequest(db.store, PLATFORM, "asker", testSettings({ steps }))).toMatchObject({ status: "pending" });
+  });
+
+  it("asks GitHub only once the workspace is one of the org's and the person who asks is a member of it", async () => {
+    const steps = [{ type: "install" as const, packages: ["../shared"] }];
+    db.state.askedGitHub = [];
+    db.state.outsiders.add("ws_1/asker");
+    await expect(submitRequest(db.store, PLATFORM, "asker", testSettings({ steps }))).rejects.toThrow("you are not a member of this workspace");
+    await expect(submitRequest(db.store, PLATFORM, "asker", testSettings({ steps, workspaceId: "ws_other_org" }))).rejects.toThrow("not a workspace of your organization");
+    expect(db.state.askedGitHub).toEqual([]);
+    db.state.outsiders.clear();
+    await submitRequest(db.store, PLATFORM, "asker", testSettings({ steps }));
+    expect(db.state.askedGitHub).toEqual([["git.example.net/acme/web", "github.com/acme-org/shared-lib"]]);
   });
 
   it("makes no files while GitHub has not said whether a repository is public: the preview and the approval say to try again", async () => {
@@ -1102,14 +1132,19 @@ describe("git org tokens", () => {
     expect(first.requestId).not.toBe((await orgChoices(db.store, PLATFORM, repos)).requestId);
     expect(first.refused).toEqual([]);
     // a new environment's builder clones the public GitHub one; the form says what happens to each other one
+    const unknown = offDiskWarning({ reason: "unknown", host: "github.com" });
+    const elsewhere = offDiskWarning({ reason: "not-github", host: "git.example.net" });
     expect(first.offDisk).toEqual([
-      { url: "git@github.com:acme-org/other.git", warning: offDiskWarning("unknown") },
-      { url: "ssh://git@ssh.git.example.net/acme/web.git", warning: offDiskWarning("bitbucket") },
-      { url: "https://git.example.net/scm/ACME/api.git", warning: offDiskWarning("bitbucket") },
-      { url: "https://git.example.net/scm/~someone/own.git", warning: offDiskWarning("bitbucket") },
-      { url: "https://github.com/by-hand-org/tool", warning: offDiskWarning("unknown") },
+      { url: "git@github.com:acme-org/other.git", warning: unknown },
+      { url: "ssh://git@ssh.git.example.net/acme/web.git", warning: elsewhere },
+      { url: "https://git.example.net/scm/ACME/api.git", warning: elsewhere },
+      { url: "https://git.example.net/scm/~someone/own.git", warning: elsewhere },
+      { url: "https://github.com/by-hand-org/tool", warning: unknown },
     ]);
-    expect(offDiskWarning("bitbucket")).toBe("not put on the disk (it is on Bitbucket). Each sandbox clones it when it starts, through the git gateway; no packages are installed for it in advance.");
+    // the git host is named, and what the git gateway does with a list that mixes public and private repositories is said
+    expect(elsewhere).toBe(
+      "not put on the disk (it is on git.example.net, not on GitHub). Each sandbox clones it when it starts, through the git gateway; no packages are installed for it in advance. When the list of repositories mixes public and private ones, the git gateway gives its sandboxes no git at all, so keep all of them public or all of them private.",
+    );
     // repositories added to a profile are never on a disk: GitHub is not asked
     db.state.askedGitHub = [];
     expect((await orgChoices(db.store, PLATFORM, repos, true)).offDisk).toEqual([]);

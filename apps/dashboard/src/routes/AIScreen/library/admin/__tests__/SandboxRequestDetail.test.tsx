@@ -372,16 +372,22 @@ describe('what an approver reads before approving', () => {
 
   it('says which repositories are not on the disk, and why: each sandbox clones them when it starts', () => {
     const offDisk = [
-      { repo: 'git.example.net/acme/web', folder: 'web', reason: 'bitbucket' },
+      { repo: 'git.example.net/acme/web', folder: 'web', reason: 'not-github' },
       { repo: 'github.com/acme/closed', folder: 'closed', reason: 'private' },
     ];
     const page = textOf(
       drawn(environment({}, { preview: { ok: true, fingerprint: 'f', files: [], offDisk } })),
     );
     expect(page).toContain('Not on the disk: each sandbox clones these when it starts');
-    expect(page).toContain('git.example.net/acme/web → web · on Bitbucket');
-    expect(page).toContain('github.com/acme/closed → closed · private on GitHub');
+    expect(page).toContain('git.example.net/acme/web → web · on git.example.net, not on GitHub');
+    expect(page).toContain(
+      'github.com/acme/closed → closed · private on GitHub, or no repository of that name',
+    );
     expect(page).toContain('it clones only public GitHub repositories, with no login');
+    // the git gateway gives a sandbox no git at all when its list mixes public and private repositories
+    expect(page).toContain(
+      'When the list of repositories mixes public and private ones, the git gateway gives its sandboxes no git at all, so keep all of them public or all of them private.',
+    );
     // nothing to say when every repository is on the disk
     const none = textOf(
       drawn(environment({}, { preview: { ok: true, fingerprint: 'f', files: [], offDisk: [] } })),

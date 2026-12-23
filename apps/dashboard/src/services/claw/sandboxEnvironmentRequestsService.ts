@@ -252,9 +252,11 @@ export interface SandboxEnvironmentFile {
  * builder clones only public GitHub repositories, with no login. `repo`: its place on the signed list (host/path).
  */
 export interface SandboxOffDiskRepo {
+  /** Its place on the signed list: host/path. */
   repo: string;
   folder: string;
-  reason: 'bitbucket' | 'private' | 'unknown';
+  /** not-github: on another git host, named by `repo`. private: GitHub shows it to nobody who is not signed in. unknown: GitHub did not say. */
+  reason: 'not-github' | 'private' | 'unknown';
 }
 
 /** The files a waiting request would give. Generated to look at; nothing is saved until approval. */
