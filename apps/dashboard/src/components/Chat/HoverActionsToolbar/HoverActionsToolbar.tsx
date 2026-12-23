@@ -1,3 +1,4 @@
+import { getConversationShare } from '../../../services/dlpService';
 import React, { useState, type ReactElement, type ReactNode } from 'react';
 import { Popover } from '../../ui/Popover';
 import EmojiPicker, { EmojiStyle, Theme } from 'emoji-picker-react';
@@ -103,6 +104,8 @@ export interface HoverActionsToolbarProps {
   onForwardMessage?: () => void;
   /** Set when the message holds hidden (DLP) values: opens the share dialog for its thread. */
   onShareHiddenValues?: () => void;
+  /** The thread to ask about when the More menu opens: the share item shows only if the user may share it. */
+  shareHiddenValuesConversationId?: string | undefined;
   onEmojiPickerOpenChange?: (isOpen: boolean) => void;
   onDropdownOpenChange?: (isOpen: boolean) => void;
   onBookmark?: () => void;
@@ -164,6 +167,7 @@ export const HoverActionsToolbar: React.FC<HoverActionsToolbarProps> = ({
   onSendToChannel,
   onForwardMessage,
   onShareHiddenValues,
+  shareHiddenValuesConversationId,
   onEmojiPickerOpenChange,
   onDropdownOpenChange,
   onBookmark,
@@ -220,10 +224,23 @@ export const HoverActionsToolbar: React.FC<HoverActionsToolbarProps> = ({
     handleEmojiOpenChange(false);
   };
 
+  // Whether this user may share the thread's hidden values: asked when the More menu opens, so
+  // the item is offered only to someone who can use it.
+  const [shareAllowedFor, setShareAllowedFor] = useState<string | null>(null);
   const handleDropdownOpenChange = (open: boolean): void => {
     setIsDropdownOpen(open);
     onDropdownOpenChange?.(open);
+    const conversationToShare = shareHiddenValuesConversationId;
+    if (open && onShareHiddenValues && conversationToShare) {
+      void getConversationShare(conversationToShare)
+        .then(share => setShareAllowedFor(share.canShare ? conversationToShare : null))
+        .catch(() => setShareAllowedFor(null));
+    }
   };
+  const canShareHiddenValues =
+    !!onShareHiddenValues &&
+    !!shareHiddenValuesConversationId &&
+    shareAllowedFor === shareHiddenValuesConversationId;
 
   // In the footer these live in More rather than on the bar.
   const showAskAI = !!onAskAI;
@@ -724,7 +741,7 @@ export const HoverActionsToolbar: React.FC<HoverActionsToolbarProps> = ({
 
                   {renderMenuAction('pin')}
 
-                  {onShareHiddenValues && (
+                  {canShareHiddenValues && (
                     <DropdownMenuItem
                       onClick={onShareHiddenValues}
                       data-testid='hover-action-share-hidden-values'
