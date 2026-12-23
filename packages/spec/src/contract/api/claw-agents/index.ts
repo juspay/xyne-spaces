@@ -104,12 +104,11 @@ export const clawAgents = route('/claw-agents', {
     response: z.object({ success: z.literal(true) }),
   },
   /**
-   * The user's bot note for their workspace (claw-auth, for the user its Claw session token names): a day, or with `job` 90 days. 503 when Spaces has no signing key.
+   * The user's bot note for their workspace (claw-auth, for the user its Claw session token names), for a day. 503 when Spaces has no signing key.
    */
   botNote: {
     method: 'POST',
     path: '/bot-note',
-    body: z.object({ job: z.unknown().optional() }),
     response: z.object({ success: z.literal(true), note: z.string() }),
   },
 });

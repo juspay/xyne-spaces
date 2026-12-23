@@ -140,24 +140,13 @@ describe('claw events', () => {
     Object.assign(mockConfig.xyneClaw, before);
   });
 
-  it('a person\'s note names their workspace: a day, or 90 days for a job', () => {
-    const user = { id: 'alice', workspaceId: 'ws1' };
-    const lifetime = (note: string) => {
-      const { iat, exp } = JSON.parse(Buffer.from(note.split('.')[1]!, 'base64url').toString()) as { iat: number; exp: number };
-      return (exp - iat) / 86_400;
-    };
-    const [day, job] = [personBotNote(user, 'person')!, personBotNote(user, 'job')!];
-    expect([lifetime(day), lifetime(job)]).toEqual([1, 90]);
-    expect(readBotNote(day)).toEqual({ workspaceId: 'ws1' });
-    expect(readBotNote(job)).toEqual({ workspaceId: 'ws1', jobPerson: 'alice' });
-  });
-
-  it('only a job note may last longer than a day', () => {
-    const now = Math.floor(Date.now() / 1000);
-    const long = { iss: 'xyne-spaces', aud: 'xyne-spaces-api', ws: 'ws1', person: 'alice', iat: now, exp: now + 2 * 86_400 };
-    expect(readBotNote(signSpacesJwt({ ...long, kind: 'event' }, 'claw-bot-note+jwt'))).toBeNull();
-    expect(readBotNote(signSpacesJwt({ ...long, kind: 'job' }, 'claw-bot-note+jwt'))).toEqual({ workspaceId: 'ws1', jobPerson: 'alice' });
-    expect(readBotNote(signSpacesJwt({ ...long, kind: 'job', person: undefined }, 'claw-bot-note+jwt'))).toBeNull();
+  it('a person\'s note names their workspace, for a day', () => {
+    const note = personBotNote({ id: 'alice', workspaceId: 'ws1' })!;
+    const { iat, exp } = JSON.parse(Buffer.from(note.split('.')[1]!, 'base64url').toString()) as { iat: number; exp: number };
+    expect(exp - iat).toBe(86_400);
+    expect(readBotNote(note)).toEqual({ workspaceId: 'ws1' });
+    const long = { iss: 'xyne-spaces', aud: 'xyne-spaces-api', ws: 'ws1', kind: 'person', person: 'alice', iat, exp: iat + 2 * 86_400 };
+    expect(readBotNote(signSpacesJwt(long, 'claw-bot-note+jwt'))).toBeNull();
   });
 
   it('only a bot note names an install', async () => {

@@ -3,11 +3,10 @@
  * claw/botNote.ts). Sent back when claw-auth asks Spaces for a bot's token or a directory read
  * (lib/spaces-agent-client.ts). They come from:
  *   - `x-claw-bot-note` on an event, a card click, a chat or a run Spaces starts (a day),
- *   - the session of a person using Claw's own pages (a day),
- *   - the session of a person approving a scheduled job (90 days, while they are active).
+ *   - the session of a person using Claw's own pages (a day).
  *
- * Kept in Redis, as a retry, a callback or a job may run on another replica: one hash per workspace,
- * with the day note that lasts longest and each person's job note, as `<exp>|<note>`.
+ * Kept in Redis, as a retry, a callback or a job may run on another replica: per workspace, the
+ * note that lasts longest, as `<exp>|<note>`.
  */
 
 import type { NextFunction, Request, Response } from "express";
@@ -25,27 +24,20 @@ const BOT_NOTE_TYP = "claw-bot-note+jwt";
 /** While Redis is down its client queues commands: a request waits this long once, then none does for a while. */
 const REDIS_WAIT_MS = 300;
 const REDIS_PAUSE_MS = 10_000;
-/** Job notes tried for one call: each may be from someone who has left. */
-const MAX_JOB_NOTES = 5;
-/** A day note with less than this left is renewed: a run started now may outlast it. */
+/** A note with less than this left is renewed: a run started now may outlast it. */
 const RENEW_BEFORE_SECONDS = 12 * 60 * 60;
 
-const NoteClaims = z.object({ ws: z.string().min(1), kind: z.string(), person: z.string().min(1).optional(), exp: z.number() });
+const NoteClaims = z.object({ ws: z.string().min(1), exp: z.number() });
 
-const DAY = "day";
-const notesKey = (workspaceId: string): string => `spaces-bot-notes:${workspaceId}`;
+const noteKey = (workspaceId: string): string => `spaces-bot-note:${workspaceId}`;
 const nowSeconds = (): number => Math.floor(Date.now() / 1000);
 
-/** HSET unless the kept note lasts at least as long; the hash lives as long as its longest note. ARGV: field, exp, note, now. */
+/** SET unless the kept note lasts at least as long. ARGV: exp, note, now. */
 const KEEP_LUA = `
-local kept = redis.call('HGET', KEYS[1], ARGV[1])
-if kept and (tonumber(string.match(kept, '^%d+')) or 0) >= tonumber(ARGV[2]) then return 0 end
-redis.call('HSET', KEYS[1], ARGV[1], ARGV[2] .. '|' .. ARGV[3])
-local left = tonumber(ARGV[2]) - tonumber(ARGV[4])
-if redis.call('TTL', KEYS[1]) < left then redis.call('EXPIRE', KEYS[1], left) end
+local kept = redis.call('GET', KEYS[1])
+if kept and (tonumber(string.match(kept, '^%d+')) or 0) >= tonumber(ARGV[1]) then return 0 end
+redis.call('SET', KEYS[1], ARGV[1] .. '|' .. ARGV[2], 'EX', math.max(1, tonumber(ARGV[1]) - tonumber(ARGV[3])))
 return 1`;
-/** HDEL, unless the note was replaced meanwhile. ARGV: field, entry. */
-const DROP_LUA = `if redis.call('HGET', KEYS[1], ARGV[1]) == ARGV[2] then return redis.call('HDEL', KEYS[1], ARGV[1]) end return 0`;
 
 let pausedUntil = 0;
 
@@ -78,10 +70,8 @@ export async function keepBotNote(note: string): Promise<boolean> {
       issuer: "xyne-spaces",
       audience: "xyne-spaces-api",
     });
-    const { ws, kind, person, exp } = NoteClaims.parse(payload);
-    if (kind === "job" && !person) throw new Error("a job note names no person");
-    const field = kind === "job" ? `job:${person}` : DAY;
-    await onRedis((redis) => redis.eval(KEEP_LUA, 1, notesKey(ws), field, String(exp), note, String(nowSeconds())));
+    const { ws, exp } = NoteClaims.parse(payload);
+    await onRedis((redis) => redis.eval(KEEP_LUA, 1, noteKey(ws), String(exp), note, String(nowSeconds())));
     return true;
   } catch (err) {
     log.warn(`[bot-notes] note not kept: ${errMsg(err)}`);
@@ -89,57 +79,35 @@ export async function keepBotNote(note: string): Promise<boolean> {
   }
 }
 
-interface KeptNote {
-  field: string;
-  entry: string;
-  exp: number;
-  note: string;
-}
-
-function kept(field: string, entry: string): KeptNote {
+async function keptNote(workspaceId: string): Promise<{ exp: number; note: string } | null> {
+  const entry = await onRedis((redis) => redis.get(noteKey(workspaceId)));
+  if (!entry) return null;
   const at = entry.indexOf("|");
-  return { field, entry, exp: Number(entry.slice(0, at)), note: entry.slice(at + 1) };
+  const exp = Number(entry.slice(0, at));
+  return exp > nowSeconds() ? { exp, note: entry.slice(at + 1) } : null;
 }
 
-/** Whether `workspaceId` has a day note with enough time left for a run started now. */
-export async function hasDayNote(workspaceId: string): Promise<boolean> {
-  const entry = await onRedis((redis) => redis.hget(notesKey(workspaceId), DAY));
-  return !!entry && kept(DAY, entry).exp > nowSeconds() + RENEW_BEFORE_SECONDS;
+/** Whether `workspaceId` has a note with enough time left for a run started now. */
+export async function hasBotNote(workspaceId: string): Promise<boolean> {
+  return ((await keptNote(workspaceId))?.exp ?? 0) > nowSeconds() + RENEW_BEFORE_SECONDS;
 }
-
-/** The workspace's live notes: the day note first, then the job notes, newest first. */
-async function notesOf(workspaceId: string): Promise<KeptNote[]> {
-  try {
-    const all = Object.entries(await onRedis((redis) => redis.hgetall(notesKey(workspaceId))));
-    const live = all.map(([field, entry]) => kept(field, entry)).filter(({ exp }) => exp > nowSeconds());
-    const jobs = live.filter(({ field }) => field !== DAY).sort((a, b) => b.exp - a.exp);
-    return [...live.filter(({ field }) => field === DAY), ...jobs.slice(0, MAX_JOB_NOTES)];
-  } catch (err) {
-    log.warn(`[bot-notes] notes not read: ${errMsg(err)}`);
-    return [];
-  }
-}
-
-/** Spaces' answer to a note: "gone" when the person who gave it has left, "refused" for any other no. */
-export type NoteAnswer = "gone" | "refused" | null;
 
 /**
- * Runs a Spaces call with the workspace's notes in turn, while Spaces refuses them (`answer`), and
- * last without one: Spaces decides whether it needs a note.
+ * Runs a Spaces call with the workspace's note; without one when there is none or Spaces refuses
+ * it (`refused`): Spaces decides whether it needs a note.
  */
-export async function withBotNote<T>(workspaceId: string, answer: (err: unknown) => NoteAnswer, call: (headers: Record<string, string>) => Promise<T>): Promise<T> {
-  for (const { field, entry, note } of await notesOf(workspaceId)) {
-    try {
-      return await call({ [BOT_NOTE_HEADER]: note });
-    } catch (err) {
-      const said = answer(err);
-      if (!said) throw err;
-      if (said === "gone") {
-        void onRedis((redis) => redis.eval(DROP_LUA, 1, notesKey(workspaceId), field, entry)).catch(() => undefined);
-      }
-    }
+export async function withBotNote<T>(workspaceId: string, refused: (err: unknown) => boolean, call: (headers: Record<string, string>) => Promise<T>): Promise<T> {
+  const kept = await keptNote(workspaceId).catch((err) => {
+    log.warn(`[bot-notes] note not read: ${errMsg(err)}`);
+    return null;
+  });
+  if (!kept) return call({});
+  try {
+    return await call({ [BOT_NOTE_HEADER]: kept.note });
+  } catch (err) {
+    if (!refused(err)) throw err;
+    return call({});
   }
-  return call({});
 }
 
 /** Keeps the bot note a request carries before its route runs. Its signature is the check: any route may bring one. */

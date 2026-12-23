@@ -60,12 +60,11 @@
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { DataPlaneError, deviceCall } from "../lib/data-plane.js";
-import { bindClawUserInSpaces, keepJobBotNote, SpacesAgentError } from "../lib/spaces-agent-client.js";
+import { bindClawUserInSpaces, SpacesAgentError } from "../lib/spaces-agent-client.js";
 import { clawSessionToken } from "../lib/spaces-session.js";
 import { verifiedUser } from "../middleware/require-auth.js";
 import { forgetOrgAdmins } from "../middleware/agent-acl.js";
 import { forgetLlmEndpoints } from "../lib/llm-endpoints.js";
-import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "../lib/errors.js";
 import { guard } from "../acl/guard.js";
@@ -168,7 +167,6 @@ router.post("/:op", guard({ who: ["user"], body: { agent: orgAgent }, check: bro
       }
     }
     const data = await deviceCall(op, { orgId: user.orgId, userId: user.userId }, body.data);
-    if (op === "delegate") void keepJobNote(req, body.data["delegation"]);
     // The org's admins changed: claw-auth's kept copy of the list (agent-acl.ts) is stale.
     if (op === "admins-change") forgetOrgAdmins(user.orgId);
     if (op === "llm-endpoints-change") forgetLlmEndpoints(user.orgId);
@@ -202,25 +200,6 @@ async function bindInSpaces(req: Request, clawUserId: string): Promise<{ status:
     log.warn(`[devices] claw-user-binding skipped: ${errMsg(err)}`);
   }
   return null;
-}
-
-/**
- * Keep a bot note for an approved job, so it can act as its agent on days nobody uses Claw in the
- * job's workspace (lib/bot-notes.ts). On the person's session in that workspace, which may not be
- * the one they approve from.
- */
-async function keepJobNote(req: Request, delegation: unknown): Promise<void> {
-  const { job } = delegation as { job?: unknown };
-  if (typeof job !== "string") return;
-  try {
-    const row = await prisma.scheduledJob.findUnique({ where: { id: job }, select: { workspaceId: true } });
-    const headers = row?.workspaceId ? { ...req.headers, "x-workspace-id": row.workspaceId } : req.headers;
-    const clawSession = row ? clawSessionToken({ headers }) : undefined;
-    if (clawSession) await keepJobBotNote(clawSession);
-    else log.warn(`[devices] no bot note for job ${job}: ${row ? "its approver isn't signed in to its workspace" : "not the approver's job"}`);
-  } catch (err) {
-    log.warn(`[devices] no bot note for job ${job}: ${errMsg(err)}`);
-  }
 }
 
 export const devicesRouter: Router = router;

@@ -10,7 +10,7 @@ import { CLAW_SESSION_HEADER, CLAW_SESSION_PATH, clawSessionToken } from "../lib
 import { checkResultCallbackToken, verifySessionToken, type SessionTokenPayload } from "../lib/session-tokens.js";
 import { DELEGATION_HEADER, verifySpacesDelegation } from "../lib/spaces-delegation.js";
 import { claimDelegationJti } from "../lib/spaces-event-replay.js";
-import { keepDayBotNote } from "../lib/spaces-agent-client.js";
+import { keepPersonBotNote } from "../lib/spaces-agent-client.js";
 import { prisma } from "../db.js";
 import { enterAs, isPerson, principalOf, type PersonPrincipal, type Principal } from "../acl/principal.js";
 import { activeOrgOfUser, runOrg, runPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
@@ -285,7 +285,7 @@ async function resolveSpacesIdentityUncached(req: Request): Promise<SpacesIdenti
   if (!me) return { kind: "anonymous" };
   const { id, workspaceId: activeWorkspaceId, memberId } = me.user;
   // The runs this person starts here act as the workspace's agents (lib/bot-notes.ts).
-  if (activeWorkspaceId) void keepDayBotNote(clawSession, activeWorkspaceId);
+  if (activeWorkspaceId) void keepPersonBotNote(clawSession, activeWorkspaceId);
   return {
     kind: "user",
     userId: id,
