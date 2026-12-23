@@ -245,6 +245,36 @@ describe('ThreadAppCard', () => {
     expect(uploadArtifactAppPicture).not.toHaveBeenCalled();
   });
 
+  it('moves the queue on when another tab saves the picture first', async () => {
+    getArtifactApp.mockResolvedValue(appData());
+    await render([
+      { id: 'att-1', link: link(1) },
+      { id: 'att-2', link: link(2) },
+    ]);
+    expect(captureFrames().map(frame => frame.dataset.version)).toEqual(['ver-1']);
+    getArtifactApp.mockResolvedValue(appData({ pictured: [1] }));
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['artifact-app', 'app-1'] });
+    });
+    await settle();
+    expect(captureFrames().map(frame => frame.dataset.version)).toEqual(['ver-2']);
+  });
+
+  it('lets the next card capture while an upload is still on its way', async () => {
+    getArtifactApp.mockResolvedValue(appData());
+    uploadArtifactAppPicture.mockReturnValue(new Promise(() => undefined));
+    await render([
+      { id: 'att-1', link: link(1) },
+      { id: 'att-2', link: link(2) },
+    ]);
+    const done = captures.done.get('ver-1');
+    await act(async () => {
+      done?.(png());
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(captureFrames().map(frame => frame.dataset.version)).toEqual(['ver-2']);
+  });
+
   it('drops the capture when the thread closes and tries again on the next view', async () => {
     getArtifactApp.mockResolvedValue(appData());
     await render([{ id: 'att-1', link: link(2) }]);
@@ -316,7 +346,7 @@ describe('ThreadAppCard', () => {
     );
     await render([{ id: 'att-1', link: link(2) }]);
     const [card] = cards();
-    expect(card?.textContent).toContain('Published · Version 2');
+    expect(card?.textContent).toContain('Published · Version 1');
     expect(pictureIn(card!)?.getAttribute('src')).toBe('/pictures/app-1/ver-1');
     expect(captureFrames()).toHaveLength(0);
     click(buttonIn(card!, 'Open'));

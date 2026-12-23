@@ -518,7 +518,9 @@ export const ReactArtifactView = ({
             </span>
           )}
           {savedAppId && (
-            <ArtifactSavedIndicator appId={savedAppId} {...(versionId ? { versionId } : {})} />
+            <span className='flex shrink-0 @max-sm/arthead:hidden'>
+              <ArtifactSavedIndicator appId={savedAppId} {...(versionId ? { versionId } : {})} />
+            </span>
           )}
           {payload.dataRequirements?.some(r => r.source) && (
             <button

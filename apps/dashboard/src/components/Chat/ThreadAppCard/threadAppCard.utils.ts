@@ -17,6 +17,7 @@ export type ThreadAppCardState =
       waiting: boolean;
       manifest: ReactArtifactManifest;
       openVersionId: string | undefined;
+      versionNumber: number;
       pictureVersionId: string | null;
       needsCapture: boolean;
     };
@@ -60,12 +61,13 @@ export function threadAppCardState(
     waiting,
     manifest,
     openVersionId,
+    versionNumber: shown?.versionNumber ?? link.versionNumber,
     pictureVersionId: shown?.hasPicture ? shown.id : null,
     needsCapture: app.isOwner && shown !== undefined && !shown.hasPicture,
   };
 }
 
 export function threadAppMeta(link: ThreadAppLink, state: ThreadAppCardState): string {
-  const label = state.kind === 'ready' && state.published ? 'Published' : 'App';
-  return `${label} · Version ${link.versionNumber}`;
+  if (state.kind !== 'ready') return `App · Version ${link.versionNumber}`;
+  return `${state.published ? 'Published' : 'App'} · Version ${state.versionNumber}`;
 }

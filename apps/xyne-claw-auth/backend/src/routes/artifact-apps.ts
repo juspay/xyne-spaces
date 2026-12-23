@@ -1426,14 +1426,38 @@ const putVersionPicture = async (req: Request<{ id: string; versionId: string }>
   }
 
   const path = picturePathFor(app.id, version.id, picture.mimeType);
-  await gcsService.uploadFile(bytes, path, picture.mimeType);
-  await prisma.artifactAppVersion.update({ where: { id: version.id }, data: { pictureStoragePath: path } });
-  if (version.pictureStoragePath) {
-    void gcsService.deleteFile(version.pictureStoragePath).catch((err: unknown) => {
-      log.warn(`failed deleting replaced picture app=${app.id} version=${version.id}: ${String(err)}`);
+  const discard = (stalePath: string): void => {
+    void gcsService.deleteFile(stalePath).catch((err: unknown) => {
+      log.warn(`failed deleting picture ${stalePath} app=${app.id} version=${version.id}: ${String(err)}`);
     });
+  };
+
+  try {
+    await gcsService.uploadFile(bytes, path, picture.mimeType);
+  } catch (err) {
+    log.error(`failed uploading picture app=${app.id} version=${version.id}: ${String(err)}`);
+    res.status(502).json({ success: false, error: "Could not save the picture" });
+    return;
   }
 
+  try {
+    const swapped = await prisma.artifactAppVersion.updateMany({
+      where: { id: version.id, pictureStoragePath: version.pictureStoragePath ?? null },
+      data: { pictureStoragePath: path },
+    });
+    if (swapped.count === 0) {
+      discard(path);
+      res.status(409).json({ success: false, error: "Another picture was saved for this version first" });
+      return;
+    }
+  } catch (err) {
+    discard(path);
+    log.error(`failed recording picture app=${app.id} version=${version.id}: ${String(err)}`);
+    res.status(502).json({ success: false, error: "Could not save the picture" });
+    return;
+  }
+
+  if (version.pictureStoragePath) discard(version.pictureStoragePath);
   res.json({ success: true, hasPicture: true });
 };
 artifactAppsRouter.put(

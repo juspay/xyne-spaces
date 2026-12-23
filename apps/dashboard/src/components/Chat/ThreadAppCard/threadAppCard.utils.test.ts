@@ -102,13 +102,30 @@ describe('threadAppCardState', () => {
   });
 
   it('counts an app as published only once a version is pinned', () => {
-    const shared = threadAppCardState(link, data({ visibility: 'WORKSPACE' }, ['ver-2']), null);
+    const shared = threadAppCardState(
+      link,
+      data({ visibility: 'WORKSPACE' }, ['ver-1', 'ver-2']),
+      null,
+    );
     expect(threadAppMeta(link, shared)).toBe('App · Version 2');
     const pinned = threadAppCardState(
       link,
-      data({ visibility: 'WORKSPACE', publishedVersionId: 'ver-2' }, ['ver-2']),
+      data({ visibility: 'WORKSPACE', publishedVersionId: 'ver-2' }, ['ver-1', 'ver-2']),
       null,
     );
     expect(threadAppMeta(link, pinned)).toBe('Published · Version 2');
+  });
+
+  it('labels a teammate card with the published version it shows', () => {
+    const teammate = threadAppCardState(
+      link,
+      data({ isOwner: false, visibility: 'WORKSPACE', publishedVersionId: 'ver-1' }, [
+        'ver-1',
+        'ver-2',
+      ]),
+      null,
+    );
+    expect(teammate).toMatchObject({ openVersionId: 'ver-1', versionNumber: 1 });
+    expect(threadAppMeta(link, teammate)).toBe('Published · Version 1');
   });
 });

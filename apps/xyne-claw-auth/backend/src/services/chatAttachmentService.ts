@@ -128,40 +128,62 @@ function inlineMetadata(attachment: Base64Attachment): Record<string, unknown> |
   return Object.keys(metadata).length > 0 ? metadata : undefined;
 }
 
+const SERVER_APP_FIELDS = ["appId", "versionId", "versionNumber", "pending"] as const;
+
+interface ArtifactAppResult {
+  metadata: Record<string, unknown> | undefined;
+  build: PersistedAppBuild | null;
+}
+
+function titleOf(manifest: Record<string, unknown>): string | null {
+  const { title } = manifest;
+  return typeof title === "string" && title.trim() ? title.trim() : null;
+}
+
+function withoutServerAppFields(manifest: Record<string, unknown>): Record<string, unknown> {
+  const rest = { ...manifest };
+  for (const field of SERVER_APP_FIELDS) delete rest[field];
+  return rest;
+}
+
 async function withArtifactApp(
   metadata: Record<string, unknown> | undefined,
   buffer: Buffer,
   uploaderUserId: string,
   app: CallbackAppContext | undefined,
-): Promise<Record<string, unknown> | undefined> {
+): Promise<ArtifactAppResult> {
   const reactArtifact = metadata?.["reactArtifact"];
-  if (!app || !reactArtifact || typeof reactArtifact !== "object") return metadata;
-  const session = await attachArtifactToApp({
-    conversationId: app.conversationId,
-    userId: uploaderUserId,
-    payload: buffer,
-    target: reactArtifact as ArtifactAppTarget,
-  });
-  if (!session) return metadata;
+  if (!reactArtifact || typeof reactArtifact !== "object" || Array.isArray(reactArtifact)) {
+    return { metadata, build: null };
+  }
+  const manifest = withoutServerAppFields(reactArtifact as Record<string, unknown>);
+  const session = app
+    ? await attachArtifactToApp({
+        conversationId: app.conversationId,
+        userId: uploaderUserId,
+        payload: buffer,
+        target: reactArtifact as ArtifactAppTarget,
+      })
+    : null;
+  if (!session) return { metadata: { ...metadata, reactArtifact: manifest }, build: null };
   return {
-    ...metadata,
-    reactArtifact: {
-      ...(reactArtifact as Record<string, unknown>),
+    metadata: {
+      ...metadata,
+      reactArtifact: {
+        ...manifest,
+        appId: session.appId,
+        versionId: session.versionId,
+        versionNumber: session.versionNumber,
+        ...(session.pending ? { pending: true } : {}),
+      },
+    },
+    build: {
       appId: session.appId,
       versionId: session.versionId,
       versionNumber: session.versionNumber,
-      ...(session.pending ? { pending: true } : {}),
+      title: titleOf(manifest),
     },
   };
-}
-
-export function appBuildOf(metadata: Record<string, unknown> | undefined): PersistedAppBuild | null {
-  const manifest = metadata?.["reactArtifact"];
-  if (!manifest || typeof manifest !== "object") return null;
-  const { appId, versionId, versionNumber, title } = manifest as Record<string, unknown>;
-  if (typeof appId !== "string" || !appId || typeof versionId !== "string" || !versionId) return null;
-  if (typeof versionNumber !== "number" || !Number.isInteger(versionNumber) || versionNumber < 1) return null;
-  return { appId, versionId, versionNumber, title: typeof title === "string" && title.trim() ? title.trim() : null };
 }
 
 export async function persistBase64ChatAttachments(
@@ -178,7 +200,7 @@ export async function persistBase64ChatAttachments(
       const buffer = Buffer.from(attachment.data, "base64");
       const destPath = pathFor(uploaderUserId, attachment.fileName);
       await gcsService.uploadFile(buffer, destPath, attachment.mimeType);
-      const metadata = await withArtifactApp(inlineMetadata(attachment), buffer, uploaderUserId, app);
+      const { metadata, build } = await withArtifactApp(inlineMetadata(attachment), buffer, uploaderUserId, app);
       const row = await chatAttachmentRepository.create({
         chatMessageId,
         uploaderUserId,
@@ -190,7 +212,6 @@ export async function persistBase64ChatAttachments(
         ...(metadata ? { metadata } : {}),
       });
       queueAgentFileThumbnail(row, buffer);
-      const build = appBuildOf(metadata);
       results.push({
         id: row.id,
         originalFilename: row.originalFilename,

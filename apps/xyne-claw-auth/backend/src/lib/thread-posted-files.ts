@@ -22,3 +22,13 @@ export async function markFilesPostedToThread(
   });
   return count;
 }
+
+export async function postFilesToThread(
+  upload: () => Promise<unknown>,
+  persistedFiles: Promise<readonly PersistedFile[]>,
+  postedNames: readonly string[],
+  onMarkError: (err: unknown) => void,
+): Promise<void> {
+  await upload();
+  void persistedFiles.then((files) => markFilesPostedToThread(files, postedNames)).catch(onMarkError);
+}

@@ -109,7 +109,7 @@ import {
   type Base64Attachment,
   type PersistedAttachmentRef,
 } from "../services/chatAttachmentService.js";
-import { markFilesPostedToThread, type PersistedFile } from "../lib/thread-posted-files.js";
+import { postFilesToThread, type PersistedFile } from "../lib/thread-posted-files.js";
 import { getSpacesUserWorkspaceId, getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { ensureUserExists, orgIdForSpacesUser, resolveClawUserIdForSpacesIdentity, spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { finalizeOrphanedRun } from "../services/orphan-run-finalizer.js";
@@ -5463,11 +5463,12 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
           JSON.stringify(clawArtifacts.length > 0 ? { ...convMetadata, clawArtifacts } : convMetadata),
         );
         try {
-          await spacesAppFetchMultipart("/files/filesUpload", form, token);
-          const postedNames = prepared.attachments.map((att) => att.fileName);
-          void persistedFiles
-            .then((files) => markFilesPostedToThread(files, postedNames))
-            .catch((err) => log.warn("Failed to mark files posted to the thread", { error: errMsg(err) }));
+          await postFilesToThread(
+            () => spacesAppFetchMultipart("/files/filesUpload", form, token),
+            persistedFiles,
+            prepared.attachments.map((att) => att.fileName),
+            (err) => log.warn("Failed to mark files posted to the thread", { error: errMsg(err) }),
+          );
           log.info(
             `Agent ${ctx.agentSlug}: replied with ${prepared.attachments.length} attachment(s)` +
             (agentResult.length > MAX_MESSAGE_CHARS ? ` (PDF fallback, original ${agentResult.length} chars)` : ""),

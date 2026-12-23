@@ -11,6 +11,7 @@ const HIDE_SCROLLBARS = 'html{scrollbar-width:none}::-webkit-scrollbar{display:n
 
 export function pageTileHtml(html: string): string {
   const doc = new DOMParser().parseFromString(html, 'text/html');
+  doc.querySelectorAll('meta[http-equiv="refresh" i]').forEach(meta => meta.remove());
   const policy = doc.createElement('meta');
   policy.setAttribute('http-equiv', 'Content-Security-Policy');
   policy.setAttribute('content', PAGE_TILE_POLICY);

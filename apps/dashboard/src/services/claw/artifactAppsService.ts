@@ -281,6 +281,8 @@ export function artifactAppPictureUrl(appId: string, versionId: string): string 
   return `${CLAW_API_BASE}${BASE}/${encodeURIComponent(appId)}/versions/${encodeURIComponent(versionId)}/picture`;
 }
 
+const PICTURE_UPLOAD_TIMEOUT_MS = 30_000;
+
 export async function uploadArtifactAppPicture(
   appId: string,
   versionId: string,
@@ -288,6 +290,11 @@ export async function uploadArtifactAppPicture(
 ): Promise<{ hasPicture: true }> {
   return clawRequest(
     `${BASE}/${encodeURIComponent(appId)}/versions/${encodeURIComponent(versionId)}/picture`,
-    { method: 'PUT', body: picture, headers: { 'Content-Type': picture.type || 'image/png' } },
+    {
+      method: 'PUT',
+      body: picture,
+      headers: { 'Content-Type': picture.type || 'image/png' },
+      signal: AbortSignal.timeout(PICTURE_UPLOAD_TIMEOUT_MS),
+    },
   );
 }

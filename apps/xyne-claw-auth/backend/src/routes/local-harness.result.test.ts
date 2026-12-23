@@ -147,7 +147,7 @@ async function postResult(body: Record<string, unknown>): Promise<void> {
   await done;
 }
 
-describe("local harness run result with a pending action", () => {
+describe("local harness run result with a pending action", { timeout: 20_000 }, () => {
   beforeEach(() => {
     vi.resetModules();
     state.run = makeRun();

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 type Version = { id: string; appId: string; versionNumber: number };
-type App = { id: string; title: string; ownerUserId: string; isArchived: boolean; headVersionId: string | null; publishedVersionId: string | null };
+type App = { id: string; title: string; ownerUserId: string; isArchived: boolean; headVersionId: string | null; publishedVersionId: string | null; pendingVersionId?: string | null };
 
 const state = vi.hoisted(() => ({ app: null as App | null, versions: [] as Version[] }));
 
@@ -46,6 +46,20 @@ describe("pinning the version a publish approval names", () => {
 
   it("keeps a version of this app the agent named", async () => {
     expect(await pinPublishVersion({ appId: APP_ID, versionId: "ver-1" }, "owner")).toMatchObject({ ok: true, params: { versionId: "ver-1", versionNumber: 1 } });
+  });
+
+  it("refuses while a thread build waits to be accepted, unless an older version is named", async () => {
+    state.app = { ...state.app!, pendingVersionId: "ver-3" };
+    const unnamed = await pinPublishVersion({ appId: APP_ID }, "owner");
+    expect(unnamed).toMatchObject({ ok: false });
+    expect(unnamed.ok ? "" : unnamed.error).toContain("accept");
+    expect(await pinPublishVersion({ appId: APP_ID, versionId: "ver-3" }, "owner")).toMatchObject({ ok: false });
+    expect(await pinPublishVersion({ appId: APP_ID, versionId: "ver-1" }, "owner")).toMatchObject({ ok: true, params: { versionId: "ver-1" } });
+  });
+
+  it("publishes as usual once the waiting build is accepted", async () => {
+    state.app = { ...state.app!, pendingVersionId: "ver-2" };
+    expect(await pinPublishVersion({ appId: APP_ID }, "owner")).toMatchObject({ ok: true, params: { versionId: "ver-2" } });
   });
 
   it("refuses another app's version, and a non-owner", async () => {

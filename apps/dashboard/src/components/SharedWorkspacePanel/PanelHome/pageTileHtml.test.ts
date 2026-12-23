@@ -33,6 +33,16 @@ describe('pageTileHtml', () => {
     expect(PAGE_TILE_POLICY).not.toMatch(/script-src|unsafe-eval|\*|blob:|https?:/);
   });
 
+  it('removes auto-redirects wherever they are and in any case', () => {
+    const doc = parse(
+      pageTileHtml(
+        '<html><head><meta http-equiv="refresh" content="0;url=https://x.test"></head><body><meta HTTP-EQUIV="Refresh" content="1;url=https://y.test"><p>Hi</p></body></html>',
+      ),
+    );
+    expect(doc.querySelectorAll('meta[http-equiv="refresh" i]')).toHaveLength(0);
+    expect(doc.querySelector('p')?.textContent).toBe('Hi');
+  });
+
   it('adds the rule to a page with no head or html tags', () => {
     const doc = parse(pageTileHtml('<script>navigator.sendBeacon("https://x.test")</script>'));
     expect(doc.head.firstElementChild?.getAttribute('http-equiv')).toBe('Content-Security-Policy');

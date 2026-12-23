@@ -48,6 +48,13 @@ export async function pinPublishVersion(
   if (!owned.ok) return owned;
   const { app } = owned;
   const requested = typeof params["versionId"] === "string" ? params["versionId"].trim() : "";
+  const waiting = app.pendingVersionId && app.pendingVersionId !== app.headVersionId ? app.pendingVersionId : null;
+  if (waiting && (!requested || requested === waiting)) {
+    return {
+      ok: false,
+      error: `"${app.title}" has a new build waiting for its owner to accept. Ask them to accept it in the thread first, then publish again.`,
+    };
+  }
   const version = requested
     ? await prisma.artifactAppVersion.findUnique({ where: { id: requested } })
     : app.headVersionId

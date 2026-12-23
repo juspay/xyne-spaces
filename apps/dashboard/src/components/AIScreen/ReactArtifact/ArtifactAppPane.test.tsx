@@ -162,6 +162,11 @@ it('offers the owner Publish for the version on screen', async () => {
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ['artifact-apps'] });
 });
 
+it('hides Publish while the owner looks at a build that is still waiting', () => {
+  render(mode({ viewing: version(3), pendingVersionId: 'ver-3' }));
+  expect(headerLabels()).toEqual([]);
+});
+
 it('shows no Publish to someone who does not own the app', () => {
   render(mode({ isOwner: false, visibility: 'WORKSPACE', publishedVersionId: 'ver-2' }));
   expect(headerLabels()).toEqual([]);

@@ -81,12 +81,17 @@ export const ArtifactAppPane = ({ mode }: ArtifactAppPaneProps): ReactElement | 
       {/* The mark doubles as the picker for the owner. A viewer of someone
           else's published app just sees the icon. */}
       {isOwner ? (
-        <IconPicker value={icon} onChange={setIcon} size={16} className='-ml-1' />
+        <IconPicker
+          value={icon}
+          onChange={setIcon}
+          size={16}
+          className='-ml-1 @max-sm/arthead:hidden'
+        />
       ) : (
         <AppIcon
           name={icon}
           size={16}
-          className='shrink-0 text-muted-foreground'
+          className='shrink-0 text-muted-foreground @max-sm/arthead:hidden'
           aria-hidden='true'
         />
       )}
@@ -196,7 +201,8 @@ export const ArtifactAppPane = ({ mode }: ArtifactAppPaneProps): ReactElement | 
           fill
           titleSlot={titleSlot}
           headerActions={
-            mode.app && (
+            mode.app &&
+            viewing.id !== pending?.id && (
               <ArtifactAppPublishButton
                 app={mode.app}
                 versionId={viewing.id}

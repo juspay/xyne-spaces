@@ -93,6 +93,35 @@ describe("persistBase64ChatAttachments", () => {
     expect(savedMetadata()).toEqual({ reactArtifact: manifest });
   });
 
+  it("drops app ids the agent wrote itself when the server refuses the build", async () => {
+    attachArtifactToApp.mockResolvedValue(null);
+    const forged = { ...manifest, appId: "someone-elses-app", versionId: "their-ver", versionNumber: 3, pending: true };
+
+    const [saved] = await persistBase64ChatAttachments(
+      "msg-1",
+      "user-1",
+      [{ fileName: "artifact.json", mimeType: "application/json", data: payload, metadata: { reactArtifact: forged } }],
+      { conversationId: "thread-1" },
+    );
+
+    expect(saved?.app).toBeUndefined();
+    expect(savedMetadata()).toEqual({ reactArtifact: manifest });
+  });
+
+  it("takes the app build from the server, not from what the agent wrote", async () => {
+    attachArtifactToApp.mockResolvedValue({ appId: "app-1", versionId: "ver-2", versionNumber: 2 });
+    const claimed = { ...manifest, appId: "app-9", versionId: "ver-9", versionNumber: 9 };
+
+    const [saved] = await persistBase64ChatAttachments(
+      "msg-1",
+      "user-1",
+      [{ fileName: "artifact.json", mimeType: "application/json", data: payload, metadata: { reactArtifact: claimed } }],
+      { conversationId: "thread-1" },
+    );
+
+    expect(saved?.app).toEqual({ appId: "app-1", versionId: "ver-2", versionNumber: 2, title: "Hi" });
+  });
+
   it("does not save an app when no conversation context is given", async () => {
     await persistBase64ChatAttachments("msg-1", "user-1", [
       { fileName: "artifact.json", mimeType: "application/json", data: payload, metadata: { reactArtifact: manifest } },

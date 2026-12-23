@@ -84,21 +84,21 @@ export function ThreadAppCard({
 
   useEffect(() => {
     if (needsCapture) requestThreadAppCapture(attachmentId, captureKey);
+    else withdrawThreadAppCapture(attachmentId);
   }, [needsCapture, attachmentId, captureKey]);
   useEffect(() => (): void => withdrawThreadAppCapture(attachmentId), [attachmentId]);
   useEffect(() => setPictureFailed(false), [pictureVersionId]);
 
   const onCaptured = useCallback(
     async (picture: Blob | null): Promise<void> => {
+      finishThreadAppCapture(captureKey);
+      if (!picture) return;
       try {
-        if (picture) {
-          await uploadArtifactAppPicture(appId, versionId, picture);
-          await queryClient.invalidateQueries({ queryKey: ['artifact-app', appId] });
-        }
+        await uploadArtifactAppPicture(appId, versionId, picture);
       } catch {
         setPictureFailed(true);
       } finally {
-        finishThreadAppCapture(captureKey);
+        void queryClient.invalidateQueries({ queryKey: ['artifact-app', appId] });
       }
     },
     [appId, versionId, captureKey, queryClient],

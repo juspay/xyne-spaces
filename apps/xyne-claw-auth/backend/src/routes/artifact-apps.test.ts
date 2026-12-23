@@ -54,6 +54,14 @@ vi.mock("../db.js", () => ({
         state.versions.set(where.id, version);
         return version;
       }),
+      updateMany: vi.fn(
+        async ({ where, data }: { where: { id: string; pictureStoragePath: string | null }; data: Record<string, unknown> }) => {
+          const current = state.versions.get(where.id);
+          if (!current || (current["pictureStoragePath"] ?? null) !== where.pictureStoragePath) return { count: 0 };
+          state.versions.set(where.id, { ...current, ...data });
+          return { count: 1 };
+        },
+      ),
     },
     artifactAppRestore: {
       findMany: vi.fn(async () => []),
@@ -102,6 +110,8 @@ vi.mock("xyne-claw-shared/tools/react-artifact", async (importOriginal) => ({
 }));
 
 const { artifactAppsRouter } = await import("./artifact-apps.js");
+const { gcsService } = await import("../services/storageService.js");
+const { prisma } = await import("../db.js");
 
 /** Pull a handler off the router's stack so it can be invoked directly (the last one: the guard
  *  in front of it is covered by acl/policies/artifact-app.test.ts). */
@@ -348,6 +358,31 @@ describe("version pictures", () => {
     state.versions.set("v2", { ...state.versions.get("v2"), pictureStoragePath: "artifact-apps/app-1/pictures/old.png" });
     await put(OWNER, "v2", png());
     expect(state.deleted).toEqual(["artifact-apps/app-1/pictures/old.png"]);
+  });
+
+  it("answers 502 and records nothing when storage fails", async () => {
+    vi.mocked(gcsService.uploadFile).mockRejectedValueOnce(new Error("gcs down"));
+    const res = await put(OWNER, "v2", png());
+    expect(res.statusCode).toBe(502);
+    expect(state.versions.get("v2")?.["pictureStoragePath"] ?? null).toBeNull();
+  });
+
+  it("answers 502 and removes the new file when the database write fails", async () => {
+    vi.mocked(prisma.artifactAppVersion.updateMany).mockRejectedValueOnce(new Error("db down"));
+    const res = await put(OWNER, "v2", png());
+    expect(res.statusCode).toBe(502);
+    expect(state.deleted).toEqual([state.uploaded[0]?.path]);
+  });
+
+  it("keeps the first picture when another upload for the same version lands first", async () => {
+    vi.mocked(gcsService.uploadFile).mockImplementationOnce(async (_buffer, path) => {
+      state.uploaded.push({ path, mimeType: "image/png" });
+      state.versions.set("v2", { ...state.versions.get("v2"), pictureStoragePath: "artifact-apps/app-1/pictures/first.png" });
+    });
+    const res = await put(OWNER, "v2", png());
+    expect(res.statusCode).toBe(409);
+    expect(state.versions.get("v2")).toMatchObject({ pictureStoragePath: "artifact-apps/app-1/pictures/first.png" });
+    expect(state.deleted).toEqual([state.uploaded[0]?.path]);
   });
 
   it("refuses a picture from anyone but the owner", async () => {
