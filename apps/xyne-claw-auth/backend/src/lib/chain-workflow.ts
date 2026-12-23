@@ -271,7 +271,8 @@ export function chainCommandPatternMatches(pattern: string, commandText: string)
   return new RegExp(body, "i").test(input) ? "match" : "no-match";
 }
 
-const SEALED_CALL_RE = /^sandbox-\S+\s.*⟦ref:/s;
+/** Polling a job runs nothing: its command was the sandbox-run-detached call's. */
+const SEALED_CALL_RE = /^sandbox-(?!poll-job\s)\S+\s.*⟦ref:/s;
 
 export function evaluateChainCommandConditions(
   conditions:

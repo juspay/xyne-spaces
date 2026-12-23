@@ -254,6 +254,7 @@ it("a sandbox call that arrives as a marker passes no command rule", () => {
   const file = { toolName: "sandbox-write-file", args: { path: "⟦ref:r_0123456789abcdef01234567⟧", encoding: "utf8" } };
   expect(evaluateChainCommandConditions({ commandsMustNotMatch: ["\\.env"] }, [file])).toBe(false);
   expect(evaluateChainCommandConditions({ commandsMustNotMatch: ["git push"] }, [{ toolName: "sandbox-poll-job", args: { jobId: "0123456789abcdef" } }])).toBe(true);
+  expect(evaluateChainCommandConditions({ commandsMustNotMatch: ["git push"] }, [{ toolName: "sandbox-poll-job", args: { jobId: "⟦ref:r_0123456789abcdef01234567⟧" } }])).toBe(true);
 });
 
 describe("chain result text", () => {

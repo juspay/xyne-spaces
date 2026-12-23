@@ -284,7 +284,7 @@ async def proxy_request(request: Request, full_path: str):
             raise HTTPException(status_code=502, detail=f"The sandbox's answer was refused: {e}")
 
         return StreamingResponse(
-            content=resp.aiter_bytes(),
+            content=resp.aiter_raw(),
             status_code=resp.status_code,
             headers=resp.headers,
         )

@@ -1,5 +1,6 @@
 /**
- * A sandbox tool call the runtime carries but can't read: how every run's sandbox tools work.
+ * A sandbox tool call the runtime carries but can't read: how a run's command, job and file tools
+ * (SEALED_ARGS) work. Repo setup, the browser and the runtime's own commands still go plain.
  *
  * What the model writes in these tools reaches the runtime as reference markers. The data plane
  * checks the call and seals it to the sandbox router; the runtime posts it to the router and gives
@@ -7,12 +8,16 @@
  * runs in the sandbox (claw-deployments/kata-infra/agent-workspace/src/tools.ts).
  *
  * The data plane needs the router's public key, and the router its private key and the data
- * plane's public one: what the model writes has no plain way into a sandbox.
+ * plane's public one.
  */
 
 import type { SealedSandboxCall } from "xyne-claw-shared";
 import { finishSandboxCall, prepareSandboxCall, sealArgsFor, ToolCallRefused, type DataPlaneRun } from "./data-plane.js";
+import { createLogger } from "./logger.js";
 import { dataPlaneResultText, TOOL_RESULT_INLINE_CAP_BYTES, TOOL_RESULT_PREVIEW_BYTES } from "./tool-output.js";
+
+const log = createLogger("sealed-sandbox");
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 const text = { type: "string" };
 /** The arguments the model writes text in, by tool; the data plane's TOOLS names the same ones. */
@@ -52,10 +57,15 @@ export function sealedSandboxCalls(run: DataPlaneRun, slugs: string[]): SealedSa
         timeoutSeconds: Math.max(1, Math.ceil(timeoutMs / 1000)),
         readOnly: target.readOnly,
         shared: target.shared,
+      }).catch((err: unknown) => {
+        if (err instanceof ToolCallRefused) throw err;
+        log.warn(`${tool} not prepared: ${errorText(err)}`);
+        return { refused: "Error: the call could not be prepared, so nothing ran. Try again." };
       });
       if ("refused" in call) return { refused: call.refused };
       const answer = await send(call.call);
-      const done = await finishSandboxCall(run, {
+      // The tool has run: asking for its result again doesn't run it again.
+      const finish = () => finishSandboxCall(run, {
         ...sandbox,
         id: call.id,
         answer,
@@ -64,6 +74,14 @@ export function sealedSandboxCalls(run: DataPlaneRun, slugs: string[]): SealedSa
         ...(offset ? { offset } : {}),
         ...(limit ? { limit } : {}),
       });
+      const done = await finish().catch((err: unknown) => {
+        if (err instanceof ToolCallRefused && err.status < 500) throw err;
+        return finish();
+      }).catch((err: unknown) => {
+        log.warn(`${tool} ran, result not opened: ${errorText(err)}`);
+        return undefined;
+      });
+      if (!done) return { refused: "Error: the call ran, but its result could not be fetched. Check what it did before you repeat it." };
       if (done.error === "timeout") return { timedOut: true };
       if (done.error) return { refused: `Error: ${FAILED[done.error]}` };
       return {

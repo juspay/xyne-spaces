@@ -28,6 +28,14 @@
  */
 
 const PATTERNS: Array<{ re: RegExp; tag: string }> = [
+  // ── PEM private keys (RSA, EC, OPENSSH, a GCP service account's, …) ───────
+  // First, whole: a rule for one line would take a key's first words and leave
+  // the rest. One cut off before its END goes as far as it reads like a key.
+  {
+    re: /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----(?:[\s\S]{1,16384}?-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----|[A-Za-z0-9+/=\s\\:,-]{0,16384})/g,
+    tag: "[REDACTED_PRIVATE_KEY]",
+  },
+
   // ── URL-embedded credentials (highest priority for THIS env) ──────────────
   // The agent routinely reads `.git/config`, runs `git remote -v`, and reads
   // ~/.git-credentials, all of which can contain `scheme://user:pass@host`.
@@ -156,14 +164,6 @@ const PATTERNS: Array<{ re: RegExp; tag: string }> = [
     tag: "$1$2[REDACTED_ENV_SECRET]$2",
   },
 
-  // ── PEM private keys (last; multi-line) ─────────────────────────────────────
-  // Generic PEM-encoded private keys (ssh-rsa, ed25519, ecdsa, openssh, GCP
-  // service-account "private_key", etc.). Multi-line; lazy [\s\S]+? bounded by
-  // the END marker — linear, no ReDoS.
-  {
-    re: /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[\s\S]{1,16384}?-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----/g,
-    tag: "[REDACTED_PRIVATE_KEY]",
-  },
   // PuTTY private key files (.ppk) — different header shape, not "PRIVATE KEY".
   // Redact from the header through the end of the (single-line) MAC field.
   {

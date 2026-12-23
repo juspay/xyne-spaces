@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import gzip
 import json
 import os
 import socket
@@ -48,13 +49,26 @@ def headers(key=KEY, kid="runtime-1", typ="xyne-sandbox+jwt", sandbox="box-1", n
     return {"X-Sandbox-ID": sandbox, "X-Sandbox-Namespace": ns, "X-Sandbox-Port": str(port), "X-Sandbox-Token": token}
 
 
+class Unread(httpx.AsyncByteStream):
+    """A body as the network gives it, not read yet."""
+    def __init__(self, body):
+        self.body = body
+
+    async def __aiter__(self):
+        yield self.body
+
+
+def unread(status, body, **more):
+    return httpx.Response(status, headers={"content-length": str(len(body)), **more}, stream=Unread(body))
+
+
 @pytest.fixture
 def sent(monkeypatch):
     calls = []
 
     def answer(request):
         calls.append(request)
-        return httpx.Response(200, text="ok")
+        return unread(200, b"ok")
 
     monkeypatch.setattr(router, "client", httpx.AsyncClient(transport=httpx.MockTransport(answer)))
     return calls
@@ -295,7 +309,7 @@ def workspace(monkeypatch, answer):
 
 
 def test_a_sealed_call_runs_once_and_its_result_is_sealed(monkeypatch):
-    seen = workspace(monkeypatch, httpx.Response(200, json={"content": "the output \u2713", "any": [1]}))
+    seen = workspace(monkeypatch, unread(200, json.dumps({"content": "the output \u2713", "any": [1]}).encode()))
     call = sealed_call("read", {"path": "notes.txt"})
     r = http.post("/sealed/tool", headers=headers(), json={"call": call})
     assert r.status_code == 200 and "the output" not in r.text
@@ -340,9 +354,10 @@ def test_a_sealed_call_needs_the_runtimes_token_and_the_command_port(sent):
     (httpx.ReadTimeout("slow"), "timeout"),
     (httpx.ReadError("reset"), "sandbox-error"),
     (httpx.Response(500, text="words from the sandbox"), "sandbox-error"),
-    (httpx.Response(200, text="[]"), "sandbox-error"),
+    (unread(200, b"[]"), "sandbox-error"),
     (httpx.Response(404, text="Cannot POST /tool"), "sandbox-outdated"),
-    (httpx.Response(200, json={"data": "A" * 12_500_000}), "output-too-large"),
+    (unread(200, json.dumps({"data": "A" * 12_500_000}).encode()), "output-too-large"),
+    (unread(200, gzip.compress(b"{}"), **{"content-encoding": "gzip"}), "sandbox-error"),
 ])
 def test_a_call_without_a_result_says_why(monkeypatch, answer, error):
     workspace(monkeypatch, answer)
@@ -351,7 +366,7 @@ def test_a_call_without_a_result_says_why(monkeypatch, answer, error):
 
 
 def test_the_longest_result_fits_the_data_plane(monkeypatch):
-    workspace(monkeypatch, httpx.Response(200, json={"data": "A" * 12_499_000}))
+    workspace(monkeypatch, unread(200, json.dumps({"data": "A" * 12_499_000}).encode()))
     r = http.post("/sealed/tool", headers=headers(), json={"call": sealed_call()})
     assert r.status_code == 200 and len(r.content) < 16 * 1024 * 1024 - 1024
 
@@ -360,3 +375,34 @@ def test_a_gone_sandbox_is_named_as_for_a_plain_call(monkeypatch):
     workspace(monkeypatch, httpx.ConnectError("no such host"))
     r = http.post("/sealed/tool", headers=headers(), json={"call": sealed_call()})
     assert r.status_code == 502 and "Could not connect to the backend sandbox: box-1" in r.text
+
+
+class Trickle(httpx.AsyncByteStream):
+    async def __aiter__(self):
+        while True:
+            yield b" "
+            await asyncio.sleep(0.05)
+
+
+def test_an_answer_that_never_ends_times_out(monkeypatch):
+    workspace(monkeypatch, httpx.Response(200, stream=Trickle()))
+    call = sealed_call(timeout=1)
+    assert opened(call, http.post("/sealed/tool", headers=headers(), json={"call": call})) == {"error": "timeout"}
+
+
+@pytest.mark.parametrize("asked,given", [(0, 1), (60, 60), (10_000, 290)])
+def test_a_calls_timeout_is_bounded(asked, given):
+    assert router.SEALED_CALLS.open(sealed_call(timeout=asked), "box-1", "sandboxes")[2] == given
+
+
+def test_a_call_over_the_size_limit_is_refused(sent):
+    body = b'{"call": "' + b"a" * router.MAX_SEALED_CALL_BYTES + b'"}'
+    assert http.post("/sealed/tool", headers=headers(), content=body).status_code == 413
+    assert sent == []
+
+
+def test_a_plain_answer_is_passed_on_as_it_came(monkeypatch):
+    packed = gzip.compress(b"hello")
+    workspace(monkeypatch, unread(200, packed, **{"content-encoding": "gzip"}))
+    r = http.get("/files", headers=headers())
+    assert r.text == "hello" and int(r.headers["content-length"]) == len(packed)

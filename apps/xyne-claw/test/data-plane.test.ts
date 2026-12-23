@@ -345,7 +345,9 @@ describe("token estimates", () => {
       const marker = "⟦ref:r_0123456789abcdef01234567⟧";
       expect(dp.refTokenAdjustment({ role: "toolResult", content: [{ type: "text", text: `a ${marker} b` }] })).toBe(1000 - Math.ceil(marker.length / 4));
       expect(dp.refTokenAdjustment("⟦ref:r_ffffffffffffffffffffffff⟧")).toBe(0);
-      await dp.learnRefFacts([{ message: { content: "⟦ref:r_ffffffffffffffffffffffff⟧" } }]);
+      const image = "⟦ref:r_eeeeeeeeeeeeeeeeeeeeeeee⟧";
+      await dp.learnRefFacts([{ message: { content: ["⟦ref:r_ffffffffffffffffffffffff⟧", { type: "image", data: image, mimeType: "image/png" }] } }]);
+      expect(run.facts.has("r_eeeeeeeeeeeeeeeeeeeeeeee")).toBe(false);
       expect(run.facts.get("r_ffffffffffffffffffffffff")).toEqual({ chars: 9, tokens: 3, empty: false });
     });
   });

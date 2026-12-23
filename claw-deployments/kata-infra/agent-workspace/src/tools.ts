@@ -23,6 +23,8 @@ const MAX_STREAM_CHARS = 1_000_000;
 /** Of a file read or delivered whole, for the same reason. */
 const MAX_FILE_BYTES = 7 * 1024 * 1024;
 const MAX_TEXT_BYTES = 5 * 1024 * 1024;
+/** Of each stream of a background job kept: the end of it. */
+const MAX_JOB_CHARS = 20_000_000;
 
 type Args = Record<string, unknown>;
 type Result = Record<string, unknown>;
@@ -42,8 +44,17 @@ export function startJob(command: string): string {
   const job: Job = { done: false, stdout: "", stderr: "", exitCode: null };
   jobs.set(jobId, job);
   const child = spawn("/bin/bash", ["-c", command], { cwd: WORKSPACE_ROOT, stdio: ["ignore", "pipe", "pipe"] });
-  child.stdout.on("data", (chunk: Buffer) => { job.stdout += chunk.toString("utf8"); });
-  child.stderr.on("data", (chunk: Buffer) => { job.stderr += chunk.toString("utf8"); });
+  for (const name of ["stdout", "stderr"] as const) {
+    child[name].setEncoding("utf8").on("data", (chunk: string) => {
+      const all = job[name] + chunk;
+      job[name] = all.length > MAX_JOB_CHARS ? all.slice(-MAX_JOB_CHARS / 2) : all;
+    });
+  }
+  child.on("error", (err) => {
+    job.stderr += err.message;
+    job.exitCode = 1;
+    job.done = true;
+  });
   child.on("close", (code) => {
     job.exitCode = code ?? 1;
     job.done = true;
@@ -59,12 +70,13 @@ const text = (args: Args, name: string): string => {
 
 const pathOf = (args: Args): string => path.resolve(WORKSPACE_ROOT, text(args, "path").trim());
 
-/** `result` with each stream cut to MAX_STREAM_CHARS, saying whether one was. */
-function streams<T extends { stdout: string; stderr: string }>(result: T): T & { truncated: boolean } {
+/** `result` with each stream cut to its first MAX_STREAM_CHARS, or its last (`tail`), saying whether one was. */
+function streams<T extends { stdout: string; stderr: string }>(result: T, tail = false): T & { truncated: boolean } {
+  const cut = (s: string) => (tail ? s.slice(-MAX_STREAM_CHARS) : s.slice(0, MAX_STREAM_CHARS));
   return {
     ...result,
-    stdout: result.stdout.slice(0, MAX_STREAM_CHARS),
-    stderr: result.stderr.slice(0, MAX_STREAM_CHARS),
+    stdout: cut(result.stdout),
+    stderr: cut(result.stderr),
     truncated: result.stdout.length > MAX_STREAM_CHARS || result.stderr.length > MAX_STREAM_CHARS,
   };
 }
@@ -86,7 +98,7 @@ async function start(args: Args): Promise<Result> {
 
 async function job(args: Args): Promise<Result> {
   const found = jobs.get(text(args, "jobId"));
-  return found ? { ...streams(found) } : { error: "Job not found." };
+  return found ? { ...streams(found, true) } : { error: "Job not found." };
 }
 
 async function sizeWithin(file: string, limit: number): Promise<number> {

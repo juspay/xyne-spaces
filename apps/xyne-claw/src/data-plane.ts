@@ -979,10 +979,11 @@ export function refTokenAdjustment(value: unknown): number {
 /**
  * Learn the facts of every reference in `value` this run doesn't know yet (a resumed
  * history), so token estimates count them. Never throws: unknown ones just count as their
- * marker.
+ * marker. An image's marker stands for its bytes, which are no text tokens: left out.
  */
-export async function learnRefFacts(value: unknown): Promise<void> {
+export async function learnRefFacts(all: unknown): Promise<void> {
   const run = requireRun();
+  const value = JSON.stringify(all ?? null, (_key, v: unknown) => (v && typeof v === "object" && (v as { type?: unknown }).type === "image" ? null : v));
   const ids = collectRefMarkers(value);
   const texts = collectTextMarkers(value).filter(isTextId);
   await measure(run, ids).catch((err) => log.warn(`[data-plane] facts for some references unavailable: ${errorText(err)}`));

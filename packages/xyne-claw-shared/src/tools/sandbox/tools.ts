@@ -131,26 +131,30 @@ const SHARED_SESSIONS = new Set<string>();
 // the read-only command allowlist below; write/destroy are rejected outright.
 const READONLY_SESSIONS = new Set<string>();
 
-// Binaries that are read-only REGARDLESS of their arguments (no write/exec
-// capability; redirection + command-chaining are blocked separately below).
+// Binaries that write and run nothing whatever their arguments, but for the
+// options in READONLY_CMD_WRITES (redirection + command-chaining are blocked
+// separately below). Not sort, uniq, yq or tree: each can write a file.
 // Deliberately EXCLUDES find/sed/awk/git/xargs/interpreters — agents use the
 // dedicated read/grep/find tools, and `git-read` for any git (its own allowlist).
 const READONLY_CMD_ALLOW = new Set([
-  "cat", "ls", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "nl", "tac",
+  "cat", "ls", "head", "tail", "wc", "cut", "tr", "nl", "tac",
   "rev", "grep", "egrep", "fgrep", "rg", "diff", "comm", "column", "basename",
-  "dirname", "pwd", "echo", "printf", "file", "stat", "tree", "jq", "yq",
+  "dirname", "pwd", "echo", "printf", "file", "stat", "jq",
   "readlink", "realpath",
 ]);
 // Block redirection (`>`), pipes (`|`), chaining (`;`/`&&`), and subshells
 // (`$(`/backtick) so a single whitelisted binary can't be turned into a write.
 const READONLY_SHELL_META = /[;&|`$(){}<>\n\r]/;
 
+/** Matched without quotes and backslashes, which the shell drops from an option. */
+const READONLY_CMD_WRITES = /^(?:\S*\/)?(?:rg\s(?:.*\s)?--(?:pre(?:[\s=]|$)|hostname-bin)|file\s(?:.*\s)?(?:-[a-zA-Z]*C|--c))/;
+
 /** True only for a single whitelisted read-only command (no chaining/redirection). */
-function isReadOnlyCommand(cmd: string): boolean {
+export function isReadOnlyCommand(cmd: string): boolean {
   const t = (cmd ?? "").trim();
   if (!t || READONLY_SHELL_META.test(t)) return false;
   const bin = t.split(/\s+/)[0]?.replace(/^.*\//, ""); // basename of the binary
-  return !!bin && READONLY_CMD_ALLOW.has(bin);
+  return !!bin && READONLY_CMD_ALLOW.has(bin) && !READONLY_CMD_WRITES.test(t.replace(/["'\\]/g, ""));
 }
 
 const READONLY_REJECT_RUN =
@@ -1919,18 +1923,25 @@ export const sandboxDeliverFiles: ToolDefinition = {
       return unauthorizedSessionMessage(sessionId);
     }
 
-    if (paths.every(sealedText)) {
+    if (paths.some(sealedText)) {
       const names: string[] = [];
       const failed: string[] = [];
-      try {
-        for (const path of paths) {
+      for (const path of paths) {
+        if (!sealedText(path)) {
+          failed.push("An empty path names no file.");
+          continue;
+        }
+        try {
           const sent = await callSealed(session, context, "deliver", { path }, { timeoutMs: DELIVER_TIMEOUT_MS });
           (sent.ok ? names : failed).push(sent.text);
+        } catch (err) {
+          if (isStaleSessionError(err)) {
+            evictSession(session);
+            failed.push(`Session ${sessionId} died (sandbox pod replaced), so the files after the delivered ones were not sent. Call sandbox-repo-setup to re-provision.`);
+            break;
+          }
+          failed.push(sandboxErr(err));
         }
-      } catch (err) {
-        if (!isStaleSessionError(err)) return sandboxErr(err);
-        evictSession(session);
-        return `Error: Session ${sessionId} died (sandbox pod replaced). Call sandbox-repo-setup to re-provision.`;
       }
       const note = failed.length > 0 ? `${failed.length} file(s) failed:\n${failed.join("\n")}` : "";
       if (names.length === 0) return `Error: ${note}`;

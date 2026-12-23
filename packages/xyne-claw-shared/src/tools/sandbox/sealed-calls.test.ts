@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { SealedSandboxCall, ToolExecutionContext } from "../types.js";
 import { setRepoConfigLoader } from "./repo-config-source.js";
-import { sandboxCreate, sandboxDeliverFiles, sandboxEditFile, sandboxPollJob, sandboxReadFile, sandboxRun, sandboxRunDetached, sandboxWriteFile } from "./tools.js";
+import { sandboxCreate, sandboxDeliverFiles, isReadOnlyCommand, sandboxEditFile, sandboxPollJob, sandboxReadFile, sandboxRun, sandboxRunDetached, sandboxWriteFile } from "./tools.js";
 import { startFakeK8s, startFakeRouter, type FakeK8s, type FakeRouter } from "./__tests__/fakes.js";
 
 const marker = (n: number) => `⟦ref:r_${String(n).padStart(24, "0")}⟧`;
@@ -56,6 +56,20 @@ it("delivers each file sealed and names the ones that failed", async () => {
   const out = await sandboxDeliverFiles.execute({ sessionId, paths: [marker(1), marker(2)] }, context);
   expect(out).toBe(`Delivered 1 file(s) to the user: ${marker(5)}\n\nNote: 1 file(s) failed:\n${marker(6)}`);
   expect(context.sealedFiles).toEqual({ images: [image], attachments: [attachment] });
+});
+
+it("keeps what was delivered when a later file fails", async () => {
+  const sent = { text: marker(5), failed: false, attachment: { sealedJson: marker(7) } };
+  seal.mockResolvedValueOnce(sent).mockRejectedValueOnce(new Error("no answer")).mockResolvedValueOnce(sent);
+  const out = await sandboxDeliverFiles.execute({ sessionId, paths: [marker(1), "", marker(2), marker(3)] }, context);
+  expect(out).toMatch(/^Delivered 2 file\(s\)/);
+  expect(out).toMatch(/2 file\(s\) failed:\nAn empty path names no file\.\n.*no answer/);
+  expect(context.sealedFiles!.attachments).toHaveLength(2);
+});
+
+it("a read-only sandbox takes commands that can't write", () => {
+  for (const good of ["cat a", "rg --pretty x", "rg -n pre src", "file a.png"]) expect(isReadOnlyCommand(good), good).toBe(true);
+  for (const bad of ["sort -o a b", "uniq a b", "yq -i .a=1 f", "tree -o a", "rg --pre sh x", "rg x '--pr'e=sh", "rg --hostname-bin=x y", "file -C -m a", "file --compile"]) expect(isReadOnlyCommand(bad), bad).toBe(false);
 });
 
 it("tells the model why a call was refused", async () => {

@@ -71,3 +71,17 @@ it("tells a timeout from other failures, and leaves a gone sandbox to the tool",
   send.mockRejectedValueOnce(new Error("Could not connect to the backend sandbox: box-1"));
   await expect(run()).rejects.toThrow("Could not connect to the backend sandbox");
 });
+
+it("asks again for the result of a call that ran, and never runs it twice", async () => {
+  m.finish.mockRejectedValueOnce(new Error("timed out")).mockResolvedValueOnce({ inline: ref(2), chars: 5 });
+  expect(await run()).toMatchObject({ text: marker(2) });
+  m.finish.mockRejectedValue(new Error("timed out"));
+  expect(await run()).toEqual({ refused: expect.stringContaining("the call ran") });
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+it("says nothing ran when a call could not be prepared", async () => {
+  m.prepare.mockRejectedValue(new Error("timed out"));
+  expect(await run()).toEqual({ refused: expect.stringContaining("nothing ran") });
+  expect(send).not.toHaveBeenCalled();
+});

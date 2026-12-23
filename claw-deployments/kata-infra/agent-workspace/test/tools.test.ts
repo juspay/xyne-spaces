@@ -26,6 +26,9 @@ test("a background job is polled until it ends", async () => {
     job = await runTool("job", { jobId });
   }
   assert.deepEqual(job, { done: true, stdout: "later\n", stderr: "", exitCode: 0, truncated: false });
+  const long = (await runTool("start", { command: "head -c 1000001 /dev/zero | tr '\\0' a; echo end" })) as { jobId: string };
+  for (let i = 0; i < 200 && !(job = await runTool("job", long))!["done"]; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.ok((job!["stdout"] as string).length === 1_000_000 && (job!["stdout"] as string).endsWith("aend\n") && job!["truncated"], "the end of a long output");
   assert.deepEqual(await runTool("job", { jobId: "0".repeat(16) }), { error: "Job not found." });
 });
 

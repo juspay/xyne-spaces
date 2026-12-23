@@ -258,6 +258,10 @@ kubectl -n xyne create secret generic xyne-claw-auth-secrets \
 kubectl -n xyne create secret generic xyne-sandbox-router-secrets \
   --from-file=SANDBOX_ROUTER_PRIVATE_KEY=sandbox-router.key
 
+# The claw data plane's public key: the xyne-claw-mcp-service and xyne-sandbox-router charts read it.
+kubectl -n xyne create secret generic xyne-claw-mcp-service-secrets \
+  --from-literal=CLAW_DATA_PLANE_PUBLIC_KEYS="$(jq -cn --rawfile k claw-data-plane.pub '{"data-plane-1": $k}')"
+
 kubectl -n xyne create secret generic xyne-lighton-ocr-secrets \
   --from-literal=LIGHTON_ACCESS_TOKEN="<ocr model endpoint token>" \
   --from-literal=REDIS_PASSWORD="${REDIS_PASSWORD}"

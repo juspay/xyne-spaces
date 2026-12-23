@@ -17,6 +17,7 @@ A box is iv || ciphertext || tag, base64url. The data plane's half is
 apps/claw-encryption/src/plane/sandbox_calls.rs; the two must agree byte for byte.
 """
 
+import asyncio
 import base64
 import json
 import os
@@ -115,15 +116,23 @@ class SealedCalls:
         return _b64(iv + AESGCM(reply_key).encrypt(iv, plain, _aad(ANSWER_INFO, call_id, namespace, sandbox_id)))
 
 
-async def run_tool(client: httpx.AsyncClient, url: str, headers: dict, work: dict, timeout: int) -> dict:
-    """The workspace server's answer to one tool call. Connection failures are the caller's."""
+async def run_tool(client: httpx.AsyncClient, url: str, headers: dict, work: dict, timeout: float) -> dict:
+    """The workspace server's answer to one tool call, whole within `timeout`. Connection failures are the caller's."""
+    try:
+        return await asyncio.wait_for(_run_tool(client, url, {**headers, "accept-encoding": "identity"}, work, timeout), timeout)
+    except asyncio.TimeoutError:
+        return {"error": "timeout"}
+
+
+async def _run_tool(client: httpx.AsyncClient, url: str, headers: dict, work: dict, timeout: float) -> dict:
     async with client.stream("POST", url, headers=headers, json=work, timeout=httpx.Timeout(timeout, connect=10)) as resp:
         if resp.status_code == 404:
             return {"error": "sandbox-outdated"}  # an image from before POST /tool
-        if resp.status_code != 200:
+        # The limit below is on what is held, so an answer comes as it is.
+        if resp.status_code != 200 or "content-encoding" in resp.headers:
             return {"error": "sandbox-error"}
         body = bytearray()
-        async for chunk in resp.aiter_bytes():
+        async for chunk in resp.aiter_raw():
             body += chunk
             if len(body) > MAX_ANSWER_BYTES:
                 return {"error": "output-too-large"}
