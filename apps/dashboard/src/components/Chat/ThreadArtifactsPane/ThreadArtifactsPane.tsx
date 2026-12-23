@@ -9,21 +9,13 @@ import {
   type LazyExoticComponent,
   type ReactElement,
 } from 'react';
-import type {
-  PanelCardRequest,
-  PanelFileRequest,
-  PanelLinkRequest,
-  PanelOpenRequest,
-} from '../../SharedWorkspacePanel/SharedWorkspacePanel.types';
+import type { PanelRequest } from '../../SharedWorkspacePanel/SharedWorkspacePanel.types';
 import type { SharedWorkspacePanel as SharedWorkspacePanelComponent } from '../../SharedWorkspacePanel/SharedWorkspacePanel';
 import { DelayedSpinner } from '../../ui/DelayedSpinner';
 import { useShortcut } from '../../../shortcuts';
 import {
-  consumeNewThreadArtifacts,
-  consumeThreadCard,
-  consumeThreadFile,
-  consumeThreadLink,
-  consumeThreadPanelCommands,
+  consumeThreadPanelQueue,
+  dropThreadPanelRequests,
   useThreadArtifactsPane,
 } from '../../../hooks/useThreadArtifactsPane';
 import type { ThreadArtifactsPaneProps } from './ThreadArtifactsPane.types';
@@ -39,6 +31,8 @@ const loadSharedWorkspacePanel = (): LazyExoticComponent<typeof SharedWorkspaceP
 
 const SharedWorkspacePanel = loadSharedWorkspacePanel();
 
+const ONE_SHOT_REQUESTS: ReadonlySet<PanelRequest['kind']> = new Set(['link', 'file', 'card']);
+
 const ThreadArtifactsPane = ({
   paneKey,
   conversationId,
@@ -53,74 +47,13 @@ const ThreadArtifactsPane = ({
     [loadAttempt],
   );
   const retryPanelLoad = useCallback((): void => setLoadAttempt(attempt => attempt + 1), []);
-  const { newArtifacts, newLink, newFile, newCard, panelCommands } =
-    useThreadArtifactsPane(paneKey);
-  const openRequests = useMemo<readonly PanelOpenRequest[]>(
-    () => newArtifacts.map(pending => ({ seq: pending.seq, artifactId: pending.id })),
-    [newArtifacts],
-  );
-  const handleOpenRequestsHandled = useCallback(
-    (throughSeq: number): void => consumeNewThreadArtifacts(paneKey, throughSeq),
-    [paneKey],
-  );
-  const linkRequest = useMemo<PanelLinkRequest | null>(
-    () => (newLink ? { seq: newLink.seq, url: newLink.url } : null),
-    [newLink],
-  );
-  const fileRequest = useMemo<PanelFileRequest | null>(
-    () => (newFile ? { seq: newFile.seq, file: newFile.file } : null),
-    [newFile],
-  );
-  const pendingLinkSeq = newLink?.seq ?? null;
-  const handleLinkRequestHandled = useCallback(
-    (seq: number): void => consumeThreadLink(paneKey, seq),
-    [paneKey],
-  );
-  const cardRequest = useMemo<PanelCardRequest | null>(
-    () => (newCard ? { seq: newCard.seq, card: newCard.card } : null),
-    [newCard],
-  );
-  const pendingCardSeq = newCard?.seq ?? null;
-  const handleCardRequestHandled = useCallback(
-    (seq: number): void => consumeThreadCard(paneKey, seq),
-    [paneKey],
-  );
-  const pendingFileSeq = newFile?.seq ?? null;
-  const handleFileRequestHandled = useCallback(
-    (seq: number): void => consumeThreadFile(paneKey, seq),
-    [paneKey],
-  );
-  const handleCommandsHandled = useCallback(
-    (throughSeq: number): void => consumeThreadPanelCommands(paneKey, throughSeq),
+  const { panelQueue } = useThreadArtifactsPane(paneKey);
+  const handleRequestsHandled = useCallback(
+    (throughSeq: number): void => consumeThreadPanelQueue(paneKey, throughSeq),
     [paneKey],
   );
 
-  useEffect(
-    () => (): void => {
-      if (pendingLinkSeq !== null) {
-        consumeThreadLink(paneKey, pendingLinkSeq);
-      }
-    },
-    [paneKey, pendingLinkSeq],
-  );
-
-  useEffect(
-    () => (): void => {
-      if (pendingFileSeq !== null) {
-        consumeThreadFile(paneKey, pendingFileSeq);
-      }
-    },
-    [paneKey, pendingFileSeq],
-  );
-
-  useEffect(
-    () => (): void => {
-      if (pendingCardSeq !== null) {
-        consumeThreadCard(paneKey, pendingCardSeq);
-      }
-    },
-    [paneKey, pendingCardSeq],
-  );
+  useEffect(() => (): void => dropThreadPanelRequests(paneKey, ONE_SHOT_REQUESTS), [paneKey]);
 
   useShortcut('escape', onCollapse, {
     scope: 'global',
@@ -151,16 +84,8 @@ const ThreadArtifactsPane = ({
           panelKey={paneKey}
           conversationId={conversationId}
           channelId={channelId}
-          openRequests={openRequests}
-          onOpenRequestsHandled={handleOpenRequestsHandled}
-          linkRequest={linkRequest}
-          onLinkRequestHandled={handleLinkRequestHandled}
-          fileRequest={fileRequest}
-          onFileRequestHandled={handleFileRequestHandled}
-          cardRequest={cardRequest}
-          onCardRequestHandled={handleCardRequestHandled}
-          commandRequests={panelCommands}
-          onCommandsHandled={handleCommandsHandled}
+          requests={panelQueue}
+          onRequestsHandled={handleRequestsHandled}
           onCollapse={onCollapse}
         />
       </PanelBoundary>

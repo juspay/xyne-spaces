@@ -50,6 +50,18 @@ describe("renderThumbnail", () => {
     expect(result.height).toBe(THUMBNAIL_MAX_HEIGHT);
   });
 
+  it("keeps a very wide pdf page within the thumbnail width", async () => {
+    const result = await size(await renderThumbnail(await pdf([14_000, 200]), "application/pdf"));
+    expect(result.width).toBe(THUMBNAIL_WIDTH);
+    expect(result.width * result.height).toBeLessThanOrEqual(THUMBNAIL_WIDTH * THUMBNAIL_MAX_HEIGHT);
+  });
+
+  it("keeps a tiny pdf page within the thumbnail width", async () => {
+    const result = await size(await renderThumbnail(await pdf([10, 10]), "application/pdf"));
+    expect(result.width).toBeLessThanOrEqual(THUMBNAIL_WIDTH);
+    expect(result.height).toBeLessThanOrEqual(THUMBNAIL_MAX_HEIGHT);
+  });
+
   it("rejects a broken pdf", async () => {
     await expect(renderThumbnail(Buffer.from("%PDF-1.7 broken"), "application/pdf")).rejects.toThrow();
   });

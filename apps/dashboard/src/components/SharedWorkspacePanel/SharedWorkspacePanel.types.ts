@@ -25,45 +25,21 @@ export interface PanelTabsState {
   activeId: string;
 }
 
-export interface PanelOpenRequest {
-  seq: number;
-  artifactId: string;
-}
+export type PanelRequestBody =
+  | { kind: 'artifact'; artifactId: string }
+  | { kind: 'link'; url: string | null }
+  | { kind: 'file'; file: PanelFile }
+  | { kind: 'card'; card: PanelCardRef }
+  | { kind: 'command'; command: PanelTabCommand };
 
-export interface PanelLinkRequest {
-  seq: number;
-  url: string | null;
-}
-
-export interface PanelFileRequest {
-  seq: number;
-  file: PanelFile;
-}
-
-export interface PanelCardRequest {
-  seq: number;
-  card: PanelCardRef;
-}
-
-export interface PanelCommandRequest {
-  seq: number;
-  command: PanelTabCommand;
-}
+export type PanelRequest = PanelRequestBody & { seq: number };
 
 export interface SharedWorkspacePanelProps {
   panelKey: string;
   conversationId: string | null;
   channelId?: string | null;
-  openRequests?: readonly PanelOpenRequest[];
-  onOpenRequestsHandled?: (throughSeq: number) => void;
-  linkRequest?: PanelLinkRequest | null;
-  onLinkRequestHandled?: (seq: number) => void;
-  fileRequest?: PanelFileRequest | null;
-  onFileRequestHandled?: (seq: number) => void;
-  cardRequest?: PanelCardRequest | null;
-  onCardRequestHandled?: (seq: number) => void;
-  commandRequests?: readonly PanelCommandRequest[];
-  onCommandsHandled?: (throughSeq: number) => void;
+  requests?: readonly PanelRequest[];
+  onRequestsHandled?: (throughSeq: number) => void;
   onCollapse?: () => void;
 }
 

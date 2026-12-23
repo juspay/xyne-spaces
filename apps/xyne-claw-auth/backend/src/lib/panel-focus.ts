@@ -113,11 +113,21 @@ export function parseThreadPreference(raw: string | null): ThreadPreference | nu
   return { showChannelAgentThreads: show, at: parsed["at"] };
 }
 
+const PANEL_READ_TIMEOUT_MS = 500;
+
+function withinReadLimit<T>(read: Promise<T>, fallback: T): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), PANEL_READ_TIMEOUT_MS);
+  });
+  return Promise.race([read.catch(() => fallback), late]).finally(() => clearTimeout(timer));
+}
+
 export async function readPanelCommands(
   conversationId: string,
   requesterAliases: readonly string[],
 ): Promise<PanelCommand[]> {
-  const raws = await redisService.getConnection().lrange(commandsKey(conversationId), 0, -1);
+  const raws = await withinReadLimit(redisService.getConnection().lrange(commandsKey(conversationId), 0, -1), []);
   const commands: PanelCommand[] = [];
   for (const raw of raws) {
     const parsed = parsePanelCommand(raw);
@@ -134,7 +144,10 @@ export async function readThreadPreference(
 ): Promise<ThreadPreference | null> {
   const ids = [...new Set(requesterAliases)].filter(Boolean);
   if (ids.length === 0) return null;
-  const raws = await redisService.getConnection().mget(ids.map((id) => preferenceKey(conversationId, id)));
+  const raws = await withinReadLimit<(string | null)[]>(
+    redisService.getConnection().mget(ids.map((id) => preferenceKey(conversationId, id))),
+    [],
+  );
   let latest: ThreadPreference | null = null;
   for (const raw of raws) {
     const preference = parseThreadPreference(raw);

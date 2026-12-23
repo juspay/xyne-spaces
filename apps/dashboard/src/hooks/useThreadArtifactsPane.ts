@@ -1,64 +1,34 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import type { PanelTabCommand } from '../services/XyneAI/XyneAIArtifactsService';
-import type { PanelFile } from '../components/SharedWorkspacePanel/SharedWorkspacePanel.types';
+import type {
+  PanelFile,
+  PanelRequest,
+  PanelRequestBody,
+} from '../components/SharedWorkspacePanel/SharedWorkspacePanel.types';
 import type { PanelCardRef } from '../utils/threadPanelCards';
 import { hasStoredPanelTabs } from '../components/SharedWorkspacePanel/panelTabsStorage';
 
 type PanePreference = 'auto' | 'open' | 'closed';
 
-export interface NewThreadArtifact {
-  id: string;
-  seq: number;
-}
-
-export interface NewThreadLink {
-  url: string | null;
-  seq: number;
-}
-
-export interface NewThreadFile {
-  file: PanelFile;
-  seq: number;
-}
-
-export interface NewThreadCard {
-  card: PanelCardRef;
-  seq: number;
-}
-
-export interface ThreadPanelCommand {
-  command: PanelTabCommand;
-  seq: number;
-}
-
 interface ThreadArtifactsPaneEntry {
   artifactCount: number;
   loadFailed: boolean;
   preference: PanePreference;
-  newArtifacts: readonly NewThreadArtifact[];
-  newLink: NewThreadLink | null;
-  newFile: NewThreadFile | null;
-  newCard: NewThreadCard | null;
+  panelQueue: readonly PanelRequest[];
   hasLinks: boolean;
   panelRequest: number | null;
-  panelCommands: readonly ThreadPanelCommand[];
 }
 
 const MAX_REMEMBERED_THREADS = 200;
 const MAX_PENDING_REQUESTS = 20;
-const NO_COMMANDS: readonly ThreadPanelCommand[] = [];
-const NO_NEW_ARTIFACTS: readonly NewThreadArtifact[] = [];
+const NO_REQUESTS: readonly PanelRequest[] = [];
 const EMPTY_ENTRY: ThreadArtifactsPaneEntry = {
   artifactCount: 0,
   loadFailed: false,
   preference: 'auto',
-  newArtifacts: NO_NEW_ARTIFACTS,
-  newLink: null,
-  newFile: null,
-  newCard: null,
+  panelQueue: NO_REQUESTS,
   hasLinks: false,
   panelRequest: null,
-  panelCommands: NO_COMMANDS,
 };
 
 const entries = new Map<string, ThreadArtifactsPaneEntry>();
@@ -125,18 +95,30 @@ const writeEntry = (conversationId: string, next: ThreadArtifactsPaneEntry): voi
     current.artifactCount === next.artifactCount &&
     current.loadFailed === next.loadFailed &&
     current.preference === next.preference &&
-    current.newArtifacts === next.newArtifacts &&
-    current.newLink === next.newLink &&
-    current.newFile === next.newFile &&
-    current.newCard === next.newCard &&
+    current.panelQueue === next.panelQueue &&
     current.hasLinks === next.hasLinks &&
-    current.panelRequest === next.panelRequest &&
-    current.panelCommands === next.panelCommands
+    current.panelRequest === next.panelRequest
   ) {
     return;
   }
   remember(conversationId, next);
   notify();
+};
+
+const queueRequest = (
+  conversationId: string,
+  body: PanelRequestBody,
+  changes: Partial<ThreadArtifactsPaneEntry> = {},
+): void => {
+  const current = entryOf(conversationId);
+  newArtifactSeq += 1;
+  writeEntry(conversationId, {
+    ...current,
+    ...changes,
+    panelQueue: [...current.panelQueue, { ...body, seq: newArtifactSeq }].slice(
+      -MAX_PENDING_REQUESTS,
+    ),
+  });
 };
 
 export const setThreadArtifactCount = (conversationId: string, artifactCount: number): void => {
@@ -150,78 +132,51 @@ export const setThreadArtifactsLoadFailed = (conversationId: string): void => {
 };
 
 export const announceNewThreadArtifact = (conversationId: string, artifactId: string): void => {
-  const current = entryOf(conversationId);
-  newArtifactSeq += 1;
-  writeEntry(conversationId, {
-    ...current,
-    preference: 'open',
-    newArtifacts: [...current.newArtifacts, { id: artifactId, seq: newArtifactSeq }].slice(
-      -MAX_PENDING_REQUESTS,
-    ),
-  });
+  queueRequest(conversationId, { kind: 'artifact', artifactId }, { preference: 'open' });
 };
 
 export const announceThreadLink = (conversationId: string, url: string): void => {
-  const current = entryOf(conversationId);
-  newArtifactSeq += 1;
-  writeEntry(conversationId, {
-    ...current,
-    preference: 'open',
-    hasLinks: true,
-    newLink: { url, seq: newArtifactSeq },
-  });
+  queueRequest(conversationId, { kind: 'link', url }, { preference: 'open', hasLinks: true });
   requestShow();
 };
 
 export const announceThreadFile = (conversationId: string, file: PanelFile): void => {
-  const current = entryOf(conversationId);
-  newArtifactSeq += 1;
-  writeEntry(conversationId, {
-    ...current,
-    preference: 'open',
-    hasLinks: true,
-    newFile: { file, seq: newArtifactSeq },
-  });
+  queueRequest(conversationId, { kind: 'file', file }, { preference: 'open', hasLinks: true });
   requestShow();
-};
-
-export const consumeThreadFile = (conversationId: string, seq: number): void => {
-  const current = entries.get(conversationId);
-  if (current?.newFile?.seq !== seq) {
-    return;
-  }
-  writeEntry(conversationId, { ...current, newFile: null });
 };
 
 export const announceThreadCard = (conversationId: string, card: PanelCardRef): void => {
-  const current = entryOf(conversationId);
-  newArtifactSeq += 1;
-  writeEntry(conversationId, {
-    ...current,
-    preference: 'open',
-    hasLinks: true,
-    newCard: { card, seq: newArtifactSeq },
-  });
+  queueRequest(conversationId, { kind: 'card', card }, { preference: 'open', hasLinks: true });
   requestShow();
 };
 
-export const consumeThreadCard = (conversationId: string, seq: number): void => {
-  const current = entries.get(conversationId);
-  if (current?.newCard?.seq !== seq) {
-    return;
-  }
-  writeEntry(conversationId, { ...current, newCard: null });
+export const announceThreadBrowser = (conversationId: string): void => {
+  queueRequest(conversationId, { kind: 'link', url: null }, { preference: 'open', hasLinks: true });
 };
 
-export const announceThreadBrowser = (conversationId: string): void => {
-  const current = entryOf(conversationId);
-  newArtifactSeq += 1;
-  writeEntry(conversationId, {
-    ...current,
-    preference: 'open',
-    hasLinks: true,
-    newLink: { url: null, seq: newArtifactSeq },
-  });
+export const sendThreadPanelCommand = (conversationId: string, command: PanelTabCommand): void => {
+  queueRequest(conversationId, { kind: 'command', command });
+};
+
+export const consumeThreadPanelQueue = (conversationId: string, throughSeq: number): void => {
+  const current = entries.get(conversationId);
+  if (!current?.panelQueue.some(pending => pending.seq <= throughSeq)) {
+    return;
+  }
+  const left = current.panelQueue.filter(pending => pending.seq > throughSeq);
+  writeEntry(conversationId, { ...current, panelQueue: left.length > 0 ? left : NO_REQUESTS });
+};
+
+export const dropThreadPanelRequests = (
+  conversationId: string,
+  kinds: ReadonlySet<PanelRequest['kind']>,
+): void => {
+  const current = entries.get(conversationId);
+  if (!current?.panelQueue.some(pending => kinds.has(pending.kind))) {
+    return;
+  }
+  const left = current.panelQueue.filter(pending => !kinds.has(pending.kind));
+  writeEntry(conversationId, { ...current, panelQueue: left.length > 0 ? left : NO_REQUESTS });
 };
 
 export const requestThreadPanel = (conversationId: string): void => {
@@ -233,26 +188,6 @@ export const requestThreadPanel = (conversationId: string): void => {
     hasLinks: true,
     panelRequest: newArtifactSeq,
   });
-};
-
-export const sendThreadPanelCommand = (conversationId: string, command: PanelTabCommand): void => {
-  const current = entryOf(conversationId);
-  newArtifactSeq += 1;
-  writeEntry(conversationId, {
-    ...current,
-    panelCommands: [...current.panelCommands, { command, seq: newArtifactSeq }].slice(
-      -MAX_PENDING_REQUESTS,
-    ),
-  });
-};
-
-export const consumeThreadPanelCommands = (conversationId: string, throughSeq: number): void => {
-  const current = entries.get(conversationId);
-  if (!current?.panelCommands.some(pending => pending.seq <= throughSeq)) {
-    return;
-  }
-  const left = current.panelCommands.filter(pending => pending.seq > throughSeq);
-  writeEntry(conversationId, { ...current, panelCommands: left.length > 0 ? left : NO_COMMANDS });
 };
 
 export const closeThreadPanel = (conversationId: string): void => {
@@ -268,27 +203,7 @@ export const consumeThreadPanelRequest = (conversationId: string, seq: number): 
   writeEntry(conversationId, { ...current, panelRequest: null });
 };
 
-export const consumeThreadLink = (conversationId: string, seq: number): void => {
-  const current = entries.get(conversationId);
-  if (current?.newLink?.seq !== seq) {
-    return;
-  }
-  writeEntry(conversationId, { ...current, newLink: null });
-};
-
 export const channelPanelKey = (channelId: string): string => `channel:${channelId}`;
-
-export const consumeNewThreadArtifacts = (conversationId: string, throughSeq: number): void => {
-  const current = entries.get(conversationId);
-  if (!current?.newArtifacts.some(pending => pending.seq <= throughSeq)) {
-    return;
-  }
-  const left = current.newArtifacts.filter(pending => pending.seq > throughSeq);
-  writeEntry(conversationId, {
-    ...current,
-    newArtifacts: left.length > 0 ? left : NO_NEW_ARTIFACTS,
-  });
-};
 
 export const setThreadArtifactsNarrowLayout = (narrow: boolean): void => {
   if (narrowLayout === narrow) {
@@ -320,12 +235,8 @@ export interface ThreadArtifactsPane {
   artifactCount: number;
   hasLinks: boolean;
   loadFailed: boolean;
-  newArtifacts: readonly NewThreadArtifact[];
-  newLink: NewThreadLink | null;
-  newFile: NewThreadFile | null;
-  newCard: NewThreadCard | null;
+  panelQueue: readonly PanelRequest[];
   panelRequest: number | null;
-  panelCommands: readonly ThreadPanelCommand[];
   isOpen: boolean;
   open: () => void;
   close: () => void;
@@ -364,12 +275,8 @@ export function useThreadArtifactsPane(
     artifactCount: entry.artifactCount,
     hasLinks: entry.hasLinks,
     loadFailed: entry.loadFailed,
-    newArtifacts: entry.newArtifacts,
-    newLink: entry.newLink,
-    newFile: entry.newFile,
-    newCard: entry.newCard,
+    panelQueue: entry.panelQueue,
     panelRequest: entry.panelRequest,
-    panelCommands: entry.panelCommands,
     isOpen,
     open,
     close,

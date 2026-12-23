@@ -141,6 +141,26 @@ describe("parsePanelCommand", () => {
     redisRange.mockResolvedValueOnce([saved({ home: true })]);
     expect(await readPanelCommands("thread-1", ["someone-else"])).toEqual([]);
   });
+
+  it("gives up on a Redis that does not answer, returning nothing", async () => {
+    vi.useFakeTimers();
+    try {
+      redisRange.mockReturnValueOnce(new Promise(() => {}));
+      redisMget.mockReturnValueOnce(new Promise(() => {}));
+      const commands = readPanelCommands("thread-1", ["u1"]);
+      const preference = readThreadPreference("thread-1", ["u1"]);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(await commands).toEqual([]);
+      expect(await preference).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("returns nothing when Redis fails", async () => {
+    redisRange.mockRejectedValueOnce(new Error("redis down"));
+    expect(await readPanelCommands("thread-1", ["u1"])).toEqual([]);
+  });
 });
 
 describe("openInThreadPanel", () => {

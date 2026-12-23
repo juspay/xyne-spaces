@@ -5,6 +5,7 @@ import { imageDimensions } from "./image-dimensions.js";
 export const THUMBNAIL_WIDTH = 640;
 export const THUMBNAIL_MAX_HEIGHT = 800;
 export const MAX_SOURCE_PIXELS = 64_000_000;
+export const MAX_CANVAS_PIXELS = THUMBNAIL_WIDTH * THUMBNAIL_MAX_HEIGHT;
 
 const IMAGE_BOX = 800;
 const JPEG_QUALITY = 80;
@@ -42,10 +43,13 @@ async function renderPdf(bytes: Uint8Array): Promise<Buffer | null> {
   try {
     const doc = await task.promise;
     const page = await doc.getPage(1);
-    const scale = clamp(THUMBNAIL_WIDTH / page.getViewport({ scale: 1 }).width, 0.05, 8);
+    const pageWidth = page.getViewport({ scale: 1 }).width;
+    if (!Number.isFinite(pageWidth) || pageWidth <= 0) return null;
+    const scale = Math.min(THUMBNAIL_WIDTH / pageWidth, 8);
     const viewport = page.getViewport({ scale });
-    const width = Math.max(1, Math.round(viewport.width));
+    const width = clamp(Math.round(viewport.width), 1, THUMBNAIL_WIDTH);
     const height = clamp(Math.round(viewport.height), 1, THUMBNAIL_MAX_HEIGHT);
+    if (width * height > MAX_CANVAS_PIXELS) return null;
     const canvas = createCanvas(width, height);
     const context = canvas.getContext("2d");
     context.fillStyle = "#ffffff";
@@ -63,6 +67,7 @@ async function renderImage(bytes: Uint8Array): Promise<Buffer | null> {
   if (!size || size.width * size.height > MAX_SOURCE_PIXELS) return null;
   const { createCanvas, loadImage } = await import("@napi-rs/canvas");
   const image = await loadImage(source);
+  if (image.width * image.height > MAX_SOURCE_PIXELS) return null;
   const ratio = Math.min(1, IMAGE_BOX / image.width, IMAGE_BOX / image.height);
   const width = Math.max(1, Math.round(image.width * ratio));
   const height = Math.max(1, Math.round(image.height * ratio));

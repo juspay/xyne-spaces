@@ -20,10 +20,17 @@ describe('pageTileHtml', () => {
     expect(doc.querySelector('p')?.textContent).toBe('Hi');
   });
 
-  it('blocks calls and form sends but lets files load', () => {
-    expect(PAGE_TILE_POLICY).toContain("connect-src 'none'");
-    expect(PAGE_TILE_POLICY).toContain("form-action 'none'");
-    expect(PAGE_TILE_POLICY).toContain("default-src * data: blob: 'unsafe-inline' 'unsafe-eval'");
+  it('allows only inline styles and data: images and fonts', () => {
+    const rules = PAGE_TILE_POLICY.split('; ');
+    expect(rules).toEqual([
+      "default-src 'none'",
+      'img-src data:',
+      'font-src data:',
+      "style-src 'unsafe-inline'",
+      "form-action 'none'",
+      "base-uri 'none'",
+    ]);
+    expect(PAGE_TILE_POLICY).not.toMatch(/script-src|unsafe-eval|\*|blob:|https?:/);
   });
 
   it('adds the rule to a page with no head or html tags', () => {

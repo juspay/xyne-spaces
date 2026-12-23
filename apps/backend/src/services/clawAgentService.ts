@@ -2122,6 +2122,7 @@ export async function downloadClawAttachment(
   contentType: string;
   contentDisposition: string | null;
   contentLength: string | null;
+  contentSecurityPolicy: string | null;
 }> {
   const url = `${getClawBaseUrl()}/claw/api/v1/agent-chat/attachments/${attachmentId}/download`;
   logger.info(`[ClawAgentService] Downloading attachment: ${attachmentId}`);
@@ -2145,6 +2146,7 @@ export async function downloadClawAttachment(
     contentType: response.headers.get('content-type') || 'application/octet-stream',
     contentDisposition: response.headers.get('content-disposition'),
     contentLength: response.headers.get('content-length'),
+    contentSecurityPolicy: response.headers.get('content-security-policy'),
   };
 }
 

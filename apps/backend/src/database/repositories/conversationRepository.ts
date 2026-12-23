@@ -256,9 +256,10 @@ export class ConversationRepository extends BaseRepository<DbConversation, Creat
         replyCount: { increment: 1 },
         lastActivityAt,
         replies_md: repliesMd,
-        ...(agentActivityAt && { lastAgentActivityAt: agentActivityAt }),
       },
     });
+
+    if (agentActivityAt) await this.recordAgentActivity(conversationId, agentActivityAt);
 
     if (replyCreatedAt) {
       await this.db.conversationParticipant.updateMany({

@@ -1,5 +1,6 @@
 import { Worker } from "node:worker_threads";
 import { prisma } from "../db.js";
+import { currentPrincipal, runAs } from "../acl/principal.js";
 import { createLogger } from "../logger.js";
 import { gcsService } from "../services/storageService.js";
 import { errMsg } from "./errors.js";
@@ -80,11 +81,15 @@ export function createThumbnailQueue(render: Render, save: Save) {
       return Promise.resolve();
     }
     queuedBytes += bytes.byteLength;
+    const principal = currentPrincipal();
+    const work = async (): Promise<void> => {
+      const jpeg = await render(bytes, source.mimeType);
+      if (jpeg && jpeg.byteLength > 0) await save(source, jpeg);
+    };
     return new Promise((resolve) => {
       waiting.push(async () => {
         try {
-          const jpeg = await render(bytes, source.mimeType);
-          if (jpeg && jpeg.byteLength > 0) await save(source, jpeg);
+          await (principal ? runAs(principal, work) : work());
         } catch (err) {
           log.warn(`[thumbnail] ${source.id} (${source.mimeType}) failed: ${errMsg(err)}`);
         } finally {

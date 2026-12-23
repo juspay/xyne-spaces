@@ -50,7 +50,7 @@ export function PanelArtifactTab({
   const item = useMemo(() => itemFromArtifact(artifact), [artifact]);
 
   if (item.kind === 'link' || item.kind === 'page') {
-    return <AiBrowserItemView item={item} shown={shown} />;
+    return <AiBrowserItemView item={item} shown={shown} pageTools={false} />;
   }
 
   return (

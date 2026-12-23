@@ -7,6 +7,8 @@ vi.mock("../db.js", () => ({ prisma: { chatAttachment: { update: vi.fn() } } }))
 vi.mock("../services/storageService.js", () => ({ gcsService: { uploadFile: vi.fn() } }));
 
 const { createThumbnailQueue, MAX_QUEUED_BYTES, MAX_SOURCE_BYTES } = await import("./agent-file-thumbnail.js");
+const { currentPrincipal, runAs } = await import("../acl/principal.js");
+type Principal = Parameters<typeof runAs>[0];
 
 const pdf = { id: "att-1", url: "chat-attachments/u/2026/12/report.pdf", mimeType: "application/pdf", size: 10 };
 const jpeg = new Uint8Array([0xff, 0xd8, 0xff]);
@@ -70,6 +72,27 @@ describe("agent file thumbnail queue", () => {
     await Promise.all(jobs);
     expect(render).toHaveBeenCalledTimes(5);
     expect(peak).toBe(2);
+  });
+
+  it("saves each waiting file as the person who queued it", async () => {
+    const { gate, release } = deferred();
+    const savedBy: Array<string | undefined> = [];
+    const render = vi.fn(async () => {
+      await gate;
+      return jpeg;
+    });
+    const save = vi.fn(async () => {
+      const p = currentPrincipal();
+      savedBy.push(p && "userId" in p ? p.userId : undefined);
+    });
+    const enqueue = createThumbnailQueue(render, save);
+    const person = (userId: string): Principal => ({ kind: "user", userId, ids: [userId], orgId: "org-1" });
+    const jobs = ["ana", "ben", "cai"].map((userId, n) =>
+      runAs(person(userId), () => enqueue({ ...pdf, id: `att-${n}` }, new Uint8Array(10))),
+    );
+    release();
+    await Promise.all(jobs);
+    expect(savedBy.sort()).toEqual(["ana", "ben", "cai"]);
   });
 
   it("drops new work while too many bytes are waiting, then accepts again", async () => {

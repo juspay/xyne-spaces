@@ -661,18 +661,28 @@ async function mentionsAnAgent(
   if (userIds.length === 0) return false;
   const users = await tx.run(zql.users.where(({ cmp }) => cmp('id', 'IN', userIds)));
   if (users.some(isAgentUser)) return true;
-  for (const user of users.filter(mayBeClawAgentApp)) {
-    try {
-      const sender = { id: user.id, userType: user.userType, workspaceId };
-      if (await isClawAgentAppWithin(sender, MENTION_AGENT_LOOKUP_TIMEOUT_MS)) return true;
-    } catch (error) {
+  const checks = users.filter(mayBeClawAgentApp).map(user =>
+    isClawAgentAppWithin(
+      { id: user.id, userType: user.userType, workspaceId },
+      MENTION_AGENT_LOOKUP_TIMEOUT_MS,
+    ).catch((error: unknown) => {
       logger.warn('[mentionsAnAgent] Could not check whether a mentioned app is an agent', {
         userId: user.id,
         error: error instanceof Error ? error.message : String(error),
       });
+      return false;
+    }),
+  );
+  if (checks.length === 0) return false;
+  return new Promise<boolean>(resolve => {
+    let pending = checks.length;
+    for (const check of checks) {
+      void check.then(isAgent => {
+        pending -= 1;
+        if (isAgent || pending === 0) resolve(isAgent);
+      });
     }
-  }
-  return false;
+  });
 }
 
 async function addMentionedConversationParticipants(
@@ -3803,7 +3813,8 @@ export function createMutators(
             conversationId,
             replyCount: conversation.replyCount + 1,
             lastActivityAt: timestamp,
-            ...(agentMentioned && { lastAgentActivityAt: timestamp }),
+            ...(agentMentioned &&
+              timestamp > (conversation.lastAgentActivityAt ?? 0) && { lastAgentActivityAt: timestamp }),
             ...(repliesMd !== conversation.replies_md && { replies_md: repliesMd }),
           });
 

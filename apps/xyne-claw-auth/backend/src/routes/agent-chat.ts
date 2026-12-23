@@ -382,6 +382,7 @@ import { browserRunFromRequest, DeviceSignature, isSealedText, PLAIN_TASK_REQUIR
 import { citationTokensOf, credentialIntakeKey, DataPlaneError, openForBrowser, streamKeysForRun, transitCitationTokens } from "../lib/data-plane.js";
 import { encryptionTransferToken, runEncryptionScopeToken, runScopeOwner } from "../lib/encryption-scope-token.js";
 import { inRootContext } from "../lib/root-context.js";
+import { isStreamableType } from "../lib/attachment-stream.js";
 
 interface PersistedAttachment {
   id: string;
@@ -854,6 +855,7 @@ router.get("/attachments/:id/download", guard({ who: ["user"], params: { id: att
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
 
     res.setHeader("Content-Type", att.mimeType);
+    res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Content-Disposition", `inline; filename="${encodeURIComponent(att.originalFilename)}"`);
     if (att.size) res.setHeader("Content-Length", String(att.size));
     res.setHeader("Cache-Control", "private, max-age=3600");
@@ -935,6 +937,11 @@ router.get("/attachments/:id/stream", guard({ who: ["user"], params: { id: attac
 
     const att = await chatAttachmentRepository.findOwned(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
+    if (!isStreamableType(att.mimeType)) {
+      res.status(415).json({ success: false, error: "Only audio and video files can be streamed" });
+      return;
+    }
+    res.setHeader("X-Content-Type-Options", "nosniff");
 
     const total = att.size;
     const range = req.headers["range"];

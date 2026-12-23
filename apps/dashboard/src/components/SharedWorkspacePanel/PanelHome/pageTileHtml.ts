@@ -1,9 +1,9 @@
 export const PAGE_TILE_POLICY = [
-  "default-src * data: blob: 'unsafe-inline' 'unsafe-eval'",
-  "connect-src 'none'",
+  "default-src 'none'",
+  'img-src data:',
+  'font-src data:',
+  "style-src 'unsafe-inline'",
   "form-action 'none'",
-  "frame-src 'none'",
-  "object-src 'none'",
   "base-uri 'none'",
 ].join('; ');
 

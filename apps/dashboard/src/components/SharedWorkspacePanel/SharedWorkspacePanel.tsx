@@ -24,6 +24,8 @@ import { findLiveArtifact } from '../../utils/clawLiveArtifacts';
 import type {
   HomeEntryId,
   HomeSectionRequest,
+  PanelFile,
+  PanelRequest,
   PanelTab,
   SharedWorkspacePanelProps,
 } from './SharedWorkspacePanel.types';
@@ -39,6 +41,11 @@ import { isFocusInOverlay } from '../../utils/artifactOpenMode';
 
 const TRACK = 'SHARED_WORKSPACE_PANEL';
 const TAB_ICON = 'size-3.5 shrink-0 text-muted-foreground';
+
+function needsArtifacts(request: PanelRequest): boolean {
+  if (request.kind === 'file') return Boolean(request.file.liveArtifact);
+  return request.kind === 'artifact' || request.kind === 'command';
+}
 
 function isLivePage(artifact: ConversationArtifact | undefined): boolean {
   return artifact?.kind === 'PAGE' || artifact?.kind === 'LINK';
@@ -56,16 +63,8 @@ function SharedWorkspacePanelInner({
   panelKey,
   conversationId,
   channelId = null,
-  openRequests,
-  onOpenRequestsHandled,
-  linkRequest,
-  onLinkRequestHandled,
-  fileRequest,
-  onFileRequestHandled,
-  cardRequest,
-  onCardRequestHandled,
-  commandRequests,
-  onCommandsHandled,
+  requests,
+  onRequestsHandled,
   onCollapse,
 }: SharedWorkspacePanelProps): ReactElement {
   registerArtifactCommentStore();
@@ -85,58 +84,6 @@ function SharedWorkspacePanelInner({
     if (isLoading || isError) return;
     prune(new Set(artifactsById.keys()));
   }, [artifactsById, isLoading, isError, prune]);
-
-  const handledOpen = useRef(0);
-  useEffect(() => {
-    if (isLoading || !openRequests) return;
-    const pending = openRequests.filter(request => request.seq > handledOpen.current);
-    const last = pending[pending.length - 1];
-    if (!last) return;
-    pending.forEach(request => openArtifact(openTargetId(artifacts, request.artifactId)));
-    handledOpen.current = last.seq;
-    onOpenRequestsHandled?.(last.seq);
-  }, [openRequests, artifacts, isLoading, openArtifact, onOpenRequestsHandled]);
-
-  const linkSeq = linkRequest?.seq ?? null;
-  const linkUrl = linkRequest?.url ?? null;
-  const handledLink = useRef<number | null>(null);
-  useEffect(() => {
-    if (linkSeq === null || handledLink.current === linkSeq) return;
-    handledLink.current = linkSeq;
-    if (linkUrl) {
-      openLink(linkUrl);
-    } else {
-      openBrowser(null);
-    }
-    onLinkRequestHandled?.(linkSeq);
-  }, [linkSeq, linkUrl, openBrowser, openLink, onLinkRequestHandled]);
-
-  const fileSeq = fileRequest?.seq ?? null;
-  const requestedFile = fileRequest?.file ?? null;
-  const handledFile = useRef<number | null>(null);
-  useEffect(() => {
-    if (fileSeq === null || !requestedFile || handledFile.current === fileSeq) return;
-    const { liveArtifact, ...file } = requestedFile;
-    if (liveArtifact && isLoading) return;
-    handledFile.current = fileSeq;
-    const live = liveArtifact ? findLiveArtifact(artifacts, liveArtifact) : undefined;
-    if (live) {
-      openArtifact(openTargetId(artifacts, live.id));
-    } else {
-      openFile(file);
-    }
-    onFileRequestHandled?.(fileSeq);
-  }, [fileSeq, requestedFile, artifacts, isLoading, openArtifact, openFile, onFileRequestHandled]);
-
-  const cardSeq = cardRequest?.seq ?? null;
-  const requestedCard = cardRequest?.card ?? null;
-  const handledCard = useRef<number | null>(null);
-  useEffect(() => {
-    if (cardSeq === null || !requestedCard || handledCard.current === cardSeq) return;
-    handledCard.current = cardSeq;
-    openCard(requestedCard);
-    onCardRequestHandled?.(cardSeq);
-  }, [cardSeq, requestedCard, openCard, onCardRequestHandled]);
 
   const fileArtifacts = useMemo(() => {
     const byTab = new Map<string, ConversationArtifact>();
@@ -199,16 +146,52 @@ function SharedWorkspacePanelInner({
     },
     [openHome, closeNamed, showHome, tabNames],
   );
-  const handledCommand = useRef(0);
+  const openFileRequest = useCallback(
+    (requested: PanelFile): void => {
+      const { liveArtifact, ...file } = requested;
+      const live = liveArtifact ? findLiveArtifact(artifacts, liveArtifact) : undefined;
+      if (live) {
+        openArtifact(openTargetId(artifacts, live.id));
+      } else {
+        openFile(file);
+      }
+    },
+    [artifacts, openArtifact, openFile],
+  );
+  const runRequest = useCallback(
+    (request: PanelRequest): void => {
+      if (request.kind === 'artifact') {
+        openArtifact(openTargetId(artifacts, request.artifactId));
+      } else if (request.kind === 'link') {
+        if (request.url) {
+          openLink(request.url);
+        } else {
+          openBrowser(null);
+        }
+      } else if (request.kind === 'file') {
+        openFileRequest(request.file);
+      } else if (request.kind === 'card') {
+        openCard(request.card);
+      } else {
+        runCommand(request.command);
+      }
+    },
+    [artifacts, openArtifact, openLink, openBrowser, openFileRequest, openCard, runCommand],
+  );
+  const handledRequest = useRef(0);
   useEffect(() => {
-    if (isLoading || !commandRequests) return;
-    const pending = commandRequests.filter(request => request.seq > handledCommand.current);
-    const last = pending[pending.length - 1];
-    if (!last) return;
-    pending.forEach(request => runCommand(request.command));
-    handledCommand.current = last.seq;
-    onCommandsHandled?.(last.seq);
-  }, [commandRequests, isLoading, runCommand, onCommandsHandled]);
+    if (!requests) return;
+    let through = handledRequest.current;
+    for (const request of requests) {
+      if (request.seq <= handledRequest.current) continue;
+      if (isLoading && needsArtifacts(request)) break;
+      runRequest(request);
+      through = request.seq;
+    }
+    if (through === handledRequest.current) return;
+    handledRequest.current = through;
+    onRequestsHandled?.(through);
+  }, [requests, isLoading, runRequest, onRequestsHandled]);
   const sectionShortcut = { enabled: hasConversation, preventDefault: true };
   const sharedSectionShortcut = { enabled: homeScope !== null, preventDefault: true };
   useShortcutById('workspacePanel.changes', () => showSection('changes'), sectionShortcut);

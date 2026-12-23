@@ -69,7 +69,7 @@ export function PageTile({
           <iframe
             title={title}
             srcDoc={html}
-            sandbox='allow-scripts'
+            sandbox=''
             referrerPolicy='no-referrer'
             onLoad={() => setPainted(true)}
             style={{ width: PAGE_WIDTH, height: PAGE_HEIGHT, transform: `scale(${scale})` }}
