@@ -13,7 +13,7 @@ export function deleteConversationMessageTx(messageId: string, actorUserId: stri
   return transaction(['Conversation', 'ConversationParticipant', 'Message', 'MessageAttachment', 'Reaction', 'ReactionCount', 'Ticket'], 'deleteConversationMessage: message delete with attachments, reactions and conversation cleanup must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
     const currentMessage = await tx.message.findUnique({
       where: { messageId },
-      select: { messageId: true, isDeleted: true, conversationId: true },
+      select: { messageId: true, isDeleted: true, conversationId: true, visibleTo: true },
     });
     if (!currentMessage || currentMessage.isDeleted) {
       return { mutated: false, hardDeleted: false, softDeleted: false };
@@ -74,7 +74,8 @@ export function deleteConversationMessageTx(messageId: string, actorUserId: stri
     if (!hasTicket && (await threadMatches({ none: {} }))) {
       await tx.conversationParticipant.deleteMany({ where: { conversationId: currentConversation.conversationId } });
       await tx.conversation.deleteMany({ where: { conversationId: currentConversation.conversationId } });
-    } else {
+    } else if (!currentMessage.visibleTo) {
+      // A message for one person was never counted.
       await tx.conversation.update({
         where: { conversationId: currentConversation.conversationId },
         data: { replyCount: Math.max(0, currentConversation.replyCount - 1) },

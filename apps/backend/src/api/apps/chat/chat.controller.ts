@@ -31,6 +31,7 @@ export const postMessage = controller(
       attachmentFacts: derived?.fields.attachments,
       flowFacts: derived?.fields.flow,
       isPostAsUser: false,
+      ...(body.visibleTo ? { visibleTo: body.visibleTo } : {}),
     });
   },
 );

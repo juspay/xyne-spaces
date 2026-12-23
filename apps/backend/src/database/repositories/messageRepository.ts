@@ -353,7 +353,8 @@ export class MessageRepository extends BaseRepository<DbMessage, CreateMessageIn
     limit: number,
     cursor?: { messageId: string; createdAt: number }
   ): Promise<Array<{ messageId: string; conversationId: string; content: UnreadableString; senderId: string; createdAt: Date; hasAttachment: boolean }>> {
-    const where: any = { conversationId };
+    // A bot lists a thread for whoever asked it: never a card that is for one person.
+    const where: any = { conversationId, visibleTo: null };
 
     if (cursor) {
       where.OR = [

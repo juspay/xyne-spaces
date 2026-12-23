@@ -74,7 +74,7 @@ import { userActivityStatusService } from '@/services/userActivityStatusService'
 import { pickSamTranscriptFields } from '@/services/vespaSamTranscriptTransformer';
 import { getTicketBotActorId, getUsersToNotifyForTicket, calculateDaysOverdueMidnight, OPEN_STATUSES, type TicketWithStageInfo } from '@/utils/etaNotificationUtils';
 import { logger } from '@/utils/logger';
-import { fileSchema, samTranscriptSchema, SubApp, type InsertDocument, type VespaSchema } from '@/vespa/src/types';
+import { fileSchema, messageSchema, samTranscriptSchema, SubApp, type InsertDocument, type VespaSchema } from '@/vespa/src/types';
 import { TicketsSideEffectHandler } from '@/zero/side-effects/tables/tickets-handler';
 import { MessagesSideEffectHandler } from '@/zero/side-effects/tables/messages-handler';
 import { cleanupDelayedMessageAttachmentsPrisma } from '@/zero/utils/attachmentEntityCleanup';
@@ -3088,6 +3088,10 @@ export async function processVespaJob(job: Bull.Job<VespaJob>): Promise<any> {
 			const rawData = await fetchDataBySchema(schema, docId, app);
 			if (!rawData) {
 				throw new Error(`Data not found for ${schema}/${docId}`);
+			}
+			if (schema === messageSchema && (rawData as { visibleTo?: string | null }).visibleTo) {
+				logger.info(`[VESPA_WORKER] Not indexing ${docId}: a message for one person`);
+				return;
 			}
 			mappedData = await mapBySchema(schema, rawData, jobType, app, job.data.workspaceId, job.data.orgId);
 			writeWorkspaceId = vespaWorkspaceOf(mappedData, rawData);
