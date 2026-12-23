@@ -7,12 +7,7 @@ const passkey = vi.hoisted(() => vi.fn());
 vi.mock('@/services/clients/apiClient', () => ({ apiInstance: { post: spaces } }));
 vi.mock('@/hooks/useIsAgentAdmin', () => ({ useClawUserId: () => 'claw-admin' }));
 vi.mock('@/utils/apiError', async () => import('../../../../utils/apiError'));
-vi.mock('@/services/claw/clawAdminService', async () => {
-  vi.doMock('../../../../services/claw/clawDevice', () => ({
-    clawAdminPasskeyHeaders: passkey,
-  }));
-  return import('../../../../services/claw/clawAdminService');
-});
+vi.mock('@/services/claw/clawDevice', () => ({ clawAdminPasskeyHeaders: passkey }));
 vi.mock('@/services/claw/sandboxEnvironmentRequestsService', () => ({
   sandboxAdminActionErrorText: (error: unknown, fallback: string) =>
     error instanceof Error ? `claw: ${error.message}` : fallback,
@@ -31,10 +26,16 @@ const of = (
 describe('switching a sandbox profile', () => {
   beforeEach(() => {
     asked.length = 0;
-    spaces.mockReset().mockImplementation((path: string, body: unknown) => {
-      asked.push(`spaces ${path} ${JSON.stringify(body)}`);
-      return Promise.resolve({});
-    });
+    spaces
+      .mockReset()
+      .mockImplementation(
+        (path: string, body: unknown, init?: { headers?: Record<string, string> }) => {
+          asked.push(
+            `spaces ${path} ${JSON.stringify(body)} ${JSON.stringify(init?.headers ?? {})}`,
+          );
+          return Promise.resolve({});
+        },
+      );
     passkey.mockReset().mockImplementation((action: string, target: string) => {
       asked.push(`passkey ${action} ${target}`);
       // eslint-disable-next-line @typescript-eslint/naming-convention -- an HTTP header name
@@ -49,19 +50,19 @@ describe('switching a sandbox profile', () => {
     );
   });
 
-  it('off asks for the passkey for exactly this profile, and hands it to claw-auth, not to Spaces', async () => {
+  it('off asks for the passkey for exactly this profile, and sends it with the switch to Spaces, never to claw-auth itself', async () => {
     await switchSandboxProfile(of(false));
     expect(asked).toEqual([
       'passkey sandbox-profile-disable acme web',
-      'claw /claw/api/v1/admin/sandbox-repos/acme%20web/enabled TEST-ONLY-proof {"enabled":false}',
+      'spaces /sdlc/sandbox-profiles/acme%20web/enabled {"enabled":false} {"x-claw-admin-passkey":"TEST-ONLY-proof"}',
     ]);
   });
 
-  it('on asks for the passkey for exactly this profile, and hands it to claw-auth, not to Spaces', async () => {
+  it('on asks for the passkey for exactly this profile, and sends it with the switch to Spaces, never to claw-auth itself', async () => {
     await switchSandboxProfile(of(true));
     expect(asked).toEqual([
       'passkey sandbox-profile-enable acme web',
-      'claw /claw/api/v1/admin/sandbox-repos/acme%20web/enabled TEST-ONLY-proof {"enabled":true}',
+      'spaces /sdlc/sandbox-profiles/acme%20web/enabled {"enabled":true} {"x-claw-admin-passkey":"TEST-ONLY-proof"}',
     ]);
   });
 
@@ -76,7 +77,7 @@ describe('switching a sandbox profile', () => {
     expect(asked).toEqual([]);
   });
 
-  it("says why it failed in Spaces' own words, or in claw-auth's", () => {
+  it("says why it failed in Spaces' own words (claw-auth's, passed on), or in the passkey prompt's", () => {
     const refused = Object.assign(new Error('Request failed with status code 403'), {
       isAxiosError: true,
       response: { data: { error: 'You cannot edit this sandbox profile' } },

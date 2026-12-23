@@ -8,8 +8,12 @@ import {
 import { isAxiosError } from 'axios';
 import type { SdlcSandboxProfile, SdlcSandboxProfileList } from '@xyne/shared';
 import { apiInstance } from '@/services/clients/apiClient';
-import { switchSandboxProfileWithPasskey } from '@/services/claw/clawAdminService';
+import { clawAdminPasskeyHeaders } from '@/services/claw/clawDevice';
 import { sandboxAdminActionErrorText } from '@/services/claw/sandboxEnvironmentRequestsService';
+import {
+  SANDBOX_PROFILE_DISABLE_ACTION,
+  SANDBOX_PROFILE_ENABLE_ACTION,
+} from '../../../../../../packages/xyne-claw-shared/src/sandbox-env/passkey-actions';
 import { useClawUserId } from '@/hooks/useIsAgentAdmin';
 import { getApiErrorMessage } from '@/utils/apiError';
 
@@ -33,10 +37,23 @@ interface ProfileSwitch {
   userId: string | undefined;
 }
 
-/** On and off each need the admin's passkey, so both go to claw-auth itself; see switchSandboxProfileWithPasskey. */
+/**
+ * Turns a sandbox profile on (runs may use its repositories from then on) or off (no run gets them). Asks for the
+ * admin's passkey for exactly that, on this profile (from the click), and sends it with the switch to Spaces, which
+ * passes it on to claw-auth unchanged and then tells every open Environments page of the workspace to read the list
+ * again. claw-auth's data plane checks the passkey is the signed-in Claw user's, for exactly this switch.
+ */
 export async function switchSandboxProfile({ key, enabled, userId }: ProfileSwitch): Promise<void> {
   if (!userId) throw new Error(`Sign in again to turn a profile ${enabled ? 'on' : 'off'}`);
-  await switchSandboxProfileWithPasskey(userId, key, enabled);
+  const headers = await clawAdminPasskeyHeaders(
+    enabled ? SANDBOX_PROFILE_ENABLE_ACTION : SANDBOX_PROFILE_DISABLE_ACTION,
+    key,
+  );
+  await apiInstance.post(
+    `/sdlc/sandbox-profiles/${encodeURIComponent(key)}/enabled`,
+    { enabled },
+    { headers },
+  );
 }
 
 export function useSetSandboxProfileEnabled(): UseMutationResult<
@@ -55,7 +72,7 @@ export function useSetSandboxProfileEnabled(): UseMutationResult<
   });
 }
 
-/** Why a switch failed: claw-auth's words and the passkey's, or Spaces' own for an error it gave. */
+/** Why a switch failed: Spaces' words, claw-auth's passed on by it, or the passkey prompt's. */
 export const profileSwitchErrorText = (error: unknown, fallback: string): string =>
   isAxiosError(error)
     ? getApiErrorMessage(error, fallback)

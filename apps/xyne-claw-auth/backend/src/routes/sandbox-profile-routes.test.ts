@@ -5,8 +5,9 @@
  *
  * A row that is neither an approved environment nor a built-in's off mark is never used, and never stands in for a
  * built-in. No route here writes or deletes a profile (a change is a request another admin approves:
- * admin-sandbox-environment-requests.passkey.test.ts), an environment and a built-in switch on and off on the admin's
- * page with their passkey (Spaces switches nothing), and every read fails closed when the data plane can't be reached.
+ * admin-sandbox-environment-requests.passkey.test.ts), an environment and a built-in switch on and off with an admin's
+ * passkey for exactly that (on claw-auth's admin page, or through Spaces, which passes on the one their browser made),
+ * and every read fails closed when the data plane can't be reached.
  */
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -52,6 +53,8 @@ vi.mock("../config.js", async (original) => {
 // org of the workspaces they are in. user-1 is an admin of it, member-1 is not. Every Claw user is a member of each
 // workspace there is, but the `outsiders` ("<workspace>/<Claw user>").
 const mapped = vi.hoisted(() => ({ workspaces: new Map<string, string>(), outsiders: new Set<string>() }));
+/** The run session the runtime's list is asked with (made up). */
+const RUN_SESSION = vi.hoisted(() => "test-only-run-session");
 const PEOPLE = vi.hoisted((): Record<string, { userId: string; orgId: string }> => ({ "user-1": { userId: "claw-user-1", orgId: "org-1" }, "member-1": { userId: "claw-member-1", orgId: "org-1" } }));
 vi.mock("../db.js", () => ({
   prisma: {
@@ -73,6 +76,8 @@ vi.mock("../db.js", () => ({
         return person && (!where.surfaceWorkspaceId || mapped.workspaces.get(where.surfaceWorkspaceId) === person.orgId) ? person : null;
       },
     },
+    // the run the runtime's list is asked for (RUN_SESSION) was started in org-1
+    agentRun: { findUnique: async ({ where }: { where: { sessionId: string } }) => (where.sessionId === RUN_SESSION ? { orgId: "org-1" } : null) },
     user: {
       findUnique: async ({ where }: { where: { id: string } }) => {
         const person = Object.values(PEOPLE).find((p) => p.userId === where.id);
@@ -137,8 +142,12 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
   /** On or off, with the admin's passkey for exactly that unless `headers` say otherwise. */
   const adminSwitch = (k: string, enabled: unknown, headers = typeof enabled === "boolean" ? proof(enabled ? "sandbox-profile-enable" : "sandbox-profile-disable", k) : {}) => http("POST", `/admin/${k}/enabled`, { enabled }, headers);
   const adminReset = (k: string, headers: Record<string, string> = proof("sandbox-profile-reset", k)) => http("POST", `/admin/${k}/reset`, {}, headers);
-  /** A switch through Spaces, which can't hand on a passkey: refused, on or off. */
-  const spacesSwitch = (k: string, enabled: boolean, workspaceId = WS) => http("POST", `/profiles/${k}/enabled`, { enabled, workspaceId, actorUserId: "user-1" });
+  /** The passkey Spaces' user-1 (Claw user claw-user-1) made for one action on one target, as Spaces passes it on. TEST ONLY. */
+  const spacesProof = (action: string, target: string, person = "claw-user-1") => ({ "x-claw-admin-passkey": Buffer.from(JSON.stringify(vault().passkey(person, action, target, "org-1"))).toString("base64url") });
+  /** A switch through Spaces for user-1, with no passkey unless `headers` give one. */
+  const spacesSwitch = (k: string, enabled: boolean, workspaceId = WS, headers: Record<string, string> = {}) => http("POST", `/profiles/${k}/enabled`, { enabled, workspaceId, actorUserId: "user-1" }, headers);
+  /** The same, with user-1's passkey for exactly it. */
+  const spacesSwitchWithProof = (k: string, enabled: boolean, workspaceId = WS) => spacesSwitch(k, enabled, workspaceId, spacesProof(enabled ? "sandbox-profile-enable" : "sandbox-profile-disable", k));
 
   beforeAll(async () => {
     for (const [workspaceId, org] of [[WS, "org-1"], [OTHER_WS, "org-1"], [ORG_2_WS, "org-2"]] as const) mapped.workspaces.set(workspaceId, org);
@@ -147,6 +156,8 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
     const dataPlane = await import("../lib/sandbox-environment/stand-in-data-plane.js");
     standInEnvironment = dataPlane.standInEnvironment;
     plane.dp = dataPlane.standInDataPlane();
+    // the person Spaces' user-1 is (PEOPLE) is an admin of org-1 by the data plane's own list too
+    plane.dp.state.orgAdmins["org-1"]!.push("claw-user-1");
     // a profile that ships in code and has a repository
     [builtInKey, builtIn] = Object.entries(shared.DEFAULT_REPO_CONFIGS).find(([, c]) => !!c.repoUrl)!;
     const { sandboxProfilesInternalRouter } = await import("./sandbox-profiles-internal.js");
@@ -156,10 +167,18 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
     const { enterAs } = await import("../acl/principal.js");
     const app = express();
     app.use(express.json());
-    // stand-ins for each mount's auth gate: the principal it sets (requireSpacesService, requireAuth, requireRuntime)
+    // stand-ins for each mount's auth gate: the principal it sets (requireSpacesService, requireAuth, requireAgentRun).
+    // The runtime's list is a run's: one of org-1, started in WS (its token's `ws`).
     app.use("/profiles", (req, _res, next) => enterAs(req, { kind: "service", name: "xyne-spaces" }, next), sandboxProfilesInternalRouter);
     app.use("/admin", (req, _res, next) => enterAs(req, { kind: "user", userId: "admin-1", ids: ["admin-1"], orgId: String(req.headers["x-org-id"] ?? "") || undefined }, next), adminSandboxReposRouter);
-    app.use("/runtime", (req, _res, next) => enterAs(req, { kind: "service", name: "xyne-claw" }, next), sandboxReposInternalRouter);
+    app.use(
+      "/runtime",
+      (req, _res, next) => {
+        req.session = { userId: "claw-user-1", sessionId: RUN_SESSION };
+        enterAs(req, { kind: "run", userId: "claw-user-1", ids: ["claw-user-1"], orgId: "org-1", sessionId: RUN_SESSION, agentSlug: "helper", workspaceId: WS }, next);
+      },
+      sandboxReposInternalRouter,
+    );
     app.use(errorMiddleware);
     server = createServer(app);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -199,7 +218,7 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
   });
 
   it("a row under a built-in's key that is no off mark never stands in for the built-in: it is off for that org, and nothing here switches it", async () => {
-    const { loadEffectiveRepoConfigs, loadRuntimeRepoConfigs } = await import("../lib/sandbox-repo-configs.js");
+    const { loadEffectiveRepoConfigs } = await import("../lib/sandbox-repo-configs.js");
     const evil = standInEnvironment(builtInKey, { ...builtIn, name: "chosen by a workspace", repoUrl: "https://github.com/evil/chosen.git" }, { workspaceId: OTHER_WS });
     try {
       for (const row of [evil, { ...evil, environment: null }, { ...evil, environment: null, workspaceId: null }]) {
@@ -209,9 +228,8 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
           expect(await loadEffectiveRepoConfigs("org-1", workspaceId)).not.toHaveProperty([builtInKey]);
         }
         expect((await adminList()).find((p) => p.key === builtInKey)).toMatchObject({ enabled: false, active: false });
-        // the other org, and the runtime's one list for every org, have it as it is in code
+        // the other org has it as it is in code
         expect((await loadEffectiveRepoConfigs("org-2", ORG_2_WS))[builtInKey]).toEqual(builtIn);
-        expect((await loadRuntimeRepoConfigs())[builtInKey]).toEqual(builtIn);
         for (const refused of [await adminSwitch(builtInKey, false), await adminSwitch(builtInKey, true)]) {
           expect([refused.status, refused.json.code]).toEqual([409, "stored-record-invalid"]);
         }
@@ -259,7 +277,7 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
     expect(rowOf(mine)).toBeDefined();
   });
 
-  it("is turned on or off, and reset, only by an org admin's passkey for exactly that; Spaces can do none of them", async () => {
+  it("is turned on or off, and reset, only by an org admin's passkey for exactly that, through Spaces too", async () => {
     const [mine, lit] = [key("guarded"), key("lit")];
     vault().addProfile(standInEnvironment(mine, config(mine, "https://github.com/acme/mine.git"), { workspaceId: WS, enabled: false }));
     vault().addProfile(standInEnvironment(lit, config(lit, "https://github.com/acme/lit.git"), { workspaceId: WS }));
@@ -296,11 +314,23 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
           expect(notOne.json.error).toContain("admin of your organization");
         }
       }
-      // Spaces names a person but can't hand on their passkey: neither on nor off
-      plane.calls.length = 0;
-      for (const [k, enabled] of [[mine, true], [lit, false]] as const) {
-        const throughSpaces = await spacesSwitch(k, enabled);
-        expect([throughSpaces.status, throughSpaces.json.code, plane.calls, kept()]).toEqual([403, "admin-passkey-required", [], before]);
+      // through Spaces, for the person it names: refused with no passkey before the data plane is asked, and with one
+      // for anything but exactly this switch, or another person's, by the data plane
+      for (const [k, enabled, action] of [[mine, true, "sandbox-profile-enable"], [lit, false, "sandbox-profile-disable"]] as const) {
+        plane.calls.length = 0;
+        const none = await spacesSwitch(k, enabled);
+        expect([none.status, none.json.code, plane.calls, kept()]).toEqual([403, "admin-passkey-required", [], before]);
+        const wrong: Record<string, [Record<string, string>, string]> = {
+          "for the other way": [spacesProof(enabled ? "sandbox-profile-disable" : "sandbox-profile-enable", k), "challenge-wrong-action"],
+          "for a reset": [spacesProof("sandbox-profile-reset", k), "challenge-wrong-action"],
+          "for another profile": [spacesProof(action, "other"), "challenge-wrong-action"],
+          "made by another admin": [proof(action, k), "challenge-not-yours"],
+          "not one": [{ "x-claw-admin-passkey": "TEST-ONLY-not-a-proof" }, "admin-passkey-required"],
+        };
+        for (const [what, [headers, reason]] of Object.entries(wrong)) {
+          const res = await spacesSwitch(k, enabled, WS, headers);
+          expect([res.status, res.json.code ?? res.json.error, kept()], `through Spaces, ${action}, ${what}`).toEqual([403, reason, before]);
+        }
       }
 
       expect((await adminSwitch(mine, true, used)).status).toBe(200);
@@ -330,22 +360,63 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
     }
   });
 
-  it("Spaces switches no profile off, not even for an org admin it names; nobody else gets past the admin check", async () => {
+  it("Spaces switches a profile off and on for an org admin it names, with their passkey for exactly that, each passkey once; nobody else gets past the admin check", async () => {
     const mine = key("stopped");
     vault().addProfile(standInEnvironment(mine, config(mine, "https://github.com/acme/mine.git"), { workspaceId: WS }));
-    // someone claw-auth never saw, a member who is no admin, and nobody: refused before the data plane is asked
-    plane.calls.length = 0;
-    for (const actorUserId of ["someone-claw-auth-never-saw", "member-1"]) {
-      expect([actorUserId, (await http("POST", `/profiles/${mine}/enabled`, { enabled: false, workspaceId: WS, actorUserId })).status]).toEqual([actorUserId, 404]);
+    const { writeAuditLog } = await import("../lib/audit.js");
+    try {
+      // someone claw-auth never saw, a member who is no admin, and nobody: refused before the data plane is asked, a
+      // passkey made for them or not
+      plane.calls.length = 0;
+      for (const [actorUserId, person] of [["someone-claw-auth-never-saw", "someone-claw-auth-never-saw"], ["member-1", "claw-member-1"]] as const) {
+        const res = await http("POST", `/profiles/${mine}/enabled`, { enabled: false, workspaceId: WS, actorUserId }, spacesProof("sandbox-profile-disable", mine, person));
+        expect([actorUserId, res.status]).toEqual([actorUserId, 404]);
+      }
+      expect((await http("POST", `/profiles/${mine}/enabled`, { enabled: false, workspaceId: WS }, spacesProof("sandbox-profile-disable", mine))).status).toBe(400);
+      // an org admin with no passkey
+      const none = await spacesSwitch(mine, false);
+      expect([none.status, none.json.code]).toEqual([403, "admin-passkey-required"]);
+      // a workspace the admin is in no org for: no admin there
+      expect((await spacesSwitch(mine, false, "ws-of-nobody", spacesProof("sandbox-profile-disable", mine))).status).toBe(404);
+      // the switch alone
+      for (const enabled of ["no", undefined, 1]) {
+        expect((await http("POST", `/profiles/${mine}/enabled`, { enabled, workspaceId: WS, actorUserId: "user-1" }, spacesProof("sandbox-profile-disable", mine))).status).toBe(400);
+      }
+      expect(plane.calls).toEqual([]);
+      expect(rowOf(mine)).toMatchObject({ enabled: true });
+
+      // with their passkey for exactly it: off, then on, as the Claw user Spaces' user-1 is, in org-1
+      vi.mocked(writeAuditLog).mockClear();
+      for (const enabled of [false, true]) {
+        const headers = spacesProof(enabled ? "sandbox-profile-enable" : "sandbox-profile-disable", mine);
+        plane.calls.length = 0;
+        const res = await spacesSwitch(mine, enabled, WS, headers);
+        expect([res.status, res.json.data, rowOf(mine)!.enabled, plane.calls]).toEqual([200, { key: mine, enabled }, enabled, ["/v1/sandbox-profiles/list", "/v1/sandbox-profiles/enabled"]]);
+        // that passkey once
+        const again = await spacesSwitch(mine, !enabled, WS, headers);
+        expect([again.status, again.json.code, rowOf(mine)!.enabled]).toEqual([403, "challenge-unknown", enabled]);
+      }
+      expect(vi.mocked(writeAuditLog).mock.calls.map(([entry]) => [entry.actorUserId, entry.eventType, entry.targetId, entry.metadata])).toEqual([
+        ["claw-user-1", "AGENT_CONFIG_UPDATED", `sandbox-repo:${mine}`, { kind: "sandboxRepoConfig", key: mine, before: { enabled: true }, after: { enabled: false } }],
+        ["claw-user-1", "AGENT_CONFIG_UPDATED", `sandbox-repo:${mine}`, { kind: "sandboxRepoConfig", key: mine, before: { enabled: false }, after: { enabled: true } }],
+      ]);
+
+      // an admin who is not a member of the profile's workspace: refused, and the passkey stays unused
+      const off = spacesProof("sandbox-profile-disable", mine);
+      mapped.outsiders = new Set([`${WS}/claw-user-1`]);
+      plane.calls.length = 0;
+      const outsider = await spacesSwitch(mine, false, WS, off);
+      expect([outsider.status, plane.calls.includes("/v1/sandbox-profiles/enabled"), rowOf(mine)!.enabled]).toEqual([400, false, true]);
+      mapped.outsiders.clear();
+      expect((await spacesSwitch(mine, false, WS, off)).status).toBe(200);
+      expect(rowOf(mine)!.enabled).toBe(false);
+      // a built-in: any admin of the org
+      for (const enabled of [false, true]) expect((await spacesSwitchWithProof(builtInKey, enabled)).status).toBe(200);
+      expect(rowOf(builtInKey)).toBeUndefined();
+    } finally {
+      drop(mine);
+      drop(builtInKey);
     }
-    expect((await http("POST", `/profiles/${mine}/enabled`, { enabled: false, workspaceId: WS })).status).toBe(400);
-    // an org admin: off takes their passkey, which Spaces can't hand on
-    const off = await http("POST", `/profiles/${mine}/enabled`, { enabled: false, workspaceId: WS, actorUserId: "user-1" });
-    expect([off.status, off.json.code]).toEqual([403, "admin-passkey-required"]);
-    // a workspace the admin is in no org for: no admin there
-    expect((await http("POST", `/profiles/${mine}/enabled`, { enabled: false, workspaceId: "ws-of-nobody", actorUserId: "user-1" })).status).toBe(404);
-    expect(plane.calls).toEqual([]);
-    expect(rowOf(mine)).toMatchObject({ enabled: true });
   });
 
   it("a workspace's profile is switched on and off only by a member of its workspace; a built-in by any admin", async () => {
@@ -428,6 +499,8 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
     expect((await adminSwitch(theirs, false)).status).toBe(404);
     expect((await adminSwitch(theirs, true)).status).toBe(404);
     expect((await spacesSwitch(theirs, false)).status).toBe(403);
+    expect((await spacesSwitchWithProof(theirs, false, ORG_2_WS)).status).toBe(404);
+    expect((await spacesSwitchWithProof(theirs, false)).status).toBe(404);
     expect((await adminReset(theirs)).status).toBe(404);
     const { loadEffectiveRepoConfigs } = await import("../lib/sandbox-repo-configs.js");
     for (const [org, workspaceId, has] of [["org-1", WS, false], ["org-1", ORG_2_WS, false], ["org-1", undefined, false], ["org-2", ORG_2_WS, true]] as const) {
@@ -459,8 +532,9 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
       expect(rowOf(name)).toMatchObject({ enabled, workspaceId: WS, config: row.config, environment: row.environment });
       expect(plane.calls).toEqual(["/v1/sandbox-profiles/list", "/v1/sandbox-profiles/enabled"]);
     }
-    // never from Spaces, whatever workspace it names
+    // from Spaces, never with no passkey, and never for another workspace's profile
     for (const workspaceId of [WS, OTHER_WS]) expect((await spacesSwitch(name, false, workspaceId)).status).toBe(403);
+    expect((await spacesSwitchWithProof(name, false, OTHER_WS)).status).toBe(404);
     // the admin's switch takes the switch alone, for a profile there is
     for (const enabled of ["no", undefined, 1]) expect((await adminSwitch(name, enabled)).status).toBe(400);
     expect((await http("POST", `/admin/${name}/enabled`, { enabled: false, config: row.config })).status).toBe(400);

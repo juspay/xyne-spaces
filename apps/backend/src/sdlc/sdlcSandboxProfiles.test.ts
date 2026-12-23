@@ -2,6 +2,7 @@
 jest.mock('@/services/clawSandboxProfilesService', () => ({
   isClawAdminUser: jest.fn(),
   listClawSandboxProfiles: jest.fn(),
+  setClawSandboxProfileEnabled: jest.fn(),
 }));
 jest.mock('./sdlcResourceChanged', () => ({ notifySdlcResourceChanged: jest.fn() }));
 jest.mock('@/utils/logger', () => ({
@@ -12,8 +13,10 @@ import type { Db } from '@/database/db';
 import {
   isClawAdminUser,
   listClawSandboxProfiles,
+  setClawSandboxProfileEnabled,
   type ClawSandboxProfile,
 } from '@/services/clawSandboxProfilesService';
+import { AppError } from '@/middleware/errorHandler';
 import {
   canEditProfile,
   listSandboxProfiles,
@@ -23,6 +26,9 @@ import { notifySdlcResourceChanged } from './sdlcResourceChanged';
 
 const clawAdmin = isClawAdminUser as jest.MockedFunction<typeof isClawAdminUser>;
 const listed = listClawSandboxProfiles as jest.MockedFunction<typeof listClawSandboxProfiles>;
+const switched = setClawSandboxProfileEnabled as jest.MockedFunction<
+  typeof setClawSandboxProfileEnabled
+>;
 
 // Nothing here reads Spaces' database: who may switch is claw-auth's word alone.
 const db = new Proxy({} as Db, {
@@ -91,30 +97,68 @@ describe('listSandboxProfiles', () => {
 });
 
 describe('setSandboxProfileEnabled', () => {
-  it('turns nothing on or off here, not even for an org admin: each takes their passkey, on claw-auth', async () => {
+  const PROOF = 'TEST-ONLY-proof';
+  beforeEach(() => {
+    switched.mockReset().mockResolvedValue(undefined);
+    (notifySdlcResourceChanged as jest.Mock).mockClear();
+  });
+
+  it('hands an org admin’s switch to claw-auth with their passkey, unchanged, and then tells the open pages', async () => {
     clawAdmin.mockResolvedValue(true);
     for (const enabled of [false, true]) {
-      await expect(setSandboxProfileEnabled(db, actor, 'acme-web', enabled)).rejects.toMatchObject({
-        statusCode: 403,
-        message: expect.stringContaining('passkey'),
-      });
+      await setSandboxProfileEnabled(db, actor, 'acme-web', enabled, PROOF);
     }
+    expect(switched.mock.calls).toEqual([
+      ['acme-web', { enabled: false, workspaceId: 'ws-1', actorUserId: 'person-1' }, PROOF],
+      ['acme-web', { enabled: true, workspaceId: 'ws-1', actorUserId: 'person-1' }, PROOF],
+    ]);
+    expect((notifySdlcResourceChanged as jest.Mock).mock.calls).toEqual([
+      ['environments', { workspaceId: 'ws-1' }],
+      ['environments', { workspaceId: 'ws-1' }],
+    ]);
+  });
+
+  it('switches nothing without a passkey, not even for an org admin', async () => {
+    clawAdmin.mockResolvedValue(true);
+    for (const enabled of [false, true]) {
+      for (const passkey of [undefined, '']) {
+        await expect(
+          setSandboxProfileEnabled(db, actor, 'acme-web', enabled, passkey)
+        ).rejects.toMatchObject({ statusCode: 403, message: expect.stringContaining('passkey') });
+      }
+    }
+    expect(switched).not.toHaveBeenCalled();
     expect(notifySdlcResourceChanged).not.toHaveBeenCalled();
   });
 
-  it('refuses anyone else, the profile’s own creator included', async () => {
+  it('tells no page when claw-auth refuses the passkey, and says why', async () => {
+    clawAdmin.mockResolvedValue(true);
+    switched.mockRejectedValue(new AppError('challenge-wrong-action', 403));
+    await expect(
+      setSandboxProfileEnabled(db, actor, 'acme-web', true, PROOF)
+    ).rejects.toMatchObject({ statusCode: 403, message: 'challenge-wrong-action' });
+    expect(notifySdlcResourceChanged).not.toHaveBeenCalled();
+  });
+
+  it('refuses anyone else, the profile’s own creator included, and sends nothing on', async () => {
     clawAdmin.mockResolvedValue(false);
-    await expect(setSandboxProfileEnabled(db, actor, 'acme-web', false)).rejects.toMatchObject({
+    await expect(
+      setSandboxProfileEnabled(db, actor, 'acme-web', false, PROOF)
+    ).rejects.toMatchObject({
       statusCode: 403,
       message: 'You cannot edit this sandbox profile',
     });
+    expect(switched).not.toHaveBeenCalled();
     expect(notifySdlcResourceChanged).not.toHaveBeenCalled();
   });
 
-  it('says a profile it does not list is missing', async () => {
+  it('says a profile it does not list is missing, and sends nothing on', async () => {
     clawAdmin.mockResolvedValue(true);
-    await expect(setSandboxProfileEnabled(db, actor, 'other-key', false)).rejects.toMatchObject({
+    await expect(
+      setSandboxProfileEnabled(db, actor, 'other-key', false, PROOF)
+    ).rejects.toMatchObject({
       statusCode: 404,
     });
+    expect(switched).not.toHaveBeenCalled();
   });
 });

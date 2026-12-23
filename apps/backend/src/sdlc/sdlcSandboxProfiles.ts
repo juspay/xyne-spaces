@@ -7,10 +7,17 @@ import { AppError } from '@/middleware/errorHandler';
 import {
   isClawAdminUser,
   listClawSandboxProfiles,
+  // saveClawSandboxProfile, // DISABLED with createSandboxProfile / updateSandboxProfile below
+  setClawSandboxProfileEnabled,
   type ClawSandboxProfile,
 } from '@/services/clawSandboxProfilesService';
+// DISABLED with createSandboxProfile below. sandboxProfileRepoAddress.ts was removed with it; to turn the
+// feature back on, restore it from commit e4aeee1de0 (git show e4aeee1de0:apps/backend/src/sdlc/sandboxProfileRepoAddress.ts).
+// import { profileRepoAddress } from './sandboxProfileRepoAddress';
+import { notifySdlcResourceChanged } from './sdlcResourceChanged';
 import type { SdlcActor } from './types';
 import type { Db } from '@/database/db';
+// import { sdlcVcs } from './vcs'; // DISABLED with createSandboxProfile below
 
 export interface SandboxProfileRoles {
   /** A Claw org admin, in claw-auth's word, of the org the actor acts in for this workspace. */
@@ -19,8 +26,9 @@ export interface SandboxProfileRoles {
 
 /**
  * Only a Claw org admin is offered a profile's switch here, and sees its setup commands; the switch itself, on or off,
- * goes to claw-auth with their passkey (the Environments page). An SDLC admin or a hub admin is not offered it. A
- * built-in, or this workspace's own profile (claw-auth lists no other).
+ * takes their passkey, which their browser sends with it and Spaces passes on to claw-auth (setSandboxProfileEnabled).
+ * An SDLC admin or a hub admin is not offered it. A built-in, or this workspace's own profile (claw-auth lists no
+ * other).
  */
 export function canEditProfile(
   roles: SandboxProfileRoles,
@@ -79,7 +87,9 @@ export async function listSandboxProfiles(
       canEdit,
     };
   });
-  // no profile is made here (see createSandboxProfile), so no repo offers it
+  // DISABLED: creating a profile from SDLC is off (see createSandboxProfile), so no repo offers it.
+  // const anyRepo = roles.clawAdmin || roles.sdlcAdmin;
+  // canCreateRepoIds: repos.filter((repo) => anyRepo || adminRepoIds.has(repo.id)).map((repo) => repo.id),
   return { profiles: rows, canCreateRepoIds: [] };
 }
 
@@ -95,10 +105,13 @@ async function editableProfile(actor: SdlcActor, key: string): Promise<ClawSandb
   return profile;
 }
 
-// No profile is made or edited here. A profile's repositories (repoUrl and every auxRepos entry) go on its
-// sandboxes' signed git list, and git-gateway serves that list with its own login. So a new profile, and every
-// change of one, is a request that another admin of the Claw org approves with a passkey (claw-auth
-// admin-sandbox-environment-requests.ts; the Environments page sends it there). claw-auth takes no other write.
+// DISABLED: creating and editing sandbox profiles from SDLC is turned off until it is done properly.
+// A profile's repositories (repoUrl and every auxRepos entry) go on its sandboxes' signed git list,
+// and git-gateway serves that list with its own login. So a hub admin could put any repository the
+// gateway's login reaches on a profile and clone or push it. To turn this back on: a profile change
+// by anyone but a Claw admin must wait for a Claw admin's approval (like MCP servers), and auxRepos
+// must be limited to repositories the actor is allowed to use. Until then profiles are made in
+// claw-auth's admin pages only.
 const PROFILE_CHANGES_OFF =
   'A sandbox profile is made or changed only by a request that another admin of your organization approves; ask one of them';
 
@@ -109,8 +122,32 @@ export async function createSandboxProfile(
 ): Promise<void> {
   throw new AppError(PROFILE_CHANGES_OFF, 403);
 }
+/* DISABLED (see the note above createSandboxProfile). The code as it was:
+export async function createSandboxProfile(
+  db: Db,
+  actor: SdlcActor,
+  input: { repoId: string; key: string; config: SandboxProfileConfig }
+): Promise<void> {
+  const { roles, repos, adminRepoIds } = await loadRoles(db, actor);
+  const repo = repos.find((candidate) => candidate.id === input.repoId);
+  if (!repo) throw new AppError('SDLC repository not found', 404);
+  if (!roles.clawAdmin && !roles.sdlcAdmin && !adminRepoIds.has(repo.id)) {
+    throw new AppError('Hub admin access to this repository is required', 403);
+  }
+  // The repo row decides the URL, so a profile can't be pointed at another hub's repo. A repository
+  // registered by its browse link gets its clone address here: a profile holds a clone address.
+  const repoUrl = profileRepoAddress(repo, (url) => sdlcVcs.parseRepositoryUrl(url));
+  await saveClawSandboxProfile(input.key, {
+    config: { ...input.config, repoUrl },
+    workspaceId: actor.workspaceId,
+    actorUserId: actor.userId,
+    create: true,
+  });
+  notifySdlcResourceChanged('environments', { workspaceId: actor.workspaceId });
+}
+*/
 
-/** See the note above createSandboxProfile. */
+// DISABLED: see the note above createSandboxProfile.
 export async function updateSandboxProfile(
   _db: Db,
   _actor: SdlcActor,
@@ -119,22 +156,53 @@ export async function updateSandboxProfile(
 ): Promise<void> {
   throw new AppError(PROFILE_CHANGES_OFF, 403);
 }
+/* DISABLED (see the note above createSandboxProfile). The code as it was:
+export async function updateSandboxProfile(
+  db: Db,
+  actor: SdlcActor,
+  key: string,
+  config: SandboxProfileConfig
+): Promise<void> {
+  const profile = await editableProfile(db, actor, key);
+  await saveClawSandboxProfile(key, {
+    // The stored repoUrl wins; undefined (a no-repo built-in) drops out of the JSON body.
+    config: { ...config, repoUrl: profile.config.repoUrl },
+    workspaceId: actor.workspaceId,
+    actorUserId: actor.userId,
+    create: false,
+  });
+  notifySdlcResourceChanged('environments', { workspaceId: actor.workspaceId });
+}
+*/
 
 // Turning a profile on puts its repositories on signed lists again, turning it off takes them from every run, and a
-// reset changes what its runs use: each takes the passkey of an admin of the Claw org. Their browser gives it to
-// claw-auth itself (the Environments page, claw-auth admin-sandbox-repos.ts), so none comes through here any more.
+// reset changes what its runs use: each takes the passkey of an admin of the Claw org, for exactly that, which the
+// Environments page asks for. A switch comes through here with it: Spaces passes it on to claw-auth unchanged, and
+// claw-auth's data plane checks it. A reset goes to claw-auth itself (admin-sandbox-repos.ts).
 const PASSKEY_NEEDED =
   'This needs your passkey, which the Environments page asks for. Reload the page, then try again';
 
-/** See the note above. */
+/**
+ * A profile switched on or off by a Claw org admin (editableProfile), with `passkey`, the x-claw-admin-passkey header
+ * their browser sent, passed on unchanged for this call only (never kept). claw-auth checks them again, and that they
+ * are a member of the profile's workspace; its data plane checks the passkey is theirs, for exactly this switch. Every
+ * open Environments page of the workspace is then told to read the list again.
+ */
 export async function setSandboxProfileEnabled(
   _db: Db,
   actor: SdlcActor,
   key: string,
-  _enabled: boolean
+  enabled: boolean,
+  passkey: string | undefined
 ): Promise<void> {
   await editableProfile(actor, key);
-  throw new AppError(PASSKEY_NEEDED, 403);
+  if (!passkey) throw new AppError(PASSKEY_NEEDED, 403);
+  await setClawSandboxProfileEnabled(
+    key,
+    { enabled, workspaceId: actor.workspaceId, actorUserId: actor.userId },
+    passkey
+  );
+  notifySdlcResourceChanged('environments', { workspaceId: actor.workspaceId });
 }
 
 /** See the note above setSandboxProfileEnabled. */

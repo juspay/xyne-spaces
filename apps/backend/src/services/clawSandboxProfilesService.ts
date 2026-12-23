@@ -1,7 +1,8 @@
 /**
- * claw-auth's `/internal/sandbox-profiles` (Spaces service assertion): reads only, every row scoped to its workspace.
- * Nothing is written here: a change of a profile is a request an admin of the Claw org approves, and turning one on or
- * off, or resetting it, takes a passkey (claw-auth's admin routes, called from the Environments page).
+ * claw-auth's `/internal/sandbox-profiles` (Spaces service assertion), every row scoped to its workspace. The one write
+ * is a profile's switch, on or off, with the admin's passkey for exactly it, which their browser made and Spaces passes
+ * on unchanged: claw-auth hands it to its data plane, which checks it. A change of a profile is a request an admin of
+ * the Claw org approves, and a reset takes a passkey too (claw-auth's admin routes, called from the Environments page).
  */
 import type { SandboxProfileConfig } from '@xyne/shared';
 import { config } from '@/config/env';
@@ -18,12 +19,28 @@ export interface ClawSandboxProfile {
   createdByUserId: string | null;
 }
 
-async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+/** The header the admin's passkey for one admin action on one target comes in, from their browser to claw-auth. */
+export const CLAW_ADMIN_PASSKEY_HEADER = 'x-claw-admin-passkey';
+
+/** The answers that are the user's to fix, passed through with claw-auth's words: validation, missing, duplicate key. */
+const USER_ERRORS: readonly number[] = [400, 404, 409];
+
+async function call<T>(
+  method: 'GET' | 'POST',
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+  userErrors: readonly number[] = USER_ERRORS
+): Promise<T> {
   const base = config.xyneClaw.authUrl.replace(/\/+$/, '');
   const url = `${base}/claw/api/v1/internal/sandbox-profiles${path}`;
   const res = await fetch(url, {
     method,
-    headers: { ...serviceAuthHeaders('xyne-claw-auth', method, url), 'content-type': 'application/json' },
+    headers: {
+      ...headers,
+      ...serviceAuthHeaders('xyne-claw-auth', method, url),
+      'content-type': 'application/json',
+    },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     signal: AbortSignal.timeout(15_000),
   });
@@ -35,8 +52,7 @@ async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Pr
     json = undefined;
   }
   if (!res.ok || json?.success !== true) {
-    // Validation, missing and duplicate-key errors are the user's to fix; pass them through.
-    if ([400, 404, 409].includes(res.status)) {
+    if (userErrors.includes(res.status)) {
       throw new AppError(
         json?.error ?? `Sandbox profile request failed (${res.status})`,
         res.status
@@ -66,4 +82,21 @@ export async function isClawAdminUser(userId: string, workspaceId: string): Prom
       `/claw-admin?${new URLSearchParams({ userId, workspaceId }).toString()}`
     )
   ).isAdmin;
+}
+
+/**
+ * A profile switched on or off for `actorUserId`, with their passkey for exactly that (`passkey`: the header's value as
+ * their browser sent it, unchanged). claw-auth checks they are an org admin, and a member of the profile's workspace;
+ * its data plane checks the passkey.
+ */
+export async function setClawSandboxProfileEnabled(
+  key: string,
+  body: { enabled: boolean; workspaceId: string; actorUserId: string },
+  passkey: string
+): Promise<void> {
+  // a refused passkey (403) is theirs to give again: passed through with claw-auth's words too
+  await call('POST', `/${encodeURIComponent(key)}/enabled`, body, { [CLAW_ADMIN_PASSKEY_HEADER]: passkey }, [
+    ...USER_ERRORS,
+    403,
+  ]);
 }

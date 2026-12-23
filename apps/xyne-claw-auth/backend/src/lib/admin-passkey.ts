@@ -15,6 +15,10 @@
  *   adminPasskeyActor   -> the proof read and handed on whole, for a data plane call that checks it itself
  *                          (every sandbox environment action): claw-auth can't skip that check
  *   orgTokensPasskeyOf  -> the list's proof, read and handed on whole the same way; null when the request has none
+ *   passedOnPasskeyProof -> the proof Spaces passed on from the admin's browser, unchanged, on the one Spaces route
+ *                          that takes one (a sandbox profile's switch, sandbox-profiles-internal.ts): read and
+ *                          handed on whole the same way, for the person Spaces names. The data plane checks it
+ *                          is that person's, in their org, for exactly that switch, once
  */
 import type { Request } from "express";
 import { z } from "zod";
@@ -31,16 +35,32 @@ const Proof = z.object({
   assertion: z.object({ id: b64, clientDataJSON: b64, authenticatorData: b64, signature: b64 }),
 });
 
+/** The proof in `header` (base64url JSON { challenge, assertion }); undefined when it is none. */
+function proofHeader(req: Request, header: string): AdminPasskeyProof | undefined {
+  const raw = req.headers[header];
+  try {
+    return typeof raw === "string" ? Proof.parse(JSON.parse(Buffer.from(raw, "base64url").toString("utf8"))) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The proof in `header`, from a browser session only (403 for anything else); undefined when it is none. */
 function proofIn(req: Request, header: string): { user: { orgId: string | undefined; userId: string }; proof: AdminPasskeyProof | undefined } {
   const user = verifiedUser(req);
   if (!user || user.via !== "session") throw new HttpError(403, "browser-session-required");
-  const raw = req.headers[header];
-  try {
-    return { user: { orgId: user.orgId, userId: user.userId }, proof: typeof raw === "string" ? Proof.parse(JSON.parse(Buffer.from(raw, "base64url").toString("utf8"))) : undefined };
-  } catch {
-    return { user: { orgId: user.orgId, userId: user.userId }, proof: undefined };
-  }
+  return { user: { orgId: user.orgId, userId: user.userId }, proof: proofHeader(req, header) };
+}
+
+/**
+ * The admin's passkey approval Spaces passed on, unchanged, in the `x-claw-admin-passkey` header, read but not checked:
+ * for a data plane call that checks it itself, for the person Spaces names (the caller is Spaces' service assertion,
+ * never a browser). 403 when there is none.
+ */
+export function passedOnPasskeyProof(req: Request): AdminPasskeyProof {
+  const proof = proofHeader(req, ADMIN_PASSKEY_HEADER);
+  if (!proof) throw new HttpError(403, "This needs your passkey; nothing was changed", "admin-passkey-required");
+  return proof;
 }
 
 /**

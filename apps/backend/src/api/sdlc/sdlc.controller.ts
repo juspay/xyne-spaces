@@ -20,7 +20,7 @@ import {
 } from '@/sdlc/sdlcSandboxProfiles';
 import { sdlcVcs } from '@/sdlc/vcs';
 import { deriveAccessStatus } from '@/sdlc/vcs/accessStatus';
-import { listClawSandboxTemplates } from '@/services/clawSandboxProfilesService';
+import { CLAW_ADMIN_PASSKEY_HEADER, listClawSandboxTemplates } from '@/services/clawSandboxProfilesService';
 import type { AuthenticatedUser } from '@/types/express';
 
 // ─── SDLC hub (/sdlc/...) ───────────────────────────────────────────────────
@@ -146,8 +146,10 @@ export const sdlcResetSandboxProfile = controller(api.sdlc.resetSandboxProfile, 
   return null;
 });
 
-export const sdlcSetSandboxProfileEnabled = controller(api.sdlc.setSandboxProfileEnabled, { ...options }, async ({ params, body, user }, reply) => {
-  await setSandboxProfileEnabled(prisma, actorOf(user), params.key, body.enabled);
+// The admin's passkey for this switch, as their browser sent it: handed on to claw-auth unchanged, for this call only.
+export const sdlcSetSandboxProfileEnabled = controller(api.sdlc.setSandboxProfileEnabled, { ...options }, async ({ params, body, user, headers }, reply) => {
+  const passkey = headers[CLAW_ADMIN_PASSKEY_HEADER];
+  await setSandboxProfileEnabled(prisma, actorOf(user), params.key, body.enabled, typeof passkey === 'string' ? passkey : undefined);
   reply.status(204);
   return null;
 });
