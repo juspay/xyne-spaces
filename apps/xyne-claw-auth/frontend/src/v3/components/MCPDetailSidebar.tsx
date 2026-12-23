@@ -169,8 +169,8 @@ const DELEGATION_TOGGLES: ReadonlyArray<{ feature: ConnectionFeature; label: str
 ];
 
 /**
- * Where this connection may be used without a browser. Turning one on asks for the passkey and
- * lasts 90 days; turning it off removes it.
+ * Where this connection may be used without a browser. Turning one on (for 90 days) or off asks
+ * for the passkey.
  */
 function ConnectionDelegations({ userId, serverType }: { userId: string; serverType: string }) {
   const [delegations, setDelegations] = useState<ConnectionDelegation[] | null>(null);

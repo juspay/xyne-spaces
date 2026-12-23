@@ -334,9 +334,9 @@ type PasskeyProof = { challenge: string; assertion: { id: string; clientDataJSON
 /**
  * The user's passkey approving, for `purpose`, a challenge asked for with `body` that must bind
  * exactly `approved` (computed here first; Touch ID every time, the device key is not used).
- * Registers a first passkey when the user has none. Call from a click.
+ * Registers a first passkey when the user has none, unless `vouch` is null. Call from a click.
  */
-async function passkeyProof(api: DeviceApi, user: User, vouch: SpacesVouch, purpose: Exclude<BoundPurpose, "approve">, body: Record<string, unknown>, approved: string[]): Promise<PasskeyProof> {
+async function passkeyProof(api: DeviceApi, user: User, vouch: SpacesVouch | null, purpose: Exclude<BoundPurpose, "approve">, body: Record<string, unknown>, approved: string[]): Promise<PasskeyProof> {
   if (!hasPasskeys()) throw new HttpError(400, "passkeys-unsupported");
   const ask = () => api("challenge", { purpose, ...body }, Challenge);
   try {
@@ -344,7 +344,7 @@ async function passkeyProof(api: DeviceApi, user: User, vouch: SpacesVouch, purp
     try {
       c = await ask();
     } catch (err) {
-      if (!(err instanceof HttpError && err.reason === "no-passkey")) throw err;
+      if (!vouch || !(err instanceof HttpError && err.reason === "no-passkey")) throw err;
       await registerPasskey(api, user, vouch);
       c = await ask();
     }
@@ -482,12 +482,14 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
     },
     /** End one approval, or all of them, with the user's passkey. Call from a click. */
     revoke: async (user: User, ending: Revoke) => {
-      // No passkey left: nothing is approved, so don't set one up only to end nothing.
-      const { passkeys } = await api("list", {}, DeviceList);
-      if (passkeys.length === 0) return;
       const target = revokeTarget(ending);
-      const proof = await passkeyProof(api, user, vouch, "revoke", { target }, [target]);
-      await api("revoke", { target, ...proof }, z.unknown());
+      try {
+        const proof = await passkeyProof(api, user, null, "revoke", { target }, [target]);
+        await api("revoke", { target, ...proof }, z.unknown());
+      } catch (err) {
+        // No passkey left: nothing is approved any more, so there is nothing to end.
+        if (!(err instanceof HttpError && err.reason === "no-passkey")) throw err;
+      }
     },
     /**
      * Approve one scheduled job of `agentId` with the user's passkey: it may then start runs without a browser, only

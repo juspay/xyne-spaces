@@ -339,7 +339,7 @@ describe("deviceClient: what needs a passkey", () => {
   it("a revoke with no passkey left sets none up", async () => {
     passkeys = [];
     await client().revoke(user, { all: true });
-    expect(calls.map((c) => c.op)).toEqual(["list"]);
+    expect(calls.map((c) => c.op)).toEqual(["challenge"]);
   });
 
   it("a first passkey is vouched for by its hash, then waits for the emailed code", async () => {

@@ -44,6 +44,8 @@ export function ClawDevices({ className }: ClawDevicesProps): ReactElement {
     }
   };
 
+  // One passkey prompt at a time.
+  const asking = !!revoking || !!changingPasskeys;
   const hasAny = !!data && data.devices.length + data.delegations.length > 0;
 
   return (
@@ -64,7 +66,7 @@ export function ClawDevices({ className }: ClawDevicesProps): ReactElement {
           <Button
             size='sm'
             variant='outline'
-            disabled={!!revoking}
+            disabled={asking}
             onClick={() => void revokeAndReport({ all: true }, 'Signed out everywhere')}
             data-track-category='claw-settings'
             data-track-name='REVOKE_ALL_DEVICES'
@@ -94,6 +96,7 @@ export function ClawDevices({ className }: ClawDevicesProps): ReactElement {
                   badge={device.id === data.currentDeviceId ? 'This browser' : undefined}
                   detail={`Approved ${formatDay(device.createdAt)} · expires ${formatDay(device.expiresAt)}`}
                   busy={isRevoking(revoking, target)}
+                  disabled={asking}
                   onRevoke={() => void revokeAndReport(target, 'Browser revoked')}
                 />
               );
@@ -111,6 +114,7 @@ export function ClawDevices({ className }: ClawDevicesProps): ReactElement {
                       : `Approval ended ${formatDay(delegation.until)} · approve the job again to keep it running`
                   }
                   busy={isRevoking(revoking, target)}
+                  disabled={asking}
                   onRevoke={() => void revokeAndReport(target, 'Scheduled job revoked')}
                 />
               );
@@ -138,7 +142,7 @@ export function ClawDevices({ className }: ClawDevicesProps): ReactElement {
                 busy={
                   typeof changingPasskeys === 'object' && changingPasskeys.remove === passkey.id
                 }
-                disabled={!!changingPasskeys}
+                disabled={asking}
                 // The last one stays: without a passkey every approval starts over by email.
                 onRevoke={
                   data.passkeys.length > 1
@@ -161,7 +165,7 @@ export function ClawDevices({ className }: ClawDevicesProps): ReactElement {
             <Button
               size='sm'
               variant='outline'
-              disabled={!!changingPasskeys}
+              disabled={asking}
               onClick={() => void changeAndReport('add', 'Passkey added')}
               data-track-category='claw-settings'
               data-track-name='ADD_PASSKEY'
@@ -182,7 +186,7 @@ const Row = ({
   detail,
   action = 'Revoke',
   busy,
-  disabled = busy,
+  disabled,
   onRevoke,
 }: {
   icon?: ReactElement | undefined;
@@ -191,7 +195,7 @@ const Row = ({
   detail: string;
   action?: 'Revoke' | 'Remove' | undefined;
   busy: boolean;
-  disabled?: boolean | undefined;
+  disabled: boolean;
   /** Absent when it can't be removed. */
   onRevoke: (() => void) | undefined;
 }): ReactElement => (

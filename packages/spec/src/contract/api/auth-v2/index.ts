@@ -1,3 +1,4 @@
+import { logoutBody } from '../auth/index.js';
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
 import { AUTH_FLOW_COOKIES } from '../auth/cookies.js';
@@ -182,7 +183,7 @@ export const authV2 = route('/v2/auth', {
     response: messageAnswer,
   },
   /** Ends the session; a browser (Accept: text/html) is sent to the login page. */
-  logout: { method: 'POST', path: '/logout', redirect: true, cookies, response: messageAnswer },
+  logout: { method: 'POST', path: '/logout', body: logoutBody, redirect: true, cookies, response: messageAnswer },
   me: { method: 'GET', path: '/me', response: z.object({ success: z.literal(true), user: authUser }) },
   /** The caller's session (`/v2/auth/validate`). */
   validate: {

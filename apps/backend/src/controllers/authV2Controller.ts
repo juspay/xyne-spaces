@@ -1261,10 +1261,12 @@ export class AuthV2Controller {
       if (input.user && sessionId) {
         logger.info(`[${requestId}] Ending auth session for user ${input.user.email}`);
         trackLogout(input, input.user.id, sessionId, 'USER_LOGOUT');
-        // Claw device keys approved with the user's passkey stop working too.
-        await revokeClawDevices({ id: input.user.id, memberId: input.user.memberId }, input.user.workspaceId).catch((err) =>
-          logger.warn(`[${requestId}] Claw device revoke failed`, { error: err instanceof Error ? err.message : String(err) })
-        );
+        // Claw device keys approved with the user's passkey stop working too, when the app itself signs out.
+        if (input.body?.signOut) {
+          await revokeClawDevices({ id: input.user.id, memberId: input.user.memberId }, input.user.workspaceId).catch((err) =>
+            logger.warn(`[${requestId}] Claw device revoke failed`, { error: err instanceof Error ? err.message : String(err) })
+          );
+        }
       }
 
       // Revoke the device's org-scoped auth session (by sid and/or member + device) and clear xs.
@@ -1302,8 +1304,8 @@ export class AuthV2Controller {
   /** `authV2.logout`: the same as `logout`. */
   v2Logout = controller(api.authV2.logout, (input, reply) => this.logout.fn(input, reply));
 
-  /** `auth.logoutGet`: the same as `logout`. */
-  logoutGet = controller(api.auth.logoutGet, (input, reply) => this.logout.fn(input, reply));
+  /** `auth.logoutGet`: ends the session only. */
+  logoutGet = controller(api.auth.logoutGet, (input, reply) => this.logout.fn({ ...input, body: undefined }, reply));
 
   /**
    * Login to a specific workspace

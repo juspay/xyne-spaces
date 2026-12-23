@@ -44,8 +44,7 @@ const TOGGLES: readonly Toggle[] = [
 
 /**
  * Where this connection may be used without this browser (apps, automation approvals by
- * others). Turning one on asks for the passkey and lasts 90 days; turning it off just removes
- * the grant.
+ * others). Turning one on (for 90 days) or off asks for the passkey.
  */
 export function McpConnectionDelegations({ serverType }: { serverType: string }): ReactElement {
   const { user } = useAuth();
