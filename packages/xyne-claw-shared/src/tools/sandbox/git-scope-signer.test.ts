@@ -135,6 +135,26 @@ describe("runPush", () => {
   ])("%s counts as no", async (_what, ask) => {
     expect(await runPush("run-1", ask).get()).toEqual({ mayPush: false });
   });
+
+  it("a failure isn't kept: the next look asks again, and looks at the same time ask once", async () => {
+    const ask = vi.fn(async (): Promise<unknown> => ({ mayPush: true })).mockRejectedValueOnce(new Error("503"));
+    const push = runPush("run-1", ask);
+    expect(await Promise.all([push.get(), push.get()])).toEqual([{ mayPush: false }, { mayPush: false }]);
+    expect(ask).toHaveBeenCalledOnce();
+    expect(await push.get()).toEqual({ mayPush: true });
+    expect(await push.get()).toEqual({ mayPush: true });
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it("a failure that ends after a newer answer doesn't drop it", async () => {
+    let fail!: (err: Error) => void;
+    const push = runPush("run-1", () => new Promise((_ok, reject) => (fail = reject)));
+    const first = push.get();
+    push.note({ mayPush: true });
+    fail(new Error("timeout"));
+    expect(await first).toEqual({ mayPush: false });
+    expect(await push.get()).toEqual({ mayPush: true });
+  });
 });
 
 describe("isBuiltInProfile", () => {

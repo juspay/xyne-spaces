@@ -165,6 +165,12 @@ async function pushNote(scope: SandboxScope | undefined, context: ToolExecutionC
   return answer.mayPush ? {} : { push: fetchOnlyNote(answer) };
 }
 
+/** For a run that may push in a sandbox that is fetch only for someone else: how to get one that can. */
+async function otherSandboxNote(session: Session, context: ToolExecutionContext): Promise<{ push?: string }> {
+  if (!isLimitedSandbox(session) || !(await mayPush(context)).mayPush) return {};
+  return { push: "This thread's sandbox is fetch only: it was made for a person who can't push. This run can push, but not from here. Call sandbox-repo-setup for a sandbox that can, before you change anything." };
+}
+
 // Sessions younger than this are considered "still warming up" — probe
 // failures during this window get retried/ignored instead of triggering
 // eviction. Matches the SandboxTemplate's prebake budget (~8 min).
@@ -485,6 +491,9 @@ function refusalHint(profileKey: string, builtIn: boolean, template: string, ref
   const own = builtIn ? builtInTemplate(profileKey) : undefined;
   if (own && !isSameTemplateFamily(template, own)) {
     return `This organization's edit of the built-in profile "${profileKey}" uses template "${template}", but a built-in profile only gets a sandbox on its own, "${own}". An admin has to change the template back, or reset the profile.`;
+  }
+  if (refusal.includes("template-disk") && builtIn) {
+    return `The built-in profile "${profileKey}" shares its template with another one whose repositories aren't on its list, so it gets no sandbox. An org's edit doesn't change that; use another profile.`;
   }
   if (refusal.includes("template-disk")) {
     return `An admin has to move the profile to a template that holds no code (${NO_CODE_TEMPLATES.join(", ")}), or to a built-in profile's template with all of that profile's repositories on its list.`;
@@ -1290,7 +1299,7 @@ export const sandboxRun: ToolDefinition = {
         }
         try {
           const result = await session.commands.run(cmd, timeoutMs);
-          return redactAndStringify({ stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode });
+          return redactAndStringify({ stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode, ...(await otherSandboxNote(session, context)) });
         } catch (err) {
           if (isStaleSessionError(err)) {
             evictSession(session, slot);

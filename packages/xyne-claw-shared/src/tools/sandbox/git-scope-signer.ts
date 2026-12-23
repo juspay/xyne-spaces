@@ -93,7 +93,7 @@ function readPushAnswer(body: unknown): PushAnswer | undefined {
 
 /** One run's push answer. */
 export interface RunPush {
-  /** Asks the data plane the first time; anything but a clear yes counts as no. */
+  /** The data plane's answer, asked for once. Anything but a clear yes counts as no; a failure is asked again next time. */
   get(): Promise<PushAnswer>;
   /** The newer answer that came with a signed list. */
   note(answer: PushAnswer): void;
@@ -102,7 +102,7 @@ export interface RunPush {
 /** `ask` is the data plane's sandbox/may-push for the run. */
 export function runPush(sessionId: string, ask: () => Promise<unknown>): RunPush {
   let kept: Promise<PushAnswer> | undefined;
-  const first = async (): Promise<PushAnswer> => {
+  const asked = async (): Promise<PushAnswer | undefined> => {
     let why = "unreadable answer";
     try {
       const answer = readPushAnswer(await ask());
@@ -110,11 +110,19 @@ export function runPush(sessionId: string, ask: () => Promise<unknown>): RunPush
     } catch (err) {
       why = err instanceof Error ? err.message : "error";
     }
-    log.warn(`[git-scope] no push answer for session=${sessionId} (${why}), so this run only fetches`);
-    return { mayPush: false };
+    log.warn(`[git-scope] no push answer for session=${sessionId} (${why}): fetch only until it is asked again`);
+    return undefined;
   };
   return {
-    get: () => (kept ??= first()),
+    get: () => {
+      if (kept) return kept;
+      const current: Promise<PushAnswer> = asked().then((answer) => {
+        // no answer isn't kept: the next look asks again
+        if (!answer && kept === current) kept = undefined;
+        return answer ?? { mayPush: false };
+      });
+      return (kept = current);
+    },
     note: (answer) => void (kept = Promise.resolve(answer)),
   };
 }
@@ -131,7 +139,7 @@ export function whyNoPush(answer: PushAnswer): string {
     case "custom-profile":
       return "This agent uses a custom sandbox profile, and those only fetch, whoever starts the run. An agent on a built-in profile can push.";
     default:
-      return "It couldn't be confirmed that the person who started this run may push. Org admins keep the push list on the Organization page; a new run asks again.";
+      return "It couldn't be confirmed that the person who started this run may push. Org admins keep the push list on the Organization page. If it should be allowed, try again in a moment.";
   }
 }
 

@@ -8,8 +8,8 @@ import { Button } from "./ui/Button";
 import { useSnackbar } from "./ui/Snackbar";
 import { TextField } from "./ui/TextField";
 
-/** An address, or `*@domain`; the data plane has the full check. */
-const ENTRY = /^(\*|[^\s@*]+)@[^\s@*.]+(\.[^\s@*.]+)+$/;
+/** An address, or `*@domain`, as typed; the data plane has the full check. */
+const ENTRY = /^(\*|[\w.!#$%&'+/=?^`{|}~-]+)@[a-z\d-]+(\.[a-z\d-]+)+$/i;
 
 export function PushAllowedCard({ userId, org }: { userId: string; org: OrgDetail }) {
   const { show } = useSnackbar();
@@ -19,11 +19,13 @@ export function PushAllowedCard({ userId, org }: { userId: string; org: OrgDetai
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    listPushAllowed().then(setEntries, () => setFailed(true));
+    // a change made meanwhile has the newer list
+    listPushAllowed().then((list) => setEntries((now) => now ?? list), () => setFailed(true));
   }, []);
 
-  const entry = text.trim().toLowerCase();
-  const valid = entry.length <= 254 && ENTRY.test(entry);
+  const typed = text.trim();
+  const entry = typed.toLowerCase();
+  const valid = typed.length <= 254 && ENTRY.test(typed);
   const personOf = (id: string) => {
     const member = org.members.find((m) => m.userId === id);
     return member ? member.name || member.email : id;
@@ -33,7 +35,6 @@ export function PushAllowedCard({ userId, org }: { userId: string; org: OrgDetai
     setSaving(true);
     try {
       setEntries(await changePushAllowed(userId, org.id, kind, target));
-      setFailed(false);
       if (kind === "add") setText("");
       show({ variant: "success", title: kind === "add" ? `Added ${target}` : `Removed ${target}` });
     } catch (e) {
@@ -83,7 +84,7 @@ export function PushAllowedCard({ userId, org }: { userId: string; org: OrgDetai
       )}
 
       <div className="mt-4 divide-y divide-xyne-border-subtle rounded-lg border border-xyne-border-subtle">
-        {failed ? (
+        {failed && entries === null ? (
           <p className="px-4 py-3 text-[12px] text-xyne-fg-muted">Couldn't load the list. Reload the page to try again.</p>
         ) : entries === null ? (
           <p className="px-4 py-3 text-[12px] text-xyne-fg-muted">Loading…</p>

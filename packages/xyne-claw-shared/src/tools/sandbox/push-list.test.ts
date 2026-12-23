@@ -97,6 +97,15 @@ describe("one thread, two people", () => {
     expect(await create(run("ben-again", false))).toMatchObject({ sessionId: fetches.sessionId, reused: true });
   });
 
+  it("sandbox-run without a session id says when the thread's only sandbox is fetch only for someone else", async () => {
+    await create(run("ben", false));
+    const asha = run("asha", true);
+    expect(JSON.parse(await sandboxRun.execute({ cmd: "ls" }, asha))).toMatchObject({ exitCode: 0, push: expect.stringContaining("Call sandbox-repo-setup") });
+    expect(JSON.parse(await sandboxRun.execute({ cmd: "ls" }, run("ben-2", false)))).not.toHaveProperty("push");
+    await create(asha);
+    expect(JSON.parse(await sandboxRun.execute({ cmd: "ls" }, asha))).not.toHaveProperty("push");
+  });
+
   it("setups at the same time by both kinds of run make one sandbox each", async () => {
     const [a, a2, b] = await Promise.all([setup(run("asha", true)), setup(run("asha-2", true)), setup(run("ben", false))]);
     expect(a.sessionId).toBe(a2.sessionId);
@@ -174,6 +183,16 @@ describe("the answer", () => {
     expect(await sandboxRun.execute({ cmd: "ls", sessionId }, run("asha-again", true))).toMatch(/couldn't be confirmed/);
   });
 
+  it("a may-push that failed once is asked again, and the run keeps its thread's sandbox", async () => {
+    const { sessionId } = await create(run("asha", true));
+    const again = run("asha-again", true);
+    const answers = signer.pushAnswer;
+    signer.pushAnswer = null;
+    expect(await sandboxRun.execute({ cmd: "ls", sessionId }, again)).toMatch(/couldn't be confirmed/);
+    signer.pushAnswer = answers;
+    expect(await create(again)).toMatchObject({ sessionId, reused: true });
+  });
+
   it("a one-shot sandbox-run says when it is fetch only", async () => {
     expect(JSON.parse(await sandboxRun.execute({ cmd: "ls" }, run("ben", false)))).toMatchObject({ exitCode: 0, push: expect.stringContaining("Fetch only") });
     expect(JSON.parse(await sandboxRun.execute({ cmd: "ls" }, run("asha", true)))).not.toHaveProperty("push");
@@ -217,6 +236,13 @@ describe("a built-in the org edited", () => {
     edited({ repoUrl: "ssh://git@example.test/acme/other.git" });
     expect((await create(run("asha", true))).push).toBeUndefined();
     expect(Object.keys(signer.requests[0]!).sort()).toEqual(["claim", "exp", "ns", "profileKey", "tpl"]);
+  });
+
+  it("a template it shares with another built-in: the advice is not to move or edit it", async () => {
+    signer.mode = new Error('data plane /v1/sandbox/seal-for-claim: 403 template-disk: the disk of template "test-tpl" holds code of a repository that is not on this profile\'s list');
+    const out = await sandboxCreate.execute({}, run("asha", true));
+    expect(out).toContain('The built-in profile "app" shares its template');
+    expect(out).not.toContain("An admin has to move the profile");
   });
 
   it("another template: the refusal is passed on, and says what to change", async () => {
