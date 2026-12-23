@@ -3,7 +3,7 @@
 Spaces, claw-auth and the xyne-claw runtime authenticate each other without a shared key.
 Each service has its **own** P-256 key pair. It signs a short, single-use assertion per request
 (`x-service-assertion`, 60 seconds, bound to the method and path) with its private key, and the
-others verify it with its public key. User identity never comes from a header: it comes from a
+others verify it with its public key. Only y-sweet's access check is not single-use. User identity never comes from a header: it comes from a
 Spaces delegation or agent token, or from the run's session token that claw-auth issued.
 
 `XYNE_CLAW_S2S_KEY`, `INTERNAL_S2S_KEY` and `CLAW_S2S_USER_PIN` no longer exist. Remove them from
@@ -38,7 +38,20 @@ Put each value in its service's secret store, then delete the `*.key` files.
 | xyne-claw runtime | `CLAW_RUNTIME_PRIVATE_KEY` = `claw-runtime.key`, `CLAW_RUNTIME_KEY_ID=runtime-1` | `CLAW_SERVICE_PUBLIC_KEYS` = `{"claw-1": claw-auth.pub}` (and `SPACES_DELEGATION_PUBLIC_KEYS` only if Spaces calls the runtime directly) |
 | sandbox router | none | `CLAW_RUNTIME_PUBLIC_KEYS` = `{"runtime-1": claw-runtime.pub}` |
 
-The kid values (`spaces-1`, `claw-1`, `runtime-1`) must match between the private key's
+### Y-Sweet
+
+Y-Sweet and the Spaces backend sign their calls to each other the same way, with two pairs used for
+nothing else. Make them (`spaces-ysweet` and `ysweet`) with the commands above; don't reuse Spaces' Claw key:
+
+| Service | Its own private key | Public keys it holds |
+|---|---|---|
+| Spaces backend (and a worker that writes canvases) | `Y_SWEET_BACKEND_PRIVATE_KEY` = `spaces-ysweet.key` (KMS-encrypted in prod), `Y_SWEET_BACKEND_KEY_ID=spaces-ysweet-1` | `Y_SWEET_SERVICE_PUBLIC_KEYS` = `{"ysweet-1": ysweet.pub}` |
+| Y-Sweet | `Y_SWEET_SERVICE_PRIVATE_KEY` = `ysweet.key` (KMS-encrypted in prod), `Y_SWEET_SERVICE_KEY_ID=ysweet-1` | `Y_SWEET_BACKEND_PUBLIC_KEYS` = `{"spaces-ysweet-1": spaces-ysweet.pub}` |
+
+These replace the shared `Y_SWEET_SERVER_TOKEN` and Y-Sweet's `Y_SWEET_AUTH`, which neither side reads
+any more: set the keys on both sides, then deploy the backend and Y-Sweet together.
+
+The kid values (`spaces-1`, `claw-1`, `runtime-1`, `spaces-ysweet-1`, `ysweet-1`) must match between the private key's
 `*_KEY_ID` and the key name in the receivers' public-key maps.
 
 ## Rules
