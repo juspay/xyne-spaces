@@ -84,23 +84,25 @@ export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, Ru
       `[RUN_AGENT] firing — executionId=${store.runId} stepName=${stepName} agentSlug=${agentSlug} sessionId=${sessionId} as the agent`,
     );
 
-    try {
-      await clawClient.runAgentForAutomation({
-        sessionId,
-        agentSlug,
-        workspaceId,
-        task: prompt,
-        callbackUrl,
-        ...(visibleContext ? visibleContext : {}),
-      });
-    } catch (err) {
-      logger.error(
-        `[RUN_AGENT] claw rejected the run — executionId=${store.runId} stepName=${stepName}:`,
-        err,
-      );
-      throw err;
-    }
-    throw new PauseStep(`waiting on claw agent ${agentSlug}`, { externalRef: sessionId });
+    const start = async (): Promise<void> => {
+      try {
+        await clawClient.runAgentForAutomation({
+          sessionId,
+          agentSlug,
+          workspaceId,
+          task: prompt,
+          callbackUrl,
+          ...(visibleContext ? visibleContext : {}),
+        });
+      } catch (err) {
+        logger.error(
+          `[RUN_AGENT] claw rejected the run — executionId=${store.runId} stepName=${stepName}:`,
+          err,
+        );
+        throw err;
+      }
+    };
+    throw new PauseStep(`waiting on claw agent ${agentSlug}`, { externalRef: sessionId, start });
   }
 
   async onResume(
@@ -189,23 +191,26 @@ export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, Ru
       `[RUN_AGENT] retry ${nextRetry}/${maxRetries} firing — executionId=${store.runId} step=${stepName} sessionId=${retrySessionId}`,
     );
 
-    try {
-      await clawClient.runAgentForAutomation({
-        sessionId: retrySessionId,
-        agentSlug,
-        workspaceId,
-        task: retryPrompt,
-        callbackUrl,
-        ...(visibleContext ? visibleContext : {}),
-      });
-    } catch (err) {
-      throw new Error(
-        `[RUN_AGENT] retry runAgent failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
+    const start = async (): Promise<void> => {
+      try {
+        await clawClient.runAgentForAutomation({
+          sessionId: retrySessionId,
+          agentSlug,
+          workspaceId,
+          task: retryPrompt,
+          callbackUrl,
+          ...(visibleContext ? visibleContext : {}),
+        });
+      } catch (err) {
+        throw new Error(
+          `[RUN_AGENT] retry runAgent failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    };
 
     throw new PauseStep(`retrying claw agent ${agentSlug} (${nextRetry}/${maxRetries})`, {
       externalRef: retrySessionId,
+      start,
       statePatch: {
         agentRetryCount: nextRetry,
         lastValidationError: validationError,

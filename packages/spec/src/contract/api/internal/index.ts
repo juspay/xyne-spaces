@@ -129,6 +129,7 @@ export const internal = route('/internal', {
     path: '/workflows-v2/claw-callback/:executionId',
     params: z.object({ executionId: z.string() }),
     query: z.object({
+      runId: z.string().optional(),
       nodePath: z.unknown().optional(),
       attempt: z.unknown().optional(),
       turn: z.unknown().optional(),

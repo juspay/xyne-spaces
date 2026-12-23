@@ -1,4 +1,5 @@
 import { automationContextStorage } from '../engine/automation-context-storage';
+import type { PauseStep } from '../engine/pause-step';
 import { runAgentStep } from './run-agent.step';
 
 const mockStore = new Map<string, string>();
@@ -24,8 +25,14 @@ it('records each dispatch before it is sent, with a new id for a retry', async (
     automationContextStorage.run({ runId: 'exec-1', stepName: 'step_0' } as never, fn);
   const notJson = { agentRawResult: { status: 'completed', result: 'not json' } };
 
-  await expect(inRun(() => runAgentStep.execute(cfg, context))).rejects.toMatchObject({ name: 'PauseStep' });
-  await expect(inRun(() => runAgentStep.onResume(notJson, cfg, context))).rejects.toMatchObject({ name: 'PauseStep' });
+  for (const step of [() => runAgentStep.execute(cfg, context), () => runAgentStep.onResume(notJson, cfg, context)]) {
+    const sent = mockRun.mock.calls.length;
+    const pause = (await inRun(step).catch((err: unknown) => err)) as PauseStep;
+    expect(pause.name).toBe('PauseStep');
+    // Claw is called only when the executor starts the parked step.
+    expect(mockRun).toHaveBeenCalledTimes(sent);
+    await pause.start?.();
+  }
 
   const ids = mockRun.mock.calls.map(([req]) => {
     const url = new URL((req as { callbackUrl: string }).callbackUrl);
