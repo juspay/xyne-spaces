@@ -8,6 +8,10 @@
 import { convertHtmlListsToMarkdown } from './htmlListsToMarkdown';
 import { ensureSpacesBetweenMentionLinks, htmlInlineToMarkdown } from './htmlInlineToMarkdown';
 import { decodeBasicEntities, stripHtmlTags } from '@/src/utils/htmlText';
+import {
+  isUndecryptableMessage,
+  UNDECRYPTABLE_MESSAGE_TEXT,
+} from '@/src/utils/undecryptableMessage';
 
 export const EMOJI_PLACEHOLDER_PATTERN = /xemoji:([^:]+):([^:]*):emojix/g;
 
@@ -53,6 +57,7 @@ export const replaceEmojiPlaceholders = (
 
 export const htmlToMD = (html: string): string => {
   if (!html) return '';
+  if (isUndecryptableMessage(html)) return `*${UNDECRYPTABLE_MESSAGE_TEXT}*`;
   // Plain markdown / text with no tags and no leaked emoji shortcode: pass through.
   if (!html.includes('<') && !html.includes('custom:')) return html;
 

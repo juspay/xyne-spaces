@@ -41,6 +41,7 @@ import {
   type ForwardTarget,
   type SelectionMode,
 } from './forward-targets';
+import { previewableMessage } from '@/src/utils/undecryptableMessage';
 
 export type { ForwardSearchListItem, ForwardTarget, SelectionMode } from './forward-targets';
 
@@ -237,7 +238,7 @@ export function useForwardMessageViewModel({
   }, [target.initialMessage?.content, target.initialMessage?.msgType]);
 
   const previewText = useMemo(() => {
-    return stripForwardedPreviewHtml(previewContent);
+    return stripForwardedPreviewHtml(previewableMessage(previewContent));
   }, [previewContent]);
 
   const previewAttachments = useMemo<readonly ForwardMessagePreviewAttachment[]>(() => {

@@ -13,6 +13,7 @@ import { TransitKeyVerificationScreen } from '@/src/components/startup/TransitKe
 import { TransitKeyModuleMissingError } from '@/src/services/encryption/transitKeyStores';
 import { mutators } from '../zero/mutators';
 import { initializeMtlsTransport } from '../utils/mtlsTransport';
+import { installSyncDecryption, setSyncDecryption } from '@/src/services/encryption/syncDecryption';
 import {
   consumeDropDatabasesOnZeroInit,
   isWorkspaceSwitchInProgress,
@@ -73,6 +74,8 @@ const ZeroProvider: React.FC<ZeroProviderProps> = ({ children }): ReactElement |
   // key once, when the websocket connects.
   const {
     isReady: encryptionReady,
+    keyring,
+    config: encryptionConfig,
     error: encryptionError,
     verification: encryptionVerification,
     reset: resetEncryption,
@@ -159,6 +162,14 @@ const ZeroProvider: React.FC<ZeroProviderProps> = ({ children }): ReactElement |
     };
   }, [token, uid, workspaceId, refreshCount]);
 
+  // Declared before the effect that creates Zero, so the socket has its keys first.
+  useEffect(() => {
+    setSyncDecryption(
+      encryptionConfig?.clientEncryptionEnabled ? keyring : 'disabled',
+      encryptionConfig?.encryptedFields ?? {},
+    );
+  }, [encryptionConfig, keyring]);
+
   useEffect(() => {
     if (!uid || !workspaceId || !resolvedAuthTokenRef.current || !encryptionReady) {
       unsubscribeConnectionTimingRef.current?.();
@@ -207,6 +218,7 @@ const ZeroProvider: React.FC<ZeroProviderProps> = ({ children }): ReactElement |
       }
 
       initializeMtlsTransport();
+      installSyncDecryption();
       ensureReactNativeDocumentVisibleForZero();
       const zeroObj = new Zero({
         userID: uid,

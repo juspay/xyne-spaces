@@ -14,6 +14,7 @@ import { LIST_LINE_LEADING, LIST_LINE_TEXT_INSET, ListLine, ListLineDetail } fro
 import { ListEmpty } from './list-empty';
 import { groupByMonth, MonthSections } from './month-sections';
 import type { ListPageProps } from './use-page-limit';
+import { previewableMessage } from '@/src/utils/undecryptableMessage';
 
 const FACE = 44;
 
@@ -46,7 +47,7 @@ export function PinnedList({ channelId }: ListPageProps): ReactElement {
           authorId:
             conversation.initialMessage?.senderId ?? conversation.participants?.[0]?.userId ?? '',
           createdAt: conversation.createdAt,
-          text: plainText(conversation.initialMessage?.content ?? ''),
+          text: plainText(previewableMessage(conversation.initialMessage?.content)),
           attachmentCount: conversation.initialMessage?.attachments?.length ?? 0,
         }))
         .sort((a, b) => b.createdAt - a.createdAt),

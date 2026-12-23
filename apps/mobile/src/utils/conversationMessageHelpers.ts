@@ -14,6 +14,7 @@ import { queries } from '@/src/zero/queries';
 import type { MessageForRender } from '@/src/components/chat/message/message.types';
 import type { RawReaction } from '@/src/components/chat/message/reactions/reaction-pill.utils';
 import { parseInitialMessageMdCached } from '@/src/features/chat/v2/paint/initialMessageCache';
+import { previewableMessage, withUndecryptableMessage } from '@/src/utils/undecryptableMessage';
 
 /**
  * Convert a parsed InitialMessageSummary to a UI message shape (denormalized MD path).
@@ -89,7 +90,9 @@ export function getInitialMessageFromConversation(
   conversation: { initial_message_md?: string | null },
   userId?: string,
 ): ReturnType<typeof initialMessageSummaryToMessage> | null {
-  const summary = parseInitialMessageMdCached(conversation.initial_message_md);
+  const summary = parseInitialMessageMdCached(
+    withUndecryptableMessage(conversation).initial_message_md,
+  );
   if (!summary) return null;
 
   if (userId && summary.visibleTo && summary.visibleTo !== userId) {
@@ -125,7 +128,7 @@ const getParentMessageContentForPreview = (parent: ParentMessageSummary | null):
     return forwarded?.optionalText || forwarded?.content || '';
   }
 
-  return parent.content;
+  return previewableMessage(parent.content);
 };
 
 /**

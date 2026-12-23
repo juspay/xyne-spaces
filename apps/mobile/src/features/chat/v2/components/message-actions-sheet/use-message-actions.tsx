@@ -52,6 +52,7 @@ import type { ChatInputEditingMessage } from '@/src/components/input-composer/in
 
 import type { MessageAction, MessageActionsTarget } from './message-actions-target';
 import { decodeBasicEntitiesExact, HTML_TAG_OR_EMPTY, stripHtmlTags } from '@/src/utils/htmlText';
+import { isUndecryptableMessage } from '@/src/utils/undecryptableMessage';
 
 const EMOJI_IMG_RE = /<img[^>]*data-emoji="true"[^>]*>/i;
 const DESTRUCTIVE_COLOR = '#dc2626';
@@ -138,12 +139,14 @@ export const useMessageActions = ({
     const canEditMessage =
       isOwnMessage && message.msgType !== MessageType.SYSTEM && !isMessageDeleted;
     const hasImages = getFirstImageAttachment(message.attachments) !== null;
+    const isUndecryptable = isUndecryptableMessage(message.content);
     const hasTextContent =
-      context === 'channel'
+      !isUndecryptable &&
+      (context === 'channel'
         ? message.content
           ? channelHasTextContent(message.content)
           : false
-        : !!message.content && composerHtmlHasSendableBody(message.content);
+        : !!message.content && composerHtmlHasSendableBody(message.content));
 
     return {
       isMessageDeleted,
@@ -155,6 +158,7 @@ export const useMessageActions = ({
       canEditMessage,
       hasImages,
       hasTextContent,
+      isUndecryptable,
     };
   }, [context, currentUserId, message]);
 
@@ -193,6 +197,7 @@ export const useMessageActions = ({
       canEditMessage,
       hasImages,
       hasTextContent,
+      isUndecryptable,
     } = flags;
 
     return {
@@ -207,7 +212,7 @@ export const useMessageActions = ({
         !isShowInChannel,
       sendToChannel:
         isThread && !isShowInChannel && !isFirstInThread && isOwnMessage && !isMessageDeleted,
-      editInChat: canEditMessage && !isChannelArchived && !!onEditInChat,
+      editInChat: canEditMessage && !isUndecryptable && !isChannelArchived && !!onEditInChat,
       copyMessage: !isMessageDeleted && hasTextContent,
       copyImage: !isMessageDeleted && hasImages,
       copyLink: isThread ? true : !isMessageDeleted,

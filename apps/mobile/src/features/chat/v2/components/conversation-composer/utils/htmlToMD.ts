@@ -43,6 +43,10 @@ import { convertHtmlTablesToMarkdown, quoteMarkdownHoistingTables } from './html
 import { stripMarkdownForPreview } from './markdownPreview';
 import { normalizeMarkdownListIndentation } from '@/src/utils/markdownListNormalization';
 import { decodeBasicEntities, stripHtmlTags } from '@/src/utils/htmlText';
+import {
+  isUndecryptableMessage,
+  UNDECRYPTABLE_MESSAGE_TEXT,
+} from '@/src/utils/undecryptableMessage';
 
 export { stripMarkdownForPreview } from './markdownPreview';
 
@@ -189,6 +193,9 @@ type HtmlToMDResult = {
 const htmlToMDInternal = (html: string, selfUserId?: string): HtmlToMDResult => {
   if (typeof html !== 'string' || html.trim() === '') {
     return { markdown: '', hasSelfMention: false };
+  }
+  if (isUndecryptableMessage(html)) {
+    return { markdown: `*${UNDECRYPTABLE_MESSAGE_TEXT}*`, hasSelfMention: false };
   }
 
   // Flow-JSON blocks must be removed before the generic tag-stripper sees their
