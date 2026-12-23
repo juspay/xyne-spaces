@@ -93,7 +93,7 @@ export const dlp = route('/dlp', {
   /** Sets revokedAt, revokedBy and revokeReason = MANUAL; the row is never deleted. */
   revokeGrant: { method: 'DELETE', path: '/grants/:id', params: id, response: z.object({ revoked: z.literal(true) }) },
 
-  /** The people a thread's hidden values can be shared with (those mentioned in it), and who already has a share. */
+  /** The people mentioned in a thread, each with how they stand: sees it by a role, has a share, or neither. */
   listConversationShare: {
     method: 'GET',
     path: '/conversation-grants',
@@ -101,7 +101,14 @@ export const dlp = route('/dlp', {
     response: z.object({
       canShare: z.boolean(),
       people: z.array(
-        z.object({ userId: z.string(), grantId: z.string().optional(), sharedBy: z.string().optional(), sharedAt: dateish.optional() }),
+        z.object({
+          userId: z.string(),
+          /** Already sees every value of the thread by a default role (its creator, a channel admin, …): a share adds nothing. */
+          hasAccessByRole: z.boolean(),
+          grantId: z.string().optional(),
+          sharedBy: z.string().optional(),
+          sharedAt: dateish.optional(),
+        }),
       ),
     }),
   },
