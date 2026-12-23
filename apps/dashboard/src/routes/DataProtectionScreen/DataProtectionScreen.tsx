@@ -1,23 +1,42 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import { Tabs } from '../../components/ui/Tabs';
+import { listDlpAccessRequests } from '../../services/dlpService';
 import { AuditTab } from './AuditTab';
 import { GrantsTab } from './GrantsTab';
+import { ACCESS_REQUESTS_QUERY_KEY, RequestsTab } from './RequestsTab';
 import { StatusTab } from './StatusTab';
 
-const TABS = [
-  { id: 'access', label: 'Reveal access' },
-  { id: 'log', label: 'Reveal log' },
-  { id: 'status', label: 'Status' },
-] as const;
-type TabId = (typeof TABS)[number]['id'];
+type TabId = 'access' | 'requests' | 'log' | 'status';
 
 /**
  * Data protection for workspace admins: who may see hidden personal values (PAN, Aadhaar,
  * phone, email, UPI ID), every attempt to see one, and how far scanning has got.
  */
 const DataProtectionScreen = (): ReactElement => {
-  const [tab, setTab] = useState<TabId>('access');
+  // `?tab=requests` (the link in an admin's "access request" notification) opens that tab.
+  const [searchParams] = useSearchParams();
+  const linked = searchParams.get('tab');
+  const [tab, setTab] = useState<TabId>(
+    linked === 'requests' || linked === 'log' || linked === 'status' ? linked : 'access',
+  );
+  // Only the count is needed here; it refreshes with the Requests tab's own lists.
+  const { data: pendingCount } = useQuery({
+    queryKey: [...ACCESS_REQUESTS_QUERY_KEY, 'pending-count'],
+    queryFn: async () =>
+      (await listDlpAccessRequests({ status: 'PENDING', limit: 1 })).pendingCount,
+  });
+  const tabs = useMemo(
+    () => [
+      { id: 'access', label: 'Reveal access' },
+      { id: 'requests', label: pendingCount ? `Requests (${pendingCount})` : 'Requests' },
+      { id: 'log', label: 'Reveal log' },
+      { id: 'status', label: 'Status' },
+    ],
+    [pendingCount],
+  );
   return (
     <div
       data-testid='data-protection-page'
@@ -32,12 +51,13 @@ const DataProtectionScreen = (): ReactElement => {
         </p>
       </header>
       <Tabs
-        items={TABS}
+        items={tabs}
         activeId={tab}
         onSelect={(id): void => setTab(id as TabId)}
         idPrefix='data-protection'
       />
       {tab === 'access' && <GrantsTab />}
+      {tab === 'requests' && <RequestsTab />}
       {tab === 'log' && <AuditTab />}
       {tab === 'status' && <StatusTab />}
     </div>
