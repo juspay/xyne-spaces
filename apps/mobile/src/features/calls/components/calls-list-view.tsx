@@ -2,7 +2,13 @@ import { AnimatedLegendList } from '@legendapp/list/reanimated';
 import { type LegendListRef } from '@legendapp/list/react-native';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { ActivityIndicator, Text, View, useWindowDimensions } from 'react-native';
+import {
+  ActivityIndicator,
+  Text,
+  View,
+  useWindowDimensions,
+  type ViewInstance,
+} from 'react-native';
 import { type SharedValue } from 'react-native-reanimated';
 import { useUniwind } from 'uniwind';
 
@@ -73,7 +79,7 @@ function CallsEmpty({
 }): ReactElement {
   const { height } = useWindowDimensions();
   const tabBarHeight = useSpacesTabBarHeight();
-  const ref = useRef<View>(null);
+  const ref = useRef<ViewInstance>(null);
   const [top, setTop] = useState<number | null>(null);
   const measure = useCallback(
     () => ref.current?.measureInWindow((_x, y) => setTop(y + scrollOffset.get())),

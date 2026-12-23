@@ -14,6 +14,7 @@ import {
   Text,
   TextInput,
   View,
+  type TextInputInstance,
   type TextInputProps,
 } from 'react-native';
 import { useCSSVariable } from 'uniwind';
@@ -47,7 +48,7 @@ function Description({ children }: { children: ReactNode }): ReactElement {
 }
 
 export type DialogFieldProps = Omit<TextInputProps, 'style'> & {
-  ref?: Ref<TextInput>;
+  ref?: Ref<TextInputInstance>;
   /** Beside the field, at its start: an icon or a preview of what is typed. */
   leading?: ReactNode;
   /** Shown under the field, which turns the line the error colour. */
@@ -78,8 +79,8 @@ function Field({
   const danger = useCSSVariable('--color-spaces-danger') as string;
   const placeholderColor = useCSSVariable('--color-spaces-subtle') as string;
 
-  const inputRef = useRef<TextInput>(null);
-  useImperativeHandle(ref, () => inputRef.current as TextInput, []);
+  const inputRef = useRef<TextInputInstance>(null);
+  useImperativeHandle(ref, () => inputRef.current as TextInputInstance, []);
 
   const [isFocused, setIsFocused] = useState(false);
 
