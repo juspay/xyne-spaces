@@ -207,7 +207,7 @@ const READONLY_CMD_ALLOW = new Set([
 const READONLY_SHELL_META = /[;&|`$(){}<>\n\r]/;
 
 /** Matched without quotes and backslashes, which the shell drops from an option. */
-const READONLY_CMD_WRITES = /^(?:\S*\/)?(?:rg\s(?:.*\s)?--(?:pre(?:[\s=]|$)|hostname-bin)|file\s(?:.*\s)?(?:-[a-zA-Z]*C|--c))/;
+const READONLY_CMD_WRITES = /^(?:\S*\/)?(?:rg\s(?:.*\s)?--(?:pre(?:[\s=]|$)|hostname-bin)|file\s(?:.*\s)?(?:-[a-zA-Z0-9]*C|--c))/;
 
 /** True only for a single whitelisted read-only command (no chaining/redirection). */
 export function isReadOnlyCommand(cmd: string): boolean {
@@ -1238,7 +1238,11 @@ async function runCommand(session: Session, cmd: string, timeoutMs: number, cont
     const { stdout, stderr, exitCode } = await session.commands.run(cmd, timeoutMs);
     return redactAndStringify({ stdout, stderr, exitCode, ...notes });
   }
-  const ran = await callSealed(session, context, "run", { command: cmd.trim() }, timeoutMs);
+  const ran = await callSealed(session, context, "run", { command: cmd.trim() }, timeoutMs).catch((err: unknown) => {
+    // The router didn't answer in time either: told here, with the limit a sealed call has.
+    if (!/aborted due to timeout|operation was aborted/i.test(err instanceof Error ? err.message : String(err))) throw err;
+    return { ok: false, text: commandTimedOut(Math.min(timeoutMs, MAX_SEALED_CALL_MS), timeoutMs >= MAX_SEALED_CALL_MS) };
+  });
   return ran.ok ? [ran.text, ...Object.values(notes).map((note) => `Note: ${note}`)].join("\n\n") : ran.text;
 }
 

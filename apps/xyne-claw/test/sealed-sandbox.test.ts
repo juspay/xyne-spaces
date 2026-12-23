@@ -126,3 +126,23 @@ it("says so when a large file can't be sent whole", async () => {
   m.receive.mockResolvedValue({ inline: ref(2), chars: 5, failed: true });
   expect(await deliver()).toEqual({ text: marker(2), failed: true });
 });
+
+it("says a command may have run when the connection breaks, and doesn't of a read", async () => {
+  send.mockRejectedValueOnce(new TypeError("fetch failed"));
+  expect(await run()).toEqual({ refused: expect.stringContaining("may have run") });
+  send.mockRejectedValueOnce(new TypeError("fetch failed"));
+  await expect(make({ target, tool: "read", args: { path: marker(1) }, timeoutMs: 1500, send, sendFile })).rejects.toThrow("fetch failed");
+});
+
+it("closes a file's stream when its upload breaks off", async () => {
+  const cancelled = vi.fn();
+  sendFile.mockResolvedValueOnce(new ReadableStream({ cancel: cancelled }) as never);
+  m.finish.mockResolvedValue({ stream: true });
+  // The upload holds the stream it was given.
+  m.receive.mockImplementationOnce(async (_run, _call, upload: ReadableStream) => {
+    upload.getReader();
+    throw new Error("reset");
+  }).mockResolvedValue({ inline: ref(2), chars: 5, attachment: { sealedJson: marker(5) } });
+  expect(await deliver()).toMatchObject({ failed: false });
+  expect(cancelled).toHaveBeenCalled();
+});

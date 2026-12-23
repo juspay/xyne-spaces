@@ -68,7 +68,7 @@ it("keeps what was delivered when a later file fails", async () => {
 
 it("a read-only sandbox takes commands that can't write", () => {
   for (const good of ["cat a", "rg --pretty x", "rg -n pre src", "file a.png", "/usr/bin/grep x a", "/bin/ls"]) expect(isReadOnlyCommand(good), good).toBe(true);
-  for (const bad of ["sort -o a b", "uniq a b", "yq -i .a=1 f", "tree -o a", "rg --pre sh x", "rg x '--pr'e=sh", "rg --hostname-bin=x y", "file -C -m a", "file --compile", "A=/cat touch a", "/workspace/cat a", "./cat a"]) expect(isReadOnlyCommand(bad), bad).toBe(false);
+  for (const bad of ["sort -o a b", "uniq a b", "yq -i .a=1 f", "tree -o a", "rg --pre sh x", "rg x '--pr'e=sh", "rg --hostname-bin=x y", "file -C -m a", "file --compile", "file -0C -m a", "A=/cat touch a", "/workspace/cat a", "./cat a"]) expect(isReadOnlyCommand(bad), bad).toBe(false);
 });
 
 it("a call with any of its texts sealed is a sealed one", async () => {
@@ -84,6 +84,8 @@ it("a command is given as long as a sealed call lasts, and the model is told so"
   expect(seal.mock.calls[0]![0].timeoutMs).toBe(290_000);
   expect(out).toContain("290000ms");
   expect(out).not.toContain("larger timeoutMs");
+  seal.mockRejectedValueOnce(new Error("The operation was aborted due to timeout"));
+  expect(await sandboxRun.execute({ sessionId, cmd: marker(1), timeoutMs: 600_000 }, context)).toBe(out);
 });
 
 it("tells the model why a call was refused", async () => {

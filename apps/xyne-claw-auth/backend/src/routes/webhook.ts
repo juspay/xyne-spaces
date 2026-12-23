@@ -5,7 +5,7 @@
  * POST /webhook/result — callback from xyne-claw, sends result to mentioned user's DM with approve/decline
  */
 
-import { answerWithFiles, openFiles, type RunAttachment } from "../lib/delivered-files.js";
+import { answerWithFiles, inlineBytes, MAX_CALLBACK_BYTES, MAX_OPENED_BYTES, openFiles, type RunAttachment } from "../lib/delivered-files.js";
 import { sealCard } from "../lib/card-signing.js";
 import { AGENT_RUN_USER, agentRunConversationId, isAgentRunUser, retrySession } from "../lib/agent-owned-run.js";
 import { agentAppId, findAgentInstall } from "../lib/spaces-agent-client.js";
@@ -2978,7 +2978,7 @@ export async function forwardResult(
     forwardFailure("refused_origin", "target origin is neither internal nor an allowed external callback — result DROPPED");
     return;
   }
-  const files = await openFiles(payload.attachments);
+  const files = await openFiles(payload.attachments, forwardToInternal && !isOwnUrl(url) ? MAX_CALLBACK_BYTES : MAX_OPENED_BYTES);
   const forwardBody = {
     sessionId: payload.sessionId,
     status: payload.status,
@@ -4940,7 +4940,8 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
           if (rootFiles.failed.length > 0) {
             log.warn(`Chain: could not carry original file(s) to ${targetAgentSlug}: ${rootFiles.failed.join(", ")}`);
           }
-          const answer = await answerWithFiles({ result: resultText, attachments: payload.attachments ?? [] });
+          // The runtime takes the request's files and these in one body of at most 50 MB.
+          const answer = await answerWithFiles({ result: resultText, attachments: payload.attachments ?? [] }, MAX_OPENED_BYTES - inlineBytes(rootFiles.attachments));
           const handoffContext = buildHandoffContext({
             rootTask: originalTask,
             senderName: ctx.senderName,

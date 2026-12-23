@@ -187,7 +187,8 @@ def _get_proxy_timeout() -> float:
 
 
 proxy_timeout = _get_proxy_timeout()
-client = httpx.AsyncClient(timeout=proxy_timeout)
+# A command holds its connection until it ends: a call must not wait for another sandbox's.
+client = httpx.AsyncClient(timeout=proxy_timeout, limits=httpx.Limits(max_connections=None, max_keepalive_connections=20))
 
 print(f"Sandbox router (WS-capable) configured with proxy timeout: {proxy_timeout}s")
 

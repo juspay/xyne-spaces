@@ -24,7 +24,7 @@ import { REF_MARKER_RE, REF_MARKER_START, collectRefMarkers, fillRefMarkers, fil
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 import { dataPlaneRunFor, isTransitRun, revealRefs } from "./data-plane.js";
-import { answerWithFiles, namesFile, ownFiles } from "./delivered-files.js";
+import { answerWithFiles, namesFile, noteFiles, ownFiles } from "./delivered-files.js";
 import { takeUnfinished, type ReplyDelta } from "./data-plane-reply.js";
 
 const log = createLogger("reveal-answer");
@@ -149,7 +149,8 @@ const WithFiles = z.looseObject({ attachments: z.array(z.unknown()) });
 function dropUnopenedFiles<T>(payload: T): T {
   const p = WithFiles.safeParse(payload);
   if (!p.success || !p.data.attachments.some(isSealedJson)) return payload;
-  return { ...p.data, attachments: p.data.attachments.filter((a) => !isSealedJson(a)) } as T;
+  const attachments = p.data.attachments.filter((a) => !isSealedJson(a));
+  return noteFiles({ ...p.data, attachments } as T, `_${p.data.attachments.length - attachments.length} file(s) could not be attached._`);
 }
 
 /** A run that stopped or failed: its answer may lack blocks the data plane holds. */

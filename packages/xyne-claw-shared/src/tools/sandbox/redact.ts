@@ -188,7 +188,11 @@ export function redactSecrets(text: string): string {
   if (!text) return text;
   let out = text;
   for (const { re, tag } of PATTERNS) {
-    out = out.replace(re, tag);
+    out = out.replace(re, (match) => {
+      const tagged = match.replace(re, tag);
+      // A secret of several lines leaves as many, so the lines after it keep their numbers.
+      return match.includes("\n") ? tagged + "\n".repeat(match.split("\n").length - tagged.split("\n").length) : tagged;
+    });
   }
   return out;
 }

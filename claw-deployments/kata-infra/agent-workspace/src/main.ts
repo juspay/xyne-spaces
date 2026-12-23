@@ -162,6 +162,11 @@ app.post("/file", async (request: Request, response: Response) => {
     return;
   }
   const { body, ...about } = file;
+  // The reader may have left while the file was opened: no close comes then.
+  if (response.destroyed) {
+    body.destroy();
+    return;
+  }
   response.setHeader("Content-Type", "application/octet-stream");
   response.setHeader("X-File", Buffer.from(JSON.stringify(about)).toString("base64url"));
   // A read that fails closes the connection, so what was sent is never taken for the whole file.

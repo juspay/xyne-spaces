@@ -30,8 +30,9 @@ const MAX_STREAM_CHARS = 1_000_000;
 const MAX_FILE_BYTES = 7 * 1024 * 1024;
 /** Of a file delivered as a stream (the data plane's MAX_FILE_BYTES, run_files.rs), or read in part. */
 const MAX_STREAMED_BYTES = 100 * 1024 * 1024;
-/** Of the text a read gives. */
+/** Of the text a read gives, and of it as JSON: the router's MAX_ANSWER_BYTES, less the rest. */
 const MAX_TEXT_CHARS = 5 * 1024 * 1024;
+const MAX_TEXT_BYTES = 12_000_000;
 /** Of each stream of a background job kept: past it, the older half is dropped. */
 const MAX_JOB_CHARS = 20_000_000;
 
@@ -168,7 +169,7 @@ async function read(args: Args): Promise<Result> {
   // Replaced in the whole text, so a secret the lines asked for start inside is gone too.
   const content = redactSecrets(bytes.toString("utf8"));
   const given = hasRange(args["offset"], args["limit"]) ? sliceLines(content, args["offset"], args["limit"]) : { content, totalLines: content.split("\n").length };
-  if (given.content.length > MAX_TEXT_CHARS) throw new Error(`That is ${given.content.length} characters of ${file}, over the ${MAX_TEXT_CHARS} limit. Pass offset and limit to read fewer of its ${given.totalLines} lines.`);
+  if (given.content.length > MAX_TEXT_CHARS || Buffer.byteLength(JSON.stringify(given.content)) > MAX_TEXT_BYTES) throw new Error(`That is ${given.content.length} characters of ${file}, too many for one read. Pass offset and limit to read fewer of its ${given.totalLines} lines.`);
   return { path: file, ...given, encoding: "utf8" };
 }
 

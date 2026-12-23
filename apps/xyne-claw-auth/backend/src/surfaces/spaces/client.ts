@@ -173,6 +173,8 @@ async function planeBotCall(route: BotRoute, input: BotInput, bot: BotRef, marke
 const MAX_STORED_BYTES = 240 * 1024 * 1024;
 /** Of the files sent as bytes in one upload: its MAX_FORM_BYTES, less the same. */
 const MAX_INLINE_BYTES = 9 * 1024 * 1024;
+/** Of the files in one upload: Spaces' limit, and the data plane's MAX_FILES. */
+const MAX_UPLOAD_FILES = 10;
 
 /** `files` in as few uploads as take them, in order. A file over a limit goes alone, to be refused alone. */
 export function uploadGroups(files: readonly BotFile[]): BotFile[][] {
@@ -180,7 +182,7 @@ export function uploadGroups(files: readonly BotFile[]): BotFile[][] {
   let [stored, inline] = [0, 0];
   for (const f of files) {
     const [s, i] = f.file ? [f.size ?? 0, 0] : [0, f.dataB64 !== undefined ? Math.ceil((f.dataB64.length * 3) / 4) : Buffer.byteLength(f.text ?? "")];
-    if (groups.length === 0 || stored + s > MAX_STORED_BYTES || inline + i > MAX_INLINE_BYTES) {
+    if (groups.length === 0 || groups.at(-1)!.length === MAX_UPLOAD_FILES || stored + s > MAX_STORED_BYTES || inline + i > MAX_INLINE_BYTES) {
       groups.push([]);
       [stored, inline] = [0, 0];
     }
@@ -193,26 +195,35 @@ export function uploadGroups(files: readonly BotFile[]): BotFile[][] {
 
 /**
  * Post, update or upload as the agent's bot. Files too large for one upload follow in more
- * messages of the same thread; when one of those fails the thread is told which files it had.
+ * messages of the same thread. Those too large to be taken at all are left out, and the thread is
+ * told which files are missing.
  */
 export async function spacesBot(route: BotRoute, input: BotInput, bot: BotRef): Promise<BotFacts> {
-  const [first, ...rest] = uploadGroups(input.files ?? []);
-  if (rest.length === 0) return callBot(route, input, bot);
-  const facts = await callBot(route, { ...input, files: first }, bot);
-  const { channelId, conversationId = facts.conversationId, userId } = input.body;
-  const where = { channelId, conversationId, userId };
+  const groups = uploadGroups(input.files ?? []);
+  if (groups.length <= 1) return callBot(route, input, bot);
   const missing: string[] = [];
-  for (const files of rest) {
-    await callBot(route, { body: where, files, runId: input.runId }, bot).catch((err: unknown) => {
-      log.warn(`[spaces] ${files.length} more file(s) not uploaded: ${errMsg(err)}`);
+  let facts: BotFacts | undefined;
+  let where: Record<string, unknown> = {};
+  for (const [i, files] of groups.entries()) {
+    try {
+      // The first upload Spaces takes carries the text; the others follow it in its thread.
+      const sent = await callBot(route, { body: facts ? where : input.body, files, runId: input.runId }, bot);
+      if (facts) continue;
+      facts = sent;
+      const { channelId, conversationId = sent.conversationId, userId } = input.body;
+      where = { channelId, conversationId, userId };
+    } catch (err) {
+      const tooLarge = err instanceof SpacesApiError && err.status === 413;
+      if (!facts && (!tooLarge || i === groups.length - 1)) throw err;
+      log.warn(`[spaces] ${files.length} of the files not uploaded: ${errMsg(err)}`);
       missing.push(...files.map((f) => f.name));
-    });
+    }
   }
   if (missing.length > 0) {
-    const markdownText = `_Couldn't attach ${missing.join(", ")} (upload failed)._`;
+    const markdownText = `_${missing.join(", ")} could not be attached, or may be missing._`;
     await callBot("chat/postMessage", { body: { ...where, markdownText, metadata: { contentFormat: "markdown" } } }, bot).catch((err: unknown) => log.warn(`[spaces] missing files not told: ${errMsg(err)}`));
   }
-  return facts;
+  return facts!;
 }
 
 /** One call as the agent's bot. A plane 4xx keeps its status; a 5xx is SpacesApiError(502). */

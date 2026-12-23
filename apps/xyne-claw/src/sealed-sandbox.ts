@@ -33,15 +33,18 @@ const SEALED_ARGS: Record<string, Record<string, unknown>> = {
 };
 
 const REFUSED: Record<string, string> = {
-  "file-incomplete": "the file could not be sent whole. Try again.",
+  ...Object.fromEntries(["file-incomplete", "file-stalled", "file-malformed", "file-does-not-open"].map((e) => [e, "the file could not be sent whole. Try again."])),
   "sandbox-held": "this sandbox belongs to another conversation.",
   "call-too-large": "that is too long for one call. Write it in parts.",
   "not-the-models-text": "the call could not be verified. Call the tool again with its arguments written out.",
 };
+const MAY_HAVE_RUN = "The call may have run: check what it did before you repeat it.";
+/** As fetch says a connection broke after it was made. */
+const CONNECTION_LOST = /fetch failed|terminated|socket hang up|ECONNRESET/i;
 const FAILED: Record<string, string> = {
   "output-too-large": "the result is too large. Write it to a file and read the part you need.",
   "sandbox-outdated": "this sandbox is from an older image. Call sandbox-destroy, then set it up again.",
-  "sandbox-error": "the sandbox gave no result. The call may have run: check what it did before you repeat it.",
+  "sandbox-error": `the sandbox gave no result. ${MAY_HAVE_RUN}`,
 };
 
 /** For a sandbox the agent can't replace. */
@@ -67,9 +70,18 @@ export function sealedSandboxCalls(run: DataPlaneRun, slugs: string[]): SealedSa
     const passFile = async (again = true): Promise<Awaited<ReturnType<typeof receiveSandboxFile>> | { refused: string }> => {
       const call = await prepare("stream", FILE_TIMEOUT_MS);
       if ("refused" in call) return call;
-      const records = await sendFile(call.call, FILE_TIMEOUT_MS);
+      // Read here, not by the upload: a stream an upload holds can't be cancelled.
+      const records = (await sendFile(call.call, FILE_TIMEOUT_MS)).getReader();
+      const upload = new ReadableStream<Uint8Array>({
+        pull: async (to) => {
+          const { done, value } = await records.read();
+          if (done) to.close();
+          else to.enqueue(value);
+        },
+        cancel: (why) => records.cancel(why),
+      });
       try {
-        return await receiveSandboxFile(run, { ...sandbox, id: call.id, ...shown }, records, FILE_TIMEOUT_MS + 15_000);
+        return await receiveSandboxFile(run, { ...sandbox, id: call.id, ...shown }, upload, FILE_TIMEOUT_MS + 15_000);
       } catch (err) {
         void records.cancel().catch(() => undefined);
         if (!again) throw err;
@@ -77,6 +89,8 @@ export function sealedSandboxCalls(run: DataPlaneRun, slugs: string[]): SealedSa
         return passFile(false);
       }
     };
+    /** The sandbox may have done something that can't be repeated. */
+    let sent = false;
     try {
       const call = await prepare(tool, timeoutMs).catch((err: unknown) => {
         if (err instanceof ToolCallRefused) throw err;
@@ -84,6 +98,7 @@ export function sealedSandboxCalls(run: DataPlaneRun, slugs: string[]): SealedSa
         return { refused: "Error: the call could not be prepared, so nothing ran. Try again." };
       });
       if ("refused" in call) return { refused: call.refused };
+      sent = !["read", "deliver", "job"].includes(tool);
       const answer = await send(call.call);
       // The tool has run: asking for its result again doesn't run it again.
       const finish = () => finishSandboxCall(run, {
@@ -116,7 +131,8 @@ export function sealedSandboxCalls(run: DataPlaneRun, slugs: string[]): SealedSa
         ...(done.attachment ? { attachment: done.attachment } : {}),
       };
     } catch (err) {
-      if (err instanceof ToolCallRefused) return { refused: `Error: ${REFUSED[err.message] ?? err.message}` };
+      if (err instanceof ToolCallRefused) return { refused: `Error: ${REFUSED[err.message] ?? err.message}${sent ? ` ${MAY_HAVE_RUN}` : ""}` };
+      if (sent && err instanceof Error && CONNECTION_LOST.test(err.message)) return { refused: `Error: the connection to the sandbox was lost. ${MAY_HAVE_RUN}` };
       throw err;
     }
   };

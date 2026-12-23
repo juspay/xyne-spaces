@@ -109,6 +109,7 @@ it("a text file is read the same, whole and in part", async () => {
 it("a secret is hidden the same, also when the lines asked for start inside it", async () => {
   writeFileSync(at("env"), `A=1\nMY_TOKEN=${token}\nurl https://u:${token}@host.test/r\n-----BEGIN ${"PRIVATE"} KEY-----\n${token}\n${token}\n-----END ${"PRIVATE"} KEY-----\nend\n`);
   for (const range of [{}, { offset: 2, limit: 1 }, { offset: 5, limit: 1 }]) expect(await both(sandboxReadFile, { path: at("env"), ...range })).not.toContain(token);
+  expect(await both(sandboxReadFile, { path: at("env"), offset: 8, limit: 1 })).toContain("end");
   expect(await both(sandboxRun, { cmd: "cat env" })).not.toContain(token);
 });
 

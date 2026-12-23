@@ -66,3 +66,9 @@ it("leaves a large file out of live progress: it comes with the answer", async (
   await revealProgressPost(plain);
   expect(plain.attachment).toEqual(small);
 });
+
+it("counts the files that came whole, and takes a smaller limit", async () => {
+  const whole = { fileName: "w.pdf", mimeType: "application/pdf", data: "A".repeat(4_000) };
+  const { attachments, left } = await openFiles([whole, large({ size: 1_000 })], 3_500);
+  expect([attachments, left]).toEqual([[whole], ["a.zip"]]);
+});

@@ -14,6 +14,12 @@ const log = createLogger("delivered-files");
 
 /** What claw-auth holds in memory of one answer's files. Spaces' uploads don't count. */
 export const MAX_OPENED_BYTES = 35 * 1024 * 1024;
+/** Of the files in a result posted as JSON to a Spaces callback, whose body may be 10 MB. */
+export const MAX_CALLBACK_BYTES = 7 * 1024 * 1024;
+
+/** The bytes of the files that came whole. */
+export const inlineBytes = (attachments: readonly { data?: string | undefined }[]): number =>
+  attachments.reduce((sum, a) => sum + Math.ceil(((a.data?.length ?? 0) * 3) / 4), 0);
 
 export const DeliveredFile = z.strictObject({ runId: z.string().min(1).max(200), ref: z.string().min(1).max(64) });
 export type DeliveredFile = z.infer<typeof DeliveredFile>;
@@ -42,11 +48,11 @@ export async function openFile(attachment: { size?: number | undefined; file: De
   return bytes;
 }
 
-/** `attachments` with the bytes of the files they name, and the names of those left out. */
-export async function openFiles<A extends RunAttachment>(attachments: readonly A[] | undefined): Promise<{ attachments: A[]; left: string[] }> {
+/** `attachments` with the bytes of the files they name, up to `max` in all, and the names of those left out. */
+export async function openFiles<A extends RunAttachment>(attachments: readonly A[] | undefined, max = MAX_OPENED_BYTES): Promise<{ attachments: A[]; left: string[] }> {
   const out: A[] = [];
   const left: string[] = [];
-  let room = MAX_OPENED_BYTES;
+  let room = Math.max(0, max - inlineBytes(attachments ?? []));
   for (const attachment of attachments ?? []) {
     const { file, ...rest } = attachment;
     if (!file) {
@@ -88,16 +94,21 @@ export async function ownFiles<T>(sessionId: string | undefined, payload: T): Pr
 
 const Answer = z.looseObject({ attachments: z.array(z.unknown()), result: z.string().optional().catch(undefined), parts: z.array(z.unknown()).optional().catch(undefined) });
 
-/** An answer (ownFiles' output) with its files opened; the ones left out are named in its text. */
-export async function answerWithFiles<T>(payload: T): Promise<T> {
+/** `payload` with `note` at the end of its text; as is with none. */
+export function noteFiles<T>(payload: T, note: string): T {
   const parsed = Answer.safeParse(payload);
-  if (!parsed.success || !parsed.data.attachments.some(namesFile)) return payload;
-  const { attachments, left } = await openFiles(parsed.data.attachments as RunAttachment[]);
-  const note = leftOutNote(left);
+  if (!note || !parsed.success) return payload;
   return {
     ...parsed.data,
-    attachments,
-    ...(note ? { result: withNote(parsed.data.result ?? "", note) } : {}),
-    ...(note && parsed.data.parts ? { parts: [...parsed.data.parts, { type: "text", id: "files-left-out", text: note }] } : {}),
+    result: withNote(parsed.data.result ?? "", note),
+    ...(parsed.data.parts ? { parts: [...parsed.data.parts, { type: "text", id: "files-left-out", text: note }] } : {}),
   } as T;
+}
+
+/** An answer (ownFiles' output) with its files opened, up to `max` in all; the ones left out are named in its text. */
+export async function answerWithFiles<T>(payload: T, max = MAX_OPENED_BYTES): Promise<T> {
+  const parsed = Answer.safeParse(payload);
+  if (!parsed.success || !parsed.data.attachments.some(namesFile)) return payload;
+  const { attachments, left } = await openFiles(parsed.data.attachments as RunAttachment[], max);
+  return noteFiles({ ...parsed.data, attachments } as T, leftOutNote(left));
 }

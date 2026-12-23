@@ -46,14 +46,25 @@ it("sends files too large for one upload in more messages of the thread, and nam
   expect(sent).toEqual([
     ["files/filesUpload", { channelId: "c1", markdownText: "Here" }, ["big-1.zip", "big-2.zip"]],
     ["files/filesUpload", { channelId: "c1", conversationId: "t1" }, ["big-3.zip", "1.txt"]],
-    ["chat/postMessage", { channelId: "c1", conversationId: "t1", markdownText: "_Couldn't attach big-3.zip, 1.txt (upload failed)._", metadata: { contentFormat: "markdown" } }, undefined],
+    ["chat/postMessage", { channelId: "c1", conversationId: "t1", markdownText: "_big-3.zip, 1.txt could not be attached, or may be missing._", metadata: { contentFormat: "markdown" } }, undefined],
   ]);
   expect(call.mock.calls[0]![0].files[0]).not.toHaveProperty("size");
+});
+
+it("sends the text with the next files when the first are too large to be taken", async () => {
+  call.mockReset();
+  call.mockResolvedValueOnce({ status: 413, error: { code: "files-too-large" } }).mockResolvedValue({ status: 201, facts: { messageId: "m2", conversationId: "t1" } });
+  const zip = { fileName: "all.zip", mimeType: "application/zip", data: "A".repeat(20_000_000) };
+  const facts = await spacesBot("files/filesUpload", { body: { channelId: "c1", markdownText: "Here" }, files: botFiles([zip, small(1)]) }, { clawAgentId: "a1", workspaceId: "w1" });
+  expect(facts.messageId).toBe("m2");
+  expect(call.mock.calls[1]![0].body).toMatchObject({ markdownText: "Here" });
+  expect(call.mock.calls[2]![0].body.markdownText).toContain("all.zip");
 });
 
 it("groups files by what one upload takes", () => {
   const bytes = (mb: number) => ({ name: "a", mimeType: "a/b", dataB64: "A".repeat(Math.floor((mb * 1024 * 1024 * 4) / 3)) });
   expect(uploadGroups([]).length).toBe(0);
+  expect(uploadGroups(Array.from({ length: 11 }, () => bytes(0))).map((g) => g.length)).toEqual([10, 1]);
   expect(uploadGroups([bytes(4), bytes(4), bytes(4)]).map((g) => g.length)).toEqual([2, 1]);
   expect(uploadGroups([bytes(20), bytes(1)]).map((g) => g.length)).toEqual([1, 1]);
 });
