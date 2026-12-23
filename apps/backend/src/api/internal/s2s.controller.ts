@@ -153,8 +153,7 @@ export const internalClawUserProfile = controller(api.internal.clawUserProfile, 
       throw new ContractError(400, { error: 'userId is required' });
     }
     const user = await readClawUserProfileForNamedUser(userId.trim());
-    // Someone deactivated or gone gets no Claw user.
-    if (!user || user.status !== 'ACTIVE' || user.leftAt) {
+    if (!user) {
       throw new ContractError(404, { error: 'User not found' });
     }
     const workspace = await workspaceFacts(user.workspaceId);

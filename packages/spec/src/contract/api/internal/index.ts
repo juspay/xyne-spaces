@@ -149,7 +149,7 @@ export const internal = route('/internal', {
   /**
    * The Spaces profile xyne-claw-auth creates its own user row from, the first time that user
    * reaches it (claw-auth has no access to the Spaces DB). Body `{ userId }`, checked by the
-   * controller. Claw-only: signed by claw-auth. 404 for a user who is deactivated or has left.
+   * controller. Claw-only: signed by claw-auth.
    */
   clawUserProfile: {
     method: 'POST',

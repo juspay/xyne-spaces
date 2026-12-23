@@ -2436,8 +2436,7 @@ export function readClawUserProfileForNamedUser(userId: string) {
         name: true,
         orgMemberId: true,
         workspaceId: true,
-        status: true,
-        leftAt: true,
+        workspace: { select: { orgId: true } },
       },
     }));
 }
