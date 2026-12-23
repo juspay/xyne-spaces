@@ -20,6 +20,7 @@
  */
 
 import { createHash, randomUUID } from 'crypto';
+import { UserType } from '@xyne/shared';
 import { config } from '@/config/env';
 import { findActiveAgentInstallRows } from '@/bypassAcl/workspace/claw';
 import { logger } from '@/utils/logger';
@@ -94,19 +95,21 @@ export function agentEventUrl(appId: string): string {
 
 /**
  * The bot note (claw/botNote.ts) of an event that starts a run: a mention of the agent, a DM, or for
- * the Digital Twin a mention of a person. `{}` for any other event, which claw-auth only acknowledges.
+ * the Digital Twin a mention of a person. `{}` for any other event, which claw-auth only acknowledges,
+ * and for an agent's own message: the run it starts uses the note the agent's run had.
  */
 async function eventNote(agent: AgentInstall, event: BaseAppEvent): Promise<Record<string, string>> {
   const payload = event.payload as unknown as Record<string, unknown>;
   const id = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
   const place = { kind: 'event' as const, channel: id(payload?.channelId), thread: id(payload?.conversationId), msg: id(payload?.messageId) };
-  if (event.eventType === AppEventType.APP_MENTION || event.eventType === AppEventType.DM) {
-    return botNoteHeader(agent, { ...place, person: id(payload?.userId) });
-  }
-  if (event.eventType !== AppEventType.USER_MENTIONED || !config.digitalTwinAppEmail) return {};
-  // A newer install's bot has the workspace id in its email (apps/core/appUtils.ts installApp).
-  const emails = [config.digitalTwinAppEmail, config.digitalTwinAppEmail.replace('@', `-${agent.workspaceId}@`)];
+  const toAgent = event.eventType === AppEventType.APP_MENTION || event.eventType === AppEventType.DM;
+  if (!toAgent && (event.eventType !== AppEventType.USER_MENTIONED || !config.digitalTwinAppEmail)) return {};
+  const sender = id(payload?.userId);
   try {
+    if (sender && (await db.user.findFirst({ where: { id: sender, userType: UserType.AGENT }, select: { id: true } }))) return {};
+    if (toAgent) return botNoteHeader(agent, { ...place, person: sender });
+    // A newer install's bot has the workspace id in its email (apps/core/appUtils.ts installApp).
+    const emails = [config.digitalTwinAppEmail, config.digitalTwinAppEmail.replace('@', `-${agent.workspaceId}@`)];
     const twin = await db.user.findFirst({
       where: { id: agent.botUserId, OR: emails.map((email) => ({ email: { equals: email, mode: 'insensitive' as const } })) },
       select: { id: true },

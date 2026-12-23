@@ -37,9 +37,9 @@ export const clawGroupHit = z.object({ id: z.string(), name: z.string(), alias: 
 /** `/claw-agents`. Key order is the mount order. */
 export const clawAgents = route('/claw-agents', {
   /**
-   * A 10-minute app token for the agent install the bot note names (claw-auth,
-   * `x-claw-bot-note`), or `{ appId, workspaceId, botUserId }` until notes are required; the agent uses it
-   * on /api/apps. 403 for ids that aren't the note's, or a required note that is missing or invalid. 404 when the agent is not active in that workspace, 503
+   * A 10-minute app token for the agent install `{ appId, workspaceId, botUserId }` (claw-auth), in the
+   * workspace of its bot note (`x-claw-bot-note`); the agent uses it on /api/apps.
+   * 403 for another workspace than the note's, or a required note that is missing or invalid. 404 when the agent is not active in that workspace, 503
    * when Spaces has no signing key.
    */
   appToken: {
@@ -102,5 +102,14 @@ export const clawAgents = route('/claw-agents', {
     path: '/claw-user-binding',
     body: z.object({ clawUserId: z.unknown().optional() }),
     response: z.object({ success: z.literal(true) }),
+  },
+  /**
+   * The user's bot note for their workspace (claw-auth, for the user its Claw session token names): a day, or with `job` 90 days. 503 when Spaces has no signing key.
+   */
+  botNote: {
+    method: 'POST',
+    path: '/bot-note',
+    body: z.object({ job: z.unknown().optional() }),
+    response: z.object({ success: z.literal(true), note: z.string() }),
   },
 });

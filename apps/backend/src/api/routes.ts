@@ -808,6 +808,7 @@ import {
   clawAgentDirectoryUser,
   clawAgentDirectoryGroups,
   clawAgentPasskeyVouch,
+  clawAgentPersonBotNote,
   clawAgentUserBinding,
   sdkHealth,
   sdkRetiredV1Mutate,
@@ -2200,6 +2201,7 @@ export const routes = implement(api, {
     groups: clawAgentDirectoryGroups,
     passkeyVouch: clawAgentPasskeyVouch,
     clawUserBinding: clawAgentUserBinding,
+    botNote: clawAgentPersonBotNote,
   },
   workflowsV2: {
     workflows: {

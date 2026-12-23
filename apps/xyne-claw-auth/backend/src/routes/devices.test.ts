@@ -6,6 +6,8 @@ const mocks = vi.hoisted(() => ({
   verifiedUser: vi.fn<(req: Request) => VerifiedUser | undefined>(),
   deviceCall: vi.fn(),
   bindClawUserInSpaces: vi.fn(),
+  keepJobBotNote: vi.fn(),
+  findJob: vi.fn(),
 }));
 
 vi.mock("../middleware/require-auth.js", () => ({ verifiedUser: mocks.verifiedUser }));
@@ -20,9 +22,11 @@ vi.mock("../lib/spaces-agent-client.js", () => ({
     }
   },
   bindClawUserInSpaces: mocks.bindClawUserInSpaces,
+  keepJobBotNote: mocks.keepJobBotNote,
 }));
 vi.mock("../db.js", () => ({
   prisma: {
+    scheduledJob: { findUnique: mocks.findJob },
     agent: {
       findFirst: vi.fn(async ({ where }: { where: { id: string; orgId: string } }) =>
         where.id === "agent-5" && where.orgId === "org-1" ? { id: "agent-5" } : null),
@@ -89,6 +93,33 @@ describe("devices router callers", () => {
       expect((await call(op, {}, spaces)).status, op).toBe(404);
     }
     expect(mocks.deviceCall).toHaveBeenCalledOnce();
+  });
+
+  it("approving a scheduled job keeps a bot note from the person's session in the job's workspace", async () => {
+    const user: VerifiedUser = { userId: "user-1", orgId: "org-1", via: "session" };
+    const browser = { cookie: "xyne_last_workspace=ws1; xyne_claw_ws1_token=one; xyne_claw_ws2_token=two" };
+    const assertion = { id: "aWQ", clientDataJSON: "Y2Q", authenticatorData: "YWQ", signature: "c2ln" };
+    const approve = async () => {
+      mocks.keepJobBotNote.mockClear();
+      const { status } = await call("delegate", { delegation: { job: "job-1" }, challenge: "Y2g", assertion }, user, browser);
+      await new Promise((resolve) => setImmediate(resolve));
+      return [status, ...mocks.keepJobBotNote.mock.calls.flat()];
+    };
+    mocks.findJob.mockResolvedValueOnce({ workspaceId: "ws2" });
+    expect(await approve()).toEqual([200, "two"]);
+    mocks.findJob.mockResolvedValueOnce({ workspaceId: null });
+    expect(await approve()).toEqual([200, "one"]);
+    // Not signed in there; not their job; the lookup fails: approved all the same.
+    mocks.findJob.mockResolvedValueOnce({ workspaceId: "ws3" });
+    expect(await approve()).toEqual([200]);
+    mocks.findJob.mockResolvedValueOnce(null);
+    expect(await approve()).toEqual([200]);
+    mocks.findJob.mockRejectedValueOnce(new Error("db down"));
+    expect(await approve()).toEqual([200]);
+    mocks.findJob.mockClear();
+    mocks.deviceCall.mockRejectedValueOnce(new Error("refused"));
+    expect(await approve()).toEqual([502]);
+    expect(mocks.findJob).not.toHaveBeenCalled();
   });
 
   it("refuses a run token, even for revoke", async () => {

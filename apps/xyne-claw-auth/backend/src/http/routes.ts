@@ -99,6 +99,7 @@ import { requireOrgAdmin, requireSearchEvalAccess } from "../middleware/agent-ac
 import { apiLimiter, oauthLimiter, sampleClientIp, isUnlimitedSpacesCall } from "../middleware/rate-limiters.js";
 import { requireAnyService, requireRuntime, requireSpacesService } from "../lib/service-assertion.js";
 import { guard } from "../acl/guard.js";
+import { keepRequestBotNote } from "../lib/bot-notes.js";
 
 const SIGNED_INGRESS_PREFIXES = ["/webhook"] as const;
 
@@ -125,6 +126,7 @@ function mountRequestContext(app: Express): void {
   });
 
   app.use(BASE, limitApi);
+  app.use(BASE, keepRequestBotNote);
 }
 
 /** The API rate limit, except for signed ingress and Spaces' unlimited calls. */

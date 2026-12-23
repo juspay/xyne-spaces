@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   failIfRunning: vi.fn(async () => 1),
   process: undefined as undefined | ((job: { data: unknown }) => Promise<void>),
   findBySlug: vi.fn(),
+  spacesBot: vi.fn(),
   getAgentBotAuth: vi.fn(),
 }));
 
@@ -35,6 +36,8 @@ vi.mock("../repositories/index.js", () => ({ agentRepository: { findBySlug: mock
 vi.mock("xyne-claw-shared", () => ({ buildCapacityRetryFlow: vi.fn() }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../lib/spaces-bot.js", () => ({ getAgentBotAuth: mocks.getAgentBotAuth, spacesBotUrl: vi.fn() }));
+vi.mock("../surfaces/spaces/client.js", () => ({ spacesBot: mocks.spacesBot }));
+vi.mock("../lib/card-signing.js", async (real) => ({ ...(await real<object>()), sealCard: (flow: unknown) => flow }));
 vi.mock("../lib/run-control.js", () => ({ runFor: mocks.runFor }));
 vi.mock("../lib/service-assertion.js", () => ({ serviceAuthHeaders: () => ({}) }));
 vi.mock("../acl/identity.js", () => ({
@@ -186,10 +189,13 @@ describe("the retry card", () => {
   it("is updated as the person whose run it is", async () => {
     const seen: unknown[] = [];
     mocks.findBySlug.mockImplementation(async () => { seen.push(currentPrincipal()); return { id: "agent-1" }; });
-    mocks.getAgentBotAuth.mockImplementation(async () => { seen.push(currentPrincipal()); return null; });
+    mocks.getAgentBotAuth.mockImplementation(async () => { seen.push(currentPrincipal()); return { workspaceId: "ws-1", botUserId: "bot-1" }; });
+    // The send reads the bot's install too, so it needs the person as well.
+    mocks.spacesBot.mockImplementation(async () => { seen.push(currentPrincipal()); });
     initProviderRetryWorker();
     await mocks.process!({ data: { retryToken: "tok-card", provider: "spaces", automation: false, attempt: 1, startedAt: 0, card: { messageId: "m1" }, redispatch: { ...redispatch, workspaceId: "ws-1" } } });
     expect(mocks.getAgentBotAuth).toHaveBeenCalledWith("agent-1", "ws-1");
-    expect(seen).toEqual([expect.objectContaining({ userId: "claw-user-1" }), expect.objectContaining({ userId: "claw-user-1" })]);
+    expect(mocks.spacesBot).toHaveBeenCalledWith("chat/updateMessage", expect.objectContaining({ body: expect.objectContaining({ messageId: "m1", userId: "bot-1" }) }), { clawAgentId: "agent-1", workspaceId: "ws-1" });
+    expect(seen).toEqual(Array(3).fill(expect.objectContaining({ userId: "claw-user-1" })));
   });
 });

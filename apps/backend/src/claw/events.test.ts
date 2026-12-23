@@ -21,7 +21,7 @@ jest.mock('./runApproval', () => ({ runApprovalFor: jest.fn(async () => undefine
 
 import { UnreadableString } from '@xyne/spec';
 import { signSpacesJwt, spacesPublicKey, verifyEs256 } from './jwt';
-import { readBotNote } from './botNote';
+import { personBotNote, readBotNote } from './botNote';
 import { agentEventUrl, agentFlowActionUrl, bodyHash, dispatchAgentEvent, mintEventToken, postAgentFlowAction } from './events';
 
 const agent = { appId: 'app1', installedAppId: 'iid1', botUserId: 'bot1', workspaceId: 'ws1' };
@@ -105,10 +105,17 @@ describe('claw events', () => {
     expect(readBotNote(note)).toEqual({ appId: 'app1', botUserId: 'bot1', workspaceId: 'ws1' });
   });
 
+  it('a message an agent sent carries no note', async () => {
+    mockTwin.mockReset().mockResolvedValue({ id: 'bot2' });
+    for (const type of ['APP_MENTIONED', 'DIRECT_MESSAGE', 'USER_MENTIONED']) expect((await noteOf({ ...mention, userId: 'bot2' }, type)).note).toBeUndefined();
+    expect(mockTwin.mock.calls[0]![0]).toMatchObject({ where: { id: 'bot2', userType: 'AGENT' } });
+    mockTwin.mockReset().mockResolvedValue(null);
+  });
+
   it('only an event that starts a run carries a note; the twin\'s names no person', async () => {
     for (const type of ['EMAIL', 'ADDITIONAL_FORM_FIELD_UPDATED', 'USER_MENTIONED']) expect((await noteOf(mention, type)).note).toBeUndefined();
     expect((await noteOf(mention, 'DIRECT_MESSAGE')).note).toBeDefined();
-    mockTwin.mockResolvedValueOnce({ id: 'bot1' });
+    mockTwin.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'bot1' });
     const { claims } = await noteOf(mention, 'USER_MENTIONED');
     expect(claims).toMatchObject({ bot: 'bot1', thread: 't1' });
     expect(claims.person).toBeUndefined();
@@ -117,7 +124,7 @@ describe('claw events', () => {
     expect(where.OR.map((o) => o.email.equals)).toEqual(['twin@app.example', 'twin-ws1@app.example']);
   });
 
-  it('an event is delivered without a note when the twin can not be looked up', async () => {
+  it('an event is delivered without a note when the sender or twin can not be looked up', async () => {
     mockTwin.mockRejectedValueOnce(new Error('db down'));
     expect((await noteOf(mention, 'USER_MENTIONED')).note).toBeUndefined();
   });
@@ -131,6 +138,26 @@ describe('claw events', () => {
     mockConfig.xyneClaw.delegationPublicKeys = JSON.stringify({ 'spaces-1': spaces.publicKey.export({ type: 'spki', format: 'pem' }).toString() });
     expect(readBotNote(note)).toMatchObject({ appId: 'app1' });
     Object.assign(mockConfig.xyneClaw, before);
+  });
+
+  it('a person\'s note names their workspace: a day, or 90 days for a job', () => {
+    const user = { id: 'alice', workspaceId: 'ws1' };
+    const lifetime = (note: string) => {
+      const { iat, exp } = JSON.parse(Buffer.from(note.split('.')[1]!, 'base64url').toString()) as { iat: number; exp: number };
+      return (exp - iat) / 86_400;
+    };
+    const [day, job] = [personBotNote(user, 'person')!, personBotNote(user, 'job')!];
+    expect([lifetime(day), lifetime(job)]).toEqual([1, 90]);
+    expect(readBotNote(day)).toEqual({ workspaceId: 'ws1' });
+    expect(readBotNote(job)).toEqual({ workspaceId: 'ws1', jobPerson: 'alice' });
+  });
+
+  it('only a job note may last longer than a day', () => {
+    const now = Math.floor(Date.now() / 1000);
+    const long = { iss: 'xyne-spaces', aud: 'xyne-spaces-api', ws: 'ws1', person: 'alice', iat: now, exp: now + 2 * 86_400 };
+    expect(readBotNote(signSpacesJwt({ ...long, kind: 'event' }, 'claw-bot-note+jwt'))).toBeNull();
+    expect(readBotNote(signSpacesJwt({ ...long, kind: 'job' }, 'claw-bot-note+jwt'))).toEqual({ workspaceId: 'ws1', jobPerson: 'alice' });
+    expect(readBotNote(signSpacesJwt({ ...long, kind: 'job', person: undefined }, 'claw-bot-note+jwt'))).toBeNull();
   });
 
   it('only a bot note names an install', async () => {
