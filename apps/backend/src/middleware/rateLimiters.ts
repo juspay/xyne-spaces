@@ -267,6 +267,16 @@ export const RATE_LIMITS = {
     enforce: true,
     message: { error: 'Too many requests. Please wait a minute and try again.', code: 'RATE_LIMITED' },
   },
+  // Each call runs the reveal decision for a token, so it is bounded like the reveal route. The limit on
+  // NEW requests (10 an hour) is counted in the service, on rows: a repeat that answers "pending" must not use it up.
+  dlpAccessRequest: {
+    max: 30,
+    windowSec: 60,
+    by: 'user',
+    count: 'redis',
+    enforce: true,
+    message: { error: 'Too many requests. Please wait a minute and try again.', code: 'RATE_LIMITED' },
+  },
 } as const satisfies Record<string, RateLimitRow>;
 
 export type RateLimitName = keyof typeof RATE_LIMITS;

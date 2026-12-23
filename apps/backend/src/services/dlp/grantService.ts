@@ -189,6 +189,26 @@ async function loadEntity(ref: EntityRef): Promise<EntityShape | null> {
   }
 }
 
+/**
+ * Where a row belongs, narrowest first: its thread, else its channel, else its ticket's board, else
+ * the workspace. Null when the row does not exist. Used as the place an access request asks for.
+ */
+export async function entityContextOf(ref: EntityRef): Promise<{ type: 'CONVERSATION' | 'CHANNEL' | 'BOARD' | 'WORKSPACE'; id: string } | null> {
+  const shape = await loadEntity(ref);
+  return shape ? contextOfShape(shape, ref.workspaceId) : null;
+}
+
+/** The pure part of entityContextOf. */
+export function contextOfShape(
+  shape: { conversationId: string | null; channelId: string | null; ticket: { boardId?: string | null } | null },
+  workspaceId: string,
+): { type: 'CONVERSATION' | 'CHANNEL' | 'BOARD' | 'WORKSPACE'; id: string } {
+  if (shape.conversationId) return { type: 'CONVERSATION', id: shape.conversationId };
+  if (shape.channelId) return { type: 'CHANNEL', id: shape.channelId };
+  if (shape.ticket?.boardId) return { type: 'BOARD', id: shape.ticket.boardId };
+  return { type: 'WORKSPACE', id: workspaceId };
+}
+
 async function activeGrantsOf(user: RevealUser): Promise<RevealGrant[]> {
   return db.piiRevealGrant.findMany({
     where: {
@@ -342,8 +362,11 @@ async function scopeChannel(workspaceId: string, scopeType: NewGrant['scopeType'
   }
 }
 
-/** Creates a grant from the grants page. 409 GRANT_EXISTS when an identical active grant exists. */
-export async function createGrant(caller: Caller, input: NewGrant) {
+/**
+ * Creates a grant: from the grants page (source ADMIN), or for an approved access request (source
+ * REQUEST). 409 GRANT_EXISTS when an identical active grant exists; the refusal names it (`grantId`).
+ */
+export async function createGrant(caller: Caller, input: NewGrant, source: 'ADMIN' | 'REQUEST' = 'ADMIN') {
   const { workspaceId } = caller;
   const isUser = input.subjectType === 'USER';
   if (isUser ? !input.userId || input.userGroupId : !input.userGroupId || input.userId) {
@@ -371,10 +394,17 @@ export async function createGrant(caller: Caller, input: NewGrant) {
     scopeId: input.scopeId,
     piiType: input.piiType,
   };
-  if (await db.piiRevealGrant.findFirst({ where: { ...identity, revokedAt: null }, select: { id: true } })) {
-    throw new DlpGrantError(409, 'GRANT_EXISTS', 'An identical active grant exists');
+  const existing = await db.piiRevealGrant.findFirst({ where: { ...identity, revokedAt: null }, select: { id: true } });
+  if (existing) {
+    throw new DlpGrantError(409, 'GRANT_EXISTS', 'An identical active grant exists', { grantId: existing.id });
   }
-  return grantView(await db.piiRevealGrant.create({ data: { ...identity, channelId, source: 'ADMIN', createdBy: caller.id }, select: GRANT_SELECT }));
+  return grantView(await db.piiRevealGrant.create({ data: { ...identity, channelId, source, createdBy: caller.id }, select: GRANT_SELECT }));
+}
+
+/** One grant of the workspace, active or revoked. */
+export async function grantById(workspaceId: string, grantId: string) {
+  const row = await db.piiRevealGrant.findFirst({ where: { id: grantId, workspaceId }, select: GRANT_SELECT });
+  return row ? grantView(row) : null;
 }
 
 /** Revokes a grant by hand. The row stays, with who revoked it and why. */
