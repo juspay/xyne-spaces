@@ -147,7 +147,7 @@ No transcript although people talked? Compare these, in the order the sound trav
 | Seen while someone talks | The sound stops at |
 |---|---|
 | `packetsReceived` 0 or not rising | The network: Meet's media doesn't reach the bot (see `connections`) |
-| `packetsReceived` rises, `samplesDecoded` doesn't | Chrome's audio output: check `sinks`, `streams`, `deviceError` |
+| `packetsReceived` rises, `samplesDecoded` doesn't | Chrome isn't playing the call: check `tracksPlaying` (it decodes only a track a media element plays), then `sinks`, `streams`, `deviceError` |
 | `samplesDecoded` rises, `energy` stays about 0 | Decoding: what Chrome gets out of the packets is silence |
 | `energy` rises, `audio_stats` levels are null or below about -60 | The page's mixer: check `tracksInMixer`, `audioContext` |
 | `audio_stats` levels are fine, `livekit_audio_sent` isn't | The bot's LiveKit publisher |

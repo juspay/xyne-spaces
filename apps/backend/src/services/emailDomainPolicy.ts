@@ -20,19 +20,32 @@ export function extractEmailDomain(email: string): string | null {
   return normalizedEmail.slice(atIndex + 1);
 }
 
-/** With ALLOWED_EMAIL_DOMAINS unset every email is allowed. Subdomains must be listed explicitly. */
+function isAllowlistEnabled(): boolean {
+  return config.allowedEmailDomains.length > 0 || config.allowedEmails.length > 0;
+}
+
+/**
+ * With ALLOWED_EMAIL_DOMAINS unset every email is allowed. Subdomains must be listed explicitly.
+ * An entry that is a full email address allows just that address.
+ */
 export function isEmailDomainAllowed(email: string | null | undefined): boolean {
-  const allowedDomains = config.allowedEmailDomains;
-  if (allowedDomains.length === 0) {
+  if (!isAllowlistEnabled()) {
     return true;
   }
-  const domain = email ? extractEmailDomain(email) : null;
-  return !!domain && allowedDomains.includes(domain);
+  if (!email) {
+    return false;
+  }
+  if (config.allowedEmails.includes(email.trim().toLowerCase())) {
+    return true;
+  }
+  const domain = extractEmailDomain(email);
+  return !!domain && config.allowedEmailDomains.includes(domain);
 }
 
 /**
  * Whether a domain is explicitly on the allowlist. Unlike isEmailDomainAllowed an empty list
- * matches nothing, so a domain is only ever tied to an organization when it is listed.
+ * matches nothing, so a domain is only ever tied to an organization when it is listed. Allowing
+ * a single address does not allowlist its domain.
  */
 export function isDomainAllowlisted(domain: string | null | undefined): boolean {
   return !!domain && config.allowedEmailDomains.includes(domain);
@@ -47,7 +60,7 @@ export function getProviderLoginDenial(
   email: string | null | undefined,
   emailVerified: boolean,
 ): LoginDenial | null {
-  if (config.allowedEmailDomains.length === 0) {
+  if (!isAllowlistEnabled()) {
     return null;
   }
   if (!isEmailDomainAllowed(email)) {

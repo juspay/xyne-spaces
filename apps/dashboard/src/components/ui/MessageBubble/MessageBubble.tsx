@@ -87,6 +87,7 @@ import { CallBubble } from './CallBubble';
 import { RecordingBubble } from './RecordingBubble';
 import { CallShareBubble } from './CallShareBubble';
 import { getEmojiDisplayName, renderEmoji } from '../../../utils/customEmojiUtils';
+import { isTicketCardOnlyMessage } from '../../../utils/conversationMessageHelpers';
 import { parseMarkdownWithTicketSuggestions } from '../../../utils/markdownTicketSuggestions';
 // Disabled (LLM)
 // import { TicketSuggestions } from './TicketSuggestions';
@@ -299,6 +300,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   };
   const isTicketCardMessage =
     !!conversation?.ticket_md && conversation?.initialMessageId === message.messageId;
+  const isCardOnly =
+    isTicketCardOnlyMessage(message, conversation) && afterTextContent === undefined;
   const ticketAttachments = isTicketCardMessage ? (conversation?.ticket?.attachments ?? []) : [];
   const isCallMessage = metadata?.isCallMessage === true;
   // Read-only scheduled-call card. Kept off isCallMessage on purpose: that flag opts a
@@ -773,7 +776,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               </div>
             ) : (
               <div
-                className={`text-[10px] text-muted-foreground flex items-center gap-1 cursor-pointer hover:underline pt-[5px] ${shouldShowPending ? '' : 'opacity-0 group-hover:opacity-100'} visual-regression-hide`}
+                className={`text-[10px] text-muted-foreground flex items-center gap-1 cursor-pointer hover:underline ${isCardOnly ? 'pt-[13px]' : 'pt-[5px]'} ${shouldShowPending ? '' : 'opacity-0 group-hover:opacity-100'} visual-regression-hide`}
               >
                 {formatTime12HourNoAmPm(message.createdAt)}
                 {shouldShowPending && (
@@ -1324,7 +1327,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 </div>
               ) : (
                 <>
-                  {hasMessageContent(message.content) && (
+                  {!isCardOnly && hasMessageContent(message.content) && (
                     <div
                       className={`jp-message-html whitespace-pre-wrap inline-block leading-6 ${emojiFontSizeClass}`}
                       style={isSystemMessage ? systemMessageStyles : undefined}

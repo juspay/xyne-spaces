@@ -440,25 +440,6 @@ export class ConversationController {
       });
   }
 
-  // DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
-  // /**
-  //  * POST /api/channels/{channelId}/conversations, for the SDK dispatcher (api/sdk/direct.ts).
-  //  * The product route is typed: startConversation.
-  //  */
-  // createConversation = async (req: Request, res: Response): Promise<void> => {
-  //   const reqFiles =
-  //     (req as Express.Request & { files?: { [fieldname: string]: Express.Multer.File[] } })
-  //       .files || {};
-  //   const answer = await this.createConversationAnswer({
-  //     channelId: req.params.channelId,
-  //     body: req.body,
-  //     files: reqFiles['files'] || [],
-  //     thumbnails: reqFiles['thumbnails'] || [],
-  //     user: req.user,
-  //   });
-  //   res.status(answer.status).json(answer.body);
-  // };
-
   /** POST /api/channels/{channelId}/conversations - Create new conversation (start thread) with optional file attachments (multipart). */
   startConversation = controller(api.channels.createConversation, { upload: uploadMultiple }, async (input, reply) => {
     const uploaded = input.files ?? [];

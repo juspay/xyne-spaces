@@ -1,35 +1,29 @@
 # Group Calls E2E Flow
-> Initiate and join calls from a group conversation.
+> Initiate and join calls from a group conversation. Each scenario owns its three users
+> (user-31 to user-36), so its group DM and call are its own.
 
 ## User starts call from group chat
 * Using browser
-* Logging in user "user-2" on temp browser "user2-browser-1"
-* Logging in user "user-3" on temp browser "user3-browser-1"
-* Ensuring user "user-1" is logged in
-* Opening group DM with users "user-2" and "user-3"
+* Logging in user "user-32" on temp browser "member-browser-1"
+* Logging in user "user-33" on temp browser "member-browser-2"
+* Ensuring user "user-31" is logged in
+* Opening group DM with users "user-32" and "user-33"
 * typing "Hello team" in "[data-testid='message-input']"
 * clicking on "[data-testid='send-message-button']"
-* waiting for "[data-testid='start-call-button']" to appear
-* clicking on "[data-testid='start-call-button']"
-* waiting up to "60" seconds for "[data-testid='call-window']" to appear
-* verifying "[data-testid='participant-count']" is visible
-* clicking on "[data-testid='end-call-button']"
-* waiting for "[data-testid='call-window']" to disappear
+* Starting call in current DM
+* Verifying participant count is "1"
 
 ## User joins ongoing group call
 * Using browser
-* Logging in user "user-1" on temp browser "caller-browser-1"
-* Logging in user "user-3" on temp browser "user3-browser-1"
-* Ensuring user "user-2" is logged in
+* Logging in user "user-34" on temp browser "caller-browser-1"
+* Logging in user "user-36" on temp browser "member-browser-3"
+* Ensuring user "user-35" is logged in
 * switching to temp browser "caller-browser-1"
-* Opening group DM with users "user-2" and "user-3"
+* Opening group DM with users "user-35" and "user-36"
 * typing "Hello team" in "[data-testid='message-input']"
 * clicking on "[data-testid='send-message-button']"
 * waiting for "[data-testid='virtuoso-item-list']" to appear
-* waiting for "[data-testid='start-call-button']" to appear
-* clicking on "[data-testid='start-call-button']"
-* waiting up to "60" seconds for "[data-testid='call-window']" to appear
+* Starting call in current DM
 * Switching to main browser
-* waiting for "[data-testid='incoming-call-modal']" to appear
-* clicking on "[data-track-name='ACCEPT_INCOMING_CALL']"
-* waiting up to "60" seconds for "[data-testid='call-window']" to appear
+* Accepting incoming call
+* Verifying participant count is "2"

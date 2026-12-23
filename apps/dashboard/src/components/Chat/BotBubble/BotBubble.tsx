@@ -29,7 +29,7 @@ const TicketDisplayModeV2: React.FC<{
   }
 
   return (
-    <div className='w-full mt-2'>
+    <div className='w-full mt-1'>
       <TicketLineCard
         ticketId={ticket.id}
         xyneId={ticket.xyneId}
