@@ -219,7 +219,7 @@ export class UserActivationService {
         name: 'personAccess',
         run: async () => {
           if (await orgMemberActiveElsewhereQuery(orgMemberId, workspaceId)) return;
-          const ended = await Promise.allSettled([authSessionService.revokeAllForOrgMember(orgMemberId, reason), revokeClawDevices(userId, workspaceId)]);
+          const ended = await Promise.allSettled([authSessionService.revokeAllForOrgMember(orgMemberId, reason), revokeClawDevices({ id: userId, memberId: orgMemberId }, workspaceId)]);
           const failed = ended.find((r): r is PromiseRejectedResult => r.status === 'rejected');
           if (failed) throw failed.reason;
         },

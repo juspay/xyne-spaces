@@ -102,6 +102,8 @@ import {
 } from "../services/agentChatContextService.js";
 import { appendCitations, collectCitationIconUrls } from "../lib/citations.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
+import { requestSpacesAuth } from "../lib/spaces-session.js";
+import { requestSpacesAccess } from "../surfaces/spaces/user-auth.js";
 import { cancelRunSession } from "../lib/experiment.js";
 import { redisService } from "../redis.js";
 import { subscribeLive, publishLiveEvent, type LiveEvent } from "../lib/live-conversation-bus.js";
@@ -617,79 +619,9 @@ function normalizeRunStatus(status: unknown): "completed" | "failed" | "cancelle
   return "failed";
 }
 
-function getCookieValue(req: Request, name: string): string | undefined {
-  const cookie = req.headers["cookie"] ?? "";
-  const match = cookie.match(new RegExp(`(?:^|;\\s*)${name}=([^;]*)`));
-  return match?.[1] ? decodeURIComponent(match[1]) : undefined;
-}
-
-function extractSpacesUserToken(req: Request): string | undefined {
-  const bodyToken = (req.body as { userToken?: string } | undefined)?.userToken;
-  if (bodyToken) return bodyToken;
-
-  const authHeader = req.headers["authorization"];
-  if (authHeader?.startsWith("Bearer ")) return authHeader.slice(7);
-
-  const lastWorkspace = getCookieValue(req, "xyne_last_workspace");
-  if (lastWorkspace) {
-    const workspaceToken = getCookieValue(req, `xyne_ws_${lastWorkspace}_token`);
-    if (workspaceToken) return workspaceToken;
-  }
-
-  const legacy = getCookieValue(req, "google_access_token");
-  if (legacy && legacy.split(".").length === 3) return legacy;
-
-  return undefined;
-}
-
-function extractSpacesSessionId(req: Request): string | undefined {
-  const header = req.headers["x-session-id"];
-  if (typeof header === "string" && header.trim()) return header.trim();
-  return getCookieValue(req, "xyne_session") ?? getCookieValue(req, "user_session_id");
-}
-
 function extractSpacesWorkspaceId(req: Request): string | undefined {
-  const verifiedHeader = req.headers["x-spaces-workspace-id"];
-  if (typeof verifiedHeader === "string" && verifiedHeader.trim()) return verifiedHeader.trim();
   const header = req.headers["x-workspace-id"];
-  if (typeof header === "string" && header.trim()) return header.trim();
-  return getCookieValue(req, "xyne_last_workspace");
-}
-
-async function resolveSpacesAuth(req: Request, userId: string): Promise<SpacesAuthContext | undefined> {
-  // `userId` is canonical Claw identity. Spaces DB reads must use the raw
-  // workspace membership identity retained by requireAuth.
-  const spacesUserIdHeader = req.headers["x-spaces-user-id"];
-  const spacesUserId = typeof spacesUserIdHeader === "string" && spacesUserIdHeader.trim()
-    ? spacesUserIdHeader.trim()
-    : userId;
-  const verifiedWorkspaceId = extractSpacesWorkspaceId(req);
-  // The user is present in their browser: forward THEIR Spaces cookie from
-  // this request. Spaces validates it itself — claw-auth never reads or stores
-  // another user's session (no Spaces-DB session reads, no cached token copy).
-  const cookie = req.headers.cookie;
-  if (typeof cookie === "string" && cookie.trim()) {
-    return {
-      cookie,
-      baseUrl: CONFIG.spacesInternalUrl,
-      ...(verifiedWorkspaceId ? { workspaceId: verifiedWorkspaceId } : {}),
-    };
-  }
-
-  const token = extractSpacesUserToken(req);
-  if (!token) return undefined;
-  const sessionId = extractSpacesSessionId(req);
-  const workspaceIdFromRequest = verifiedWorkspaceId;
-  const workspaceId = workspaceIdFromRequest ?? await getWorkspaceIdForUser(spacesUserId, "agent-chat").catch(() => null) ?? undefined;
-  if (!workspaceIdFromRequest && workspaceId) {
-    log.info(`[agent-chat] resolved workspaceId=${workspaceId} from user row for request Spaces auth userId=${userId}`);
-  }
-  return {
-    token,
-    baseUrl: CONFIG.spacesInternalUrl,
-    ...(sessionId ? { sessionId } : {}),
-    ...(workspaceId ? { workspaceId } : {}),
-  };
+  return requestWorkspaceHint(req) ?? (typeof header === "string" && header.trim() ? header.trim() : undefined);
 }
 
 // Chat projects (routes/chat-projects.ts). Mounted here, ahead of every
@@ -925,7 +857,7 @@ router.get("/:slug/context/search", guard({ who: ["user"], params: { slug: agent
     const rawLimit = Number(req.query["limit"]);
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(50, Math.floor(rawLimit))) : 20;
 
-    const spacesAuth = await resolveSpacesAuth(req, userId);
+    const spacesAuth = requestSpacesAuth(req);
     if (!spacesAuth) {
       res.status(401).json({ success: false, error: "Spaces credentials not found. Connect xyne-spaces MCP or provide user token." });
       return;
@@ -1298,7 +1230,7 @@ router.post(
       return;
     }
 
-    const sdlcResolution = await resolveSdlcRepositoryForUser(userId, researchContext, conversationId, extractSpacesWorkspaceId(req), { cookie: req.headers.cookie });
+    const sdlcResolution = await resolveSdlcRepositoryForUser(userId, researchContext, conversationId, extractSpacesWorkspaceId(req), requestSpacesAccess(req));
     if (!sdlcResolution.ok) {
       res.status(sdlcResolution.status).json({ success: false, error: sdlcResolution.error });
       return;
@@ -1348,7 +1280,7 @@ router.post(
     }
     const attachedContextItems = normalized.items;
     const persistedAttachedContext: unknown[] = [...attachedContextItems, ...contextSplit.localFolders];
-    const spacesAuth = attachedContextItems.length > 0 ? await resolveSpacesAuth(req, userId) : undefined;
+    const spacesAuth = attachedContextItems.length > 0 ? requestSpacesAuth(req) : undefined;
     if (attachedContextItems.length > 0 && !spacesAuth) {
       res.status(401).json({ success: false, error: "Spaces credentials not found for attached context" });
       return;

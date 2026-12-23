@@ -1,16 +1,23 @@
 /**
  * The user's passkeys and devices (xyne-claw-encryption devices.rs). The data plane keeps them
  * and checks every signature; claw-auth only says who the user is and relays what their browser
- * produced (a WebAuthn credential or assertion, a device signature, Spaces' vouch for a first
- * passkey), unread.
+ * produced (a WebAuthn credential or assertion, Spaces' vouch for a first passkey), unread.
  *
  *   POST /devices/challenge { purpose: "register" | "approve" | "admin" | "org-admin" | "agent-grant"
- *                             | "llm-endpoint", devicePublicKey?, label?, action?, target?, agent?,
- *                             grants?, origin? }  ("admin":
+ *                             | "llm-endpoint" | "add-passkey" | "remove-passkey" | "passkeys-reset"
+ *                             | "revoke" | "delegate" | "delegate-connection", devicePublicKey?, label?, action?,
+ *                             target?, agent?, grants?, origin?, passkey?, delegation? }  ("admin":
  *                             lib/admin-passkey.ts; the admin route that needs it, not the browser,
  *                             confirms it. "org-admin" and "agent-grant": confirmed by admins-change
  *                             and agent-grants-change)
- *   POST /devices/register  { challenge, credential, name?, spacesVouch? | deviceSignature? }
+ *   POST /devices/register  { challenge, credential, name?, spacesVouch | approval }: a first passkey
+ *                             with Spaces' vouch → { emailCode: { id, sentTo } }, saved once its code
+ *                             is confirmed; another with one the user has (`approval`: { challenge,
+ *                             assertion }, "add-passkey" challenge) → { passkeyId }
+ *   POST /devices/register-confirm { id, code } → { passkeyId }
+ *   POST /devices/register-resend  { id }       → { sentTo }
+ *   POST /devices/passkeys-reset   { target, challenge, assertion }: an org admin clears a member's
+ *                             passkeys with their own, so the member can set one up again
  *   POST /devices/approve   { challenge, assertion }  → { deviceId, expiresAt }
  *   POST /devices/list      → { passkeys, devices, delegations }
  *   POST /devices/agent-grants { agent? } → { grants: [{ agent, server, credential, approvedBy, approvedAt }] }:
@@ -31,31 +38,30 @@
  *                             with their passkey ("llm-endpoint" challenge). The data plane keeps the
  *                             list and checks it on every model call; claw-auth's llm_endpoints rows
  *                             are only the request queue (lib/llm-endpoints.ts).
- *   POST /devices/revoke    { deviceId | delegationId | all: true } | { passkeyId, deviceSignature }
- *   POST /devices/delegate  { deviceSignature }       → { delegationId }: one scheduled job, signed
- *                             { op: "delegate", agent, job, task, context?, label?, until }, until at
- *                             most 90 days ahead
- *   POST /devices/delegate-connection         { deviceSignature }  a standing grant on one connection
- *        for one feature ("whatsapp" | "gmail-inbox" | "app-connectors" | "automation-approve"),
- *        signed { op: "delegate-connection", server, feature, until? }
+ *   POST /devices/revoke    { target | passkeyId, challenge, assertion } | { spacesRevoke }: with the
+ *                             user's passkey, or everything on Spaces' signed word
+ *   POST /devices/delegate  { delegation: { agent, job, task, context?, label?, until }, challenge,
+ *                             assertion } → { delegationId }: one scheduled job
+ *   POST /devices/delegate-connection         { delegation: { server, feature, until }, challenge,
+ *        assertion }: a standing grant on one connection for one feature ("whatsapp" | "gmail-inbox"
+ *        | "app-connectors" | "automation-approve"). Both end at most 90 days ahead.
  *   POST /devices/connection-delegations      → the user's connection grants
- *   POST /devices/revoke-connection-delegation { server, feature, deviceSignature? } (removing a
- *        grant needs no signature)
  *
- * Spaces calls revoke { all: true } for the user on logout and deactivation. Before a register
+ * Spaces calls revoke { spacesRevoke } for the user on logout and deactivation. Before a register
  * challenge, claw-auth binds the user's Claw id to them in Spaces (on their own session), so
  * Spaces' first-passkey vouch can name it.
  *
  * Callers: the user's browser session, for every op; a Spaces delegation token, for revoke only.
- * Nothing else names the user here: a run token (the Claw runtime, acting in a run) could
- * otherwise revoke all of the user's devices and scheduled-job delegations. The data plane is told
+ * Nothing else names the user here: a run token (the Claw runtime, acting in a run) has no
+ * say over the user's devices and scheduled-job delegations. The data plane is told
  * only the caller's own user and org; which of their devices or delegations a body id names is
  * the data plane's to check. An `agent` must be an agent of the caller's org.
  */
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
-import { CONNECTION_FEATURES, DataPlaneError, deviceCall } from "../lib/data-plane.js";
+import { DataPlaneError, deviceCall } from "../lib/data-plane.js";
 import { bindClawUserInSpaces, SpacesAgentError } from "../lib/spaces-agent-client.js";
+import { clawSessionToken } from "../lib/spaces-session.js";
 import { verifiedUser } from "../middleware/require-auth.js";
 import { forgetOrgAdmins } from "../middleware/agent-acl.js";
 import { forgetLlmEndpoints } from "../lib/llm-endpoints.js";
@@ -79,9 +85,13 @@ const Grants = z.array(z.object({ server: z.string().min(1).max(128), credential
 const GrantAction = z.enum(["agent-grant-add", "agent-grant-remove"]);
 // A custom LLM endpoint's origin (plane/endpoints.rs `origin` checks it).
 const Origin = z.string().min(1).max(256);
+// What the passkey approves for a scheduled job or a connection (devices.rs `delegation_hash`): relayed
+// whole, so a field added there isn't dropped here and the approval still matches.
+const Delegation = z.record(z.string().max(32), z.union([z.string().max(256), z.number()]));
+const Proof = { challenge: b64, assertion: Assertion };
 const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
   challenge: z.object({
-    purpose: z.enum(["register", "approve", "admin", "org-admin", "agent-grant", "llm-endpoint"]),
+    purpose: z.enum(["register", "approve", "admin", "org-admin", "agent-grant", "llm-endpoint", "add-passkey", "remove-passkey", "passkeys-reset", "revoke", "delegate", "delegate-connection"]),
     devicePublicKey: b64.optional(),
     label: str,
     action: z.string().regex(/^[a-z-]{1,64}$/).optional(),
@@ -89,14 +99,19 @@ const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
     agent: z.string().min(1).max(128).optional(),
     grants: Grants.optional(),
     origin: Origin.optional(),
+    passkey: b64.max(1024).optional(),
+    delegation: Delegation.optional(),
   }),
   register: z.object({
     challenge: b64,
     credential: z.object({ id: b64, clientDataJSON: b64, attestationObject: b64 }),
     name: str,
     spacesVouch: str,
-    deviceSignature: str,
+    approval: z.object(Proof).optional(),
   }),
+  "register-confirm": z.object({ id: z.string().max(64), code: z.string().regex(/^\d{6}$/) }),
+  "register-resend": z.object({ id: z.string().max(64) }),
+  "passkeys-reset": z.object({ target: z.string().min(1).max(128), ...Proof }),
   approve: z.object({ challenge: b64, assertion: Assertion }),
   list: z.object({}),
   admins: z.object({}),
@@ -110,11 +125,14 @@ const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
     challenge: b64,
     assertion: Assertion,
   }),
-  revoke: z.object({ deviceId: str, delegationId: str, all: z.literal(true).optional(), passkeyId: str, deviceSignature: str }),
-  delegate: z.object({ deviceSignature: z.string() }),
-  "delegate-connection": z.object({ deviceSignature: z.string() }),
+  revoke: z.union([
+    z.object({ spacesRevoke: z.string().min(1).max(4096) }),
+    z.object({ passkeyId: z.string().min(1).max(512), ...Proof }),
+    z.object({ target: z.string().min(1).max(256), ...Proof }),
+  ]),
+  delegate: z.object({ delegation: Delegation, ...Proof }),
+  "delegate-connection": z.object({ delegation: Delegation, ...Proof }),
   "connection-delegations": z.object({}),
-  "revoke-connection-delegation": z.object({ server: z.string().min(1).max(64), feature: z.enum(CONNECTION_FEATURES), deviceSignature: str }),
 };
 
 const ReasonCode = z.string().regex(/^[\w-]+$/);
@@ -165,16 +183,15 @@ router.post("/:op", guard({ who: ["user"], body: { agent: orgAgent }, check: bro
 
 /**
  * Bind `clawUserId` in Spaces (lib/spaces-agent-client.ts). Only "bound to another person" stops
- * the challenge. Anything else (no fresh sign-in, Spaces down) goes on: a first passkey then
- * fails at the vouch, which asks for the same sign-in, and a later one (device-signed) doesn't
+ * the challenge. Anything else (no Spaces session, Spaces down) goes on: a first passkey then
+ * fails at the vouch, which asks for the same sign-in, and a later one (approved with a passkey) doesn't
  * need Spaces at all.
  */
 async function bindInSpaces(req: Request, clawUserId: string): Promise<{ status: number; error: string } | null> {
-  const cookie = req.headers.cookie;
-  if (!cookie) return null;
-  const workspaceId = /(?:^|;\s*)xyne_last_workspace=([^;]*)/.exec(cookie)?.[1];
+  const clawSession = clawSessionToken(req);
+  if (!clawSession) return null;
   try {
-    await bindClawUserInSpaces(cookie, workspaceId ? decodeURIComponent(workspaceId) : undefined, clawUserId);
+    await bindClawUserInSpaces(clawSession, clawUserId);
   } catch (err) {
     if (err instanceof SpacesAgentError && err.status === 409) {
       log.warn(`[devices] claw-user-binding: ${clawUserId} is bound to another person in Spaces`);

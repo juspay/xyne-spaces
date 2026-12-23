@@ -326,10 +326,12 @@ export async function openForBrowser(scopeToken: string, refs: string[], key: Tr
 
 /**
  * The user's passkeys and devices, kept by the data plane (devices.rs). claw-auth names the
- * user; what the browser signed (a passkey, a device signature) is passed through unread.
+ * user; what the browser signed (with a passkey) is passed through unread.
  */
 export async function deviceCall(op: string, user: { orgId: string; userId: string }, body: Record<string, unknown>): Promise<Record<string, unknown>> {
-  return call(`/v1/devices/${op}`, { ...body, org: user.orgId, user: user.userId }, AnyObject);
+  // These two email the user before they answer.
+  const timeoutMs = op === "register" || op === "register-resend" ? START_TIMEOUT_MS : TIMEOUT_MS;
+  return call(`/v1/devices/${op}`, { ...body, org: user.orgId, user: user.userId }, AnyObject, {}, timeoutMs);
 }
 
 const PasskeyList = z.object({ passkeys: z.array(z.unknown()) });
@@ -963,28 +965,6 @@ export async function proxyConnection(input: {
   };
   const headers = { [ENCRYPTION_SCOPE_TOKEN_HEADER]: connectionScopeToken(input.actor, input.credential) };
   return call("/v1/connections/proxy", body, z.object({ status: z.number(), body: z.unknown() }), headers);
-}
-
-/** Store a person's signed connection delegation (devices.rs `delegate-connection`). */
-export async function delegateConnection(user: ConnectionActor, deviceSignature: string): Promise<Record<string, unknown>> {
-  return deviceCall("delegate-connection", user, { deviceSignature });
-}
-
-/** The person's connection delegations. */
-export async function listConnectionDelegations(user: ConnectionActor): Promise<Record<string, unknown>> {
-  return deviceCall("connection-delegations", user, {});
-}
-
-/** Remove one of the person's connection delegations; removing a grant needs no signature. */
-export async function revokeConnectionDelegation(
-  user: ConnectionActor,
-  grant: { server: string; feature: ConnectionFeature; deviceSignature?: string | undefined },
-): Promise<Record<string, unknown>> {
-  return deviceCall("revoke-connection-delegation", user, {
-    server: grant.server,
-    feature: grant.feature,
-    ...(grant.deviceSignature ? { deviceSignature: grant.deviceSignature } : {}),
-  });
 }
 
 // ── Connecting (the data plane's plane/connect.rs) ─────────────────────────────────────────────

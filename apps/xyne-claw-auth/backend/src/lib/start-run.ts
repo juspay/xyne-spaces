@@ -800,7 +800,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       attachedThreadConversationId ||
       attachedCanvasViewAccessId
     ) {
-      // Try to get Spaces auth from request cookies
+      // Spaces auth from the request the run came from
       const spacesAuth = (await input.resolveSpacesAuth?.(resolved.userId)) ?? undefined;
       if (spacesAuth) {
         try {

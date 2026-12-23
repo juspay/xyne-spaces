@@ -26,7 +26,9 @@ import {
   toolSignature,
   type ConnectionDelegation,
   type ConnectionFeature,
+  type Revoke,
   type ConnectionOwner,
+  PASSKEY_SETUP_FAILURES,
 } from "./device";
 import type { User, McpServer, UserConnection, HealthResult, CredentialField, Gateway, GatewayIdentity, GatewayServiceRow, GatewayServiceRequest, Agent, AgentLight, ScheduledJob, ScheduledJobRun } from "./types";
 
@@ -2084,6 +2086,14 @@ export async function setOrgAdmin(userId: string, orgId: string, targetUserId: s
   await devices.changeOrgAdmin(currentPasskeyAccount(userId), orgId, admin ? "add" : "remove", targetUserId);
 }
 
+/**
+ * Clear every passkey of `targetUserId`, a member of `orgId` who lost theirs, with the admin's own
+ * passkey. They are emailed, and set one up again with a code when they next use Claw.
+ */
+export async function resetMemberPasskeys(userId: string, orgId: string, targetUserId: string): Promise<void> {
+  await devices.resetPasskeys(currentPasskeyAccount(userId), orgId, targetUserId);
+}
+
 /** Make a member an agent admin, or stop them being one (org admins only). */
 export async function setOrgAgentAdmin(userId: string, orgId: string, targetUserId: string, agentAdmin: boolean): Promise<void> {
   await request(`${AUTH_API_URL}/api/v1/organizations/${orgId}/members/${targetUserId}/agent-admin`, {
@@ -3294,6 +3304,7 @@ async function typedKeyBox(intakeUrl: string, headers: Record<string, string>, v
 }
 
 const UNAPPROVED: Record<string, string> = {
+  ...PASSKEY_SETUP_FAILURES,
   "passkey-cancelled": "The passkey prompt was closed. Try again to approve this browser.",
   "passkeys-unsupported": "This browser can't use passkeys. Use Chrome, Safari or Edge.",
   "sign-in-again": "Sign in to Spaces again to set up your passkey, then try again.",
@@ -3354,7 +3365,7 @@ const DoneAnswer = TransitAnswer.partial({ citationTokens: true });
 /**
  * The user's approval for a run (lib/device.ts): this browser's device signs the conversation,
  * the agent (`agent`: the chat's slug), the message exactly as sent (claw-auth starts the run with it unchanged) and the key the reply
- * is encrypted to. The first time, and every 7 days, that asks for the user's passkey (sending is
+ * is encrypted to. The first time, and every 30 days, that asks for the user's passkey (sending is
  * the user action WebAuthn needs). Required: rejects when this browser can't be approved, and the
  * message isn't sent. When claw-auth names an intake key, the message is sealed for the data
  * plane and `sealedTask` is sent in its place, with its command in the open (prepareChatTurn).
@@ -3392,8 +3403,8 @@ export type { ConnectionDelegation, ConnectionFeature };
 export const listConnectionDelegations = devices.connectionDelegations;
 
 /**
- * Allow `feature` to use the user's `server` connection (signed by this browser; asks for the
- * passkey when it isn't approved, so call from a click), or stop it (unsigned).
+ * Allow `feature` to use the user's `server` connection for 90 days (asks for the passkey, so call
+ * from a click), or stop it (asks for it too).
  */
 export async function setConnectionDelegation(
   userId: string,
@@ -3401,7 +3412,7 @@ export async function setConnectionDelegation(
   allowed: boolean,
 ): Promise<void> {
   if (allowed) await devices.delegateConnection(currentPasskeyAccount(userId), grant);
-  else await devices.revokeConnectionDelegation(grant);
+  else await devices.revoke(currentPasskeyAccount(userId), grant);
 }
 
 /** Plain copy for claw-auth's proof refusals (by exact reason code), else the reason itself. */
@@ -3451,15 +3462,18 @@ export async function llmEndpoints(userId: string): Promise<{ pending: string[];
 export async function changeLlmEndpoint(userId: string, orgId: string, origin: string, approve: boolean): Promise<void> {
   await devices.changeLlmEndpoint(currentPasskeyAccount(userId), orgId, approve ? "add" : "remove", origin);
 }
-export const revokeDevice = devices.revoke;
+export const revokeDevice = (userId: string, ending: Revoke): Promise<void> => devices.revoke(currentPasskeyAccount(userId), ending);
+/** Add a backup passkey, or remove one and everything it approved; both with a passkey the user has. From a click. */
+export const addPasskey = (userId: string): Promise<void> => devices.addPasskey(currentPasskeyAccount(userId));
+export const removePasskey = (userId: string, passkeyId: string): Promise<void> => devices.removePasskey(currentPasskeyAccount(userId), passkeyId);
 /** Approve this browser with the user's passkey (registers one the first time). From a click. */
 export async function approveThisBrowser(userId: string): Promise<void> {
   await devices.ensure(currentPasskeyAccount(userId), { recheck: true });
 }
 
 /**
- * Let `job` run while the user is away: this browser's device signs a delegation for exactly its
- * agent, task and context (lib/device.ts; asks for the passkey when the browser isn't approved).
+ * Let `job` run while the user is away: their passkey approves a delegation for exactly its agent,
+ * task and context (lib/device.ts; asks for the passkey every time).
  * The data plane runs each fire only if they still match, so editing the task needs a new one.
  */
 export async function approveScheduledJob(userId: string, agentId: string, job: ScheduledJob): Promise<void> {

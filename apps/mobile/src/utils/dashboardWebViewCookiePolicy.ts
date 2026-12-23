@@ -2,13 +2,14 @@
  * Cookies the dashboard WebView needs to be signed in: the `xs` refresh cookie, the
  * workspace JWTs (`xyne_ws_<workspaceId>_token`) and the `xyne_last_workspace` pointer.
  * The dashboard sends the JWT on every request and refreshes it from `xs` itself.
+ * `xyne_claw_<workspaceId>_token` signs it in to Claw, on /claw/api only.
  *
  * Keep this deliberately narrow. The native API origin also holds the pending sign-in
  * cookie and provider cookies, which must never be copied to a WebView origin.
  */
 export const DASHBOARD_REFRESH_COOKIE_NAME = 'xs';
 const LAST_WORKSPACE_COOKIE_NAME = 'xyne_last_workspace';
-const WORKSPACE_TOKEN_COOKIE_NAME = /^xyne_ws_[A-Za-z0-9_-]+_token$/;
+const WORKSPACE_TOKEN_COOKIE_NAME = /^xyne_(?:ws|claw)_[A-Za-z0-9_-]+_token$/;
 
 export function isDashboardSessionCookieName(name: string): boolean {
   return (
