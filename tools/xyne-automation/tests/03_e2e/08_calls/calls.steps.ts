@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { Step } from 'gauge-ts';
 import { config } from '@/config';
 import { buildRandomSuffix, getStoredUser } from '@/fixtures/fixture-helpers';
-import { parseStepArgs } from '@/tests/shared/browser.steps';
 import { type StoredCall, testContext } from '@/tests/shared/runtime/test-context';
 import {
   assertValidCallAlias,
   assertValidChannelAlias,
   assertValidUserAlias,
 } from '@/tests/shared/support/literal-validation';
+import { parseStepArgs } from '@/tests/shared/support/step-args';
 
 const SCHEDULED_CALL_LENGTH_MS = 30 * 60 * 1000;
 
