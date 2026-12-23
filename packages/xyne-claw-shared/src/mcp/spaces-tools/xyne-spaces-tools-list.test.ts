@@ -1222,15 +1222,17 @@ describe("workflow tools", () => {
   it("lists runs of a day: `to` as the cursor, stopping at the first run older than `from`, with end time and duration", async () => {
     const run = (id: string, status: string, createdAt: string, updatedAt: string) => ({ id, workflowId: "w1", workflowName: "Triage", status, createdAt, updatedAt });
     mocks.spacesFetch.mockResolvedValueOnce({
-      items: [run("e3", "FAILED", "2026-12-14T10:00:00.000Z", "2026-12-14T10:00:30.000Z"), run("e1", "FAILED", "2026-12-13T23:00:00.000Z", "2026-12-13T23:00:01.000Z")],
+      items: [run("e3", "FAILED", "2026-12-14T10:00:00.000Z", "2026-12-14T10:00:30.000Z"), run("e2", "FAILED", "2026-12-13T23:00:00.000Z", "2026-12-13T23:00:01.000Z"), run("e1", "FAILED", "2026-12-13T18:00:00.000Z", "2026-12-13T18:00:01.000Z")],
       nextCursor: "older",
     });
+    // A date alone is IST midnight, so 23:00 UTC on the 13th (04:30 IST on the 14th) is inside the day.
     const r = await text("spaces-workflow-runs", { status: "failed", from: "2026-12-14", to: "2026-12-15" });
-    const cursor = Buffer.from(String(Date.parse("2026-12-15"))).toString("base64");
+    const cursor = Buffer.from(String(Date.parse("2026-12-14T18:30:00Z"))).toString("base64");
     expect(mocks.spacesFetch.mock.calls[0]?.[0]).toBe(`/api/workflows-v2/claw/executions?limit=25&status=FAILED&cursor=${encodeURIComponent(cursor)}`);
     expect(mocks.spacesFetch).toHaveBeenCalledTimes(1);
-    expect(r.text).toContain("1 run(s) (FAILED 1)");
-    expect(r.text).toContain("e3 — Triage [FAILED] started 2026-12-14T10:00:00.000Z · ended 2026-12-14T10:00:30.000Z · took 30.0s");
+    expect(r.text).toContain("2 run(s) (FAILED 2)");
+    expect(r.text).toContain("e3 — Triage [FAILED] started 2026-12-14T15:30:00+05:30 · ended 2026-12-14T15:30:30+05:30 · took 30.0s");
+    expect(r.text).toContain("e2 — Triage [FAILED] started 2026-12-14T04:30:00+05:30");
     expect(r.text).not.toContain("e1");
     expect(r.text).not.toContain("nextCursor");
   });
@@ -1250,8 +1252,16 @@ describe("workflow tools", () => {
     expect(r.text).toContain("total 4 · COMPLETED 2 · FAILED 1 · RUNNING 1");
     expect(r.text).toContain("success rate: 67% (COMPLETED of 3 finished)");
     expect(r.text).toContain("avg 30.0s · median 20.0s · p90 1.0m · min 10.0s · max 1.0m (3 finished)");
+    expect(r.text).toContain("Runs started from 2026-12-14T00:00:00+05:30 to 2026-12-15T00:00:00+05:30");
     expect(r.text).toContain("- 2026-12-14: 4");
     expect(r.text).not.toContain("NOT THE WHOLE WINDOW");
+  });
+
+  it("reads and shows times in another zone when asked, and refuses one that is not a zone", async () => {
+    mocks.spacesFetch.mockResolvedValueOnce({ items: [{ id: "e1", workflowId: "w1", status: "RUNNING", createdAt: "2026-12-14T10:00:00.000Z" }] });
+    const r = await text("spaces-workflow-runs", { from: "2026-12-14T09:00", timeZone: "UTC" });
+    expect(r.text).toContain("started 2026-12-14T10:00:00+00:00");
+    expect((await text("spaces-workflow-runs", { timeZone: "Mars/Phobos" })).isError).toBe(true);
   });
 
   it("refuses an end date on a metric that always runs up to now", async () => {
