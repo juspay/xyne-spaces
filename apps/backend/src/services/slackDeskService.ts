@@ -15,7 +15,8 @@ import { ExternalAttachmentService } from '@/services/externalAttachmentService'
 import { logger } from '@/utils/logger';
 import { htmlToSlackMrkdwn } from '@/integrations/adapters/slack-desk/slackMrkdwn';
 import { sendSlackReplyTx } from '@/bypassAcl/transactions/slackDeskService';
-import { applyDlpForEgress, auditDlpEgress, dlpEgressOptions, dlpRestoreFor } from '@/services/dlp/egress';
+import { auditDlpEgress, dlpRestoreFor } from '@/services/dlp/customerReply';
+import { applyDlpForEgress, dlpEgressOptions } from '@/services/dlp/egress';
 
 const TAG = '[SlackDeskService]';
 
