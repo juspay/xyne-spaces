@@ -175,7 +175,7 @@
   "devDependencies": {
     "@eslint/js": "8.57.1",
     "@expo/config-plugins": "58.0.14",
-    "@jest/globals": "29.7.0",
+    "@jest/globals": "30.5.2",
     "@react-native-community/cli": "21.0.0",
     "@react-native/jest-preset": "0.88.1",
     "@react-native/metro-config": "0.88.1",

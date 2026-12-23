@@ -12,6 +12,8 @@ jest.mock('@/src/services/authToken', () => ({ buildAuthenticatedHeaders: jest.f
 jest.mock('@/src/utils/mtlsHttpClient', () => ({ mtlsDownloadToFile: jest.fn() }));
 jest.mock('@/src/config', () => ({ API_BASE_URL: 'https://example.test' }));
 
+// apiPost is generic, which jest 30's typed toHaveBeenCalledWith cannot expand,
+// so these tests read its recorded calls instead.
 beforeEach(() => {
   jest.mocked(apiPost).mockResolvedValue({
     externalId: 'recording',
@@ -23,7 +25,7 @@ beforeEach(() => {
 
 it('anchors a thread recording using both identifiers in the headless call request', async () => {
   await recordingService.startRecording({ channelId: 'channel', conversationId: 'thread' });
-  expect(apiPost).toHaveBeenCalledWith(
+  expect(jest.mocked(apiPost).mock.calls).toContainEqual([
     '/calls/initiate',
     {
       isHeadless: true,
@@ -34,16 +36,16 @@ it('anchors a thread recording using both identifiers in the headless call reque
       conversationId: 'thread',
     },
     { token: 'token' },
-  );
+  ]);
 });
 
 it('keeps standalone recordings unlinked', async () => {
   await recordingService.startRecording();
-  expect(apiPost).toHaveBeenCalledWith(
+  expect(jest.mocked(apiPost).mock.calls).toContainEqual([
     '/calls/initiate',
     { isHeadless: true, callType: 'AUDIO', sttModel: 'google', supportsEncryption: true },
     { token: 'token' },
-  );
+  ]);
 });
 
 it('propagates backend rejection rather than reporting a started recording', async () => {
