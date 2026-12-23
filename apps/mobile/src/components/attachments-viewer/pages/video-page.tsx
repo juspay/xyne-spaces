@@ -29,7 +29,10 @@ const VideoPage = ({ attachment, isActive = true }: VideoPageProps): ReactElemen
     streamUrl,
     isLoading: isStreamLoading,
     error: streamError,
-  } = useMtlsVideoStream(attachment.id, { enabled: isActive });
+  } = useMtlsVideoStream(attachment.id, {
+    enabled: isActive,
+    filename: attachment.originalFilename,
+  });
   const { reportSourceLoad, reportReady, reportFailure } = useVideoPlaybackTelemetry({
     surface: 'attachments_viewer',
     subject: {

@@ -139,6 +139,77 @@ class TransitKeyModule: NSObject {
     }
   }
 
+  /// Decrypts a downloaded file container (@xyne/shared file-container.ts) into `destinationPath`,
+  /// replacing what is there only once every chunk is verified. JS reads the header; this gets
+  /// its length, the chunk size and the base64 AES key.
+  @objc
+  func decryptFile(
+    _ containerPath: String,
+    destinationPath: String,
+    key: String,
+    headerLength: Double,
+    chunkSize: Double,
+    resolve: @escaping RCTPromiseResolveBlock,
+    reject: @escaping RCTPromiseRejectBlock
+  ) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      do {
+        try Self.decryptContainer(
+          at: URL(fileURLWithPath: containerPath),
+          to: URL(fileURLWithPath: destinationPath),
+          key: SymmetricKey(data: Data(base64Encoded: key) ?? Data()),
+          headerLength: Int(headerLength),
+          chunkSize: Int(chunkSize)
+        )
+        resolve(nil)
+      } catch {
+        reject("FILE_DECRYPT_ERROR", "Could not decrypt the file: \(error)", error)
+      }
+    }
+  }
+
+  // MARK: - Files
+
+  /// One chunk in memory at a time, so a long recording does not have to fit.
+  private static func decryptContainer(
+    at source: URL, to destination: URL, key: SymmetricKey, headerLength: Int, chunkSize: Int
+  ) throws {
+    let files = FileManager.default
+    let input = try FileHandle(forReadingFrom: source)
+    defer { try? input.close() }
+    var remaining = Int(try input.seekToEnd()) - headerLength
+    try input.seek(toOffset: 0)
+    let header = try input.read(upToCount: headerLength) ?? Data()
+
+    let part = destination.appendingPathExtension("part")
+    files.createFile(atPath: part.path, contents: nil)
+    defer { try? files.removeItem(at: part) }
+    let output = try FileHandle(forWritingTo: part)
+    defer { try? output.close() }
+
+    var index: UInt32 = 0
+    repeat {
+      try autoreleasepool {
+        // iv (12) | ciphertext | tag (16)
+        let record = try input.read(upToCount: min(remaining, chunkSize + 28)) ?? Data()
+        remaining -= record.count
+        var aad = header
+        withUnsafeBytes(of: index.bigEndian) { aad.append(contentsOf: $0) }
+        aad.append(remaining == 0 ? 1 : 0)
+        let box = try AES.GCM.SealedBox(combined: record)
+        try output.write(contentsOf: AES.GCM.open(box, using: key, authenticating: aad))
+      }
+      index += 1
+    } while remaining > 0
+    try output.close()
+
+    if files.fileExists(atPath: destination.path) {
+      _ = try files.replaceItemAt(destination, withItemAt: part)
+    } else {
+      try files.moveItem(at: part, to: destination)
+    }
+  }
+
   // MARK: - Keys
 
   /// One Keychain item.

@@ -82,7 +82,8 @@ export function buildAttachmentCacheRelativePath(
   if (!isSafePathSegment(trimmedFilename)) {
     return null;
   }
-  const fileSeg = encodeCachePathSegment(trimmedFilename).slice(0, 80);
+  // The end of a long name, which holds the extension.
+  const fileSeg = encodeCachePathSegment(trimmedFilename).slice(-80);
   return [
     encodeCachePathSegment(scope.userId),
     encodeCachePathSegment(scope.workspaceId),

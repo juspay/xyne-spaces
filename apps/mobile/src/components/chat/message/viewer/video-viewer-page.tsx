@@ -56,7 +56,10 @@ export const VideoViewerPage = memo(function VideoViewerPage({
     isReady: proxyReady,
     isLoading: isStreamLoading,
     error: streamError,
-  } = useMtlsVideoStream(attachment.id, { enabled: isActive });
+  } = useMtlsVideoStream(attachment.id, {
+    enabled: isActive,
+    filename: attachment.originalFilename,
+  });
   const { reportSourceLoad, reportReady, reportFailure } = useVideoPlaybackTelemetry({
     surface: 'chat_viewer',
     subject: {

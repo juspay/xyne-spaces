@@ -14,9 +14,12 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import java.io.DataInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.math.BigInteger
+import java.nio.ByteBuffer
 import java.security.GeneralSecurityException
 import java.security.InvalidKeyException
 import java.security.KeyFactory
@@ -36,6 +39,7 @@ import javax.crypto.KeyAgreement
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 /**
  * The transit keys on Android, ECDH P-256 keys that need no user authentication (so they never
@@ -159,6 +163,36 @@ class TransitKeyModule(reactContext: ReactApplicationContext) :
     }
   }
 
+  /**
+   * Decrypts a downloaded file container (@xyne/shared file-container.ts) into `destinationPath`,
+   * replacing what is there only once every chunk is verified. JS reads the header; this gets
+   * its length, the chunk size and the base64 AES key.
+   */
+  @ReactMethod
+  fun decryptFile(
+    containerPath: String,
+    destinationPath: String,
+    key: String,
+    headerLength: Double,
+    chunkSize: Double,
+    promise: Promise,
+  ) {
+    fileExecutor.execute {
+      try {
+        decryptContainer(
+          File(containerPath),
+          File(destinationPath),
+          SecretKeySpec(Base64.decode(key, Base64.NO_WRAP), "AES"),
+          headerLength.toInt(),
+          chunkSize.toInt(),
+        )
+        promise.resolve(null)
+      } catch (error: Throwable) {
+        promise.reject("FILE_DECRYPT_ERROR", "Could not decrypt the file: ${error.message}", error)
+      }
+    }
+  }
+
   /** Where one key is kept: its Keystore alias, or its file and the alias of its AES key. */
   private class KeySlot(
     val keyAlias: String,
@@ -262,6 +296,43 @@ class TransitKeyModule(reactContext: ReactApplicationContext) :
     private const val GCM_TAG_BITS = 128
     private const val COORD_LEN = 32
     private const val POINT_LEN = 1 + 2 * COORD_LEN
+
+    /** Apart from the keys' executor, so a large file does not hold up a key. */
+    private val fileExecutor = Executors.newFixedThreadPool(2)
+
+    /** One chunk in memory at a time, so a long recording does not have to fit. */
+    private fun decryptContainer(
+      source: File,
+      destination: File,
+      key: SecretKey,
+      headerLength: Int,
+      chunkSize: Int,
+    ) {
+      val part = File("${destination.path}.part")
+      try {
+        DataInputStream(source.inputStream().buffered()).use { input ->
+          FileOutputStream(part).use { output ->
+            val header = ByteArray(headerLength).also(input::readFully)
+            var remaining = source.length() - headerLength
+            var index = 0
+            do {
+              // iv (12) | ciphertext | tag (16)
+              val record = ByteArray(minOf(remaining, chunkSize + 28L).toInt()).also(input::readFully)
+              remaining -= record.size
+              val cipher = Cipher.getInstance(AES_GCM)
+              cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, record, 0, 12))
+              cipher.updateAAD(header)
+              cipher.updateAAD(ByteBuffer.allocate(5).putInt(index).put(if (remaining == 0L) 1 else 0).array())
+              output.write(cipher.doFinal(record, 12, record.size - 12))
+              index += 1
+            } while (remaining > 0)
+          }
+        }
+        if (!part.renameTo(destination)) throw IOException("Could not save the decrypted file")
+      } finally {
+        part.delete()
+      }
+    }
 
     /** DER header of a P-256 SubjectPublicKeyInfo; the 65-byte uncompressed point follows. */
     private val P256_SPKI_PREFIX = byteArrayOf(

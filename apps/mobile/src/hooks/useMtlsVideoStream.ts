@@ -2,21 +2,29 @@
  * useMtlsVideoStream Hook for Lotus
  *
  * Provides a proxied /stream URL for progressive video playback via the local
- * mTLS proxy (same contract as the dashboard web player).
+ * mTLS proxy (same contract as the dashboard web player). The proxy cannot decrypt, so an
+ * encrypted video is downloaded and decrypted whole first, as the dashboard does where it has
+ * no service worker, and played from disk.
  */
 
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { getProxyEpoch, subscribeProxyEpoch } from '@/src/hooks/mtlsProxyRecovery';
 import { ensureProxyRunning, getProxiedUrl } from '@/src/hooks/useMtlsProxy';
+import { cacheMtlsAttachmentFile } from '@/src/hooks/useMtlsAttachmentFile';
 import { API_BASE_URL } from '@/src/config';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { getAuthSessionGeneration } from '@/src/services/authSessionLifecycle';
 import { buildAttachmentResourceUrl, isValidAttachmentId } from '@/src/hooks/attachmentCachePolicy';
+import { buildAuthenticatedHeaders } from '@/src/services/authToken';
+import { getActiveKeyring } from '@/src/services/encryption/activeKeyring';
+import { isFileStoredEncrypted } from '@/src/utils/mtlsHttpClient';
 
 interface UseMtlsVideoStreamOptions {
   /** When false, the proxy is not started and streamUrl stays null. */
   enabled?: boolean;
+  /** Names the downloaded copy of an encrypted video: iOS picks the decoder by extension. */
+  filename?: string | null | undefined;
 }
 
 interface UseMtlsVideoStreamResult {
@@ -38,7 +46,9 @@ export function useMtlsVideoStream(
   attachmentId: string | undefined,
   options: UseMtlsVideoStreamOptions = {},
 ): UseMtlsVideoStreamResult {
-  const { enabled = true } = options;
+  const { enabled = true, filename } = options;
+  const filenameRef = useRef(filename);
+  filenameRef.current = filename;
   const { token } = useAuth();
   const [streamState, setStreamState] = useState<StreamState | null>(null);
   // Bumped when the native proxy is replaced (iOS suspension recovery). The
@@ -66,17 +76,27 @@ export function useMtlsVideoStream(
 
     const backendUrl = buildAttachmentResourceUrl(API_BASE_URL, attachmentId, 'stream');
     const sessionGeneration = getAuthSessionGeneration();
-    ensureProxyRunning(token ?? undefined, sessionGeneration)
-      .then(async () => {
-        const proxiedUrl = await getProxiedUrl(backendUrl, sessionGeneration);
-        if (!proxiedUrl) {
-          throw new Error('Unable to create a capability-bound media URL');
-        }
+    const resolveUrl = async (): Promise<string> => {
+      if (
+        getActiveKeyring() &&
+        (await isFileStoredEncrypted(backendUrl, await buildAuthenticatedHeaders()))
+      ) {
+        return (await cacheMtlsAttachmentFile(attachmentId, filenameRef.current)).uri;
+      }
+      await ensureProxyRunning(token ?? undefined, sessionGeneration);
+      const proxiedUrl = await getProxiedUrl(backendUrl, sessionGeneration);
+      if (!proxiedUrl) {
+        throw new Error('Unable to create a capability-bound media URL');
+      }
+      return proxiedUrl;
+    };
+    resolveUrl()
+      .then(streamUrl => {
         if (!mounted || getAuthSessionGeneration() !== sessionGeneration) return;
         setStreamState({
           attachmentId,
           sessionGeneration,
-          streamUrl: proxiedUrl,
+          streamUrl,
           isReady: true,
           error: null,
         });

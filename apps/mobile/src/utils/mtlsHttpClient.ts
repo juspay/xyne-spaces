@@ -26,6 +26,16 @@ import { getActiveWorkspaceId } from './activeWorkspace';
 import { getAuthDeviceId } from '@/src/services/authDeviceId';
 import { SESSION_REFRESH_UNAVAILABLE_BODY, withSessionRefreshOn401 } from './sessionRefreshOn401';
 import { decodeBase64Bytes, decodeBase64Utf8 } from './base64Utf8';
+import {
+  FILE_ENCRYPTION_HEADER,
+  FILE_ENCRYPTION_HEADER_VALUE,
+  hasFileContainerMagic,
+  isClientEncryptedFileRoute,
+  parseFileHeader,
+} from '@xyne/shared/crypto/file-container';
+import { toBase64, type TransitKeyring } from '@xyne/shared/crypto/keyring';
+import { LotusTransitKey } from '@/src/modules/transit-key/NativeTransitKeyModule';
+import { getActiveKeyring } from '@/src/services/encryption/activeKeyring';
 
 /**
  * Structure representing a React Native FormData for native bridge transmission.
@@ -504,7 +514,7 @@ async function writeFetchedBodyToFile(
   };
 }
 
-export async function mtlsDownloadToFile(
+async function downloadToFile(
   url: string,
   destinationPath: string,
   options?: { headers?: Record<string, string>; maxJsFallbackBytes?: number },
@@ -568,6 +578,73 @@ export async function mtlsDownloadToFile(
     throw new Error('File is too large to download without native streaming.');
   }
   return written;
+}
+
+/** More than the longest container header. */
+const FILE_HEADER_READ_BYTES = 512;
+
+/** Turns a finished download into the file at `destinationUri`: decrypted, or as it is if it never was encrypted. */
+async function openDownloadedFile(
+  downloadUri: string,
+  destinationUri: string,
+  keyring: TransitKeyring,
+): Promise<void> {
+  const head = decodeBase64Bytes(
+    await FileSystem.readAsStringAsync(downloadUri, {
+      encoding: FileSystem.EncodingType.Base64,
+      position: 0,
+      length: FILE_HEADER_READ_BYTES,
+    }),
+  );
+  // Files stored before encryption arrive readable.
+  if (!hasFileContainerMagic(head)) {
+    await FileSystem.moveAsync({ from: downloadUri, to: destinationUri });
+    return;
+  }
+  const header = parseFileHeader(head);
+  if (!header) throw new Error('Encrypted file is truncated');
+  if (!LotusTransitKey?.decryptFile) {
+    throw new Error('This app version cannot open encrypted files. Update the app.');
+  }
+  // Native: AES in JS would block the app for seconds on a photo.
+  await LotusTransitKey.decryptFile(
+    fileUriToNativePath(downloadUri),
+    fileUriToNativePath(destinationUri),
+    toBase64((await keyring.forKeyId(header.keyId)) as Uint8Array),
+    header.bytes.length,
+    header.chunkSize,
+  );
+}
+
+/**
+ * Streams `url` to `destinationPath`. Under API client encryption the file is asked for as a
+ * transit container, as the dashboard does, and decrypted here; the container is kept beside the
+ * destination until then, so a reader never finds an encrypted file.
+ */
+export async function mtlsDownloadToFile(
+  url: string,
+  destinationPath: string,
+  options?: { headers?: Record<string, string>; maxJsFallbackBytes?: number },
+): Promise<MtlsDownloadResult> {
+  const keyring = getActiveKeyring();
+  const path = url.replace(/^https?:\/\/[^/]+/, '');
+  if (!keyring || !isClientEncryptedFileRoute('GET', path)) {
+    return downloadToFile(url, destinationPath, options);
+  }
+
+  const uri = toFileUri(destinationPath);
+  const downloadUri = `${uri}.download`;
+  try {
+    const result = await downloadToFile(url, downloadUri, {
+      ...options,
+      headers: { ...options?.headers, [FILE_ENCRYPTION_HEADER]: FILE_ENCRYPTION_HEADER_VALUE },
+    });
+    if (!result.ok) return result;
+    await openDownloadedFile(downloadUri, uri, keyring);
+    return { ...result, uri };
+  } finally {
+    await FileSystem.deleteAsync(downloadUri, { idempotent: true }).catch(() => undefined);
+  }
 }
 
 /**
@@ -817,4 +894,19 @@ export async function mtlsFetchAsWebResponse(
     status: result.statusCode,
     headers: responseHeaders,
   });
+}
+
+/** Whether the file behind a `/stream` URL is stored encrypted, asked with a one-byte range. */
+export async function isFileStoredEncrypted(
+  url: string,
+  headers: Record<string, string>,
+): Promise<boolean> {
+  const response = await mtlsFetch(url, {
+    headers: {
+      ...headers,
+      Range: 'bytes=0-0',
+      [FILE_ENCRYPTION_HEADER]: FILE_ENCRYPTION_HEADER_VALUE,
+    },
+  });
+  return headerValue(response.headers, 'x-file-chunk-count') !== undefined;
 }
