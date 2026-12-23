@@ -301,10 +301,20 @@ export type ComposeCanvasItem =
   | { template: 'canvasPlainBlockNote'; returnType: 'both'; inputs: { blocks: unknown[]; doc: string } }
   /** An SDK write's sealed content → the update that replaces the doc's body with its markdown. */
   | { template: 'canvasSealedMarkdown'; inputs: { content: CanvasBlobEnvelope; doc: string } }
+  /** New markdown (a sealed value of the workspace) over the live doc; blocks markdown can't hold are kept. */
+  | { template: 'canvasMarkdownEdit'; inputs: { markdown: string; doc: string } }
   /** M1: a plain pinned snapshot `doc` (or `blocks`) as fresh encrypted items, every older item deleted. */
   | { template: 'canvasPlainYsweetDoc'; inputs: { doc: string; blocks?: unknown[] } }
   /** The egress proxy's `rawSummary` blob (AAD `canvas-raw/v1|<canvasId>`) → the summary canvas. */
   | { template: 'canvasSealedCallSummary'; inputs: CanvasReplyCompose['inputs'] & { reply: CanvasBlobEnvelope; doc?: string } };
+
+/** A keyed canvas's content for a Claw reader the backend authorized: the markdown comes back sealed to that Claw key. */
+export type CanvasMarkdownForClawInput = {
+  workspaceId: string;
+  canvasId: string;
+  content: CanvasBlobEnvelope;
+  proxyClient: { role: 'claw'; version: number };
+};
 
 export type ComposeCanvasInput<T extends ComposeCanvasItem = ComposeCanvasItem> = { workspaceId: string; canvasId: string } & T;
 
@@ -761,4 +771,6 @@ export interface EncryptionProvider {
   grantCanvasKeyToIngress(input: GrantCanvasKeyToIngressInput): Promise<CanvasProxyGrant | null>;
   /** Enc's compose-batch in canvas mode: all canvas content in and out, never plaintext back. Never makes a key. */
   composeCanvas<T extends ComposeCanvasItem>(input: ComposeCanvasInput<T>): Promise<ComposeCanvasAnswer<T>>;
+  /** A keyed canvas's markdown as transit ciphertext for Claw (see CanvasMarkdownForClawInput). */
+  canvasMarkdownForClaw(input: CanvasMarkdownForClawInput): Promise<string>;
 }
