@@ -17,6 +17,7 @@ import {
   parseRequestPath,
   requestContractOf,
   routeAllowsCookie,
+  unreadableFileFieldsOf,
   type AnyRouteContract,
   type RequestContract,
   type RouteBody,
@@ -38,6 +39,7 @@ import {
 import { config } from '@/config/env';
 import { authMiddleware } from '@/middleware/auth';
 import { authenticateSdk } from '@/middleware/sdkAuth';
+import { clientEncryptedDownload, clientEncryptedUploads } from '@/middleware/clientFileEncryption';
 import { internalServiceAuth } from '@/middleware/internalServiceAuth';
 import { verifySamCallback } from '@/middleware/samCallbackAuth';
 import { requireYSweetServerToken } from '@/middleware/ysweetServerAuth';
@@ -1003,6 +1005,19 @@ function clawDoorStep(contract: AnyRouteContract, name: string | undefined) {
 }
 
 /**
+ * A route whose contract has `unreadableFile()` fields: its files are taken as transit containers
+ * from the dashboard (`session`), from bots through the ingress transit proxy (`app`, `slack-app`),
+ * and from an SDK client that marks them (`sdk`).
+ */
+function encryptedUploadSteps(contract: AnyRouteContract, auth: MountAuth): RequestHandler[] {
+  if (unreadableFileFieldsOf(contract).length === 0) return [];
+  if (auth === 'session') return [clientEncryptedUploads('browser')];
+  if (auth === 'app' || auth === 'slack-app') return [clientEncryptedUploads('bot')];
+  if (auth === 'sdk') return [clientEncryptedUploads('sdk')];
+  return [];
+}
+
+/**
  * encryptAnswer: the answer step converts any DEK ciphertext in the answer to the caller's key, as
  * for every route. `seal` first encrypts the listed plaintext fields under the workspace DEK, so the
  * conversion covers them too: for the ingress transit proxy (where it is not deployed, only for a
@@ -1263,7 +1278,8 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl, ruleNam
           : AUTH_STEPS[auth]),
     ...(impl.rateLimit ? [impl.rateLimit] : []),
     ...(impl.workspaceScoped ? [typedRouteWorkspaceScope(contract.key)] : []),
-    ...(impl.upload ? [impl.upload] : []),
+    ...(contract.file ? [clientEncryptedDownload()] : []),
+    ...(impl.upload ? [...encryptedUploadSteps(contract, auth), impl.upload] : []),
     ...(impl.sdk?.before ?? []),
     validate(contract, impl.invalidRequest),
     ...(impl.checks && Object.keys(impl.checks).length > 0 ? [runAccess(impl.checks, contract)] : []),

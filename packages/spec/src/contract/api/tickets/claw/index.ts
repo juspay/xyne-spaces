@@ -1,4 +1,5 @@
 import { route } from '../../../../core/api-route.js';
+import { unreadableFile } from '../../../../core/unreadable-file.js';
 import { unreadableString } from '../../../../core/unreadable-string.js';
 import { z } from 'zod';
 import { TicketPriority } from '../../../enums.js';
@@ -169,6 +170,8 @@ export const ticketCreateBody = z.object({
   textFields: unreadableString().optional(),
   createdBy: z.unknown().optional(),
   updatedBy: z.unknown().optional(),
+  files: unreadableFile(),
+  thumbnails: unreadableFile(),
 });
 
 /**

@@ -4,7 +4,7 @@ import { CollectionRepository } from '../database/repositories/collectionReposit
 import { ContractError, controller, file as fileAnswer, type Reply } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
 import { internal } from '@/api/settings.helpers';
-import { collectionUpload, versionUpload } from '@/middleware/upload';
+import { collectionUpload } from '@/middleware/upload'; // versionUpload: POST /collections/items/:itemId/versions is commented out
 import { logger } from '@/utils/logger';
 import { z } from 'zod';
 import { uploadFilesSchema, DuplicateStrategy } from '../validators/fileUploadValidator';
@@ -38,6 +38,7 @@ import {
     readDriveImportProgress,
 } from '@/services/driveImport/driveImportWorker';
 import { config } from '@/config/env';
+import { clientFileCaller } from '@/middleware/clientFileEncryption';
 import {
     resolveCollectionAccess,
     listAccessibleRootCollections,
@@ -154,6 +155,11 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
 
             if (!input.files || !Array.isArray(input.files) || input.files.length === 0) {
                 throw new ContractError(400, { error: 'No files provided' });
+            }
+
+            // A ZIP is unpacked by the backend, which cannot read a client-encrypted container.
+            if (clientFileCaller() && input.files.some((f: any) => this.isZipFile(f))) {
+                throw new ContractError(400, { error: 'ZIP uploads are not available while file encryption is on; upload the files directly' });
             }
 
             const validatedData = uploadFilesSchema.parse({
@@ -928,47 +934,50 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
 
     // ── Version history endpoints ──────────────────────────────────────────
 
-    /** POST /collections/items/:itemId/versions (multipart, one `file`; streamed to GCS by versionUpload). */
-    uploadNewVersion = controller(api.collections.items.versions.upload, { upload: versionUpload.single('file') }, async (input) => {
-        try {
-            const user = input.user;
-            if (!user) throw new ContractError(401, { error: 'Unauthorized' });
+    // /**
+     // * POST /collections/items/:itemId/versions (multipart, one `file`; streamed to GCS by versionUpload).
+     // * Commented out: no client calls it, so it is no plaintext upload path.
+     // */
+    // uploadNewVersion = controller(api.collections.items.versions.upload, { upload: versionUpload.single('file') }, async (input) => {
+        // try {
+            // const user = input.user;
+            // if (!user) throw new ContractError(401, { error: 'Unauthorized' });
 
-            const { itemId } = input.params;
-            if (!itemId) throw new ContractError(400, { error: 'itemId is required' });
+            // const { itemId } = input.params;
+            // if (!itemId) throw new ContractError(400, { error: 'itemId is required' });
 
-            const item = await this.collectionRepository.findItemById(itemId);
-            if (!item) throw new ContractError(404, { error: 'Item not found' });
-            if (!item.isLatest) throw new ContractError(400, { error: 'Item is a historical version' });
+            // const item = await this.collectionRepository.findItemById(itemId);
+            // if (!item) throw new ContractError(404, { error: 'Item not found' });
+            // if (!item.isLatest) throw new ContractError(400, { error: 'Item is a historical version' });
 
-            const { role } = await this.getCollectionOrRole(item.rootCollectionId, user.id, user.workspaceId);
-            if (!role || role === CollectionRole.VIEWER) {
-                throw new ContractError(403, { error: 'Forbidden: Only editors and owners can replace files' });
-            }
+            // const { role } = await this.getCollectionOrRole(item.rootCollectionId, user.id, user.workspaceId);
+            // if (!role || role === CollectionRole.VIEWER) {
+                // throw new ContractError(403, { error: 'Forbidden: Only editors and owners can replace files' });
+            // }
 
-            const file = input.files?.[0];
-            if (!file) throw new ContractError(400, { error: 'No file provided' });
+            // const file = input.files?.[0];
+            // if (!file) throw new ContractError(400, { error: 'No file provided' });
 
-            // File is already in GCS (streamed by versionUpload middleware)
-            const newItem = await this.collectionRepository.createItemVersion({
-                currentItemId: item.id,
-                storageKey: file.path,
-                mimeType: file.mimetype,
-                fileSize: BigInt(file.size),
-                uploadedById: user.id,
-                workspaceId: user.workspaceId,
-                ingestionStatus: IngestionStatus.PENDING,
-            });
+            // // File is already in GCS (streamed by versionUpload middleware)
+            // const newItem = await this.collectionRepository.createItemVersion({
+                // currentItemId: item.id,
+                // storageKey: file.path,
+                // mimeType: file.mimetype,
+                // fileSize: BigInt(file.size),
+                // uploadedById: user.id,
+                // workspaceId: user.workspaceId,
+                // ingestionStatus: IngestionStatus.PENDING,
+            // });
 
-            // Same fileId — feed overwrites the Vespa doc in-place with new version's content
-            await vespaQueue.addJob({ schema: 'file', docId: newItem.fileId, jobType: 'feed', userId: user.id, app: SubApp.COLLECTIONS });
+            // // Same fileId — feed overwrites the Vespa doc in-place with new version's content
+            // await vespaQueue.addJob({ schema: 'file', docId: newItem.fileId, jobType: 'feed', userId: user.id, app: SubApp.COLLECTIONS });
 
-            logger.info(`[VERSION] Uploaded version ${newItem.versionNumber} for item ${itemId} by ${user.email}`);
-            return { success: true as const, versionNumber: newItem.versionNumber };
-        } catch (error) {
-            throw internal(error, 'Error uploading new version:');
-        }
-    });
+            // logger.info(`[VERSION] Uploaded version ${newItem.versionNumber} for item ${itemId} by ${user.email}`);
+            // return { success: true as const, versionNumber: newItem.versionNumber };
+        // } catch (error) {
+            // throw internal(error, 'Error uploading new version:');
+        // }
+    // });
 
     getItemVersions = controller(api.collections.items.versions.list, async (input) => {
         try {

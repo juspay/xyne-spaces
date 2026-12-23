@@ -1,4 +1,5 @@
 import { route } from '../../../core/api-route.js';
+import { unreadableFile } from '../../../core/unreadable-file.js';
 import { z } from 'zod';
 
 // ─── Draft messages (/drafts/...): dashboard login. ─────────────────────────────────────
@@ -33,6 +34,8 @@ export const drafts = route('/drafts', {
       width: z.unknown().optional(),
       height: z.unknown().optional(),
       fileMetadata: z.unknown().optional(),
+      files: unreadableFile(),
+      thumbnails: unreadableFile(),
     }),
     response: z.object({
       success: z.boolean(),

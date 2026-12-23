@@ -7,17 +7,6 @@ export const FILE_CONTAINER_MAGIC = 'XEF1';
 export const FILE_ENCRYPTION_HEADER = 'x-file-encryption';
 export const FILE_ENCRYPTION_HEADER_VALUE = FILE_CONTAINER_MAGIC;
 
-/** Every route moves files as plaintext in this build. */
-export const PLAINTEXT_FILE_ROUTES: ReadonlyArray<{ method: string; path: string }> = [];
-
-export function isPlaintextFileRoute(_method: string, _pathname: string): boolean {
-  return true;
-}
-
-export function isClientEncryptedFileRoute(_method: string, _pathname: string): boolean {
-  return false;
-}
-
 export const FILE_ID_LENGTH = 16;
 export const FILE_CHUNK_IV_LENGTH = 12;
 export const FILE_CHUNK_TAG_LENGTH = 16;

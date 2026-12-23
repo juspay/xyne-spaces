@@ -1,6 +1,7 @@
 import type { EncryptedTableConfig } from '@xyne/shared';
 import type { DerivedFacts, FieldFacts, ExtractorParams } from '@xyne/spec';
-import type { ProcessingResult } from '@/services/fileProcessor/types';
+import type { Readable } from 'node:stream';
+import type { ProcessingResult } from '@xyne/file-extract';
 import type { CanvasBlob } from '@xyne/crypto/canvasBlob';
 
 export type EncryptedFieldConfig = EncryptedTableConfig;
@@ -281,6 +282,25 @@ export type SealEventInput = {
    * a user typed is never taken for a placeholder.
    */
   transcript?: { callId: string; sealed: string; nonce: string };
+  /**
+   * `request` only (needs `workspaceId`): stored files (a mail's attachments) the encryption
+   * service opens with the workspace's storage key and fills into `body` as base64 where
+   * `{{xyne:file:<storedFileNonce>:N}}` stands; the backend never reads them.
+   */
+  storedFiles?: StoredFileRef[];
+  storedFileNonce?: string;
+  /** `base64`: `body` is bytes (an upload session's chunk), which the gateway sends decoded. */
+  bodyEncoding?: 'base64';
+};
+
+/** A stored file's header and chunk records, as stored (see SafeStorageService.storedFileRef). */
+export type StoredFileRef = {
+  header: string;
+  firstIndex: number;
+  totalChunks: number;
+  chunks: string;
+  start?: number;
+  end?: number;
 };
 
 /**
@@ -476,6 +496,30 @@ export type FileChunksResult = {
   header: string;
   chunks: Buffer[];
 };
+
+/**
+ * A file through one of the transformer's file transforms (`POST /internal/encryption/file/transform`):
+ * the encryption service opens the container chunk by chunk, streams the plaintext to the
+ * transformer and answers by `output` (see fileTransform.ts). Streamed both ways.
+ */
+export type TransformFileInput = {
+  workspaceId: string;
+  transform: string;
+  /** Sealed values (workspace DEK) stay sealed: the encryption service opens them. */
+  inputs?: Record<string, unknown>;
+  /** Whose key opens the container: the workspace's storage key, or the caller's transit key. */
+  source: 'stored' | 'transit';
+  output: 'facts' | 'value' | 'values' | 'file' | 'stored';
+  /** Needed for a `transit` source or a `file` output. */
+  caller?: TransitCaller;
+  container: AsyncIterable<Buffer>;
+};
+
+export type TransformFileResult =
+  | { facts: Record<string, unknown> }
+  | { value: string }
+  | { values: string[]; facts?: Record<string, unknown> }
+  | { file: Readable };
 
 /** A stored file for `extractFile`: its bytes as stored, its name as the database holds it. */
 export type ExtractFileInput = {
@@ -708,6 +752,9 @@ export interface EncryptionProvider {
    * back encrypted, so the indexer never reads them.
    */
   extractFile(input: ExtractFileInput): Promise<ExtractFileResult>;
+
+  /** A file through a transformer file transform, opened only in the encryption service (TransformFileInput). */
+  transformFile(input: TransformFileInput): Promise<TransformFileResult>;
 
   /** A keyed canvas's search chunks, sealed to the Vespa gateway and under the canvas key (see CanvasIndexChunksInput). */
   canvasIndexChunks(input: CanvasIndexChunksInput): Promise<CanvasIndexChunksResult>;

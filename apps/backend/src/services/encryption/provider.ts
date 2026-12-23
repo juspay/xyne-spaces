@@ -19,6 +19,8 @@ import type {
   MatchKeywordsInput,
   MatchTextInput,
   ExtractFileInput,
+  TransformFileInput,
+  TransformFileResult,
   ExtractFileResult,
   CanvasIndexChunksInput,
   CanvasIndexChunksResult,
@@ -212,6 +214,10 @@ const provider: EncryptionProvider = {
 
   async extractFile(_input: ExtractFileInput): Promise<ExtractFileResult> {
     return unsupported('extractFile');
+  },
+
+  async transformFile(_input: TransformFileInput): Promise<TransformFileResult> {
+    return unsupported('transformFile');
   },
 
   async canvasIndexChunks(_input: CanvasIndexChunksInput): Promise<CanvasIndexChunksResult> {

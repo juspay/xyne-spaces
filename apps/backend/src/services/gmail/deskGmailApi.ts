@@ -56,6 +56,8 @@ export interface GmailCall {
   replyAsText?: boolean;
   /** The answer's base64url field comes back as a transit file container (`body.file`, `body.size`). */
   replyFile?: string;
+  /** The body carries a stored file: sent with the gateway's larger body limit (`/deliver-file`). */
+  fileRequest?: boolean;
   operation: string;
 }
 
@@ -94,6 +96,7 @@ async function send(mailbox: DeskGmailMailbox, call: GmailCall, accessToken: Unr
     body: call.body ?? {},
     ...(call.replyAsText && { replyAsText: true }),
     ...(call.replyFile && { replyFile: { field: call.replyFile } }),
+    ...(call.fileRequest && { fileRequest: true }),
     workspaceId: mailbox.workspaceId,
     timeoutMs: GMAIL_TIMEOUT_MS,
     operation: `gmail.${call.operation}`,

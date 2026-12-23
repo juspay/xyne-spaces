@@ -99,7 +99,7 @@ export {
   clawMySavedViews,
   clawMyScheduledMessages,
 } from '@/api/users/claw/claw.controller';
-export { transcribe } from '@/api/voice-input/voice-input.controller';
+// export { transcribe } from '@/api/voice-input/voice-input.controller';
 export { ttsSynthesize, ttsVoices } from '@/api/tts/tts.controller';
 export { listChannelAgents } from '@/api/xyne-ai/xyne-ai.controller';
 export { getFallbackConfig, setFallbackConfig, zeroPush, zeroPushFallback, zeroQuery, zeroQueryFallback } from '@/api/zero/zero.controller';
@@ -182,7 +182,7 @@ export {
   clawCanvasContent,
   clawCanvasMentions,
   clawCanvasWrite,
-  clawCanvasUpload,
+  // clawCanvasUpload,
   clawCreateCanvas,
   clawRemoveCanvasLabels,
 } from '@/api/canvas/claw/claw.controller';
@@ -260,7 +260,7 @@ export { samTranscript } from '@/api/sam/sam.controller';
 export { communityJoin, communityJoinRequests, communityReviewJoinRequest, listJoinRequests, requestJoinWorkspace, reviewJoinRequestRoute } from '@/api/join-requests/join-requests.controller';
 export { canvasContentKey, canvasOpen, ysweetValidateLegacy } from '@/api/ysweet/ysweet.controller';
 export { listFormFieldValues } from '@/api/form-field-values/form-field-values.controller';
-export { convertOfficeToPdf } from '@/api/office-conversion/office-conversion.controller';
+// export { convertOfficeToPdf } from '@/api/office-conversion/office-conversion.controller'; // Disabled: office conversion (LibreOffice) is in no image; encrypted preview returns with its own sandboxed converter.
 export { executeFlowAction } from '@/apps/controllers/flowController';
 export { conversationController } from '@/controllers/conversationController';
 export { multiPullRequestController } from '@/controllers/multiPullRequestController';

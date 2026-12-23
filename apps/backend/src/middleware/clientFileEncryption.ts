@@ -1,5 +1,5 @@
-import type { NextFunction, Request, Response } from 'express';
-import { FILE_ENCRYPTION_HEADER, FILE_ENCRYPTION_HEADER_VALUE, isClientEncryptedFileRoute } from '@xyne/shared';
+import type { NextFunction, Request, RequestHandler, Response } from 'express';
+import { FILE_ENCRYPTION_HEADER, FILE_ENCRYPTION_HEADER_VALUE } from '@xyne/shared';
 import { config } from '@/config/env';
 import { currentRequest } from '@/database/tenant/context';
 import type { TransitCaller } from '@/services/encryption';
@@ -7,6 +7,8 @@ import { transitCaller } from './decryptionMiddleware';
 import { API_PREFIX, productRouteOf } from '@/framework/contractGate';
 
 const CLIENT_FILE_ENCRYPTION = Symbol('clientFileEncryption');
+/** The transit proxy's (or Claw's data plane's) identity header (`TRANSIT_PROXY_HEADER` in apps/middelware/authenticator.ts). */
+const TRANSIT_PROXY_HEADER = 'x-xyne-transit-proxy';
 /** Bot file routes, whose files only the ingress transit proxy encrypts and decrypts. */
 const BOT_FILE_ROUTE = /^\/api\/apps\/(?:files|ticket)\//;
 /** 400 code for an encrypted upload while file encryption is off (the transit proxy retries plain). */
@@ -31,49 +33,86 @@ const UNENCRYPTED_FILE_WRITES: ReadonlyArray<{ method: string; path: RegExp }> =
 ];
 
 /**
- * Mounted once, before the routes. On every route but @xyne/shared's PLAINTEXT_FILE_ROUTES
- * (the list the dashboard encrypts and decrypts by), a request that carries
- * `x-file-encryption: XEF1` has its uploads as the client's transit containers (re-encrypted
- * under the workspace storage key by the encryption service) and gets encrypted downloads back
- * as transit containers for the client to decrypt. The dashboard sends the header only with
- * multipart uploads that hold files and with file downloads; requests without it (mobile,
- * Electron, JSON calls) and the plaintext routes keep sending and receiving plaintext.
+ * Mounted once, before the routes. Uploads are marked by their route's contract
+ * (clientEncryptedUploads); here only a container the ingress transit proxy sends while files are
+ * not stored encrypted is refused, with the code it answers by resending the files plain.
+ *
+ * Downloads are marked by their route's contract (clientEncryptedDownload).
  */
 export function clientFileEncryption(req: Request, res: Response, next: NextFunction): void {
-  const { method, path } = routeOf(req);
-  if (!isClientEncryptedFileRoute(method, path)) {
-    next();
-    return;
-  }
-  // A download URL answers with plaintext or a transit container depending on the header.
-  if (req.method === 'GET') res.vary(FILE_ENCRYPTION_HEADER);
-  if (req.headers[FILE_ENCRYPTION_HEADER] !== FILE_ENCRYPTION_HEADER_VALUE) {
-    next();
-    return;
-  }
-  if (!config.enc.enableDbEncryption) {
-    // Nothing is stored encrypted: a download is served as is. An upload's container could
-    // not be stored readable, so it is refused with a code the transit proxy answers by
-    // resending the files plain (the dashboard does not encrypt while this is off).
-    if (req.method === 'GET') {
-      next();
-      return;
-    }
+  const proxyContainers = req.headers[FILE_ENCRYPTION_HEADER] === FILE_ENCRYPTION_HEADER_VALUE && req.headers[TRANSIT_PROXY_HEADER];
+  if (req.method !== 'GET' && proxyContainers && !config.enc.enableDbEncryption) {
     res.status(400).json({ error: 'Bad request', message: 'File encryption is not enabled', code: FILE_ENCRYPTION_DISABLED_CODE });
     return;
   }
-  (req as unknown as Record<symbol, boolean>)[CLIENT_FILE_ENCRYPTION] = true;
   next();
 }
 
 /**
- * Whether `req` came through clientFileEncryption with the header set. Bot files are encrypted only
- * by the transit proxy or Claw's data plane on its lane, which authenticateApp (after this
- * middleware) names in req.proxyClient; without it the header did not come from either.
+ * The download step of a route whose contract has `file: true`: a request that carries
+ * `x-file-encryption: XEF1` (the caller can decrypt) gets the file back as a transit container;
+ * requests without it get plaintext. The clients send the header per the route's manifest rule
+ * (a route with no rule, or whose rule lists `file` as plaintext, is asked for plaintext).
+ */
+export function clientEncryptedDownload(): RequestHandler {
+  return function clientEncryptedDownloadMiddleware(req, res, next) {
+    // A download URL answers with plaintext or a transit container depending on the header.
+    res.vary(FILE_ENCRYPTION_HEADER);
+    if (req.headers[FILE_ENCRYPTION_HEADER] !== FILE_ENCRYPTION_HEADER_VALUE) {
+      next();
+      return;
+    }
+    // Nothing is stored encrypted: a download is served as is.
+    if (!config.enc.enableDbEncryption) {
+      next();
+      return;
+    }
+    (req as unknown as Record<symbol, boolean>)[CLIENT_FILE_ENCRYPTION] = true;
+    next();
+  };
+}
+
+/**
+ * The upload step of a route whose contract has `unreadableFile()` fields: its files are taken as
+ * the caller's transit containers, re-encrypted under the workspace storage key as they are
+ * stored; plain bytes are refused (fileContainerStream.ts). The dashboard sends containers while
+ * DB encryption is on (`browser`); a bot's files are encrypted by the ingress transit proxy (`bot`);
+ * an SDK client, and Claw's data plane on its lane, say so per request with `x-file-encryption: XEF1`
+ * and may send plaintext without it. Other callers (a bot without the proxy) send plaintext, stored
+ * encrypted by the backend as before.
+ */
+export function clientEncryptedUploads(caller: 'browser' | 'bot' | 'sdk'): RequestHandler {
+  return function clientEncryptedUploadsMiddleware(req, res, next) {
+    const marked = req.headers[FILE_ENCRYPTION_HEADER] === FILE_ENCRYPTION_HEADER_VALUE;
+    const sdkContainers = caller === 'sdk' && marked;
+    // A container could not be stored readable: refused, never stored as if it were the file.
+    if (sdkContainers && !config.enc.enableDbEncryption) {
+      res.status(400).json({ error: 'Bad request', message: 'File encryption is not enabled', code: FILE_ENCRYPTION_DISABLED_CODE });
+      return;
+    }
+    const containers =
+      sdkContainers ||
+      (config.enc.enableDbEncryption &&
+        (caller === 'browser' || (caller === 'bot' && (req.proxyClient?.role === 'ingress' || (!!req.proxyClient && marked)))));
+    if (containers) (req as unknown as Record<symbol, boolean>)[CLIENT_FILE_ENCRYPTION] = true;
+    next();
+  };
+}
+
+/**
+ * Whether `req`'s files travel as transit containers: a marked download, or an upload
+ * clientEncryptedUploads marked. Bot files are encrypted only by the transit proxy or Claw's data
+ * plane on its lane, which authenticateApp names in req.proxyClient; without it the header did not
+ * come from either.
  */
 export function isClientFileEncryption(req: Request): boolean {
   if ((req as unknown as Record<symbol, boolean>)[CLIENT_FILE_ENCRYPTION] !== true) return false;
   return !(BOT_FILE_ROUTE.test(routeOf(req).path) && !req.proxyClient);
+}
+
+/** Whether the route at `method` `path` stores its uploads unencrypted (UNENCRYPTED_FILE_WRITES). */
+export function storesFilesUnencrypted(method: string, path: string): boolean {
+  return UNENCRYPTED_FILE_WRITES.some(r => r.method === method && r.path.test(path));
 }
 
 /** Whether the current request's uploads are stored unencrypted (UNENCRYPTED_FILE_WRITES). */
@@ -81,7 +120,7 @@ export function isUnencryptedFileWrite(): boolean {
   const req = currentRequest();
   if (!req) return false;
   const { method, path } = routeOf(req);
-  return UNENCRYPTED_FILE_WRITES.some(r => r.method === method && r.path.test(path));
+  return storesFilesUnencrypted(method, path);
 }
 
 /**

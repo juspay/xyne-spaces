@@ -1,14 +1,15 @@
 # transformer
 
 Runs `@xyne/transform` on plaintext the encryption service (enc-rust) just decrypted: facts
-(`POST /extract-batch`) and composed values (`POST /compose-batch`). It also extracts a decrypted
+(`POST /extract-batch`), composed values (`POST /compose-batch`) and file transforms (`POST
+/transform-file`: `x-transform` names the transform; the body is its inputs frame (4-byte big-endian length + JSON) followed by the file's plaintext, streamed). It also extracts a decrypted
 file's text chunks for indexing (`POST /extract-file`: the bytes as the body, `x-file-name` (base64),
 `x-mime-type`, `x-extract-profile: text` for plain-text chunking) with `@xyne/file-extract`: PDF text,
 Word, PowerPoint, spreadsheets and plain text only, no OCR (Docling, Gemini) or legacy Office
 conversion. No database, no outbound calls, never logs request text. Only enc-rust calls it. The backend never serves these routes;
 with client encryption off it runs `@xyne/transform` in-process instead.
 
-Env: `TRANSFORMER_S2S_KEY` (required, `x-s2s-key`), `TRANSFORMER_PORT` (default 3014).
+Env: `TRANSFORMER_S2S_KEY` (required, `x-s2s-key`), `TRANSFORMER_PORT` (default 3014), `FILE_JSON_LIMIT_MB` (default 64, at least 10: the `/compose-batch` body limit, so a mail can carry a 25 MB attachment as base64, and the `/transform-file` inputs limit; every other JSON route stays at 10 MB).
 In the cluster the key is never plain env: like the backend, set `SECRETS_KMS_KEY_NAME` and mount
 `TRANSFORMER_S2S_KEY` as Cloud KMS ciphertext (base64) at `/etc/secrets/kms/TRANSFORMER_S2S_KEY`;
 it is decrypted once at startup (`src/kmsSecrets.ts`), and startup fails if it is missing or does not decrypt.

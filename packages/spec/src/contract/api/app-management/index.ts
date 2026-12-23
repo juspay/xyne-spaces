@@ -1,4 +1,5 @@
 import { route } from '../../../core/api-route.js';
+import { unreadableFile } from '../../../core/unreadable-file.js';
 import { z } from 'zod';
 import { CommandAccessibility, CommandType } from '../../enums.js';
 import { channel } from './channel/index.js';
@@ -109,7 +110,7 @@ export const appManagement = route('/app-management', {
     path: '/upload-picture/:appId',
     params: appId,
     /** No text fields: the multipart form carries only the `picture` file. */
-    body: z.object({}),
+    body: z.object({ picture: unreadableFile() }),
     response: z.object({ picture: z.string() }),
   },
   /**

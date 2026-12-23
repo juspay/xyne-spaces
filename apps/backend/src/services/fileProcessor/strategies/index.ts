@@ -1,7 +1,0 @@
-export { BaseStrategy } from "./BaseStrategy"
-export { TextStrategy } from "./TextStrategy"
-export { PdfJsStrategy } from "./PdfJsStrategy"
-export { DocxStrategy } from "./DocxStrategy"
-export { SpreadsheetStrategy } from "./SpreadsheetStrategy"
-export { DoclingStrategy } from "./DoclingStrategy"
-export { ImageDescriptionStrategy } from "./ImageStrategy"

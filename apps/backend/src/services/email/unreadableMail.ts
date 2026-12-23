@@ -12,6 +12,9 @@ import { buildMailMime, toBase64Url } from '@xyne/transform';
 import { mailTextTemplate, mailMimeTemplate, type ComposeInputs } from '@xyne/spec';
 import { UnreadableString } from '@xyne/spec';
 import { config } from '@/config/env';
+import { getStorageService } from '@/services/storage';
+import { SafeStorageService } from '@/services/storage/safeStorageService';
+import type { StoredFileRef } from '@/services/encryption/types';
 import { db } from '@/database/client';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { sendExternal } from '@/services/encryption/egress';
@@ -28,8 +31,14 @@ export type MailPart =
 /** Text that goes into a mail: plain, one sealed value, or parts joined where the mail is built. */
 export type MailText = string | UnreadableString | readonly MailPart[];
 
-/** An attachment's bytes, or a text (UTF-8) that may hold sealed parts. */
-export type MailAttachmentContent = Buffer | string | { text: MailText };
+/**
+ * A stored (encrypted) file a mail carries by reference: its storage path and plaintext size. The
+ * backend never reads it: the encryption service opens it for the egress gateway (see storedFileRef).
+ */
+export type StoredMailFile = { path: string; size: number };
+
+/** An attachment's bytes, a text (UTF-8) that may hold sealed parts, or a stored file. */
+export type MailAttachmentContent = Buffer | string | { text: MailText } | { storedFile: StoredMailFile };
 
 export interface MailAttachment {
   name: MailText;
@@ -52,10 +61,12 @@ export interface MailMessage {
 }
 
 /**
- * The most attachment data one sealed message carries through the encryption service, whose
- * compose request holds the bytes (bytes by reference is a later gateway change).
+ * The most attachment data one sealed Gmail message carries: 25 MB, the email upload route's
+ * per-file limit. The encryption service (FILE_JSON_LIMIT_MB) and the egress gateway
+ * (/deliver-file, EGRESS_MAX_FILE_REQUEST_MB) take this size on their file paths.
+ * Outlook sends each attachment on its own (upload sessions), uncapped here.
  */
-export const SEALED_MAIL_ATTACHMENT_LIMIT_BYTES = 7 * 1024 * 1024;
+export const SEALED_MAIL_ATTACHMENT_LIMIT_BYTES = 25 * 1024 * 1024;
 
 export class UnreadableMailTooLargeError extends Error {
   constructor(bytes: number) {
@@ -112,19 +123,38 @@ export function mailTextLabel(text: MailText, fallback = 'attachment'): string {
 }
 
 function isTextContent(content: MailAttachmentContent): content is { text: MailText } {
-  return typeof content === 'object' && !Buffer.isBuffer(content);
+  return typeof content === 'object' && !Buffer.isBuffer(content) && 'text' in content;
 }
 
-/** The bytes of a content without sealed parts. */
+/** The stored file a content refers to, if it is one. */
+export function storedMailFile(content: MailAttachmentContent): StoredMailFile | null {
+  return typeof content === 'object' && !Buffer.isBuffer(content) && 'storedFile' in content ? content.storedFile : null;
+}
+
+/**
+ * `file` as the encryption service opens it (StoredFileRef): the whole file, or plaintext bytes
+ * `range.start`..`range.end`. Read from storage as stored; never opened here.
+ */
+export async function storedMailFileRef(file: StoredMailFile, range?: { start: number; end: number }): Promise<StoredFileRef> {
+  const storage = getStorageService();
+  const found = storage instanceof SafeStorageService ? await storage.storedFileRef(file.path, range) : null;
+  if (!found) throw new Error('A stored mail attachment is not an encrypted file');
+  return found.ref;
+}
+
+/** The bytes of a content without sealed parts (null for a stored file or a text with sealed parts). */
 export function plainContentBytes(content: MailAttachmentContent): Buffer | null {
   if (Buffer.isBuffer(content)) return content;
   if (typeof content === 'string') return Buffer.from(content, 'utf8');
+  if (!isTextContent(content)) return null;
   const text = plainMailText(content.text);
   return text === null ? null : Buffer.from(text, 'utf8');
 }
 
 /** Bytes of an attachment for size checks; of a text with sealed parts, its plain parts (a title is small). */
 export function attachmentByteLength(content: MailAttachmentContent): number {
+  const stored = storedMailFile(content);
+  if (stored) return stored.size;
   const bytes = plainContentBytes(content);
   if (bytes) return bytes.length;
   if (!isTextContent(content)) return 0;
@@ -137,7 +167,10 @@ function hasUnreadablePart(message: MailMessage): boolean {
     isUnreadableMailText(message.html) ||
     isUnreadableMailText(message.text) ||
     (message.attachments ?? []).some(
-      (a) => isUnreadableMailText(a.name) || (isTextContent(a.content) && isUnreadableMailText(a.content.text)),
+      (a) =>
+        isUnreadableMailText(a.name) ||
+        storedMailFile(a.content) !== null ||
+        (isTextContent(a.content) && isUnreadableMailText(a.content.text)),
     )
   );
 }
@@ -174,7 +207,8 @@ export async function buildGmailRaw(message: MailMessage, workspaceId?: string):
 
   if (!workspaceId) throw new Error('A mail with protected text needs its workspace');
   const binaryBytes = attachments.reduce((sum, a) => sum + (isTextContent(a.content) ? 0 : attachmentByteLength(a.content)), 0);
-  if (config.enc.enableDbEncryption && binaryBytes > SEALED_MAIL_ATTACHMENT_LIMIT_BYTES) {
+  const carriesStoredFile = attachments.some((a) => storedMailFile(a.content) !== null);
+  if ((config.enc.enableDbEncryption || carriesStoredFile) && binaryBytes > SEALED_MAIL_ATTACHMENT_LIMIT_BYTES) {
     throw new UnreadableMailTooLargeError(binaryBytes);
   }
 
@@ -188,19 +222,33 @@ export async function buildGmailRaw(message: MailMessage, workspaceId?: string):
     subject: mailTextParts(message.subject),
     html: mailTextParts(message.html),
     ...(message.text !== undefined && { text: mailTextParts(message.text) }),
-    attachments: attachments.map((a) => ({
-      name: mailTextParts(a.name),
-      contentType: a.contentType,
-      ...(a.cid && { cid: a.cid }),
-      content: isTextContent(a.content)
-        ? { text: mailTextParts(a.content.text) }
-        : { base64: (plainContentBytes(a.content) ?? Buffer.alloc(0)).toString('base64') },
-    })),
+    attachments: await Promise.all(
+      attachments.map(async (a) => {
+        const stored = storedMailFile(a.content);
+        return {
+          name: mailTextParts(a.name),
+          contentType: a.contentType,
+          ...(a.cid && { cid: a.cid }),
+          // A stored file goes by reference: the encryption service opens it into `{ base64 }`
+          // before the template runs (compose-batch), so its bytes never pass through here.
+          content: stored
+            ? { storedFile: await storedMailFileRef(stored) }
+            : isTextContent(a.content)
+              ? { text: mailTextParts(a.content.text) }
+              : { base64: (plainContentBytes(a.content) ?? Buffer.alloc(0)).toString('base64') },
+        };
+      }),
+    ),
     ...random,
   };
   const result = await composeSafe({ template: mailMimeTemplate, inputs }, { workspaceId });
   if (result.unchanged) throw new Error('mailMime compose returned no message');
   return result.value;
+}
+
+/** Whether any attachment is a stored file (its send goes through the gateway's file path). */
+export function hasStoredMailFile(attachments?: { content: MailAttachmentContent }[]): boolean {
+  return !!attachments?.some((a) => storedMailFile(a.content) !== null);
 }
 
 const GMAIL_SEND_PATH = '/gmail/v1/users/me/messages/send';
@@ -216,6 +264,8 @@ export async function sendUnreadableGmailRaw(params: {
   threadId?: string;
   /** Required for a sealed message (its values are opened under this workspace's keys). */
   workspaceId?: string;
+  /** The mail carried a stored file: send through the gateway's `/deliver-file`. */
+  fileRequest?: boolean;
 }): Promise<{ id: string; threadId: string }> {
   if (typeof params.raw !== 'string' && !params.workspaceId) {
     throw new Error('A mail with protected text needs its workspace');
@@ -228,6 +278,7 @@ export async function sendUnreadableGmailRaw(params: {
     body: { raw: params.raw, ...(params.threadId && { threadId: params.threadId }) },
     workspaceId: params.workspaceId,
     operation: 'gmail.messages.send',
+    ...(params.fileRequest && { fileRequest: true }),
   });
   if (response.status < 200 || response.status >= 300) {
     // The status only: Google's error message is encrypted with the rest of the answer.
@@ -301,9 +352,11 @@ export async function graphJsonRequest(params: {
    * back encrypted, so `json()` gives only these, as facts (ids, links), and `text()` only the status.
    */
   answer?: 'outlookDraft' | 'outlookUploadSession';
+  /** Stored files whose base64 the gateway's seal fills into `body` (see storedFileToken): always through the gateway. */
+  storedFiles?: { nonce: string; refs: StoredFileRef[] };
 }): Promise<GraphAnswer> {
   const authorization = `Bearer ${params.accessToken}`;
-  if (!holdsBox(params.body)) {
+  if (!holdsBox(params.body) && !params.storedFiles) {
     const res = await fetch(params.url, {
       method: params.method,
       headers: { Authorization: authorization, 'Content-Type': 'application/json' },
@@ -317,6 +370,7 @@ export async function graphJsonRequest(params: {
     body: params.body,
     workspaceId: params.workspaceId,
     operation: params.operation,
+    ...(params.storedFiles && { storedFiles: params.storedFiles }),
   });
   const parsed = parseJsonBody(response.body);
   const ok = response.status >= 200 && response.status < 300;

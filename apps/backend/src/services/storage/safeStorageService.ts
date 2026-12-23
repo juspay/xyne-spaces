@@ -22,6 +22,7 @@ import { clientFileCaller, isUnencryptedFileWrite } from '@/middleware/clientFil
 import { getEncryptionProvider, type TransitCaller } from '@/services/encryption';
 import { sealedFileChunks } from '@/services/encryption/unreadableBuilder';
 import type { UnreadableString } from '@xyne/spec';
+import type { StoredFileRef } from '@/services/encryption/types';
 import {
   collect,
   MAX_HEADER_LENGTH,
@@ -155,6 +156,16 @@ export class SafeStorageService implements StorageService {
     const stored = await this.storedAs(path);
     if (stored.kind === 'container') return this.inner.getFileBuffer(path);
     return this.inner.getFileBuffer(path, undefined, csekKey(stored));
+  }
+
+  /**
+   * Stores a container the encryption service already sealed under this workspace's storage key,
+   * as is (not read, not sealed again). The result's size is the plaintext size, from the header.
+   */
+  async storeContainer(container: Readable, options: UploadOptions): Promise<UploadResult> {
+    const result = await this.inner.uploadStream(container, { ...options, encryption: CONTAINER_ENCRYPTION });
+    const layout = await this.encryptedLayout(result.path);
+    return layout ? { ...result, size: layout.plaintextSize } : result;
   }
 
   async getFileBuffer(path: string, maxRetries?: number): Promise<Buffer> {
@@ -303,6 +314,43 @@ export class SafeStorageService implements StorageService {
       firstIndex: first,
       totalChunks: layout.totalChunks,
     });
+  }
+
+  /**
+   * The encrypted object at `path` as a StoredFileRef, for plaintext bytes `range.start`..`range.end`
+   * (default: the whole file); only the chunks holding them are read, and nothing is opened here.
+   * Null for an object that is not a container.
+   */
+  async storedFileRef(path: string, range?: { start: number; end: number }): Promise<{ ref: StoredFileRef; plaintextSize: number } | null> {
+    const layout = await this.encryptedLayout(path);
+    if (!layout) return null;
+    const chunkSize = layout.header.chunkSize;
+    const first = range ? Math.floor(range.start / chunkSize) : 0;
+    const last = range ? Math.max(first, Math.ceil(range.end / chunkSize) - 1) : layout.totalChunks - 1;
+    const headerLength = layout.header.bytes.length;
+    const record = chunkSize + FILE_CHUNK_OVERHEAD;
+    const start = headerLength + first * record;
+    const end = Math.min(headerLength + (last + 1) * record, layout.storedSize) - 1;
+    const chunks = await collect((await this.inner.createReadStream(path, { start, end })) as AsyncIterable<Buffer>);
+    return {
+      plaintextSize: layout.plaintextSize,
+      ref: {
+        header: Buffer.from(layout.header.bytes).toString('base64'),
+        firstIndex: first,
+        totalChunks: layout.totalChunks,
+        chunks: chunks.toString('base64'),
+        ...(range && { start: range.start, end: range.end }),
+      },
+    };
+  }
+
+  /**
+   * The encrypted object at `path` exactly as stored (its XEF1 container), for the encryption
+   * service's file transform (fileTransform.ts) to open; null for an object that is not a container.
+   */
+  async storedContainer(path: string): Promise<Readable | null> {
+    if ((await this.storedAs(path)).kind !== 'container') return null;
+    return (await this.inner.createReadStream(path)) as Readable;
   }
 
   /** How the object at `path` is stored; a missing object reads as plaintext (the read then reports it). */

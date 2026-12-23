@@ -19,6 +19,7 @@ import {
 } from '../services/heicAttachmentService';
 import type { UploadedFile } from '../components/ui/files/Files.types';
 import { logger, Event } from '../utils/logger';
+import { showUploadProgressToast } from '../utils/uploadProgressToast';
 
 /** Extract file extension (e.g. ".pdf") from a filename. Returns empty string if none. */
 const getFileExtension = (name: string): string => {
@@ -272,6 +273,7 @@ export function useDraftAttachments() {
       });
 
       // Upload all files to API in a single batch request
+      const progressToast = showUploadProgressToast(filesArray);
       try {
         const uploadStartTime = Date.now();
         const totalSizeBytes = filesArray.reduce((sum, f) => sum + f.size, 0);
@@ -326,7 +328,11 @@ export function useDraftAttachments() {
           }
         });
 
-        await apiInstance.post('/drafts/attachments/upload', formData);
+        await apiInstance.post(
+          '/drafts/attachments/upload',
+          formData,
+          progressToast ? { onUploadProgress: progressToast.onUploadProgress } : undefined,
+        );
 
         logger.info(Event.ATTACHMENT_UPLOAD_SUCCESS, {
           fileCount: filesArray.length,
@@ -355,6 +361,8 @@ export function useDraftAttachments() {
         });
         removeDroppedFiles(attachmentIds);
         throw error;
+      } finally {
+        progressToast?.dismiss();
       }
     },
     [zero],
