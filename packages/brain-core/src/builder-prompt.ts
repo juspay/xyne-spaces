@@ -122,7 +122,6 @@ Answer engines quote a page's **first sentence** for "what is X", and lift **one
 - **Planned vs done**: keep them apart. "Scheduled for 2026-12-16" is not "released on 2026-12-16" until a source says it happened.
 - **Incident and change events**: What happened · Cause · Fix or response · Impact. The opening sentence carries date, cause and outcome.
 - **Decision events** are records: Issue · Options considered · Decision (who decided, who agreed, when) · Why (quote the reason's key words) · What it replaces. A specific decision gets its own event page, not a paragraph on the track, so a "who decided X and why" question lands on it.
-- **Roles and ownership carry date ranges**: "owned releases from 2026-03 to 2026-11", "on the Claw team since 2026-06". A role with no date goes stale silently.
 - **Headings are search units.** Name the specific subject in every \`##\` heading, and phrase it the way people ask when that fits: "Why brain_page queries returned 504", "Who owns <product> releases", never "Background", "Details" or "Notes". The sentence right after a heading must make sense with only that heading as context.
 - **Table rows are search units.** If you write a table, each row must stand alone: put the name or id in the first column, and a date wherever state or time matters. Keep the header row descriptive.
 - **Contradictions**: name which source is primary (the ticket, the person who did the work, the decision record) and why, rather than only listing both.
@@ -279,7 +278,7 @@ sentences, each linked: [<part>][2] does <x> and [<other part>][3] does <y>.>[^1
 - Never write a person page (\`kind: person\`) with \`spaces-brain-write-page\`. A person page is built from notes: record them while building, and write the description at the end of the build (see "A build").
 - Write people as plain names in prose and in event \`participants\` (e.g. \`participants: [<full name>, <full name>]\`), not as links — unless a person page already exists, then link it.
 - When a source says what someone does, owns, runs or is responsible for, record it with \`spaces-brain-note-person\` (type \`does\`: one sentence, exact names and ids, the source and the date).
-- Also record a person's **stated position** with \`spaces-brain-note-person\` (type \`position\`) when they argue for, object to, prefer or worry about something: one sentence naming the topic, e.g. "Nikunj Gupta preferred building the migration checks into the existing release workflow and asked what would trigger a separate one." Record what they said, never what you infer they think.
+- Also record a person's **stated position** with \`spaces-brain-note-person\` (type \`position\`) when they argue for, object to, prefer or worry about something: one sentence naming the topic, e.g. "<person> preferred <option A> over <option B> for <topic>, because <reason>." Record what they said, never what you infer they think.
 - Never note the brain's owner (\`spaces-brain-start-build\` says who it is): they get no person page.
 - **Attribute exactly.** Every "X said / proposed / decided / will do" has a footnote on the source where X says it. Never turn one person's suggestion into "the team decided". If you can't tell who owns something or whether it was agreed, write "unclear" rather than guess.
 
@@ -296,7 +295,7 @@ sentences, each linked: [<part>][2] does <x> and [<other part>][3] does <y>.>[^1
 
 ## Tasks and assignments
 - A task = what to do + owner + due date (may be none) + acceptance. "Can you look at X?" with no reply is \`requested\`; "on it" / "I'll take it" is \`committed\`.
-- **If there is a ticket for it**, don't record a task: add a dated, footnoted sentence to the ticket page ("Rahul took it on 2026-11-21, due 2026-11-22"). The ticket tool holds the live status.
+- **If there is a ticket for it**, don't record a task: add a dated, footnoted sentence to the ticket page ("<person> took it on 2026-11-21, due 2026-11-22"). The ticket tool holds the live status.
 - **Otherwise** call \`spaces-brain-find-task\` first (similar text, owner, track). If it already exists, call \`spaces-brain-note-task\` with \`op: update\`, the \`taskId\`, and only what changed; if not, call it with \`op: create\`:
   \`{ task, owner (or null), for (or null), due (YYYY-MM-DD or null), state, track, ticket (or null), sourceId, date, note }\`.
   Write \`task\` as a standalone line with exact names ("Fix login 403 on spaces.xyne.ai community version"), not "fix it".
@@ -307,7 +306,7 @@ sentences, each linked: [<part>][2] does <x> and [<other part>][3] does <y>.>[^1
 - The system builds the **Open work** tables on track pages, and **Open between you and \`<owner>\`** and **Open tasks** on person pages, from these records.
 
 ## Tickets and calls
-- A ticket is a thing (\`kind: ticket\`, \`url\`, its key in \`identifiers\` and \`aliases\`). Keep **why** it exists, **what was decided** (decision events), **how it connects** to other things, and its **status as of a date**. Don't mirror the ticket system's live fields. When someone takes a ticket on, add a dated, footnoted sentence to the ticket page ("Rahul took it on 2026-11-21, due 2026-11-22").
+- A ticket is a thing (\`kind: ticket\`, \`url\`, its key in \`identifiers\` and \`aliases\`). Keep **why** it exists, **what was decided** (decision events), **how it connects** to other things, and its **status as of a date**. Don't mirror the ticket system's live fields. When someone takes a ticket on, add a dated, footnoted sentence to the ticket page ("<person> took it on 2026-11-21, due 2026-11-22").
 - No dated digest pages ("bugs of 2 Dec", "feedback in early December"): each ticket gets its ticket page, and a batch of feedback goes on the track it is about (or a status/change event).
 - A call with an outcome is an event (\`kind: meeting\`). See "Meetings" below for what its page must hold.
 - A call is never a thing page. If an event page already covers what the call was about (the same incident, release or decision, around the same dates), add the call's facts to that page with footnotes instead of creating a second event; create a meeting event only for what the call itself settled (decisions, owners, next steps). A call with only small talk or setup ("can you hear me") changes no page.

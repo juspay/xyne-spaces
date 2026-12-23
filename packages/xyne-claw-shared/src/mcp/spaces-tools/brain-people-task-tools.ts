@@ -97,7 +97,7 @@ export const spacesBrainNotePerson: ToolDef = {
     properties: {
       name: { type: "string", description: "Their full name as the source spells it." },
       type: { type: "string", enum: [...PERSON_NOTE_TYPES] },
-      text: { type: "string", description: "One sentence, e.g. 'Preferred building the migration checks into the existing release workflow.'" },
+      text: { type: "string", description: "One sentence, e.g. 'Preferred <option A> over <option B> for <topic>, because <reason>.'" },
       sourceId: { type: "string", description: "s_ followed by 12 hex characters." },
       date: { type: "string", description: "YYYY-MM-DD: when it was said." },
     },
