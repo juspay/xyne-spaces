@@ -4,7 +4,6 @@ import type { AuthProvider } from '@xyne/shared';
 import { asSystem, asService, inWorkspace, type TableName } from '@/bypassAcl/base';
 import { forEachWorkspace, findWorkspacesWhere, resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { DatabaseClient, db } from '@/database/client';
-import { SYSTEM_USER_ID } from '@/database/tenant/context';
 import { logger } from '@/utils/logger';
 import { sameEmail } from '@/utils/sameEmail';
 import { repositories } from '@/database/repositories';
@@ -226,10 +225,11 @@ export async function findLiveWorkspaceLogin(
   workspaceId: string,
   liveSession: { status: AuthSessionStatus; refreshTokenExpiry: { gt: Date } },
 ): Promise<{ id: string } | null> {
-  return inWorkspace(
+  return asService(
     ['AuthSessionWorkspaceAccess', 'AuthSession'],
     'transit key owner in workspace: whether this workspace login is live',
-    { userId: SYSTEM_USER_ID, workspaceId, auditUserId: null },
+    'encryption-service',
+    workspaceId,
     async () =>
       await db.authSessionWorkspaceAccess.findFirst({
         where: { id: workspaceAccessId, workspaceId, status: AuthSessionStatus.ACTIVE, authSession: liveSession },
