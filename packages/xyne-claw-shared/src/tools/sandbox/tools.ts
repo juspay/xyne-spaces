@@ -20,7 +20,7 @@ import { isNoCodeTemplate, NO_CODE_TEMPLATES } from "../../git-scope/template-ru
 import {
   ensureSharedRepoReady,
   forgetSharedSandboxSession,
-  gitReadArgProblem,
+  gitReadArgProblem, gitReadRefProblem,
   pickSharedSandbox,
   sharedSandboxes,
   sharedSandboxResultMessage,
@@ -2951,6 +2951,8 @@ export const gitRead: ToolDefinition = {
       if (problem) return `Error: ${problem}, so it is not allowed in git-read.`;
       if (a === "--") afterSeparator = true;
     }
+    const refProblem = gitReadRefProblem(args);
+    if (refProblem) return `Error: ${refProblem}, so it is not allowed in git-read.`;
 
     const explicit = params["sessionId"] as string | undefined;
     const storeKey = storeKeyFromContext(context);

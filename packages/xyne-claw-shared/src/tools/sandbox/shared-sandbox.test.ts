@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ensureSharedRepoReady,
   forgetSharedSandboxSession,
-  gitReadArgProblem,
+  gitReadArgProblem, gitReadRefProblem,
   noSharedSandboxError,
   pickSharedSandbox,
   SHARED_REPO_LOOK_MS,
@@ -513,5 +513,38 @@ describe("git-read: what an argument may not be", () => {
     ["shortlog", "-sn"],
   ])("git %s %s still passes", (sub, arg) => {
     expect(gitReadArgProblem(sub, arg, false)).toBeNull();
+  });
+});
+
+describe("git-read changes no branch or tag", () => {
+  it.each([
+    [["fetch", "origin", "+next:refs/remotes/origin/main"]],
+    [["fetch", "origin", "next:main"]],
+    [["fetch", "origin", "--", "+next"]],
+    [["fetch", "--refmap=x:y", "origin"]],
+    [["fetch", "--stdin", "origin"]],
+    [["branch", "new"]],
+    [["branch", "-v", "new", "main"]],
+    [["branch", "--format", "--list", "new"]],
+    [["branch", "--list", "--no-list", "new"]],
+    [["branch", "--", "new"]],
+    [["tag", "v9"]],
+  ])("%j is refused", (args) => {
+    expect(gitReadRefProblem(args)).toBeTypeOf("string");
+  });
+
+  it.each([
+    [["fetch", "--depth", "1", "origin", "feature/x"]],
+    [["fetch", "origin", "--prune"]],
+    [["branch"]],
+    [["branch", "-avv"]],
+    [["branch", "-r", "--list", "origin/feat*"]],
+    [["branch", "-a", "--contains", "HEAD"]],
+    [["branch", "--show-current"]],
+    [["tag", "-l", "v1*"]],
+    [["tag", "--points-at", "HEAD"]],
+    [["log", "a:b"]],
+  ])("%j still passes", (args) => {
+    expect(gitReadRefProblem(args)).toBeNull();
   });
 });
