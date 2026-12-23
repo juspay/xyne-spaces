@@ -13,9 +13,6 @@ const ROUTING = "which org a workspace belongs to: read to build the principal";
 const CATALOG = "platform-wide, the same for every org";
 const CONNECTORS = "shared built-ins and each org's custom connectors: scoped by lib/connector-visibility.ts";
 const WORKSPACE = "keyed by Spaces workspace, not org";
-const NO_ORG = "no org column: a rule needs one first";
-const NOT_YET = "scoped by its route guards and queries; a rule comes later";
-const via = (parent: string) => `belongs to its ${parent}, which decides access`;
 
 export const UNRULED = {
   // Identity
@@ -31,57 +28,13 @@ export const UNRULED = {
   Gateway: CATALOG,
   McpServer: CONNECTORS,
   LlmModelPrice: CATALOG,
-  // Workspace-keyed
-  ArtifactAppRecord: "keyed by Spaces workspace and, for private rows, the viewer (owner)",
+  // Workspace-keyed (entity extraction, not mounted)
   EntityTypeDefinition: WORKSPACE,
   EntityExtractionRun: WORKSPACE,
-  // Rows of a parent model
-  ChannelAuthState: via("connected surface"),
-  SurfaceAgent: via("agent"),
-  SurfaceAgentInstall: via("surface agent"),
-  WorkflowGlobalRequest: NO_ORG,
-  AgentSpacesInstall: via("agent"),
-  SkillFile: via("skill"),
-  AgentSkill: via("agent"),
-  AgentCollection: via("agent"),
-  AgentTool: via("agent"),
-  ScheduledJobRun: via("scheduled job"),
-  SubagentSkill: via("subagent definition"),
-  ExperimentFinding: via("experiment"),
-  ExperimentReview: via("experiment"),
-  EvalGeneratedTurn: via("eval run"),
-  EvalVerdict: via("eval turn"),
-  SearchEvalQuery: via("search eval sheet"),
-  SearchEvalResult: via("search eval run"),
-  // Rules to come
-  Agent: NOT_YET,
-  AgentAuditLog: NOT_YET,
-  AgentChainWorkflow: NO_ORG,
-  AgentDelegationGrant: NOT_YET,
-  AgentMcpConnection: NOT_YET,
-  AgentPromptVersion: NOT_YET,
-  AgentProviderCredentials: NOT_YET,
-  AgentShare: NOT_YET,
-  ArtifactApp: WORKSPACE,
-  ArtifactAppRestore: WORKSPACE,
-  ArtifactAppVersion: WORKSPACE,
-  ChannelAgentChainBinding: NO_ORG,
+  // Routing, sign-in and shared rows
   ConnectedSurface: ROUTING,
-  EvalConversation: NO_ORG,
-  EvalFolder: NO_ORG,
-  EvalJudge: NO_ORG,
-  InboxContact: NOT_YET,
   LocalHarnessDevice: "a person's computer: its token is how it signs in, so it is read before there is a principal",
-  LocalHarnessSession: NOT_YET,
-  NudgeLog: NOT_YET,
-  OpenLoop: NOT_YET,
   ServiceRegistry: "keyed by gateway tenant, shared by every org",
-  SubagentMcpConnection: NOT_YET,
-  SubagentShare: NOT_YET,
   SurfaceTenantLink: ROUTING,
-  TrackedThread: NOT_YET,
-  UserMcpConnection: NOT_YET,
-  UserProviderCredentials: NOT_YET,
-  UserSubagentConfig: NOT_YET,
   XyneColleagueConfig: CATALOG,
 } satisfies { [M in Prisma.ModelName]?: string };

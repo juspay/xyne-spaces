@@ -110,7 +110,7 @@ import { requireResultToken, resultRun } from "../middleware/require-auth.js";
 import { guard } from "../acl/guard.js";
 import { currentPrincipal, enterAs, principalOf, runAs } from "../acl/principal.js";
 import { sharedRuns, threadRuns } from "../acl/policies/agent-run.js";
-import { userPrincipal } from "../acl/identity.js";
+import { agentOfAppIn, userPrincipal } from "../acl/identity.js";
 import { queuedPrincipal } from "../lib/queued-principal.js";
 import { appEventSender, automationPrincipal, resolveResultContext, RUN_EVENT_TYPES, senderWritesConversation } from "./webhook-acl.js";
 import * as session from "../acl/policies/session.js";
@@ -997,7 +997,7 @@ async function postWriteApprovalAction(args: {
   }
 }
 
-// ── POST /webhook and /webhook/:agentSlug — receive events from Xyne Spaces ──
+// ── POST /webhook/app/:appId — receive events from Xyne Spaces (verified by verifyAppEvent) ──
 
 async function handleWebhook(req: Request, res: Response, clawUserToken?: string): Promise<void> {
   const traceId = createTraceId();
@@ -1010,11 +1010,8 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     return;
   }
 
-  let agent: ResolvedAgent | null = null;
-
-  const { agentSlug: agentSlugFromUrl, spacesAppId: spacesAppIdFromUrl } = req.params as { agentSlug?: string; spacesAppId?: string };
   const mentionedUserIds = payload.mentionedUserIds ?? [];
-  // USER_MENTIONED is rejected below on every route but digital-twin, so this
+  // USER_MENTIONED is ignored below for every agent but digital-twin, so this
   // only holds there. Per-user opt-in + workspaceId resolution happen AFTER the
   // ack in the twin dispatch loop, once per mentioned user, so multi-user
   // mentions each fire their own twin run. Digital Twin is still OFF by default
@@ -1022,82 +1019,18 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
   // before dispatching anything.
   const runAsTwin = eventType === "USER_MENTIONED" && mentionedUserIds.length > 0;
 
-  const principalAgentRow = res.locals?.["clawAgentRow"] as Awaited<ReturnType<typeof agentRepository.findBySpacesAppId>> | undefined;
-  // Verified event from POST /app/:appId: its workspace scopes the
-  // agent's app token for this run.
-  const spacesEventWorkspaceId = (res.locals?.["spacesEvent"] as SpacesEvent | undefined)?.workspaceId;
-  if (principalAgentRow) {
-    // Event for a Claw agent app (POST /app/:appId, verified there).
-    if (eventType === "USER_MENTIONED" && principalAgentRow.slug !== "digital-twin") {
-      res.json({ success: true });
-      return;
-    }
-    agent = await toResolvedAgent(principalAgentRow, spacesEventWorkspaceId);
-  } else if (spacesAppIdFromUrl) {
-    const agentRow = await agentRepository.findBySpacesAppId(spacesAppIdFromUrl);
-    if (!agentRow) {
-      log.warn(`Webhook app route miss for spacesAppId=${spacesAppIdFromUrl}`);
-      res.status(404).json({ success: false, error: "Agent not found" });
-      return;
-    }
-    if (eventType === "USER_MENTIONED" && agentRow.slug !== "digital-twin") {
-      log.info(`Ignoring USER_MENTIONED on app/${spacesAppIdFromUrl} (${agentRow.slug}) — Twin handles this exclusively via digital-twin`);
-      res.json({ success: true });
-      return;
-    }
-    agent = await toResolvedAgent(agentRow, payload.workspaceId);
-  } else if (agentSlugFromUrl) {
-    const legacyMatches = await prisma.agent.findMany({
-      where: { slug: agentSlugFromUrl },
-      take: 2,
-    });
-    if (legacyMatches.length > 1) {
-      log.error(`[webhook] legacy slug route ambiguous after org-scoped slug flip agentSlug=${agentSlugFromUrl}; returning 404`);
-      res.status(404).json({ success: false, error: "Agent not found" });
-      return;
-    }
-    const agentRow = legacyMatches[0] ?? null;
-    // JIT-mirrors the mentioning user (ensureUserExists inside) — the return
-    // value is unused but the side effect must run before the mention gate's
-    // early return below.
-    await orgIdForSpacesUser(
-      payload.userId,
-      "webhook",
-      agentRow?.orgId ?? undefined,
-      agentRow && payload.workspaceId ? { clawAgentId: agentRow.id, workspaceId: payload.workspaceId } : undefined,
-    );
-
-    // USER_MENTIONED is **digital-twin-only**. Spaces fans the mention to
-    // every agent installed in the channel; we accept it on exactly ONE
-    // webhook (digital-twin) and reject on all others. This means:
-    //   - The mentioned user MUST have the Digital Twin Spaces App
-    //     installed in their workspace for the Twin flow to work.
-    //   - Assistant, doctor-agent etc. are explicitly NOT
-    //     entry points for the Twin — they're conversation agents only.
-    //   - The DM with approve/decline buttons always arrives from the
-    //     Digital Twin bot (because we authenticate using digital-twin's
-    //     bot — the agent loaded for this webhook).
-    //
-    // Rationale (2026-05-23): user observed that mentions were arriving
-    // via Assistant's bot, posting approve-DMs from Assistant rather than
-    // from Digital Twin. The earlier "any agent can be entry" design had
-    // the right intent but the credential-swap fallback masked the wrong
-    // bot identity. Clean fix: route is the source of truth. Whichever
-    // webhook URL Spaces delivers to determines the bot — and we only
-    // allow `/webhook/digital-twin` for this event.
-    if (eventType === "USER_MENTIONED" && agentSlugFromUrl !== "digital-twin") {
-      log.info(`Ignoring USER_MENTIONED on /${agentSlugFromUrl} — Twin handles this exclusively via /webhook/digital-twin`);
-      res.json({ success: true });
-      return;
-    }
-
-    if (agentRow) agent = await toResolvedAgent(agentRow, payload.workspaceId);
+  // verifyAppEvent found the app's agent. The event's workspace scopes the agent's app token for this run.
+  const agentRow = res.locals["clawAgentRow"] as NonNullable<Awaited<ReturnType<typeof agentRepository.findBySpacesAppId>>>;
+  const spacesEventWorkspaceId = (res.locals["spacesEvent"] as SpacesEvent).workspaceId;
+  // USER_MENTIONED is digital-twin-only: Spaces fans a mention out to every agent in the channel, and
+  // only the twin's own app answers it, so its approve/decline DM always comes from the twin's bot.
+  if (eventType === "USER_MENTIONED" && agentRow.slug !== "digital-twin") {
+    res.json({ success: true });
+    return;
   }
-
+  const agent = await toResolvedAgent(agentRow, spacesEventWorkspaceId);
   if (!agent) {
-    log.error(
-      `[webhook] agent unresolved route=${spacesAppIdFromUrl ? `app/${spacesAppIdFromUrl}` : agentSlugFromUrl ? `/${agentSlugFromUrl}` : "(bare)"} eventType=${eventType} workspace=${spacesEventWorkspaceId ?? payload.workspaceId ?? "?"} (unknown agent, or not added to this Spaces workspace) — refusing to dispatch as the default agent`,
-    );
+    log.error(`[webhook] agent=${agentRow.slug} can't act in workspace=${spacesEventWorkspaceId}; refusing to dispatch`);
     res.status(404).json({ success: false, error: "Agent not resolved" });
     return;
   }
@@ -1105,16 +1038,15 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
   // Verify the sender has an account in claw-auth — JIT-mirror from Spaces
   // first so a user who's never opened the dashboard still goes through.
   // An app event's sender was already looked up (verifyAppEvent): with no principal they have none.
-  const unknownSender = !!principalAgentRow && !principalOf(req);
+  const unknownSender = !principalOf(req);
   let senderClawUserId = unknownSender ? undefined : await resolveClawUserIdForSpacesIdentity(payload.userId).catch(() => undefined);
   let senderUser = senderClawUserId ? await userRepository.findById(senderClawUserId) : null;
   if (!senderUser && !unknownSender) {
-    const eventWorkspaceId = spacesEventWorkspaceId ?? payload.workspaceId;
     await ensureUserExists(
       payload.userId,
       "webhook",
       agent.orgId ?? undefined,
-      eventWorkspaceId ? { clawAgentId: agent.id, workspaceId: eventWorkspaceId } : undefined,
+      { clawAgentId: agent.id, workspaceId: spacesEventWorkspaceId },
     ).catch(() => {});
     senderClawUserId = await resolveClawUserIdForSpacesIdentity(payload.userId).catch(() => undefined);
     senderUser = senderClawUserId ? await userRepository.findById(senderClawUserId) : null;
@@ -1252,10 +1184,9 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
       ).catch(() => undefined) ?? allMentionedIds[0]!)
     : clawSenderId;
 
-  // Twin dispatch uses the agent selected by the /webhook/digital-twin route.
   const runAgentSlug = agent.slug;
   if (runAsTwin) {
-    log.info(`USER_MENTIONED Twin dispatch — running ${agent.slug} (webhook /${agentSlugFromUrl})`);
+    log.info(`USER_MENTIONED Twin dispatch — running ${agent.slug}`);
   }
 
   // Mid-run message-queue slot ownership token for this dispatch. Declared at
@@ -1355,7 +1286,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     // null → no Spaces auth.
     const userSpacesAuth = await resolveUserSpacesAuth(payload.userId, "webhook", {
       clawAgentId: agent.id,
-      workspaceId: spacesEventWorkspaceId ?? payload.workspaceId ?? null,
+      workspaceId: spacesEventWorkspaceId,
     });
     const userSpacesToken = userSpacesAuth?.agentToken;
     const userSpacesWorkspaceId = userSpacesAuth?.workspaceId;
@@ -1929,7 +1860,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
         const twinAuth = await resolveAgentSpacesAuth({
           clawAgentId: agent.id,
           userId: uid,
-          workspaceId: spacesEventWorkspaceId ?? payload.workspaceId ?? null,
+          workspaceId: spacesEventWorkspaceId,
           caller: "webhook",
         });
         if (!twinAuth?.workspaceId) {
@@ -6247,7 +6178,7 @@ router.post("/automation", requireSpacesService, guard({ who: ["service:xyne-spa
   const candidates = await prisma.agent.findMany({ where: { slug: agentSlug }, take: 50 });
   const inWorkspace = [];
   for (const candidate of candidates) {
-    if (await findAgentInstall(candidate.id, workspaceId).catch(() => null)) inWorkspace.push(candidate);
+    if (await findAgentInstall(candidate.id, workspaceId)) inWorkspace.push(candidate);
   }
   const agent = inWorkspace[0];
   if (!agent) {
@@ -6890,8 +6821,9 @@ async function verifyAppEvent(req: Request, res: Response, next: () => void): Pr
     return;
   }
 
-  const agentRow = await prisma.agent.findUnique({ where: { spacesAppId: appId } });
-  if (!agentRow || !(await findAgentInstall(agentRow.id, ev.workspaceId).catch(() => null))) {
+  // Spaces' signed token names the app; the event's sender acts from enterAs below on.
+  const agentRow = await agentOfAppIn(appId, ev.workspaceId);
+  if (!agentRow) {
     clog.warn(`[webhook/app] no claw agent active for app=${appId} workspace=${ev.workspaceId}`);
     res.status(404).json({ success: false, error: "Agent not found" });
     return;

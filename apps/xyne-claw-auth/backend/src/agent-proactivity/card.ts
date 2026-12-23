@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { currentPrincipal, runAs } from "../acl/principal.js";
-import { userPrincipal } from "../acl/identity.js";
+import { agentPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
 import { agentView } from "../acl/policies/agent-run.js";
 import { CONFIG } from "../config.js";
 import { runtimeAuthHeaders } from "../lib/internal-call.js";
@@ -208,17 +208,20 @@ async function saveCard(agentId: string, card: GeneratedCard): Promise<void> {
 /**
  * Every agent with a Spaces bot whose card is missing or stale. One at a time: it's an LLM call
  * each. Each runs as the agent's owner in its org, the editor who may read the questions the
- * agent was tagged with (askedOf); an agent with no owner keeps its card unless it has none.
+ * agent was tagged with (askedOf). An agent with no owner refreshes its own, which may not read them,
+ * so it keeps its card unless it has none.
  */
 export async function refreshStaleRoutingCards(): Promise<{ checked: number; failed: number }> {
-  const agents = await prisma.agent.findMany({
+  const agents = await runAs(servicePrincipal("scheduler"), () => prisma.agent.findMany({
     where: { enabled: true, spacesAppUserId: { not: null } },
     select: { id: true, slug: true, orgId: true, ownerUserId: true },
-  });
+  }));
   let failed = 0;
   for (const agent of agents) {
-    const refresh = async () =>
-      agent.ownerUserId ? runAs(await userPrincipal(agent.ownerUserId, agent.orgId), () => refreshRoutingCard(agent.id)) : refreshRoutingCard(agent.id);
+    const refresh = async () => {
+      const editor = agent.ownerUserId ? await userPrincipal(agent.ownerUserId, agent.orgId) : agentPrincipal(agent.orgId, agent.slug);
+      return runAs(editor, () => refreshRoutingCard(agent.id));
+    };
     await refresh().catch((err: unknown) => {
       failed += 1;
       log.warn(`[card] refresh failed agent=${agent.slug}: ${err instanceof Error ? err.message : err}`);

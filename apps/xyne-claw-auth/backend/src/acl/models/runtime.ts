@@ -10,4 +10,6 @@ export const RUNTIME_MODELS = {
   SandboxRepoConfig: { org: "orgId", services: { "xyne-spaces": "read" } },
   // Runs sent to a person's own computer. The expiry sweep finds every org's abandoned ones.
   LocalHarnessRun: { owner: "userId", org: "orgId", services: { scheduler: "read" } },
+  // The CLI session on a person's computer behind a conversation.
+  LocalHarnessSession: { owner: "userId", org: "user.orgId" },
 } satisfies ModelRules;

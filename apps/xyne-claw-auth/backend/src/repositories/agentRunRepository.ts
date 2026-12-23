@@ -1547,7 +1547,7 @@ export const agentRunRepository = {
       FROM agent_runs
       WHERE "orgId" = ${orgId}
         AND ${rawScope("AgentRun")}
-        AND "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global' AND "orgId" = ${orgId})
+        AND "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global' AND "orgId" = ${orgId} AND ${rawScope("Agent")})
       ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
     `;
     const r = rows[0]!;
@@ -1896,7 +1896,7 @@ export const agentRunRepository = {
       FROM agent_runs
       WHERE "orgId" = ${orgId}
         AND ${rawScope("AgentRun")}
-        AND "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global' AND "orgId" = ${orgId})
+        AND "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global' AND "orgId" = ${orgId} AND ${rawScope("Agent")})
       ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       GROUP BY "userId"
       ORDER BY run_count DESC
@@ -1935,7 +1935,7 @@ export const agentRunRepository = {
       WHERE "userId" = ANY(${topUserIds}::text[])
         AND "orgId" = ${orgId}
         AND ${rawScope("AgentRun")}
-        AND "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global' AND "orgId" = ${orgId})
+        AND "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global' AND "orgId" = ${orgId} AND ${rawScope("Agent")})
       ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       GROUP BY "userId", "agentSlug"
       ORDER BY run_count DESC
@@ -2210,7 +2210,7 @@ export const agentRunRepository = {
           AND ${rawScope("AgentRun")}
         ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       ) AS ar
-      JOIN agents a ON a.slug = ar."agentSlug" AND a."orgId" = ${orgId},
+      JOIN agents a ON a.slug = ar."agentSlug" AND a."orgId" = ${orgId} AND ${rawScope("Agent", "a")},
         jsonb_array_elements_text(
           COALESCE(a.config->'tools'->'subagents', '[]'::jsonb)
         ) AS subagent_name
@@ -2251,10 +2251,10 @@ export const agentRunRepository = {
           AND ${rawScope("AgentRun")}
         ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       ) AS ar
-      JOIN agents a ON a.slug = ar."agentSlug" AND a."orgId" = ${orgId}
+      JOIN agents a ON a.slug = ar."agentSlug" AND a."orgId" = ${orgId} AND ${rawScope("Agent", "a")}
       JOIN agent_skills aks ON aks."agentId" = a.id
       JOIN skills s ON s.id = aks."skillId"
-      WHERE ${rawScope("Skill", "s")}
+      WHERE ${rawScope("Skill", "s")} AND ${rawScope("AgentSkill", "aks")}
       GROUP BY s.id, s.slug, s.name, s.source
       ORDER BY agent_count DESC, s.name ASC
     `;

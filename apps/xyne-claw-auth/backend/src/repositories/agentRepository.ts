@@ -484,47 +484,6 @@ export const agentRepository = {
       orderBy: { createdAt: "desc" },
     }),
 
-  /**
-   * Per-user personal agent counts for admin dashboard.
-   * Returns each user who owns at least one personal agent.
-   */
-  userPersonalAgentBreakdown: async () => {
-    const rows = await prisma.agent.findMany({
-      where: { scope: "personal", ownerUserId: { not: null } },
-      select: {
-        ownerUserId: true,
-        owner: { select: { id: true, name: true, email: true } },
-        enabled: true,
-        spacesAppId: true,
-        slug: true,
-        name: true,
-      },
-      orderBy: { createdAt: "desc" },
-    });
-    // Group by owner
-    const map = new Map<string, {
-      userId: string; userName: string | null; userEmail: string | null;
-      total: number; enabled: number; registered: number;
-      agents: { slug: string; name: string; enabled: boolean; registered: boolean }[];
-    }>();
-    for (const r of rows) {
-      if (!r.ownerUserId) continue;
-      const entry = map.get(r.ownerUserId) ?? {
-        userId: r.ownerUserId,
-        userName: r.owner?.name ?? null,
-        userEmail: r.owner?.email ?? null,
-        total: 0, enabled: 0, registered: 0,
-        agents: [],
-      };
-      entry.total++;
-      if (r.enabled) entry.enabled++;
-      if (r.spacesAppId) entry.registered++;
-      entry.agents.push({ slug: r.slug, name: r.name, enabled: r.enabled, registered: Boolean(r.spacesAppId) });
-      map.set(r.ownerUserId, entry);
-    }
-    return [...map.values()].sort((a, b) => b.total - a.total);
-  },
-
   /** Fetch personal agents owned by a set of users (for admin unified user table). */
   listPersonalAgentsByOwners: (ownerUserIds: string[]) =>
     ownerUserIds.length === 0
@@ -576,7 +535,7 @@ export const agentRepository = {
       FROM agent_skills aks
       JOIN skills s ON s.id = aks."skillId"
       JOIN agents a ON a.id = aks."agentId"
-      WHERE a.scope = 'global' AND a."orgId" = ${orgId} AND ${rawScope("Skill", "s")}
+      WHERE a.scope = 'global' AND a."orgId" = ${orgId} AND ${rawScope("Agent", "a")} AND ${rawScope("Skill", "s")} AND ${rawScope("AgentSkill", "aks")}
       GROUP BY s.id, s.slug, s.name, s.source
       ORDER BY agent_count DESC, s.name ASC
     `;
@@ -605,7 +564,7 @@ export const agentRepository = {
         jsonb_array_elements_text(
           COALESCE(a.config->'tools'->'subagents', '[]'::jsonb)
         ) AS subagent_name
-      WHERE a.scope = 'global' AND a."orgId" = ${orgId}
+      WHERE a.scope = 'global' AND a."orgId" = ${orgId} AND ${rawScope("Agent", "a")}
         AND a.config->'tools'->'subagents' IS NOT NULL
         AND jsonb_array_length(a.config->'tools'->'subagents') > 0
       GROUP BY subagent_name

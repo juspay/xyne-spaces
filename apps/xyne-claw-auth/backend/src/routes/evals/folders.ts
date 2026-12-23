@@ -4,7 +4,7 @@
  */
 import { Router, type Request, type Response } from "express";
 import { evalRepository, type ImportConversationInput } from "../../repositories/index.js";
-import { getRequesterId } from "../../middleware/agent-acl.js";
+import { getRequesterId, requireOrg } from "../../middleware/agent-acl.js";
 
 import { createLogger } from "../../logger.js";
 const log = createLogger("folders");
@@ -65,6 +65,7 @@ router.post("/folders", async (req: Request, res: Response) => {
   }
   try {
     const folder = await evalRepository.createFolder({
+      orgId: requireOrg(req),
       name: name.trim(),
       createdBy: getRequesterId(req) ?? null,
     });

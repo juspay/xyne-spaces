@@ -304,8 +304,8 @@ describe("a run listing jobs (GET / and /runs)", () => {
   beforeEach(() => {
     state.tables["ScheduledJob"]!.push(agentJob("job-g1", ORG1, "helper"), agentJob("job-g2", ORG1, "global-bot"), agentJob("job-g3", ORG2, "helper"));
     state.tables["ScheduledJobRun"] = [
-      { id: "r-1", scheduledJobId: "job-g1", createdAt: new Date(), scheduledJob: {} },
-      { id: "r-3", scheduledJobId: "job-g3", createdAt: new Date(), scheduledJob: {} },
+      { id: "r-1", scheduledJobId: "job-g1", createdAt: new Date(), scheduledJob: { orgId: ORG1 } },
+      { id: "r-3", scheduledJobId: "job-g3", createdAt: new Date(), scheduledJob: { orgId: ORG2 } },
     ];
   });
 
