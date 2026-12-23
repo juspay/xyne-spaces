@@ -5739,8 +5739,13 @@ model PiiAccessRequest {
   piiType      String // PAN | AADHAAR | PHONE | EMAIL | UPI
   contextType  String // CONVERSATION | CHANNEL | BOARD | WORKSPACE
   contextId    String
+  channelId    String? // the row's channel, when it has one: to name the place and link to it
+  ticketId     String? // the ticket the row is or belongs to, if any
   reason       String
   status       String    @default("PENDING") // PENDING | APPROVED | DENIED | CANCELLED
+  // requester:contextType:contextId:piiType while PENDING, null once decided. Unique, so two
+  // requests sent at the same moment cannot both be pending.
+  pendingKey   String?   @unique
   decidedBy    String?
   decidedAt    DateTime?
   decisionNote String?

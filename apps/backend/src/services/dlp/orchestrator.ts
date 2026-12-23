@@ -406,6 +406,34 @@ export async function revealTokens(ref: EntityRef, tokens: string[]): Promise<Re
 }
 
 /**
+ * Whether a short text a person typed (the reason of an access request) holds personal data: a
+ * dry-run detection, nothing is stored and no token is made. Runs whatever the workspace's mode.
+ * Throws DlpServiceError when the DLP service cannot answer: the caller must not guess.
+ */
+export async function textHoldsPii(workspaceId: string, userId: string, text: string): Promise<boolean> {
+  const cfg = await dlpConfigOf(workspaceId);
+  const started = Date.now();
+  let status = 'ok';
+  try {
+    const response = await dlpClient.tokenize({
+      workspaceId,
+      origin: { entityType: 'message', entityId: 'access-request-reason', authorType: 'USER', authorRef: userId, context: { type: 'WORKSPACE', id: workspaceId } },
+      format: 'text',
+      mode: 'raw',
+      content: text,
+      dryRun: true,
+      options: { types: cfg.types, defaultCountry: cfg.defaultCountry, redactCards: true, allowEmailDomains: cfg.allowEmailDomains },
+    });
+    return sum(response.found) + sum(response.redacted ?? []) > 0;
+  } catch (error) {
+    status = error instanceof DlpServiceError ? error.code : 'error';
+    throw error;
+  } finally {
+    dlpMetrics.serviceRequest('/v1/tokenize', status, Date.now() - started);
+  }
+}
+
+/**
  * Whether DLP would hide each of `texts` if it were saved in a text field named `fieldName`: a
  * dry-run detection, nothing is stored and no token is made. False for every text when DLP is
  * not enforcing in the workspace. When the DLP service cannot answer, the text counts as hidden:

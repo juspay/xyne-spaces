@@ -25,7 +25,7 @@ const prisma = DatabaseClient.getInstance();
 // Notification payloads no longer embed the conversation (its initial_message_md and attachment
 // names are sealed, and notification rows must not hold sealed text); the client loads it on open.
 
-function buildTicketActionUrl(
+export function buildTicketActionUrl(
   ticket: {
     workspaceId: string;
     channelId: string | null;
