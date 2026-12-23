@@ -4001,9 +4001,9 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
       try {
         const agentRow = await agentRepository.findBySlug(ctx.agentSlug, ctx.agentOrgId);
 
-        // Check user-level chain config first, fall back to global agent config
+        // The run's person's chain config first (a twin's run is the mentioned person's), then the agent's.
         const userChainRow = ctx.agentOrgId
-          ? await userAgentConfigRepository.findByUserAndAgent(ctx.senderId, ctx.agentOrgId, ctx.agentSlug)
+          ? await userAgentConfigRepository.findByUserAndAgent(ctx.targetUserId ?? ctx.senderId, ctx.agentOrgId, ctx.agentSlug)
           : null;
         const chain = userChainRow?.chainConfig
           ? parseChainConfig({ chain: userChainRow.chainConfig } as Record<string, unknown>)

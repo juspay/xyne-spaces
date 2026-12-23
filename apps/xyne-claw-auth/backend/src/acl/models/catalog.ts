@@ -18,15 +18,20 @@ export const CATALOG_MODELS = {
   // every org's subagents on a timer and writes each org's alerts: it holds the scheduler.
   FastSubagentAlert: { org: "orgId", services: { scheduler: "write" } },
   // An org's requests to share or change agents and skills, connectors, command versions, and what its
-  // people keep on projects, artifacts and agents. The policies decide who in the org may see each.
+  // people keep on projects and artifacts. The policies decide who in the org may see each.
   AgentRequest: { org: "orgId" },
   CustomConnector: { org: "orgId" },
   LoopCommandVersion: { org: "orgId" },
   ChatProjectKnowledge: { org: "orgId" },
   ArtifactComment: { org: "orgId" },
-  UserAgentConfig: { org: "orgId" },
-  UserAgentInstruction: { org: "orgId" },
-  SurfaceAccessToken: { org: "orgId" },
+  // A person's own: their settings and instructions for an agent, their surface tokens, their inbox
+  // sources and preferences, and their briefs (the daily brief gauges count every org's).
+  UserAgentConfig: { owner: "userId", org: "orgId" },
+  UserAgentInstruction: { owner: "userId", org: "orgId" },
+  SurfaceAccessToken: { owner: "userId", org: "orgId" },
+  InboxSource: { owner: "userId", org: "orgId" },
+  ProactivePrefs: { owner: "userId", org: "orgId" },
+  GeneratedContent: { owner: "userId", org: "orgId", services: { scheduler: "read" } },
   // What a run used, written as the run's person when it ends (lib/tool-stats.ts). The drift sweeper
   // reads every org's subagent calls and reviews.
   AgentRunStats: { org: "orgId" },
@@ -41,17 +46,14 @@ export const CATALOG_MODELS = {
   // (routes/model-credentials-internal.ts, routes/mcp-credentials-internal.ts).
   SharedProviderCredential: { org: "orgId", services: { "xyne-claw-data-plane": "write" } },
   GlobalMcpCredentials: { org: "orgId", services: { "xyne-claw-data-plane": "write" } },
-  // What runs leave behind: goals, experiments, loop sequences, evals, briefs and LLM usage. The
-  // runtime reports usage for many runs in one batch; the daily brief gauges count every org's.
+  // What runs leave behind: goals, experiments, loop sequences, evals and LLM usage. The runtime
+  // reports usage for many runs in one batch.
   ActiveGoal: { org: "orgId" },
   ExperimentRun: { org: "orgId" },
   LoopSequenceRun: { org: "orgId" },
   EvalGeneration: { org: "orgId" },
-  GeneratedContent: { org: "orgId", services: { scheduler: "read" } },
   LlmCallUsage: { org: "orgId", services: { "xyne-claw": "write" } },
   // Cards agents posted. Spaces reports a pull request's new status, which updates its card.
   AgentWidgetBinding: { org: "orgId", services: { "xyne-spaces": "write" } },
-  InboxSource: { org: "orgId" },
-  ProactivePrefs: { org: "orgId" },
   GatewayServiceRequest: { org: "orgId" },
 } satisfies ModelRules;

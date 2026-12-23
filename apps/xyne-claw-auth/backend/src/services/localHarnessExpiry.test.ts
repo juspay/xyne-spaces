@@ -8,19 +8,14 @@ const db = memoryDb({ LocalHarnessRun: [run(1), run(2), run(3)] });
 vi.mock("../db.js", () => ({ prisma: db.client }));
 vi.mock("../config.js", () => ({ CONFIG: { localHarnessEnabled: true } }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
-vi.mock("../lib/users-jit.js", () => ({
-  userIdAliasesFor: async (id: string) => {
-    if (id === "u1") throw new Error("lookup failed");
-    return [id];
-  },
-}));
 const seen: unknown[] = [];
 vi.mock("../lib/local-harness.js", async () => {
   const { currentPrincipal } = await import("../acl/principal.js");
   return {
     failOverToServerRun: async (r: { id: string }) => {
       const p = currentPrincipal();
-      seen.push([r.id, p?.kind === "user" && p.orgId]);
+      seen.push([r.id, p?.kind === "user" && p.orgId, p?.kind === "user" && p.ids]);
+      if (r.id === "r1") throw new Error("no server");
       return true;
     },
     localHarnessProviderLabel: () => "",
@@ -30,10 +25,11 @@ vi.mock("../lib/local-harness.js", async () => {
 const { initLocalHarnessExpirySweep } = await import("./localHarnessExpiry.js");
 afterEach(() => vi.useRealTimers());
 
-it("fails over each run as its person, past one whose person can't be read", async () => {
+// The database has no identity table here, so every alias lookup fails: a run's person is its row's.
+it("fails over each run once as its person, aliases or not, past one that fails", async () => {
   vi.useFakeTimers();
   initLocalHarnessExpirySweep();
-  await vi.advanceTimersByTimeAsync(15_000);
-  expect(seen).toEqual([["r2", "org-2"], ["r3", "org-3"]]);
-  expect(db.tables["LocalHarnessRun"]!.map((r) => r["status"])).toEqual(["queued", "failing_over", "failing_over"]);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(seen).toEqual([["r1", "org-1", ["u1"]], ["r2", "org-2", ["u2"]], ["r3", "org-3", ["u3"]]]);
+  expect(db.tables["LocalHarnessRun"]!.map((r) => r["status"])).toEqual(["failing_over", "failing_over", "failing_over"]);
 });
