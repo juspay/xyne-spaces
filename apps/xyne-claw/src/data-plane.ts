@@ -35,7 +35,7 @@ import { createLogger } from "./logger.js";
 import { clawAuthHeaders } from "./run-credentials.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
 import { REF_MARKER_RE, TEXT_MARKER_RE, collectRefMarkers, collectTextMarkers, hasMarker, isTextId, refOf } from "./markers.js";
-import { artifactSignal, checkReplyFormat, isSealedJson, toolErrorClass, type ReplyFormatCheck, type ResultSectionLimits, type ToolFacts } from "xyne-claw-shared";
+import { artifactSignal, checkReplyFormat, isSealedJson, runPush, toolErrorClass, type ReplyFormatCheck, type ResultSectionLimits, type RunPush, type ToolFacts } from "xyne-claw-shared";
 import { heldFor, type HeldCitation, type HeldDebug } from "./citations.js";
 import { internalFetch, registerInternalOrigin } from "./safe-fetch.js";
 
@@ -195,6 +195,8 @@ export interface DataPlaneRun {
   holds: Set<Promise<unknown>>;
   /** Per tool name, the JSON pointers of the argument strings the data plane seals. */
   sealArgs: Map<string, string[]>;
+  /** Whether the run may push from a sandbox; asked at most once, when it first matters. */
+  push: RunPush;
 }
 
 const runsByHandle = new Map<string, DataPlaneRun>();
@@ -343,6 +345,12 @@ async function claimDataPlaneRun(sessionId: string, sessionToken: string, stop?:
     cards: new Map(),
     holds: new Set(),
     sealArgs: new Map(),
+    push: runPush({
+      authUrl: SERVER.authServiceUrl,
+      serviceAuth: (method, url) => clawAuthHeaders(method, url, sessionToken),
+      runSessionId: sessionId,
+      sessionToken,
+    }),
   };
   runsByHandle.set(run.handle, run);
   log.info(`[data-plane] claimed run session=${sessionId}`);

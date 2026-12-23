@@ -6,6 +6,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { verifyGitScope } from "../../git-scope/token.js";
 import type { ToolExecutionContext } from "../types.js";
+import { runPush } from "./git-scope-signer.js";
 import { setRepoConfigLoader } from "./repo-config-source.js";
 import { SHARED_SANDBOX_PROFILE_KEY } from "./shared-profile-keys.js";
 import { SBX_GIT } from "./repo-configs.js";
@@ -70,6 +71,11 @@ beforeEach(() => {
 /** A fresh chat in a claw-auth run; `meta` adds to it. `authUrl` overrides claw-auth's address; `noRunSession` drops the run's session. */
 function chat(meta: Record<string, string> = {}, authUrl?: string, noRunSession = false): ToolExecutionContext {
   conversation += 1;
+  const run = {
+    sessionId: `run-${conversation}`,
+    sessionToken: `session-token-${conversation}`,
+    serviceAuth: (method: string, url: string) => ({ "x-service-assertion": `proof ${method} ${new URL(url).pathname}` }),
+  };
   return {
     config: {
       KATA_ROUTER_URL: router.url,
@@ -81,9 +87,8 @@ function chat(meta: Record<string, string> = {}, authUrl?: string, noRunSession 
     ...(noRunSession
       ? {}
       : {
-          sessionId: `run-${conversation}`,
-          sessionToken: `session-token-${conversation}`,
-          serviceAuth: (method: string, url: string) => ({ "x-service-assertion": `proof ${method} ${new URL(url).pathname}` }),
+          ...run,
+          push: runPush({ authUrl: authUrl ?? signer.url, serviceAuth: run.serviceAuth, runSessionId: run.sessionId, sessionToken: run.sessionToken }),
         }),
   };
 }

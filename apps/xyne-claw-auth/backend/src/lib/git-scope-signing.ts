@@ -186,6 +186,8 @@ export function decideGitScope(input: {
   diskRecord: RepoConfigMap;
   /** resolveGitScopeBranchKey: a repo the profile names no branches for may be pushed under branchPrefix(it) only. */
   branchKey: string;
+  /** Whether this run may push (lib/data-plane.ts sessionMayPush); false: every repo is signed fetch only. */
+  mayPush: boolean;
 }): GitScopeDecision {
   const { request, configs, key, now } = input;
   // is the profile in this run's list (built-ins + its workspace's own, without switched-off ones)?
@@ -223,9 +225,9 @@ export function decideGitScope(input: {
       profile: request.profile,
       iat: now,
       exp: request.endTime,
-      // A shared read-only sandbox may only fetch; every other profile's repos are fetch-and-push, the push only to
-      // the branches the profile names (none named: this conversation's claw/<tag>/* only).
-      repos: isSharedSandboxProfileKey(request.profile) ? repos.map(({ repo }) => ({ repo, access: "r" as const })) : repos,
+      // A shared read-only sandbox, and a run that may not push, only fetch; else a profile's repos are fetch-and-push,
+      // the push only to the branches the profile names (none named: this conversation's claw/<tag>/* only).
+      repos: !input.mayPush || isSharedSandboxProfileKey(request.profile) ? repos.map(({ repo }) => ({ repo, access: "r" as const })) : repos,
     },
     key.privateKeyPem,
     key.kid,

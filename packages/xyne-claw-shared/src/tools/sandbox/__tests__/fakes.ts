@@ -238,6 +238,13 @@ export interface FakeSigner {
   /** claw-auth serves more than the signer on this address: any other request goes here. Return true when answered. */
   otherRoute: ((req: IncomingMessage, body: string, res: ServerResponse) => boolean) | null;
   reposFor: Record<string, GitScopeRepo[]>;
+  /**
+   * The run's push answer by session id, said with every list and on .../git-scope/may-push; a no signs
+   * every repository fetch only. null: this claw-auth says nothing about it and has no may-push route.
+   */
+  pushAnswer: ((sessionId: string) => { mayPush: boolean; reason?: string }) | null;
+  /** Session ids asked about on .../git-scope/may-push. */
+  pushAsked: string[];
   close(): Promise<void>;
 }
 
@@ -253,10 +260,19 @@ export async function startFakeSigner(): Promise<FakeSigner> {
     mode: "sign",
     otherRoute: null,
     reposFor: {},
+    pushAnswer: null,
+    pushAsked: [],
     close: async () => undefined,
   };
   const server = createServer(async (req, res) => {
     const raw = await readBody(req);
+    const asked = /^\/claw\/api\/v1\/sessions\/([^/]+)\/git-scope\/may-push$/.exec(req.url ?? "");
+    if (asked && signer.pushAnswer) {
+      const sessionId = decodeURIComponent(asked[1]!);
+      signer.pushAsked.push(sessionId);
+      res.writeHead(200, { "content-type": "application/json" });
+      return res.end(JSON.stringify(signer.pushAnswer(sessionId)));
+    }
     // The claw-auth route: POST /claw/api/v1/sessions/<runSessionId>/git-scope.
     const match = /^\/claw\/api\/v1\/sessions\/([^/]+)\/git-scope$/.exec(req.url ?? "");
     if (req.method !== "POST" || !match) {
@@ -272,6 +288,8 @@ export async function startFakeSigner(): Promise<FakeSigner> {
       res.writeHead(signer.mode, { "content-type": "application/json" });
       return res.end(JSON.stringify({ success: false, error: "refused by the fake signer" }));
     }
+    const push = signer.pushAnswer?.(decodeURIComponent(match[1]!));
+    const repos = signer.reposFor[body.profile] ?? [];
     const token = signGitScope(
       {
         v: 1,
@@ -281,13 +299,13 @@ export async function startFakeSigner(): Promise<FakeSigner> {
         profile: body.profile,
         iat: Math.floor(Date.now() / 1000),
         exp: body.endTime,
-        repos: signer.reposFor[body.profile] ?? [],
+        repos: push?.mayPush === false ? repos.map(({ repo }) => ({ repo, access: "r" as const })) : repos,
       },
       privatePem,
       signer.kid,
     );
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ token }));
+    res.end(JSON.stringify({ token, ...push }));
   });
   signer.url = await listen(server);
   signer.close = () => close(server);

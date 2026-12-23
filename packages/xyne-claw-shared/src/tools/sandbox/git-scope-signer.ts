@@ -10,6 +10,7 @@
  * checkGitScopeToken -> looks inside the token claw-auth sent back and makes sure
  *                       it is well-formed and made for this exact sandbox claim
  * requestGitScope -> calls claw-auth, checks the answer, returns the token
+ * runPush -> whether this run may push, asked once per run and kept
  * gitScopeForProfile -> wraps requestGitScope in the shape kata-sdk's createSession
  *                       expects (its `gitScope` option), for one profile
  *
@@ -26,7 +27,10 @@
 
 import type { GitScopeClaim } from "@xyne/kata-sdk";
 import { readUnverifiedGitScope } from "../../git-scope/token.js";
+import { createLogger } from "../../logger.js";
 import { configuredFetch } from "../../mcp/safe-fetch.js";
+
+const log = createLogger("git-scope-signer");
 
 /** The claw-auth route, for one run session. */
 
@@ -92,8 +96,85 @@ export interface GitScopeSignerTransport {
 export interface RequestGitScopeOptions {
   transport: GitScopeSignerTransport;
   request: GitScopeSignRequest;
+  /** Told whether the run may push, when claw-auth said so next to the token. */
+  onPushAnswer?: (answer: PushAnswer) => void;
   fetchImpl?: (url: string, init: RequestInit) => Promise<Response>;
   timeoutMs?: number;
+}
+
+/** Whether a run may push from a sandbox; `reason` is the data plane's code for why not. */
+export interface PushAnswer {
+  mayPush: boolean;
+  reason?: string;
+}
+
+function readPushAnswer(body: unknown): PushAnswer | undefined {
+  if (!isRecord(body) || typeof body["mayPush"] !== "boolean") return undefined;
+  return { mayPush: body["mayPush"], ...(typeof body["reason"] === "string" ? { reason: body["reason"] } : {}) };
+}
+
+/** One run's push answer. */
+export interface RunPush {
+  /** Asks claw-auth the first time; anything but a clear yes counts as no. */
+  get(): Promise<PushAnswer>;
+  /** The newer answer claw-auth gave with a signed list. */
+  note(answer: PushAnswer): void;
+}
+
+export function runPush(transport: GitScopeSignerTransport): RunPush {
+  let kept: Promise<PushAnswer> | undefined;
+  return {
+    get: () => (kept ??= askMayPush(transport)),
+    note: (answer) => void (kept = Promise.resolve(answer)),
+  };
+}
+
+async function askMayPush({ authUrl, serviceAuth, runSessionId, sessionToken }: GitScopeSignerTransport): Promise<PushAnswer> {
+  if (!authUrl?.trim() || !serviceAuth || !runSessionId || !sessionToken) return { mayPush: false };
+  const url = `${gitScopeSignerUrl(authUrl, runSessionId)}/may-push`;
+  let why = "unreadable answer";
+  try {
+    const response = await configuredFetch(
+      url,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...serviceAuth("POST", url), Authorization: `Bearer ${sessionToken}` },
+        body: "{}",
+        redirect: "manual",
+        signal: AbortSignal.timeout(SIGNER_TIMEOUT_MS),
+      },
+      { origins: [authUrl], stream: true, maxRedirects: 0 },
+    );
+    const answer = response.ok ? readPushAnswer(await response.json()) : undefined;
+    if (answer) return answer;
+    if (!response.ok) why = `HTTP ${response.status}`;
+  } catch (err) {
+    why = err instanceof Error ? err.name : "error";
+  }
+  log.warn(`[git-scope] no push answer for session=${runSessionId} (${why}), so this run only fetches`);
+  return { mayPush: false };
+}
+
+/** Why a run can't push, and who can change it. */
+export function whyNoPush(answer: PushAnswer): string {
+  switch (answer.reason) {
+    case "not-listed":
+      return "The person who started this run isn't on the organization's push list. An org admin can add their email or domain on the Organization page.";
+    case "no-email":
+      return "The person who started this run has no confirmed email, so the organization's push list can't match them. An org admin resets their passkeys on the Organization page and they set one up again.";
+    case "not-signed":
+      return "Scheduled and automated runs only fetch, as does any run its person didn't approve on their own device.";
+    default:
+      return "It couldn't be confirmed that the person who started this run may push. Org admins keep the push list on the Organization page; a new run asks again.";
+  }
+}
+
+/** What the agent is told about a sandbox that is fetch only because of who started the run. */
+export function fetchOnlyNote(answer: PushAnswer): string {
+  return (
+    `Fetch only: ${whyNoPush(answer)} Fetching, editing, building, testing and committing work as usual, but \`git push\` is refused. ` +
+    "Don't push or open a PR; show the user the diff, and tell them this if they asked for a PR."
+  );
 }
 
 /** Ask claw-auth for one claim's list and check it. Throws GitScopeSignerError on any failure. */
@@ -160,6 +241,8 @@ export async function requestGitScope(options: RequestGitScopeOptions): Promise<
   const token = isRecord(body) ? body["token"] : undefined;
   const problem = checkGitScopeToken(token, request);
   if (problem) throw fail(`returned an unusable list: ${problem}`);
+  const push = readPushAnswer(body);
+  if (push) options.onPushAnswer?.(push);
   // safe to return: the check above proved it is a non-empty string
   return token as string;
 }

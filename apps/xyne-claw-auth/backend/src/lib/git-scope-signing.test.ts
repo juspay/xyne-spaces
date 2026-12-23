@@ -69,7 +69,7 @@ const parsed = (over: Record<string, unknown> = {}) => {
   if (!result.ok) throw new Error(result.error);
   return result.request;
 };
-const decide = (over: Record<string, unknown>, run: { workspaceId: string | null }, extra: RepoConfigOverride[] = []) =>
+const decide = (over: Record<string, unknown>, run: { workspaceId: string | null }, extra: RepoConfigOverride[] = [], mayPush = true) =>
   decideGitScope({
     request: parsed(over),
     run: { workspaceId: run.workspaceId, orgId: "org-a" },
@@ -78,6 +78,7 @@ const decide = (over: Record<string, unknown>, run: { workspaceId: string | null
     now: NOW,
     diskRecord: RECORD,
     branchKey: "conv-1",
+    mayPush,
   });
 
 describe("parseGitScopeRequest", () => {
@@ -166,6 +167,21 @@ describe("decideGitScope", () => {
     expect(verifyGitScope(decision.token, { keys, expected: { claim: "sbx-claim-1", namespace: "xyne-apps", template: "ws-template" }, now: NOW + 3600 })).toMatchObject({ ok: false, reason: "expired" });
   });
 
+  it("a run that may not push gets the same repositories, each fetch only and with no branches", () => {
+    const decision = decide({}, { workspaceId: "ws-a" }, [], false);
+    if (!decision.ok) throw new Error(decision.error);
+    const verified = verifyGitScope(decision.token, {
+      keys: { "git-scope-test": publicPem },
+      expected: { claim: "sbx-claim-1", namespace: "xyne-apps", template: "ws-template" },
+      now: NOW + 10,
+    });
+    if (!verified.ok) throw new Error(verified.reason);
+    expect(verified.scope.repos).toEqual([
+      { repo: "github.com/acme/alpha", access: "r" },
+      { repo: "github.com/acme/shared-lib", access: "r" },
+    ]);
+  });
+
   it("workspace isolation: workspace A cannot get workspace B's profile, and B cannot get A's", () => {
     expect(decide({ profile: "beta" }, { workspaceId: "ws-a" })).toMatchObject({ ok: false, status: 404 });
     expect(decide({ profile: "alpha" }, { workspaceId: "ws-b" })).toMatchObject({ ok: false, status: 404 });
@@ -210,6 +226,7 @@ describe("decideGitScope", () => {
       now: NOW,
       diskRecord: unowned,
       branchKey: "conv-1",
+      mayPush: true,
     });
   const SBX = profile("sbx-git", undefined, "sbx-git-template", ["https://github.com/acme/alpha.git", "ssh://git@ssh.bitbucket.example.net/lp/torana.git"]);
 
@@ -291,6 +308,7 @@ describe("decideGitScope", () => {
         now: NOW,
         diskRecord: builtIns,
         branchKey: "conv-1",
+        mayPush: true,
       });
     const row = (key: string, repoUrl: string, template: string, aux: string[] = []): RepoConfigOverride => ({
       key,
@@ -342,6 +360,7 @@ describe("decideGitScope", () => {
         now: NOW,
         diskRecord: record,
         branchKey: "conv-1",
+        mayPush: true,
       });
 
     it("a workspace profile on a template no profile without an owner names gets no list", () => {

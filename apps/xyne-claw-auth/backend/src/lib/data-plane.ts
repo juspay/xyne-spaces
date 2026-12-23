@@ -671,6 +671,28 @@ export async function cancelDataPlaneRun(sessionId: string): Promise<boolean> {
   }
 }
 
+/** Whether a run may push from a sandbox, and why not (the data plane decides both). */
+const PushAnswer = z.object({
+  mayPush: z.boolean(),
+  reason: z.enum(["not-signed", "no-email", "not-listed"]).optional().catch(undefined),
+});
+export type PushAnswer = z.infer<typeof PushAnswer>;
+
+/**
+ * Whether the session's run may push from a sandbox: the data plane answers from the run itself and
+ * its org's push list. False when there is no run or no answer.
+ */
+export async function sessionMayPush(sessionId: string): Promise<PushAnswer> {
+  try {
+    const runId = await dataPlaneRunFor(sessionId);
+    if (runId) return await call("/v1/runs/may-push", { runId }, PushAnswer);
+    log.warn(`[data-plane] may-push: no run for session=${sessionId}, so fetch only`);
+  } catch (err) {
+    log.warn(`[data-plane] may-push failed session=${sessionId}, so fetch only: ${errMsg(err)}`);
+  }
+  return { mayPush: false };
+}
+
 /** The texts of `refs` the model wrote in `runId` (lib/reveal-answer.ts); others are left out. */
 export async function revealRefs(runId: string, refs: string[]): Promise<Record<string, string>> {
   return (await call("/v1/refs/reveal", { runId, refs }, z.object({ texts: z.record(z.string(), z.string()) }))).texts;

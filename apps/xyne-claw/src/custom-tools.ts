@@ -325,6 +325,7 @@ export function loadCustomTools(
       // Tools sign calls through this; they never see a key.
       serviceAuth: signerFor(sessionToken),
       signSandboxCall,
+      ...(run ? { push: run.push } : {}),
       ...(sessionToken ? { sessionToken } : {}),
       judgeWebEgress,
       ...(run ? { proposeSkillText: (skill: string, change: TextChange, summary?: string) => proposeSkillText(run, skill, change, summary) } : {}),

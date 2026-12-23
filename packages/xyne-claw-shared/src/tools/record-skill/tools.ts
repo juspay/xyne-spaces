@@ -76,7 +76,7 @@ function finiteDuration(raw: string): number {
 }
 
 async function runLongSandboxCommand(
-  session: NonNullable<ReturnType<typeof getSandboxSession>>,
+  session: NonNullable<Awaited<ReturnType<typeof getSandboxSession>>>,
   command: string,
 ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
   const jobId = await session.commands.runDetached(command);
@@ -141,8 +141,8 @@ export const analyzeSkillRecording: ToolDefinition = {
       context.meta?.["agentSlug"],
     );
     if (!storeKey) return "Error: No conversation context is available for the sandbox.";
-    const session = getSandboxSession(storeKey);
-    if (!session || !(await probeSession(session, storeKey))) {
+    const session = await getSandboxSession(storeKey, context);
+    if (!session || !(await probeSession(session))) {
       return "Error: No live sandbox exists for this conversation. Call sandbox-create first, then retry.";
     }
 

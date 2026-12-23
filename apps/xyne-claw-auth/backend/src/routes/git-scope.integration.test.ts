@@ -2,8 +2,8 @@
  * The git-scope route on a real Express app with the real middlewares
  * (requireRuntime, requireSessionToken), real config, real session tokens and a
  * real Postgres for agents, users and stored profiles. Only Redis (the
- * assertion replay set, kept in memory with the same SET NX semantics) and the
- * Spaces directory lookup (user → workspace) are fakes.
+ * assertion replay set, kept in memory with the same SET NX semantics), the
+ * Spaces directory lookup (user → workspace) and the data plane's push answer are fakes.
  *
  * Needs a throwaway database with the schema pushed:
  *   GIT_SCOPE_TEST_DATABASE_URL=postgresql://user@127.0.0.1:PORT/db pnpm exec vitest run src/routes/git-scope.integration.test.ts
@@ -43,6 +43,12 @@ vi.mock("../redis.js", () => ({
       },
     }),
   },
+}));
+// The data plane's answer for the run (lib/data-plane.ts sessionMayPush).
+const push = vi.hoisted(() => ({ answer: { mayPush: true } as { mayPush: boolean; reason?: string } }));
+vi.mock("../lib/data-plane.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/data-plane.js")>()),
+  sessionMayPush: async () => push.answer,
 }));
 const workspaces = vi.hoisted(() => new Map<string, string>());
 vi.mock("../lib/spaces-db.js", async (importOriginal) => ({
@@ -170,7 +176,7 @@ describe.skipIf(!DB_URL)("POST /claw/api/v1/sessions/:sessionId/git-scope (real 
     const b = body();
     const res = await call({ body: b });
     expect(res.status).toBe(200);
-    expect(Object.keys(res.json)).toEqual(["token"]);
+    expect(Object.keys(res.json)).toEqual(["token", "mayPush"]);
     const verified = verifyGitScope(res.json["token"], {
       keys: { "git-scope-1": keys.scopePublicPem },
       expected: { claim: b.claimName, namespace: NS, template: "kata-workspace-template" },

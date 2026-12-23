@@ -11,7 +11,8 @@ import { resolve, join, sep } from "node:path";
 import { hasRange, sliceLines } from "./read-range.js";
 import { cleanRepoAddress, normalizeRepoUrl } from "./repo-url.js";
 // asks claw-auth for a sandbox's signed repo list
-import { gitScopeForProfile } from "./git-scope-signer.js";
+import { fetchOnlyNote, gitScopeForProfile, whyNoPush, type PushAnswer, type RunPush } from "./git-scope-signer.js";
+import { readUnverifiedGitScope } from "../../git-scope/token.js";
 import { isSharedSandboxProfileKey } from "./shared-profile-keys.js";
 import { isNoCodeTemplate, NO_CODE_TEMPLATES } from "../../git-scope/template-rule.js";
 import {
@@ -57,17 +58,18 @@ const SESSION_STORE = new Map<string, Session>();
 // instead of claiming more pods.
 const REPO_SETUP_INFLIGHT = new Map<string, Promise<string>>();
 
-// Keyed by profile too: a setup for another profile must not be handed this
-// profile's sandbox (each sandbox's git scope is signed for one profile).
-function withRepoSetupSingleFlight(tool: ToolDefinition, profileKey: string): ToolDefinition {
+// Keyed by profile, and by whether the run may push when the profile's sandbox can: a setup for another profile must not be handed this
+// profile's sandbox (each sandbox's git scope is signed for one profile and one of the two).
+function withRepoSetupSingleFlight(tool: ToolDefinition, profileKey: string, hasRepos: boolean): ToolDefinition {
   const run = tool.execute.bind(tool);
   return {
     ...tool,
     async execute(params, context) {
       const chatKey = context ? storeKeyFromContext(context) : undefined;
       if (!chatKey) return run(params, context);
-      // one key per chat AND profile (\u0000 is only a separator between the two)
-      const key = `${chatKey}\u0000${profileKey}`;
+      // one key per chat AND profile (\u0000 is only a separator)
+      const pushes = hasRepos && (await mayPush(context)).mayPush;
+      const key = `${chatKey}\u0000${profileKey}${pushes ? "\u0000push" : ""}`;
       const inflight = REPO_SETUP_INFLIGHT.get(key);
       if (inflight) return inflight;
       const started = (async () => run(params, context))();
@@ -111,6 +113,53 @@ const SESSION_TEMPLATE = new Map<string, string>();
 // profile only when it was created for that same profile. Absent = no profile
 // (and no git scope).
 const SESSION_PROFILE = new Map<string, string>();
+// What a sandbox's signed list allows, by sandbox id. Not recorded = counted as one that can push.
+interface SandboxScope {
+  /** Some repository on the list may be pushed. */
+  canPush: boolean;
+  /** Fetch only because the run it was made for may not push, not because of its profile. */
+  limited: boolean;
+}
+const SESSION_SCOPE = new Map<string, SandboxScope>();
+/** No signed list at all. */
+const NO_LIST: SandboxScope = { canPush: false, limited: false };
+
+/**
+ * Where a thread keeps its sandbox that can push. The thread's own key holds its fetch-only one, so
+ * people who may push and people who may not each reuse theirs.
+ */
+const pushSlot = (storeKey: string) => `${storeKey}\u0000push`;
+
+/** Whether this run may push; asked once per run (git-scope-signer.ts). */
+async function mayPush(run: { push?: RunPush | undefined } | undefined): Promise<PushAnswer> {
+  return run?.push ? run.push.get() : { mayPush: false };
+}
+
+/** The key of the sandbox this run uses in its thread. claw-auth is asked only when the thread has one that can push. */
+async function threadSlot(storeKey: string, run: { push?: RunPush | undefined } | undefined): Promise<string> {
+  const slot = pushSlot(storeKey);
+  return SESSION_STORE.has(slot) && (await mayPush(run)).mayPush ? slot : storeKey;
+}
+
+/** threadSlot for a profile's sandbox: a run that may push doesn't take over one that is fetch only for someone else. */
+async function profileSlot(storeKey: string, profileKey: string | undefined, run: ToolExecutionContext): Promise<string> {
+  const slot = await threadSlot(storeKey, run);
+  const session = SESSION_STORE.get(slot);
+  return session && profileKey !== undefined && isLimitedSandbox(session) && (await mayPush(run)).mayPush ? pushSlot(storeKey) : slot;
+}
+
+/** Fetch only because of who the run it was made for was started by. */
+export function isLimitedSandbox(session: Session): boolean {
+  return SESSION_SCOPE.get(session.id)?.limited === true;
+}
+
+/** `push` for a tool's answer: says so when the sandbox is fetch only because of who started the run. */
+async function pushNote(limited: boolean, context: ToolExecutionContext): Promise<{ push?: string }> {
+  if (!limited) return {};
+  const answer = await mayPush(context);
+  return answer.mayPush ? {} : { push: fetchOnlyNote(answer) };
+}
+
 // Sessions younger than this are considered "still warming up" — probe
 // failures during this window get retried/ignored instead of triggering
 // eviction. Matches the SandboxTemplate's prebake budget (~8 min).
@@ -399,7 +448,10 @@ function rememberSession(
   template?: string,
   owner?: SessionOwner,
   profile?: string,
+  scope?: SandboxScope,
 ): void {
+  if (scope) SESSION_SCOPE.set(session.id, scope);
+  if (storeKey && scope?.canPush !== false) storeKey = pushSlot(storeKey);
   if (storeKey) SESSION_STORE.set(storeKey, session);
   SESSION_STORE.set(session.id, session);
   const now = Date.now();
@@ -426,16 +478,19 @@ function sessionProfile(session: Session): string | undefined {
 /**
  * createSession options that request and attach the signed git scope for `profile`.
  * claw-auth signs it; the call goes the way the SDLC repository access call does
- * (runtime service proof + this run's session token).
+ * (runtime service proof + this run's session token). `scope` is what the list allows, set
+ * once it is signed.
  */
 function gitScopeOptions(context: ToolExecutionContext, profile: string, use: { sharedSandbox?: true } = {}) {
   // A shared read-only sandbox's list (every repo of that sandbox) is asked for only by the code
   // that claims the shared sandbox itself (resolveSbxGit). Any other path that ends up here with
   // that profile is refused, whatever led it here.
   if (isSharedSandboxProfileKey(profile) && !use.sharedSandbox) throw new Error(sharedSandboxProfileError(profile).replace(/^Error: /, ""));
-  // kata-sdk calls this hook right before it creates the claim
-  return {
-    gitScope: gitScopeForProfile(profile, {
+  const scope: SandboxScope = { canPush: true, limited: false };
+  let answer: PushAnswer | undefined;
+  const sign = gitScopeForProfile(
+    profile,
+    {
       // where claw-auth lives: run config, then env, then the in-cluster default
       authUrl: context.config["XYNE_CLAW_AUTH_URL"] ?? process.env["XYNE_CLAW_AUTH_URL"] ?? AUTH_URL_DEFAULT,
       // signs the call as the runtime
@@ -443,7 +498,23 @@ function gitScopeOptions(context: ToolExecutionContext, profile: string, use: { 
       // this run's session id and token, so claw-auth can look up what this run may use
       runSessionId: context.sessionId,
       sessionToken: context.sessionToken,
-    }),
+    },
+    { onPushAnswer: (said) => void (answer = said) },
+  );
+  return {
+    scope,
+    // kata-sdk calls this hook right before it creates the claim
+    gitScope: async (claim: Parameters<typeof sign>[0]): Promise<string> => {
+      const token = await sign(claim);
+      const read = readUnverifiedGitScope(token);
+      const repos = read.ok ? read.payload.repos : [];
+      scope.canPush = !read.ok || repos.some((entry) => entry.access === "rw");
+      // a list that may push is a yes, also from a claw-auth that doesn't say it separately
+      if (!answer && scope.canPush) answer = { mayPush: true };
+      if (answer) context.push?.note(answer);
+      scope.limited = answer?.mayPush === false && repos.length > 0 && !use.sharedSandbox;
+      return token;
+    },
   };
 }
 
@@ -477,6 +548,18 @@ function unauthorizedSessionMessage(sessionId: string): string {
   return `Error: Session ${sessionId} is not authorized for this user/conversation.`;
 }
 
+/**
+ * Why this run can't use a sandbox it found, or null: it belongs to another conversation, or it can
+ * push and the run may not.
+ */
+async function sessionProblem(session: Session, lookupKey: string | undefined, context: ToolExecutionContext): Promise<string | null> {
+  if (!isSessionOwnedByContext(session, lookupKey, context)) return unauthorizedSessionMessage(session.id);
+  if (SESSION_SCOPE.get(session.id)?.canPush === false) return null;
+  const answer = await mayPush(context);
+  if (answer.mayPush) return null;
+  return `Error: Session ${session.id} is a sandbox that can push, and this run only fetches. ${whyNoPush(answer)} Call sandbox-repo-setup (or sandbox-create) without a session id for a fetch-only sandbox of your own.`;
+}
+
 function isFreshSession(session: Session, storeKey?: string): boolean {
   const t = (storeKey ? SESSION_CREATED_AT.get(storeKey) : undefined) ??
             SESSION_CREATED_AT.get(session.id);
@@ -485,7 +568,8 @@ function isFreshSession(session: Session, storeKey?: string): boolean {
 }
 
 function evictSession(session: Session, storeKey?: string): void {
-  if (storeKey) {
+  // the key may hold another of the thread's sandboxes, which stays
+  if (storeKey && SESSION_STORE.get(storeKey) === session) {
     SESSION_STORE.delete(storeKey);
     SESSION_CREATED_AT.delete(storeKey);
     SESSION_OWNER.delete(storeKey);
@@ -496,6 +580,7 @@ function evictSession(session: Session, storeKey?: string): void {
   SESSION_OWNER.delete(session.id);
   SESSION_TEMPLATE.delete(session.id);
   SESSION_PROFILE.delete(session.id);
+  SESSION_SCOPE.delete(session.id);
   forgetSharedSandboxSession(session.id);
   for (const [k, v] of SESSION_STORE.entries()) {
     if (v === session) {
@@ -529,8 +614,9 @@ async function probeSession(session: Session, storeKey?: string): Promise<boolea
   return false;
 }
 
-export function getSandboxSession(storeKey: string): Session | undefined {
-  return SESSION_STORE.get(storeKey);
+/** The sandbox this run uses in its thread: one that can push only when `run` may. */
+export async function getSandboxSession(storeKey: string, run: { push?: RunPush | undefined }): Promise<Session | undefined> {
+  return SESSION_STORE.get(await threadSlot(storeKey, run));
 }
 
 export { probeSession };
@@ -1025,38 +1111,40 @@ export const sandboxCreate: ToolDefinition = {
     // unchanged, so this is a no-op for every template without a rotation set.
     const template = requestedTemplate ? rotateTemplate(requestedTemplate) : requestedTemplate;
 
-    const existing = SESSION_STORE.get(storeKey);
+    const slot = await profileSlot(storeKey, profileKey, context);
+    const existing = SESSION_STORE.get(slot);
     if (existing) {
-      if (!isSessionOwnedByContext(existing, storeKey, context)) {
+      if (!isSessionOwnedByContext(existing, slot, context)) {
         return "Error: Existing sandbox session is not authorized for this user/conversation.";
       }
       // A sandbox for a profile is reused only by that same profile: its git
       // scope was signed for it. Calls without a profile reuse as before.
       const otherProfile = profileKey !== undefined && sessionProfile(existing) !== profileKey;
-      if (!otherProfile && await probeSession(existing, storeKey)) {
-        return JSON.stringify({ sessionId: existing.id, status: "ready", reused: true });
+      if (!otherProfile && await probeSession(existing, slot)) {
+        return JSON.stringify({ sessionId: existing.id, status: "ready", reused: true, ...(await pushNote(isLimitedSandbox(existing), context)) });
       }
-      evictSession(existing, storeKey);
+      evictSession(existing, slot);
     }
 
     try {
       const client = makeClient(context, template);
+      const signed = profileKey ? gitScopeOptions(context, profileKey) : undefined;
       const session = await client.createSession({
         timeoutMs,
         idleTimeoutMs,
         ...(template ? { template } : {}),
         // a sandbox for a profile asks claw-auth for the signed list and puts it on the claim.
         // no profile = no list. if claw-auth cannot sign, createSession throws and no sandbox is made.
-        ...(profileKey ? gitScopeOptions(context, profileKey) : {}),
+        ...(signed ? { gitScope: signed.gitScope } : {}),
       });
       // remember the profile next to the template, so a different profile later gets a new sandbox
-      rememberSession(storeKey, session, template, ownerFromContext(context), profileKey);
+      rememberSession(storeKey, session, template, ownerFromContext(context), profileKey, signed?.scope ?? NO_LIST);
       await reportExperimentSandboxCreated(
         context,
         session,
         template ?? context.config["KATA_TEMPLATE"] ?? "kata-workspace-template",
       );
-      return JSON.stringify({ sessionId: session.id, status: "ready" });
+      return JSON.stringify({ sessionId: session.id, status: "ready", ...(await pushNote(isLimitedSandbox(session), context)) });
     } catch (err) {
       return sandboxErr(err);
     }
@@ -1128,9 +1216,8 @@ export const sandboxRun: ToolDefinition = {
     if (explicitSessionId) {
       const session = SESSION_STORE.get(explicitSessionId);
       if (!session) return `Error: Session ${explicitSessionId} not found.`;
-      if (!isSessionOwnedByContext(session, explicitSessionId, context)) {
-        return unauthorizedSessionMessage(explicitSessionId);
-      }
+      const problem = await sessionProblem(session, explicitSessionId, context);
+      if (problem) return problem;
       const roExplicit = readOnlyGuard(session, { command: cmd });
       if (roExplicit) return roExplicit;
 
@@ -1162,11 +1249,11 @@ export const sandboxRun: ToolDefinition = {
     const conversationId = sandboxConversationIdFromMeta(context.meta);
     const storeKey = storeKeyFromContext(context);
     if (conversationId && !replacedDeadSession) {
-      const session = storeKey ? SESSION_STORE.get(storeKey) : undefined;
+      const slot = storeKey ? await threadSlot(storeKey, context) : undefined;
+      const session = slot ? SESSION_STORE.get(slot) : undefined;
       if (session) {
-        if (!isSessionOwnedByContext(session, storeKey, context)) {
-          return unauthorizedSessionMessage(session.id);
-        }
+        const problem = await sessionProblem(session, slot, context);
+        if (problem) return problem;
         const roStore = readOnlyGuard(session, { command: cmd });
         if (roStore) return roStore;
         if (waitReady) {
@@ -1181,7 +1268,7 @@ export const sandboxRun: ToolDefinition = {
           return redactAndStringify({ stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode });
         } catch (err) {
           if (isStaleSessionError(err)) {
-            evictSession(session, storeKey);
+            evictSession(session, slot);
             replacedDeadSession = session.id;
           } else {
             const msg = err instanceof Error ? err.message : String(err);
@@ -1212,15 +1299,17 @@ export const sandboxRun: ToolDefinition = {
       // the same way sandbox-create did.
       const oneShotTemplate = pinnedTemplate ? rotateTemplate(pinnedTemplate) : pinnedTemplate;
       const client = makeClient(context, oneShotTemplate);
+      const signed = profileKey ? gitScopeOptions(context, profileKey) : undefined;
       const result = await client.exec(cmd, {
         timeoutMs,
         // the one-shot sandbox gets its profile's signed list too
-        ...(profileKey ? gitScopeOptions(context, profileKey) : {}),
+        ...(signed ? { gitScope: signed.gitScope } : {}),
       });
       return redactAndStringify({
         stdout: result.stdout,
         stderr: result.stderr,
         exitCode: result.exitCode,
+        ...(await pushNote(signed?.scope.limited === true, context)),
         ...(replacedDeadSession
           ? {
               note: `Previous sandbox session ${replacedDeadSession} was dead (pod replaced); this command ran on a fresh one-shot VM from the pinned template. Repo state is the template baseline — if you need a specific branch or the services running, call sandbox-repo-setup once and reuse the session it returns.`,
@@ -1280,9 +1369,8 @@ export const sandboxRunDetached: ToolDefinition = {
 
     const session = SESSION_STORE.get(sessionId);
     if (!session) return `Error: Session ${sessionId} not found. Create one with sandbox-create first.`;
-    if (!isSessionOwnedByContext(session, sessionId, context)) {
-      return unauthorizedSessionMessage(sessionId);
-    }
+    const problem = await sessionProblem(session, sessionId, context);
+    if (problem) return problem;
     const roDetached = readOnlyGuard(session, { command: cmd });
     if (roDetached) return roDetached;
 
@@ -1337,9 +1425,8 @@ export const sandboxPollJob: ToolDefinition = {
 
     const session = SESSION_STORE.get(sessionId);
     if (!session) return `Error: Session ${sessionId} not found.`;
-    if (!isSessionOwnedByContext(session, sessionId, context)) {
-      return unauthorizedSessionMessage(sessionId);
-    }
+    const problem = await sessionProblem(session, sessionId, context);
+    if (problem) return problem;
 
     try {
       const status = await session.commands.pollJob(jobId);
@@ -1398,9 +1485,8 @@ export const sandboxWriteFile: ToolDefinition = {
 
     const session = SESSION_STORE.get(sessionId);
     if (!session) return `Error: Session ${sessionId} not found.`;
-    if (!isSessionOwnedByContext(session, sessionId, context)) {
-      return unauthorizedSessionMessage(sessionId);
-    }
+    const problem = await sessionProblem(session, sessionId, context);
+    if (problem) return problem;
     const roWrite = readOnlyGuard(session, { write: true });
     if (roWrite) return roWrite;
 
@@ -1470,9 +1556,8 @@ export const sandboxEditFile: ToolDefinition = {
 
     const session = SESSION_STORE.get(sessionId);
     if (!session) return `Error: Session ${sessionId} not found.`;
-    if (!isSessionOwnedByContext(session, sessionId, context)) {
-      return unauthorizedSessionMessage(sessionId);
-    }
+    const problem = await sessionProblem(session, sessionId, context);
+    if (problem) return problem;
     const roWrite = readOnlyGuard(session, { write: true });
     if (roWrite) return roWrite;
     if (!oldString) return "Error: oldString must be non-empty.";
@@ -1609,9 +1694,8 @@ export const sandboxCopyIn: ToolDefinition = {
 
     const session = SESSION_STORE.get(sessionId);
     if (!session) return `Error: Session ${sessionId} not found.`;
-    if (!isSessionOwnedByContext(session, sessionId, context)) {
-      return unauthorizedSessionMessage(sessionId);
-    }
+    const problem = await sessionProblem(session, sessionId, context);
+    if (problem) return problem;
     const roWrite = readOnlyGuard(session, { write: true });
     if (roWrite) return roWrite;
 
@@ -1783,9 +1867,8 @@ export const sandboxReadFile: ToolDefinition = {
 
     const session = SESSION_STORE.get(sessionId);
     if (!session) return `Error: Session ${sessionId} not found.`;
-    if (!isSessionOwnedByContext(session, sessionId, context)) {
-      return unauthorizedSessionMessage(sessionId);
-    }
+    const problem = await sessionProblem(session, sessionId, context);
+    if (problem) return problem;
 
     try {
       const buf = await session.files.read(path);
@@ -1868,9 +1951,8 @@ export const sandboxDeliverFiles: ToolDefinition = {
 
     const session = SESSION_STORE.get(sessionId);
     if (!session) return `Error: Session ${sessionId} not found.`;
-    if (!isSessionOwnedByContext(session, sessionId, context)) {
-      return unauthorizedSessionMessage(sessionId);
-    }
+    const problem = await sessionProblem(session, sessionId, context);
+    if (problem) return problem;
 
     const blocks: string[] = [];
     const errors: string[] = [];
@@ -2104,29 +2186,31 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       // routes sandbox-create / sandbox-run one-shot to the same template, so the
       // session is consistent however it was provisioned.
       if (!config.repoUrl) {
-        const existing = SESSION_STORE.get(storeKey);
+        const slot = await profileSlot(storeKey, profileKey, context);
+        const existing = SESSION_STORE.get(slot);
         if (existing) {
-          if (!isSessionOwnedByContext(existing, storeKey, context)) {
+          if (!isSessionOwnedByContext(existing, slot, context)) {
             return unauthorizedSessionMessage(existing.id);
           }
           // Reuse only a sandbox made for this profile; another profile's
           // sandbox carries another profile's git scope.
-          if (sessionProfile(existing) === profileKey && await probeSession(existing, storeKey)) {
+          if (sessionProfile(existing) === profileKey && await probeSession(existing, slot)) {
             return JSON.stringify({ sessionId: existing.id, status: "ready", reused: true });
           }
-          evictSession(existing, storeKey);
+          evictSession(existing, slot);
         }
         const noRepoDuration = (params["sessionDurationMs"] as number | undefined) ?? (config.sessionTimeoutMs || 60 * 60 * 1000);
         const client = makeClient(context, config.template);
+        const signed = gitScopeOptions(context, profileKey);
         const session = await client.createSession({
           timeoutMs: noRepoDuration,
           idleTimeoutMs: idleTimeoutForSessionCreation(context, undefined, config.idleTimeoutMs || 60 * 60 * 1000),
           template: config.template,
           // this sandbox gets the signed list for this tool's profile
-          ...gitScopeOptions(context, profileKey),
+          gitScope: signed.gitScope,
         });
         // remember the profile so only this profile reuses the sandbox
-        rememberSession(storeKey, session, config.template, ownerFromContext(context), profileKey);
+        rememberSession(storeKey, session, config.template, ownerFromContext(context), profileKey, signed.scope);
         await reportExperimentSandboxCreated(context, session, config.template);
         return JSON.stringify({ sessionId: session.id, status: "ready", template: config.template, ports: config.ports || {} });
       }
@@ -2181,9 +2265,10 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
         }
       };
 
-      const cached = SESSION_STORE.get(storeKey);
+      const slot = await profileSlot(storeKey, profileKey, context);
+      const cached = SESSION_STORE.get(slot);
       if (cached) {
-        if (!isSessionOwnedByContext(cached, storeKey, context)) {
+        if (!isSessionOwnedByContext(cached, slot, context)) {
           log.push(`Cached session ${cached.id} is not authorized for this user/conversation — ignoring.`);
         } else {
           // Only reuse sessions that were created with THIS config's
@@ -2198,7 +2283,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
           // before this tracking landed), fall back to the old fragile
           // substring check.
           const cachedTemplate =
-            SESSION_TEMPLATE.get(storeKey) ?? SESSION_TEMPLATE.get(cached.id);
+            SESSION_TEMPLATE.get(slot) ?? SESSION_TEMPLATE.get(cached.id);
           // isSameTemplateFamily (not ===): a live session may have been
           // created on a ROTATED variant of config.template (e.g.
           // `agent-workspace-gvisor-template-c`), and a plain equality check
@@ -2209,7 +2294,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
           // Same template is not enough: the sandbox's git scope was signed for
           // one profile, so another profile (even on this template) gets a new claim.
           const isSameProfile = sessionProfile(cached) === profileKey;
-          if (isRepoTemplate && isSameProfile && await probeSession(cached, storeKey)) {
+          if (isRepoTemplate && isSameProfile && await probeSession(cached, slot)) {
             log.push(`Reusing existing sandbox session ${cached.id}`);
             try {
               // The pod prebakes a shallow clone of the default branch.
@@ -2249,6 +2334,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
               sessionId: cached.id,
               branch: branchName,
               reused: true,
+              ...(await pushNote(isLimitedSandbox(cached), context)),
               ports: config.ports || {},
               log: log.map(redactSecrets),
             });
@@ -2261,7 +2347,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
           } else {
             log.push(`Cached session ${cached.id} is dead — recreating.`);
           }
-          evictSession(cached, storeKey);
+          evictSession(cached, slot);
         }
       }
 
@@ -2273,16 +2359,18 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       // (isSameTemplateFamily) and resume find the same pod.
       const claimTemplate = rotateTemplate(config.template);
       const client = makeClient(context, claimTemplate);
+      const signed = gitScopeOptions(context, profileKey);
       const session = await client.createSession({
         timeoutMs: sessionDurationMs,
         idleTimeoutMs: idleTimeoutForSessionCreation(context, undefined, config.idleTimeoutMs || 60 * 60 * 1000),
         template: claimTemplate,
         readyTimeoutMs: config.readyTimeoutMs || 10 * 60 * 1000,
         // the new sandbox gets the signed list for this tool's profile
-        ...gitScopeOptions(context, profileKey),
+        gitScope: signed.gitScope,
       });
       // remember the profile so only this profile reuses the sandbox
-      rememberSession(storeKey, session, claimTemplate, ownerFromContext(context), profileKey);
+      rememberSession(storeKey, session, claimTemplate, ownerFromContext(context), profileKey, signed.scope);
+      const push = await pushNote(signed.scope.limited, context);
       await reportExperimentSandboxCreated(context, session, claimTemplate);
       log.push(`Session created: ${session.id}`);
 
@@ -2545,6 +2633,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
           sessionId: session.id,
           branch: branchName,
           status: "syncing",
+          ...push,
           ports: config.ports || {},
           log: log.map(redactSecrets),
         });
@@ -2671,6 +2760,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       return JSON.stringify({
         sessionId: session.id,
         branch: branchName,
+        ...push,
         ...jobIds,
         ports: config.ports || {},
         log: log.map(redactSecrets),
@@ -2678,7 +2768,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
     },
   };
   // only one setup at a time per chat and profile
-  return withRepoSetupSingleFlight(tool, profileKey);
+  return withRepoSetupSingleFlight(tool, profileKey, Boolean(config.repoUrl || config.auxRepos?.length));
 }
 
 // Read-only git for the shared sbx-git sandbox: read ANY branch by ref without
@@ -2756,11 +2846,10 @@ export const gitRead: ToolDefinition = {
     const storeKey = storeKeyFromContext(context);
     const session =
       (explicit ? SESSION_STORE.get(explicit) : undefined) ??
-      (storeKey ? SESSION_STORE.get(storeKey) : undefined);
+      (storeKey ? await getSandboxSession(storeKey, context) : undefined);
     if (!session) return "Error: no sandbox session — call sandbox-repo-setup first.";
-    if (!isSessionOwnedByContext(session, explicit ?? storeKey, context)) {
-      return unauthorizedSessionMessage(session.id);
-    }
+    const unusable = await sessionProblem(session, explicit ?? storeKey, context);
+    if (unusable) return unusable;
     // The folder comes from the profile of the shared sandbox this session is: its extra repos
     // are name -> folder. /workspace/<repo> is where every other sandbox keeps a repo.
     const sharedKey = sessionProfile(session);
@@ -2831,8 +2920,12 @@ async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContex
   // read/grep/find/ls tools (which default to the conversation's session)
   // operate on the shared sandbox without the agent having to pass the id explicitly.
   const callerKey = storeKeyFromContext(context);
-  const bindCaller = (session: Session): void => {
-    if (callerKey && callerKey !== key) SESSION_STORE.set(callerKey, session);
+  const bindCaller = async (session: Session): Promise<void> => {
+    if (!callerKey || callerKey === key) return;
+    // this run now works in the shared sandbox, not in the thread's one that can push
+    const slot = await threadSlot(callerKey, context);
+    if (slot !== callerKey) SESSION_STORE.delete(slot);
+    SESSION_STORE.set(callerKey, session);
   };
 
   // The repository the run asked for has to be cloned before the agent is told it is there. The
@@ -2848,7 +2941,7 @@ async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContex
   if (existing) {
     const alive = await probeSession(existing, key).catch(() => false);
     if (alive) {
-      bindCaller(existing);
+      await bindCaller(existing);
       try {
         return await answer(existing);
       } catch (err) {
@@ -2865,17 +2958,18 @@ async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContex
     if (!creating) {
       const started = (async (): Promise<Session> => {
         const client = makeClient(context, sandbox.template);
+        const signed = gitScopeOptions(context, sandbox.profileKey, { sharedSandbox: true });
         const session = await client.createSession({
           timeoutMs: SBX_GIT.sessionTimeoutMs,
           idleTimeoutMs: idleTimeoutForSessionCreation(context, undefined, 10 * 60 * 1000),
           template: sandbox.template,
           // Each shared sandbox has its own profile key and list (one list for the one
           // sandbox, whichever of its repos the caller asked about).
-          ...gitScopeOptions(context, sandbox.profileKey, { sharedSandbox: true }),
+          gitScope: signed.gitScope,
         });
         // No owner → shared across conversations; mark it so ownership checks pass.
         // remember its profile, so it is reused only for that profile
-        rememberSession(key, session, sandbox.template, undefined, sandbox.profileKey);
+        rememberSession(key, session, sandbox.template, undefined, sandbox.profileKey, NO_LIST);
         SHARED_SESSIONS.add(session.id);
         READONLY_SESSIONS.add(session.id);
         await reportExperimentSandboxCreated(context, session, sandbox.template);
@@ -2890,7 +2984,7 @@ async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContex
         });
     }
     const session = await creating;
-    bindCaller(session);
+    await bindCaller(session);
     return await answer(session);
   } catch (err) {
     return sandboxErr(err);
@@ -3131,11 +3225,10 @@ export const sandboxDestroy: ToolDefinition = {
     const storeKey = storeKeyFromContext(context);
 
     const lookupKey = SESSION_STORE.has(sessionId) ? sessionId : storeKey;
-    const session = SESSION_STORE.get(sessionId) ?? (storeKey ? SESSION_STORE.get(storeKey) : undefined);
+    const session = SESSION_STORE.get(sessionId) ?? (storeKey ? await getSandboxSession(storeKey, context) : undefined);
     if (!session) return `Error: Session ${sessionId} not found or already destroyed.`;
-    if (!isSessionOwnedByContext(session, lookupKey, context)) {
-      return unauthorizedSessionMessage(sessionId);
-    }
+    const problem = await sessionProblem(session, lookupKey, context);
+    if (problem) return problem;
     const roDestroy = readOnlyGuard(session, { destroy: true });
     if (roDestroy) return roDestroy;
 
