@@ -3,7 +3,7 @@
  *
  * Follows the same pattern as the Spaces backend RedisService:
  * - Class-based singleton with getRedisConfig()
- * - Same env vars: REDIS_HOST, REDIS_PORT, REDIS_PASSWORD, REDIS_TLS
+ * - Same env vars: REDIS_HOST, REDIS_PORT, REDIS_USERNAME, REDIS_PASSWORD, REDIS_TLS
  * - Lazy connection with connect/disconnect lifecycle
  *
  * Only exposes a single connection (no pub/sub needed — BullMQ manages its own).
@@ -23,6 +23,7 @@ class RedisService {
     return {
       host: CONFIG.redisHost,
       port: CONFIG.redisPort,
+      ...(CONFIG.redisUsername ? { username: CONFIG.redisUsername } : {}),
       ...(CONFIG.redisPassword ? { password: CONFIG.redisPassword } : {}),
       ...(CONFIG.redisTls ? { tls: { rejectUnauthorized: false } } : {}),
       maxRetriesPerRequest: null as null, // required by BullMQ

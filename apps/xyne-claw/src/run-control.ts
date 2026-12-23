@@ -168,6 +168,7 @@ export function startRunControlSubscriber(): Redis | null {
   const conn = new Redis({
     host,
     port: Number(process.env["REDIS_PORT"] ?? 6379),
+    ...(process.env["REDIS_USERNAME"] ? { username: process.env["REDIS_USERNAME"] } : {}),
     ...(process.env["REDIS_PASSWORD"] ? { password: process.env["REDIS_PASSWORD"] } : {}),
     ...(process.env["REDIS_TLS"] ? { tls: { rejectUnauthorized: false } } : {}),
     connectTimeout: 3_000,

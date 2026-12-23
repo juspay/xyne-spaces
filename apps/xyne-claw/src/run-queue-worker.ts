@@ -225,6 +225,7 @@ export const RUN_EXECUTION_QUEUE_NAME = "run-execution";
 export function runQueueConnectionOptions(): {
   host: string;
   port: number;
+  username?: string;
   password?: string;
   tls?: { rejectUnauthorized: boolean };
   maxRetriesPerRequest: null;
@@ -234,6 +235,7 @@ export function runQueueConnectionOptions(): {
   return {
     host,
     port: Number(process.env["REDIS_PORT"] ?? 6379),
+    ...(process.env["REDIS_USERNAME"] ? { username: process.env["REDIS_USERNAME"] } : {}),
     ...(process.env["REDIS_PASSWORD"] ? { password: process.env["REDIS_PASSWORD"] } : {}),
     ...(process.env["REDIS_TLS"] ? { tls: { rejectUnauthorized: false } } : {}),
     maxRetriesPerRequest: null,

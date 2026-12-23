@@ -287,6 +287,7 @@ export const CONFIG = {
   otelExportIntervalMs: Number(process.env["OTEL_EXPORT_INTERVAL_MS"] ?? 60_000),
   redisHost: process.env["REDIS_HOST"] ?? "localhost",
   redisPort: Number(process.env["REDIS_PORT"] ?? 6379),
+  redisUsername: process.env["REDIS_USERNAME"] || undefined,
   redisPassword: process.env["REDIS_PASSWORD"] || undefined,
   redisTls: process.env["REDIS_TLS"] === "true",
   // Fan out live run events (tool calls + progress labels) to v3 chat viewers

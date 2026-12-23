@@ -1,0 +1,48 @@
+# Claw services and Redis
+
+claw-auth, the claw runtime and the MCP service read `REDIS_HOST`, `REDIS_PORT`, `REDIS_USERNAME`,
+`REDIS_PASSWORD` and `REDIS_TLS`. Without `REDIS_USERNAME` they connect as the server's default user.
+The data plane takes one URL, `CLAW_DATA_PLANE_REDIS_URL`, which can hold a user:
+`rediss://<user>:<password>@<host>:<port>` (percent-encode the password).
+
+On a server with one ACL user per service, each user needs the keys and channels below. **A new key
+or channel goes in this list, and in the deployment's rules, in the same change.**
+
+## claw-auth
+
+| Kind | Names |
+|---|---|
+| Queues, `bull:<name>:*` | `agent-memory-backfill`, `agent-run-recovery`, `agent-scheduled-jobs`, `daily-brief`, `digital-twin-backfill`, `entity-type-discovery`, `eval-generation`, `eval-import`, `eval-judge`, `proactive-inbox-ingest`, `proactive-inbox-tick`, `provider-capacity-retry`, `run-execution`, `search-eval-run`, `usage-pattern-sync` |
+| Keys, `claw:<name>:*` | `agent-conv`, `agent-runq`, `approved-run`, `busy`, `busymeta`, `channel`, `cron-leader`, `daily-brief`, `data-plane-run`, `data-plane-run-lock`, `design-share-msg`, `device-capabilities`, `mcp-tool-names`, `mq`, `oauth`, `oauth-refresh`, `page-panel`, `result-stream`, `run-user-token`, `schedjob`, `usage-patterns` |
+| Keys, `<name>:*` | `agent-chat`, `approval-retry`, `artifact-app-agents`, `artifact-app-storage`, `automation-run-dedup`, `automation-step-dedup`, `capacity-retry-cancel`, `capacity-retry-ctx`, `claw-session-lock`, `daily_brief`, `eval`, `eval-generation`, `eval-import`, `eval-judge`, `fast-mode`, `flow-action`, `gh-device`, `local-harness-deliver`, `local-harness-fallback`, `local-harness-interrupt`, `local-harness-no-fallback`, `metrics`, `pending-question`, `plan-active-card`, `plan-exec-meta`, `plan-last-todos`, `run-recordings`, `run-recovery`, `run-recovery-session`, `run-stream`, `sdlc-run`, `search-eval-run`, `service-assertion`, `session`, `session-by-conv`, `slack-oauth-state`, `spaces-delegation-replay`, `spaces-event-replay`, `spaces-sig-replay`, `ui-widget-delivery` |
+| Other keys | `twin-active-runs`, `mcp:auth_token:*`, `claw-dp:transit:*`, `claw-dp:streaming:*`, `claw-dp:unfinished:*` |
+| Read only | `claw:run-owner:*` |
+| Channels | `agent-chat:events`, `run-stream:events`, `claw:channel:control`, `claw:mcp:*` |
+| Channels, also subscribed by pattern | `claw:agent-conv:*`, `claw:device-push:*`, `claw:live:*`, `claw:page-panel:*` |
+
+## Runtime
+
+| Kind | Names |
+|---|---|
+| Queue | `bull:run-execution:*` (shared with claw-auth) |
+| Keys | `claw:run-owner:*`, `claw:pod-alive:*`, `claw:pod-addr:*`, `service-assertion:*` |
+| Channel | `claw:run-control` |
+
+## MCP service
+
+Keys `claw-mcp:*`, channel `claw-mcp:close`.
+
+## Data plane
+
+Keys `claw-dp:*`, channel `claw-dp:cancel`.
+
+## Commands
+
+All four run Lua scripts (`EVAL`, `EVALSHA`). ioredis and BullMQ call `INFO` on connect, and claw-auth
+uses `SCAN`. Every other command is an ordinary key, transaction or pub/sub one, so this set is enough:
+
+```
++@all -@admin -@dangerous +info -script -function
+```
+
+A pattern subscription is allowed only when the rule holds the same pattern, letter for letter.

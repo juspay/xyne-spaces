@@ -387,6 +387,7 @@ export function redisWorkerConfig(env: NodeJS.ProcessEnv = process.env): Watchdo
     options: {
       host,
       port: Number(env["REDIS_PORT"] ?? 6379),
+      ...(env["REDIS_USERNAME"] ? { username: env["REDIS_USERNAME"] } : {}),
       ...(env["REDIS_PASSWORD"] ? { password: env["REDIS_PASSWORD"] } : {}),
       ...(env["REDIS_TLS"] ? { tls: { rejectUnauthorized: false } } : {}),
       connectTimeout: 3_000,
