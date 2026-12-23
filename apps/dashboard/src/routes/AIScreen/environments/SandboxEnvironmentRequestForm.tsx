@@ -31,6 +31,7 @@ import {
   type SandboxEnvironmentStep,
   type SandboxRepoAccess,
 } from '@/services/claw/sandboxEnvironmentRequestsService';
+import { pushBranchReasons } from '@/services/claw/sandboxPushBranches';
 import { cn } from '@/utils/classNames';
 import {
   sandboxEnvironmentOptionsKey,
@@ -131,8 +132,11 @@ function initialState(lists: SandboxEnvironmentLists, workspaceId: string): Form
   };
 }
 
-/** The first thing that would stop a submit, so the form can point at it. claw-auth checks everything again. */
-function firstProblem(state: FormState, lists: SandboxEnvironmentLists): Problem | null {
+/**
+ * The first thing that would stop a submit, so the form can point at it. claw-auth checks everything again. Exported
+ * for its test.
+ */
+export function firstProblem(state: FormState, lists: SandboxEnvironmentLists): Problem | null {
   if (!NAME_PATTERN.test(state.name)) {
     return {
       field: 'env-request-name',
@@ -160,6 +164,17 @@ function firstProblem(state: FormState, lists: SandboxEnvironmentLists): Problem
       return {
         field: `env-request-repo-branch-${index}`,
         message: `Repository ${index + 1} needs a branch.`,
+      };
+    }
+    const [reason] = pushBranchReasons(repo.access, repo.push, repo.branch);
+    if (reason) {
+      return {
+        // a read only repository has no list to go to: its access does
+        field:
+          repo.access === 'rw'
+            ? `env-request-repo-push-${index}`
+            : `env-request-repo-access-${index}`,
+        message: `Repository ${index + 1}, branches to push: ${reason}`,
       };
     }
   }
@@ -382,15 +397,44 @@ function AddButton({ what, onClick }: { what: string; onClick: () => void }): Re
 const mono = 'font-mono text-[13px]';
 
 /**
+ * Why one repository's branches to push would be refused, each reason on its own line under that repository, as it is
+ * typed; nothing when there is none. Send stops at the first one. The change form uses it too.
+ */
+export function PushBranchReasons({
+  what,
+  reasons,
+  className,
+}: {
+  /** The repository, as the form names it. */
+  what: string;
+  reasons: string[];
+  className?: string;
+}): ReactElement | null {
+  if (reasons.length === 0) return null;
+  return (
+    <ul role='alert' className={cn('flex flex-col gap-0.5 text-sm text-destructive', className)}>
+      {reasons.map(reason => (
+        <li key={reason}>
+          {what}, branches to push: {reason}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
  * A list of words kept exactly as typed. The shared tag input is made for tags and rewrites what it is given
  * ("python3.12" becomes "python3-12"), so package names and branch names cannot use it. The change form uses it too.
  */
 export function WordList({
+  id,
   label,
   value,
   onChange,
   placeholder,
 }: {
+  /** The id of the field words are typed in, for a problem to put the cursor there. */
+  id?: string;
   label: string;
   value: string[];
   onChange: (next: string[]) => void;
@@ -424,6 +468,7 @@ export function WordList({
         </span>
       ))}
       <input
+        id={id}
         type='text'
         aria-label={label}
         value={typed}
@@ -810,6 +855,7 @@ function RequestForm({
                   <div className='md:col-span-5'>
                     <Row label='Branches its sandboxes may push' hint={PUSH_BRANCHES_HINT}>
                       <WordList
+                        id={`env-request-repo-push-${index}`}
                         label={`Branches to push, repository ${index + 1}`}
                         value={repo.push}
                         onChange={push =>
@@ -820,6 +866,11 @@ function RequestForm({
                     </Row>
                   </div>
                 )}
+                <PushBranchReasons
+                  className='md:col-span-5'
+                  what={`Repository ${index + 1}`}
+                  reasons={pushBranchReasons(repo.access, repo.push, repo.branch)}
+                />
               </div>
             ))}
             {state.repos.map((repo, index) => {

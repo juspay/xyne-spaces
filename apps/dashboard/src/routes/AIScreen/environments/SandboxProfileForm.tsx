@@ -45,6 +45,7 @@ import {
   type SandboxProfileToEdit,
   type SandboxRepoAccess,
 } from '@/services/claw/sandboxEnvironmentRequestsService';
+import { pushBranchReasons } from '@/services/claw/sandboxPushBranches';
 import { cn } from '@/utils/classNames';
 import {
   sandboxEnvironmentRequestsPrefix,
@@ -56,7 +57,7 @@ import {
   OrgTokenFields,
   useSandboxOrgs,
 } from './SandboxOrgTokens';
-import { WordList } from './SandboxEnvironmentRequestForm';
+import { PushBranchReasons, WordList } from './SandboxEnvironmentRequestForm';
 import { adminSandboxTabUrl } from './sandboxPaths';
 
 const TRACK = 'Environments';
@@ -461,8 +462,14 @@ function StepEditor({
   );
 }
 
-/** The first required field that is empty, and the field to go to. Everything else claw-auth checks. */
-function firstProblem(form: SandboxProfileForm): { message: string; field?: string } | null {
+/**
+ * The first required field that is empty, or the first branch list that would be refused, and the field to go to.
+ * Everything else claw-auth checks. `repos`: the repositories the profile has, each with its own branch.
+ */
+function firstProblem(
+  form: SandboxProfileForm,
+  repos: SandboxProfileToEdit['repos'],
+): { message: string; field?: string } | null {
   if (!form.name.trim()) return { message: 'Profile name: required', field: 'profile-edit-name' };
   for (const [index, step] of form.steps.entries()) {
     const missing =
@@ -477,12 +484,33 @@ function firstProblem(form: SandboxProfileForm): { message: string; field?: stri
             : (!step.label && 'label') || (!step.cmd && 'command');
     if (missing) return { message: `Boot step ${index + 1}: ${missing} is required` };
   }
+  for (const repo of repos ?? []) {
+    const set = form.repoAccess[repo.repo];
+    const [reason] = set ? pushBranchReasons(set.access, set.push, repo.branch) : [];
+    if (reason) {
+      return {
+        message: `${repo.repo}, branches to push: ${reason}`,
+        // a read only repository has no list to go to: its access does
+        field: set?.access === 'rw' ? `profile-edit-push-${repo.repo}` : `profile-edit-access-${repo.repo}`,
+      };
+    }
+  }
   for (const [index, repo] of form.addRepos.entries()) {
     const field = `profile-edit-repo-url-${index}`;
     if (!repo.url.trim())
       return { message: `Added repository ${index + 1}: clone address is required`, field };
     if (!repo.branch.trim())
       return { message: `Added repository ${index + 1}: branch is required`, field };
+    const [reason] = pushBranchReasons(repo.access, repo.push, repo.branch);
+    if (reason) {
+      return {
+        message: `Added repository ${index + 1}, branches to push: ${reason}`,
+        field:
+          repo.access === 'rw'
+            ? `profile-edit-repo-push-${index}`
+            : `profile-edit-repo-access-${index}`,
+      };
+    }
   }
   return null;
 }
@@ -517,13 +545,22 @@ function problemText(problem: string): string {
 /** A repository's access, and on read and write its branches to push, as both kinds of rows of the form show them. */
 function AccessFields({
   id,
+  pushId,
   label,
+  what,
+  branch,
   access,
   push,
   onChange,
 }: {
   id: string;
+  /** The id of the field its branches are typed in. */
+  pushId: string;
   label: string;
+  /** The repository, as the form names it in a problem. */
+  what: string;
+  /** The repository's own branch, which its list may not cover. */
+  branch: string;
   access: SandboxRepoAccess;
   push: string[];
   onChange: (next: { access: SandboxRepoAccess; push: string[] }) => void;
@@ -553,6 +590,7 @@ function AccessFields({
       {access === 'rw' && (
         <Row wide label='Branches its sandboxes may push' hint={PUSH_BRANCHES_HINT}>
           <WordList
+            id={pushId}
             label={label}
             value={push}
             onChange={next => onChange({ access, push: next })}
@@ -560,6 +598,11 @@ function AccessFields({
           />
         </Row>
       )}
+      <PushBranchReasons
+        className='md:col-span-2'
+        what={what}
+        reasons={pushBranchReasons(access, push, branch)}
+      />
     </>
   );
 }
@@ -622,7 +665,7 @@ function EditForm({
   });
 
   const send = (): void => {
-    const problem = firstProblem(form);
+    const problem = firstProblem(form, profile.repos);
     if (problem) {
       setProblems([problem.message]);
       if (problem.field) document.getElementById(problem.field)?.focus();
@@ -779,7 +822,10 @@ function EditForm({
                     {set ? (
                       <AccessFields
                         id={`profile-edit-access-${repo.repo}`}
+                        pushId={`profile-edit-push-${repo.repo}`}
                         label={`Branches to push, ${repo.repo}`}
+                        what={repo.repo}
+                        branch={repo.branch}
                         access={set.access}
                         push={set.push}
                         onChange={next =>
@@ -846,7 +892,10 @@ function EditForm({
                   </Row>
                   <AccessFields
                     id={`profile-edit-repo-access-${index}`}
+                    pushId={`profile-edit-repo-push-${index}`}
                     label={`Branches to push, added repository ${index + 1}`}
+                    what={`Added repository ${index + 1}`}
+                    branch={repo.branch}
                     access={repo.access}
                     push={repo.push}
                     onChange={next => setRepo(index, next)}
