@@ -3,9 +3,10 @@
 // only in those shapes: packExtract (answer.ts) refuses anything else. `sealed` and `chunks` are the written text,
 // which the encryption service encrypts.
 //
-// This folder is the transformer's own copy of what it needs of @xyne/brain-core, so that everything that sees
-// plaintext here is in this app. The backend and Claw's tools read the same files with @xyne/brain-core: change both
-// together. src/brainExtract.test.ts fails when they read a file differently.
+// The transformer (apps/transformer, /extract-file) runs this folder. It is a copy of the reading half of
+// @xyne/brain-core, so that everything the transformer runs on plaintext is in this package. The backend and Claw's
+// tools read the same files with @xyne/brain-core: change both together. test/brain-read.test.mjs fails when they read
+// a file differently.
 import { isName, nameDigest, normalizeName, pageDigest, SOURCE_ID_RE } from './ids.js';
 import { dayOf, embedText, EVENT_KINDS, parsePage, SLUG_RE, stripGenerated, THING_KINDS, type Footnote, type Page } from './page.js';
 import { chunkSource, sourceIdentifiers, titleFor } from './source.js';

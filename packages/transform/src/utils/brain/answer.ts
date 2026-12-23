@@ -1,4 +1,4 @@
-// A Brain file's extract as this service answers it. It travels through the encryption service, which encrypts every string
+// A Brain file's extract as the transformer answers it. It travels through the encryption service, which encrypts every string
 // of `chunks` and passes the rest on as it is, for any file. So all written text goes in `chunks`, and `brain.texts` says
 // which is which by position (@xyne/brain-core's unpackExtract reads it back in the backend). `brain.plain` is what the
 // backend may read, and nothing looks at it again after here: a value that isn't of its fixed shape is refused.

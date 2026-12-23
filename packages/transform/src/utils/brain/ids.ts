@@ -1,7 +1,8 @@
 // Ids, digests and names in a Brain file, read as @xyne/brain-core reads them (extract.ts says why this is a copy).
-import { createHash } from 'node:crypto';
+import { sha256 as sha256Bytes } from '@noble/hashes/sha2';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
 
-const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex');
+const sha256 = (s: string): string => bytesToHex(sha256Bytes(utf8ToBytes(s)));
 
 /**
  * A page's name (its slug) as it leaves the encryption service or Claw for the backend. A slug can name a person or

@@ -1,8 +1,8 @@
 // A Brain file's index data. `plain` is what the backend may read (ids, enums, dates, and digests of page names and
 // people's names); `sealed` and `chunks` are the written text. The backend runs this only with client encryption off.
 // With it on, the transformer (behind the encryption service) builds the same from the opened file, with its own copy
-// of this file and of what it reads with (apps/transformer/src/brain), so the backend never reads the file: change
-// both together. apps/transformer/src/brainExtract.test.ts fails when they read a file differently.
+// of this file and of what it reads with (packages/transform/src/utils/brain), so the backend never reads the file: change
+// both together. packages/transform/test/brain-read.test.mjs fails when they read a file differently.
 import { isName, nameDigest, normalizeName, pageDigest, SOURCE_ID_RE } from "./ids.js";
 import { dayOf, embedText, EVENT_KINDS, parsePage, SLUG_RE, stripGenerated, THING_KINDS, type Footnote, type Page } from "./pages.js";
 import { chunkSource, sourceIdentifiers, titleFor } from "./sources.js";

@@ -1,4 +1,4 @@
-// A Brain file's extract as the transformer answers it (its packExtract, apps/transformer/src/brain/answer.ts): the
+// A Brain file's extract as the transformer answers it (its packExtract, packages/transform/src/utils/brain/answer.ts): the
 // encryption service encrypts every string of `chunks` and passes the rest on as it is, so all written text is in
 // `chunks`, and `brain.texts` says which is which by position. `brain.plain` is what the backend may read, checked there.
 
