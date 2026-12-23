@@ -251,8 +251,9 @@ async function indexSource(ctx: BrainCtx, item: Item): Promise<void> {
     ingestedAt: item.createdAt.getTime(),
     occurredAt: occurredAtOf(item),
   });
-  // An upload waits for the person's next build. A call's source is written by the build run itself.
-  if (ctx.loc.folderPath.startsWith('sources/uploads')) {
+  // An upload, or a note Ask AI saved from a chat, waits for the person's next build. A call's source is
+  // written by the build run itself.
+  if (ctx.loc.folderPath.startsWith('sources/uploads') || ctx.loc.folderPath === 'sources/chats') {
     await addInboxItem({
       workspaceId: ctx.workspaceId,
       ownerUserId: ctx.ownerId,

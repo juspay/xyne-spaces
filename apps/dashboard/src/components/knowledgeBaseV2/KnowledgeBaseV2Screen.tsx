@@ -593,17 +593,21 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
 
   // ── Brain ────────────────────────────────────────────────────────────
   // A person's Brain is private and keeps a fixed layout (the backend refuses the rest), so its
-  // cards don't offer what would only fail: no Share anywhere, and Rename / Delete only for the
-  // person's own uploads (sources/uploads and folders in it).
+  // cards don't offer what would only fail: no Share anywhere, Rename / Delete only for the
+  // person's own uploads (sources/uploads and folders in it), and Delete for the notes Ask AI saved
+  // from their chats (sources/chats).
   const isBrainCollection = useCallback(
     (id: string | null): boolean =>
       !!id && globalCollections.byId(id)?.scopeType === BRAIN_SCOPE_TYPE,
     [globalCollections],
   );
-  const inBrainUploads = useMemo(() => {
+  const { inBrainUploads, inBrainChats } = useMemo(() => {
     const names = chain.map(folder => folder.name);
     const sources = names.indexOf('sources');
-    return sources >= 0 && names[sources + 1] === 'uploads';
+    return {
+      inBrainUploads: sources >= 0 && names[sources + 1] === 'uploads',
+      inBrainChats: sources >= 0 && names[sources + 1] === 'chats' && names.length === sources + 2,
+    };
   }, [chain]);
   const entryActionAllowed = useCallback(
     (entry: CollectionChild, action: EntryAction): boolean => {
@@ -612,9 +616,10 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
       // Inside a Brain.
       if (!isBrainCollection(collectionId)) return true;
       if (action === 'share') return false;
+      if (inBrainChats) return action === 'delete';
       return inBrainUploads;
     },
-    [isAtRoot, isBrainCollection, collectionId, inBrainUploads],
+    [isAtRoot, isBrainCollection, collectionId, inBrainUploads, inBrainChats],
   );
 
   // Open the per-collection ingestion status drawer (root badge click).

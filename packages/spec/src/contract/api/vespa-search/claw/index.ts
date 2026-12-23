@@ -571,6 +571,23 @@ export const claw = route('/claw', {
     response: z.object({ success: z.literal(true), sourceId: z.string(), fileId: z.string(), created: z.boolean() }),
   },
   /**
+   * A note Ask AI saved from a chat (the person approved it), written into Brain/sources/chats. It waits
+   * for the person's next Build all like an upload. `markdown` arrives sealed and is stored without the
+   * backend opening it; the file name holds only the date and a code (@xyne/brain-core chatNoteFileName).
+   */
+  brainChatSource: {
+    method: 'POST',
+    path: '/brain/source/chat',
+    body: z.object({
+      fileName: z.string().regex(/^\d{4}-\d{2}-\d{2} chat-[0-9a-f]{8}\.md$/),
+      // As it arrives: workspace ciphertext of at most CHAT_NOTE_MAX_CHARS (20,000) characters of text.
+      markdown: unreadableString(z.string().max(150_000)),
+    }),
+    // Nothing is derived from the text: it is stored as a file without being read.
+    sourceToDerived: { markdown: {} },
+    response: z.object({ success: z.literal(true), sourceId: z.string(), fileId: z.string(), created: z.boolean() }),
+  },
+  /**
    * One page, written into Brain/wiki/<type>/<page id>.md: a new file, or a new version of the page's file
    * when `baseVersion` matches its current version (409 when it doesn't). `markdown` arrives sealed.
    */

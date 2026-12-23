@@ -50,6 +50,9 @@ export class BrainWriteError extends Error {
 
 const collections = new CollectionRepository();
 
+/** A chat note's file name (@xyne/brain-core chatNoteFileName): the date and a code, nothing readable. */
+const CHAT_FILE_NAME_RE = /^\d{4}-\d{2}-\d{2} chat-[0-9a-f]{8}\.md$/;
+
 /** Start a build batch: take the build lock and claim up to BUILD_BATCH_SIZE waiting items. */
 export async function claimBuild(userId: string, workspaceId: string) {
   // `br_<claim time, base 36>_<random>`: endBuildRun tells which run a batch belongs to by its claim time.
@@ -297,6 +300,31 @@ export async function writeCallSource(args: {
     keepExisting: true,
   });
   // The source id is the stored file's (sourceIdOf(fileId, version)): the run cites it in footnotes.
+  return { sourceId: sourceIdOf(r.fileId, r.version), fileId: r.fileId, created: r.created };
+}
+
+/**
+ * A note Ask AI saved from a chat (the person approved it), into Brain/sources/chats. Its file job indexes
+ * it and puts it in the inbox for the person's next Build all, as an upload. The same note again is the
+ * same file (its name comes from its text), so it is kept, not written twice.
+ */
+export async function writeChatSource(args: {
+  userId: string;
+  workspaceId: string;
+  fileName: string;
+  markdown: UnreadableString;
+}): Promise<{ sourceId: string; fileId: string; created: boolean }> {
+  if (!CHAT_FILE_NAME_RE.test(args.fileName)) throw new BrainWriteError(400, 'A chat note file name is "<date> chat-<code>.md"');
+  const brain = await ensureBrainCollection(args.userId, args.workspaceId);
+  const r = await writeFile({
+    userId: args.userId,
+    workspaceId: args.workspaceId,
+    rootId: brain.root.id,
+    folderId: brain.byPath['sources/chats']!,
+    fileName: args.fileName,
+    markdown: args.markdown,
+    keepExisting: true,
+  });
   return { sourceId: sourceIdOf(r.fileId, r.version), fileId: r.fileId, created: r.created };
 }
 

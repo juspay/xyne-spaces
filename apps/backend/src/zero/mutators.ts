@@ -574,26 +574,33 @@ const COLLECTION_ROLE_RANK: Record<CollectionRole, number> = {
  * people may add, upload or rename folders (the rest of the layout is fixed).
  */
 async function isInBrainUploads(tx: AnyTransaction, folderId: string): Promise<boolean> {
-  // The folder's path under the Brain root, top first.
+  const names = await brainFolderNames(tx, folderId);
+  return names[0] === 'sources' && names[1] === 'uploads';
+}
+
+/** A Brain folder's path under the Brain root, top first ("sources", "uploads"). */
+async function brainFolderNames(tx: AnyTransaction, folderId: string): Promise<string[]> {
   const names: string[] = [];
   let folder = await tx.run(zql.collections.where('id', folderId).one());
   while (folder && folder.parentId) {
     names.unshift(folder.name);
     folder = await tx.run(zql.collections.where('id', folder.parentId).one());
   }
-  return names[0] === 'sources' && names[1] === 'uploads';
+  return names;
 }
 
 /**
- * Refuse deleting what isn't the person's own in a Brain: only files in `sources/uploads`, and folders they
- * made inside it, may go. The Brain itself, its fixed folders and the generated pages stay: deleting the
- * Brain would leave its pages searchable while a new, empty one is made. `folderId`: the folder the deleted
- * file or folder is in (none for a whole collection).
+ * Refuse deleting what isn't the person's own in a Brain: only files in `sources/uploads`, folders they
+ * made inside it, and the notes Ask AI saved from their chats (`sources/chats`) may go. The Brain itself, its
+ * fixed folders and the generated pages stay: deleting the Brain would leave its pages searchable while a
+ * new, empty one is made. `folderId`: the folder the deleted file or folder is in (none for a whole collection).
  */
 async function assertBrainDeleteAllowed(tx: AnyTransaction, scopeType: string | null | undefined, folderId: string | null | undefined): Promise<void> {
   if (!isBrainScope(scopeType)) return;
-  if (!folderId || !(await isInBrainUploads(tx, folderId))) {
-    throw new Error('Only your own uploads can be deleted from your Brain');
+  const names = folderId ? await brainFolderNames(tx, folderId) : [];
+  const own = names[0] === 'sources' && (names[1] === 'uploads' || (names[1] === 'chats' && names.length === 2));
+  if (!own) {
+    throw new Error('Only your uploads and the notes saved from your chats can be deleted from your Brain');
   }
 }
 

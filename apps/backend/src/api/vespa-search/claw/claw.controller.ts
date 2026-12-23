@@ -9,6 +9,7 @@ import {
   pageVersions,
   taskVersions,
   writeCallSource,
+  writeChatSource,
   writePage,
   writeTask,
 } from '@/services/brain/brainWrites';
@@ -724,6 +725,16 @@ export const clawBrainCallSource = controller(api.vespaSearch.claw.brainCallSour
   return brainWrite(async () => ({
     success: true as const,
     ...(await writeCallSource({ userId: p.userId, workspaceId: p.workspaceId, callId: body.callId, fileName: body.fileName, markdown: body.markdown })),
+  }));
+});
+
+/** POST /vespaSearch/claw/brain/source/chat: a note Ask AI saved from a chat, which the person approved. */
+export const clawBrainChatSource = controller(api.vespaSearch.claw.brainChatSource, async (ctx) => {
+  const { body } = ctx;
+  const p = brainWriterOf(ctx);
+  return brainWrite(async () => ({
+    success: true as const,
+    ...(await writeChatSource({ userId: p.userId, workspaceId: p.workspaceId, fileName: body.fileName, markdown: body.markdown })),
   }));
 });
 
