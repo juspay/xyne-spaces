@@ -129,9 +129,9 @@ export const internalDeskCanvasCallback = controller(api.internal.deskCanvasCall
   handleDeskCanvasClawCallbackInCanvasWorkspace(params, body),
 );
 
-/** POST /internal/automations/claw-callback/:executionId/:stepName: Claw's result for an automation's parked agent step. */
-export const internalAutomationClawCallback = controller(api.internal.automationClawCallback, clawOptions, async ({ params, body }) =>
-  handleAutomationClawCallbackInExecutionWorkspace(params, body),
+/** POST /internal/automations/claw-callback/:executionId/:stepName?runId=: Claw's result for an automation's parked agent step. */
+export const internalAutomationClawCallback = controller(api.internal.automationClawCallback, clawOptions, async ({ params, query, body }) =>
+  handleAutomationClawCallbackInExecutionWorkspace({ ...params, runId: query.runId }, body),
 );
 
 /** POST /internal/workflows-v2/claw-callback/:executionId?nodePath=&attempt=&turn=: Claw's result for a workflow's parked agent step. */

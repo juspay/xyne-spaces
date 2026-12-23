@@ -2,20 +2,31 @@ import { ContractError } from '@/framework/api';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { automationQueue } from '../queue/automation.queue';
+import { agentRuns } from '../services/agent-run-store';
 
 /**
  * Claw's result for an automation's parked RUN_AGENT step (POST
- * /api/internal/automations/claw-callback/:executionId/:stepName, api/internal/s2s.controller.ts):
- * stored on the step, and the run resumed. Throws ContractError for the 500.
+ * /api/internal/automations/claw-callback/:executionId/:stepName?runId=, api/internal/s2s.controller.ts):
+ * stored on the step, and the run resumed. Dropped unless it is the first result of a run Spaces
+ * dispatched for this execution and step (agent-run-store). Throws ContractError for the 500.
  */
 export async function handleClawCallback(
-  params: { executionId: string; stepName: string },
+  params: { executionId: string; stepName: string; runId?: string },
   body: unknown,
 ): Promise<{ success: true }> {
-  const { executionId, stepName } = params;
+  const { executionId, stepName, runId } = params;
   const payload = (body ?? {}) as Record<string, unknown>;
 
+  let claimed = false;
   try {
+    claimed = !!runId && (await agentRuns.claim(runId, executionId, stepName));
+    if (!claimed) {
+      logger.warn(
+        `[automations] claw-callback dropped: not a run waiting for execution=${executionId} step=${stepName} hasRunId=${!!runId}`,
+      );
+      return { success: true };
+    }
+
     const [existingRow, workflowExecution] = await Promise.all([
       db.workflowStep.findUnique({
         where: { workflowExecutionId_stepName: { workflowExecutionId: executionId, stepName } },
@@ -61,6 +72,11 @@ export async function handleClawCallback(
       `[automations] claw-callback failed execution=${executionId} step=${stepName}:`,
       err,
     );
+    if (claimed && runId) {
+      await agentRuns.release(runId, executionId, stepName).catch((releaseErr: unknown) =>
+        logger.error(`[automations] claw-callback: run not released execution=${executionId} step=${stepName}:`, releaseErr),
+      );
+    }
     throw new ContractError(500, { success: false, error: 'failed to persist callback' });
   }
 }
