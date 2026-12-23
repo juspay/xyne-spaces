@@ -3,11 +3,9 @@ import { AgentDispatchClient, EgressClient, RoomServiceClient, TwirpError } from
 
 const LIVEKIT = 'wss://livekit.example.com';
 const mockConfig = {
-  livekit: { url: LIVEKIT, apiKey: 'key', apiSecret: 'secret', signing: 'local', sealedApiKey: '', sealedApiSecret: '' },
-  enc: { enableDbEncryption: true },
+  livekit: { url: LIVEKIT, apiKey: 'ck', apiSecret: 'cs' },
   internal: { transitProxyEgressUrl: 'http://egress:3021', transitProxyEgressKeyVersion: 3, transitProxyEgressTimeoutMs: 15000 },
 };
-const mockSealEvent = jest.fn(async (input: unknown) => ({ sealed: JSON.stringify(input) }));
 const mockSealLivekit = jest.fn(async (input: unknown) => ({ sealed: JSON.stringify(input) }));
 const mockGatewayAnswerFacts = jest.fn();
 const mockGatewayAnswerUnreadable = jest.fn();
@@ -18,7 +16,7 @@ jest.mock('@/config/env', () => ({ config: mockConfig }));
 jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
 jest.mock('@/services/otel/apiMetrics', () => ({ recordApiEgress: jest.fn() }));
 // A LiveKit answer is never decrypted here: the provider has no decrypt.
-jest.mock('@/services/encryption/provider', () => ({ getEncryptionProvider: () => ({ sealEvent: mockSealEvent, sealLivekit: mockSealLivekit }) }));
+jest.mock('@/services/encryption/provider', () => ({ getEncryptionProvider: () => ({ sealLivekit: mockSealLivekit }) }));
 jest.mock('@/services/callAi/gatewayLlm', () => ({
   gatewayAnswerFacts: (...args: unknown[]) => mockGatewayAnswerFacts(...args),
   gatewayAnswerUnreadable: (...args: unknown[]) => mockGatewayAnswerUnreadable(...args),
@@ -30,7 +28,7 @@ jest.mock('@/services/encryption/unreadableBuilder', () => ({ composeSafe: (...a
 import { createLiveKitClient, gatewayToken, gatewayVerifiesWebhook, mergeRoomMetadataSealed } from './livekitGateway';
 
 const rooms = () => createLiveKitClient(RoomServiceClient);
-const target = (call: number) => (mockSealEvent.mock.calls[call][0] as { target: Record<string, unknown> }).target;
+const operation = (call: number) => (mockSealLivekit.mock.calls[call][0] as { operation: Record<string, unknown> }).operation;
 
 describe('createLiveKitClient', () => {
   const realFetch = global.fetch;
@@ -43,8 +41,7 @@ describe('createLiveKitClient', () => {
     fetchMock.mockReset();
     global.fetch = fetchMock;
     mockConfig.internal.transitProxyEgressUrl = 'http://egress:3021';
-    mockConfig.enc.enableDbEncryption = true;
-    mockConfig.livekit.url = LIVEKIT;
+    mockConfig.livekit = { url: LIVEKIT, apiKey: 'ck', apiSecret: 'cs' };
   });
   afterAll(() => {
     global.fetch = realFetch;
@@ -59,14 +56,7 @@ describe('createLiveKitClient', () => {
     expect(room).toMatchObject({ name: 'room-1', numParticipants: 2, metadata: '' });
     expect(mockGatewayAnswerFacts.mock.calls[0][0]).toBe('livekitRooms');
     expect(fetchMock.mock.calls[0][0]).toBe('http://egress:3021/deliver');
-    // Every string of the answer encrypted on its own, never the answer as one text.
-    expect(target(0)).toEqual({
-      type: 'request',
-      url: 'https://livekit.example.com/twirp/livekit.RoomService/ListRooms',
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: expect.stringMatching(/^Bearer /) },
-      timeoutSecs: expect.any(Number),
-    });
+    expect(operation(0)).toEqual({ type: 'api', service: 'RoomService', method: 'ListRooms', timeoutSecs: expect.any(Number) });
   });
 
   it('reads participants, dispatches and recordings as ids, enum names, numbers and booleans', async () => {
@@ -133,7 +123,8 @@ describe('createLiveKitClient', () => {
       { template: { name: 'jsonMerge' }, inputs: { json: stored, patch: { hostControlsVersion: 1 } } },
       { workspaceId: 'ws-1' },
     );
-    expect(target(1).url).toBe('https://livekit.example.com/twirp/livekit.RoomService/UpdateRoomMetadata');
+    expect(operation(1)).toMatchObject({ service: 'RoomService', method: 'UpdateRoomMetadata' });
+    expect(mockSealLivekit.mock.calls[1][0]).toMatchObject({ workspaceId: 'ws-1' });
   });
 
   it('says a room does not exist when ListRooms has no room of that name', async () => {
@@ -144,19 +135,25 @@ describe('createLiveKitClient', () => {
   });
 
   it.each([
-    ['the gateway is off', () => (mockConfig.internal.transitProxyEgressUrl = '')],
-    ['its answers cannot be opened', () => (mockConfig.enc.enableDbEncryption = false)],
-    ['LiveKit is local', () => (mockConfig.livekit.url = 'ws://localhost:7880')],
-  ])('stays direct when %s', async (_case, arrange) => {
+    ['the gateway', () => (mockConfig.internal.transitProxyEgressUrl = '')],
+    ['the pair', () => (mockConfig.livekit.apiSecret = '')],
+  ])('fails without %s, and sends nothing', async (_case, arrange) => {
     arrange();
-    fetchMock.mockResolvedValue(new Response(JSON.stringify({ rooms: [] })));
-    await rooms().listRooms();
-    expect(String(fetchMock.mock.calls[0][0])).toBe(`${mockConfig.livekit.url.replace('ws', 'http')}/twirp/livekit.RoomService/ListRooms`);
-    expect(mockSealEvent).not.toHaveBeenCalled();
+    await expect(rooms().listRooms()).rejects.toThrow(/LiveKit needs/);
+    await expect(gatewayToken({ type: 'agent-token' })).rejects.toThrow(/LiveKit needs/);
+    expect(mockSealLivekit).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('goes through the gateway for a local LiveKit too', async () => {
+    mockConfig.livekit.url = 'ws://localhost:7880';
+    livekitAnswers(200, {});
+    await rooms().deleteRoom('room-1');
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['http://egress:3021/deliver']);
   });
 });
 
-describe('LIVEKIT_SIGNING=gateway', () => {
+describe('signing by the gateway', () => {
   const realFetch = global.fetch;
   const fetchMock = jest.fn();
   const answers = (body: unknown) => fetchMock.mockImplementation(async () => new Response(JSON.stringify({ status: 200, body })));
@@ -167,9 +164,8 @@ describe('LIVEKIT_SIGNING=gateway', () => {
     fetchMock.mockReset();
     global.fetch = fetchMock;
     mockConfig.internal.transitProxyEgressUrl = 'http://egress:3021';
-    mockConfig.enc.enableDbEncryption = true;
-    // As in production: this process has no pair, only its ciphertext.
-    mockConfig.livekit = { url: LIVEKIT, apiKey: '', apiSecret: '', signing: 'gateway', sealedApiKey: 'ck', sealedApiSecret: 'cs' };
+    // As in production: only the pair's ciphertext.
+    mockConfig.livekit = { url: LIVEKIT, apiKey: 'ck', apiSecret: 'cs' };
   });
   afterAll(() => {
     global.fetch = realFetch;
@@ -187,7 +183,6 @@ describe('LIVEKIT_SIGNING=gateway', () => {
         body: expect.stringContaining('"room":"room-1"'),
       },
     ]);
-    expect(mockSealEvent).not.toHaveBeenCalled();
     expect(fetchMock.mock.calls[0][0]).toBe('http://egress:3021/deliver');
   });
 

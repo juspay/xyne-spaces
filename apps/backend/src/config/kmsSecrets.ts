@@ -78,7 +78,7 @@ export const KMS_ENCRYPTED_KEYS = [
  * Ciphertext this service only passes on: a key it may not use opens them, inside the encryption
  * service. Mounted beside the others, so left as they are here.
  */
-const PASSED_ON_SEALED: readonly string[] = ['LIVEKIT_SEALED_API_KEY', 'LIVEKIT_SEALED_API_SECRET'];
+const PASSED_ON_SEALED: readonly string[] = ['LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET'];
 
 let decrypted: Record<string, string> | null = null;
 

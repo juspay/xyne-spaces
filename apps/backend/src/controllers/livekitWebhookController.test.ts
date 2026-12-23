@@ -1,7 +1,7 @@
 import { AccessToken } from 'livekit-server-sdk';
 import { createHash } from 'node:crypto';
 
-const mockConfig = { livekit: { apiKey: 'key', apiSecret: 'secret', signing: 'gateway' } };
+const mockConfig = { livekit: { apiKey: 'key', apiSecret: 'secret' } };
 const mockVerify = jest.fn();
 const mockHandle = jest.fn();
 const mockResolveWorkspace = jest.fn();
@@ -9,7 +9,6 @@ const mockResolveWorkspace = jest.fn();
 jest.mock('@/config/env', () => ({ config: mockConfig }));
 jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
 jest.mock('@/services/livekitGateway', () => ({
-  gatewaySigns: () => mockConfig.livekit.signing === 'gateway',
   gatewayVerifiesWebhook: (...args: unknown[]) => mockVerify(...args),
 }));
 jest.mock('@/bypassAcl/appCoreServices', () => ({ handleLivekitWebhookEventInCallWorkspaceData: (...args: unknown[]) => mockHandle(...args) }));
@@ -38,7 +37,6 @@ const post = (authorization?: string) => new LiveKitWebhookController().processW
 describe('LiveKit webhook signatures', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockConfig.livekit.signing = 'gateway';
     mockResolveWorkspace.mockResolvedValue(null);
   });
 
@@ -63,12 +61,11 @@ describe('LiveKit webhook signatures', () => {
     expect(mockResolveWorkspace).not.toHaveBeenCalled();
   });
 
-  it('checks the signature itself when it signs locally', async () => {
-    mockConfig.livekit.signing = 'local';
+  it("does not take an event signed with what this process holds: only the gateway's word counts", async () => {
+    mockVerify.mockResolvedValue(false);
     const token = new AccessToken('key', 'secret', { ttl: '5m' });
     token.sha256 = createHash('sha256').update(body).digest('base64');
-    expect((await post(await token.toJwt())).status).toBe(200);
-    expect((await post('forged')).status).toBe(400);
-    expect(mockVerify).not.toHaveBeenCalled();
+    expect((await post(await token.toJwt())).status).toBe(400);
+    expect(mockResolveWorkspace).not.toHaveBeenCalled();
   });
 });

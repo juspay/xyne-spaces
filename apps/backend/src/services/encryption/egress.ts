@@ -211,7 +211,8 @@ export async function sendExternal(request: ExternalRequest): Promise<ExternalRe
 
 /**
  * A LiveKit operation, done by the egress gateway with our LiveKit API key pair, which this process
- * holds only as ciphertext (LIVEKIT_SIGNING=gateway). An `api` call's answer comes back as sendExternal's.
+ * holds only as ciphertext. An `api` call's answer comes back as sendExternal's. Never sent direct:
+ * without the gateway or the pair it fails.
  */
 export async function sendLivekit(
   operation: LivekitOperation,
@@ -220,11 +221,14 @@ export async function sendLivekit(
   const name = operation.type === 'api' ? `livekit.${operation.service}.${operation.method}` : `livekit.${operation.type}`;
   let ok = false;
   try {
+    if (!isEgressGatewayOn() || !config.livekit.apiKey || !config.livekit.apiSecret) {
+      throw new Error('LiveKit needs TRANSIT_PROXY_EGRESS_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET');
+    }
     const signal = AbortSignal.timeout(timeoutMs);
     const { sealed } = await getEncryptionProvider().sealLivekit({
       proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
-      apiKey: config.livekit.sealedApiKey,
-      apiSecret: config.livekit.sealedApiSecret,
+      apiKey: config.livekit.apiKey,
+      apiSecret: config.livekit.apiSecret,
       operation,
       ...(body === undefined ? {} : { body: JSON.stringify(withStoredValues(body)) }),
       ...(workspaceId ? { workspaceId } : {}),

@@ -10,7 +10,7 @@ import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { v4 as uuidv4 } from 'uuid';
 import { callSideEffectService } from '@/services/callSideEffectService';
 import { callActivationService } from '@/services/callActivationService';
-import { gatewaySigns, gatewayVerifiesWebhook } from '@/services/livekitGateway';
+import { gatewayVerifiesWebhook } from '@/services/livekitGateway';
 import { livekitWebhookACL } from './livekitWebhookACL';
 import { transcriptService } from '@/services/transcriptService';
 import {
@@ -61,8 +61,7 @@ export class LiveKitWebhookController {
   }
 
   constructor() {
-    // Initialize webhook receiver with existing API credentials
-    // LiveKit uses the same API secret for webhook signature verification
+    // Only reads events: the gateway checks their signatures (processWebhook).
     this.receiver = new WebhookReceiver(
       config.livekit.apiKey,
       config.livekit.apiSecret
@@ -102,11 +101,10 @@ export class LiveKitWebhookController {
 
     logger.info('[LiveKit Webhook] webhook_received', { body_bytes: body.length });
 
-    // With the gateway holding the key pair, it checks the signature. An event nobody could check is
-    // refused as unavailable, not as forged, and never handled.
-    const checkedByGateway = gatewaySigns();
+    // The gateway checks the signature. An event nobody could check is refused as unavailable, not as
+    // forged, and never handled.
     let signed = false;
-    if (checkedByGateway && authorization) {
+    if (authorization) {
       try {
         signed = await gatewayVerifiesWebhook(body, authorization);
       } catch (error) {
@@ -119,12 +117,9 @@ export class LiveKitWebhookController {
     // are distinguishable from processing errors in logs.
     let event: WebhookEvent;
     try {
-      if (checkedByGateway && !signed) throw new Error('not signed by LiveKit');
-      event = await this.receiver.receive(
-        body.toString('utf8'),
-        authorization,
-        checkedByGateway,
-      );
+      if (!signed) throw new Error('not signed by LiveKit');
+      // Checked above: the receiver only reads the event.
+      event = await this.receiver.receive(body.toString('utf8'), authorization, true);
     } catch (authError) {
       logger.error('[LiveKit Webhook] webhook_auth_failed', {
         content_type: contentType,
