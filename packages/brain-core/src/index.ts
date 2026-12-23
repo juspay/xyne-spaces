@@ -3,6 +3,7 @@ export * from "./pages.js";
 export * from "./sources.js";
 export * from "./derive.js";
 export * from "./calls.js";
+export * from "./chats.js";
 export * from "./layout.js";
 export * from "./builder-prompt.js";
 export * from "./graph-check.js";

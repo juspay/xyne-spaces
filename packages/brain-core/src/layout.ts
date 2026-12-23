@@ -3,6 +3,7 @@
 //   Brain                 scopeType BRAIN          private, owner = the person, no shares, no agent grants
 //   ├── sources/          scopeType BRAIN_SOURCES  sub-folders inherit their parent's scopeType
 //   │   ├── calls/        <date> <call title>.md, written by the build run
+//   │   ├── chats/        <date> chat-<code>.md, notes Ask AI saved from a chat with the person's approval
 //   │   └── uploads/      what the person adds: .txt and .md, at most 1 MB
 //   ├── wiki/             scopeType BRAIN_WIKI     written only by the build run
 //   │   ├── thing/        <slug>.md
@@ -22,6 +23,7 @@ export const BRAIN_COLLECTION_NAME = "Brain";
 export const BRAIN_FOLDERS: ReadonlyArray<{ path: string; scopeType: string }> = [
   { path: "sources", scopeType: BRAIN_SOURCES_SCOPE },
   { path: "sources/calls", scopeType: BRAIN_SOURCES_SCOPE },
+  { path: "sources/chats", scopeType: BRAIN_SOURCES_SCOPE },
   { path: "sources/uploads", scopeType: BRAIN_SOURCES_SCOPE },
   { path: "wiki", scopeType: BRAIN_WIKI_SCOPE },
   { path: "wiki/thing", scopeType: BRAIN_WIKI_SCOPE },
