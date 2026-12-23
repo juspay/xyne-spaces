@@ -61,6 +61,9 @@ pub struct Chunk {
     /// `{ audio: base64 16 kHz LINEAR16, hints? }` (hints in chunk 0), encrypted for the egress
     /// gateway under `stt-stream/v1|<callId>|<stream>|<seq>|<end>`, base64.
     pub sealed: String,
+    /// With the last chunk: the whole speech as an utterance's `sealed`, for when its stream failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<String>,
 }
 
 /// The speech being streamed.
@@ -180,6 +183,16 @@ impl Track {
 
     /// The live speech's audio from `from` to `to`, sealed; `end` closes its stream.
     fn chunk(&mut self, gateway_key: &[u8; 32], from: u32, to: u32, end: bool) -> Result<Chunk> {
+        let fallback = match &self.live {
+            Some(live) if end => {
+                let speech = Range {
+                    start: live.start,
+                    end: to,
+                };
+                Some(self.utterance(gateway_key, &speech)?.sealed)
+            }
+            _ => None,
+        };
         // Decoded from a little earlier, for the decoder to settle, not from the speech's start.
         let packets = &self.packets[self.before(shift(from, -(WARM_UP as i64)))..self.before(to)];
         let pcm = cut(
@@ -212,6 +225,7 @@ impl Track {
                 plain.to_string().as_bytes(),
                 aad.as_bytes(),
             )),
+            fallback,
         };
         live.seq += 1;
         live.sent_to = to;

@@ -137,3 +137,31 @@ fn chunks_carry_the_speech_in_order_and_seal_their_place_in_it() {
         );
     }
 }
+
+#[test]
+fn the_last_chunk_also_carries_the_whole_speech_for_deliver() {
+    let mut track = Track::new("room", Arc::new(CallKey::new("k")), true);
+    track.hints = vec!["Xyne Spaces".into()];
+    track.packets = tone();
+    let start = shift(track.packets[0].ts, (WARM_UP + RATE / 10) as i64);
+    let (middle, end) = (
+        shift(start, (RATE / 4) as i64),
+        shift(start, (RATE / 2) as i64),
+    );
+    let from = track.go_live(start);
+    let first = track.chunk(&GATEWAY, from, middle, false).unwrap();
+    let last = track.chunk(&GATEWAY, middle, end, true).unwrap();
+    assert!(first.fallback.is_none());
+    let whole: serde_json::Value = serde_json::from_slice(&opened(
+        &GATEWAY,
+        &unb64(last.fallback.as_ref().unwrap()).unwrap(),
+        b"stt/v1|room",
+    ))
+    .unwrap();
+    assert_eq!(whole["hints"][0], "Xyne Spaces");
+    // A WAV of the speech from its start, not only the last chunk.
+    assert_eq!(
+        unb64(whole["audio"].as_str().unwrap()).unwrap().len(),
+        44 + RATE / 2 * 2
+    );
+}

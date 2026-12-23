@@ -16,6 +16,8 @@ import (
 const (
 	sttWriteTimeout = 10 * time.Second
 	sttFinishWithin = 30 * time.Second
+	// A text of a replayed speech ending this soon after what was captioned is the same text.
+	replaySlack = 300 * time.Millisecond
 )
 
 // chunk is the next piece of one speech, from the media service, for the gateway's stream of it.
@@ -25,6 +27,8 @@ type chunk struct {
 	Seq    int    `json:"seq"`
 	End    bool   `json:"end"`
 	Sealed string `json:"sealed"`
+	// With the last chunk: the whole speech as an utterance, for /deliver when its stream failed.
+	Fallback string `json:"fallback"`
 }
 
 // sttOpen starts a stream at the gateway; sttChunk is each chunk after it.
@@ -42,6 +46,7 @@ type sttChunk struct {
 // sttResult is each message back: a final text, encrypted for the encryption service, or the end.
 type sttResult struct {
 	Text  string `json:"text"`
+	EndMs int64  `json:"endMs"` // where in the speech the text ends
 	Done  bool   `json:"done"`
 	Error string `json:"error"`
 }
@@ -54,60 +59,93 @@ type speechStream struct {
 }
 
 // openSpeech streams one speech's chunks to the gateway and turns each final text into a caption.
-// A stream cancelled before its last chunk is dropped there: the media service sends that speech
-// again, whole, under a new name.
-func (c *call) openSpeech(speaker speakerRef, at time.Time) *speechStream {
+// `heard` is the UnixMilli its speaker's speech is captioned up to. A stream cancelled before its
+// last chunk is dropped: the next media stream sends that speech again from its start. A stream
+// that failed sends the whole speech, from its last chunk, to /deliver.
+func (c *call) openSpeech(speaker speakerRef, at time.Time, heard *atomic.Int64) *speechStream {
 	ctx, cancel := context.WithCancel(c.ctx)
 	s := &speechStream{chunks: make(chan chunk, 64), cancel: cancel}
 	c.working.Go(func() {
 		defer cancel()
-		if err := c.streamSpeech(ctx, s.chunks, speaker, float64(at.UnixMilli())/1000); err != nil && ctx.Err() == nil {
-			slog.Error("utterance_lost", "call_id", c.id, "error", err)
+		fallback, err := c.streamSpeech(ctx, s.chunks, speaker, at, heard)
+		if err == nil || ctx.Err() != nil {
+			return
 		}
+		slog.Warn("speech_stream_failed", "call_id", c.id, "error", err)
+		for fallback == "" {
+			select {
+			case ch, ok := <-s.chunks:
+				if !ok {
+					return
+				}
+				fallback = ch.Fallback
+			case <-ctx.Done():
+				return
+			}
+		}
+		c.transcribe(speaker, utterance{Sealed: fallback}, at)
 	})
 	return s
 }
 
-func (c *call) streamSpeech(ctx context.Context, chunks <-chan chunk, speaker speakerRef, at float64) error {
+// streamSpeech returns the last chunk's fallback once it was sent.
+func (c *call) streamSpeech(ctx context.Context, chunks <-chan chunk, speaker speakerRef, at time.Time, heard *atomic.Int64) (fallback string, err error) {
 	var first chunk
 	select {
 	case first = <-chunks:
 	case <-ctx.Done():
-		return nil
+		return "", nil
 	}
 	conn, err := c.services.dialSTT(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	if err := writeJSON(conn, sttOpen{Sealed: c.session.STTTarget, Stream: first.Stream}); err != nil {
-		return err
+		return "", err
 	}
 
 	results := make(chan error, 1)
 	var ended atomic.Int64 // UnixMilli of the last chunk, once sent
-	go func() { results <- c.readSTT(conn, speaker, at, &ended) }()
-	for ch, ok := first, true; ok; ch, ok = <-chunks {
+	go func() { results <- c.readSTT(conn, speaker, at, heard, &ended) }()
+	for ch := first; ; {
 		if err := writeJSON(conn, sttChunk{Seq: ch.Seq, End: ch.End, Audio: ch.Sealed}); err != nil {
-			return err
+			// The gateway's own reason, when it sent one before closing.
+			select {
+			case gatewayErr := <-results:
+				if gatewayErr != nil {
+					err = gatewayErr
+				}
+			case <-time.After(time.Second):
+			}
+			return "", err
 		}
 		if ch.End {
 			now := time.Now()
 			ended.Store(now.UnixMilli())
 			_ = conn.SetReadDeadline(now.Add(sttFinishWithin))
-			break
+			return ch.Fallback, <-results
+		}
+		select {
+		case ch = <-chunks:
+		case err := <-results:
+			if err == nil {
+				err = errors.New("gateway: done before the speech ended")
+			}
+			return "", err
+		case <-ctx.Done():
+			return "", nil // cancelled: the speech comes again
 		}
 	}
-	if ended.Load() == 0 {
-		return nil // cancelled: the speech comes again
-	}
-	return <-results
 }
 
-// readSTT publishes each final text the gateway sends, until it says the stream is done.
-func (c *call) readSTT(conn *websocket.Conn, speaker speakerRef, at float64, ended *atomic.Int64) error {
+// readSTT publishes each final text the gateway sends, until it says the stream is done. Each is
+// timed from where it starts in the speech; one that `heard` already covers (the speech sent again
+// after its media stream was lost) is skipped.
+func (c *call) readSTT(conn *websocket.Conn, speaker speakerRef, at time.Time, heard, ended *atomic.Int64) error {
+	from := at.UnixMilli() // where the next text starts
 	for {
 		var r sttResult
 		if err := conn.ReadJSON(&r); err != nil {
@@ -122,9 +160,19 @@ func (c *call) readSTT(conn *websocket.Conn, speaker speakerRef, at float64, end
 			}
 			return nil
 		case r.Text != "":
-			caption, err := c.services.caption(c.ctx, c.session.Grant, r.Text, speaker, at)
+			start, end := from, at.UnixMilli()+r.EndMs
+			if r.EndMs > 0 {
+				from = end
+				if end <= heard.Load()+replaySlack.Milliseconds() {
+					continue
+				}
+			}
+			caption, err := c.services.caption(c.ctx, c.session.Grant, r.Text, speaker, float64(start)/1000)
 			if err != nil {
 				return err
+			}
+			if r.EndMs > 0 {
+				heard.Store(end)
 			}
 			if caption.Packet != nil {
 				c.transcript.add(caption.Entry)

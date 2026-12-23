@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pion/webrtc/v4"
@@ -47,6 +48,7 @@ type track struct {
 	stream   *stream
 	sent     uint16                   // sequence number of the last frame it was sent
 	speeches map[string]*speechStream // the speeches being transcribed as they go, by name
+	heard    atomic.Int64             // UnixMilli its speech is captioned up to, when streaming
 }
 
 // read collects the track's packets until the track is gone.
@@ -143,7 +145,8 @@ func (t *track) listen(ctx context.Context, gone <-chan struct{}) {
 
 // send streams the frames that are due. After an error, the next stream gets all that are left.
 func (t *track) send(ctx context.Context, last bool) (err error) {
-	if t.stream != nil && time.Since(t.stream.opened) > renewAfter {
+	// Not mid-speech: the speech would be sent again, and what was captioned of it with it.
+	if t.stream != nil && len(t.speeches) == 0 && time.Since(t.stream.opened) > renewAfter {
 		t.hangUp()
 	}
 	frames, end := t.unsent(last)
@@ -197,20 +200,22 @@ func (t *track) forward(ch chunk) {
 		if t.speeches == nil {
 			t.speeches = map[string]*speechStream{}
 		}
-		s = t.call.openSpeech(t.speaker(), t.arrived(ch.Start))
+		s = t.call.openSpeech(t.speaker(), t.arrived(ch.Start), &t.heard)
 		t.speeches[ch.Stream] = s
 	}
 	if !s.dropped {
 		select {
 		case s.chunks <- ch:
-		default: // the gateway is far behind: the speech is lost, not the track
-			slog.Error("utterance_lost", "call_id", t.call.id, "error", "gateway stream backed up")
+		default: // the gateway is far behind: the whole speech goes to /deliver at its end
+			slog.Warn("speech_stream_failed", "call_id", t.call.id, "error", "gateway stream backed up")
 			s.cancel()
 			s.dropped = true
 		}
 	}
 	if ch.End {
-		if !s.dropped {
+		if s.dropped {
+			t.call.transcribe(t.speaker(), utterance{Start: ch.Start, Sealed: ch.Fallback}, t.arrived(ch.Start))
+		} else {
 			close(s.chunks)
 		}
 		delete(t.speeches, ch.Stream)
