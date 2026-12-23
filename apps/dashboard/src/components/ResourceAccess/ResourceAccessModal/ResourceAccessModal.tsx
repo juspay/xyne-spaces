@@ -48,6 +48,23 @@ const accessTypeOptions = [
   { label: 'Admin', value: AccessType.ADMIN },
 ];
 
+const UNUSED_RESOURCE_NAMES = new Set([
+  'TOOLS',
+  'MODELS',
+  'AGENT-TOOLS-MAPPINGS',
+  'CHANNELS',
+  'CANVASES',
+  'PROJECTS',
+  'DASHBOARDS',
+  'TEAM-INTELLIGENCE-DASHBOARD',
+  'PRODUCT-INSIGHTS',
+  'CONFLUENCE-MIGRATION',
+  'VESPA',
+  'HEALTH',
+  'AUTH',
+  'KNOWLEDGE-BASE',
+]);
+
 export const ResourceAccessModal = ({
   userId,
   isOpen,
@@ -115,9 +132,12 @@ export const ResourceAccessModal = ({
   // Filter resources based on search
   const filteredResources = useMemo(() => {
     if (!resources) return [];
-    if (!searchTerm.trim()) return resources;
+    const visibleResources = resources.filter(
+      (resource: Resource) => !UNUSED_RESOURCE_NAMES.has(resource.name),
+    );
+    if (!searchTerm.trim()) return visibleResources;
     const searchLower = searchTerm.toLowerCase();
-    return resources.filter(
+    return visibleResources.filter(
       (resource: Resource) =>
         resource.name.toLowerCase().includes(searchLower) ||
         (resource.description && resource.description.toLowerCase().includes(searchLower)),
