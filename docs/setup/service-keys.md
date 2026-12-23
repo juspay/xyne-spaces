@@ -57,3 +57,9 @@ Public-key maps accept several kids, so a rotation needs no downtime:
 2. Add the new public key to every receiver's map next to the old one; deploy the receivers.
 3. Switch the sender to the new private key and kid; deploy it.
 4. Remove the old public key from the receivers' maps; deploy them; destroy the old private key.
+
+Spaces also reads tokens it signed itself (agents' app tokens and bot notes), so it is a receiver of
+its own key: for `spaces-*`, step 2 includes `CLAW_DELEGATION_PUBLIC_KEYS` on the Spaces backend and
+worker, with both the old and the new public key. Claw's data plane is a receiver too
+(`CLAW_SPACES_PUBLIC_KEYS`). Bot notes last a day, so wait a little over a day after step 3 before
+step 4. If the old key leaked, don't wait: remove it everywhere at once.

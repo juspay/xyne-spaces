@@ -15,16 +15,20 @@
  * to, for Claw's data plane (`clawRunAgent`, mintRunAgentToken): typ "claw-run-agent+jwt", claims
  * { iss "xyne-spaces", aud "xyne-claw-data-plane", msg, app, iat, exp (+5 min), jti }. The person's
  * browser signs the message; this names the agent, so claw-auth can't start that run as another.
+ *
+ * An event that starts a run also carries a bot note (claw/botNote.ts) for the agent's replies.
  */
 
 import { createHash, randomUUID } from 'crypto';
 import { config } from '@/config/env';
 import { findActiveAgentInstallRows } from '@/bypassAcl/workspace/claw';
 import { logger } from '@/utils/logger';
-import type { BaseAppEvent } from '@/apps/types';
+import { AppEventType, type BaseAppEvent } from '@/apps/types';
+import { db } from '@/database/client';
 import { externalBody } from '@/services/encryption/egress';
 import { CLAW_AUTH_AUDIENCE, CLAW_EVENT_TYP, DATA_PLANE_AUDIENCE, SPACES_ISSUER, signSpacesJwt } from './jwt';
 import type { AgentInstall } from './agentApps';
+import { botNoteHeader } from './botNote';
 import { runApprovalFor } from './runApproval';
 
 export const CLAW_EVENT_HEADER = 'x-spaces-event';
@@ -88,6 +92,34 @@ export function agentEventUrl(appId: string): string {
   return `${base}/claw/api/v1/webhook/app/${encodeURIComponent(appId)}`;
 }
 
+/**
+ * The bot note (claw/botNote.ts) of an event that starts a run: a mention of the agent, a DM, or for
+ * the Digital Twin a mention of a person. `{}` for any other event, which claw-auth only acknowledges.
+ */
+async function eventNote(agent: AgentInstall, event: BaseAppEvent): Promise<Record<string, string>> {
+  const payload = event.payload as unknown as Record<string, unknown>;
+  const id = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
+  const place = { kind: 'event' as const, channel: id(payload?.channelId), thread: id(payload?.conversationId), msg: id(payload?.messageId) };
+  if (event.eventType === AppEventType.APP_MENTION || event.eventType === AppEventType.DM) {
+    return botNoteHeader(agent, { ...place, person: id(payload?.userId) });
+  }
+  if (event.eventType !== AppEventType.USER_MENTIONED || !config.digitalTwinAppEmail) return {};
+  // A newer install's bot has the workspace id in its email (apps/core/appUtils.ts installApp).
+  const emails = [config.digitalTwinAppEmail, config.digitalTwinAppEmail.replace('@', `-${agent.workspaceId}@`)];
+  try {
+    const twin = await db.user.findFirst({
+      where: { id: agent.botUserId, OR: emails.map((email) => ({ email: { equals: email, mode: 'insensitive' as const } })) },
+      select: { id: true },
+    });
+    // The twin runs for each person mentioned, not for the sender: no one person to name.
+    return twin ? botNoteHeader(agent, place) : {};
+  } catch (error) {
+    // The event is delivered either way.
+    logger.warn('[ClawAgents] no bot note for the event', { appId: agent.appId, error: error instanceof Error ? error.message : String(error) });
+    return {};
+  }
+}
+
 /** Deliver one event to one Claw agent. Returns the HTTP status and parsed body. */
 export async function dispatchAgentEvent(
   agent: AgentInstall,
@@ -108,9 +140,10 @@ export async function dispatchAgentEvent(
   const token = mintEventToken({ agent, ...(senderUserId ? { senderUserId } : {}), eventType: String(event.eventType), body });
   if (!token) throw new Error('Spaces signing key not configured; cannot deliver agent events');
 
+  const note = await eventNote(agent, event);
   const response = await fetch(agentEventUrl(agent.appId), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', [CLAW_EVENT_HEADER]: token, 'X-Source': 'XyneSpaces' },
+    headers: { 'Content-Type': 'application/json', [CLAW_EVENT_HEADER]: token, ...note, 'X-Source': 'XyneSpaces' },
     body,
     redirect: 'manual',
     signal: AbortSignal.timeout(DISPATCH_TIMEOUT_MS),

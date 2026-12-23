@@ -7,6 +7,9 @@
 import { config } from '@/config/env';
 import { clawUserTokenHeader } from '@/services/clawUserToken';
 import { logger } from '@/utils/logger';
+import { findAgentBotInstall } from '@/bypassAcl/workspace/claw';
+import { findAgentInstall } from '@/claw/agentApps';
+import { botNoteHeader, type BotNoteInstall, type BotNotePlace } from '@/claw/botNote';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import { spacesCanSign } from '@/claw/jwt';
 import { isWorkspaceUnmapped, workspaceFacts, workspaceQuery } from '@/claw/workspaceFacts';
@@ -818,6 +821,7 @@ export async function runClawAgentStream(
   // Transit: deltas and tool cards then pass through here as ciphertext and markers.
   const transitHeader = browserRunHeaders(req.headers);
   const transitKey = transitHeader[CLAW_TRANSIT_KEY_HEADER];
+  const note = await agentRunNote(req.user.workspaceId, request.agentSlug, { kind: 'chat', person: req.user.id });
   const response = await clawFetch(clawAuthUrl, {
     method: 'POST',
     headers: {
@@ -828,6 +832,7 @@ export async function runClawAgentStream(
       ...transitHeader,
       // The token Claw calls /internal/claw/user/... with, as this user, for this run.
       ...clawUserTokenHeader(req.user),
+      ...note,
     },
     // Any sealed value goes as the value it holds (the text, while nothing is encrypted).
     body: externalBody(payload),
@@ -2045,7 +2050,7 @@ export class ClawActionRefusedError extends Error {
 }
 
 export async function approveClawAction(
-  req: { headers?: { cookie?: string }; userId: string },
+  req: { headers?: { cookie?: string }; userId: string; workspaceId: string },
   payload: {
     sessionId?: string;
     actionId?: string;
@@ -2076,12 +2081,14 @@ export async function approveClawAction(
     ...(payload.subagentId ? { subagentId: payload.subagentId } : {}),
   };
 
+  const note = await agentRunNote(req.workspaceId, agentSlug, { kind: 'chat', person: req.userId });
   const response = await clawFetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       ...extractUserIdHeader(req.userId),
       ...extractCookieHeader(req),
+      ...note,
     },
     body: JSON.stringify({
       pendingAction,
@@ -2198,6 +2205,49 @@ export async function listS2SClawAgents(workspaceId: string, opts: { lastGoodOnE
   agentLists.set(workspaceId, { at: Date.now(), agents });
   if (agentLists.size > AGENT_LIST_MAX) agentLists.delete(agentLists.keys().next().value!);
   return agents;
+}
+
+/** How long a run waits for its bot note's agent lookup. */
+const AGENT_INSTALL_TIMEOUT_MS = 3_000;
+const agentInstalls = new Map<string, { at: number; install: BotNoteInstall }>();
+
+/**
+ * The install of the agent `slug` in `workspaceId`, whatever the agent's scope; null when it has none.
+ * claw-auth names the app and bot; Spaces confirms them against its own install.
+ */
+async function agentInstallBySlug(workspaceId: string, slug: string): Promise<BotNoteInstall | null> {
+  const key = `${workspaceId}|${slug}`;
+  const hit = agentInstalls.get(key);
+  if (hit && Date.now() - hit.at < AGENT_LIST_TTL_MS) return hit.install;
+  // Without the workspace's facts (workspaceQuery): a workspace with an agent is mapped already, and a call's turn has no tenant context to read them in.
+  const url = `${getClawBaseUrl()}/claw/api/v1/internal/agents/installed?${new URLSearchParams({ workspaceId, slug })}`;
+  const res = await clawFetch(url, { headers: clawServiceHeaders('GET', url), signal: AbortSignal.timeout(AGENT_INSTALL_TIMEOUT_MS) });
+  if (await isWorkspaceUnmapped(res)) return null;
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const { data } = (await res.json()) as { data?: S2SClawAgent[] };
+  const agent = data?.find((candidate) => candidate.slug === slug);
+  if (!agent?.spacesAppId || !agent.spacesAppUserId) return null;
+  const install = await findAgentBotInstall({ appId: agent.spacesAppId, botUserId: agent.spacesAppUserId, workspaceId });
+  if (!install) return null;
+  agentInstalls.delete(key);
+  agentInstalls.set(key, { at: Date.now(), install });
+  if (agentInstalls.size > AGENT_LIST_MAX) agentInstalls.delete(agentInstalls.keys().next().value!);
+  return install;
+}
+
+/**
+ * The bot note header (claw/botNote.ts) for a run Spaces asks the agent `slug` of `workspaceId` for;
+ * `{}` when the agent isn't added there or can't be looked up in time. The run starts either way.
+ * A caller that has already found the agent gives its `appId`, which saves the lookup.
+ */
+export async function agentRunNote(workspaceId: string, slug: string, place: BotNotePlace, appId?: string): Promise<Record<string, string>> {
+  try {
+    const install = await (appId ? findAgentInstall(appId, workspaceId) : agentInstallBySlug(workspaceId, slug));
+    return install ? botNoteHeader(install, place) : {};
+  } catch (error) {
+    logger.warn('[ClawAgentService] no bot note for the run', { slug, workspaceId, error: error instanceof Error ? error.message : String(error) });
+    return {};
+  }
 }
 
 /** claw-auth answered /installed with an error status. */
@@ -2452,7 +2502,7 @@ export async function runS2SClawAgent(req: S2SRunAgentRequest): Promise<S2SRunAg
  */
 async function dispatchClawAgent(
   req: S2SRunAgentRequest,
-  _spacesAppId: string,
+  spacesAppId: string,
   caller: string,
 ): Promise<S2SRunAgentResponse> {
   const workspaceId = req.workspaceId ?? req.spacesWorkspaceId;
@@ -2462,6 +2512,7 @@ async function dispatchClawAgent(
   const url = getS2SAutomationUrl();
   const sessionId = req.sessionId ?? randomUUID();
   const task = await runTextValue(req.task, workspaceId, 'task');
+  const note = await agentRunNote(workspaceId, req.agentSlug, { kind: 'automation', channel: req.channelId }, spacesAppId);
   const payload = {
     sessionId,
     agentSlug: req.agentSlug,
@@ -2489,7 +2540,7 @@ async function dispatchClawAgent(
       delivered = await sendExternal({
         operation: `claw:${caller}`,
         inCluster: true,
-        direct: { url, headers: { 'X-Source': 'XyneSpaces', ...clawServiceHeaders('POST', url) } },
+        direct: { url, headers: { 'X-Source': 'XyneSpaces', ...clawServiceHeaders('POST', url), ...note } },
         body: payload,
         workspaceId,
         timeoutMs: 30_000,
@@ -2517,6 +2568,7 @@ async function dispatchClawAgent(
         'Content-Type': 'application/json',
         'X-Source': 'XyneSpaces',
         ...clawServiceHeaders('POST', url),
+        ...note,
       },
       body,
       signal: AbortSignal.timeout(30_000),
