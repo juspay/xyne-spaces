@@ -20,7 +20,7 @@ import { EmailType, MessageDirection, ExternalEntityType, AttachmentEntityType, 
 import { api, joinTextTemplate, UnreadableString } from '@xyne/spec';
 import { imgCids } from '@xyne/transform';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
-import { beginCustomerReplyDlp } from '@/services/dlp/egress';
+import { beginCustomerReplyDlp } from '@/services/dlp/customerReply';
 import { db } from '@/database/client';
 import { websocketService } from '@/services/websocketService';
 import { advanceLastEmailAt } from '@/database/ticketLastEmailAt';
