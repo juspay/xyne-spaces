@@ -11,6 +11,7 @@ import { usageHeaders, type UsageScope } from "../lib/http.js";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
 import { internalFetch } from "../lib/safe-fetch.js";
 import { isSealedText } from "../lib/transit.js";
+import { isTurnControlCommand } from "xyne-claw-shared/task-command-names";
 
 const logger = createLogger("chat-title-client", createTraceId());
 
@@ -115,18 +116,17 @@ export async function maybeGenerateConversationTitle(args: {
   });
 }
 
-/** Commands whose message says nothing to name a chat by. */
-const UNNAMING_COMMANDS = new Set(["/stop", "/cancel", "/clear", "/compact"]);
-
 /**
  * Whether a sealed turn is to name its chat: the caller (`userIds`, their ids) has no title yet for
- * their chat with `agentSlug`, of the kind that gets a generated one. Only the agent whose row keeps
- * the title (`metaAgentSlug`) makes one: a title opens only for the agent that made it. When the
- * lookup fails the answer is true: a title the chat doesn't need is dropped (`fillTitleIfEmpty`).
+ * their chat with `agentSlug`. Only the agent whose row keeps the title (`metaAgentSlug`) makes one:
+ * a title opens only for the agent that made it. When the lookup fails the answer is true: a title
+ * the chat doesn't need is dropped (`fillTitleIfEmpty`).
  */
 export async function sealedTurnNamesChat(turn: { conversationId: string; agentSlug: string; userIds: string[]; command?: string | undefined }): Promise<boolean> {
-  const { conversationId, userIds } = turn;
-  if (!CONFIG.chatTitleGenerationEnabled || !isChatConversation(conversationId) || UNNAMING_COMMANDS.has(turn.command ?? "")) return false;
+  const { conversationId, userIds, command = "" } = turn;
+  if (!CONFIG.chatTitleGenerationEnabled || !isChatConversation(conversationId)) return false;
+  // These say nothing to name a chat by.
+  if (isTurnControlCommand(command) || command === "/compact") return false;
   try {
     const agentSlug = await chatConversationMetaRepository.metaAgentSlug(conversationId, turn.agentSlug);
     if (agentSlug !== turn.agentSlug) return false;

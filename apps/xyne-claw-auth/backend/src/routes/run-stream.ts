@@ -1630,7 +1630,7 @@ publicRouter.post(
     const sealedRun = sealedTask
       ? {
           onTaskSealed: (marker: string) => recordSealedTask({ sessionId: runSessionId, userId, userMessageId: createdUserMessageId, regeneratedMessageId: resolvedParentUserMessageId ?? undefined }, marker),
-          makeTitle: Boolean(convId) && generateTitle !== false && (await sealedTurnNamesChat({ conversationId: convId!, agentSlug: slug, userIds: [userId, ...getRequesterAliases(req)], command })),
+          makeTitle: generateTitle !== false && (await sealedTurnNamesChat({ conversationId: convId, agentSlug: slug, userIds: [userId, ...getRequesterAliases(req)], command })),
         }
       : {};
     const runRequestBody: Record<string, unknown> = {

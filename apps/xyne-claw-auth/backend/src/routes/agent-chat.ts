@@ -108,9 +108,9 @@ import { attachArtifactToApp, type ArtifactAppTarget } from "../lib/artifact-app
 import { createLogger } from "../logger.js";
 import { internalFetch, safeFetch } from "../lib/safe-fetch.js";
 import type { Agent } from "@prisma/client";
-import { mapWithConcurrency } from "../services/entityExtraction/pipeline/lib/concurrency.js";
+import { mapWithConcurrency } from "../lib/concurrency.js";
 import { checked, guard, type GuardSpec } from "../acl/guard.js";
-import { addGrant, isPerson, isSelf, personInOrg, principalOf } from "../acl/principal.js";
+import { addGrant, isPerson, isSelf, memoized, personInOrg, principalOf } from "../acl/principal.js";
 import * as agentAcl from "../acl/policies/agent.js";
 import * as conversation from "../acl/policies/conversation.js";
 import * as attachment from "../acl/policies/attachment.js";
@@ -3111,13 +3111,14 @@ async function openConversation(
   { slug, convId, refs, key, deviceSignature }: z.output<typeof OpenBody> & { slug: string; convId: string },
 ): Promise<Record<string, unknown> | null> {
   const mine = await chatMessageRepository.hasMessagesWith(convId, slug, getRequesterAliases(req));
-  const agent = mine ? await agentRepository.findBySlugVisibleTo(slug, getOrgId(req), userId) : null;
+  // Once per request: a list's chats share the agent and the user.
+  const agent = mine ? await memoized(`openAgent:${slug}`, () => agentRepository.findBySlugVisibleTo(slug, getOrgId(req), userId)) : null;
   if (!agent?.orgId) return null;
   const scopeToken = runEncryptionScopeToken({
     sessionId: `open-${randomUUID()}`,
     orgId: agent.orgId,
     // The owner the conversation's runs sealed under (lib/start-run.ts resolves the user the same way).
-    userId: await resolveCanonicalUserIdOrSelf(userId),
+    userId: await memoized(`openUser:${userId}`, () => resolveCanonicalUserIdOrSelf(userId)),
     agentId: agent.id,
     conversationId: convId,
     ttlSeconds: 120,
@@ -3126,8 +3127,7 @@ async function openConversation(
   return openForBrowser(scopeToken, refs, key, deviceSignature);
 }
 
-// POST /agents/:slug/chat/:convId/open { refs, key, deviceSignature? } — history for one browser
-// key. Only for a conversation the requester has messages in.
+// POST /agents/:slug/chat/:convId/open { refs, key, deviceSignature? } — history for one browser key.
 router.post("/:slug/chat/:convId/open", guard(READ_CHAT), async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   try {
     const userId = getRequesterId(req);
@@ -3177,7 +3177,7 @@ router.post("/conversations/open", guard({ who: ["user"] }), async (req: Request
   // The ids come in a list, which guard() can't check: READ_CHAT's policies, per chat.
   const opened = await mapWithConcurrency(chats, 8, async ({ agentSlug, conversationId, ref, deviceSignature }) => {
     try {
-      const allowed = (await agentAcl.see(p, agentSlug)) && (await conversation.read(p, conversationId));
+      const allowed = (await memoized(`openSee:${agentSlug}`, () => READ_CHAT.params.slug(p, agentSlug))) && (await READ_CHAT.params.convId(p, conversationId));
       return (allowed && (await openConversation(req, userId, { slug: agentSlug, convId: conversationId, refs: [ref], key, deviceSignature }))) || {};
     } catch (err) {
       log.warn(`[agent-chat/open-titles] ${conversationId}: ${errMsg(err)}`);

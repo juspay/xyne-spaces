@@ -202,7 +202,7 @@ const titleRef = (title: string): string | undefined => /^⟦ref:(r_[0-9a-f]{24}
 /** A listed chat's title as text; "" while it is a marker `openChatTitles` hasn't opened. */
 export function chatTitleText(title: string): string {
   const ref = titleRef(title);
-  return ref ? (titles.get(ref) ?? "") : title;
+  return ref ? (titles.get(ref) ?? "").trim().slice(0, TITLE_CHARS) : title;
 }
 
 /**
@@ -217,7 +217,6 @@ export async function openChatTitles(baseUrl: string, listed: readonly ListedCha
   if (chats.length === 0) return false;
   // Before the first await: another view of the same list doesn't ask again.
   for (const c of chats) opening.add(c.ref);
-  let any = false;
   try {
     const key = await browserKey();
     if (!key) return false;
@@ -226,15 +225,12 @@ export async function openChatTitles(baseUrl: string, listed: readonly ListedCha
         chats.slice(i, i + TITLE_BATCH).map(async (c) => ({ ...c, deviceSignature: await openSignature(c.conversationId, publicKey(key), [c.ref]) })),
       );
       const out = await fetchData(`${baseUrl}/conversations/open`, OpenedTitles, { key: { id: key.id, publicKey: b64url(key.point) }, chats: signed });
-      const texts = new Map<string, string>();
-      for (const opened of out.chats) await unlockTexts(key, opened, texts);
-      for (const [ref, text] of texts) titles.set(ref, text.trim().slice(0, TITLE_CHARS));
-      any ||= texts.size > 0;
+      for (const opened of out.chats) await unlockTexts(key, opened, titles);
     }
   } finally {
     for (const c of chats) opening.delete(c.ref);
   }
-  return any;
+  return chats.some((c) => titles.has(c.ref));
 }
 
 /** The run's citation check, as the runtime does it on plain text. */

@@ -216,24 +216,18 @@ function listedTitle(
 export function openV2Titles(rows: ConversationHistoryType[]): Promise<boolean> {
   return openChatTitles(
     `${CLAW_API_BASE}/api/v1/agent-chat`,
-    rows.flatMap(row =>
-      row.sealedTitle
-        ? [
-            {
-              conversationId: row.sessionId,
-              title: row.sealedTitle.marker,
-              agentSlugs: row.agentSlugs ?? [],
-            },
-          ]
-        : [],
-    ),
+    rows.map(row => ({
+      conversationId: row.sessionId,
+      title: row.sealedTitle?.marker ?? '',
+      agentSlugs: row.agentSlugs ?? [],
+    })),
   );
 }
 
-/** `row` with its sealed title, once opened; a row renamed meanwhile keeps its new name. */
+/** `row` with its sealed title, once opened. */
 export function withOpenedTitle(row: ConversationHistoryType): ConversationHistoryType {
   const { sealedTitle, ...rest } = row;
-  if (!sealedTitle || row.title !== 'New Chat' || !chatTitleText(sealedTitle.marker)) return row;
+  if (!sealedTitle || !chatTitleText(sealedTitle.marker)) return row;
   return { ...rest, ...listedTitle(sealedTitle.marker, sealedTitle.generated) };
 }
 

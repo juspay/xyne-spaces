@@ -53,6 +53,21 @@ const v2SessionMessagesKey = (convId: string, agentSlug?: string | null): readon
 const NO_AGENTS: AgentConversationCount[] = [];
 const NO_PROJECT_COUNTS: Record<string, number> = {};
 
+/** Changes rows in place in every cached view of the list. */
+function mapSessionRows(
+  queryClient: QueryClient,
+  change: (row: ConversationHistory) => ConversationHistory,
+): void {
+  queryClient.setQueriesData<InfiniteData<V2ConversationPage>>(
+    { queryKey: V2_SESSIONS_KEY },
+    data =>
+      data && {
+        ...data,
+        pages: data.pages.map(page => ({ ...page, conversations: page.conversations.map(change) })),
+      },
+  );
+}
+
 interface V2SessionsListOptions {
   /** Keep only this agent's conversations (server-side). */
   agentSlug?: string | null;
@@ -102,21 +117,9 @@ export function useV2SessionsList({
   // The list shows at once; its sealed titles are filled in, in every cached view, once opened.
   const queryClient = useQueryClient();
   useEffect(() => {
-    if (!conversations.some(row => row.sealedTitle)) return;
     openV2Titles(conversations)
       .then(opened => {
-        if (!opened) return;
-        queryClient.setQueriesData<InfiniteData<V2ConversationPage>>(
-          { queryKey: V2_SESSIONS_KEY },
-          data =>
-            data && {
-              ...data,
-              pages: data.pages.map(page => ({
-                ...page,
-                conversations: page.conversations.map(withOpenedTitle),
-              })),
-            },
-        );
+        if (opened) mapSessionRows(queryClient, withOpenedTitle);
       })
       .catch((err: unknown) => {
         logger.warn(LogEvent.FRONTEND_ERROR, {
@@ -207,19 +210,7 @@ export function useV2SessionPatcher() {
       const previous = queryClient.getQueriesData<InfiniteData<V2ConversationPage>>({
         queryKey: V2_SESSIONS_KEY,
       });
-      queryClient.setQueriesData<InfiniteData<V2ConversationPage>>(
-        { queryKey: V2_SESSIONS_KEY },
-        data =>
-          data && {
-            ...data,
-            pages: data.pages.map(page => ({
-              ...page,
-              conversations: page.conversations.map(row =>
-                row.id === rowId ? { ...row, ...patch } : row,
-              ),
-            })),
-          },
-      );
+      mapSessionRows(queryClient, row => (row.id === rowId ? { ...row, ...patch } : row));
       return () => previous.forEach(([key, data]) => queryClient.setQueryData(key, data));
     },
     [queryClient],
