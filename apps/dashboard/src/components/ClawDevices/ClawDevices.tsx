@@ -53,9 +53,9 @@ export function ClawDevices({ className }: ClawDevicesProps): ReactElement {
             <h2 className='text-sm font-semibold text-foreground'>Devices</h2>
           </div>
           <p className='mt-0.5 text-sm text-muted-foreground'>
-            Browsers you approved with your passkey can start runs and open your history for 7 days.
-            Scheduled jobs you approved run without you for 90 days, or until you revoke them; renew
-            one by approving its job again. Signing out ends all of these.
+            Browsers you approved with your passkey can start runs and open your history for 30
+            days. Scheduled jobs you approved run without you for 90 days, or until you revoke them;
+            renew one by approving its job again. Signing out ends all of these.
           </p>
         </div>
         {!!data?.passkeys.length && (

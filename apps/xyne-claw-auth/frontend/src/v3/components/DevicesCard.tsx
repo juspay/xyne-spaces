@@ -67,7 +67,7 @@ export function DevicesCard({ userId }: { userId: string }) {
         <div>
           <h2 className="text-[13px] font-semibold text-xyne-fg-primary">Devices</h2>
           <p className="mt-0.5 text-[12px] text-xyne-fg-muted">
-            Browsers you approved with your passkey. Each can start runs and open your history for 7 days.
+            Browsers you approved with your passkey. Each can start runs and open your history for 30 days.
           </p>
         </div>
         <div className="flex shrink-0 gap-2">

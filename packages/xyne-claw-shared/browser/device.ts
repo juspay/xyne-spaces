@@ -15,7 +15,7 @@
  *            passkey the user has. So does letting a scheduled job or a connection work without
  *            a browser.
  *   device   a non-extractable P-256 key in IndexedDB, approved once with a passkey; it then
- *            signs silently until it expires (7 days).
+ *            signs silently until it expires (30 days).
  *   signing  starting a run (`x-claw-device-signature`) and opening history:
  *            `<deviceId>.<base64url(payload)>.<base64url(r || s)>`, payload `{ v: 1, op, exp,
  *            nonce, … }`, checked by the data plane, so claw-auth can't act in the user's name.
@@ -294,7 +294,7 @@ function ensureDevice(api: DeviceApi, user: User, vouch: SpacesVouch, recheck = 
       })) as PublicKeyCredential | null;
       if (!cred) throw new HttpError(400, "passkey-cancelled");
       const r = cred.response as AuthenticatorAssertionResponse;
-      // send the signed approval; the data plane checks it against the saved passkey and returns the device id and expiry (7 days)
+      // send the signed approval; the data plane checks it against the saved passkey and returns the device id and expiry (30 days)
       const out = await api("approve", {
         challenge,
         assertion: { id: cred.id, clientDataJSON: b64url(r.clientDataJSON), authenticatorData: b64url(r.authenticatorData), signature: b64url(r.signature) },
