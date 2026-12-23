@@ -149,7 +149,7 @@ deskCanvasCallbackRouter.post(
   }),
 );
 
-/** spaces-mcp markdown read for keyed canvases, behind requireUserAuth. Spaces checks the canvas for this user. */
+/** spaces-mcp markdown read for keyed canvases, behind requireSpacesUser. Spaces checks the canvas for this user. */
 export const canvasSdkRouter = Router();
 
 /** The signed-in person's Spaces id (set by the auth gate), and only theirs. */

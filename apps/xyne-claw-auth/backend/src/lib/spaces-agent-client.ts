@@ -70,7 +70,7 @@ export function mintServiceAssertion(method: string, path: string): string {
 }
 
 /** A signed claw-auth → Spaces service call (throws SpacesAgentError on non-2xx). */
-export async function serviceCall<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+export async function serviceCall<T>(method: "GET" | "POST", path: string, body?: unknown, timeoutMs = SERVICE_TIMEOUT_MS): Promise<T> {
   const url = `${CONFIG.spacesInternalUrl.replace(/\/+$/, "")}${path}`;
   const res = await internalFetch(url, {
     method,
@@ -80,7 +80,7 @@ export async function serviceCall<T>(method: "GET" | "POST", path: string, body?
     },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     redirect: "manual",
-    signal: AbortSignal.timeout(SERVICE_TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const json = (await res.json().catch(() => ({}))) as { error?: string } & T;
   if (!res.ok) throw new SpacesAgentError(json.error ?? `Spaces ${method} ${path} failed (${res.status})`, res.status);
