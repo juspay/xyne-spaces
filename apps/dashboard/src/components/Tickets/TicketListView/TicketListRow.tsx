@@ -1,3 +1,5 @@
+import { stripDlpTokens } from '@xyne/shared';
+import { TextWithPiiChips } from '../../ui/PiiChip';
 import { Fragment, MouseEvent, ReactElement, ReactNode, useMemo } from 'react';
 import { Wand2 } from 'lucide-react';
 import { SparkleAi02 as Sparkles, PencilEdit as Pencil, Spinner as Loader2 } from '@xyne/icons';
@@ -212,14 +214,14 @@ export const TicketListRow = ({
             >
               {ticketIdValue}
             </span>
-            <TruncatedTooltip content={ticket.title}>
+            <TruncatedTooltip content={stripDlpTokens(ticket.title ?? '')}>
               <span
                 className={cn(
                   'min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-sm text-foreground',
                   hasUnread ? 'font-semibold' : 'font-normal',
                 )}
               >
-                {ticket.title}
+                <TextWithPiiChips text={ticket.title} />
               </span>
             </TruncatedTooltip>
             {ticket.aiCategory && (

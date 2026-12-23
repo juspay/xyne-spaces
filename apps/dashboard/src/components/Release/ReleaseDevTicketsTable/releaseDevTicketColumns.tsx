@@ -1,4 +1,6 @@
 /* eslint-disable local-rules/require-tracking-on-click */
+import { TextWithPiiChips } from '../../ui/PiiChip';
+import { stripDlpTokens } from '@xyne/shared';
 import { ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Check } from 'lucide-react';
@@ -76,8 +78,8 @@ const TicketIdCell = (
 };
 
 const TitleCell = ticketCell(row => (
-  <span title={row.title} className='truncate block'>
-    {row.title}
+  <span title={stripDlpTokens(row.title ?? '')} className='truncate block'>
+    <TextWithPiiChips text={row.title} />
   </span>
 ));
 

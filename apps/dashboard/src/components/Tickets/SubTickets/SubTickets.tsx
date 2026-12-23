@@ -1,3 +1,5 @@
+import { stripDlpTokens } from '@xyne/shared';
+import { TextWithPiiChips } from '../../ui/PiiChip';
 import { Fragment, useLayoutEffect, useRef, type ReactElement } from 'react';
 import { ChevronDown, DoubleChevronUp, Spinner, Subtask } from '@xyne/icons';
 import Tooltip from '../../ui/Tooltip';
@@ -166,7 +168,7 @@ export function SubTicketsTree(props: SubTicketsTreeProps): ReactElement | null 
                 ? renderItem(item.ticket, line)
                 : renderListLine(
                     <span className='min-w-0 truncate text-sm text-muted-foreground'>
-                      {item.title}
+                      <TextWithPiiChips text={item.title} />
                     </span>,
                     line,
                     'item',
@@ -207,7 +209,7 @@ export function SubTicketsTree(props: SubTicketsTreeProps): ReactElement | null 
             renderItem(item.ticket)
           ) : (
             <div className='truncate rounded-lg border border-dashed border-border px-2.5 py-2 text-[13px] text-muted-foreground'>
-              {item.title}
+              <TextWithPiiChips text={item.title} />
             </div>
           )}
         </div>
@@ -273,9 +275,9 @@ export function SubTicketCard({ ticket, onOpen }: SubTicketCardProps): ReactElem
             'min-w-0 flex-1 truncate text-[13px] font-medium',
             done ? 'text-muted-foreground' : 'text-foreground',
           )}
-          title={ticket.title ?? ''}
+          title={stripDlpTokens(ticket.title ?? '')}
         >
-          {ticket.title}
+          <TextWithPiiChips text={ticket.title} />
         </span>
         {userId ? (
           <Avatar userId={userId} size='xs' showActiveStatus={false} />

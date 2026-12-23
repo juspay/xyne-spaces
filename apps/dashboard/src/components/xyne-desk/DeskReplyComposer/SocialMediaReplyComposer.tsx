@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { ReactElement, useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUp, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -16,7 +17,8 @@ interface SocialMediaReplyComposerProps {
 }
 
 function toPlainText(value: string): string {
-  return value
+  // A hidden-value token becomes its placeholder (`[PHONE]`).
+  return stripDlpTokens(value)
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/p>/gi, '\n')
     .replace(/<[^>]+>/g, '')

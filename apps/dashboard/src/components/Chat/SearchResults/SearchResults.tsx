@@ -81,6 +81,7 @@ import SearchSectionSkeleton, {
 } from '../ChatDirectory/SearchSectionSkeleton';
 import { RenderMessageWithHTML } from '../RenderMessageWithHTML/RenderMessageWithHTML';
 import { SearchSnippetRenderer } from '../RenderMessageWithHTML/searchSnippetRender';
+import { PiiRevealScope, TextWithPiiChips } from '../../ui/PiiChip';
 import { SearchResultsContext, SearchResultsThread } from './SearchResultsContext';
 import { SearchFilterBar, buildFilterSummary, sortSummary } from './SearchFilterBar';
 import { SearchQueryInput, type QueryToken } from './SearchQueryInput';
@@ -1819,7 +1820,7 @@ function UserResultCard({
               isDeactivated ? 'text-muted-foreground' : 'text-foreground',
             )}
           >
-            {result.title}
+            <TextWithPiiChips text={result.title} />
           </p>
           {isDeactivated && (
             <span className='text-xs text-muted-foreground bg-muted px-1.5 py-0.5 rounded shrink-0'>
@@ -1828,7 +1829,9 @@ function UserResultCard({
           )}
         </div>
         {result.subtitle && (
-          <p className='text-xs text-muted-foreground truncate'>{result.subtitle}</p>
+          <p className='text-xs text-muted-foreground truncate'>
+            <TextWithPiiChips text={result.subtitle} />
+          </p>
         )}
       </div>
     </button>
@@ -1953,7 +1956,8 @@ function ResultsBody({
           if (event.movementX !== 0 || event.movementY !== 0) onSelectResult?.(result.id);
         }}
       >
-        {card}
+        {/* A result never shows a hidden value in place: its chips only name the type. */}
+        <PiiRevealScope allowed={false}>{card}</PiiRevealScope>
       </div>
     );
   };

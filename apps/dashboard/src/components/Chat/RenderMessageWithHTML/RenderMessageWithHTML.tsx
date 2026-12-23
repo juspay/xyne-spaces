@@ -44,6 +44,13 @@ import { UserHoverWrapper } from '../../ui/UserMentionPopover/UserMentionPopover
 import { useChannel } from '../../../hooks/useChannels';
 import { GenericMentionHoverPopover } from '../../ui/GenericMentionPopover/GenericMentionPopover';
 import { ALLOWED_TAGS, isValidURL, sanitizeDomTree } from '../../../utils/sanitizer';
+import {
+  PiiCardNote,
+  PiiChip,
+  isPiiTokenSpan,
+  liftTextPiiTokens,
+  repairPiiHighlights,
+} from '../../ui/PiiChip';
 import { CopyCopied, CopyDefault, MaximizeTwoArrow, PhoneDefault } from '@xyne/icons';
 import { copyTextToClipboard } from '../../../utils/clipboardUtils';
 import { tokenizeMessage, isEmojiOnlyFromDom } from '../../../utils/emojiUtils';
@@ -1034,6 +1041,19 @@ const parseNode = (
   const el = node as HTMLElement;
   const tag = el.tagName.toLowerCase();
 
+  // A hidden PII value (DLP token): a chip that shows the value to a user who may see it.
+  // The same in code blocks: the stored text holds the token there too. An attribute that is not
+  // a token (anyone can send one through the API) is left to render as an ordinary span.
+  const dlpToken = el.getAttribute('data-dlp-token');
+  if (dlpToken && isPiiTokenSpan(el)) {
+    return <PiiChip key={`${keyPrefix}-pii-${idx}`} token={dlpToken} />;
+  }
+  if (el.hasAttribute('data-dlp-redacted')) {
+    return (
+      <PiiCardNote key={`${keyPrefix}-pii-card-${idx}`} last4={el.getAttribute('data-dlp-last4')} />
+    );
+  }
+
   // Inside code blocks / inline code, a mention span is almost always a false
   // positive — e.g. `@Example` inside the email `alice@Example.com`
   // in a SQL snippet. Render it as inert text instead of an interactive chip.
@@ -1531,11 +1551,16 @@ const RenderMessageWithHTMLContent: React.FC<RenderMessageWithHTMLProps> = ({
         });
       }
 
-      const safe = message.slice(0, MAX_HTML_LENGTH).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+      const safe = repairPiiHighlights(message)
+        .slice(0, MAX_HTML_LENGTH)
+        .replace(/\r\n/g, '\n')
+        .replace(/\r/g, '\n');
       const parser = new DOMParser();
       const doc = parser.parseFromString(safe, 'text/html');
 
       sanitizeDomTree(doc.body);
+      // A plain-text token in the HTML (a copied ticket title) gets the same chip as a span token.
+      liftTextPiiTokens(doc.body);
 
       trimBoundaryWhitespace(doc.body);
 

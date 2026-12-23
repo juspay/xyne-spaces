@@ -1,3 +1,4 @@
+import { TextWithPiiChips } from '../ui/PiiChip';
 import { ReactElement } from 'react';
 import type { ActivityWithRelated } from '../../types/activity';
 import {
@@ -249,7 +250,8 @@ export const TicketUpdateActivity = ({
         {' '}
         {isPRAction || isReleaseAction ? config.label.toLowerCase() : `${config.label} updated`} for
         ticket &ldquo;
-        {ticket.title}&rdquo;
+        <TextWithPiiChips text={ticket.title} />
+        &rdquo;
       </div>
       <div className='text-xs text-muted-foreground wrap-break-word whitespace-normal'>
         Ticket ID: <span className='font-mono'>{ticketXyneId}</span>

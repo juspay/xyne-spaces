@@ -1,3 +1,5 @@
+import { stripDlpTokens } from '@xyne/shared';
+import { TextWithPiiChips } from '../../ui/PiiChip';
 import React from 'react';
 import {
   readFormEntityValue,
@@ -302,7 +304,11 @@ const TicketColumnsRowBase: React.FC<TicketColumnsRowProps> = ({
         }`}
       >
         <button
-          aria-label={isSelected ? `Deselect ${ticket.title}` : `Select ${noun.singular}`}
+          aria-label={
+            isSelected
+              ? `Deselect ${stripDlpTokens(ticket.title ?? '')}`
+              : `Select ${noun.singular}`
+          }
           className={
             isSelected
               ? 'flex h-4 w-4 cursor-pointer items-center justify-center rounded border border-primary bg-primary'
@@ -332,9 +338,9 @@ const TicketColumnsRowBase: React.FC<TicketColumnsRowProps> = ({
         {treeConnector}
         <span
           className='min-w-0 truncate text-sm font-medium text-foreground'
-          title={ticket.title ?? ''}
+          title={stripDlpTokens(ticket.title ?? '')}
         >
-          {ticket.title}
+          <TextWithPiiChips text={ticket.title} />
         </span>
         {subProgress &&
           subProgress.total > 0 &&

@@ -1,3 +1,5 @@
+import { TextWithPiiChips } from '../../../ui/PiiChip';
+import { stripDlpTokens } from '@xyne/shared';
 import { getTicketStatusColor } from './utils';
 import type { CompactTicketBadgeProps } from './types';
 
@@ -9,7 +11,7 @@ export function CompactTicketBadge({ ticket, onClick }: CompactTicketBadgeProps)
       type='button'
       onClick={onClick}
       className='w-full text-left group'
-      title={`${ticket.xyneId}: ${ticket.title}`}
+      title={`${ticket.xyneId}: ${stripDlpTokens(ticket.title ?? '')}`}
       data-track-category='CALENDAR'
       data-track-name='OpenTicketFromCalendar'
       data-track-metadata={JSON.stringify({ ticketId: ticket.id, xyneId: ticket.xyneId })}
@@ -26,7 +28,7 @@ export function CompactTicketBadge({ ticket, onClick }: CompactTicketBadgeProps)
             </span>
           </div>
           <p className='text-xs font-medium text-foreground truncate group-hover:text-foreground'>
-            {ticket.title}
+            <TextWithPiiChips text={ticket.title} />
           </p>
         </div>
       </div>

@@ -4,6 +4,8 @@ const shared = vi.hoisted(() => ({
   decryptField: vi.fn(),
   fetchTransitServerKeys: vi.fn(),
   isCiphertextValue: (value: unknown) => typeof value === 'string' && value.startsWith('ENC:v1|'),
+  // The placeholder rewrite has its own tests (packages/transform); here text has no token.
+  stripDlpTokens: (text: string) => text,
   TransitKeyring: class TransitKeyring {
     constructor(readonly pair: unknown) {}
   },

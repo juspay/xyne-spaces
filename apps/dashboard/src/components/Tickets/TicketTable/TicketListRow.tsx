@@ -1,3 +1,5 @@
+import { stripDlpTokens } from '@xyne/shared';
+import { TextWithPiiChips } from '../../ui/PiiChip';
 import React from 'react';
 import type { Ticket, TicketTag } from '@xyne/shared';
 import { CheckTickSingle as Check, Subtask } from '@xyne/icons';
@@ -109,7 +111,7 @@ const TicketListRowBase: React.FC<TicketListRowProps> = ({
       >
         {isSelected ? (
           <button
-            aria-label={`Deselect ${ticket.title}`}
+            aria-label={`Deselect ${stripDlpTokens(ticket.title ?? '')}`}
             // The app's checkbox colours (see ui/Checkbox): primary fill, primary-foreground tick.
             className='flex h-4 w-4 cursor-pointer items-center justify-center rounded border border-primary bg-primary'
             onClick={e => {
@@ -170,9 +172,9 @@ const TicketListRowBase: React.FC<TicketListRowProps> = ({
       {/* Native title, not TruncatedTooltip — its rewrap cycle loops in flex cells. */}
       <span
         className='min-w-0 truncate text-sm font-medium text-foreground'
-        title={ticket.title ?? ''}
+        title={stripDlpTokens(ticket.title ?? '')}
       >
-        {ticket.title}
+        <TextWithPiiChips text={ticket.title} />
       </span>
 
       {subProgress &&

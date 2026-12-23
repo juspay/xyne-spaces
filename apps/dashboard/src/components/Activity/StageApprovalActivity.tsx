@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { ReactElement } from 'react';
 import { ClipboardCheck, CheckTickCircle, MultipleCrossCancelCircle } from '@xyne/icons';
 import type { ActivityWithRelated } from '../../types/activity';
@@ -80,10 +81,10 @@ export const StageApprovalActivity = ({
 
   const headline =
     variant === 'requested'
-      ? `Approval requested on "${ticket.title}"`
+      ? `Approval requested on "${stripDlpTokens(ticket.title ?? '')}"`
       : variant === 'approved'
-        ? `Stage change approved on "${ticket.title}"`
-        : `Stage change rejected on "${ticket.title}"`;
+        ? `Stage change approved on "${stripDlpTokens(ticket.title ?? '')}"`
+        : `Stage change rejected on "${stripDlpTokens(ticket.title ?? '')}"`;
 
   const expandedContent = (
     <div className='flex flex-col gap-1 mt-2'>

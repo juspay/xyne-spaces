@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { notificationMessage } from '../../services/notificationPreview';
 import { logger, Event as LogEvent } from '../../utils/logger';
 import { toSafeAppUrl } from '../../utils/safeNavUrl';
@@ -268,9 +269,10 @@ export const NotificationHandler: React.FC = () => {
           : undefined;
 
         // Always show workspace at the top when available, matching Slack.
-        const bannerTitle = data.notification.workspaceName || data.notification.title;
+        const bannerTitle =
+          data.notification.workspaceName || stripDlpTokens(data.notification.title ?? '');
         const bannerSubtitle = data.notification.workspaceName
-          ? data.notification.title
+          ? stripDlpTokens(data.notification.title ?? '')
           : undefined;
 
         // SOS alerts (safety escalations) — show a native notification for
@@ -296,8 +298,8 @@ export const NotificationHandler: React.FC = () => {
             type: 'addAlert',
             alert: {
               id: data.notification.id,
-              title: data.notification.title,
-              message: data.notification.message,
+              title: stripDlpTokens(data.notification.title ?? ''),
+              message: stripDlpTokens(data.notification.message ?? ''),
               ...(resolvedActionUrl && { actionUrl: resolvedActionUrl }),
               ...(notificationWorkspaceId && { workspaceId: notificationWorkspaceId }),
               ...(data.notification.workspaceName && {
@@ -325,8 +327,8 @@ export const NotificationHandler: React.FC = () => {
           playNotificationSound();
           // Fold sender into body
           const electronBody = bannerSubtitle
-            ? `${bannerSubtitle}\n${data.notification.message}`
-            : data.notification.message;
+            ? `${bannerSubtitle}\n${stripDlpTokens(data.notification.message ?? '')}`
+            : stripDlpTokens(data.notification.message ?? '');
           window.electronAPI.showNotification({
             title: bannerTitle,
             body: electronBody,
@@ -346,10 +348,10 @@ export const NotificationHandler: React.FC = () => {
             <>
               {bannerSubtitle}
               <br />
-              {data.notification.message}
+              {stripDlpTokens(data.notification.message ?? '')}
             </>
           ) : (
-            data.notification.message
+            stripDlpTokens(data.notification.message ?? '')
           );
           toastFn(bannerTitle, {
             description: toastDescription,

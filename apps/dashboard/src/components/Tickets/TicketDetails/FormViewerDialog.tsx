@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import React, { useMemo, type ReactNode } from 'react';
 import { Dialog } from '../../ui/Dialog/Dialog';
 import { FileText } from '@xyne/icons';
@@ -13,6 +14,7 @@ import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { queries } from '../../../zero/queries';
 import { useUsers } from '../../../hooks/useUsers';
 import { getUserDisplayName } from '../../../utils/userDisplayName';
+import { TextWithPiiChips } from '../../ui/PiiChip';
 
 export type FormEntityValuesWithField = FormEntityValues & {
   items: TypedFormEntityValueRow['items'];
@@ -110,8 +112,8 @@ const renderFieldValue = (
 
     return attachmentId ? 'Uploaded document' : '—';
   }
-  if (typeof raw === 'object') return JSON.stringify(raw);
-  return String(raw);
+  if (typeof raw === 'object') return stripDlpTokens(JSON.stringify(raw));
+  return <TextWithPiiChips text={String(raw)} />;
 };
 
 interface FormViewerDialogProps {

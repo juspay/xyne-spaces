@@ -164,6 +164,15 @@ class GlobalClickTracker {
     const ariaLabel = element.getAttribute('aria-label');
     if (ariaLabel) return ariaLabel;
 
+    // Text that holds a hidden-value chip is never sent as a label: a chip the user has opened
+    // shows the real value.
+    if (
+      element.closest('[data-pii-chip]') ||
+      element.querySelector('[data-pii-chip], [data-dlp-token]')
+    ) {
+      return 'HIDDEN_VALUE';
+    }
+
     const innerText = element.innerText?.trim();
     if (innerText && innerText.length < 100) return innerText;
 

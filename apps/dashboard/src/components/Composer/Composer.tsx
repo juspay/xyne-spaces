@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { useEditor, EditorContent, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
+import { DlpTokenExtensions } from '../ui/TipTapExtensions/DlpTokenExtension';
 import LinkExtension from '@tiptap/extension-link';
 import { ArrowUp, AudioLines, Loader2, Mic, Square } from 'lucide-react';
 import type { CommandDef } from '@xyne/shared/commands';
@@ -289,6 +290,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   const editor = useEditor({
     extensions: [
+      ...DlpTokenExtensions,
       StarterKit.configure({
         paragraph: { HTMLAttributes: { class: 'm-0' } },
         heading: false,

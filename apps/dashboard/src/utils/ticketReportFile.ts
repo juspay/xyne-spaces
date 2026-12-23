@@ -11,7 +11,13 @@ export interface TicketReportSheet {
 
 function sheetCells({ rows, texts }: TicketReportSheet): (string | number | Date | null)[][] {
   const cells = rows.map(row =>
-    row.map(cell => (cell !== null && typeof cell === 'object' ? new Date(cell.date) : cell)),
+    row.map(cell =>
+      cell !== null && typeof cell === 'object'
+        ? new Date(cell.date)
+        : typeof cell === 'string'
+          ? stripDlpTokens(cell)
+          : cell,
+    ),
   );
   for (const { row, column, text } of texts) {
     const value = exportTextValue(text);

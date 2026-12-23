@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { X, Hash, MessageSquare, Ticket, Paperclip, User, Check } from 'lucide-react';
 import { Button } from '../../ui/Button';
 import type { ThreadContextPanelProps, ContextItem } from './ThreadContextPanel.types';
@@ -29,11 +30,13 @@ const ContextItemRow = ({
 }): React.ReactElement => (
   <div className='flex items-center gap-1.5 px-3 py-1.5 group hover:bg-accent rounded-sm'>
     {entityIcon(item.type)}
-    <span className='flex-1 min-w-0 text-xs text-foreground truncate'>{item.title}</span>
+    <span className='flex-1 min-w-0 text-xs text-foreground truncate'>
+      {stripDlpTokens(item.title)}
+    </span>
     <button
       onClick={() => onRemove(item.id)}
       className='shrink-0 opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-foreground rounded'
-      aria-label={`Remove ${item.title}`}
+      aria-label={`Remove ${stripDlpTokens(item.title)}`}
       data-track-category='THREAD_CONTEXT'
       data-track-name='REMOVE_CONTEXT_ITEM'
       data-track-metdata={JSON.stringify({ itemId: item.id, itemType: item.type })}

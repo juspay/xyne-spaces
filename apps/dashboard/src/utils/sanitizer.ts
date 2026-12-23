@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 export const ALLOWED_TAGS = new Set([
   'p',
   'br',
@@ -162,7 +163,8 @@ export const sanitizeHtmlString = (html: string): string => {
 export const htmlToPlainText = (html: string): string => {
   if (!html) return '';
   const parser = new DOMParser();
-  const doc = parser.parseFromString(html, 'text/html');
+  // A hidden-value (DLP) token, in either stored form, becomes its placeholder (`[PHONE]`).
+  const doc = parser.parseFromString(stripDlpTokens(html), 'text/html');
   sanitizeDomTree(doc.body);
   return (doc.body.textContent || '').trim();
 };
