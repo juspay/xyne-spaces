@@ -1,6 +1,8 @@
-import { Prisma } from "@prisma/client";
-import { prisma } from "../src/db.js";
+import { Prisma, PrismaClient } from "@prisma/client";
 import { parseToolsConfig, SUBAGENT_DEFINITIONS } from "xyne-claw-shared";
+
+// Works across orgs, for no one person: a plain client, as the other scripts use.
+const prisma = new PrismaClient();
 
 const SOURCE_AGENT_INCLUDE = {
   tools: { include: { tool: true } },

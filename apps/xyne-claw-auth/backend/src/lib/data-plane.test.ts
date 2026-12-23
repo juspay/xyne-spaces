@@ -37,7 +37,7 @@ vi.mock("./encryption-scope-token.js", () => ({
 }));
 
 const { credentialHandle } = await import("./provider-credential-scope.js");
-const { addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, runStartText, approvedRunIn } = await import("./data-plane.js");
+const { addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, runStartText, approvedRunIn } = await import("./data-plane.js");
 const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
 
 describe("taskCommandName", () => {
@@ -53,6 +53,7 @@ describe("taskCommandName", () => {
 
 type Call = { path: string; headers: Record<string, string>; body: Record<string, unknown> };
 let calls: Call[] = [];
+let titleMade = true;
 let nextRef = 0;
 
 /** A data plane that mints ids and remembers what it was sent. */
@@ -82,8 +83,10 @@ function fakePlane(status = 200) {
           ...(typeof body["context"] === "string" ? { context: sealed(body["context"]) } : {}),
           ...(files ? { files: files.map((f) => f.name) } : {}),
           ...(keys ? { streamKeys: keys.map((k) => ({ keyId: k.id, epk: "e", box: "b" })) } : {}),
+          ...(body["title"] === true ? { title: { ref: "r_title", marker: "⟦ref:r_title⟧" } } : {}),
         });
       }
+      if (path === "/v1/runs/title") return json({ made: titleMade });
       if (path === "/v1/runs/cancel" || path === "/v1/runs/credentials") return json({ ok: true });
       if (path === "/v1/runs/reissue") return json({ runId: body["runId"], claimTicket: "ticket-2", expiresAt: 2 });
       if (path === "/v1/mcp/execute") return json({ result: { isError: true, httpStatus: 404, facts: { id: "t1" } } });
@@ -105,6 +108,7 @@ const scope = (creds: Array<ReturnType<typeof cred>> = [], automation = false) =
 beforeEach(() => {
   calls = [];
   nextRef = 0;
+  titleMade = true;
   store.clear();
 });
 
@@ -298,6 +302,17 @@ describe("run approvals", () => {
     });
     expect(calls[0]!.body).toEqual({ sealedTask, deviceSignature: "dev_1.p.s" });
     expect(plain.taskMeta).not.toHaveProperty("command");
+    expect(await sealedTitleOf("s6")).toBeUndefined();
+    calls = [];
+    await prepareDataPlaneRun({
+      sessionId: "s7", scopeToken: "t", tokenScope: convScope(), task: "", sealedTask, makeTitle: true,
+      context: undefined, providerConfigs: undefined, approval: { deviceSignature: "dev_1.p.s" },
+    });
+    expect(calls[0]!.body).toEqual({ sealedTask, title: true, deviceSignature: "dev_1.p.s" });
+    expect(await sealedTitleOf("s7")).toBe("⟦ref:r_title⟧");
+    expect(calls.at(-1)).toMatchObject({ path: "/v1/runs/title", body: { runId: "run_1" } });
+    titleMade = false;
+    expect(await sealedTitleOf("s7")).toBeUndefined();
   });
 
   it("a thread message's run names the message", async () => {

@@ -85,6 +85,7 @@ import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
 import { uploadChatAttachments } from "../services/chatAttachmentService.js";
 import {
   maybeGenerateConversationTitle,
+  sealedTurnNamesChat,
   MANUAL_CHAT_TITLE_MAX_CHARS,
 } from "../services/chatTitleClient.js";
 import { gcsService } from "../services/storageService.js";
@@ -109,8 +110,9 @@ import { attachArtifactToApp, type ArtifactAppTarget } from "../lib/artifact-app
 import { createLogger } from "../logger.js";
 import { internalFetch, safeFetch } from "../lib/safe-fetch.js";
 import type { Agent } from "@prisma/client";
+import { mapWithConcurrency } from "../lib/concurrency.js";
 import { checked, guard, type GuardSpec } from "../acl/guard.js";
-import { addGrant, isPerson, isSelf, personInOrg, principalOf } from "../acl/principal.js";
+import { addGrant, isPerson, isSelf, memoized, personInOrg, principalOf } from "../acl/principal.js";
 import * as agentAcl from "../acl/policies/agent.js";
 import * as conversation from "../acl/policies/conversation.js";
 import * as attachment from "../acl/policies/attachment.js";
@@ -679,15 +681,15 @@ async function persistAssistantResult(args: {
     }
   }
 
-  if (args.status === "completed") {
-    void maybeGenerateConversationTitle({
-      conversationId: args.conversationId,
-      agentSlug: args.agentSlug,
-      userId: args.userId,
-      orgId: args.orgId,
-      assistantReply: args.content,
-    }).catch((err) => log.warn("[agent-chat] chat title generation failed:", errMsg(err)));
-  }
+  void maybeGenerateConversationTitle({
+    conversationId: args.conversationId,
+    agentSlug: args.agentSlug,
+    userId: args.userId,
+    orgId: args.orgId,
+    assistantReply: args.content,
+    unfinished: args.status !== "completed",
+    ...(args.sessionId ? { sessionId: args.sessionId } : {}),
+  }).catch((err) => log.warn("[agent-chat] chat title generation failed:", errMsg(err)));
 
   return { messageId: finalAssistantMsg.id, persistedAttachments };
 }
@@ -1875,10 +1877,11 @@ router.post(
     const browser: BrowserRun = sealedTask
       ? { ...requestBrowser, signed: { sealedTask, ...(command ? { command } : {}) } }
       : requestBrowser.deviceSignature ? { ...requestBrowser, signed: { task: message } } : requestBrowser;
-    // A sealed turn's rows get the marker.
+    // A sealed turn's rows get the marker, and its text names a chat that has no title.
     const sealedRun = sealedTask
       ? {
           onTaskSealed: (marker: string) => recordSealedTask({ sessionId: runSessionId, userId, userMessageId: createdUserMessageId, regeneratedMessageId: parentUserMessageId }, marker),
+          makeTitle: await sealedTurnNamesChat({ conversationId, agentSlug: slug, userIds: getRequesterAliases(req), command }),
         }
       : {};
     const forwardBody: Record<string, unknown> = {
@@ -3030,9 +3033,33 @@ const OpenBody = z.object({
   deviceSignature: DeviceSignature.optional().catch(undefined),
 });
 
-// POST /agents/:slug/chat/:convId/open { refs, key, deviceSignature? } — history for one browser
-// key: the conversation's references, opened at the data plane and sealed to that key, with the
-// user's device signature over them. Only for a conversation the requester has messages in.
+/**
+ * References of the requester's conversation with `slug`, opened at the data plane and sealed to `key`,
+ * with the user's device signature over them. Null for a conversation they have no messages in.
+ */
+async function openConversation(
+  req: Request,
+  userId: string,
+  { slug, convId, refs, key, deviceSignature }: z.output<typeof OpenBody> & { slug: string; convId: string },
+): Promise<Record<string, unknown> | null> {
+  const mine = await chatMessageRepository.hasMessagesWith(convId, slug, getRequesterAliases(req));
+  // Once per request: a list's chats share the agent and the user.
+  const agent = mine ? await memoized(`openAgent:${slug}`, () => agentRepository.findBySlugVisibleTo(slug, getOrgId(req), userId)) : null;
+  if (!agent?.orgId) return null;
+  const scopeToken = runEncryptionScopeToken({
+    sessionId: `open-${randomUUID()}`,
+    orgId: agent.orgId,
+    // The owner the conversation's runs sealed under (lib/start-run.ts resolves the user the same way).
+    userId: await memoized(`openUser:${userId}`, () => resolveCanonicalUserIdOrSelf(userId)),
+    agentId: agent.id,
+    conversationId: convId,
+    ttlSeconds: 120,
+  });
+  if (!scopeToken) throw new DataPlaneError(503, "Encryption is not configured");
+  return openForBrowser(scopeToken, refs, key, deviceSignature);
+}
+
+// POST /agents/:slug/chat/:convId/open { refs, key, deviceSignature? } — history for one browser key.
 router.post("/:slug/chat/:convId/open", guard(READ_CHAT), async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   try {
     const userId = getRequesterId(req);
@@ -3045,34 +3072,51 @@ router.post("/:slug/chat/:convId/open", guard(READ_CHAT), async (req: Request<{ 
       res.status(400).json({ success: false, error: "refs (1 to 500 reference ids) and key ({ id, publicKey }) are required" });
       return;
     }
-    const { slug, convId } = req.params;
-    const aliases = new Set(getRequesterAliases(req));
-    const mine = (await chatMessageRepository.findByConversationAndAgent(convId, slug)).some((m) => aliases.has(m.userId));
-    const agent = mine ? await agentRepository.findBySlugVisibleTo(slug, getOrgId(req), userId) : null;
-    if (!agent?.orgId) {
+    const data = await openConversation(req, userId, { ...body.data, ...req.params });
+    if (!data) {
       res.status(404).json({ success: false, error: "Conversation not found" });
       return;
     }
-    // The owner the conversation's runs sealed under (lib/start-run.ts resolves the user the same way).
-    const clawUserId = await resolveCanonicalUserIdOrSelf(userId);
-    const scopeToken = runEncryptionScopeToken({
-      sessionId: `open-${randomUUID()}`,
-      orgId: agent.orgId,
-      userId: clawUserId,
-      agentId: agent.id,
-      conversationId: convId,
-      ttlSeconds: 120,
-    });
-    if (!scopeToken) {
-      res.status(503).json({ success: false, error: "Encryption is not configured" });
-      return;
-    }
-    const { refs, key, deviceSignature } = body.data;
-    res.json({ success: true, data: await openForBrowser(scopeToken, refs, key, deviceSignature) });
+    res.json({ success: true, data });
   } catch (err) {
     log.error(`[agent-chat/open] ${req.params.convId}: ${errMsg(err)}`);
-    res.status(502).json({ success: false, error: "Could not open the history" });
+    const unavailable = err instanceof DataPlaneError && err.status === 503;
+    res.status(unavailable ? 503 : 502).json({ success: false, error: "Could not open the history" });
   }
+});
+
+const OpenTitlesBody = z.object({
+  key: TransitKey,
+  chats: z.array(z.object({ agentSlug: z.string().min(1).max(200), conversationId: z.string().min(1).max(200), ref: RefId, deviceSignature: DeviceSignature })).min(1).max(100),
+});
+
+// POST /agents/conversations/open { key, chats: [{ agentSlug, conversationId, ref, deviceSignature }] } →
+// { chats }: the titles of a chat list for one browser key, each chat opened as the route above does
+// one, in the order sent. `{}` for a chat that is not the requester's to read or didn't open.
+router.post("/conversations/open", guard({ who: ["user"] }), async (req: Request, res: Response) => {
+  const p = principalOf(req);
+  const userId = getRequesterId(req);
+  if (!p || !userId) {
+    res.status(401).json({ success: false, error: "Authentication required" });
+    return;
+  }
+  const body = OpenTitlesBody.safeParse(req.body ?? {});
+  if (!body.success) {
+    res.status(400).json({ success: false, error: "key ({ id, publicKey }) and chats (1 to 100 of { agentSlug, conversationId, ref, deviceSignature }) are required" });
+    return;
+  }
+  const { key, chats } = body.data;
+  // The ids come in a list, which guard() can't check: READ_CHAT's policies, per chat.
+  const opened = await mapWithConcurrency(chats, 8, async ({ agentSlug, conversationId, ref, deviceSignature }) => {
+    try {
+      const allowed = (await memoized(`openSee:${agentSlug}`, () => READ_CHAT.params.slug(p, agentSlug))) && (await READ_CHAT.params.convId(p, conversationId));
+      return (allowed && (await openConversation(req, userId, { slug: agentSlug, convId: conversationId, refs: [ref], key, deviceSignature }))) || {};
+    } catch (err) {
+      log.warn(`[agent-chat/open-titles] ${conversationId}: ${errMsg(err)}`);
+      return {};
+    }
+  });
+  res.json({ success: true, data: { chats: opened } });
 });
 
 // POST /agents/:slug/chat/:convId/fork — copy a finished conversation into a
@@ -4595,7 +4639,7 @@ interface RunAgentChatViaSseOpts {
   forwardBody: Record<string, unknown>;
   browser: BrowserRun;
   /** A sealed turn's marker write (run-control.ts RunFor). */
-  sealedRun: Pick<RunFor, "onTaskSealed">;
+  sealedRun: Pick<RunFor, "onTaskSealed" | "makeTitle">;
   callbackId: string;
   slug: string;
   conversationId: string;

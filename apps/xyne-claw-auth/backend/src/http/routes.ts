@@ -93,7 +93,7 @@ import { searchEvalsRouter } from "../routes/search-evals/index.js";
 import { slackRouter } from "../surfaces/slack/routes/index.js";
 // gateway: off until its JWT key and service URLs move behind the data plane.
 // import { mcpGatewayRouter } from "../mcpgateway/index.js";
-import { requireAgentRun, requireAuth, requireUserAuth } from "../middleware/require-auth.js";
+import { requireAgentRun, requireAuth, requireSpacesUser, requireUserAuth } from "../middleware/require-auth.js";
 import { requireOrgAdmin, requireSearchEvalAccess } from "../middleware/agent-acl.js";
 import { apiLimiter, oauthLimiter, sampleClientIp, isUnlimitedSpacesCall } from "../middleware/rate-limiters.js";
 import { requireAnyService, requireRuntime, requireSpacesService } from "../lib/service-assertion.js";
@@ -146,7 +146,7 @@ function mountCoreApi(app: Express): void {
   // token hash and serves HTML under a CSP sandbox.
   // The link alone is not enough: the viewer must be signed in to Spaces, and
   // `review_room` shares additionally require org membership in-router.
-  app.use(`${BASE}/public/design-shares`, requireUserAuth, publicDesignSharesRouter);
+  app.use(`${BASE}/public/design-shares`, requireSpacesUser, publicDesignSharesRouter);
 
   // MCP connector CRUD. requireUserAuth verifies a real Claw session token and
   // sets x-user-id from it — so a client-supplied x-user-id header is ignored and
@@ -247,7 +247,7 @@ function mountCoreApi(app: Express): void {
   // desk result from xyne-claw; SDK markdown routes for keyed canvases.
   app.use(`${BASE}/internal/spaces-tools`, spacesToolsRelayRouter);
   app.use(`${BASE}/internal/desk-canvas`, requireRuntime, deskCanvasCallbackRouter);
-  app.use(`${BASE}/canvases`, requireUserAuth, canvasSdkRouter);
+  app.use(`${BASE}/canvases`, requireSpacesUser, canvasSdkRouter);
 }
 
 function mountOAuthProviders(app: Express): void {

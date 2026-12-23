@@ -72,6 +72,7 @@ import {
   type ClawCallUser,
   type ClawWorkflow,
 } from "../spaces-api/canvases-calls.js";
+import { mutateMarkdownSection } from "../markdown-section.js";
 import { isEncryptedBlob, type CanvasStoredContent } from "../canvas-blob.js";
 import { MAX_BULK_TICKETS } from "../bulk-tickets.js";
 import { esc, queryDirect, transformHit, type DirectSearchResponse } from "../vespa-direct.js";
@@ -3891,15 +3892,28 @@ const spacesWhoami: ToolDef = {
     }),
 };
 
-// TODO(claw-enc): move to the claw encryption service
-// Canvas content is decrypted only in claw-auth (interim), reached through its host relay.
-async function clawAuthCanvas<T>(op: "read" | "edit", body: Record<string, unknown>): Promise<T> {
+interface CanvasText { id: string; title: string; url: string; markdown: string; rev: number }
+interface CanvasWritten { id: string; title: string; url: string; persisted?: boolean; artifact?: unknown }
+type CanvasEdit = { title?: unknown; baseRev?: number; sdlc?: Record<string, unknown> };
+
+const canvasPath = (canvasId: unknown) => `/api/canvas/claw/${encodeURIComponent(String(canvasId))}`;
+const refusedWith = (e: unknown, code: string) => e instanceof SpacesApiError && e.message.includes(code);
+
+/** A canvas (or one version of it) as markdown. */
+async function readCanvas(canvasId: unknown, query: Record<string, string> = {}): Promise<CanvasText> {
+  const qs = new URLSearchParams(query).toString();
+  return (await spacesFetch(`${canvasPath(canvasId)}/content${qs ? `?${qs}` : ""}`)) as CanvasText;
+}
+
+/** Replaces a canvas's text. `markdown` goes sealed; a canvas with no key is stored as plain text and takes it plain. */
+async function writeCanvas(canvasId: unknown, markdown: string, edit: CanvasEdit = {}): Promise<CanvasWritten> {
+  const send = (text: Record<string, string>) =>
+    spacesFetch(`${canvasPath(canvasId)}/write`, { method: "POST", body: JSON.stringify({ ...text, ...edit }) }) as Promise<CanvasWritten>;
   try {
-    return (await recordedHostOp(`canvas-${op}`, () => serversHost().canvas(op, body))) as T;
+    return await send({ markdown });
   } catch (e) {
-    const status = (e as { status?: unknown }).status;
-    if (typeof status === "number") throw new SpacesApiError(status, `Spaces API ${status}: ${errMsg(e).slice(0, 500)}`);
-    throw e;
+    if (!refusedWith(e, "CANVAS_NOT_KEYED")) throw e;
+    return send({ plainMarkdown: markdown });
   }
 }
 
@@ -3925,10 +3939,7 @@ const spacesReadCanvas: ToolDef = {
       const viewAccessId = String(params["viewAccessId"] ?? "").trim();
       if (!viewAccessId) return err("viewAccessId is required");
 
-      const result = await clawAuthCanvas<{ title?: string; markdown?: string; url?: string }>("read", {
-        canvasId: viewAccessId,
-        userId: ctx.userId,
-      });
+      const result = await readCanvas(viewAccessId);
       const title = result.title ?? "Untitled";
       const markdown = result.markdown ?? "";
       const url = result.url ?? "";
@@ -3969,12 +3980,7 @@ const spacesEditCanvas: ToolDef = {
       if (!viewAccessId) return err("viewAccessId is required");
       if (!content) return err("content is required");
 
-      const result = await clawAuthCanvas<{ url?: string | null; title?: string }>("edit", {
-        canvasId: viewAccessId,
-        userId: ctx.userId,
-        markdown: content,
-        ...(title ? { title } : {}),
-      });
+      const result = await writeCanvas(viewAccessId, content, title ? { title } : {});
       const citations: Citation[] = [];
       pushCanvasCitation(citations, viewAccessId, 1, result.title ?? title);
       return withFacts(
@@ -4255,7 +4261,7 @@ const spacesCreateCanvas: ToolDef = {
       if (!title) return err("Title is required");
       if (!markdown) return err("Markdown content is required");
 
-      // The backend makes the row and an empty (keyed) doc; the markdown is written by claw-auth only.
+      // The backend makes the row and an empty (keyed) doc; the markdown is written next.
       const data = (await spacesFetch("/api/canvas/claw/create", {
         method: "POST",
         body: JSON.stringify({
@@ -4271,7 +4277,7 @@ const spacesCreateCanvas: ToolDef = {
         url: string;
         visibility: string;
       };
-      await clawAuthCanvas("edit", { canvasId: data.id, userId: ctx.userId, markdown });
+      await writeCanvas(data.id, markdown);
 
       const citations: Citation[] = [];
       // The title as sent: the answer's is sealed for the data plane, which an approval (claw-auth) can't open.
@@ -4523,14 +4529,10 @@ const spacesSdlcReadArtifact = sdlcTool({
       ...sdlcActor(args),
       ...pick(args, ["canvasId", "versionId"]),
     }, ctx)) as { markdown?: string | null; content?: CanvasStoredContent | null; version?: { markdown?: string | null; content?: CanvasStoredContent | null } };
-    // A keyed canvas comes back as a blob; claw-auth re-reads it by id and decrypts.
+    // A keyed canvas comes back as a blob; its text comes from the canvas route.
     const target = data.version ?? data;
     if (isEncryptedBlob(target.content)) {
-      const read = await clawAuthCanvas<{ markdown: string }>("read", {
-        canvasId: args["canvasId"],
-        userId: ctx.userId,
-        ...(args["versionId"] ? { versionId: args["versionId"] } : {}),
-      });
+      const read = await readCanvas(args["canvasId"], args["versionId"] ? { versionId: String(args["versionId"]) } : {});
       target.markdown = read.markdown;
       delete target.content;
     }
@@ -4559,25 +4561,28 @@ const spacesSdlcListArtifactVersions = sdlcTool({
 
 const SDLC_WRITE_ACTIONS = ["create", "update", "replace_section", "insert_section", "remove_section", "move"] as const;
 
-// Section edits read the canvas first, so they run in claw-auth; the backend keeps the SDLC side effects.
-async function editSdlcSection(args: Record<string, unknown>, ctx: HandlerContext, sdlc: Record<string, unknown>): Promise<ToolResult> {
-  try {
-    const result = await clawAuthCanvas("edit", {
-      canvasId: args["canvasId"],
-      userId: ctx.userId,
-      ...(args["markdown"] !== undefined ? { markdown: args["markdown"] } : {}),
-      section: { action: args["action"], heading: args["heading"] },
-      sdlc,
-    });
-    return ok(JSON.stringify(result));
-  } catch (e) {
-    return err(`Edit SDLC section error: ${errMsg(e)}`);
+/** A section edit: the canvas as it is now, changed here, written back only while nobody else has written it. */
+async function editSdlcSection(args: Record<string, unknown>, sdlc: Record<string, unknown>): Promise<ToolResult> {
+  const action = args["action"] as "replace_section" | "insert_section" | "remove_section";
+  for (let tries = 1; ; tries++) {
+    try {
+      const { markdown, rev } = await readCanvas(args["canvasId"], tries > 1 ? { try: String(tries) } : {});
+      const next = mutateMarkdownSection({
+        markdown,
+        action,
+        heading: String(args["heading"] ?? ""),
+        ...(action === "remove_section" ? {} : { sectionMarkdown: String(args["markdown"] ?? "") }),
+      });
+      return ok(JSON.stringify(await writeCanvas(args["canvasId"], next, { baseRev: rev, sdlc })));
+    } catch (e) {
+      if (tries < 3 && refusedWith(e, "CANVAS_REV_CONFLICT")) continue;
+      return err(`Edit SDLC section error: ${errMsg(e)}`);
+    }
   }
 }
 
-// claw-auth converts and seals the content; the backend gets only the title, which it holds anyway.
-function writeSdlcContent(canvasId: unknown, markdown: unknown, ctx: HandlerContext, sdlc: Record<string, unknown>, title?: unknown) {
-  return clawAuthCanvas("edit", { canvasId, userId: ctx.userId, markdown, ...(title !== undefined ? { title } : {}), sdlc });
+function writeSdlcContent(canvasId: unknown, markdown: unknown, sdlc: Record<string, unknown>, title?: unknown) {
+  return writeCanvas(canvasId, String(markdown ?? ""), { sdlc, ...(title !== undefined ? { title } : {}) });
 }
 
 const titleOnly = (args: Record<string, unknown>) => `# ${String(args["title"] ?? "")}\n`;
@@ -4586,7 +4591,7 @@ async function writeSdlcWikiPage(args: Record<string, unknown>, ctx: HandlerCont
   const wiki = pick(args, ["workspaceId", "channelId", "repoId", "generationCommit"]);
   try {
     if (action === "update" && args["markdown"] !== undefined) {
-      return ok(JSON.stringify(await writeSdlcContent(args["canvasId"], args["markdown"], ctx, { wiki }, args["title"])));
+      return ok(JSON.stringify(await writeSdlcContent(args["canvasId"], args["markdown"], { wiki }, args["title"])));
     }
     const fill = action === "create" && args["markdown"] !== undefined;
     const data = (await sdlcInternalFetch("/api/internal/sdlc/wiki/pages/write", {
@@ -4594,7 +4599,7 @@ async function writeSdlcWikiPage(args: Record<string, unknown>, ctx: HandlerCont
       ...pick(args, ["channelId", "repoId", "generationCommit"]),
       page: { ...pick(args, ["action", "canvasId", "folderPath", "title", "markdown", "heading"]), ...(fill ? { markdown: titleOnly(args) } : {}) },
     }, ctx)) as { page: { canvasId: string } };
-    if (fill) await writeSdlcContent(data.page.canvasId, args["markdown"], ctx, { wiki });
+    if (fill) await writeSdlcContent(data.page.canvasId, args["markdown"], { wiki });
     return ok(JSON.stringify(data));
   } catch (e) {
     return err(`SDLC Wiki page error: ${errMsg(e)}`);
@@ -4606,7 +4611,7 @@ async function updateSdlcArtifact(args: Record<string, unknown>, ctx: HandlerCon
     return sdlcClawCall("Update SDLC artifact", "/artifacts/update", pick(args, ["canvasId", "title", "relatedCanvasIds"]), ctx);
   }
   try {
-    const written = await writeSdlcContent(args["canvasId"], args["markdown"], ctx, { artifact: true }, args["title"]);
+    const written = await writeSdlcContent(args["canvasId"], args["markdown"], { artifact: true }, args["title"]);
     if (!(args["relatedCanvasIds"] as unknown[] | undefined)?.length) return ok(JSON.stringify(written));
     return sdlcClawCall("Update SDLC artifact", "/artifacts/update", pick(args, ["canvasId", "relatedCanvasIds"]), ctx);
   } catch (e) {
@@ -4618,7 +4623,7 @@ async function writeSdlcArtifact(args: Record<string, unknown>, ctx: HandlerCont
   const action = String(args["action"] ?? "");
   const section = action === "replace_section" || action === "insert_section" || action === "remove_section";
   if (args["kind"] === "WIKI" && section) {
-    return editSdlcSection(args, ctx, { wiki: pick(args, ["workspaceId", "channelId", "repoId", "generationCommit"]) });
+    return editSdlcSection(args, { wiki: pick(args, ["workspaceId", "channelId", "repoId", "generationCommit"]) });
   }
   if (args["kind"] === "WIKI") return writeSdlcWikiPage(args, ctx, action);
   switch (action) {
@@ -4629,7 +4634,7 @@ async function writeSdlcArtifact(args: Record<string, unknown>, ctx: HandlerCont
     case "replace_section":
     case "insert_section":
     case "remove_section":
-      return editSdlcSection(args, ctx, { artifact: true });
+      return editSdlcSection(args, { artifact: true });
     case "move":
       return sdlcClawCall("Move SDLC artifact", "/artifacts/move", { ...pick(args, ["canvasId", "parentId"]), folderId: args["artifactTypeId"] }, ctx);
     default:
@@ -4652,7 +4657,7 @@ async function createSdlcArtifact(args: Record<string, unknown>, ctx: HandlerCon
     const artifact = data.artifact;
     if (args["markdown"] !== undefined) {
       try {
-        await writeSdlcContent(artifact.canvasId, args["markdown"], ctx, { artifact: true });
+        await writeSdlcContent(artifact.canvasId, args["markdown"], { artifact: true });
       } catch (e) {
         return err(`SDLC artifact ${artifact.canvasId} was created, but writing its content failed: ${errMsg(e)}. Retry with action update.`);
       }

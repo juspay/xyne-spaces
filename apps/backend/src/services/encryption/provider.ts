@@ -49,6 +49,7 @@ import type {
   GrantCanvasKeyToIngressInput,
   CanvasProxyGrant,
   ComposeCanvasAnswer,
+  CanvasMarkdownForClawInput,
   ComposeCanvasInput,
   ComposeCanvasItem,
 } from './types';
@@ -238,6 +239,10 @@ const provider: EncryptionProvider = {
 
   async composeCanvas<T extends ComposeCanvasItem>(_input: ComposeCanvasInput<T>): Promise<ComposeCanvasAnswer<T>> {
     return unsupported('composeCanvas');
+  },
+
+  async canvasMarkdownForClaw(_input: CanvasMarkdownForClawInput): Promise<string> {
+    return unsupported('canvasMarkdownForClaw');
   },
 
   async getTransitClientManifest(

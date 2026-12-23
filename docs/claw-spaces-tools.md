@@ -9,15 +9,15 @@ service (`apps/xyne-claw-mcp-service`), in its own process. Claw's data plane (t
 The rule this design keeps: **Spaces data is plaintext only in Spaces, the data plane and the MCP
 service.** claw-auth routes calls and gates writes, but it never runs a Spaces tool. It never holds
 Spaces text or Spaces ciphertext, and an approved write returns only short facts to it. Canvas
-content is the one exception: claw-auth still opens canvases behind the host relay, because the
-encryption service refuses canvas keys.
+text works the same way: `/canvas/claw/:canvasId/content` and `/write` carry it as an encrypted field,
+which the encryption service makes from the canvas and merges back into it.
 
 ## Who does what
 
 | Component | Role in a Spaces tool call | Sees Spaces plaintext |
 |---|---|---|
 | claw runtime (`apps/xyne-claw`) | Calls the data plane's `POST /v1/tool`; gets sealed references back | No |
-| claw-auth | Permissions and the write gate. Builds the dispatch: the run's Claw user token, plus a host token for the relay. Builds approval cards from facts. Serves the host relay | No (canvases excepted) |
+| claw-auth | Permissions and the write gate. Builds the dispatch: the run's Claw user token, plus a host token for the relay. Builds approval cards from facts. Serves the host relay | No (it still opens the canvases it fills itself, such as desk canvases) |
 | data plane | Runs the loop: opens tokens, seals each Claw user call (its door, and its body's fields by the `claw` manifest), enforces the stopping rules, seals the result into references | Yes |
 | MCP service | Runs the tool on plaintext against the call record. Calls Spaces and claw-auth's relay. Never calls the data plane | Yes |
 | Spaces backend | Answers Claw-lane calls with sealed fields encrypted to the data plane (`ENC:v1\|tk-…`); the Claw user door | Yes |
@@ -127,7 +127,7 @@ call a Spaces tool. Types: `packages/xyne-claw-shared/src/mcp/protocol.ts`.
     "record": {
       "gets":   [{ "key": "GET <url>", "status": 200, "answer": {} }],
       "bodies": [{ "k": 0, "method": "POST", "path": "/internal/claw/user/tickets/claw", "digest": "…", "status": 200, "answer": {} }],
-      "host":   [{ "k": 0, "op": "canvas-read", "status": 200, "answer": {} }]
+      "host":   [{ "k": 0, "op": "attachments-ingest", "status": 200, "answer": {} }]
     }
   }
 }
@@ -180,7 +180,7 @@ the `tool` and `mcp-execute` rows (`approval: "spaces-user"` for an approved wri
   never sent again. Anything else fails the call with `Spaces replay diverged after a write.` On the
   user door with no `sealed["bodies <k>"]`, the round stops and asks for the seal (with the
   manifest token, fetched first).
-- **Host op k** (canvas read or edit, attachment ingest): runs at most once, by order, and is
+- **Host op k** (attachment ingest): runs at most once, by order, and is
   recorded like a body request.
 - **Every JSON answer**: whole-string tokens not yet in `opened` are requested and the round stops.
 - **Door expiry**: Spaces refuses an expired door (older than 60 s) with a plain 401. The round
@@ -193,13 +193,12 @@ the `tool` and `mcp-execute` rows (`approval: "spaces-user"` for an approved wri
 
 ## The host relay
 
-Canvas content and attachment ingest need claw-auth, so the MCP service calls
-`POST /claw/api/v1/internal/spaces-tools/{canvas/read, canvas/edit, attachments/ingest}` on claw-auth
+Attachment ingest needs claw-auth, so the MCP service calls
+`POST /claw/api/v1/internal/spaces-tools/attachments/ingest` on claw-auth
 (`routes/canvas-internal.ts`). The guard is the host token claw-auth minted into the dispatch
 (`credentials.inline.hostToken`), sent as `x-claw-spaces-host-token`. It is an HMAC of claw-auth's
 action-signing key, valid for 15 minutes, and bound to the call, the Spaces user, the workspace, the
-server and the allowed ops (`lib/spaces-request-auth.ts`). Canvas ops also require `body.userId` to
-be the token's user. Ingest goes on to the claw runtime's `/internal/attachments/ingest`, the same
+server and the allowed ops (`lib/spaces-request-auth.ts`). Ingest goes on to the claw runtime's `/internal/attachments/ingest`, the same
 forward `routes/attachments.ts` uses.
 
 ## Writing or changing a Spaces tool
@@ -212,7 +211,7 @@ forward `routes/attachments.ts` uses.
 - A write tool returns its card facts with `withFacts(result, { id, xyneId, url, kind, count })`.
   Facts are the only thing claw-auth learns about an approved write, so never put sealed text in
   them.
-- Canvas and attachment ingest go through the host hooks (`spaces-tools/host.ts`). Don't call
+- Attachment ingest goes through the host hook (`spaces-tools/host.ts`). Don't call
   claw-auth or the claw runtime directly.
 - A tool runs without approval only when it is in `readTools` of both adapters
   (`connectors/adapters/xyne-spaces.ts` and `xyne-spaces-app-tools.ts`). Everything else asks.

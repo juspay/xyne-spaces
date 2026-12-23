@@ -31,7 +31,7 @@ import {
   type AttachedContextRef,
 } from "../lib/api";
 import type { AgentLight } from "../lib/types";
-import { isSealedText } from "../lib/device";
+import { useChatTitles } from "../lib/useChatTitles";
 import { resolveEffectiveParents } from "../lib/branching";
 import { MessageBubble } from "./MessageBubble";
 import { MessageRatingButtons } from "./MessageRatingButtons";
@@ -124,6 +124,7 @@ export function AgentChat({ userId }: Props) {
 
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const titleText = useChatTitles(conversations);
   const [input, setInput] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
   // Auto-resize textarea to fit content, capped at ~8 lines. Re-runs every
@@ -1310,7 +1311,7 @@ export function AgentChat({ userId }: Props) {
                   }`}>
                   <MessageSquare size={14} className="mt-0.5 shrink-0" />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm">{(!isSealedText(c.title) && c.title) || "Untitled"}</p>
+                    <p className="truncate text-sm">{titleText(c.title) || "Untitled"}</p>
                     <p className="text-xs text-zinc-600">{c.messageCount} msgs · {new Date(c.lastMessageAt).toLocaleDateString()}</p>
                   </div>
                 </button>

@@ -6,16 +6,15 @@ import type { NextFunction, Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Principal } from "../acl/principal.js";
 
-const m = vi.hoisted(() => ({ read: vi.fn(), fill: vi.fn(), report: vi.fn(), runs: new Map<string, string>() }));
+const m = vi.hoisted(() => ({ read: vi.fn(), ingest: vi.fn(), fill: vi.fn(), report: vi.fn(), runs: new Map<string, string>() }));
 
 vi.mock("../services/canvasContent.js", () => ({
   CanvasFailure: class CanvasFailure extends Error {},
-  editCanvasMarkdown: vi.fn(),
   fillDeskCanvas: m.fill,
   readCanvasMarkdown: m.read,
   reportDeskCanvasStatus: m.report,
 }));
-vi.mock("./attachments.js", () => ({ forwardAttachmentIngest: vi.fn() }));
+vi.mock("./attachments.js", () => ({ forwardAttachmentIngest: m.ingest }));
 // A host token is "token-<spaces id>", or "run|<spaces id>|<session>" for a run's call
 // (lib/spaces-request-auth.ts mints and checks the real ones).
 vi.mock("../lib/spaces-request-auth.js", () => ({
@@ -68,6 +67,7 @@ const runOf = (sessionId: string): Principal => ({ kind: "run", userId: "user-a"
 beforeEach(() => {
   vi.clearAllMocks();
   m.read.mockResolvedValue({ id: "cv-1", title: "t", markdown: "m", url: "u" });
+  m.ingest.mockResolvedValue({ ok: true, status: 200, data: { files: [] } });
   m.fill.mockResolvedValue({ persisted: true });
   m.report.mockResolvedValue(undefined);
   m.runs = new Map([["s-1", "desk-canvas-cv-1"], ["s-2", "desk-canvas-cv-2"]]);
@@ -98,34 +98,24 @@ describe("POST /internal/desk-canvas/callback/:canvasId", () => {
   });
 });
 
-describe("POST /internal/spaces-tools/canvas/read (the MCP service's host relay)", () => {
-  const relay = (token: string | undefined, userId: string) =>
-    call(spacesToolsRelayRouter, "/canvas/read", { kind: "service", name: "xyne-claw" }, {
+describe("POST /internal/spaces-tools/attachments/ingest (the MCP service's host relay)", () => {
+  const relay = (token: string | undefined) =>
+    call(spacesToolsRelayRouter, "/attachments/ingest", { kind: "service", name: "xyne-claw" }, {
       method: "POST",
       headers: token ? { "x-claw-spaces-host-token": token } : {},
-      body: { canvasId: "cv-1", userId },
+      body: { attachments: [] },
     });
 
-  it("reads as the person the host token names", async () => {
-    expect((await relay("token-spaces-a", "spaces-a")).status).toBe(200);
-    expect(m.read).toHaveBeenCalledWith("cv-1", "spaces-a", undefined);
+  it("takes a person's token, and an agent's own run whose bot has no Claw user", async () => {
+    expect((await relay("token-spaces-a")).status).toBe(200);
+    expect((await relay("run|bot-desk|s-app")).status).toBe(200);
+    expect(m.ingest).toHaveBeenCalledTimes(2);
   });
 
-  it("acts as the run a token names, for an agent's own run whose bot has no Claw user", async () => {
-    expect((await relay("run|bot-desk|s-app", "bot-desk")).status).toBe(200);
-    expect(m.read).toHaveBeenCalledWith("cv-1", "bot-desk", undefined);
-  });
-
-  it("refuses a run token for a run that doesn't exist, or for another Spaces user than its own", async () => {
-    expect((await relay("run|bot-desk|s-gone", "bot-desk")).status).toBe(403);
-    expect((await relay("run|bot-desk|s-app", "spaces-a")).status).toBe(403);
-    expect(m.read).not.toHaveBeenCalled();
-  });
-
-  it("refuses a token for someone with no Claw user, a missing token, and another person's userId", async () => {
-    expect((await relay("token-spaces-x", "spaces-x")).status).toBe(403);
-    expect((await relay(undefined, "spaces-a")).status).toBe(403);
-    expect((await relay("token-spaces-a", "spaces-b")).status).toBe(403);
-    expect(m.read).not.toHaveBeenCalled();
+  it("refuses a run that doesn't exist, someone with no Claw user, and a missing token", async () => {
+    expect((await relay("run|bot-desk|s-gone")).status).toBe(403);
+    expect((await relay("token-spaces-x")).status).toBe(403);
+    expect((await relay(undefined)).status).toBe(403);
+    expect(m.ingest).not.toHaveBeenCalled();
   });
 });

@@ -50,6 +50,8 @@ func main() {
 		GatewayURL:    needURL("GATEWAY_URL"),
 		EncryptionURL: needURL("ENCRYPTION_SERVICE_URL"),
 		Bucket:        gcs.Bucket(need("TRANSCRIPTION_BUCKET_NAME")),
+		// On unless set to false: the switch back to whole utterances while streaming is new.
+		STTStreaming: os.Getenv("STT_STREAMING") != "false",
 	})
 	w := &worker{
 		cfg: config{

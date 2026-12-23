@@ -230,7 +230,7 @@ export async function signedInUserId(req: Request): Promise<string | undefined |
   if (identity.kind === "unavailable") return "unavailable";
   if (identity.kind !== "user") return undefined;
   // As requireAuth: a user new to this workspace gets their link to the Claw user first.
-  await ensureUserExists(identity.userId, "require-auth").catch((err) => {
+  await ensureUserExists(identity.userId, "require-auth", undefined, { signedInTo: identity.workspaceId }).catch((err) => {
     log.warn(`[require-auth] ensureUserExists(${identity.userId}) failed:`, err instanceof Error ? err.message : err);
   });
   try {
@@ -326,28 +326,74 @@ function headerValue(req: Request, name: string): string | undefined {
  * are server-asserted (entry stripping removed any client-supplied copies).
  * Resolution failures degrade to the raw Spaces id rather than breaking the
  * request (historic fail-open behavior); `logPrefix` tags that warn path.
+ * Returns false when the person has no Claw user (not when that could not be read).
  */
 async function stampVerifiedIdentity(
   req: Request,
   identity: VerifiedSpacesIdentity | undefined,
   logPrefix: string,
   via: VerifiedVia,
-): Promise<void> {
+): Promise<boolean> {
   const userId = identity?.userId;
-  if (!userId) return;
+  if (!userId) return true;
+  let known = true;
   // /auth/me has already authenticated the session and selected its active
   // workspace. Use that verified value—not the inbound header—to resolve the
   // workspace-scoped source identity to the canonical Claw user.
-  const clawUserId = await resolveClawUserIdForSpacesIdentity(userId, identity?.workspaceId).catch((err) => {
+  let clawUserId: string | undefined;
+  try {
+    clawUserId = await resolveClawUserIdForSpacesIdentity(userId, identity?.workspaceId);
+    known = !!clawUserId;
+  } catch (err) {
     log.warn(`${logPrefix} resolveClawUserIdForSpacesIdentity(${userId}) failed:`, err instanceof Error ? err.message : err);
-    return undefined;
-  });
+  }
   req.headers["x-spaces-user-id"] = userId;
   if (identity?.workspaceId) req.headers["x-spaces-workspace-id"] = identity.workspaceId;
   if (identity?.orgMemberId) req.headers["x-spaces-org-member-id"] = identity.orgMemberId;
   req.headers["x-user-id"] = clawUserId ?? userId;
   // Phase-1 org context (additive; requireAuth family only).
   rememberUser(req, clawUserId ?? userId, await attachOrgContext(req, clawUserId ?? userId), via);
+  return known;
+}
+
+/**
+ * Continue as the person of a verified Spaces session. A person new to Claw is linked first
+ * (users-jit.ts). One who can't be is refused, unless the route takes them without a Claw user:
+ * 409 when they have none, 503 when that could not be checked.
+ */
+async function enterSession(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+  identity: VerifiedSpacesIdentity,
+  logPrefix: string,
+  linkRequired: boolean,
+): Promise<void> {
+  let checked = true;
+  await ensureUserExists(identity.userId, "require-auth", undefined, { signedInTo: identity.workspaceId }).catch((err) => {
+    checked = false;
+    log.warn(`${logPrefix} ensureUserExists(${identity.userId}) failed:`, err instanceof Error ? err.message : err);
+  });
+  const linked = await stampVerifiedIdentity(req, identity, logPrefix, "session");
+  if (!linked && linkRequired) {
+    if (checked) denyNotLinked(req, res, identity.userId);
+    else denyUnverified(res, { kind: "unavailable", reason: "claw_link_unchecked" }, "");
+    return;
+  }
+  await continueAsVerifiedUser(req, res, next);
+}
+
+/**
+ * The answer for a signed-in person with no Claw user (users-jit.ts logs why). 409, as elsewhere for
+ * "no Claw account": the session is fine (not 401), and the dashboard words every 403 its own way.
+ */
+function denyNotLinked(req: Request, res: Response, spacesUserId: string): void {
+  log.warn(`[require-auth] no Claw user for Spaces user ${spacesUserId}: ${req.method} ${req.originalUrl ?? req.url} refused`);
+  res.status(409).json({
+    success: false,
+    error: "Your account isn't linked to Claw yet. Try again in a minute; if it keeps happening, contact your admin.",
+    code: "NOT_LINKED_TO_CLAW",
+  });
 }
 
 /** Drop every caller-supplied user/identity header: the request then names no user. */
@@ -410,7 +456,7 @@ async function resolveSignedIdentity(req: Request): Promise<"rejected" | "unavai
         return err instanceof HttpError ? "rejected" : "unavailable";
       }
     }
-    await ensureUserExists(delegation.spacesUserId, "require-auth").catch((err) => {
+    await ensureUserExists(delegation.spacesUserId, "require-auth", undefined, { signedInTo: delegation.workspaceId }).catch((err) => {
       log.warn(`[require-auth] ensureUserExists(${delegation.spacesUserId}) for delegation failed:`, err instanceof Error ? err.message : err);
     });
     await stampVerifiedIdentity(
@@ -450,15 +496,7 @@ export async function requireAuth(
   const spacesIdentity = identity.kind === "user" ? identity : undefined;
   const userId = spacesIdentity?.userId;
   if (userId) {
-    // JIT-mirror the user row from Spaces if we've never seen them. Lets a
-    // brand-new Spaces user hit any claw-auth route without first POSTing
-    // /users from the SPA. Silent no-op if the Spaces directory lookup misses or the
-    // user row already exists.
-    await ensureUserExists(userId, "require-auth").catch((err) => {
-      log.warn(`[require-auth] ensureUserExists(${userId}) failed:`, err instanceof Error ? err.message : err);
-    });
-    await stampVerifiedIdentity(req, spacesIdentity, "[require-auth]", "session");
-    await continueAsVerifiedUser(req, res, next);
+    await enterSession(req, res, next, spacesIdentity, "[require-auth]", true);
     return;
   }
 
@@ -604,6 +642,18 @@ export async function requireUserAuth(
   res: Response,
   next: NextFunction,
 ): Promise<void> {
+  await enterUserSession(req, res, next, true);
+}
+
+/**
+ * requireUserAuth for the few routes a person may use without a Claw user, because something else
+ * grants the access: a design's link, or Spaces' own check of a canvas. They then have no org.
+ */
+export async function requireSpacesUser(req: Request, res: Response, next: NextFunction): Promise<void> {
+  await enterUserSession(req, res, next, false);
+}
+
+async function enterUserSession(req: Request, res: Response, next: NextFunction, linkRequired: boolean): Promise<void> {
   stripClientOrgHeaders(req);
   const identity = await resolveSpacesIdentity(req);
   const spacesIdentity = identity.kind === "user" ? identity : undefined;
@@ -612,11 +662,5 @@ export async function requireUserAuth(
     denyUnverified(res, identity, "User session required");
     return;
   }
-  // `ensureUserExists` keys its caller arg off SpacesAuthCaller for query
-  // logging; "require-auth" covers both this and the permissive variant.
-  await ensureUserExists(userId, "require-auth").catch((err) => {
-    log.warn(`[require-user-auth] ensureUserExists(${userId}) failed:`, err instanceof Error ? err.message : err);
-  });
-  await stampVerifiedIdentity(req, spacesIdentity, "[require-user-auth]", "session");
-  await continueAsVerifiedUser(req, res, next);
+  await enterSession(req, res, next, spacesIdentity, "[require-user-auth]", linkRequired);
 }

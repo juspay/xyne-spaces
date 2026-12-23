@@ -108,7 +108,7 @@ import { ensureUserExists, orgIdForSpacesUser, resolveClawUserIdForSpacesIdentit
 import { finalizeOrphanedRun } from "../services/orphan-run-finalizer.js";
 import { requireResultToken, resultRun } from "../middleware/require-auth.js";
 import { guard } from "../acl/guard.js";
-import { currentPrincipal, enterAs, runAs } from "../acl/principal.js";
+import { currentPrincipal, enterAs, principalOf, runAs } from "../acl/principal.js";
 import { sharedRuns, threadRuns } from "../acl/policies/agent-run.js";
 import { userPrincipal } from "../acl/identity.js";
 import { queuedPrincipal } from "../lib/queued-principal.js";
@@ -149,7 +149,6 @@ import { isProactivityRun } from "../agent-proactivity/tool-policy.js";
 import { systemNote } from "../lib/notice-format.js";
 import {
   buildWriteApprovalFlow,
-  buildTwinApprovalFlow,
   buildUserQuestionFlow,
   buildCapacityRetryFlow,
   buildGoalSuggestionFlow,
@@ -767,7 +766,6 @@ export async function fetchConversationHistory(
   }
 }
 
-// buildAppActionFrontmatter removed — replaced by buildTwinApprovalFlow from xyne-claw-shared
 
 function rendersAgentDraftCard(action: Record<string, unknown>, ctx: SessionContext): boolean {
   if (action["tool"] !== "create-agent" || !ctx.agentSlug || !ctx.agentOrgId) return false;
@@ -1106,9 +1104,11 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
 
   // Verify the sender has an account in claw-auth — JIT-mirror from Spaces
   // first so a user who's never opened the dashboard still goes through.
-  let senderClawUserId = await resolveClawUserIdForSpacesIdentity(payload.userId).catch(() => undefined);
+  // An app event's sender was already looked up (verifyAppEvent): with no principal they have none.
+  const unknownSender = !!principalAgentRow && !principalOf(req);
+  let senderClawUserId = unknownSender ? undefined : await resolveClawUserIdForSpacesIdentity(payload.userId).catch(() => undefined);
   let senderUser = senderClawUserId ? await userRepository.findById(senderClawUserId) : null;
-  if (!senderUser) {
+  if (!senderUser && !unknownSender) {
     const eventWorkspaceId = spacesEventWorkspaceId ?? payload.workspaceId;
     await ensureUserExists(
       payload.userId,
@@ -3421,7 +3421,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
 
   // ── Digital Twin mention flow (approval) ───────────────────────────────────
   // The run delivered a STRUCTURED proposal via the mandatory twin_deliver tool.
-  // Route it straight to the approve/decline DM — NONE of the conversation-reply
+  // Route it straight to the owner's reply draft — NONE of the conversation-reply
   // processing below (citations, memory-search footer, thread posting) runs, so
   // the user never sees process narration or tool footers. Fail-CLOSED: if the
   // model never delivered (no twinDelivery), the Twin wasn't confident enough to
@@ -3999,9 +3999,9 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
       try {
         const agentRow = await agentRepository.findBySlug(ctx.agentSlug, ctx.agentOrgId);
 
-        // Check user-level chain config first, fall back to global agent config
+        // The run's person's chain config first (a twin's run is the mentioned person's), then the agent's.
         const userChainRow = ctx.agentOrgId
-          ? await userAgentConfigRepository.findByUserAndAgent(ctx.senderId, ctx.agentOrgId, ctx.agentSlug)
+          ? await userAgentConfigRepository.findByUserAndAgent(ctx.targetUserId ?? ctx.senderId, ctx.agentOrgId, ctx.agentSlug)
           : null;
         const chain = userChainRow?.chainConfig
           ? parseChainConfig({ chain: userChainRow.chainConfig } as Record<string, unknown>)
@@ -5172,36 +5172,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
     // ── Copilot mode: post pendingResponses instead of result.text ──
     if (payload.pendingResponses?.length) {
       if (ctx.responseMode === "approval") {
-        // Merge copilot responses into a single result for the approval DM
-        const combinedResult = payload.pendingResponses.map((pr) => pr.message).join("\n\n");
-        const dmResult = (await spacesAppFetch("/channel/openDm", {
-          targetUserId: ctx.mentionedSpacesUserId ?? ctx.mentionedUserId,
-          workspaceId: ctx.workspaceId ?? "",
-        }, token)) as { channelId: string };
-
-        const twinFlow = sealCard(withSpacesAppId(buildTwinApprovalFlow({
-          delivery: { action: "reply", message: combinedResult },
-          ...(ctx.sourceMessageId ? { sourceMessageId: ctx.sourceMessageId } : {}),
-          targetChannelId: ctx.channelId,
-          targetConversationId: ctx.conversationId,
-          mentionedUserId: ctx.mentionedSpacesUserId ?? ctx.mentionedUserId,
-          workspaceId: ctx.workspaceId ?? "",
-          senderId: ctx.senderSpacesUserId ?? ctx.senderId,
-          senderName: ctx.senderName,
-          channelName: ctx.channelName,
-          task: ctx.task,
-          ...(ctx.agentSlug ? { agentSlug: ctx.agentSlug } : {}),
-          dmChannelId: dmResult.channelId,
-          spacesBaseUrl: CONFIG.spacesAppUrl,
-        }), ctx.spacesAppId));
-
-        await spacesAppFetch("/chat/postMessage", {
-          channelId: dmResult.channelId,
-          flow: twinFlow,
-          userId: ctx.spacesAppUserId,
-        }, token);
-
-        log.info(`Digital Twin (copilot): sent approve/decline DM to ${ctx.mentionedUserId}`);
+        // A Digital Twin run only ever leaves a draft (handleTwinApprovalResult): post nothing.
         await deleteSession(sessionId);
         return;
       }
@@ -6071,8 +6042,9 @@ async function doRenderPrCard(
     if (pr.desc) bindingData["desc"] = pr.desc;
     if (pr.repo) bindingData["repo"] = pr.repo;
     if (pr.number !== undefined) bindingData["number"] = pr.number;
+    if (!ctx.agentOrgId) throw new Error("the run's context names no agent org");
     await upsertWidgetBinding({
-      orgId: ctx.agentOrgId ?? "",
+      orgId: ctx.agentOrgId,
       kind: "pr",
       screenId,
       externalKey,
@@ -6174,10 +6146,8 @@ async function syncWebhookPrCard(ev: PrEventInput): Promise<PrEventOutcome> {
   // spacesAppId must belong to the binding's org. They agree by construction
   // (both captured from one SessionContext at card-creation), so a mismatch
   // means corrupted/tampered state — never post another org's bot into this
-  // thread. Only enforced when both orgs are known (a binding written when
-  // ctx.agentOrgId was absent stores ""), so a legit empty-org binding still
-  // renders.
-  if (binding.orgId && agentRow.orgId && binding.orgId !== agentRow.orgId) {
+  // thread.
+  if (binding.orgId !== agentRow.orgId) {
     clog.warn(
       `[webhook/pr-event] org mismatch binding.org=${binding.orgId} agent.org=${agentRow.orgId} (spacesAppId=${binding.spacesAppId}) — skipping`,
     );

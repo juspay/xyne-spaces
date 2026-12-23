@@ -6,7 +6,7 @@ import { requestGroupDrain } from '@/queues/assignmentDrainQueue';
 import { redisService } from './redisService';
 import { activityService } from '@/services/activity/activityService';
 import { notificationService } from '@/services/notificationService';
-import { ActivityClassification } from '@xyne/shared';
+import { ActivityClassification, isAssignmentOfflineUntil } from '@xyne/shared';
 import { v4 as uuidv4 } from 'uuid';
 import type { UpdateUserPresenceInput } from '@/types/database';
 
@@ -72,8 +72,19 @@ export class UserAssignmentStateService {
         }
       }
 
-      // Store backup in Redis (even if empty - we'll check on restore)
-      await redisService.storeAssignmentStateBackup(userId, stateBackup);
+      // Switching between Break and Offline pauses an already paused user, whose groups are all
+      // inactive now. Keep the backup taken at the first pause so resuming restores the real state.
+      // A Break whose end time passed still counts until the restore runs (it clears the column),
+      // or picking Offline in that gap would overwrite the backup with every group switched off.
+      const [existingBackup, pausedUser] = await Promise.all([
+        redisService.getAssignmentStateBackup(userId),
+        this.prisma.user.findUnique({ where: { id: userId }, select: { assignmentUnavailableUntil: true } }),
+      ]);
+      const alreadyPaused = pausedUser?.assignmentUnavailableUntil != null;
+      if (!(alreadyPaused && existingBackup)) {
+        // Store backup in Redis (even if empty - we'll check on restore)
+        await redisService.storeAssignmentStateBackup(userId, stateBackup);
+      }
 
       // Set all groups to inactive (onCall = false, isActiveForAssignment = false)
       // Only update if record exists - if no record exists, user won't get assignments anyway
@@ -92,16 +103,30 @@ export class UserAssignmentStateService {
 
       // Update UserPresence with assignmentUnavailableUntil
       // UserPresence should already exist (created during login via ensureUserPresence)
-      await this.prisma.userPresence.update({
-        where: { userId },
-        data: {
-          assignmentUnavailableUntil: new Date(unavailableUntil),
-          updatedAt: new Date(),
-        } as UpdateUserPresenceInput,
-      });
+      // users holds the copy the app reads; it is written here too so the pause does not
+      // depend on the dashboard's follow-up Zero write (resume clears both).
+      await Promise.all([
+        this.prisma.userPresence.update({
+          where: { userId },
+          data: {
+            assignmentUnavailableUntil: new Date(unavailableUntil),
+            updatedAt: new Date(),
+          } as UpdateUserPresenceInput,
+        }),
+        this.prisma.user.updateMany({
+          where: { id: userId },
+          data: { assignmentUnavailableUntil: new Date(unavailableUntil) },
+        }),
+      ]);
 
-      // Schedule restoration job (single job per user)
-      await assignmentReactivationQueue.scheduleReactivation(userId, unavailableUntil);
+      // Offline has no end time: only the user brings themselves back online.
+      const isOffline = isAssignmentOfflineUntil(unavailableUntil);
+      if (isOffline) {
+        await assignmentReactivationQueue.cancelReactivation(userId);
+      } else {
+        // Schedule restoration job (single job per user)
+        await assignmentReactivationQueue.scheduleReactivation(userId, unavailableUntil);
+      }
 
       // Pausing always excludes the user from new auto-assignment. Existing tickets are
       // only handed off when the user requests it for this pause and the group's admin
@@ -124,7 +149,7 @@ export class UserAssignmentStateService {
       await this.notifySubscribersOfPause(userId, userGroupIds, unavailableUntil);
 
       logger.info(
-        `⏸️ [ASSIGNMENT-STATE] User ${userId} set unavailable for assignment in ${userGroupIds.length} group(s) until ${new Date(unavailableUntil).toISOString()}${reassignGroups.length ? `; queued reassignment for ${reassignGroups.length} group(s)` : ''}`
+        `⏸️ [ASSIGNMENT-STATE] User ${userId} set unavailable for assignment in ${userGroupIds.length} group(s) ${isOffline ? 'while offline' : `until ${new Date(unavailableUntil).toISOString()}`}${reassignGroups.length ? `; queued reassignment for ${reassignGroups.length} group(s)` : ''}`
       );
 
       return userGroupIds;
@@ -409,12 +434,14 @@ export class UserAssignmentStateService {
       });
 
       const userName = user?.name || user?.email || 'A team member';
-      const availableAt = new Date(unavailableUntil).toLocaleString(undefined, {
-        month: 'short',
-        day: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-      });
+      const pauseLabel = isAssignmentOfflineUntil(unavailableUntil)
+        ? 'while offline'
+        : `until ${new Date(unavailableUntil).toLocaleString(undefined, {
+            month: 'short',
+            day: 'numeric',
+            hour: 'numeric',
+            minute: '2-digit',
+          })}`;
 
       const recipientIds = subscriberIds.filter((subscriberId) => subscriberId !== userId); // Don't notify the user themselves
 
@@ -431,7 +458,7 @@ export class UserAssignmentStateService {
       if (activities.length > 0) {
         await activityService.createActivities(activities);
         logger.info(
-          `📢 [ASSIGNMENT-STATE] Notified ${activities.length} subscriber(s) that ${userName} paused from ticket assignment until ${availableAt}`
+          `📢 [ASSIGNMENT-STATE] Notified ${activities.length} subscriber(s) that ${userName} paused from ticket assignment ${pauseLabel}`
         );
       }
 

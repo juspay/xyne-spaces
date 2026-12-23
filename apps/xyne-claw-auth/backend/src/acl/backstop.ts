@@ -54,17 +54,48 @@ export function personScope(p: PersonPrincipal, model: string, rule: ModelRule, 
   return grants.length ? { OR: [{ AND: own }, ...grants] } : { AND: own };
 }
 
+let relations: Map<string, Map<string, string>> | undefined;
+
+/** The relation behind a foreign key field: `org` for `orgId`. */
+function relationOf(model: string, field: string): string | undefined {
+  relations ??= new Map((Prisma.dmmf?.datamodel.models ?? []).map((m) => [
+    m.name,
+    new Map(m.fields.flatMap((f) => (f.relationFromFields?.length === 1 ? [[f.relationFromFields[0]!, f.name] as const] : []))),
+  ]));
+  return relations.get(model)?.get(field);
+}
+
+/**
+ * What a write sets `field` to: the column itself (`orgId: id`) or its relation
+ * (`org: { connect: { id } }`). Empty when it sets neither; any other write to the relation
+ * (create, disconnect, ...) counts as undefined, which matches no one.
+ */
+function valuesSet(model: string, field: string, data: Record<string, unknown>): unknown[] {
+  const values: unknown[] = field in data ? [data[field]] : [];
+  const relation = relationOf(model, field);
+  if (relation && data[relation] !== undefined) {
+    const write = data[relation] as { connect?: { id?: unknown } } | null;
+    const connect = write?.connect;
+    const byId = !!write && !!connect && Object.keys(write).length === 1 && Object.keys(connect).length === 1;
+    values.push(byId ? connect.id : undefined);
+  }
+  return values;
+}
+
 function ownedBy(p: PersonPrincipal, rule: ModelRule, row: unknown, model: string, op: string): void {
   if (!row || typeof row !== "object") return;
-  const r = row as Record<string, unknown>;
-  if (rule.owner && !p.ids.includes(r[rule.owner] as string)) {
+  const names = (field: string, ok: (value: unknown) => boolean): boolean => {
+    const values = valuesSet(model, field, row as Record<string, unknown>);
+    return values.length > 0 && values.every(ok);
+  };
+  if (rule.owner && !names(rule.owner, (v) => p.ids.includes(v as string))) {
     throw new AclBackstopError(`${model}.${op} must name the acting person as ${rule.owner}`);
   }
-  if (rule.org && (!p.orgId || r[rule.org] !== p.orgId)) {
+  if (rule.org && (!p.orgId || !names(rule.org, (v) => v === p.orgId))) {
     throw new AclBackstopError(`${model}.${op} must name the acting org as ${rule.org}`);
   }
   const agent = rule.agent ? ownAgentOf(p) : null;
-  if (rule.agent && agent !== null && (!agent || r[rule.agent] !== agent)) {
+  if (rule.agent && agent !== null && (!agent || !names(rule.agent, (v) => v === agent))) {
     throw new AclBackstopError(`${model}.${op} must name the acting agent as ${rule.agent}`);
   }
 }
@@ -72,15 +103,15 @@ function ownedBy(p: PersonPrincipal, rule: ModelRule, row: unknown, model: strin
 /** An update may not move a row out of the person's scope. */
 function staysOwned(p: PersonPrincipal, rule: ModelRule, data: unknown, model: string, op: string): void {
   if (!data || typeof data !== "object") return;
-  const d = data as Record<string, unknown>;
-  if (rule.owner && rule.owner in d && !p.ids.includes(d[rule.owner] as string)) {
+  const keeps = (field: string, ok: (value: unknown) => boolean): boolean => valuesSet(model, field, data as Record<string, unknown>).every(ok);
+  if (rule.owner && !keeps(rule.owner, (v) => p.ids.includes(v as string))) {
     throw new AclBackstopError(`${model}.${op} may not change ${rule.owner} to another person`);
   }
-  if (rule.org && rule.org in d && d[rule.org] !== p.orgId) {
+  if (rule.org && !keeps(rule.org, (v) => !!p.orgId && v === p.orgId)) {
     throw new AclBackstopError(`${model}.${op} may not change ${rule.org} to another org`);
   }
   const agent = rule.agent ? ownAgentOf(p) : null;
-  if (rule.agent && agent !== null && rule.agent in d && d[rule.agent] !== agent) {
+  if (rule.agent && agent !== null && !keeps(rule.agent, (v) => !!agent && v === agent)) {
     throw new AclBackstopError(`${model}.${op} may not change ${rule.agent} to another agent`);
   }
 }
