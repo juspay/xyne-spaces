@@ -53,8 +53,6 @@ export interface ClawRunRequest {
   sealedTask?: { keyId: string; epk: string; sealed: string };
   /** The sealed text's command (`/design`), in the open. Only with `sealedTask`. */
   command?: string;
-  /** The browser asks the data plane for the chat's title. Only with `sealedTask`. */
-  title?: true;
   agentSlug: string;
   provider: string;
   conversationId: string;
@@ -739,7 +737,7 @@ export async function runClawAgentStream(
     userEmail: request.userEmail,
     // A sealed turn carries its box and no `task`.
     ...(request.sealedTask
-      ? { sealedTask: request.sealedTask, ...(request.command && { command: request.command }), ...(request.title && { title: true }) }
+      ? { sealedTask: request.sealedTask, ...(request.command && { command: request.command }) }
       : { task: request.query }),
     agentSlug: request.agentSlug,
     provider: request.provider,

@@ -98,28 +98,22 @@ export const REFRESH_REQUIRED = "refresh-required: This page is out of date. Ref
  * A chat turn's `sealedTask`, checked. `plain` is the body's text field, named `field` in errors:
  * a sealed turn carries none. A body without `sealedTask` is `{ ok: true }`. `command` is the
  * sealed text's command, which the browser sends in the open and signs: all claw-auth knows of
- * the text. `title: true` asks the data plane for the chat's title, signed too. `signed` is all of
- * it, as the run is started with it (RunSigned).
+ * the text.
  */
 export function sealedTaskFromBody(
   body: Record<string, unknown>,
   plain: unknown,
   field: string,
-): { ok: true; sealedTask?: SealedTask; command?: string; signed?: SealedTurn } | { ok: false; error: string } {
+): { ok: true; sealedTask?: SealedTask; command?: string } | { ok: false; error: string } {
   if (body["sealedTask"] === undefined) return { ok: true };
   if (plain !== undefined && plain !== null && plain !== "") return { ok: false, error: `send ${field} or sealedTask, not both` };
   const parsed = SealedTask.safeParse(body["sealedTask"]);
   if (!parsed.success) return { ok: false, error: "sealedTask must be { keyId, epk, sealed }: three non-empty strings, sealed at most 262144 characters" };
-  const { command, title } = body;
-  if (command !== undefined && (typeof command !== "string" || chatCommand(command) !== command)) return { ok: false, error: "command must be one chat command, such as /design" };
-  if (title !== undefined && title !== true) return { ok: false, error: "title must be true or absent" };
-  const signed: SealedTurn = { sealedTask: parsed.data, ...(command !== undefined ? { command } : {}), ...(title ? { title } : {}) };
-  return { ok: true, sealedTask: signed.sealedTask, ...(signed.command ? { command: signed.command } : {}), signed };
+  const command = body["command"];
+  if (command === undefined) return { ok: true, sealedTask: parsed.data };
+  if (typeof command !== "string" || chatCommand(command) !== command) return { ok: false, error: "command must be one chat command, such as /design" };
+  return { ok: true, sealedTask: parsed.data, command };
 }
-
-/** A sealed chat turn: its box, and what the browser sent in the open beside it and signed. */
-const SealedTurn = z.object({ sealedTask: SealedTask, command: z.string().optional(), title: z.literal(true).optional() });
-type SealedTurn = z.infer<typeof SealedTurn>;
 
 /**
  * What the device signature names besides the conversation: the user's text exactly as sent (a
@@ -132,7 +126,7 @@ type SealedTurn = z.infer<typeof SealedTurn>;
  */
 export const RunSigned = z.union([
   z.object({ task: z.string() }),
-  SealedTurn,
+  z.object({ sealedTask: SealedTask, command: z.string().optional() }),
   z.object({ message: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/), card: CardClick.optional(), spacesAgent: z.string().min(1).max(8192).optional() }),
 ]);
 export type RunSigned = z.infer<typeof RunSigned>;

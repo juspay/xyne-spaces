@@ -128,7 +128,7 @@ vi.mock("../repositories/index.js", () => ({
   userAgentConfigRepository: { findByUserAndAgent: vi.fn(async () => null) },
 }));
 
-vi.mock("../services/chatTitleClient.js", () => ({ maybeGenerateConversationTitle: vi.fn(async (args: Record<string, unknown>) => void state.titled.push(args)) }));
+vi.mock("../services/chatTitleClient.js", () => ({ maybeGenerateConversationTitle: vi.fn(async (args: Record<string, unknown>) => void state.titled.push(args)), sealedTurnNamesChat: vi.fn(async () => true) }));
 
 vi.mock("../services/storageService.js", () => ({
   gcsService: { uploadFile: vi.fn(async () => undefined), getFileBuffer: vi.fn(async () => Buffer.alloc(0)) },
@@ -346,18 +346,21 @@ describe("run/stream local harness", () => {
       await vi.waitFor(() => expect(state.dispatchArgs).toHaveLength(1));
     });
 
-    it("starts a sealed turn with the command and title request beside the box", async () => {
+    it("starts a sealed turn with the command beside the box, and asks for the chat's title unless told not to", async () => {
       const { runFor } = await import("../lib/run-control.js");
       const { runStreamRouter } = await import("./run-stream.js");
-      handle(runStreamRouter, signed({ ...sealedBody, command: "/compact", title: true }), makeResponse().res);
+      handle(runStreamRouter, signed({ ...sealedBody, command: "/compact" }), makeResponse().res);
       await vi.waitFor(() => expect(state.fetchBodies).toHaveLength(1));
       expect(state.fetchBodies[0]).toMatchObject({ task: "", compactBeforeRun: true });
-      expect(vi.mocked(runFor).mock.lastCall?.[1]).toMatchObject({ browser: { signed: { sealedTask: sealedBody.sealedTask, command: "/compact", title: true } } });
+      expect(vi.mocked(runFor).mock.lastCall?.[1]).toMatchObject({ browser: { signed: { sealedTask: sealedBody.sealedTask, command: "/compact" } }, makeTitle: true });
+      handle(runStreamRouter, signed({ ...sealedBody, generateTitle: false }), makeResponse().res);
+      await vi.waitFor(() => expect(state.fetchBodies).toHaveLength(2));
+      expect(vi.mocked(runFor).mock.lastCall?.[1]).toMatchObject({ makeTitle: false });
 
       const { res } = makeResponse();
       handle(runStreamRouter, signed({ ...sealedBody, command: "/compact the salary report" }), res);
       await vi.waitFor(() => expect(res.status).toHaveBeenCalledWith(400));
-      expect(state.fetchBodies).toHaveLength(1);
+      expect(state.fetchBodies).toHaveLength(2);
     });
 
     it("runs on the server when sealed, and fails when a local model was picked for it", async () => {

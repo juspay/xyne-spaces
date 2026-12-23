@@ -45,13 +45,13 @@ it("starts a sealed turn at the data plane with its box, command and title reque
   m.mint.mockReset().mockReturnValue("token");
   m.prepareDataPlaneRun.mockRejectedValue(new Error("stop here"));
   const sealedTask = { keyId: "k1", epk: "e", sealed: "s" };
-  const start = async (signed: Record<string, unknown>) => {
+  const start = async (signed: Record<string, unknown>, makeTitle?: boolean) => {
     await prepareRun({
       body: { userId: "u1", task: "", agentSlug: "helper", conversationId: "chat-1", providerConfigs: {} }, isInternalRun: true, wantsSse: false,
-      browser: { deviceSignature: "dev_1.p.s", signed: { sealedTask, ...signed } },
+      browser: { deviceSignature: "dev_1.p.s", signed: { sealedTask, ...signed } }, makeTitle,
     } as never);
     return m.prepareDataPlaneRun.mock.lastCall![0];
   };
-  expect(await start({ command: "/goal", title: true })).toMatchObject({ sealedTask, command: "/goal", title: true });
-  expect(await start({})).not.toHaveProperty("title");
+  expect(await start({ command: "/goal" }, true)).toMatchObject({ sealedTask, command: "/goal", makeTitle: true });
+  expect((await start({})).makeTitle).toBeUndefined();
 });

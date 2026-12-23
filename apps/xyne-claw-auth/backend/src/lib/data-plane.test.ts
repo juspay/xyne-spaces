@@ -305,7 +305,7 @@ describe("run approvals", () => {
     expect(await sealedTitleOf("s6")).toBeUndefined();
     calls = [];
     await prepareDataPlaneRun({
-      sessionId: "s7", scopeToken: "t", tokenScope: convScope(), task: "", sealedTask, title: true,
+      sessionId: "s7", scopeToken: "t", tokenScope: convScope(), task: "", sealedTask, makeTitle: true,
       context: undefined, providerConfigs: undefined, approval: { deviceSignature: "dev_1.p.s" },
     });
     expect(calls[0]!.body).toEqual({ sealedTask, title: true, deviceSignature: "dev_1.p.s" });
@@ -491,7 +491,6 @@ describe("sealedTaskRefusal", () => {
     expect(sealedTaskRefusal(refused(403, "signature-wrong-task"))).toEqual({ status: 403, error: "task-seal-refused" });
     expect(sealedTaskRefusal(refused(403, "signature-wrong-intake-key"))).toEqual({ status: 403, error: "task-seal-refused" });
     expect(sealedTaskRefusal(refused(403, "signature-wrong-command"))).toEqual({ status: 403, error: "task-seal-refused" });
-    expect(sealedTaskRefusal(refused(403, "signature-wrong-title"))).toEqual({ status: 403, error: "task-seal-refused" });
   });
 
   it("leaves every other refusal to its own answer", () => {

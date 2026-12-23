@@ -3448,8 +3448,7 @@ const DoneAnswer = TransitAnswer.partial({ citationTokens: true });
  * is encrypted to. The first time, and every 7 days, that asks for the user's passkey (sending is
  * the user action WebAuthn needs). Required: rejects when this browser can't be approved, and the
  * message isn't sent. When claw-auth names an intake key, the message is sealed for the data
- * plane and `sealedTask` is sent in its place, with its command and any title request in the open
- * (prepareChatTurn).
+ * plane and `sealedTask` is sent in its place, with its command in the open (prepareChatTurn).
  */
 async function runApproval(userId: string, conversationId: string, agent: string, message: string, transitKey: string | undefined, attached?: AttachedContextRef[], command?: string, localProvider?: string): ReturnType<typeof prepareChatTurn> {
   await devices.ensure({ name: userId });
@@ -3657,7 +3656,7 @@ export async function sendChatMessage(
   // A new chat names its conversation here, so the device can sign the run for it.
   const chatId = conversationId ?? `chat-${crypto.randomUUID()}`;
   // A studio turn is the /design command, whatever its text says.
-  const { headers: turnHeaders, ...sealedTurn } = await runApproval(userId, chatId, slug, message, transitHeader["x-claw-transit-key"], attachedContext, requestOptions?.studioMode ? "/design" : undefined, requestOptions?.providerOverride?.provider === "local-harness" ? requestOptions.providerOverride.model : undefined);
+  const turn = await runApproval(userId, chatId, slug, message, transitHeader["x-claw-transit-key"], attachedContext, requestOptions?.studioMode ? "/design" : undefined, requestOptions?.providerOverride?.provider === "local-harness" ? requestOptions.providerOverride.model : undefined);
   const res = await fetch(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat`, {
     method: "POST",
     credentials: "include",
@@ -3665,10 +3664,10 @@ export async function sendChatMessage(
       "Content-Type": "application/json",
       "x-user-id": userId,
       ...transitHeader,
-      ...turnHeaders,
+      ...turn.headers,
     },
     body: JSON.stringify({
-      ...(sealedTurn.sealedTask ? sealedTurn : { message }),
+      ...(turn.sealedTask ? { sealedTask: turn.sealedTask, ...(turn.command ? { command: turn.command } : {}) } : { message }),
       conversationId: chatId,
       userId,
       ...(attachmentIds?.length ? { attachmentIds } : {}),

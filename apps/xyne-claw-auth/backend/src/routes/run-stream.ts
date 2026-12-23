@@ -38,7 +38,7 @@ import {
   type LocalFolderContextItem,
 } from "../lib/local-folder-context.js";
 import { gcsService } from "../services/storageService.js";
-import { maybeGenerateConversationTitle } from "../services/chatTitleClient.js";
+import { maybeGenerateConversationTitle, sealedTurnNamesChat } from "../services/chatTitleClient.js";
 import { appendCitations, hydrateInvocationIcons } from "../lib/citations.js";
 import { resolveAgentProviderConfigs, agentDefaultSpeed, parseFastModeProfile } from "../lib/agent-provider-config.js";
 import { personalProviderDispatch, resolveProvidersForDispatch } from "../lib/provider-resolution.js";
@@ -1623,13 +1623,14 @@ publicRouter.post(
     // unchanged): the run starts with exactly that text, and effectiveTask's additions (a
     // `/design` command, a /compact prompt) go with it as the command and context.
     const requestBrowser = browserRunFromRequest(req);
-    const browser: BrowserRun = turn.signed
-      ? { ...requestBrowser, signed: turn.signed }
+    const browser: BrowserRun = sealedTask
+      ? { ...requestBrowser, signed: { sealedTask, ...(command ? { command } : {}) } }
       : requestBrowser.deviceSignature ? { ...requestBrowser, signed: { task } } : requestBrowser;
-    // A sealed turn's rows get the marker.
+    // A sealed turn's rows get the marker, and its text names a chat that has no title.
     const sealedRun = sealedTask
       ? {
           onTaskSealed: (marker: string) => recordSealedTask({ sessionId: runSessionId, userId, userMessageId: createdUserMessageId, regeneratedMessageId: resolvedParentUserMessageId ?? undefined }, marker),
+          makeTitle: Boolean(convId) && generateTitle !== false && (await sealedTurnNamesChat({ conversationId: convId!, agentSlug: slug, userIds: [userId, ...getRequesterAliases(req)], command })),
         }
       : {};
     const runRequestBody: Record<string, unknown> = {
@@ -2884,7 +2885,7 @@ interface RunViaSseOpts {
   resolveSpacesAuth: RunFor["resolveSpacesAuth"];
   browser: BrowserRun;
   /** A sealed turn's marker write (run-control.ts RunFor). */
-  sealedRun: Pick<RunFor, "onTaskSealed">;
+  sealedRun: Pick<RunFor, "onTaskSealed" | "makeTitle">;
   res: Response;
   upstreamSignal?: AbortSignal;
   /** Pre-created placeholder assistant row id — the live coalescer debounce-

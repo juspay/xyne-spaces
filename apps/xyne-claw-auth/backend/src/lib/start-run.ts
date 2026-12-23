@@ -433,6 +433,8 @@ export interface StartRunInput {
    * the text's place; a throw stops the run.
    */
   onTaskSealed?: ((marker: string) => Promise<void>) | undefined;
+  /** For a turn the browser sealed in a chat with no title: the data plane makes one from the text (services/chatTitleClient.ts). */
+  makeTitle?: boolean | undefined;
   /** The desk canvas the run generates (`desk-canvas-<id>`): its row, which binds the canvas, is
    *  written before the run is dispatched. */
   canvasConversationId?: string | undefined;
@@ -1249,8 +1251,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         tokenScope,
         task: task.trim(),
         ...(signed && "task" in signed ? { signedTask: signed.task } : {}),
-        ...(sealedTask ? { sealedTask } : {}),
-        ...(sealedTurn?.title ? { title: true } : {}),
+        ...(sealedTask ? { sealedTask, makeTitle: input.makeTitle } : {}),
         ...(taskCommand ? { command: taskCommand } : {}),
         ...(input.replyToMessage ? { message: input.replyToMessage } : {}),
         context: mergedContext,

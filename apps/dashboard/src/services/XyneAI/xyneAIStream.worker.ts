@@ -295,7 +295,7 @@ async function executeStream(
     // except cmd+K's answer agent: Spaces searches with its query.
     const agentSlug = requestBody.agentSlug || DEFAULT_CLAW_AGENT_SLUG;
     const transitKey = transitKeyHeader['x-claw-transit-key'];
-    const { headers: turnHeaders, ...sealedTurn } = await (
+    const turn = await (
       agentSlug === CMDK_ANSWER_AGENT
         ? runSignatureHeaders(
             sessionId,
@@ -303,12 +303,7 @@ async function executeStream(
             requestBody.query,
             transitKey,
             requestBody.attachedContext,
-          ).then(headers => ({
-            headers,
-            sealedTask: undefined,
-            command: undefined,
-            title: undefined,
-          }))
+          ).then(headers => ({ headers, sealedTask: undefined, command: undefined }))
         : prepareChatTurn({
             clawApiBase: CLAW_API_BASE,
             slug: agentSlug,
@@ -318,8 +313,6 @@ async function executeStream(
             attached: requestBody.attachedContext,
             // A studio turn is the /design command, whatever its text says.
             command: requestBody.studioMode ? '/design' : undefined,
-            // A draft's thread is in no chat list.
-            title: requestBody.draftMode ? false : undefined,
             localProvider:
               requestBody.modelProvider === 'local-harness' ? requestBody.model : undefined,
           })
@@ -334,15 +327,14 @@ async function executeStream(
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
         ...transitKeyHeader,
-        ...turnHeaders,
+        ...turn.headers,
       },
       credentials: 'include',
       // eslint-disable-next-line @typescript-eslint/naming-convention
       body: JSON.stringify({
-        // A sealed turn sends its box, and in the open what else it signed (its command and
-        // whether it asks for the chat's title); no text.
-        ...(sealedTurn.sealedTask
-          ? sealedTurn
+        // A sealed turn sends its box, its command in the open, and no text.
+        ...(turn.sealedTask
+          ? { sealedTask: turn.sealedTask, ...(turn.command && { command: turn.command }) }
           : {
               query: requestBody.query,
               ...(requestBody.displayQuery && { display_query: requestBody.displayQuery }),

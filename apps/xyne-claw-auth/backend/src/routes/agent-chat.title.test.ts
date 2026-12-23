@@ -1,12 +1,13 @@
 import type { Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/** A sealed chat's title through agent-chat.ts: asked for, passed to the run, and kept when it ends. */
+/** A sealed chat's title through agent-chat.ts: asked for with the run, and kept when it ends. */
 
+type Run = { browser: { signed?: unknown }; makeTitle?: boolean };
 const state = vi.hoisted(() => ({
   tables: {} as Record<string, Array<Record<string, unknown>>>,
   redis: new Map<string, string>(),
-  runs: [] as Array<{ browser: { signed?: unknown } }>,
+  runs: [] as Array<Run>,
   sealedTitle: undefined as string | undefined,
   titleOf: [] as string[],
 }));
@@ -34,7 +35,6 @@ vi.mock("../acl/policies/agent.js", async (importOriginal) => ({
 }));
 vi.mock("../lib/data-plane.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  credentialIntakeKey: async () => ({ keyId: "k1", publicKey: "cHVi" }),
   sealedTitleOf: async (sessionId: string) => (state.titleOf.push(sessionId), state.sealedTitle),
 }));
 vi.mock("../lib/turn-text.js", async (importOriginal) => ({ ...(await importOriginal<object>()), turnRunsOnDevice: async () => false, textShouldBeSealed: async () => false }));
@@ -44,7 +44,7 @@ vi.mock("../lib/callback-binding.js", () => ({
 }));
 vi.mock("../lib/run-control.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  runFor: async (_body: unknown, opts: { browser: { signed?: unknown } }) => (state.runs.push(opts), { ok: false, error: "stop here" }),
+  runFor: async (_body: unknown, opts: Run) => (state.runs.push(opts), { ok: false, error: "stop here" }),
 }));
 vi.mock("../db.js", async () => {
   const { memoryDb } = await import("../acl/memory-db.testkit.js");
@@ -83,6 +83,7 @@ function call(method: string, url: string, body: Record<string, unknown> = {}): 
   }));
 }
 
+const sealedTask = { keyId: "k1", epk: "ZXBr", sealed: "Ym94" };
 const meta = (title: string | null) => ({ conversationId: "chat-a", userId: "user-a", agentSlug: "helper", orgId: "org-1", title, pinned: false });
 
 beforeEach(() => {
@@ -95,17 +96,15 @@ beforeEach(() => {
 });
 
 describe("a sealed chat's title", () => {
-  it("task-intake says untitled until the chat has a title", async () => {
-    const intake = async () => (await call("GET", "/helper/task-intake?conversation=chat-a"))["data"];
-    expect(await intake()).toMatchObject({ keyId: "k1", untitled: true });
+  it("is asked for with the run until the chat has one", async () => {
+    const send = async () => {
+      state.runs.length = 0;
+      await call("POST", "/helper/chat", { conversationId: "chat-a", sealedTask });
+      return state.runs.map((r) => ({ signed: r.browser.signed, makeTitle: r.makeTitle }));
+    };
+    expect(await send()).toEqual([{ signed: { sealedTask }, makeTitle: true }]);
     state.tables["ChatConversationMeta"] = [meta("Launch plan")];
-    expect(await intake()).not.toHaveProperty("untitled");
-  });
-
-  it("the run is started with the title request the browser signed", async () => {
-    const sealedTask = { keyId: "k1", epk: "ZXBr", sealed: "Ym94" };
-    await call("POST", "/helper/chat", { conversationId: "chat-a", sealedTask, title: true });
-    expect(state.runs.map((r) => r.browser.signed)).toEqual([{ sealedTask, title: true }]);
+    expect(await send()).toEqual([{ signed: { sealedTask }, makeTitle: false }]);
   });
 
   it.each(["completed", "cancelled"])("a run that ended %s gives the chat the title made for it", async (status) => {

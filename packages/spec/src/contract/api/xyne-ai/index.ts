@@ -187,8 +187,6 @@ const askAiRunBody = z.object({
   sealedTask: anyField,
   // The sealed text's command (`/design`), in the open and signed by the browser.
   command: anyField,
-  // `true` asks the data plane for the chat's title; signed by the browser.
-  title: anyField,
   // Sent by the dashboard's stream worker (xyneAIStream.worker.ts) but not named by the handler's
   // schema, which drops them.
   display_query: anyField,

@@ -165,13 +165,13 @@ export class DataPlaneError extends Error {
 
 /**
  * prepareRun's answer (start-run.ts) when the data plane refused a turn the browser sealed (lib/transit.ts): the
- * intake key changed, or the device signature doesn't name this box, this intake key, this command or this title request.
+ * intake key changed, or the device signature doesn't name this box, this intake key or this command.
  * Undefined for any other refusal, which keeps its own answer.
  */
 export function sealedTaskRefusal(err: unknown): { status: number; error: string } | undefined {
   if (!(err instanceof DataPlaneError)) return undefined;
   if (err.status === 409 && err.reason === INTAKE_KEY_CHANGED) return { status: 409, error: INTAKE_KEY_CHANGED };
-  if (err.status === 403 && (["signature-wrong-task", "signature-wrong-intake-key", "signature-wrong-command", "signature-wrong-title"].includes(err.reason ?? ""))) {
+  if (err.status === 403 && (["signature-wrong-task", "signature-wrong-intake-key", "signature-wrong-command"].includes(err.reason ?? ""))) {
     return { status: 403, error: TASK_SEAL_REFUSED };
   }
   return undefined;
@@ -488,8 +488,8 @@ interface DataPlaneRunInput {
   signedTask?: string | undefined;
   /** The task as the browser sealed it (lib/transit.ts), sent in place of any text. */
   sealedTask?: SealedTask | undefined;
-  /** The browser asked for the chat's title, made from the sealed task at the data plane. */
-  title?: true | undefined;
+  /** Ask for the chat's title, made from the sealed task at the data plane. */
+  makeTitle?: boolean | undefined;
   /** The command the runtime expands for this run, when claw-auth names it (runStartText). */
   command?: string | undefined;
   /** The thread message a mention run replies to (TaskMeta `message`). */
@@ -543,7 +543,7 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
   const { runId, streamKeys, task, context: sealedContext, files, title } = await call(
     "/v1/runs/start",
     {
-      ...(continuation || cardClick ? {} : input.sealedTask ? { sealedTask: input.sealedTask, ...(input.command ? { command: input.command } : {}), ...(input.title ? { title: true } : {}) } : { task: start.task }),
+      ...(continuation || cardClick ? {} : input.sealedTask ? { sealedTask: input.sealedTask, ...(input.command ? { command: input.command } : {}), ...(input.makeTitle ? { title: true } : {}) } : { task: start.task }),
       ...(context ? { context } : {}),
       ...(!continuation && input.files?.length ? { files: input.files } : {}),
       ...(transit ? { transitKeys: [transit.key] } : {}),

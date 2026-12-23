@@ -117,7 +117,7 @@ describe("prepareChatTurn", () => {
   });
   const intakeFetch = (status: number, data: Record<string, unknown> = {}) =>
     vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify({ success: status === 200, data: { keyId: "k1", publicKey: intakeKey, org: "o", user: "u", agent: "a", ...data } }), { status }));
-  const turn = (slug: string, text: string, fetch: typeof globalThis.fetch, more: { attached?: { type: string; id: string }[]; localProvider?: string; command?: string; title?: false } = {}) =>
+  const turn = (slug: string, text: string, fetch: typeof globalThis.fetch, more: { attached?: { type: string; id: string }[]; localProvider?: string; command?: string } = {}) =>
     prepareChatTurn({ clawApiBase: "https://claw.test", slug, conversationId: "chat-1", text, fetch, ...more });
 
   it("seals the text and signs the box when claw-auth names an intake key, asking again only once told to forget it", async () => {
@@ -157,27 +157,6 @@ describe("prepareChatTurn", () => {
       expect(payload["command"], text).toBe(command);
       expect(payload).not.toHaveProperty("task");
     }
-  });
-
-  it("asks for a title with each message that names a chat claw-auth calls untitled", async () => {
-    const untitled = intakeFetch(200, { untitled: true });
-    const titled = intakeFetch(200);
-    let fetch = untitled;
-    const asked = async (text: string, more: { title?: false } = {}) => {
-      const { headers, title } = await turn("untitled", text, fetch, more);
-      expect((await opened(headers["x-claw-device-signature"]!))["title"], text).toBe(title);
-      return title;
-    };
-    for (const command of ["/stop", "/cancel", "/clear", "/compact"]) expect(await asked(command)).toBeUndefined();
-    expect(await asked("a draft", { title: false })).toBeUndefined();
-    expect(await asked("plan the launch")).toBe(true);
-    // The send was lost or its run failed: still untitled, asked again with nothing to forget.
-    expect(await asked("plan the launch")).toBe(true);
-    expect(untitled).toHaveBeenCalledTimes(7);
-    fetch = titled;
-    expect(await asked("and the budget")).toBeUndefined();
-    expect(await asked("and the team")).toBeUndefined();
-    expect(titled).toHaveBeenCalledTimes(1); // kept once titled
   });
 
   it("signs the text as sent for a blank message, a local folder or plainOnly", async () => {

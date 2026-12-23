@@ -16,33 +16,39 @@ vi.mock("../repositories/index.js", () => ({
 }));
 vi.mock("../lib/data-plane.js", () => ({ sealedTitleOf: (sessionId: string) => sealedTitleOf(sessionId) }));
 
-const { chatIsUntitled, maybeGenerateConversationTitle } = await import("./chatTitleClient.js");
+const { sealedTurnNamesChat, maybeGenerateConversationTitle } = await import("./chatTitleClient.js");
 const uuid = "0b0c6a52-6f0f-4f39-9c5a-0d0f3a7c1e11";
 const chat = `chat-${uuid}`;
+const names = (conversationId: string, agentSlug: string, userIds: string[], command?: string) => sealedTurnNamesChat({ conversationId, agentSlug, userIds, command });
 
 beforeEach(() => vi.clearAllMocks());
 
-describe("chatIsUntitled", () => {
+describe("sealedTurnNamesChat", () => {
   it("is true until the chat's row has a title, under any of the caller's ids", async () => {
-    expect(await chatIsUntitled(chat, "other", ["u1", "u1-spaces"])).toBe(true);
+    expect(await names(chat, "other", ["u1", "u1-spaces"])).toBe(true);
     expect(rows).toHaveBeenCalledWith([chat], ["u1", "u1-spaces"]);
     rows.mockResolvedValueOnce([{ agentSlug: "home-agent", title: null }]);
-    expect(await chatIsUntitled(chat, "other", ["u1"])).toBe(true);
+    expect(await names(chat, "other", ["u1"])).toBe(true);
     rows.mockResolvedValueOnce([{ agentSlug: "home-agent", title: "Launch plan" }]);
-    expect(await chatIsUntitled(chat, "other", ["u1"])).toBe(false);
+    expect(await names(chat, "other", ["u1"])).toBe(false);
   });
 
   it("asks for each agent of a Spaces thread", async () => {
     rows.mockResolvedValue([{ agentSlug: "agent-a", title: "Launch plan" }]);
-    expect(await chatIsUntitled(uuid, "agent-a", ["u1"])).toBe(false);
-    expect(await chatIsUntitled(uuid, "agent-b", ["u1"])).toBe(true);
+    expect(await names(uuid, "agent-a", ["u1"])).toBe(false);
+    expect(await names(uuid, "agent-b", ["u1"])).toBe(true);
     rows.mockResolvedValue([]);
   });
 
+  it("is false for a command that says nothing to name the chat by", async () => {
+    for (const command of ["/stop", "/cancel", "/clear", "/compact"]) expect(await names(chat, "agent-a", ["u1"], command)).toBe(false);
+    expect(await names(chat, "agent-a", ["u1"], "/goal")).toBe(true);
+  });
+
   it("is false for a conversation that gets no title, and true when the title can't be read", async () => {
-    expect(await chatIsUntitled(`scheduled_${uuid}`, "agent-a", ["u1"])).toBe(false);
+    expect(await names(`scheduled_${uuid}`, "agent-a", ["u1"])).toBe(false);
     rows.mockRejectedValueOnce(new Error("db down"));
-    expect(await chatIsUntitled(chat, "agent-a", ["u1"])).toBe(true);
+    expect(await names(chat, "agent-a", ["u1"])).toBe(true);
   });
 });
 

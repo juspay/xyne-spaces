@@ -115,15 +115,19 @@ export async function maybeGenerateConversationTitle(args: {
   });
 }
 
+/** Commands whose message says nothing to name a chat by. */
+const UNNAMING_COMMANDS = new Set(["/stop", "/cancel", "/clear", "/compact"]);
+
 /**
- * Whether the caller (`userIds`, their ids) has no title yet for their chat with `requestSlug`, of
- * the kind that gets a generated one. When that can't be read the answer is true: a title made for
- * nothing is dropped (`fillTitleIfEmpty`), while a false would be kept by the browser.
+ * Whether a sealed turn is to name its chat: the caller (`userIds`, their ids) has no title yet for
+ * their chat with `agentSlug`, of the kind that gets a generated one. When that can't be read the
+ * answer is true: a title the chat doesn't need is dropped (`fillTitleIfEmpty`).
  */
-export async function chatIsUntitled(conversationId: string, requestSlug: string, userIds: string[]): Promise<boolean> {
-  if (!CONFIG.chatTitleGenerationEnabled || !isChatConversation(conversationId)) return false;
+export async function sealedTurnNamesChat(turn: { conversationId: string; agentSlug: string; userIds: string[]; command?: string | undefined }): Promise<boolean> {
+  const { conversationId, userIds } = turn;
+  if (!CONFIG.chatTitleGenerationEnabled || !isChatConversation(conversationId) || UNNAMING_COMMANDS.has(turn.command ?? "")) return false;
   try {
-    const agentSlug = await chatConversationMetaRepository.metaAgentSlug(conversationId, requestSlug);
+    const agentSlug = await chatConversationMetaRepository.metaAgentSlug(conversationId, turn.agentSlug);
     const rows = await chatConversationMetaRepository.forConversationsAnyAgent([conversationId], userIds);
     return !rows.some((row) => row.agentSlug === agentSlug && row.title);
   } catch (err) {
