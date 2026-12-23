@@ -753,6 +753,7 @@ export function FullCallView({
               className='flex h-10 items-center gap-2 rounded-full bg-[#333537] px-3 text-sm font-medium text-[#e3e3e3] outline-hidden transition-colors hover:bg-[#404245] focus-visible:ring-2 focus-visible:ring-[#a8c7fa] focus-visible:ring-offset-2 focus-visible:ring-offset-[#131314] sm:pl-3 sm:pr-4'
               title='Minimize to a floating window'
               aria-label='Minimize call'
+              data-testid='minimize-call-button'
               data-track-category='CALLS'
               data-track-name='TOGGLE_VIEW_MODE'
               data-track-metadata={JSON.stringify({ callId, viewMode: 'full', source: 'top_bar' })}

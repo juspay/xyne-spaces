@@ -1137,6 +1137,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               {isCallMessage && !isForwardedMessage ? (
                 <h3
                   className={`text-sm font-medium text-foreground${isCallNoTranscript ? ' opacity-60' : ''}`}
+                  data-testid='call-message-title'
                 >
                   {isActiveCall
                     ? 'A call is going on'

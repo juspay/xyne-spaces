@@ -65,6 +65,7 @@ export function EndCallModal({
           variant: 'outline',
           disabled: submitting,
           trackName: 'END_CALL_FOR_EVERYONE',
+          testId: 'end-call-for-everyone-button',
           trackMetadata: { ...trackMetadata, endScope: 'everyone' },
         },
         {
@@ -73,6 +74,7 @@ export function EndCallModal({
           className: 'bg-action-primary text-action-primary-foreground',
           disabled: submitting,
           trackName: 'END_CALL_LEAVE_SELF',
+          testId: 'end-call-leave-self-button',
           trackMetadata: { ...trackMetadata, endScope: 'self' },
         },
       ]}

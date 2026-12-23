@@ -153,6 +153,7 @@ export function CallSummaryTemplatePicker({
       title={isRegenerating ? regeneratingTooltip : fullLabel}
       data-track-category='CallDetail'
       data-track-name='open_summary_templates'
+      data-testid='call-detail-tab-summary'
       className={cn('max-w-[200px]', isRegenerating && 'cursor-wait', className)}
     >
       {isRegenerating ? (

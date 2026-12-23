@@ -82,6 +82,7 @@ export function RecordingButton({
         onClick={handleButtonClick}
         disabled={stopDisabled}
         aria-expanded={isRecording ? undefined : showPicker}
+        data-testid='recording-button'
         data-track-event='BUTTON_CLICK'
         data-track-category='CALLS'
         data-track-name='TOGGLE_RECORDING'

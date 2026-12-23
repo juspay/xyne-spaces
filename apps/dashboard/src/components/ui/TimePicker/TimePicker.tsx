@@ -29,6 +29,9 @@ interface TimePickerProps {
 
   /** Fired when the popover closes */
   onClose?: () => void;
+
+  /** data-testid for the time input */
+  testId?: string;
 }
 
 export const TimePicker: React.FC<TimePickerProps> = ({
@@ -38,6 +41,7 @@ export const TimePicker: React.FC<TimePickerProps> = ({
   placeholder = 'Select time',
   disabled = false,
   onClose,
+  testId,
 }) => {
   const [hour, setHour] = useState<string>(value ? (value.split(':')[0]?.split(' ')[0] ?? '') : '');
   const [minute, setMinute] = useState<string>(
@@ -123,6 +127,7 @@ export const TimePicker: React.FC<TimePickerProps> = ({
             placeholder={placeholder}
             disabled={disabled}
             readOnly
+            data-testid={testId}
             className='pl-10 cursor-pointer hover:bg-muted text-foreground'
           />
         </div>

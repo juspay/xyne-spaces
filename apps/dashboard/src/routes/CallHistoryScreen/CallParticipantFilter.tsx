@@ -108,6 +108,7 @@ export function CallParticipantFilter({
           }
           data-track-category='CallHistory'
           data-track-name='open_participant_filter'
+          data-testid='call-participant-filter-button'
         >
           Participants
           {selectedUserIds.length > 0 && (

@@ -45,7 +45,7 @@ export function ScheduledCallPill({ message, callId }: ScheduledCallPillProps): 
     const movedToName =
       movedToChannel && !isDMChannel(movedToChannel.scopeType) ? movedToChannel.name : undefined;
     return (
-      <div className='xs-cc-scope'>
+      <div className='xs-cc-scope' data-testid='scheduled-call-pill'>
         <div
           className={cn(
             CARD_BASE,
@@ -73,7 +73,7 @@ export function ScheduledCallPill({ message, callId }: ScheduledCallPillProps): 
   // Pills written before the snapshot was added to the metadata.
   if (!call) {
     return (
-      <div className='xs-cc-scope'>
+      <div className='xs-cc-scope' data-testid='scheduled-call-pill'>
         <div
           className={cn(
             CARD_BASE,
@@ -113,7 +113,10 @@ export function ScheduledCallPill({ message, callId }: ScheduledCallPillProps): 
   };
 
   return (
-    <div className='xs-cc-scope flex w-full max-w-[560px] flex-col gap-2'>
+    <div
+      className='xs-cc-scope flex w-full max-w-[560px] flex-col gap-2'
+      data-testid='scheduled-call-pill'
+    >
       <p className='text-[13.5px] leading-[1.55] text-muted-foreground'>scheduled a call</p>
 
       <div
@@ -198,6 +201,7 @@ export function ScheduledCallPill({ message, callId }: ScheduledCallPillProps): 
                 : 'JOIN_CALL_FROM_CHANNEL_PILL'
           }
           data-track-metadata={JSON.stringify({ callId, callStatus: call.status })}
+          data-testid='scheduled-call-pill-button'
         >
           {isReschedule ? 'Reschedule' : isOpenSummary ? 'Open summary' : 'Join'}
         </button>

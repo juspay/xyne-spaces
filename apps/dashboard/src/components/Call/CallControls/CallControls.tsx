@@ -437,6 +437,7 @@ export function CallControls({
             aria-label='Audio settings'
             aria-expanded={showMicMenu}
             title='Audio settings'
+            data-testid='audio-settings-button'
             data-track-category='CALLS'
             data-track-name='Toggle_Mic_Menu'
             data-track-metadata={JSON.stringify({ showMicMenu: !showMicMenu, callId })}
@@ -516,6 +517,7 @@ export function CallControls({
             aria-label='Video settings'
             aria-expanded={showCameraMenu}
             title='Video settings'
+            data-testid='video-settings-button'
             data-track-category='CALLS'
             data-track-name='Toggle_Camera_Menu'
             data-track-metadata={JSON.stringify({ showCameraMenu: !showCameraMenu, callId })}
@@ -579,6 +581,7 @@ export function CallControls({
                 title='Apply visual effects'
                 data-track-category='CALLS'
                 data-track-name='OPEN_BACKGROUND_PICKER'
+                data-testid='background-picker-button'
                 data-track-metadata={JSON.stringify({ callId })}
                 className={cn(
                   'flex items-center gap-2 whitespace-nowrap px-4 py-3 text-sm transition-colors',
@@ -621,6 +624,7 @@ export function CallControls({
       disabled={screenShareTurnedOffByHost && !screenShareBlockedByWhiteboard}
       aria-disabled={screenShareTurnedOffByHost || screenShareBlockedByWhiteboard}
       aria-pressed={isScreenSharing}
+      data-testid='screen-share-button'
       data-track-event='BUTTON_CLICK'
       data-track-category='CALLS'
       data-track-name='TOGGLE_SCREEN_SHARE'
@@ -680,6 +684,7 @@ export function CallControls({
         onClick={() => setShowReactionPicker(prev => !prev)}
         data-track-category='CALLS'
         data-track-name='TOGGLE_REACTION_PICKER'
+        data-testid='reaction-picker-button'
       />
 
       {showReactionPicker && (
@@ -702,6 +707,7 @@ export function CallControls({
               data-ph-capture-attribute-track-id='send_reaction'
               data-track-category='CALLS'
               data-track-name='SEND_REACTION'
+              data-testid='send-reaction-button'
               data-track-metadata={JSON.stringify({ emoji, callId })}
             >
               {emoji}
@@ -769,6 +775,7 @@ export function CallControls({
       onClick={onToggleCallChat}
       data-track-category='CALLS'
       data-track-name='TOGGLE_CALL_CHAT'
+      data-testid='call-chat-button'
     >
       {unreadCallChatCount > 0 && (
         <ControlBadge
@@ -857,6 +864,7 @@ export function CallControls({
       disabled={!roomLink}
       data-track-category='CALLS'
       data-track-name='SHARE_CALL_LINK'
+      data-testid='copy-call-link-button'
       data-track-metadata={JSON.stringify({ callId, isExternalUser })}
     >
       {showCopied && (
@@ -931,6 +939,7 @@ export function CallControls({
             <button
               type='button'
               aria-label='More options'
+              data-testid='call-more-options-button'
               className={controlClassName({ sizing })}
               style={controlStyle(sizing)}
               data-track-event='BUTTON_CLICK'
@@ -955,6 +964,7 @@ export function CallControls({
             className={menuItemClass}
             data-track-category='CALLS'
             data-track-name='TOGGLE_HAND_RAISE'
+            data-testid='raise-hand-button'
             data-track-metadata={JSON.stringify({ raised: !isHandRaised, callId })}
           >
             {menuIcon(Hand, isHandRaised)}
@@ -1005,6 +1015,7 @@ export function CallControls({
             className={cn(menuItemClass, 'lg:hidden')}
             data-track-category='CALLS'
             data-track-name='TOGGLE_CALL_CHAT'
+            data-testid='call-chat-button'
           >
             {menuIcon(MessageCircleMore, isCallChatOpen)}
             <span className='flex-1'>Chat with everyone</span>
@@ -1059,6 +1070,7 @@ export function CallControls({
           className={cn(menuItemClass, 'lg:hidden')}
           data-track-category='CALLS'
           data-track-name='SHARE_CALL_LINK'
+          data-testid='copy-call-link-button'
           data-track-metadata={JSON.stringify({ callId, isExternalUser })}
         >
           {menuIcon(LinkIcon)}
