@@ -42,7 +42,7 @@ func TestOnlyWhatMayPassLaterIsRetried(t *testing.T) {
 			tries++
 			return c.answers[tries-1]
 		}), service{})
-		_, err := s.transcribe(context.Background(), "target", "utterance")
+		_, err := s.transcribe(context.Background(), "target", utterance{Sealed: "utterance"})
 		if (err == nil) != c.ok || tries != c.tries {
 			t.Errorf("%v: %d tries, error %v", c.answers, tries, err)
 		}
