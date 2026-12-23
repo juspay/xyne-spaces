@@ -313,9 +313,9 @@ describe("agent-list policy", () => {
   });
 
   it("seeById: an agent of the person's org they may see", async () => {
-    expect(await list.seeById(A, "ag-1")).toBe(true);
-    expect(await list.seeById(B, "ag-1")).toBe(false);
-    expect(await list.seeById(C, "ag-1")).toBe(false);
-    expect(await list.seeById(B, "ag-2")).toBe(true);
+    expect(await runAs(A, () => list.seeById(A, "ag-1"))).toBe(true);
+    expect(await runAs(B, () => list.seeById(B, "ag-1"))).toBe(false);
+    expect(await runAs(C, () => list.seeById(C, "ag-1"))).toBe(false);
+    expect(await runAs(B, () => list.seeById(B, "ag-2"))).toBe(true);
   });
 });

@@ -13,6 +13,7 @@ import { randomUUID } from "crypto";
 import { Router, type Request, type Response } from "express";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
+import { asyncHandler } from "../lib/http.js";
 import { requireSpacesService } from "../lib/service-assertion.js";
 import { runFor } from "../lib/run-control.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
@@ -57,7 +58,7 @@ const str = (value: unknown) => (typeof value === "string" && value.trim() ? val
 /**
  * POST /proactivity/draft — the Spaces backend asks an agent for a draft.
  */
-agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), async (req: Request, res: Response) => {
+agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), asyncHandler(async (req: Request, res: Response) => {
   const body = (req.body ?? {}) as DraftBody;
   const agentSlug = str(body.agentSlug);
   const workspaceId = str(body.workspaceId);
@@ -134,10 +135,11 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
     // never even offers the write tools.
     toolPermissions: denySpacesWrites(existingPermissions),
   };
-  const { providerConfigs, providerOrder, parent: providerParent } = await resolveAgentProviderConfigs(
-    agent as Parameters<typeof resolveAgentProviderConfigs>[0],
-    { headlessBulk: true },
-  ).catch(() => ({ providerConfigs: {}, providerOrder: [] as string[], parent: undefined as string | undefined }));
+  // The agent's bot, whose run this is: its keys are read and its rows written as that user.
+  const bot = await userPrincipal(identity.spacesAppUserId, agent.orgId);
+  const { providerConfigs, providerOrder, parent: providerParent } = await runAs(bot, () =>
+    resolveAgentProviderConfigs(agent as Parameters<typeof resolveAgentProviderConfigs>[0], { headlessBulk: true }),
+  );
 
   const dispatched = await runFor({
     userId: identity.spacesAppUserId,
@@ -207,8 +209,7 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
 
   res.json({ success: true, sessionId });
 
-  // The draft's conversation and run are the agent's bot's: written as that user.
-  await runAs(await userPrincipal(identity.spacesAppUserId, agent.orgId), async () => {
+  await runAs(bot, async () => {
     await chatMessageRepository
       .create({
         conversationId: runConversationId,
@@ -235,7 +236,7 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
       .catch((err: unknown) => log.warn(`[proactivity] AgentRun.start failed: ${err instanceof Error ? err.message : err}`));
   });
   log.info(`[proactivity] dispatched agent=${agent.slug} episode=${episodeId} session=${sessionId}`);
-});
+}));
 
 /** A run's tool calls as the trace shows them: name, arguments, how it went, the result trimmed. */
 function toolCallsOf(invocations: unknown) {

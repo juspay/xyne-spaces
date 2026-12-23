@@ -45,7 +45,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { z } from "zod";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
-import { getRequesterId } from "../middleware/agent-acl.js";
+import { getRequesterId, requireOrg } from "../middleware/agent-acl.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
 import { createLogger } from "../logger.js";
 
@@ -396,7 +396,7 @@ artifactAppStorageRouter.post("/put", async (req: Request, res: Response): Promi
   const valueJson = JSON.parse(serialized) as object;
   const row = await prisma.artifactAppRecord.upsert({
     where: { workspaceId_appId_baseKey_owner_dynamicKey: uniqueKey },
-    create: { ...uniqueKey, value: valueJson },
+    create: { ...uniqueKey, orgId: requireOrg(req), value: valueJson },
     update: { value: valueJson },
     select: recordSelect,
   });

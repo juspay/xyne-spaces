@@ -153,7 +153,6 @@ router.get("/roles/check/:userId", guard({ who: ["user"] }), asyncHandler(async 
 }));
 
 router.get("/audit-logs", guard({ who: ["user"], check: org.agentAdmin }), asyncHandler(async (req: Request, res: Response) => {
-  const scope = getAdminOrgScope(req, "/admin/audit-logs");
   const limit = Math.min(Number(req.query["limit"] ?? 50), 200);
   const offset = Number(req.query["offset"] ?? 0);
   const eventType = req.query["eventType"] as string | undefined;
@@ -164,30 +163,12 @@ router.get("/audit-logs", guard({ who: ["user"], check: org.agentAdmin }), async
   const endDate = endRaw ? new Date(endRaw) : undefined;
   const validStart = startDate && !Number.isNaN(startDate.getTime()) ? startDate : undefined;
   const validEnd = endDate && !Number.isNaN(endDate.getTime()) ? endDate : undefined;
-  // TODO(admin-org-scope): agent_audit_logs has no orgId; scope through actor user org where possible.
-  const actorIds = scope.orgId
-    ? await prisma.user.findMany({
-      where: { orgId: scope.orgId },
-      select: { id: true },
-    }).then((rows) => rows.map((u) => u.id))
-    : null;
+  // The org's own entries (acl/models/catalog.ts).
   const [logs, total] = await Promise.all([
-    auditLogRepository.list({ eventType, targetId, startDate: validStart, endDate: validEnd, limit, offset, actorUserIds: actorIds ?? undefined }),
-    auditLogRepository.count({ eventType, targetId, startDate: validStart, endDate: validEnd, actorUserIds: actorIds ?? undefined }),
+    auditLogRepository.list({ eventType, targetId, startDate: validStart, endDate: validEnd, limit, offset }),
+    auditLogRepository.count({ eventType, targetId, startDate: validStart, endDate: validEnd }),
   ]);
-  const logActorIds = Array.from(new Set(logs.map((l) => l.actorUserId).filter((id): id is string => Boolean(id))));
-  const actors = logActorIds.length
-    ? await prisma.user.findMany({
-      where: { id: { in: logActorIds } },
-      select: { id: true, orgId: true },
-    })
-    : [];
-  const actorOrgById = new Map(actors.map((u) => [u.id, u.orgId] as const));
-  const orgNames = await getOrgNameMap(actors.map((u) => u.orgId));
-  ok(res, logs.map((l) => {
-    const orgId = l.actorUserId ? (actorOrgById.get(l.actorUserId) ?? null) : null;
-    return scope.allOrgs ? withOrgLabel({ ...l, orgId }, orgNames) : l;
-  }), { total, limit, offset });
+  ok(res, logs, { total, limit, offset });
 }));
 
 // ── LLM endpoints (custom provider base URLs) awaiting an org admin ──────
@@ -206,6 +187,8 @@ async function requireOrgAdminOrg(req: Request): Promise<{ userId: string; orgId
 // is the admin's passkey at the data plane (routes/devices.ts llm-endpoints-change).
 router.get("/llm-endpoints", guard({ who: ["user"], check: org.admin }), asyncHandler(async (req: Request, res: Response) => {
   const { orgId } = await requireOrgAdminOrg(req);
+  // An org admin (requireOrgAdminOrg) sees where all of the org's keys point, not only their own.
+  addGrant("UserProviderCredentials", { user: { orgId } }, { read: true });
   ok(res, { pending: await pendingLlmEndpoints(orgId) });
 }));
 
@@ -449,6 +432,8 @@ router.post("/mcp-servers/:type/revoke-credentials", guard({ who: ["user"], para
   await requireAdminPasskey(req, "mcp-connector-revoke", server.type);
 
   const mcpServerId = server.id;
+  // org.admin checked them, and their passkey: the org's people's connections, not only their own.
+  addGrant("UserMcpConnection", { user: { orgId } });
   const [users, agents, subagents, globals] = await prisma.$transaction([
     prisma.userMcpConnection.deleteMany({ where: { mcpServerId, user: { orgId } } }),
     prisma.agentMcpConnection.deleteMany({ where: { mcpServerId, agent: { orgId } } }),

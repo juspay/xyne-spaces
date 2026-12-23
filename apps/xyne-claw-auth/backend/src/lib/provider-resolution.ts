@@ -69,11 +69,11 @@ export async function resolveProvidersForDispatch(
     ? rawProviderOrder.filter((p): p is string => typeof p === "string" && KNOWN_PROVIDERS.has(p))
     : [];
 
-  const allCreds = await userProviderCredentialsRepository.listByUser(targetUserId).catch(() => []);
+  const allCreds = await userProviderCredentialsRepository.listByUser(targetUserId);
   const credsByProvider = new Map(allCreds.map((c) => [c.provider, c] as const));
 
   const agentCreds = agentRow?.id
-    ? await agentProviderCredentialsRepository.listByAgent(agentRow.id).catch(() => [])
+    ? await agentProviderCredentialsRepository.listByAgent(agentRow.id)
     : [];
   const agentCredsByProvider = new Map(agentCreds.map((c) => [c.provider, c] as const));
 

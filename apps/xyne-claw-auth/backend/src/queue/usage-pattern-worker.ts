@@ -71,7 +71,7 @@ async function processJob(job: Job<UsagePatternJobData>): Promise<unknown> {
   // one of very few cluster-wide LLM slots on it, and write a file that
   // getUsagePatternFile can never return again. Same defensive re-check the
   // daily-brief worker does on its own enable flag.
-  const agent = await prisma.agent.findFirst({ where: { orgId, slug: agentSlug }, select: { id: true } });
+  const agent = await asAgentInOrg(orgId, agentSlug, () => prisma.agent.findFirst({ where: { orgId, slug: agentSlug }, select: { id: true } }));
   if (!agent) {
     log.info(`[usage-pattern-worker] ${agentSlug}: agent no longer exists, skipping`);
     return { slug: agentSlug, skipped: "agent-deleted" };
