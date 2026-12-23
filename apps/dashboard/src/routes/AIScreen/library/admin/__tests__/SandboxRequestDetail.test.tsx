@@ -34,14 +34,24 @@ import { sandboxEnvironmentRequestKey } from '../hooks/adminQueryKeys';
 const ORG = 'github.com/acme';
 const HASH = 'ab'.repeat(32);
 
-/** The text of the page, its tags left out. */
-const textOf = (page: string): string =>
-  page
-    .replace(/<[^>]+>/g, '')
+/**
+ * The text of the page, its tags left out. React writes every < and > of a text or an attribute as
+ * an entity, so each < of the page opens a tag and the next > closes it.
+ */
+const textOf = (page: string): string => {
+  let text = '';
+  let inTag = false;
+  for (const char of page) {
+    if (char === '<') inTag = true;
+    else if (char === '>' && inTag) inTag = false;
+    else if (!inTag) text += char;
+  }
+  return text
     .replaceAll('&quot;', '"')
     .replaceAll('&#x27;', "'")
     .replaceAll('&gt;', '>')
     .replaceAll('&amp;', '&');
+};
 
 /**
  * What the approver sees of a request. `stored`: how the check of the stored profile ended, null while it runs.

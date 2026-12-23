@@ -72,6 +72,18 @@ vi.mock('../../library/shared/components/LibraryFilterMenu', () => ({
 import { EnvironmentsView, RepoAccessCard, showsRepoAccess } from '../EnvironmentsView';
 import { sandboxProfileAccessKey } from '../../library/admin/hooks/adminQueryKeys';
 
+/** The page's text, each tag from `<` to `>` left out (React writes every `<` and `>` of text as an entity). */
+const withoutTags = (page: string): string => {
+  let text = '';
+  let inTag = false;
+  for (const char of page) {
+    if (char === '<') inTag = true;
+    else if (char === '>' && inTag) inTag = false;
+    else if (!inTag) text += char;
+  }
+  return text;
+};
+
 function drawn(view: ReactNode): string {
   const client = new QueryClient();
   client.setQueryData(['sdlc-environments', null], []);
@@ -117,19 +129,47 @@ describe("what each repository's sandboxes may do", () => {
     const client = new QueryClient();
     client.setQueryData(sandboxProfileAccessKey('acme-web'), {
       repos: [
-        { repo: 'github.com/acme/web', url: '', branch: 'main', folder: 'web', access: 'rw', push: ['dev', 'fix/*'], from: 'changed' },
-        { repo: 'github.com/acme/docs', url: '', branch: 'main', folder: 'docs', access: 'rw', from: 'approved' },
-        { repo: 'github.com/acme/lib', url: '', branch: 'main', folder: 'lib', access: 'r', from: 'approved' },
+        {
+          repo: 'github.com/acme/web',
+          url: '',
+          branch: 'main',
+          folder: 'web',
+          access: 'rw',
+          push: ['dev', 'fix/*'],
+          from: 'changed',
+        },
+        {
+          repo: 'github.com/acme/docs',
+          url: '',
+          branch: 'main',
+          folder: 'docs',
+          access: 'rw',
+          from: 'approved',
+        },
+        {
+          repo: 'github.com/acme/lib',
+          url: '',
+          branch: 'main',
+          folder: 'lib',
+          access: 'r',
+          from: 'approved',
+        },
       ],
     });
-    const page = renderToStaticMarkup(
-      <QueryClientProvider client={client}>
-        <RepoAccessCard profileKey='acme-web' />
-      </QueryClientProvider>,
-    ).replace(/<[^>]+>/g, '');
+    const page = withoutTags(
+      renderToStaticMarkup(
+        <QueryClientProvider client={client}>
+          <RepoAccessCard profileKey='acme-web' />
+        </QueryClientProvider>,
+      ),
+    );
     expect(page).toContain('Repository access');
-    expect(page).toContain('github.com/acme/web · Read and writeBranches its sandboxes may push: dev, fix/*');
-    expect(page).toContain('github.com/acme/docs · Read and writeBranches its sandboxes may push: claw/* (default)');
+    expect(page).toContain(
+      'github.com/acme/web · Read and writeBranches its sandboxes may push: dev, fix/*',
+    );
+    expect(page).toContain(
+      'github.com/acme/docs · Read and writeBranches its sandboxes may push: claw/* (default)',
+    );
     expect(page).toContain('github.com/acme/lib · Read only');
     expect(page).not.toContain('github.com/acme/lib · Read onlyBranches');
     expect(page).toContain('never lets a sandbox push main, master, a release* branch or a tag');

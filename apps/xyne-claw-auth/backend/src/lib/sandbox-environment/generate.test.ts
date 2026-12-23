@@ -213,7 +213,9 @@ describe("generated files", () => {
       const set = generate({ network });
       expect(generatedObjects(set).map(({ object }) => object["kind"])).not.toContain("NetworkPolicy");
       for (const file of set.files.filter((entry) => entry.path.endsWith(".yaml"))) {
-        expect(file.content, file.path).not.toMatch(/http_port|dstdomain|http_access|podSelector|ingress:|egress:$/m);
+        // none of these words anywhere, and no line that ends with "egress:"
+        expect(file.content, file.path).not.toMatch(/http_port|dstdomain|http_access|podSelector|ingress:/);
+        expect(file.content, file.path).not.toMatch(/egress:$/m);
         // the only ports of the gatekeeper that are named are the two classes' own
         const named = new Set([...file.content.matchAll(/192\.0\.2\.12:(\d+)/g)].map((match) => match[1]!));
         expect([...named].filter((port) => ![network === "none" ? "3131" : "3130", "3134"].includes(port)), file.path).toEqual([]);
@@ -342,7 +344,8 @@ describe("generated files", () => {
     expect(pod.initContainers).toHaveLength(1);
     expect(pod.containers).toHaveLength(1);
     expect(build.volumeMounts).toEqual([{ name: "workspace", mountPath: "/home/nixuser/workspace" }]);
-    expect(build.env.filter((entry: Json) => /^(GIT|SSH)_|KEY|SECRET/.test(entry.name))).toEqual([]);
+    // no name that starts with GIT_ or SSH_, and none with KEY or SECRET anywhere in it
+    expect(build.env.filter((entry: Json) => /^(?:GIT|SSH)_/.test(entry.name) || /KEY|SECRET/.test(entry.name))).toEqual([]);
     expect(build.command[2]).not.toMatch(/git-keys|clone-home|GIT_SSH/);
     expect(pod.automountServiceAccountToken).toBe(false);
     expect(pod.enableServiceLinks).toBe(false);
