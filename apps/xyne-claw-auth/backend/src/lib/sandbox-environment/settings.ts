@@ -196,8 +196,8 @@ export type PlatformGitHosts = Pick<OrgCluster, "gatewayGitHosts">;
  */
 export type RepoVisibility = ReadonlyMap<string, "public" | "private" | "unknown">;
 
-/** Why a repository is not on an environment's disk: on Bitbucket, private on GitHub, or GitHub did not say. */
-export type OffDiskReason = "bitbucket" | "private" | "unknown";
+/** Why a repository is not on an environment's disk: it is not on GitHub, it is private on GitHub, or GitHub did not say. */
+export type OffDiskReason = "not-github" | "private" | "unknown";
 
 /**
  * Which repositories a builder puts on the disk, and why the others are not there. A builder has no git key and no
@@ -209,18 +209,78 @@ export function diskPlan(repos: readonly ResolvedRepo[], visibility: RepoVisibil
   const onDisk: ResolvedRepo[] = [];
   const offDisk: Array<ResolvedRepo & { reason: OffDiskReason }> = [];
   for (const repo of repos) {
-    const seen = repo.host === GITHUB_HOST ? (visibility.get(repo.scopeRepo) ?? "unknown") : "bitbucket";
+    const seen = repo.host === GITHUB_HOST ? (visibility.get(repo.scopeRepo) ?? "unknown") : "not-github";
     if (seen === "public") onDisk.push(repo);
     else offDisk.push({ ...repo, reason: seen });
   }
   return { onDisk, offDisk };
 }
 
-/** Why a repository is not on the disk, in words. */
-export const OFF_DISK_WHY: Readonly<Record<OffDiskReason, string>> = {
-  bitbucket: "it is on Bitbucket",
-  private: "GitHub does not show it to somebody who is not signed in: it is private",
-  unknown: "GitHub did not say whether it is public; try again in a few minutes",
+/** Why a repository is not on the disk, in words. `host`: its git host, named when it is not GitHub. */
+export function offDiskWhy(repo: { reason: OffDiskReason; host: string }): string {
+  switch (repo.reason) {
+    case "not-github":
+      return `it is on ${repo.host}, not on GitHub`;
+    case "private":
+      return "GitHub does not show it to somebody who is not signed in: it is private, or there is no repository of that name";
+    case "unknown":
+      return "GitHub did not say whether it is public; try again in a few minutes";
+  }
+}
+
+/**
+ * What the git gateway does with a list that mixes public and private repositories (git-gateway visibility.ts): it
+ * gives such a sandbox no git at all. Said wherever a repository is off the disk; it never refuses a request.
+ */
+export const MIXED_LIST_NOTE =
+  "When the list of repositories mixes public and private ones, the git gateway gives its sandboxes no git at all, so keep all of them public or all of them private.";
+
+/**
+ * A refusal for a repository off the disk. `waitsFor`: the github.com repositories GitHub did not say anything of,
+ * when that is all that refuses it, so it may pass once GitHub answers; empty when it is refused whatever GitHub says.
+ */
+export interface OffDiskProblem {
+  problem: string;
+  waitsFor: string[];
+}
+
+/** The repositories off the disk, by their folder: what a refusal says of each, and the place on the list GitHub did not answer for. */
+export type OffDiskFolders = ReadonlyMap<string, { why: string; unanswered: string | null }>;
+
+/** The folders of diskPlan's repositories off the disk, as a refusal names them. */
+export const offDiskFolders = (offDisk: ReadonlyArray<ResolvedRepo & { reason: OffDiskReason }>): Map<string, { why: string; unanswered: string | null }> =>
+  new Map(offDisk.map((repo) => [repo.folder, { why: offDiskWhy(repo), unanswered: repo.reason === "unknown" ? repo.scopeRepo : null }]));
+
+/**
+ * A problem for each install step, among `steps`, whose packages are in a repository off the disk. Each package is
+ * installed in its own folder, worked out from the main repository's folder (`npm ci` runs there). A step with its own
+ * command runs it once for each package, in no set folder: its packages' folders count as for any other step, and the
+ * main repository's folder too.
+ * `steps`: a request's or a profile's, as they are written; only install steps with packages are looked at, and only
+ * those `which` takes (by their index), when it is given.
+ */
+export function installStepProblems(steps: readonly unknown[], mainFolder: string, off: OffDiskFolders, which: (index: number) => boolean = () => true): OffDiskProblem[] {
+  const found: OffDiskProblem[] = [];
+  steps.forEach((step, index) => {
+    if (!which(index) || !isInstallStep(step)) return;
+    const folders = step.packages.map((pkg) => posix.normalize(`${mainFolder}/${pkg}`).split("/")[0]!);
+    const hits = [...new Set(step.cmd ? [mainFolder, ...folders] : folders)].flatMap((folder) => {
+      const repo = off.get(folder);
+      return repo ? [{ folder, ...repo }] : [];
+    });
+    if (hits.length === 0) return;
+    // a repository that is off the disk whatever GitHub says is the one named
+    const shown = hits.find((hit) => hit.unanswered === null) ?? hits[0]!;
+    const waitsFor = hits.every((hit) => hit.unanswered !== null) ? hits.map((hit) => hit.unanswered!) : [];
+    found.push({ problem: `steps.${index}: installs packages in ${shown.folder}, which is not on the disk (${shown.why}). Packages are installed only for a repository on the disk; remove this step`, waitsFor });
+  });
+  return found;
+}
+
+const isInstallStep = (step: unknown): step is { type: "install"; packages: string[]; cmd?: unknown } => {
+  if (step === null || typeof step !== "object") return false;
+  const { type, packages } = step as { type?: unknown; packages?: unknown };
+  return type === "install" && Array.isArray(packages) && packages.length > 0 && packages.every((pkg) => typeof pkg === "string");
 };
 
 /**
@@ -228,26 +288,25 @@ export const OFF_DISK_WHY: Readonly<Record<OffDiskReason, string>> = {
  * the extra build commands run in the main repository on the disk. Returns a problem for each install step whose
  * packages are in such a repository, and for extra build commands when the main repository is one.
  */
-export function offDiskProblems(settings: EnvironmentSettings, visibility: RepoVisibility): string[] {
+export function offDiskFindings(settings: EnvironmentSettings, visibility: RepoVisibility): OffDiskProblem[] {
   const repos = resolveRepos(settings);
-  const off = new Map(diskPlan(repos, visibility).offDisk.map((repo) => [repo.folder, repo]));
+  const { offDisk } = diskPlan(repos, visibility);
+  const off = offDiskFolders(offDisk);
   const main = repos[0]!;
-  const problems: string[] = [];
+  const found: OffDiskProblem[] = [];
   const mainOff = off.get(main.folder);
   if (settings.extraBuildCommands?.trim() && mainOff) {
-    problems.push(`extraBuildCommands: they run in the main repository, which is not on the disk (${OFF_DISK_WHY[mainOff.reason]}). Remove them, or run the command in a boot step`);
+    found.push({
+      problem: `extraBuildCommands: they run in the main repository, which is not on the disk (${mainOff.why}). Remove them, or run the command in a boot step`,
+      waitsFor: mainOff.unanswered === null ? [] : [mainOff.unanswered],
+    });
   }
-  settings.steps.forEach((step, index) => {
-    if (step.type !== "install" || step.packages.length === 0) return;
-    // a step runs its own command in the main repository, or `npm ci` in each package's folder under it
-    const folders = step.cmd ? [main.folder] : step.packages.map((pkg) => posix.normalize(`${main.folder}/${pkg}`).split("/")[0]!);
-    const repo = folders.map((folder) => off.get(folder)).find((found) => found !== undefined);
-    if (repo) {
-      problems.push(`steps.${index}: installs packages in ${repo.folder}, which is not on the disk (${OFF_DISK_WHY[repo.reason]}). Packages are installed only for a repository on the disk; remove this step`);
-    }
-  });
-  return problems;
+  found.push(...installStepProblems(settings.steps, main.folder, off));
+  return found;
 }
+
+/** offDiskFindings, in words. */
+export const offDiskProblems = (settings: EnvironmentSettings, visibility: RepoVisibility): string[] => offDiskFindings(settings, visibility).map(({ problem }) => problem);
 
 /** Whether a text is the name of a git branch, as far as a request takes one. */
 export function isBranchName(branch: string): boolean {

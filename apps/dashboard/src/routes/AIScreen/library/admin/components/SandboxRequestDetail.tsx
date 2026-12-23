@@ -152,11 +152,17 @@ function Notice({ title, children }: { title: string; children: ReactNode }): Re
   );
 }
 
-const OFF_DISK_REASON: Record<SandboxOffDiskRepo['reason'], string> = {
-  bitbucket: 'on Bitbucket',
-  private: 'private on GitHub',
-  unknown: 'GitHub did not say whether it is public',
-};
+/** Why a repository is not on the disk; one on another git host names that host (the start of its place on the list). */
+function offDiskReason({ repo, reason }: SandboxOffDiskRepo): string {
+  switch (reason) {
+    case 'not-github':
+      return `on ${repo.split('/')[0]}, not on GitHub`;
+    case 'private':
+      return 'private on GitHub, or no repository of that name';
+    case 'unknown':
+      return 'GitHub did not say whether it is public';
+  }
+}
 
 /** The repositories the builder leaves off the disk: it clones public GitHub repositories only, with no login. */
 function OffDisk({ repos }: { repos: SandboxOffDiskRepo[] }): ReactElement | null {
@@ -168,10 +174,14 @@ function OffDisk({ repos }: { repos: SandboxOffDiskRepo[] }): ReactElement | nul
         login. These are cloned by each sandbox through the git gateway, with your organization’s
         own token there, and no packages are installed for them in advance.
       </span>
+      <span className='text-xs text-muted-foreground'>
+        When the list of repositories mixes public and private ones, the git gateway gives its
+        sandboxes no git at all, so keep all of them public or all of them private.
+      </span>
       {repos.map(repo => (
         <span key={repo.repo} className='block font-mono text-xs'>
           {repo.repo} → {repo.folder}{' '}
-          <span className='font-sans text-muted-foreground'>· {OFF_DISK_REASON[repo.reason]}</span>
+          <span className='font-sans text-muted-foreground'>· {offDiskReason(repo)}</span>
         </span>
       ))}
     </Notice>

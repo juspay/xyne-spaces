@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ENVIRONMENT_FIELDS, environmentFieldProblems } from "xyne-claw-shared/sandbox-env/environment-approval";
-import { diskPlan, gatewayHostProblem, offDiskProblems, parseEnvironmentSettings, resolveRepos, settingsShape } from "./settings.js";
+import { diskPlan, gatewayHostProblem, offDiskFindings, offDiskProblems, offDiskWhy, parseEnvironmentSettings, resolveRepos, settingsShape } from "./settings.js";
 import { TEST_CLUSTER, TEST_LISTS, TEST_VISIBILITY, testSettings } from "./test-fixtures.js";
 
 const problems = (overrides: Record<string, unknown>): string[] => {
@@ -38,9 +38,19 @@ describe("a request's settings", () => {
     }));
     const plan = diskPlan(repos, new Map([...TEST_VISIBILITY, ["github.com/acme-org/closed", "private"]]));
     expect(plan.onDisk.map((repo) => repo.folder)).toEqual(["shared"]);
-    expect(plan.offDisk.map((repo) => [repo.folder, repo.reason])).toEqual([["web", "bitbucket"], ["closed", "private"], ["unasked", "unknown"]]);
+    expect(plan.offDisk.map((repo) => [repo.folder, repo.reason])).toEqual([["web", "not-github"], ["closed", "private"], ["unasked", "unknown"]]);
     // a Bitbucket server is never asked about, whatever an answer says
-    expect(diskPlan(repos, new Map([["git.example.net/acme/web", "public"]])).offDisk[0]).toMatchObject({ folder: "web", reason: "bitbucket" });
+    expect(diskPlan(repos, new Map([["git.example.net/acme/web", "public"]])).offDisk[0]).toMatchObject({ folder: "web", reason: "not-github" });
+  });
+
+  it("says why a repository is not on the disk: the git host it is on, by name, or what GitHub's 404 can mean", () => {
+    expect(offDiskWhy({ reason: "not-github", host: "git.example.net" })).toBe("it is on git.example.net, not on GitHub");
+    expect(offDiskWhy({ reason: "not-github", host: "bitbucket.example.org" })).toBe("it is on bitbucket.example.org, not on GitHub");
+    // GitHub says 404 for a private repository and for one that is not there (a typo) alike
+    expect(offDiskWhy({ reason: "private", host: "github.com" })).toBe(
+      "GitHub does not show it to somebody who is not signed in: it is private, or there is no repository of that name",
+    );
+    expect(offDiskWhy({ reason: "unknown", host: "github.com" })).toBe("GitHub did not say whether it is public; try again in a few minutes");
   });
 
   it("refuses an install step for a repository off the disk, and extra build commands when the main one is off it; nothing else", () => {
@@ -48,12 +58,41 @@ describe("a request's settings", () => {
     expect(offDiskProblems(testSettings({ steps: [{ type: "install", packages: [] }] }), TEST_VISIBILITY)).toEqual([]);
     expect(offDiskProblems(testSettings({ extraBuildCommands: "  \n" }), TEST_VISIBILITY)).toEqual([]);
     expect(offDiskProblems(testSettings({ steps: [{ type: "run", label: "x", cmd: "npm ci" }, { type: "install", packages: ["."] }] }), TEST_VISIBILITY)).toEqual([
-      "steps.1: installs packages in web, which is not on the disk (it is on Bitbucket). Packages are installed only for a repository on the disk; remove this step",
+      "steps.1: installs packages in web, which is not on the disk (it is on git.example.net, not on GitHub). Packages are installed only for a repository on the disk; remove this step",
     ]);
     expect(offDiskProblems(testSettings({ steps: [{ type: "install", packages: ["../shared/pkg"] }] }), TEST_VISIBILITY)).toEqual([]);
     expect(offDiskProblems(testSettings({ steps: [{ type: "install", packages: ["../shared/pkg"] }] }), new Map())).toEqual([
       "steps.0: installs packages in shared, which is not on the disk (GitHub did not say whether it is public; try again in a few minutes). Packages are installed only for a repository on the disk; remove this step",
     ]);
+  });
+
+  it("checks every package folder of an install step with its own command too, and the main repository's folder", () => {
+    // the main repository is public on GitHub, and the other one is on a Bitbucket server
+    const mainPublic = (steps: ReturnType<typeof testSettings>["steps"]) =>
+      testSettings({
+        repos: [
+          { url: "https://github.com/acme-org/shared-lib.git", branch: "main", folder: "shared", access: "r" },
+          { url: "ssh://git@ssh.git.example.net/acme/web.git", branch: "main", access: "rw" },
+        ],
+        steps,
+      });
+    const refusal = "steps.0: installs packages in web, which is not on the disk (it is on git.example.net, not on GitHub). Packages are installed only for a repository on the disk; remove this step";
+    expect(offDiskProblems(mainPublic([{ type: "install", packages: ["../web"], cmd: "npm ci --ignore-scripts" }]), TEST_VISIBILITY)).toEqual([refusal]);
+    expect(offDiskProblems(mainPublic([{ type: "install", packages: [".", "../web/app"], cmd: "pnpm install" }]), TEST_VISIBILITY)).toEqual([refusal]);
+    expect(offDiskProblems(mainPublic([{ type: "install", packages: ["."], cmd: "pnpm install" }, { type: "install", packages: ["packages/ui"] }]), TEST_VISIBILITY)).toEqual([]);
+    // the main repository off the disk still refuses a step with its own command, whatever its packages
+    expect(offDiskProblems(testSettings({ steps: [{ type: "install", packages: ["../shared"], cmd: "pnpm install" }] }), TEST_VISIBILITY)).toEqual([
+      "steps.0: installs packages in web, which is not on the disk (it is on git.example.net, not on GitHub). Packages are installed only for a repository on the disk; remove this step",
+    ]);
+  });
+
+  it("tells a refusal that only GitHub's missing answer makes from one that stays whatever GitHub says", () => {
+    const steps = [{ type: "install" as const, packages: ["../shared"] }];
+    // the shared library is on GitHub, which said nothing
+    expect(offDiskFindings(testSettings({ steps }), new Map())).toEqual([{ problem: expect.stringContaining("steps.0: installs packages in shared"), waitsFor: ["github.com/acme-org/shared-lib"] }]);
+    // the main repository is on a Bitbucket server: no answer from GitHub changes that
+    expect(offDiskFindings(testSettings({ steps: [{ type: "install", packages: [".", "../shared"] }] }), new Map())).toEqual([{ problem: expect.stringContaining("installs packages in web"), waitsFor: [] }]);
+    expect(offDiskFindings(testSettings({ extraBuildCommands: "make" }), new Map())).toEqual([{ problem: expect.stringContaining("extraBuildCommands"), waitsFor: [] }]);
   });
 
   it("takes each repository read only or read and write, as the request says, and refuses one that says neither, naming it", () => {

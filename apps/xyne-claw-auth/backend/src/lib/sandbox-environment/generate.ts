@@ -3,12 +3,13 @@ import { isDeepStrictEqual } from "node:util";
 import { Document, isScalar, parseAllDocuments, visit } from "yaml";
 import type { OrgCluster, SandboxEnvironmentLists } from "./platform.js";
 import {
-  OFF_DISK_WHY,
+  MIXED_LIST_NOTE,
   WORKSPACE_SERVER_PORT,
   diskPlan,
   environmentNames,
   gitAddressStarts,
   offDiskProblems,
+  offDiskWhy,
   resolveRepos,
   type EnvironmentNetwork,
   type EnvironmentSettings,
@@ -653,7 +654,9 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
           "",
           "Not on the disk. Each sandbox clones these when it starts, through the git gateway, which holds the organization's own login; no package is installed for them in advance:",
           "",
-          ...offDisk.map((repo) => `- ${repo.scopeRepo}, in \`${repo.folder}\`: ${OFF_DISK_WHY[repo.reason]}`),
+          ...offDisk.map((repo) => `- ${repo.scopeRepo}, in \`${repo.folder}\`: ${offDiskWhy(repo)}`),
+          "",
+          MIXED_LIST_NOTE,
         ]
       : []),
     "",

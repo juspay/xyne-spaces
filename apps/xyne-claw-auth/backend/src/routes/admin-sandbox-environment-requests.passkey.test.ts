@@ -14,15 +14,16 @@ const plane = vi.hoisted(() => ({ dp: null as null | ReturnType<typeof import(".
 /** `members`: "<workspace>/<person>" for each person with an active identity in a Spaces workspace. */
 const queue = vi.hoisted(() => ({ rows: [] as Array<Record<string, unknown> & { id: string; orgId: string; key: string; status: string }>, audits: [] as Array<{ eventType: string; actorUserId: string; metadata?: Record<string, unknown> }>, members: new Set<string>() }));
 
-/** GitHub as anybody sees it with no login: what it was asked, and whether a login came with it. */
-const github = vi.hoisted(() => ({ public: new Set(["acme-org/shared-lib"]), asked: [] as Array<{ url: string; login: boolean }> }));
+/** GitHub as anybody sees it with no login: what it was asked, and whether a login came with it. `silent`: it gives no answer. */
+const github = vi.hoisted(() => ({ public: new Set(["acme-org/shared-lib"]), asked: [] as Array<{ url: string; login: boolean }>, silent: false }));
 
 vi.mock("../lib/safe-fetch.js", () => ({
-  // the one way out claw-auth has to GitHub here: whether a repository is public (repo-visibility.ts)
-  safeFetch: vi.fn(async (url: string, init?: { headers?: Record<string, string> }) => {
+  // the one way out claw-auth has to GitHub here, through the egress proxy: whether a repository is public (repo-visibility.ts)
+  providerFetch: vi.fn(async (url: string, hosts: readonly string[], init?: { headers?: Record<string, string> }) => {
     const { hostname, pathname } = new URL(url);
     github.asked.push({ url, login: Object.keys(init?.headers ?? {}).some((name) => name.toLowerCase() === "authorization") });
-    if (hostname !== "api.github.com") throw new Error(`TEST-ONLY: no way out to ${hostname}`);
+    if (hostname !== "api.github.com" || !hosts.includes(hostname)) throw new Error(`TEST-ONLY: no way out to ${hostname}`);
+    if (github.silent) throw new Error("TEST-ONLY: GitHub gave no answer");
     const path = pathname.replace(/^\/repos\//, "");
     if (!github.public.has(path)) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
     return new Response(JSON.stringify({ full_name: path, private: false }), { status: 200, headers: { "content-type": "application/json" } });
@@ -336,7 +337,7 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
     expect(create.json().data).toMatchObject({
       orgs: [{ org: "github.com/acme-org", state: "missing" }],
       refused: [],
-      offDisk: [{ url: repos[0], warning: expect.stringContaining("not put on the disk (GitHub does not show it to somebody who is not signed in: it is private)") }],
+      offDisk: [{ url: repos[0], warning: expect.stringContaining("not put on the disk (GitHub does not show it to somebody who is not signed in: it is private, or there is no repository of that name)") }],
     });
     const added = await call("POST", "/orgs", "their-admin", theirs, { repos, forEdit: true });
     expect(added.json().data["orgs"]).toEqual([{ org: "github.com/acme-org", state: "missing" }]);
@@ -459,7 +460,7 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
       ],
       refused: [],
       // the main repository is on a Bitbucket server; the other one is public, so its builder clones it
-      offDisk: [{ url: form0().repos[0]!.url, warning: expect.stringContaining("not put on the disk (it is on Bitbucket)") }],
+      offDisk: [{ url: form0().repos[0]!.url, warning: expect.stringContaining("not put on the disk (it is on git.example.net, not on GitHub)") }],
     });
     // GitHub was asked with no login, about the github.com repository only
     expect(github.asked).toEqual([{ url: "https://api.github.com/repos/acme-org/shared-lib", login: false }]);
@@ -652,6 +653,54 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
       expect(await problems()).toEqual([]);
       expect((await call("POST", `/${id}/approve`, "admin", await editProof(id, edit), {})).status).toBe(200);
       expect([stored().config, queue.rows]).toEqual([edit.config, []]);
+    });
+
+    it("brings no install step for a repository off the disk: refused when it is sent, in red and refused at approval, 503 while GitHub says nothing", async () => {
+      const install = { type: "install", packages: ["."] };
+      const steps = [...profile.steps, install];
+      // the profile's one repository is not public on GitHub, so no builder put it on the disk
+      const offDisk =
+        "steps.1: installs packages in web, which is not on the disk (GitHub does not show it to somebody who is not signed in: it is private, or there is no repository of that name). Packages are installed only for a repository on the disk; remove this step";
+      github.asked = [];
+      // a person who is no member of the workspace is refused before GitHub is asked
+      const outsider = await call("POST", "/profiles/team-web/edits", "outside-admin", {}, await bodyOf("team-web", await open(), { steps }));
+      expect([outsider.status, github.asked]).toEqual([400, []]);
+      const refused = await send({ steps });
+      expect([refused.status, refused.json().error]).toEqual([400, offDisk]);
+      expect(github.asked).toEqual([{ url: "https://api.github.com/repos/acme-org/web", login: false }]);
+      github.silent = true;
+      try {
+        const unanswered = await send({ steps });
+        expect([unanswered.status, unanswered.json().error]).toEqual([503, "GitHub did not say whether github.com/acme-org/web is public, so this can't be checked yet; try again in a few minutes"]);
+      } finally {
+        github.silent = false;
+      }
+      expect([queue.rows, stored().config]).toEqual([[], profile]);
+      // a change that brings no install step asks GitHub nothing
+      github.asked = [];
+      const named = await send({ name: "Team" });
+      expect([named.status, github.asked]).toEqual([200, []]);
+      // rejected with the admin's passkey, as every rejection is
+      expect((await reject(named.json().data["id"] as string)).status).toBe(200);
+      // public on GitHub, so on the disk: sent; then GitHub says it is not, and the approval screen and the approval say so
+      github.public.add("acme-org/web");
+      const { id, edit } = await (async () => {
+        try {
+          const sent = await send({ steps });
+          expect(sent.status).toBe(200);
+          const sentId = sent.json().data["id"] as string;
+          return { id: sentId, edit: await prepareEdit(sentId) };
+        } finally {
+          github.public.delete("acme-org/web");
+        }
+      })();
+      const detail = (await call("GET", `/${id}`, "admin")).json().data as unknown as { edit: { problems: string[] } };
+      expect(detail.edit.problems).toEqual([offDisk]);
+      plane.calls.length = 0;
+      const prepared = await call("POST", `/${id}/approval`, "admin", {}, {});
+      const approved = await call("POST", `/${id}/approve`, "admin", await editProof(id, edit), {});
+      expect([prepared.status, prepared.json().error, approved.status, approved.json().error]).toEqual([400, offDisk, 400, offDisk]);
+      expect([stored().config, queue.rows.length, plane.calls.includes("/v1/sandbox-env/profile-edit")]).toEqual([profile, 1, false]);
     });
 
     it("is asked for only while the profile's workspace is one of the org's: refused as for a new environment, member or not, before anything is kept", async () => {

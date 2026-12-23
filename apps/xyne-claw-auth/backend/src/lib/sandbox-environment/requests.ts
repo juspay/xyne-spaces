@@ -29,15 +29,18 @@ import { GenerationRefused, generateEnvironmentFiles, type GeneratedFile, type G
 import { clusterFor, orgsSetUpByHand, type OrgCluster, type SandboxEnvironmentPlatform } from "./platform.js";
 import { githubVisibility } from "./repo-visibility.js";
 import {
-  OFF_DISK_WHY,
+  MIXED_LIST_NOTE,
   diskPlan,
   environmentNames,
   gatewayHostProblem,
-  offDiskProblems,
+  offDiskFindings,
+  offDiskWhy,
   parseEnvironmentSettings,
   profileFromSettings,
   resolveRepos,
   type EnvironmentSettings,
+  type OffDiskProblem,
+  type OffDiskReason,
   type RepoVisibility,
 } from "./settings.js";
 import type { Approval } from "./signed-settings.js";
@@ -45,13 +48,16 @@ import { approvalWarnings, type ApprovalWarnings, type WarningSources } from "./
 import {
   configHash,
   editFields,
+  editOffDiskProblems,
   editState,
+  editVisibilityAsks,
   editableProfile,
   isEditRequest,
   needsNewEnvironment,
   profileChangesShape,
   repoListOf,
   type EditState,
+  type EditableProfile,
   type ProfileChanges,
 } from "./profile-edits.js";
 import type { EnvironmentRepoAccess } from "xyne-claw-shared/sandbox-env/profile-changes";
@@ -121,8 +127,9 @@ const log = createLogger("sandbox-environment-requests");
  * repositories of the request, as GitHub answers when it is asked with no login (repo-visibility.ts). Every other one
  * (a private one, any Bitbucket one) is cloned by each sandbox when it starts, through the git gateway: the form and the
  * approval screen say so, and a request that would install packages for one, or run extra build commands in one, is
- * refused. The same request, with the same answers from GitHub, gives the same files every time, so what an approver
- * reads in the preview is what is approved, byte for byte.
+ * refused; so is a change of a profile that would install packages for one. While GitHub gives no answer, these are
+ * answered 503, to try again. The same request, with the same answers from GitHub, gives the same files every time, so
+ * what an approver reads in the preview is what is approved, byte for byte.
  *
  * A request for a name that is taken (by any org; the refusal never says whose) is refused. A change that needs new
  * machine files is a new environment under a new name.
@@ -467,14 +474,39 @@ function listedRepos(settings: unknown): string[] {
 }
 
 /**
+ * What off-disk problems refuse, in words: each problem (400), or, when all that refuses them is GitHub saying nothing
+ * of a repository, one line that says to try again (503, as an approval answers then). Null when there is none.
+ */
+function offDiskRefusal(found: readonly OffDiskProblem[]): HttpError | null {
+  if (found.length === 0) return null;
+  if (found.every((problem) => problem.waitsFor.length > 0)) {
+    const repos = [...new Set(found.flatMap((problem) => problem.waitsFor))];
+    return new HttpError(503, `GitHub did not say whether ${repos.join(", ")} is public, so this can't be checked yet; try again in a few minutes`);
+  }
+  return badRequest(found.map((problem) => problem.problem).join("\n"));
+}
+
+/**
  * Refuses settings that would install packages for, or run the extra build commands in, a repository the builder leaves
- * off the disk (settings.ts offDiskProblems). GitHub is asked only when the settings have either.
+ * off the disk (settings.ts offDiskFindings). GitHub is asked only when the settings have either.
  */
 async function offDiskOrRefuse(store: RequestStore, settings: EnvironmentSettings): Promise<void> {
   const installs = settings.steps.some((step) => step.type === "install" && step.packages.length > 0);
   if (!installs && !settings.extraBuildCommands?.trim()) return;
-  const problems = offDiskProblems(settings, await store.repoVisibility(listedRepos(settings)));
-  if (problems.length > 0) throw badRequest(problems.join("\n"));
+  const refusal = offDiskRefusal(offDiskFindings(settings, await store.repoVisibility(listedRepos(settings))));
+  if (refusal) throw refusal;
+}
+
+/**
+ * Why a change of a profile can't be, for its new install steps: one installs packages in a repository off the
+ * environment's disk (profile-edits.ts editOffDiskProblems). GitHub is asked only for a change that brings an install
+ * step with packages.
+ */
+async function editOffDisk(store: RequestStore, profile: EditableProfile | null, config: Record<string, unknown> | undefined): Promise<OffDiskProblem[]> {
+  if (!profile || !config) return [];
+  const asks = editVisibilityAsks(profile, config);
+  if (asks === null) return [];
+  return editOffDiskProblems(profile, config, asks.length > 0 ? await store.repoVisibility(asks) : new Map());
 }
 
 /**
@@ -647,9 +679,10 @@ export async function submitRequest(
   plane: ApprovalPlane = defaultApprovalPlane,
 ): Promise<RequestView> {
   const settings = settingsOrRefuse(input, platform, store.clawOrg);
-  await offDiskOrRefuse(store, settings);
   await ownWorkspaceOrRefuse(store, settings.workspaceId);
   await memberOrRefuse(store, settings.workspaceId, userId, NOT_A_MEMBER.request);
+  // GitHub only for a request of a member of one of the org's workspaces: its calls with no login are few an hour
+  await offDiskOrRefuse(store, settings);
   const taken = await nameProblem(store, settings.name, platform.cluster ? { reservedNames: platform.cluster.reservedNames } : {});
   if (taken) throw conflict(taken);
   const { requestId, ask, tokens } = sent;
@@ -747,6 +780,9 @@ export async function submitEdit(
   const state = editState(profiles, { key, fields, requestedByUserId: userId }, orgTokens, platform);
   if (state.done) throw badRequest("this changes nothing");
   if (state.problems.length > 0) throw badRequest(state.problems.join("\n"));
+  // after the member check: GitHub's calls with no login are few an hour
+  const offDisk = offDiskRefusal(await editOffDisk(store, found.profile, config));
+  if (offDisk) throw offDisk;
   if (state.orgs.length > 0 || tokens.length > 0) await checkSentTokens(store, platform, state.orgs, tokens.map((token) => token.org));
   await signedOrRefuse(ask, () => profileEditAskHash({ key, ...edit, orgTokens }));
   const saved = await keepThen(store, plane, { ...sent, environment: key }, () =>
@@ -790,8 +826,8 @@ export interface OrgChoices {
 }
 
 /** What the form says under a repository the builder leaves off the disk. */
-export const offDiskWarning = (reason: keyof typeof OFF_DISK_WHY): string =>
-  `not put on the disk (${OFF_DISK_WHY[reason]}). Each sandbox clones it when it starts, through the git gateway; no packages are installed for it in advance.`;
+export const offDiskWarning = (repo: { reason: OffDiskReason; host: string }): string =>
+  `not put on the disk (${offDiskWhy(repo)}). Each sandbox clones it when it starts, through the git gateway; no packages are installed for it in advance. ${MIXED_LIST_NOTE}`;
 
 /**
  * Which git orgs these repositories belong to, and whether this Claw org has a token for each: what the form asks a token
@@ -818,7 +854,7 @@ export async function orgChoices(store: RequestStore, platform: SandboxEnvironme
   const orgs = orgsOf({ repos: readable.map(({ url }) => ({ url, branch: "main" })) });
   const withToken = platform.cluster && orgs.length > 0 ? await orgsWithToken(store, platform.cluster) : null;
   const visibility = forEdit || readable.length === 0 ? new Map() : await store.repoVisibility(readable.map((repo) => repo.scopeRepo));
-  const offDisk = forEdit ? [] : diskPlan(readable, visibility).offDisk.map(({ url, reason }) => ({ url, warning: offDiskWarning(reason) }));
+  const offDisk = forEdit ? [] : diskPlan(readable, visibility).offDisk.map((repo) => ({ url: repo.url, warning: offDiskWarning(repo) }));
   return { requestId: randomUUID(), clawOrg: store.clawOrg, orgs: orgStates(orgs, [], withToken), refused, offDisk };
 }
 
@@ -843,15 +879,24 @@ export interface RequestDetail extends RequestView {
   alreadyApproved: boolean;
 }
 
-/** A waiting change against the profile as it is now, its git orgs, and every reason it can't be approved. */
-async function editOfRow(store: RequestStore, platform: SandboxEnvironmentPlatform, row: RequestRow): Promise<{ state: EditState; orgs: OrgTokenState[]; problems: string[] }> {
+/**
+ * A waiting change against the profile as it is now, its git orgs, and every reason it can't be approved but the disk's
+ * (editOffDisk). `profile`: the profile as it can be changed now; null when it can't be.
+ */
+async function editOfRow(
+  store: RequestStore,
+  platform: SandboxEnvironmentPlatform,
+  row: RequestRow,
+): Promise<{ state: EditState; orgs: OrgTokenState[]; problems: string[]; profile: EditableProfile | null }> {
   const { orgTokens } = savedRequest(row.fields);
-  const state = editState(await store.vaultProfiles(), row, orgTokens, platform);
+  const profiles = await store.vaultProfiles();
+  const state = editState(profiles, row, orgTokens, platform);
+  const found = editableProfile(profiles, row.key);
   const withToken = platform.cluster && state.orgs.length > 0 ? await orgsWithToken(store, platform.cluster) : new Set<string>();
   const brought = Object.keys(orgTokens);
   const orgs = orgStates(state.orgs, brought, withToken);
   const unneeded = brought.filter((org) => !state.orgs.includes(org)).map((org) => `${org}: a token came for this org, but no added repository is in it`);
-  return { state, orgs, problems: [...state.problems, ...(state.edit && state.before ? [...orgTokenProblems(orgs), ...unneeded] : [])] };
+  return { state, orgs, problems: [...state.problems, ...(state.edit && state.before ? [...orgTokenProblems(orgs), ...unneeded] : [])], profile: found.ok ? found.profile : null };
 }
 
 /** The orgs of a waiting request and their tokens, for the approver; "unknown" when the lists can't be read. */
@@ -880,13 +925,20 @@ export async function requestDetail(store: RequestStore, platform: SandboxEnviro
   const { id: rowId, workspaceId, requestedByUserId } = row;
   if (replacedOrg(row)) return { ...view!, ...nothing, warnings: await approvalWarnings(store, { id: rowId, workspaceId: null, requestedByUserId, settings: null }) };
   if (isEditRequest(row)) {
-    const { state, orgs, problems } = await editOfRow(store, platform, row);
+    const { state, orgs, problems, profile } = await editOfRow(store, platform, row);
     const warnings = await approvalWarnings(store, { id: rowId, workspaceId: state.workspaceId, requestedByUserId, settings: null, change: { orgs: state.newOrgs }, withToken: alreadyWithToken(orgs) });
     // the approval refuses it (editFor), unless the vault has the change already
     const open = state.done === null ? state.workspaceId : null;
     const notOurs = open !== null && !(await store.ownsWorkspace(open));
     const left = open !== null && !(await store.isWorkspaceMember(open, requestedByUserId));
-    const edit = { proposal: state.edit, before: state.before, workspaceId: state.workspaceId, problems: [...problems, ...(notOurs ? [NOT_OUR_WORKSPACE_SHOWN] : []), ...(left ? [NOT_A_MEMBER.shown] : [])] };
+    // so does a new install step for a repository off the disk; GitHub is asked only once nothing else refuses it
+    const disk = problems.length === 0 && !notOurs && !left && state.done === null ? offDiskRefusal(await editOffDisk(store, profile, state.edit?.config)) : null;
+    const edit = {
+      proposal: state.edit,
+      before: state.before,
+      workspaceId: state.workspaceId,
+      problems: [...problems, ...(notOurs ? [NOT_OUR_WORKSPACE_SHOWN] : []), ...(disk ? [disk.message] : []), ...(left ? [NOT_A_MEMBER.shown] : [])],
+    };
     return { ...view!, ...nothing, orgs, warnings, edit, alreadyApproved: state.done !== null };
   }
   // the request is still shown when the data plane can't be read; it can't be approved then either
@@ -1069,13 +1121,15 @@ async function finishEdit(store: RequestStore, row: RequestRow, edit: SandboxPro
  * for a new environment, and the person who asked still a member of it; or that the vault already has it.
  */
 async function editFor(store: RequestStore, platform: SandboxEnvironmentPlatform, row: RequestRow): Promise<{ edit: SandboxProfileEdit; before: Record<string, unknown> | null; done: EditState["done"] }> {
-  const { state, problems } = await editOfRow(store, platform, row);
+  const { state, problems, profile } = await editOfRow(store, platform, row);
   const { edit, before, done, workspaceId } = state;
   if (edit && done) return { edit, before: null, done };
   // a profile with no workspace has a problem already
   if (problems.length > 0 || !edit || !workspaceId) throw conflict(problems.join("\n"));
   await ownWorkspaceOrRefuse(store, workspaceId);
   await memberOrRefuse(store, workspaceId, row.requestedByUserId, NOT_A_MEMBER.approval);
+  const offDisk = offDiskRefusal(await editOffDisk(store, profile, edit.config));
+  if (offDisk) throw offDisk;
   return { edit, before, done: null };
 }
 

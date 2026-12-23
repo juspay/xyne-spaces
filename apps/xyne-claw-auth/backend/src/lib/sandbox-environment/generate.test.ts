@@ -374,7 +374,7 @@ describe("generated files", () => {
       expect(script).toContain(`-c ${setting}`);
     }
     expect(script).not.toMatch(/ssh|acme/i);
-    expect(set.offDisk).toEqual([{ repo: "git.example.net/acme/web", folder: "web", reason: "bitbucket" }]);
+    expect(set.offDisk).toEqual([{ repo: "git.example.net/acme/web", folder: "web", reason: "not-github" }]);
   });
 
   it("clones a repository typed in another form from GitHub's own address, and keeps the typed one as the disk's origin", () => {
@@ -391,15 +391,22 @@ describe("generated files", () => {
     expect(cloneEnv["BUILD_REPOS"]).toBe("");
     expect(Object.fromEntries(pod.containers[0].env.map((entry: Json) => [entry.name, entry.value]))["BUILD_FOLDERS"]).toBe("");
     expect(set.offDisk).toEqual([
-      { repo: "git.example.net/acme/web", folder: "web", reason: "bitbucket" },
+      { repo: "git.example.net/acme/web", folder: "web", reason: "not-github" },
       { repo: "github.com/acme-org/shared-lib", folder: "shared", reason: "private" },
     ]);
     // the snapshot is of the disk, which then holds no code; the profile still lists both, so each sandbox clones them
     expect(objectOf(set, "VolumeSnapshot").spec.source.persistentVolumeClaimName).toBe("acme-web-golden-pvc");
     const notes = linesOf(set, "apply-notes.md")!;
     expect(notes).toContain("Nothing: no repository of this environment is public on GitHub, so the disk holds no code.");
-    expect(notes).toContain("- git.example.net/acme/web, in `web`: it is on Bitbucket");
-    expect(notes).toContain("- github.com/acme-org/shared-lib, in `shared`: GitHub does not show it to somebody who is not signed in: it is private");
+    expect(notes).toContain("- git.example.net/acme/web, in `web`: it is on git.example.net, not on GitHub");
+    expect(notes).toContain("- github.com/acme-org/shared-lib, in `shared`: GitHub does not show it to somebody who is not signed in: it is private, or there is no repository of that name");
+    // the git gateway refuses a mixed list (git-gateway visibility.ts): the notes say what such a list gets
+    expect(notes).toContain(
+      "When the list of repositories mixes public and private ones, the git gateway gives its sandboxes no git at all, so keep all of them public or all of them private.",
+    );
+    // nothing to say of the gateway when every repository is on the disk
+    const allPublic = generate({ repos: [{ url: "https://github.com/acme-org/shared-lib.git", branch: "main", access: "r" }] }, new Map([["github.com/acme-org/shared-lib", "public"]]));
+    expect(linesOf(allPublic, "apply-notes.md")).not.toContain("mixes public and private");
   });
 
   it("is made only once GitHub has said whether each repository is public", () => {
@@ -426,16 +433,16 @@ describe("generated files", () => {
     };
     // the main repository (web) is on a Bitbucket server; a step's folders are under it
     expect(refused({ steps: [{ type: "install", packages: ["apps/site"] }] })).toEqual([
-      "steps.0: installs packages in web, which is not on the disk (it is on Bitbucket). Packages are installed only for a repository on the disk; remove this step",
+      "steps.0: installs packages in web, which is not on the disk (it is on git.example.net, not on GitHub). Packages are installed only for a repository on the disk; remove this step",
     ]);
     expect(refused({ steps: [{ type: "install", packages: ["../shared"], cmd: "npm i" }] }).join("\n")).toContain("steps.0: installs packages in web");
     expect(refused({ extraBuildCommands: "npm run build" })).toEqual([
-      "extraBuildCommands: they run in the main repository, which is not on the disk (it is on Bitbucket). Remove them, or run the command in a boot step",
+      "extraBuildCommands: they run in the main repository, which is not on the disk (it is on git.example.net, not on GitHub). Remove them, or run the command in a boot step",
     ]);
     // a step for the public repository's folder is made, and refused once that one is private
     expect(refused({ steps: [{ type: "install", packages: ["../shared"] }] })).toEqual([]);
     expect(refused({ steps: [{ type: "install", packages: ["../shared"] }] }, new Map([["github.com/acme-org/shared-lib", "private"]]))).toEqual([
-      "steps.0: installs packages in shared, which is not on the disk (GitHub does not show it to somebody who is not signed in: it is private). Packages are installed only for a repository on the disk; remove this step",
+      "steps.0: installs packages in shared, which is not on the disk (GitHub does not show it to somebody who is not signed in: it is private, or there is no repository of that name). Packages are installed only for a repository on the disk; remove this step",
     ]);
   });
 
@@ -525,7 +532,7 @@ describe("generated files", () => {
     // what its sandboxes may do with a repository is not in the files: an approved change can switch it later
     expect(notes).not.toMatch(/read and write|read only|can push/i);
     expect(at("On the disk, cloned by the builder, with their npm packages installed:\n\n- github.com/acme-org/shared-lib, in `shared`")).toBeLessThan(at("## Add and apply, in this order"));
-    expect(notes).toContain("Each sandbox clones these when it starts, through the git gateway, which holds the organization's own login; no package is installed for them in advance:\n\n- git.example.net/acme/web, in `web`: it is on Bitbucket");
+    expect(notes).toContain("Each sandbox clones these when it starts, through the git gateway, which holds the organization's own login; no package is installed for them in advance:\n\n- git.example.net/acme/web, in `web`: it is on git.example.net, not on GitHub");
     expect(notes).toContain("`clone` runs first and is the only one with git.");
     expect(notes).not.toMatch(/build note|verb `get` on `jobs`|Once per cluster/i);
   });

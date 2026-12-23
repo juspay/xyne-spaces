@@ -27,7 +27,9 @@
  * the same rules (claw-encryption profile_edit.rs), and refuses what is not listed above; the checks here say it
  * earlier and in plain words, and check what it does not: the boot steps, the repository addresses, the template rule.
  *
- * A repository that is added is not on the environment's disk: a sandbox clones it when it starts.
+ * A repository that is added is not on the environment's disk: a sandbox clones it when it starts. So a boot step a
+ * change brings may not install packages for it, nor for a repository the builder left off the disk (editOffDiskProblems),
+ * as a new environment may not (settings.ts offDiskFindings).
  */
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -44,12 +46,27 @@ import {
   type AddedRepo,
   type EnvironmentRepoAccess,
 } from "xyne-claw-shared/sandbox-env/profile-changes";
+import { GITHUB_HOST } from "xyne-claw-shared/sandbox-env/org-tokens";
 import { gatewayOrgsOf } from "xyne-claw-shared/sandbox-env/repo-orgs";
 import { parseRepoSetupConfig, parseRepoSetupConfigForSave, templateDiskRecordFromRows } from "../sandbox-repo-configs.js";
 import type { OrgProfiles, ProfileRow } from "../sandbox-profile-store.js";
 import { splitApprovedConfig } from "./approved-record.js";
 import type { SandboxEnvironmentPlatform } from "./platform.js";
-import { FOLDER_PATTERN, REPO_ACCESS, SECRET_VALUE_PATTERNS, gatewayRepoProblems, isBranchName, resolveRepos, unstorableText } from "./settings.js";
+import {
+  FOLDER_PATTERN,
+  REPO_ACCESS,
+  SECRET_VALUE_PATTERNS,
+  diskPlan,
+  gatewayRepoProblems,
+  installStepProblems,
+  isBranchName,
+  offDiskFolders,
+  resolveRepos,
+  unstorableText,
+  type OffDiskProblem,
+  type RepoVisibility,
+  type ResolvedRepo,
+} from "./settings.js";
 
 type Config = Readonly<Record<string, unknown>>;
 
@@ -285,6 +302,73 @@ export function editProblems(profiles: OrgProfiles, profile: EditableProfile, co
   // the whole profile as it would be saved, and the template rule: it still lists every repository its disk holds
   const checked = parseRepoSetupConfigForSave(splitApprovedConfig(config).config, row.key, templateDiskRecordFromRows(row.orgId, profiles.rows));
   return checked.ok ? [] : [checked.error];
+}
+
+// ── What is on the disk ──
+
+/** A repository's folder under /workspace, from its workDir. */
+const folderOf = (workDir: unknown): string => (typeof workDir === "string" ? workDir.replace(/^\/workspace\//, "").replace(/\/+$/, "") : "");
+
+/** A config's repositories, each with its folder under /workspace. None when an address can't be listed: editProblems says why. */
+function profileRepos(config: Config): ResolvedRepo[] {
+  const entries = [config, ...((listOf(config["auxRepos"]) ?? []) as Array<Record<string, unknown> | null>)].flatMap((entry) => {
+    const url = entry === config ? config["repoUrl"] : entry?.["url"];
+    const branch = entry?.["defaultBranch"];
+    return typeof url === "string" ? [{ url, branch: typeof branch === "string" ? branch : "", folder: folderOf(entry?.["workDir"]) }] : [];
+  });
+  try {
+    return resolveRepos({ repos: entries });
+  } catch (err) {
+    if (err instanceof GitScopeError) return [];
+    throw err;
+  }
+}
+
+/** The new list's install steps with packages that a change brings, by index. */
+function broughtInstalls(stored: Config, config: Config): Set<number> {
+  const brought = isBroughtStep(stored["steps"]);
+  const steps = listOf(config["steps"]) ?? [];
+  return new Set(
+    steps.flatMap((step, index) => {
+      const packages = (step as { type?: unknown; packages?: unknown } | null)?.packages;
+      return (step as { type?: unknown } | null)?.type === "install" && Array.isArray(packages) && packages.length > 0 && brought(step) ? [index] : [];
+    }),
+  );
+}
+
+/** The repositories the environment was approved with (ProfileRow.approvedConfig): the only ones its builder could put on the disk. */
+function approvedRepos(profile: EditableProfile): ResolvedRepo[] {
+  const approved = profile.row.approvedConfig;
+  return approved !== null && typeof approved === "object" && !Array.isArray(approved) ? profileRepos(approved as Config) : [];
+}
+
+/**
+ * What GitHub has to say before editOffDiskProblems can tell: the github.com repositories the environment was approved
+ * with. Null when the change brings no install step with packages: nothing is checked then, and GitHub is not asked.
+ */
+export function editVisibilityAsks(profile: EditableProfile, config: Config): string[] | null {
+  if (broughtInstalls(profile.stored, config).size === 0) return null;
+  return approvedRepos(profile)
+    .filter((repo) => repo.host === GITHUB_HOST)
+    .map((repo) => repo.scopeRepo);
+}
+
+/**
+ * Why a change's new install steps can't be: one installs packages in a repository that is not on the environment's
+ * disk. The disk holds only the repositories the environment was approved with that are public on GitHub (settings.ts
+ * diskPlan), never one added later. `visibility`: what GitHub says now of editVisibilityAsks' repositories. Steps the
+ * profile has already are left as they are.
+ */
+export function editOffDiskProblems(profile: EditableProfile, config: Config, visibility: RepoVisibility): OffDiskProblem[] {
+  const brought = broughtInstalls(profile.stored, config);
+  if (brought.size === 0) return [];
+  const { onDisk, offDisk } = diskPlan(approvedRepos(profile), visibility);
+  const on = new Set(onDisk.map((repo) => repo.folder));
+  const off = offDiskFolders(offDisk);
+  for (const repo of profileRepos(config)) {
+    if (!on.has(repo.folder) && !off.has(repo.folder)) off.set(repo.folder, { why: "it was added to the profile after the environment was approved", unanswered: null });
+  }
+  return installStepProblems(listOf(config["steps"]) ?? [], folderOf(config["workDir"]), off, (index) => brought.has(index));
 }
 
 // ── In the queue ──

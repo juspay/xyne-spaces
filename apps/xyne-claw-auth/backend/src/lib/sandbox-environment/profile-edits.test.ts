@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ApprovedEnvironmentRecord, OrgProfiles, ProfileRow } from "../sandbox-profile-store.js";
 import type { SandboxEnvApprovalRepo } from "xyne-claw-shared/sandbox-env/passkey-actions";
 import { DEFAULT_REPO_CONFIGS } from "xyne-claw-shared";
-import { configHash, editFields, editProblems, editState, editableProfile, profileChangesShape, repoListOf, type ProfileChanges } from "./profile-edits.js";
+import { configHash, editFields, editOffDiskProblems, editProblems, editState, editVisibilityAsks, editableProfile, profileChangesShape, repoListOf, type ProfileChanges } from "./profile-edits.js";
 import { editedConfig } from "xyne-claw-shared/sandbox-env/profile-changes";
 import { parseSandboxEnvironmentPlatform } from "./platform.js";
 import { TEST_CLAW_ORG, TEST_PLATFORM_FILE } from "./test-fixtures.js";
@@ -274,5 +274,48 @@ describe("a change of a repository's access and branches", () => {
       expect(profileChangesShape.safeParse({ repoAccess }).success, JSON.stringify(repoAccess)).toBe(false);
     }
     expect(profileChangesShape.safeParse({ repoAccess: [{ repo: WEB, access: "rw", push: ["dev"] }], addRepos: [{ url: "https://github.com/acme/api.git", branch: "main", access: "rw", push: ["api/*"] }] }).success).toBe(true);
+  });
+});
+
+describe("a change's new install steps and the environment's disk", () => {
+  const profileOf = (config: Record<string, unknown> = base) => {
+    const found = editableProfile(profilesOf([{ key: "team-web", config }]), "team-web");
+    if (!found.ok) throw new Error(found.problem);
+    return found.profile;
+  };
+  const withSteps = (steps: Array<Record<string, unknown>>, more: ProfileChanges = {}) => editedConfig(base, { ...more, steps: [...base.steps, ...steps] });
+  const refusal = (index: number, folder: string, why: string) => `steps.${index}: installs packages in ${folder}, which is not on the disk (${why}). Packages are installed only for a repository on the disk; remove this step`;
+  const PRIVATE = "GitHub does not show it to somebody who is not signed in: it is private, or there is no repository of that name";
+
+  it("asks GitHub only of the repositories the environment was approved with, and only for a change that brings an install step with packages", () => {
+    const profile = profileOf();
+    expect(editVisibilityAsks(profile, editedConfig(base, { name: "Team" }))).toBeNull();
+    expect(editVisibilityAsks(profile, withSteps([{ type: "install", packages: [] }]))).toBeNull();
+    expect(editVisibilityAsks(profile, withSteps([{ type: "install", packages: ["."] }], add("https://github.com/acme/api.git")))).toEqual(["github.com/acme/web", "github.com/acme/lib"]);
+    // an install step the profile has already stays as it is, and is not asked about
+    const installed = { ...base, steps: [...base.steps, { type: "install", packages: ["../lib"] }] };
+    expect(editVisibilityAsks(profileOf(installed), editedConfig(installed, { name: "Team" }))).toBeNull();
+    expect(editOffDiskProblems(profileOf(installed), editedConfig(installed, { name: "Team" }), new Map())).toEqual([]);
+  });
+
+  it("refuses a new install step for a repository off the disk, its own command or not; takes one for a public repository it was approved with", () => {
+    const profile = profileOf();
+    const config = withSteps([{ type: "install", packages: ["."] }, { type: "install", packages: ["../lib"], cmd: "pnpm install" }]);
+    const visibility = new Map([["github.com/acme/web", "public"], ["github.com/acme/lib", "private"]] as const);
+    expect(editOffDiskProblems(profile, config, visibility)).toEqual([{ problem: refusal(3, "lib", PRIVATE), waitsFor: [] }]);
+    expect(editOffDiskProblems(profile, config, new Map([["github.com/acme/web", "public"], ["github.com/acme/lib", "public"]]))).toEqual([]);
+    // GitHub said nothing: refused until it answers
+    expect(editOffDiskProblems(profile, config, new Map([["github.com/acme/web", "public"]]))).toEqual([
+      { problem: refusal(3, "lib", "GitHub did not say whether it is public; try again in a few minutes"), waitsFor: ["github.com/acme/lib"] },
+    ]);
+    // a repository added after the approval is never on the disk, public or not
+    const added = withSteps([{ type: "install", packages: ["../api"] }], add("https://github.com/acme/api.git"));
+    const allPublic = new Map([["github.com/acme/web", "public"], ["github.com/acme/lib", "public"], ["github.com/acme/api", "public"]] as const);
+    expect(editOffDiskProblems(profile, added, allPublic)).toEqual([{ problem: refusal(2, "api", "it was added to the profile after the environment was approved"), waitsFor: [] }]);
+    // nor is one on another git host
+    const bitbucket = { ...base, auxRepos: [{ name: "lib", url: "https://git.example.net/scm/acme/lib.git", defaultBranch: "main", workDir: "/workspace/lib" }] };
+    expect(editOffDiskProblems(profileOf(bitbucket), editedConfig(bitbucket, { steps: [...base.steps, { type: "install", packages: ["../lib"] }] }), allPublic)).toEqual([
+      { problem: refusal(2, "lib", "it is on git.example.net, not on GitHub"), waitsFor: [] },
+    ]);
   });
 });
