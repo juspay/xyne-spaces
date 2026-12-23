@@ -333,6 +333,14 @@ pub struct Stats {
     pub connections_closed_by_client: AtomicU64,
     pub connections_closed_by_error: AtomicU64,
     pub connections_closed_by_server: AtomicU64,
+    /// Connections closed because their credentials stopped holding while
+    /// they were open, or could not be checked for the whole grace.
+    pub connections_closed_by_revalidation: AtomicU64,
+    /// Checks of open connections' credentials, by the query endpoint's
+    /// answer; `unknown` is no answer, or one that is no verdict.
+    pub revalidations_ok: AtomicU64,
+    pub revalidations_refused: AtomicU64,
+    pub revalidations_unknown: AtomicU64,
     /// Connections refused because the client's schema names what the
     /// server cannot serve (`SchemaVersionNotSupported`).
     pub connections_refused_schema: AtomicU64,
@@ -511,6 +519,10 @@ impl Stats {
             connections_closed_by_client: AtomicU64::new(0),
             connections_closed_by_error: AtomicU64::new(0),
             connections_closed_by_server: AtomicU64::new(0),
+            connections_closed_by_revalidation: AtomicU64::new(0),
+            revalidations_ok: AtomicU64::new(0),
+            revalidations_refused: AtomicU64::new(0),
+            revalidations_unknown: AtomicU64::new(0),
             connections_refused_schema: AtomicU64::new(0),
             connections_refused_user: AtomicU64::new(0),
             connects_current: AtomicU64::new(0),
@@ -829,6 +841,13 @@ impl Stats {
                 "connections_closed_by_server",
                 load(&self.connections_closed_by_server),
             ),
+            (
+                "connections_closed_by_revalidation",
+                load(&self.connections_closed_by_revalidation),
+            ),
+            ("revalidations_ok", load(&self.revalidations_ok)),
+            ("revalidations_refused", load(&self.revalidations_refused)),
+            ("revalidations_unknown", load(&self.revalidations_unknown)),
             (
                 "connections_refused_schema",
                 load(&self.connections_refused_schema),
@@ -1720,6 +1739,12 @@ fn counter_name(name: &str, prefix: &str) -> (String, Vec<(&'static str, String)
         "connections_closed_by_server" => {
             ("connections", &[("event", "closed"), ("reason", "server")])
         }
+        "connections_closed_by_revalidation" => {
+            ("connections", &[("event", "closed"), ("reason", "revalidation")])
+        }
+        "revalidations_ok" => ("revalidations", &[("result", "ok")]),
+        "revalidations_refused" => ("revalidations", &[("result", "refused")]),
+        "revalidations_unknown" => ("revalidations", &[("result", "unknown")]),
         "connections_refused_schema" => (
             "connections",
             &[("event", "refused"), ("reason", "client_schema")],
@@ -1788,8 +1813,12 @@ fn measure_help(name: &str) -> &'static str {
         | "connections_closed_by_client"
         | "connections_closed_by_error"
         | "connections_closed_by_server"
+        | "connections_closed_by_revalidation"
         | "connections_refused_schema"
         | "connections_refused_user" => "client connections by event and reason",
+        "revalidations_ok" | "revalidations_refused" | "revalidations_unknown" => {
+            "checks of open connections' credentials, by the query endpoint's answer"
+        }
         "connects_current" | "connects_from_state" | "connects_from_log" | "connects_reset" => {
             "connections by what they were owed since their cookie: nothing, the group's state, its logged pokes, or told to start over"
         }

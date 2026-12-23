@@ -92,9 +92,17 @@ pub struct Config {
     /// `STREAMGRES_MUTATE_URL` (or `ZERO_MUTATE_URL`): the application
     /// server's mutation endpoint.
     pub mutate_url: String,
+    /// `STREAMGRES_REVALIDATE_INTERVAL_MS`: how often the query endpoint is
+    /// asked again whether an open connection's credentials still hold
+    /// (300000, as zero-cache; 0 asks only when it opens).
+    pub revalidate_interval: Duration,
+    /// `STREAMGRES_REVALIDATE_GRACE_MS`: how long a connection may stay
+    /// open while the query endpoint gives no verdict on it (600000; 0 sets
+    /// no limit).
+    pub revalidate_grace: Duration,
     /// `STREAMGRES_BACKEND_TIMEOUT_MS`: how long one call to the
     /// application server (a transform of query names, a push of
-    /// mutations) may take before it is given up; a call that timed out is
+    /// mutations, a revalidation) may take before it is given up; a call that timed out is
     /// not tried again (30000; 0 sets no limit).
     pub backend_timeout: Duration,
     /// `STREAMGRES_FORWARD_COOKIES` (or `ZERO_QUERY_FORWARD_COOKIES`):
@@ -424,6 +432,8 @@ impl Config {
             },
             query_url,
             mutate_url,
+            revalidate_interval: millis("STREAMGRES_REVALIDATE_INTERVAL_MS", 300_000)?,
+            revalidate_grace: millis("STREAMGRES_REVALIDATE_GRACE_MS", 600_000)?,
             backend_timeout: millis("STREAMGRES_BACKEND_TIMEOUT_MS", 30_000)?,
             forward_cookies,
             app_id,
@@ -611,6 +621,23 @@ mod tests {
                 app_id
             );
         }
+    }
+
+    /// Open connections are revalidated as often as zero-cache does it by
+    /// default, and not at all at an interval of zero.
+    #[test]
+    fn revalidation_is_on_by_default_and_can_be_turned_off() {
+        let defaults = config(&[]).unwrap();
+        assert_eq!(defaults.revalidate_interval, Duration::from_secs(300));
+        assert_eq!(defaults.revalidate_grace, Duration::from_secs(600));
+
+        let off = config(&[
+            ("STREAMGRES_REVALIDATE_INTERVAL_MS", "0"),
+            ("STREAMGRES_REVALIDATE_GRACE_MS", "0"),
+        ])
+        .unwrap();
+        assert!(off.revalidate_interval.is_zero());
+        assert!(off.revalidate_grace.is_zero());
     }
 
     #[test]

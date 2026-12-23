@@ -11,7 +11,8 @@
 // what it missed from its cookie, that a tab joining a live client group without a
 // cookie is sent the group's state while the first tab goes on hearing, that a tab
 // behind its group is sent the pokes it missed, that a connection of another user than
-// a client group's is refused the group, that a client whose schema the server
+// a client group's is refused the group, that a connection whose session ends while it is
+// open is told so and closed while another stays, that a client whose schema the server
 // cannot serve is refused, that a read of more than half the row limit is reported by
 // query name, and, when SMOKE_COLLECTOR is given, that the collector has received the
 // server's metrics over OTLP. Exits 0 on PASS.
@@ -24,7 +25,8 @@
 // SMOKE_COLLECTOR (the collector's Prometheus endpoint, http://localhost:9464/metrics;
 // unset skips that check), and SMOKE_APP_PORT (4849), where this script serves the
 // query endpoint: the server must run with STREAMGRES_QUERY_URL pointing at
-// http://127.0.0.1:<SMOKE_APP_PORT>/query. The server is expected to run with
+// http://127.0.0.1:<SMOKE_APP_PORT>/query, and with
+// STREAMGRES_REVALIDATE_INTERVAL_MS=1000. The server is expected to run with
 // STREAMGRES_ROW_LIMIT=600, so the 400 seeded rows make a heavy read. The table must
 // exist before the server starts (it reads the catalog once): run with `--prepare` first.
 
@@ -64,6 +66,9 @@ const queries = {
 };
 const put = (hash, name, ...args) => ({ op: 'put', hash, name, args, ttl: 300000 });
 
+/// The tokens whose session has ended: the query endpoint answers 401 to them.
+const ended = new Set();
+
 /// The application server, as far as the sync server needs one: the query endpoint,
 /// answering `["transform", [{id, name, args}...]]` with each query's AST, or an error
 /// for a name it does not know, and with the `userID` its caller is (the connection's
@@ -74,14 +79,16 @@ const app = createServer((request, response) => {
   request.on('data', (chunk) => { body += chunk; });
   request.on('end', () => {
     const path = new URL(request.url, 'http://localhost').pathname;
+    const token = (request.headers.authorization ?? '').replace(/^Bearer /, '') || null;
     if (request.method !== 'POST' || path !== '/query') { response.writeHead(404).end(); return; }
+    if (ended.has(token)) { response.writeHead(401).end(); return; }
     const [tag, requests] = JSON.parse(body);
     if (tag !== 'transform') { response.writeHead(400).end(); return; }
     const answered = requests.map(({ id, name, args }) => {
       const make = queries[name];
       return make ? { id, name, ast: make(...(args ?? [])) } : { error: 'app', id, name, message: `no query named ${name}` };
     });
-    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ kind: 'QueryResponse', queries: answered, userID: (request.headers.authorization ?? '').replace(/^Bearer /, '') || null }));
+    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ kind: 'QueryResponse', queries: answered, userID: token }));
   });
 });
 await new Promise((resolve, reject) => { app.once('error', reject); app.listen(APP_PORT, '127.0.0.1', resolve); });
@@ -205,6 +212,16 @@ if (t3.bases[0] !== behindAt || t3.cookie !== r2.cookie || t3.puts > 2) fail(`th
 log(`a tab behind its group was sent the ${t3.pokes} pokes it missed, from ${behindAt} to ${t3.cookie}`);
 r2.ws.close(); t3.ws.close();
 
+const leaver = connect('L', { user: 'leaver', patch: [put('open', 'open')] });
+await leaver.until('hydration', (s) => s.got.has('open'));
+await new Promise((resolve) => setTimeout(resolve, 2500));
+if (leaver.closed) fail('a connection whose session stands was closed: ' + JSON.stringify(leaver.errors));
+ended.add('leaver');
+await leaver.until('the close', (s) => s.closed, 5000);
+if (leaver.errors[0]?.kind !== 'TransformFailed' || leaver.errors[0]?.status !== 401) fail('a connection whose session ended was not told so: ' + JSON.stringify(leaver.errors));
+if (a.closed) fail('a connection whose session stands was closed with another user\'s');
+log('a connection whose session ended while it was open was told 401 and closed; another user\'s stayed');
+
 const fits = { tables: { smoke_items: { columns: { id: { type: 'string' }, points: { type: 'number' }, meta: { type: 'json' } }, primaryKey: ['id'] } } };
 const b = connect('B', { clientSchema: fits, patch: [put('open', 'open')] });
 await b.until('hydration', (s) => s.got.has('open') || s.errors.length > 0);
@@ -225,7 +242,7 @@ const metrics = await (await fetch(`${HTTP}/metrics`)).text();
 const silent = Number(new RegExp(`^${metric('feed_heartbeat_age_seconds')} (\\S+)`, 'm').exec(metrics)?.[1] ?? NaN);
 if (!(silent < 2.5)) fail(`the feed was last heard ${silent} s ago with nobody writing; PostgreSQL's keepalives should keep it under the snapshot rotation`);
 log(`with nobody writing for three seconds the feed was last heard ${silent} s ago, and nothing was written to be heard`);
-for (const needle of [metric('connects_total{owed="state"} 1'), metric('connects_total{owed="log"} 1'), metric('connects_total{owed="start_over"} 0'), metric('read_row_limit 600'), metric('reads_near_limit_total{over="50"}'), metric('query_read_rows_max{'), metric('connections_total{event="refused",reason="client_schema"} 1'), metric('connections_total{event="refused",reason="user"} 2'), metric('end_to_end_seconds_bucket')]) {
+for (const needle of [metric('connects_total{owed="state"} 1'), metric('connects_total{owed="log"} 1'), metric('connects_total{owed="start_over"} 0'), metric('read_row_limit 600'), metric('reads_near_limit_total{over="50"}'), metric('query_read_rows_max{'), metric('connections_total{event="refused",reason="client_schema"} 1'), metric('connections_total{event="refused",reason="user"} 2'), metric('connections_total{event="closed",reason="revalidation"} 1'), metric('revalidations_total{result="refused"} 1'), metric('end_to_end_seconds_bucket')]) {
   if (!metrics.includes(needle)) fail(`/metrics lacks ${needle}`);
 }
 log(`the read of ${heavy.rows} rows (${heavy.percent_of_limit}% of the limit of ${limit}) is reported under its query, and /metrics carries it`);

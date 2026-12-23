@@ -208,6 +208,7 @@ jobs:
             -e STREAMGRES_APP_ID=xyne \
             -e STREAMGRES_QUERY_URL=http://127.0.0.1:4849/query \
             -e STREAMGRES_MUTATE_URL=http://127.0.0.1:4849/push \
+            -e STREAMGRES_REVALIDATE_INTERVAL_MS=1000 \
             -e STREAMGRES_ROW_LIMIT=600 \
             -e STREAMGRES_ENABLE_ADMIN_ENDPOINTS=true \
             -e OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 \
