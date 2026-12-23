@@ -18,7 +18,12 @@ import { queries } from '../../../zero/queries';
 import { mutators } from '../../../zero/mutators';
 import { useActiveUsers } from '../../../hooks/useUsers';
 import type { Board, UserAssignmentState } from '@xyne/shared';
-import { AuditEntityType, RotationInterval, TicketPriority } from '@xyne/shared';
+import {
+  AuditEntityType,
+  isAssignmentOfflineUntil,
+  RotationInterval,
+  TicketPriority,
+} from '@xyne/shared';
 import type { User } from '../../../machines/stateMachine';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { v4 as uuidv4 } from 'uuid';
@@ -1031,12 +1036,17 @@ export const AssignmentConfigScreen = ({
     const localState = getUserLocalState(user.id);
     const assignmentUnavailableUntil = user.assignmentUnavailableUntil as number | undefined;
     const isUnavailable = isPausedFromAssignment(user);
-    const unavailableTooltip = assignmentUnavailableUntil
-      ? `Unavailable until ${formatExpiryTime(assignmentUnavailableUntil, false)}`
-      : 'Unavailable for ticket assignment';
-    const pausedSwitchTooltip = assignmentUnavailableUntil
-      ? `Paused from ticket assignment until ${formatExpiryTime(assignmentUnavailableUntil, false)}. They can resume from Preferences > Availability.`
-      : 'Paused from ticket assignment. They can resume from Preferences > Availability.';
+    const isOffline = isAssignmentOfflineUntil(assignmentUnavailableUntil);
+    const unavailableTooltip = isOffline
+      ? 'Offline for ticket assignment'
+      : assignmentUnavailableUntil
+        ? `On a break until ${formatExpiryTime(assignmentUnavailableUntil, false)}`
+        : 'Unavailable for ticket assignment';
+    const pausedSwitchTooltip = isOffline
+      ? 'Offline for ticket assignment. They can go online from Preferences > Availability.'
+      : assignmentUnavailableUntil
+        ? `On a break from ticket assignment until ${formatExpiryTime(assignmentUnavailableUntil, false)}. They can go online from Preferences > Availability.`
+        : 'Paused from ticket assignment. They can go online from Preferences > Availability.';
 
     const renderAvailabilitySwitch = (checked: boolean, onToggle: () => void): ReactElement =>
       isUnavailable ? (
