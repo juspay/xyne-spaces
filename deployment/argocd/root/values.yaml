@@ -376,9 +376,6 @@ apps:
   xyne-claw-mcp-service:
     enabled: false
     values: {}
-  xyne-transcription-agent:
-    enabled: false
-    values: {}
   xyne-lighton-ocr:
     enabled: false
     values: {}

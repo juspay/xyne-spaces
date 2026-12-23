@@ -20,7 +20,6 @@ else in the stack is required for two people to work in the same place at the sa
 | `livekit-egress` | — | Call recording and stream egress |
 | `minio` | 9000, 9001 | S3-compatible object storage, served by RustFS (9001 is the console) |
 | `fake-gcs` | 4443 | Google Cloud Storage emulator |
-| `transcription-agent` | 8001 | Python speech-to-text worker |
 | `superposition` | 9999 | Feature flags and config |
 | `otel-collector` | 4317, 4318, 8888 | OpenTelemetry traces and metrics |
 | `victoriametrics` | 8428 | Metrics storage |

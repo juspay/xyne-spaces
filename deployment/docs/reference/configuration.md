@@ -626,7 +626,6 @@ addon, each carrying its chart values as a `helm.values` string. What you can in
 | `xyne-claw` | off | agent runtime; sets `XYNE_CLAW_URL` on the backend |
 | `xyne-claw-auth` | off | sets `XYNE_CLAW_AUTH_URL` on the backend |
 | `xyne-claw-auth-frontend` | off | adds the `/claw/` route; needs `xyne-claw-auth`, which adds `/claw/api/` and `/claw/health` |
-| `xyne-transcription-agent` | off | needs LiveKit ([calls](../features/calls.md)) |
 | `xyne-lighton-ocr` | off | sets `DOCLING_SERVICE_URL` on the backend ([OCR](../features/ocr.md)) |
 | `xyne-lighton-model` | off | the GPU model server for OCR; needs the `gpu` pool |
 
@@ -754,7 +753,7 @@ image_tag      = "1.356.0"
 
 `image_registry` replaces the registry of every chart image (through `image.registry` and
 `global.imageRegistry`); `image_tag` applies to images built from this repository (backend,
-worker, dashboards, claw, claw-auth, transcription-agent, ocr) and must match a tag that
+worker, dashboards, claw, claw-auth, ocr) and must match a tag that
 `chart_revision`'s charts can run; the batch proxy follows it too. Vespa takes its tag from
 `addon_values["vespa"]` (`image.tag`, default `8.754.14`). If the mirror needs a pull secret,
 create it in `namespace` yourself (`kubectl create secret docker-registry …` or an overlay;
@@ -768,7 +767,7 @@ create it in `namespace` yourself (`kubectl create secret docker-registry …` o
 | Agents | | `apps.xyne-claw`, `xyne-claw-auth`, `xyne-claw-auth-frontend`; `litellm_api_key` | [claw-and-sandbox](../features/claw-and-sandbox.md) |
 | Sandboxes | `sandbox_enabled` | `enable_sandbox`; `addon_values["sandbox"]` | [claw-and-sandbox](../features/claw-and-sandbox.md) |
 | Search | `vespa_enabled`, `gpu_enabled`, a `vespa-ingestion` worker name | `enable_vespa`; the worker; `addon_values["vespa"]` | [search](../features/search.md) |
-| Calls | `livekit_enabled` and `livekit_*` | `apps.xyne-transcription-agent` | [calls](../features/calls.md) |
+| Calls | `livekit_enabled` and `livekit_*` | | [calls](../features/calls.md) |
 | OCR | `gpu_enabled` | `apps.xyne-lighton-ocr`, `apps.xyne-lighton-model` | [ocr](../features/ocr.md) |
 | Memory | | `enable_hindsight` or `hindsight.url`; `hindsight_llm_api_key` | [memory](../features/memory.md) |
 | Monitoring | | `enable_monitoring`; `addon_values["monitoring"]` | [monitoring](../features/monitoring.md) |

@@ -67,13 +67,6 @@ else
   echo "   No .nix-cache/ directory found"
 fi
 
-if [ -d "apps/backend/python-agent/.venv" ]; then
-  echo "   Removing Python virtual environment..."
-  rm -rf apps/backend/python-agent/.venv
-  echo -e "${GREEN}   ✓ Python .venv/ removed${NC}"
-else
-  echo "   No Python .venv/ found"
-fi
 echo ""
 echo -e "${YELLOW}⚠️  This is equivalent to 'docker-compose down -v' (volumes removed)${NC}"
 echo ""

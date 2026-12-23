@@ -7,7 +7,6 @@ apps/backend/Docker.runner
 apps/backend/Dockerfile.test
 apps/backend/docs/METRICS.md
 apps/backend/package.json
-apps/backend/python-agent/.env.example
 apps/backend/src/migration/vespaWorkspaceBackfill.ts
 apps/backend/src/vespa/src/client/vespaClient.ts
 apps/backend/src/vespa/src/config.ts
@@ -42,7 +41,6 @@ scripts/sandbox.sh
 scripts/select-services.mjs
 scripts/start-services-win.sh
 scripts/start-services.sh
-scripts/watch-transcription-agent.sh
 tools/xyne-automation-old/scripts/download-visual-regression-assets.sh
 tools/xyne-automation-old/scripts/local-test-runner/test-runner.helpers.ts
 tools/xyne-automation-old/scripts/local-test-runner/test-runner.ts
