@@ -53,11 +53,19 @@ describe("Select (shadcn base-nova)", () => {
     expect(classNames()).not.toContain("ring-1")
     expect(source).toContain('<SelectPrimitive.List className="p-1">')
     expect(source).toContain("max-h-[min(300px,var(--available-height))]")
+    expect(source).toContain("w-auto max-w-[min(24rem,var(--available-width))] min-w-(--anchor-width)")
     expect(source).not.toMatch(/cn\("scroll-my-1 p-1"/)
   })
 
+  it("ends over-long values and rows in an ellipsis, never a clip, and never runs under the tick", () => {
+    expect(source).toContain("block min-w-0 flex-1 truncate text-left [&_span]:min-w-0 [&_span]:truncate")
+    expect(source).toContain("flex min-w-0 flex-1 gap-2 whitespace-nowrap [&_span]:min-w-0 [&_span]:truncate")
+    expect(source).not.toContain("line-clamp-1")
+    expect(source).not.toMatch(/ItemText className="[^"]*shrink-0/)
+  })
+
   it("reads tokens through --theme(), never var(), so any host's token format works", () => {
-    expect(classNames().filter((c) => c.includes("var(--") && !c.includes("var(--available-height)"))).toEqual([])
+    expect(classNames().filter((c) => c.includes("var(--") && !c.includes("var(--available-height)") && !c.includes("var(--available-width)"))).toEqual([])
     expect(source).toContain("data-[size=sm]:rounded-[min(--theme(--radius-md),10px)]")
   })
 
