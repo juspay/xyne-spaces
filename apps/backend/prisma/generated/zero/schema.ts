@@ -1949,6 +1949,17 @@ export const callRecordingTable = table("call_recordings")
   })
   .primaryKey("id");
 
+export const callAgentDispatchTable = table("call_agent_dispatches")
+  .columns({
+    workspaceId: string(),
+    dispatchId: string(),
+    callExternalId: string(),
+    claimedBy: string().optional(),
+    createdAt: number(),
+    claimableUntil: number(),
+  })
+  .primaryKey("dispatchId");
+
 export const recurringCallSeriesTable = table("recurring_call_series")
   .columns({
     workspaceId: string(),
@@ -5704,6 +5715,7 @@ export const schema = createSchema(
       summaryTemplateTable,
       callParticipantTable,
       callRecordingTable,
+      callAgentDispatchTable,
       recurringCallSeriesTable,
       recurringCallParticipantTable,
       canvasFolderTable,
@@ -6037,6 +6049,7 @@ export type EntityAccess = Row<typeof schema.tables.entity_access>;
 export type SummaryTemplate = Row<typeof schema.tables.summary_templates>;
 export type CallParticipant = Row<typeof schema.tables.call_participants>;
 export type CallRecording = Row<typeof schema.tables.call_recordings>;
+export type CallAgentDispatch = Row<typeof schema.tables.call_agent_dispatches>;
 export type RecurringCallSeries = Row<typeof schema.tables.recurring_call_series>;
 export type RecurringCallParticipant = Row<typeof schema.tables.recurring_call_participants>;
 export type CanvasFolder = Row<typeof schema.tables.canvas_folders>;

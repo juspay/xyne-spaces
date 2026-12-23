@@ -13,14 +13,13 @@ LiveKit ── encrypted audio ──► call-agent-backend ── encrypted cap
 ```
 
 - **Dispatch.** It registers with LiveKit under `AGENT_NAME`, `xyne-transcriber`. The backend's
-  `TRANSCRIPTION_AGENT_NAME` picks the agent for every call: this one or the transcription agent
-  (`xyne-automatic`). The backend health-checks `PYTHON_AGENT_URL` before either.
+  `TRANSCRIPTION_AGENT_NAME` must name it. The backend health-checks `PYTHON_AGENT_URL` before it dispatches.
 - **Session.** `POST /internal/transcription-agent/:callId/session` answers this agent's dispatches
   with the call key for the media service, the recogniser for the gateway and a grant for the
-  encryption service. This needs `CALL_E2EE_KEY_SOURCE=encryption-service` and
+  encryption service. It also gives a token for this call, which `transcript-ready` must carry
+  (`x-agent-session`), so deploy this and the backend together. This needs `CALL_E2EE_KEY_SOURCE=encryption-service` and
   `TRANSCRIPT_SEALING_ENABLED=true` in the backend; other calls are refused (409) and go untranscribed.
-- **Transcript.** The same sealed object as the transcription agent writes
-  (`transcriptions/<call>.sealed`), stored every 5 s while there are new lines. Two agents on one call
+- **Transcript.** One sealed object (`transcriptions/<call>.sealed`), stored every 5 s while there are new lines. Two agents on one call
   keep each other's lines: a write that loses the race reloads and merges.
 - **Audio.** A WebSocket to the media service for each participant, from when they are heard until
   they fall silent (mute). New frames go out every 200 ms.

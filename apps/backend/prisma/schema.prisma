@@ -3356,6 +3356,22 @@ model CallRecording {
   @@schema("non_zero")
 }
 
+// A LiveKit agent dispatch the backend made for a call, and the job key that claimed it
+// (bypassAcl/agentDispatchServices.ts). An agent gets a session for a call only against its row
+// here, so it is never kept where agents can write. Server-only (non_zero).
+model CallAgentDispatch {
+  workspaceId    String // denormalized tenant key (stamped on insert)
+  dispatchId     String   @id // LiveKit's id
+  callExternalId String // calls.externalId, the LiveKit room (no FK constraint)
+  claimedBy      String? // the claiming job's one-time public key
+  createdAt      DateTime // Set explicitly in code (no DB default — team convention)
+  claimableUntil DateTime
+
+  @@index([workspaceId, createdAt])
+  @@map("call_agent_dispatches")
+  @@schema("non_zero")
+}
+
 model RecurringCallSeries {
   workspaceId String // denormalized tenant key (stamped on insert)
   channelConnectId   String?     // Slack Connect: channel channelConnectId, stamped on insert
