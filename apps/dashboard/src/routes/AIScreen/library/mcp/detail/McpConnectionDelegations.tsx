@@ -2,10 +2,12 @@ import { type ReactElement, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Switch } from '@/components/ui/Switch';
+import { formatDay } from '@/components/ClawDevices/ClawDevices.utils';
 import { useAuth } from '@/hooks/useAuth';
 import {
   listClawConnectionDelegations,
   setClawConnectionDelegation,
+  type ClawConnectionDelegation,
   type ClawConnectionFeature,
 } from '@/services/claw/clawDevice';
 
@@ -41,8 +43,8 @@ const TOGGLES: readonly Toggle[] = [
 
 /**
  * Where this connection may be used without this browser (apps, automation approvals by
- * others). Turning one on is signed by this browser's device (asking for the passkey when it
- * isn't approved); turning it off just removes the grant.
+ * others). Turning one on asks for the passkey and lasts 90 days; turning it off just removes
+ * the grant.
  */
 export function McpConnectionDelegations({ serverType }: { serverType: string }): ReactElement {
   const { user } = useAuth();
@@ -56,8 +58,8 @@ export function McpConnectionDelegations({ serverType }: { serverType: string })
   });
   const [busy, setBusy] = useState<ClawConnectionFeature | null>(null);
 
-  const allowed = (feature: ClawConnectionFeature): boolean =>
-    (delegations.data ?? []).some(d => d.server === serverType && d.feature === feature);
+  const granted = (feature: ClawConnectionFeature): ClawConnectionDelegation | undefined =>
+    delegations.data?.find(d => d.server === serverType && d.feature === feature);
 
   const toggle = async (feature: ClawConnectionFeature, next: boolean): Promise<void> => {
     setBusy(feature);
@@ -83,22 +85,28 @@ export function McpConnectionDelegations({ serverType }: { serverType: string })
       {delegations.isError ? (
         <span className='text-xs text-destructive'>Couldn&apos;t load these settings.</span>
       ) : (
-        TOGGLES.map(t => (
-          <div key={t.feature} className='flex items-center justify-between gap-4'>
-            <div className='flex min-w-0 flex-col gap-0.5'>
-              <span className='text-sm text-foreground'>{t.label}</span>
-              <span className='text-xs leading-4 text-muted-foreground'>{t.hint}</span>
+        TOGGLES.map(t => {
+          const until = granted(t.feature)?.until;
+          return (
+            <div key={t.feature} className='flex items-center justify-between gap-4'>
+              <div className='flex min-w-0 flex-col gap-0.5'>
+                <span className='text-sm text-foreground'>{t.label}</span>
+                <span className='text-xs leading-4 text-muted-foreground'>
+                  {t.hint}
+                  {until ? ` On until ${formatDay(until)}.` : ''}
+                </span>
+              </div>
+              <Switch
+                checked={!!granted(t.feature)}
+                onCheckedChange={(next): void => void toggle(t.feature, next)}
+                disabled={delegations.isLoading || busy !== null}
+                aria-label={t.label}
+                data-track-category='Claw MCP'
+                data-track-name={`McpDelegation:${t.feature}`}
+              />
             </div>
-            <Switch
-              checked={allowed(t.feature)}
-              onCheckedChange={(next): void => void toggle(t.feature, next)}
-              disabled={delegations.isLoading || busy !== null}
-              aria-label={t.label}
-              data-track-category='Claw MCP'
-              data-track-name={`McpDelegation:${t.feature}`}
-            />
-          </div>
-        ))
+          );
+        })
       )}
     </div>
   );

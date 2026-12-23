@@ -82,13 +82,14 @@ export const clawAgents = route('/claw-agents', {
     response: z.object({ success: z.literal(true), groups: z.array(clawGroupHit) }),
   },
   /**
-   * Spaces' vouch for the signed-in user's first Claw passkey `{ challenge }` (base64url), for the
-   * data plane's register challenge. 403 `sign-in-again` unless signed in within minutes.
+   * Spaces' vouch for the signed-in user's first Claw passkey `{ challenge, passkey }`: the data
+   * plane's register challenge (base64url) and the SHA-256 hex of the passkey's attestation object.
+   * 403 `sign-in-again` when the session has ended.
    */
   passkeyVouch: {
     method: 'POST',
     path: '/passkey-vouch',
-    body: z.object({ challenge: z.unknown().optional() }),
+    body: z.object({ challenge: z.unknown().optional(), passkey: z.unknown().optional() }),
     response: z.object({ success: z.literal(true), spacesVouch: z.string() }),
   },
   /**

@@ -119,10 +119,37 @@ describe("devices router callers", () => {
     expect(mocks.deviceCall).not.toHaveBeenCalled();
   });
 
-  it("relays connection delegations: create (signed), list, and revoke (unsigned) for the session's user", async () => {
+  it("relays what a passkey approved whole: an added or removed passkey, a reset, a delegation", async () => {
     const user: VerifiedUser = { userId: "user-1", orgId: "org-1", via: "session" };
-    expect((await call("delegate-connection", { deviceSignature: "sig", server: "evil" }, user)).status).toBe(200);
-    expect(mocks.deviceCall).toHaveBeenLastCalledWith("delegate-connection", { orgId: "org-1", userId: "user-1" }, { deviceSignature: "sig" });
+    const proof = { challenge: "Y2g", assertion: { id: "aWQ", clientDataJSON: "Y2Q", authenticatorData: "YWQ", signature: "c2ln" } };
+    const credential = { id: "aWQ", clientDataJSON: "Y2Q", attestationObject: "YXQ" };
+    const delegation = { agent: "agent-9", job: "job-1", task: "ab".repeat(32), label: "Daily", until: 1800000000, later: "field" };
+    const relayed: [string, Record<string, unknown>][] = [
+      ["register", { challenge: "Y2g", credential, approval: proof }],
+      ["register-confirm", { id: "enr_1", code: "012345" }],
+      ["register-resend", { id: "enr_1" }],
+      ["revoke", { passkeyId: "aWQ", ...proof }],
+      ["passkeys-reset", { target: "claw-user-2", ...proof }],
+      ["delegate", { delegation, ...proof }],
+      ["challenge", { purpose: "delegate", delegation }],
+      ["challenge", { purpose: "add-passkey", passkey: "ab".repeat(32) }],
+      ["challenge", { purpose: "passkeys-reset", target: "claw-user-2" }],
+    ];
+    for (const [op, body] of relayed) {
+      expect((await call(op, { ...body, org: "other", user: "victim" }, user)).status, op).toBe(200);
+      expect(mocks.deviceCall).toHaveBeenLastCalledWith(op, { orgId: "org-1", userId: "user-1" }, body);
+      if (op !== "revoke") expect((await call(op, body, { ...user, via: "delegation" })).status, op).toBe(404);
+    }
+    for (const code of ["12345", "1234567", "abcdef"]) expect((await call("register-confirm", { id: "enr_1", code }, user)).status).toBe(400);
+    expect((await call("delegate", { deviceSignature: "sig" }, user)).status).toBe(400);
+    expect((await call("passkeys-reset", { target: "claw-user-2" }, user)).status).toBe(400);
+  });
+
+  it("relays connection delegations: create (with a passkey), list, and revoke (without) for the session's user", async () => {
+    const user: VerifiedUser = { userId: "user-1", orgId: "org-1", via: "session" };
+    const grant = { delegation: { server: "google", feature: "app-connectors", until: 1800000000 }, challenge: "Y2g", assertion: { id: "aWQ", clientDataJSON: "Y2Q", authenticatorData: "YWQ", signature: "c2ln" } };
+    expect((await call("delegate-connection", { ...grant, server: "evil" }, user)).status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenLastCalledWith("delegate-connection", { orgId: "org-1", userId: "user-1" }, grant);
     expect((await call("connection-delegations", {}, user)).status).toBe(200);
     expect((await call("revoke-connection-delegation", { server: "google", feature: "gmail-inbox" }, user)).status).toBe(200);
     expect(mocks.deviceCall).toHaveBeenLastCalledWith("revoke-connection-delegation", { orgId: "org-1", userId: "user-1" }, { server: "google", feature: "gmail-inbox" });

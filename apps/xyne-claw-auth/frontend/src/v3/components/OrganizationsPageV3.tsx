@@ -9,7 +9,7 @@
  * ownership transfer. Those arrive in later phases.
  */
 import { useCallback, useEffect, useState } from "react";
-import { BuildingsIcon, UserPlusIcon, TrashIcon } from "@phosphor-icons/react";
+import { BuildingsIcon, KeyIcon, UserPlusIcon, TrashIcon } from "@phosphor-icons/react";
 
 import { PageLayout } from "./ui/PageLayout";
 import { Button } from "./ui/Button";
@@ -28,12 +28,14 @@ import {
   addOrgMember,
   updateOrgMemberRole,
   removeOrgMember,
+  resetMemberPasskeys,
   setOrgAdmin,
   setOrgAgentAdmin,
   type OrgDetail,
   type OrgMemberRow,
   type OrgRole,
 } from "../../lib/api";
+import { passkeyFailureText } from "../../lib/chatFailure";
 
 /** OWNER and ADMIN are both admins on the data plane's list. */
 const isAdminRole = (role: OrgRole): boolean => role === "OWNER" || role === "ADMIN";
@@ -58,6 +60,9 @@ export function OrganizationsPageV3({ userId }: { userId: string }) {
 
   // Remove confirmation.
   const [removeTarget, setRemoveTarget] = useState<OrgMemberRow | null>(null);
+
+  // Passkey reset confirmation.
+  const [resetTarget, setResetTarget] = useState<OrgMemberRow | null>(null);
 
   const canManage = myRole === "OWNER" || myRole === "ADMIN";
 
@@ -149,6 +154,19 @@ export function OrganizationsPageV3({ userId }: { userId: string }) {
       await load();
     } catch (e) {
       await failed(e, "Failed to change agent admin");
+    }
+  }
+
+  async function handleResetPasskeys() {
+    if (!org || !resetTarget) return;
+    const target = resetTarget;
+    setResetTarget(null);
+    try {
+      await resetMemberPasskeys(userId, org.id, target.userId);
+      show({ variant: "success", title: `Reset ${target.email}'s passkeys` });
+    } catch (e) {
+      const title = passkeyFailureText(e, "Failed to reset passkeys");
+      if (title) show({ variant: "error", title });
     }
   }
 
@@ -290,6 +308,17 @@ export function OrganizationsPageV3({ userId }: { userId: string }) {
                       <Button
                         variant="ghost"
                         size="sm"
+                        aria-label={`Reset passkeys of ${m.email}`}
+                        title="Reset passkeys"
+                        onClick={() => setResetTarget(m)}
+                      >
+                        <KeyIcon size={16} />
+                      </Button>
+                    )}
+                    {canManage && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
                         aria-label={`Remove ${m.email}`}
                         onClick={() => setRemoveTarget(m)}
                       >
@@ -324,6 +353,19 @@ export function OrganizationsPageV3({ userId }: { userId: string }) {
         confirmLabel="Remove"
         danger
         onConfirm={handleRemove}
+      />
+      <ConfirmDialog
+        open={resetTarget !== null}
+        onOpenChange={(o) => { if (!o) setResetTarget(null); }}
+        title="Reset passkeys"
+        description={
+          resetTarget
+            ? `Only for someone who lost their passkeys. ${resetTarget.email}'s browsers and scheduled jobs stop working until they set up a new passkey with a code we email them. Check with them first that they asked for this.`
+            : ""
+        }
+        confirmLabel="Reset"
+        danger
+        onConfirm={handleResetPasskeys}
       />
     </>
   );

@@ -1,9 +1,10 @@
 // What the chat shows when a message fails: a sentence the user can act on, never an empty bubble.
-import { HttpError } from "./device";
+import { HttpError, PASSKEY_SETUP_FAILURES } from "./device";
 import type { ChatReply } from "./api";
 
 /** Device and passkey refusals (lib/device.ts, claw-auth /devices, the data plane), in words. */
 const REASONS: Record<string, string> = {
+  ...PASSKEY_SETUP_FAILURES,
   "passkey-cancelled": "The passkey prompt was cancelled or timed out. Send again to retry.",
   "passkeys-unsupported": "This browser can't use passkeys, which Claw needs to send messages. Use Chrome, Safari or Edge with Touch ID, Windows Hello or a security key.",
   "sign-in-again": "Sign in to Spaces again to set up your passkey, then send again.",
@@ -13,6 +14,12 @@ const REASONS: Record<string, string> = {
   "device-unknown": "This browser's approval has expired or was revoked. Send again to approve it with your passkey.",
   "signature-expired": "The approval for this message expired. Send again.",
 };
+
+/** What to show when a passkey step failed: nothing when the user closed the prompt. */
+export function passkeyFailureText(err: unknown, fallback: string): string | null {
+  if (!(err instanceof HttpError)) return fallback;
+  return err.reason === "passkey-cancelled" ? null : (REASONS[err.reason] ?? fallback);
+}
 
 /** The message for a send that threw. */
 export function sendFailureText(err: unknown): string {

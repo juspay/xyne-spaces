@@ -1,6 +1,8 @@
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The device's key lives in IndexedDB in a browser; here it is one in-memory slot.
+const code = vi.hoisted(() => ({ prompt: vi.fn() }));
+vi.mock("./code-dialog", () => ({ promptForCode: code.prompt }));
 const held = vi.hoisted(() => ({ value: undefined as unknown }));
 vi.mock("./util", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./util")>()),
@@ -15,7 +17,7 @@ vi.mock("./util", async (importOriginal) => ({
   }),
 }));
 
-const { cardRunSignature, cardValuesHash, delegationSignature, DELEGATION_SECONDS, forgetTaskIntake, messageRunSignature, prepareChatTurn, runSignature, runSignatureHeaders, sealedRunSignatureHeaders, sha256Hex } =
+const { cardRunSignature, cardValuesHash, DELEGATION_SECONDS, deviceClient, boundChallenge, canonicalJson, forgetTaskIntake, messageRunSignature, prepareChatTurn, runSignature, runSignatureHeaders, sealedRunSignatureHeaders, sha256Hex } =
   await import("./device");
 
 let publicKey: CryptoKey;
@@ -234,14 +236,103 @@ describe("cardRunSignature", () => {
   });
 });
 
-// The data plane stores a scheduled job's approval only with an end at most 90 days ahead.
-describe("delegationSignature", () => {
-  it("names the job's agent, task and when the approval ends: 90 days from now", async () => {
+// A passkey approves each of these every time; the device key, which signs silently, never does.
+describe("deviceClient: what needs a passkey", () => {
+  const user = { name: "ana@example.com" };
+  const attestation = new TextEncoder().encode("new-passkey");
+  const calls: { op: string; body: Record<string, unknown> }[] = [];
+  const signed: string[] = [];
+  let passkeys: string[];
+  let register: Record<string, unknown>;
+
+  /** claw-auth and the data plane: a challenge bound to what the request asks for. */
+  const reply = async (op: string, body: Record<string, unknown>): Promise<[number, unknown]> => {
+    if (op === "list") return [200, { passkeys: passkeys.map((id) => ({ id, name: "", createdAt: 1 })), devices: [], delegations: [] }];
+    if (op === "register") return [200, register];
+    if (op !== "challenge") return [200, {}];
+    const purpose = body["purpose"] as string;
+    if (purpose === "register") return [200, { challenge: "cmVnaXN0ZXI" }];
+    if (!passkeys.length) return [409, "no-passkey"];
+    const bound = body["passkey"] ?? (body["target"] ? undefined : await sha256Hex(canonicalJson(body["delegation"])));
+    const approved = bound ? [bound as string] : ["org-1", body["target"] as string];
+    return [200, { challenge: await boundChallenge(purpose as "add-passkey", approved, "n"), nonce: "n", credentialIds: passkeys }];
+  };
+  beforeEach(() => {
+    calls.length = signed.length = 0;
+    passkeys = ["b2xk"];
+    register = { passkeyId: "bmV3" };
+    code.prompt.mockReset();
+    const bytes = (s: string) => new TextEncoder().encode(s).buffer;
+    vi.stubGlobal("location", { hostname: "claw.test" });
+    vi.stubGlobal("PublicKeyCredential", class {});
+    vi.stubGlobal("navigator", {
+      userAgent: "Chrome/1 Mac OS X",
+      credentials: {
+        create: vi.fn(async () => ({ id: "bmV3", response: { clientDataJSON: bytes("c"), attestationObject: attestation.buffer } })),
+        get: vi.fn(async ({ publicKey: p }: { publicKey: { challenge: Uint8Array } }) => {
+          signed.push(Buffer.from(p.challenge).toString("base64url"));
+          return { id: "b2xk", response: { clientDataJSON: bytes("c"), authenticatorData: bytes("a"), signature: bytes("s") } };
+        }),
+      },
+    });
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      const [op, body] = [url.split("/").pop()!, JSON.parse(String(init.body)) as Record<string, unknown>];
+      calls.push({ op, body });
+      const [status, data] = await reply(op, body);
+      return new Response(JSON.stringify(status === 200 ? { success: true, data } : { success: false, error: data }), { status });
+    }));
+  });
+  afterEach(() => void vi.unstubAllGlobals());
+  const sent = (op: string) => calls.filter((c) => c.op === op).map((c) => c.body);
+  const vouch = vi.fn(async (_challenge: string, _passkey: string) => "vouch");
+  const client = () => deviceClient("https://claw.test/devices", vouch);
+
+  it("a scheduled job: its agent, task and an end 90 days from now", async () => {
     const now = Math.floor(Date.now() / 1000);
-    const payload = await opened(await delegationSignature({ agentId: "agent-1", jobId: "job-1", task: "digest" }));
-    expect(payload).toMatchObject({ op: "delegate", agent: "agent-1", job: "job-1", task: await sha256Hex("digest") });
-    expect(payload["until"]).toBeGreaterThanOrEqual(now + DELEGATION_SECONDS);
-    expect(payload["until"]).toBeLessThanOrEqual(now + DELEGATION_SECONDS + 5);
+    await client().delegate(user, { agentId: "agent-1", jobId: "job-1", task: "digest" });
+    const [body] = sent("delegate") as [{ delegation: Record<string, number>; challenge: string; deviceSignature?: string }];
+    expect(body.delegation).toMatchObject({ agent: "agent-1", job: "job-1", task: await sha256Hex("digest") });
+    expect(body.delegation["until"]).toBeGreaterThanOrEqual(now + DELEGATION_SECONDS);
+    expect(body.delegation["until"]).toBeLessThanOrEqual(now + DELEGATION_SECONDS + 5);
     expect(DELEGATION_SECONDS).toBeLessThan(90 * 24 * 3600);
+    expect(body).not.toHaveProperty("deviceSignature");
+    expect(signed).toEqual([await boundChallenge("delegate", [await sha256Hex(canonicalJson(body.delegation))], "n")]);
+  });
+
+  it("a connection, which ends too", async () => {
+    await client().delegateConnection(user, { server: "github", feature: "app-connectors" });
+    expect(sent("delegate-connection")[0]).toMatchObject({ delegation: { server: "github", feature: "app-connectors", until: expect.any(Number) }, challenge: signed[0] });
+  });
+
+  it("another passkey, by the hash of its attestation, skipping those the user has", async () => {
+    await client().addPasskey(user);
+    const hash = Buffer.from(await crypto.subtle.digest("SHA-256", attestation)).toString("hex");
+    expect(signed).toEqual([await boundChallenge("add-passkey", [hash], "n")]);
+    expect(sent("register")[0]).toMatchObject({ credential: { id: "bmV3" }, approval: { challenge: signed[0] } });
+    expect(vi.mocked(navigator.credentials.create).mock.calls[0]![0]!.publicKey!.excludeCredentials).toHaveLength(1);
+    expect(vouch).not.toHaveBeenCalled();
+  });
+
+  it("removing one, and an admin's reset of a member's", async () => {
+    await client().removePasskey(user, "b2xk");
+    expect(sent("revoke")[0]).toMatchObject({ passkeyId: "b2xk", challenge: await boundChallenge("remove-passkey", ["b2xk"], "n") });
+    await client().resetPasskeys(user, "org-1", "claw-user-2");
+    expect(sent("passkeys-reset")[0]).toMatchObject({ target: "claw-user-2", challenge: await boundChallenge("passkeys-reset", ["org-1", "claw-user-2"], "n") });
+  });
+
+  it("a first passkey is vouched for by its hash, then waits for the emailed code", async () => {
+    passkeys = [];
+    register = { emailCode: { id: "enr_1", sentTo: "an***@example.com" } };
+    code.prompt.mockImplementation(async (p: { sentTo: string; confirm: (c: string) => Promise<void>; resend: () => Promise<void> }) => {
+      expect(p.sentTo).toBe("an***@example.com");
+      await p.resend();
+      await p.confirm("123456");
+      passkeys = ["bmV3"];
+    });
+    await client().delegateConnection(user, { server: "github", feature: "app-connectors" });
+    const hash = Buffer.from(await crypto.subtle.digest("SHA-256", attestation)).toString("hex");
+    expect(vouch).toHaveBeenCalledWith("cmVnaXN0ZXI", hash);
+    expect(calls.map((c) => c.op)).toEqual(["challenge", "challenge", "register", "register-resend", "register-confirm", "challenge", "delegate-connection"]);
+    expect(sent("register-confirm")[0]).toEqual({ id: "enr_1", code: "123456" });
   });
 });

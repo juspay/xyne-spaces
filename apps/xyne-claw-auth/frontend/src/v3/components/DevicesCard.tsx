@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "./ui/Button";
-import { approveThisBrowser, listAgents, listDevices, revokeDevice, type DeviceList } from "../../lib/api";
+import { addPasskey, approveThisBrowser, listAgents, listDevices, removePasskey, revokeDevice, type DeviceList } from "../../lib/api";
 import type { AgentLight } from "../../lib/types";
+import { passkeyFailureText } from "../../lib/chatFailure";
 import { currentDevice, forgetDevice } from "../../lib/device";
 
 const date = (s: number) => new Date(s * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
@@ -43,17 +44,19 @@ export function DevicesCard({ userId }: { userId: string }) {
   };
 
   const [approving, setApproving] = useState(false);
-  const approve = async () => {
+  /** A change that asks for the passkey. */
+  const withPasskey = async (change: () => Promise<void>, failed: string) => {
     setApproving(true);
     try {
-      await approveThisBrowser(userId);
+      await change();
       await load();
     } catch (err) {
-      setError(err instanceof Error && err.message ? `Couldn't approve this browser: ${err.message}` : "Couldn't approve this browser.");
+      setError(passkeyFailureText(err, failed));
     } finally {
       setApproving(false);
     }
   };
+  const approve = () => withPasskey(() => approveThisBrowser(userId), "Couldn't approve this browser.");
   const thisApproved = !!list && list.devices.some((d) => d.id === thisDevice);
 
   return (
@@ -123,9 +126,37 @@ export function DevicesCard({ userId }: { userId: string }) {
         </p>
       )}
       {list && list.passkeys.length > 0 && (
-        <p className="mt-2 text-[11px] text-xyne-fg-muted">
-          Passkeys: {list.passkeys.map((p) => p.name || "Passkey").join(", ")}
-        </p>
+        <div className="mt-3 border-t border-xyne-border-subtle pt-3">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h3 className="text-[13px] font-semibold text-xyne-fg-primary">Passkeys</h3>
+              <p className="mt-0.5 text-[12px] text-xyne-fg-muted">
+                {list.passkeys.length > 1
+                  ? "Any of these can approve a browser, job or connection. Removing one ends what it approved."
+                  : "Add a backup on another device, so losing this one doesn't lock you out."}
+              </p>
+            </div>
+            <Button variant="secondary" size="sm" disabled={approving} onClick={() => void withPasskey(() => addPasskey(userId), "Couldn't add a passkey.")}>
+              Add a passkey
+            </Button>
+          </div>
+          <ul className="mt-1 divide-y divide-xyne-border-subtle">
+            {list.passkeys.map((p) => (
+              <li key={p.id} className="flex items-center justify-between gap-3 py-2">
+                <div className="min-w-0">
+                  <p className="truncate text-[13px] text-xyne-fg-primary">{p.name || "Passkey"}</p>
+                  <p className="text-[11px] text-xyne-fg-muted">Added {date(p.createdAt)}</p>
+                </div>
+                {/* The last one stays: without a passkey every approval starts over by email. */}
+                {list.passkeys.length > 1 && (
+                  <Button variant="ghost" size="sm" disabled={approving} onClick={() => void withPasskey(() => removePasskey(userId, p.id), "Couldn't remove the passkey.")}>
+                    Remove
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </section>
   );
