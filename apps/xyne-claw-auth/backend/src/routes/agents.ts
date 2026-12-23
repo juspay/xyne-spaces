@@ -77,6 +77,7 @@ import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
 import { findAgentInstall, findAgentInstalls, getSpacesAuthForAgent, recordAgentInstall, SpacesAgentError } from "../lib/spaces-agent-client.js";
 import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
+import { hiddenToolSources } from "./tools.js";
 const log = createLogger("agents");
 
 const router = Router();
@@ -2693,7 +2694,7 @@ router.post("/:slug/tools", guard({ who: ["user"], params: { slug: edit } }), re
     }
 
     const tool = await agentRepository.findToolById(toolId);
-    if (!tool) {
+    if (!tool || (await hiddenToolSources(agent.orgId)).has(tool.source)) {
       res.status(404).json({ success: false, error: "Tool not found" });
       return;
     }

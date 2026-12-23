@@ -49,7 +49,7 @@ export async function agentInWorkspace(
   const candidates = await prisma.agent.findMany({ where: { slug: agentSlug }, take: 50 });
   const inWorkspace = [];
   for (const candidate of candidates) {
-    const install = await findAgentInstall(candidate.id, workspaceId).catch(() => null);
+    const install = await findAgentInstall(candidate.id, workspaceId);
     if (install) inWorkspace.push({ agent: candidate, install });
   }
   const found = inWorkspace[0];
