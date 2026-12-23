@@ -6,7 +6,8 @@ import { decideVisitVersion } from '@/services/stageTransition/visitVersioning';
 import { syncStageOverdueFlag } from '@/services/tickets/syncStageOverdueFlag';
 import { calculateETADeadline } from '@/utils/etaCalculation';
 import { Prisma } from '@prisma/client';
-import { ReenterMode, BoardType, parseTicketEtaManagement, mergeTicketEtaManagement, FormEntityType, asStoredFormEntityValue } from '@xyne/shared';
+import { ActivityType, ReenterMode, BoardType, parseTicketEtaManagement, mergeTicketEtaManagement, FormEntityType, asStoredFormEntityValue } from '@xyne/shared';
+import { ActivitySource } from '@/types/ticket';
 import { logger } from '@/utils/logger';
 import { formService } from '@/services/formService';
 import { lockTicketMetadataAndEta } from '@/bypassAcl/rowLockServices';
@@ -16,7 +17,7 @@ import {
 } from '@/database/repositories/formEntityValueRepository';
 import type { DbTx } from '@/database/db';
 
-export function transitionTicketTx(currentStage: any, ticketId: string, userId: string, targetStage: any, transition: any, ticket: any, formValues: Record<string, any> | undefined, toStageName: string, systemActorId: string) {
+export function transitionTicketTx(currentStage: any, ticketId: string, userId: string, targetStage: any, transition: any, ticket: any, formValues: Record<string, any> | undefined, toStageName: string, systemActorId: string, activitySource: ActivitySource) {
   return transaction(['Board', 'FormEntityValues', 'FormFields', 'Stage', 'StageTransition', 'Ticket', 'TicketActivity', 'TicketStageEta'], 'transitionTicket: stage-visit versioning with ETA evaluation, ticket update, and form persistence must commit atomically; tx is not ACL-wrapped', prisma, async (tx) => {
     const now = new Date();
 
@@ -230,6 +231,26 @@ export function transitionTicketTx(currentStage: any, ticketId: string, userId: 
           ? { eta: etaResult.etaDecision.newEta }
           : {}),
         metadata: mergedMetadata as Prisma.InputJsonValue,
+      },
+    });
+
+    // 8e-1. Log the move with the ticket update, so no caller can move a ticket without it (desk
+    // metrics and the ticket timeline read these rows). Same shape as updateTicketStageTx.
+    await tx.ticketActivity.create({
+      data: {
+        ticketId,
+        workspaceId: ticket.workspaceId,
+        channelId: ticket.channelId,
+        updatedBy: userId,
+        timestamp: now,
+        activityType: ActivityType.STAGE_NAME,
+        value: {
+          field: 'stageName',
+          oldValue: ticket.stageName,
+          newValue: toStageName,
+          source: activitySource,
+          ...(activitySource === ActivitySource.AUTOMATION ? { isAutomation: true } : {}),
+        } as Prisma.InputJsonValue,
       },
     });
 
