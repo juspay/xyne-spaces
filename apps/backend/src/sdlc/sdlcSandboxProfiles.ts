@@ -7,8 +7,10 @@ import { AppError } from '@/middleware/errorHandler';
 import {
   isClawAdminUser,
   listClawSandboxProfiles,
+  setClawSandboxProfileEnabled,
   type ClawSandboxProfile,
 } from '@/services/clawSandboxProfilesService';
+import { notifySdlcResourceChanged } from './sdlcResourceChanged';
 import type { SdlcActor } from './types';
 import type { Db } from '@/database/db';
 
@@ -19,8 +21,9 @@ export interface SandboxProfileRoles {
 
 /**
  * Only a Claw org admin is offered a profile's switch here, and sees its setup commands; the switch itself, on or off,
- * goes to claw-auth with their passkey (the Environments page). An SDLC admin or a hub admin is not offered it. A
- * built-in, or this workspace's own profile (claw-auth lists no other).
+ * takes their passkey, which their browser sends with it and Spaces passes on to claw-auth (setSandboxProfileEnabled).
+ * An SDLC admin or a hub admin is not offered it. A built-in, or this workspace's own profile (claw-auth lists no
+ * other).
  */
 export function canEditProfile(
   roles: SandboxProfileRoles,
@@ -121,20 +124,33 @@ export async function updateSandboxProfile(
 }
 
 // Turning a profile on puts its repositories on signed lists again, turning it off takes them from every run, and a
-// reset changes what its runs use: each takes the passkey of an admin of the Claw org. Their browser gives it to
-// claw-auth itself (the Environments page, claw-auth admin-sandbox-repos.ts), so none comes through here any more.
+// reset changes what its runs use: each takes the passkey of an admin of the Claw org, for exactly that, which the
+// Environments page asks for. A switch comes through here with it: Spaces passes it on to claw-auth unchanged, and
+// claw-auth's data plane checks it. A reset goes to claw-auth itself (admin-sandbox-repos.ts).
 const PASSKEY_NEEDED =
   'This needs your passkey, which the Environments page asks for. Reload the page, then try again';
 
-/** See the note above. */
+/**
+ * A profile switched on or off by a Claw org admin (editableProfile), with `passkey`, the x-claw-admin-passkey header
+ * their browser sent, passed on unchanged for this call only (never kept). claw-auth checks them again, and that they
+ * are a member of the profile's workspace; its data plane checks the passkey is theirs, for exactly this switch. Every
+ * open Environments page of the workspace is then told to read the list again.
+ */
 export async function setSandboxProfileEnabled(
   _db: Db,
   actor: SdlcActor,
   key: string,
-  _enabled: boolean
+  enabled: boolean,
+  passkey: string | undefined
 ): Promise<void> {
   await editableProfile(actor, key);
-  throw new AppError(PASSKEY_NEEDED, 403);
+  if (!passkey) throw new AppError(PASSKEY_NEEDED, 403);
+  await setClawSandboxProfileEnabled(
+    key,
+    { enabled, workspaceId: actor.workspaceId, actorUserId: actor.userId },
+    passkey
+  );
+  notifySdlcResourceChanged('environments', { workspaceId: actor.workspaceId });
 }
 
 /** See the note above setSandboxProfileEnabled. */

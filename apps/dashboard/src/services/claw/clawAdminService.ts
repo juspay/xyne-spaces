@@ -1,10 +1,6 @@
 import { connectorCredentialsBody } from './clawMcpService';
 import { CLAW_API_BASE, ClawApiError, clawApiRequest, clawRequest } from './clawRequest';
 import { clawAdminPasskeyHeaders } from './clawDevice';
-import {
-  SANDBOX_PROFILE_DISABLE_ACTION,
-  SANDBOX_PROFILE_ENABLE_ACTION,
-} from '../../../../../packages/xyne-claw-shared/src/sandbox-env/passkey-actions';
 import type {
   AdminAccessFlags,
   AdminDateRange,
@@ -207,28 +203,6 @@ export async function rejectWorkflowGlobalRequest(
 
 export async function listAdminMcpServers(userId: string): Promise<AdminMcpServerSummary[]> {
   return clawApiRequest<AdminMcpServerSummary[]>('/admin/mcp-servers', { userId });
-}
-
-/**
- * Turns a sandbox profile on (runs may use its repositories from then on) or off (no run gets them). Asks for the
- * admin's passkey for exactly that, on this profile (from the click), and goes to claw-auth itself: the passkey is the
- * Claw user's, which Spaces may know under another id.
- */
-export async function switchSandboxProfileWithPasskey(
-  userId: string,
-  key: string,
-  enabled: boolean,
-): Promise<void> {
-  const headers = await clawAdminPasskeyHeaders(
-    enabled ? SANDBOX_PROFILE_ENABLE_ACTION : SANDBOX_PROFILE_DISABLE_ACTION,
-    key,
-  );
-  await clawApiRequest<unknown>(`/admin/sandbox-repos/${encodeURIComponent(key)}/enabled`, {
-    userId,
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ enabled }),
-  });
 }
 
 /**
