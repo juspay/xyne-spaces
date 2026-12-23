@@ -9,7 +9,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '../../ui/Select/SelectLegacy';
+} from '../../ui/Select/Select';
 
 const MODES: Array<{ value: AgentProactivityMode; label: string; hint: string }> = [
   {

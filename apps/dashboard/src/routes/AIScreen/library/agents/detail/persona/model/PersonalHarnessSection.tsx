@@ -6,7 +6,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/components/ui/Select/SelectLegacy';
+} from '@/components/ui/Select/Select';
 import { useAuth } from '@/hooks/useAuth';
 import {
   clearUserAgentProvider,
@@ -142,12 +142,11 @@ export function PersonalHarnessSection({ agentSlug }: { agentSlug: string }): Re
         <DetailRow title='Where your runs go' last>
           <Select value={effective} onValueChange={v => void choose(v)}>
             <SelectTrigger
-              size='sm'
               aria-label='Where your runs of this agent go'
               disabled={saving}
               data-track-category='Claw Agents'
               data-track-name='Agent detail v2: set personal harness'
-              className='h-9 w-auto min-w-0 max-w-[260px] gap-2 rounded-[10px]'
+              className='w-auto min-w-0 max-w-[260px] gap-2 rounded-[10px]'
             >
               <SelectValue />
             </SelectTrigger>

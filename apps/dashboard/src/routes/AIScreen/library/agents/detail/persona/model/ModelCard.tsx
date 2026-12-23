@@ -9,7 +9,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/components/ui/Select/SelectLegacy';
+} from '@/components/ui/Select/Select';
 import { clawAgentDetailKey } from '@/hooks/useClawAgentDetail';
 import { updateClawAgent } from '@/services/claw/clawAuthAgentsService';
 import { clawErrorText } from '@/services/claw/clawRequest';
@@ -58,11 +58,10 @@ const RowSelect = <T extends string>({
   ) : (
     <Select value={value} onValueChange={next => onChange(next as T)}>
       <SelectTrigger
-        size='sm'
         aria-label={label}
         data-track-category='Claw Agents'
         data-track-name={trackName}
-        className='h-9 w-auto min-w-0 gap-2 rounded-[10px]'
+        className='w-auto min-w-0 gap-2 rounded-[10px]'
       >
         <SelectValue />
       </SelectTrigger>

@@ -9,7 +9,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/components/ui/Select/SelectLegacy';
+} from '@/components/ui/Select/Select';
 import { useAuth } from '@/hooks/useAuth';
 import { CLAW_USAGE_KEY } from '@/hooks/useClawUsage';
 import { useClawAuthAgents } from '@/hooks/useClawAuthAgents';
@@ -61,7 +61,7 @@ const FilterSelect = ({
 }): ReactElement => (
   <Select value={value || ANY} onValueChange={v => onChange(v === ANY ? '' : v)}>
     <SelectTrigger
-      size='sm'
+      size='default'
       aria-label={label}
       className='w-auto min-w-36 max-w-56'
       data-track-category={TRACK}
