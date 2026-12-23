@@ -149,7 +149,6 @@ import { isProactivityRun } from "../agent-proactivity/tool-policy.js";
 import { systemNote } from "../lib/notice-format.js";
 import {
   buildWriteApprovalFlow,
-  buildTwinApprovalFlow,
   buildUserQuestionFlow,
   buildCapacityRetryFlow,
   buildGoalSuggestionFlow,
@@ -767,7 +766,6 @@ export async function fetchConversationHistory(
   }
 }
 
-// buildAppActionFrontmatter removed — replaced by buildTwinApprovalFlow from xyne-claw-shared
 
 function rendersAgentDraftCard(action: Record<string, unknown>, ctx: SessionContext): boolean {
   if (action["tool"] !== "create-agent" || !ctx.agentSlug || !ctx.agentOrgId) return false;
@@ -3421,7 +3419,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
 
   // ── Digital Twin mention flow (approval) ───────────────────────────────────
   // The run delivered a STRUCTURED proposal via the mandatory twin_deliver tool.
-  // Route it straight to the approve/decline DM — NONE of the conversation-reply
+  // Route it straight to the owner's reply draft — NONE of the conversation-reply
   // processing below (citations, memory-search footer, thread posting) runs, so
   // the user never sees process narration or tool footers. Fail-CLOSED: if the
   // model never delivered (no twinDelivery), the Twin wasn't confident enough to
@@ -5172,36 +5170,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
     // ── Copilot mode: post pendingResponses instead of result.text ──
     if (payload.pendingResponses?.length) {
       if (ctx.responseMode === "approval") {
-        // Merge copilot responses into a single result for the approval DM
-        const combinedResult = payload.pendingResponses.map((pr) => pr.message).join("\n\n");
-        const dmResult = (await spacesAppFetch("/channel/openDm", {
-          targetUserId: ctx.mentionedSpacesUserId ?? ctx.mentionedUserId,
-          workspaceId: ctx.workspaceId ?? "",
-        }, token)) as { channelId: string };
-
-        const twinFlow = sealCard(withSpacesAppId(buildTwinApprovalFlow({
-          delivery: { action: "reply", message: combinedResult },
-          ...(ctx.sourceMessageId ? { sourceMessageId: ctx.sourceMessageId } : {}),
-          targetChannelId: ctx.channelId,
-          targetConversationId: ctx.conversationId,
-          mentionedUserId: ctx.mentionedSpacesUserId ?? ctx.mentionedUserId,
-          workspaceId: ctx.workspaceId ?? "",
-          senderId: ctx.senderSpacesUserId ?? ctx.senderId,
-          senderName: ctx.senderName,
-          channelName: ctx.channelName,
-          task: ctx.task,
-          ...(ctx.agentSlug ? { agentSlug: ctx.agentSlug } : {}),
-          dmChannelId: dmResult.channelId,
-          spacesBaseUrl: CONFIG.spacesAppUrl,
-        }), ctx.spacesAppId));
-
-        await spacesAppFetch("/chat/postMessage", {
-          channelId: dmResult.channelId,
-          flow: twinFlow,
-          userId: ctx.spacesAppUserId,
-        }, token);
-
-        log.info(`Digital Twin (copilot): sent approve/decline DM to ${ctx.mentionedUserId}`);
+        // A Digital Twin run only ever leaves a draft (handleTwinApprovalResult): post nothing.
         await deleteSession(sessionId);
         return;
       }

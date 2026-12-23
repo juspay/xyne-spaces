@@ -84,8 +84,7 @@ export const appsFlowInputSchema = z.object({
 });
 
 /**
- * postMessage's fields without its cross-field checks, for callers that add fields (the
- * internal S2S postAsUser route adds `userId`): zod cannot extend a schema that has refinements.
+ * postMessage's fields without its cross-field checks, for ChatController.postAsUser.
  */
 export const appsChatPostMessageFields = {
   ...appsChatMessageFields,

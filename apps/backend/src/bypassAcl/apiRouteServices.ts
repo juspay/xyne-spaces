@@ -36,7 +36,6 @@ import { parseGcpPayload } from '@/apps/controllers/gcpWebhookParser';
 import { parseHubspotPayload } from '@/apps/controllers/hubspotWebhookParser';
 import type { WebhookContext } from '@/apps/controllers/incomingWebhookController';
 import { parsePingdomPayload } from '@/apps/controllers/pingdomWebhookParser';
-import { ChatController } from '@/apps/controllers/chatController';
 import { ContractError, redirect, stream, type AccessCheck, type StreamAnswer } from '@/framework/api';
 import { config } from '@/config/env';
 import { DatabaseClient, db, readReplicaDb } from '@/database/client';
@@ -54,7 +53,6 @@ import {
 import { WEBHOOK_EVENT } from '@/automations/triggers/webhook.trigger';
 import { handleClawCallback } from '@/automations/routes/claw-callback.handler';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service';
-import { unifiedDMService } from '@/bots/unified/services/unified-dm-service';
 import { handleJenkinsWebhook } from '@/bots/implementations/qa-alert-bot/qa-alert-bot';
 import { handleAutoDraftCallback } from '@/controllers/autodraftCallback.handler';
 import { handleDeskReportCallback } from '@/controllers/deskReportCallback.handler';
@@ -2315,29 +2313,13 @@ async function inRowWorkspace<T>(model: string, where: Record<string, unknown>, 
   return asService(['Channel', 'Conversation', 'Canvas', 'WorkflowExecution', 'Message'], reason, 'claw-callback', workspaceId, fn);
 }
 
-/** Relocated from api/internal/s2s.controller.ts (internalPostAsUser). Posts a USER message as the named user, in their workspace. */
-export function postAsNamedUser(userId: string | undefined, body: unknown) {
-  return asNamedUser(
-    userId,
-    'internal postAsUser: post as the named user, in their workspace',
-    async () => await new ChatController().postAsUser(body),
-  );
-}
-
-/** Relocated from api/internal/s2s.controller.ts (internalReactAsUser). Adds a reaction as the named user, in their workspace. */
+/**
+ * Adds a reaction as the user (services/twinReplyDelivery.ts, after it checked they can read the
+ * message). In their workspace, because the reaction is also kept on the message, which is not theirs.
+ */
 export function reactAsNamedUser(userId: string, messageId: string, emoji: string) {
-  return asNamedUser(userId, 'internal reactAsUser: react as the named user, in their workspace', async () =>
+  return asNamedUser(userId, 'twin reply: react as the approving user, in their workspace', async () =>
     await addReactionAsUser(messageId, userId, emoji));
-}
-
-/** Relocated from api/internal/s2s.controller.ts (internalGetOrCreateDm). The DM between two users of the named workspace, as the first. */
-export function getOrCreateDmInNamedWorkspace(userId: string, targetUserId: string, workspaceId: string) {
-  return inWorkspace(
-    ['Channel', 'ChannelParticipant', 'User'],
-    'internal getOrCreateDm: the DM between two users of the named workspace, as the first',
-    { userId, workspaceId },
-    async () => await unifiedDMService.getOrCreateDirectMessage(userId, targetUserId, workspaceId),
-  );
 }
 
 /**

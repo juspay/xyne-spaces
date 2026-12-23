@@ -49,6 +49,7 @@ import {
   deleteTwinReplyDraftById,
   type TwinReplyDraft,
 } from '@/services/twinReplyDraftService';
+import { deliverTwinReply } from '@/services/twinReplyDelivery';
 import { MessagesSideEffectHandler } from '../zero/side-effects/tables/messages-handler';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { messageSchema } from '@/vespa/src/types';
@@ -1867,14 +1868,14 @@ export class ConversationController {
 
 
 
-  private forwardTwinDraftAction = async (
+  /** Tells claw-auth what the owner decided, for the Twin's learning. Never fails the owner's request. */
+  private reportTwinDraftOutcome = async (
     draft: TwinReplyDraft,
-    action: 'approve' | 'decline',
+    action: 'approved' | 'decline',
     actorUserId: string,
     editedMessage?: string,
-  ): Promise<{ ok: boolean; status: number; error?: string; posted?: { channelId: string; conversationId?: string } }> => {
-    const base = config.xyneClaw.authUrl.replace(/\/+$/, '');
-    const url = `${base}/claw/api/v1/internal/twin-draft/action`;
+  ): Promise<void> => {
+    const url = `${config.xyneClaw.authUrl.replace(/\/+$/, '')}/claw/api/v1/internal/twin-draft/action`;
     try {
       const body = JSON.stringify({
         action,
@@ -1893,25 +1894,9 @@ export class ConversationController {
         body,
         signal: AbortSignal.timeout(30_000),
       });
-      const text = await resp.text().catch(() => '');
-      if (!resp.ok) {
-        return { ok: false, status: resp.status, error: text.slice(0, 300) };
-      }
-      let posted: { channelId: string; conversationId?: string } | undefined;
-      try {
-        const parsed = JSON.parse(text) as { posted?: { channelId?: string; conversationId?: string } };
-        if (parsed?.posted?.channelId) {
-          posted = {
-            channelId: parsed.posted.channelId,
-            ...(parsed.posted.conversationId ? { conversationId: parsed.posted.conversationId } : {}),
-          };
-        }
-      } catch {
-      }
-      return { ok: true, status: 200, ...(posted ? { posted } : {}) };
+      if (!resp.ok) logger.warn(`[twin-draft-action] claw-auth did not record '${action}': ${resp.status}`);
     } catch (err) {
-      logger.error('[twin-draft-action] forward to claw-auth failed:', err);
-      return { ok: false, status: 502, error: err instanceof Error ? err.message : String(err) };
+      logger.warn('[twin-draft-action] reporting to claw-auth failed:', err);
     }
   };
 
@@ -1919,8 +1904,8 @@ export class ConversationController {
     this.approveDraft({ params, query: {}, body, user }),
   );
 
-  /** Approves a twin reply draft: POST /api/conversations/reply-drafts/:draftId/approve and its Claw twin. */
-  approveDraft = async (input: ConversationRequest): Promise<RouteResponse<typeof api.conversations.claw.approveReplyDraft>> => {
+  /** Approves a twin reply draft and sends it as its owner: POST /api/conversations/reply-drafts/:draftId/approve. */
+  private approveDraft = async (input: ConversationRequest): Promise<RouteResponse<typeof api.conversations.approveReplyDraft>> => {
     try {
       const { draftId } = input.params;
       const userId = input.user!.id;
@@ -1934,12 +1919,16 @@ export class ConversationController {
       const editedRaw = (input.body as { editedMessage?: unknown } | undefined)?.editedMessage;
       const editedMessage = typeof editedRaw === 'string' ? editedRaw : undefined;
 
-      const result = await this.forwardTwinDraftAction(draft, 'approve', userId, editedMessage);
-      if (!result.ok) {
-        throw new ContractError(502, { error: 'Failed to deliver reply', detail: result.error });
+      let posted: Awaited<ReturnType<typeof deliverTwinReply>>;
+      try {
+        posted = await deliverTwinReply(draft, userId, editedMessage);
+      } catch (error) {
+        logger.error('[approveReplyDraft] delivery failed:', error);
+        throw new ContractError(502, { error: 'Failed to deliver reply', detail: error instanceof Error ? error.message : undefined });
       }
       await deleteTwinReplyDraftById(draftId, userId);
-      return { success: true, ...(result.posted ? { posted: result.posted } : {}) };
+      void this.reportTwinDraftOutcome(draft, 'approved', userId, editedMessage);
+      return { success: true, ...(posted ? { posted } : {}) };
     } catch (error) {
       // A refusal decided above, answered as it is.
       if (error instanceof ContractError) throw error;
@@ -1968,7 +1957,7 @@ export class ConversationController {
       if (!draft) {
         return undefined; // already gone — treat as success
       }
-      await this.forwardTwinDraftAction(draft, 'decline', userId); // best-effort feedback
+      await this.reportTwinDraftOutcome(draft, 'decline', userId);
       await deleteTwinReplyDraftById(draftId, userId);
       return { success: true };
     } catch (error) {

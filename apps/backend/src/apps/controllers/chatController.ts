@@ -17,37 +17,15 @@ import { ContentFormat, type ChatActionResponse } from '../types';
 import { isAlphanumericId } from '@/utils/contentUtils';
 import { redisService } from '@/services/redisService';
 
-const ChatActionBodySchema = z.object({
-  text: z.string().optional(), // plain text or Slack BlockKit — processed through parser
-  markdownText: z.string().optional(), // raw markdown (with optional frontmatter) — stored as-is
-  attachments: z.array(z.any()).optional(),
-  metadata: z.record(z.string(), z.unknown()).optional(), // message metadata (e.g. hasAppActions, appId)
-  // Only the internal S2S /api/internal/postAsUser route (no app auth) supplies this;
-  // app-token callers are identified via req.user set by authenticateApp.
-  userId: z.string().min(1, 'User ID is required').trim().optional(),
-  uploadedFiles: z.array(z.object({
-    originalName: z.string(),
-    fileName: z.string(),
-    fileSize: z.number(),
-    mimeType: z.string(),
-    fileUrl: z.string(),
-    thumbnailUrl: z.string().optional(),
-  })).optional(),
-  contentFormat: z.nativeEnum(ContentFormat).optional(),
-});
-
-// The internal S2S postAsUser route's body: the bot route's (api.apps.chat.postMessage in
-// @xyne/shared) plus the `userId` it posts as.
-const PostMessageBodySchema = refineAppsChatPostMessage(
-  z.object({ ...appsChatPostMessageFields, userId: ChatActionBodySchema.shape.userId }),
-);
+// postAsUser's body: the bot route's (api.apps.chat.postMessage).
+const PostMessageBodySchema = refineAppsChatPostMessage(z.object(appsChatPostMessageFields));
 /** postMessage's encrypted fields and their facts (from the route contract's one body schema). */
 const postMessageRequest = requestContractOf(api.apps.chat.postMessage) as RequestContract;
 
 // The checked body. Plain or ciphertext: the typed route hands over its fields branded as
-// ciphertext (RouteBody), the internal postAsUser route plain ones; both are strings here.
+// ciphertext (RouteBody), postAsUser plain ones; both are strings here.
 
-type AppsChatPostMessageBody = RouteBody<typeof api.apps.chat.postMessage> & { userId?: string };
+type AppsChatPostMessageBody = RouteBody<typeof api.apps.chat.postMessage>;
 type AppsChatUpdateMessageBody = RouteBody<typeof api.apps.chat.updateMessage>;
 type AppsChatPostEphemeralBody = RouteBody<typeof api.apps.chat.postEphemeral>;
 type AppsChatPostEphemeralResponse = z.output<typeof appsChatPostEphemeralResponseSchema>;
@@ -98,13 +76,11 @@ export class ChatController {
   };
 
   /**
-   * POST /api/internal/postAsUser (S2S, apps/backend/src/api/internal/s2s.controller.ts): posts
-   * as the human user named by `userId` in the body (a USER message, not a BOT one). Throws
-   * ContractError for every answer but the 201.
-   *
-   * Body: the bot route's (api.apps.chat.postMessage) plus `userId`; `appId` is passed on as sent.
+   * Posts as the signed-in human `userId` (a USER message, not a BOT one): a twin reply they
+   * approved (services/twinReplyDelivery.ts). `sent` is the bot route's body. Throws
+   * ContractError when it can't be posted.
    */
-  postAsUser = async (sent: unknown): Promise<ChatActionResponse> => {
+  postAsUser = async (userId: string, sent: unknown): Promise<ChatActionResponse> => {
     const bodyResult = PostMessageBodySchema.safeParse(sent);
     if (!bodyResult.success) {
       throw new ContractError(400, {
@@ -128,11 +104,10 @@ export class ChatController {
         textFacts: derived?.fields.text,
         attachmentFacts: derived?.fields.attachments,
         flowFacts: derived?.fields.flow,
-        // No bot: the human user's id from the body.
-        senderUserId: bodyResult.data.userId,
+        senderUserId: userId,
         workspaceId: undefined,
         resolvedChannelId: undefined,
-        appId: sentBody.appId,
+        appId: undefined,
         isPostAsUser: true,
       });
     } catch (error) {
@@ -141,12 +116,12 @@ export class ChatController {
   };
 
   /**
-   * Post a message to a channel or conversation: what POST /api/apps/chat/postMessage (and the
-   * internal S2S postAsUser route) run once the body is checked. Throws ContractError for the
+   * Post a message to a channel or conversation: what POST /api/apps/chat/postMessage (and
+   * postAsUser) run once the body is checked. Throws ContractError for the
    * answers that are not the 201.
    *
-   * The posting user is taken from the app token (req.user); only the internal
-   * S2S postAsUser route passes userId in the body.
+   * The posting user is taken from the app token (req.user), or for postAsUser is the signed-in
+   * person.
    *
    * Body: channelId or channelName or conversationId; text (plain text or Slack BlockKit) or
    * markdownText or flow (v2 Flow UI) or attachments; uploadedFiles; metadata.
@@ -188,13 +163,13 @@ export class ChatController {
       }
 
       // A `channelId` that names a user was turned into the bot's DM channel by
-      // validateChannelAccessForPostWithDm; the internal S2S postAsUser route
-      // skips that middleware and resolves here as before.
+      // validateChannelAccessForPostWithDm; postAsUser has no such middleware and
+      // resolves here.
       const resolvedChannelId =
         input.resolvedChannelId ?? (await resolveChannelId(channelId, conversationId, channelName));
 
-      // The workspace whose key the content is stored under: the bot's; the internal postAsUser
-      // route has no bot, so its channel's.
+      // The workspace whose key the content is stored under: the bot's; postAsUser has no
+      // bot, so its channel's.
       const workspaceId =
         input.workspaceId ?? (await repositories.channels.findById(resolvedChannelId))?.workspaceId ?? config.defaultWorkspaceId;
 
@@ -238,11 +213,11 @@ export class ChatController {
       // its content is the flow.
       const derived: DerivedFacts | undefined = contentFacts ? { version: 2, fields: { content: contentFacts } } : undefined;
 
-      // Messages posted via the internal /api/internal/postAsUser route are authored
+      // Messages posted by postAsUser are authored
       // on behalf of a real human user (Digital Twin approvals), so they must be
       // persisted as USER messages — otherwise the dashboard renders them with the
       // Xyne bot avatar/name instead of the user's profile picture. Every other
-      // (app-token) caller stays BOT. Gated on the trusted S2S route marker so an
+      // (app-token) caller stays BOT. Only postAsUser sets the marker, so an
       // app token can never forge a message that appears to come from a human.
       const messageType = input.isPostAsUser ? MessageType.USER : MessageType.BOT;
 

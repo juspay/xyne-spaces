@@ -8,7 +8,6 @@
  *
  * Three patterns handled:
  *   1. approve-write / decline-write  — HITL write tool approval
- *   2. twin-approve / twin-decline    — Digital Twin draft approve/decline
  *   2b. schedule-approve / schedule-decline — Scheduled-job channel-broadcast approval
  *   3. user-answer                    — Agent question answered via radio/select
  *
@@ -26,7 +25,6 @@ import { classifyToolError, flowActionError } from "../lib/flow-action-error.js"
 import { CONFIG } from "../config.js";
 import { internalFetch } from "../lib/safe-fetch.js";
 import { prisma } from "../db.js";
-import { executeTwinApprovalDelivery, twinDeliveryContextFromFlowData } from "../lib/twin-approval-delivery.js";
 import { verifySpacesSignature } from "../middleware/verify-spaces-signature.js";
 import { runFor } from "../lib/run-control.js";
 import { ActAsRefused } from "../lib/act-as.js";
@@ -36,7 +34,6 @@ import { clawUserTokenFromRequest, rememberRunClawUserToken } from "../lib/space
 import { claimEventJti } from "../lib/spaces-event-replay.js";
 import { findAgentInstall } from "../lib/spaces-agent-client.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
-import { recordTwinApprovalOutcome } from "../services/twinResponseFeedback.js";
 import type { FlowDefinition } from "xyne-claw-shared";
 import { FORK_TO_CONVERSATION_TOOL, cardClickStartsRun } from "xyne-claw-shared";
 import { mdToMrkdwn, FlowBuilder, buildWriteResultFlow, buildPlanFlow, buildUserQuestionFlow, buildAgentCardFlow, userQuestionOptionLabel, PLAN_COMPONENT_ID, AGENT_COMPONENT_ID, AGENT_EDITS_STATE_KEY } from "xyne-claw-shared";
@@ -1501,81 +1498,6 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         messageId, conversationId, channelId: continueChannelId, resultText: toolResult.content, facts: toolResult.facts,
         xyneAi: xyneAiCard,
       }, resp);
-      return;
-    }
-
-    // ── 2. Digital Twin approval ───────────────────────────────────────────────
-    // Executes the Twin's STRUCTURED delivery on approve: react AS the user on the
-    // triggering message and/or post a reply AS the user to the chosen destination.
-    // Decline posts nothing. Either way, the outcome is captured for the DAILY
-    // learning loop (P4) — NOT fed back immediately (that old fire-and-forget
-    // curator call fired on every accept and was too eager).
-    if (actionType === "twin-approval") {
-      const ctx = twinDeliveryContextFromFlowData(data);
-
-      if (!ctx.mentionedUserId || !ctx.workspaceId) {
-        res.status(400).json({ type: "error", message: "Missing twin-approval fields in flowJSON.data" } satisfies AppActionResponse);
-        return;
-      }
-      // The delivery (where to post or react, and what) is exactly what claw-auth put on the card.
-      if (!hasCardSignature(data)) {
-        res.status(422).json(CARD_EXPIRED);
-        return;
-      }
-      if (!cardSealed(data)) {
-        log.error("[flow-action] twin-approval card signature verification failed");
-        res.status(422).json({ type: "error", message: "Approval card verification failed" } satisfies AppActionResponse);
-        return;
-      }
-
-      // Verify caller is the intended user. Fail closed on missing callerUserId.
-      if (!callerUserId || !matchesCallerUserId(ctx.mentionedUserId)) {
-        log.error(`[flow-action] Unauthorized: caller ${callerUserId ?? "(none)"} != expected ${ctx.mentionedUserId}`);
-        res.status(403).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
-        return;
-      }
-
-      // Approve or decline, once.
-      if (!(await claimSealedCard(data))) {
-        res.json({ type: "close_screen", finalMessage: "This approval was already handled." } satisfies AppActionResponse);
-        return;
-      }
-
-      // Feedback rows (twinResponseFeedback) are Claw-owned and keyed by the
-      // CANONICAL Claw user (matching recordTwinApprovalPending's producer-side
-      // keying); the card's baked mentionedUserId is raw for Spaces delivery.
-      const feedbackData = { ...data, mentionedUserId: await resolveCardUserId(ctx.mentionedUserId) };
-
-      if (actionId === "twin-decline") {
-        resp = { type: "close_screen", finalMessage: "Response declined." };
-        res.json(resp);
-        void replaceFlowCardWithText(messageId, data["agentSlug"] as string | undefined, "**Response declined.**", conversationId, data["dmChannelId"] as string | undefined, data["spacesAppId"] as string | undefined);
-        void recordTwinApprovalOutcome(feedbackData, "declined");
-        return;
-      }
-
-      // actionId === "twin-approve". Deliver via the shared implementation
-      // (react + post as the user); on success replace the flow card and record
-      // the outcome for the daily learning loop.
-      const editedContent = (values["editedContent"] as string | undefined)?.trim();
-      try {
-        const result = await executeTwinApprovalDelivery(ctx, { editedContent });
-        if (!result.ok) {
-          await releaseSealedCard(data);
-          resp = { type: "error", message: result.error };
-          res.json(resp);
-          return;
-        }
-        resp = { type: "close_screen", finalMessage: result.doneMsg };
-        res.json(resp);
-        void replaceFlowCardWithText(messageId, data["agentSlug"] as string | undefined, `**${result.doneMsg}**`, conversationId, data["dmChannelId"] as string | undefined, data["spacesAppId"] as string | undefined);
-        void recordTwinApprovalOutcome(feedbackData, result.wasEdited ? "accepted_edited" : "accepted", result.finalContent);
-      } catch (err) {
-        log.error("[flow-action] Twin approval error:", err);
-        await releaseSealedCard(data);
-        resp = { type: "error", message: "Failed to deliver response" };
-        res.json(resp);
-      }
       return;
     }
 
