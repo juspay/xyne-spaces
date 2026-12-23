@@ -2,6 +2,7 @@ import type { Application } from 'express';
 import { createServer, Server as HttpServer } from 'http';
 
 import { config } from '@/config/env';
+import '@/queues/jobScopeHooks';
 import { logger } from '@/utils/logger';
 import { errorHandler, notFoundHandler } from '@/middleware/errorHandler';
 import { DatabaseClient } from '@/database/client';

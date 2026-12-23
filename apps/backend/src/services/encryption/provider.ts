@@ -143,7 +143,7 @@ const provider: EncryptionProvider = {
     return unsupported('matchText');
   },
 
-  async notificationPreviewForLogin(_workspaceAccessId: string, _preview: string): Promise<string> {
+  async notificationPreviewForLogin(_workspaceAccessId: string, _preview: string, _workspaceId?: string): Promise<string> {
     return unsupported('notificationPreviewForLogin');
   },
 

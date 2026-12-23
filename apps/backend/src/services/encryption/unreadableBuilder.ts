@@ -192,9 +192,9 @@ export async function matchTextSafe(
  * and goes out as it is. Throws when it cannot be encrypted for that login; the caller then
  * sends the notification without a preview.
  */
-export async function previewForLogin(preview: UnreadableString, workspaceAccessId: string): Promise<UnreadableString> {
+export async function previewForLogin(preview: UnreadableString, workspaceAccessId: string, workspaceId?: string): Promise<UnreadableString> {
   if (!config.enc.enableDbEncryption) return preview;
-  return UnreadableString.make(await getEncryptionProvider().notificationPreviewForLogin(workspaceAccessId, openForEncryptionService(preview)));
+  return UnreadableString.make(await getEncryptionProvider().notificationPreviewForLogin(workspaceAccessId, openForEncryptionService(preview), workspaceId));
 }
 
 /**
@@ -205,11 +205,11 @@ export async function previewForLogin(preview: UnreadableString, workspaceAccess
 export async function previewForWorkspaceLogin(
   preview: UnreadableString | undefined,
   workspaceLoginId: string | undefined,
-  delivery: { channel: 'socket' | 'mobile_push'; notificationId?: string },
+  delivery: { channel: 'socket' | 'mobile_push'; notificationId?: string; workspaceId?: string },
 ): Promise<UnreadableString | undefined> {
   if (!preview || !workspaceLoginId) return undefined;
   try {
-    return await previewForLogin(preview, workspaceLoginId);
+    return await previewForLogin(preview, workspaceLoginId, delivery.workspaceId);
   } catch (error) {
     logger.warn('[NotificationPreview] Preview not encrypted for the login; delivering the notification without it', {
       ...delivery,

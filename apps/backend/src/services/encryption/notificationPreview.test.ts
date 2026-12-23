@@ -63,7 +63,7 @@ describe('previewForLogin', () => {
     provider.notificationPreviewForLogin.mockResolvedValue('ENC:v1|tk-1|cccc');
     const sealed = await previewForLogin(UnreadableString.make(PREVIEW), 'wa-1');
     expect(openForClient(sealed)).toBe('ENC:v1|tk-1|cccc');
-    expect(provider.notificationPreviewForLogin).toHaveBeenCalledWith('wa-1', PREVIEW);
+    expect(provider.notificationPreviewForLogin).toHaveBeenCalledWith('wa-1', PREVIEW, undefined);
   });
 
   it('throws when the preview is refused for that login', async () => {

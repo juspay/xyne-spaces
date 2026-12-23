@@ -747,7 +747,8 @@ export interface EncryptionProvider {
    * A notification preview (the `notificationPreview` compose template's result) as transit
    * ciphertext for the client of one workspace login.
    */
-  notificationPreviewForLogin(workspaceAccessId: string, preview: string): Promise<string>;
+  /** `workspaceId`: the notification's workspace, when the caller has no workspace context to scope the call by. */
+  notificationPreviewForLogin(workspaceAccessId: string, preview: string, workspaceId?: string): Promise<string>;
   /**
    * Storage ciphertext (ENC:v1|<dekId>|…) in `body` comes back as transit ciphertext
    * (ENC:v1|tk-…|…) for the client of `caller`, and plaintext configured fields are

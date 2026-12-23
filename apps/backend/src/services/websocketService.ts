@@ -1501,7 +1501,7 @@ class WebSocketService {
 
       // For Web/Electron, create a specific notification entry at the edge
       
-      const preview = await previewForWorkspaceLogin(event.data.preview, workspaceLoginId, { channel: 'socket', notificationId: event.data.id });
+      const preview = await previewForWorkspaceLogin(event.data.preview, workspaceLoginId, { channel: 'socket', notificationId: event.data.id, workspaceId });
       const notification = { ...event.data, preview };
       const notificationData: NotificationData = {
         title: notification.title,
