@@ -50,6 +50,11 @@ const assertionExpectations: AssertionExpectation[] = [
     assertionCall: 'assertValidCanvasAlias(canvasAlias)',
   },
   {
+    stepSnippet: '<callAlias>',
+    parameterName: 'callAlias',
+    assertionCall: 'assertValidCallAlias(callAlias)',
+  },
+  {
     stepSnippet: '<userAlias>',
     parameterName: 'userAlias',
     assertionCall: 'assertValidUserAlias(userAlias)',

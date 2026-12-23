@@ -1,5 +1,5 @@
 /**
- * v1 operation map: SDK operation id -> catalog operation or route.
+ * The operation map: SDK operation id -> catalog operation or route.
  *
  * This is the file that absorbs backend change. When a Zero query is renamed,
  * re-keyed or superseded by a V2, the entry here moves and every already-shipped
@@ -10,7 +10,8 @@
  *
  *   - An operation id, once shipped in a released SDK, never changes meaning.
  *     Retargeting it to a *different* Zero operation is fine; making it mean a
- *     different thing to the caller is not. That is what v2 is for.
+ *     different thing to the caller is not. That needs a new API version, which
+ *     resolves that id with its own target before this map.
  *   - Never delete an id that a released SDK calls. If the catalog operation is
  *     gone, point the id at its replacement, or leave it to fail loudly.
  *   - Argument shaping belongs in `parser.ts`, not here.
@@ -19,18 +20,18 @@
  * found under `projects`.
  */
 
-import type { V1Target } from './types';
+import type { OperationTarget } from './types';
 
 /**
  * A retired id: one a released SDK still calls, whose catalog operation was
  * removed with nothing that answers the same question. `reason` reaches the
  * caller verbatim, so it says what to use instead where there is something.
  */
-function retired(reason: string): V1Target {
+function retired(reason: string): OperationTarget {
   return { kind: 'retired', reason };
 }
 
-export const V1_MAPPER: Readonly<Record<string, V1Target>> = {
+export const OPERATION_MAP: Readonly<Record<string, OperationTarget>> = {
   // ----- activities -----
   'activities.list': { kind: 'query', name: 'userActivitiesV2' },
   'activities.listPaginated': { kind: 'query', name: 'userActivitiesPaginatedV2' },
@@ -201,7 +202,7 @@ export const V1_MAPPER: Readonly<Record<string, V1Target>> = {
   'canvases.saveVersion': {
     kind: 'direct',
     method: 'POST',
-    path: (args) => `/canvas/${encodeURIComponent(String(args['canvasId'] ?? ''))}/versions`,
+    path: (args) => `/canvases/${encodeURIComponent(String(args['canvasId'] ?? ''))}/versions`,
   },
   'canvases.renameVersion': { kind: 'mutator', name: 'canvasVersion.rename' },
   'canvases.restoreVersion': { kind: 'mutator', name: 'canvasVersion.restore' },
@@ -597,13 +598,12 @@ export const V1_MAPPER: Readonly<Record<string, V1Target>> = {
   'workspace.deleteClassificationMapping': { kind: 'mutator', name: 'classificationMapping.delete' },
 };
 
-// DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
-// /** Every operation id v1 serves. */
-// export function v1OperationIds(): string[] {
-//   return Object.keys(V1_MAPPER);
-// }
+/** Every operation id the SDK API serves. */
+export function operationIds(): string[] {
+  return Object.keys(OPERATION_MAP);
+}
 
-/** Resolve an operation id, or undefined when v1 does not define it. */
-export function resolveV1Operation(op: string): V1Target | undefined {
-  return Object.prototype.hasOwnProperty.call(V1_MAPPER, op) ? V1_MAPPER[op] : undefined;
+/** Resolve an operation id, or undefined when the map does not define it. */
+export function resolveOperation(op: string): OperationTarget | undefined {
+  return Object.prototype.hasOwnProperty.call(OPERATION_MAP, op) ? OPERATION_MAP[op] : undefined;
 }

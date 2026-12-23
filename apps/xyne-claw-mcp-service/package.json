@@ -16,6 +16,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.0",
     "express": "4.22.2",
+    "ioredis": "5.11.1",
     "xyne-claw-mcp-common": "workspace:*",
     "xyne-claw-shared": "workspace:*"
   },

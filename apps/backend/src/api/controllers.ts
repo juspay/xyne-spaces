@@ -142,6 +142,8 @@ export { searchMetricsController } from '@/controllers/searchMetricsController';
 export { TicketMigrationController } from '@/controllers/ticketMigrationController';
 export { ingestWebhook, ingestWebhookCheck, listChannelSources, refetchChannelSources } from '@/api/external-source-sync/external-source-sync.controller';
 export { authCallback, connect, connectChannelEmailWorkspace, connectChannelEmailWorkspaceInit, connectInit, connectRecordingDocInit, connectRecordingEmailInit, connectWorkspace, connectWorkspaceInit } from '@/integrations/routes/google-auth';
+export { approve, consent, sdkSsoInit, sdkSsoLogout, sdkSsoPoll, sdkSsoRefresh, status as status_sdk } from '@/api/sdk/auth-sso/auth-sso.controller';
+export { sdkHealth, sdkRetiredV1Mutate, sdkRetiredV1Query, sdkRetiredV2Mutate, sdkRetiredV2Query, sdkVersion } from '@/api/sdk/sdk.controller';
 export { confirmTag, createConfig, createTag, deleteConfig, deleteTag, getCategoriesCatalog, getConfig as getConfig_tags, getTagsByIds, getUniqueTagValues, listConfigs, listTags, setManualTags, updateConfig, updateTag } from '@/tags/controller';
 
 export const deskTags = new DeskTagsConfigController();
@@ -160,7 +162,6 @@ export { clawAccessibleCollections, clawCollectionItems, clawDownloadCollectionI
 export {
   clawAgentCancel,
   clawAgentProgress,
-  clawApproveReplyDraft,
   clawConversationByMessage,
   clawConversationMessage,
   clawConversationMeta,
@@ -242,7 +243,7 @@ export { vespaSchema, vespaSearch, vespaSearchIntent } from '@/api/vespa-search/
 export { internalSdlcAgentRegistered, internalSdlcArtifactsCurrentList, internalSdlcArtifactsCurrentRead, internalSdlcArtifactsList, internalSdlcHubKnowledge, internalSdlcHubSkill, internalSdlcPullRequests, internalSdlcRepositoryContext, internalSdlcWikiPagesList, internalSdlcWikiPagesWrite } from '@/api/internal/sdlc.controller';
 export { internalCanvasContent, internalCanvasRead, internalCanvasUpdate, internalCanvasWrite } from '@/api/internal/canvas.controller';
 export { internalDeadTransitKeyOwners, internalTransitKeyOwnerInWorkspace } from '@/api/internal/transitKeyOwners.controller';
-export { internalAutodraftCallback, internalAutomationClawCallback, internalBrainBuildEnded, internalBrainRetryGivenUp, internalCallAiClawCallback, internalClawUserProfile, internalConversationAccess, internalDeskCanvasCallback, internalDeskReportCallback, internalGetOrCreateDm, internalPostAsUser, internalReactAsUser, internalTwinReplyDraft, internalWorkflowClawCallback } from '@/api/internal/s2s.controller';
+export { internalAutodraftCallback, internalAutomationClawCallback, internalBrainBuildEnded, internalBrainRetryGivenUp, internalCallAiClawCallback, internalClawUserProfile, internalConversationAccess, internalDeskCanvasCallback, internalDeskReportCallback, internalTwinReplyDraft, internalWorkflowClawCallback } from '@/api/internal/s2s.controller';
 export { internalTransitProxyClientManifest, internalTransitProxyVerifyToken } from '@/api/internal/transitProxy.controller';
 export { bitbucketWebhook, githubWorkspaceWebhook, qaAlertsWebhook } from '@/api/webhooks/webhooks.controller';
 export { livekitWebhook } from '@/api/livekit/livekit.controller';

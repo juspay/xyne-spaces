@@ -1,7 +1,10 @@
 import { QueryResultType } from '@rocicorp/zero';
 import { queries } from '../../../zero/queries';
 import { MessageType, parseAppliedTags, visibleTags } from '@xyne/shared';
-import { getInitialMessageFromConversation } from '../../../utils/conversationMessageHelpers';
+import {
+  getInitialMessageFromConversation,
+  isTicketCardOnlyMessage,
+} from '../../../utils/conversationMessageHelpers';
 import {
   isUndecryptableMessage,
   UNDECRYPTABLE_MESSAGE_TEXT,
@@ -130,8 +133,16 @@ export const shouldShowAvatar = (
     return prevItem.data.msgType === MessageType.SYSTEM;
   };
 
+  const isTicketCardOnlyItem = (item: CombinedMessageItem): boolean =>
+    item.type === 'conversation' &&
+    isTicketCardOnlyMessage(getInitialMessageFromConversation(item.data), item.data);
+
   // Always show avatar after a system message
-  if (isPreviousMessageSystem()) return true;
+  if (
+    isPreviousMessageSystem() &&
+    !(isTicketCardOnlyItem(currentItem) && isTicketCardOnlyItem(prevItem))
+  )
+    return true;
 
   const currentSenderId = getCurrentSenderId(currentItem);
   const prevSenderId = getCurrentSenderId(prevItem);

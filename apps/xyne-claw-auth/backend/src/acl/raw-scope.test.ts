@@ -33,6 +33,19 @@ describe("rawScope", () => {
     });
   });
 
+  it("every grant counts, not only the first", async () => {
+    const text = await runAs(person, async () => {
+      addGrant("AgentRun", { orgId: "org-1", conversationId: "c1" }, { read: true });
+      addGrant("AgentRun", { orgId: "org-1", conversationId: "c2" }, { read: true });
+      return rawScope("AgentRun").values;
+    });
+    expect(text).toEqual([["a", "a-spaces"], "org-1", "org-1", "c1", "org-1", "c2"]);
+  });
+
+  it("an agent's own run that names no agent: no rows", async () => {
+    expect((await render({ ...agentRun, agentSlug: undefined } as Principal)).text).toBe('("userId" = ANY($1::text[]) AND "orgId" = $2 AND FALSE)');
+  });
+
   it("no org: no rows", async () => {
     expect((await render({ ...person, orgId: undefined } as Principal)).text).toContain("FALSE");
   });

@@ -9,6 +9,7 @@ reads a value, no I/O. The code that runs on the plaintext is in `@xyne/transfor
 |---|---|---|
 | `src/contract/` | `api/` | Every public API route (`/api/...`), called by the clients (dashboard, mobile, electron, SDK/CLI). One folder per URL segment. |
 | | `internal-api/` | Every internal route (`/internal/...`), called only by our own services inside the cluster, with service logins. |
+| | `sdk-api/` | The SDK API's own routes (`/api/sdk/v3/...`): SDK operations with no product route to share. Reached only through the SDK API (its login and error envelope); a product route the SDK also serves keeps its contract in `api/`. |
 | | `mutators.ts` | Every Zero mutator's contract. |
 | | `composeTemplates.ts` | Every compose template's declaration (name and inputs). The builds are in `@xyne/transform` `src/compose.ts`. |
 | | `gateway-answers.ts` | Replies from outside services (calendar, Slack, mail, LLMs) that come back through the egress gateway: what is unreadable and which facts the backend gets. |
@@ -28,6 +29,7 @@ reads a value, no I/O. The code that runs on the plaintext is in `@xyne/transfor
 |---|---|
 | An API route | `contract/api/<segment>/index.ts` |
 | An internal service route | `contract/internal-api/<segment>/index.ts` |
+| An SDK operation with no product route | `contract/sdk-api/<segment>/index.ts` (the backend's controller in `api/sdk/sdk.controller.ts`, served from `api/sdk/direct.ts`) |
 | A Zero mutator | `contract/mutators.ts` |
 | A compose template | declaration in `contract/composeTemplates.ts`, build in `@xyne/transform` `src/compose.ts` |
 | A reply from an outside service | `contract/gateway-answers.ts` |

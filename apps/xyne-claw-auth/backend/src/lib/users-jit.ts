@@ -99,7 +99,7 @@ export async function resolveClawUserIdForSpacesIdentity(
 /**
  * Inverse of `resolveClawUserIdForSpacesIdentity`: canonical Claw user id →
  * the raw (workspace-scoped) Spaces user id. Needed when a Claw-owned id must
- * be handed BACK to Spaces APIs (openDm, postAsUser, …) — Spaces keys its own
+ * be handed BACK to Spaces APIs (openDm, twin-reply-draft, …) — Spaces keys its own
  * users table by the workspace-scoped id and can't resolve a Claw-internal id.
  * Falls back to the input when there is no identity row (legacy rows where the
  * Claw user id IS the Spaces id).

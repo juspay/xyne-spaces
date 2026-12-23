@@ -50,13 +50,7 @@ export const xyneSpacesAdapter: StdioMcpAdapter = {
     "spaces-sdlc-read-artifact",
     "spaces-sdlc-list-repositories",
     "spaces-sdlc-list-tracks",
-    "spaces-sdlc-create-track",
-    "spaces-sdlc-create-track-folder",
     "spaces-sdlc-list-artifact-types",
-    "spaces-sdlc-create-artifact-type",
-    "spaces-sdlc-write-artifact",
-    "spaces-sdlc-archive-artifact",
-    "spaces-sdlc-create-pull-request",
     "spaces-sdlc-list-entity-links",
     "spaces-sdlc-list-artifact-versions",
     "spaces-automations-list",
@@ -79,7 +73,7 @@ export const xyneSpacesAdapter: StdioMcpAdapter = {
   // message AS THE USER, so it must require explicit consent before sending.
   // apps-send-message (in the sibling xyne-spaces-app-tools MCP) is NOT
   // gated by design — that one acts as the bot identity, autonomously.
-  writeTools: ["spaces-create-ticket", "spaces-create-bulk-tickets", "spaces-update-ticket", "spaces-update-bulk-tickets", "spaces-send-ticket-email", "spaces-schedule-call", "spaces-start-call", "spaces-create-canvas", "spaces-edit-canvas", "user-send-message", "spaces-upload-to-kb", "spaces-automation-submit", "spaces-automation-webhook-issue"],
+  writeTools: ["spaces-create-ticket", "spaces-create-bulk-tickets", "spaces-update-ticket", "spaces-update-bulk-tickets", "spaces-send-ticket-email", "spaces-schedule-call", "spaces-start-call", "spaces-create-canvas", "spaces-edit-canvas", "user-send-message", "spaces-upload-to-kb", "spaces-automation-submit", "spaces-automation-webhook-issue", "spaces-sdlc-create-track", "spaces-sdlc-create-track-folder", "spaces-sdlc-create-artifact-type", "spaces-sdlc-write-artifact", "spaces-sdlc-archive-artifact", "spaces-sdlc-create-pull-request"],
   credentialFields: [
     { name: "url", label: "Xyne Spaces URL", type: "text", placeholder: "https://app.example.org" },
     { name: "token", label: "Google Auth Token", type: "password", placeholder: "Paste your google_access_token" },

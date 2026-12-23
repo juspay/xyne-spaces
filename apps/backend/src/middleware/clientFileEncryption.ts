@@ -4,6 +4,7 @@ import { config } from '@/config/env';
 import { currentRequest } from '@/database/tenant/context';
 import type { TransitCaller } from '@/services/encryption';
 import { transitCaller } from './decryptionMiddleware';
+import { API_PREFIX, productRouteOf } from '@/framework/contractGate';
 
 const CLIENT_FILE_ENCRYPTION = Symbol('clientFileEncryption');
 /** The ingress transit proxy's identity header (`TRANSIT_PROXY_HEADER` in apps/middelware/authenticator.ts). */
@@ -35,8 +36,10 @@ const UNENCRYPTED_FILE_WRITES: ReadonlyArray<{ method: string; path: RegExp }> =
  * Electron, JSON calls) and the plaintext routes keep sending and receiving plaintext.
  */
 export function clientFileEncryption(req: Request, res: Response, next: NextFunction): void {
-  const path = req.originalUrl.split('?')[0] ?? '';
-  if (!isClientEncryptedFileRoute(req.method, path)) {
+  // An SDK API address that serves a product route (mountSdkCopy) takes that route's files.
+  const product = req.apiContract ? productRouteOf(req.apiContract) : undefined;
+  const path = product ? `${API_PREFIX}${product.path}` : req.originalUrl.split('?')[0] ?? '';
+  if (!isClientEncryptedFileRoute(product?.method ?? req.method, path)) {
     next();
     return;
   }
@@ -73,8 +76,11 @@ export function isClientFileEncryption(req: Request): boolean {
 export function isUnencryptedFileWrite(): boolean {
   const req = currentRequest();
   if (!req) return false;
-  const path = req.originalUrl.split('?')[0] ?? '';
-  return UNENCRYPTED_FILE_WRITES.some(r => r.method === req.method && r.path.test(path));
+  // An SDK API address that serves a product route (mountSdkCopy) stores its files as that route does.
+  const product = req.apiContract ? productRouteOf(req.apiContract) : undefined;
+  const path = product ? `${API_PREFIX}${product.path}` : req.originalUrl.split('?')[0] ?? '';
+  const method = product?.method ?? req.method;
+  return UNENCRYPTED_FILE_WRITES.some(r => r.method === method && r.path.test(path));
 }
 
 /**

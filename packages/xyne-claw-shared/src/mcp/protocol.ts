@@ -206,7 +206,7 @@ export interface ToolDescriptor {
   inputSchema: Record<string, unknown>;
 }
 
-export type ServiceErrorCode = "launch-required" | "launch-not-allowed" | "tool-error" | "bad-request" | "unauthorized";
+export type ServiceErrorCode = "launch-required" | "launch-not-allowed" | "tool-error" | "bad-request" | "unauthorized" | "unavailable";
 
 export type ServiceResponse<T> =
   | { ok: true; result: T }

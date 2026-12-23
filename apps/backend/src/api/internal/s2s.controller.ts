@@ -8,75 +8,20 @@ import { handleWorkflowClawCallback } from '@/workflowsV2/agents/callback';
 import { clawService } from './clawService';
 import {
   checkConversationAccessForNamedUser,
-  getOrCreateDmInNamedWorkspace,
   handleAutoDraftClawCallbackInChannelWorkspace,
   handleAutomationClawCallbackInExecutionWorkspace,
   handleDeskCanvasClawCallbackInCanvasWorkspace,
   handleDeskReportClawCallbackInChannelWorkspace,
-  postAsNamedUser,
-  reactAsNamedUser,
   readClawUserProfileForNamedUser,
   storeTwinReplyDraftInOwnerWorkspace,
 } from '@/bypassAcl/apiRouteServices';
 import { endBuildRunInWorkspace, retryGivenUpInWorkspace } from '@/bypassAcl/brainServices';
 
-// ─── The S2S routes app.ts wrote inline (/internal/postAsUser, the ────────────────────────────
+// ─── The S2S routes app.ts wrote inline (the twin reply draft, the ─────────────────────────
 // ─── Claw run callbacks), with the same answers. claw-auth alone calls them, and signs each call. ─
 // ─── The bodies can carry message plaintext: never log them. ────────────────────────────────────
 
 const clawOptions = { checks: { clawService } };
-
-/** POST /internal/postAsUser: a USER message posted for the human `userId` (never a BOT one). 201. */
-export const internalPostAsUser = controller(api.internal.postAsUser, clawOptions, async ({ body }, reply) => {
-  const result = await postAsNamedUser((body as { userId?: string } | undefined)?.userId, body);
-  reply.status(201);
-  return result;
-});
-
-/** POST /internal/reactAsUser: adds `emojiName` to `messageId` as `userId`. */
-export const internalReactAsUser = controller(api.internal.reactAsUser, clawOptions, async ({ body }) => {
-  try {
-    const { messageId, emojiName, userId } = (body ?? {}) as {
-      messageId?: string;
-      emojiName?: string;
-      userId?: string;
-    };
-
-    if (!messageId || !emojiName || !userId) {
-      throw new ContractError(400, { error: 'messageId, emojiName and userId are required' });
-    }
-    const emoji = emojiName.trim();
-    if (!emoji || emoji.length > 100) {
-      throw new ContractError(400, { error: 'Invalid emoji name' });
-    }
-
-    const reactions = await reactAsNamedUser(userId, messageId, emoji);
-    logger.info(`[reactAsUser] ${emoji} as user ${userId} on message ${messageId}`);
-    return { success: true as const, reactions };
-  } catch (error) {
-    if (error instanceof ContractError) throw error;
-    logger.error('Error in reactAsUser:', error);
-    throw new ContractError(500, { error: 'Internal server error' });
-  }
-});
-
-/** POST /internal/getOrCreateDm: the DM channel between `userId` and `targetUserId`. */
-export const internalGetOrCreateDm = controller(api.internal.getOrCreateDm, clawOptions, async ({ body }) => {
-  try {
-    const { userId, targetUserId, workspaceId } = (body ?? {}) as {
-      userId?: string; targetUserId?: string; workspaceId?: string;
-    };
-    if (!userId || !targetUserId || !workspaceId) {
-      throw new ContractError(400, { error: 'userId, targetUserId and workspaceId are required' });
-    }
-    const channelId = await getOrCreateDmInNamedWorkspace(userId, targetUserId, workspaceId);
-    return { channelId };
-  } catch (err) {
-    if (err instanceof ContractError) throw err;
-    logger.error('[getOrCreateDm] failed', err);
-    throw new ContractError(500, { error: 'Internal error' });
-  }
-});
 
 /** POST /internal/twin-reply-draft: stores a twin reply draft, with its destination's name. */
 export const internalTwinReplyDraft = controller(api.internal.twinReplyDraft, clawOptions, async ({ body }) => {

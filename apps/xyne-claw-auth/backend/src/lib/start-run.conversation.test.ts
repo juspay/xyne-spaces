@@ -2,7 +2,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
 const SIGNED = "stop here: the token is all this test is about";
-const m = vi.hoisted(() => ({ mint: vi.fn() }));
+const m = vi.hoisted(() => ({ mint: vi.fn(), prepareDataPlaneRun: vi.fn() }));
 vi.mock("./session-tokens.js", () => ({ mintSessionToken: m.mint }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../config.js", () => ({ CONFIG: { internalUrl: "http://auth.local", defaultAgentSlug: "assistant" } }));
@@ -14,12 +14,13 @@ vi.mock("../db.js", () => {
 });
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({}) } }));
 vi.mock("../repositories/index.js", () => ({ userAgentInstructionRepository: { getEnabledText: async () => null } }));
-vi.mock("./users-jit.js", () => ({ resolveClawUserIdForSpacesIdentity: async (id: string) => id, spacesUserIdForClawUser: async () => null }));
+vi.mock("./users-jit.js", () => ({ resolveClawUserIdForSpacesIdentity: async (id: string) => id, resolveCanonicalUserIdOrSelf: async (id: string) => id, spacesUserIdForClawUser: async () => null }));
 vi.mock("./project-context.js", () => ({ resolveProjectInstructions: async () => null }));
 vi.mock("./sdlc-repository-context.js", () => ({ resolveSdlcHubContextForUser: async () => undefined, loadHubRunContext: vi.fn() }));
 vi.mock("./session-context.js", () => ({ getSessionByConv: async () => null }));
 vi.mock("./fast-mode.js", () => ({ resolveFastMode: async () => false }));
 vi.mock("./spaces-db.js", () => ({ getWorkspaceIdForUser: async () => null, getDmChannelForUserAndAgent: async () => null }));
+vi.mock("./data-plane.js", async (original) => ({ ...(await original<typeof import("./data-plane.js")>()), prepareDataPlaneRun: m.prepareDataPlaneRun }));
 vi.mock("../middleware/agent-acl.js", () => ({ isAgentAdmin: async () => false }));
 
 const { prepareRun } = await import("./start-run.js");
@@ -38,4 +39,19 @@ it("signs the run's conversation, or its branch's own session when it has one", 
   expect(await signedConversation({ conversationId: "chat-1" })).toBe("chat-1");
   expect(await signedConversation({ conversationId: "chat-1", piSessionConversationId: "chat-1__branch__m1" })).toBe("chat-1__branch__m1");
   expect(await signedConversation({})).toBeUndefined();
+});
+
+it("starts a sealed turn at the data plane with its box, command and title request", async () => {
+  m.mint.mockReset().mockReturnValue("token");
+  m.prepareDataPlaneRun.mockRejectedValue(new Error("stop here"));
+  const sealedTask = { keyId: "k1", epk: "e", sealed: "s" };
+  const start = async (signed: Record<string, unknown>, makeTitle?: boolean) => {
+    await prepareRun({
+      body: { userId: "u1", task: "", agentSlug: "helper", conversationId: "chat-1", providerConfigs: {} }, isInternalRun: true, wantsSse: false,
+      browser: { deviceSignature: "dev_1.p.s", signed: { sealedTask, ...signed } }, makeTitle,
+    } as never);
+    return m.prepareDataPlaneRun.mock.lastCall![0];
+  };
+  expect(await start({ command: "/goal" }, true)).toMatchObject({ sealedTask, command: "/goal", makeTitle: true });
+  expect((await start({})).makeTitle).toBeUndefined();
 });
