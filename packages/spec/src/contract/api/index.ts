@@ -80,7 +80,6 @@ import { searchMetrics } from './search-metrics/index.js';
 import { merchants } from './merchants/index.js';
 import { tickets } from './tickets/index.js';
 import { vespaSearch } from './vespa-search/index.js';
-import { memory } from './memory/index.js';
 import { canvas } from './canvas/index.js';
 import { externalSourceSync } from './external-source-sync/index.js';
 import { sdlc } from './sdlc/index.js';
@@ -178,7 +177,6 @@ export const api = route('', {
   merchants,
   tickets,
   vespaSearch,
-  memory,
   canvas,
   meet,
   externalSourceSync,
@@ -594,17 +592,6 @@ export const auth = defineAuth(api, {
   meet: 'sam-service',
   // The ingest webhook is called by the providers: no login; the source's own check (ingestSourceAuth) runs instead.
   externalSourceSync: { sources: 'session', refetch: 'session', ingestCheck: 'public', ingest: 'public' },
-  memory: {
-    claw: 'app',
-    search: 'session',
-    index: 'session',
-    replaceSession: 'session',
-    sessionHistory: 'session',
-    deleteSessions: 'session',
-    vespaMemory: 'session',
-    update: 'session',
-    delete: 'session',
-  },
   vespaSearch: { claw: 'app', search: 'session', intent: 'session', schema: 'session' },
   sdlc: 'session',
   canvas: {

@@ -13,7 +13,6 @@ const mocks = vi.hoisted(() => ({
   recordedHostOp: vi.fn((_op: string, run: () => Promise<unknown>) => run()),
   spacesNow: vi.fn(() => 1_000_000_000_000),
   search: vi.fn(),
-  memorySearch: vi.fn(),
   appFetch: vi.fn(),
   ingestAttachments: vi.fn(),
 }));

@@ -151,7 +151,7 @@ export interface ToolDef {
    * those tools an `appHandler` here — no duplicate `apps-*` tool is created;
    * it's the SAME tool, app backend. Tools WITHOUT one still run in app mode
    * through `handler` when that handler only hits dual-auth `/claw` routes
-   * (the ../spaces-api reads / search / memorySearch — authenticateUserOrApp on the Spaces
+   * (the ../spaces-api reads / search — authenticateUserOrApp on the Spaces
    * side), which is most of the read tools.
    */
   appHandler?: (params: Record<string, unknown>, ctx: HandlerContext) => Promise<ToolResult>;
