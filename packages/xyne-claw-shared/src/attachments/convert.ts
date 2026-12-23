@@ -50,8 +50,6 @@ export interface VideoKeyframe {
 export interface IngestedAttachments {
   /** Markdown/context files, in shadow-order (see module header). */
   derivedContextFiles: ContextFile[];
-  /** Raw PDF bytes kept alongside the extracted markdown. */
-  pdfBuffers: Array<{ fileName: string; buf: Buffer }>;
   xlsxBuffers: Array<{ fileName: string; buf: Buffer }>;
   videoKeyframes: VideoKeyframe[];
   /** Raw recordings retained only for /record-skill's sandbox analyzer. */
@@ -216,16 +214,8 @@ export async function convertAttachments(
     convertAll(htmlAttachments, htmlBufferToMarkdown, ""),
   ]);
 
-  // PDF — markdown sibling AND retain raw bytes for fill-pdf-form / inspect.
   const pdfAttachments = all.filter((a) => isPdfAttachment(a.fileName, a.mimeType));
-  const pdfBuffers: Array<{ fileName: string; buf: Buffer }> = [];
-  const pdfDerived = await Promise.all(
-    pdfAttachments.map(async (a) => {
-      const buf = decode(a);
-      pdfBuffers.push({ fileName: a.fileName, buf });
-      return { path: `${a.fileName}.md`, content: await pdfBufferToMarkdown(buf, a.fileName) };
-    }),
-  );
+  const pdfDerived = await convertAll(pdfAttachments, pdfBufferToMarkdown, ".md");
 
   // Video — narrative file + keyframes for the prompt.
   const videoAttachments = all.filter((a) => isVideoAttachment(a.fileName, a.mimeType));
@@ -281,7 +271,6 @@ export async function convertAttachments(
 
   return {
     derivedContextFiles,
-    pdfBuffers,
     xlsxBuffers,
     videoKeyframes,
     videoBuffers,
