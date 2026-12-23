@@ -64,8 +64,8 @@ const VARIANTS = {
       '244924431232-5og3nosfdr8bl2huvrqg9hfrvveva9ea.apps.googleusercontent.com',
     googleServicesRelDir: 'assets/configs/prod',
     usesCleartextTraffic: false,
-    androidReleaseStoreFile: '../../assets/secrets/xynespaces-release.keystore',
-    androidReleaseKeyAlias: 'xynespacesrelease',
+    androidReleaseStoreFile: '../../assets/secrets/xynespaces-prod.keystore',
+    androidReleaseKeyAlias: 'xynespacesprod',
   },
   // Sandbox has its own package, signing key and Google project, so its Sign-In clients never
   // clash with prod's. Its Android client is matched by package name + the sandbox keystore's
