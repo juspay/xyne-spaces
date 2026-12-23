@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { xyneSpacesAdapter } from "../mcp/connectors/adapters/xyne-spaces.js";
+import { xyneSpacesAppToolsAdapter } from "../mcp/connectors/adapters/xyne-spaces-app-tools.js";
 import {
   buildSdlcAgentToolProfile,
   mergeSdlcToolProfile,
@@ -60,6 +61,14 @@ describe("sdlcToolPermissions", () => {
     const watched = sdlcToolPermissions(profile.tools.direct, true);
     for (const name of [SDLC_TOOL_NAMES.writeArtifact, SDLC_TOOL_NAMES.archiveArtifact, SDLC_TOOL_NAMES.createTrack, SDLC_TOOL_NAMES.createTrackFolder, SDLC_TOOL_NAMES.createArtifactType, SDLC_TOOL_NAMES.createPullRequest]) {
       expect(watched[`xyne-spaces__${name}`]).toBe("ask");
+    }
+  });
+});
+
+describe("the bot's Spaces server", () => {
+  it("runs every SDLC tool without approval but the pull request", () => {
+    for (const { name } of SDLC_TOOL_CAPABILITIES) {
+      expect(xyneSpacesAppToolsAdapter.readTools?.includes(name), name).toBe(name !== SDLC_TOOL_NAMES.createPullRequest);
     }
   });
 });
