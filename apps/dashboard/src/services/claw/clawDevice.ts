@@ -8,7 +8,9 @@ import {
   cardRunSignature,
   connectionSignatureHeaders,
   credentialSignature,
+  sealConnectorFields,
   sealTypedKey,
+  type IntakeBox,
   shareSignature,
   type CredentialIntake,
   currentDevice,
@@ -221,18 +223,29 @@ export async function clawTypedKeyBox(
   intake: CredentialIntake,
   typed: { value: string; baseUrl?: string | undefined },
   user: ClawPasskeyUser = signedInPasskeyUser(),
-): Promise<{ keyId: string; epk: string; sealed: string; deviceSignature: string }> {
-  const box = await sealTypedKey(intake, typed);
-  const deviceSignature = await signWithClawDevice(
-    () =>
-      credentialSignature({
-        path: intake.path,
-        kind: intake.kind,
-        agent: intake.agent,
-        box: box.sealed,
-      }),
-    user,
-  );
+): Promise<IntakeBox & { deviceSignature: string }> {
+  return signedBox(intake, await sealTypedKey(intake, typed), user);
+}
+
+/** The same for the fields a user typed for a connector (`intake` from its intake endpoint). */
+export async function clawConnectorBox(
+  intake: CredentialIntake,
+  fields: Record<string, string>,
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<IntakeBox & { deviceSignature: string }> {
+  return signedBox(intake, await sealConnectorFields(intake, fields), user);
+}
+
+async function signedBox(
+  intake: CredentialIntake,
+  box: IntakeBox,
+  user: ClawPasskeyUser,
+): Promise<IntakeBox & { deviceSignature: string }> {
+  // Asks whether this browser is still approved (it can be revoked elsewhere) before signing.
+  const failed = await approveClawDevice(user);
+  if (failed) throw new ClawDeviceSigningError(failed);
+  const { path, kind, agent } = intake;
+  const deviceSignature = await credentialSignature({ path, kind, agent, box: box.sealed });
   return { ...box, deviceSignature };
 }
 

@@ -10,43 +10,23 @@
  * subsequent edits.
  */
 
-import https from "node:https";
 import type { ToolDefinition, ToolExecutionContext } from "../types.js";
 import { PPTX_DESIGNER_SYSTEM_PROMPT } from "./prompt.js";
 
 import { createLogger } from "../../logger.js";
+import { serviceFetch } from "../../mcp/outbound.js";
 const log = createLogger("tools");
 
 // ─── HTTP helper ─────────────────────────────────────────────────────────────
 
-/** POST JSON using native https — bypasses undici/fetch HTTP/2 GOAWAY issues. */
-function httpsPost(
+/** POST JSON to the configured model gateway. */
+async function postJson(
   url: string,
   body: string,
   headers: Record<string, string>,
 ): Promise<{ status: number; text: string }> {
-  return new Promise((resolve, reject) => {
-    const parsed = new URL(url);
-    const req = https.request(
-      {
-        hostname: parsed.hostname,
-        port: parsed.port || undefined,
-        path: parsed.pathname + parsed.search,
-        method: "POST",
-        headers: { ...headers, "Content-Length": Buffer.byteLength(body) },
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (c: Buffer) => chunks.push(c));
-        res.on("end", () =>
-          resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8") }),
-        );
-      },
-    );
-    req.on("error", reject);
-    req.write(body);
-    req.end();
-  });
+  const res = await serviceFetch(url, url, { method: "POST", headers, body });
+  return { status: res.status, text: await res.text() };
 }
 
 // ─── Sanitizers ──────────────────────────────────────────────────────────────
@@ -300,7 +280,7 @@ async function callLlmForSlides(
     const authHeader = llm.authType === "oauth_token"
       ? { Authorization: `Bearer ${llm.apiKey}` }
       : { "x-api-key": llm.apiKey };
-    const res = await httpsPost(
+    const res = await postJson(
       llm.endpoint,
       JSON.stringify({
         model: llm.model,
@@ -344,7 +324,7 @@ async function callLlmForSlides(
     return parsed;
   }
 
-  const res = await httpsPost(
+  const res = await postJson(
     llm.endpoint,
     JSON.stringify({
       model: llm.model,

@@ -25,11 +25,17 @@ vi.mock("../logger.js", () => ({
   createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn() }),
 }));
 
-vi.mock("../middleware/agent-acl.js", () => ({
-  getRequesterId: vi.fn(() => undefined),
-}));
+const { resolveSandboxAccess: resolve } = await import("./sandbox-access.js");
+const { runAs } = await import("../acl/principal.js");
 
-const { resolveSandboxAccess } = await import("./sandbox-access.js");
+type Person = { kind: "user"; userId: string; ids: string[]; orgId: string };
+const person = (userId: string, orgId = "org-1", ids: string[] = [userId]): Person => ({ kind: "user", userId, ids, orgId });
+
+/** Resolve as `who`, inside their request. */
+async function resolveSandboxAccess(sandboxId: string, who: string | Person, spacesUserId?: string) {
+  const p = typeof who === "string" ? person(who) : who;
+  return runAs(p, () => resolve(sandboxId, p, spacesUserId));
+}
 
 describe("resolveSandboxAccess", () => {
   beforeEach(() => {
@@ -71,4 +77,21 @@ describe("resolveSandboxAccess", () => {
     state.verdicts = { c1: "unknown" };
     expect(await resolveSandboxAccess("sbx-1", "u2")).toEqual({ allow: false, reason: "denied" });
   });
+});
+
+describe("resolveSandboxAccess across people and orgs", () => {
+  beforeEach(() => {
+    state.rows = [{ conversationId: "c1", createdByUserId: "user-a" }];
+    state.verdicts = {};
+  });
+
+  it("knows the owner by any of their ids", async () => {
+    expect(await resolveSandboxAccess("sbx-1", person("spaces-a", "org-1", ["spaces-a", "user-a"]))).toEqual({ allow: true, reason: "owner" });
+  });
+
+  it("refuses a same-org person who is not in the sandbox's conversation", async () => {
+    state.verdicts = { c1: "denied" };
+    expect(await resolveSandboxAccess("sbx-1", "user-b")).toEqual({ allow: false, reason: "denied" });
+  });
+
 });

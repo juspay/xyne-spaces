@@ -4,6 +4,7 @@ import { BaseACL } from '../core/base-acl';
 import { MutationACLError, TableSchema } from '../core/types';
 import { zql } from '../../queries';
 import { hasChannelMutationAccess } from '../core/guest-access';
+import { getUserInWorkspaceOrThrow } from './users-acl';
 export class CallParticipantsACL extends BaseACL<'call_participants'> {
 
   private async verifyChannelInWorkspace(channelId: string, tx: Transaction<Schema>): Promise<void> {
@@ -40,6 +41,13 @@ export class CallParticipantsACL extends BaseACL<'call_participants'> {
     }
 
     await this.verifyChannelInWorkspace(callData.channel.id, tx);
+
+    // An invite rings the invitee's phone, so they must be in the caller's workspace. Checked
+    // before the guest branch, which returns early: guests ring people too when starting a call.
+    if (args.userId !== this.ctx.userID) {
+      await getUserInWorkspaceOrThrow(args.userId, this.ctx.workspaceId, tx);
+    }
+
     if (this.ctx.role === 'GUEST') {
       const hasGuestAccess = await hasChannelMutationAccess(this.ctx, tx, callData.channel.id, {
         allowPublicForNonGuests: true,

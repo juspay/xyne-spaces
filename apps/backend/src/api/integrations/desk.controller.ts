@@ -25,7 +25,7 @@
 import { revokeGoogleToken } from '@/services/googleTokenRevoke';
 import { randomUUID } from 'crypto';
 import { db } from '@/database/client';
-import { decrypt } from '@/services/encryptionService';
+import type { DbExternalSource } from '@/database/db';
 import { logger } from '@/utils/logger';
 import { microsoftDeskService } from '@/services/microsoftDeskService';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
@@ -86,7 +86,7 @@ async function assertChannelOwner(channelId: string, userId: string): Promise<vo
 
 async function findActiveSourceForChannel(
   channelId: string,
-): Promise<{ id: string; sourceType: string; displayName: string; credentials: string } | null> {
+): Promise<Pick<DbExternalSource, 'id' | 'sourceType' | 'displayName' | 'credentials' | 'workspaceId' | 'accessToken' | 'refreshToken'> | null> {
   return db.externalSource.findFirst({
     where: {
       channelId,
@@ -94,7 +94,7 @@ async function findActiveSourceForChannel(
       sourceType: { in: [...MAILBOX_SOURCE_TYPES] },
       NOT: { OR: [{ name: { startsWith: 'google-dl-sync--' } }, { name: { startsWith: 'microsoft-dl-sync--' } }] },
     },
-    select: { id: true, sourceType: true, displayName: true, credentials: true },
+    select: { id: true, sourceType: true, displayName: true, credentials: true, workspaceId: true, accessToken: true, refreshToken: true },
     orderBy: { createdAt: 'desc' },
   });
 }
@@ -169,13 +169,9 @@ export const disconnectDesk = controller(api.integrations.desk.disconnect, async
       // inactive regardless, and the user can retry if needed.
       try {
         if (source.sourceType === ExternalSourcePlatform.GOOGLE) {
-          const creds = JSON.parse(decrypt(source.credentials)) as {
-            refreshToken?: string;
-            accessToken?: string;
-          };
-          const tokenToRevoke = creds.refreshToken || creds.accessToken;
+          const tokenToRevoke = source.refreshToken ?? source.accessToken;
           if (tokenToRevoke) {
-            await revokeGoogleToken(tokenToRevoke);
+            await revokeGoogleToken(tokenToRevoke, source.workspaceId);
           }
         }
         // Microsoft delegated tokens: no provider revoke endpoint. Document

@@ -6,8 +6,8 @@ import { transitProxy } from './transit-proxy/index.js';
 import { appsChatActionResponseSchema } from '../apps/chat/index.js';
 
 // ─── The S2S routes app.ts wrote inline (/internal/postAsUser, the ────────────────────────────
-// ─── Claw run callbacks): `x-s2s-key` must be INTERNAL_S2S_KEY or XYNE_CLAW_S2S_KEY, checked ───
-// ─── by the controllers. Bodies are open here: the controllers check them as app.ts did, ───────
+// ─── Claw run callbacks): claw-auth calls them with its service assertion, checked by the ───────
+// ─── controllers. Bodies are open here: the controllers check them as app.ts did, ───────────────
 // ─── with the same answers. Their plaintext bodies are never logged. ────────────────────────────
 
 const body = z.unknown();
@@ -38,20 +38,18 @@ export const internal = route('/internal', {
     response: z.object({ success: z.literal(true), reactions: z.unknown() }),
   },
   /**
-   * The encryption service's check before it deletes registered transit keys: which of these
-   * workspace logins (`auth_session_workspace_access` ids, the JWT `wsa`) and auth sessions
-   * (the JWT `sid`) are gone or expired. Only the ids answered may lose their key; the rest are
-   * live logins. `x-s2s-key` must be ENC_S2S_KEY (the controller's check).
+   * The encryption service's check before it uses or deletes registered transit keys: which of these
+   * workspace logins (`auth_session_workspace_access` ids, the JWT `wsa`) are gone or expired. Only the
+   * ids answered may lose their key; the rest are live logins. `x-s2s-key` must be ENC_S2S_KEY (the
+   * controller's check).
    */
   deadTransitKeyOwners: {
     method: 'POST',
     path: '/transit-key-owners/dead',
     body: z.object({
-      workspaceAccessIds: z.array(z.string().min(1)).max(1000).optional(),
-      // Legacy (token without wsa): remove once every access token carries it.
-      sessionIds: z.array(z.string().min(1)).max(1000).optional(),
+      workspaceAccessIds: z.array(z.string().min(1)).max(1000),
     }),
-    response: z.object({ workspaceAccessIds: z.array(z.string()), sessionIds: z.array(z.string()) }),
+    response: z.object({ workspaceAccessIds: z.array(z.string()) }),
   },
   /**
    * Whether `workspaceAccessId` (an `auth_session_workspace_access` id, the JWT `wsa`) is a live
@@ -84,11 +82,15 @@ export const internal = route('/internal', {
     body,
     response: z.object({ exists: z.boolean(), canAccess: z.boolean() }),
   },
-  /** Claw's result for an email auto-draft run. */
+  /**
+   * Claw's result for an email auto-draft run. `runId` is the run Spaces dispatched for this
+   * conversation and channel; `persisted` is false when no such run is waiting.
+   */
   autodraftCallback: {
     method: 'POST',
     path: '/email/autodraft-callback/:conversationId/:channelId',
     params: z.object({ conversationId: z.string(), channelId: z.string() }),
+    query: z.object({ runId: z.string().optional() }),
     body,
     response: callbackResponse,
   },

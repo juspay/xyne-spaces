@@ -1,7 +1,7 @@
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { isOAuthConnector } from "../routes/oauth-token.js";
-import { SPACES_SESSION_CREDENTIAL_SERVER_TYPES } from "./spaces-session-server-types.js";
+import { SPACES_SERVERS, SPACES_SESSION_CREDENTIAL_SERVER_TYPES } from "./spaces-session-server-types.js";
 
 const log = createLogger("connector-availability");
 
@@ -95,6 +95,7 @@ export async function availableServerTypes(
   ]);
 
   return new Set([
+    ...serverTypes.filter((type) => SPACES_SERVERS.has(type)),
     ...personal.map((c) => c.mcpServer.type),
     ...shared.filter((s) => orgCredentialsFallBack(s.type, s.isOauth)).map((s) => s.type),
     ...agentConns.map((c) => c.mcpServer.type),

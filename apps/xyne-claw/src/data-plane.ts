@@ -36,6 +36,7 @@ import { clawAuthHeaders } from "./run-credentials.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
 import { forEachMarker, hasMarker, refOf } from "./markers.js";
 import { checkReplyFormat, type ReplyFormatCheck, type ResultSectionLimits } from "xyne-claw-shared";
+import { internalFetch, registerInternalOrigin } from "./safe-fetch.js";
 
 const log = createLogger("data-plane");
 
@@ -242,7 +243,7 @@ function dataPlaneHeaders(path: string, body: string, run: DataPlaneRun | undefi
 
 /** POST to the data plane as the runtime (the shim streams the reply itself). */
 function post(path: string, body: string, run: DataPlaneRun | undefined, signal: AbortSignal): Promise<Response> {
-  return fetch(`${SERVER.dataPlaneUrl}${path}`, { method: "POST", headers: dataPlaneHeaders(path, body, run), body, signal });
+  return internalFetch(`${SERVER.dataPlaneUrl}${path}`, { method: "POST", headers: dataPlaneHeaders(path, body, run), body, signal });
 }
 
 /**
@@ -258,7 +259,7 @@ async function postJson<T>(
   signal: AbortSignal,
   refused?: (status: number, err: ErrorReply) => Error | undefined,
 ): Promise<T> {
-  const res = await fetch(url, { method: "POST", headers, body, signal });
+  const res = await internalFetch(url, { method: "POST", headers, body, signal });
   const reply: unknown = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = ErrorReply.parse(reply);
@@ -290,16 +291,47 @@ async function op<T>(
   return out;
 }
 
+/** The run could not be claimed, so none of it ran here. `refused`: another pod has it, or it has ended. */
+export class RunNotStartedError extends Error {
+  constructor(message: string, readonly refused = false) {
+    super(message);
+  }
+}
+
+const notStarted = (what: string) => (status: number, err: ErrorReply) => new RunNotStartedError(`${what}: ${status} ${err.error ?? ""}`.trim(), status < 500);
+const asNotStarted = (err: unknown) => (err instanceof RunNotStartedError ? err : new RunNotStartedError(`data plane: run not claimed: ${errorText(err)}`));
+
+/** How long to ask again for a ticket while claw-auth fails or can't be reached, and how often. Each ticket replaces the last. */
+const TICKET_WAIT_MS = 30_000;
+const TICKET_GAP_MS = 3_000;
+
+async function askForTicket(sessionToken: string, stop?: AbortSignal): Promise<z.infer<typeof TicketReply>> {
+  const url = `${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/data-plane/ticket`;
+  const until = Date.now() + TICKET_WAIT_MS;
+  for (;;) {
+    const headers = { "content-type": "application/json", ...clawAuthHeaders("POST", url, sessionToken) };
+    try {
+      const signal = AbortSignal.any([AbortSignal.timeout(CALL_TIMEOUT_MS), ...(stop ? [stop] : [])]);
+      return await postJson(url, headers, "{}", TicketReply, "data plane: no claim ticket", signal, notStarted("data plane: no claim ticket"));
+    } catch (thrown) {
+      const err = asNotStarted(thrown);
+      if (err.refused || stop?.aborted || Date.now() >= until) throw err;
+      log.warn(`[data-plane] ${err.message}; asking again`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, TICKET_GAP_MS));
+    if (stop?.aborted) throw new RunNotStartedError("data plane: stopped while waiting for a claim ticket");
+  }
+}
+
 /**
  * Bind the run to this pod: a claim ticket from claw-auth (by the run's session token),
  * then the claim at the data plane with this pod's public key.
  */
-async function claimDataPlaneRun(sessionId: string, sessionToken: string): Promise<DataPlaneRun> {
-  const ticketUrl = `${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/data-plane/ticket`;
-  const headers = { "content-type": "application/json", ...clawAuthHeaders("POST", ticketUrl, sessionToken) };
-  const ticket = await postJson(ticketUrl, headers, "{}", TicketReply, "data plane: no claim ticket", AbortSignal.timeout(CALL_TIMEOUT_MS));
+async function claimDataPlaneRun(sessionId: string, sessionToken: string, stop?: AbortSignal): Promise<DataPlaneRun> {
+  const ticket = await askForTicket(sessionToken, stop);
   const { runId, claimTicket, platformCredentialRef, classifierCredentialRef, task } = ticket.data;
-  await op(undefined, "/v1/runs/claim", { runId, claimTicket, podKey: POD_PUBLIC_PEM }, z.unknown());
+  await op(undefined, "/v1/runs/claim", { runId, claimTicket, podKey: POD_PUBLIC_PEM }, z.unknown(), { refused: notStarted("data plane /v1/runs/claim") })
+    .catch((err) => { throw asNotStarted(err); });
   const handle = randomBytes(16).toString("hex");
   const run: DataPlaneRun = {
     runId,
@@ -341,9 +373,9 @@ export function holdDataPlaneRun(work: Promise<unknown>): void {
   work.then(release, release);
 }
 
-/** Claim the run, run `fn` with it as the current run, then end it (after any held work). */
-export async function withDataPlaneRun<T>(sessionId: string, sessionToken: string, fn: () => Promise<T>): Promise<T> {
-  const run = await claimDataPlaneRun(sessionId, sessionToken);
+/** Claim the run (until `stop`), run `fn` with it as the current run, then end it (after any held work). */
+export async function withDataPlaneRun<T>(sessionId: string, sessionToken: string, fn: () => Promise<T>, stop?: AbortSignal): Promise<T> {
+  const run = await claimDataPlaneRun(sessionId, sessionToken, stop);
   try {
     return await current.run(run, fn);
   } finally {
@@ -444,7 +476,9 @@ function startShim(): Promise<number> {
       server.off("error", failed);
       server.on("error", (err) => log.error(`[data-plane] shim server: ${errorText(err)}`));
       server.unref();
-      resolve((server.address() as AddressInfo).port);
+      const port = (server.address() as AddressInfo).port;
+      registerInternalOrigin(`http://127.0.0.1:${port}`);
+      resolve(port);
     });
   });
   return shim;

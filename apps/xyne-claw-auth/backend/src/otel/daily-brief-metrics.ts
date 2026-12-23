@@ -292,8 +292,9 @@ export async function recordDailyBriefActivity(
         lastSeenAt: now,
       },
     });
-  } catch {
+  } catch (err) {
     // metrics must never break a request
+    log.warn(`[daily-brief] activity not recorded kind=${kind}: ${errMsg(err)}`);
   }
 }
 

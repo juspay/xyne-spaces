@@ -9,13 +9,14 @@
  *
  * Header `x-service-assertion: <JWT>`, typ "xyne-service+jwt", ES256, kid.
  * Claims { iss <service>, aud <service>, htm method, htu path (no query),
- *          iat, exp (≤ 60 s), jti (single use) }.
+ *          iat, exp (≤ 60 s), jti (single use), qh (optional: SHA-256 hex of the query string,
+ *          which binds it; only a bound query's facts are taken, signedQuery) }.
  */
 
-import { createPrivateKey, createPublicKey, randomUUID, sign, verify, type KeyObject } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, randomUUID, sign, verify, type KeyObject } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import { CONFIG } from "../config.js";
-import { redisService } from "../redis.js";
+import { claimOnce, type Claim } from "./claim-once.js";
 import { createLogger } from "../logger.js";
 import { enterAs } from "../acl/principal.js";
 import { servicePrincipal } from "../acl/identity.js";
@@ -161,6 +162,13 @@ function decodePart(part: string | undefined): Record<string, unknown> | null {
 export interface VerifiedService {
   iss: CallerService;
   jti: string;
+  /** The assertion binds the request's query string (its `qh`). */
+  queryBound: boolean;
+}
+
+/** `qh`: the SHA-256 hex of a query string (without its `?`). */
+export function queryHash(query: string): string {
+  return createHash("sha256").update(query).digest("hex");
 }
 
 export type ServiceAssertionError =
@@ -178,7 +186,7 @@ export type ServiceAssertionError =
 /** Verify signature, type, issuer, audience, lifetime and request binding. Replay is checked separately. */
 export function verifyServiceAssertion(
   raw: unknown,
-  opts: { allow: readonly CallerService[]; method: string; path: string; now?: number },
+  opts: { allow: readonly CallerService[]; method: string; path: string; query?: string; now?: number },
 ): VerifiedService | ServiceAssertionError {
   if (typeof raw !== "string" || !raw.trim()) return "missing";
   const parts = raw.trim().split(".");
@@ -202,29 +210,39 @@ export function verifyServiceAssertion(
   if (exp - iat > MAX_LIFETIME_SECONDS) return "lifetime-too-long";
   if (exp < now - CLOCK_SKEW_SECONDS || iat > now + CLOCK_SKEW_SECONDS) return "expired";
   if (payload["htm"] !== opts.method.toUpperCase() || payload["htu"] !== opts.path.split("?")[0]) return "not-bound-to-request";
+  const qh = payload["qh"];
+  if (qh !== undefined && qh !== queryHash(opts.query ?? "")) return "not-bound-to-request";
   const jti = payload["jti"];
   if (typeof jti !== "string" || !jti) return "malformed";
-  return { iss: iss as CallerService, jti };
+  return { iss: iss as CallerService, jti, queryBound: qh !== undefined };
 }
 
-/** Accept each assertion once (shared across replicas). Fails closed when Redis is down. */
-export async function claimAssertionJti(jti: string): Promise<"fresh" | "replay" | "unavailable"> {
-  try {
-    const set = await redisService.getConnection().set(`service-assertion:${jti}`, "1", "EX", JTI_TTL_SECONDS, "NX");
-    return set === "OK" ? "fresh" : "replay";
-  } catch (err) {
-    log.error("[service-assertion] replay check unavailable (Redis):", err instanceof Error ? err.message : err);
-    return "unavailable";
-  }
+/** Accept each assertion once (shared across replicas). "unavailable" when Redis can't say. */
+export function claimAssertionJti(jti: string, waitMs?: number): Promise<Claim> {
+  return claimOnce(`service-assertion:${jti}`, JTI_TTL_SECONDS, waitMs);
 }
 
 function requestPath(req: Request): string {
   return (req.originalUrl || req.url || "").split("?")[0] ?? "";
 }
 
+/** The request's query string as received, without its `?`. */
+function requestQuery(req: Request): string {
+  const url = req.originalUrl || req.url || "";
+  const at = url.indexOf("?");
+  return at === -1 ? "" : url.slice(at + 1);
+}
+
 /** The service that signed this request, when a route was reached through requireService. */
 export function callerService(req: Request): CallerService | undefined {
   return (req as Request & { callerService?: CallerService }).callerService;
+}
+
+const boundQueries = new WeakSet<Request>();
+
+/** Whether the request's service assertion signed its query string (qh). */
+export function signedQuery(req: Request): boolean {
+  return boundQueries.has(req);
 }
 
 /**
@@ -235,23 +253,25 @@ export function callerService(req: Request): CallerService | undefined {
 export async function authenticateCaller(
   req: Request,
   allow: readonly CallerService[],
+  waitMs?: number,
 ): Promise<CallerService | "missing" | "rejected" | "unavailable"> {
   const known = callerService(req);
   if (known) return allow.includes(known) ? known : "rejected";
   const raw = req.headers[SERVICE_ASSERTION_HEADER];
   if (raw === undefined || raw === "") return "missing";
-  const result = verifyServiceAssertion(raw, { allow, method: req.method, path: requestPath(req) });
+  const result = verifyServiceAssertion(raw, { allow, method: req.method, path: requestPath(req), query: requestQuery(req) });
   if (typeof result === "string") {
     log.warn(`[service-assertion] rejected (${result}) ${req.method} ${requestPath(req)}`);
     return "rejected";
   }
-  const claim = await claimAssertionJti(result.jti);
+  const claim = await claimAssertionJti(result.jti, waitMs);
   if (claim === "unavailable") return "unavailable";
   if (claim === "replay") {
     log.warn(`[service-assertion] replayed (${result.iss}) ${req.method} ${requestPath(req)}`);
     return "rejected";
   }
   (req as Request & { callerService?: CallerService }).callerService = result.iss;
+  if (result.queryBound) boundQueries.add(req);
   return result.iss;
 }
 
@@ -259,9 +279,11 @@ export async function authenticateCaller(
  * Only the listed services may call this route. Sets req.callerService.
  * 401 for a missing/invalid assertion, 503 when the replay check can't run.
  */
-export function requireService(...allow: CallerService[]) {
+export const requireService = (...allow: CallerService[]) => serviceGate(allow);
+
+function serviceGate(allow: readonly CallerService[], waitMs?: number) {
   return async function requireServiceMiddleware(req: Request, res: Response, next: NextFunction): Promise<void> {
-    const caller = await authenticateCaller(req, allow);
+    const caller = await authenticateCaller(req, allow, waitMs);
     if (caller === "unavailable") {
       res.status(503).json({ success: false, error: "Service authentication unavailable" });
       return;
@@ -274,6 +296,13 @@ export function requireService(...allow: CallerService[]) {
   };
 }
 
+/** How long the save below waits for Redis. */
+const SAVE_CLAIM_WAIT_MS = 2 * 60_000;
+/**
+ * Routes where the data plane saves a credential it refreshed. It sends it once, and the provider
+ * may have retired the stored one already, so the save waits for Redis rather than being refused.
+ */
+export const requireDataPlaneSave = serviceGate(["xyne-claw-data-plane"], SAVE_CLAIM_WAIT_MS);
 /** Routes the xyne-claw runtime calls. */
 export const requireRuntime = requireService("xyne-claw");
 /** Routes the Spaces backend calls. */

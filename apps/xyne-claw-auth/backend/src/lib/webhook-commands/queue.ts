@@ -29,7 +29,12 @@ export async function handleQueueShow(ctx: WebhookCommandCtx): Promise<void> {
 export async function handleQueueClear(ctx: WebhookCommandCtx): Promise<void> {
   const { agent, payload } = ctx;
   const convId = payload.conversationId;
-  const discarded = convId ? await clearQueue(convId, agent.slug) : 0;
+  const dropped = convId ? await clearQueue(convId, agent.slug) : [];
+  if (dropped.some((m) => m.resultForwardUrl)) {
+    const { failQueuedAutomations } = await import("../../routes/webhook.js");
+    await failQueuedAutomations(dropped, "removed from the queue");
+  }
+  const discarded = dropped.length;
   if (convId) await refreshQueueNotice({ conversationId: convId, agentSlug: agent.slug }, { kind: "cleared", discarded });
   const reply =
     discarded > 0

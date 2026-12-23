@@ -232,8 +232,8 @@ async function postReply(
 const threadGone = (err: unknown): boolean =>
   err instanceof SpacesApiError && (err.status === 404 || err.status === 400);
 
-export async function deliverToJobThread(target: JobCardTarget, job: JobCardJob, delivery: JobRunDelivery): Promise<void> {
-  await withJobLock(target.jobId, async () => {
+export async function deliverToJobThread(target: JobCardTarget, job: JobCardJob, delivery: JobRunDelivery): Promise<{ conversationId: string }> {
+  return withJobLock(target.jobId, async () => {
     const name = jobCardName(job);
     const cardFor = async (latestOutputUrl: string | null): Promise<string> =>
       jobCardText({ name, history: await loadHistory(target.jobId), nextRunAt: job.nextRunAt, latestOutputUrl });
@@ -276,5 +276,6 @@ export async function deliverToJobThread(target: JobCardTarget, job: JobCardJob,
       log.warn("card edit failed, the next run starts a new card", { jobId: target.jobId, error: errMsg(err) });
       await dropRef(target.jobId);
     }
+    return { conversationId: card.conversationId };
   });
 }

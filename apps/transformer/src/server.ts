@@ -4,8 +4,8 @@
 // the pure parsers only, no OCR). No DB, no outbound calls, no persistence, and request text is never logged.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { timingSafeEqual, createHash } from 'node:crypto';
-import { runComposeTemplate, runExtractors } from '@xyne/transform';
-import { EXTRACTORS, isComposeTemplateName, type ExtractorName } from '@xyne/spec';
+import { forgetParsedGmailMessage, runComposeTemplate, runExtractors } from '@xyne/transform';
+import { EXTRACTORS, isComposeTemplateName, type ExtractorName, type ExtractorParams } from '@xyne/spec';
 import { extractFile } from '@xyne/file-extract';
 import type { KmsSecrets } from './kmsSecrets.js';
 
@@ -75,7 +75,7 @@ function readBytes(req: IncomingMessage, limit: number): Promise<Buffer> {
 
 const KNOWN = new Set<string>(EXTRACTORS);
 
-type ExtractItem = { text: string; extractors: ExtractorName[] };
+type ExtractItem = { text: string; extractors: ExtractorName[]; params?: ExtractorParams };
 
 function parseJsonObject(raw: string): Record<string, unknown> | string {
   let body: unknown;
@@ -88,16 +88,17 @@ function parseJsonObject(raw: string): Record<string, unknown> | string {
   return body as Record<string, unknown>;
 }
 
-/** `{ text, extractors }` or an error message for the 400. */
+/** `{ text, extractors, params? }` or an error message for the 400. `params`: public inputs a fact needs besides the text. */
 function parseExtractItem(body: Record<string, unknown>): ExtractItem | string {
-  const { text, extractors } = body;
+  const { text, extractors, params } = body;
+  if (params !== undefined && (typeof params !== 'object' || params === null || Array.isArray(params))) return 'params must be an object';
   if (typeof text !== 'string') return 'text must be a string';
   if (!Array.isArray(extractors) || !extractors.every((e): e is string => typeof e === 'string')) {
     return 'extractors must be an array of strings';
   }
   const unknown = extractors.find((e) => !KNOWN.has(e));
   if (unknown !== undefined) return `unknown extractor "${unknown}" (known: ${EXTRACTORS.join(', ')})`;
-  return { text, extractors: extractors as ExtractorName[] };
+  return { text, extractors: extractors as ExtractorName[], ...(params ? { params: params as ExtractorParams } : {}) };
 }
 
 /** `{ items: [{ text, extractors }] }`, or the 400's message and the bad item's index. */
@@ -148,7 +149,12 @@ async function handle(config: TransformerConfig, req: IncomingMessage, res: Serv
       sendJson(res, 400, { error: 'Bad request', ...items });
       return;
     }
-    sendJson(res, 200, { results: items.map(({ text, extractors }) => runExtractors(text, extractors)) });
+    try {
+      sendJson(res, 200, { results: items.map(({ text, extractors, params }) => runExtractors(text, extractors, params)) });
+    } finally {
+      // A Gmail message's parse is kept for this request only.
+      forgetParsedGmailMessage();
+    }
     return;
   }
 
@@ -171,19 +177,24 @@ async function handle(config: TransformerConfig, req: IncomingMessage, res: Serv
       return;
     }
     const results: string[] = [];
-    for (const [index, item] of body.items.entries()) {
-      const { template, inputs } = (item ?? {}) as { template?: unknown; inputs?: unknown };
-      if (!isComposeTemplateName(template)) {
-        sendJson(res, 400, { error: 'Bad request', message: `items[${index}]: unknown compose template`, index });
-        return;
+    try {
+      for (const [index, item] of body.items.entries()) {
+        const { template, inputs } = (item ?? {}) as { template?: unknown; inputs?: unknown };
+        if (!isComposeTemplateName(template)) {
+          sendJson(res, 400, { error: 'Bad request', message: `items[${index}]: unknown compose template`, index });
+          return;
+        }
+        try {
+          results.push(await runComposeTemplate(template, inputs));
+        } catch {
+          // Never the error itself: a validation message can quote the input.
+          sendJson(res, 400, { error: 'Bad request', message: `items[${index}]: inputs do not match template ${template}`, index });
+          return;
+        }
       }
-      try {
-        results.push(await runComposeTemplate(template, inputs));
-      } catch {
-        // Never the error itself: a validation message can quote the input.
-        sendJson(res, 400, { error: 'Bad request', message: `items[${index}]: inputs do not match template ${template}`, index });
-        return;
-      }
+    } finally {
+      // A Gmail message's parse is kept for this request (its batch) only.
+      forgetParsedGmailMessage();
     }
     sendJson(res, 200, { results });
     return;

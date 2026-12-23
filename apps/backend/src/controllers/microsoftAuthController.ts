@@ -982,7 +982,6 @@ export class MicrosoftAuthController {
           await completeLogin(input, reply, {
             user: { ...user, workspaceId },
             loginMethod: AuthProvider.MICROSOFT,
-            providerTokens: { refreshToken, accessToken, accessTokenExpiry },
           });
           setOnboardingCookie(reply, isNewUser, {
             secure: isProduction,
@@ -1278,7 +1277,6 @@ export class MicrosoftAuthController {
         const { sessionId } = await completeLogin(input, reply, {
           user: { ...user, workspaceId },
           loginMethod: AuthProvider.MICROSOFT,
-          providerTokens: { refreshToken, accessToken, accessTokenExpiry: mobileAccessTokenExpiry },
           cookieOptions: { sameSite: 'lax' },
         });
 

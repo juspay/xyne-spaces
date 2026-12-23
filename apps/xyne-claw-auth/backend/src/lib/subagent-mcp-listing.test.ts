@@ -67,6 +67,11 @@ beforeEach(() => {
 });
 
 describe("loadSubagentMcpListingEntries", () => {
+  it("leaves out Spaces, which the run lists itself", async () => {
+    state.conns = [conn("sub-pl", "xyne-spaces")];
+    expect(await loadSubagentMcpListingEntries({ orgId: "org-1", subagentNames: ["paymentlinks"], existingServerTypes: new Set() })).toEqual([]);
+  });
+
   it("lists a server whose only credentials live on a subagent", async () => {
     const out = await loadSubagentMcpListingEntries({
       orgId: "org-1",

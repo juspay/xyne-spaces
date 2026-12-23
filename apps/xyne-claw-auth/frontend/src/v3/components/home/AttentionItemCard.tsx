@@ -22,12 +22,8 @@ import type {
 import { formatTimeAgo } from "./homeUtils";
 
 export type AttentionActionIntent =
-  | { type: "retry"; sessionId: string; itemId: string }
   | { type: "dismiss"; itemId: string }
-  | { type: "view-logs"; sessionId: string }
-  | { type: "approve"; approvalId: string }
-  | { type: "reject"; approvalId: string }
-  | { type: "edit-approve"; approvalId: string; sessionId: string }
+  | { type: "view-runs" }
   | { type: "open-agent-requests"; agentSlug: string }
   | { type: "investigate"; agentSlug: string }
   | { type: "open-workflow"; workflowId: string }
@@ -36,7 +32,6 @@ export type AttentionActionIntent =
 
 interface AttentionItemCardProps {
   item: AttentionItem;
-  busy?: boolean;
   onAction: (intent: AttentionActionIntent) => void;
   /** Compact variant for narrow containers (e.g. the right rail). */
   compact?: boolean;
@@ -50,7 +45,6 @@ const SEVERITY_ACCENT: Record<AttentionSeverity, string> = {
 
 const KIND_ICON = {
   failure: WarningCircleIcon,
-  approval: ShieldCheckIcon,
   agent_approval: ShieldCheckIcon,
   outlier: TrendDownIcon,
   dt_review: UserCircleIcon,
@@ -60,7 +54,6 @@ const KIND_ICON = {
 
 const KIND_ICON_TINT: Record<AttentionItem["kind"], string> = {
   failure: "text-xyne-error",
-  approval: "text-xyne-warning-fg",
   agent_approval: "text-xyne-warning-fg",
   outlier: "text-xyne-warning",
   dt_review: "text-xyne-fg-secondary",
@@ -72,8 +65,6 @@ function titleFor(item: AttentionItem): string {
   switch (item.kind) {
     case "failure":
       return `${item.agentName} couldn't finish a task`;
-    case "approval":
-      return `${item.agentName} needs your go-ahead`;
     case "agent_approval":
       return item.requestKind === "clone"
         ? `${item.agentName} has a clone request`
@@ -93,8 +84,6 @@ function subtitleFor(item: AttentionItem): string {
   switch (item.kind) {
     case "failure":
       return item.errorSummary;
-    case "approval":
-      return `${item.action} on ${item.targetSystem}`;
     case "agent_approval":
       return item.requestKind === "clone"
         ? `${item.requesterName} wants to clone this agent`
@@ -112,26 +101,6 @@ function subtitleFor(item: AttentionItem): string {
 
 function isFresh(occurredAt: string): boolean {
   return Date.now() - new Date(occurredAt).getTime() < 60 * 60 * 1000;
-}
-
-function PrimaryButton({
-  label,
-  onClick,
-  disabled,
-}: {
-  label: string;
-  onClick: () => void;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      className="text-[12px] px-[10px] py-[5px] rounded-[8px] bg-xyne-fg-primary text-xyne-fg-inverse hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed flex-shrink-0"
-    >
-      {label}
-    </button>
-  );
 }
 
 function SecondaryButton({
@@ -174,68 +143,14 @@ function GhostLink({
 
 function ActionsFor({
   item,
-  busy,
   onAction,
 }: {
   item: AttentionItem;
-  busy?: boolean;
   onAction: (intent: AttentionActionIntent) => void;
 }) {
   switch (item.kind) {
     case "failure":
-      return (
-        <div className="flex items-center gap-[6px]">
-          <PrimaryButton
-            label="Retry"
-            disabled={busy}
-            onClick={() =>
-              onAction({
-                type: "retry",
-                sessionId: item.sessionId,
-                itemId: item.id,
-              })
-            }
-          />
-          <GhostLink
-            label="Logs"
-            onClick={() =>
-              onAction({ type: "view-logs", sessionId: item.sessionId })
-            }
-          />
-        </div>
-      );
-    case "approval":
-      return (
-        <div className="flex items-center gap-[6px]">
-          {item.canQuickApprove ? (
-            <PrimaryButton
-              label="Approve"
-              disabled={busy}
-              onClick={() =>
-                onAction({ type: "approve", approvalId: item.approvalId })
-              }
-            />
-          ) : (
-            <GhostLink
-              label="Edit & approve"
-              onClick={() =>
-                onAction({
-                  type: "edit-approve",
-                  approvalId: item.approvalId,
-                  sessionId: item.sessionId,
-                })
-              }
-            />
-          )}
-          <SecondaryButton
-            label="Reject"
-            disabled={busy}
-            onClick={() =>
-              onAction({ type: "reject", approvalId: item.approvalId })
-            }
-          />
-        </div>
-      );
+      return <GhostLink label="View runs" onClick={() => onAction({ type: "view-runs" })} />;
     case "agent_approval":
       return (
         <GhostLink
@@ -297,7 +212,6 @@ function ActionsFor({
 
 export function AttentionItemCard({
   item,
-  busy,
   onAction,
   compact,
 }: AttentionItemCardProps) {
@@ -338,7 +252,7 @@ export function AttentionItemCard({
           </div>
         </div>
         <div className="flex items-center justify-end gap-[5px]">
-          <ActionsFor item={item} busy={busy} onAction={onAction} />
+          <ActionsFor item={item} onAction={onAction} />
         </div>
       </div>
     );
@@ -372,7 +286,7 @@ export function AttentionItemCard({
           {formatTimeAgo(item.occurredAt)}
         </div>
       </div>
-      <ActionsFor item={item} busy={busy} onAction={onAction} />
+      <ActionsFor item={item} onAction={onAction} />
     </div>
   );
 }

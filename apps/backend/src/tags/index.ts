@@ -1,4 +1,4 @@
-export { tagGenerationPipeline, TagGenerationPipeline, invalidateTagConfigCache } from './pipeline';
+export { tagGenerationPipeline, TagGenerationPipeline } from './pipeline';
 export { tagService, TagService } from './service';
 export {
   CategoryConfigSchema,

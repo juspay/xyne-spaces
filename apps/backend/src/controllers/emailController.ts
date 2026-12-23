@@ -371,10 +371,7 @@ export class EmailController {
           ...(fileAttachments.length > 0 && { attachments: fileAttachments }),
         });
       } else if (externalSource.sourceType === ExternalSourcePlatform.GOOGLE) {
-        const sender = GoogleService.createEmailSender(
-          externalSource.credentials,
-          externalSource.id
-        );
+        const sender = GoogleService.createEmailSender(externalSource);
         try {
           result = await sender.replyToConversation({
             content: outboundBody,
@@ -755,7 +752,7 @@ export class EmailController {
 
       let contacts: Array<{ name: UnreadableString | null; email: string }> = [];
       if (externalSource.sourceType === ExternalSourcePlatform.GOOGLE) {
-        contacts = await GoogleService.listContacts(externalSource.credentials, externalSource.id);
+        contacts = await GoogleService.listContacts(externalSource);
       } else if (externalSource.sourceType === ExternalSourcePlatform.MICROSOFT) {
         // Microsoft's names are read directly (not through the gateway): boxed as the route marks them.
         contacts = (await MicrosoftDeskService.listContacts(externalSource.credentials, externalSource.id)).map(contact => ({
@@ -862,7 +859,8 @@ export class EmailController {
       if (!channelId) throw new ContractError(400, { error: 'channelId required' });
 
       const userId = input.user?.id;
-      if (!userId) throw new ContractError(401, { error: 'Unauthenticated' });
+      const workspaceId = input.user?.workspaceId;
+      if (!userId || !workspaceId) throw new ContractError(401, { error: 'Unauthenticated' });
       const isMember = await this.channelParticipantRepo.isParticipant(channelId, userId);
       if (!isMember) {
         throw new ContractError(403, { error: 'Not a member of this channel' });
@@ -875,7 +873,8 @@ export class EmailController {
         return { agents: [] };
       }
 
-      const allAgents = await listS2SClawAgents();
+      // The member's workspace: Spaces user ids are per workspace, so the channel's.
+      const allAgents = await listS2SClawAgents(workspaceId);
       const agents = allAgents
         .filter(a => a.spacesAppUserId && participantUserIds.has(a.spacesAppUserId))
         .map(a => ({ slug: a.slug, name: a.name, color: a.color }));
@@ -954,7 +953,8 @@ export class EmailController {
 
       const preference = await this.emailChannelPreferenceRepo.findByChannelId(channelId);
       const agentSlug = preference?.autoDraftAgentSlug?.trim() || 'draft-agent';
-      const targetConversationId = uuidv4().replace(/_/g, '-');
+      // A chat of the user's own: claw-auth lets a person claim only `chat-` conversations.
+      const targetConversationId = `chat-${uuidv4()}`;
 
       const forked = await forkClawConversation({
         agentSlug,

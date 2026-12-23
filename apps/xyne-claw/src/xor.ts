@@ -4,6 +4,7 @@ import { recordJudgeExchange } from "./judge-trace.js";
 import { llmJudgeConfig, llmJudgePost } from "./judge-llm.js";
 import { recordChatCompletion } from "./llm-usage.js";
 import { currentDataPlaneRun, decideClassifier } from "./data-plane.js";
+import { internalFetch } from "./safe-fetch.js";
 
 const log = createLogger("xor");
 
@@ -146,7 +147,7 @@ async function post(
   if (vision && !vision.url) throw new Error(images.length > 0 ? "no image-capable xor endpoint (set XOR_VISION_URL)" : "no value-capable xor endpoint (set XOR_VISION_URL)");
   const model = modelOverride || (vision ? vision.model : cfg.model);
   const startedAt = Date.now();
-  const res = await fetch(vision ? vision.url : cfg.url, {
+  const res = await internalFetch(vision ? vision.url : cfg.url, {
     method: "POST",
     signal,
     headers: { Authorization: `Bearer ${cfg.key}`, "Content-Type": "application/json" },

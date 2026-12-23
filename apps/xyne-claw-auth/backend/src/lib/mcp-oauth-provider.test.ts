@@ -10,7 +10,8 @@ vi.mock("../config.js", () => ({
 const db = vi.hoisted(() => ({
   prisma: {
     mcpServer: { findUnique: async () => ({ id: "srv" }) },
-    userMcpConnection: { findFirst: async () => null, create: vi.fn(async () => ({})), update: vi.fn() },
+    user: { findUnique: async () => ({ orgId: "org-1" }) },
+    userMcpConnection: { upsert: vi.fn(async () => ({})) },
   },
 }));
 vi.mock("../db.js", () => db);
@@ -39,15 +40,23 @@ const auth = vi.hoisted(() => ({
   verifiedUser: vi.fn<() => { userId: string; via: string } | undefined>(),
 }));
 vi.mock("../middleware/require-auth.js", () => auth);
-vi.mock("./users-jit.js", () => ({ resolveCanonicalUserIdOrSelf: async (id: string) => id }));
-vi.mock("./mcp-credential-vault.js", () => ({ sealMcpCredentials: async () => ({ sealed: true }) }));
-vi.mock("../middleware/rate-limiters.js", () => ({ oauthLimiter: (_req: unknown, _res: unknown, next: () => void) => next() }));
-// The token endpoints are stubbed hosts; the stub stands in for the network, so skip
-// safeFetch's DNS check and let it reach the stubbed global fetch.
-vi.mock("./safe-fetch.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./safe-fetch.js")>()),
-  safeFetch: (url: string, init?: RequestInit) => fetch(url, init),
+vi.mock("./users-jit.js", () => ({ resolveCanonicalUserIdOrSelf: async (id: string) => id, userIdAliasesFor: async (id: string) => [id] }));
+// The data plane begins a sign-in and exchanges its code; claw-auth only gets ciphertext.
+const plane = vi.hoisted(() => ({
+  DataPlaneError: class extends Error {
+    constructor(readonly status: number, message: string, readonly reason?: string) {
+      super(message);
+    }
+  },
+  connectionActor: async (userId: string) => ({ orgId: "org-1", userId }),
+  startConnectorGrant: vi.fn(async (_actor: unknown, _credential: unknown, input: { serverType: string; redirectUri: string; state: string }) => ({
+    flow: `flow-${input.state}`,
+    url: `https://provider.test/authorize?state=${input.state}&redirect_uri=${encodeURIComponent(input.redirectUri)}`,
+  })),
+  finishConnectorGrant: vi.fn(async (..._args: unknown[]) => "sealed-tokens"),
 }));
+vi.mock("./data-plane.js", () => plane);
+vi.mock("../middleware/rate-limiters.js", () => ({ oauthLimiter: (_req: unknown, _res: unknown, next: () => void) => next() }));
 vi.mock("../crypto.js", () => ({ encrypt: () => ({ ciphertext: "c", iv: "i", authTag: "a" }) }));
 vi.mock("../tool-sync.js", () => ({ recordServerTools: vi.fn() }));
 vi.mock("../mcp/runner.js", () => ({ evictSession: vi.fn(async () => {}) }));
@@ -59,17 +68,9 @@ const { finishFromApp, oauthFinishRouter } = await import("./oauth-state.js");
 const { asyncHandler, errorMiddleware } = await import("./http.js");
 const express = (await import("express")).default;
 
-const server = { name: "T", url: "https://x/", description: "d", writeToolPolicy: {}, healthcheckSpec: {} };
-const confidential = createMcpOAuthProvider({
-  type: "conf", label: "Conf", registerUrl: "https://x/register", authUrl: "https://x/authorize", tokenUrl: "https://x/token",
-  confidential: true, scope: "a b", server,
-});
-const publicClient = createMcpOAuthProvider({
-  type: "pub", label: "Pub", registerUrl: "https://y/register", authUrl: "https://y/authorize", tokenUrl: "https://y/token",
-  confidential: false, server,
-});
-
-afterEach(() => vi.unstubAllGlobals());
+const server = { name: "T", url: "https://x/", description: "d" };
+const confidential = createMcpOAuthProvider({ type: "conf", server });
+const publicClient = createMcpOAuthProvider({ type: "pub", server });
 
 describe("createMcpOAuthProvider — exports", () => {
   it("returns a router, callbackRouter, and a provider keyed by type", () => {
@@ -81,28 +82,20 @@ describe("createMcpOAuthProvider — exports", () => {
 });
 
 describe("createMcpOAuthProvider — sign-in finishes only for the person who started it", () => {
-  const realFetch = globalThis.fetch;
   const RETURN = "http://localhost:5173/claw/v3/mcp";
+  const sealed = { encryptedCreds: "sealed-tokens", iv: null, authTag: null };
+  const STORED = {
+    where: { userId_mcpServerId: { userId: "u-owner", mcpServerId: "srv" } },
+    create: { userId: "u-owner", mcpServerId: "srv", ...sealed },
+    update: sealed,
+  };
   let base = "";
   let close = () => {};
-  const tokenBodies: string[] = [];
-  let tokenStatus = 200;
 
   beforeEach(async () => {
     store.clear();
-    tokenBodies.length = 0;
-    tokenStatus = 200;
-    db.prisma.userMcpConnection.create.mockClear();
-    vi.stubGlobal("fetch", async (url: string | URL, init?: RequestInit) => {
-      const u = String(url);
-      if (u.startsWith(base)) return realFetch(u, init);
-      if (u === "https://x/register" || u === "https://y/register") return Response.json({ client_id: "cid", client_secret: "dcr-secret" });
-      if (u === "https://x/token") {
-        tokenBodies.push(String(init?.body));
-        return Response.json({ access_token: "at", refresh_token: "rt", expires_in: 3600 }, { status: tokenStatus });
-      }
-      throw new Error(`unexpected fetch ${u}`);
-    });
+    db.prisma.userMcpConnection.upsert.mockClear();
+    plane.finishConnectorGrant.mockClear();
     const app = express();
     app.use("/claw/api/v1", confidential.callbackRouter);
     app.use("/claw/api/v1", oauthFinishRouter);
@@ -123,9 +116,7 @@ describe("createMcpOAuthProvider — sign-in finishes only for the person who st
    *  callback page sends it, and the cookie that browser now holds. */
   async function consent(userId: string, app?: { scheme: string; proof: string }): Promise<{ state: string; finish: string; cookie: string }> {
     const authUrl = new URL(await confidential.provider.authorize!(userId, { returnTo: RETURN, app }));
-    expect(authUrl.toString()).not.toContain("dcr-secret");
-    expect([...authUrl.searchParams.keys()].sort()).toEqual(
-      ["client_id", "code_challenge", "code_challenge_method", "redirect_uri", "response_type", "scope", "state"]);
+    expect(authUrl.searchParams.get("redirect_uri")).toBe("http://localhost:3003/claw/api/v1/conf/callback");
     const state = authUrl.searchParams.get("state")!;
     const page = await callback(`code=the-code&state=${state}`);
     expect(page.status).toBe(200);
@@ -141,14 +132,17 @@ describe("createMcpOAuthProvider — sign-in finishes only for the person who st
   it("connects the account for the signed-in person who started it, once", async () => {
     const { state, finish, cookie } = await consent("u-owner");
     expect(new URL(finish).pathname).toMatch(/^\/claw\/api\/v1\/oauth\/finish\/[A-Za-z0-9_-]{43}$/);
-    expect(db.prisma.userMcpConnection.create).not.toHaveBeenCalled();
+    expect(db.prisma.userMcpConnection.upsert).not.toHaveBeenCalled();
     auth.signedInUserId.mockResolvedValue("u-owner");
     const done = await open(finish, cookie);
     expect(done.status).toBe(302);
     expect(done.headers.get("location")).toBe(`${RETURN}?conf_connected=true`);
-    expect(db.prisma.userMcpConnection.create).toHaveBeenCalledWith({ data: { userId: "u-owner", mcpServerId: "srv", sealed: true } });
-    expect(tokenBodies[0]).toContain("client_secret=dcr-secret");
-    expect(tokenBodies[0]).toContain("code_verifier=");
+    expect(db.prisma.userMcpConnection.upsert).toHaveBeenCalledWith(STORED);
+    expect(plane.finishConnectorGrant).toHaveBeenCalledWith(
+      { orgId: "org-1", userId: "u-owner" },
+      { org: "org-1", user: "u-owner", path: "creds/mcp/user/srv" },
+      { serverType: "conf", flow: `flow-${state}`, code: "the-code" },
+    );
 
     expect((await open(finish, cookie)).status).toBe(410);
     expect((await callback(`code=other&state=${state}`)).headers.get("location")).toContain("conf_error=invalid_state");
@@ -161,8 +155,8 @@ describe("createMcpOAuthProvider — sign-in finishes only for the person who st
     // Spent: the sender can't finish it afterwards either.
     auth.signedInUserId.mockResolvedValue("u-attacker");
     expect((await open(finish, cookie)).status).toBe(410);
-    expect(tokenBodies).toHaveLength(0);
-    expect(db.prisma.userMcpConnection.create).not.toHaveBeenCalled();
+    expect(plane.finishConnectorGrant).not.toHaveBeenCalled();
+    expect(db.prisma.userMcpConnection.upsert).not.toHaveBeenCalled();
   });
 
   it("refuses a finish link opened in a browser that didn't come back from the provider", async () => {
@@ -172,7 +166,7 @@ describe("createMcpOAuthProvider — sign-in finishes only for the person who st
     auth.signedInUserId.mockResolvedValue("u-victim");
     expect((await open(finish)).status).toBe(403);
     expect((await open(finish, `xyne_claw_oauth_finish=${"B".repeat(43)}`)).status).toBe(410);
-    expect(db.prisma.userMcpConnection.create).not.toHaveBeenCalled();
+    expect(db.prisma.userMcpConnection.upsert).not.toHaveBeenCalled();
   });
 
   it("asks a browser with no Spaces session to sign in, and keeps the sign-in until it does", async () => {
@@ -181,17 +175,17 @@ describe("createMcpOAuthProvider — sign-in finishes only for the person who st
     expect((await open(finish, cookie)).status).toBe(401);
     auth.signedInUserId.mockResolvedValue("unavailable");
     expect((await open(finish, cookie)).status).toBe(503);
-    expect(db.prisma.userMcpConnection.create).not.toHaveBeenCalled();
+    expect(db.prisma.userMcpConnection.upsert).not.toHaveBeenCalled();
     auth.signedInUserId.mockResolvedValue("u-owner");
     expect((await open(finish, cookie)).headers.get("location")).toBe(`${RETURN}?conf_connected=true`);
   });
 
   it("sends a failed token exchange back to the starting page as an error", async () => {
     const { finish, cookie } = await consent("u-owner");
-    tokenStatus = 400;
+    plane.finishConnectorGrant.mockRejectedValueOnce(new plane.DataPlaneError(502, "x", "token-exchange-failed"));
     auth.signedInUserId.mockResolvedValue("u-owner");
     expect((await open(finish, cookie)).headers.get("location")).toBe(`${RETURN}?conf_error=token_exchange_failed`);
-    expect(db.prisma.userMcpConnection.create).not.toHaveBeenCalled();
+    expect(db.prisma.userMcpConnection.upsert).not.toHaveBeenCalled();
   });
 
   it("reports a provider refusal by its RFC 6749 code only, and spends the state", async () => {
@@ -228,7 +222,7 @@ describe("createMcpOAuthProvider — sign-in finishes only for the person who st
       auth.verifiedUser.mockReturnValue({ userId: "u-owner", via: "session" });
       const done = await finishInApp(finish, { secret });
       expect(await done.json()).toMatchObject({ data: { serverType: "conf", connected: true } });
-      expect(db.prisma.userMcpConnection.create).toHaveBeenCalledWith({ data: { userId: "u-owner", mcpServerId: "srv", sealed: true } });
+      expect(db.prisma.userMcpConnection.upsert).toHaveBeenCalledWith(STORED);
       expect((await finishInApp(finish, { secret })).status).toBe(410);
     });
 
@@ -239,7 +233,7 @@ describe("createMcpOAuthProvider — sign-in finishes only for the person who st
       expect((await finishInApp(finish, {})).status).toBe(403);
       const web = await consent("u-owner");
       expect((await finishInApp(web.finish, { secret })).status).toBe(403);
-      expect(db.prisma.userMcpConnection.create).not.toHaveBeenCalled();
+      expect(db.prisma.userMcpConnection.upsert).not.toHaveBeenCalled();
     });
 
     it("refuses an app signed in as someone else, and a caller that isn't a session", async () => {
@@ -250,7 +244,7 @@ describe("createMcpOAuthProvider — sign-in finishes only for the person who st
       expect((await finishInApp(finish, { secret })).status).toBe(403);
       auth.verifiedUser.mockReturnValue({ userId: "u-owner", via: "session" });
       expect((await finishInApp(finish, { secret })).status).toBe(410);
-      expect(db.prisma.userMcpConnection.create).not.toHaveBeenCalled();
+      expect(db.prisma.userMcpConnection.upsert).not.toHaveBeenCalled();
     });
 
     it("ignores a malformed app hand-back at start", async () => {

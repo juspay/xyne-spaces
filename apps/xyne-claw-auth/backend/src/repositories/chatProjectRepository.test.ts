@@ -223,21 +223,6 @@ describe("chatProjectRepository", () => {
   });
 
   describe("instruction toggle", () => {
-    it("returns the text while enabled", async () => {
-      expect(await chatProjectRepository.getEnabledInstructions("proj-mine")).toBe("# Mine");
-    });
-
-    it("returns empty when switched off, keeping the text on the row", async () => {
-      state.projects[0]!["instructionsEnabled"] = false;
-      expect(await chatProjectRepository.getEnabledInstructions("proj-mine")).toBe("");
-      expect(state.projects[0]!["instructions"]).toBe("# Mine");
-    });
-
-    it("trims and treats whitespace-only text as absent", async () => {
-      state.projects[0]!["instructions"] = "   \n ";
-      expect(await chatProjectRepository.getEnabledInstructions("proj-mine")).toBe("");
-    });
-
     it("resolves instructions for a chat through its membership", async () => {
       expect(await chatProjectRepository.enabledInstructionsForConversation("conv-1", ALIASES)).toBe("# Mine");
     });

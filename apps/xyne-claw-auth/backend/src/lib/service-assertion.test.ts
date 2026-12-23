@@ -25,12 +25,13 @@ vi.mock("../redis.js", () => ({
         m.seen.add(k);
         return "OK";
       },
+      get: async () => "another call's value",
     }),
   },
 }));
 
 import { CONFIG } from "../config.js";
-import { authenticateCaller, requireService, serviceAuthHeaders, signServiceAssertion, verifyServiceAssertion } from "./service-assertion.js";
+import { authenticateCaller, queryHash, requireDataPlaneSave, requireService, serviceAuthHeaders, signServiceAssertion, signedQuery, verifyServiceAssertion } from "./service-assertion.js";
 
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
 function forge(key: ReturnType<typeof generateKeyPairSync>["privateKey"], claims: Record<string, unknown>, header: Record<string, unknown> = {}) {
@@ -102,11 +103,54 @@ describe("service assertions", () => {
     expect(await authenticateCaller({ method: "POST", originalUrl: opts.path, headers: { "x-service-assertion": fresh } } as never, ["xyne-claw"])).toBe("unavailable");
   });
 
+  it("requireDataPlaneSave: waits for Redis, and takes only the data plane", async () => {
+    const plane = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    (CONFIG as unknown as Record<string, unknown>)["clawDataPlanePublicKeys"] = { "plane-1": plane.publicKey.export({ type: "spki", format: "pem" }) };
+    const send = (token: string) => {
+      const res = { status: vi.fn(() => res), json: vi.fn() } as { status: ReturnType<typeof vi.fn>; json: ReturnType<typeof vi.fn> };
+      const next = vi.fn();
+      return { res, next, done: requireDataPlaneSave({ method: "POST", originalUrl: opts.path, headers: { "x-service-assertion": token } } as never, res as never, next) };
+    };
+    vi.useFakeTimers();
+    try {
+      const claims = { iss: "xyne-claw-data-plane" };
+      m.redisDown = true;
+      const save = send(forge(plane.privateKey, claims, { kid: "plane-1" }));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect([save.next.mock.calls.length, save.res.status.mock.calls.length]).toEqual([0, 0]);
+      m.redisDown = false;
+      await vi.advanceTimersByTimeAsync(1_000);
+      await save.done;
+      expect(save.next).toHaveBeenCalledOnce();
+
+      const other = send(forge(runtime.privateKey, {}));
+      await other.done;
+      expect(other.res.status).toHaveBeenCalledWith(401);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a request is verified once even when two gates check it", async () => {
     const r = { method: "POST", originalUrl: opts.path, headers: { "x-service-assertion": forge(runtime.privateKey, {}) } } as never;
     expect(await authenticateCaller(r, ["xyne-claw"])).toBe("xyne-claw");
     expect(await authenticateCaller(r, ["xyne-claw", "xyne-spaces"])).toBe("xyne-claw");
     expect(await authenticateCaller(r, ["xyne-spaces"])).toBe("rejected");
+  });
+
+  it("binds a signed query (qh): a changed query is refused, an unsigned one is not marked signed", async () => {
+    const path = "/claw/api/v1/internal/agents/installed";
+    const query = "workspaceId=ws-1&spacesOrgId=sorg-1&workspaceStatus=ACTIVE&spacesOrgName=Acme";
+    const spacesToken = (claims: Record<string, unknown>) => forge(spaces.privateKey, { iss: "xyne-spaces", htm: "GET", htu: path, ...claims }, { kid: "spaces-1" });
+    const req = (token: string, q: string) => ({ method: "GET", originalUrl: `${path}?${q}`, headers: { "x-service-assertion": token } }) as never;
+    const signed = req(spacesToken({ qh: queryHash(query) }), query);
+    expect(await authenticateCaller(signed, ["xyne-spaces"])).toBe("xyne-spaces");
+    expect(signedQuery(signed)).toBe(true);
+    const tampered = req(spacesToken({ qh: queryHash(query) }), query.replace("sorg-1", "sorg-2"));
+    expect(await authenticateCaller(tampered, ["xyne-spaces"])).toBe("rejected");
+    const unsigned = req(spacesToken({}), query);
+    expect(await authenticateCaller(unsigned, ["xyne-spaces"])).toBe("xyne-spaces");
+    expect(signedQuery(unsigned)).toBe(false);
   });
 
   it("requireService: 401 without an assertion (an old shared key is just ignored)", async () => {

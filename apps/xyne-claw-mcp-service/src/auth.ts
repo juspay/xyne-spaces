@@ -13,7 +13,6 @@ const SERVICE_ASSERTION_TYP = "xyne-service+jwt";
 /** Caller service name → env var holding its public keys. */
 export const CALLER_KEY_ENV = {
   "xyne-claw-data-plane": "CLAW_DATA_PLANE_PUBLIC_KEYS",
-  "xyne-claw-auth": "CLAW_SERVICE_PUBLIC_KEYS",
 } as const;
 
 export type CallerName = keyof typeof CALLER_KEY_ENV;

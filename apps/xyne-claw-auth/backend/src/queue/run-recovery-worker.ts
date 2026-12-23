@@ -10,6 +10,10 @@ import { createLogger } from "../logger.js";
 import { isRunWaitingInQueue } from "./run-execution-queue.js";
 import type { BotRef } from "../lib/spaces-bot.js";
 import { runFor } from "../lib/run-control.js";
+import { isAgentRunUser, retrySession } from "../lib/agent-owned-run.js";
+import { runAs, type Principal } from "../acl/principal.js";
+import { agentPrincipal, userPrincipal } from "../acl/identity.js";
+import { agentRunRepository } from "../repositories/index.js";
 const log = createLogger("run-recovery-worker");
 
 const RECOVERY_PREFIX = "run-recovery:";
@@ -83,6 +87,8 @@ interface RecoveryDispatchPayload {
   workspaceId?: string;
   resultForwardUrl?: string;
   resolveMentions?: boolean;
+  /** An agent's own run (lib/agent-owned-run.ts): each retry runs in its new session's conversation. */
+  agentOwned?: boolean;
 }
 
 export interface RecoverySessionContext {
@@ -103,6 +109,11 @@ export interface RecoverySessionContext {
   agentSlug?: string | undefined;
   agentName?: string | undefined;
   responseMode: "conversation" | "approval";
+  /** The sender's approval and what it names, for a run put back in the queue (session-context.ts). */
+  runApproval?: string;
+  runMessage?: string;
+  spacesAgent?: string;
+  senderSpacesUserId?: string;
   /** Posts as the agent's bot (fresh token per call). */
   bot: BotRef;
   spacesAppId: string;
@@ -360,6 +371,10 @@ async function enqueueLockContentionRun(state: RunRecoveryState): Promise<boolea
     ...(dispatchPayload.context ? { context: dispatchPayload.context } : {}),
     ...(sessionContext.resultForwardUrl ? { resultForwardUrl: sessionContext.resultForwardUrl } : {}),
     ...(sessionContext.resolveMentions ? { resolveMentions: sessionContext.resolveMentions } : {}),
+    ...(sessionContext.runApproval ? { runApproval: sessionContext.runApproval } : {}),
+    ...(sessionContext.runMessage ? { runMessage: sessionContext.runMessage } : {}),
+    ...(sessionContext.spacesAgent ? { spacesAgent: sessionContext.spacesAgent } : {}),
+    ...(sessionContext.runMessage && sessionContext.senderSpacesUserId ? { spacesUserId: sessionContext.senderSpacesUserId } : {}),
     // Keep the experiment context across the queue hop, or the drained run comes
     // back without its ledger tools (see RecoveryDispatchPayload.experiment).
     ...(dispatchPayload.experiment ? { experiment: dispatchPayload.experiment } : {}),
@@ -570,6 +585,10 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
   state.lastError = reason;
   await saveState(state);
 
+  // The retry's row once written: a start that is refused leaves it failed, not running.
+  let retryRow: string | undefined;
+  const failRetryRow = (error: string) =>
+    retryRow ? agentRunRepository.failIfRunning(retryRow, error).catch(() => 0) : 0;
   try {
     if (typeof state.dispatchPayload.orgId !== "string" || !state.dispatchPayload.orgId) {
       await markExhausted(state, "retry dispatch missing orgId");
@@ -578,8 +597,16 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
     // The original dispatch already persisted the user message. For an
     // approval-mode (twin) re-dispatch tell the run to skip re-persisting it, so a
     // retried tag doesn't duplicate the user's turn (and spawn a branch) in chat.
+    // The retry's session is chosen, tied to its root (recovery's state) and given its row (the
+    // root's binding: its job, desk canvas and workspace) before dispatch. No link, no run.
+    const { agentOwned, ...dispatchPayload } = state.dispatchPayload;
+    const retry = retrySession(agentOwned, dispatchPayload.conversationId);
+    await mapSessionToRoot(retry.sessionId, state.rootSessionId);
+    if (await agentRunRepository.startRetry(state.rootSessionId, retry.sessionId, retry.conversationId)) retryRow = retry.sessionId;
     const redispatchBody = {
-      ...state.dispatchPayload,
+      ...dispatchPayload,
+      sessionId: retry.sessionId,
+      conversationId: retry.conversationId,
       ...(state.sessionContext.responseMode !== "conversation" ? { __skipUserMessagePersist: true } : {}),
     };
     const started = await runFor(redispatchBody, {
@@ -588,6 +615,7 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
 
     if (!started.ok) {
       const err = started.error;
+      await failRetryRow(err);
       if (isSessionLockedFailure(err)) {
         state.retriesUsed = Math.max(0, state.retriesUsed - 1);
         state.lastError = err;
@@ -634,12 +662,12 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
     state.sessionHistory.push(newSessionId);
     state.retryScheduled = false;
     await saveState(state);
-    await mapSessionToRoot(newSessionId, state.rootSessionId);
     await scheduleWatchdog(state.rootSessionId, newSessionId, state.timeoutMs);
 
     log.info(`[run-recovery] Retry dispatched root=${state.rootSessionId} attempt=${state.retriesUsed}/${state.maxRetries} newSession=${newSessionId}`);
   } catch (err) {
     const errorMsg = errMsg(err);
+    await failRetryRow(errorMsg);
     if (state.retriesUsed >= state.maxRetries) {
       await markExhausted(state, `retry dispatch exception: ${errorMsg}`);
       return;
@@ -653,7 +681,21 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
 
 const QUEUED_RECHECK_MS = 60_000;
 
+/** A recovery job acts as its run: the run's person in its org, or the agent for its own run. */
+async function recoveryPrincipal(state: RunRecoveryState): Promise<Principal | null> {
+  const { userId, orgId, agentSlug } = state.dispatchPayload;
+  if (!userId || !orgId) return null;
+  return isAgentRunUser(userId) ? agentPrincipal(orgId, agentSlug, state.activeSessionId) : userPrincipal(userId, orgId);
+}
+
 async function processRecoveryJob(job: Job<RunRecoveryJobData>): Promise<void> {
+  const state = await loadState(job.data.rootSessionId);
+  const principal = state ? await recoveryPrincipal(state) : null;
+  if (!principal) return processRecoveryJobAs(job);
+  return runAs(principal, () => processRecoveryJobAs(job));
+}
+
+async function processRecoveryJobAs(job: Job<RunRecoveryJobData>): Promise<void> {
   const data = job.data;
 
   if (data.type === "dispatch") {

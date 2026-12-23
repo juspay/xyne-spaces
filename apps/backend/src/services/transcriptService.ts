@@ -1645,11 +1645,10 @@ export class TranscriptService {
     if (sealedTranscript) {
       logger.info(`[${callId}] e2ee: backend_outputs_stored`, {
         path: 'live_call',
-        // The backend holds the transcript only as the agent sealed it. It does read one reply in
-        // plaintext, the detailed summary's (to build the canvas), and a prompt can make a reply
-        // repeat the transcript: this protects storage and a passive backend, not a compromised one.
+        // The backend holds the transcript only as the agent sealed it, and reads no reply in
+        // plaintext: the detailed summary's canvas is built and sealed by Enc.
         transcriptHeldByBackend: 'sealed_only',
-        plaintextReplyRead: detailedOk ? 'detailed_summary' : 'none',
+        plaintextReplyRead: 'none',
         aiSummaryStored: aiSummary ? (/^ENC:v\d+\|/.test(aiSummary) ? 'ciphertext' : 'PLAINTEXT') : 'none',
         titleStored: title ? (/^ENC:v\d+\|/.test(title) ? 'ciphertext' : 'PLAINTEXT') : 'none',
         detailedSummaryCanvas: detailedOk ? 'written' : 'failed',

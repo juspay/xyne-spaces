@@ -43,7 +43,7 @@ describe('chat v3 parity with mobile-dev since 2026-09-17', (): void => {
   it('connects MCP suggestions instead of rendering a static card', (): void => {
     const card = read('../rows/parts/FlowMcpSuggestCard.tsx');
     const rows = read('../rows/parts/FlowMcpSuggestRows.tsx');
-    assert.match(card, /McpConnectSheet/);
+    assert.match(card, /openLibraryUrl\(`\/ai\/library\/mcp/);
     assert.match(card, /startMcpOAuth/);
     assert.match(card, /createMcpConnection/);
     assert.match(rows, /Connect \$\{connector\.name\}/);

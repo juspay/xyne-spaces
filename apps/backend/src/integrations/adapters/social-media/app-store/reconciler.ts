@@ -1,4 +1,4 @@
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
@@ -26,7 +26,7 @@ export { APP_STORE_RESPONSE_STATE_STALE };
  * There is no REJECTED state — a response only ever becomes published — so the 24h staleness marker
  * below is the only way a stuck reply ever becomes visible to an agent.
  */
-export async function reconcilePendingResponses(source: ExternalSource): Promise<void> {
+export async function reconcilePendingResponses(source: DbExternalSource): Promise<void> {
   const pending = await listPendingResponses(source.id);
   if (pending.length === 0) return;
 
@@ -67,7 +67,7 @@ export async function reconcilePendingResponses(source: ExternalSource): Promise
 
 /** Resolves review → interaction → email → ticket, then updates the desk's response-state field. */
 async function writeResponseState(
-  source: ExternalSource,
+  source: DbExternalSource,
   reviewId: string,
   state: string,
 ): Promise<void> {

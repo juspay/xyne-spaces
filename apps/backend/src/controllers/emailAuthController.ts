@@ -22,6 +22,7 @@ import {
   isEmailDomainAllowed,
 } from '@/services/emailDomainPolicy';
 import { emailService } from '@/services/email/factory';
+import { startEmailLoginAttempt, type LoginLockout } from '@/services/emailLoginLimitService';
 import { redisService } from '@/services/redisService';
 import { setPasswordHash, getPasswordHash } from '@/services/orgMemberCredentialService';
 import '../types/express';
@@ -38,34 +39,6 @@ interface ResetCodePayload {
   code: string;
 }
 
-interface LoginLimit {
-  scope: 'email' | 'global';
-  lockKey: string;
-  attemptKey: string;
-  maxFailedAttempts: number;
-  windowSeconds: number;
-  lockoutSeconds: number;
-}
-
-// Per-email stops guessing one account; the global limit stops spraying a few passwords across every account.
-const loginLimits = (normalizedEmail: string): LoginLimit[] => [
-  {
-    scope: 'email',
-    lockKey: `emaillogin:lock:${normalizedEmail}`,
-    attemptKey: `emaillogin:attempts:${normalizedEmail}`,
-    maxFailedAttempts: 5,
-    windowSeconds: 5 * 60,
-    lockoutSeconds: 5 * 60,
-  },
-  {
-    scope: 'global',
-    lockKey: 'emaillogin:lock:global',
-    attemptKey: 'emaillogin:attempts:global',
-    maxFailedAttempts: 20,
-    windowSeconds: 60 * 60,
-    lockoutSeconds: 60 * 60,
-  },
-];
 const PASSWORD_RESET_REQUEST_MESSAGE = 'If an account exists, a reset code has been sent.';
 const MAX_RESET_CODE_ATTEMPTS = 3;
 const MAX_RESET_CODES_PER_DAY = 5;
@@ -126,11 +99,7 @@ export class EmailAuthController {
         });
       }
 
-      const redis = redisService.getClient();
-      const limits = loginLimits(normalizedEmail);
-      const [emailLimit, globalLimit] = limits;
-
-      const rateLimited = (scope: LoginLimit['scope'], retryAfterSeconds: number): never => {
+      const rateLimited = ({ scope, retryAfterSeconds }: LoginLockout): never => {
         logger.warn(`${tag()} Email login rejected (reason=rate_limited, scope=${scope})`);
         throw new ContractError(
           429,
@@ -140,42 +109,16 @@ export class EmailAuthController {
         );
       };
 
-      for (const limit of limits) {
-        if (await redisService.get(limit.lockKey)) {
-          return rateLimited(limit.scope, Math.max(await redis.ttl(limit.lockKey), 0));
-        }
-      }
-
-      // Locks every limit that has reached its max; returns false when none has.
-      const lockOutReached = async (atOrAbove: (attempts: number, max: number) => boolean): Promise<boolean> => {
-        const reached = limits.filter((limit, i) => atOrAbove(attempts[i], limit.maxFailedAttempts));
-        if (reached.length === 0) return false;
-        await Promise.all(reached.map(limit => redisService.set(limit.lockKey, '1', limit.lockoutSeconds)));
-        rateLimited(reached[0].scope, Math.max(...reached.map(limit => limit.lockoutSeconds)));
-        return true;
-      };
-
-      // Count the attempt before checking the password: INCR is atomic, so a burst of
-      // concurrent guesses can't all pass the lock check above before the counter moves.
-      // A successful login takes it back off below.
-      const attempts = await Promise.all(
-        limits.map(async limit => {
-          const count = await redis.incr(limit.attemptKey);
-          if (count === 1) {
-            await redis.expire(limit.attemptKey, limit.windowSeconds);
-          }
-          return count;
-        }),
-      );
-      // Throws the 429 when this attempt is past the lock-out.
-      await lockOutReached((count, max) => count > max);
+      const attempt = await startEmailLoginAttempt(normalizedEmail);
+      if (attempt.lockout) return rateLimited(attempt.lockout);
 
       // Every failed attempt — unknown email, no password set, or wrong password —
       // ends here, so the attempt counter, the lockout and the response are identical
       // whichever it was, keeping registered and unregistered emails indistinguishable.
       const rejectLogin = async (): Promise<never> => {
         // Throws the 429 when this attempt reaches the lock-out; otherwise the 401 below.
-        await lockOutReached((count, max) => count >= max);
+        const lockout = await attempt.fail();
+        if (lockout) return rateLimited(lockout);
 
         logger.warn(`${tag()} Email login rejected (reason=invalid_credentials)`);
         throw new ContractError(401, {
@@ -229,14 +172,9 @@ export class EmailAuthController {
 
       logger.info(`${tag()} Email auth success for: ${normalizedEmail}`);
 
-      // Password is correct — clear this email's state so a later network/DB failure doesn't
-      // leave the user locked out. The global counter only drops this attempt: one
-      // user's success must not wipe failures others have racked up.
-      await Promise.all([
-        redisService.del(emailLimit.attemptKey),
-        redisService.del(emailLimit.lockKey),
-        redis.decr(globalLimit.attemptKey),
-      ]);
+      // Password is correct — clear the counters so a later network/DB failure doesn't
+      // leave the user locked out.
+      await attempt.succeed();
 
       // 3. Find user's active workspace(s)
       const workspaceUsers = await findLoginMemberWorkspacesData(orgMember.memberId);

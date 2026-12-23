@@ -9,7 +9,7 @@ import type { HttpMcpAdapter } from "../types.js";
  * We pass the access token as a Bearer header.
  *
  * Note: The AI-generated version of this adapter incorrectly used an API token.
- * Webflow's hosted MCP server uses OAuth — see webflow-oauth.ts for the flow.
+ * Webflow's hosted MCP server uses OAuth — the data plane runs the sign-in (its plane/connect.rs).
  *
  * OAuth discovery: https://mcp.webflow.com/.well-known/oauth-authorization-server
  */

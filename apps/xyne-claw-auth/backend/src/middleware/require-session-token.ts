@@ -1,5 +1,8 @@
 import type { Request, Response, NextFunction } from "express";
 import { verifySessionToken, type SessionTokenPayload } from "../lib/session-tokens.js";
+import { enterAs } from "../acl/principal.js";
+import { runPrincipal } from "../acl/identity.js";
+import { runEnded } from "../lib/run-ended.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("require-session-token");
@@ -8,7 +11,7 @@ declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace Express {
     interface Request {
-      session?: { userId: string; sessionId: string; agentSlug?: string; spacesAppId?: string };
+      session?: { userId: string; sessionId: string; agentSlug?: string; spacesAppId?: string; sessionConversationId?: string; callee?: true; runIssuedAt?: number };
     }
   }
 }
@@ -41,6 +44,14 @@ export function requireSessionToken(req: Request, res: Response, next: NextFunct
     sessionId: session.sid,
     ...(session.aslug ? { agentSlug: session.aslug } : {}),
     ...(session.appid ? { spacesAppId: session.appid } : {}),
+    ...(session.callee ? { callee: session.callee } : {}),
   };
-  next();
+  Promise.all([runEnded(session), runPrincipal(session)]).then(([ended, principal]) => {
+    if (ended) {
+      log.warn(`[session-token] reject: run-ended path=${req.path}`);
+      res.status(401).json({ success: false, error: "Invalid or expired session token" });
+      return;
+    }
+    enterAs(req, principal, next);
+  }, next);
 }

@@ -1,4 +1,9 @@
-import { MessageType, parseInitialMessageMd, parseParentMessageMd } from '@xyne/shared';
+import {
+  MessageType,
+  parseInitialMessageMd,
+  parseParentMessageMd,
+  parseTicketMd,
+} from '@xyne/shared';
 import type { InitialMessageSummary, ParentMessageSummary } from '@xyne/shared';
 import type { MessageWithOptionalNudgeCounts } from '../components/ui/MessageBubble/MessageBubble.types';
 import { isUndecryptableMessage } from './undecryptableMessage';
@@ -119,4 +124,19 @@ export function getParentMessageFromConversation(conversation: {
     msgType: MessageType.USER,
     createdAt: 0,
   };
+}
+
+export function isTicketCardOnlyMessage(
+  message: MessageWithOptionalNudgeCounts | null,
+  conversation: { initialMessageId: string; ticket_md?: string | null | undefined } | undefined,
+): boolean {
+  const metadata = message?.metadata as Record<string, unknown> | null | undefined;
+  return (
+    message?.msgType === MessageType.SYSTEM &&
+    metadata?.['ticketId'] !== undefined &&
+    metadata['isTicketActivity'] !== true &&
+    !message.isDeleted &&
+    conversation?.initialMessageId === message.messageId &&
+    !!parseTicketMd(conversation.ticket_md)?.title
+  );
 }

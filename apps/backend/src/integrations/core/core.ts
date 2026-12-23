@@ -20,8 +20,9 @@ import { ConversationRepository } from '../../database/repositories/conversation
 import { MessageRepository } from '../../database/repositories/messageRepository';
 import { ChannelRepository } from '../../database/repositories/channelRepository';
 import { EmailChannelPreferenceRepository } from '../../database/repositories/emailChannelPreferenceRepository';
-import { ExternalSource, ExternalMessage } from '@prisma/client';
-import { isDeskChannelType, ExternalEntityType, EmailType, EmailMergeMode, ChannelType, MessageDirection, MessageType, DeskType } from '@xyne/shared';
+import type { DbExternalSource } from '@/database/db';
+import { ExternalMessage } from '@prisma/client';
+import { isDeskChannelType, ExternalEntityType, EmailType, ChannelType, MessageDirection, MessageType, DeskType } from '@xyne/shared';
 import { logger } from '../../utils/logger';
 import { conversationService } from '../../services/conversationService';
 import { emailService } from '../../services/emailService';
@@ -31,15 +32,16 @@ import {
   DownloadedAttachment,
 } from '@/services/externalAttachmentService';
 import { EmailRepository } from '@/database/repositories';
-import { findDuplicateEmailConversation } from '../../utils/vespaDuplicateDetector';
 import { collectDlCandidates, dlAddressesFor } from '@/services/dlResolver';
 import { db } from '@/database/client';
 import { ChannelEmailAliasService } from '@/services/channelEmailAliasService';
 import { isCallProviderSourceType } from '@/services/telephony/callProviderIds';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
-import { plainTextDigest, textDigestsOf } from '@/utils/textDigest';
+import { textDigestsOf } from '@/utils/textDigest';
 import {
   buildChannelEmailMessageMetadata,
+  channelEmailContent,
+  storableAuthor,
 } from './channelEmailMessageFormatter';
 
 const XYNE_MAIL_BOT_ID = 'xyne-mail';
@@ -65,7 +67,7 @@ export class ExternalSourceCore {
     this.channelEmailAliasService = new ChannelEmailAliasService();
   }
 
-  private async resolveChannelMessageSenderId(source: ExternalSource): Promise<string> {
+  private async resolveChannelMessageSenderId(source: DbExternalSource): Promise<string> {
     if (this.channelEmailAliasService.isChannelEmailSourceType(source.sourceType)) {
       let botUser = await unifiedBotUserService.getBotByBotId(XYNE_MAIL_BOT_ID, source.workspaceId);
       if (!botUser) {
@@ -92,7 +94,7 @@ export class ExternalSourceCore {
     adapter: ExternalSourceAdapter,
     sourceName: string,
     rawPayload: any,
-    source?: ExternalSource,
+    source?: DbExternalSource,
     options?: IngestionOptions,
   ): Promise<IngestionResult[]> {
     // Everything an ingest writes (and every postprocessor after it) belongs to the source's workspace.
@@ -106,7 +108,7 @@ export class ExternalSourceCore {
     adapter: ExternalSourceAdapter,
     sourceName: string,
     rawPayload: any,
-    source?: ExternalSource,
+    source?: DbExternalSource,
     options?: IngestionOptions,
   ): Promise<IngestionResult[]> {
     logger.info(`Ingesting data from ${sourceName} using ${adapter.name} adapter`);
@@ -191,7 +193,7 @@ export class ExternalSourceCore {
     adapter: ExternalSourceAdapter,
     sourceName: string,
     normalizedData: NormalizedData,
-    resolvedSource?: ExternalSource,
+    resolvedSource?: DbExternalSource,
   ): Promise<IngestionResult[]> {
     logger.info(`Syncing ${sourceName}`, {
       externalId: normalizedData.externalId,
@@ -226,7 +228,7 @@ export class ExternalSourceCore {
     adapter: ExternalSourceAdapter,
     sourceName: string,
     normalizedData: NormalizedData,
-    source: ExternalSource,
+    source: DbExternalSource,
   ): Promise<IngestionResult> {
     if (!source.channelId) {
        throw new Error(`External source ${sourceName} does not have a channel binding`);
@@ -302,7 +304,8 @@ export class ExternalSourceCore {
       }
     }
 
-    if (isMetaMessagingPlatform(source.sourceType) && normalizedData.attachments?.length) {
+    // Meta messaging content is plain (only desk Gmail's is sealed).
+    if (isMetaMessagingPlatform(source.sourceType) && normalizedData.attachments?.length && typeof normalizedData.content === 'string') {
       normalizedData.content = appendFailedAttachmentLinks(
         normalizedData.content,
         normalizedData.attachments,
@@ -333,11 +336,17 @@ export class ExternalSourceCore {
             );
       if (existingEmail) {
         if (normalizedData.emailData?.updateExisting) {
+          // Only call providers update in place, with plain text; a sealed (desk Gmail) email never is.
+          const { subject } = normalizedData.emailData;
+          const body = normalizedData.content;
+          if (typeof body !== 'string' || (subject !== undefined && typeof subject !== 'string')) {
+            throw new Error('A sealed email is not updated in place');
+          }
           await emailService.updateExternalInteraction({
             emailId: existingEmail.id,
             // No subject in the update: the stored one (sealed) stays, never copied out.
-            subject: normalizedData.emailData.subject,
-            body: normalizedData.content,
+            subject,
+            body,
             from: normalizedData.emailData.from ?? existingEmail.from,
             externalThreadId: normalizedData.externalThreadId,
             externalMessageId: normalizedData.externalId,
@@ -452,7 +461,7 @@ export class ExternalSourceCore {
   }
 
   private async resolveDlChannels(
-    source: ExternalSource,
+    source: DbExternalSource,
     normalizedData: NormalizedData,
   ): Promise<string[]> {
     const workspaceId = source.workspaceId;
@@ -550,7 +559,7 @@ export class ExternalSourceCore {
    * Find existing conversation or create new one with initial message
    */
   private async findOrCreateConversation(
-    source: ExternalSource,
+    source: DbExternalSource,
     normalizedData: NormalizedData,
     downloadedAttachments: DownloadedAttachment[],
     isDeskChannel: boolean
@@ -657,7 +666,7 @@ export class ExternalSourceCore {
       logger.info(`Converting ${downloadedAttachments.length} downloaded attachments to uploaded format`);
       const uploadedFiles = AttachmentConversionService.convertDownloadedToUploaded(downloadedAttachments);
       logger.info(`Converted to ${uploadedFiles.length} uploaded files`);
-        const messageContent = normalizedData.content;
+        const messageContent = await channelEmailContent(normalizedData, source.workspaceId);
         const senderId = await this.resolveChannelMessageSenderId(source);
         const channelEmailMetadata = buildChannelEmailMessageMetadata(
           normalizedData,
@@ -696,7 +705,7 @@ export class ExternalSourceCore {
           uploadedFiles: uploadedFiles,
           metadata: {
             externalSource: source.name,
-            externalAuthor: normalizedData.author,
+            externalAuthor: storableAuthor(normalizedData.author),
             eventType: normalizedData.metadata.eventType,
             ticketNumber: normalizedData.metadata.ticketNumber,
             webUrl: normalizedData.metadata.webUrl,
@@ -760,11 +769,14 @@ export class ExternalSourceCore {
           refMatch.externalThreadId,
           source.channelId!,
         );
-        // The parent's subject is sealed: compared by digest, never as text.
+        // Both subjects may be sealed (the parent's always is): compared by digest, never as text.
         const newSubject = normalizedData.emailData.subject;
+        const [parentDigest, newDigest] =
+          parentThreadEmail && newSubject !== undefined
+            ? await textDigestsOf('Email', [parentThreadEmail.subject, newSubject], parentThreadEmail.workspaceId)
+            : [];
         const sameSubject = parentThreadEmail
-          ? newSubject !== undefined &&
-            (await textDigestsOf('Email', [parentThreadEmail.subject], parentThreadEmail.workspaceId))[0] === plainTextDigest(newSubject)
+          ? newSubject !== undefined && parentDigest !== undefined && parentDigest === newDigest
           : newSubject === undefined;
         if (!sameSubject) {
           logger.info('[RFC_REFS_SUBJECT_MISMATCH] Skipping RFC merge, parent thread subject does not match', {
@@ -802,83 +814,6 @@ export class ExternalSourceCore {
 
           return { conversation, email, isNew: false };
         }
-      }
-    }
-
-    // For email channels, check Vespa for duplicate conversation
-    // This handles cases where tickets were created manually (not via Zoho)
-    // Vespa duplicate detection only for email channels (not Slack — no subject-based merging)
-    // Gated by per-inbox setting — only runs when auto-merge is enabled for this channel.
-    const isSlackSource = normalizedData.metadata.source === 'slack';
-    const isEmailMergeEnabled = (isDeskChannel && !isSlackSource)
-      ? ((await this.emailChannelPreferenceRepo.findByChannelId(source.channelId))?.emailMergeMode === EmailMergeMode.ENABLED)
-      : false;
-    if (isDeskChannel && !isSlackSource && normalizedData.emailData && isEmailMergeEnabled) {
-      logger.info(`[EMAIL_DUPLICATE_CHECK] Checking Vespa for duplicate email`, {
-        channelId: source.channelId,
-        emailFrom: normalizedData.emailData.from,
-      });
-
-      const duplicateCheckEmailFrom = normalizedData.emailData.replyTo?.[0] || normalizedData.emailData.from || "";
-      const duplicateCheck = await findDuplicateEmailConversation(
-        source.channelId,
-        duplicateCheckEmailFrom,
-        normalizedData.emailData.subject || ""
-      );
-
-      if (duplicateCheck.isDuplicate && duplicateCheck.match) {
-        logger.info(`[EMAIL_DUPLICATE_FOUND] Duplicate email found via Vespa - adding to existing conversation`, {
-          existingConversationId: duplicateCheck.match.conversationId,
-          existingTicketId: duplicateCheck.match.ticketId,
-          from: normalizedData.emailData.from,
-        });
-
-        const conversation = await this.conversationRepo.findById(duplicateCheck.match.conversationId);
-
-        // Conversation must exist since duplicateCheck.match comes from Vespa search results
-        if (!conversation) {
-          throw new Error(`Conversation ${duplicateCheck.match.conversationId} not found`);
-        }
-
-        logger.info(`[EMAIL_DUPLICATE_FOUND] Found existing conversation, adding email to it`, {
-          conversationId: conversation.conversationId,
-          channelId: conversation.channelId,
-        });
-
-        // Convert attachments
-        logger.info(`[EMAIL_DUPLICATE_FOUND] Converting ${downloadedAttachments.length} downloaded attachments to uploaded format`);
-        const uploadedFiles = AttachmentConversionService.convertDownloadedToUploaded(downloadedAttachments);
-        logger.info(`[EMAIL_DUPLICATE_FOUND] Converted to ${uploadedFiles.length} uploaded files`);
-
-        // Add email to existing conversation
-        const { email } = await emailService.addEmailToConversation({
-          conversationId: conversation.conversationId,
-          emailSubject: normalizedData.emailData.subject || "",
-          emailBody: normalizedData.content,
-          emailTo: normalizedData.emailData.to || [],
-          emailFrom: normalizedData.emailData.from || "",
-          emailCc: normalizedData.emailData.cc || [],
-          emailBcc: normalizedData.emailData.bcc || [],
-          emailReplyTo: normalizedData.emailData.replyTo || [],
-          externalThreadId: normalizedData.externalThreadId,
-          externalMessageId: normalizedData.externalId,
-          rfcMessageId: normalizedData.rfcMessageId,
-          uploadedFiles: uploadedFiles,
-          receivedAt: normalizedData.metadata.timestamp,
-          ...this.getEmailIntegrationFields(normalizedData),
-        });
-
-        logger.info(`[EMAIL_DUPLICATE_SUCCESS] Successfully added email to existing conversation`, {
-          conversationId: conversation.conversationId,
-          emailId: email.id,
-          externalMessageId: normalizedData.externalId,
-        });
-
-        return { conversation, email, isNew: false };
-      } else {
-        logger.info(`[EMAIL_DUPLICATE_NOT_FOUND] No duplicate found in Vespa, will create new conversation`, {
-          reason: duplicateCheck.reason,
-        });
       }
     }
 
@@ -927,6 +862,9 @@ export class ExternalSourceCore {
         userId,
         emailSubject: normalizedData.emailData.subject || "",
         emailBody: normalizedData.content,
+        // A sealed subject (desk Gmail) comes with its ticket title and priority (compose and facts).
+        ...(normalizedData.emailData.ticketTitle && { ticketTitle: normalizedData.emailData.ticketTitle }),
+        ...(normalizedData.emailData.subjectPriority && { subjectPriority: normalizedData.emailData.subjectPriority }),
         emailTo: normalizedData.emailData.to || [],
         emailFrom: normalizedData.emailData.from,
         emailCc: normalizedData.emailData.cc,
@@ -953,7 +891,7 @@ export class ExternalSourceCore {
       const { conversation, email } = createResult as any;
       return { conversation, email, isNew: true };
     } else {
-      const messageContent = normalizedData.content;
+      const messageContent = await channelEmailContent(normalizedData, source.workspaceId);
       const senderId = await this.resolveChannelMessageSenderId(source);
       const channelEmailMetadata = buildChannelEmailMessageMetadata(
         normalizedData,
@@ -973,7 +911,7 @@ export class ExternalSourceCore {
         },
         messageMetadata: {
           externalSource: source.name,
-          externalAuthor: normalizedData.author,
+          externalAuthor: storableAuthor(normalizedData.author),
           eventType: normalizedData.metadata.eventType,
           ticketNumber: normalizedData.metadata.ticketNumber,
           webUrl: normalizedData.metadata.webUrl,
@@ -993,6 +931,8 @@ export class ExternalSourceCore {
       rating: emailData?.rating,
       clientVersionName: emailData?.clientVersionName,
       clientVersionCode: emailData?.clientVersionCode,
+      // Desk Gmail: the sealed body's Meet links, as a fact.
+      ...(normalizedData.metadata.meetLinks && { meetLinks: normalizedData.metadata.meetLinks }),
     };
   }
 
@@ -1000,7 +940,7 @@ export class ExternalSourceCore {
    * Handle update for existing message
    */
   private async handleUpdate(
-    source: ExternalSource,
+    source: DbExternalSource,
     normalizedData: NormalizedData,
     existingExtMsg: ExternalMessage,
     downloadedAttachments: DownloadedAttachment[]

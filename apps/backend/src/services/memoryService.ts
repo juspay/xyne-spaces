@@ -96,13 +96,17 @@ async function buildMemoryYql(params: {
     where: { id: userId },
   });
 
+  // Without a user there is no owner or workspace to scope to: refuse rather than search every tenant.
+  if (!user) {
+    throw new Error('Memory search requires a known user');
+  }
+
   // Scope filter: 'my' restricts to user's own documents
   if (scope === 'my') {
-    conditions.push(`userId contains "${escapeYqlString(user?.email)}"`);
-  } else if (user?.workspaceId) {
+    conditions.push(`userId contains "${escapeYqlString(user.email)}"`);
+  } else {
     // 'all' means "shared within the caller's workspace", never across tenants. Without
     // this, a doc written by any workspace is returned to (and can poison) every other one.
-    // Internal callers pass no userId and stay unscoped.
     conditions.push(`workspaceId contains "${escapeYqlString(user.workspaceId)}"`);
   }
 

@@ -184,10 +184,12 @@ export function aggregateLoopCommandStats(input: {
   });
 }
 
-export async function loadLoopCommandStats(orgId: string, userId: string, opts: { days: number; commandId?: string }) {
+/** The person's own runs of the org's commands they may read: a run's report is its person's. */
+export async function loadLoopCommandStats(orgId: string, userIds: readonly string[], opts: { days: number; commandId?: string }) {
   const since = new Date(Date.now() - opts.days * DAY_MS);
+  const owners = [...userIds];
   const commands = await prisma.loopCommandDefinition.findMany({
-    where: { orgId, ...(opts.commandId ? { id: opts.commandId } : {}), OR: [{ published: true }, { createdByUserId: userId }] },
+    where: { orgId, ...(opts.commandId ? { id: opts.commandId } : {}), OR: [{ published: true }, { createdByUserId: { in: owners } }] },
     select: { id: true, name: true, template: true, version: true, published: true },
     orderBy: { name: "asc" },
     take: 200,
@@ -195,7 +197,7 @@ export async function loadLoopCommandStats(orgId: string, userId: string, opts: 
   const ids = commands.map((c) => c.id);
   if (ids.length === 0) return [];
   const sequences = await prisma.loopSequenceRun.findMany({
-    where: { orgId, commandId: { in: ids }, createdAt: { gte: since } },
+    where: { orgId, userId: { in: owners }, commandId: { in: ids }, createdAt: { gte: since } },
     select: { id: true, commandId: true, commandVersion: true, status: true, stepIndex: true, steps: true, createdAt: true, finishedAt: true },
     orderBy: { createdAt: "desc" },
     take: 2_000,
@@ -203,6 +205,7 @@ export async function loadLoopCommandStats(orgId: string, userId: string, opts: 
   const runs = await prisma.experimentRun.findMany({
     where: {
       orgId,
+      userId: { in: owners },
       createdAt: { gte: since },
       OR: [{ commandId: { in: ids } }, ...(sequences.length ? [{ sequenceId: { in: sequences.map((s) => s.id) } }] : [])],
     },

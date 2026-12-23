@@ -87,7 +87,6 @@ export { notionApproveImport, notionCancelImport, notionChannelFolders, notionCh
 export { bulkUpdateUserStatus } from '@/api/user-activation/user-activation.controller';
 export { userActivities } from '@/api/user-activity/user-activity.controller';
 export { toggleAssignmentAvailability } from '@/api/user-assignment-state/user-assignment-state.controller';
-export { currentProvider, list, oauthGoogleCallback, oauthInit, oauthMicrosoftCallback } from '@/api/user-contacts/user-contacts.controller';
 export { createUserGroup, userGroupAssignmentQueue } from '@/api/user-groups/user-groups.controller';
 export { authPermissions, createGroup, currentPermissions, getGroup, groupPermissions, groups, resources, updateGroupPermissions, updateUserAccess, userAccess } from '@/api/user-management/user-management.controller';
 export { createSkill, deleteSkill, listSkills, setSkillEnabled, updateSkill } from '@/api/user-skills/user-skills.controller';
@@ -143,6 +142,8 @@ export { searchMetricsController } from '@/controllers/searchMetricsController';
 export { TicketMigrationController } from '@/controllers/ticketMigrationController';
 export { ingestWebhook, ingestWebhookCheck, listChannelSources, refetchChannelSources } from '@/api/external-source-sync/external-source-sync.controller';
 export { authCallback, connect, connectChannelEmailWorkspace, connectChannelEmailWorkspaceInit, connectInit, connectRecordingDocInit, connectRecordingEmailInit, connectWorkspace, connectWorkspaceInit } from '@/integrations/routes/google-auth';
+export { approve, consent, sdkSsoInit, sdkSsoLogout, sdkSsoPoll, sdkSsoRefresh, status as status_sdk } from '@/api/sdk/auth-sso/auth-sso.controller';
+export { sdkHealth, sdkRetiredV1Mutate, sdkRetiredV1Query, sdkRetiredV2Mutate, sdkRetiredV2Query, sdkVersion } from '@/api/sdk/sdk.controller';
 export { confirmTag, createConfig, createTag, deleteConfig, deleteTag, getCategoriesCatalog, getConfig as getConfig_tags, getTagsByIds, getUniqueTagValues, listConfigs, listTags, setManualTags, updateConfig, updateTag } from '@/tags/controller';
 
 export const deskTags = new DeskTagsConfigController();

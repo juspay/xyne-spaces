@@ -7,7 +7,10 @@ import { useShowThreadTags } from '../../../hooks/useShowThreadTags';
 import { CombinedMessageItem, shouldShowAvatar } from './ChatListUtils';
 import { MessageMetadata } from '../../ui/MessageBubble/MessageBubble.utils';
 import { MessageType, parseReactionsMd } from '@xyne/shared';
-import { getInitialMessageFromConversation } from '../../../utils/conversationMessageHelpers';
+import {
+  getInitialMessageFromConversation,
+  isTicketCardOnlyMessage,
+} from '../../../utils/conversationMessageHelpers';
 import { callMessageTitle } from '../../../utils/callMessage';
 import { isPreviewableDocument } from '../../../services/documentThumbnailService';
 
@@ -246,6 +249,7 @@ export function estimateMessageHeight(
   // ── Plain system message (channel join, etc.) ──
   const isTicketCreationMessage =
     msgType === MessageType.SYSTEM && metadata?.ticketId !== undefined && !isTicketActivity;
+  const isCardOnly = isTicketCardOnlyMessage(message, item.data);
   // isCallMessage is excluded here so calls with recordings fall through to the
   // attachment estimation code rather than early-returning.
   const isSystemMessage =
@@ -373,7 +377,7 @@ export function estimateMessageHeight(
       // Fallback if XML parsing fails
       height += estimateHtmlHeight(content);
     }
-  } else {
+  } else if (!isCardOnly) {
     // Flow cards (`<div data-flow-json="…">`) render through FlowRenderer, not as
     // HTML text — measure the card layout instead. Every producer writes only the
     // card div, so there's no surrounding text to add. Falls back to the text
@@ -466,7 +470,7 @@ export function estimateMessageHeight(
   const hasTicket = item.data.ticketId !== null && item.data.ticketId !== undefined;
   if (hasTicket) {
     height += TICKET_BUBBLE_HEIGHT;
-    if (isTicketCreationMessage) height += 20;
+    if (isTicketCreationMessage && !isCardOnly) height += 20;
   }
 
   // ── Canvas preview ──

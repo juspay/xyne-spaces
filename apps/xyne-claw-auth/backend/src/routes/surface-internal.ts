@@ -1,9 +1,10 @@
 import { Router, type Request, type Response } from "express";
 import { callSurfaceTool, isSurfaceTool } from "../lib/surface-calls.js";
+import { guard } from "../acl/guard.js";
 
 const router = Router();
 
-router.post("/call", async (req: Request, res: Response) => {
+router.post("/call", guard({ who: ["run"] }), async (req: Request, res: Response) => {
   const body = req.body as {
     toolName?: unknown;
     params?: unknown;

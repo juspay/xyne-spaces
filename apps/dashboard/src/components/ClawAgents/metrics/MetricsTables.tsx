@@ -7,6 +7,7 @@ import type {
   ToolLatencyRow,
 } from '@/services/claw/clawMetricsTypes';
 import { cn } from '@/utils/classNames';
+import { runTaskText } from '@/services/claw/clawRunsTypes';
 import { formatMs, formatPct } from './formatters';
 
 const th = 'py-2 pr-3 text-xs font-medium uppercase tracking-wide text-muted-foreground';
@@ -309,7 +310,7 @@ export const SlowSessionsTable = ({
                       {row.task && (
                         <p className='mb-3 text-xs text-muted-foreground'>
                           <span className='font-medium text-foreground'>Task: </span>
-                          {row.task}
+                          {runTaskText(row.task)}
                         </p>
                       )}
                       {row.topTools.length === 0 ? (

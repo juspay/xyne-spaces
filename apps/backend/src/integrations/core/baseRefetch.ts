@@ -1,4 +1,4 @@
-import { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 
 export interface RefetchResult {
   processed: number;
@@ -23,5 +23,5 @@ export interface RefetchOptions {
  * Each adapter that supports the /refetch endpoint extends this.
  */
 export abstract class BaseRefetch {
-  abstract refetch(source: ExternalSource, options?: RefetchOptions): Promise<RefetchResult>;
+  abstract refetch(source: DbExternalSource, options?: RefetchOptions): Promise<RefetchResult>;
 }

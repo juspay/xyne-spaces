@@ -18,6 +18,9 @@ import { cancelDataPlaneRun } from "./data-plane.js";
 import { armHeadlessFinalizeCheck, isScheduledOrAutomationEvent, postBrokenSseTerminalCallback } from "./run-bridge.js";
 import { internalFetch } from "./safe-fetch.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
+import { ActAsRefused, asOwnerOnApproval, asPerson } from "./act-as.js";
+import { AGENT_RUN_USER } from "./agent-owned-run.js";
+import { currentPrincipal } from "../acl/principal.js";
 import { persistRunStart, prepareRun, startRun, type StartRunInput, type StartRunResult } from "./start-run.js";
 import type { BrowserRun } from "./transit.js";
 
@@ -35,9 +38,21 @@ export interface RunFor {
   goalTurn?: StartRunInput["goalTurn"];
   /** The command the runtime expands (StartRunInput.taskCommand). */
   taskCommand?: string | undefined;
+  /** Writes a sealed turn's marker before the run is dispatched (StartRunInput.onTaskSealed). */
+  onTaskSealed?: StartRunInput["onTaskSealed"];
+  /** The desk canvas the run generates (StartRunInput.canvasConversationId). */
+  canvasConversationId?: string | undefined;
+  /**
+   * The run is `userId`'s, started by another person's approval of their card (lib/act-as.ts
+   * asOwnerOnApproval): set only after verifying the owner's card; `browser` must carry the
+   * approver's signed click.
+   */
+  ownerCardApproved?: boolean | undefined;
+  /** Started outside any request (a worker, a socket listener): may act as `userId` with no principal (lib/act-as.ts asPerson). */
+  background?: boolean | undefined;
 }
 
-function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, browser, goalTurn, taskCommand }: RunFor, wantsSse: boolean): StartRunInput {
+function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, browser, goalTurn, taskCommand, onTaskSealed, canvasConversationId }: RunFor, wantsSse: boolean): StartRunInput {
   const user = userId?.trim() || undefined;
   return {
     // Through JSON, as the body used to travel: undefined fields are dropped.
@@ -49,12 +64,34 @@ function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, br
     ...(browser ? { browser } : {}),
     ...(goalTurn ? { goalTurn } : {}),
     ...(taskCommand ? { taskCommand } : {}),
+    ...(onTaskSealed ? { onTaskSealed } : {}),
+    ...(canvasConversationId ? { canvasConversationId } : {}),
   };
 }
 
 /** Start a run and return once it is dispatched (or queued). */
 export async function runFor(body: Record<string, unknown>, who: RunFor = {}): Promise<StartRunResult> {
-  return startRun(inputFor(body, who, false));
+  return asRunUser(body, who, () => startRun(inputFor(body, who, false)));
+}
+
+/**
+ * A run's rows (its chat turn, its AgentRun) are its person's: a worker or service starting one
+ * acts as that person (lib/act-as.ts); a request acting as someone else is refused there. A run
+ * the agent owns (user "agent") starts only from that agent's own run principal (acl/identity.ts
+ * runPrincipal), never a person's principal named "agent".
+ */
+async function asRunUser<T>(body: Record<string, unknown>, who: RunFor, fn: () => Promise<T>): Promise<T> {
+  const userId = who.userId?.trim() || (typeof body["userId"] === "string" ? body["userId"].trim() : "");
+  if (!userId) return fn();
+  if (userId === AGENT_RUN_USER) {
+    const p = currentPrincipal();
+    if (p?.kind !== "run" || p.userId !== AGENT_RUN_USER || !p.agentSlug || p.agentSlug !== body["agentSlug"]) {
+      throw new ActAsRefused("an agent-owned run starts only as that agent's own run");
+    }
+    return fn();
+  }
+  if (who.ownerCardApproved) return asOwnerOnApproval(userId, who.browser, fn);
+  return asPerson(userId, undefined, fn, { background: !!who.background });
 }
 
 export type RunStream =
@@ -68,6 +105,10 @@ export type RunStream =
  * its callback or failed, as the HTTP route used to do.
  */
 export async function openRunStream(body: Record<string, unknown>, who: RunFor = {}): Promise<RunStream> {
+  return asRunUser(body, who, () => openRunStreamAsUser(body, who));
+}
+
+async function openRunStreamAsUser(body: Record<string, unknown>, who: RunFor): Promise<RunStream> {
   const preparation = await prepareRun(inputFor(body, who, true));
   if (!preparation.ok) return { ok: false, status: preparation.status, error: preparation.error };
   const prepared = preparation.prepared;
@@ -208,16 +249,22 @@ async function controlRun(action: "cancel" | "interrupt-with-reply", sessionId: 
 
 /**
  * Cancel `userId`'s run. The runtime aborts the run; the data plane is what
- * makes it stop, and only for the run's owner (any of `userIds`).
+ * makes it stop, and only for the run's owner (any of `userIds`). The row is looked up first: a
+ * teammate sees it only while it runs (acl/policies/agent-run.ts threadRuns).
  */
 export async function cancelRun(sessionId: string, userId: string, userIds: string[] = [userId]): Promise<RunControlResult> {
-  const result = await controlRun("cancel", sessionId, userId);
   const owners = [...new Set(userIds.map((id) => id.trim()).filter(Boolean))];
   const owned = owners.length
     ? await prisma.agentRun
         .findFirst({ where: { sessionId, userId: { in: owners } }, select: { sessionId: true } })
-        .catch(() => null)
+        .catch((err: unknown) => {
+          // Best-effort: the claw cancel below still goes out. A backstop refusal lands here too, so say so.
+          log.warn(`[cancelRun] run lookup failed sessionId=${sessionId}: ${errMsg(err)}`);
+          return null;
+        })
     : null;
+  if (!owned) log.warn(`[cancelRun] no run of its owner visible sessionId=${sessionId}: not cancelled at the data plane`);
+  const result = await controlRun("cancel", sessionId, userId);
   if (owned) await cancelDataPlaneRun(sessionId);
   return result;
 }

@@ -21,6 +21,7 @@ import { randomUUID } from "node:crypto";
 import { Prisma, type User } from "@prisma/client";
 import { prisma } from "../db.js";
 import { resolveSurfacePerson } from "./identity-resolution.js";
+import { resolveWorkspaceOrg, type WorkspaceOrg } from "./spaces-mapping.js";
 import { getSpacesUserById, type SpacesAuthCaller, type SpacesUserProfile } from "./spaces-db.js";
 import type { DirectoryAuth } from "./spaces-agent-client.js";
 
@@ -251,14 +252,12 @@ async function linkSpacesIdentity(spacesUser: SpacesUserProfile, orgId: string, 
 /**
  * Resolve which claw org a NEWLY-mirrored Spaces user belongs to (§13.2).
  * Order:
- *   1. `ConnectedSurface` — map the user's Spaces `workspaceId` -> claw org
- *      and, when populated, verify `surfaceOrgId` against Spaces
- *      `workspaces.orgId`.
- *   2. Legacy `SurfaceTenantLink` — deprecated fallback while mappings are
- *      being moved to `connected_surfaces`.
- *   3. `orgHint` — an explicit org (e.g. the invoked agent's org), used only
+ *   1. The user's Spaces workspace -> claw org (lib/spaces-mapping.ts
+ *      resolveWorkspaceOrg): registered or confirmed from the workspace's
+ *      Spaces org and status; an INACTIVE or conflicting workspace refuses.
+ *   2. `orgHint` — an explicit org (e.g. the invoked agent's org), used only
  *      when there is no workspace mapping and fail-closed policy is not active.
- *   4. Fallback — the default org (Juspay). Once a second tenant is live, set
+ *   3. Fallback — the default org (Juspay). Once a second tenant is live, set
  *      `JIT_UNMAPPED_WORKSPACE_POLICY=reject` to FAIL CLOSED for unmapped
  *      workspaces so a new Spaces tenant can't silently pollute the default org.
  *
@@ -271,81 +270,24 @@ async function resolveOrgForNewUser(
 ): Promise<string | null> {
   const policy = (process.env["JIT_UNMAPPED_WORKSPACE_POLICY"] ?? "default").trim().toLowerCase();
 
-  // 1. Spaces workspace -> org mapping.
+  // 1. Spaces workspace -> org mapping, registered or confirmed from what Spaces said about the
+  //    workspace (its org and status); without that, the stored ACTIVE mapping only. A workspace
+  //    that is INACTIVE or mapped to another org gets no user, and nothing else is tried.
   if (spacesUser.workspaceId) {
-    const connectedRows = await prisma.connectedSurface.findMany({
-      where: {
-        surfaceId: "spaces",
-        surfaceTenantId: spacesUser.workspaceId,
-      },
-      select: { id: true, orgId: true, surfaceOrgId: true },
-      orderBy: { createdAt: "asc" },
-      take: 2,
-    });
-    if (connectedRows.length > 1) {
-      const orgIds = [...new Set(connectedRows.map((row) => row.orgId))];
-      log.warn(
-        `[users-jit] tenant conflict: workspace=${spacesUser.workspaceId} has multiple connected_surfaces org mappings orgIds=${orgIds.join(",")}`,
-      );
-      if (orgIds.length > 1) return null;
+    const facts = spacesUser.spacesOrgId
+      ? { spacesOrgId: spacesUser.spacesOrgId, status: spacesUser.workspaceStatus ?? undefined, spacesOrgName: spacesUser.spacesOrgName ?? undefined }
+      : undefined;
+    let mapping: WorkspaceOrg;
+    try {
+      mapping = await resolveWorkspaceOrg(spacesUser.workspaceId, facts);
+    } catch (err) {
+      log.warn(`[users-jit] workspace=${spacesUser.workspaceId} mapping refused: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
     }
-
-    const connected = connectedRows[0];
-    if (connected) {
-      if (connected.surfaceOrgId) {
-        if (spacesUser.spacesOrgId && connected.surfaceOrgId !== spacesUser.spacesOrgId) {
-          log.warn(
-            `[users-jit] tenant conflict: workspace=${spacesUser.workspaceId} Spaces org=${spacesUser.spacesOrgId} ` +
-              `connected_surface=${connected.id} surfaceOrgId=${connected.surfaceOrgId} clawOrgId=${connected.orgId}`,
-          );
-          return null;
-        }
-        if (!spacesUser.spacesOrgId) {
-          log.warn(
-            `[users-jit] cannot validate connected_surface=${connected.id} workspace=${spacesUser.workspaceId}: Spaces workspaces.orgId missing`,
-          );
-        }
-      } else {
-        log.warn(
-          `[users-jit] connected_surface=${connected.id} workspace=${spacesUser.workspaceId} missing surfaceOrgId; allowing temporarily`,
-        );
-      }
-
-      if (spacesUser.spacesOrgId) {
-        const orgRows = await prisma.connectedSurface.findMany({
-          where: {
-            surfaceId: "spaces",
-            surfaceOrgId: spacesUser.spacesOrgId,
-          },
-          select: { orgId: true },
-          distinct: ["orgId"],
-          take: 2,
-        });
-        if (orgRows.length > 1) {
-          log.warn(
-            `[users-jit] tenant warning: Spaces org=${spacesUser.spacesOrgId} maps to multiple claw orgs ` +
-              `orgIds=${orgRows.map((row) => row.orgId).join(",")}`,
-          );
-        }
-      }
-
-      return connected.orgId;
-    }
-
-    const link = await prisma.surfaceTenantLink.findUnique({
-      where: {
-        surfaceType_surfaceTenantId: {
-          surfaceType: "spaces",
-          surfaceTenantId: spacesUser.workspaceId,
-        },
-      },
-      select: { orgId: true },
-    });
-    if (link) {
-      log.warn(
-        `[users-jit] workspace=${spacesUser.workspaceId} used deprecated surface_tenant_links fallback orgId=${link.orgId}`,
-      );
-      return link.orgId;
+    if (mapping.kind === "active") return mapping.orgId;
+    if (mapping.kind === "inactive") {
+      log.warn(`[users-jit] workspace=${spacesUser.workspaceId} is inactive; refusing JIT for user ${spacesUser.id}`);
+      return null;
     }
   }
 
@@ -357,7 +299,7 @@ async function resolveOrgForNewUser(
     return null;
   }
 
-  // 3. Explicit hint, after workspace source-of-truth checks.
+  // 2. Explicit hint, after workspace source-of-truth checks.
   const hint = (orgHint ?? "").trim();
   if (hint) {
     const org = await prisma.organization.findUnique({ where: { id: hint }, select: { id: true } });
@@ -370,7 +312,7 @@ async function resolveOrgForNewUser(
     log.warn(`[users-jit] orgHint "${hint}" not found - falling through to default org`);
   }
 
-  // 4. Fallback (policy-gated above).
+  // 3. Fallback (policy-gated above).
   return getDefaultOrgId();
 }
 
