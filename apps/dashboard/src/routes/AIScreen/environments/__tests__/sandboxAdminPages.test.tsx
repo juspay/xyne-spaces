@@ -7,7 +7,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // the test run turns JSX into React.createElement, and the pages have no React of their own in scope
 vi.stubGlobal('React', React);
 
-const { clicks, navigate, signedIn, offered, passThrough, nothing, offDisk, newRepo } = vi.hoisted(() => ({
+const { clicks, navigate, signedIn, offered, passThrough, nothing, offDisk, newRepo, sent, focused } = vi.hoisted(() => ({
+  /** Each change the change form sent, as submitSandboxProfileEdit was given it. */
+  sent: [] as unknown[],
+  /** Each field a problem put the cursor in, by id. */
+  focused: [] as string[],
   /** The first repository row of the request form (the service's NEW_SANDBOX_REPO). */
   newRepo: {} as Record<string, unknown>,
   /** Each button's click, by its words. */
@@ -96,10 +100,18 @@ vi.mock('@/services/claw/sandboxEnvironmentRequestsService', () => ({
   SANDBOX_REPO_ACCESS_OPTIONS: [],
   sandboxAdminActionErrorText: () => '',
   sandboxOrgTokenProblem: () => null,
-  sandboxProfileChanges: () => [],
+  // a change there is, so the form sends it
+  sandboxProfileChanges: () => ({ name: 'TEST-ONLY changed' }),
   submitSandboxEnvironmentRequest: nothing,
-  submitSandboxProfileEdit: nothing,
+  submitSandboxProfileEdit: (_userId: string, _profile: unknown, changes: unknown) => {
+    sent.push(changes);
+    return Promise.resolve();
+  },
 }));
+// the real rules, the ones claw-auth uses
+vi.mock('@/services/claw/sandboxPushBranches', async () =>
+  import('../../../../services/claw/sandboxPushBranches'),
+);
 vi.mock('@/utils/classNames', () => ({ cn: (...names: unknown[]) => names.join(' ') }));
 vi.mock('../useSandboxWorkspaces', () => ({ useSandboxWorkspaces: () => offered }));
 vi.mock('../SandboxOrgTokens', () => ({
@@ -126,7 +138,7 @@ import {
   sandboxEnvironmentRequestsKey,
   sandboxProfileToEditKey,
 } from '../../library/admin/hooks/adminQueryKeys';
-import { SandboxEnvironmentRequestPage } from '../SandboxEnvironmentRequestForm';
+import { firstProblem, SandboxEnvironmentRequestPage } from '../SandboxEnvironmentRequestForm';
 import { SandboxEnvironmentRequestsPanel } from '../SandboxEnvironmentRequestsPanel';
 import { SandboxProfileFormPage } from '../SandboxProfileForm';
 
@@ -143,6 +155,9 @@ function drawnAt(url: string, path: string, page: ReactNode, client: QueryClient
 }
 
 beforeEach(() => {
+  // the service's own new row: read only, on main, no branches
+  for (const key of Object.keys(newRepo)) delete newRepo[key];
+  Object.assign(newRepo, { url: '', branch: 'main', folder: '', access: 'r', push: [] });
   clicks.clear();
   navigate.mockReset();
   signedIn.userId = 'person-1';
@@ -405,5 +420,114 @@ describe("a repository's branches to push", () => {
     const page = changeForm(null);
     expect(page).not.toContain('data-trigger="profile-edit-access-');
     expect(textOf(page)).toContain('The access of these repositories could not be read, so it can&#x27;t be changed');
+  });
+
+  /** The words a person reads for one refused branch list, under its repository. */
+  const NOT_A_PATTERN =
+    'must be a branch name such as &quot;dev&quot;, or a start followed by &quot;*&quot; such as &quot;fix/*&quot; (never &quot;*&quot; alone, and nothing that covers main, master or a branch whose name starts with &quot;release&quot;)';
+
+  it('says under each repository of the request form why its list would be refused, each branch on its own line', () => {
+    for (const key of Object.keys(newRepo)) delete newRepo[key];
+    try {
+      const refused = ['*', 'main', 'master', 'release*', 'release/x'];
+      Object.assign(newRepo, { url: '', branch: 'trunk', folder: '', access: 'rw', push: ['dev', ...refused] });
+      const page = requestForm();
+      for (const branch of refused) {
+        expect(page).toContain(`<li>Repository 1, branches to push: &quot;${branch}&quot; ${NOT_A_PATTERN}</li>`);
+      }
+      expect(page).not.toContain('&quot;dev&quot; must be');
+      Object.assign(newRepo, { push: ['tr*'] });
+      expect(textOf(requestForm())).toContain(
+        'Repository 1, branches to push: &quot;tr*&quot; covers the repository&#x27;s own branch, which takes work by pull request only',
+      );
+      Object.assign(newRepo, { push: Array.from({ length: 33 }, (_, at) => `dev-${at}`) });
+      expect(textOf(requestForm())).toContain('Repository 1, branches to push: at most 32 branches');
+      Object.assign(newRepo, { access: 'r', push: ['dev'] });
+      expect(textOf(requestForm())).toContain(
+        'Repository 1, branches to push: a read-only repository is never pushed to, so it has no branches',
+      );
+      // a list that can be sent: nothing said
+      Object.assign(newRepo, { access: 'rw', push: ['dev', 'fix/*'] });
+      expect(requestForm()).not.toContain('branches to push:');
+    } finally {
+      for (const key of Object.keys(newRepo)) delete newRepo[key];
+    }
+  });
+
+  it('sends no request whose list would be refused, and puts the cursor on that list', () => {
+    const repo = { url: 'https://github.com/acme/web.git', branch: 'main', folder: '', access: 'rw' as const, push: ['dev'] };
+    const state: Parameters<typeof firstProblem>[0] = {
+      name: 'acme-web',
+      displayName: 'Acme web',
+      description: '',
+      workspaceId: 'ws-1',
+      repos: [repo, { ...repo, url: 'https://github.com/acme/lib.git', push: ['claw/*'] }],
+      steps: [],
+      ports: [],
+      sessionMinutes: '',
+      idleMinutes: '',
+      extraBuildCommands: '',
+      image: 'golden',
+      diskSize: '60Gi',
+      resources: '',
+      warmCount: '1',
+      env: [],
+      network: 'none',
+    };
+    const lists = LISTS as unknown as Parameters<typeof firstProblem>[1];
+    expect(firstProblem(state, lists)).toBeNull();
+    const second = (next: Partial<typeof repo>) => ({ ...state, repos: [repo, { ...repo, ...next }] });
+    expect(firstProblem(second({ push: ['dev', '*'] }), lists)).toEqual({
+      field: 'env-request-repo-push-1',
+      message: `Repository 2, branches to push: "*" ${NOT_A_PATTERN.replaceAll('&quot;', '"')}`,
+    });
+    expect(firstProblem(second({ push: Array.from({ length: 33 }, (_, at) => `dev-${at}`) }), lists)).toEqual({
+      field: 'env-request-repo-push-1',
+      message: 'Repository 2, branches to push: at most 32 branches',
+    });
+    expect(firstProblem(second({ access: 'r' as never, push: ['dev'] }), lists)).toEqual({
+      field: 'env-request-repo-access-1',
+      message:
+        'Repository 2, branches to push: a read-only repository is never pushed to, so it has no branches; choose read and write, or leave the list empty',
+    });
+  });
+
+  describe('the change form', () => {
+    beforeEach(() => {
+      sent.length = 0;
+      focused.length = 0;
+      vi.stubGlobal('document', {
+        getElementById: (id: string) => ({ focus: () => focused.push(id) }),
+      });
+    });
+    const web = { repo: 'github.com/acme/web', url: 'https://github.com/acme/web.git', branch: 'main', folder: 'web', from: 'approved' };
+    const lib = { repo: 'github.com/acme/lib', url: 'https://github.com/acme/lib.git', branch: 'trunk', folder: 'lib', from: 'approved' };
+    /** Send for review clicked on the change form drawn with `repos`; then what was sent. */
+    const clickSend = async (repos: unknown): Promise<unknown[]> => {
+      changeForm(repos);
+      clicks.get('Send for review')?.();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      return sent;
+    };
+
+    it('says under each repository why its list would be refused, and sends nothing', async () => {
+      const page = changeForm([
+        { ...web, access: 'rw', push: ['dev', 'master'] },
+        { ...lib, access: 'rw', push: ['tr*'] },
+      ]);
+      expect(page).toContain(`<li>github.com/acme/web, branches to push: &quot;master&quot; ${NOT_A_PATTERN}</li>`);
+      expect(textOf(page)).toContain(
+        'github.com/acme/lib, branches to push: &quot;tr*&quot; covers the repository&#x27;s own branch',
+      );
+      expect(await clickSend([{ ...web, access: 'rw', push: ['dev', 'master'] }, { ...lib, access: 'r' }])).toEqual([]);
+      expect(focused).toEqual(['profile-edit-push-github.com/acme/web']);
+      expect(await clickSend([{ ...web, access: 'rw', push: ['dev'] }, { ...lib, access: 'r', push: ['dev'] }])).toEqual([]);
+      expect(focused).toEqual(['profile-edit-push-github.com/acme/web', 'profile-edit-access-github.com/acme/lib']);
+    });
+
+    it('sends a change whose lists can be sent', async () => {
+      expect(await clickSend([{ ...web, access: 'rw', push: ['dev', 'fix/*'] }, { ...lib, access: 'r' }])).toEqual([{ name: 'TEST-ONLY changed' }]);
+      expect(focused).toEqual([]);
+    });
   });
 });
