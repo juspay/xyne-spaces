@@ -113,16 +113,23 @@ CREATE TABLE "non_zero"."pii_access_requests" (
     "piiType" TEXT NOT NULL,
     "contextType" TEXT NOT NULL,
     "contextId" TEXT NOT NULL,
+    "channelId" TEXT,
+    "ticketId" TEXT,
     "reason" TEXT NOT NULL,
     "status" TEXT NOT NULL DEFAULT 'PENDING',
     "decidedBy" TEXT,
     "decidedAt" TIMESTAMP(3),
     "decisionNote" TEXT,
     "grantId" TEXT,
+    "pendingKey" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "pii_access_requests_pkey" PRIMARY KEY ("id")
 );
+
+-- CreateIndex (one pending request per requester, place and PII type: the key is set while the
+-- request is pending and emptied when it is decided, so two sent at once cannot both be pending)
+CREATE UNIQUE INDEX "pii_access_requests_pendingKey_key" ON "non_zero"."pii_access_requests"("pendingKey");
 
 -- CreateIndex (the admin list: by status, newest first)
 CREATE INDEX "pii_access_requests_workspaceId_status_createdAt_idx" ON "non_zero"."pii_access_requests"("workspaceId", "status", "createdAt");

@@ -7,10 +7,12 @@
 import { NotificationType } from '@xyne/shared';
 import { parseDlpToken } from '@xyne/transform/utils/dlpTokens';
 import { db } from '@/database/client';
-import { notificationService } from '@/services/notificationService';
+import { buildTicketActionUrl, notificationService } from '@/services/notificationService';
 import { filterGlobalUsers } from '@/services/notificationFilterService';
 import { logger } from '@/utils/logger';
-import { authorizeTokens, createGrant, DlpGrantError, entityContextOf, grantById, type Caller, type GrantScopeType } from './grantService';
+import { DlpServiceError } from './dlpClient';
+import { authorizeTokens, createGrant, DlpGrantError, entityContextOf, grantById, grantWouldCover, type Caller, type GrantScopeType } from './grantService';
+import { textHoldsPii } from './orchestrator';
 import { decodeCursor, encodeCursor } from './revealAuditService';
 import type { TokenDecision } from './revealRules';
 import type { DlpEntityType, EntityRef } from './types';
@@ -31,6 +33,8 @@ const REQUEST_SELECT = {
   piiType: true,
   contextType: true,
   contextId: true,
+  channelId: true,
+  ticketId: true,
   reason: true,
   status: true,
   decidedBy: true,
@@ -40,7 +44,7 @@ const REQUEST_SELECT = {
   createdAt: true,
 } as const;
 
-type RequestRow = { [K in keyof typeof REQUEST_SELECT]: K extends 'decidedAt' ? Date | null : K extends 'createdAt' ? Date : K extends 'decidedBy' | 'decisionNote' | 'grantId' ? string | null : string };
+type RequestRow = { [K in keyof typeof REQUEST_SELECT]: K extends 'decidedAt' ? Date | null : K extends 'createdAt' ? Date : K extends 'decidedBy' | 'decisionNote' | 'grantId' | 'channelId' | 'ticketId' ? string | null : string };
 /** The columns are text (the repo has no DB enums); the writers below only ever store these values. */
 const requestView = (row: RequestRow) => ({
   ...row,
@@ -57,12 +61,25 @@ export const isRequestable = (decision: TokenDecision | undefined): boolean =>
   !!decision && !decision.allowed && decision.denyReason === 'no_grant';
 
 export interface AccessRequestAnswer {
-  outcome: 'created' | 'pending' | 'not_possible';
+  outcome: 'created' | 'pending' | 'not_possible' | 'preview';
   request?: { id: string; status: string; createdAt: Date };
+  /** With `preview`: the place a request would ask for. */
+  context?: { type: AccessRequestContextType; id: string };
 }
 
-/** Asks for access to the value behind `token`, seen in the row `ref`. */
-export async function requestAccess(caller: Caller, ref: EntityRef, token: string, reason: string): Promise<AccessRequestAnswer> {
+export const REASON_MIN = 10;
+export const REASON_MAX = 500;
+/** requester:contextType:contextId:piiType: unique while a request is pending. */
+export const pendingKeyOf = (slot: { requesterId: string; contextType: string; contextId: string; piiType: string }): string =>
+  [slot.requesterId, slot.contextType, slot.contextId, slot.piiType].join(':');
+
+const isUniqueViolation = (error: unknown): boolean => (error as { code?: unknown } | null)?.code === 'P2002';
+
+/**
+ * Asks for access to the value behind `token`, seen in the row `ref`. With `preview` nothing is
+ * created: the answer names the place a request would ask for, so the form can say it.
+ */
+export async function requestAccess(caller: Caller, ref: EntityRef, token: string, reason: string | undefined, preview = false): Promise<AccessRequestAnswer> {
   const parsed = parseDlpToken(token);
   if (!parsed) {
     return { outcome: 'not_possible' };
@@ -78,18 +95,59 @@ export async function requestAccess(caller: Caller, ref: EntityRef, token: strin
   }
   const { workspaceId } = caller;
   const slot = { workspaceId, requesterId: caller.id, contextType: context.type, contextId: context.id, piiType: parsed.type };
-  const pending = await db.piiAccessRequest.findFirst({ where: { ...slot, status: 'PENDING' }, select: { id: true, status: true, createdAt: true } });
+  const findPending = () => db.piiAccessRequest.findFirst({ where: { ...slot, status: 'PENDING' }, select: { id: true, status: true, createdAt: true } });
+  const pending = await findPending();
   if (pending) {
     return { outcome: 'pending', request: pending };
+  }
+  if (preview) {
+    return { outcome: 'preview', context: { type: context.type, id: context.id } };
+  }
+  const text = (reason ?? '').trim();
+  if (text.length < REASON_MIN || text.length > REASON_MAX) {
+    throw new DlpGrantError(400, 'REASON_REQUIRED', `A reason of ${REASON_MIN} to ${REASON_MAX} characters is required`);
+  }
+  // The reason is stored readable and shown to admins: it must not itself carry personal data.
+  // When that cannot be checked nothing is created.
+  let reasonHasPii: boolean;
+  try {
+    reasonHasPii = await textHoldsPii(workspaceId, caller.id, text);
+  } catch (error) {
+    if (error instanceof DlpServiceError) {
+      throw new DlpGrantError(503, 'DLP_UNAVAILABLE', 'DLP is not available');
+    }
+    throw error;
+  }
+  if (reasonHasPii) {
+    throw new DlpGrantError(400, 'REASON_HAS_PII', 'Remove personal details from the reason');
   }
   const lastHour = await db.piiAccessRequest.count({ where: { workspaceId, requesterId: caller.id, createdAt: { gte: new Date(Date.now() - 60 * 60 * 1000) } } });
   if (lastHour >= ACCESS_REQUESTS_PER_HOUR) {
     throw new DlpGrantError(429, 'RATE_LIMITED', 'Too many access requests. Try again later.');
   }
-  const created = await db.piiAccessRequest.create({
-    data: { ...slot, entityType: parsed.originType, entityId: parsed.originId, tokenId: parsed.mac, reason },
-    select: { id: true, status: true, createdAt: true },
-  });
+  let created: { id: string; status: string; createdAt: Date };
+  try {
+    created = await db.piiAccessRequest.create({
+      data: {
+        ...slot,
+        entityType: parsed.originType,
+        entityId: parsed.originId,
+        tokenId: parsed.mac,
+        channelId: context.channelId,
+        ticketId: context.ticketId,
+        reason: text,
+        pendingKey: pendingKeyOf(slot),
+      },
+      select: { id: true, status: true, createdAt: true },
+    });
+  } catch (error) {
+    // Two requests sent at the same moment: the unique pending key let one in. Answer with it.
+    const winner = isUniqueViolation(error) ? await findPending() : null;
+    if (winner) {
+      return { outcome: 'pending', request: winner };
+    }
+    throw error;
+  }
   logger.info(`${TAG} created`, { workspaceId, requestId: created.id, requesterId: caller.id, piiType: parsed.type, contextType: context.type });
   void notifyAdmins(workspaceId, caller.id, parsed.type, context.type);
   return { outcome: 'created', request: created };
@@ -126,11 +184,44 @@ export async function listAccessRequests(filter: AccessRequestFilter) {
   ]);
   const page = rows.slice(0, filter.limit);
   const last = page[page.length - 1];
+  const links = await placeLinks(workspaceId, page);
   return {
-    requests: page.map(requestView),
+    requests: page.map(row => ({ ...requestView(row), link: links.get(row.id) ?? null })),
     pendingCount,
     ...(rows.length > filter.limit && last && { nextCursor: encodeCursor(last.createdAt, last.id) }),
   };
+}
+
+/**
+ * The path that opens each request's place: its ticket (the same link a ticket notification
+ * carries; for a ticket on a board with no channel, the board's ticket page), else its thread,
+ * else its channel. None for a board or workspace request with no ticket.
+ */
+async function placeLinks(workspaceId: string, rows: RequestRow[]): Promise<Map<string, string>> {
+  const ticketIds = [...new Set(rows.flatMap(row => (row.ticketId ? [row.ticketId] : [])))];
+  const tickets =
+    ticketIds.length > 0
+      ? await db.ticket.findMany({
+          where: { id: { in: ticketIds }, workspaceId },
+          select: { id: true, workspaceId: true, channelId: true, conversationId: true, xyneId: true, projectId: true, boardId: true, channel: { select: { type: true } } },
+        })
+      : [];
+  const ticketById = new Map(tickets.map(ticket => [ticket.id, ticket]));
+  const links = new Map<string, string>();
+  for (const row of rows) {
+    const ticket = row.ticketId ? ticketById.get(row.ticketId) : undefined;
+    if (ticket && !ticket.channelId && ticket.projectId && ticket.boardId) {
+      // A ticket linked to a board only has no channel to open it in: its board's ticket page.
+      links.set(row.id, `/${workspaceId}/projects/${ticket.projectId}/${ticket.boardId}/${ticket.id}`);
+    } else if (ticket) {
+      links.set(row.id, buildTicketActionUrl(ticket, ticket.id));
+    } else if (row.channelId && row.contextType === 'CONVERSATION') {
+      links.set(row.id, `/${workspaceId}/chat/dir/${row.channelId}/${row.contextId}#origin=${row.contextId}`);
+    } else if (row.channelId) {
+      links.set(row.id, `/${workspaceId}/chat/dir/${row.channelId}`);
+    }
+  }
+  return links;
 }
 
 const alreadyDecided = (): DlpGrantError => new DlpGrantError(409, 'ALREADY_DECIDED', 'This request has already been decided or cancelled');
@@ -158,6 +249,12 @@ export async function approveAccessRequest(admin: Caller, id: string, choice: { 
   if (request.requesterId === admin.id) {
     throw new DlpGrantError(403, 'OWN_REQUEST', 'You cannot approve your own request');
   }
+  // The grant must open the value that was asked for: a narrower scope or another PII type would
+  // mark the request approved while the requester is still refused.
+  const origin = { entityType: request.entityType as DlpEntityType, entityId: request.entityId, workspaceId };
+  if (!(await grantWouldCover(workspaceId, request.requesterId, origin, request.piiType, choice))) {
+    throw new DlpGrantError(400, 'SCOPE_DOES_NOT_COVER', 'This scope and PII type would not let the requester see the value they asked for');
+  }
   let grantId: string;
   let createdHere = false;
   try {
@@ -175,7 +272,7 @@ export async function approveAccessRequest(admin: Caller, id: string, choice: { 
   // Only a request that is still pending is decided: of two admins, one wins.
   const { count } = await db.piiAccessRequest.updateMany({
     where: { id, workspaceId, status: 'PENDING' },
-    data: { status: 'APPROVED', decidedBy: admin.id, decidedAt: new Date(), grantId },
+    data: { status: 'APPROVED', decidedBy: admin.id, decidedAt: new Date(), grantId, pendingKey: null },
   });
   if (count === 0) {
     if (createdHere) {
@@ -198,7 +295,7 @@ export async function denyAccessRequest(admin: Caller, id: string, note: string 
   const request = await loadRequest(workspaceId, id);
   const { count } = await db.piiAccessRequest.updateMany({
     where: { id, workspaceId, status: 'PENDING' },
-    data: { status: 'DENIED', decidedBy: admin.id, decidedAt: new Date(), decisionNote: note?.trim() || null },
+    data: { status: 'DENIED', decidedBy: admin.id, decidedAt: new Date(), decisionNote: note?.trim() || null, pendingKey: null },
   });
   if (count === 0) {
     throw alreadyDecided();
@@ -217,7 +314,7 @@ export async function cancelAccessRequest(caller: Caller, id: string): Promise<v
   }
   const { count } = await db.piiAccessRequest.updateMany({
     where: { id, workspaceId, requesterId: caller.id, status: 'PENDING' },
-    data: { status: 'CANCELLED', decidedBy: caller.id, decidedAt: new Date() },
+    data: { status: 'CANCELLED', decidedBy: caller.id, decidedAt: new Date(), pendingKey: null },
   });
   if (count === 0) {
     throw alreadyDecided();

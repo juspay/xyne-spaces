@@ -174,8 +174,8 @@ export const dlpRequestAccess = controller(api.dlp.requestAccess, { workspaceSco
   if (!dlpConfigured()) {
     throw new ContractError(503, { error: 'DLP is not available', code: 'DLP_UNAVAILABLE' });
   }
-  const { entityType, entityId, token, reason } = input.body;
-  return requestAccess(caller, { entityType, entityId, workspaceId: caller.workspaceId }, token, reason).catch(refuse);
+  const { entityType, entityId, token, reason, preview } = input.body;
+  return requestAccess(caller, { entityType, entityId, workspaceId: caller.workspaceId }, token, reason, preview === true).catch(refuse);
 });
 
 export const dlpListAccessRequests = controller(api.dlp.listAccessRequests, { workspaceScoped: true, checks: dlpAdmin }, async input => {

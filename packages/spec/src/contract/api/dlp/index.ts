@@ -45,6 +45,11 @@ const accessRequest = z.object({
   /** Where the row belongs: its thread, else its channel, else its board, else the workspace. */
   contextType: z.enum(['CONVERSATION', 'CHANNEL', 'BOARD', 'WORKSPACE']),
   contextId: z.string(),
+  /** The row's channel and ticket when it has them, to name the place and link to it. */
+  channelId: z.string().nullable(),
+  ticketId: z.string().nullable(),
+  /** In the admin list: the path that opens the ticket, thread or channel, built as for notifications. */
+  link: z.string().nullable().optional(),
   reason: z.string(),
   status: z.enum(['PENDING', 'APPROVED', 'DENIED', 'CANCELLED']),
   decidedBy: z.string().nullable(),
@@ -153,7 +158,15 @@ export const dlp = route('/dlp', {
    * Asks a DLP admin for access to a hidden value the caller was refused. `created`: a new request.
    * `pending`: the caller already has one waiting for the same place and PII type. `not_possible`,
    * with no detail: anything else (the caller can already see it, cannot open the row, may never
-   * reveal, or the token is not genuine), as a reveal refusal never says why. 429 from the limiter.
+   * reveal, or the token is not genuine), as a reveal refusal never says why.
+   *
+   * With `preview: true` nothing is created and no reason is needed: the answer is `preview` with
+   * the place a request would ask for (`context`), so the form can name it, or `pending` /
+   * `not_possible` as above.
+   *
+   * 400 `{ code: 'REASON_REQUIRED' }` (10 to 500 characters); 400 `{ code: 'REASON_HAS_PII' }` when
+   * the reason itself holds personal data; 503 `{ code: 'DLP_UNAVAILABLE' }` when that cannot be
+   * checked (nothing is created); 429 from the limiter.
    */
   requestAccess: {
     method: 'POST',
@@ -162,11 +175,13 @@ export const dlp = route('/dlp', {
       entityType: DLP_ENTITY_TYPE,
       entityId: z.string().min(1),
       token: z.string().min(1).max(256),
-      reason: z.string().trim().min(10).max(500),
+      reason: z.string().trim().max(500).optional(),
+      preview: z.boolean().optional(),
     }),
     response: z.object({
-      outcome: z.enum(['created', 'pending', 'not_possible']),
+      outcome: z.enum(['created', 'pending', 'not_possible', 'preview']),
       request: z.object({ id: z.string(), status: z.string(), createdAt: dateish }).optional(),
+      context: z.object({ type: z.enum(['CONVERSATION', 'CHANNEL', 'BOARD', 'WORKSPACE']), id: z.string() }).optional(),
     }),
   },
   /** DLP admins. Newest first. `pendingCount` is for the whole workspace, whatever the filter. */
@@ -184,7 +199,9 @@ export const dlp = route('/dlp', {
   /**
    * DLP admins, never for their own request. Creates a grant (source REQUEST) for the requester, or
    * links the identical active grant when one exists. 409 `{ code: 'ALREADY_DECIDED' }`; 403
-   * `{ code: 'OWN_REQUEST' }`; the grant's own refusals pass through and leave the request pending.
+   * `{ code: 'OWN_REQUEST' }`; 400 `{ code: 'SCOPE_DOES_NOT_COVER' }` when the chosen scope and
+   * type would not let the requester see the value they asked for; the grant's own refusals pass
+   * through. Every refusal leaves the request pending.
    */
   approveAccessRequest: {
     method: 'POST',
