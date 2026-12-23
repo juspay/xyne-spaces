@@ -8,7 +8,8 @@ import {
   getCertificateMismatch,
   subscribeCertificateMismatch,
 } from '../../stores/certificateMismatchStore';
-import { endServerSession, enrollmentUrl } from './CertificateMismatchScreen.utils';
+import { cn } from '../../utils/classNames';
+import { endServerSession } from './CertificateMismatchScreen.utils';
 
 /**
  * Shown on the backend's CERTIFICATE_USER_MISMATCH 403: sign in as the device's account, or re-enroll it. On
@@ -20,15 +21,14 @@ export function CertificateMismatchScreen(): ReactElement | null {
     getCertificateMismatch,
     getCertificateMismatch,
   );
-  const { isElectron } = usePlatform();
+  const { isElectron, isMac } = usePlatform();
 
   if (!mismatch) return null;
 
   const { missing, certificateEmail: enrolled } = mismatch;
   const current = mismatch.userEmail ?? 'this account';
-  const webEnrollUrl = isElectron ? null : enrollmentUrl();
-  // Older Electron builds don't have the re-enroll call.
-  const canReEnroll = isElectron ? !!window.electronAPI?.reEnrollDevice : !!webEnrollUrl;
+  // Only the desktop app can replace the certificate, and older builds don't have the call.
+  const canReEnroll = isElectron && !!window.electronAPI?.reEnrollDevice;
 
   // The 403 on /auth/validate leaves the auth machine signed out, where it ignores a plain LOGOUT.
   const handleSignIn = async (): Promise<void> => {
@@ -37,11 +37,7 @@ export function CertificateMismatchScreen(): ReactElement | null {
     authActor.send({ type: 'LOGOUT', skipApi: true });
   };
   const handleReEnroll = async (): Promise<void> => {
-    if (isElectron) {
-      await window.electronAPI?.reEnrollDevice?.();
-    } else if (webEnrollUrl) {
-      window.location.assign(webEnrollUrl);
-    }
+    await window.electronAPI?.reEnrollDevice?.();
   };
 
   return (
@@ -51,7 +47,13 @@ export function CertificateMismatchScreen(): ReactElement | null {
       aria-labelledby='certificate-mismatch-title'
       className='fixed inset-0 z-99999 flex flex-col overflow-hidden bg-background'
     >
-      <header className='flex w-full shrink-0 items-center py-4 pl-4 pr-3'>
+      <header
+        className={cn(
+          'flex w-full shrink-0 items-center pr-3',
+          // Room for the macOS window buttons.
+          isElectron && isMac ? 'h-[52px] pl-24 in-data-fs:pl-4' : 'py-4 pl-4',
+        )}
+      >
         <img src='/svgs/xyne.svg' alt='Xyne' className='h-3.5 w-auto' draggable='false' />
       </header>
 
@@ -111,18 +113,28 @@ export function CertificateMismatchScreen(): ReactElement | null {
             )}
           </div>
 
-          {!missing && !isElectron && webEnrollUrl && (
-            <ol className='w-full list-decimal space-y-1 pl-5 text-left text-sm text-muted-foreground'>
-              <li>
-                Remove the certificate
+          {!missing && !isElectron && (
+            <div className='w-full space-y-2 text-left text-sm text-muted-foreground'>
+              <p>
+                To use this device as <strong className='text-foreground'>{current}</strong>{' '}
+                instead:
+              </p>
+              <ol className='list-decimal space-y-1 pl-5'>
+                <li>
+                  Open the Xyne Spaces desktop app, sign in as {current} and choose{' '}
+                  <strong className='text-foreground'>Re-enroll this device</strong>.
+                </li>
+                <li>Quit and reopen the browser, so it offers the new certificate.</li>
+              </ol>
+              <p>
+                If the app doesn&apos;t show that option, remove the certificate
                 {enrolled ? (
                   <strong className='text-foreground'> Xyne Spaces - {enrolled}</strong>
                 ) : null}{' '}
-                from Keychain Access (macOS) or your browser&apos;s certificate manager.
-              </li>
-              <li>Enroll this device on the enrollment page.</li>
-              <li>Quit and reopen the browser, so it offers the new certificate.</li>
-            </ol>
+                from Keychain Access (macOS) or your browser&apos;s certificate manager. Then quit
+                and reopen the app to enroll.
+              </p>
+            </div>
           )}
         </div>
       </main>

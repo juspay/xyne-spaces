@@ -21,6 +21,7 @@ import {
 } from '../services/incoming-call-window';
 
 import { keychain } from '../keychain';
+import { hasPresentedCertificate } from '../services/mtls';
 import { Logger } from '../services/logger/Logger';
 import { EnrollmentEvent } from '../services/logger/enrollment-events';
 import {
@@ -413,6 +414,13 @@ export async function loadApp(window: BrowserWindow) {
     log.info("[WindowManager] MTLS Identity Present:", mtls);
 
     if (!mtls) {
+      if (hasPresentedCertificate()) {
+        // Chromium keeps a deleted certificate for its hosts until the app exits, and would use it after re-enrolling.
+        log.info('[WindowManager] Certificate deleted, restarting before enrollment');
+        app.relaunch();
+        app.quit();
+        return;
+      }
       const targetUrl = config.MTLS_FRONTEND_URL;
       Logger.info(EnrollmentEvent.MTLS_FRONTEND_LOAD, {
         url: targetUrl,
