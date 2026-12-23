@@ -5,15 +5,19 @@
 
 import { normalizeAssistantParts, type FlowDefinition } from '@xyne/shared';
 import { apiInstance } from '../clients/apiClient';
-import { CLAW_API_BASE } from '../claw/clawRequest';
+import { CLAW_API_BASE, openClawRunText, openClawTexts } from '../claw/clawRequest';
+import { clawForkSignature, sealedClawCreate, withSealedClawTexts } from '../claw/clawDevice';
 import { logger, Event as LogEvent } from '../../utils/logger';
 import { z } from 'zod';
 import {
+  chatTitleText,
   checkedAnswers,
+  openChatTitles,
   TransitHistory,
   TransitMessage,
   TransitReader,
 } from '../../../../../packages/xyne-claw-shared/browser/transit';
+import { isSealedText } from '../../../../../packages/xyne-claw-shared/browser/device';
 import type {
   ConversationHistory as ConversationHistoryType,
   Message,
@@ -179,8 +183,7 @@ export async function fetchV2Conversations(
       // rowId is unique even when a non-chat thread lists once per agent.
       id: conv.rowId,
       sessionId: conv.conversationId,
-      title: conv.title || 'New Chat',
-      titleGenerated: conv.titleGenerated === true && Boolean(conv.title),
+      ...listedTitle(conv.title, conv.titleGenerated === true),
       channelId: '',
       isStarred: conv.pinned === true,
       lastUpdated: new Date(conv.lastMessageAt),
@@ -194,6 +197,38 @@ export async function fetchV2Conversations(
     agents: response.data.agents ?? [],
     projectCounts: response.data.projectCounts ?? {},
   };
+}
+
+/** A row's title. A sealed one reads as an untitled chat until openV2Titles has opened it. */
+function listedTitle(
+  title: string,
+  generated: boolean,
+): Pick<ConversationHistoryType, 'title' | 'titleGenerated' | 'sealedTitle'> {
+  const text = chatTitleText(title);
+  return {
+    title: text || 'New Chat',
+    titleGenerated: generated && Boolean(text),
+    ...(!text && isSealedText(title) ? { sealedTitle: { marker: title, generated } } : {}),
+  };
+}
+
+/** Opens the sealed titles of these rows, in one request; true when it opened any. */
+export function openV2Titles(rows: ConversationHistoryType[]): Promise<boolean> {
+  return openChatTitles(
+    `${CLAW_API_BASE}/api/v1/agent-chat`,
+    rows.map(row => ({
+      conversationId: row.sessionId,
+      title: row.sealedTitle?.marker ?? '',
+      agentSlugs: row.agentSlugs ?? [],
+    })),
+  );
+}
+
+/** `row` with its sealed title, once opened. */
+export function withOpenedTitle(row: ConversationHistoryType): ConversationHistoryType {
+  const { sealedTitle, ...rest } = row;
+  if (!sealedTitle || !chatTitleText(sealedTitle.marker)) return row;
+  return { ...rest, ...listedTitle(sealedTitle.marker, sealedTitle.generated) };
 }
 
 /** A claw history transit can open: messages carry their agent (a chat can switch agents). */
@@ -279,6 +314,23 @@ const MESSAGE_GONE: NonNullable<Message['errorInfo']> = {
   message: "This answer's text can't be opened any more.",
   retryable: false,
 };
+
+/** The conversation's message texts this browser opened from markers, by message id (a share sends them). */
+export async function fetchOpenedMessageTexts(
+  conversationId: string,
+  agentSlug: string,
+): Promise<Record<string, string>> {
+  const { data } = await apiInstance.get<ClawMessagesResponse>(
+    `/xyne-ai/v2/conversations/${conversationId}/messages?agentSlug=${encodeURIComponent(agentSlug)}&scope=conversation`,
+  );
+  const opened = await openTransitHistory(conversationId, data, agentSlug);
+  const before = new Map((data.data ?? []).map(m => [m.id, m.content]));
+  return Object.fromEntries(
+    (opened.data ?? []).flatMap(m =>
+      typeof m.content === 'string' && m.content !== before.get(m.id) ? [[m.id, m.content]] : [],
+    ),
+  );
+}
 
 /**
  * Fetch messages for a specific conversation from claw.
@@ -443,10 +495,20 @@ export async function fetchV2ConversationMessages(
             : MESSAGE_GONE
           : undefined;
 
+    // A sealed question this browser couldn't open, or one that failed before it was sent.
+    const questionLabel = !isUser
+      ? undefined
+      : isSealedText(msg.content)
+        ? 'Encrypted message'
+        : msg.status === 'failed' && !msg.content
+          ? 'Message not sent'
+          : undefined;
+
     const mappedMessage: Message = {
       id: msg.id,
       type: isUser ? ('user' as const) : ('bot' as const),
-      content: errorInfo ? '' : msg.content,
+      content: errorInfo ? '' : (questionLabel ?? msg.content),
+      ...(questionLabel ? { textUnavailable: true } : {}),
       ...(errorInfo ? { errorInfo } : {}),
       timestamp: new Date(msg.createdAt),
       isStreaming: false,
@@ -585,20 +647,20 @@ const CHAT_PROJECTS_URL = '/xyne-ai/v2/chat-projects';
 
 export async function fetchV2ChatProjects(): Promise<ChatProject[]> {
   const response = await apiInstance.get<ChatProjectResponse<ChatProject[]>>(CHAT_PROJECTS_URL);
-  return response.data.success ? (response.data.data ?? []) : [];
+  return response.data.success ? openClawTexts(response.data.data ?? []) : [];
 }
 
 export async function fetchV2ChatProject(projectId: string): Promise<ChatProject> {
   const response = await apiInstance.get<ChatProjectResponse<ChatProject>>(
     `${CHAT_PROJECTS_URL}/${encodeURIComponent(projectId)}`,
   );
-  return response.data.data;
+  return openClawTexts(response.data.data);
 }
 
 export async function createV2ChatProject(input: ChatProjectInput): Promise<ChatProject> {
   const response = await apiInstance.post<ChatProjectResponse<ChatProject>>(
     CHAT_PROJECTS_URL,
-    input,
+    await sealedClawCreate(input, { instructions: ['project-instructions', {}] }),
   );
   return response.data.data;
 }
@@ -609,7 +671,7 @@ export async function updateV2ChatProject(
 ): Promise<ChatProject> {
   const response = await apiInstance.patch<ChatProjectResponse<ChatProject>>(
     `${CHAT_PROJECTS_URL}/${encodeURIComponent(projectId)}`,
-    input,
+    await withSealedClawTexts(input, { instructions: ['project-instructions', { projectId }] }),
   );
   return response.data.data;
 }
@@ -857,7 +919,9 @@ export async function fetchV2DebugArtifacts(
     `/xyne-ai/v2/conversations/${encodeURIComponent(conversationId)}/debug${query}`,
   );
   if (!response.data.success) throw new Error('Failed to fetch debug artifacts');
-  return response.data.data;
+  return agentSlug
+    ? openClawRunText(agentSlug, conversationId, response.data.data)
+    : response.data.data;
 }
 
 /** URL for a desk auto-draft's transcript, proxied by Spaces as the desk
@@ -869,14 +933,16 @@ export function deskAutoDraftMessagesUrl(conversationId: string, channelId: stri
 
 /** Fork a desk auto-draft into a conversation owned by the current user, so
  *  their first message continues the run privately instead of writing into the
- *  persona's chat. Returns the new conversation id. */
+ *  persona's chat. This browser's device signs the fork: Claw copies the draft's
+ *  history only with it. Returns the new conversation id. */
 export async function forkDeskAutoDraft(
   conversationId: string,
   channelId: string,
 ): Promise<{ conversationId: string; agentSlug: string }> {
+  const deviceSignature = await clawForkSignature(conversationId);
   const response = await apiInstance.post<{ conversationId: string; agentSlug: string }>(
     `/email/${encodeURIComponent(conversationId)}/autodraft-continue`,
-    { channelId },
+    { channelId, deviceSignature },
   );
   return response.data;
 }

@@ -1,7 +1,6 @@
 import axios, { AxiosError } from 'axios';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
-import { resolveSecret } from '@/config/secretResolver';
 import type { IGitProvider, GitDiffFile, GithubConfig } from '../types';
 import { textHash } from '@xyne/transform';
 import { sendExternal } from '@/services/encryption/egress';
@@ -87,7 +86,7 @@ export class GithubManager implements IGitProvider {
   }
 
   private async getHeaders() {
-    const token = await resolveSecret('github-token', this.config.token);
+    const token = this.config.token;
     return {
       'Authorization': `Bearer ${token}`,
       'Accept': 'application/vnd.github.v3+json',

@@ -8,6 +8,9 @@ import type { Prisma } from "@prisma/client";
 import { errMsg } from "../../../lib/errors.js";
 import { Router, type Request, type Response } from "express";
 import { prisma } from "../../../db.js";
+import { guard } from "../../../acl/guard.js";
+import { runAs } from "../../../acl/principal.js";
+import { servicePrincipal } from "../../../acl/identity.js";
 import { createLogger } from "../../../logger.js";
 import { getSurfaceAdapter } from "../../../lib/surface-adapter.js";
 import {
@@ -148,7 +151,12 @@ async function processBoundSlackEvent(input: {
  * Slack's ":"-separated ids and "."-form timestamps must be flattened.
  */
 
-router.post("/events", async (req: Request, res: Response) => {
+// Slack signs every event (checked in handleEvent with the agent's or the team's signing secret, which it
+// reads as Slack's own caller).
+router.post("/events", guard({ who: ["public"] }), (req: Request, res: Response) =>
+  runAs(servicePrincipal("slack-ingress"), () => handleEvent(req, res)));
+
+async function handleEvent(req: Request, res: Response): Promise<void> {
   let claimedEventKey: string | null = null;
   try {
     const payload = objectPayload(req.body);
@@ -307,4 +315,4 @@ router.post("/events", async (req: Request, res: Response) => {
     log.error("[surfaces-slack] inbound event failed:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}

@@ -669,8 +669,11 @@ class MeetBotService {
     );
     if (response?.ok) return carrier;
 
-    const reason = response?.status === 503 ? 'bot_busy' : 'bot_unreachable';
-    logger.warn('[MEET-BOT] dispatch_refused', { callId: externalId, reason, status: response?.status });
+    // Only the bot itself can say it is busy: with no bot running, the service mesh answers 503 too.
+    const answer = (await response?.json().catch(() => null)) as { error?: unknown } | null | undefined;
+    const fromBot = typeof answer?.error === 'string';
+    const reason = response?.status === 503 && fromBot ? 'bot_busy' : 'bot_unreachable';
+    logger.warn('[MEET-BOT] dispatch_refused', { callId: externalId, reason, status: response?.status, fromBot });
     await this.finish(carrier, 'failed', reason);
     throw new MeetBotError(
       503,

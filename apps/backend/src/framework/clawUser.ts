@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { UserStatus } from '@xyne/shared';
+import { loadTokenUserAndOrgMemberData } from '@/bypassAcl/requestAuthServices';
 import { config } from '@/config/env';
-import { db } from '@/database/client';
 import { openedClawDoor } from '@/middleware/encryptedRoute';
 import { clawUserTokenClaims } from '@/services/clawUserToken';
 import { isEmailDomainAllowed } from '@/services/emailDomainPolicy';
@@ -71,7 +71,7 @@ export function clawUserLogin(transform: DoorTransform, rawBody: (req: Request) 
     const header = req.headers[CLAW_USER_DOOR_HEADER];
     const door = typeof header === 'string' && header.length > 0 ? header : undefined;
     if (!door) return refuse(res, 'no door', req);
-    if (!config.enc.apiClientEncryptionEnabled || !config.enc.enableDbEncryption) return refuse(res, 'encryption off', req);
+    if (!config.enc.enableDbEncryption) return refuse(res, 'encryption off', req);
     if (hasBody(req) && !req.is('application/json')) return refuse(res, 'body not JSON', req);
     transform(req, res, next, door).catch(next);
   };
@@ -89,14 +89,8 @@ export function clawUserLogin(transform: DoorTransform, rawBody: (req: Request) 
       // Claw's: the door opened with its pinned key; the token inside is checked here (signature, audience, issuer).
       const claims = clawUserTokenClaims(opened.jwt);
       if (!claims) return refuse(res, 'token claims invalid', req);
-      // The session login's checks (middleware/auth.ts).
-      const [user, orgMember] = await Promise.all([
-        db.user.findUnique({
-          where: { id: claims.sub },
-          select: { id: true, role: true, email: true, name: true, displayName: true, status: true, leftAt: true, workspaceId: true, orgMemberId: true, providerUserId: true, authProvider: true },
-        }),
-        db.orgMember.findUnique({ where: { memberId: claims.memberId }, select: { role: true, leftAt: true } }),
-      ]);
+      // The session login's checks (middleware/auth.ts), scoped to the token's workspace like its lookup.
+      const [user, orgMember] = await loadTokenUserAndOrgMemberData(claims.sub, claims.workspaceId, claims.memberId);
       if (!user || !orgMember || user.workspaceId !== claims.workspaceId || user.orgMemberId !== claims.memberId) {
         return refuse(res, 'user not found', req);
       }

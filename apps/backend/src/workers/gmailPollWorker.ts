@@ -133,7 +133,7 @@ class GmailPollWorker {
     return {
       loadSource: id => repo.findById(id),
       currentHistoryId: source =>
-        GoogleService.fromEncryptedCredentials(source.credentials, source.id).fetchCurrentHistoryId(),
+        GoogleService.forSource(source).fetchCurrentHistoryId(),
       catchUp: (source, cursor) =>
         catchUpEmailSource(source.workspaceId, source, adapterRegistry.getAdapter(source.sourceType), cursor, {
           ...POLL_CATCH_UP_OPTIONS,

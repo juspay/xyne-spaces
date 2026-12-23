@@ -2,8 +2,7 @@
  * NeedsAttentionPanel — primary surface on Home.
  *
  * Shows top-N attention items mixed across kinds, sorted by severity bucket then
- * freshness. Inline actions wire through to control-center / DT handlers via
- * AttentionActionIntent. Deep-link intents navigate; mutating intents call the API.
+ * freshness. Actions (AttentionActionIntent) open a page or dismiss the item.
  */
 
 import { useCallback, useState } from "react";
@@ -13,12 +12,6 @@ import {
   CheckCircleIcon,
 } from "@phosphor-icons/react";
 import { Skeleton } from "../ui/Skeleton";
-import { useSnackbar } from "../ui/Snackbar";
-import {
-  approveControlCenterAction,
-  rejectControlCenterAction,
-  retryControlCenterRun,
-} from "../../../lib/api";
 import type { AttentionItem } from "../../hooks/useAttentionItems";
 import {
   AttentionItemCard,
@@ -46,83 +39,18 @@ export function NeedsAttentionPanel({
   compact,
 }: NeedsAttentionPanelProps) {
   const navigate = useNavigate();
-  const { show: showSnackbar } = useSnackbar();
-  const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(new Set());
 
-  const setBusy = useCallback((id: string, busy: boolean) => {
-    setBusyIds((prev) => {
-      const next = new Set(prev);
-      if (busy) next.add(id);
-      else next.delete(id);
-      return next;
-    });
-  }, []);
-
   const handleAction = useCallback(
-    async (intent: AttentionActionIntent) => {
+    (intent: AttentionActionIntent) => {
       switch (intent.type) {
-        case "retry": {
-          setBusy(intent.itemId, true);
-          try {
-            const data = await retryControlCenterRun(intent.sessionId);
-            showSnackbar({
-              variant: "success",
-              title: `Retrying ${data.agentSlug}`,
-            });
-            onReload();
-          } catch (err) {
-            showSnackbar({
-              variant: "error",
-              title: err instanceof Error ? err.message : "Retry failed",
-            });
-          } finally {
-            setBusy(intent.itemId, false);
-          }
-          return;
-        }
-        case "approve": {
-          setBusy(intent.approvalId, true);
-          try {
-            await approveControlCenterAction(intent.approvalId);
-            showSnackbar({ variant: "success", title: "Approved" });
-            onReload();
-          } catch (err) {
-            showSnackbar({
-              variant: "error",
-              title: err instanceof Error ? err.message : "Approval failed",
-            });
-          } finally {
-            setBusy(intent.approvalId, false);
-          }
-          return;
-        }
-        case "reject": {
-          setBusy(intent.approvalId, true);
-          try {
-            await rejectControlCenterAction(intent.approvalId);
-            showSnackbar({ variant: "success", title: "Rejected" });
-            onReload();
-          } catch (err) {
-            showSnackbar({
-              variant: "error",
-              title: err instanceof Error ? err.message : "Rejection failed",
-            });
-          } finally {
-            setBusy(intent.approvalId, false);
-          }
-          return;
-        }
         case "dismiss":
         case "ack-dismiss": {
           setDismissedIds((prev) => new Set(prev).add(intent.itemId));
           return;
         }
-        case "view-logs":
-          navigate("/v3/control-center");
-          return;
-        case "edit-approve":
-          navigate("/v3/control-center?tab=approvals");
+        case "view-runs":
+          navigate("/v3/runs");
           return;
         case "open-agent-requests":
           navigate(`/v3/agents/${encodeURIComponent(intent.agentSlug)}`);
@@ -139,11 +67,11 @@ export function NeedsAttentionPanel({
           navigate("/v3/workflows");
           return;
         case "ack-view":
-          navigate("/v3/control-center");
+          navigate("/v3/agents");
           return;
       }
     },
-    [navigate, onReload, setBusy, showSnackbar],
+    [navigate],
   );
 
   const visible = items
@@ -211,9 +139,6 @@ export function NeedsAttentionPanel({
               <AttentionItemCard
                 key={item.id}
                 item={item}
-                busy={busyIds.has(item.id) || busyIds.has(
-                  item.kind === "approval" ? item.approvalId : item.id,
-                )}
                 onAction={handleAction}
                 compact={compact}
               />

@@ -54,6 +54,9 @@ const ESTIMATED_CORE_COLUMNS = 19;
 const ESTIMATED_BYTES_PER_CELL = 32;
 const STALE_EXPORT_TIMEOUT_MS = 15 * 60 * 1000;
 
+// Ticket report export is turned off while ticket titles are UnreadableString.
+const TICKET_REPORT_EXPORT_ENABLED = false;
+
 const badRequest = (message: string): AppError => new AppError(message, 400);
 const forbidden = (message: string): AppError => new AppError(message, 403);
 const notFound = (message: string): AppError => new AppError(message, 404);
@@ -416,6 +419,7 @@ export class TicketReportService {
   }
 
   async downloadExport(input: DownloadTicketExportRequestInput, user: AuthenticatedUser) {
+    if (!TICKET_REPORT_EXPORT_ENABLED) throw new AppError('Ticket report export is disabled', 410);
     const record =
       'exportId' in input
         ? await prisma.ticketExport.findFirst({
@@ -903,11 +907,11 @@ export class TicketReportService {
       if (!target || !source) continue;
       links.push({
         sourceTicketKey: source.xyneId,
-        sourceTitle: source.title,
+        sourceTitle: source.xyneId,
         sourceBoardName: source.board.name,
         relationshipType: m.relationType,
         targetTicketKey: target.xyneId,
-        targetTitle: target.title,
+        targetTitle: target.xyneId,
         targetBoardName: target.board.name,
         targetProjectName: target.project?.name ?? '',
         targetStatus: target.statusV2 ?? target.status,
@@ -922,11 +926,11 @@ export class TicketReportService {
       if (!source || !target) continue;
       links.push({
         sourceTicketKey: source.xyneId,
-        sourceTitle: source.title,
+        sourceTitle: source.xyneId,
         sourceBoardName: source.board.name,
         relationshipType: 'SUB_TICKET',
         targetTicketKey: target.xyneId,
-        targetTitle: target.title,
+        targetTitle: target.xyneId,
         targetBoardName: target.board.name,
         targetProjectName: target.project?.name ?? '',
         targetStatus: target.statusV2 ?? target.status,
@@ -1020,7 +1024,7 @@ export class TicketReportService {
             }),
             prisma.ticket.findMany({
               where: { id: { in: ids }, workspaceId: ctx.exportRecord.workspaceId },
-              select: { id: true, xyneId: true, title: true },
+              select: { id: true, xyneId: true },
             }),
             prisma.formFields.findMany({
               where: {
@@ -1039,7 +1043,7 @@ export class TicketReportService {
       entities.forEach(entity => humanNameById.set(entity.id, entity.name));
     }
     referencedTickets.forEach(ticket =>
-      humanNameById.set(ticket.id, `${ticket.xyneId} — ${ticket.title}`),
+      humanNameById.set(ticket.id, ticket.xyneId),
     );
     fields.forEach(field => {
       const label = field.globalField?.fieldName ?? field.fieldName;
@@ -1061,7 +1065,7 @@ export class TicketReportService {
           .join(', ');
       return {
         ticketKey: a.ticket.xyneId,
-        ticketTitle: a.ticket.title,
+        ticketTitle: a.ticket.xyneId,
         projectName: a.ticket.project.name,
         boardName: a.ticket.board.name,
         timestamp: a.timestamp,

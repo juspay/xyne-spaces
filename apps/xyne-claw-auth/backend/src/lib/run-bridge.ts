@@ -1,14 +1,12 @@
-import { callbackFetch } from "./safe-fetch.js";
 import { errMsg } from "./errors.js";
 import { agentRunRepository } from "../repositories/index.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("run");
 
-import { internalServiceHeaders } from "./internal-service-auth.js";
+import { postRunCallback } from "./internal-service-auth.js";
 
-// Spaces' /webhook/progress only consumes toolInvocation / toolLabel /
-// sandboxPreviewUrl — text deltas, reasoning deltas, attachments, and debug
+// Spaces' /webhook/progress only consumes toolInvocation / toolLabel — text deltas, reasoning deltas, attachments, and debug
 // events are silently dropped. Translating them to localhost POSTs anyway
 // stalls the SSE consumer serially behind ~thousands of no-op requests during
 // long summarization runs. Detect the Spaces sink by URL suffix and skip the
@@ -117,15 +115,10 @@ export async function postBrokenSseTerminalCallback(opts: {
   }
 
   try {
-    const cbRes = await callbackFetch(opts.callbackUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...internalServiceHeaders("POST", opts.callbackUrl),
-        ...(opts.sessionToken ? { "x-session-token": opts.sessionToken } : {}),
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(15_000),
+    // claw-auth's own callback is a function call, as the run its token names.
+    const cbRes = await postRunCallback({ token: opts.sessionToken, sessionId: opts.sessionId }, opts.callbackUrl, body, {
+      timeoutMs: 15_000,
+      ...(opts.sessionToken ? { headers: { "x-session-token": opts.sessionToken } } : {}),
     });
     if (!cbRes.ok) {
       const text = await cbRes.text().catch(() => "");

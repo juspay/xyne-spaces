@@ -8,8 +8,7 @@
 * Using browser
 * Logging in user "user-11" on temp browser "member-browser-4"
 * Ensuring user "user-9" is logged in
-* Creating channel "channel-prm-04" for user "user-9" in project "project-1"
-* Adding user "user-11" to the open channel
+* creating "private" channel "channel-prm-04" via API for user "user-9" in project "project-1" with members "user-11"
 * generating net-new message details "message-owner" with text "Owner message to keep" in channel "channel-prm-04" for user "user-9"
 * Sending stored message "message-owner" in channel "channel-prm-04" for user "user-9"
 * storing id of stored user "user-9" channel "channel-prm-04" message "message-owner" in "[data-testid='virtuoso-item-list']"
@@ -27,8 +26,7 @@
 * Using browser
 * Logging in user "user-11" on temp browser "member-browser-5"
 * Ensuring user "user-9" is logged in
-* Creating channel "channel-prm-05" for user "user-9" in project "project-1"
-* Adding user "user-11" to the open channel
+* creating "private" channel "channel-prm-05" via API for user "user-9" in project "project-1" with members "user-11"
 * generating net-new message details "message-owner" with text "Owner message to protect" in channel "channel-prm-05" for user "user-9"
 * Sending stored message "message-owner" in channel "channel-prm-05" for user "user-9"
 * storing id of stored user "user-9" channel "channel-prm-05" message "message-owner" in "[data-testid='virtuoso-item-list']"
@@ -46,8 +44,7 @@
 * Using browser
 * Logging in user "user-11" on temp browser "member-browser-6"
 * Ensuring user "user-9" is logged in
-* Creating channel "channel-prm-06" for user "user-9" in project "project-1"
-* Adding user "user-11" to the open channel
+* creating "private" channel "channel-prm-06" via API for user "user-9" in project "project-1" with members "user-11"
 * uploading fixture file "sample-notes.txt" as attachment "attachment-notes" for stored user "user-9" channel "channel-prm-06"
 * generating net-new message details "message-with-file" with text "Owner message with a file" in channel "channel-prm-06" for user "user-9"
 * sending sync mutation "conversations.send" with args "channelId=user:user-9.channels.channel-prm-06.id, content=user:user-9.channels.channel-prm-06.messages.message-with-file.text, type=USER, conversationId=$uuid, messageId=$uuid, timestamp=$now, attachmentIds=[user:user-9.channels.channel-prm-06.attachments.attachment-notes.id]"
@@ -64,8 +61,7 @@
 * Using browser
 * Logging in user "user-11" on temp browser "member-browser-7"
 * Ensuring user "user-9" is logged in
-* Creating channel "channel-prm-07" for user "user-9" in project "project-1"
-* Adding user "user-11" to the open channel
+* creating "private" channel "channel-prm-07" via API for user "user-9" in project "project-1" with members "user-11"
 * uploading fixture file "sample-notes.txt" as attachment "attachment-owner" for stored user "user-9" channel "channel-prm-07"
 * switching to temp browser "member-browser-7"
 * uploading fixture file "sample-notes.txt" for stored user "user-9" channel "channel-prm-07" with attachment id "user:user-9.channels.channel-prm-07.attachments.attachment-owner.id"
@@ -75,8 +71,7 @@
 * Using browser
 * Logging in user "admin-3" on temp browser "admin-browser-9"
 * Ensuring user "user-9" is logged in
-* Creating channel "channel-prm-09" for user "user-9" in project "project-1"
-* Adding user "admin-3" to the open channel
+* creating "private" channel "channel-prm-09" via API for user "user-9" in project "project-1" with members "admin-3"
 * generating net-new message details "message-member" with text "Member message an admin sees" in channel "channel-prm-09" for user "user-9"
 * Sending stored message "message-member" in channel "channel-prm-09" for user "user-9"
 * storing id of stored user "user-9" channel "channel-prm-09" message "message-member" in "[data-testid='virtuoso-item-list']"
@@ -94,7 +89,7 @@
 * Using browser
 * Logging in user "user-12" on temp browser "outsider-browser-12"
 * Ensuring user "user-9" is logged in
-* Creating channel "channel-prm-12" for user "user-9" in project "project-1"
+* creating "private" channel "channel-prm-12" via API for user "user-9" in project "project-1" with members ""
 * generating net-new message details "message-private" with text "Private message not to forward" in channel "channel-prm-12" for user "user-9"
 * Sending stored message "message-private" in channel "channel-prm-12" for user "user-9"
 * storing id of stored user "user-9" channel "channel-prm-12" message "message-private" in "[data-testid='virtuoso-item-list']"
@@ -107,7 +102,7 @@
 * Using browser
 * Logging in user "user-12" on temp browser "outsider-browser-13"
 * Ensuring user "user-9" is logged in
-* Creating channel "channel-prm-13" for user "user-9" in project "project-1"
+* creating "private" channel "channel-prm-13" via API for user "user-9" in project "project-1" with members ""
 * generating net-new message details "message-private" with text "Private message not to react to" in channel "channel-prm-13" for user "user-9"
 * Sending stored message "message-private" in channel "channel-prm-13" for user "user-9"
 * storing id of stored user "user-9" channel "channel-prm-13" message "message-private" in "[data-testid='virtuoso-item-list']"
@@ -120,8 +115,7 @@
 * Logging in user "user-12" on temp browser "outsider-browser-17"
 * Logging in user "user-11" on temp browser "member-browser-17"
 * Ensuring user "user-9" is logged in
-* Creating channel "channel-prm-17" for user "user-9" in project "project-1"
-* Adding user "user-11" to the open channel
+* creating "private" channel "channel-prm-17" via API for user "user-9" in project "project-1" with members "user-11"
 * generating net-new message details "message-mention" with text "Looping in an outsider" in channel "channel-prm-17" for user "user-9"
 * typing stored user "user-9" channel "channel-prm-17" message "message-mention" in "[data-testid='message-input']"
 * typing " @user:user-12.name" key by key in "[data-testid='message-input']"

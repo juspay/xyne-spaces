@@ -14,9 +14,10 @@ import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { createLogger } from "../logger.js";
 import { errMsg } from "../lib/errors.js";
-import { requireService } from "../lib/service-assertion.js";
+import { requireDataPlaneSave } from "../lib/service-assertion.js";
 import { CredentialFacts } from "../lib/data-plane.js";
 import { rowWriter } from "../lib/model-credential-rows.js";
+import { guard } from "../acl/guard.js";
 
 const log = createLogger("model-credentials-internal");
 
@@ -30,7 +31,7 @@ const Body = z
   .strict();
 const router: Router = Router();
 
-router.post("/store", requireService("xyne-claw-data-plane"), async (req: Request, res: Response) => {
+router.post("/store", requireDataPlaneSave, guard({ who: ["service:xyne-claw-data-plane"] }), async (req: Request, res: Response) => {
   const body = Body.safeParse(req.body ?? {});
   if (!body.success) {
     res.status(400).json({ success: false, error: "invalid-body" });

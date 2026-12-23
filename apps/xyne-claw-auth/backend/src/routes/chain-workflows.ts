@@ -2,15 +2,16 @@ import { Prisma } from "@prisma/client";
 import { errMsg } from "../lib/errors.js";
 import { Router, type Request, type Response } from "express";
 import { agentChainWorkflowRepository, agentRepository } from "../repositories/index.js";
-import { getRequesterId, getOrgId, isAgentAdmin, isRequestAgentAdmin, requireRequester } from "../middleware/agent-acl.js";
-import { requireService } from "../lib/service-assertion.js";
+import { getRequesterId, getOrgId, requireOrg, isAgentAdmin, isRequestAgentAdmin, requireRequester } from "../middleware/agent-acl.js";
+import { requireService, serviceAuthHeaders } from "../lib/service-assertion.js";
+import { CLAW_SESSION_HEADER, clawSessionToken } from "../lib/spaces-session.js";
 import { runFor } from "../lib/run-control.js";
 import { CONFIG } from "../config.js";
 import { internalFetch } from "../lib/safe-fetch.js";
 import { prisma } from "../db.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
 import { setSession, type SessionContext } from "./webhook.js";
-import { spacesAppFetch } from "../lib/spaces-api.js";
+import { spacesBot } from "../surfaces/spaces/client.js";
 import { getAdminOrgScope, getOrgNameMap, withOrgLabel } from "../lib/admin-org-scope.js";
 import {
   parseChainWorkflowDefinition,
@@ -118,24 +119,24 @@ async function callSpacesAutomations(
   path: string,
   body?: Record<string, unknown>,
   workspaceHint?: string,
-  requestCookie?: string,
+  clawSession?: string,
 ): Promise<SpacesAutomationResult | null> {
   try {
-    // The user is present in their browser: forward THEIR Spaces cookie from
-    // this request (Spaces validates/refreshes it itself). No cookie, no call:
-    // claw-auth holds no stored copies of users' Spaces credentials.
-    const cookieHeader = typeof requestCookie === "string" && requestCookie.trim() ? requestCookie : "";
-    if (!cookieHeader) return null;
+    // The user is present in their browser: their Claw session token from this request, which
+    // Spaces checks. No token, no call: claw-auth holds no stored copies of users' Spaces credentials.
+    if (!clawSession) return null;
     const baseUrl = CONFIG.spacesInternalUrl;
     const workspaceId = workspaceHint ?? "";
 
-    const url = `${baseUrl}/api/automations${path}`;
+    const route = `/api/automations${path}`;
+    const url = `${baseUrl}${route}`;
     const res = await internalFetch(url, {
       method,
       headers: {
         "Content-Type": "application/json",
         ...(workspaceId ? { "x-workspace-id": workspaceId } : {}),
-        Cookie: cookieHeader,
+        [CLAW_SESSION_HEADER]: clawSession,
+        ...serviceAuthHeaders("xyne-spaces", method, route),
       },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       signal: AbortSignal.timeout(15_000),
@@ -282,6 +283,7 @@ function buildSpacesConfig(
 
 // Upsert a binding row for chain executor, and remove stale bindings for deleted channels.
 async function syncBindings(
+  orgId: string,
   workflowId: string,
   entryAgentSlug: string,
   oldChannelIds: Set<string>,
@@ -304,7 +306,7 @@ async function syncBindings(
     // Bitbucket push) isn't attributed to a specific user, so bind with the
     // userId="*" sentinel so findActiveWorkflowForChannel matches regardless
     // of which user the trigger is dispatched as.
-    await agentChainWorkflowRepository.upsertBinding(channelId, entryAgentSlug, workflowId, createdByUserId, true, "*");
+    await agentChainWorkflowRepository.upsertBinding(orgId, channelId, entryAgentSlug, workflowId, createdByUserId, true, "*");
     log.info(`[chain-workflows] upserted binding channelId=${channelId} entryAgent=${entryAgentSlug}`);
   }
 }
@@ -340,15 +342,15 @@ async function createAndSubmitSpacesAutomation(
   requesterId: string,
   name: string,
   config: Record<string, unknown>,
-  opts?: { issueWebhook?: boolean; workspaceHint?: string | undefined; requestCookie?: string | undefined },
+  opts?: { issueWebhook?: boolean; workspaceHint?: string | undefined; clawSession?: string | undefined },
 ): Promise<{ id: string | null; webhookUrl: string | null }> {
-  const created = await callSpacesAutomations(requesterId, "POST", "", { name, config }, opts?.workspaceHint, opts?.requestCookie);
+  const created = await callSpacesAutomations(requesterId, "POST", "", { name, config }, opts?.workspaceHint, opts?.clawSession);
   const id = created?.id ?? null;
   if (!id) {
     throw new Error(`Spaces rejected automation config for "${name}"`);
   }
   let webhookUrl: string | null = null;
-  const submitted = await callSpacesAutomations(requesterId, "POST", `/${id}/submit`, undefined, opts?.workspaceHint, opts?.requestCookie);
+  const submitted = await callSpacesAutomations(requesterId, "POST", `/${id}/submit`, undefined, opts?.workspaceHint, opts?.clawSession);
   if (!submitted) {
     log.warn(`[chain-workflows] automation ${id} created but submit-for-approval failed — left as DRAFT, submit manually from Spaces`);
   }
@@ -356,7 +358,7 @@ async function createAndSubmitSpacesAutomation(
   // once and capture the full URL — Spaces only returns it on first issue, so
   // we persist it on the trigger channel for the UI to display.
   if (opts?.issueWebhook) {
-    const issued = await callSpacesAutomations(requesterId, "POST", `/${id}/webhook`, undefined, opts?.workspaceHint, opts?.requestCookie);
+    const issued = await callSpacesAutomations(requesterId, "POST", `/${id}/webhook`, undefined, opts?.workspaceHint, opts?.clawSession);
     webhookUrl = issued?.url ?? null;
     if (!webhookUrl) {
       log.warn(`[chain-workflows] automation ${id}: webhook URL issue returned no url`);
@@ -372,12 +374,12 @@ export async function syncWorkflowTriggers(params: {
   requesterId: string;
   /** Verified workspace header from the request — scopes identity resolution. */
   requesterWorkspaceHint?: string | undefined;
-  /** The requester's own Spaces Cookie header from this request, forwarded to Spaces. */
-  requesterCookie?: string | undefined;
+  /** The requester's own Claw session token from this request, for the calls to Spaces. */
+  requesterSession?: string | undefined;
   existingTriggers: WorkflowTrigger[];
   newTriggers: TriggerPayloadItem[] | null;
 }): Promise<void> {
-  const { workflowId, workflowName, entryAgentSlug, requesterId, existingTriggers, newTriggers, requesterWorkspaceHint, requesterCookie } = params;
+  const { workflowId, workflowName, entryAgentSlug, requesterId, existingTriggers, newTriggers, requesterWorkspaceHint, requesterSession } = params;
   const existingById = new Map(existingTriggers.map((t) => [t.id, t]));
   const oldChannelIds = collectChannelIds(existingTriggers);
   const newTriggersJson: WorkflowTrigger[] = [];
@@ -395,7 +397,7 @@ export async function syncWorkflowTriggers(params: {
       // Delete automations for removed channels.
       for (const [channelId, ch] of existingChannelMap) {
         if (!newChannelSet.has(channelId) && ch.spacesAutomationId) {
-          await callSpacesAutomations(requesterId, "DELETE", `/${ch.spacesAutomationId}`, undefined, requesterWorkspaceHint, requesterCookie);
+          await callSpacesAutomations(requesterId, "DELETE", `/${ch.spacesAutomationId}`, undefined, requesterWorkspaceHint, requesterSession);
         }
       }
       // Create or keep automations for current channels.
@@ -408,7 +410,7 @@ export async function syncWorkflowTriggers(params: {
             requesterId,
             `${workflowName} — ${t.type}`,
             buildSpacesConfig(t.type, channelId, entryAgentSlug, requesterId, t.configValues),
-            { issueWebhook: isVcsTemplateTrigger(t.type), workspaceHint: requesterWorkspaceHint, requestCookie: requesterCookie },
+            { issueWebhook: isVcsTemplateTrigger(t.type), workspaceHint: requesterWorkspaceHint, clawSession: requesterSession },
           );
           channels.push({ channelId, spacesAutomationId: id, webhookUrl });
         }
@@ -426,7 +428,7 @@ export async function syncWorkflowTriggers(params: {
     // newTriggers null/[] → delete all existing automations.
     for (const t of existingTriggers) {
       for (const c of t.channels) {
-        if (c.spacesAutomationId) await callSpacesAutomations(requesterId, "DELETE", `/${c.spacesAutomationId}`, undefined, requesterWorkspaceHint, requesterCookie);
+        if (c.spacesAutomationId) await callSpacesAutomations(requesterId, "DELETE", `/${c.spacesAutomationId}`, undefined, requesterWorkspaceHint, requesterSession);
       }
     }
   }
@@ -436,17 +438,17 @@ export async function syncWorkflowTriggers(params: {
     const stillExists = (newTriggers ?? []).some((t) => t.id === id);
     if (!stillExists) {
       for (const c of et.channels) {
-        if (c.spacesAutomationId) await callSpacesAutomations(requesterId, "DELETE", `/${c.spacesAutomationId}`, undefined, requesterWorkspaceHint, requesterCookie);
+        if (c.spacesAutomationId) await callSpacesAutomations(requesterId, "DELETE", `/${c.spacesAutomationId}`, undefined, requesterWorkspaceHint, requesterSession);
       }
     }
   }
 
-  await agentChainWorkflowRepository.updateWorkflow(workflowId, {
+  const { orgId } = await agentChainWorkflowRepository.updateWorkflow(workflowId, {
     triggers: newTriggersJson as unknown as Prisma.InputJsonValue,
   });
 
   if (entryAgentSlug) {
-    await syncBindings(workflowId, entryAgentSlug, oldChannelIds, newChannelIds, requesterId);
+    await syncBindings(orgId, workflowId, entryAgentSlug, oldChannelIds, newChannelIds, requesterId);
   }
 }
 
@@ -512,6 +514,7 @@ router.post("/", asyncHandler(async (req: Request, res: Response) => {
 
   // Create the workflow first so we have its id for Spaces config.
   const workflow = await agentChainWorkflowRepository.createWorkflow({
+    orgId: requireOrg(req),
     name: uniqueName,
     definition: JSON.parse(JSON.stringify(parsed)) as Prisma.InputJsonValue,
     triggers: [],
@@ -533,7 +536,7 @@ router.post("/", asyncHandler(async (req: Request, res: Response) => {
           requesterId,
           `${name.trim()} — ${t.type}`,
           buildSpacesConfig(t.type, channelId, entryAgentSlug, requesterId, t.configValues),
-          { issueWebhook: isVcsTemplateTrigger(t.type), workspaceHint: requestWorkspaceHint(req), requestCookie: req.headers.cookie },
+          { issueWebhook: isVcsTemplateTrigger(t.type), workspaceHint: requestWorkspaceHint(req), clawSession: clawSessionToken(req) },
         );
         channels.push({ channelId, spacesAutomationId: id, webhookUrl });
         allNewChannelIds.add(channelId);
@@ -553,7 +556,7 @@ router.post("/", asyncHandler(async (req: Request, res: Response) => {
   });
 
   // Sync bindings for chain executor.
-  await syncBindings(workflow.id, parsed.nodes[0]!.agentSlug, new Set(), allNewChannelIds, requesterId);
+  await syncBindings(requireOrg(req), workflow.id, parsed.nodes[0]!.agentSlug, new Set(), allNewChannelIds, requesterId);
 
   const created = await agentChainWorkflowRepository.findWorkflowById(workflow.id);
   res.status(201).json({ success: true, data: created });
@@ -626,6 +629,7 @@ router.put("/bindings/upsert", async (req: Request, res: Response) => {
     const rows = await Promise.all(
       channels.map((c) =>
         agentChainWorkflowRepository.upsertBinding(
+          requireOrg(req),
           c,
           entryAgentSlug.trim(),
           workflowId.trim(),
@@ -689,7 +693,7 @@ router.get("/bindings/resolve", asyncHandler(async (req: Request, res: Response)
     throw badRequest("channelId and entryAgentSlug are required");
   }
 
-  const row = await agentChainWorkflowRepository.getBinding(channelId, entryAgentSlug, userId);
+  const row = await agentChainWorkflowRepository.getBinding(requireOrg(req), channelId, entryAgentSlug, userId);
   if (!row) {
     ok(res, null);
     return;
@@ -897,7 +901,7 @@ router.put("/:id", asyncHandler(async (req: Request<{ id: string }>, res: Respon
       entryAgentSlug,
       requesterId,
       requesterWorkspaceHint: requestWorkspaceHint(req),
-      requesterCookie: req.headers.cookie,
+      requesterSession: clawSessionToken(req),
       existingTriggers: parseTriggers(existing.triggers),
       newTriggers: triggers,
     });
@@ -927,7 +931,7 @@ router.delete("/:id", async (req: Request<{ id: string }>, res: Response) => {
     for (const t of existingTriggers) {
       for (const c of t.channels) {
         if (!c.spacesAutomationId) continue;
-        const result = await callSpacesAutomations(requesterId, "DELETE", `/${c.spacesAutomationId}`, undefined, requestWorkspaceHint(req), req.headers.cookie);
+        const result = await callSpacesAutomations(requesterId, "DELETE", `/${c.spacesAutomationId}`, undefined, requestWorkspaceHint(req), clawSessionToken(req));
         if (!result) failed.push(c.spacesAutomationId);
       }
     }
@@ -970,8 +974,8 @@ function buildTriggerInitialMessage(triggerPayload: Record<string, unknown> | un
   return `Automation event triggered: ${type ?? "unknown"}`;
 }
 
-// The body names the user, so only Spaces (automations) or claw-auth itself may trigger.
-router.post("/:id/trigger", requireService("xyne-spaces", "xyne-claw-auth"), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+// The body names the user, so only Spaces (automations) may trigger.
+router.post("/:id/trigger", requireService("xyne-spaces"), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const { userId, triggerPayload, conversationId: bodyConversationId, targetChannelId } = req.body as {
     userId?: string;
     triggerPayload?: Record<string, unknown>;
@@ -1075,9 +1079,9 @@ router.post("/:id/trigger", requireService("xyne-spaces", "xyne-claw-auth"), asy
           const bot: BotRef = { clawAgentId: agentRecord.id, workspaceId: triggerWorkspaceId };
           if (await getAgentBotAuth(agentRecord.id, triggerWorkspaceId)) {
             const initialMessage = buildTriggerInitialMessage(triggerPayload);
-            const postResult = (await spacesAppFetch("/chat/postMessage", {
+            const postResult = await spacesBot("chat/postMessage", { body: {
               channelId, text: initialMessage,
-            }, bot)) as { conversationId?: string };
+            } }, bot);
             if (postResult.conversationId) {
               conversationId = postResult.conversationId;
               log.info(`[chain-workflows/trigger] created conversation ${conversationId} in channel ${channelId}`);

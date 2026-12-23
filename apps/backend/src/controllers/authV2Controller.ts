@@ -1,10 +1,10 @@
 import { Request, Response } from 'express';
 import {
-  getElectronExchangeOrgRoleData,
   getLastWorkspaceAccessForRefreshData,
   hasWorkspaceAccessForRefreshData,
   loginToWorkspaceData,
   validateRefreshSessionData,
+  type LoginToWorkspaceResult,
 } from '@/bypassAcl/appCoreServices';
 import { revokeClawDevices } from '@/services/clawAgentService';
 import { CodeChallengeMethod, OAuth2Client } from 'google-auth-library';
@@ -12,7 +12,7 @@ import { signPendingAuthToken, verifyPendingAuthToken } from '@/utils/pendingAut
 import { logger } from '../utils/logger';
 import { UserService } from '../services/userService';
 import { authSessionService, AuthSessionRevokeReason, MissingDeviceKeyError } from '../services/authSessionService';
-import { completeLogin, deviceKeyRequiredAnswer, respondDeviceKeyRequired, trackLogout, type ProviderTokens } from '../services/loginCompletionService';
+import { completeLogin, deviceKeyRequiredAnswer, respondDeviceKeyRequired, trackLogout } from '../services/loginCompletionService';
 import { oauthStateServiceV2 } from '../services/oauthStateServiceV2';
 import { pkceServiceV2 } from '../services/pkceServiceV2';
 import { MicrosoftAuthController } from './microsoftAuthController';
@@ -21,6 +21,7 @@ import { api } from '@xyne/spec';
 
 import '../types/express';
 import { config } from '@/config/env';
+import { signInWithGoogleCode } from '@/services/googleOAuth';
 import {
   EMAIL_DOMAIN_NOT_ALLOWED_ERROR,
   EMAIL_DOMAIN_NOT_ALLOWED_MESSAGE,
@@ -62,26 +63,8 @@ const authTag = (flowId: string): string => `[AUTH][flow=${flowId}]`;
 const workspaceOutcome = (count: number): string =>
   count === 0 ? 'no_workspace' : count === 1 ? 'single_workspace' : 'multi_workspace';
 
-/**
- * Result type for single workspace auto-login
- */
-type AutoLoginResult = {
-  workspaceUser: {
-    id: string;
-    email: string;
-    name: string;
-    picture: string | null;
-    workspaceId: string | null;
-    orgMemberId: string;
-    providerUserId: string;
-    role: string;
-  };
-  /** auth_sessions.id the login was issued under. */
-  sessionId: string;
-  isNewUser: boolean;
-  /** Epoch ms the issued JWT expires. */
-  accessTokenExpiresAt: number;
-};
+/** A completed single-workspace auto-login: the same results login-workspace gets. */
+type AutoLoginResult = Extract<LoginToWorkspaceResult, { kind: 'ok' }>;
 
 export class AuthV2Controller {
   private googleClient: OAuth2Client;
@@ -89,21 +72,13 @@ export class AuthV2Controller {
   private microsoftAuthController: MicrosoftAuthController;
   private prisma = DatabaseClient.getInstance();
 
-  private async storePendingOAuthTokens(
-    refreshToken?: string | null,
-    accessToken?: string | null,
-    accessTokenExpiry?: Date,
-  ): Promise<string> {
+  /**
+   * The pending login's one-time key in Redis (the cookie names it; it is deleted when the login completes, so a used
+   * or expired cookie cannot sign in again). It holds no provider token: a sign-in keeps none (googleSignInToken).
+   */
+  private async storePendingOAuthTokens(): Promise<string> {
     const tokenKey = randomUUID();
-    await redisService.set(
-      `${config.pendingOAuthTokens.redisKeyPrefix}${tokenKey}`,
-      JSON.stringify({
-        refreshToken: refreshToken ?? null,
-        accessToken: accessToken ?? null,
-        accessTokenExpiry: accessTokenExpiry?.toISOString() ?? null,
-      }),
-      config.pendingOAuthTokens.ttlSeconds,
-    );
+    await redisService.set(`${config.pendingOAuthTokens.redisKeyPrefix}${tokenKey}`, '1', config.pendingOAuthTokens.ttlSeconds);
     return tokenKey;
   }
 
@@ -131,8 +106,9 @@ export class AuthV2Controller {
   }
 
   /**
-   * Performs single-workspace auto-login (core logic shared across web, mobile, electron).
-   * Creates the workspace user, then the auth session + JWT cookies via completeLogin.
+   * Performs single-workspace auto-login from the mobile and Electron code exchanges, through the
+   * same loginToWorkspaceData that login-workspace uses (user, presence, self DM, session, cookies).
+   * Refuses an inactive or departed member with a 403, as login-workspace does.
    * Throws MissingDeviceKeyError (→ respondDeviceKeyRequired) without x-device-id.
    */
   private async performSingleWorkspaceAutoLogin(
@@ -143,29 +119,28 @@ export class AuthV2Controller {
       picture?: string;
     },
     workspaceId: string,
-    providerTokens: ProviderTokens,
+    platform: 'mobile' | 'electron',
     req: CookieRequest,
     res: CookieWriter,
     cookieOptions?: AccessCookieOverrides,
   ): Promise<AutoLoginResult> {
-    // Create/get workspace user
-    const { user: workspaceUser, isNewUser } = await this.userService.createOrGetWorkspaceUser({
-      providerUserId: googleUserData.googleId,
-      email: googleUserData.email,
-      name: googleUserData.name,
-      picture: googleUserData.picture,
+    const result = await loginToWorkspaceData({
+      req,
+      res,
       workspaceId,
-      authProvider: AuthProvider.GOOGLE,
-    });
-
-    const { sessionId, accessToken } = await completeLogin(req, res, {
-      user: { ...workspaceUser, workspaceId },
-      loginMethod: 'AUTO_LOGIN',
-      providerTokens,
+      platform,
+      provider: AuthProvider.GOOGLE,
+      isAutoLogin: true,
+      oauthUserData: googleUserData,
       cookieOptions,
     });
-
-    return { workspaceUser, sessionId, isNewUser, accessTokenExpiresAt: accessToken.expiresAt };
+    if (result.kind === 'inactive') {
+      throw new ContractError(403, {
+        error: 'User inactive',
+        message: 'Your account has been deactivated or you have left this workspace'
+      });
+    }
+    return result;
   }
 
   /**
@@ -408,42 +383,29 @@ export class AuthV2Controller {
       logger.info(`${tag()} Redirect URI: ${redirectUri}`);
 
       logger.info(`${tag()} Exchanging code for tokens`);
-      const { tokens } = await this.googleClient.getToken({
+      // Through the egress gateway: Google's ID token is checked there (RS256 signature against Google's keys,
+      // issuer, audience, expiry) and every token dropped (googleSignInToken), so a sign-in keeps no Google token.
+      const identity = await signInWithGoogleCode({
         code: code as string,
-        redirect_uri: redirectUri,
-        codeVerifier: codeVerifier,
+        redirectUri,
+        ...(codeVerifier ? { codeVerifier } : {}),
+        audience: [config.email.clientId],
       });
 
-      const { id_token, refresh_token, access_token } = tokens;
-      const accessTokenExpiry = tokens.expiry_date ? new Date(tokens.expiry_date) : undefined;
-
-      if (!id_token) {
+      if (!identity?.email) {
         logger.error(`${tag()} No ID token received`);
         const frontendUrl = getFrontendUrl(input);
         return redirect(`${frontendUrl}?error=no_id_token&message=${encodeURIComponent('No ID token received')}`);
       }
 
-      logger.info(`${tag()} Verifying ID token`);
-      const ticket = await this.googleClient.verifyIdToken({
-        idToken: id_token,
-        audience: config.email.clientId,
-      });
-
-      const payload = ticket.getPayload();
-      if (!payload) {
-        logger.error(`${tag()} Invalid token payload`);
-        const frontendUrl = getFrontendUrl(input);
-        return redirect(`${frontendUrl}?error=invalid_token&message=${encodeURIComponent('Invalid token payload')}`);
-      }
-
       const googleUserData = {
-        googleId: payload.sub,
-        email: payload.email!,
-        name: payload.name!,
-        picture: payload.picture,
+        googleId: identity.sub,
+        email: identity.email,
+        name: identity.name ?? identity.email,
+        picture: identity.picture ?? undefined,
       };
 
-      const loginDenial = getProviderLoginDenial(googleUserData.email, payload.email_verified === true);
+      const loginDenial = getProviderLoginDenial(googleUserData.email, identity.emailVerified);
       if (loginDenial) {
         logger.warn(`${tag()} Google login rejected (reason=${loginDenial.error})`);
         const frontendUrl = stateData.redirectTo ?? getFrontendUrl(input);
@@ -515,11 +477,7 @@ export class AuthV2Controller {
       }
 
       const isProduction = config.env === 'production';
-      const tokenKey = await this.storePendingOAuthTokens(
-        refresh_token,
-        access_token,
-        accessTokenExpiry,
-      );
+      const tokenKey = await this.storePendingOAuthTokens();
       reply.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
         googleId: googleUserData.googleId,
         email: googleUserData.email,
@@ -696,7 +654,7 @@ export class AuthV2Controller {
           message: 'Please re-authenticate',
         });
       }
-      const minted = issueAccessCookies(reply, {
+      const minted = issueAccessCookies(input, reply, {
         user,
         sessionId: session.id,
         workspaceAccessId,
@@ -785,16 +743,16 @@ export class AuthV2Controller {
       logger.info(`${tag()} Redirect URI: ${redirectUri}`);
 
       logger.info(`${tag()} Exchanging code for tokens`);
-      const { tokens } = await this.googleClient.getToken({
-        code,
-        redirect_uri: redirectUri,
-        codeVerifier: codeVerifier,
+      // Through the egress gateway: Google's ID token is checked there (RS256 signature against Google's keys,
+      // issuer, audience, expiry) and every token dropped (googleSignInToken), so a sign-in keeps no Google token.
+      const identity = await signInWithGoogleCode({
+        code: code as string,
+        redirectUri,
+        ...(codeVerifier ? { codeVerifier } : {}),
+        audience: [config.email.clientId],
       });
 
-      const { id_token, refresh_token, access_token } = tokens;
-      const accessTokenExpiry = tokens.expiry_date ? new Date(tokens.expiry_date) : undefined;
-
-      if (!id_token) {
+      if (!identity?.email) {
         logger.error(`${tag()} No ID token received`);
         throw new ContractError(500, {
           error: 'No ID token',
@@ -802,29 +760,14 @@ export class AuthV2Controller {
         });
       }
 
-      logger.info(`${tag()} Verifying ID token`);
-      const ticket = await this.googleClient.verifyIdToken({
-        idToken: id_token,
-        audience: config.email.clientId,
-      });
-
-      const payload = ticket.getPayload();
-      if (!payload) {
-        logger.error(`${tag()} Invalid token payload`);
-        throw new ContractError(500, {
-          error: 'Invalid token',
-          message: 'Token payload is invalid',
-        });
-      }
-
       const googleUserData = {
-        googleId: payload.sub,
-        email: payload.email!,
-        name: payload.name!,
-        picture: payload.picture,
+        googleId: identity.sub,
+        email: identity.email,
+        name: identity.name ?? identity.email,
+        picture: identity.picture ?? undefined,
       };
 
-      const loginDenial = getProviderLoginDenial(googleUserData.email, payload.email_verified === true);
+      const loginDenial = getProviderLoginDenial(googleUserData.email, identity.emailVerified);
       if (loginDenial) {
         logger.warn(`${tag()} Google login rejected (reason=${loginDenial.error})`);
         throw new ContractError(403, { success: false, ...loginDenial });
@@ -892,11 +835,7 @@ export class AuthV2Controller {
       const effectiveInvitationId = stateData.invitationId || invitationId;
       if (effectiveInvitationId) {
         logger.info(`${tag()} Google OAuth login succeeded (platform=electron, outcome=pending_invitation, invitationId=${effectiveInvitationId})`);
-        const tokenKey = await this.storePendingOAuthTokens(
-          refresh_token,
-          access_token,
-          accessTokenExpiry,
-        );
+        const tokenKey = await this.storePendingOAuthTokens();
         reply.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
           googleId: googleUserData.googleId,
           email: googleUserData.email,
@@ -938,14 +877,10 @@ export class AuthV2Controller {
           autoLogin = await this.performSingleWorkspaceAutoLogin(
             googleUserData,
             workspaceId,
-            { refreshToken: refresh_token, accessToken: access_token, accessTokenExpiry },
+            'electron',
             input,
             reply,
           );
-          setOnboardingCookie(reply, autoLogin.isNewUser, {
-            secure: isProduction,
-            sameSite: 'strict' as const,
-          });
         } catch (error) {
           if (error instanceof ContractError) throw error;
           if (!(error instanceof MissingDeviceKeyError)) throw error;
@@ -953,11 +888,7 @@ export class AuthV2Controller {
         }
 
         if (autoLogin) {
-          const { workspaceUser, isNewUser, accessTokenExpiresAt } = autoLogin;
-          await this.userService.ensureUserPresence(workspaceUser.id, workspaceId);
-          const selfDmChannelId = await this.ensureSelfDmForUser(workspaceUser.id, workspaceId);
-          const workspace = await getWorkspaceLandingChannelData(workspaceId);
-          const orgRole = (await getElectronExchangeOrgRoleData(workspaceUser.id, workspaceId, workspaceUser.orgMemberId)) ?? '';
+          const { workspaceUser, isNewUser, login, orgRole, selfDmChannelId, workspace } = autoLogin;
 
           logger.info(`${tag()} Google OAuth login succeeded (platform=electron, outcome=${workspaceOutcome(workspaces.length)}, count=${workspaces.length})`);
 
@@ -984,17 +915,13 @@ export class AuthV2Controller {
             isNewUser,
             selfDmChannelId,
             landingChannelId: workspace?.landingChannelId ?? null,
-            accessTokenExpiresAt,
+            accessTokenExpiresAt: login.accessToken.expiresAt,
           };
         }
       }
 
       // Store pending auth data for later loginWorkspace/createOrg call (multi-workspace case)
-      const tokenKey = await this.storePendingOAuthTokens(
-        refresh_token,
-        access_token,
-        accessTokenExpiry,
-      );
+      const tokenKey = await this.storePendingOAuthTokens();
       reply.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
         googleId: googleUserData.googleId,
         email: googleUserData.email,
@@ -1139,43 +1066,28 @@ export class AuthV2Controller {
       logger.info(`${tag()} Redirect URI: ${redirectUri}`);
 
       logger.info(`${tag()} Exchanging code for tokens`);
-      const { tokens } = await this.googleClient.getToken({
+      // Through the egress gateway: Google's ID token is checked there (RS256 signature against Google's keys,
+      // issuer, audience, expiry) and every token dropped (googleSignInToken), so a sign-in keeps no Google token.
+      const identity = await signInWithGoogleCode({
         code: code as string,
-        redirect_uri: redirectUri,
+        redirectUri,
         ...(codeVerifier ? { codeVerifier } : {}),
+        audience: [config.email.clientId, config.email.iosClientId].filter(Boolean),
       });
 
-      const { id_token, refresh_token, access_token } = tokens;
-      const accessTokenExpiry = tokens.expiry_date ? new Date(tokens.expiry_date) : undefined;
-
-      if (!id_token) {
+      if (!identity?.email) {
         logger.error(`${tag()} No ID token received`);
         return sendError('no_id_token', 'No ID token received', 500);
       }
 
-      logger.info(`${tag()} Verifying ID token`);
-      const ticket = await this.googleClient.verifyIdToken({
-        idToken: id_token,
-        // Accept both web and iOS client IDs
-        audience: [config.email.clientId, config.email.iosClientId].filter(
-          Boolean
-        ),
-      });
-
-      const payload = ticket.getPayload();
-      if (!payload) {
-        logger.error(`${tag()} Invalid token payload`);
-        return sendError('invalid_token', 'Invalid token payload', 401);
-      }
-
       const googleUserData = {
-        googleId: payload.sub,
-        email: payload.email!,
-        name: payload.name!,
-        picture: payload.picture,
+        googleId: identity.sub,
+        email: identity.email,
+        name: identity.name ?? identity.email,
+        picture: identity.picture ?? undefined,
       };
 
-      const loginDenial = getProviderLoginDenial(googleUserData.email, payload.email_verified === true);
+      const loginDenial = getProviderLoginDenial(googleUserData.email, identity.emailVerified);
       if (loginDenial) {
         logger.warn(`${tag()} Google login rejected (reason=${loginDenial.error})`);
         return sendError(loginDenial.error, loginDenial.message, 403);
@@ -1244,11 +1156,7 @@ export class AuthV2Controller {
       };
 
       // Keep provider tokens in Redis; the cookie contains only the lookup key.
-      const tokenKey = await this.storePendingOAuthTokens(
-        refresh_token,
-        access_token,
-        accessTokenExpiry,
-      );
+      const tokenKey = await this.storePendingOAuthTokens();
       reply.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
         googleId: googleUserData.googleId,
         email: googleUserData.email,
@@ -1268,26 +1176,21 @@ export class AuthV2Controller {
         logger.info(`${tag()} Single workspace detected - auto-logging in to ${workspaceId}`);
 
         // Mobile cookie options: native WebView needs sameSite none + secure.
-        const { workspaceUser, sessionId, isNewUser } = await this.performSingleWorkspaceAutoLogin(
+        const { workspaceUser, login } = await this.performSingleWorkspaceAutoLogin(
           googleUserData,
           workspaceId,
-          { refreshToken: refresh_token, accessToken: access_token, accessTokenExpiry },
+          'mobile',
           input,
           reply,
           { secure: isProduction || isMobileNative, sameSite: isMobileNative ? 'none' : 'lax' },
         );
-
-        setOnboardingCookie(reply, isNewUser, {
-          secure: isProduction || isMobileNative,
-          sameSite: (isMobileNative ? 'none' : 'lax') as 'none' | 'lax',
-        });
 
         logger.info(`${tag()} Google OAuth login succeeded (platform=mobile, outcome=${workspaceOutcome(workspaces.length)}, count=${workspaces.length})`);
 
         // Return JSON instead of redirect (mobile expects this)
         return {
           success: true,
-          sessionId,
+          sessionId: login.sessionId,
           userId: workspaceUser.id,
           email: googleUserData.email,
           name: googleUserData.name,
@@ -1358,10 +1261,12 @@ export class AuthV2Controller {
       if (input.user && sessionId) {
         logger.info(`[${requestId}] Ending auth session for user ${input.user.email}`);
         trackLogout(input, input.user.id, sessionId, 'USER_LOGOUT');
-        // Claw device keys approved with the user's passkey stop working too.
-        await revokeClawDevices(input.user.id, input.user.workspaceId).catch((err) =>
-          logger.warn(`[${requestId}] Claw device revoke failed`, { error: err instanceof Error ? err.message : String(err) })
-        );
+        // Claw device keys approved with the user's passkey stop working too, when the app itself signs out.
+        if (input.body?.signOut) {
+          await revokeClawDevices({ id: input.user.id, memberId: input.user.memberId }, input.user.workspaceId).catch((err) =>
+            logger.warn(`[${requestId}] Claw device revoke failed`, { error: err instanceof Error ? err.message : String(err) })
+          );
+        }
       }
 
       // Revoke the device's org-scoped auth session (by sid and/or member + device) and clear xs.
@@ -1399,8 +1304,8 @@ export class AuthV2Controller {
   /** `authV2.logout`: the same as `logout`. */
   v2Logout = controller(api.authV2.logout, (input, reply) => this.logout.fn(input, reply));
 
-  /** `auth.logoutGet`: the same as `logout`. */
-  logoutGet = controller(api.auth.logoutGet, (input, reply) => this.logout.fn(input, reply));
+  /** `auth.logoutGet`: ends the session only. */
+  logoutGet = controller(api.auth.logoutGet, (input, reply) => this.logout.fn({ ...input, body: undefined }, reply));
 
   /**
    * Login to a specific workspace
@@ -1426,9 +1331,6 @@ export class AuthV2Controller {
 
       let oauthUserData: { email: string; name: string; googleId?: string; providerUserId?: string; picture?: string };
       let provider: string;
-      let pendingRefreshToken: string | undefined;
-      let pendingAccessToken: string | undefined;
-      let pendingAccessTokenExpiry: Date | undefined;
       let pendingTokenKey: string | undefined;
 
       if (pendingAuthCookie) {
@@ -1445,9 +1347,6 @@ export class AuthV2Controller {
         if (hasProviderIdentity) {
           oauthUserData = parsed.oauthUserData;
           provider = parsed.provider;
-          pendingRefreshToken = parsed.pendingRefreshToken;
-          pendingAccessToken = parsed.pendingAccessToken;
-          pendingAccessTokenExpiry = parsed.pendingAccessTokenExpiry;
           pendingTokenKey = parsed.pendingTokenKey;
         } else {
           logger.warn(`[LOGIN-WORKSPACE] Workspace login rejected (platform=${platform}, reason=missing_provider_identity)`);
@@ -1519,7 +1418,8 @@ export class AuthV2Controller {
           email: identity.email,
           name: identity.name || '',
           providerUserId: identity.providerUserId,
-          picture: identity.picture || undefined,
+          // An uploaded picture is encrypted under its own workspace's key: carry only SSO URLs.
+          picture: identity.picture?.startsWith('http') ? identity.picture : undefined,
         };
         provider = identity.authProvider || 'GOOGLE';
       }
@@ -1549,9 +1449,6 @@ export class AuthV2Controller {
         provider,
         isAutoLogin,
         oauthUserData,
-        pendingRefreshToken,
-        pendingAccessToken,
-        pendingAccessTokenExpiry,
       });
       if (loginResult.kind === 'inactive') {
         throw new ContractError(403, {
@@ -1626,7 +1523,7 @@ export class AuthV2Controller {
           message: 'Pending auth data is corrupted or expired'
         });
       }
-      const { oauthUserData, provider, pendingRefreshToken, pendingTokenKey } = parsedAuth;
+      const { oauthUserData, provider, pendingTokenKey } = parsedAuth;
 
       await orgCreationEnabled()(input);
 
@@ -1671,7 +1568,6 @@ export class AuthV2Controller {
         user: { ...workspaceUser, workspaceId: workspace.id },
         orgId: organization.orgId,
         loginMethod: provider as AuthProvider,
-        providerTokens: { refreshToken: pendingRefreshToken },
       });
 
       const isProduction = config.env === 'production';
@@ -1815,7 +1711,7 @@ export class AuthV2Controller {
           message: 'Please re-authenticate',
         });
       }
-      const minted = issueAccessCookies(reply, {
+      const minted = issueAccessCookies(input, reply, {
         user: { ...targetUser, workspaceId },
         sessionId: session.id,
         workspaceAccessId,
@@ -1871,7 +1767,7 @@ export class AuthV2Controller {
         });
         return;
       }
-      const { oauthUserData, provider, pendingRefreshToken, pendingTokenKey } = parsedAuth;
+      const { oauthUserData, provider, pendingTokenKey } = parsedAuth;
         if (!oauthUserData?.email) {
           res.status(401).json({
             error: 'Invalid auth data',
@@ -1962,7 +1858,6 @@ export class AuthV2Controller {
           user: { ...workspaceUser, workspaceId: workspace.id },
           orgId: organization.orgId,
           loginMethod: signUpProvider,
-          providerTokens: { refreshToken: pendingRefreshToken },
         });
 
         const isProduction = config.env === 'production';
@@ -2039,7 +1934,7 @@ export class AuthV2Controller {
       }
 
       const { organization, workspace, workspaceUser } = await this.userService.createWorkspaceInOrg(
-        { userId: fullUser.id, providerUserId: fullUser.providerUserId, email: fullUser.email, name: fullUser.name, picture: fullUser.picture, authProvider: fullUser.authProvider as AuthProvider },
+        { userId: fullUser.id, providerUserId: fullUser.providerUserId, email: fullUser.email, name: fullUser.name, picture: fullUser.picture?.startsWith('http') ? fullUser.picture : null, authProvider: fullUser.authProvider as AuthProvider },
         workspaceName,
       );
 
@@ -2069,7 +1964,7 @@ export class AuthV2Controller {
           message: 'Please re-authenticate',
         });
       }
-      issueAccessCookies(reply, {
+      issueAccessCookies(input, reply, {
         user: { ...workspaceUser, workspaceId: workspace.id },
         sessionId: session.id,
         workspaceAccessId,
@@ -2120,9 +2015,6 @@ export class AuthV2Controller {
   private async parsePendingAuthCookie(cookie: string): Promise<{
     oauthUserData: { email: string; name: string; googleId?: string; providerUserId?: string; picture?: string };
     provider: string;
-    pendingRefreshToken: string | undefined;
-    pendingAccessToken: string | undefined;
-    pendingAccessTokenExpiry: Date | undefined;
     pendingTokenKey: string | undefined;
   } | null> {
     try {
@@ -2131,25 +2023,15 @@ export class AuthV2Controller {
       // A pending-auth cookie issued before the allowlist changed must not finish a sign-in.
       if (!isEmailDomainAllowed(decoded.email)) return null;
 
-      let redisTokens: {
-        refreshToken?: string | null;
-        accessToken?: string | null;
-        accessTokenExpiry?: string | null;
-      } | null = null;
+      // The pending OAuth tokens stored under tokenKey are no longer read, but the key must still
+      // exist: it is the one-time gate that stops a used or expired pending cookie from signing in.
       if (decoded.tokenKey) {
         const storedTokens = await redisService.get(
           `${config.pendingOAuthTokens.redisKeyPrefix}${decoded.tokenKey}`,
         );
         if (!storedTokens) return null;
-        redisTokens = JSON.parse(storedTokens);
       }
 
-      const refreshToken = redisTokens?.refreshToken ?? decoded.refreshToken;
-      const accessToken = redisTokens?.accessToken ?? decoded.accessToken;
-      const accessTokenExpiry = redisTokens?.accessTokenExpiry ?? decoded.accessTokenExpiry;
-      const pendingAccessTokenExpiry = accessTokenExpiry
-        ? new Date(accessTokenExpiry)
-        : undefined;
       return {
         oauthUserData: {
           email: decoded.email,
@@ -2159,12 +2041,6 @@ export class AuthV2Controller {
           picture: decoded.picture,
         },
         provider: decoded.provider || AuthProvider.GOOGLE,
-        pendingRefreshToken: refreshToken || undefined,
-        pendingAccessToken: accessToken || undefined,
-        pendingAccessTokenExpiry:
-          pendingAccessTokenExpiry && !Number.isNaN(pendingAccessTokenExpiry.getTime())
-            ? pendingAccessTokenExpiry
-            : undefined,
         pendingTokenKey: decoded.tokenKey,
       };
     } catch {

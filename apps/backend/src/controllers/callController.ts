@@ -28,6 +28,7 @@ import { uploadSingle } from '@/middleware/upload';
 import { callRecordingService } from '@/services/callRecordingService';
 import { callEncryptionService } from '@/services/callEncryptionService';
 import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
+import { listWorkspaceUserIds } from '@/bypassAcl/workspace/api';
 import { isRecording, isRecordingType } from '@/utils/callTypeUtils';
 import { isTranscriptUnlinked } from '@/utils/transcriptUnlink';
 import { config } from '@/config/env';
@@ -417,6 +418,18 @@ export class CallController {
 
       let finalChannelId = channelId;
 
+      // Checked before anything is created: the ids are only stored here, and their participant
+      // rows are written when the first person joins.
+      if (invitedUserIds?.length > 0) {
+        stage = 'invitee_validation';
+        const wellFormed = Array.isArray(invitedUserIds) && invitedUserIds.every((id) => typeof id === 'string');
+        const found = wellFormed ? await listWorkspaceUserIds(invitedUserIds, input.user!.workspaceId!) : [];
+        if (!wellFormed || found.length !== new Set(invitedUserIds).size) {
+          logger.warn(`[${correlationId}] initiate_refused | reason=invitee_not_in_workspace, user_id=${userId}`);
+          throw new ContractError(400, { success: false, error: 'Some invitees are not in this workspace' });
+        }
+      }
+
       // If no channelId but invitedUserIds is provided, find or create channel
       if (!channelId && invitedUserIds && invitedUserIds.length > 0) {
         stage = 'dm_channel_resolution';
@@ -694,7 +707,6 @@ export class CallController {
       } else {
         logger.error(`[${callExternalId}] transcription_agent_dispatch_skipped | reason=no_active_agent_name_configured`);
       }
-      void livekitService.dispatchColleagueForCall(callExternalId);
 
       setTimeout(async () => {
         try {
@@ -948,7 +960,6 @@ export class CallController {
         } else {
           logger.error(`[${callId}] transcription_agent_dispatch_skipped | reason=no_active_agent_name_configured`);
         }
-        void livekitService.dispatchColleagueForCall(callId);
       }
 
       // Removed users re-enter through the admit queue.

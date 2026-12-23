@@ -15,8 +15,10 @@
 import type { SubagentDefinition, Skill, SkillFile } from "@prisma/client";
 import type { AppPrismaClient } from "../db.js";
 import { SUBAGENT_DEFINITIONS, validateDecideQuestions, type DecideQuestion, type SubagentDefinition as BuiltinDef } from "xyne-claw-shared";
+import { isTextMarker } from "xyne-claw-shared/text-refs";
 
 import { createLogger } from "../logger.js";
+import { currentPrincipal, isPerson } from "../acl/principal.js";
 const log = createLogger("subagent-resolver");
 
 // ── Wire-format types ─────────────────────────────────────────────────────
@@ -87,7 +89,7 @@ export interface SubagentInput {
   name: string;
   description: string;
   progressLabels: unknown;
-  systemPrompt: string;
+  systemPrompt: unknown;
   paramName?: string;
   paramDescription: string;
   tools: unknown;
@@ -102,11 +104,15 @@ export interface SubagentInput {
   budget?: unknown;
 }
 
+/** A stored text's field as a browser sends it: its sealed box (validated in the browser; the route parses it), or the marker the row holds. */
+export type SealedField = { box: unknown } | string;
+
 export interface ValidatedSubagentInput {
   name: string;
   description: string;
   progressLabels: string[];
-  systemPrompt: string;
+  /** Plaintext, a sealed box or the row's marker. */
+  systemPrompt: SealedField;
   paramName: string;
   paramDescription: string;
   tools: SubagentToolsConfig;
@@ -115,10 +121,13 @@ export interface ValidatedSubagentInput {
   mcpInstanceMap: Record<string, string>;
   fast?: boolean;
   checks?: DecideQuestion[] | null;
-  samples?: SubagentSample[] | null;
+  samples?: SubagentSample[] | null | SealedField;
   model?: string | null;
   budget?: SubagentBudget | null;
 }
+
+const isSealedField = (raw: unknown): raw is SealedField =>
+  isTextMarker(raw) || (!!raw && typeof raw === "object" && !Array.isArray(raw) && "box" in raw);
 
 const BUILTIN_NAMES: ReadonlySet<string> = new Set(SUBAGENT_DEFINITIONS.map((d) => d.name));
 
@@ -162,7 +171,8 @@ function validateProgressLabels(raw: unknown): string[] {
   return out;
 }
 
-function validateSystemPrompt(raw: unknown): string {
+function validateSystemPrompt(raw: unknown): SealedField {
+  if (isSealedField(raw)) return raw;
   const s = asString(raw, "systemPrompt");
   if (s.trim().length === 0) throw new ValidationError("systemPrompt", "cannot be empty");
   return s;
@@ -212,7 +222,16 @@ function validateToolsConfig(raw: unknown): SubagentToolsConfig {
   return out;
 }
 
-async function validateSkillIds(prisma: AppPrismaClient, raw: unknown): Promise<string[]> {
+/**
+ * Skill ids the caller may attach: ones already linked (`linked`: the subagent being updated, or the
+ * one being forked) stay; a newly added one must be a skill of their org that is global or their own.
+ */
+async function validateSkillIds(
+  prisma: AppPrismaClient,
+  raw: unknown,
+  orgId: string | null | undefined,
+  linked: readonly string[],
+): Promise<string[]> {
   if (raw === undefined || raw === null) return [];
   if (!Array.isArray(raw)) throw new ValidationError("skillIds", "must be an array of skill IDs");
   const ids = raw.map((x, i) => {
@@ -221,10 +240,18 @@ async function validateSkillIds(prisma: AppPrismaClient, raw: unknown): Promise<
     }
     return x;
   });
-  if (ids.length === 0) return [];
-  const found = await prisma.skill.findMany({ where: { id: { in: ids } }, select: { id: true } });
+  const added = ids.filter((id) => !linked.includes(id));
+  if (added.length === 0) return ids;
+  const p = currentPrincipal();
+  const owners = isPerson(p) ? [...p.ids] : [];
+  const found = orgId
+    ? await prisma.skill.findMany({
+        where: { id: { in: added }, orgId, OR: [{ scope: "global" }, { ownerUserId: { in: owners } }] },
+        select: { id: true },
+      })
+    : [];
   const foundIds = new Set(found.map((s) => s.id));
-  const missing = ids.filter((id) => !foundIds.has(id));
+  const missing = added.filter((id) => !foundIds.has(id));
   if (missing.length > 0) {
     throw new ValidationError("skillIds", `unknown skill ID(s): ${missing.join(", ")}`);
   }
@@ -283,8 +310,9 @@ function validateChecks(raw: unknown): DecideQuestion[] | null | undefined {
   return v.questions;
 }
 
-function validateSamples(raw: unknown, checkIds: Set<string> | null): SubagentSample[] | null | undefined {
+function validateSamples(raw: unknown, checkIds: Set<string> | null): SubagentSample[] | null | SealedField | undefined {
   if (raw === undefined) return undefined;
+  if (isSealedField(raw)) return raw;
   if (raw === null || (Array.isArray(raw) && raw.length === 0)) return null;
   if (!Array.isArray(raw)) throw new ValidationError("samples", "must be an array");
   if (raw.length > MAX_SAMPLES) throw new ValidationError("samples", `at most ${MAX_SAMPLES} samples`);
@@ -355,7 +383,12 @@ export function nextChecksVersion(previous: { checks: unknown; checksVersion: nu
 export async function validateSubagentInput(
   prisma: AppPrismaClient,
   input: SubagentInput,
-  options: { isCreate: boolean; orgId?: string | null },
+  options: {
+    isCreate: boolean;
+    orgId?: string | null;
+    /** Skills already linked to the subagent being updated or forked: kept without the owner check. */
+    linkedSkillIds?: readonly string[];
+  },
 ): Promise<ValidatedSubagentInput> {
   const name = validateName(input.name, { allowBuiltin: false });
   // On update, the route handler must verify `name` matches the URL and
@@ -394,7 +427,7 @@ export async function validateSubagentInput(
     paramName: validateParamName(input.paramName),
     paramDescription: validateDescription(input.paramDescription, "paramDescription"),
     tools,
-    skillIds: await validateSkillIds(prisma, input.skillIds),
+    skillIds: await validateSkillIds(prisma, input.skillIds, options.orgId, options.linkedSkillIds ?? []),
     mcpInstanceMap,
     ...(fast !== undefined ? { fast } : {}),
     ...(checks !== undefined ? { checks } : {}),

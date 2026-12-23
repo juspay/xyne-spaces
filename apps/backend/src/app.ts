@@ -7,8 +7,6 @@ import { errorHandler, notFoundHandler } from '@/middleware/errorHandler';
 import { DatabaseClient } from '@/database/client';
 import { syncBotUsersInEveryWorkspaceData } from '@/bypassAcl/appCoreServices';
 import { CommonDatabaseClient } from '@/database/commonClient';
-// Disabled (Secrets vault) — re-enable together with the route mount below.
-// import secretsVaultRoutes from '@/routes/secretsVault';
 // Disabled (LLM)
 import { configSyncService } from '@/services/configSyncService';
 import { websocketService } from '@/services/websocketService';
@@ -36,7 +34,6 @@ import { initializeAutomations } from '@/automations';
 import { initializeBotRegistry } from '@/bots/registry';
 import { botCatalog } from '@/bots/unified/index.js';
 // Disabled (LLM)
-// import { modelSyncQueue } from '@/queues/modelSyncQueue';
 import { presenceCleanupQueue } from '@/queues/presenceCleanupQueue';
 import { microsoftCalendarSyncQueue } from '@/queues/microsoftCalendarSyncQueue';
 import { googleCalendarSyncQueue } from '@/queues/googleCalendarSyncQueue';
@@ -70,6 +67,7 @@ import { checkNoExpressRoutes } from '@/framework/legacyRoutes';
 import { checkRequestRules, mountApi, mountInternalApi } from '@/framework/api';
 import { routes } from '@/api/routes';
 import { internalRoutes } from '@/api/internal-routes';
+import { mountSdkRoutes } from '@/api/sdk';
 // Disabled (Claw)
 // import { proactiveEpisodeQueue } from '@/queues/proactiveEpisodeQueue';
 // import { publicChannels, roomAllows, type RoomRef } from '@/services/proactivity/roomScope';
@@ -99,6 +97,15 @@ export class App {
     // Every route is a typed route (src/api/routes.ts and src/api/internal-routes.ts, mounted by
     // createApp and the constructor): the contract gate answers 404 to any /api address with no
     // contract, so no Express route is mounted here.
+    //
+    // The public SDK API (/api/sdk/v3/...), when it is on: its own routes and its copies of product
+    // routes, each a typed route with the SDK API's login and error envelope (api/sdk/direct.ts),
+    // mounted after the API's routes, which its copies are made from. Its SSO device flow, /health,
+    // /version and the retired versions' endpoints are routes of the API (api.sdk, api.sdkRetired).
+    if (config.sdk.enabled) {
+      mountSdkRoutes();
+      logger.info('Public SDK API mounted at /api/sdk/v3');
+    }
   }
 
   private initializeErrorHandling(): void {
@@ -301,22 +308,8 @@ export class App {
     logger.info('Initializing bookmark reminder service...');
     await bookmarkReminderService.initialize();
 
-    // Ensure default model and tools exist
-    await configSyncService.ensureDefaultModelAndTools();
-
-    // Initialize and start model sync queue (Bull-based scheduling)
-    // Only run when LiteLLM is configured; otherwise there is nothing to sync
-    // and we must not fire requests to LiteLLM (e.g. local `pnpm run dev`).
-    // Disabled (LLM)
-    // if (config.litellm.apiKey && config.litellm.baseUrl) {
-    //   logger.info('Initializing model sync queue...');
-    //   await modelSyncQueue.initialize();
-    //   await modelSyncQueue.runInitialSync();
-    // } else {
-    //   logger.info(
-    //     'Skipping model sync queue: LITELLM_API_KEY / LITELLM_BASE_URL not configured',
-    //   );
-    // }
+    // Ensure default tools, groups and resources exist
+    await configSyncService.ensureDefaults();
 
     // Initialize calendar sync queues as PRODUCERS only. The calendar webhook
     // routes live here and must stay here (they are the publicly reachable
@@ -350,17 +343,20 @@ export class App {
       logger.warn('Continuing startup without Superposition client...');
     }
 
-    // Y_SWEET_SERVER_TOKEN gates /internal/ysweet/validate
-    // (the `ysweet-token` login, requireYSweetServerToken, fails closed with 401 if it's empty). A missing
-    // token here is silent at request time — every canvas connect, every 10s
+    // Y_SWEET_SERVICE_PUBLIC_KEYS gates /internal/ysweet/validate
+    // (the `ysweet-token` login, requireYSweetServerToken, fails closed with 401 without one). A missing
+    // value here is silent at request time — every canvas connect, every 10s
     // revalidation poll just 401s — so surface
     // it loudly at boot instead. Warn, don't crash: an empty value is expected in
     // local dev where nothing calls these routes.
-    if (!config.ysweet.serverToken) {
+    if (!config.ysweet.servicePublicKeys) {
       logger.warn(
-        'Y_SWEET_SERVER_TOKEN is not set.' +
+        'Y_SWEET_SERVICE_PUBLIC_KEYS is not set. ' +
           'if y-sweet auth validation is enabled in this environment, canvas collaboration will be down.'
       );
+    }
+    if (!config.ysweet.backendPrivateKey) {
+      logger.warn('Y_SWEET_BACKEND_PRIVATE_KEY is not set. Canvases will not open: the backend cannot call y-sweet.');
     }
 
     if (config.enableExternalSourceRegistration) {

@@ -4,7 +4,7 @@
  */
 
 import crypto from 'crypto';
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { ChannelType, DeskType, isDeskChannelType } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
@@ -35,9 +35,9 @@ import { deskCallSettingsService } from '@/services/telephony/deskCallSettingsSe
  */
 export async function resolveChannelMailbox(
   channelId: string,
-): Promise<{ source: ExternalSource; targetChannelId?: string; dlEmail?: string } | null> {
+): Promise<{ source: DbExternalSource; targetChannelId?: string; dlEmail?: string } | null> {
   const repo = new ExternalSourceRepository();
-  let mailbox: ExternalSource | null = await repo.findChannelSource(channelId, {
+  let mailbox: DbExternalSource | null = await repo.findChannelSource(channelId, {
     sourceTypes: [...MAILBOX_SOURCE_TYPES],
   });
   let targetChannelId: string | undefined;
@@ -393,7 +393,7 @@ export const refetchChannelSources = controller(api.externalSourceSync.refetch, 
       // Target resolution: either the explicitly requested source, or the
       // mailbox (with DL fallback) plus every active app binding on the desk.
       interface FetchTarget {
-        source: ExternalSource;
+        source: DbExternalSource;
         installedAppId: string | null;
         jobData: {
           targetChannelId?: string;

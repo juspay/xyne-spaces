@@ -140,6 +140,19 @@ const AttachedContextItemSchema = z.object({
 // Attached context schema
 const AttachedContextSchema = z.array(AttachedContextItemSchema).optional();
 
+/** Base64url length of the largest sealed task accepted (256 KB). */
+const MAX_SEALED_TASK_LENGTH = 256 * 1024;
+
+/**
+ * The typed text sealed in the browser for Claw's data plane: the key it was sealed to, the
+ * browser's one-time public key and the box, each base64url text. Never opened here.
+ */
+const SealedTaskSchema = z.strictObject({
+  keyId: z.string().min(1),
+  epk: z.string().min(1),
+  sealed: z.string().min(1).max(MAX_SEALED_TASK_LENGTH),
+});
+
 // Request validation schema
 const XyneAIRequestSchemaV2 = z.object({
   query: z.string().min(1, 'Query cannot be empty'),
@@ -249,7 +262,23 @@ const XyneAIRequestSchemaV2 = z.object({
    *  clients. */
   modelProvider: z.enum(['litellm', 'spaces', 'local-harness']).optional(),
   agentSlug: z.string().optional().default(DEFAULT_CLAW_AGENT_SLUG),
+  // A turn whose typed text is sealed for Claw's data plane: relayed to claw-auth as sent.
+  sealedTask: SealedTaskSchema.optional(),
+  // The sealed text's command (`/design`), relayed beside the box.
+  command: z.string().max(64).optional(),
 });
+
+/** A sealed turn: the box stands in for `query`, which only the cmd+K answer agent still sends. */
+const XyneAISealedRequestSchemaV2 = XyneAIRequestSchemaV2.extend({
+  query: z.string().optional(),
+});
+
+/** The request's schema: `query` is required unless the turn carries a sealed task. */
+function askAiRequestSchema(body: unknown) {
+  const sealed =
+    typeof body === 'object' && body !== null && (body as { sealedTask?: unknown }).sealedTask !== undefined;
+  return sealed ? XyneAISealedRequestSchemaV2 : XyneAIRequestSchemaV2;
+}
 
 // Feedback request validation schema
 // claw-auth checks the limits again; these stop an oversized body at the edge.
@@ -319,7 +348,7 @@ export class XyneAIControllerV2 {
    * Main query endpoint - proxies to xyne-claw via clawAgentService.
    */
   query = controller(api.xyneAi.query, async (input) => {
-    const parseResult = XyneAIRequestSchemaV2.safeParse(input.body);
+    const parseResult = askAiRequestSchema(input.body).safeParse(input.body);
     if (!parseResult.success) {
       throw new ContractError(400, {
         error: 'Invalid input',
@@ -386,6 +415,8 @@ export class XyneAIControllerV2 {
       modelProvider,
       agentSlug,
       tab,
+      sealedTask,
+      command,
     } = parseResult.data;
 
     // Use snake_case as fallback for camelCase (Web Worker sends snake_case)
@@ -461,7 +492,7 @@ export class XyneAIControllerV2 {
 
     // The client's cookie, transit key and device signature (which approves the run on the
     // data plane) are forwarded to claw-auth with the run.
-    const clientHeaders = { cookie: input.headers.cookie, ...browserRunHeaders(input.headers) };
+    const clientHeaders = { cookie: input.headers.cookie, 'x-workspace-id': input.headers['x-workspace-id'], ...browserRunHeaders(input.headers) };
 
     return stream(async (res) => {
       try {
@@ -594,7 +625,7 @@ export class XyneAIControllerV2 {
 
         try {
           const cmdkAnswerContext =
-            agentSlug === CMDK_ANSWER_AGENT_SLUG && reqUser?.workspaceId
+            agentSlug === CMDK_ANSWER_AGENT_SLUG && reqUser?.workspaceId && query
               ? await buildCmdkAnswerContext(query, tab ?? 'all', {
                   userId,
                   workspaceId: reqUser.workspaceId,
@@ -610,7 +641,8 @@ export class XyneAIControllerV2 {
             spacesWorkspaceId: reqUser?.workspaceId,
             userName: user?.name || 'Unknown',
             userEmail: user?.email || '',
-            query,
+            // A sealed turn's text goes only as its box; cmd+K's plain query is for the search above.
+            ...(sealedTask ? { sealedTask, ...(command && { command }) } : { query }),
             agentSlug,
             provider,
             // Build the pin here rather than forwarding a caller-supplied
@@ -923,7 +955,7 @@ export class XyneAIControllerV2 {
       }
 
       return await approveClawAction(
-        { headers: input.headers, userId },
+        { headers: input.headers, userId, workspaceId: input.user!.workspaceId },
         {
           sessionId,
           actionId,
@@ -958,9 +990,9 @@ export class XyneAIControllerV2 {
       throw new ContractError(401, { success: false, error: 'Authentication required' });
     }
 
-    // allAgents=1: every agent's chats in pages of 50 (agentSlug filters, q
-    // searches titles, cursor continues). Without it: one agent's whole list
-    // (ask-ai by default) — the shape older dashboard builds ask for.
+    // allAgents=1: every agent's chats in pages of 50 (agentSlug filters, cursor
+    // continues). Without it: one agent's whole list (ask-ai by default) — the
+    // shape older dashboard builds ask for. Titles are sealed: the browser searches them.
     const query = input.query as Record<string, unknown>;
     const param = (name: string): string | undefined =>
       typeof query[name] === 'string' && query[name] ? (query[name] as string) : undefined;
@@ -972,7 +1004,6 @@ export class XyneAIControllerV2 {
         allAgents
           ? {
               agentSlug: param('agentSlug'),
-              q: param('q'),
               limit: param('limit'),
               cursor: param('cursor'),
               // `none` lists unfiled chats; any other value is a project id.
@@ -1227,7 +1258,7 @@ export class XyneAIControllerV2 {
     }
     const agentSlug = (input.query.agentSlug as string) || 'ask-ai';
     const scope = input.query.scope;
-    const clientHeaders = { cookie: input.headers.cookie };
+    const clientHeaders = { cookie: input.headers.cookie, 'x-workspace-id': input.headers['x-workspace-id'] };
 
     return stream(async (res) => {
       res.setHeader('Content-Type', 'text/event-stream');
@@ -1671,8 +1702,7 @@ export class XyneAIControllerV2 {
     try {
       return await listClawAgentModels(
         { headers: input.headers, userId },
-        input.params.slug,
-        input.user?.workspaceId
+        input.params.slug
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal server error';

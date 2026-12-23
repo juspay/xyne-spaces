@@ -1,6 +1,7 @@
 /**
  * A mention the data plane refused for want of the sender's approval (start-run
- * RUN_APPROVAL_REQUIRED): no passkey yet, or this browser not approved. Kept here under a
+ * RUN_APPROVAL_REQUIRED): no passkey yet, this browser not approved, or the approval ran out while the
+ * message waited in the queue. Kept here under a
  * single-use token, which the agent's reply names in its `clawApproval` metadata. The sender's
  * dashboard registers or approves their passkey from that reply, signs a run for the same
  * conversation and sends the token back (routes/approval-retry.ts); the run starts then, as
@@ -16,11 +17,14 @@ import { redisService } from "../redis.js";
 import type { RetryRedispatch } from "../queue/provider-retry-worker.js";
 import type { SessionContext } from "./session-context.js";
 
+/** start-run's error when the data plane refused the run for want of the user's approval. */
+export const RUN_APPROVAL_REQUIRED = "approval-required";
+
 const PREFIX = "approval-retry:";
 /** Long enough to set up a passkey later in the day; the signature itself is made at the click. */
 const TTL_SECONDS = 24 * 60 * 60;
 
-export type ApprovalRetry = Omit<RetryRedispatch, "runApproval">;
+export type ApprovalRetry = Omit<RetryRedispatch, "runApproval" | "spacesAgent">;
 
 /**
  * The agent's reply to a mention the data plane refused for want of the sender's approval.
@@ -56,15 +60,15 @@ async function put(token: string, kept: Kept): Promise<void> {
 }
 
 /**
- * The run kept under `token`, once, for `userId` (its sender) only. Another user's call leaves it
- * in place for the sender.
+ * The run kept under `token`, once, for its sender only (`senderIds`: all of the caller's ids).
+ * Another user's call leaves it in place for the sender.
  */
-export async function takeApprovalRetry(token: string, userId: string): Promise<Kept | undefined> {
+export async function takeApprovalRetry(token: string, senderIds: readonly string[]): Promise<Kept | undefined> {
   const conn = redisService.getConnection();
   const raw = await conn.get(`${PREFIX}${token}`);
   if (!raw) return undefined;
   const kept = JSON.parse(raw) as Kept;
-  if (kept.retry.userId !== userId) return undefined;
+  if (!senderIds.includes(kept.retry.userId)) return undefined;
   // Single use: only the call that deletes it starts the run.
   return (await conn.del(`${PREFIX}${token}`)) === 1 ? kept : undefined;
 }

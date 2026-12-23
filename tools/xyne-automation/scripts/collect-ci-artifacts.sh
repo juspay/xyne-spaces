@@ -39,7 +39,6 @@ SERVICES=(
   backend
   dashboard
   xyne-automation
-  transcription-agent
 )
 
 echo "=== Collecting container logs into $OUTPUT_DIR ==="

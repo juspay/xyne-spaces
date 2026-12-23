@@ -1,6 +1,6 @@
 import { detectStall, firstTokenLimitMs } from "./stall-check.js";
 import { hasMarker } from "./markers.js";
-import { checkReplyFormatAnywhere, extractToolCall, learnRefFacts, matchCounts, REPLY_STEP_HEADER, requireRun, sealToolResults, toolResultAsReturned } from "./data-plane.js";
+import { checkReplyFormatAnywhere, extractToolCall, learnRefFacts, matchCounts, REPLY_STEP_HEADER, putTexts, requireRun, sealToolResults, takeToolCard } from "./data-plane.js";
 import {
   createAgentSession,
   AuthStorage,
@@ -27,16 +27,15 @@ import { isFencedSession } from "./run-ownership.js";
 import { compactionExtension, fitTask, setCompactionSubmitTool } from "./compaction-extension.js";
 import { takeCitations, takeDebug } from "./citations.js";
 import { applyAutoCitations } from "./auto-citations.js";
-import { extractSessionClfTokens, replyFormatNudge, type ResultSectionLimits, getSandboxSession } from "xyne-claw-shared";
+import { extractSessionClfTokens, replyFormatNudge, type ResultSectionLimits } from "xyne-claw-shared";
 import type {
   ClawAttachmentPayload,
-  ClawSandboxPreviewPayload,
   ClawStreamMeta,
   Todo,
   UiWidget,
 } from "xyne-claw-shared";
 import { getModels, getProviders } from "@earendil-works/pi-ai";
-import { AGENT, LITELLM, PATHS, SANDBOX_PREVIEW } from "./config.js";
+import { AGENT, LITELLM, PATHS } from "./config.js";
 import {
   hasSession,
   ensureSessionDir,
@@ -93,10 +92,10 @@ import { withUsageScope } from "./llm-usage.js";
 import { LlmTurnRecorder, type LlmCallStat } from "./llm-turn-stats.js";
 import { installFastMode, isAdaptiveThinkingClaudeModel } from "./model-speed.js";
 import { installToolBudget } from "./tool-budget.js";
-import { installAwakeningInbox } from "./awakening-inbox.js";
 import { TurnParts, type TurnPart } from "./turn-parts.js";
 import type { FastToolRuntimeController } from "./tool-catalog.js";
 import { clawAuthHeaders } from "./run-credentials.js";
+import { callbackFetch } from "./safe-fetch.js";
 
 const log = createLogger("agent");
 
@@ -136,6 +135,8 @@ export interface ToolInvocation {
    *  actual Vespa query spaces emitted. Persists alongside args/result so
    *  turn debugging can see the YQL without re-running the search. */
   debug?: import("./citations.js").HeldDebug;
+  /** What claw-auth's stats and artifact rows read in place of the sealed result. */
+  facts?: import("xyne-claw-shared").ToolFacts;
   /** Background (run_in_background) subagent lifecycle. `background` marks a
    *  wrapper invocation whose subagent runs DETACHED; `backgroundState` tracks
    *  running → completed/error independently of `status` (the spawning tool call
@@ -1068,7 +1069,6 @@ const PROGRESS_KEEPALIVE_MS = Number(process.env["PROGRESS_KEEPALIVE_MS"] ?? 60_
 export interface ProgressEmitter {
   invocation(sessionId: string, invocation: unknown): void;
   attachment(sessionId: string, attachment: ClawAttachmentPayload | import("xyne-claw-shared").SealedJson): void;
-  sandboxPreview(sessionId: string, payload: ClawSandboxPreviewPayload, meta?: ClawStreamMeta): void;
   /** @deprecated Kept for rolling compatibility; new producers use uiWidget. */
   plan(sessionId: string, todos: Todo[]): void;
   /** A create/merge pull-request tool completed — carries the canonical PR fact
@@ -1350,7 +1350,7 @@ function maybeEmitPrCard(progressUrl: ProgressDest, sessionId: string, invocatio
       `[pr-card] emitting kind:pr → ${progressUrl} sessionId=${sessionId} ` +
         `provider=${provider} status=${status} number=${number ?? "?"} repo=${repo ?? "?"} url=${url ?? "?"}`,
     );
-    void fetch(progressUrl, {
+    void callbackFetch(progressUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -1388,7 +1388,7 @@ export function pushInvocation(progressUrl: ProgressDest, sessionId: string, inv
   // Capture identifying fields up-front so the failure log below can name
   // which tool's push dropped, not just "something".
   const inv = invocation as { toolCallId?: string; toolName?: string };
-  fetch(progressUrl, {
+  callbackFetch(progressUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -1419,7 +1419,7 @@ export function endedInToolCalls(stopReason: string | undefined): boolean {
 
 export function pushInterimMessage(progressUrl: ProgressDest, sessionId: string, text: string): void {
   if (!progressUrl || typeof progressUrl !== "string") return;
-  fetch(progressUrl, {
+  callbackFetch(progressUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -1447,7 +1447,7 @@ export function pushAttachment(
     }
     return;
   }
-  fetch(progressUrl, {
+  callbackFetch(progressUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -1457,43 +1457,6 @@ export function pushAttachment(
     signal: AbortSignal.timeout(15_000),
   }).catch((err) => {
     log.warn(`[agent] Attachment push failed: ${err instanceof Error ? err.message : String(err)}`);
-  });
-}
-
-// One-shot announce of the noVNC preview URL the first time a sandbox session
-// is acquired in this run. claw-auth posts it as a clickable link into the
-// originating Spaces channel so the user can watch chromium-B live.
-export function pushSandboxPreview(
-  progressUrl: ProgressDest,
-  sessionId: string,
-  payload: { sandboxId: string; sandboxPreviewUrl: string; sandboxCodePreviewUrl: string; sandboxTermUrl?: string },
-  progressMeta?: { conversationId?: string | null; agentSlug?: string | null },
-): void {
-  if (!progressUrl) return;
-  if (isEmitter(progressUrl)) {
-    const meta: ClawStreamMeta = {};
-    if (progressMeta?.conversationId !== undefined) meta.conversationId = progressMeta.conversationId;
-    if (progressMeta?.agentSlug !== undefined) meta.agentSlug = progressMeta.agentSlug;
-    try { progressUrl.sandboxPreview(sessionId, { ...payload, ...meta }, meta); } catch (err) {
-      log.warn(`[agent] Sandbox preview emit failed: ${err instanceof Error ? err.message : String(err)}`);
-    }
-    return;
-  }
-  fetch(progressUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...clawAuthHeaders("POST", progressUrl),
-    },
-    body: JSON.stringify({
-      sessionId,
-      ...payload,
-      ...(progressMeta?.conversationId ? { conversationId: progressMeta.conversationId } : {}),
-      ...(progressMeta?.agentSlug ? { agentSlug: progressMeta.agentSlug } : {}),
-    }),
-    signal: AbortSignal.timeout(5_000),
-  }).catch((err) => {
-    log.warn(`[agent] Sandbox preview push failed: ${err instanceof Error ? err.message : String(err)}`);
   });
 }
 
@@ -1509,7 +1472,7 @@ export function pushDebugProgress(
     }
     return;
   }
-  fetch(progressUrl, {
+  callbackFetch(progressUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -1561,7 +1524,7 @@ function createProgressReporter(
       return;
     }
     log.info(`[agent] Progress send: "${toolLabel}" → ${dest}`);
-    fetch(dest, {
+    callbackFetch(dest, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -1814,14 +1777,6 @@ export interface RunTaskOptions {
     isRequested: () => boolean;
     registerSummaryRequest: (requestSummary: () => Promise<boolean>) => void;
   } | undefined;
-  /** Awakened run (heartbeat / reflex). Presence enables live event injection
-   *  and tells the run it was not triggered by a human. */
-  awakening?: {
-    kind: string;
-    writePolicy: string;
-    shadow: boolean;
-    injectEnabled?: boolean;
-  } | undefined;
 }
 
 const FAST_MODE_ACTIVE_TOOLS_CUSTOM_TYPE = "xyne.fastMode.activeToolSet";
@@ -1943,7 +1898,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     resumedFromHandoff,
     handoff,
     gracefulInterrupt,
-    awakening,
   } = opts;
   let lastHandoffTurn = 0;
   const recordHandoffBoundary = (turn: number): void => {
@@ -2374,13 +2328,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     sessionId: sessionId ?? conversationId ?? "unknown",
   });
 
-  // Awakened runs pull new events in at turn boundaries so the agent can adapt
-  // mid-task. Installed after the tool budget so both hooks chain (each wraps
-  // the previous beforeToolCall rather than replacing it).
-  if (awakening?.injectEnabled && sessionId) {
-    installAwakeningInbox(session.agent, { sessionId });
-  }
-
   // verifyResponses: wire the submit-response tool's evidence accessor to the
   // live transcript. Set BEFORE any prompt so the tool — which verifies inside
   // its execute, mid-loop — sees the tool results gathered so far. Lazy: reads
@@ -2408,7 +2355,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   setCompactionSubmitTool(
     structuredOutputRef ? "submit-result" : verifyResponsesRef ? "submit-response" : requiredTool?.name,
   );
-  let sandboxPreviewEmitted = false;
   const toolInvocations: ToolInvocation[] = [];
   const tokenUsage: TokenUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   let streamedText = "";
@@ -2965,9 +2911,10 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       // their children (pushed with parentToolCallId) nest under a single
       // collapsible parent row instead of appearing flat at the top level
       // while the parent is still in flight.
+      // No args on the placeholder: the stored card's args are the sealed ones at the end (G4).
       const pendingInvocation: ToolInvocation = {
         toolName: event.toolName,
-        args: event.args,
+        args: {},
         result: "",
         isError: false,
         startedAt: new Date().toISOString(),
@@ -3012,10 +2959,14 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
         // already bounded by the in-execute spill (32KB bulk / 128KB retrieval),
         // and MAX_TOOL_INVOCATIONS in agentRunRepository bounds the row count, so
         // the full invocation set is persisted verbatim.
-        // The card shows the result as the tool returned it; the history has its markers.
-        const fullResult = coerceResult(toolResultAsReturned(event.toolCallId, event.result));
-        const citations = takeCitations(event.toolCallId);
-        const debug = takeDebug(event.toolCallId);
+        // The card is the sealed copy sealToolResults made at the tool's end: markers, sealed
+        // citations and debug, and facts. A tool it didn't wrap leaves only the history copy.
+        const card = takeToolCard(event.toolCallId);
+        const fullResult = coerceResult(card?.result ?? event.result);
+        takeCitations(event.toolCallId);
+        takeDebug(event.toolCallId);
+        const citations = card?.citations;
+        const debug = card?.debug;
         // A subagent spawned with run_in_background returned its "started" ack
         // synchronously; mark the wrapper row so the UI shows a non-blocking chip
         // (running) instead of a finished tool. The drain loop below flips
@@ -3023,7 +2974,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
         const bgTask = backgroundRegistry?.get(event.toolCallId);
         const inv: ToolInvocation = {
           toolName: event.toolName,
-          args: started.args,
+          args: card?.args ?? {},
           result: fullResult,
           isError: event.isError,
           startedAt: new Date(started.startedAt).toISOString(),
@@ -3033,6 +2984,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
           ...subagentMark(event.toolName),
           ...(citations ? { citations } : {}),
           ...(debug ? { debug } : {}),
+          ...(card ? { facts: card.facts } : {}),
           ...(bgTask ? { background: true, backgroundState: "running" as const, backgroundTaskId: bgTask.taskId } : {}),
         };
         toolInvocations.push(inv);
@@ -3056,35 +3008,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
           ...((event as { parentToolCallId?: string }).parentToolCallId ? { parentToolCallId: (event as { parentToolCallId?: string }).parentToolCallId } : {}),
         });
         queueDebugPartialFlush();
-
-        // First time a sandbox-* tool succeeds, the kata session is live.
-        // Emit the noVNC preview URL once so claw-auth can drop a clickable
-        // "Open sandbox" link into the channel.
-        if (!sandboxPreviewEmitted && !event.isError && /sandbox/i.test(event.toolName) && SANDBOX_PREVIEW.baseUrl) {
-          // routes/run.ts passes the caller-scoped sandbox store key as the
-          // `conversationId` argument, so for our hook here `conversationId` IS
-          // the sandbox storeKey. Falling back to the run's
-          // sessionId (a UUID per-run) would never match anything in
-          // SESSION_STORE — that was the bug that left the preview URL
-          // unposted in prod sessions where the agent reused a kata session
-          // from a prior run.
-          const storeKey = conversationId ?? sessionId ?? "unknown";
-          const sbx = getSandboxSession(storeKey);
-          if (sbx?.id) {
-            const previewBase = SANDBOX_PREVIEW.baseUrl.replace(/\/+$/, "");
-            const sandboxPreviewUrl = `${previewBase}/claw-preview/${sbx.id}/`;
-            const sandboxCodePreviewUrl = `${previewBase}/claw-code/${sbx.id}`;
-            const sandboxTermUrl = `${previewBase}/claw-term/${sbx.id}/`;
-            sandboxPreviewEmitted = true;
-            log.info(`[agent] Sandbox preview ready: ${sandboxPreviewUrl} | code: ${sandboxCodePreviewUrl} | term: ${sandboxTermUrl} (storeKey=${storeKey})`);
-            // pushSandboxPreview goes to /webhook/progress which is keyed by
-            // the run sessionId (the UUID), NOT the storeKey — claw-auth
-            // looks the run session up. Use sessionId here.
-            pushSandboxPreview(progressUrl, sessionId ?? conversationId ?? "unknown", { sandboxId: sbx.id, sandboxPreviewUrl, sandboxCodePreviewUrl, sandboxTermUrl }, progressMeta);
-          } else {
-            log.info(`[agent] Sandbox preview skipped: no SESSION_STORE entry for storeKey=${storeKey} (tool=${event.toolName})`);
-          }
-        }
       }
       inflightCalls.delete(event.toolCallId);
       if (inflightCalls.size === 0) {
@@ -3623,9 +3546,11 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
           : "(timed out — this background task did not finish in time)";
         const durationMs = Date.now() - t.startedAt;
         const existing = toolInvocations.find((i) => i.toolCallId === t.taskId);
+        // The stored row holds markers only (G4): the question and the result are sealed.
+        const [question, sealedText] = await putTexts(requireRun(), [t.question || " ", text || " "]);
         const inv: ToolInvocation = existing ?? {
           toolName: t.name,
-          args: { question: t.question },
+          args: { question: question!.marker },
           result: "",
           isError: false,
           startedAt: new Date(t.startedAt).toISOString(),
@@ -3634,7 +3559,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
           toolCallId: t.taskId,
           subagentName: t.name,
         };
-        inv.result = text;
+        inv.result = sealedText!.marker;
         inv.durationMs = durationMs;
         inv.isError = t.status === "error";
         inv.background = true;

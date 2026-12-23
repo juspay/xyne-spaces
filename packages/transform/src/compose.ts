@@ -5,7 +5,8 @@
  * unreadable fields as plain strings and must be pure: same inputs, same output.
  */
 import { buildTelephonyCallBody, deskEmailTagContext, replyQuoteHtml, stripReplyPrefix, telephonyCallSummary } from './utils/deskEmail.js';
-import { addReplyToData, buildInitialMessageMd, parseInitialMessageMd, parseRepliesMd, serializeParentMessageMd, serializeRepliesMd, serializeTicketMd, type ConversationAnchorType, type TicketCardSummary } from './utils/activityMetadataParser.js';
+import { addReplyToData, buildInitialMessageMd, parseInitialMessageMd, parseRepliesMd, serializeParentMessageMd, serializeRepliesMd, serializeSubTicketsMd, serializeTicketMd, type ConversationAnchorType, type TicketCardSummary } from './utils/activityMetadataParser.js';
+import { gmailMessageText, parseGmailMessage } from './utils/gmailMessage.js';
 import { renderCallInvitationHtml } from './utils/callInvitation.js';
 import { buildForwardedMessageContent, createForwardedMessageXml, parseForwardedMessageXml } from './utils/forwardedMessage.js';
 import { parseLinkPreviewMd, serializeLinkPreviewMd, serializeMessagePreviewMd, type MessagePreviewData } from './utils/linkPreviewParser.js';
@@ -24,7 +25,7 @@ import { outermostJsonObject } from './extract.js';
 import { buildMailMime, bytesToBase64, textToBase64, toBase64Url } from './utils/mailMime.js';
 import { UNKNOWN_GROUP_MARKER, replaceUnknownGroupMentions } from './utils/unknownGroupMentions.js';
 import { buildCallSummary } from './utils/callSummary.js';
-import { blocksToMarkdown, docOf, getServerEditor, rebuildDocDiff, replaceBodyDiff, YSWEET_XML_FRAGMENT } from './utils/canvas.js';
+import { blocksToMarkdown, docOf, getServerEditor, rebuildDocDiff, replaceBodyDiff, restoreCustomBlocks, withServerEditor, YSWEET_XML_FRAGMENT } from './utils/canvas.js';
 import { canonicalBlocks } from './utils/canonicalBlocks.js';
 import { extractLinksFromContent } from './indexing/messageLinks.js';
 import { extractPlainTextFromHtml, messagePlainText } from './indexing/messageText.js';
@@ -64,6 +65,13 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
   }),
   canvasSealedMarkdown: async ({ markdown, blocks, doc }) =>
     JSON.stringify({ update: bytesToBase64(replaceBodyDiff(stateOf(doc), blocks ?? (await parseMarkdown(markdown)))) }),
+  canvasMarkdownEdit: async ({ markdown, doc }) => {
+    const state = stateOf(doc);
+    const parsed = await withServerEditor(editor => editor.tryParseMarkdownToBlocks(markdown));
+    const blocks = restoreCustomBlocks(parsed as never, blocksOf(state) as never);
+    if (blocks.length === 0 && markdown.trim()) throw new Error('canvasMarkdownEdit: the markdown has no blocks');
+    return JSON.stringify({ ...(await withMarkdown(blocks)), update: bytesToBase64(replaceBodyDiff(state, blocks)) });
+  },
   canvasPlainYsweetDoc: async ({ doc, blocks }) => {
     const state = stateOf(doc);
     return JSON.stringify({ ...(await withMarkdown(blocks ?? blocksOf(state))), update: bytesToBase64(rebuildDocDiff(state, blocks)) });
@@ -162,6 +170,22 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     if (md === null) throw new Error('ticketMd: no ticket id');
     return md;
   },
+  subTicketsMd: ({ total, items }) => {
+    const md = serializeSubTicketsMd(total, items as unknown as TicketCardSummary[]);
+    if (md === null) throw new Error('subTicketsMd: no sub-tickets');
+    return md;
+  },
+  gmailMessageText: ({ message, part, index }) => gmailMessageText(parseGmailMessage(message as unknown as string), part, index),
+  jsonMerge: ({ json, patch }) => {
+    let base: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = json === null ? null : JSON.parse(json as unknown as string);
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) base = parsed as Record<string, unknown>;
+    } catch {
+      // not JSON: counts as {}
+    }
+    return JSON.stringify({ ...base, ...patch });
+  },
   jsonText: ({ json, key }) => {
     const texts = JSON.parse(json) as Record<string, unknown>;
     const text = Object.hasOwn(texts, key) ? texts[key] : undefined;
@@ -193,7 +217,15 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
       ...preview,
       content: inputs.contentMaxLength ? content.slice(0, inputs.contentMaxLength) : content,
       ...(preview.attachments ? { attachments: preview.attachments.map((a, i) => ({ ...a, originalFilename: names[i] ?? '' })) } : {}),
-      ...(preview.ticket ? { ticket: { ...preview.ticket, description: (inputs.ticketDescription as unknown as string | null) ?? '' } } : {}),
+      ...(preview.ticket
+        ? {
+            ticket: {
+              ...preview.ticket,
+              title: (inputs.ticketTitle as unknown as string | null) ?? '',
+              description: (inputs.ticketDescription as unknown as string | null) ?? '',
+            },
+          }
+        : {}),
       ...(nested ? { nestedLinkPreview: nested as unknown as Record<string, unknown> } : {}),
     });
     if (md === null) throw new Error('messagePreviewMd: no messageId or url');

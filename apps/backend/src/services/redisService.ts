@@ -78,8 +78,6 @@ export interface SdlcResourceChangedEvent {
   kind: string;
 }
 
-export type AgentDispatchRole = 'transcription' | 'voice-agent';
-
 class RedisService {
   private redis: Redis | null = null;
   private publisher: Redis | null = null;
@@ -252,31 +250,6 @@ class RedisService {
     return await this.redis.get(platformKey);
   }
 
-  // Workspace context cache for notification producer (user:wsctx:{userId}).
-  // workspaceId and orgMemberId are immutable per User row; workspaceName is
-  async getWorkspaceContext(userId: string): Promise<{
-    workspaceId: string;
-    workspaceName: string;
-    orgMemberId: string;
-  } | null> {
-    if (!this.redis) throw new Error('Redis not initialized');
-    const raw = await this.redis.get(`user:wsctx:${userId}`);
-    if (!raw) return null;
-    try {
-      return JSON.parse(raw);
-    } catch {
-      return null;
-    }
-  }
-
-  async setWorkspaceContext(
-    userId: string,
-    ctx: { workspaceId: string; workspaceName: string; orgMemberId: string }
-  ): Promise<void> {
-    if (!this.redis) throw new Error('Redis not initialized');
-    await this.redis.set(`user:wsctx:${userId}`, JSON.stringify(ctx), 'EX', 3600);
-  }
-
   // 24h so the post-call webhook still finds it after long calls.
   async setCallTicketLink(connectionId: string, callId: string, ticketId: string): Promise<void> {
     if (!this.redis) throw new Error('Redis not initialized');
@@ -294,20 +267,10 @@ class RedisService {
     return this.redis.get(`ozonetel:call-ticket:${workspaceId}:${callId}`);
   }
 
-  /**
-   * Every agent dispatch the backend creates, so /session only answers for real ones. `role` is
-   * whose key a service-issued call key is encrypted to: the transcription agent's, or the voice
-   * agent's (Xyne Colleague). Written before the dispatch itself, so it is never read without it.
-   */
-  async recordAgentDispatch(dispatchId: string, roomName: string, ttlSeconds: number, role: AgentDispatchRole = 'transcription'): Promise<void> {
+  /** Every agent dispatch the backend creates, so /session only answers for real ones. */
+  async recordAgentDispatch(dispatchId: string, roomName: string, ttlSeconds: number): Promise<void> {
     if (!this.redis) throw new Error('Redis not initialized');
-    if (role !== 'transcription') await this.redis.set(`agent-dispatch-role:${dispatchId}`, role, 'EX', ttlSeconds);
     await this.redis.set(`agent-dispatch:${dispatchId}`, roomName, 'EX', ttlSeconds);
-  }
-
-  async agentDispatchRole(dispatchId: string): Promise<AgentDispatchRole> {
-    if (!this.redis) throw new Error('Redis not initialized');
-    return (await this.redis.get(`agent-dispatch-role:${dispatchId}`)) === 'voice-agent' ? 'voice-agent' : 'transcription';
   }
 
   /**
@@ -634,6 +597,31 @@ class RedisService {
   private readonly LABEL_UNREAD_COUNTS_CHANNEL = 'global:label-unread-counts';
 
   private readonly SDLC_RESOURCE_CHANGED_CHANNEL = 'global:sdlc-resource-changed';
+
+  private readonly USER_DISCONNECT_CHANNEL = 'global:user-disconnect';
+
+  /**
+   * Ask every pod to close the sockets of users who were deactivated or removed. Socket rooms are
+   * per pod (no shared adapter), so each pod hears this and disconnects its own sockets; the
+   * reconnect then fails the handshake's leftAt/status check.
+   */
+  async broadcastUserDisconnect(userIds: string[]): Promise<void> {
+    if (!this.publisher) throw new Error('Redis publisher not initialized');
+    if (userIds.length === 0) return;
+    await this.publisher.publish(this.USER_DISCONNECT_CHANNEL, JSON.stringify({ userIds }));
+  }
+
+  async subscribeToUserDisconnect(callback: (event: { userIds: string[] }) => void): Promise<void> {
+    if (!this.subscriber) throw new Error('Redis subscriber not initialized');
+    const channel = this.USER_DISCONNECT_CHANNEL;
+    if (!this.subscriptionCallbacks.has(channel)) this.subscriptionCallbacks.set(channel, []);
+    this.subscriptionCallbacks.get(channel)!.push(callback);
+    this.setupGlobalMessageHandler();
+    if (!this.activeSubscriptions.has(channel)) {
+      await this.subscriber.subscribe(channel);
+      this.activeSubscriptions.add(channel);
+    }
+  }
 
   /** Room membership is per pod, like label-unread counts, so every pod hears it and emits locally. */
   async broadcastSdlcResourceChanged(event: SdlcResourceChangedEvent): Promise<void> {

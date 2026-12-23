@@ -11,6 +11,7 @@
  */
 
 import type { ToolDefinition } from "../types.js";
+import { serviceFetch } from "../../mcp/outbound.js";
 
 const AUTH_URL =
   process.env["XYNE_CLAW_AUTH_URL"] ?? "http://xyne-claw-auth.xyne-apps.svc.cluster.local:3003";
@@ -24,7 +25,6 @@ interface RunSummary {
   agentSlug: string;
   status: string;
   triggerSource: string;
-  task: string | null;
   conversationId: string | null;
   channelId: string | null;
   toolsUsed: string[];
@@ -55,7 +55,7 @@ export const getAgentRunsTool: ToolDefinition = {
   name: "Get Agent Runs",
   description:
     "List recent runs of a specific agent across all users. Use when the user asks 'how many runs did <agent> have', 'show me recent activity for <agent>', 'who used <agent> this week', or similar. " +
-    "Returns up to 200 most recent runs with sessionId, user email, user name, status (running/completed/failed/cancelled), trigger source (spaces/scheduled/chat/api), truncated task (first 240 chars), conversation + channel ID, tool count + names, token usage, latency, rating, and timestamps. " +
+    "Returns up to 200 most recent runs with sessionId, user email, user name, status (running/completed/failed/cancelled), trigger source (spaces/scheduled/chat/api), conversation + channel ID, tool count + names, token usage, latency, rating, and timestamps. " +
     "Pass the agent's slug (e.g. 'pr-rules-miner', 'credit-appraisal-agent'). Optional filters: sinceDays (1-365, default 30), limit (1-200, default 50), status (running | completed | failed | cancelled).",
   source: "custom:system",
   inputSchema: {
@@ -107,7 +107,7 @@ export const getAgentRunsTool: ToolDefinition = {
 
     let res: Response;
     try {
-      res = await fetch(url, {
+      res = await serviceFetch(AUTH_URL, url, {
         method: "GET",
         headers: context.serviceAuth("GET", url),
         signal: AbortSignal.timeout(15_000),
@@ -153,7 +153,6 @@ export const getAgentRunsTool: ToolDefinition = {
           user: r.userEmail ?? r.userName ?? r.userId,
           status: r.status,
           trigger: r.triggerSource,
-          task: r.task,
           conversation: r.conversationId,
           channel: r.channelId,
           toolCount: r.toolsUsed?.length ?? 0,

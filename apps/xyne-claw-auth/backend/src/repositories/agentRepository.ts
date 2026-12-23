@@ -1,8 +1,10 @@
+import { rawScope } from "../acl/raw-scope.js";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { randomBytes } from "node:crypto";
 import { ORG_SCOPED_SLUGS } from "../lib/org-scoped-slugs.js";
 import { createLogger } from "../logger.js";
+import { copyStoredText } from "../lib/data-plane.js";
 
 const log = createLogger("agent-repository");
 
@@ -56,9 +58,10 @@ const INCLUDE_TOOLS_SKILLS = {
  * Org scoping is applied separately by the caller — it is a different question
  * (which tenant) from this one (which agent within it).
  */
-export function agentVisibleToUser(userId: string): Prisma.AgentWhereInput {
+export function agentVisibleToUser(userIds: string | readonly string[]): Prisma.AgentWhereInput {
+  const ids = typeof userIds === "string" ? [userIds] : [...userIds];
   return {
-    OR: [{ scope: "global" }, { ownerUserId: userId }, { shares: { some: { userId } } }],
+    OR: [{ scope: "global" }, { ownerUserId: { in: ids } }, { shares: { some: { userId: { in: ids } } } }],
   };
 }
 
@@ -111,27 +114,6 @@ export const agentRepository = {
     });
   },
 
-  /**
-   * S2S fallback for callers with NO derivable org — e.g. Spaces' claw-client
-   * (automation RUN_AGENT step) fetches agent metadata via GET /agents/:slug
-   * with an S2S key but no pinned user, so no org context exists. Same
-   * single-match-or-fail rule as the legacy webhook route: serve when the slug
-   * matches EXACTLY one agent (always true until a second org reuses a slug),
-   * fail loudly on cross-org ambiguity. Never silently picks across orgs.
-   */
-  findBySlugSingleMatchWithRelations: async (slug: string) => {
-    const matches = await prisma.agent.findMany({
-      where: { slug },
-      include: { ...INCLUDE_TOOLS_SKILLS, owner: true },
-      take: 2,
-    });
-    if (matches.length === 1) return matches[0];
-    if (matches.length > 1) {
-      log.error("[agentRepository.findBySlugSingleMatchWithRelations] ambiguous slug across orgs; refusing", { slug });
-    }
-    return null;
-  },
-
   findById: (id: string) =>
     prisma.agent.findUnique({ where: { id } }),
 
@@ -155,13 +137,13 @@ export const agentRepository = {
     prisma.agent.findFirst({ where: { name: { equals: name, mode: "insensitive" }, ...(orgId ? { orgId } : {}) } }),
 
   /**
-   * Visibility rules:
-   *   - admin            → ALL agents, no filter
-   *   - authenticated    → global ∪ owned ∪ shared-with-me
+   * The org's agents, by visibility:
+   *   - admin            → every agent of the org
+   *   - authenticated    → global ∪ owned ∪ shared-with-me, for any of the person's ids
    *   - anonymous (no id) → only global
    *
-   * Admin bypass: when `isAdmin` is set, NO filter — every agent is returned.
-   * NOTE: this bypass is OPT-IN at the route layer (GET /agents only sets
+   * The org is required: a caller with no org lists nothing (the route refuses it).
+   * The admin view is OPT-IN at the route layer (GET /agents only sets
    * isAdmin=true when `?scope=all` is passed — see routes/agents.ts). The
    * default agent list (the main "My Agents" view) stays filtered to
    * global ∪ owned ∪ shared even for admins; only the admin panel's
@@ -169,19 +151,10 @@ export const agentRepository = {
    * listing — added 2026-06-06 — leaked every user's private agents into
    * admins' normal list; that is the regression this gating reverts.)
    */
-  listVisible: (opts: { userId?: string; isAdmin?: boolean; orgId?: string } = {}) => {
-    // Base visibility (scope='global' now means ORG-global once orgId is applied).
-    const base: Prisma.AgentWhereInput = opts.isAdmin
-      ? {}
-      : opts.userId
-        ? { OR: [{ scope: "global" }, { ownerUserId: opts.userId }, { shares: { some: { userId: opts.userId } } }] }
-        : { scope: "global" };
-    // Phase-2: AND the caller's org when provided. Admin-within-org (`?scope=all`
-    // + orgId) sees every agent in THAT org; a platform admin with no orgId still
-    // sees all orgs (the route decides; an admin sees only their own org).
-    const where: Prisma.AgentWhereInput = opts.orgId ? { AND: [{ orgId: opts.orgId }, base] } : base;
+  listVisible: (opts: { orgId: string; userIds?: readonly string[]; isAdmin?: boolean }) => {
+    const base: Prisma.AgentWhereInput = opts.isAdmin ? {} : agentVisibleToUser(opts.userIds ?? []);
     return prisma.agent.findMany({
-      where,
+      where: { AND: [{ orgId: opts.orgId }, base] },
       include: { ...INCLUDE_TOOLS_SKILLS, owner: true },
       orderBy: { name: "asc" as const },
     });
@@ -252,7 +225,6 @@ export const agentRepository = {
     if (!source) return null;
 
     const name = (opts.name?.trim() || `${source.name} (Copy)`).slice(0, 200);
-    const systemPrompt = source.systemPrompt;
 
     // Phase-2: the clone is a PERSONAL agent for `newOwnerId`, so it belongs to
     // the new owner's org (not necessarily the source's). Without this the clone
@@ -266,12 +238,13 @@ export const agentRepository = {
     }
     const slug = requestedSlug || await buildCloneSlug(source.slug, owner?.orgId);
 
-    return prisma.$transaction(async (tx) => {
+    const clone = await prisma.$transaction(async (tx) => {
       const clone = await tx.agent.create({
         data: {
           slug,
           name,
-          systemPrompt,
+          // The copy of the source's text at the data plane, below.
+          systemPrompt: "",
           description: source.description,
           color: source.color,
           scope: "personal",
@@ -289,26 +262,17 @@ export const agentRepository = {
         await tx.agentSkill.createMany({ data: skills.map((sk) => ({ agentId: clone.id, skillId: sk.skillId })) });
       }
 
-      // Seed prompt history so the clone's version list isn't empty and the
-      // denormalized active-pointer fields are consistent with a real row. The
-      // source's own history stays with the source — the clone's lineage starts
-      // here, and the note records where it came from.
-      const pv = await tx.agentPromptVersion.create({
-        data: {
-          agentId: clone.id,
-          version: 1,
-          systemPrompt,
-          note: `Cloned from ${source.slug}`,
-          createdByUserId: newOwnerId,
-        },
-      });
-
-      return tx.agent.update({
-        where: { id: clone.id },
-        data: { activePromptVersionId: pv.id, activePromptVersion: pv.version },
-        include: INCLUDE_TOOLS_SKILLS,
-      });
+      return clone;
     });
+    // The clone's prompt history starts at its copy (version 1); the source's stays with the source.
+    try {
+      const put = await copyStoredText("agent-prompt", { orgId: source.orgId, agentId: source.id }, { orgId: clone.orgId, agentId: clone.id }, "clone", { orgId: clone.orgId, userId: newOwnerId });
+      if (put) await agentRepository.createAndActivatePromptVersion({ agentId: clone.id, put, createdByUserId: newOwnerId });
+    } catch (err) {
+      await prisma.agent.delete({ where: { id: clone.id } }).catch(() => {});
+      throw err;
+    }
+    return prisma.agent.findUnique({ where: { id: clone.id }, include: INCLUDE_TOOLS_SKILLS });
   },
 
   update: (slug: string, orgId: string, data: Prisma.AgentUpdateInput) =>
@@ -328,50 +292,36 @@ export const agentRepository = {
     }),
 
   /**
-   * Create a new prompt version for an agent and make it active, atomically.
-   * Computes the next monotonic version number under a transaction so two
-   * concurrent edits can't collide on the (agentId, version) unique index.
-   * Also denormalizes the new prompt + active pointers back onto the agent so
-   * every runtime read path (which reads agent.systemPrompt) sees it instantly.
+   * Record the prompt version the data plane just put (its number is the plane's) and make it
+   * active: the version row holds the pinned marker, the agent the unpinned one, so every run
+   * reads the active text.
    */
   createAndActivatePromptVersion: (input: {
     agentId: string;
-    systemPrompt: string;
+    put: { version: number; marker: string; versionMarker: string };
     note?: string | null;
     createdByUserId?: string | null;
   }) =>
     prisma.$transaction(async (tx) => {
-      const latest = await tx.agentPromptVersion.findFirst({
-        where: { agentId: input.agentId },
-        orderBy: { version: "desc" },
-        select: { version: true },
-      });
-      const nextVersion = (latest?.version ?? 0) + 1;
       const created = await tx.agentPromptVersion.create({
         data: {
           agentId: input.agentId,
-          version: nextVersion,
-          systemPrompt: input.systemPrompt,
+          version: input.put.version,
+          systemPrompt: input.put.versionMarker,
           note: input.note ?? null,
           createdByUserId: input.createdByUserId ?? null,
         },
       });
       await tx.agent.update({
         where: { id: input.agentId },
-        data: {
-          systemPrompt: input.systemPrompt,
-          activePromptVersionId: created.id,
-          activePromptVersion: created.version,
-        },
+        data: { systemPrompt: input.put.marker, activePromptVersionId: created.id, activePromptVersion: created.version },
       });
       return created;
     }),
 
   /**
-   * Roll back: make an existing version active again. Copies that version's
-   * prompt into the denormalized agent.systemPrompt + repoints the active
-   * pointers. The historical row is reused as-is (no new version created), so
-   * the active pointer can move backwards — history stays append-only.
+   * Roll back: point the agent at an existing version the data plane has made active again
+   * (activateText). Only the pointers move: `systemPrompt` stays the unpinned marker.
    */
   activatePromptVersion: (agentId: string, version: number) =>
     prisma.$transaction(async (tx) => {
@@ -381,11 +331,7 @@ export const agentRepository = {
       if (!target) return null;
       await tx.agent.update({
         where: { id: agentId },
-        data: {
-          systemPrompt: target.systemPrompt,
-          activePromptVersionId: target.id,
-          activePromptVersion: target.version,
-        },
+        data: { activePromptVersionId: target.id, activePromptVersion: target.version },
       });
       return target;
     }),
@@ -512,47 +458,6 @@ export const agentRepository = {
       orderBy: { createdAt: "desc" },
     }),
 
-  /**
-   * Per-user personal agent counts for admin dashboard.
-   * Returns each user who owns at least one personal agent.
-   */
-  userPersonalAgentBreakdown: async () => {
-    const rows = await prisma.agent.findMany({
-      where: { scope: "personal", ownerUserId: { not: null } },
-      select: {
-        ownerUserId: true,
-        owner: { select: { id: true, name: true, email: true } },
-        enabled: true,
-        spacesAppId: true,
-        slug: true,
-        name: true,
-      },
-      orderBy: { createdAt: "desc" },
-    });
-    // Group by owner
-    const map = new Map<string, {
-      userId: string; userName: string | null; userEmail: string | null;
-      total: number; enabled: number; registered: number;
-      agents: { slug: string; name: string; enabled: boolean; registered: boolean }[];
-    }>();
-    for (const r of rows) {
-      if (!r.ownerUserId) continue;
-      const entry = map.get(r.ownerUserId) ?? {
-        userId: r.ownerUserId,
-        userName: r.owner?.name ?? null,
-        userEmail: r.owner?.email ?? null,
-        total: 0, enabled: 0, registered: 0,
-        agents: [],
-      };
-      entry.total++;
-      if (r.enabled) entry.enabled++;
-      if (r.spacesAppId) entry.registered++;
-      entry.agents.push({ slug: r.slug, name: r.name, enabled: r.enabled, registered: Boolean(r.spacesAppId) });
-      map.set(r.ownerUserId, entry);
-    }
-    return [...map.values()].sort((a, b) => b.total - a.total);
-  },
-
   /** Fetch personal agents owned by a set of users (for admin unified user table). */
   listPersonalAgentsByOwners: (ownerUserIds: string[]) =>
     ownerUserIds.length === 0
@@ -604,7 +509,7 @@ export const agentRepository = {
       FROM agent_skills aks
       JOIN skills s ON s.id = aks."skillId"
       JOIN agents a ON a.id = aks."agentId"
-      WHERE a.scope = 'global' AND a."orgId" = ${orgId}
+      WHERE a.scope = 'global' AND a."orgId" = ${orgId} AND ${rawScope("Agent", "a")} AND ${rawScope("Skill", "s")} AND ${rawScope("AgentSkill", "aks")}
       GROUP BY s.id, s.slug, s.name, s.source
       ORDER BY agent_count DESC, s.name ASC
     `;
@@ -633,7 +538,7 @@ export const agentRepository = {
         jsonb_array_elements_text(
           COALESCE(a.config->'tools'->'subagents', '[]'::jsonb)
         ) AS subagent_name
-      WHERE a.scope = 'global' AND a."orgId" = ${orgId}
+      WHERE a.scope = 'global' AND a."orgId" = ${orgId} AND ${rawScope("Agent", "a")}
         AND a.config->'tools'->'subagents' IS NOT NULL
         AND jsonb_array_length(a.config->'tools'->'subagents') > 0
       GROUP BY subagent_name

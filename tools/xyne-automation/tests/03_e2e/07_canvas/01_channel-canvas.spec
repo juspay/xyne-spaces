@@ -20,7 +20,7 @@
 ## Channel canvas creator has owner role
 * using browser
 * Ensuring user "user-1" is logged in
-* Creating channel canvas for user "user-1"
+* Opening baseline channel canvas
 * clicking on "[data-testid='canvas-share-button']"
 * verifying "Owner" is visible in "[data-testid='canvas-share-modal']"
 

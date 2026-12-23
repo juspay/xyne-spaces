@@ -124,19 +124,6 @@ export const agentTable = table('agents')
   })
   .primaryKey('id');
 
-export const modelTable = table('models')
-  .columns({
-    id: string(),
-    userDefinedId: string(),
-    workspaceId: string(),
-    name: string(),
-    provider: string(),
-    credentials: string(),
-    createdAt: number(),
-    updatedAt: number(),
-  })
-  .primaryKey('id');
-
 export const toolTable = table('tools')
   .columns({
     id: string(),
@@ -2395,11 +2382,6 @@ export const merchantTableRelationships = relationships(merchantTable, ({ many }
 }));
 
 export const agentTableRelationships = relationships(agentTable, ({ one, many }) => ({
-  model: one({
-    sourceField: ['modelId'],
-    destField: ['id'],
-    destSchema: modelTable,
-  }),
   workspace: one({
     sourceField: ['workspaceId'],
     destField: ['id'],
@@ -2409,19 +2391,6 @@ export const agentTableRelationships = relationships(agentTable, ({ one, many })
     sourceField: ['id'],
     destField: ['agentId'],
     destSchema: agentToolsMappingTable,
-  }),
-}));
-
-export const modelTableRelationships = relationships(modelTable, ({ one, many }) => ({
-  agents: many({
-    sourceField: ['id'],
-    destField: ['modelId'],
-    destSchema: agentTable,
-  }),
-  workspace: one({
-    sourceField: ['workspaceId'],
-    destField: ['id'],
-    destSchema: workspaceTable,
   }),
 }));
 
@@ -4436,11 +4405,6 @@ export const workspaceTableRelationships = relationships(workspaceTable, ({ one,
     destField: ['workspaceId'],
     destSchema: agentTable,
   }),
-  models: many({
-    sourceField: ['id'],
-    destField: ['workspaceId'],
-    destSchema: modelTable,
-  }),
   tools: many({
     sourceField: ['id'],
     destField: ['workspaceId'],
@@ -5099,7 +5063,6 @@ export const schema = createSchema({
   enableLegacyQueries: false,
   tables: [
     agentTable,
-    modelTable,
     toolTable,
     agentToolsMappingTable,
     ticketTable,
@@ -5242,7 +5205,6 @@ export const schema = createSchema({
   ],
   relationships: [
     agentTableRelationships,
-    modelTableRelationships,
     toolTableRelationships,
     agentToolsMappingTableRelationships,
     ticketTableRelationships,
@@ -5384,7 +5346,6 @@ export const schema = createSchema({
 export type Schema = typeof schema;
 export type ChannelSection = Row<typeof schema.tables.channel_sections>;
 export type Agent = Row<typeof schema.tables.agents>;
-export type Model = Row<typeof schema.tables.models>;
 export type Tool = Row<typeof schema.tables.tools>;
 export type AgentToolsMapping = Row<typeof schema.tables.agent_tools_mappings>;
 export type Ticket = Row<typeof schema.tables.tickets>;

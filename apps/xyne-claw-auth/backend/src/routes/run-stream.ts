@@ -5,16 +5,24 @@ import { CONFIG } from "../config.js";
 import type { FlowDefinition } from "xyne-claw-shared";
 import type { DraftAgentSpec } from "../lib/agent-card.js";
 import { draftCardForTurn } from "../lib/agent-draft-card.js";
-import { requireAuth, requireResultToken } from "../middleware/require-auth.js";
+import { requireAuth, requireResultToken, resultRun } from "../middleware/require-auth.js";
+import { bindRun, boundRun, type BoundRun } from "../lib/callback-binding.js";
 import { matchesAuthenticatedUserId, getRequesterAliases } from "../middleware/pin-user-id-param.js";
 import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
-import { requestWorkspaceHint } from "../lib/spaces-db.js";
+import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
+import { requestSpacesAccess } from "../surfaces/spaces/user-auth.js";
 import { resolveProjectInstructions } from "../lib/project-context.js";
-import { conversationAccessError } from "../lib/conversation-access.js";
-import { getRequesterId, getAgentEditAccess, isAgentAdmin } from "../middleware/agent-acl.js";
+import { guard } from "../acl/guard.js";
+import { currentPrincipal, isPerson, isPersonInOrg, isSelf, type Principal } from "../acl/principal.js";
+import * as conversation from "../acl/policies/conversation.js";
+import * as agent from "../acl/policies/agent.js";
+import * as attachment from "../acl/policies/attachment.js";
+import * as session from "../acl/policies/session.js";
+import { getAgentEditAccess, isAgentAdmin } from "../middleware/agent-acl.js";
 import { prisma } from "../db.js";
 import { chatMessageRepository, agentRunRepository, chatAttachmentRepository, userAgentConfigRepository } from "../repositories/index.js";
 import { awaitTurnHandoff, isTurnControlCommand } from "../lib/run-turn-handoff.js";
+import { textShouldBeSealed } from "../lib/turn-text.js";
 import { dispatchLocalHarnessRun, localHarnessProviderLabel, pinnedModelForProvider, resolveLocalHarnessTarget, resolveLocalHarnessTargetForProvider, resolveLocalSandbox } from "../lib/local-harness.js";
 import { isLocalHarnessProvider, IMMEDIATE_TASK_COMMAND_RE, parseLocalSandboxCommand } from "xyne-claw-shared";
 import { planServerContinuation } from "../lib/local-harness-continuation.js";
@@ -31,7 +39,7 @@ import {
   type LocalFolderContextItem,
 } from "../lib/local-folder-context.js";
 import { gcsService } from "../services/storageService.js";
-import { maybeGenerateConversationTitle } from "../services/chatTitleClient.js";
+import { maybeGenerateConversationTitle, sealedTurnNamesChat } from "../services/chatTitleClient.js";
 import { appendCitations, hydrateInvocationIcons } from "../lib/citations.js";
 import { resolveAgentProviderConfigs, agentDefaultSpeed, parseFastModeProfile } from "../lib/agent-provider-config.js";
 import { personalProviderDispatch, resolveProvidersForDispatch } from "../lib/provider-resolution.js";
@@ -45,7 +53,7 @@ import {
   isInternalFollowUpInvocation,
   parseLateFollowUpCallback,
 } from "../lib/follow-up-suggestions.js";
-import { mintChatSessionId, beginChatRun, failChatRun } from "../lib/chat-run-record.js";
+import { mintChatSessionId, beginChatRun, failChatRun, recordSealedTask } from "../lib/chat-run-record.js";
 import { recordUploadedArtifacts } from "../lib/conversation-artifact-signals.js";
 import { attachArtifactToApp, type ArtifactAppTarget } from "../lib/artifact-app-session.js";
 import { recordDeliveredArtifacts } from "../lib/delivered-artifacts.js";
@@ -67,16 +75,17 @@ import {
 import { buildCallbackBodyFromDone } from "./lib/sse-done-callback.js";
 
 import { createLogger } from "../logger.js";
-import { internalServiceHeaders } from "../lib/internal-service-auth.js";
+import { runStreamCallback, type CallbackOutcome } from "../lib/run-callbacks.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
+import { inRootContext } from "../lib/root-context.js";
 import { cancelRun, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
-import { clawUserTokenFromRequest, rememberRunClawUserToken, spacesAuthFromHeaders } from "../lib/spaces-request-auth.js";
+import { clawUserTokenFromRequest, rememberRunClawUserToken } from "../lib/spaces-request-auth.js";
+import { requestSpacesAuth } from "../lib/spaces-session.js";
 import { revealAnswerBody, revealProgressBody } from "../lib/reveal-answer.js";
 /** /webhook/progress's handling, loaded when first needed (webhook.ts is a large module). */
 const runProgress = async (body: Record<string, unknown>) => (await import("./webhook.js")).handleRunProgress(body);
-import { browserRunFromRequest, type BrowserRun } from "../lib/transit.js";
+import { browserRunFromRequest, PLAIN_TASK_REQUIRED, REFRESH_REQUIRED, sealedTaskFromBody, sealedTurnMessage, type BrowserRun } from "../lib/transit.js";
 import { transitCitationTokens } from "../lib/data-plane.js";
-import { internalFetch } from "../lib/safe-fetch.js";
 const log = createLogger("run-stream");
 const SESSION_LOCKED_MESSAGE = "Still finishing your previous answer - try again in a few seconds.";
 
@@ -107,7 +116,6 @@ interface PendingStream {
   }) => void;
   reject: (error: Error) => void;
   setClosed: () => void;
-  cookieHeader: string | undefined;
   /** Whether this subscriber may receive `debug` frames. Debug frames carry the
    *  full system prompt / instructions / tool policy (WAPT PY-JP-012), so they
    *  must only reach the agent's owner/editors or a Claw admin. Resolved once
@@ -117,6 +125,8 @@ interface PendingStream {
 }
 
 interface StreamMeta {
+  /** The run's session: its result and progress name it (requireResultToken). */
+  sessionId?: string;
   userId: string;
   agentSlug: string;
   orgId: string;
@@ -151,7 +161,7 @@ function isSessionLockedError(error: unknown): boolean {
 }
 
 function widgetErrorContent(error: unknown, fallback: string): string {
-  return isSessionLockedError(error) ? SESSION_LOCKED_MESSAGE : fallback;
+  return isSessionLockedError(error) ? SESSION_LOCKED_MESSAGE : (sealedTurnMessage(error) ?? fallback);
 }
 
 // `session_locked` is an internal HA signal (another worker owns the
@@ -221,8 +231,15 @@ type StreamBusEvent =
   | { kind: "follow_ups"; streamId: string; suggestions: string[] };
 
 let _streamSubReady = false;
+// Created in the root context (lib/root-context.ts): the connection serves every stream on the pod.
+// Its handler only writes to a stream's response and settles its promise, which resumes in the
+// stream's own request.
 function ensureStreamEventsSubscriber(): void {
   if (_streamSubReady) return;
+  inRootContext(openStreamEventsSubscriber);
+}
+
+function openStreamEventsSubscriber(): void {
   _streamSubReady = true;
   const sub = redisService.getConnection().duplicate();
   sub.subscribe(STREAM_EVENTS_CHANNEL).catch((err) => {
@@ -495,6 +512,7 @@ export async function persistRunStreamResult(args: {
           data: {
             chatMessageId: assistantMsg.id,
             uploaderUserId: args.userId,
+            orgId: args.orgId,
             storageProvider: "gcs",
             url: destPath,
             originalFilename: att.fileName,
@@ -521,16 +539,16 @@ export async function persistRunStreamResult(args: {
     }
   }
 
-  if (args.status === "completed") {
-    void maybeGenerateConversationTitle({
-      conversationId: args.conversationId,
-      agentSlug: args.agentSlug,
-      userId: args.userId,
-      orgId: args.orgId,
-      assistantReply: args.content,
-      ...(args.generateTitle !== undefined ? { generateTitle: args.generateTitle } : {}),
-    }).catch((err) => log.warn("[run-stream] chat title generation failed:", errMsg(err)));
-  }
+  void maybeGenerateConversationTitle({
+    conversationId: args.conversationId,
+    agentSlug: args.agentSlug,
+    userId: args.userId,
+    orgId: args.orgId,
+    assistantReply: args.content,
+    unfinished: args.status !== "completed",
+    ...(args.sessionId ? { sessionId: args.sessionId } : {}),
+    ...(args.generateTitle !== undefined ? { generateTitle: args.generateTitle } : {}),
+  }).catch((err) => log.warn("[run-stream] chat title generation failed:", errMsg(err)));
 
   return { messageId: assistantMsg.id, persistedAttachments };
 }
@@ -542,7 +560,26 @@ export async function persistRunStreamResult(args: {
  * Spaces backend connects via SSE, and we internally handle the webhook callbacks
  * from xyne-claw, proxying them as SSE events.
  */
-publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
+/** The body's userId is the signed-in person (one of their ids). */
+const self = (p: Principal, userId: string) => isSelf(p, userId);
+/** The agent the turn runs: the body's, else the default assistant. */
+const runAgentSlug = (req: Request): string => {
+  const slug = (req.body as Record<string, unknown> | undefined)?.["agentSlug"];
+  return typeof slug === "string" && slug ? slug : "assistant";
+};
+
+// A person's own turn only: Spaces calls with the user's delegation token (clawAgentService.ts),
+// so no service caller names a user here.
+publicRouter.post(
+  "/",
+  requireAuth,
+  guard({
+    who: ["user"],
+    body: { userId: self, conversationId: conversation.write, designArtifactAttachmentId: attachment.own },
+    required: ["userId"],
+    check: async (p, req) => !!(await agent.invoke(p, runAgentSlug(req))),
+  }),
+  async (req: Request, res: Response) => {
   const streamId = randomUUID();
   // Periodic keepalive on the frontend leg (Spaces backend ← claw-auth).
   // Started once the SSE response is open, stopped on disconnect and in the
@@ -558,8 +595,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     const {
       userName,
       userEmail,
-      task,
-      agentSlug,
+      task: plainTask,
       provider,
       /** Per-run provider/model pin from the Ask AI composer's model picker.
        *  Forwarded verbatim to the run (runFor), which validates it (unknown
@@ -609,10 +645,20 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       sandboxMode,
     } = req.body as Record<string, unknown> & { sandboxMode?: "local" | "remote" | "container" };
 
-    if (!task || typeof task !== "string") {
+    // The turn's text: `task` as typed, or `sealedTask`, the box the browser sealed it in
+    // (lib/transit.ts). A sealed turn has no text here, only its `command`, sent in the open:
+    // every read of the text below sees an empty one, and its rows get the marker before dispatch (onTaskSealed).
+    const turn = sealedTaskFromBody(req.body as Record<string, unknown>, plainTask, "task");
+    if (!turn.ok) {
+      res.status(400).json({ success: false, error: turn.error });
+      return;
+    }
+    const { sealedTask, command } = turn;
+    if (!sealedTask && (!plainTask || typeof plainTask !== "string")) {
       res.status(400).json({ success: false, error: "task is required" });
       return;
     }
+    const task = sealedTask ? "" : (plainTask as string);
 
     // Declared separately (typed `string`) so the canonicalization below can
     // reassign it: a destructured `unknown` binding would lose its narrowing.
@@ -750,59 +796,32 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       ].join("\n");
     })();
 
-    const compactRequested = parseSlashCommand(task)?.kind === "compact";
-    const effectiveTask = studioMode === "design" && !/^\/design(?:\s|$)/i.test(task.trim())
+    const compactRequested = parseSlashCommand(sealedTask ? command : task)?.kind === "compact";
+    const effectiveTask = sealedTask ? "" : studioMode === "design" && !/^\/design(?:\s|$)/i.test(task.trim())
       ? `/design ${task.trim()}`
       : applyAiScreenCommand(task).task;
+    // What a command is read from.
+    const commandText = sealedTask ? (command ?? "") : effectiveTask;
 
-    const sessionUserId = req.headers["x-user-id"];
-    // Spaces sends its workspace membership ID in the body while requireAuth
-    // resolves the verified session to Claw's canonical user ID. They are two
-    // representations of the same caller, not an attempted cross-user run.
-    if (typeof sessionUserId === "string" && sessionUserId && !matchesAuthenticatedUserId(req, userId)) {
-      res.status(403).json({ success: false, error: "Body userId does not match authenticated session" });
+    // The guard matched the body's userId to the signed-in person (any of their ids); every
+    // check and row downstream keys on their canonical id.
+    const principal = currentPrincipal();
+    if (!isPerson(principal)) {
+      res.status(403).json({ success: false, error: "Not allowed" });
       return;
     }
-    // Canonicalize once: everything downstream — ACL checks (isAgentAdmin,
-    // getAgentEditAccess), user-agent config, local-harness device lookup and
-    // session-token minting, and every persisted chat/run/attachment row —
-    // keys on Claw's canonical user id. The verified session header already
-    // carries it; an S2S caller that pinned only the raw alias is resolved
-    // through the identity ladder (fail-open to the supplied id).
-    userId = typeof sessionUserId === "string" && sessionUserId
-      ? sessionUserId
-      : await resolveCanonicalUserIdOrSelf(userId, requestWorkspaceHint(req));
+    userId = principal.userId;
 
-    const slug = typeof agentSlug === "string" && agentSlug ? agentSlug : "assistant";
+    const slug = runAgentSlug(req);
     const convId = typeof conversationId === "string" && conversationId ? conversationId : `chat-${randomUUID()}`;
-
-    // Conversation-ownership guard, BEFORE any convId-keyed side effect (message
-    // persist, branch clone). Claw sessions are shared per thread (keyed by
-    // conversationId, not userId), so a caller supplying another user's
-    // conversationId could attach to and poison their session. Skip for genuine
-    // S2S callers; new conversations (no supplied conversationId) pass.
-    // The Spaces conversation-access check matches channel_participants by the
-    // workspace-scoped Spaces id, so pass the raw `x-spaces-user-id` (set by
-    // stampVerifiedIdentity) — NOT the canonical `x-user-id`, which Spaces can't resolve.
-    const spacesRequesterId = req.headers["x-spaces-user-id"];
-    const accessCheckUserId =
-      typeof spacesRequesterId === "string" && spacesRequesterId
-        ? spacesRequesterId
-        : (typeof sessionUserId === "string" && sessionUserId ? sessionUserId : userId);
-    if (
-      typeof conversationId === "string" && conversationId &&
-      accessCheckUserId && !callerService(req)
-    ) {
-      const accessError = await conversationAccessError(accessCheckUserId, [conversationId]);
-      if (accessError) {
-        log.warn(`[run-stream] conversation access denied userId=${accessCheckUserId} conversationId=${conversationId}`);
-        res.status(403).json({ success: false, error: accessError });
-        return;
-      }
+    // A supplied id passed conversation.write in the guard; a minted one is claimed for this
+    // person before anything is written under it.
+    if (convId !== conversationId && (!isPersonInOrg(principal) || !(await conversation.claimAtCreation({ ...conversation.ownerOf(principal), id: convId, kind: "direct" })))) {
+      res.status(404).json({ success: false, error: "Not found" });
+      return;
     }
-    const requestOrgId = typeof req.headers["x-org-id"] === "string" && req.headers["x-org-id"].trim()
-      ? req.headers["x-org-id"].trim()
-      : undefined;
+
+    const requestOrgId = principal.orgId;
     if (!requestOrgId) {
       log.error("[run-stream] missing x-org-id; refusing global slug lookup", { slug });
       res.status(404).json({ success: false, error: "Agent not found" });
@@ -842,7 +861,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
         : undefined,
       convId,
       requestWorkspaceHint(req),
-      { cookie: req.headers.cookie },
+      requestSpacesAccess(req),
     );
     if (!sdlcResolution.ok) {
       res.status(sdlcResolution.status).json({ success: false, error: sdlcResolution.error });
@@ -851,7 +870,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     const sdlcContext =
       sdlcResolution.repository?.agentContext ??
       (typeof channelId === "string"
-        ? await resolveSdlcHubContextForUser(userId, channelId, convId, requestWorkspaceHint(req), undefined, undefined, { cookie: req.headers.cookie })
+        ? await resolveSdlcHubContextForUser(userId, channelId, convId, requestWorkspaceHint(req), undefined, undefined, requestSpacesAccess(req))
         : undefined);
 
     // Resolve the agent's provider credentials so this SSE run uses the agent's
@@ -874,6 +893,14 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       (pinnedOverride?.provider === "litellm" || pinnedOverride?.provider === "spaces") &&
       Boolean(pinnedOverride?.model);
     const forwardedProviderOverride = harnessPinned ? undefined : providerOverride;
+    if (!sealedTask && (await textShouldBeSealed({
+      text: task,
+      signed: Boolean(browserRunFromRequest(req).deviceSignature),
+      userId, orgId, agentSlug: slug, agentConfig: agentRow.config, conversationId: convId, localProvider: harnessPinned ? pinnedOverride?.model : undefined, attachedContext,
+    }))) {
+      res.status(409).json({ success: false, error: REFRESH_REQUIRED });
+      return;
+    }
 
     const personalConfigProvider = (await userAgentConfigRepository.findByUserAndAgent(userId, orgId, slug).catch(() => null))?.provider;
     const rawPersonalProvider = CONFIG.localHarnessEnabled ? personalConfigProvider : undefined;
@@ -939,7 +966,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     // brand-new conversation returns []), and the data is a flat list — no
     // recursive joins.
     const existingMessageRows = convId
-      ? await chatMessageRepository.findByConversation(convId)
+      ? await chatMessageRepository.forConversation(convId)
       : [];
     const existingMessages: ChatTreeMessage[] = existingMessageRows.map((m) => ({
           id: m.id,
@@ -981,7 +1008,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
         if (latestUser) {
           resolvedParentUserMessageId = latestUser.id;
           log.warn(`[run-stream] regenerate parentUserMessageId=${parentUserMessageIdStr} not persisted (likely an optimistic id from an errored turn); falling back to latest user message ${latestUser.id} conv=${convId} agent=${slug}`);
-        } else if (task.trim()) {
+        } else if (sealedTask || task.trim()) {
           // Nothing to regenerate here: the failed turn never reached this
           // conversation (Spaces only learns the claw conversation id from a
           // clean `done`). The request still carries the question, so answer
@@ -1043,6 +1070,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
             userId,
             role: "user",
             content: task.trim(),
+            ...(sealedTask ? { status: "failed" } : {}), // until recordSealedTask: not sent yet
             parentId: requestedParent?.id ?? null,
             orgId,
             ...(Array.isArray(attachedContext) && attachedContext.length > 0
@@ -1080,6 +1108,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
             userId,
             role: "user",
             content: task.trim(),
+            ...(sealedTask ? { status: "failed" } : {}), // until recordSealedTask: not sent yet
             parentId: userParentId,
             orgId,
             ...(Array.isArray(attachedContext) && attachedContext.length > 0
@@ -1129,6 +1158,12 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     // from the dispatch response — see lib/chat-run-record.ts for why. Awaited
     // and fatal: a turn whose run cannot be recorded must not run.
     const runSessionId = mintChatSessionId();
+    // The run's channel and workspace go on its row (a run may schedule into its own channel,
+    // acl/policies/spaces-target.ts); the workspace is resolved as the run's token resolves it.
+    const runChannelId = typeof channelId === "string" && channelId ? channelId : undefined;
+    const runWorkspaceId = userId
+      ? ((await getWorkspaceIdForUser(userId, "start-run", requestWorkspaceHint(req)).catch(() => null)) ?? undefined)
+      : undefined;
     if (convId && userId && orgId) {
       try {
         await beginChatRun({
@@ -1138,6 +1173,8 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
           orgId,
           task: effectiveTask,
           conversationId: convId,
+          channelId: runChannelId,
+          workspaceId: runWorkspaceId,
         });
         pendingRunSessionId = runSessionId;
       } catch (startErr) {
@@ -1209,6 +1246,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
           const row = await prisma.chatAttachment.create({
             data: {
               uploaderUserId: userId,
+              orgId,
               storageProvider: "gcs",
               url: destPath,
               originalFilename: att.fileName,
@@ -1420,7 +1458,6 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
         setClosed: () => {
           closed = true;
         },
-        cookieHeader: req.headers["cookie"] as string | undefined,
         allowDebug,
       });
 
@@ -1433,10 +1470,13 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     });
 
     // Store metadata for use in callback (fast-path lookup — the /callback
-    // handler also recovers meta from the callback body + agent_runs row
+    // handler also recovers meta from the run's agent_runs row
     // when it lands on a non-owning pod). Branching fields let the callback
     // UPDATE the pre-created assistant placeholder + link AgentRun.chatMessageId.
+    // This stream's run, for its result and progress to prove theirs (lib/callback-binding.ts).
+    await bindRun(streamId, { sid: runSessionId, userId, orgId, conversationId: convId, agentSlug: slug, ...(assistantMsg ? { assistantMessageId: assistantMsg.id } : {}) });
     streamMeta.set(streamId, {
+      sessionId: runSessionId,
       userId,
       agentSlug: slug,
       orgId,
@@ -1450,7 +1490,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     // The agent's slug lets a transit browser open this conversation's history (lib/transit.ts).
     res.write(`event: meta\ndata: ${JSON.stringify({ streamId, conversationId: convId, agentSlug: slug })}\n\n`);
 
-    if (convId && userId && !isRegenerateFlag && !isEditUserMessageFlag && !isTurnControlCommand(effectiveTask)) {
+    if (convId && userId && !isRegenerateFlag && !isEditUserMessageFlag && !isTurnControlCommand(commandText)) {
       const handoff = await awaitTurnHandoff({
         conversationId: convId,
         agentSlug: slug,
@@ -1466,14 +1506,9 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       }
     }
 
-    // assistantMessageId on the callback URL so cross-pod callbacks can
-    // resolve the placeholder without depending on local pendingStreams.
-    const internalCallbackUrl = `${CONFIG.internalUrl}/claw/api/v1/internal/run-stream/${streamId}/callback` +
-      (assistantMsg ? `?assistantMessageId=${encodeURIComponent(assistantMsg.id)}` : "");
-    // A card needs the row it belongs on, which claw cannot know; conversation
-    // + agent ride in on the widget body instead.
-    const internalProgressUrl = `${CONFIG.internalUrl}/claw/api/v1/internal/run-stream/${streamId}/progress` +
-      (assistantMsg ? `?assistantMessageId=${encodeURIComponent(assistantMsg.id)}` : "");
+    // A cross-pod callback or card finds its placeholder in the run bound to the stream.
+    const internalCallbackUrl = `${CONFIG.internalUrl}/claw/api/v1/internal/run-stream/${streamId}/callback`;
+    const internalProgressUrl = `${CONFIG.internalUrl}/claw/api/v1/internal/run-stream/${streamId}/progress`;
     // Composed here so both the base field and the design/page override use it.
     // Project instructions are NOT added here. This body is forwarded to
     // the run (runFor), and prepareRun injects them after the user's own — adding
@@ -1588,7 +1623,16 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     // unchanged): the run starts with exactly that text, and effectiveTask's additions (a
     // `/design` command, a /compact prompt) go with it as the command and context.
     const requestBrowser = browserRunFromRequest(req);
-    const browser: BrowserRun = requestBrowser.deviceSignature ? { ...requestBrowser, signed: { task } } : requestBrowser;
+    const browser: BrowserRun = sealedTask
+      ? { ...requestBrowser, signed: { sealedTask, ...(command ? { command } : {}) } }
+      : requestBrowser.deviceSignature ? { ...requestBrowser, signed: { task } } : requestBrowser;
+    // A sealed turn's rows get the marker, and its text names a chat that has no title.
+    const sealedRun = sealedTask
+      ? {
+          onTaskSealed: (marker: string) => recordSealedTask({ sessionId: runSessionId, userId, userMessageId: createdUserMessageId, regeneratedMessageId: resolvedParentUserMessageId ?? undefined }, marker),
+          makeTitle: generateTitle !== false && (await sealedTurnNamesChat({ conversationId: convId, agentSlug: slug, userIds: [userId, ...getRequesterAliases(req)], command })),
+        }
+      : {};
     const runRequestBody: Record<string, unknown> = {
       // Pre-minted and already persisted as an AgentRun row above. prepareRun
       // honours a caller-supplied sessionId on internal runs, so the row, the
@@ -1608,6 +1652,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       callbackUrl: internalCallbackUrl,
       progressUrl: internalProgressUrl,
       channelId,
+      ...(runWorkspaceId ? { workspaceId: runWorkspaceId } : {}),
       canvasIds,
       ticketIds,
       callIds,
@@ -1690,8 +1735,8 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     const UPSTREAM_ABORT_GRACE_MS = 3000;
     const upstreamAbort = new AbortController();
     // The run's calls to Spaces go as this user, with the credentials from this
-    // request (its cookie and the verified workspace).
-    const resolveSpacesAuth = (spacesUserId: string) => spacesAuthFromHeaders(req.headers, spacesUserId);
+    // request (its Claw session token, and the verified workspace).
+    const resolveSpacesAuth = async () => requestSpacesAuth(req);
     req.on("close", () => {
       if (backendKeepalive) { clearInterval(backendKeepalive); backendKeepalive = null; }
       pendingStreams.get(streamId)?.setClosed();
@@ -1701,8 +1746,8 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       }, UPSTREAM_ABORT_GRACE_MS);
     });
 
-    const isTaskCommandRun = IMMEDIATE_TASK_COMMAND_RE.test(effectiveTask);
-    const sandboxCommand = parseLocalSandboxCommand(effectiveTask);
+    const isTaskCommandRun = IMMEDIATE_TASK_COMMAND_RE.test(commandText);
+    const sandboxCommand = parseLocalSandboxCommand(commandText);
     const containerSandboxMode = sandboxMode === "container";
     const deviceSandboxMode = sandboxMode === "local" || containerSandboxMode;
     const localSandboxRequested = deviceSandboxMode && Boolean(sandboxCommand);
@@ -1722,13 +1767,9 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
         const { buildAttachedContextPayload, normalizeAttachedContext } = await import(
           "../services/agentChatContextService.js"
         );
-        // Forward the user's own Spaces cookie from this request (no Spaces-DB
-        // session reads). No cookie → no Spaces auth → skip context resolution.
-        const requestCookie = req.headers.cookie;
-        const workspaceHint = requestWorkspaceHint(req);
-        const auth = typeof requestCookie === "string" && requestCookie.trim()
-          ? { cookie: requestCookie, baseUrl: CONFIG.spacesInternalUrl, ...(workspaceHint ? { workspaceId: workspaceHint } : {}) }
-          : null;
+        // The user's own Claw session token from this request. None → no Spaces auth →
+        // skip context resolution.
+        const auth = requestSpacesAuth(req);
         const normalized = normalizeAttachedContext(forwardedAttachedContext);
         if (auth && normalized.items.length > 0) {
           const payload = await buildAttachedContextPayload(normalized.items, auth, { userId });
@@ -1767,12 +1808,15 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     const contextResolved =
       !(Array.isArray(forwardedAttachedContext) && forwardedAttachedContext.length > 0) ||
       Boolean(attachedContextPrefix);
+    // A sealed turn never goes to a local harness (it needs the text on the device): it runs on
+    // the server, or fails when the turn is for the device (a local folder, or a local model picked).
     const harnessEligible =
-      workspaceRun ||
-      ((!isTaskCommandRun || localSandboxRequested) &&
-        contextResolved &&
-        !(Array.isArray(contextFiles) && contextFiles.length > 0) &&
-        (attachmentsClear || harnessAttachments.length > 0));
+      !sealedTask &&
+      (workspaceRun ||
+        ((!isTaskCommandRun || localSandboxRequested) &&
+          contextResolved &&
+          !(Array.isArray(contextFiles) && contextFiles.length > 0) &&
+          (attachmentsClear || harnessAttachments.length > 0)));
     if (CONFIG.localHarnessEnabled && isTaskCommandRun && !localSandboxRequested) {
       log.info(
         `[run-stream] local-harness skipped for conv=${convId}: task command (sandboxMode=${sandboxMode ?? "remote"})`,
@@ -1785,7 +1829,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     const pinnedHarnessProvider = harnessPinned && typeof pinnedOverride?.model === "string"
       ? pinnedOverride.model.replace(/^local-harness:/, "")
       : undefined;
-    const pinnedHarnessTarget = harnessEligible && pinnedHarnessProvider && isLocalHarnessProvider(pinnedHarnessProvider)
+    const pinnedHarnessTarget = (harnessEligible || sealedTask) && pinnedHarnessProvider && isLocalHarnessProvider(pinnedHarnessProvider)
       ? await resolveLocalHarnessTargetForProvider(userId, pinnedHarnessProvider).catch((harnessErr: unknown) => {
           log.warn("[run-stream] pinned local-harness resolution failed:", errMsg(harnessErr));
           return undefined;
@@ -1795,7 +1839,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       log.info(`[run-stream] pinned local-harness provider=${pinnedHarnessProvider} has no online device — falling back`);
     }
 
-    const localTarget = pinnedHarnessTarget ?? (harnessEligible && (!serverPinned || workspaceRun)
+    const localTarget = (sealedTask ? undefined : pinnedHarnessTarget) ?? (harnessEligible && (!serverPinned || workspaceRun)
       ? await resolveLocalHarnessTarget({
           userId,
           orgId,
@@ -1822,10 +1866,10 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     // A conversation attached to a local folder can only run on the desktop
     // harness — the server has no copy of the user's working tree, so falling
     // back to it would silently answer about the wrong thing.
-    if (workspaceRun && localFolderWorkspace && !localTarget) {
+    if ((sealedTask && pinnedHarnessTarget) || (workspaceRun && localFolderWorkspace && (sealedTask || !localTarget))) {
       pendingStreams.delete(streamId);
       streamMeta.delete(streamId);
-      const errContent = localFolderUnavailableMessage(localFolderWorkspace.name);
+      const errContent = sealedTask || !localFolderWorkspace ? sealedTurnMessage(PLAIN_TASK_REQUIRED)! : localFolderUnavailableMessage(localFolderWorkspace.name);
       try {
         if (assistantMsg) {
           await chatMessageRepository.update(assistantMsg.id, { content: errContent, status: "failed" });
@@ -1842,6 +1886,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
           content: errContent,
           status: "failed",
           conversationId: convId,
+          ...(sealedTask ? { errorCode: PLAIN_TASK_REQUIRED } : {}),
           ...(assistantMsg ? { id: assistantMsg.id } : {}),
           ...(createdUserMessageId ? { userMessageId: createdUserMessageId } : {}),
           ...(assistantParentId ? { parentId: assistantParentId } : {}),
@@ -1932,7 +1977,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
         runRequestBody,
         resolveSpacesAuth,
         browser,
-        internalCallbackUrl,
+        sealedRun,
         res,
         upstreamSignal: upstreamAbort.signal,
         ...(assistantMsg ? { assistantMessageId: assistantMsg.id } : {}),
@@ -1969,7 +2014,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       return;
     }
 
-    const run = await runFor(runRequestBody, { userId, signal: upstreamAbort.signal, resolveSpacesAuth, browser });
+    const run = await runFor(runRequestBody, { userId, signal: upstreamAbort.signal, resolveSpacesAuth, browser, ...sealedRun });
     const runBody: { success: boolean; sessionId?: string; error?: string } = run.ok
       ? { success: true, sessionId: run.sessionId }
       : { success: false, error: run.error };
@@ -2078,11 +2123,11 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
  * claw is what actually persists partial state — this endpoint just
  * triggers it.
  */
-publicRouter.post("/cancel", requireAuth, async (req: Request, res: Response): Promise<void> => {
+publicRouter.post("/cancel", requireAuth, guard({ who: ["user"] }), async (req: Request, res: Response): Promise<void> => {
   try {
-    const userId = getRequesterId(req) ?? (req.body as { userId?: string }).userId;
-    if (!userId) {
-      res.status(400).json({ success: false, error: "userId or x-user-id header required" });
+    const p = currentPrincipal();
+    if (!isPerson(p)) {
+      res.status(403).json({ success: false, error: "Not allowed" });
       return;
     }
 
@@ -2096,7 +2141,7 @@ publicRouter.post("/cancel", requireAuth, async (req: Request, res: Response): P
     // run.userId may be keyed by EITHER verified representation of the caller
     // (canonical Claw id or the raw Spaces id the session was started under),
     // so a strict equality check would 404 the legitimate owner.
-    if (!run || (run.userId !== userId && !matchesAuthenticatedUserId(req, run.userId))) {
+    if (!run || !isSelf(p, run.userId) || run.orgId !== p.orgId) {
       res.status(404).json({ success: false, error: "Run not found" });
       return;
     }
@@ -2138,13 +2183,24 @@ publicRouter.post("/cancel", requireAuth, async (req: Request, res: Response): P
  * owning pod to forward. agent_run progress updates run on this pod
  * regardless — they're keyed on sessionId.
  */
-internalRouter.post("/:streamId/progress", revealProgressBody, (req: Request<{ streamId: string }>, res: Response) => {
-  res.json({ success: true });
+internalRouter.post("/:streamId/progress", requireResultToken((req) => req.body?.sessionId), guard(session.RUN_SESSION_BODY), revealProgressBody, async (req: Request<{ streamId: string }>, res: Response) => {
+  const out = await handleRunStreamProgress(resultRun(res).sid, req.params.streamId, req.body as Record<string, unknown>);
+  res.status(out.status).json(out.body);
+  await out.after?.();
+});
 
-  const { streamId } = req.params;
+/** A run's progress on its stream (/:streamId/progress): refused unless it is the stream's run, else acked, then sent on. */
+export async function handleRunStreamProgress(sid: string, streamId: string, body: Record<string, unknown>): Promise<CallbackOutcome> {
+  // Only the stream of the run its token names (requireResultToken): its own pod's map says so
+  // itself, another pod reads the run bound to it (lib/callback-binding.ts).
+  const local = streamMeta.get(streamId);
+  const run = local?.sessionId === sid ? { ...local, sid } : await boundRun(streamId, sid).catch(() => null);
+  if (run?.sid !== sid) return { status: run ? 403 : 503, body: { success: false, error: run ? "not this stream's run" : "try again" } };
+  return { status: 200, body: { success: true }, after: () => sendRunStreamProgress(streamId, run, body) };
+}
 
+async function sendRunStreamProgress(streamId: string, run: Omit<BoundRun, "sid">, body: Record<string, unknown>): Promise<void> {
   try {
-    const body = req.body as Record<string, unknown>;
     const sessionId = body.sessionId as string | undefined;
     const toolLabel = body.toolLabel as string | undefined;
 
@@ -2167,52 +2223,31 @@ internalRouter.post("/:streamId/progress", revealProgressBody, (req: Request<{ s
     } else if (Array.isArray(body.todos)) {
       events.push({ event: "plan", data: { todos: body.todos, ...(typeof body.planTitle === "string" ? { title: body.planTitle } : {}) } });
     } else if (body.kind === "ui-widget" && body.widget) {
-      // Async, so it can't join the `events` batch. streamMeta is a same-pod
-      // fast path only — a late card needs the identity on the body/URL.
-      const meta = streamMeta.get(streamId);
-      const bodyStr = (key: string): string | undefined =>
-        typeof body[key] === "string" && body[key] ? (body[key] as string) : undefined;
-      const widgetConversationId = bodyStr("conversationId") ?? meta?.conversationId;
-      const widgetAgentSlug = bodyStr("agentSlug") ?? meta?.agentSlug;
-      const queryAssistantMessageId = req.query["assistantMessageId"];
-      const widgetAssistantMessageId =
-        (typeof queryAssistantMessageId === "string" && queryAssistantMessageId
-          ? queryAssistantMessageId
-          : undefined) ?? meta?.assistantMessageId;
-      if (widgetConversationId && widgetAgentSlug) {
-        void (async () => {
-          try {
-            const { isUiWidget } = await import("xyne-claw-shared");
-            if (!isUiWidget(body.widget)) return;
-            const { deliverXyneAiWidget } = await import("./webhook.js");
-            const flow = await deliverXyneAiWidget({
-              widget: body.widget,
-              agentSlug: widgetAgentSlug,
-              conversationId: widgetConversationId,
-              userId: meta?.userId,
-              orgId: meta?.orgId,
-              assistantMessageId: widgetAssistantMessageId,
-            });
-            if (!flow) return;
-            const target = pendingStreams.get(streamId);
-            if (target) target.sendEvent("ui-flow", { flow });
-            else publishStreamEvent({ kind: "progress", streamId, events: [{ event: "ui-flow", data: { flow } }] });
-          } catch (err) {
-            log.warn(`[run-stream] ui-flow progress delivery failed: ${errMsg(err)}`);
-          }
-        })();
-      } else {
-        log.warn(`[run-stream] ui-widget progress with no conversation identity stream=${streamId}; card dropped`);
-      }
+      // Async, so it can't join the `events` batch. The conversation is the
+      // bound run's, never the body's; the agent may be a callee's.
+      void (async () => {
+        try {
+          const { isUiWidget } = await import("xyne-claw-shared");
+          if (!isUiWidget(body.widget)) return;
+          const { deliverXyneAiWidget } = await import("./webhook.js");
+          const flow = await deliverXyneAiWidget({
+            widget: body.widget,
+            agentSlug: (typeof body["agentSlug"] === "string" && body["agentSlug"]) || run.agentSlug,
+            conversationId: run.conversationId,
+            userId: run.userId,
+            orgId: run.orgId,
+            assistantMessageId: run.assistantMessageId,
+          });
+          if (!flow) return;
+          const target = pendingStreams.get(streamId);
+          if (target) target.sendEvent("ui-flow", { flow });
+          else publishStreamEvent({ kind: "progress", streamId, events: [{ event: "ui-flow", data: { flow } }] });
+        } catch (err) {
+          log.warn(`[run-stream] ui-flow progress delivery failed: ${errMsg(err)}`);
+        }
+      })();
     } else if (body.kind === "pr" && body.pr) {
-      // Display-only, so nothing routes back. Same identity resolution as the
-      // ui-widget branch above.
-      const meta = streamMeta.get(streamId);
-      const queryAssistantMessageId = req.query["assistantMessageId"];
-      const prAssistantMessageId =
-        (typeof queryAssistantMessageId === "string" && queryAssistantMessageId
-          ? queryAssistantMessageId
-          : undefined) ?? meta?.assistantMessageId;
+      // Display-only, so nothing routes back. The run's identity, as for ui-widget above.
       void (async () => {
         try {
           const { readPrProgressFact, renderXyneAiPrCard } = await import("../lib/pr-card-render.js");
@@ -2220,13 +2255,9 @@ internalRouter.post("/:streamId/progress", revealProgressBody, (req: Request<{ s
           if (!fact) return;
           const { resolveXyneAiCardTarget } = await import("../lib/flow-card-delivery.js");
           const target = await resolveXyneAiCardTarget({
-            assistantMessageId: prAssistantMessageId,
-            conversationId:
-              (typeof body["conversationId"] === "string" ? body["conversationId"] : undefined) ??
-              meta?.conversationId,
-            agentSlug:
-              (typeof body["agentSlug"] === "string" ? body["agentSlug"] : undefined) ??
-              meta?.agentSlug,
+            assistantMessageId: run.assistantMessageId,
+            conversationId: run.conversationId,
+            agentSlug: (typeof body["agentSlug"] === "string" && body["agentSlug"]) || run.agentSlug,
           });
           if (!target) return;
           const flow = await renderXyneAiPrCard({ pr: fact, target });
@@ -2262,7 +2293,7 @@ internalRouter.post("/:streamId/progress", revealProgressBody, (req: Request<{ s
   } catch (err) {
     log.error("[run-stream] progress error:", err);
   }
-});
+}
 
 /**
  * POST /claw/api/v1/internal/run-stream/:streamId/callback
@@ -2275,23 +2306,44 @@ internalRouter.post("/:streamId/progress", revealProgressBody, (req: Request<{ s
  * `event: done`. Redis SETNX on sessionId makes persistence idempotent
  * across claw's 3 callback retries.
  */
-internalRouter.post("/:streamId/callback", revealAnswerBody, async (req: Request<{ streamId: string }>, res: Response) => {
-  // Ack immediately — claw's sendCallback retries on 5xx/429/408 so we want
-  // to avoid double-persist races when our handler is slow.
-  res.json({ success: true });
+internalRouter.post("/:streamId/callback", requireResultToken((req) => req.body?.sessionId), guard(session.RUN_SESSION_BODY), revealAnswerBody, async (req: Request<{ streamId: string }>, res: Response) => {
+  const hint = typeof req.query["assistantMessageId"] === "string" ? req.query["assistantMessageId"] : undefined;
+  const out = await handleRunStreamCallback(resultRun(res).sid, req.params.streamId, req.body as Record<string, unknown>, hint);
+  res.status(out.status).json(out.body);
+  await out.after?.();
+});
 
-  const { streamId } = req.params;
+/**
+ * A run's result on its stream (/:streamId/callback): refused unless it is the stream's run, else
+ * acked, then persisted, finalized and sent to the stream. `hint` is the placeholder the URL names.
+ */
+export async function handleRunStreamCallback(sessionId: string, streamId: string, body: Record<string, unknown>, hint?: string): Promise<CallbackOutcome> {
+  // Only the stream of the run its token names (requireResultToken): the local
+  // map on its own pod (SSE pod, SSE transport's in-process callback replay),
+  // else the run bound to it (lib/callback-binding.ts). Checked before the ack:
+  // Redis failing or a stream not bound yet is a 503, which claw retries.
+  let meta = streamMeta.get(streamId);
+  if (meta?.sessionId !== sessionId) {
+    const run = await boundRun(streamId, sessionId, hint).catch((err) => {
+      log.warn(`[run-stream] callback lookup failed for sessionId=${sessionId}:`, errMsg(err));
+      return null;
+    });
+    if (run && run.sid !== sessionId) {
+      log.warn(`[run-stream] session ${sessionId} is not stream ${streamId}'s run; result refused`);
+      return { status: 403, body: { success: false, error: "not this stream's run" } };
+    }
+    // The task isn't kept with the binding (the runtime shares that Redis); its row has it.
+    meta = run ? { ...run, task: (await agentRunRepository.findBySessionId(sessionId).catch(() => null))?.task ?? "" } : undefined;
+  }
+  if (!meta) return { status: 503, body: { success: false, error: "try again" } };
+  // Ack before the slow part — claw's sendCallback retries on 5xx/429/408 so we
+  // want to avoid double-persist races when our handler is slow.
+  const found = meta;
+  return { status: 200, body: { success: true }, after: () => deliverRunStreamCallback(sessionId, streamId, found, body) };
+}
 
-  // Branching: assistant placeholder id is on the callback URL query (so
-  // cross-pod callbacks can resolve it even when the pendingStream lives on
-  // another pod). Fall back to streamMeta below.
-  const queryAssistantMessageId = typeof req.query["assistantMessageId"] === "string"
-    ? req.query["assistantMessageId"]
-    : undefined;
-
+async function deliverRunStreamCallback(sessionId: string, streamId: string, meta: StreamMeta, body: Record<string, unknown>): Promise<void> {
   try {
-    const body = req.body as Record<string, unknown>;
-
     const rawError = typeof body.error === "string" ? body.error : undefined;
     const errorCode = rawError;
     const rawResult = (body.result as string) || rawError || "";
@@ -2312,7 +2364,6 @@ internalRouter.post("/:streamId/callback", revealAnswerBody, async (req: Request
     const llmCitations = body.llmCitations;
     const provider = typeof body.provider === "string" ? body.provider : undefined;
     const model = typeof body.model === "string" ? body.model : undefined;
-    const sessionId = typeof body.sessionId === "string" ? body.sessionId : undefined;
 
     // Append LLM-provided citations (same logic as agent-chat.ts). For a
     // session-lock failure, replace the raw token with a friendly, retryable
@@ -2334,41 +2385,9 @@ internalRouter.post("/:streamId/callback", revealAnswerBody, async (req: Request
         ? appendCitations(rawResult, toolInvocations, { baseUrl: CONFIG.spacesAppUrl, includeCitations: true }, llmCitations)
         : widgetErrorContent(rawError, rawResult);
 
-    // Recover stream metadata. Local map is the fast path (SSE pod, SSE
-    // transport's localhost callback replay); fall back to the callback body
-    // (claw includes userId/conversationId/agentSlug on every callback) so
-    // persistence works on whichever pod receives this POST. Final fallback
-    // is agent_runs (recovered by sessionId) for very old retries whose
-    // body shape didn't include the meta — defensive only.
-    let meta = streamMeta.get(streamId);
-    if (!meta) {
-      const bodyUserId = typeof body.userId === "string" ? body.userId : undefined;
-      const bodyConvId = typeof body.conversationId === "string" ? body.conversationId : undefined;
-      const bodyAgentSlug = typeof body.agentSlug === "string" ? body.agentSlug : undefined;
-      const bodyOrgId = typeof body.orgId === "string" ? body.orgId : undefined;
-      if (bodyUserId && bodyConvId && bodyAgentSlug && bodyOrgId) {
-        meta = { userId: bodyUserId, conversationId: bodyConvId, agentSlug: bodyAgentSlug, orgId: bodyOrgId, task: "" };
-      } else if (sessionId) {
-        try {
-          const run = await agentRunRepository.findBySessionId(sessionId);
-          if (run) {
-            meta = {
-              userId: run.userId,
-              conversationId: run.conversationId ?? bodyConvId ?? "",
-              agentSlug: run.agentSlug,
-              orgId: run.orgId,
-              task: run.task ?? "",
-            };
-          }
-        } catch (lookupErr) {
-          log.warn(`[run-stream] agent_run lookup failed for sessionId=${sessionId}:`, errMsg(lookupErr));
-        }
-      }
-    }
-
-    // Branching: resolve the placeholder assistant id — query param wins
-    // (cross-pod safe), streamMeta is the same-pod fast path.
-    const assistantMessageId = queryAssistantMessageId ?? meta?.assistantMessageId;
+    // Branching: the placeholder assistant id — the run's own (bound with it, so
+    // cross-pod safe); streamMeta is the same-pod fast path.
+    const assistantMessageId = meta.assistantMessageId;
 
     // propose-agent ends its run with an EMPTY result on purpose — the draft
     // card is the deliverable. The Spaces-thread path (webhook.ts) intercepts
@@ -2452,13 +2471,12 @@ internalRouter.post("/:streamId/callback", revealAnswerBody, async (req: Request
     // attachments all point at the same row.
     // The turn's ordered parts (or, without them, its whole reasoning) — the
     // same value is stored and sent on `done`.
-    const turn = await finalTurnFields({
+    const turn = finalTurnFields({
       status,
       modelAnswer: rawResult,
       storedAnswer: content,
       callbackParts: body["parts"],
       callbackReasoning: body["reasoning"],
-      assistantMessageId,
     });
 
     if (meta?.conversationId && meta.userId) {
@@ -2763,7 +2781,7 @@ internalRouter.post("/:streamId/callback", revealAnswerBody, async (req: Request
   } catch (err) {
     log.error("[run-stream] callback error:", err);
   }
-});
+}
 
 /**
  * Persists contextual follow-ups that finish after the main answer callback,
@@ -2774,10 +2792,20 @@ internalRouter.post("/:streamId/callback", revealAnswerBody, async (req: Request
 internalRouter.post(
   "/:streamId/callback/follow-ups",
   requireResultToken((req) => extractLateFollowUpSessionId(req.body)),
+  guard(session.RUN_SESSION_BODY),
   async (req: Request<{ streamId: string }>, res: Response) => {
     const parsed = parseLateFollowUpCallback(req.body);
     if (!parsed.success) {
       res.status(400).json({ success: false, error: "Invalid follow-up callback payload" });
+      return;
+    }
+    // Only the stream of the run its token names, as for /progress.
+    const sid = resultRun(res).sid;
+    const bound = streamMeta.get(req.params.streamId)?.sessionId === sid
+      ? sid
+      : (await boundRun(req.params.streamId, sid).catch(() => null))?.sid;
+    if (bound !== sid) {
+      res.status(404).json({ success: false, error: "Not found" });
       return;
     }
     const {
@@ -2791,11 +2819,9 @@ internalRouter.post(
       conversationMessageCount,
       agentContextProvided,
       agentContextName,
-      agentContextDescription,
       generationSource,
       generationModel,
       failureCode,
-      failureMessage,
       httpStatus,
     } = parsed.data;
     const invocations = buildLateFollowUpInvocations({
@@ -2809,11 +2835,9 @@ internalRouter.post(
       ...(conversationMessageCount !== undefined ? { conversationMessageCount } : {}),
       ...(agentContextProvided !== undefined ? { agentContextProvided } : {}),
       ...(agentContextName !== undefined ? { agentContextName } : {}),
-      ...(agentContextDescription !== undefined ? { agentContextDescription } : {}),
       ...(generationSource !== undefined ? { generationSource } : {}),
       ...(generationModel !== undefined ? { generationModel } : {}),
       ...(failureCode !== undefined ? { failureCode } : {}),
-      ...(failureMessage !== undefined ? { failureMessage } : {}),
       ...(httpStatus !== undefined ? { httpStatus } : {}),
     });
 
@@ -2840,10 +2864,6 @@ internalRouter.post(
 // HTTP handlers run. Downstream (frontend SSE) sees the same events in the
 // same order — only the wire to claw changes.
 
-// The /callback replay finalizes and persists the run before it answers, so it
-// gets far longer than safeFetch's 15 s default.
-const CALLBACK_TIMEOUT_MS = 120_000;
-
 interface RunViaSseOpts {
   streamId: string;
   convId: string;
@@ -2855,7 +2875,8 @@ interface RunViaSseOpts {
   /** The user's own Spaces credentials from this request, for the run's calls to Spaces. */
   resolveSpacesAuth: RunFor["resolveSpacesAuth"];
   browser: BrowserRun;
-  internalCallbackUrl: string;
+  /** A sealed turn's marker write (run-control.ts RunFor). */
+  sealedRun: Pick<RunFor, "onTaskSealed" | "makeTitle">;
   res: Response;
   upstreamSignal?: AbortSignal;
   /** Pre-created placeholder assistant row id — the live coalescer debounce-
@@ -2865,7 +2886,7 @@ interface RunViaSseOpts {
 
 
 async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
-  const { streamId, convId, slug, userId, orgId, runRequestBody, resolveSpacesAuth, browser, internalCallbackUrl, res, upstreamSignal, assistantMessageId } = opts;
+  const { streamId, convId, slug, userId, orgId, runRequestBody, resolveSpacesAuth, browser, sealedRun, res, upstreamSignal, assistantMessageId } = opts;
   const stream = pendingStreams.get(streamId);
   if (!stream) {
     throw new Error(`pendingStream ${streamId} missing before SSE consume started`);
@@ -2885,7 +2906,7 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
     ? (runRequestBody["sessionId"] as string)
     : undefined;
 
-  const consumeResult = await consumeRunStream(runRequestBody, { userId, resolveSpacesAuth, browser }, {
+  const consumeResult = await consumeRunStream(runRequestBody, { userId, resolveSpacesAuth, browser, ...sealedRun }, {
     ...(upstreamSignal ? { signal: upstreamSignal } : {}),
     artifactContext: {
       conversationId: convId,
@@ -2922,7 +2943,7 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
         // reads (same convId + slug as this run — no separate viewer bus needed).
         if (CONFIG.liveToolCallsEnabled && !internalFollowUp) {
           // The call's place in the turn's timeline, then the call itself.
-          pushToolPart(sessionId, convId, slug, assistantMessageId, toolInvocation as Record<string, unknown>, userId);
+          pushToolPart(sessionId, convId, slug, toolInvocation as Record<string, unknown>, userId);
           publishLiveEvent(convId, { type: "invocation", conversationId: convId, agentSlug: slug, userId, toolInvocation, ts: Date.now() });
         }
       },
@@ -2930,12 +2951,12 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
         if (!delta) return;
         stream.sendEvent("reasoning", { delta, ...(partId ? { partId } : {}) });
         // Coalesce reasoning → live bus + partial persist (viewers stream it).
-        if (CONFIG.liveToolCallsEnabled && sid) pushDelta(sid, convId, slug, assistantMessageId, undefined, delta, userId, partId);
+        if (CONFIG.liveToolCallsEnabled && sid) pushDelta(sid, convId, slug, undefined, delta, userId, partId);
       },
       onTextDelta: (sid, delta, partId) => {
         if (!delta) return;
         stream.sendEvent("delta", { content: delta, ...(partId ? { partId } : {}) });
-        if (CONFIG.liveToolCallsEnabled && sid) pushDelta(sid, convId, slug, assistantMessageId, delta, undefined, userId, partId);
+        if (CONFIG.liveToolCallsEnabled && sid) pushDelta(sid, convId, slug, delta, undefined, userId, partId);
       },
       onAttachment: (_sid, attachment) => {
         stream.sendEvent("attachment", attachment);
@@ -2985,15 +3006,10 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
           }
         })();
       },
-      onSandboxPreview: (sessionId, payload) => {
-        // The sandbox preview goes to /webhook/progress's handling, which posts the noVNC link
-        // as a Spaces channel message: called here, not by a request to claw-auth itself.
-        runProgress({ sessionId, ...payload }).catch((err) => log.warn(`[run-stream/sse] sandbox preview failed: ${errMsg(err)}`));
-      },
       onProgressLabel: (sessionId, payload) => {
-        // Same as onSandboxPreview: progress labels feed the Spaces ephemeral progress
-        // signal through /webhook/progress's handling.
-        runProgress({ sessionId, ...payload }).catch((err) => log.warn(`[run-stream/sse] progress label failed: ${errMsg(err)}`));
+        // Progress labels feed the Spaces ephemeral progress signal through /webhook/progress's
+        // handling: called here, not by a request to claw-auth itself.
+        runProgress({ ...payload, sessionId: expectedSessionId ?? sessionId }).catch((err) => log.warn(`[run-stream/sse] progress label failed: ${errMsg(err)}`));
         // Live tap for VIEWERS: the current tool label.
         const toolLabel = (payload as { toolLabel?: string })?.toolLabel;
         if (CONFIG.liveToolCallsEnabled && toolLabel) publishLiveEvent(convId, { type: "label", conversationId: convId, agentSlug: slug, userId, toolLabel, ts: Date.now() });
@@ -3013,6 +3029,8 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
       },
     },
   });
+  // The run's own id: the one its stream is bound to and its token is for.
+  const sessionId = expectedSessionId ?? sessionIdFromStarted ?? "";
 
   if (!consumeResult.result) {
     // The stream ended without a `done` frame. This is NOT a normal completion
@@ -3046,25 +3064,17 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
     );
 
     try {
-      const cbRes = await internalFetch(internalCallbackUrl, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...internalServiceHeaders("POST", internalCallbackUrl),
-        },
-        body: JSON.stringify({
-          sessionId: sessionIdFromStarted ?? "",
-          userId,
-          conversationId: convId,
-          agentSlug: slug,
-          orgId,
-          status: terminalStatus,
-          error: userFacingError,
-        }),
-      }, { timeoutMs: CALLBACK_TIMEOUT_MS });
-      if (!cbRes.ok) {
-        const text = await cbRes.text().catch(() => "");
-        log.warn(`[run-stream/sse] failed-callback returned ${cbRes.status}: ${text.slice(0, 300)}`);
+      const cb = await runStreamCallback({ sessionId, userId, agentSlug: slug }, streamId, {
+        sessionId,
+        userId,
+        conversationId: convId,
+        agentSlug: slug,
+        orgId,
+        status: terminalStatus,
+        error: userFacingError,
+      });
+      if (cb.status !== 200) {
+        log.warn(`[run-stream/sse] failed-callback returned ${cb.status}: ${JSON.stringify(cb.body).slice(0, 300)}`);
       }
     } catch (err) {
       log.error(`[run-stream/sse] failed-callback POST threw (stream=${streamId}): ${errMsg(err)}`);
@@ -3072,29 +3082,19 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
     return;
   }
 
-  const sessionId = sessionIdFromStarted ?? "";
-
-  // Replay the final payload into the existing /callback endpoint so all the
-  // citation appending, attachment persistence, AgentRun finalize, and
+  // Replay the final payload into the existing /callback's function, as the run, so all
+  // the citation appending, attachment persistence, AgentRun finalize, and
   // stream.resolve(...) wiring runs in exactly the same place it always has.
   // The outer await resultPromise then unblocks naturally.
   const r = consumeResult.result as Record<string, unknown>;
-  const cbRes = await internalFetch(internalCallbackUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...internalServiceHeaders("POST", internalCallbackUrl),
-    },
-    body: JSON.stringify(buildCallbackBodyFromDone(r, {
-      sessionId,
-      userId,
-      conversationId: convId,
-      agentSlug: slug,
-    })),
-  }, { timeoutMs: CALLBACK_TIMEOUT_MS });
-  if (!cbRes.ok) {
-    const text = await cbRes.text().catch(() => "");
-    log.warn(`[run-stream/sse] /callback returned ${cbRes.status}: ${text.slice(0, 300)}`);
+  const cb = await runStreamCallback({ sessionId, userId, agentSlug: slug }, streamId, buildCallbackBodyFromDone(r, {
+    sessionId,
+    userId,
+    conversationId: convId,
+    agentSlug: slug,
+  }));
+  if (cb.status !== 200) {
+    log.warn(`[run-stream/sse] /callback returned ${cb.status}: ${JSON.stringify(cb.body).slice(0, 300)}`);
   }
 }
 

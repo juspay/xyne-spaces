@@ -45,6 +45,7 @@ export type ShareErrorCode =
   | 'RESHARE_CONFIRMATION_REQUIRED'
   | 'EMPTY_TRANSCRIPT'
   | 'TRANSCRIPT_TOO_LARGE'
+  | 'TRANSCRIPT_NOT_OPENED'
   | 'NO_NEW_MESSAGES'
   | 'ADD_AGENT_FORBIDDEN'
   | 'AGENT_NOT_INSTALLED'
@@ -171,6 +172,18 @@ function sharerLabel(
   return user?.displayName || user?.name || user?.email || 'User';
 }
 
+/** Each message still holding a sealed marker takes the sharer's opened text for it; plain ones stay. */
+function withOpenedContents(
+  data: ClawChatMessageLike[],
+  contents: Record<string, string> | undefined
+): ClawChatMessageLike[] {
+  if (!contents) return data;
+  return data.map((m) => {
+    const opened = contents[m.id];
+    return typeof opened === 'string' && m.content?.includes('⟦ref:') ? { ...m, content: opened } : m;
+  });
+}
+
 function convertTranscriptToMarkdown(
   data: ClawChatMessageLike[],
   agentName: string,
@@ -193,7 +206,7 @@ async function resolveClawAgentAppUser(
   agentSlug: string,
   workspaceId: string
 ): Promise<{ userId: string; name: string } | null> {
-  const registeredAgent = (await listS2SClawAgents()).find((agent) => agent.slug === agentSlug);
+  const registeredAgent = (await listS2SClawAgents(workspaceId)).find((agent) => agent.slug === agentSlug);
   if (registeredAgent?.spacesAppUserId) {
     const installation = await db.installedApps.findFirst({
       where: { workspaceId, userId: registeredAgent.spacesAppUserId },
@@ -411,6 +424,13 @@ async function renderSourceTranscript(input: RenderSourceInput): Promise<{
   return { ...convertTranscriptToMarkdown(data, agentName, userName), turns };
 }
 
+/** `text`'s first `end` chars, ending before a `⟦…⟧` marker the cut would split (the browser opens whole ones). */
+function cutOutsideMarker(text: string, end: number): string {
+  const cut = text.slice(0, end);
+  const open = cut.lastIndexOf('⟦');
+  return open > cut.lastIndexOf('⟧') ? cut.slice(0, open) : cut;
+}
+
 export async function getAgentConversationPreview(
   input: RenderSourceInput
 ): Promise<AgentConversationPreview> {
@@ -423,7 +443,7 @@ export async function getAgentConversationPreview(
   for (const turn of allTurns.slice(0, MAX_SHARE_PREVIEW_TURNS)) {
     if (budget <= 0) break;
     if (turn.content.length > budget) bodyTruncated = true;
-    turns.push({ ...turn, content: turn.content.slice(0, budget) });
+    turns.push({ ...turn, content: cutOutsideMarker(turn.content, budget) });
     budget -= turn.content.length;
   }
 
@@ -449,6 +469,9 @@ export interface ShareInput {
   shareOperationId?: string;
 
   note?: string;
+
+  /** The sealed messages' text by message id, from the sharer's browser: Spaces can't open them. */
+  contents?: Record<string, string>;
 }
 
 export interface ShareResult {
@@ -534,7 +557,17 @@ export async function shareAgentConversationToChannel(input: ShareInput): Promis
     userId,
     spacesWorkspaceId: workspaceId,
   });
-  const data = (Array.isArray(payload.data) ? payload.data : []) as ClawChatMessageLike[];
+  const data = withOpenedContents(
+    (Array.isArray(payload.data) ? payload.data : []) as ClawChatMessageLike[],
+    input.contents
+  );
+  // A sealed message the sharer's browser didn't open would post its marker to the channel.
+  if (data.some((m) => m.content?.includes('⟦ref:'))) {
+    throw new ShareAgentConversationError(
+      'TRANSCRIPT_NOT_OPENED',
+      'Some messages could not be opened in this browser. Open the conversation in Claw and share again.'
+    );
+  }
 
   const agentAppUser = await resolveClawAgentAppUser(agentSlug, workspaceId);
   const agentName = agentAppUser?.name ?? agentSlug;

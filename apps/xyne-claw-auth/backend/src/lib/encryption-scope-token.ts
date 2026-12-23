@@ -7,7 +7,7 @@
  * The runtime carries the token for the run's lifetime; it holds no key.
  *
  * A run's token also lists the stored provider credentials its model calls may use (`creds`,
- * provider-credential-vault.ts) and which platform key its platform model calls use (`plat`):
+ * provider-credential-scope.ts) and which platform key its platform model calls use (`plat`):
  * the data plane has the vault open only those.
  */
 
@@ -68,6 +68,20 @@ export function mintEncryptionScopeToken(scope: EncryptionScope): string {
 }
 
 /**
+ * The org, user, agent and conversation a run's scope token names: the agent's org, Claw's
+ * canonical user, the agent's id. A browser seals a chat turn's text bound to these (GET
+ * /agent-chat/:slug/task-intake answers them from here), so start-run and that route name them
+ * through this one function.
+ */
+export function runScopeOwner(
+  agent: { id: string; orgId: string },
+  userId: string,
+  conversationId?: string | undefined,
+): { orgId: string; userId: string; agentId: string; conversationId?: string } {
+  return { orgId: agent.orgId, userId, agentId: agent.id, ...(conversationId ? { conversationId } : {}) };
+}
+
+/**
  * The token a run carries to the runtime: the run's own org, user, agent and conversation,
  * encrypt and decrypt, for as long as the run's session token. Undefined when
  * xyne-claw-encryption isn't configured here (CLAW_ENCRYPTION_URL) or claw-auth can't sign.
@@ -86,26 +100,16 @@ const ENCRYPTION_TRANSFER_TOKEN_TYP = "xyne-claw-transfer+jwt";
 /** Matches the encryption service's transfer token cap: one copy operation. */
 const TRANSFER_TTL_SECONDS = 10 * 60;
 
-interface EncryptionOwner {
-  userId: string;
-  agentId?: string | undefined;
-  conversationId?: string | undefined;
-}
-
 /**
- * Authorise re-sealing one session's data from `from` to `to` (same org): a session cloned
- * into another conversation or user. Only the runtime may use it, and only xyne-claw-encryption
- * ever sees the plaintext. Callers must have checked the target may hold the source's history.
- * Undefined when xyne-claw-encryption isn't configured here or claw-auth can't sign.
+ * Authorise re-sealing one session's data from conversation `from` to `to` of the same user and
+ * agent (a fork): the vault and the data plane refuse any other pair. Only the runtime and the
+ * data plane may use it, and only xyne-claw-encryption ever sees the plaintext. Undefined when
+ * xyne-claw-encryption isn't configured here or claw-auth can't sign.
  */
-export function encryptionTransferToken(orgId: string, from: EncryptionOwner, to: EncryptionOwner): string | undefined {
+export function encryptionTransferToken(orgId: string, owner: { userId: string; agentId: string }, from: string, to: string): string | undefined {
   if (!CONFIG.clawEncryptionUrl) return undefined;
-  if (!orgId || !from.userId || !to.userId) throw new Error("orgId and both userIds are required");
-  const side = (o: EncryptionOwner) => ({
-    sub: o.userId,
-    ...(o.agentId ? { agt: o.agentId } : {}),
-    ...(o.conversationId ? { conv: o.conversationId } : {}),
-  });
+  if (!orgId || !owner.userId) throw new Error("orgId and userId are required");
+  const side = (conv: string) => ({ sub: owner.userId, agt: owner.agentId, conv });
   const now = Math.floor(Date.now() / 1000);
   try {
     return signWithServiceKey(ENCRYPTION_TRANSFER_TOKEN_TYP, {

@@ -22,7 +22,6 @@ Charts:
 - [xyne-claw](#xyne-claw)
 - [xyne-claw-auth](#xyne-claw-auth)
 - [xyne-claw-auth-frontend](#xyne-claw-auth-frontend)
-- [xyne-transcription-agent](#xyne-transcription-agent)
 - [xyne-lighton-ocr](#xyne-lighton-ocr)
 - [xyne-lighton-model](#xyne-lighton-model)
 - [xyne-vespa](#xyne-vespa)
@@ -40,7 +39,10 @@ The API server: REST API under `/api`, OAuth sign-in, the Zero push/query endpoi
 background queue.
 
 **Image.** `ghcr.io/juspay/xyne-spaces-backend`, release-stamped, built from
-`apps/backend/Dockerfile` (`ci/images.json`). The image runs as user `backend`, uid 1001.
+`apps/backend/Dockerfile` (`ci/images.json`). The image is distroless and runs as its built-in
+`nonroot` user, uid **65532** — there is no `backend` user in it. The chart's `runAsUser: 1001`
+overrides that; the app tree is world-readable so reads still work and `/app` becomes
+non-writable, but the two numbers are not the same identity.
 
 **Ports.** Container `http` 3001. Service `http` 80 -> 3001 and `http-app` 3001 -> 3001, so both
 `http://xyne-backend` and `http://xyne-backend:3001` work in-cluster.
@@ -220,8 +222,12 @@ Requests 250m CPU / 250 MiB, limit 1 GiB.
 
 **Storage.** None.
 
-**Security.** uid 1001, capabilities dropped. `readOnlyRootFilesystem` is deliberately not set:
-the image CMD writes `/etc/nginx/nginx.conf`, and nginx writes `/tmp` and `/var/cache/nginx`.
+**Security.** uid **101**, capabilities dropped. The image is `nginxinc/nginx-unprivileged`,
+whose nginx user is uid 101 and which owns `/var/cache/nginx`; `fsGroup` only chowns mounted
+volumes, never the image's own layers, so overriding `runAsUser` away from 101 crash-loops the
+pod with `mkdir() "/var/cache/nginx/client_temp" failed (13: Permission denied)`.
+`readOnlyRootFilesystem` is deliberately not set: nginx writes `/tmp` (where the CMD renders
+`nginx.conf` from its template) and `/var/cache/nginx`.
 
 **Networking defaults.** Ingress host `spaces.example.com`, path `/`.
 
@@ -518,7 +524,6 @@ BullMQ workers in front of `xyne-claw`. Everything it serves lives under `/claw`
 **Secrets.** `xyne-claw-auth-secrets`. Required: `DATABASE_URL` (the `claw_auth` database),
 `ENCRYPTION_KEY` (32 bytes as 64 hex characters or the process refuses to boot),
 `CLAW_SERVICE_PRIVATE_KEY`, `SPACES_DELEGATION_PUBLIC_KEYS`, `CLAW_RUNTIME_PUBLIC_KEYS`. Optional: `REDIS_PASSWORD`,
-`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`,
 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`.
 
 **Environment.**
@@ -578,48 +583,6 @@ dropped. `runAsUser: 101` / `fsGroup: 101` is the `nginx` user of the image's ba
 **Gotchas.** The image's nginx config has a hard-coded `proxy_pass http://xyne-claw-auth:3003`.
 The auth backend must exist as Service `xyne-claw-auth` in the same namespace, and first: nginx
 exits at start if the name does not resolve. It serves only `/claw/`.
-
-## xyne-transcription-agent
-
-The LiveKit agent worker that transcribes calls, plus the voice-input HTTP endpoints.
-
-**Image.** `ghcr.io/juspay/xyne-spaces-transcription-agent`, release-stamped, built from
-`apps/backend/python-agent/Dockerfile` (user `appuser`; the chart runs it as uid 1001).
-
-**Ports.** Container `http` 8080; Service `http` 80 -> 8080 and `http-app` 8080 -> 8080. The
-worker dials out to LiveKit; the only listener is the aiohttp server on 8080 (`/health`,
-`/transcribe-audio`, `/embed-voice`, `/transcribe-stream`).
-
-**Health.** Liveness and readiness `GET /health` (initial 60 s / 20 s, timeout 5 s). `/health`
-shows the process is up, not that the worker registered with LiveKit.
-
-**Secrets.** `xyne-transcription-agent-secrets`. Required: `LIVEKIT_API_KEY`,
-`LIVEKIT_API_SECRET`, `TRANSCRIPTION_AGENT_API_KEY`. Optional: `REDIS_PASSWORD`,
-`AZURE_OPENAI_STT_API_KEY`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_TTS_API_KEY`,
-`DEEPGRAM_API_KEY`, `CHUTES_STT_API_KEY`, `GOOGLE_VOICE_CREDENTIALS_JSON`, `AWS_ACCESS_KEY_ID`,
-`AWS_SECRET_ACCESS_KEY`. Only the keys of the selected providers are needed.
-
-**Environment.** `HEALTH_PORT` (`"8080"`), `LIVEKIT_URL` (`ws://livekit:7880`, a placeholder),
-`LIVEKIT_TRANSCRIPTION_AGENT_NAME` (`xyne-automatic`; must match the name the backend dispatches
-to), `BACKEND_URL` (`http://xyne-backend`), `REDIS_HOST` / `REDIS_PORT` / `REDIS_TLS`, the
-provider selection `STT_PROVIDER` / `STT_MODEL` (`azure`) and `VOICE_INPUT_STT_MODEL` (`google`),
-the per-provider settings (`AZURE_OPENAI_STT_*`, `GOOGLE_STT_*`, `DEEPGRAM_*`, `AZURE_OPENAI_*`,
-`AZURE_OPENAI_TTS_*`), VAD tuning (`VAD_*`), `AI_VOICE_ENABLED_DEFAULT` (`"false"`),
-`DIARIZATION_ENABLED` (`"false"`), `STORAGE_PROVIDER` (`s3`), `GCS_PROJECT_ID` and
-`TRANSCRIPTION_BUCKET_NAME` (both `""`; set the bucket).
-
-**Scaling and disruption.** 1 replica, HPA 1-1, PDB `maxUnavailable: 1`. Scale-down is
-deliberately slow (600 s window, one pod per 10 minutes) and `terminationGracePeriodSeconds` is
-600: removing a worker kills the transcription it is running. Requests 1 CPU / 2 GiB, limit 4 GiB.
-
-**Storage.** EmptyDir `transcriptions` at `/app/transcriptions`.
-
-**Security.** uid 1001, capabilities dropped.
-
-**Networking defaults.** Ingress host `transcription.example.com`, path `/`.
-
-**Gotchas.** `DIARIZATION_ENABLED=true` only works with an image built with
-`--build-arg DIARIZATION_ENABLED=true`.
 
 ## xyne-lighton-ocr
 
@@ -1000,8 +963,8 @@ uses `xyne-redis.<namespace>.svc`), port 6379, and their own `REDIS_PASSWORD` en
 
 ## xyne-sandbox-router
 
-Forwards HTTP and WebSocket traffic to Kata sandbox pods, by `X-Sandbox-*` headers or the
-`/claw-preview/<sandboxId>/...` path.
+Forwards HTTP and WebSocket traffic to Kata sandbox pods, by `X-Sandbox-*` headers. Only claw
+calls it; nothing routes it outside the cluster.
 
 **Image.** `ghcr.io/juspay/xyne-spaces-sandbox-router`, release-stamped, built from
 `claw-deployments/kata-infra/sandbox-router-ws/Dockerfile` (a fork of the upstream agent-sandbox
@@ -1012,10 +975,16 @@ Forwards HTTP and WebSocket traffic to Kata sandbox pods, by `X-Sandbox-*` heade
 
 **Health.** Liveness and readiness `GET /healthz` (initial 10 s / 5 s).
 
-**Secrets.** None.
+**Secrets.** `xyne-claw-auth-secrets`: `CLAW_RUNTIME_PUBLIC_KEYS`, the map claw-auth already holds.
+`xyne-claw-mcp-service-secrets`: `CLAW_DATA_PLANE_PUBLIC_KEYS`, the MCP service's map. `xyne-sandbox-router-secrets`:
+`SANDBOX_ROUTER_PRIVATE_KEY`, the router's own P-256 key; the data plane holds its public half as
+`CLAW_SANDBOX_ROUTER_PUBLIC_KEY` and seals sandbox tool calls to it. The router doesn't start without
+all three. Each call carries `X-Sandbox-Token`, which the runtime signs for
+one port of one sandbox; any other call is refused.
 
-**Environment.** `PROXY_TIMEOUT_SECONDS` (`"300"`; 180 in code) and `CLAW_PREVIEW_NAMESPACE`
-(`xyne-apps` in code).
+**Environment.** `PROXY_TIMEOUT_SECONDS` (`"300"`; 180 in code). `SANDBOX_NAMESPACES`: comma-separated
+namespaces calls may go to (empty: any the runtime signed for). `SANDBOX_PORTS`: ports calls may go to
+(`8888,9223,8931` in code).
 
 **Scaling and disruption.** 1 replica, HPA 1-3 on CPU/memory, PDB off, `RollingUpdate`
 `maxSurge: 1`. Requests 100m CPU / 256 MiB, limit 2 GiB (connections are long-lived WebSockets).
@@ -1029,18 +998,13 @@ capabilities dropped, `runAsNonRoot`.
 `serviceAccount.automount: false`.
 
 **Networking defaults.** Ingress host `sandbox.spaces.example.com`, path `/`; Istio VirtualService
-`timeout: 0s`.
+`timeout: 0s`. `networkPolicy` is off; when on, only pods labelled `app: xyne-claw` in the same
+namespace connect in.
 
 **Gotchas.**
 
 - `X-Sandbox-Namespace` falls back to `default` when absent; the caller (`xyne-claw` via
   `KATA_NAMESPACE`) must send the namespace the sandboxes live in.
-- The `/claw-preview/<sandboxId>/...` path mode (noVNC, no headers) targets port 6080 in the
-  namespace from `CLAW_PREVIEW_NAMESPACE` (default `xyne-apps`); the root chart sets it to the
-  install namespace. The root chart also adds a `/claw-preview/` route on the main host to this
-  service (timeout `0s` for the noVNC WebSocket) and sets xyne-claw's `SANDBOX_PREVIEW_BASE_URL` to
-  the public URL, whenever both the sandbox addon and xyne-claw are on. The route has no auth:
-  anyone holding a sandbox id can watch and drive that sandbox's browser.
 - The sandbox NetworkPolicy in `deployment/argocd/addons/sandbox` admits pods labelled
   `app: xyne-sandbox-router`. That label is the chart's `fullname`; keep `fullnameOverride` in
   step with the addon's `router.name`.
@@ -1123,7 +1087,6 @@ replication-manager overrides and the three Vespa role overrides. `global.imageR
 | `xyne-claw` | xyne-claw | off | |
 | `xyne-claw-auth` | xyne-claw-auth | off | |
 | `xyne-claw-auth-frontend` | xyne-claw-auth-frontend | off | needs `xyne-claw-auth` |
-| `xyne-transcription-agent` | xyne-transcription-agent | off | needs a LiveKit server |
 | `xyne-lighton-ocr` | xyne-lighton-ocr | off | |
 | `xyne-lighton-model` | xyne-lighton-model | off | needs a GPU node and the NVIDIA device plugin |
 | `xyne-vespa` | xyne-vespa | off | the configserver; needs `image.tag` |

@@ -46,6 +46,7 @@ import { readFile, stat, readdir } from "node:fs/promises";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
 import { prisma } from "../src/db.js";
 import { skillRepository } from "../src/repositories/skillRepository.js";
+import { TEXT_AGENT } from "../src/lib/data-plane.js";
 
 const SKILL_SLUG = process.env["SKILL_SLUG"] ?? "cam-templates";
 const SKILL_NAME = process.env["SKILL_NAME"] ?? "CAM templates";
@@ -208,25 +209,28 @@ async function main(): Promise<void> {
       slug: SKILL_SLUG,
       name: SKILL_NAME,
       description: "AcroForm PDF templates the credit-appraisal-agent fills.",
-      content: SKILL_CONTENT,
+      content: "",
       org: { connect: { id: orgId } },
     },
     {
       name: SKILL_NAME,
       description: "AcroForm PDF templates the credit-appraisal-agent fills.",
-      content: SKILL_CONTENT,
     },
   );
+  // The body and files are stored texts (G4), put with reason seed.
+  const actor = { orgId, userId: TEXT_AGENT };
+  await skillRepository.putBody(actor, skill, { plain: SKILL_CONTENT, reason: "seed" });
   console.log(`[seed-cam-templates] Skill upserted: ${skill.slug} (id=${skill.id})`);
 
   // 2. Replace the SkillFile bundle. The skillRepository.replaceFiles call
   //    deletes existing rows and inserts the new ones atomically — safe to
   //    re-run.
   await skillRepository.replaceFiles(
-    skill.id,
+    actor,
+    skill,
     bundle.map((b) => ({
       relativePath: b.relativePath,
-      content: b.content,
+      content: { plain: b.content, reason: "seed" as const },
       contentType: b.contentType,
     })),
   );

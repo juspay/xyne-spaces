@@ -1,3 +1,5 @@
+import { servicePrincipal } from "../acl/identity.js";
+import { runAs } from "../acl/principal.js";
 import { metrics } from "@opentelemetry/api";
 import { errMsg } from "../lib/errors.js";
 import type { Counter, Histogram, Meter } from "@opentelemetry/api";
@@ -292,8 +294,9 @@ export async function recordDailyBriefActivity(
         lastSeenAt: now,
       },
     });
-  } catch {
+  } catch (err) {
     // metrics must never break a request
+    log.warn(`[daily-brief] activity not recorded kind=${kind}: ${errMsg(err)}`);
   }
 }
 
@@ -338,6 +341,9 @@ function dayKeysBack(key: (dateBucket: string) => string, days: number): string[
     key(formatDayIST(new Date(now - i * 24 * 60 * 60 * 1000))),
   );
 }
+
+/** The gauges count every org's briefs, so they read as the scheduler. */
+const everyOrg = <T>(read: () => Promise<T>): Promise<T> => runAs(servicePrincipal("scheduler"), read);
 
 /**
  * Global lifetime totals, re-read on every export tick:
@@ -421,8 +427,8 @@ export function registerDailyBriefGauges(): void {
           eligibleUsers,
           deliveredToday,
         ] = await Promise.all([
-          prisma.generatedContent.count({ where }),
-          prisma.generatedContent.groupBy({ by: ["userId"], where }),
+          everyOrg(() => prisma.generatedContent.count({ where })),
+          everyOrg(() => prisma.generatedContent.groupBy({ by: ["userId"], where })),
           redis.get(REGEN_COUNT_KEY).catch(() => null),
           redis.scard(REGEN_USERS_KEY).catch(() => 0),
           redis.scard(DEFAULT_REJECTED_USERS_KEY).catch(() => 0),
@@ -437,9 +443,9 @@ export function registerDailyBriefGauges(): void {
           redis.get(switchSourceCountKey("date_picker")).catch(() => null),
           prisma.user.count({ where: { dailyBriefEnabled: true } }),
           prisma.user.count(),
-          prisma.generatedContent.count({
+          everyOrg(() => prisma.generatedContent.count({
             where: { ...where, dateBucket: formatDayIST(new Date()) },
-          }),
+          })),
         ]);
         result.observe(usersGauge, users.length);
         result.observe(briefsGauge, briefs);

@@ -7,6 +7,7 @@ import { googleFetch } from "./oauth.js";
 import { type CitedText, inlineCitationToken, externalCitation, driveFileUrl } from "./citations.js";
 import { xlsxToText } from "./office.js";
 import type { Citation } from "../../types/citation.js";
+import { GOOGLE_HOSTS, providerFetch } from "../../mcp/outbound.js";
 
 const BASE = "https://www.googleapis.com/drive/v3";
 const MAX_DRIVE_UPLOAD_BYTES = 1_000_000; // 1MB text payload guardrail
@@ -197,7 +198,7 @@ export async function readDriveFile(
       // Fallback: download the raw xlsx and parse it locally.
       try {
         const dlUrl = `${BASE}/files/${encodeURIComponent(fileId)}?alt=media`;
-        const dlResponse = await fetch(dlUrl, { headers: { Authorization: `Bearer ${token}` } });
+        const dlResponse = await providerFetch(dlUrl, GOOGLE_HOSTS, { headers: { Authorization: `Bearer ${token}` } }, { followRedirects: true });
         if (dlResponse.ok) {
           const buffer = Buffer.from(await dlResponse.arrayBuffer());
           const content = xlsxToText(buffer);
@@ -221,10 +222,9 @@ export async function readDriveFile(
       exportUrl = `${BASE}/files/${encodeURIComponent(fileId)}/export?mimeType=${encodeURIComponent(exportInfo.mime)}`;
     }
 
-    const response = await fetch(exportUrl, {
+    const response = await providerFetch(exportUrl, GOOGLE_HOSTS, {
       headers: { Authorization: `Bearer ${token}` },
-      redirect: "follow",
-    });
+    }, { followRedirects: true });
     if (!response.ok) {
       const err = await response.text();
       throw new Error(`Drive export failed: ${response.status} ${err}`);
@@ -238,9 +238,9 @@ export async function readDriveFile(
 
   // Regular file — download content
   const url = `${BASE}/files/${encodeURIComponent(fileId)}?alt=media`;
-  const response = await fetch(url, {
+  const response = await providerFetch(url, GOOGLE_HOSTS, {
     headers: { Authorization: `Bearer ${token}` },
-  });
+  }, { followRedirects: true });
   if (!response.ok) {
     const err = await response.text();
     throw new Error(`Drive download failed: ${response.status} ${err}`);
@@ -381,8 +381,9 @@ export async function uploadDriveFile(
     `${content}\r\n` +
     `--${boundary}--`;
 
-  const res = await fetch(
+  const res = await providerFetch(
     `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink`,
+    GOOGLE_HOSTS,
     {
       method: "POST",
       headers: {

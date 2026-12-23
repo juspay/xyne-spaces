@@ -4,13 +4,13 @@ WORKDIR /app
 
 # eMudhra emSign G3 CA compromise (Oct 2026): force the patched system CA bundle (>= 20261020).
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends --only-upgrade ca-certificates \
+    && apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY sandbox_router.py .
+COPY sandbox_router.py sealed_calls.py ./
 
 # Run as an unprivileged user. Port 8080 is >1024 so no capability is needed to bind it.
 RUN useradd --system --uid 10001 --create-home appuser

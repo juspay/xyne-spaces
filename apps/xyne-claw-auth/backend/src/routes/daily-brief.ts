@@ -1,12 +1,15 @@
 import { Router, type Request, type Response } from "express";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../db.js";
-import { getRequesterId, getOrgId, isAgentAdmin, requireRequester } from "../middleware/agent-acl.js";
-import { asyncHandler, ok, badRequest, unauthorized, forbidden } from "../lib/http.js";
+import { getRequesterId, getOrgId, requireRequester } from "../middleware/agent-acl.js";
+import { asyncHandler, ok, badRequest, unauthorized } from "../lib/http.js";
 import { createLogger } from "../logger.js";
 import { CONFIG } from "../config.js";
+import { TextInput, textSource } from "./texts.js";
+import { deleteNamedTexts } from "../lib/data-plane.js";
 import { clawUserTokenFromRequest, rememberRunClawUserToken } from "../lib/spaces-request-auth.js";
 import {
+  agentRunRepository,
   userAgentInstructionRepository,
   generatedContentRepository,
   DAILY_BRIEF_KIND,
@@ -27,13 +30,19 @@ import {
   type BriefSwitchSource,
 } from "../otel/daily-brief-metrics.js";
 
+import { guard } from "../acl/guard.js";
+import { principalOf } from "../acl/principal.js";
+import { visibleWhere } from "../acl/policies/agent-list.js";
+import { agentAdmin, member } from "../acl/policies/org.js";
+
 const log = createLogger("daily-brief-routes");
+
 const MAX_INSTRUCTIONS = 8000;
 
 const router = Router();
 
 /** GET /config — the user's Daily Brief enable flag + custom instructions. */
-router.get("/config", asyncHandler(async (req: Request, res: Response) => {
+router.get("/config", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!userId || !orgId) throw unauthorized();
@@ -50,7 +59,7 @@ router.get("/config", asyncHandler(async (req: Request, res: Response) => {
 }));
 
 /** PUT /config — toggle the brief on/off and/or set custom instructions. */
-router.put("/config", asyncHandler(async (req: Request, res: Response) => {
+router.put("/config", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!userId || !orgId) throw unauthorized();
@@ -84,22 +93,21 @@ router.put("/config", asyncHandler(async (req: Request, res: Response) => {
   }
 
   if (body.instructions !== undefined || body.instructionsEnabled !== undefined) {
-    if (
-      body.instructions !== undefined &&
-      body.instructions !== null &&
-      typeof body.instructions !== "string"
-    ) {
-      throw badRequest("instructions must be a string or null");
+    const input = body.instructions === undefined || body.instructions === null ? undefined : TextInput.safeParse(body.instructions);
+    if (input && !input.success) throw badRequest("instructions must be a string, a sealed text or null");
+    // Absent instructionsEnabled keeps the historical write-enables behaviour.
+    const enabled = typeof body.instructionsEnabled === "boolean" ? body.instructionsEnabled : true;
+    const text = input?.data;
+    if (text === undefined || text === "") {
+      // null or "" clears the text, and deletes the stored one.
+      const clear = body.instructions !== undefined;
+      const before = clear ? await userAgentInstructionRepository.findByUserAndAgent(userId, orgId, DAILY_BRIEF_SLUG) : null;
+      await userAgentInstructionRepository.upsert(userId, orgId, DAILY_BRIEF_SLUG, { enabled, ...(clear ? { instructions: "" } : {}) });
+      await deleteNamedTexts({ orgId, userId }, [before?.instructions]);
+    } else {
+      const { source, base } = textSource(req, typeof text === "string" ? text.slice(0, MAX_INSTRUCTIONS) : text, true);
+      await userAgentInstructionRepository.putInstructions({ orgId, userId }, DAILY_BRIEF_SLUG, source, base, enabled);
     }
-    const data: { instructions?: string; enabled?: boolean } = {
-      // Absent instructionsEnabled keeps the historical write-enables behaviour.
-      enabled: typeof body.instructionsEnabled === "boolean" ? body.instructionsEnabled : true,
-    };
-    if (body.instructions !== undefined) {
-      data.instructions =
-        typeof body.instructions === "string" ? body.instructions.slice(0, MAX_INSTRUCTIONS) : "";
-    }
-    await userAgentInstructionRepository.upsert(userId, orgId, DAILY_BRIEF_SLUG, data);
   }
 
   const [user, instruction] = await Promise.all([
@@ -115,7 +123,7 @@ router.put("/config", asyncHandler(async (req: Request, res: Response) => {
 }));
 
 /** GET /latest — today's stored brief (falls back to the most recent one). */
-router.get("/latest", asyncHandler(async (req: Request, res: Response) => {
+router.get("/latest", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   const userId = requireRequester(req);
   const orgId = getOrgId(req);
   const today = briefDateBucket();
@@ -133,27 +141,29 @@ router.get("/latest", asyncHandler(async (req: Request, res: Response) => {
     data: row.data,
     generatedAt: row.generatedAt,
     isToday: row.dateBucket === today,
+    open: (await agentRunRepository.withOpenScope([row]))[0]!.open,
   });
 }));
 
 /** GET /history — the user's recent briefs, newest first (for the history list). */
-router.get("/history", asyncHandler(async (req: Request, res: Response) => {
+router.get("/history", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   const userId = requireRequester(req);
   const limitRaw = Number(req.query.limit);
   const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.trunc(limitRaw), 1), 100) : 30;
   const rows = await generatedContentRepository.findHistory(userId, DAILY_BRIEF_KIND, limit);
-  ok(res, rows.map((row) => ({
+  ok(res, (await agentRunRepository.withOpenScope(rows)).map((row) => ({
     date: row.dateBucket,
     status: row.status,
     content: row.content,
     data: row.data,
     agentSlug: row.agentSlug,
     generatedAt: row.generatedAt,
+    open: row.open,
   })));
 }));
 
 /** GET /dates — every day the user has a brief for, newest first (date + status, no content). */
-router.get("/dates", asyncHandler(async (req: Request, res: Response) => {
+router.get("/dates", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   const userId = requireRequester(req);
   const limitRaw = Number(req.query.limit);
   const limit = Number.isFinite(limitRaw)
@@ -164,7 +174,7 @@ router.get("/dates", asyncHandler(async (req: Request, res: Response) => {
 }));
 
 /** GET /by-date/:date — the stored brief for one YYYY-MM-DD bucket. */
-router.get("/by-date/:date", asyncHandler(async (req: Request, res: Response) => {
+router.get("/by-date/:date", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   const userId = requireRequester(req);
   const date = String(req.params.date ?? "");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw badRequest("date must be YYYY-MM-DD");
@@ -181,6 +191,7 @@ router.get("/by-date/:date", asyncHandler(async (req: Request, res: Response) =>
     agentSlug: row.agentSlug,
     generatedAt: row.generatedAt,
     isToday: row.dateBucket === briefDateBucket(),
+    open: (await agentRunRepository.withOpenScope([row]))[0]!.open,
   });
 }));
 
@@ -189,7 +200,7 @@ router.get("/by-date/:date", asyncHandler(async (req: Request, res: Response) =>
  * holds the recent window in memory, so most switches never hit the server and
  * cannot be inferred from any other route.
  */
-router.post("/switched", async (req: Request, res: Response) => {
+router.post("/switched", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const userId = getRequesterId(req);
     const orgId = getOrgId(req);
@@ -215,7 +226,7 @@ router.post("/switched", async (req: Request, res: Response) => {
  * today's stored brief. Emits: `start`, `progress` (label), `complete` (brief +
  * markdown), or `error`.
  */
-router.post("/regenerate", async (req: Request, res: Response) => {
+router.post("/regenerate", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!userId) {
@@ -292,16 +303,17 @@ router.post("/regenerate", async (req: Request, res: Response) => {
  * GET /settings — which agent runs this org's brief + the pickable agents.
  * Readable by any authenticated user (informational). Returns the effective slug
  * (resolved override→default), the raw org override (null if unset), the
- * deployment default, and the org's enabled agents for a picker.
+ * deployment default, and the enabled agents the caller may see, for a picker.
  */
-router.get("/settings", asyncHandler(async (req: Request, res: Response) => {
+router.get("/settings", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   const orgId = getOrgId(req);
-  if (!userId || !orgId) throw unauthorized();
+  const visible = await visibleWhere(principalOf(req)!);
+  if (!userId || !orgId || !visible) throw unauthorized();
   const [org, agents, effective] = await Promise.all([
     prisma.organization.findUnique({ where: { id: orgId }, select: { dailyBriefAgentSlug: true } }),
     prisma.agent.findMany({
-      where: { orgId, enabled: true },
+      where: { AND: [visible, { enabled: true }] },
       select: { slug: true, name: true },
       orderBy: { name: "asc" },
     }),
@@ -319,12 +331,10 @@ router.get("/settings", asyncHandler(async (req: Request, res: Response) => {
  * PUT /settings — set (or clear, with null) which agent runs this org's brief.
  * AGENT-ADMIN only. A non-null slug must be an existing enabled agent in the org.
  */
-router.put("/settings", asyncHandler(async (req: Request, res: Response) => {
+router.put("/settings", guard({ who: ["user"], check: agentAdmin }), asyncHandler(async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!userId || !orgId) throw unauthorized();
-  const admin = await isAgentAdmin(userId, orgId);
-  if (!admin) throw forbidden("Only an agent admin can change the daily brief agent");
   const body = req.body as { agentSlug?: unknown };
   if (body.agentSlug !== undefined && body.agentSlug !== null && typeof body.agentSlug !== "string") {
     throw badRequest("agentSlug must be a string or null");

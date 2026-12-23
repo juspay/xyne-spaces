@@ -50,7 +50,6 @@ env:
   AUTH_SERVICE_URL: http://localhost:3003
   AUTH_SERVICE_INTERNAL_URL: http://xyne-claw-auth:3003
   XYNE_CLAW_URL: http://xyne-claw:8081
-  CLAW_MCP_URL: http://xyne-claw-mcp-service:3010
   SPACES_BACKEND_URL: http://xyne-backend
   REDIS_HOST: redis
   REDIS_PORT: "6379"
@@ -83,25 +82,14 @@ secretEnv:
   CLAW_RUNTIME_PUBLIC_KEYS:
     name: xyne-claw-auth-secrets
     key: CLAW_RUNTIME_PUBLIC_KEYS
+  # The data plane's public keys: verify scheduled jobs' tickets.
+  CLAW_DATA_PLANE_PUBLIC_KEYS:
+    name: xyne-claw-auth-secrets
+    key: CLAW_DATA_PLANE_PUBLIC_KEYS
+    optional: true
   REDIS_PASSWORD:
     name: xyne-claw-auth-secrets
     key: REDIS_PASSWORD
-    optional: true
-  GOOGLE_CLIENT_ID:
-    name: xyne-claw-auth-secrets
-    key: GOOGLE_CLIENT_ID
-    optional: true
-  GOOGLE_CLIENT_SECRET:
-    name: xyne-claw-auth-secrets
-    key: GOOGLE_CLIENT_SECRET
-    optional: true
-  MICROSOFT_CLIENT_ID:
-    name: xyne-claw-auth-secrets
-    key: MICROSOFT_CLIENT_ID
-    optional: true
-  MICROSOFT_CLIENT_SECRET:
-    name: xyne-claw-auth-secrets
-    key: MICROSOFT_CLIENT_SECRET
     optional: true
   AWS_ACCESS_KEY_ID:
     name: xyne-claw-auth-secrets

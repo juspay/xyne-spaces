@@ -5,6 +5,9 @@
  */
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../../../lib/errors.js";
+import { guard } from "../../../acl/guard.js";
+import { runAs } from "../../../acl/principal.js";
+import { servicePrincipal } from "../../../acl/identity.js";
 import { createLogger } from "../../../logger.js";
 import { getSurfaceAdapter } from "../../../lib/surface-adapter.js";
 import {
@@ -24,7 +27,11 @@ const log = createLogger("slack-commands");
 export const commandsRouter = Router();
 const router = commandsRouter;
 
-router.post("/commands", async (req: Request, res: Response) => {
+// Slack signs every command (checked in handleCommand with the team's signing secret).
+router.post("/commands", guard({ who: ["public"] }), (req: Request, res: Response) =>
+  runAs(servicePrincipal("slack-ingress"), () => handleCommand(req, res)));
+
+async function handleCommand(req: Request, res: Response): Promise<void> {
   try {
     const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
     const adapter = getSurfaceAdapter("slack");
@@ -102,7 +109,7 @@ router.post("/commands", async (req: Request, res: Response) => {
     });
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}
 
 async function processSlackCommand(input: {
   tenant: Awaited<ReturnType<typeof resolveSurfaceTenant>>;

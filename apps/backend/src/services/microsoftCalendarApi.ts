@@ -18,6 +18,22 @@ function graphFetch(url: string, init: RequestInit): Promise<Response> {
   return fetch(url, init);
 }
 
+const CALENDAR_DELTA_PATH = '/v1.0/me/calendarview/delta';
+
+/**
+ * Whether a link is one this client's calendar delta query hands back (`@odata.deltaLink` / `@odata.nextLink`): Graph's
+ * origin and the calendarView delta path. A sync resumes only from such a link.
+ */
+export function isMicrosoftCalendarDeltaLink(link: unknown): link is string {
+  if (typeof link !== 'string') return false;
+  try {
+    const url = new URL(link);
+    return url.origin === GRAPH_ORIGIN && url.pathname.toLowerCase() === CALENDAR_DELTA_PATH;
+  } catch {
+    return false;
+  }
+}
+
 interface CalendarFetchResult<TEvent> {
   events: TEvent[];
   truncated: boolean;

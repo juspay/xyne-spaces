@@ -174,7 +174,7 @@ export async function buildGmailRaw(message: MailMessage, workspaceId?: string):
 
   if (!workspaceId) throw new Error('A mail with protected text needs its workspace');
   const binaryBytes = attachments.reduce((sum, a) => sum + (isTextContent(a.content) ? 0 : attachmentByteLength(a.content)), 0);
-  if (config.enc.apiClientEncryptionEnabled && binaryBytes > SEALED_MAIL_ATTACHMENT_LIMIT_BYTES) {
+  if (config.enc.enableDbEncryption && binaryBytes > SEALED_MAIL_ATTACHMENT_LIMIT_BYTES) {
     throw new UnreadableMailTooLargeError(binaryBytes);
   }
 

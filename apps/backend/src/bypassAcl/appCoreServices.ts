@@ -4,15 +4,11 @@ import { AuthProvider, UserStatus } from '@xyne/shared';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { db, DatabaseClient } from '@/database/client';
-import { repositories } from '@/database/repositories';
 import { authSessionService } from '@/services/authSessionService';
 import { completeLogin } from '@/services/loginCompletionService';
 import { UserService } from '@/services/userService';
 import { setOnboardingCookie } from '@/utils/onboardingCookie';
 import { recordCsatRating, getExistingCsatRating } from '@/services/csatFields';
-import { callEncryptionService } from '@/services/callEncryptionService';
-import { callRecordingService } from '@/services/callRecordingService';
-import { getEncryptionProvider } from '@/services/encryption';
 import { unifiedBotUserService } from '@/bots/unified/index.js';
 import { pubSubWatchService } from '@/pubsub/index';
 import { WORKFLOWS_SCOPE } from '@/workflowsV2/constants';
@@ -93,16 +89,6 @@ export function getLastWorkspaceAccessForRefreshData(sessionId: string) {
   );
 }
 
-/** Relocated from controllers/authV2Controller.ts electron exchange. The user's org role, in the workspace being logged into. */
-export function getElectronExchangeOrgRoleData(userId: string, workspaceId: string, orgMemberId: string) {
-  return inWorkspace(
-    ['OrgMember'],
-    "electron exchange: the user's org role, in the workspace being logged into",
-    { userId, workspaceId },
-    async () => await userService().getOrgRole(orgMemberId),
-  );
-}
-
 /** What loginToWorkspaceData answers with: the member's user is inactive (caller refuses with a 403), or the login's results. */
 export type LoginToWorkspaceResult =
   | { kind: 'inactive' }
@@ -117,9 +103,10 @@ export type LoginToWorkspaceResult =
     };
 
 /**
- * Relocated from controllers/authV2Controller.ts loginWorkspace. The workspace is chosen
- * (workspaceId from the request): create or load the member's user in it and issue the session,
- * all inside that workspace's scope.
+ * Relocated from controllers/authV2Controller.ts loginWorkspace. The workspace is known (picked
+ * through login-workspace, or the member's only one in the OAuth exchange's auto-login): create or
+ * load the member's user in it and issue the session, all inside that workspace's scope.
+ * `cookieOptions` overrides the access and onboarding cookies (native mobile needs sameSite none).
  */
 export function loginToWorkspaceData(args: {
   req: Parameters<typeof completeLogin>[0];
@@ -129,13 +116,11 @@ export function loginToWorkspaceData(args: {
   provider: string;
   isAutoLogin: boolean;
   oauthUserData: { email: string; name: string; googleId?: string; providerUserId?: string; picture?: string };
-  pendingRefreshToken: string | undefined;
-  pendingAccessToken: string | undefined;
-  pendingAccessTokenExpiry: Date | undefined;
+  cookieOptions?: Parameters<typeof completeLogin>[2]['cookieOptions'];
 }): Promise<LoginToWorkspaceResult> {
-  const { req, res, workspaceId, platform, provider, isAutoLogin, oauthUserData, pendingRefreshToken, pendingAccessToken, pendingAccessTokenExpiry } = args;
+  const { req, res, workspaceId, platform, provider, isAutoLogin, oauthUserData, cookieOptions } = args;
   return asService(
-    ['User', 'UserPresence', 'Channel', 'AuthSession', 'OrgMember'],
+    ['User', 'Workspace', 'Invitation', 'UserPresence', 'Channel', 'AuthSession', 'OrgMember'],
     'login-workspace: create or load the member\'s user in the chosen workspace and issue the session',
     'login-workspace',
     workspaceId,
@@ -166,17 +151,13 @@ export function loginToWorkspaceData(args: {
       const login = await completeLogin(req, res, {
         user: { ...workspaceUser, workspaceId },
         loginMethod: isAutoLogin ? 'AUTO_LOGIN' : (provider as AuthProvider),
-        providerTokens: {
-          refreshToken: pendingRefreshToken,
-          accessToken: pendingAccessToken,
-          accessTokenExpiry: pendingAccessTokenExpiry,
-        },
+        cookieOptions,
       });
 
       const isProduction = config.env === 'production';
       setOnboardingCookie(res, isNewUser, {
-        secure: isProduction,
-        sameSite: 'strict' as const,
+        secure: cookieOptions?.secure ?? isProduction,
+        sameSite: cookieOptions?.sameSite ?? ('strict' as const),
       });
       if (isNewUser) {
         logger.info(`[LOGIN-WORKSPACE] Set is_new_user cookie for new user: ${workspaceUser.email}`);
@@ -295,111 +276,6 @@ export function handleLivekitWebhookEventInCallWorkspaceData(workspaceId: string
   );
 }
 
-// ─── controllers/recordingTemplateController.ts ────────────────────────────────
-
-type RecordingTemplateAnswerData = { status: number; body: Record<string, unknown> };
-
-/** Runs `fn` in the workspace of the call whose externalId (unique) is the recorder token's room. */
-async function inRecordedCallWorkspace<T>(room: string, fn: () => Promise<T>): Promise<T> {
-  const workspaceId = await resolveWorkspaceIdFromModel(db, 'call', { externalId: room }).catch(() => null);
-  if (!workspaceId) return fn();
-  return asService(
-    ['Call', 'CallRecording'],
-    "recording template: a recorder's request for one call, in the call's workspace",
-    'recording-template',
-    workspaceId,
-    fn,
-  );
-}
-
-/** Relocated from controllers/recordingTemplateController.ts egressCallKeyAnswer. A recorder's call-key request, in the recorded call's workspace. */
-export function egressCallKeyInRecordedCallWorkspaceData(room: string, keyVersion: number): Promise<RecordingTemplateAnswerData> {
-  return inRecordedCallWorkspace(room, async () => {
-    try {
-      const call = await repositories.calls.findByExternalId(room);
-      if (!call || !callEncryptionService.isServiceKeyed(call)) {
-        return { status: 200, body: { encrypted: false } };
-      }
-      const recording = await repositories.callRecordings.findActiveByCallId(call.id);
-      if (!recording) {
-        logger.warn(`[RecordingTemplate] egress_call_key_refused | room=${room}, reason=not_recording`);
-        return { status: 404, body: { success: false, error: 'No encrypted recording in progress for this call' } };
-      }
-      const encryptedKey = await callEncryptionService.recordingClientCallKey(call, keyVersion);
-      logger.info(
-        `[RecordingTemplate] call_key_released | room=${room}, recording=${recording.id}, source=service`
-      );
-      return { status: 200, body: { encrypted: true, encryptedKey } };
-    } catch (error) {
-      logger.error(`[RecordingTemplate] egress_call_key_failed | room=${room}`, error);
-      return { status: 500, body: { success: false, error: 'Failed to load the call key' } };
-    }
-  });
-}
-
-/** Relocated from controllers/recordingTemplateController.ts egressStorageKeyAnswer. A recorder's storage-key request, in the recorded call's workspace. */
-export function egressStorageKeyInRecordedCallWorkspaceData(room: string, egressId: string, keyVersion: number): Promise<RecordingTemplateAnswerData> {
-  return inRecordedCallWorkspace(room, async () => {
-    try {
-      // The egress id is stored right after egress starts; egress retries until it is.
-      const recording = await repositories.callRecordings.findByEgressId(egressId);
-      if (!recording) {
-        return { status: 404, body: { success: false, error: 'No recording for this egress yet' } };
-      }
-      const call = await repositories.calls.findById(recording.callId);
-      if (!call || call.externalId !== room) {
-        logger.warn(
-          `[RecordingTemplate] egress_key_refused | egress=${egressId}, reason=room_mismatch`
-        );
-        return { status: 403, body: { success: false, error: 'Not this egress' } };
-      }
-      if (!config.callRecording.segmentEncryption || !callEncryptionService.isCallEncrypted(call)) {
-        return { status: 200, body: { encrypt: false } };
-      }
-      const key = await getEncryptionProvider().sealRecordingStorageKey({
-        workspaceId: call.workspaceId,
-        recordingId: recording.id,
-        proxyClient: { role: 'recording', version: keyVersion },
-      });
-      logger.info(
-        `[RecordingTemplate] egress_key_released | egress=${egressId}, recording=${recording.id}`
-      );
-      return { status: 200, body: {
-        encrypt: true,
-        recordingId: recording.id,
-        grant: key.grant,
-        keyVersion: key.keyVersion,
-      } };
-    } catch (error) {
-      logger.error(`[RecordingTemplate] egress_key_failed | egress=${egressId}`, error);
-      return { status: 500, body: { success: false, error: 'Failed to load the recording key' } };
-    }
-  });
-}
-
-/** Relocated from controllers/recordingTemplateController.ts recorderEndedAnswer. A recorder's ended report, in the recorded call's workspace. */
-export function recorderEndedInRecordedCallWorkspaceData(room: string, egressId: string, completedSuccessfully: boolean): Promise<RecordingTemplateAnswerData> {
-  return inRecordedCallWorkspace(room, async () => {
-    try {
-      const recording = await repositories.callRecordings.findByEgressId(egressId);
-      if (!recording) {
-        logger.warn(`[RecordingTemplate] recorder_ended_ignored | recorder=${egressId}, reason=no_recording`);
-        return { status: 200, body: { success: true } };
-      }
-      const call = await repositories.calls.findById(recording.callId);
-      if (!call || call.externalId !== room) {
-        logger.warn(`[RecordingTemplate] recorder_ended_refused | recorder=${egressId}, reason=room_mismatch`);
-        return { status: 403, body: { success: false, error: 'Not this recorder' } };
-      }
-      await callRecordingService.handleEgressEnded(egressId, completedSuccessfully);
-      return { status: 200, body: { success: true } };
-    } catch (error) {
-      logger.error(`[RecordingTemplate] recorder_ended_failed | recorder=${egressId}`, error);
-      return { status: 500, body: { success: false, error: 'Failed to finish the recording' } };
-    }
-  });
-}
-
 // ─── notification-service/consumers/notificationWorker.ts ──────────────────────
 
 /**
@@ -449,12 +325,14 @@ export async function renewExpiringWatchesInEveryWorkspaceData(
 // ─── tags/pipeline.ts ──────────────────────────────────────────────────────────
 
 /** Relocated from tags/pipeline.ts. Generates tags for one item, in the tagged item's own workspace. */
-export function generateTagsJobInWorkspaceData(job: Bull.Job<TagGenerationJobData>) {
+export async function generateTagsJobInWorkspaceData(job: Bull.Job<TagGenerationJobData>) {
+  // The workspace is the one of the email row the job points at.
+  const workspaceId = await resolveWorkspaceIdFromModel(db, 'email', { id: job.data.sourceId });
   return asService(
     ['Tag', 'Message', 'Conversation', 'Ticket'],
     'tag pipeline: generate tags for one item in its workspace',
     'tag-pipeline',
-    job.data.workspaceId,
+    workspaceId,
     async () => await tagGenerationPipeline.processGenerateTagsJob(job),
   );
 }

@@ -24,7 +24,7 @@ export async function resendFailedTurn(
       .slice(0, botIndex)
       .reverse()
       .find(m => m.type === 'user');
-  if (!user) return;
+  if (!user || user.textUnavailable) return;
 
   // submitQuery reads the messages through the state updater, so it sees them without this turn.
   setMessages(prev => prev.filter(m => m.id !== bot.id && m.id !== user.id));

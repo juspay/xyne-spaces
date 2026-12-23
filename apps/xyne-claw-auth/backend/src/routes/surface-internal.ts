@@ -1,20 +1,20 @@
 import { Router, type Request, type Response } from "express";
 import { callSurfaceTool, isSurfaceTool } from "../lib/surface-calls.js";
+import { guard } from "../acl/guard.js";
 
 const router = Router();
 
-router.post("/call", async (req: Request, res: Response) => {
+router.post("/call", guard({ who: ["run"] }), async (req: Request, res: Response) => {
   const body = req.body as {
-    userId?: unknown;
-    sessionId?: unknown;
     toolName?: unknown;
     params?: unknown;
   } | null;
 
-  const userId = typeof body?.userId === "string" ? body.userId.trim() : "";
+  // The run's user and run, from its token (requireAgentRun), never the body.
+  const userId = req.session?.userId ?? "";
   const toolName = typeof body?.toolName === "string" ? body.toolName.trim() : "";
   if (!userId || !toolName) {
-    res.status(400).json({ success: false, error: "userId and toolName are required" });
+    res.status(400).json({ success: false, error: "toolName is required" });
     return;
   }
   if (!isSurfaceTool(toolName)) {
@@ -29,7 +29,7 @@ router.post("/call", async (req: Request, res: Response) => {
 
   const result = await callSurfaceTool({
     userId,
-    sessionId: typeof body?.sessionId === "string" ? body.sessionId : null,
+    sessionId: req.session?.sessionId ?? null,
     toolName,
     args: params,
   });

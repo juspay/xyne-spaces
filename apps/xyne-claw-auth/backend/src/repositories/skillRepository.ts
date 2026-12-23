@@ -1,6 +1,8 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
+import { parseTextMarker } from "xyne-claw-shared/text-refs";
+import { deleteTexts, storeText, type TextActor, type TextSource } from "../lib/data-plane.js";
 
 const log = createLogger("skill-repository");
 
@@ -25,9 +27,12 @@ export function normalizeSkillRelativePath(input: string): string {
   return segs.join("/");
 }
 
+/** A file to store: its text (a browser's box, or plain with its reason), or the marker it already holds (kept). */
 export interface SkillFileInput {
   relativePath: string;
-  content: string;
+  content: TextSource | { marker: string };
+  /** The version a browser's box was made on. */
+  base?: number | undefined;
   contentType?: string | undefined;
 }
 
@@ -45,14 +50,14 @@ export const skillRepository = {
    * skills, including private ones owned by other users — necessary for
    * operators auditing skill libraries workspace-wide.
    */
-  listVisible: (opts: { userId?: string | string[]; isAdmin?: boolean; orgId?: string } = {}) => {
+  listVisible: (opts: { userId?: string | string[]; isAdmin?: boolean; orgId: string }) => {
     const base: Prisma.SkillWhereInput = opts.isAdmin
       ? {}
       : opts.userId
         ? { OR: [{ scope: "global" }, { ownerUserId: { in: [opts.userId].flat() } }] }
         : { scope: "global" };
-    // Phase-2: AND the caller's org when provided (see agentRepository.listVisible).
-    const where: Prisma.SkillWhereInput = opts.orgId ? { AND: [{ orgId: opts.orgId }, base] } : base;
+    // Always within the caller's org; a caller with no org lists nothing.
+    const where: Prisma.SkillWhereInput = { AND: [{ orgId: opts.orgId }, base] };
     return prisma.skill.findMany({
       where,
       orderBy: { name: "asc" },
@@ -110,12 +115,23 @@ export const skillRepository = {
       orderBy: { relativePath: "asc" },
     }),
 
+  /** Put the skill's body at the data plane (a legacy body is imported first); the column holds the marker. */
+  putBody: async (actor: TextActor, skill: { id: string; orgId: string }, source: TextSource, base?: number) => {
+    const put = await storeText(actor, "skill-body", { orgId: skill.orgId, skillId: skill.id }, source, { base });
+    return prisma.skill.update({ where: { id: skill.id }, data: { content: put.marker } });
+  },
+
   /**
-   * Replace the entire file set for a skill atomically. Empty `files` clears
-   * all extra files (the SKILL.md in Skill.content is unaffected).
+   * Replace the entire file set for a skill. Each new or changed file is put at the data
+   * plane (a file that sends back the marker it holds is kept as it is), then the rows are
+   * swapped atomically and the removed files' texts deleted. A put whose rows were never
+   * written is continued by the next upload (the data plane keeps one text per slot). The
+   * SKILL.md in Skill.content is unaffected.
    */
-  replaceFiles: async (skillId: string, files: SkillFileInput[]): Promise<void> => {
-    const rows = files.map((f) => {
+  replaceFiles: async (actor: TextActor, skill: { id: string; orgId: string }, files: SkillFileInput[]): Promise<void> => {
+    const existing = new Map((await prisma.skillFile.findMany({ where: { skillId: skill.id } })).map((f) => [f.relativePath, f]));
+    const rows = [];
+    for (const f of files) {
       const relativePath = normalizeSkillRelativePath(f.relativePath);
       // Forbid clashing with the auto-materialized SKILL.md — that comes
       // from Skill.content and writing a separate row for it would create
@@ -123,20 +139,25 @@ export const skillRepository = {
       if (relativePath === "SKILL.md") {
         throw new Error('relativePath "SKILL.md" is reserved (use Skill.content)');
       }
-      return {
-        skillId,
-        relativePath,
-        content: f.content,
-        contentType: f.contentType ?? null,
-        sizeBytes: Buffer.byteLength(f.content, "utf8"),
-      };
-    });
+      const old = existing.get(relativePath);
+      if ("marker" in f.content) {
+        if (!old || old.content !== f.content.marker) throw new Error(`${relativePath}: a kept file must send the marker it holds`);
+        rows.push({ skillId: skill.id, relativePath, content: old.content, contentType: f.contentType ?? old.contentType, sizeBytes: old.sizeBytes });
+        continue;
+      }
+      const put = await storeText(actor, "skill-file", { orgId: skill.orgId, skillId: skill.id, relativePath }, f.content, { base: f.base });
+      const sizeBytes = "plain" in f.content ? Buffer.byteLength(f.content.plain, "utf8") : put.facts.chars;
+      rows.push({ skillId: skill.id, relativePath, content: put.marker, contentType: f.contentType ?? null, sizeBytes });
+    }
+    const kept = new Set(rows.map((r) => r.relativePath));
+    const removed = [...existing.values()].filter((f) => !kept.has(f.relativePath)).flatMap((f) => parseTextMarker(f.content)?.id ?? []);
 
     await prisma.$transaction([
-      prisma.skillFile.deleteMany({ where: { skillId } }),
+      prisma.skillFile.deleteMany({ where: { skillId: skill.id } }),
       ...(rows.length > 0
         ? [prisma.skillFile.createMany({ data: rows, skipDuplicates: false })]
         : []),
     ]);
+    await deleteTexts({ orgId: skill.orgId, userId: actor.userId }, removed);
   },
 };

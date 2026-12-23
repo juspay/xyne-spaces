@@ -11,6 +11,9 @@ import { createLogger } from "./logger.js";
 import type { LatencyMetrics, TokenUsage, ToolInvocation } from "./debug/index.js";
 import type { LlmCallStat } from "./llm-turn-stats.js";
 import { clawAuthHeaders } from "./run-credentials.js";
+import { internalFetch } from "./safe-fetch.js";
+import { putTexts, requireRun } from "./data-plane.js";
+import { refOf } from "./markers.js";
 
 const log = createLogger("delegated-run");
 
@@ -47,7 +50,7 @@ export interface DelegatedRunFinish {
 async function post(path: string, body: unknown): Promise<void> {
   const base = SERVER.authServiceUrl.replace(/\/+$/, "");
   const url = `${base}/claw/api/v1/internal/delegated-run/${path}`;
-  const res = await fetch(url, {
+  const res = await internalFetch(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -61,7 +64,9 @@ async function post(path: string, body: unknown): Promise<void> {
 
 /** Opens the child's row as "running" so the panel shows it while it works. */
 export async function reportDelegatedRunStart(input: DelegatedRunStart): Promise<void> {
-  await post("start", input).catch((err: unknown) => {
+  // The row holds the task as a marker (G4): sealed in the caller's run, which the callee shares.
+  const start = async () => post("start", { ...input, task: refOf(input.task) ? input.task : (await putTexts(requireRun(), [input.task]))[0]!.marker });
+  await start().catch((err: unknown) => {
     log.warn(`start failed for ${input.agentSlug}: ${err instanceof Error ? err.message : String(err)}`);
   });
 }

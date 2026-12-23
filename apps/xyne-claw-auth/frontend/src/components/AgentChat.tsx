@@ -31,6 +31,7 @@ import {
   type AttachedContextRef,
 } from "../lib/api";
 import type { AgentLight } from "../lib/types";
+import { useChatTitles } from "../lib/useChatTitles";
 import { resolveEffectiveParents } from "../lib/branching";
 import { MessageBubble } from "./MessageBubble";
 import { MessageRatingButtons } from "./MessageRatingButtons";
@@ -123,6 +124,7 @@ export function AgentChat({ userId }: Props) {
 
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const titleText = useChatTitles(conversations);
   const [input, setInput] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
   // Auto-resize textarea to fit content, capped at ~8 lines. Re-runs every
@@ -618,9 +620,10 @@ export function AgentChat({ userId }: Props) {
       ? activePath.find((m) => m.id === latestAssistantMsgId && m.role === "assistant")
       : null;
     const parentUserMessageId = assistantToRegenerate?.parentId ?? null;
-    const replayMessage = parentUserMessageId
-      ? messages.find((m) => m.id === parentUserMessageId && m.role === "user")?.content
+    const replayed = parentUserMessageId
+      ? messages.find((m) => m.id === parentUserMessageId && m.role === "user")
       : undefined;
+    const replayMessage = replayed?.textUnavailable ? undefined : replayed?.content;
     if (!assistantToRegenerate || !parentUserMessageId || !replayMessage) return;
 
     setWaiting(true);
@@ -1308,7 +1311,7 @@ export function AgentChat({ userId }: Props) {
                   }`}>
                   <MessageSquare size={14} className="mt-0.5 shrink-0" />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm">{c.title || "Untitled"}</p>
+                    <p className="truncate text-sm">{titleText(c.title) || "Untitled"}</p>
                     <p className="text-xs text-zinc-600">{c.messageCount} msgs · {new Date(c.lastMessageAt).toLocaleDateString()}</p>
                   </div>
                 </button>
@@ -1376,8 +1379,8 @@ export function AgentChat({ userId }: Props) {
                 //   - position on the active path (only the latest visible user
                 //     gets edit; only the latest assistant gets regenerate)
                 //   - sibling presence in the underlying tree (drives the pager)
-                const showRegenerate = !waiting && !streamingMsgId && m.role === "assistant" && m.id === latestAssistantMsgId && m.status === "completed";
-                const showEditUser = !waiting && !streamingMsgId && m.role === "user" && m.id === latestUserMsgId;
+                const showRegenerate = !waiting && !streamingMsgId && m.role === "assistant" && m.id === latestAssistantMsgId && m.status === "completed" && !messages.find((u) => u.id === m.parentId)?.textUnavailable;
+                const showEditUser = !waiting && !streamingMsgId && m.role === "user" && m.id === latestUserMsgId && !m.textUnavailable;
                 const isEditingUser = editingUserId === m.id;
                 const parentId = effectiveParentById.get(m.id) ?? "root";
                 const siblings = childrenByParent.get(parentId) ?? [];

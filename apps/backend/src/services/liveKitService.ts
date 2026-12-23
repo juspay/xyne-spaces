@@ -1,15 +1,15 @@
 import {
   RoomServiceClient,
-  AccessToken,
   AgentDispatchClient,
   TrackSource,
   TwirpError,
   type ParticipantInfo,
 } from 'livekit-server-sdk';
-import { isHumanParticipant, isTranscriptionAgentParticipant, isVoiceAgentIdentity } from './livekitParticipants';
+import { createLiveKitClient, gatewayToken, mergeRoomMetadataSealed } from './livekitGateway';
+import { isHumanParticipant, isTranscriptionAgentParticipant } from './livekitParticipants';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
-import { redisService, type AgentDispatchRole } from '@/services/redisService';
+import { redisService } from '@/services/redisService';
 import { repositories } from '@/database/repositories';
 import { superpositionClient } from '@/services/superpositionClient';
 import { CallStatus, DEFAULT_HOST_CONTROLS, normalizeHostControls, type HostControls } from '@xyne/shared';
@@ -59,16 +59,17 @@ const NO_EXPLICIT_DISPATCH = 'none';
 
 /**
  * Retry pacing for the agent-missing watch loop: 30s, 1m, 2m, 4m, 8m, then every 10m, each
- * plus 1-10s of jitter. Unbounded on purpose — under explicit dispatch there is no ambient
- * worker pool to fall back on, so a call that loses its agent must keep retrying for as long
- * as the call itself runs. This same loop handles both "agent crashed mid-call" and "agent
- * pod is temporarily at capacity" — LiveKit gives no way to tell those apart (see
- * `checkDispatchClaimed` below), so both are just retried rather than distinguished.
+ * plus 1-10s of jitter, for at most MAX_REDISPATCH_ATTEMPTS rounds (~16m): a check that misreads
+ * the agent as missing would otherwise add one more agent every round for as long as the call
+ * runs. A later agent_left webhook starts a fresh watch. This same loop handles both "agent
+ * crashed mid-call" and "agent pod is temporarily at capacity" — LiveKit gives no way to tell
+ * those apart (see `checkDispatchClaimed` below), so both are just retried rather than distinguished.
  */
 const REDISPATCH_RETRY_INITIAL_MS = 30 * 1000;
 const REDISPATCH_RETRY_MAX_MS = 10 * 60 * 1000;
 const REDISPATCH_JITTER_MIN_MS = 1000;
 const REDISPATCH_JITTER_MAX_MS = 10 * 1000;
+const MAX_REDISPATCH_ATTEMPTS = 5;
 
 /** Serializes re-dispatches for one room against duplicate webhook deliveries/replicas. */
 const REDISPATCH_COOLDOWN_SECONDS = 15;
@@ -116,6 +117,13 @@ export interface LiveKitTokenOptions {
   canPublishSources?: TrackSource[];
 }
 
+/** A token lifetime as the SDK takes it (`10m`, `1h`), in seconds. */
+function ttlSeconds(ttl: string): number {
+  const [, count, unit] = /^(\d+)([smh])$/.exec(ttl) ?? [];
+  if (!count) throw new Error(`Unsupported LiveKit token lifetime: ${ttl}`);
+  return Number(count) * { s: 1, m: 60, h: 3600 }[unit as 's' | 'm' | 'h'];
+}
+
 export function allowedSourcesForHostControls(hostControls: HostControls): TrackSource[] {
   const allowed: TrackSource[] = [];
   if (!hostControls.turnOffAudio) allowed.push(TrackSource.MICROPHONE);
@@ -151,30 +159,6 @@ export function getHostControls(call: { metadata: unknown } | null): HostControl
   return normalizeHostControls(stored) ?? DEFAULT_HOST_CONTROLS;
 }
 
-function parseRoomMetadata(
-  roomName: string,
-  rawMetadata: string | undefined,
-  operation: string,
-): Record<string, unknown> {
-  if (!rawMetadata) return {};
-
-  try {
-    const parsed = JSON.parse(rawMetadata) as unknown;
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-    logger.warn(
-      `[LiveKit] Ignoring non-object room metadata | room=${roomName}, operation=${operation}`,
-    );
-  } catch (error) {
-    logger.warn(
-      `[LiveKit] Failed to parse room metadata | room=${roomName}, operation=${operation}, error=${error}`,
-    );
-  }
-
-  return {};
-}
-
 export class LiveKitService {
   private static instance: LiveKitService;
   private roomService: RoomServiceClient;
@@ -182,32 +166,20 @@ export class LiveKitService {
   /** Rooms being watched for a missing transcription agent — one retry chain per room. */
   private redispatchWatchers = new Map<string, NodeJS.Timeout>();
   private joinCheckTimers = new Map<string, NodeJS.Timeout>();
-  private apiKey: string;
-  private apiSecret: string;
   private serverUrl: string;
   private clientUrl: string;
   private livekitUrl: string;
 
   private constructor() {
-    this.apiKey = config.livekit.apiKey;
-    this.apiSecret = config.livekit.apiSecret;
     this.livekitUrl = config.livekit.url;
     this.serverUrl = config.livekit.serverUrl;
     this.clientUrl = config.livekit.clientUrl;
 
     // Initialize room service client
-    this.roomService = new RoomServiceClient(
-      this.livekitUrl,
-      this.apiKey,
-      this.apiSecret,
-    );
+    this.roomService = createLiveKitClient(RoomServiceClient);
 
     // Explicit agent dispatch client (routes the transcription agent into rooms)
-    this.agentDispatch = new AgentDispatchClient(
-      this.livekitUrl,
-      this.apiKey,
-      this.apiSecret,
-    );
+    this.agentDispatch = createLiveKitClient(AgentDispatchClient);
 
     logger.info('LiveKit Service initialized', {
       serverUrl: this.serverUrl,
@@ -394,10 +366,10 @@ export class LiveKitService {
     }
   }
 
-  private async recordDispatch(roomName: string, dispatchId: string, role: AgentDispatchRole = 'transcription'): Promise<boolean> {
+  private async recordDispatch(roomName: string, dispatchId: string): Promise<boolean> {
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
-        await redisService.recordAgentDispatch(dispatchId, roomName, AGENT_DISPATCH_RECORD_TTL_SECONDS, role);
+        await redisService.recordAgentDispatch(dispatchId, roomName, AGENT_DISPATCH_RECORD_TTL_SECONDS);
         return true;
       } catch (error) {
         logger.error(`[${roomName}] agent_dispatch_record_failed | dispatch_id=${dispatchId}, attempt=${attempt}, error=${error}`);
@@ -406,32 +378,6 @@ export class LiveKitService {
     return false;
   }
 
-  /**
-   * Xyne Colleague, the voice agent (python-agent colleague_main.py), into a call: LiveKit hands
-   * the job to a free colleague worker, which fetches the call key through /session for this
-   * dispatch (role voice-agent). Best effort and quick; off when XYNE_COLLEAGUE_AGENT_NAME is unset.
-   * `ifAbsent`: only when no colleague is in the room (after one left, e.g. its worker died).
-   */
-  async dispatchColleagueForCall(roomName: string, { ifAbsent = false } = {}): Promise<void> {
-    const agentName = config.xyneColleague.agentName;
-    if (!agentName) return;
-    try {
-      if (ifAbsent) {
-        const participants = await this.listParticipants(roomName);
-        if (!participants.some(isHumanParticipant) || participants.some((p) => isVoiceAgentIdentity(p.identity))) return;
-        // One redispatch per room at a time, across backend pods.
-        if (!(await redisService.getClient().set(`colleague-redispatch:${roomName}`, '1', 'EX', 30, 'NX'))) return;
-      }
-      const dispatch = await this.agentDispatch.createDispatch(roomName, agentName);
-      if (!(await this.recordDispatch(roomName, dispatch.id, 'voice-agent'))) {
-        await this.agentDispatch.deleteDispatch(dispatch.id, roomName).catch(() => undefined);
-        return;
-      }
-      logger.info(`[${roomName}] colleague_dispatched | dispatch_id=${dispatch.id}, agent=${agentName}, redispatch=${ifAbsent}`);
-    } catch (error) {
-      logger.warn(`[${roomName}] colleague_dispatch_failed | agent=${agentName}, error=${error}`);
-    }
-  }
 
   /**
    * Explicitly dispatches `agentName` into `roomName` for a real call. Fire-and-forget
@@ -670,9 +616,13 @@ export class LiveKitService {
     }
   }
 
-  /** Unbounded backoff loop — keeps retrying until the agent rejoins, the call ends, or everyone leaves. */
+  /** Backoff loop — retries until the agent rejoins, the call ends, everyone leaves, or MAX_REDISPATCH_ATTEMPTS rounds. */
   private scheduleRedispatchWatch(roomName: string, agentName: string, excludeIdentity?: string, retryIndex = 0): void {
     if (this.redispatchWatchers.has(roomName)) return;
+    if (retryIndex >= MAX_REDISPATCH_ATTEMPTS) {
+      logger.error(`[${roomName}] agent_redispatch_gave_up | attempts=${retryIndex}, agent=${agentName}`);
+      return;
+    }
 
     const delayMs = nextRedispatchDelayMs(retryIndex);
     logger.info(`[${roomName}] agent_redispatch_watch_scheduled | retry_index=${retryIndex}, next_check_in_ms=${delayMs}`);
@@ -736,29 +686,26 @@ export class LiveKitService {
   }
   async generateAccessToken(options: LiveKitTokenOptions): Promise<string> {
     try {
-      const at = new AccessToken(this.apiKey, this.apiSecret, {
-        identity: options.userIdentity,
-        name: options.userName,
-        ttl: options.ttl || '10m',
-        metadata: options.metadata,
-      });
-
-      at.addGrant({
-        roomJoin: true,
+      const token = await gatewayToken({
+        type: 'join-token',
         room: options.roomName,
-        canPublish: options.canPublishSources === undefined || options.canPublishSources.length > 0,
-        canSubscribe: true,
-        canPublishData: true,
-        ...(options.canPublishSources && { canPublishSources: options.canPublishSources }),
+        identity: options.userIdentity,
+        ttlSecs: ttlSeconds(options.ttl || '10m'),
+        ...(options.userName !== undefined && { name: options.userName }),
+        ...(options.metadata !== undefined && { metadata: options.metadata }),
+        ...(options.canPublishSources && { canPublishSources: options.canPublishSources.map((source) => TrackSource[source].toLowerCase()) }),
       });
-
-      const token = await at.toJwt();
       logger.info(`[${options.roomName}] access_token_generated | user_id=${options.userIdentity}, ttl=${options.ttl || '10m'}`);
       return token;
     } catch (error) {
       logger.error(`[${options.roomName}] access_token_generation_failed | user_id=${options.userIdentity}, error=${error}`);
       throw error;
     }
+  }
+
+  /** The call agent's token to register with LiveKit as a worker, and nothing else; long enough to connect. */
+  async generateAgentToken(): Promise<string> {
+    return gatewayToken({ type: 'agent-token' });
   }
 
   async deleteRoom(roomName: string): Promise<void> {
@@ -822,28 +769,26 @@ export class LiveKitService {
   }
 
   /**
+   * Sets the backend's own keys over the room's metadata; false when the room does not exist. The
+   * metadata is never read here: it comes back sealed for the call's workspace and is merged by
+   * compose (mergeRoomMetadataSealed).
+   */
+  private async mergeRoomMetadata(roomName: string, patch: Record<string, unknown>): Promise<boolean> {
+    const workspaceId = (await repositories.calls.findByExternalId(roomName))?.workspaceId;
+    if (!workspaceId) throw new Error(`No call workspace for room ${roomName}`);
+    return mergeRoomMetadataSealed(roomName, workspaceId, patch);
+  }
+
+  /**
    * Notify all participants in a room that the participant list has changed.
    * Updates room metadata with a version timestamp, triggering RoomMetadataChanged on all clients.
    */
   async sendParticipantsChanged(roomName: string): Promise<void> {
     try {
-      const rooms = await this.roomService.listRooms([roomName]);
-      if (!rooms || rooms.length === 0) {
+      if (!(await this.mergeRoomMetadata(roomName, { participantsVersion: Date.now() }))) {
         logger.debug(`[LiveKit] Room ${roomName} not found, skipping participants changed notification`);
         return;
       }
-
-      const existingMetadata = parseRoomMetadata(
-        roomName,
-        rooms[0].metadata,
-        'participants_changed',
-      );
-      const updatedMetadata = {
-        ...existingMetadata,
-        participantsVersion: Date.now(),
-      };
-
-      await this.roomService.updateRoomMetadata(roomName, JSON.stringify(updatedMetadata));
       logger.info(`[LiveKit] Sent participants changed notification for room ${roomName}`);
     } catch (error) {
       // Non-critical — don't throw, just log
@@ -861,18 +806,10 @@ export class LiveKitService {
     state: { recordingId: string; startedBy: string | null; startedByName?: string | null; startedAt: number; recordingType: string } | null,
   ): Promise<void> {
     try {
-      const rooms = await this.roomService.listRooms([roomName]);
-      if (!rooms || rooms.length === 0) {
+      if (!(await this.mergeRoomMetadata(roomName, { activeRecording: state, recordingVersion: Date.now() }))) {
         logger.debug(`[LiveKit] Room ${roomName} not found, skipping recording-state update`);
         return;
       }
-      const existingMetadata = rooms[0].metadata ? JSON.parse(rooms[0].metadata) : {};
-      const updatedMetadata = {
-        ...existingMetadata,
-        activeRecording: state,
-        recordingVersion: Date.now(),
-      };
-      await this.roomService.updateRoomMetadata(roomName, JSON.stringify(updatedMetadata));
       logger.info(`[LiveKit] Updated recording state for room ${roomName}`, { active: !!state });
     } catch (error) {
       // Non-critical — the DB row is the source of truth; this only drives the indicator.
@@ -885,22 +822,14 @@ export class LiveKitService {
    * created. The client consumes this before the room is terminated.
    */
   async notifyRecordingStartFailure(roomName: string): Promise<void> {
-    const rooms = await this.roomService.listRooms([roomName]);
-    if (!rooms || rooms.length === 0) return;
-
-    const existingMetadata = parseRoomMetadata(
-      roomName,
-      rooms[0].metadata,
-      'recording_start_failure',
-    );
-    await this.roomService.updateRoomMetadata(
-      roomName,
-      JSON.stringify({
-        ...existingMetadata,
+    try {
+      await this.mergeRoomMetadata(roomName, {
         recordingStartFailure: true,
         recordingStartFailureVersion: Date.now(),
-      }),
-    );
+      });
+    } catch (error) {
+      logger.error(`[${roomName}] recording_start_failure_notify_failed`, { error: error instanceof Error ? error.message : String(error) });
+    }
   }
 
   async updateParticipantPublishSources(
@@ -931,20 +860,10 @@ export class LiveKitService {
   /** Persist host controls into LiveKit room metadata. */
   async setRoomHostControls(roomName: string, hostControls: HostControls): Promise<boolean> {
     try {
-      const rooms = await this.roomService.listRooms([roomName]);
-      if (!rooms || rooms.length === 0) {
+      if (!(await this.mergeRoomMetadata(roomName, { hostControls, hostControlsVersion: Date.now() }))) {
         logger.debug(`[LiveKit] Room ${roomName} not found, skipping host controls update`);
         return false;
       }
-
-      const existingMetadata = parseRoomMetadata(roomName, rooms[0].metadata, 'host_controls');
-      const updatedMetadata = {
-        ...existingMetadata,
-        hostControls,
-        hostControlsVersion: Date.now(),
-      };
-
-      await this.roomService.updateRoomMetadata(roomName, JSON.stringify(updatedMetadata));
       logger.info(`[LiveKit] Updated host controls for room ${roomName} | ${JSON.stringify(hostControls)}`);
       return true;
     } catch (error) {
@@ -961,18 +880,10 @@ export class LiveKitService {
    */
   async setRoomTranscriptionEnabled(roomName: string, enabled: boolean): Promise<void> {
     try {
-      const rooms = await this.roomService.listRooms([roomName]);
-      if (!rooms || rooms.length === 0) {
+      if (!(await this.mergeRoomMetadata(roomName, { transcriptionEnabled: enabled, transcriptionVersion: Date.now() }))) {
         logger.debug(`[LiveKit] Room ${roomName} not found, skipping transcription-state update`);
         return;
       }
-      const existingMetadata = rooms[0].metadata ? JSON.parse(rooms[0].metadata) : {};
-      const updatedMetadata = {
-        ...existingMetadata,
-        transcriptionEnabled: enabled,
-        transcriptionVersion: Date.now(),
-      };
-      await this.roomService.updateRoomMetadata(roomName, JSON.stringify(updatedMetadata));
       logger.info(`[LiveKit] Updated transcription state for room ${roomName}`, { enabled });
     } catch (error) {
       // Non-critical — present participants already got the live toggle; this only

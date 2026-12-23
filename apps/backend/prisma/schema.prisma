@@ -42,7 +42,6 @@ model Agent {
   scopeURI      String?
 
   // Relations
-  model              Model               @relation(fields: [modelId], references: [id])
   workspace          Workspace           @relation(fields: [workspaceId], references: [id])
   agentToolsMappings AgentToolsMapping[]
   agentSteps         AgentStep[] // <-- Required for Prisma validation
@@ -50,25 +49,6 @@ model Agent {
   @@unique([name, version])
   @@index([modelId])
   @@map("agents")
-  @@schema("public")
-}
-
-model Model {
-  id            String   @id @default(cuid())
-  userDefinedId String   @unique
-  workspaceId   String
-  name          String
-  provider      String
-  credentials   String // JSON string for credentials
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-
-  // Relations
-  agents    Agent[]
-  workspace Workspace @relation(fields: [workspaceId], references: [id])
-
-  @@index([workspaceId])
-  @@map("models")
   @@schema("public")
 }
 
@@ -114,7 +94,7 @@ model AgentToolsMapping {
 // Tracker models
 model Ticket {
   id               String            @id @default(cuid())
-  title            String
+  title            String            // Sealed (UNREADABLE_PRISMA_COLUMNS): read as an UnreadableString
   description      String
   status           String            @default("NEW")  // Deprecated - use statusV2
   statusV2         String            @default("TODO")
@@ -1779,7 +1759,6 @@ model Workspace {
   projects          Project[]
   workspaceOrgs     WorkspaceOrganization[]
   agents            Agent[]
-  models            Model[]
   tools             Tool[]
   userGroups        UserGroup[]
   roles             Role[]
@@ -2986,6 +2965,8 @@ model ExternalSource {
   boardId         String?                   // @deprecated - Use EmailChannelPreference.boardId instead. Target board for ticket creation (no FK constraint) - N:1 with Board
   ownerUserId     String?                   // Owner for user-scoped integrations (calendar, gmail search)
   credentials     String                    // Encrypted credentials (IV:ciphertext format)
+  accessToken     String?                   // Sealed (UNREADABLE_PRISMA_COLUMNS): the OAuth access token, from the token endpoint through the egress gateway; null while it is still in `credentials`
+  refreshToken    String?                   // Sealed (UNREADABLE_PRISMA_COLUMNS): the OAuth refresh token, as accessToken
   isActive        Boolean  @default(true)
   lastSyncCursor  String?                   // Per-adapter resume cursor. Google: Gmail historyId / calendar syncToken. Microsoft: ISO timestamp / calendar deltaLink.
   createdAt       DateTime @default(now())

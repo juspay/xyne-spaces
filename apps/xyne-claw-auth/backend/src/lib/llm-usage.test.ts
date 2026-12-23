@@ -1,13 +1,18 @@
 import { describe, it, expect, vi } from "vitest";
+import { randomBytes } from "node:crypto";
 import { Prisma, type LlmModelPrice } from "@prisma/client";
 
-vi.mock("../db.js", () => ({ prisma: {} }));
+const db = vi.hoisted(() => ({}) as Record<string, unknown>);
+const keys = vi.hoisted(() => ({ sessionSigningKey: Buffer.alloc(0) }));
+keys.sessionSigningKey = randomBytes(32);
+vi.mock("../db.js", () => ({ prisma: db }));
+vi.mock("../config.js", () => ({ CONFIG: keys }));
 vi.mock("../middleware/agent-acl.js", () => ({ isAgentAdmin: vi.fn() }));
 vi.mock("./metrics-sql.js", () => ({ runAnalytics: vi.fn() }));
 vi.mock("./metrics-core.js", () => ({ parseTz: () => "UTC" }));
 
 const {
-  OTHER_KEY, dayList, foldSeries, parseLlmCallEvent, parsePriceInput, parseRange, pickPrice, priceCall, withCumulativeCost, zonedDayStart,
+  OTHER_KEY, dayList, foldSeries, ingestLlmCalls, parseLlmCallEvent, parsePriceInput, parseRange, pickPrice, priceCall, withCumulativeCost, zonedDayStart,
 } = await import("./llm-usage.js");
 
 const price = (over: Partial<LlmModelPrice>): LlmModelPrice => ({
@@ -130,5 +135,70 @@ describe("parsePriceInput", () => {
     expect(parsePriceInput({ ...base, slabs: [slab(200_000), slab(100_000)] })).toMatchObject({ slabs: [{ overPromptTokens: 100_000 }, { overPromptTokens: 200_000 }] });
     expect(parsePriceInput({ ...base, slabs: [slab(100_000), slab(100_000)] })).toEqual({ error: "two slabs start over 100000 tokens" });
     expect(parsePriceInput({ ...base, slabs: [slab(1.5)] })).toMatchObject({ error: expect.stringContaining("overPromptTokens") });
+  });
+});
+
+describe("ingestLlmCalls: who a call is for comes from its proof alone", () => {
+  const event = (over: Record<string, unknown>) => ({
+    id: `e-${Math.random()}`, purpose: "main", outcome: "ok", provider: "spaces", billing: "platform", model: "m", usageReported: true,
+    input: 1, output: 2, cacheRead: 0, cacheWrite: 0, startedAt: "2026-11-19T10:00:00Z", durationMs: 5,
+    // What a runtime-key holder would claim: someone else's run, user and org.
+    runId: "victim-run", userId: "victim", orgId: "victim-org", agentSlug: "victim-agent", conversationId: "victim-conv", ...over,
+  });
+  async function ingest(events: unknown[]) {
+    const stored: Record<string, unknown>[] = [];
+    Object.assign(db, {
+      agentRun: { findMany: vi.fn(async ({ where }: { where: { sessionId: { in: string[] } } }) =>
+        where.sessionId.in.includes("run-1") ? [{ sessionId: "run-1", orgId: "org-1", userId: "u1", agentSlug: "a1", conversationId: "c1", triggerSource: "chat" }] : []) },
+      user: { findMany: vi.fn(async () => [{ id: "u2", orgId: "org-2" }]) },
+      llmModelPrice: { findMany: vi.fn(async () => []) },
+      llmCallUsage: { createMany: vi.fn(async ({ data }: { data: Record<string, unknown>[] }) => (stored.push(...data), { count: data.length })) },
+    });
+    const out = await ingestLlmCalls(events);
+    return { ...out, stored };
+  }
+
+  it("a run's call: its run's row, whatever the event names", async () => {
+    const { mintSessionToken } = await import("./session-tokens.js");
+    const { stored } = await ingest([event({ proof: mintSessionToken({ sessionId: "run-1", userId: "u1", ttlSeconds: 600 }) })]);
+    expect(stored[0]).toMatchObject({ runId: "run-1", orgId: "org-1", userId: "u1", agentSlug: "a1", conversationId: "c1" });
+  });
+
+  it("a run with no row yet: its token's user and that user's org", async () => {
+    const { mintSessionToken } = await import("./session-tokens.js");
+    const { stored } = await ingest([event({ proof: mintSessionToken({ sessionId: "run-2", userId: "u2", agentSlug: "a2", ttlSeconds: 600 }) })]);
+    expect(stored[0]).toMatchObject({ runId: "run-2", orgId: "org-2", userId: "u2", agentSlug: "a2", conversationId: null });
+  });
+
+  it("a helper call: the scope claw-auth signed", async () => {
+    const { mintUsageScope } = await import("./session-tokens.js");
+    const { stored } = await ingest([event({ proof: mintUsageScope({ orgId: "org-3", agentSlug: "a3" }) })]);
+    expect(stored[0]).toMatchObject({ runId: null, orgId: "org-3", userId: null, agentSlug: "a3" });
+    const curated = await ingest([event({ proof: mintUsageScope({ runId: "run-1" }) })]);
+    expect(curated.stored[0]).toMatchObject({ runId: "run-1", orgId: "org-1", userId: "u1" });
+  });
+
+  it("takes only scopes and session tokens signed with the current key", async () => {
+    const { mintSessionToken, mintUsageScope, verifySessionToken, verifyUsageScope } = await import("./session-tokens.js");
+    const scope = mintUsageScope({ orgId: "org-3" });
+    const token = mintSessionToken({ sessionId: "run-1", userId: "u1", ttlSeconds: 60 });
+    expect(verifyUsageScope(scope)).toMatchObject({ org: "org-3" });
+    expect(verifySessionToken(token)).toMatchObject({ sid: "run-1", uid: "u1" });
+    const current = keys.sessionSigningKey;
+    keys.sessionSigningKey = randomBytes(32);
+    try {
+      expect(verifyUsageScope(scope)).toBeNull();
+      expect(verifySessionToken(token)).toBe("bad-signature");
+    } finally {
+      keys.sessionSigningKey = current;
+    }
+  });
+
+  it("drops a call with no proof, a forged one, or a scope moved onto other claims", async () => {
+    const { mintUsageScope } = await import("./session-tokens.js");
+    const [tag, , sig] = mintUsageScope({ orgId: "org-3" }).split(".");
+    const moved = `${tag}.${Buffer.from(JSON.stringify({ org: "victim-org", exp: 9e9 })).toString("base64url")}.${sig}`;
+    const { inserted, dropped, stored } = await ingest([event({}), event({ proof: "us1.e30.AAAA" }), event({ proof: moved })]);
+    expect({ inserted, dropped, stored }).toEqual({ inserted: 0, dropped: 3, stored: [] });
   });
 });

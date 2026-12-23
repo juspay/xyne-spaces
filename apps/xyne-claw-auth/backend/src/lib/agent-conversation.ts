@@ -15,6 +15,8 @@ import { createLogger } from "../logger.js";
 import { redisService } from "../redis.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { clawMetricsFields } from "../repositories/agentRunRepository.js";
+import { runAs } from "../acl/principal.js";
+import { agentPrincipal } from "../acl/identity.js";
 import { AGENT_RUN_USER, agentConversationId } from "./agent-owned-run.js";
 import { resolveAgentProviderConfigs } from "./agent-provider-config.js";
 import { consumeAlreadyOpenStream } from "./consume-claw-stream.js";
@@ -32,6 +34,7 @@ const PING_MS = 15_000;
 const STEER_WAIT_MS = 20_000;
 const CANCEL_WAIT_MS = 5_000;
 const POLL_MS = 250;
+// Lenient on purpose: a label also drops a malformed ref marker, never shows it.
 const MARKER = /⟦ref:[^⟧]*⟧/g;
 
 type Agent = Awaited<ReturnType<typeof prisma.agent.findMany>>[number];
@@ -47,7 +50,7 @@ export async function agentInWorkspace(
   const candidates = await prisma.agent.findMany({ where: { slug: agentSlug }, take: 50 });
   const inWorkspace = [];
   for (const candidate of candidates) {
-    const install = await findAgentInstall(candidate.id, workspaceId).catch(() => null);
+    const install = await findAgentInstall(candidate.id, workspaceId);
     if (install) inWorkspace.push({ agent: candidate, install });
   }
   const found = inWorkspace[0];
@@ -160,159 +163,164 @@ export async function handleAgentConversationTurn(req: Request, res: Response): 
     return;
   }
   const { agent, install } = found;
-  // Everyone in the call hears the answer: only an agent anyone may call (as routes/agent-proactivity.ts).
-  if (!agent.enabled || !isAgentInvocableBy(agent.config as Record<string, unknown> | null, null)) {
-    res.status(403).json({ error: `agent "${agent.slug}" is ${agent.enabled ? "not open to everyone" : "disabled"}` });
-    return;
-  }
-  const conversationId = agentConversationId(conversationKey);
+  // The turn is the agent's own run (lib/agent-owned-run.ts): its rows are the agent's, in its org.
   const sessionId = `conv-${randomUUID().replaceAll("-", "")}`;
-  const abort = new AbortController();
-  let dispatched = false;
-  let settled = false;
-  res.on("close", () => {
-    abort.abort();
-    // The caller left mid-run: aborting the fetch alone leaves the runtime run going with no callback.
-    if (dispatched && !settled) {
-      settled = true;
-      void cancelRun(sessionId, AGENT_RUN_USER).catch(() => {});
-    }
-  });
-  const turn = await takeTurn(conversationId, agent.slug, { sessionId, signal: abort.signal });
-  if ("refused" in turn || abort.signal.aborted || (await cancelledSince(conversationId, agent.slug, arrivedAt))) {
-    if ("token" in turn) await releaseSlot(conversationId, agent.slug, turn.token);
-    if (!abort.signal.aborted) res.status(409).json({ error: "refused" in turn ? turn.refused : "cancelled" });
-    return;
-  }
-
-  const sub = redis().duplicate();
-  let ping: NodeJS.Timeout | undefined;
-  let open = false;
-  const send = (event: string, data: unknown) => {
-    if (open && !res.writableEnded && !res.destroyed) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-  };
-  try {
-    await attachSlotSession(conversationId, agent.slug, sessionId);
-    // Subscribed before the run starts so no reply text is missed, whichever pod the data plane posts to.
-    const early: string[] = [];
-    sub.on("message", (_channel: string, delta: string) => (open ? send("text", { delta }) : early.push(delta)));
-    try {
-      await sub.subscribe(progressChannel(sessionId));
-    } catch (err) {
-      log.warn(`[agent-conversation] relay subscribe failed session=${sessionId}: ${errMsg(err)}`);
-      res.status(503).json({ error: "redis unavailable" });
+  const principal = agentPrincipal(agent.orgId, agent.slug, sessionId, workspaceId);
+  await runAs(principal, async () => {
+    // Everyone in the call hears the answer: only an agent anyone may call (as routes/agent-proactivity.ts).
+    if (!agent.enabled || !isAgentInvocableBy(agent.config as Record<string, unknown> | null, null)) {
+      res.status(403).json({ error: `agent "${agent.slug}" is ${agent.enabled ? "not open to everyone" : "disabled"}` });
       return;
     }
-    // Before dispatch: the MCP listing reads it to serve Spaces as the agent's bot (routes/mcp.ts resolveAppModeSwap).
-    const bot = { clawAgentId: agent.id, workspaceId };
-    await setSession(sessionId, {
-      mentionedUserId: install.botUserId,
-      senderId: AGENT_RUN_USER,
-      senderName: agent.name,
-      channelId: "",
-      channelName: "",
-      conversationId,
-      workspaceId,
-      task: message,
-      agentId: agent.id,
-      agentOrgId: agent.orgId,
-      agentSlug: agent.slug,
-      agentName: agent.name,
-      responseMode: "conversation",
-      bot,
-      spacesAppId: agent.spacesAppId ?? "",
-      spacesAppUserId: install.botUserId,
-      rootAgentSlug: agent.slug,
-      isAutomation: true,
-    });
-    const { providerConfigs, providerOrder, parent } = await resolveAgentProviderConfigs(agent);
-    dispatched = true;
-    const opened = await openRunStream(
-      {
-        sessionId,
-        agentSlug: agent.slug,
-        orgId: agent.orgId,
-        task: message,
-        eventType: AGENT_CONVERSATION_EVENT,
+    const conversationId = agentConversationId(conversationKey);
+    const abort = new AbortController();
+    let dispatched = false;
+    let settled = false;
+    // "close" fires from the socket's context, which has no principal: the cancel runs as the turn's.
+    res.on("close", () => runAs(principal, () => {
+      abort.abort();
+      // The caller left mid-run: aborting the fetch alone leaves the runtime run going with no callback.
+      if (dispatched && !settled) {
+        settled = true;
+        void cancelRun(sessionId, AGENT_RUN_USER).catch((err: unknown) => log.warn(`[agent-conversation] cancel on disconnect failed session=${sessionId}: ${errMsg(err)}`));
+      }
+    }));
+    const turn = await takeTurn(conversationId, agent.slug, { sessionId, signal: abort.signal });
+    if ("refused" in turn || abort.signal.aborted || (await cancelledSince(conversationId, agent.slug, arrivedAt))) {
+      if ("token" in turn) await releaseSlot(conversationId, agent.slug, turn.token);
+      if (!abort.signal.aborted) res.status(409).json({ error: "refused" in turn ? turn.refused : "cancelled" });
+      return;
+    }
+
+    const sub = redis().duplicate();
+    let ping: NodeJS.Timeout | undefined;
+    let open = false;
+    const send = (event: string, data: unknown) => {
+      if (open && !res.writableEnded && !res.destroyed) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+    try {
+      await attachSlotSession(conversationId, agent.slug, sessionId);
+      // Subscribed before the run starts so no reply text is missed, whichever pod the data plane posts to.
+      const early: string[] = [];
+      sub.on("message", (_channel: string, delta: string) => (open ? send("text", { delta }) : early.push(delta)));
+      try {
+        await sub.subscribe(progressChannel(sessionId));
+      } catch (err) {
+        log.warn(`[agent-conversation] relay subscribe failed session=${sessionId}: ${errMsg(err)}`);
+        res.status(503).json({ error: "redis unavailable" });
+        return;
+      }
+      // Before dispatch: the MCP listing reads it to serve Spaces as the agent's bot (routes/mcp.ts resolveAppModeSwap).
+      const bot = { clawAgentId: agent.id, workspaceId };
+      await setSession(sessionId, {
+        mentionedUserId: install.botUserId,
+        senderId: AGENT_RUN_USER,
+        senderName: agent.name,
+        channelId: "",
+        channelName: "",
         conversationId,
         workspaceId,
-        __skipUserMessagePersist: true,
-        ...(context ? { context } : {}),
-        ...(parent ? { provider: parent } : {}),
-        ...(Object.keys(providerConfigs).length > 0 ? { providerConfigs } : {}),
-        ...(providerOrder.length > 1 ? { providerOrder } : {}),
-        progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/agent-conversation/${sessionId}/progress`,
-      },
-      { userId: AGENT_RUN_USER, signal: abort.signal },
-    );
-    if (!opened.ok) {
-      log.warn(`[agent-conversation] run refused session=${sessionId} status=${opened.status}: ${opened.error.slice(0, 300)}`);
-      res.status(opened.status >= 500 ? 503 : opened.status).json({ error: "the agent could not start this turn" });
-      return;
-    }
-    // A Stop that landed while the run was being opened found nothing to cancel yet.
-    if (await cancelledSince(conversationId, agent.slug, arrivedAt)) void cancelRun(sessionId, AGENT_RUN_USER).catch(() => {});
-    // The turn's user row is written here (not by start-run) so the answer can be parented to it, as dailyBrief does.
-    const userMessage = await chatMessageRepository
-      .create({ conversationId, agentSlug: agent.slug, userId: AGENT_RUN_USER, role: "user", content: message, status: "completed", orgId: agent.orgId })
-      .catch(() => null);
+        task: message,
+        agentId: agent.id,
+        agentOrgId: agent.orgId,
+        agentSlug: agent.slug,
+        agentName: agent.name,
+        responseMode: "conversation",
+        bot,
+        spacesAppId: agent.spacesAppId ?? "",
+        spacesAppUserId: install.botUserId,
+        rootAgentSlug: agent.slug,
+        isAutomation: true,
+      });
+      const { providerConfigs, providerOrder, parent } = await resolveAgentProviderConfigs(agent);
+      dispatched = true;
+      const opened = await openRunStream(
+        {
+          sessionId,
+          agentSlug: agent.slug,
+          orgId: agent.orgId,
+          task: message,
+          eventType: AGENT_CONVERSATION_EVENT,
+          conversationId,
+          workspaceId,
+          __skipUserMessagePersist: true,
+          ...(context ? { context } : {}),
+          ...(parent ? { provider: parent } : {}),
+          ...(Object.keys(providerConfigs).length > 0 ? { providerConfigs } : {}),
+          ...(providerOrder.length > 1 ? { providerOrder } : {}),
+          progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/agent-conversation/${sessionId}/progress`,
+        },
+        { userId: AGENT_RUN_USER, signal: abort.signal },
+      );
+      if (!opened.ok) {
+        log.warn(`[agent-conversation] run refused session=${sessionId} status=${opened.status}: ${opened.error.slice(0, 300)}`);
+        res.status(opened.status >= 500 ? 503 : opened.status).json({ error: "the agent could not start this turn" });
+        return;
+      }
+      // A Stop that landed while the run was being opened found nothing to cancel yet.
+      if (await cancelledSince(conversationId, agent.slug, arrivedAt)) void cancelRun(sessionId, AGENT_RUN_USER).catch(() => {});
+      // The turn's user row is written here (not by start-run) so the answer can be parented to it, as dailyBrief does.
+      const userMessage = await chatMessageRepository
+        .create({ conversationId, agentSlug: agent.slug, userId: AGENT_RUN_USER, role: "user", content: message, status: "completed", orgId: agent.orgId })
+        .catch(() => null);
 
-    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "X-Accel-Buffering": "no" });
-    open = true;
-    send("started", { sessionId, conversationId, steered: turn.steered });
-    for (const delta of early.splice(0)) send("text", { delta });
-    ping = setInterval(() => {
-      if (open && !res.writableEnded) res.write(": ping\n\n");
-      void refreshSlot(conversationId, agent.slug, turn.token);
-    }, PING_MS);
+      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "X-Accel-Buffering": "no" });
+      open = true;
+      send("started", { sessionId, conversationId, steered: turn.steered });
+      for (const delta of early.splice(0)) send("text", { delta });
+      ping = setInterval(() => {
+        if (open && !res.writableEnded) res.write(": ping\n\n");
+        void refreshSlot(conversationId, agent.slug, turn.token);
+      }, PING_MS);
 
-    const out = await consumeAlreadyOpenStream(opened.stream, {
-      onProgressLabel: (_sid, payload) => {
-        const text = (payload.toolLabel ?? "").replace(MARKER, "").trim();
-        if (text) send("label", { text });
-      },
-      onInvocation: (_sid, invocation) => {
-        const tool = ToolFrame.safeParse(invocation);
-        if (tool.success) send("tool", { name: tool.data.toolName, status: tool.data.status, ...(tool.data.isError ? { isError: true } : {}) });
-      },
-    });
-    const done = out.result;
-    if (!done) {
-      // run-control already failed the run row (postBrokenSseTerminalCallback).
-      log.warn(`[agent-conversation] stream ended without done session=${sessionId}: ${out.errorReason ?? "-"}`);
-      send("error", { message: "the run ended without a result" });
-      return;
+      const out = await consumeAlreadyOpenStream(opened.stream, {
+        onProgressLabel: (_sid, payload) => {
+          const text = (payload.toolLabel ?? "").replace(MARKER, "").trim();
+          if (text) send("label", { text });
+        },
+        onInvocation: (_sid, invocation) => {
+          const tool = ToolFrame.safeParse(invocation);
+          if (tool.success) send("tool", { name: tool.data.toolName, status: tool.data.status, ...(tool.data.isError ? { isError: true } : {}) });
+        },
+      });
+      const done = out.result;
+      if (!done) {
+        // run-control already failed the run row (postBrokenSseTerminalCallback).
+        log.warn(`[agent-conversation] stream ended without done session=${sessionId}: ${out.errorReason ?? "-"}`);
+        send("error", { message: "the run ended without a result" });
+        return;
+      }
+      const text = typeof done["result"] === "string" ? done["result"] : undefined;
+      const error = done.status === "completed" ? undefined : typeof done["error"] === "string" ? done["error"] : done.status;
+      send("done", { status: done.status, ...(text ? { text } : {}), ...(error ? { error } : {}) });
+      settled = true;
+      open = false;
+      res.end();
+      // Nothing else finalizes an SSE run: close it as services/dailyBrief.ts does.
+      const answer = await chatMessageRepository
+        .create({ conversationId, agentSlug: agent.slug, userId: AGENT_RUN_USER, role: "assistant", content: text ?? error ?? "", status: done.status, orgId: agent.orgId, parentId: userMessage?.id ?? null })
+        .catch(() => null);
+      await agentRunRepository
+        .finalize(sessionId, {
+          status: done.status,
+          ...(done.status === "completed" ? { result: text ?? "" } : { error: error ?? null, result: text ?? null }),
+          ...clawMetricsFields(done),
+          ...(answer ? { chatMessageId: answer.id } : {}),
+        })
+        .catch((err) => log.warn(`[agent-conversation] finalize failed session=${sessionId}: ${errMsg(err)}`));
+    } catch (err) {
+      log.error(`[agent-conversation] turn failed session=${sessionId}: ${errMsg(err)}`);
+      if (!res.headersSent) res.status(503).json({ error: "the agent service is unavailable" });
+      else send("error", { message: "stream failed" });
+    } finally {
+      open = false;
+      settled = true; // our own end of the response is not a client drop
+      clearInterval(ping);
+      sub.disconnect();
+      await releaseSlot(conversationId, agent.slug, turn.token);
+      if (res.headersSent && !res.writableEnded) res.end();
     }
-    const text = typeof done["result"] === "string" ? done["result"] : undefined;
-    const error = done.status === "completed" ? undefined : typeof done["error"] === "string" ? done["error"] : done.status;
-    send("done", { status: done.status, ...(text ? { text } : {}), ...(error ? { error } : {}) });
-    settled = true;
-    open = false;
-    res.end();
-    // Nothing else finalizes an SSE run: close it as services/dailyBrief.ts does.
-    const answer = await chatMessageRepository
-      .create({ conversationId, agentSlug: agent.slug, userId: AGENT_RUN_USER, role: "assistant", content: text ?? error ?? "", status: done.status, orgId: agent.orgId, parentId: userMessage?.id ?? null })
-      .catch(() => null);
-    await agentRunRepository
-      .finalize(sessionId, {
-        status: done.status,
-        ...(done.status === "completed" ? { result: text ?? "" } : { error: error ?? null, result: text ?? null }),
-        ...clawMetricsFields(done),
-        ...(answer ? { chatMessageId: answer.id } : {}),
-      })
-      .catch((err) => log.warn(`[agent-conversation] finalize failed session=${sessionId}: ${errMsg(err)}`));
-  } catch (err) {
-    log.error(`[agent-conversation] turn failed session=${sessionId}: ${errMsg(err)}`);
-    if (!res.headersSent) res.status(503).json({ error: "the agent service is unavailable" });
-    else send("error", { message: "stream failed" });
-  } finally {
-    open = false;
-    settled = true; // our own end of the response is not a client drop
-    clearInterval(ping);
-    sub.disconnect();
-    await releaseSlot(conversationId, agent.slug, turn.token);
-    if (res.headersSent && !res.writableEnded) res.end();
-  }
+  });
 }
 
 /** POST /agent-conversation/cancel — cancel the conversation's running turn(s). */
@@ -329,21 +337,28 @@ export async function handleAgentConversationCancel(req: Request, res: Response)
   }
   const conversationId = agentConversationId(parsed.data.conversationKey);
   const slug = found.agent.slug;
-  await redis().set(cancelKey(conversationId, slug), String(Date.now()), "EX", 60).catch(() => {});
-  const sessions = await activeSessions(conversationId, slug);
-  const results = await Promise.all(sessions.map((sid) => cancelRun(sid, AGENT_RUN_USER)));
-  await releaseIfOrphaned(conversationId, slug, results, sessions);
-  res.json({ cancelled: results.filter((r) => r.status === 200 && !notRunning(r)).length });
+  await runAs(agentPrincipal(found.agent.orgId, slug, `cancel-${randomUUID()}`), async () => {
+    await redis().set(cancelKey(conversationId, slug), String(Date.now()), "EX", 60).catch(() => {});
+    const sessions = await activeSessions(conversationId, slug);
+    const results = await Promise.all(sessions.map((sid) => cancelRun(sid, AGENT_RUN_USER)));
+    await releaseIfOrphaned(conversationId, slug, results, sessions);
+    res.json({ cancelled: results.filter((r) => r.status === 200 && !notRunning(r)).length });
+  });
 }
 
-/** The run's progress target: the reply's text (not its thinking) to the turn's stream, on whichever pod holds it. */
+/** The run's progress target (POST /webhook/agent-conversation/:sessionId/progress). */
 export async function handleAgentConversationProgress(req: Request<{ sessionId: string }>, res: Response): Promise<void> {
-  const delta = (req.body as { textDelta?: unknown } | undefined)?.textDelta;
+  await relayAgentConversationProgress(req.params.sessionId, req.body);
+  res.json({ success: true });
+}
+
+/** The reply's text (not its thinking) to the turn's stream, on whichever pod holds it. */
+export async function relayAgentConversationProgress(sessionId: string, body: unknown): Promise<void> {
+  const delta = (body as { textDelta?: unknown } | undefined)?.textDelta;
   if (typeof delta === "string" && delta) {
     // Awaited, so the data plane's next post can't overtake this one through another pod.
     await redis()
-      .publish(progressChannel(req.params.sessionId), delta)
-      .catch((err) => log.warn(`[agent-conversation] relay publish failed session=${req.params.sessionId}: ${errMsg(err)}`));
+      .publish(progressChannel(sessionId), delta)
+      .catch((err) => log.warn(`[agent-conversation] relay publish failed session=${sessionId}: ${errMsg(err)}`));
   }
-  res.json({ success: true });
 }

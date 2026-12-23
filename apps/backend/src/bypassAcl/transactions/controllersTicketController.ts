@@ -370,29 +370,34 @@ async function assertTicketCreateAccess(tx: DbTx, userId: string, access: Ticket
   }
 }
 
-export function createTicketTx(projectId: string, self: TicketController, requestedTicketId: string | undefined, title: string, description: string, userId: string, finalAssignedTo: string | undefined, userGroupId: string | undefined, boardId: string, effectiveStatusV2: TicketStatusV2, priority: TicketPriority | undefined, eta: Date | undefined, metadata: Record<string, unknown> | undefined, closedAt: Date | undefined, closedBy: string | undefined, sourceMessageId: string | undefined, effectiveTicketType: string | undefined, effectiveStageName: string | undefined, dynamicFields: Record<string, string | string[]>, formFieldChangesForEmit: FormFieldChanges | undefined, channelId: string | undefined, entityLinkOwner: { sourceId: string; sourceType: "CANVAS" | "ATTACHMENT" | "TRACK" | "FOLDER" | "LINK"; } | undefined, fromTicketsTab: boolean, initialMessageId: `${string}-${string}-${string}-${string}-${string}`, board: { name: string; boardType: BoardType; projectId: string; } | null, uploadedFiles: UploadedFileResult[], draftAttachmentIds: string[] | undefined, access?: TicketCreateAccessInput) {
-  return transaction(['Board', 'Channel', 'Conversation', 'ConversationParticipant', 'MessageAttachment', 'Project', 'SdlcEntityLink', 'Stage', 'StageTransition', 'Ticket', 'TicketActivity', 'TicketStageEta'], 'createTicket: ticket, conversation, participant, attachment and entity-link writes must commit atomically; tx is not ACL-wrapped', prisma, async (tx) => {
+export function createTicketTx(projectId: string, self: TicketController, requestedTicketId: string | undefined, title: string, description: string, userId: string, finalAssignedTo: string | undefined, userGroupId: string | undefined, boardId: string, effectiveStatusV2: TicketStatusV2, priority: TicketPriority | undefined, eta: Date | undefined, metadata: Record<string, unknown> | undefined, closedAt: Date | undefined, closedBy: string | undefined, sourceMessageId: string | undefined, effectiveTicketType: string | undefined, effectiveStageName: string | undefined, dynamicFields: Record<string, string | string[]>, formFieldChangesForEmit: FormFieldChanges | undefined, channelId: string | undefined, entityLinkOwner: { sourceId: string; sourceType: "CANVAS" | "ATTACHMENT" | "TRACK" | "FOLDER" | "LINK"; } | undefined, fromTicketsTab: boolean, initialMessageId: `${string}-${string}-${string}-${string}-${string}`, board: { name: string; boardType: BoardType; projectId: string; } | null, uploadedFiles: UploadedFileResult[], draftAttachmentIds: string[] | undefined, access?: TicketCreateAccessInput, source?: { conversationId: string; initialMessageId: string; excludedChatAttachmentIds: string[] }) {
+  return transaction(['Board', 'Channel', 'Conversation', 'ConversationParticipant', 'Message', 'MessageAttachment', 'Project', 'SdlcEntityLink', 'Stage', 'StageTransition', 'Ticket', 'TicketActivity', 'TicketStageEta'], 'createTicket: ticket, conversation, participant, attachment and entity-link writes must commit atomically; tx is not ACL-wrapped', prisma, async (tx) => {
     if (access) await assertTicketCreateAccess(tx, userId, access);
 
     // Generate xyneId using project-scoped format
     const xyneId = await generateTicketId(tx, projectId);
 
-    let doNotPostToChannel = false;
-    if (fromTicketsTab) {
-      const channelSetting = await tx.channel.findUnique({
-        where: { id: channelId! },
-        select: { showTicketsTabTicketsInChat: true },
+    // Source flow: the ticket joins the existing conversation. Otherwise a new one is created.
+    let conversationId: string;
+    if (source) {
+      conversationId = source.conversationId;
+    } else {
+      let doNotPostToChannel = false;
+      if (fromTicketsTab) {
+        const channelSetting = await tx.channel.findUnique({
+          where: { id: channelId! },
+          select: { showTicketsTabTicketsInChat: true },
+        });
+        doNotPostToChannel = channelSetting?.showTicketsTabTicketsInChat === false;
+      }
+      const conversation = await self.conversationRepository.create({
+        channelId: channelId!,
+        createdBy: userId,
+        initialMessageId,
+        doNotPostToChannel,
       });
-      doNotPostToChannel = channelSetting?.showTicketsTabTicketsInChat === false;
+      conversationId = conversation.conversationId;
     }
-    const conversation = await self.conversationRepository.create({
-      channelId: channelId!,
-      createdBy: userId,
-      initialMessageId,
-      doNotPostToChannel,
-    });
-
-    const conversationId = conversation.conversationId;
 
     const newConversationWorkspaceId = await self.channelRepository.getWorkspaceId(channelId!);
 
@@ -416,26 +421,28 @@ export function createTicketTx(projectId: string, self: TicketController, reques
       closedAt,
       closedBy,
       xyneId,
-      sourceMessageId: sourceMessageId ?? initialMessageId,
+      sourceMessageId: source?.initialMessageId ?? sourceMessageId ?? initialMessageId,
       ticketType: effectiveTicketType,
       stageName: effectiveStageName,
       dynamicFields: dynamicFields as Record<string, string>,
       formFieldChanges: formFieldChangesForEmit,
     }, tx);
 
-    await self.messageRepository.createWithExecutionId({
-      conversationId,
-      senderId: userId,
-      content: `Ticket created in ${board?.name || 'Unknown Board'}: ${title}`,
-      msgType: MessageType.SYSTEM,
-      metadata: { ticketId: ticket.id },
-    }, initialMessageId);
-    await messageMetadataService.syncInitialMessageMd(conversationId);
+    if (!source) {
+      await self.messageRepository.createWithExecutionId({
+        conversationId,
+        senderId: userId,
+        content: `Ticket created in ${board?.name || 'Unknown Board'}: ${title}`,
+        msgType: MessageType.SYSTEM,
+        metadata: { ticketId: ticket.id },
+      }, initialMessageId);
+      await messageMetadataService.syncInitialMessageMd(conversationId);
 
-    // Ticket creation writes its message through Prisma, not a Zero mutator, so the
-    // vespa-injection handler that normally triggers classification never fires here.
-    // The thread has no user messages yet — the classifier reads the ticket instead.
-    void messageClassificationQueue.enqueueForMessage(conversationId);
+      // Ticket creation writes its message through Prisma, not a Zero mutator, so the
+      // vespa-injection handler that normally triggers classification never fires here.
+      // The thread has no user messages yet — the classifier reads the ticket instead.
+      void messageClassificationQueue.enqueueForMessage(conversationId);
+    }
 
     const ticketMd = await composeTicketMd(ticket);
 
@@ -496,6 +503,43 @@ export function createTicketTx(projectId: string, self: TicketController, reques
     const ticketChannelWorkspaceId = channelId
       ? await self.channelRepository.getWorkspaceId(channelId)
       : '';
+
+    if (source) {
+      // Tag the existing first message with the ticket. Read and written through tx, so the
+      // ACL's own-message rule applies and a refusal rolls the whole creation back.
+      const firstMessage = await tx.message.findUnique({
+        where: { messageId: source.initialMessageId },
+        select: { metadata: true },
+      });
+      if (!firstMessage) {
+        throw new Error(`Source message ${source.initialMessageId} not found`);
+      }
+      const existingMetadata = (firstMessage.metadata as Record<string, unknown>) || {};
+      await tx.message.update({
+        where: { messageId: source.initialMessageId },
+        data: { metadata: { ...existingMetadata, ticketId: ticket.id } },
+      });
+
+      // Convert the first message's CHAT attachments to TICKET attachments, except the excluded ones.
+      const sourceAttachments = await self.messageAttachmentRepository.findByMessageId(source.initialMessageId);
+      const attachmentsToConvert = sourceAttachments.filter(
+        attachment =>
+          attachment.entityType === AttachmentEntityType.CHAT &&
+          !source.excludedChatAttachmentIds.includes(attachment.id),
+      );
+      if (attachmentsToConvert.length > 0) {
+        const attachmentIdsToConvert = attachmentsToConvert.map(attachment => attachment.id);
+        await tx.messageAttachment.updateMany({
+          where: { id: { in: attachmentIdsToConvert } },
+          data: { entityType: AttachmentEntityType.TICKET, entityId: ticket.id },
+        });
+        // Converted attachments are re-indexed under their new entity type.
+        const attachments = attachmentsToConvert.map(a => ({ id: a.id, mimetype: a.mimetype }));
+        self.pushVespaJobForAttachments(attachments, userId, ticketChannelWorkspaceId).catch((error: any) => {
+          logger.error(`[TicketController] Error pushing Vespa job for converted attachments in ticket ${ticket.id}:`, error);
+        });
+      }
+    }
 
     // Create attachment records for uploaded files (inside transaction)
     if (uploadedFiles.length > 0) {
@@ -603,10 +647,10 @@ export function mergeTicketTx(ticketId: string, targetTicketId: any, userId: str
     await tx.ticket.update({ where: { id: ticketId }, data: { isArchived: true, updatedBy: userId } });
 
     await tx.ticketActivity.create({
-      data: { ticketId, updatedBy: userId, workspaceId: source.workspaceId, activityType: ActivityType.MERGED, value: { targetTicketId: target.id, targetTicketXyneId: target.xyneId, targetTicketTitle: target.title } },
+      data: { ticketId, updatedBy: userId, workspaceId: source.workspaceId, activityType: ActivityType.MERGED, value: { targetTicketId: target.id, targetTicketXyneId: target.xyneId } },
     });
     await tx.ticketActivity.create({
-      data: { ticketId: targetTicketId, updatedBy: userId, workspaceId: target.workspaceId, activityType: ActivityType.MERGED, value: { sourceTicketId: ticketId, sourceTicketXyneId: source.xyneId, sourceTicketTitle: source.title } },
+      data: { ticketId: targetTicketId, updatedBy: userId, workspaceId: target.workspaceId, activityType: ActivityType.MERGED, value: { sourceTicketId: ticketId, sourceTicketXyneId: source.xyneId } },
     });
 
     return created;
@@ -618,10 +662,10 @@ export function unmergeTicketTx(mapping: any, ticketId: string, userId: string, 
     await tx.ticket.update({ where: { id: ticketId }, data: { isArchived: false, updatedBy: userId } });
 
     await tx.ticketActivity.create({
-      data: { ticketId, updatedBy: userId, workspaceId: ticket.workspaceId, activityType: ActivityType.UNMERGED, value: { targetTicketId: mapping.targetTicketId, targetTicketXyneId: mapping.targetTicket.xyneId, targetTicketTitle: mapping.targetTicket.title } },
+      data: { ticketId, updatedBy: userId, workspaceId: ticket.workspaceId, activityType: ActivityType.UNMERGED, value: { targetTicketId: mapping.targetTicketId, targetTicketXyneId: mapping.targetTicket.xyneId } },
     });
     await tx.ticketActivity.create({
-      data: { ticketId: mapping.targetTicketId, updatedBy: userId, workspaceId: mapping.targetTicket.workspaceId, activityType: ActivityType.UNMERGED, value: { sourceTicketId: ticketId, sourceTicketXyneId: ticket.xyneId, sourceTicketTitle: ticket.title } },
+      data: { ticketId: mapping.targetTicketId, updatedBy: userId, workspaceId: mapping.targetTicket.workspaceId, activityType: ActivityType.UNMERGED, value: { sourceTicketId: ticketId, sourceTicketXyneId: ticket.xyneId } },
     });
   });
 }

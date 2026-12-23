@@ -19,7 +19,6 @@ import {
 import {
   MetricsBadRequestError,
   TOOL_SORT_KEYS,
-  assertExactCitationsAllowed,
   fetchCitations,
   fetchErrorClasses,
   fetchToolRollup,
@@ -31,6 +30,8 @@ import {
 import { fetchLlmCalls } from "../lib/llm-call-analytics.js";
 import { fetchMetricSessions, type SessionKind, type ToolSignal } from "../lib/metric-sessions.js";
 import { createLogger } from "../logger.js";
+import { guard } from "../acl/guard.js";
+import { member } from "../acl/policies/org.js";
 
 const log = createLogger("metrics-tools");
 
@@ -47,8 +48,6 @@ const KEY = {
   unusedGrants: "tools/unused-grants",
   llmCalls: "llm-calls",
 } as const;
-
-const EXACT_CITATIONS_TTL_MS = 10 * 60_000;
 
 const DEFAULT_TOOL_PAGE = 50;
 const MAX_TOOL_PAGE = 200;
@@ -78,7 +77,7 @@ const coverageBlock = (w: AnalyticsWindow) =>
   cachedMetric({ endpoint: KEY.toolCoverage, window: w }, METRIC_TTL.current, () => fetchToolStatsCoverage(w));
 
 /** GET /tools?sort=&dir=&limit=&offset=&search= — one page of per-tool rows, totals, rankings and coverage. */
-metricsToolsRouter.get("/tools", async (req: Request, res: Response) => {
+metricsToolsRouter.get("/tools", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/tools");
     const rawSort = String(req.query["sort"] ?? "");
@@ -104,7 +103,7 @@ metricsToolsRouter.get("/tools", async (req: Request, res: Response) => {
 });
 
 /** GET /tools/error-classes?tool=&limit=&offset=&perTool= — `tool` narrows to one tool, `perTool` caps classes per tool. */
-metricsToolsRouter.get("/tools/error-classes", async (req: Request, res: Response) => {
+metricsToolsRouter.get("/tools/error-classes", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/tools/error-classes");
     const tool = str(req.query["tool"])?.slice(0, 200);
@@ -120,16 +119,14 @@ metricsToolsRouter.get("/tools/error-classes", async (req: Request, res: Respons
   }
 });
 
-/** GET /tools/citations?exact=1 — `exact=1` adds the conversation-scoped join, refused (400) unless the window is small enough. */
-metricsToolsRouter.get("/tools/citations", async (req: Request, res: Response) => {
+/** GET /tools/citations — the same-turn funnel from the tool stats rows. */
+metricsToolsRouter.get("/tools/citations", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/tools/citations");
-    const exact = flag(req.query["exact"]);
-    if (exact) assertExactCitationsAllowed(window);
     const { value, cached } = await cachedMetric(
-      { endpoint: KEY.citations, window, params: { exact } },
-      exact ? EXACT_CITATIONS_TTL_MS : METRIC_TTL.current,
-      () => fetchCitations(window, { exact, rollup: async () => (await rollupBlock(window)).value }),
+      { endpoint: KEY.citations, window, params: {} },
+      METRIC_TTL.current,
+      () => fetchCitations(window, { rollup: async () => (await rollupBlock(window)).value }),
     );
     res.set("Cache-Control", CACHE_CONTROL).json({ window: windowInfo(window, scope, days, agentSlugs, cached), ...value });
   } catch (err) {
@@ -138,7 +135,7 @@ metricsToolsRouter.get("/tools/citations", async (req: Request, res: Response) =
 });
 
 /** GET /tools/unused-grants — grants never exercised in the window. */
-metricsToolsRouter.get("/tools/unused-grants", async (req: Request, res: Response) => {
+metricsToolsRouter.get("/tools/unused-grants", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/tools/unused-grants");
     const { value, cached } = await cachedMetric({ endpoint: KEY.unusedGrants, window }, METRIC_TTL.current, () => fetchUnusedGrants(window));
@@ -149,7 +146,7 @@ metricsToolsRouter.get("/tools/unused-grants", async (req: Request, res: Respons
 });
 
 /** GET /llm-calls?includeSubagents=1 */
-metricsToolsRouter.get("/llm-calls", async (req: Request, res: Response) => {
+metricsToolsRouter.get("/llm-calls", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/llm-calls");
     const includeSubagents = flag(req.query["includeSubagents"]);
@@ -162,7 +159,7 @@ metricsToolsRouter.get("/llm-calls", async (req: Request, res: Response) => {
 });
 
 /** GET /sessions?kind=tool|failed|slow|model&tool=&signal=&errorClass=&status=&minMs=&model=&provider=&limit=&cursor=&count=1 — never cached (keyset pages). */
-metricsToolsRouter.get("/sessions", async (req: Request, res: Response) => {
+metricsToolsRouter.get("/sessions", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/sessions");
     const minMs = req.query["minMs"] !== undefined ? Number(req.query["minMs"]) : undefined;

@@ -9,7 +9,7 @@ import type { UserMemoryCandidatePayload, UserMemoryCuratorTrace, UserMemoryReco
 // curateAndPersistBatch (the only entry point).
 
 const h = vi.hoisted(() => ({
-  config: { serviceKeyConfigured: true, xyneClawUrl: "http://claw.test:3002/" },
+  config: { serviceKeyConfigured: true, xyneClawUrl: "http://claw.test:3002/", sessionSigningKey: require("node:crypto").randomBytes(32) },
   provider: { ensureBank: vi.fn(), listMemories: vi.fn(), retain: vi.fn() },
   prisma: {
     user: { findUnique: vi.fn() },
@@ -257,7 +257,8 @@ afterEach(() => {
 
 describe("logger", () => {
   it("is created once for this module", () => {
-    expect(h.loggers).toEqual([["user-memory-curator-client", "trace"]]);
+    expect(h.loggers).toContainEqual(["user-memory-curator-client", "trace"]);
+    expect(h.loggers.filter(([name]) => name === "user-memory-curator-client")).toHaveLength(1);
   });
 });
 
@@ -727,7 +728,8 @@ describe("distill S2S call", () => {
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe(DISTILL_URL);
     expect(init.method).toBe("POST");
-    expect(init.headers).toEqual({ "Content-Type": "application/json", "x-service-assertion": "test:xyne-claw:POST" });
+    expect(init.headers).toMatchObject({ "Content-Type": "application/json", "x-service-assertion": "test:xyne-claw:POST", "x-usage-user-id": "u1" });
+    expect(init.headers["x-usage-scope"]).toMatch(/^us1\./);
     expect(Object.keys(JSON.parse(init.body))).toEqual(["userId", "window", "records", "existingMemories", "includeTrace"]);
     expect(JSON.parse(init.body)).toEqual({
       userId: "u1",

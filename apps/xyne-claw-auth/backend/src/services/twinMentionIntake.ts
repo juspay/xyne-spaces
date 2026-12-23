@@ -14,6 +14,8 @@ import { userRepository } from "../repositories/index.js";
 import { resolveAgentSpacesAuth } from "../surfaces/spaces/user-auth.js";
 import type { Logger } from "../logger.js";
 import { shouldTwinRespond, recordTwinSilence, FAIL_CLOSED } from "./twinRespondGate.js";
+import { runAs } from "../acl/principal.js";
+import { userPrincipal } from "../acl/identity.js";
 
 /** The webhook payload fields the gate consults (mirrors WebhookEvent.payload in routes/webhook.ts). */
 export interface TwinMentionPayload {
@@ -86,6 +88,12 @@ export async function twinGateAllowsDispatch(
   payload: TwinMentionPayload,
   log: Logger,
 ): Promise<boolean> {
+  // The gate reads and records the mentioned user's twin rows, as them. The webhook runs as the
+  // message's sender; the Spaces-signed mention event is what names this user.
+  return runAs(await userPrincipal(userId, undefined), () => gateAllowsDispatch(userId, payload, log));
+}
+
+async function gateAllowsDispatch(userId: string, payload: TwinMentionPayload, log: Logger): Promise<boolean> {
   const decision = await shouldTwinRespond(userId, {
     incoming: payload.content ?? "",
     ...(payload.channelName ? { channelName: payload.channelName } : {}),

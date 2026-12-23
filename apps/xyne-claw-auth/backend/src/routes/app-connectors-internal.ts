@@ -4,7 +4,7 @@
  * An app running in the dashboard can only reach Spaces (`/api/sdk/*`); the
  * Spaces backend relays here with its service assertion and the viewer's Spaces user id
  * and workspace, which we resolve to their Claw user (the same identity ladder requireAuth
- * uses for a Spaces session). We resolve the VIEWER's own connection and the data plane runs the MCP tool
+ * uses for a Spaces session), and the request runs as that person. We resolve the VIEWER's own connection and the data plane runs the MCP tool
  * (lib/mcp-connection-relay.ts) under the viewer's "app-connectors" delegation
  * for that connector, a standing grant they signed in their browser; without
  * it the data plane refuses (409 not_allowed here). We hand back text. The
@@ -25,7 +25,7 @@
  */
 import { EXTRA_CONNECTORS } from "../mcp/extra-connectors.js";
 import { createHash } from "node:crypto";
-import { Router, type Request, type Response } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
 import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { prisma } from "../db.js";
@@ -41,6 +41,9 @@ import { NoConnectionError, runApprovedMcpWrite, storedConnectionTools } from ".
 import { getOAuthProvider, isOAuthConnector } from "./oauth-token.js";
 import { ensureUserExists, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { createLogger } from "../logger.js";
+import { guard } from "../acl/guard.js";
+import { enterAs, principalOf } from "../acl/principal.js";
+import { userPrincipal } from "../acl/identity.js";
 
 const log = createLogger("app-connectors-internal");
 
@@ -122,13 +125,31 @@ async function clawUserFor(body: { spacesUserId: string; workspaceId?: string | 
   const resolve = () => resolveClawUserIdForSpacesIdentity(body.spacesUserId, body.workspaceId ?? null);
   let id = await resolve();
   if (!id) {
-    await ensureUserExists(body.spacesUserId, "artifact-apps").catch((err: unknown) => {
+    await ensureUserExists(body.spacesUserId, "artifact-apps", undefined, { signedInTo: body.workspaceId }).catch((err: unknown) => {
       log.warn(`[app-connectors] ensureUserExists(${body.spacesUserId}) failed: ${errMsg(err)}`);
     });
     id = await resolve();
   }
   if (!id) throw new HttpError(409, "No Claw account for this user", "not_connected");
   return id;
+}
+
+/** The rest of the request runs as the viewer Spaces names (their Claw user, provisioned if new). */
+async function actAsViewer(req: Request, _res: Response, next: NextFunction): Promise<void> {
+  try {
+    const { spacesUserId, workspaceId } = parse(z.object(viewer), req.body);
+    const uid = await clawUserFor({ spacesUserId, workspaceId });
+    enterAs(req, await userPrincipal(uid, undefined, [spacesUserId]), next);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** The viewer's Claw user (actAsViewer). */
+function viewerId(req: Request): string {
+  const p = principalOf(req);
+  if (p?.kind !== "user") throw new HttpError(409, "No Claw account for this user", "not_connected");
+  return p.userId;
 }
 
 /** Not found, not visible, disabled and internal all read the same — 404. */
@@ -255,8 +276,11 @@ const connectLimiter = rateLimit({
 export const appConnectorsInternalRouter = Router();
 
 // POST /list { spacesUserId, workspaceId? } → { connectors: Connector[] }
-appConnectorsInternalRouter.post("/list", asyncHandler(async (req: Request, res: Response) => {
-  const uid = await clawUserFor(parse(listBody, req.body));
+const viewerGuard = { who: ["service:xyne-spaces"] } as const;
+
+appConnectorsInternalRouter.post("/list", guard(viewerGuard), actAsViewer, asyncHandler(async (req: Request, res: Response) => {
+  parse(listBody, req.body);
+  const uid = viewerId(req);
 
   const rows = await prisma.mcpServer.findMany({ select: connectorSelect, orderBy: { name: "asc" } });
   const orgId = await userOrgId(uid);
@@ -282,9 +306,9 @@ appConnectorsInternalRouter.post("/list", asyncHandler(async (req: Request, res:
 }));
 
 // POST /tools { spacesUserId, workspaceId?, serverType } → { tools: ConnectorTool[] }
-appConnectorsInternalRouter.post("/tools", asyncHandler(async (req: Request, res: Response) => {
+appConnectorsInternalRouter.post("/tools", guard(viewerGuard), actAsViewer, asyncHandler(async (req: Request, res: Response) => {
   const parsed = parse(toolsBody, req.body);
-  const body = { ...parsed, userId: await clawUserFor(parsed) };
+  const body = { ...parsed, userId: viewerId(req) };
   const { row, definition, effective } = await resolveForCall(body.serverType, body.userId);
 
   let tools;
@@ -310,9 +334,9 @@ appConnectorsInternalRouter.post("/tools", asyncHandler(async (req: Request, res
 }));
 
 // POST /call { spacesUserId, workspaceId?, serverType, tool, params? } → { content }
-appConnectorsInternalRouter.post("/call", asyncHandler(async (req: Request, res: Response) => {
+appConnectorsInternalRouter.post("/call", guard(viewerGuard), actAsViewer, asyncHandler(async (req: Request, res: Response) => {
   const parsed = parse(callBody, req.body);
-  const body = { ...parsed, userId: await clawUserFor(parsed) };
+  const body = { ...parsed, userId: viewerId(req) };
   const { row, definition, effective } = await resolveForCall(body.serverType, body.userId);
 
   // Mirrors the write-tool check in routes/mcp.ts (/mcp/call); callTool does
@@ -360,9 +384,9 @@ appConnectorsInternalRouter.post("/call", asyncHandler(async (req: Request, res:
 }));
 
 // POST /connect { spacesUserId, workspaceId?, serverType, returnTo? } → ConnectResult
-appConnectorsInternalRouter.post("/connect", connectLimiter, asyncHandler(async (req: Request, res: Response) => {
+appConnectorsInternalRouter.post("/connect", connectLimiter, guard(viewerGuard), actAsViewer, asyncHandler(async (req: Request, res: Response) => {
   const parsed = parse(connectBody, req.body);
-  const body = { ...parsed, userId: await clawUserFor(parsed) };
+  const body = { ...parsed, userId: viewerId(req) };
   const row = await loadVisibleConnector(body.serverType, body.userId);
 
   // Same function the connector's POST /users/:userId/oauth/<type>/authorize

@@ -4,7 +4,7 @@ import { fetchFile } from '../../services/clients/fileFetchService';
 import { FilePreview } from '../FilePreview';
 import ReadmeViewer from '../FileViewer/ReadmeViewer';
 import { previewFileFor } from './itemDescriptor';
-import { iframeSandboxFor } from './iframeSandbox';
+import { IFRAME_SANDBOX } from './iframeSandbox';
 import { UnmountWhenCovered } from '../../hooks/usePageCoverage';
 
 export { IFRAME_SANDBOX } from './iframeSandbox';
@@ -65,7 +65,7 @@ export function SandboxedFrame({ url, title }: { url: string; title: string }): 
       <iframe
         src={url}
         title={title}
-        sandbox={iframeSandboxFor(url)}
+        sandbox={IFRAME_SANDBOX}
         className='h-full w-full border-0 bg-background'
         referrerPolicy='no-referrer'
       />

@@ -1,6 +1,6 @@
 /**
  * MCP connector credentials (the four *_mcp_* connection tables) are sealed by the vault, like
- * provider keys (provider-credential-vault.ts): `encryptedCreds` holds the vault's ciphertext of
+ * provider keys (provider-credential-scope.ts): `encryptedCreds` holds the vault's ciphertext of
  * the credentials JSON, `iv` and `authTag` are null. Each row is sealed under its owner and a path
  * naming it by its natural key, so the vault can read it back from this database itself
  * (xyne-claw-encryption credentials.rs):
@@ -9,19 +9,20 @@
  *   subagent  { org: definition's org, user "subagent", agent: definition, creds/mcp/subagent/<server>/<slug> }
  *   global    { org, user "org",                               creds/mcp/global/<server> }
  *
- * claw-auth never opens a row. It seals what a person typed or an OAuth callback returned, and
- * names a row by handle (credentialHandle) everywhere else: a run's tool call and tool listing,
+ * claw-auth never sees a row's credentials: the data plane seals what a person typed
+ * (lib/connector-credentials.ts) and what an OAuth sign-in returned (lib/mcp-oauth-provider.ts),
+ * and claw-auth stores the ciphertext. It names a row by handle (credentialHandle) everywhere else: a run's tool call and tool listing,
  * an approved write, a health check, an app connector, the Gmail inbox worker. The data plane
  * opens it through the vault, only on a proof claw-auth can't forge (a device-signed run, the
  * person's device signature, or a delegation they signed), refreshes OAuth tokens itself and
  * hands the re-sealed row back (/internal/mcp-credentials/store). The vault refuses claw-auth's
- * own decrypt of `creds/mcp/…`, and eslint.config.mjs bans an opener here.
+ * own encrypt and decrypt of `creds/mcp/…`, and eslint.config.mjs bans an opener here.
  *
- * Rows written before the vault (iv and authTag set) and global rows with no org resolve to no
- * credential: the person reconnects.
+ * Rows written before the vault (iv and authTag set) resolve to no credential: the person
+ * reconnects.
  */
 import { prisma } from "../db.js";
-import { credentialHandle, sealCredentialText, type CredentialScope } from "./provider-credential-vault.js";
+import { credentialHandle, type CredentialScope } from "./provider-credential-scope.js";
 
 export interface McpCredentialColumns {
   encryptedCreds: string;
@@ -67,14 +68,14 @@ export const mcpGlobalScope = (orgId: string, mcpServerId: string): CredentialSc
   path: `creds/mcp/global/${mcpServerId}`,
 });
 
-/** Where a row lives: the scope it is (or will be) sealed under, or null for a global row with no org. */
+/** Where a row lives: the scope it is (or will be) sealed under. */
 export type McpRowRef =
   | { kind: "user"; userId: string; mcpServerId: string }
   | { kind: "agent"; agentId: string; mcpServerId: string; slug: string }
   | { kind: "subagent"; subagentDefinitionId: string; mcpServerId: string; slug: string }
-  | { kind: "global"; orgId: string | null; mcpServerId: string };
+  | { kind: "global"; orgId: string; mcpServerId: string };
 
-export async function mcpScopeOf(ref: McpRowRef): Promise<CredentialScope | null> {
+export async function mcpScopeOf(ref: McpRowRef): Promise<CredentialScope> {
   switch (ref.kind) {
     case "user": {
       const user = await prisma.user.findUnique({ where: { id: ref.userId }, select: { orgId: true } });
@@ -92,7 +93,7 @@ export async function mcpScopeOf(ref: McpRowRef): Promise<CredentialScope | null
       return mcpSubagentScope(def.orgId, ref.subagentDefinitionId, ref.mcpServerId, ref.slug);
     }
     case "global":
-      return ref.orgId ? mcpGlobalScope(ref.orgId, ref.mcpServerId) : null;
+      return mcpGlobalScope(ref.orgId, ref.mcpServerId);
   }
 }
 
@@ -101,16 +102,14 @@ export function isVaultSealed(row: McpCredentialColumns): boolean {
   return !row.iv && !row.authTag;
 }
 
-/** The columns to write for `credentials` in the row `ref` names; every row is sealed under an org. */
-export async function sealMcpCredentials(ref: McpRowRef, credentials: Record<string, unknown>): Promise<McpCredentialColumns> {
-  const scope = await mcpScopeOf(ref);
-  if (!scope) throw new Error("MCP credentials: a global row needs an org");
-  return { encryptedCreds: await sealCredentialText(scope, JSON.stringify(credentials)), iv: null, authTag: null };
+/** The columns that store a ciphertext the data plane sealed. */
+export function sealedColumns(ciphertext: string): McpCredentialColumns {
+  return { encryptedCreds: ciphertext, iv: null, authTag: null };
 }
 
 /** The handle a run's dispatched call names this row by; null when the row isn't vault-sealed. */
 export async function sealedMcpCredential(ref: McpRowRef, row: McpCredentialColumns): Promise<SealedMcpCredential | null> {
   if (!isVaultSealed(row)) return null;
   const scope = await mcpScopeOf(ref);
-  return scope ? { scope, handle: credentialHandle(scope), ciphertext: row.encryptedCreds } : null;
+  return { scope, handle: credentialHandle(scope), ciphertext: row.encryptedCreds };
 }

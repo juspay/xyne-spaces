@@ -15,8 +15,8 @@
  *    gets the identical machinery a chat turn gets: answer-so-far persisted on a
  *    ~1s debounce, tool invocations merged under an advisory lock, the terminal
  *    write guarded by a Redis SETNX, and every event republished on the live
- *    bus. Those handlers already read `assistantMessageId` from the query string
- *    because a callback may land on a pod that never held the SSE — a dispatch
+ *    bus. Those handlers take the placeholder from the run bound to the stream
+ *    (lib/callback-binding.ts) because a callback may land on a pod that never held the SSE — a dispatch
  *    with no SSE consumer at all is just the limiting case of that.
  *
  *  - **Resync needs no client state.** The conversation id is a pure function of
@@ -42,6 +42,13 @@ import { visibleAgentWhereForRunningUser } from "../lib/callable-agent-resolver.
 import { resolveAgentProviderConfigs } from "../lib/agent-provider-config.js";
 import { resolveFastMode } from "../lib/fast-mode.js";
 import { agentRunRepository, chatMessageRepository, chatAttachmentRepository } from "../repositories/index.js";
+import { bindRun } from "../lib/callback-binding.js";
+import { mintChatSessionId } from "../lib/chat-run-record.js";
+import { guard } from "../acl/guard.js";
+import * as org from "../acl/policies/org.js";
+import * as artifactApp from "../acl/policies/artifact-app.js";
+import { claimAtCreation, ownerOf } from "../acl/policies/conversation.js";
+import { personInOrg } from "../acl/principal.js";
 import { createLogger } from "../logger.js";
 import { cancelRun, runFor } from "../lib/run-control.js";
 
@@ -191,7 +198,7 @@ async function resolveAppContext(
   }
 
   if (input.attachmentId) {
-    const att = await chatAttachmentRepository.findById(input.attachmentId);
+    const att = await chatAttachmentRepository.findOwned(input.attachmentId);
     if (!att) return { ok: false, status: 404, error: "Artifact not found" };
     if (att.uploaderUserId !== requesterId) return { ok: false, status: 403, error: "Forbidden" };
 
@@ -246,7 +253,7 @@ async function listReachableAgents(
 }
 
 /** GET /agents?appId=|attachmentId= — the agent picker's source of truth. */
-artifactAppAgentsRouter.get("/agents", async (req: Request, res: Response): Promise<void> => {
+artifactAppAgentsRouter.get("/agents", guard({ who: ["user"], check: org.member }), async (req: Request, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!requesterId || !orgId) {
@@ -272,7 +279,7 @@ artifactAppAgentsRouter.get("/agents", async (req: Request, res: Response): Prom
 });
 
 /** POST /runs — dispatch a detached run and return its ids immediately. */
-artifactAppAgentsRouter.post("/runs", async (req: Request, res: Response): Promise<void> => {
+artifactAppAgentsRouter.post("/runs", guard({ who: ["user"], check: org.member }), async (req: Request, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!requesterId || !orgId) {
@@ -340,6 +347,14 @@ artifactAppAgentsRouter.post("/runs", async (req: Request, res: Response): Promi
     return;
   }
 
+  // The app's conversation is the person's running it (acl/policies/conversation.ts): never run
+  // into one someone else owns.
+  const runner = personInOrg(req)!;
+  if (!(await claimAtCreation({ ...ownerOf(runner), id: conversationId, kind: "app" }))) {
+    res.status(404).json({ success: false, error: "Not found" });
+    return;
+  }
+
   const row = await prisma.artifactAppAgentRun.create({
     data: {
       workspaceId: ctx.workspaceId,
@@ -365,6 +380,7 @@ artifactAppAgentsRouter.post("/runs", async (req: Request, res: Response): Promi
       agentSlug: chosen.slug,
       artifactAppId: ctx.appId ?? ctx.attachmentId ?? "",
       runKey,
+      workspaceId: ctx.workspaceId,
     });
 
     res.status(202).json({
@@ -470,6 +486,8 @@ async function dispatchRun(input: {
   agentSlug: string;
   artifactAppId: string;
   runKey: string;
+  /** The app's workspace: the run's, on its row and its token. */
+  workspaceId: string;
 }): Promise<{ sessionId: string }> {
   const { providerConfigs, providerOrder, parent: providerParent } = await resolveAgentProviderConfigs(
     input.agentRow,
@@ -501,14 +519,19 @@ async function dispatchRun(input: {
 
   const callbackId = randomUUID();
   const base = `${CONFIG.internalUrl}/claw/api/v1/internal/agent-chat/${encodeURIComponent(input.agentSlug)}/chat/${encodeURIComponent(input.conversationId)}`;
-  const query = `callbackId=${callbackId}&assistantMessageId=${assistantMsg.id}`;
+  const query = `callbackId=${callbackId}`;
 
+  // The run's session, chosen here so its stream is bound before it starts (lib/callback-binding.ts).
+  const sessionId = mintChatSessionId();
+  await bindRun(callbackId, { sid: sessionId, userId: input.userId, orgId: input.agentRow.orgId, conversationId: input.conversationId, agentSlug: input.agentSlug, assistantMessageId: assistantMsg.id });
   const dispatchPayload = {
+    sessionId,
     userId: input.userId,
     task: input.prompt,
     agentSlug: input.agentSlug,
     orgId: input.agentRow.orgId,
     conversationId: input.conversationId,
+    workspaceId: input.workspaceId,
     traceId: input.conversationId,
     callbackUrl: `${base}/callback?${query}`,
     progressUrl: `${base}/progress?${query}`,
@@ -554,6 +577,7 @@ async function dispatchRun(input: {
       // Attribution: what makes a run traceable back to the app that issued it
       // from the Agent Control Center.
       metadata: { artifactAppId: input.artifactAppId, runKey: input.runKey, appRunId: input.row.id },
+      workspaceId: input.workspaceId,
       fastMode: fastModeEnabled,
     })
     .catch((e) => log.warn(`AgentRun.start failed: ${e instanceof Error ? e.message : String(e)}`));
@@ -587,7 +611,7 @@ function stripCreateApp(config: unknown): unknown {
 }
 
 /** GET /runs?appId=|attachmentId=&key= — the resync read on app open. */
-artifactAppAgentsRouter.get("/runs", async (req: Request, res: Response): Promise<void> => {
+artifactAppAgentsRouter.get("/runs", guard({ who: ["user"], check: org.member }), async (req: Request, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -629,7 +653,7 @@ artifactAppAgentsRouter.get("/runs", async (req: Request, res: Response): Promis
 });
 
 /** GET /runs/:id — one run, joined to its durable result. */
-artifactAppAgentsRouter.get("/runs/:id", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+artifactAppAgentsRouter.get("/runs/:id", guard({ who: ["user"], params: { id: artifactApp.ownRun } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -705,7 +729,7 @@ async function hydrate(
 }
 
 /** POST /runs/:id/cancel — stop a run the caller started. */
-artifactAppAgentsRouter.post("/runs/:id/cancel", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+artifactAppAgentsRouter.post("/runs/:id/cancel", guard({ who: ["user"], params: { id: artifactApp.ownRun } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });

@@ -1,8 +1,8 @@
 /**
  * Request and response shapes of the MCP service (apps/xyne-claw-mcp-service).
  * Every list or call is a dispatch: it carries the connector and the service builds the
- * launch. The data plane dispatches with stored credentials it opened; claw-auth only with
- * credentials it issued itself or a person just typed (`inline`), and evicts or restarts.
+ * launch. Only the data plane calls the service: with credentials it opened, or ones claw-auth
+ * issued (`inline`), and to close sessions.
  */
 import { createHash } from "node:crypto";
 import type { ConnectorSpec } from "./connectors/launch.js";
@@ -42,8 +42,10 @@ export interface SessionTarget {
   key: string;
   serverType: string;
   /**
-   * Hash of the credentials the session runs with. A live session with a
-   * different fingerprint is closed and restarted. Empty matches any session.
+   * Hash of the credentials the session runs with, for the caller's own use. The
+   * MCP service doesn't trust it: it fingerprints the launch it builds from the
+   * dispatch's credentials, and reuses a session only for the caller that started
+   * it with exactly that launch (xyne-claw-mcp-service app.ts, pool.ts).
    */
   fingerprint: string;
   /** Built by the service from the dispatch's connector. */
@@ -85,7 +87,7 @@ export interface DispatchRequest {
   spaces?: SpacesCall;
 }
 
-/** Where claw-auth serves the Spaces tools' host operations (`/canvas/read`, `/canvas/edit`, `/attachments/ingest`). */
+/** Where claw-auth serves the Spaces tools' host operations (`/attachments/ingest`). */
 export const SPACES_HOST_RELAY_PATH = "/claw/api/v1/internal/spaces-tools";
 /** Header carrying the host token claw-auth minted into the dispatch (`credentials.inline.hostToken`). */
 export const SPACES_HOST_TOKEN_HEADER = "x-claw-spaces-host-token";
@@ -94,7 +96,7 @@ export const SPACES_FACT_KEYS = ["id", "xyneId", "url", "kind", "count"] as cons
 export const SPACES_FACT_MAX_CHARS = 512;
 export type SpacesFacts = Partial<Record<(typeof SPACES_FACT_KEYS)[number], string>>;
 
-export const SPACES_HOST_OPS = ["canvas-read", "canvas-edit", "attachments-ingest"] as const;
+export const SPACES_HOST_OPS = ["attachments-ingest"] as const;
 export type SpacesHostOp = (typeof SPACES_HOST_OPS)[number];
 
 /**
@@ -204,7 +206,7 @@ export interface ToolDescriptor {
   inputSchema: Record<string, unknown>;
 }
 
-export type ServiceErrorCode = "launch-required" | "launch-not-allowed" | "tool-error" | "bad-request" | "unauthorized";
+export type ServiceErrorCode = "launch-required" | "launch-not-allowed" | "tool-error" | "bad-request" | "unauthorized" | "unavailable";
 
 export type ServiceResponse<T> =
   | { ok: true; result: T }

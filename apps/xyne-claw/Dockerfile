@@ -8,17 +8,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # No Chromium, ffmpeg, curl, zip or gnupg (removed 2026-12-18): nothing in this
-# pod runs them. Browser work runs in the sandbox (sandbox-pw drives its
-# Chromium over CDP through the router), and so does /record-skill's ffmpeg.
+# pod runs them. Browser work runs in the sandbox, with its Chromium and
+# Playwright MCP, and so does /record-skill's ffmpeg.
 
 # Quarto removed 2026-07-14: its only consumers (pgm-* and workload-* tools)
 # are hard-disabled in xyne-claw-shared/src/tools/registry.ts for security
 # (process-local rendering of model-controlled documents). ~150MB image
 # savings. If those tool sets are ever re-enabled, rendering belongs in the
 # SANDBOX image, not here.
-
-# @playwright/mcp removed 2026-12-19: it runs in the sandbox next to its
-# Chromium, and sandbox-pw talks to it over HTTP through the router.
 
 
 FROM base AS builder

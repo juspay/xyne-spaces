@@ -3,12 +3,19 @@ import { logger } from '../utils/logger';
 import { DatabaseClient } from '@/database/client';
 import { ticketReassignmentQueue } from '@/queues/ticketReassignmentQueue';
 import { requestGroupDrain } from '@/queues/assignmentDrainQueue';
+import { mtlsCertificateService } from '@/services/mtlsCertificateService';
 import { bulkUpdateUserStatusTx } from '@/bypassAcl/transactions/userActivationService';
+import { emailHasOnlyRemovedUserRows } from '@/bypassAcl/serviceLayerServices';
+import { orgMemberActiveElsewhereQuery } from '@/bypassAcl/userServices';
+import { authSessionService, AuthSessionRevokeReason } from '@/services/authSessionService';
+import { revokeClawDevices } from '@/services/clawAgentService';
+import { redisService } from './redisService';
 import type { Db } from '@/database/db';
 
 export interface BulkStatusUpdateResult {
   successful: string[];
   failed: { userId: string; error: string }[];
+  userIdsWithUnrevokedCertificates: string[];
 }
 
 /**
@@ -62,7 +69,8 @@ export class UserActivationService {
   async bulkUpdateUserStatus(userIds: string[], status: UserStatus, workspaceId: string): Promise<BulkStatusUpdateResult> {
     const result: BulkStatusUpdateResult = {
       successful: [],
-      failed: []
+      failed: [],
+      userIdsWithUnrevokedCertificates: []
     };
 
     // Split into batches of 10
@@ -82,7 +90,7 @@ export class UserActivationService {
         // the batch, so no cross-tenant user is ever mutated below.
         const existingUsers = await this.prisma.user.findMany({
           where: { id: { in: batch }, workspaceId },
-          select: { id: true }
+          select: { id: true, email: true, orgMemberId: true }
         });
 
         const existingUserIds = new Set(existingUsers.map(u => u.id));
@@ -143,11 +151,35 @@ export class UserActivationService {
         for (const userGroupId of new Set(membershipsToHandOff.map(m => m.userGroupId))) {
           requestGroupDrain(userGroupId, workspaceId, 'members removed');
         }
-
-        // Mark all as successful
-        for (const userId of batch) {
-          result.successful.push(userId);
+        if (status === UserStatus.INACTIVE) {
+          // Close the departed members' open sockets on every pod. Best-effort: the deactivation has
+          // already committed.
+          try {
+            await redisService.broadcastUserDisconnect(batch);
+          } catch (error) {
+            logger.error('[bulkUpdateUserStatus] Failed to broadcast socket disconnect:', error);
+          }
+          await Promise.all(existingUsers.map(user => this.endWorkspaceAccess(user.id, user.orgMemberId, workspaceId)));
         }
+
+        // The status change is committed by now, so a failed mTLS call does not fail it. The mTLS service also polls
+        // for deactivated users.
+        await Promise.all(existingUsers.map(async u => {
+          let synced = false;
+          try {
+            // mTLS certificates are per email, not per workspace: revoke only when no workspace keeps the user active.
+            if (status === UserStatus.INACTIVE && !(await emailHasOnlyRemovedUserRows(u.email))) return;
+            synced = status === UserStatus.ACTIVE
+              ? await mtlsCertificateService.reactivateUser(u.email)
+              : await mtlsCertificateService.deactivateUser(u.email);
+            if (!synced) logger.error(`[bulkUpdateUserStatus] mTLS service not updated to ${status} for user ${u.id}`);
+          } catch (error) {
+            logger.error(`[bulkUpdateUserStatus] mTLS service not updated to ${status} for user ${u.id}`, error);
+          }
+          if (!synced && status === UserStatus.INACTIVE) result.userIdsWithUnrevokedCertificates.push(u.id);
+        }));
+
+        result.successful.push(...batch);
 
         logger.info(`[bulkUpdateUserStatus] Batch ${batchNumber} completed successfully: ${batch.length} users updated${membershipsToHandOff.length ? `; queued reassignment for ${membershipsToHandOff.length} membership(s)` : ''}`);
 
@@ -171,6 +203,40 @@ export class UserActivationService {
     logger.info(`[bulkUpdateUserStatus] Completed: ${result.successful.length} successful, ${result.failed.length} failed`);
     return result;
   }
+
+  /**
+   * After a user is deactivated in `workspaceId` (committed above): their logins to that workspace, the transit
+   * keys registered under them and their open canvases, and, when this was the member's last active workspace,
+   * every session (refresh token, every device, push tokens) and their Claw devices. Each step is best-effort: a
+   * failure is logged and never undoes the deactivation.
+   */
+  private async endWorkspaceAccess(userId: string, orgMemberId: string, workspaceId: string): Promise<void> {
+    const reason = AuthSessionRevokeReason.ACCOUNT_DEACTIVATED;
+    const steps: Array<{ name: string; run: () => Promise<unknown> }> = [
+      { name: 'workspaceLogins', run: () => authSessionService.revokeWorkspaceForOrgMember(orgMemberId, workspaceId, reason) },
+      {
+        // Sessions and Claw devices belong to the person, not the workspace: they end with the last workspace.
+        name: 'personAccess',
+        run: async () => {
+          if (await orgMemberActiveElsewhereQuery(orgMemberId, workspaceId)) return;
+          const ended = await Promise.allSettled([authSessionService.revokeAllForOrgMember(orgMemberId, reason), revokeClawDevices({ id: userId, memberId: orgMemberId }, workspaceId)]);
+          const failed = ended.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+          if (failed) throw failed.reason;
+        },
+      },
+    ];
+    const results = await Promise.allSettled(steps.map(step => step.run()));
+    results.forEach((r, index) => {
+      if (r.status === 'rejected') {
+        logger.error(`[bulkUpdateUserStatus] Ending workspace access failed: ${steps[index].name}`, {
+          userId,
+          workspaceId,
+          error: r.reason instanceof Error ? r.reason.message : String(r.reason),
+        });
+      }
+    });
+  }
+
 }
 
 export const userActivationService = UserActivationService.getInstance();

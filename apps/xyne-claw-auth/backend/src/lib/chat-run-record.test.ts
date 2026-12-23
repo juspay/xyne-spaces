@@ -1,21 +1,55 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("../redis.js", () => ({ redisService: { publish: vi.fn() } }));
-const partialParts = vi.fn();
+vi.mock("../redis.js", () => ({ redisService: { publish: vi.fn(), getConnection: () => ({ publish: async () => 1 }) } }));
+const started: Array<Record<string, unknown>> = [];
+const setTask = vi.fn(async (_sessionId: string, _task: string) => 1);
+const updateMessage = vi.fn(async (_id: string, _data: Record<string, unknown>) => ({}));
+const setUnsentText = vi.fn(async (_id: string, _userId: string, _content: string) => ({ count: 1 }));
 vi.mock("../repositories/index.js", () => ({
-  agentRunRepository: {},
-  chatMessageRepository: { partialParts: (id: string) => partialParts(id) },
+  agentRunRepository: {
+    start: async (input: Record<string, unknown>) => { started.push(input); return input; },
+    setTask: (id: string, task: string) => setTask(id, task),
+  },
+  chatMessageRepository: {
+    update: (id: string, data: Record<string, unknown>) => updateMessage(id, data),
+    setUnsentText: (id: string, userId: string, content: string) => setUnsentText(id, userId, content),
+  },
 }));
 
 const {
   alignPartsWithAnswer,
+  beginChatRun,
   applyPartDelta,
   applyToolPart,
   finalTurnFields,
   normalizeAssistantParts,
   reasoningText,
+  recordSealedTask,
 } = await import("./chat-run-record.js");
 type AssistantPart = import("./chat-run-record.js").AssistantPart;
+
+describe("recordSealedTask", () => {
+  const marker = `⟦ref:r_${"a".repeat(24)}⟧`;
+
+  it("gives the turn's own message and run the marker", async () => {
+    await recordSealedTask({ sessionId: "s1", userId: "u1", userMessageId: "m1" }, marker);
+    expect(updateMessage).toHaveBeenCalledWith("m1", { content: marker, status: "completed" });
+    expect(setTask).toHaveBeenCalledWith("s1", marker);
+    expect(setUnsentText).not.toHaveBeenCalled();
+  });
+
+  it("on a regenerate, gives it to the person's own question that was never sent", async () => {
+    updateMessage.mockClear();
+    await recordSealedTask({ sessionId: "s2", userId: "u1", regeneratedMessageId: "m0" }, marker);
+    expect(setUnsentText).toHaveBeenCalledWith("m0", "u1", marker);
+    expect(updateMessage).not.toHaveBeenCalled();
+  });
+
+  it("throws when the run has no row", async () => {
+    setTask.mockResolvedValueOnce(0);
+    await expect(recordSealedTask({ sessionId: "gone", userId: "u1" }, marker)).rejects.toThrow("no run row");
+  });
+});
 
 describe("turn parts", () => {
   it("folds the stream in order, one part per claw block", () => {
@@ -95,15 +129,20 @@ describe("finalTurnFields", () => {
     { type: "text", id: "1:1", text: "Answer." },
   ];
 
-  it("a completed run stores its parts, lined up with the stored answer", async () => {
-    const turn = await finalTurnFields({ status: "completed", modelAnswer: "Answer.", storedAnswer: "Answer. [1]", callbackParts: parts, callbackReasoning: "Think." });
+  it("a completed run stores its parts, lined up with the stored answer", () => {
+    const turn = finalTurnFields({ status: "completed", modelAnswer: "Answer.", storedAnswer: "Answer. [1]", callbackParts: parts, callbackReasoning: "Think." });
     expect(turn).toEqual({ parts: [parts[0], { type: "text", id: "1:1", text: "Answer. [1]" }] });
   });
 
-  it("anything else stores no parts and the whole thinking — from the callback, else the partial parts", async () => {
-    expect(await finalTurnFields({ status: "failed", modelAnswer: "", storedAnswer: "Error", callbackParts: parts, callbackReasoning: " Think. " })).toEqual({ parts: null, reasoning: "Think." });
-    partialParts.mockResolvedValueOnce(parts);
-    expect(await finalTurnFields({ status: "cancelled", modelAnswer: "", storedAnswer: "", callbackParts: null, callbackReasoning: null, assistantMessageId: "m1" })).toEqual({ parts: null, reasoning: "Think." });
-    expect(partialParts).toHaveBeenCalledWith("m1");
+  it("anything else stores no parts and the callback's whole thinking; nothing partial is read", () => {
+    expect(finalTurnFields({ status: "failed", modelAnswer: "", storedAnswer: "Error", callbackParts: parts, callbackReasoning: " Think. " })).toEqual({ parts: null, reasoning: "Think." });
+    expect(finalTurnFields({ status: "cancelled", modelAnswer: "", storedAnswer: "", callbackParts: null, callbackReasoning: null })).toEqual({ parts: null });
+  });
+});
+
+describe("beginChatRun", () => {
+  it("records the turn's channel and workspace on its run's row", async () => {
+    await beginChatRun({ sessionId: "s-1", userId: "u-1", agentSlug: "assistant", orgId: "org-1", task: "hi", conversationId: "c-1", channelId: "chan-1", workspaceId: "ws-1" });
+    expect(started.at(-1)).toMatchObject({ sessionId: "s-1", channelId: "chan-1", workspaceId: "ws-1" });
   });
 });

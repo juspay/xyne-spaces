@@ -1,10 +1,5 @@
 /**
- * The Spaces credentials a request carries, for calls a run makes to Spaces as
- * its user: the workspace token from the cookie (or a Bearer), the session id
- * and the workspace. `x-spaces-workspace-id` is trusted only because the auth
- * middleware sets it from the verified session and strips any client copy.
- *
- * Also the Claw user token Spaces gives a run it starts for a person (a header, or a mention
+ * The Claw user token Spaces gives a run it starts for a person (a header, or a mention
  * event's payload): kept by run id in Redis for that run's Spaces calls (mcp/runner.ts), never in
  * Postgres, logs, prompts or responses.
  */
@@ -21,101 +16,11 @@ import { getWorkspaceIdForUser } from "./spaces-db.js";
 
 const log = createLogger("spaces-request-auth");
 
-export async function spacesAuthFromHeaders(
-  headers: IncomingHttpHeaders,
-  userId?: string,
-): Promise<SpacesAuthContext | undefined> {
-  try {
-    // Parse cookies — may be absent, header/Authorization fallbacks still apply.
-    const cookieMap = new Map<string, string>();
-    const cookies = headers.cookie;
-    if (cookies) {
-      for (const cookie of cookies.split(";")) {
-        const [name, ...rest] = cookie.trim().split("=");
-        if (name && rest.length > 0) {
-          cookieMap.set(name, rest.join("="));
-        }
-      }
-    }
-
-    // Workspace id: VERIFIED x-spaces-workspace-id (requireAuth derived it
-    // from the session's active workspace) → x-workspace-id header →
-    // xyne_last_workspace cookie. The verified header must win: the others
-    // are client-supplied conveniences.
-    const verifiedWorkspaceHeader = headers["x-spaces-workspace-id"];
-    const verifiedWorkspaceId =
-      typeof verifiedWorkspaceHeader === "string" && verifiedWorkspaceHeader.trim()
-        ? verifiedWorkspaceHeader.trim()
-        : undefined;
-    const workspaceHeader = headers["x-workspace-id"];
-    const workspaceId =
-      verifiedWorkspaceId ??
-      (typeof workspaceHeader === "string" && workspaceHeader.trim()
-        ? workspaceHeader.trim()
-        : cookieMap.get("xyne_last_workspace"));
-
-    // Token: workspace-scoped JWT → legacy google_access_token JWT → Authorization Bearer
-    let token: string | undefined;
-    if (workspaceId) {
-      const wsToken = cookieMap.get(`xyne_ws_${workspaceId}_token`);
-      if (wsToken && wsToken.split(".").length === 3) {
-        token = wsToken;
-      }
-    }
-    if (!token) {
-      const legacy = cookieMap.get("google_access_token");
-      if (legacy && legacy.split(".").length === 3) {
-        token = legacy;
-      }
-    }
-    if (!token) {
-      const authHeader = headers.authorization;
-      if (typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {
-        token = authHeader.slice(7);
-      }
-    }
-
-    // Session id: x-session-id header → xyne_session cookie → user_session_id cookie.
-    // Spaces' authV2 sets `user_session_id`, not `xyne_session` — checking both
-    // keeps legacy callers working while fixing the dominant miss.
-    const sessionHeader = headers["x-session-id"];
-    const sessionId =
-      typeof sessionHeader === "string" && sessionHeader.trim()
-        ? sessionHeader.trim()
-        : (cookieMap.get("xyne_session") ?? cookieMap.get("user_session_id"));
-
-    if (!token && !sessionId) return undefined;
-
-    const spacesUserIdHeader = headers["x-spaces-user-id"];
-    const spacesUserId = typeof spacesUserIdHeader === "string" && spacesUserIdHeader.trim()
-      ? spacesUserIdHeader.trim()
-      : userId;
-    const effectiveWorkspaceId =
-      workspaceId ??
-      (spacesUserId ? await getWorkspaceIdForUser(spacesUserId, "require-auth").catch(() => null) : null) ??
-      undefined;
-    if (!workspaceId && effectiveWorkspaceId) {
-      log.info(
-        `[spaces-request-auth] resolved Spaces workspaceId=${effectiveWorkspaceId} from user row for userId=${userId ?? "unknown"}`,
-      );
-    }
-
-    return {
-      ...(token ? { token } : {}),
-      ...(sessionId ? { sessionId } : {}),
-      ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
-    };
-  } catch (err) {
-    log.warn("[spaces-request-auth] Failed to resolve Spaces auth from request:", err);
-    return undefined;
-  }
-}
-
 /** The header Spaces sends a run's Claw user token in (apps/backend services/clawUserToken.ts). */
 export const CLAW_USER_TOKEN_HEADER = "x-xyne-claw-user-token";
 /**
- * How long a run's token is kept: a run token's life. Its own expiry is left for later, as Spaces
- * leaves it (clawUserTokenClaims), so a long run doesn't drop to the agent's identity midway.
+ * How long a run's token is kept: a run token's life. Spaces mints it to last longer than this
+ * (CLAW_USER_JWT_TTL_SECONDS), so a long run keeps its person to the end.
  */
 const CLAW_USER_TOKEN_TTL_SECONDS = 6 * 60 * 60;
 const runTokenKey = (runId: string) => `claw:run-user-token:${runId}`;
@@ -191,6 +96,8 @@ const HostTokenClaims = z.object({
   user: z.string(),
   ws: z.string(),
   server: z.string(),
+  /** The run making the call (its session id): the relay acts as that run. */
+  run: z.string().optional(),
   ops: z.array(z.string()),
   exp: z.number(),
 });
@@ -200,7 +107,7 @@ const hostTokenMac = (payload: string) =>
   createHmac("sha256", CONFIG.actionSigningKey).update(`spaces-host-token.v1.${payload}`).digest("base64url");
 
 /** The host token of one Spaces tool call's dispatch: only claw-auth mints and verifies it. */
-export function mintSpacesHostToken(scope: { user: string; ws: string; server: string }): string {
+export function mintSpacesHostToken(scope: { user: string; ws: string; server: string; run?: string }): string {
   const claims: SpacesHostTokenClaims = {
     v: 1,
     call: randomUUID(),

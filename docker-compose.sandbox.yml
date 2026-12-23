@@ -132,33 +132,6 @@ services:
     networks:
       - sandbox-net
 
-  # Python Transcription Agent (shared)
-  transcription-agent:
-    build:
-      context: ./apps/backend/python-agent
-      dockerfile: Dockerfile
-    container_name: xyne-sandbox-transcription-agent
-    shm_size: '512mb'
-    environment:
-      - LIVEKIT_URL=ws://xyne-sandbox-livekit:7880
-      - LIVEKIT_API_KEY=localdevkey
-      - LIVEKIT_API_SECRET=localdevsecret
-      - REDIS_URL=redis://xyne-sandbox-redis:6379
-      - REDIS_HOST=xyne-sandbox-redis
-      - REDIS_PORT=6379
-      - STORAGE_EMULATOR_HOST=http://xyne-sandbox-fake-gcs:4443
-    ports:
-      - "8001:8080"
-    volumes:
-      - ./apps/backend/python-agent:/app
-      - sandbox_transcription_agent_cache:/app/.cache/huggingface
-    depends_on:
-      - livekit
-      - redis
-    networks:
-      - sandbox-net
-    restart: unless-stopped
-
   # OpenTelemetry Collector (shared) — opt-in via: docker compose --profile monitoring up -d
   otel-collector:
     image: otel/opentelemetry-collector-contrib:latest
@@ -253,8 +226,6 @@ volumes:
   sandbox_victoriametrics_data:
     driver: local
   sandbox_grafana_data:
-    driver: local
-  sandbox_transcription_agent_cache:
     driver: local
 
 networks:

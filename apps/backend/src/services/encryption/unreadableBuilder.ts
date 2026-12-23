@@ -1,11 +1,11 @@
 import { isCiphertextValue } from '@xyne/shared';
 import { runComposeTemplate } from '@xyne/transform';
-import { keywordMatchesTemplate, textContainsTemplate, type ComposeInputs, type ComposeResult, type ComposeTemplate } from '@xyne/spec';
+import { canvasMarkdownEditTemplate, keywordMatchesTemplate, textContainsTemplate, type ComposeInputs, type ComposeResult, type ComposeTemplate } from '@xyne/spec';
 import { UnreadableString, openForEncryptionService } from '@xyne/spec';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { getEncryptionProvider } from './provider';
-import type { ComposeItemResult } from './types';
+import type { ComposeItemResult, FileChunksResult } from './types';
 import { activeMutatorName, recordComposeError, recordComposed, type MetricSource } from '@/zero/zeroMetrics';
 import { recordApiComposeError, recordApiComposed } from '@/services/otel/apiMetrics';
 
@@ -84,7 +84,7 @@ export async function composeBatch(
     current: current ? openForEncryptionService(current) : null,
     ...(container && { container: { kind: 'transcript' as const, callId: container.callId } }),
   }));
-  const source: MetricSource = config.enc.apiClientEncryptionEnabled ? 'enc-rust' : 'local';
+  const source: MetricSource = config.enc.enableDbEncryption ? 'enc-rust' : 'local';
 
   let results: Array<ComposeItemResult | { unchanged: false; localTranscript: Buffer }>;
   try {
@@ -153,7 +153,7 @@ export async function matchKeywordsSafe(
     content,
     keywordsByUser: Object.fromEntries([...keywordsByUser].map(([userId, keywords]) => [userId, [...keywords]])),
   }) as { content: string; keywordsByUser: Record<string, string[]> };
-  if (config.enc.apiClientEncryptionEnabled) {
+  if (config.enc.enableDbEncryption) {
     const matches = await getEncryptionProvider().matchKeywords({ entityId: options.workspaceId, entityType: WORKSPACE_ENTITY_TYPE, ...inputs });
     return new Map(Object.entries(matches));
   }
@@ -179,7 +179,7 @@ export async function matchTextSafe(
     caseSensitive: options.caseSensitive === true,
     ...(options.mode && { mode: options.mode }),
   }) as { text: string; needles: string[]; caseSensitive: boolean; mode?: 'contains' | 'equals' | 'startsWith' };
-  if (config.enc.apiClientEncryptionEnabled) {
+  if (config.enc.enableDbEncryption) {
     return getEncryptionProvider().matchText({ entityId: options.workspaceId, entityType: WORKSPACE_ENTITY_TYPE, ...inputs });
   }
   const built = await composeLocally({ template: textContainsTemplate.name, inputs, current: null });
@@ -193,7 +193,7 @@ export async function matchTextSafe(
  * sends the notification without a preview.
  */
 export async function previewForLogin(preview: UnreadableString, workspaceAccessId: string): Promise<UnreadableString> {
-  if (!config.enc.apiClientEncryptionEnabled) return preview;
+  if (!config.enc.enableDbEncryption) return preview;
   return UnreadableString.make(await getEncryptionProvider().notificationPreviewForLogin(workspaceAccessId, openForEncryptionService(preview)));
 }
 
@@ -281,4 +281,26 @@ async function composeLocally(item: {
     return { unchanged: false, localTranscript: Buffer.from(entries.map(entry => JSON.stringify(entry)).join('\n') + (entries.length ? '\n' : ''), 'utf8') };
   }
   return item.current === value ? { unchanged: true } : { unchanged: false, value };
+}
+
+/**
+ * A file the backend holds only as one sealed value (an inline image of a desk email, from compose
+ * `gmailMessageText` part `attachmentData`) as the workspace's storage container: the encryption
+ * service opens the value, cuts it into `chunkSize` chunks and seals them under the storage key. The
+ * backend gets the container's header and chunks, never the bytes.
+ */
+export async function sealedFileChunks(value: UnreadableString, workspaceId: string, chunkSize: number): Promise<FileChunksResult> {
+  // heldValue: the one helper here that hands a box's value to the encryption service.
+  return getEncryptionProvider().sealFileChunks({ workspaceId, chunkSize, sourceValue: heldValue(value).value as string });
+}
+
+/** A keyed canvas after an edit in sealed `markdown`: its new sealed content, and the encrypted update of its live `doc`. */
+export function composeCanvasMarkdownEdit(input: { workspaceId: string; canvasId: string; markdown: UnreadableString; doc: string }) {
+  const { markdown, doc, ...canvas } = input;
+  return getEncryptionProvider().composeCanvas({
+    ...canvas,
+    template: 'canvasMarkdownEdit',
+    returnType: 'both',
+    inputs: heldInputs(canvasMarkdownEditTemplate, { markdown, doc }) as { markdown: string; doc: string },
+  });
 }

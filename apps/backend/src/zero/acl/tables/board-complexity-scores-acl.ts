@@ -32,6 +32,11 @@ export class BoardComplexityScoresACL extends BaseACL<'board_complexity_scores'>
     if (!membership && !hasAdminAccess) {
       throw new MutationACLError('Board complexity score insert failed: you must be a group member or have ADMIN access to USER-GROUPS', 'board_complexity_scores');
     }
+
+    const board = await tx.run(zql.boards.where('id', args.boardId).where('workspaceId', this.ctx.workspaceId).one());
+    if (!board) {
+      throw new MutationACLError('Board complexity score insert failed: board not found in this workspace', 'board_complexity_scores');
+    }
   }
 
   async canUpdate(args: UpdateValue<TableSchema<'board_complexity_scores'>>, tx: Transaction<Schema>): Promise<void> {
@@ -71,6 +76,12 @@ export class BoardComplexityScoresACL extends BaseACL<'board_complexity_scores'>
     const hasAdminAccess = await hasUserGroupsAdminAccess(this.ctx, tx);
     if (!membership && !hasAdminAccess) {
       throw new MutationACLError('Board complexity score upsert failed: you must be a group member or have ADMIN access to USER-GROUPS', 'board_complexity_scores');
+    }
+
+    // The id comes from the client, so an existing row must also be in the caller's workspace.
+    const existing = await tx.run(zql.board_complexity_scores.where('id', args.id).one());
+    if (existing) {
+      await this.verifyUserGroupInWorkspace(existing.userGroupId, tx);
     }
   }
 }

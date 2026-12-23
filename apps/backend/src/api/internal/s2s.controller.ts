@@ -4,83 +4,25 @@ import { ContractError, controller } from '@/framework/api';
 import { coerceTwinReplyDraft } from '@/services/twinReplyDraftService';
 import { logger } from '@/utils/logger';
 import { handleWorkflowClawCallback } from '@/workflowsV2/agents/callback';
-import { s2sKey } from './sdlc.controller';
 import { clawService } from './clawService';
 import {
   checkConversationAccessForNamedUser,
-  getOrCreateDmInNamedWorkspace,
   handleAutoDraftClawCallbackInChannelWorkspace,
   handleAutomationClawCallbackInExecutionWorkspace,
   handleDeskCanvasClawCallbackInCanvasWorkspace,
   handleDeskReportClawCallbackInChannelWorkspace,
-  postAsNamedUser,
-  reactAsNamedUser,
   readClawUserProfileForNamedUser,
   storeTwinReplyDraftInOwnerWorkspace,
 } from '@/bypassAcl/apiRouteServices';
 
-// ─── The S2S routes app.ts wrote inline (/internal/postAsUser, the ────────────────────────────
-// ─── Claw run callbacks), with the same key check (INTERNAL_S2S_KEY) and ──
-// ─── the same answers. The bodies can carry message plaintext: never log them. ──────────────────
-
-const options = { checks: { s2sKey } };
+// ─── The S2S routes app.ts wrote inline (the twin reply draft, the ─────────────────────────
+// ─── Claw run callbacks), with the same answers. claw-auth alone calls them, and signs each call. ─
+// ─── The bodies can carry message plaintext: never log them. ────────────────────────────────────
 
 const clawOptions = { checks: { clawService } };
 
-/** POST /internal/postAsUser: a USER message posted for the human `userId` (never a BOT one). 201. */
-export const internalPostAsUser = controller(api.internal.postAsUser, options, async ({ body }, reply) => {
-  const result = await postAsNamedUser((body as { userId?: string } | undefined)?.userId, body);
-  reply.status(201);
-  return result;
-});
-
-/** POST /internal/reactAsUser: adds `emojiName` to `messageId` as `userId`. */
-export const internalReactAsUser = controller(api.internal.reactAsUser, options, async ({ body }) => {
-  try {
-    const { messageId, emojiName, userId } = (body ?? {}) as {
-      messageId?: string;
-      emojiName?: string;
-      userId?: string;
-    };
-
-    if (!messageId || !emojiName || !userId) {
-      throw new ContractError(400, { error: 'messageId, emojiName and userId are required' });
-    }
-    const emoji = emojiName.trim();
-    if (!emoji || emoji.length > 100) {
-      throw new ContractError(400, { error: 'Invalid emoji name' });
-    }
-
-    const reactions = await reactAsNamedUser(userId, messageId, emoji);
-    logger.info(`[reactAsUser] ${emoji} as user ${userId} on message ${messageId}`);
-    return { success: true as const, reactions };
-  } catch (error) {
-    if (error instanceof ContractError) throw error;
-    logger.error('Error in reactAsUser:', error);
-    throw new ContractError(500, { error: 'Internal server error' });
-  }
-});
-
-/** POST /internal/getOrCreateDm: the DM channel between `userId` and `targetUserId`. */
-export const internalGetOrCreateDm = controller(api.internal.getOrCreateDm, options, async ({ body }) => {
-  try {
-    const { userId, targetUserId, workspaceId } = (body ?? {}) as {
-      userId?: string; targetUserId?: string; workspaceId?: string;
-    };
-    if (!userId || !targetUserId || !workspaceId) {
-      throw new ContractError(400, { error: 'userId, targetUserId and workspaceId are required' });
-    }
-    const channelId = await getOrCreateDmInNamedWorkspace(userId, targetUserId, workspaceId);
-    return { channelId };
-  } catch (err) {
-    if (err instanceof ContractError) throw err;
-    logger.error('[getOrCreateDm] failed', err);
-    throw new ContractError(500, { error: 'Internal error' });
-  }
-});
-
 /** POST /internal/twin-reply-draft: stores a twin reply draft, with its destination's name. */
-export const internalTwinReplyDraft = controller(api.internal.twinReplyDraft, options, async ({ body }) => {
+export const internalTwinReplyDraft = controller(api.internal.twinReplyDraft, clawOptions, async ({ body }) => {
   try {
     const parsed = coerceTwinReplyDraft(body);
     if ('error' in parsed) {
@@ -103,7 +45,7 @@ export const internalTwinReplyDraft = controller(api.internal.twinReplyDraft, op
  * before binding its session. Answers whether the conversation exists and whether the user is a
  * member of its channel (or it is a PUBLIC channel in the user's workspace). Spaces owns this ACL.
  */
-export const internalConversationAccess = controller(api.internal.conversationAccess, options, async ({ body }) => {
+export const internalConversationAccess = controller(api.internal.conversationAccess, clawOptions, async ({ body }) => {
   try {
     const { conversationId, userId } = (body ?? {}) as { conversationId?: string; userId?: string };
     if (!conversationId || !userId) {
@@ -117,9 +59,9 @@ export const internalConversationAccess = controller(api.internal.conversationAc
   }
 });
 
-/** POST /internal/email/autodraft-callback/:conversationId/:channelId: Claw's auto-draft result. */
-export const internalAutodraftCallback = controller(api.internal.autodraftCallback, clawOptions, async ({ params, body }) =>
-  handleAutoDraftClawCallbackInChannelWorkspace(params, body),
+/** POST /internal/email/autodraft-callback/:conversationId/:channelId?runId=: Claw's auto-draft result. */
+export const internalAutodraftCallback = controller(api.internal.autodraftCallback, clawOptions, async ({ params, query, body }) =>
+  handleAutoDraftClawCallbackInChannelWorkspace({ ...params, runId: query.runId }, body),
 );
 
 /** POST /internal/desk-report/callback/:channelId/:attachmentId: Claw's desk report result. */
@@ -127,17 +69,17 @@ export const internalDeskReportCallback = controller(api.internal.deskReportCall
   handleDeskReportClawCallbackInChannelWorkspace(params, body),
 );
 
-/** POST /internal/desk-canvas/callback/:canvasId: Claw's desk thread canvas result. */
-export const internalDeskCanvasCallback = controller(api.internal.deskCanvasCallback, clawOptions, async ({ params, body }) =>
-  handleDeskCanvasClawCallbackInCanvasWorkspace(params, body),
+/** POST /internal/desk-canvas/callback/:canvasId?runId=: Claw's desk thread canvas result. */
+export const internalDeskCanvasCallback = controller(api.internal.deskCanvasCallback, clawOptions, async ({ params, query, body }) =>
+  handleDeskCanvasClawCallbackInCanvasWorkspace({ ...params, runId: query.runId }, body),
 );
 
-/** POST /internal/automations/claw-callback/:executionId/:stepName: Claw's result for an automation's parked agent step. */
-export const internalAutomationClawCallback = controller(api.internal.automationClawCallback, clawOptions, async ({ params, body }) =>
-  handleAutomationClawCallbackInExecutionWorkspace(params, body),
+/** POST /internal/automations/claw-callback/:executionId/:stepName?runId=: Claw's result for an automation's parked agent step. */
+export const internalAutomationClawCallback = controller(api.internal.automationClawCallback, clawOptions, async ({ params, query, body }) =>
+  handleAutomationClawCallbackInExecutionWorkspace({ ...params, runId: query.runId }, body),
 );
 
-/** POST /internal/workflows-v2/claw-callback/:executionId?nodePath=&attempt=&turn=: Claw's result for a workflow's parked agent step. */
+/** POST /internal/workflows-v2/claw-callback/:executionId?runId=&nodePath=&attempt=&turn=: Claw's result for a workflow's parked agent step. */
 export const internalWorkflowClawCallback = controller(api.internal.workflowClawCallback, clawOptions, async ({ params, query, body }) =>
   handleWorkflowClawCallback(params, query, body),
 );

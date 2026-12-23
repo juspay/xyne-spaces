@@ -6,6 +6,7 @@ import { registerVespaBackfillQueueMetrics } from '@/services/otel/vespaMetrics'
 import { fileSchema, SubApp } from '@/vespa/src/types';
 import { config } from '@/config/env';
 import { validateVespaJob } from '@/zero/vespa-injection/core/jobValidation';
+import { currentWorkspaceId } from '@/database/tenant/context';
 
 class VespaQueue {
 	private queues: Map<string, Bull.Queue<VespaJob>> = new Map();
@@ -140,7 +141,10 @@ class VespaQueue {
 		const fileQueueName = this.fileQueueNameOverride || config.vespa.fileQueueName;
 		
 		try {
-			const jobData: VespaJob = vespaJob;
+			// The worker reads the document in the job's workspace. A caller that did not name one
+			// is indexing a document of the workspace it is running in, so the job carries that.
+			const workspaceId = vespaJob.workspaceId ?? currentWorkspaceId() ?? undefined;
+			const jobData: VespaJob = workspaceId ? { ...vespaJob, workspaceId } : vespaJob;
 			// Name-only feeds insert just the file name (no content parse) so the file
 			// is searchable in cmd+K within seconds — they get the top priority so they
 			// jump ahead of every queued heavy feed. KB (collection) feed jobs get the

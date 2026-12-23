@@ -1,7 +1,33 @@
-import { describe, expect, it } from "vitest";
-import { argsHash, boundChallenge, canonicalJson, ownChallenge, sha256Hex } from "./device";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  argsHash,
+  boundChallenge,
+  canonicalJson,
+  intakeAad,
+  isSealedText,
+  ownChallenge,
+  sealConnectorFields,
+  sealTask,
+  sealText,
+  sha256Hex,
+  taskAad,
+  textActivateSignature,
+  textAad,
+  textCopySignature,
+  textEditSignature,
+  textOpenSignature,
+  textSignature,
+  type TextIntake,
+} from "./device";
 import { aesOpen, aesSeal, openingKey, sealingKey } from "./sealed-box";
-import { enc } from "./util";
+import { b64url, enc, unb64url } from "./util";
+
+// The device's key lives in IndexedDB in a browser; here it is one in-memory slot.
+const held = vi.hoisted(() => ({ value: undefined as unknown }));
+vi.mock("./util", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./util")>()),
+  keySlot: () => ({ get: async () => held.value, put: async (v: unknown) => void (held.value = v), clear: async () => void (held.value = undefined) }),
+}));
 
 // The same vectors as the data plane's and claw-auth's tests: the browser signs argsHash, the
 // data plane hashes the argsJson bytes claw-auth sends, so they must agree byte for byte.
@@ -42,6 +68,53 @@ describe("sealed box", () => {
   });
 });
 
+describe("sealConnectorFields", () => {
+  it("seals the typed fields for the row and server the intake names", async () => {
+    const recipient = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"])) as CryptoKeyPair;
+    const point = new Uint8Array(await crypto.subtle.exportKey("raw", recipient.publicKey));
+    const box = await sealConnectorFields({ keyId: "k1", publicKey: b64url(point), org: "o", user: "u", path: "creds/mcp/user/s", kind: "mcp:asana" }, { token: "typed" });
+    const key = await openingKey(recipient.privateKey, point, unb64url(box.epk), "claw-credential/v1");
+    const text = new TextDecoder().decode(await aesOpen(key, "claw-credential/v1|k1|o|u||creds/mcp/user/s|mcp:asana", unb64url(box.sealed)));
+    expect(JSON.parse(text)).toEqual({ fields: { token: "typed" } });
+  });
+});
+
+// The data plane opens a task box with info `claw-task/v1` and the AAD its credentials.rs
+// task_aad builds: a compact JSON array of the intake key's id, the run's owner and conversation.
+describe("sealTask", () => {
+  const dec = new TextDecoder();
+
+  it("seals the task's UTF-8 text for the intake key, the run's owner and its conversation", async () => {
+    // An intake key made for this test only.
+    const pair = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"])) as CryptoKeyPair;
+    const point = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+    const intake = { keyId: "intake-1", publicKey: b64url(point), org: "org-a", user: "user-1", agent: "agent-1" };
+    const task = "  Summarise the thread, then ask @Ana ✓ \n";
+    const box = await sealTask(intake, "conv-1", task);
+    expect(Object.keys(box).sort()).toEqual(["epk", "keyId", "sealed"]);
+    const aad = '["claw-task/v1","intake-1","org-a","user-1","agent-1","conv-1"]';
+    expect(taskAad(intake, "conv-1")).toBe(aad);
+    const open = async (info: string, with_: string) => dec.decode(await aesOpen(await openingKey(pair.privateKey, point, unb64url(box.epk), info), with_, unb64url(box.sealed)));
+    expect(await open("claw-task/v1", aad)).toBe(task);
+    await expect(open("claw-credential/v1", aad)).rejects.toThrow();
+    await expect(open("claw-task/v1", taskAad(intake, "conv-2"))).rejects.toThrow();
+  });
+
+  it("names no agent as an empty string, and refuses a blank task", async () => {
+    const intake = { keyId: "intake-1", publicKey: "", org: "org-a", user: 'user "1"' };
+    expect(taskAad(intake, "conv-1")).toBe('["claw-task/v1","intake-1","org-a","user \\"1\\"","","conv-1"]');
+    for (const blank of ["", " \n\t "]) await expect(sealTask(intake, "conv-1", blank)).rejects.toThrow("blank");
+  });
+});
+
+describe("isSealedText", () => {
+  it("is true only for a whole string that is one reference marker", () => {
+    const marker = `⟦ref:r_${"0a".repeat(12)}⟧`;
+    expect(isSealedText(marker)).toBe(true);
+    for (const other of [` ${marker}`, `${marker}${marker}`, "⟦ref:r_123⟧", "hello", undefined, 1]) expect(isSealedText(other)).toBe(false);
+  });
+});
+
 // The data plane's devices.rs bound_challenge computes the same (tests/plane.rs pins these values too).
 describe("boundChallenge", () => {
   it("matches the data plane's for a device key, an admin action, an org admin change and a grant", async () => {
@@ -53,6 +126,16 @@ describe("boundChallenge", () => {
     const grants = await sha256Hex(canonicalJson([{ server: "github", credential: "agent:agent-6" }]));
     expect(grants).toBe("1dbc3e81c2b7bc4b0558e8617ac90e0f38f85be55760aa29cd674c96f5024cdc");
     expect(await boundChallenge("agent-grant", ["org-1", "agent-grant-add", "agent-5", grants], "nonce-5")).toBe("8iBR2Rr6PQ7A-xOpr7HY2w0kkeS5S7JaAhabKcWqS-4");
+  });
+
+  it("matches the data plane's for a passkey added, removed or reset, and a delegation", async () => {
+    expect(await boundChallenge("add-passkey", ["ab".repeat(32)], "nonce-6")).toBe("3XZkFS1fKzT8nCVIb5FrupJOjW8FPhV6j3G8tYK4V3c");
+    expect(await boundChallenge("remove-passkey", ["cred-1"], "nonce-7")).toBe("1HosrOR2wNgddpN5iuk-aH17S6m_CNr8DqRJEaOQ9NY");
+    expect(await boundChallenge("passkeys-reset", ["org-1", "claw-user-2"], "nonce-8")).toBe("NBGWb9UiKvQCcXCl0eiZNO98Uc1ZbsE8eCjjfy8JKa8");
+    // A delegation: approved by the SHA-256 of its canonical JSON.
+    const delegation = await sha256Hex(canonicalJson({ until: 1800000000, agent: "agent-1", job: "job-1", label: "Daily digest", task: await sha256Hex("digest") }));
+    expect(delegation).toBe("d01e62327ba6c5bd3d2114cd9e881a37b4097b7c64a3590272584dea945f0d96");
+    expect(await boundChallenge("delegate", [delegation], "nonce-9")).toBe("xSfA8NBy9I--44byGP5l4s6k_wV39kE0rwS1jblKyMU");
   });
 });
 
@@ -83,5 +166,95 @@ describe("ownChallenge", () => {
 
   it("refuses a challenge with no nonce (a random one, as before)", async () => {
     await expect(ownChallenge({ challenge: "random", credentialIds: [] }, "approve", ["k"])).rejects.toMatchObject({ reason: "challenge-not-bound" });
+  });
+});
+
+// texts/put, open-for, activate, copy and edits (plane/texts.rs, devices.rs): the box's AAD and
+// each signature's claims must be what the data plane rebuilds, byte for byte.
+describe("agent texts", () => {
+  const dec = new TextDecoder();
+  const canary = "CANARY-prompt-9f2c";
+  let recipient: CryptoKeyPair;
+  let point: Uint8Array<ArrayBuffer>;
+  let devicePublic: CryptoKey;
+  let intake: TextIntake;
+
+  beforeAll(async () => {
+    recipient = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"])) as CryptoKeyPair;
+    point = new Uint8Array(await crypto.subtle.exportKey("raw", recipient.publicKey));
+    const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+    devicePublic = pair.publicKey;
+    held.value = { id: "dev1", privateKey: pair.privateKey, expiresAt: Math.floor(Date.now() / 1000) + 3600 };
+    const publicKey = Buffer.from(point).toString("base64url");
+    intake = { keyId: "intake-1", publicKey, org: "o1", owner: { user: "agent", agent: "cm1" }, kind: "agent-prompt", slot: "agents/cm1/prompt", base: 3 };
+  });
+
+  /** The signed payload, after checking the signature with the device's public key. */
+  async function payload(signature: string): Promise<Record<string, unknown>> {
+    const [id, body, sig] = signature.split(".");
+    expect(id).toBe("dev1");
+    const bytes = Buffer.from(body!, "base64url");
+    expect(await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, devicePublic, Buffer.from(sig!, "base64url"), bytes)).toBe(true);
+    return JSON.parse(bytes.toString("utf8")) as Record<string, unknown>;
+  }
+
+  it.each([
+    [{ owner: { user: "agent", agent: "cm1" }, base: 3 }, "claw-text/v1|intake-1|o1|agent|cm1|agent-prompt|agents/cm1/prompt|3"],
+    [{ owner: { user: "org" }, base: undefined }, "claw-text/v1|intake-1|o1|org||agent-prompt|agents/cm1/prompt|"],
+    [{ owner: { user: "u1" }, kind: "user-instructions", slot: "user_agent_instructions/u1/daily-brief", base: undefined }, "claw-text/v1|intake-1|o1|u1||user-instructions|user_agent_instructions/u1/daily-brief|"],
+  ])("textAad %#", (over, aad) => {
+    expect(textAad({ ...intake, ...over } as TextIntake)).toBe(aad);
+  });
+
+  it("seals { text } for the intake's owner, kind, slot and base only", async () => {
+    const box = await sealText(intake, canary);
+    expect(box.keyId).toBe("intake-1");
+    const open = async (info: string, aad: string) =>
+      dec.decode(await aesOpen(await openingKey(recipient.privateKey, point, unb64url(box.epk), info), aad, unb64url(box.sealed)));
+    expect(JSON.parse(await open("claw-text/v1", textAad(intake)))).toEqual({ text: canary });
+    // Never as a credential box, nor relabelled to another slot, owner or base.
+    await expect(open("claw-credential/v1", textAad(intake))).rejects.toThrow();
+    await expect(open("claw-text/v1", intakeAad({ ...intake, user: "agent", path: intake.slot }))).rejects.toThrow();
+    await expect(open("claw-text/v1", textAad({ ...intake, slot: "skills/s1/body" }))).rejects.toThrow();
+    await expect(open("claw-text/v1", textAad({ ...intake, owner: { user: "org" } }))).rejects.toThrow();
+    await expect(open("claw-text/v1", textAad({ ...intake, base: 4 }))).rejects.toThrow();
+  });
+
+  it("signs the box's SHA-256, never the text", async () => {
+    const box = await sealText(intake, canary);
+    const signed = await textSignature({ kind: intake.kind, slot: intake.slot, box: box.sealed, base: 3, activate: true });
+    const p = await payload(signed);
+    const sealed = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", unb64url(box.sealed))), (b) => b.toString(16).padStart(2, "0")).join("");
+    expect(p).toMatchObject({ op: "text", kind: "agent-prompt", slot: "agents/cm1/prompt", sealed, base: 3, activate: true, v: 1 });
+    expect(signed).not.toContain(canary);
+    expect(Buffer.from(signed.split(".")[1]!, "base64url").toString()).not.toContain(canary);
+    expect(await payload(await textSignature({ kind: "skill-body", slot: "skills/s1/body", box: box.sealed, activate: false }))).not.toHaveProperty("base");
+  });
+
+  it.each([
+    ["text-open", () => textOpenSignature("k1.pt", ["t_a", "t_b@2"]), async () => ({ transitKey: "k1.pt", texts: await sha256Hex("t_a\nt_b@2") })],
+    ["text-activate", () => textActivateSignature("t_a", 4, "activate"), async () => ({ id: "t_a", version: 4, action: "activate" })],
+    ["text-activate", () => textActivateSignature("t_a", 5, "reject"), async () => ({ id: "t_a", version: 5, action: "reject" })],
+    ["text-copy", () => textCopySignature("t_a@2", "agents/cm2/prompt"), async () => ({ from: "t_a@2", toSlot: "agents/cm2/prompt" })],
+    ["text-edit", () => textEditSignature("t_a", 3, [{ oldText: "a", newText: "b" }]), async () => ({ id: "t_a", base: 3, edits: await sha256Hex('[{"newText":"b","oldText":"a"}]') })],
+  ])("%s claims", async (op, sign, claims) => {
+    expect(await payload(await sign())).toMatchObject({ op, ...(await claims()), v: 1 });
+  });
+
+  it("binds the open order and the edits, and carries no edit text", async () => {
+    const [ab, ba] = await Promise.all([textOpenSignature("k", ["t_a", "t_b"]), textOpenSignature("k", ["t_b", "t_a"])]);
+    expect((await payload(ab))["texts"]).not.toBe((await payload(ba))["texts"]);
+    const e1 = await textEditSignature("t_a", 3, [{ oldText: canary, newText: "x" }]);
+    const e2 = await textEditSignature("t_a", 3, [{ newText: "x", oldText: canary }]);
+    expect((await payload(e1))["edits"]).toBe((await payload(e2))["edits"]);
+    expect(Buffer.from(e1.split(".")[1]!, "base64url").toString()).not.toContain(canary);
+    expect((await payload(await textEditSignature("t_a", 3, [{ oldText: canary, newText: "y" }])))["edits"]).not.toBe((await payload(e1))["edits"]);
+  });
+
+  it("refuses to sign without an approved device", async () => {
+    const kept = held.value;
+    held.value = undefined;
+    await expect(textActivateSignature("t_a", 1, "activate")).rejects.toMatchObject({ status: 403, reason: "device-not-approved" });
+    held.value = kept;
   });
 });

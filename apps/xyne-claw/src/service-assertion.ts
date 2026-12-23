@@ -16,6 +16,7 @@
 
 import { createPrivateKey, createPublicKey, randomUUID, sign, verify, type KeyObject } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
+import type { SandboxCallSigner } from "xyne-claw-shared";
 import { ownershipClient } from "./run-ownership.js";
 import { createLogger } from "./logger.js";
 
@@ -62,16 +63,33 @@ export function serviceSigningConfigured(): boolean {
   return signingKey() !== null;
 }
 
-/** One-shot assertion from the runtime to `aud` for `method path`. Throws when no key is configured. */
-export function signServiceAssertion(aud: Audience, method: string, path: string): string {
+/** A JWT signed with the runtime's key. Throws when no key is configured. */
+function signJwt(typ: string, payload: Record<string, unknown>): string {
   const key = signingKey();
   if (!key) throw new Error("CLAW_RUNTIME_PRIVATE_KEY not configured");
-  const now = Math.floor(Date.now() / 1000);
-  const header = { alg: "ES256", typ: SERVICE_ASSERTION_TYP, kid: process.env["CLAW_RUNTIME_KEY_ID"] || "runtime-1" };
-  const payload = { iss: SELF, aud, iat: now, exp: now + LIFETIME_SECONDS, jti: randomUUID(), htm: method.toUpperCase(), htu: path.split("?")[0] };
+  const header = { alg: "ES256", typ, kid: process.env["CLAW_RUNTIME_KEY_ID"] || "runtime-1" };
   const input = `${b64url(JSON.stringify(header))}.${b64url(JSON.stringify(payload))}`;
   return `${input}.${b64url(sign("sha256", Buffer.from(input), { key, dsaEncoding: "ieee-p1363" }))}`;
 }
+
+/** One-shot assertion from the runtime to `aud` for `method path`. Throws when no key is configured. */
+export function signServiceAssertion(aud: Audience, method: string, path: string): string {
+  const now = Math.floor(Date.now() / 1000);
+  return signJwt(SERVICE_ASSERTION_TYP, { iss: SELF, aud, iat: now, exp: now + LIFETIME_SECONDS, jti: randomUUID(), htm: method.toUpperCase(), htu: path.split("?")[0] });
+}
+
+/**
+ * Lets the sandbox router (claw-deployments/kata-infra/sandbox-router-ws) pass calls to one port of
+ * one sandbox. The router checks it when a call or connection starts and doesn't forward it.
+ */
+export const signSandboxCall: SandboxCallSigner = ({ sandboxId, namespace, port }, lifetimeSeconds) => {
+  const now = Math.floor(Date.now() / 1000);
+  return {
+    "X-Sandbox-Token": signJwt("xyne-sandbox+jwt", {
+      iss: SELF, aud: "xyne-sandbox-router", iat: now, exp: now + lifetimeSeconds, sbx: sandboxId, ns: namespace, port,
+    }),
+  };
+};
 
 /**
  * Headers proving the runtime is calling `url` with `method` (default claw-auth).

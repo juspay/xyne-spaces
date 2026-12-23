@@ -23,6 +23,7 @@ import {
   type AgentSkill,
 } from "xyne-claw-shared";
 import { errMsg } from "./errors.js";
+import { copyText, deleteTexts, ensureText, storeText, textTarget, type PutTextResult } from "./data-plane.js";
 import type { AvailableToolsCatalog, Integration, IntegrationToolEntry } from "../routes/tools.js";
 import { agentRepository, agentRequestRepository, skillRepository } from "../repositories/index.js";
 import { availableServerTypesSafe } from "./connector-availability.js";
@@ -381,12 +382,15 @@ export async function resolveDraftExtras(
 
   const requestedSkills = (spec.skills ?? []).map(trimToken).filter(Boolean);
   if (requestedSkills.length > 0) {
-    const rows = await skillRepository
-      .listVisible({
-        ...(requesterId ? { userId: requesterId } : {}),
-        ...(orgId ? { orgId } : {}),
-      })
-      .catch(() => []);
+    // Skills are per org: with no org, none are visible.
+    const rows = orgId
+      ? await skillRepository
+        .listVisible({
+          ...(requesterId ? { userId: requesterId } : {}),
+          orgId,
+        })
+        .catch(() => [])
+      : [];
     const byKey = new Map<string, { id: string; name: string; description: string }>();
     for (const row of rows) {
       byKey.set(row.name.toLowerCase(), row);
@@ -477,7 +481,6 @@ export interface AgentRowLike {
   name: string;
   slug: string;
   description?: string | null;
-  systemPrompt: string;
   modelId?: string | null;
   color?: string | null;
   scope?: string | null;
@@ -505,7 +508,7 @@ export function identityFromAgentRow(
     ...(owner?.id ? { ownedById: owner.id } : {}),
     ...(row.scope ? { scope: row.scope } : {}),
     description: row.description ?? "",
-    systemPrompt: row.systemPrompt,
+    // No prompt: the row holds its marker, and a card is posted with no run to open it.
     ...(row.modelId ? { modelId: row.modelId } : {}),
     ...(row.color ? { color: row.color } : {}),
     capabilities: resolved.capabilities,
@@ -935,7 +938,8 @@ export async function resolveAgentDraft(
       slug: draft.slug,
       name: draft.name,
       description: draft.description ?? "",
-      systemPrompt: draft.systemPrompt,
+      // The draft's text is copied at the data plane below (or the approver's edit is put).
+      systemPrompt: "",
       scope: effectiveScope,
       kbScope: effectiveKbScope,
       color: draft.color?.trim() || "#6366f1",
@@ -947,6 +951,22 @@ export async function resolveAgentDraft(
       owner: { connect: { id: request.requesterId } },
       org: { connect: { id: request.orgId } },
     });
+
+    const draftRow = { orgId: request.orgId, requestId, requesterId: request.requesterId };
+    const draftText = draft.systemPrompt === spec.systemPrompt ? await ensureText("draft", draftRow) : undefined;
+    const actor = { orgId: request.orgId, userId: callerUserId };
+    let put: PutTextResult | undefined;
+    try {
+      put = draftText
+        ? await copyText(actor, { from: draftText.id, to: textTarget("agent-prompt", { orgId: request.orgId, agentId: created.id }), reason: "adopt-draft" })
+        : await storeText(actor, "agent-prompt", { orgId: request.orgId, agentId: created.id }, { plain: draft.systemPrompt, reason: "agent-builder" });
+      await agentRepository.createAndActivatePromptVersion({ agentId: created.id, put, createdByUserId: request.requesterId });
+    } catch (err) {
+      // An agent with no prompt would only hold its name: removed, so the approval can be tried again.
+      await agentRepository.delete(draft.slug, request.orgId).catch(() => {});
+      if (put) await deleteTexts(actor, [put.id]).catch(() => {});
+      throw err;
+    }
 
     // Skills were resolved to ids when the draft was built; attach them the same
     // way the REST route does. A failure here must not undo the agent, so each
@@ -1020,7 +1040,7 @@ export async function listCallableAgentOptions(
 ): Promise<CallableAgentOption[]> {
   if (!orgId) return [];
   const rows = await agentRepository
-    .listVisible({ ...(requesterId ? { userId: requesterId } : {}), orgId })
+    .listVisible({ ...(requesterId ? { userIds: [requesterId] } : {}), orgId })
     .catch(() => []);
   return rows
     .filter((row) => row.enabled && row.slug !== excludeSlug)

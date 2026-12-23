@@ -95,6 +95,8 @@ export interface ElectronAPI {
   // `dashboard/src/hooks/useIsInPanelWebview.ts`.
   sendToHost?: (channel: string, data?: unknown) => void;
   clearAllCookies: () => void;
+  /** Deletes this device's certificate and opens enrollment (the revoked-certificate flow). */
+  reEnrollDevice?: () => Promise<void>;
   syncXyneCookiesToBrowserPanel?: (url: string) => Promise<void>;
   setDynamicHeaders?: (headers: Record<string, string>) => Promise<void>;
   setBadgeCount: (count: number) => void;
@@ -132,6 +134,11 @@ export interface ElectronAPI {
     onAppFocusChanged: (callback: (focused: boolean) => void) => () => void;
   };
   onNavigateTo: (callback: (url: string, workspaceId?: string) => void) => () => void;
+  /** A connector sign-in the system browser handed back (xyne-spaces://oauth/finish); absent
+   *  from a desktop app from before it could. */
+  /** This build's deep-link scheme (xyne-spaces, -dev, -sandbox). */
+  deepLinkScheme?: () => string | undefined;
+  onClawOAuthFinish?: (callback: (handback: { id: string; proof: string }) => void) => () => void;
   onBrowserNewTab: (callback: () => void) => () => void;
   onBrowserFindInPage: (callback: () => void) => () => void;
   /** Browser keys pressed inside a page — back, forward, the address, the tab list,

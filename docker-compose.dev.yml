@@ -91,29 +91,6 @@ services:
       retries: 5
       start_period: 60s
 
-  # LiveKit Egress Service (audio recording)
-  livekit-egress:
-    image: mirror.gcr.io/livekit/egress:latest
-    container_name: ${COMPOSE_PROJECT_NAME:-xyne}-livekit-egress
-    environment:
-      - EGRESS_CONFIG_FILE=/etc/egress.yaml
-      - STORAGE_EMULATOR_HOST=http://fake-gcs:4443
-    volumes:
-      - ./docker/egress.yaml:/etc/egress.yaml
-    extra_hosts:
-      # Encrypted calls are recorded through the dashboard's recording template
-      # (CALL_RECORDING_TEMPLATE_URL=http://dashboard:5173/recording/template.html);
-      # `dashboard` is a host the Vite dev server already allows.
-      - "dashboard:host-gateway"
-    depends_on:
-      livekit:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      fake-gcs:
-        condition: service_healthy
-    restart: unless-stopped
-
   # Fake GCS Server (local GCS emulator for testing)
   fake-gcs:
     image: mirror.gcr.io/fsouza/fake-gcs-server:latest
@@ -211,43 +188,42 @@ services:
       retries: 10
       start_period: 60s
 
-  # Python Transcription Agent
-  transcription-agent:
+  # --- xyne-transcriber (TRANSCRIPTION_AGENT_NAME=xyne-transcriber) ---
+  # Started by the private repo's scripts/xyne-transcriber.mjs, which fills in the empty values and
+  # runs the encryption service and the gateway these two need.
+  call-agent-backend:
+    profiles: [xyne-transcriber]
     build:
-      context: ./apps/backend/python-agent
-      dockerfile: Dockerfile
-    container_name: ${COMPOSE_PROJECT_NAME:-xyne}-transcription-agent
-    shm_size: '512mb'
-    env_file:
-      # Optional: loaded locally (dev has .env.local); absent in CI, where
-      # .env.test provides the values via docker-compose.test.yml.
-      - path: ./apps/backend/.env.local
-        required: false
+      context: .
+      dockerfile: apps/call-agent-backend/Dockerfile
+    container_name: ${COMPOSE_PROJECT_NAME:-xyne}-call-agent-backend
     environment:
-      # Override LIVEKIT_URL to use container hostname instead of localhost
-      # The python agent will use AGENT_LIVEKIT_URL from .env.local (ws://livekit:7880)
+      - AGENT_NAME=xyne-transcriber
       - LIVEKIT_URL=ws://livekit:7880
       - LIVEKIT_API_KEY=localdevkey
       - LIVEKIT_API_SECRET=localdevsecret
       - BACKEND_URL=http://host.containers.internal:3001
-      - REDIS_URL=redis://redis:6379
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
+      - MEDIA_SERVICE_URL=http://media-service:8090
       - STORAGE_EMULATOR_HOST=http://fake-gcs:4443
-    ports:
-      - "${TRANSCRIPTION_AGENT_BIND_PORT:-8001}:8080"
-    volumes:
-      - ./apps/backend/python-agent/transcriptions:/app/transcriptions
-      # Mount source code for live development (no rebuild needed)
-      - ./apps/backend/python-agent:/app
-      # Persist HuggingFace model cache across container restarts
-      - transcription-agent-cache:/app/.cache/huggingface
-    depends_on:
-      - livekit
-      - redis
+      - GATEWAY_URL=${GATEWAY_URL:-}
+      - ENCRYPTION_SERVICE_URL=${TRANSCRIBER_ENCRYPTION_URL:-}
+      - MEDIA_SERVICE_TOKEN=${MEDIA_SERVICE_TOKEN:-}
+      - TRANSCRIPTION_AGENT_API_KEY=${TRANSCRIPTION_AGENT_API_KEY:-}
+      - TRANSCRIPTION_BUCKET_NAME=${TRANSCRIPTION_BUCKET_NAME:-}
     extra_hosts:
       - "host.containers.internal:host-gateway"
-    restart: unless-stopped
+
+  media-service:
+    profiles: [xyne-transcriber]
+    build:
+      context: .
+      dockerfile: apps/media-service/Dockerfile
+    container_name: ${COMPOSE_PROJECT_NAME:-xyne}-media-service
+    environment:
+      - GATEWAY_PUBLIC_KEY=${GATEWAY_PUBLIC_KEY:-}
+      - MEDIA_SERVICE_TOKEN=${MEDIA_SERVICE_TOKEN:-}
+      - MEDIA_TRANSIT_CLIENT_KEY=${MEDIA_TRANSIT_CLIENT_KEY:-}
+      - MEDIA_TRANSIT_SERVER_KEYS=${MEDIA_TRANSIT_SERVER_KEYS:-}
 
   # --- OpenTelemetry Collector ---
   otel-collector:
@@ -397,6 +373,4 @@ volumes:
   grafana_data:
     driver: local
   minio_data:
-    driver: local
-  transcription-agent-cache:
     driver: local

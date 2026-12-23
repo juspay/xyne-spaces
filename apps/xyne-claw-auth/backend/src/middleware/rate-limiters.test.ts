@@ -143,15 +143,15 @@ describe("createRequesterLimiter", () => {
   });
 
 
-  it("keys on the session cookie once x-user-id has been stripped", async () => {
+  it("keys on the Claw session token once x-user-id has been stripped", async () => {
     await startApp(2, true);
     const hit = (cookie: string): Promise<number> =>
       fetch(`${baseUrl}/ping`, {
         headers: { "x-user-id": "ignored-because-stripped", cookie },
       }).then((r) => r.status);
 
-    const alice = "GCLB=z; user_session_id=sess_alice";
-    const bob = "GCLB=z; user_session_id=sess_bob";
+    const alice = "GCLB=z; xyne_last_workspace=ws-1; xyne_claw_ws-1_token=sess_alice";
+    const bob = "GCLB=z; xyne_last_workspace=ws-1; xyne_claw_ws-1_token=sess_bob";
 
     expect(await hit(alice)).toBe(200);
     expect(await hit(alice)).toBe(200);
@@ -160,7 +160,7 @@ describe("createRequesterLimiter", () => {
     expect(await hit(bob)).toBe(200);
   });
 
-  it("falls back to the address when there is no session cookie", async () => {
+  it("falls back to the address when there is no Claw session token", async () => {
     await startApp(1, true);
     expect((await fetch(`${baseUrl}/ping`)).status).toBe(200);
     expect((await fetch(`${baseUrl}/ping`)).status).toBe(429);
@@ -189,7 +189,7 @@ async function startWith(pick: (mod: typeof import("./rate-limiters.js")) => exp
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
-const fakeCookie = (i: number): string => `user_session_id=forged_${i}_${Math.random().toString(36).slice(2)}`;
+const fakeCookie = (i: number): string => `xyne_last_workspace=ws-1; xyne_claw_ws-1_token=forged_${i}_${Math.random().toString(36).slice(2)}`;
 
 describe("forged session cookies cannot mint fresh buckets", () => {
   it("public design-share limiter keys anonymous callers on the address, not the cookie", async () => {
@@ -338,7 +338,8 @@ describe("isUnlimitedSpacesCall", () => {
   // The cases above mirror the mount; this pins the real one in http/routes.ts.
   it("is wired into routes.ts ahead of apiLimiter", () => {
     const source = readFileSync(fileURLToPath(new URL("../http/routes.ts", import.meta.url)), "utf8");
-    const mount = source.slice(source.indexOf("app.use(BASE, (req: Request, res: Response, next: NextFunction)"));
+    expect(source).toContain("app.use(BASE, limitApi);");
+    const mount = source.slice(source.indexOf("function limitApi(req: Request, res: Response, next: NextFunction)"));
     const skip = mount.indexOf("if (isUnlimitedSpacesCall(req))");
     const limiter = mount.indexOf("apiLimiter(req, res, next)");
     expect(skip).toBeGreaterThan(0);

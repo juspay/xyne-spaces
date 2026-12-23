@@ -1,9 +1,8 @@
 import { loopFromPayload, loopModeLog, resolveLoop, withLoopKind, type LoopKey } from "xyne-claw-shared";
 import type { SealedJson } from "xyne-claw-shared";
 import { recordChatCompletion, withUsageScope } from "../llm-usage.js";
-import { platformProviderConfig, holdDataPlaneRun, requireRun, withDataPlaneRun } from "../data-plane.js";
+import { platformProviderConfig, holdDataPlaneRun, requireRun, sealReplyTexts, PLAN_TEXT_KEYS, QUESTION_TEXT_KEYS, withDataPlaneRun } from "../data-plane.js";
 import { SAVED_RESULT_GREP, SAVED_RESULT_READ } from "../saved-result-tools.js";
-import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,7 +41,6 @@ import { parseReplyFormat,
   KEEPALIVE_FRAME,
   type ClawStreamEvent,
   type ClawAttachmentPayload,
-  type ClawSandboxPreviewPayload,
   type ClawStreamMeta,
   type ClawDoneStatus,
   type Todo,
@@ -53,6 +51,7 @@ import { parseReplyFormat,
   openPaletteModeFromTools,
 } from "xyne-claw-shared";
 import { SessionLockedError } from "../session-lock.js";
+import { runDelegation } from "../subagent-followup.js";
 import { matchesDirectPick } from "../tool-resolution.js";
 import { describeFetchError } from "../run-deadline.js";
 import { SandboxUnavailableError } from "../sandbox-unavailable.js";
@@ -178,8 +177,14 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import {
   parseToolsConfig,
   resolveAgentToolsConfig,
+  getRepoConfigs,
   getRepoConfigsFor,
   getSandboxSession,
+  fetchOnlyNote,
+  CUSTOM_PROFILE_ANSWER,
+  DEFAULT_REPO_CONFIGS,
+  isBuiltInProfile,
+  isLimitedSandbox,
   probeSession,
   buildSandboxStoreKey,
   clearPlan,
@@ -190,12 +195,15 @@ import {
   isReadOnlyJob as isScheduledOrAutomationRun,
   type SetupStep,
   cleanRepoAddress,
+  pushBranchesNote,
+  branchPrefix,
 } from "xyne-claw-shared";
 import { SERVER, LITELLM, litellmEndpoint, isAllowedCallbackUrl } from "../config.js";
 import { judgeChainContinuation, type ChainJudgeToolInvocation } from "../chain-judge.js";
 import type { ProbeProviderConfig } from "../provider-probe.js";
 import { buildTaxonomyInjection, listSubsystemTaxonomy } from "../twin-memory-taxonomy.js";
-import { buildMemorySearchTool } from "../memory-search.js";
+import { buildMemorySearchTool, runMemoryBankId } from "../memory-search.js";
+import { dedupePendingActions } from "../pending-actions.js";
 import { buildMemoryWriteTool } from "../memory-write.js";
 import { buildMemoryFileTools } from "../memory-file-tools.js";
 import { buildTwinDeliverTool, type TwinDeliverRef } from "../twin-deliver.js";
@@ -218,6 +226,7 @@ import {
   isAllowedCwd,
   writeWorkspaceBinaryFiles,
 } from "../workspace.js";
+import { forkRefs } from "../encryption-client.js";
 import { toolOutputBaseDir, deleteSession, branchSession, sessionDir, sessionExistsAnywhere, sessionRefIds } from "../session-store.js";
 import { gcsUploadResultMarker, gcsDownloadResultMarker } from "../storage.js";
 import { takeLlmCitations } from "xyne-claw-shared";
@@ -236,8 +245,9 @@ import { createLogger } from "../logger.js";
 import { UI_TESTER_SANDBOX_TOOL_NAMES, buildUiTesterTools } from "../ui-tester/tools.js";
 import { buildXorDecideTool } from "../xor-decide-tool.js";
 import { answerFromContextEnabled, answerScopeFrom, buildAnswerContext, hasProvidedAnswerContext, readRepliedMessage, renderProvidedAnswerContext, type ExecutableTool } from "../answer-context.js";
-import { clawAuthHeaders } from "../run-credentials.js";
+import { clawAuthHeaders, currentRunSessionToken, decodeSessionTokenPayload, withRunSessionToken } from "../run-credentials.js";
 import { holdRunScopeToken, releaseRunScopeToken } from "../run-encryption-scope.js";
+import { callbackFetch, internalFetch, SafeFetchError } from "../safe-fetch.js";
 
 const clog = createLogger("run");
 const XYNE_CLAW_PACKAGE_DIR = fileURLToPath(new URL("../../", import.meta.url));
@@ -278,6 +288,8 @@ export interface ActiveRunControl {
    *  error" notice — recovery/handoff refires these, and announcing an infra
    *  restart as an agent failure was a recurring deploy-day false alarm. */
   drainCancelled?: boolean;
+  /** This pod gave the run up (lost ownership, or its time limit): someone else answers for it. */
+  abandoned?: boolean;
 }
 
 const activeRuns = new Map<string, ActiveRunControl>();
@@ -423,6 +435,7 @@ export function getActiveSessionIds(): string[] {
  *  a stalled-job takeover, so its in-flight copy must stop producing output. */
 export function abortRunForOwnershipLoss(sessionId: string): boolean {
   const active = activeRuns.get(sessionId);
+  if (active) active.abandoned = true;
   if (!active || active.abortController.signal.aborted) return false;
   clog.warn(`[run] ownership lost — aborting superseded run sessionId=${sessionId} agent=${active.agentSlug ?? "unknown"}`);
   active.drainCancelled = true;
@@ -525,36 +538,6 @@ CRITICAL — mention the RIGHT person, never a guessed one:
 - Tag a thread participant by their display name: \`@Display Name\` (as it appears in the conversation). To tag someone who is NOT in this thread (e.g. to notify them for FYI, or to ask them to raise/own a ticket), use their FULL EMAIL: \`@john.doe@gmail.com\` — an email resolves to exactly one person, so it is safe even for a non-participant and the system turns it into a real, notifying mention. "They are not a participant" is NOT a reason to refuse if you know their email.
 - Only refer to someone by plain name with NO @ when you have NEITHER a participant display name NOR a known email — i.e. you genuinely cannot identify the exact person. Never invent or guess an email; if you're unsure of the exact address, ask the user for it rather than guessing.`;
 
-/**
- * Best-effort decode of the claw-auth session token payload (`payloadB64.sig`).
- * We do NOT hold the signing key, so this is a consistency check only — the
- * cryptographic verification happens on claw-auth for every call that presents
- * the token (MCP, OAuth token retrieval). Rejecting uid/sid mismatches here
- * gives callers a fast 400 instead of a half-run that fails on the first
- * authenticated outbound call.
- */
-function decodeSessionTokenPayload(
-  raw: string,
-): { sid?: string; uid?: string; aslug?: string } | null {
-  const dot = raw.indexOf(".");
-  if (dot <= 0) return null;
-  const payloadB64 = raw.slice(0, dot).replace(/-/g, "+").replace(/_/g, "/");
-  try {
-    const parsed = JSON.parse(
-      Buffer.from(payloadB64, "base64").toString("utf8"),
-    ) as Record<string, unknown>;
-    return {
-      ...(typeof parsed["sid"] === "string" ? { sid: parsed["sid"] } : {}),
-      ...(typeof parsed["uid"] === "string" ? { uid: parsed["uid"] } : {}),
-      ...(typeof parsed["aslug"] === "string"
-        ? { aslug: parsed["aslug"] }
-        : {}),
-    };
-  } catch {
-    return null;
-  }
-}
-
 function toWorkspaceContextPath(input: string): string {
   const rawSegments = input.split(/[/\\]+/);
   const cleaned = rawSegments
@@ -647,16 +630,18 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
     fastMode,
     resumedFromHandoff,
     optimizations,
-    memoryBankId,
+    memoryBankId: payloadMemoryBankId,
     senderName,
     channelName,
     mode,
     experiment: rawExperiment,
     planContinuation,
-    awakening,
     generateFollowUpSuggestions: shouldGenerateFollowUpSuggestions,
     agentHandoff,
+    orgId,
   } = req.body as ValidatedRunPayload;
+  // Agent memory banks are per org; the queued path (run-execution.ts) derives it the same way.
+  const memoryBankId = runMemoryBankId(agentSlug, orgId, payloadMemoryBankId);
 
   const experiment = normalizeExperimentContext(rawExperiment);
   beginJudgeRun();
@@ -846,7 +831,6 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
       planContinuation,
       shouldGenerateFollowUpSuggestions,
       typeof callbackUrl === "string" ? callbackUrl : undefined,
-      awakening,
       agentHandoff,
     ).catch((err) => {
       clog.error(`[run] detached run failed to start (sessionId=${sessionId}): ${err instanceof Error ? err.message : String(err)}`);
@@ -977,7 +961,6 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
         planContinuation,
         shouldGenerateFollowUpSuggestions,
         typeof callbackUrl === "string" ? callbackUrl : undefined,
-        awakening,
         agentHandoff,
       );
     } catch (err) {
@@ -1155,7 +1138,6 @@ function makeSseProgressEmitter(initialRes: Response, sessionId: string): SsePro
     },
     invocation: (sid, invocation) => write({ event: "invocation", seq: next(), sessionId: sid, toolInvocation: invocation }),
     attachment: (sid, attachment: ClawAttachmentPayload | SealedJson) => write({ event: "attachment", seq: next(), sessionId: sid, attachment }),
-    sandboxPreview: (sid, payload: ClawSandboxPreviewPayload) => write({ event: "sandbox-preview", seq: next(), sessionId: sid, payload }),
     plan: (sid, todos: Todo[]) => write({ event: "plan", seq: next(), sessionId: sid, todos }),
     pr: (sid, pr: Record<string, unknown>) => write({ event: "pr", seq: next(), sessionId: sid, pr }),
     uiWidget: (sid, widget: UiWidget) => write({ event: "ui-widget", seq: next(), sessionId: sid, widget }),
@@ -1355,8 +1337,8 @@ registerRunControlApplier((msg: RunControlMessage): boolean => {
   return true;
 });
 
-// POST /clone-session — branch a persistent session to a new conversationId
-// using PI's native createBranchedSession. Used by claw-auth to set up a
+// POST /clone-session — branch a persistent session's sealed transcript to a new
+// conversationId (session-store.ts branchSession). Used by claw-auth to set up a
 // branched session BEFORE /run dispatches so the regenerate / edit-user turn
 // runs on a sibling subtree rather than appending to the original history.
 //
@@ -1366,7 +1348,7 @@ const RunEncryption = z.object({
   dataPlane: z.object({ task: z.object({ command: z.string().optional() }).optional() }).optional(),
 }).catch({});
 
-// Body: { sourceConversationId, targetConversationId, branchMode?, encryptionTransferToken? }
+// Body: { sourceConversationId, targetConversationId, branchMode?, encryptionTransferToken?, forkSignature? }
 //   branchMode = "lastUser"       → regenerate (default)
 //   branchMode = "beforeLastUser" → edit-user
 // Both ids go straight into sessionDir() → path.join(sessionsRoot(), id), and
@@ -1375,17 +1357,30 @@ const RunEncryption = z.object({
 // sessionExistsAnywhere), so `safeId` in cloneSessionSchema — no dots, no
 // separators — is what keeps both paths inside the sessions root.
 router.post("/clone-session", requireClawAuthService, reportUndeclaredBodyKeys(cloneSessionSchema, "clone-session"), validate({ body: cloneSessionSchema }), async (req, res: Response) => {
-  const { sourceConversationId, targetConversationId, branchMode: requestedBranchMode, encryptionTransferToken } =
+  const { sourceConversationId, targetConversationId, branchMode: requestedBranchMode, encryptionTransferToken, forkSignature, refs: rowRefs } =
     req.body as CloneSessionBody;
   const branchMode = requestedBranchMode ?? "lastUser";
 
   try {
     const targetExisted = branchMode === "full" && (await sessionExistsAnywhere(targetConversationId));
-    const success = await branchSession(sourceConversationId, targetConversationId, branchMode, encryptionTransferToken);
-    // With a transfer token claw-auth copies the references the history points at (refs/copy).
-    // `refs` (even none) tells claw-auth to copy: the history's references, and the saved results with their names.
-    const copy = success && encryptionTransferToken && !targetExisted;
-    res.json({ success, targetExisted, ...(copy ? { refs: await sessionRefIds(targetConversationId) } : {}) });
+    const success = await branchSession(sourceConversationId, targetConversationId, branchMode, encryptionTransferToken, forkSignature);
+    // A sealed fork also needs the references its history points at, and the saved results with
+    // their names: copied here, under the same proof as the transcript. Without them the copy is
+    // dropped: every model call in it would fail.
+    if (success && encryptionTransferToken && !targetExisted) {
+      try {
+        if (!forkSignature) throw new Error("no device signature for the fork");
+        const refs = [...new Set([...(await sessionRefIds(targetConversationId)), ...(rowRefs ?? [])])];
+        const copied = await forkRefs(encryptionTransferToken, forkSignature, refs);
+        if (copied.missing > 0) clog.warn(`[clone-session] ${targetConversationId}: ${copied.missing} of ${refs.length} references not found for the source`);
+      } catch (err) {
+        await deleteSession(targetConversationId).catch(() => {});
+        clog.warn(`[clone-session] ${sourceConversationId} → ${targetConversationId}: references not copied, clone dropped: ${err instanceof Error ? err.message : String(err)}`);
+        res.json({ success: false, error: "The history's references could not be copied; the clone was dropped" });
+        return;
+      }
+    }
+    res.json({ success, targetExisted });
   } catch (err) {
     clog.error(
       `[clone-session] ${sourceConversationId} → ${targetConversationId}: ${err instanceof Error ? err.stack ?? err.message : String(err)}`,
@@ -1394,7 +1389,7 @@ router.post("/clone-session", requireClawAuthService, reportUndeclaredBodyKeys(c
   }
 });
 
-function buildInterruptSummary(partialResult: string, fallback?: { toolsUsed?: string[]; toolInvocations?: Array<{ toolName?: string; isError?: boolean }> }): string {
+export function buildInterruptSummary(partialResult: string, fallback?: { toolsUsed?: string[]; toolInvocations?: Array<{ toolName?: string; isError?: boolean }> }): string {
   const trimmed = partialResult.trim();
   const details: string[] = [];
   const tools = [...new Set(fallback?.toolsUsed ?? [])].slice(0, 8);
@@ -1455,7 +1450,8 @@ export function abortTelemetry(
  */
 export async function processTask(...args: Parameters<typeof processBoundTask>): Promise<void> {
   const [sessionId, sessionToken] = args;
-  return withDataPlaneRun(sessionId, sessionToken, () => processBoundTask(...args));
+  // The run's token for every call to claw-auth inside it (clawAuthHeaders), on every path.
+  return withRunSessionToken(sessionToken, () => withDataPlaneRun(sessionId, sessionToken, () => processBoundTask(...args), activeRuns.get(sessionId)?.abortController.signal));
 }
 
 async function processBoundTask(
@@ -1539,16 +1535,6 @@ async function processBoundTask(
   planContinuation?: boolean,
   shouldGenerateFollowUpSuggestions?: boolean,
   lateFollowUpCallbackUrl?: string,
-  /** Present when claw-auth woke this agent on its own (heartbeat / reflex). */
-  awakening?: {
-    kind: string;
-    writePolicy: string;
-    shadow: boolean;
-    injectEnabled?: boolean;
-    windowStartMs?: number;
-    windowEndMs?: number;
-    entryPath?: string;
-  },
   agentHandoff?: AgentHandoffNote,
   execution?: RunExecutionState,
 ): Promise<void> {
@@ -1617,6 +1603,10 @@ async function processBoundTask(
   // (signed pendingActions, plans, cards, briefs would otherwise drop silently).
   let customToolsResult: ReturnType<typeof loadCustomTools> | undefined;
   let mcpGetPendingActions: (() => Array<Record<string, unknown>>) | undefined;
+  // Writes the agents this run called queued for approval: their cards go out with this run's.
+  // Read when the run ends, so one still working then (or timed out) loses none it queued.
+  const calleePendingActions: Array<() => Array<Record<string, unknown>>> = [];
+  const delegatedPendingActions = () => calleePendingActions.flatMap((get) => get());
   let mcpGetAttachments: (() => Array<Attachment | SealedJson>) | undefined;
   let pendingGoalSuggestion: PendingGoalSuggestion | null = null;
   const proposePlanRef: ProposePlanRef = {};
@@ -1909,7 +1899,7 @@ async function processBoundTask(
     // isReadOnlyJob (see sandboxRepoSetup → resolveSbxGit). Reviewers only
     // grep/read across all repos, so they never need a per-project clone.
     if (agentConfig?.["forceReadOnlySandbox"] === true) meta["forceReadOnlySandbox"] = "true";
-    // Per-agent opt-in (e.g. the error-pipeline doctor): allow this agent's
+    // Per-agent opt-in: allow this agent's
     // automation/scheduled runs to escalate to a WRITABLE sandbox (via
     // sandbox-repo-setup write:true) so it can implement a fix, push, and open a
     // PR unattended. This is the SAME flag the tool-palette gate below reads
@@ -2324,7 +2314,7 @@ async function processBoundTask(
         }
         return;
       }
-      fetch(progressUrl, {
+      callbackFetch(progressUrl, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -2384,8 +2374,11 @@ async function processBoundTask(
       });
     };
 
-    const buildNestedRunner = (): NestedAgentRunner => async ({ spec, question, childGovernor, toolCallId, followUpId, signal, onProgress }) => {
-      const calleeSessionToken = spec.sessionToken ?? sessionToken;
+    // The callee's own token for its calls to claw-auth (clawAuthHeaders), not its caller's.
+    const buildNestedRunner = (): NestedAgentRunner => (args) =>
+      withRunSessionToken(args.spec.sessionToken ?? sessionToken, () => runNested(args));
+    const runNested: NestedAgentRunner = async ({ spec, question, childGovernor, toolCallId, followUpId, signal, onProgress }) => {
+      const calleeSessionToken = currentRunSessionToken() ?? sessionToken;
       const label = spec.progressLabels?.[0] ?? `Delegating to ${spec.name}...`;
       onProgress?.(label);
       const calleeConfig = spec.agentConfig ?? {};
@@ -2417,6 +2410,7 @@ async function processBoundTask(
         undefined,
         userId,
       );
+      calleePendingActions.push(calleeMcp.getPendingActions);
       try {
         const calleeCustom = loadCustomTools(calleeConfig, calleeMeta, {
           onAttachment: (att) => pushAttachment(progressUrl, sessionId, att),
@@ -2427,6 +2421,7 @@ async function processBoundTask(
           providerConfig: platformProviderConfig(),
           emitUiWidget: emitUiWidgetForCustom,
         });
+        calleePendingActions.push(calleeCustom.getPendingActions);
         const calleeGroupsWithoutKb = calleeMcp.groups.filter((g) => g.serverType !== "knowledge-base");
         const calleeKbTools = calleeMcp.groups.find((g) => g.serverType === "knowledge-base")?.tools ?? [];
         const calleeGroups = calleeGroupsWithoutKb;
@@ -2505,10 +2500,6 @@ async function processBoundTask(
         // it would point at a thread holding none of its messages. `a2a_` marks
         // it machine-initiated the way `app_` marks artifact-app threads: real
         // and openable, but kept out of the chat sidebar.
-        const calleeFollowUpId = followUpId ?? randomUUID();
-        const calleeChatConversationId = `a2a_${calleeFollowUpId}`;
-        const calleeConversationId =
-          buildSandboxStoreKey(userId, calleeChatConversationId, spec.slug) ?? calleeChatConversationId;
 
         // File the callee's trace inside the CALLER's run, so reading the
         // parent's trace already contains the delegated session.
@@ -2547,18 +2538,19 @@ async function processBoundTask(
         );
 
         const calleeStartedAt = Date.now();
-        await reportDelegatedRunStart({
-          sessionId: calleeSessionId,
-          userId,
-          agentSlug: spec.slug,
-          task: question,
-          conversationId: calleeChatConversationId,
-          parentSessionId: sessionId,
-          ...(agentSlug ? { parentAgentSlug: agentSlug } : {}),
-          parentToolCallId: toolCallId,
-        });
-        try {
-          const result = await runTask({
+        const runCallee = async (handle: string) => {
+          const chatConversationId = `a2a_${handle}`;
+          await reportDelegatedRunStart({
+            sessionId: calleeSessionId,
+            userId,
+            agentSlug: spec.slug,
+            task: question,
+            conversationId: chatConversationId,
+            parentSessionId: sessionId,
+            ...(agentSlug ? { parentAgentSlug: agentSlug } : {}),
+            parentToolCallId: toolCallId,
+          });
+          return runTask({
             userId,
             task: question,
             userName,
@@ -2569,7 +2561,7 @@ async function processBoundTask(
             provider: spec.provider,
             providerConfig,
             progressUrl: undefined,
-            conversationId: calleeConversationId,
+            conversationId: buildSandboxStoreKey(userId, chatConversationId, spec.slug) ?? chatConversationId,
             sessionId: calleeSessionId,
             skills: spec.skills,
             abortSignal: signal,
@@ -2580,6 +2572,9 @@ async function processBoundTask(
               agentSlug: spec.slug,
             },
           });
+        };
+        try {
+          const { result, handle: calleeFollowUpId } = await runDelegation(followUpId, runCallee);
           if (calleeInnerTools.length > 0) {
             subagentInnerTools.push(...calleeInnerTools.map((toolName) => `${spec.slug}.${toolName}`));
           }
@@ -2689,7 +2684,7 @@ async function processBoundTask(
         caller,
         callee: calleeSlug,
       });
-      const res = await fetch(`${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/callable-agent-spec?${qs.toString()}`, {
+      const res = await internalFetch(`${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/callable-agent-spec?${qs.toString()}`, {
         method: "GET",
         headers: {
           ...clawAuthHeaders("GET", `${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/callable-agent-spec?${qs.toString()}`, sessionToken),
@@ -3000,7 +2995,8 @@ async function processBoundTask(
     const effectiveModel = parentProviderConfig?.model ?? LITELLM.model;
     log(`provider=${provider ?? "spaces"} model=${effectiveModel}`);
 
-    if (agentSlug && memoryEnabled) {
+    // Disabled: shared agent memory is off, so only the Digital Twin (per-user memory) gets the tool.
+    if (agentSlug && memoryEnabled && isTwinAgent) {
       allTools.push(buildMemorySearchTool(agentSlug, userId, sessionId, memoryBankId));
       log("Memory enabled — injected memory-search tool");
       // Deterministic file-memory tools (read/write named files) — twin only,
@@ -3658,6 +3654,22 @@ async function processBoundTask(
       return customList.some((s) => s.startsWith("sandbox-"));
     })();
     if (sandboxEnabledForPrompt) {
+      // Pinned repo config (agent.config.sandboxRepo). When set, the runtime
+      // forces sandbox-repo-setup onto this repo — the LLM gets workdir + port
+      // map so it doesn't guess `/home/user/` paths.
+      const pinnedRepoName =
+        (agentConfig?.["sandboxRepo"] as string | undefined) ?? undefined;
+      const pinnedRepo = pinnedRepoName
+        ? // Same scope as the sandbox tools: built-ins plus this run's workspace.
+          (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[pinnedRepoName]
+        : undefined;
+      // Asked only when the pinned sandbox has a repository to push to; a custom profile's only fetches.
+      const push = !pinnedRepo?.repoUrl
+        ? undefined
+        : isBuiltInProfile(pinnedRepo)
+          ? await requireRun().push.get()
+          : CUSTOM_PROFILE_ANSWER;
+      const fetchOnly = push && !push.mayPush ? fetchOnlyNote(push) : undefined;
       const sandboxLines: string[] = [
         "## Sandbox usage",
         "READ vs WRITE — this matters. For read-first repos (e.g. xyne-spaces) `sandbox-repo-setup` DEFAULTS to an instant READ-ONLY git sandbox (no wait): use it for reading, grepping, and inspecting code / PR review — which is almost everything. Only call `sandbox-repo-setup` with `write:true` when you must actually EDIT files, build, run tests, or commit — that claims a short-lived, auto-expiring writable dev sandbox. Do NOT request write just to look at code; default to read and escalate to write only when you're about to change something.",
@@ -3665,8 +3677,10 @@ async function processBoundTask(
         "- To send a file BACK to the user, you MUST call `sandbox-deliver-files` with the path(s). Returning file contents as text in your reply is NOT delivery — Spaces won't render it as an attachment.",
         "- Reuse a single sandbox session across many commands when possible. Avoid one-shot `sandbox-run` calls if you need to keep state.",
         "- For URLs of the form `http://localhost:<port>` (dashboard :5173, backend :3001) use `sandbox-pw-*` tools, NOT `sandbox-run` with inline Playwright. The browser inside the sandbox can reach those addresses.",
-        "- Opening PRs (any git host): make + commit your changes in the sandbox and `git push` the branch from there (the sandbox holds no git login: git goes through the git gateway, which adds the login for the repositories on this sandbox's list and refuses any other repository). There is NO `gh`/`glab`/host CLI — do NOT try `gh pr create`. The push only creates the branch; to OPEN the PR, hand it to the subagent that MATCHES the repo's host: for a **GitHub** repo use the **github** subagent's `create_pull_request` (`head`=<your branch>, `base`=<default branch>); for a **Bitbucket** repo use the **bitbucket** subagent's `create_pull_request` (`workspace`=<project key, e.g. XYNE>, `repository`=<repo slug>, `source_branch`=<your branch>, `destination_branch`=<default branch>). Do NOT use the github subagent for a Bitbucket repo (or vice-versa) — it hits the wrong API and fails. Only fall back to giving the user a compare URL if `create_pull_request` actually returns an error — and report that real error.",
-        "- NEVER claim a branch was pushed or a PR was opened from memory. Verify first: a push is only real if `git ls-remote --heads origin <branch>` shows the ref (or `git push` printed the upstream-tracking/'new branch' line). State exactly what the command returned — do not narrate a success or a failure you did not observe.",
+        ...(fetchOnly ? [`- ${fetchOnly}`] : [
+          "- Opening PRs (any git host): make + commit your changes in the sandbox and `git push` the branch from there (the sandbox holds no git login: git goes through the git gateway, which adds the login for the repositories on this sandbox's list and refuses any other repository). Cut your branch as `" + branchPrefix(conversationId || sessionId) + "<short-name>` (its tag is this conversation's own): the gateway refuses a push to any other branch, and to any tag, unless the pinned repo below names other branches; don't retry a refused push under the same name. There is NO `gh`/`glab`/host CLI — do NOT try `gh pr create`. The push only creates the branch; to OPEN the PR, hand it to the subagent that MATCHES the repo's host: for a **GitHub** repo use the **github** subagent's `create_pull_request` (`head`=<your branch>, `base`=<default branch>); for a **Bitbucket** repo use the **bitbucket** subagent's `create_pull_request` (`workspace`=<project key, e.g. XYNE>, `repository`=<repo slug>, `source_branch`=<your branch>, `destination_branch`=<default branch>). Do NOT use the github subagent for a Bitbucket repo (or vice-versa) — it hits the wrong API and fails. Only fall back to giving the user a compare URL if `create_pull_request` actually returns an error — and report that real error.",
+          "- NEVER claim a branch was pushed or a PR was opened from memory. Verify first: a push is only real if `git ls-remote --heads origin <branch>` shows the ref (or `git push` printed the upstream-tracking/'new branch' line). State exactly what the command returned — do not narrate a success or a failure you did not observe.",
+        ]),
       ];
       // Surface an active session for this conversation so the agent reuses
       // it instead of cold-starting. Only repo-template sessions are worth
@@ -3677,13 +3691,15 @@ async function processBoundTask(
           conversationId,
           agentSlug,
         );
-        const existing = storeKey ? getSandboxSession(storeKey) : undefined;
+        const existing = storeKey ? await getSandboxSession(storeKey, requireRun()) : undefined;
         const isRepoTemplate =
           !!existing &&
           (existing.id.includes("agent-workspace") ||
             existing.id.includes("docker-dev"));
-        if (existing && isRepoTemplate) {
-          const alive = await probeSession(existing, storeKey).catch(
+        // a run that may push sets up its own instead of a fetch-only one made for someone who may not
+        const usable = !existing || !isLimitedSandbox(existing) || push?.mayPush !== true;
+        if (existing && isRepoTemplate && usable) {
+          const alive = await probeSession(existing).catch(
             () => false,
           );
           if (alive) {
@@ -3694,15 +3710,6 @@ async function processBoundTask(
           }
         }
       }
-      // Pinned repo config (agent.config.sandboxRepo). When set, the runtime
-      // forces sandbox-repo-setup onto this repo — the LLM gets workdir + port
-      // map so it doesn't guess `/home/user/` paths.
-      const pinnedRepoName =
-        (agentConfig?.["sandboxRepo"] as string | undefined) ?? undefined;
-      const pinnedRepo = pinnedRepoName
-        ? // Same scope as the sandbox tools: built-ins plus this run's workspace.
-          (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[pinnedRepoName]
-        : undefined;
       if (pinnedRepoName && pinnedRepo) {
         const installPkgs = pinnedRepo.steps
           .filter(
@@ -3726,11 +3733,11 @@ async function processBoundTask(
           // No-repo profile (e.g. "Browser (no repo)") — no clone, no dev
           // servers. The sandbox is a browser-only environment.
           sandboxLines.push(
-            `- Pinned sandbox: **${pinnedRepoName}** — a browser-only sandbox (headless chromium + CDP + noVNC), NO repository and NO dev servers. Use the \`sandbox-pw-*\` tools for web automation; do not expect a repo at \`${pinnedRepo.workDir}\`.`,
+            `- Pinned sandbox: **${pinnedRepoName}** — a browser-only sandbox (headless chromium + CDP), NO repository and NO dev servers. Use the \`sandbox-pw-*\` tools for web automation; do not expect a repo at \`${pinnedRepo.workDir}\`.`,
           );
         } else {
           sandboxLines.push(
-            `- Pinned repo: **${pinnedRepoName}** — repo \`${cleanRepoAddress(pinnedRepo.repoUrl)}\`, default branch \`${pinnedRepo.defaultBranch}\`, workdir in VM \`${pinnedRepo.workDir}\`.` +
+            `- Pinned repo: **${pinnedRepoName}** — repo \`${cleanRepoAddress(pinnedRepo.repoUrl)}\`, default branch \`${pinnedRepo.defaultBranch}\`, workdir in VM \`${pinnedRepo.workDir}\`. ${fetchOnly ? "This run only fetches it." : pushBranchesNote(DEFAULT_REPO_CONFIGS[pinnedRepoName] ?? pinnedRepo, branchPrefix(conversationId || sessionId))}` +
               (setupLines.length > 0
                 ? `\n  \`sandbox-repo-setup\` auto-runs:\n${setupLines.join("\n")}`
                 : "") +
@@ -3816,7 +3823,7 @@ async function processBoundTask(
       const retrieveStartedAt = Date.now();
       const scope = answerScopeFrom(agentConfig);
       const { block, sections } =
-        renderProvidedAnswerContext({ agentConfig, scope, askerName: userName, progressUrl, sessionId }) ??
+        (await renderProvidedAnswerContext({ agentConfig, scope, askerName: userName, progressUrl, sessionId })) ??
         (await buildAnswerContext({
           query: task,
           scope,
@@ -3909,6 +3916,8 @@ async function processBoundTask(
       : experiment
       ? loopGuides(experiment)[resolveLoop(experiment).key]
       : "";
+    // the prompt's profile list reads this run's profiles synchronously: load them first
+    if (trustedSdlcContext) await getRepoConfigs();
     const authoritativeSdlcContext = trustedSdlcContext
       ? buildSdlcRunContextSection(trustedSdlcContext)
       : typeof agentConfig?.["sdlcContextError"] === "string"
@@ -4128,16 +4137,6 @@ async function processBoundTask(
             if (active) active.requestGracefulInterruptSummary = requestSummary;
           },
         },
-        ...(awakening
-          ? {
-              awakening: {
-                kind: awakening.kind,
-                writePolicy: awakening.writePolicy,
-                shadow: awakening.shadow,
-                ...(awakening.injectEnabled !== undefined ? { injectEnabled: awakening.injectEnabled } : {}),
-              },
-            }
-          : {}),
       });
 
     // Capture provider-fallback context so an empty FINAL result can tell the
@@ -4166,7 +4165,7 @@ async function processBoundTask(
           text: r.text,
           attachments: getAttachments().length,
           pendingResponses: getPendingResponses().length,
-          pendingActions: getPendingActions().length + getCustomPendingActions().length,
+          pendingActions: getPendingActions().length + getCustomPendingActions().length + delegatedPendingActions().length,
           pendingQuestions: getPendingQuestions(),
         }),
       // Auth failures walk the fallback chain like quota: a PRESENT-but-bad
@@ -4296,7 +4295,11 @@ async function processBoundTask(
         // already been produced, and tearing down the run must not cancel
         // suggestions for it. The generator enforces its own timeout. The
         // data-plane run stays open until it's done: the call goes through it.
-        followUpPromise = startFollowUpGeneration(undefined);
+        // Sealed inside the hold: the suggestions reach claw-auth as markers.
+        followUpPromise = startFollowUpGeneration(undefined).then(async (settled) => ({
+          ...settled,
+          generation: { ...settled.generation, suggestions: await sealReplyTexts(settled.generation.suggestions) },
+        }));
         holdDataPlaneRun(followUpPromise);
       } else {
         inlineFollowUps = await startFollowUpGeneration(abortSignal);
@@ -4319,7 +4322,7 @@ async function processBoundTask(
               : "parallel_pending";
     let generatedFollowUpCount = 0;
     if (inlineFollowUps) {
-      const { suggestions } = inlineFollowUps.generation;
+      const suggestions = await sealReplyTexts(inlineFollowUps.generation.suggestions);
       generatedFollowUpCount = suggestions.length;
       const followUpQuestion = asFollowUpPendingQuestion(suggestions);
       pendingQuestions.push(followUpQuestion);
@@ -4357,11 +4360,9 @@ async function processBoundTask(
           conversationMessageCount: followUpConversationHistory.length,
           agentContextProvided: Boolean(followUpAgentContext),
           agentContextName: followUpAgentContext?.name,
-          agentContextDescription: followUpAgentContext?.description,
           generationSource: inlineFollowUps?.generation.source,
           generationModel: inlineFollowUps?.generation.model,
           failureCode: inlineFollowUps?.generation.failureCode,
-          failureMessage: inlineFollowUps?.generation.failureMessage,
           httpStatus: inlineFollowUps?.generation.httpStatus,
         },
         result: `Follow-up generation ${followUpOutcome}.`,
@@ -4383,24 +4384,9 @@ async function processBoundTask(
     const pendingActions = [
       ...getPendingActions(),
       ...getCustomPendingActions(),
+      ...delegatedPendingActions(),
     ];
-    const dedupedPendingActions = (() => {
-      const seen = new Set<string>();
-      const out: Array<Record<string, unknown>> = [];
-      for (const action of pendingActions) {
-        if (!action || typeof action !== "object") {
-          out.push(action);
-          continue;
-        }
-        const record = action as Record<string, unknown>;
-        const signature = typeof record.signature === "string" ? record.signature : "";
-        const key = signature.length > 0 ? `sig:${signature}` : `raw:${JSON.stringify(record)}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        out.push(action);
-      }
-      return out;
-    })();
+    const dedupedPendingActions = dedupePendingActions(pendingActions);
     const pendingResponses = getPendingResponses();
     const completedProvider =
       completedAttempt?.provider ?? runtimeProvider ?? "spaces";
@@ -4732,7 +4718,7 @@ async function processBoundTask(
       ...(resultAttachments.length > 0
         ? { attachments: resultAttachments }
         : {}),
-      ...(pendingQuestions.length > 0 ? { pendingQuestions } : {}),
+      ...(pendingQuestions.length > 0 ? { pendingQuestions: await sealReplyTexts(pendingQuestions, QUESTION_TEXT_KEYS) } : {}),
       ...(dedupedPendingActions.length > 0 ? { pendingActions: dedupedPendingActions } : {}),
       ...(pendingResponses.length > 0 ? { pendingResponses } : {}),
       ...(pendingGoalSuggestion ? { pendingGoalSuggestion } : {}),
@@ -4740,7 +4726,7 @@ async function processBoundTask(
       // the run finished cleanly with a plan proposed, carry it here too.
       // claw-auth's /webhook/result posts the plan card and (if trivial)
       // auto-continues into the auto-mode execution turn.
-      ...(proposePlanRef.value ? { pendingPlan: proposePlanRef.value } : {}),
+      ...(proposePlanRef.value ? { pendingPlan: await sealReplyTexts(proposePlanRef.value, PLAN_TEXT_KEYS) } : {}),
       // Agent authoring: propose-agent normally aborts (→ catch branch below),
       // but if the run finished cleanly with a draft proposed, carry it here too.
       // claw-auth validates it, persists the AgentRequest and posts the agent card.
@@ -4786,11 +4772,9 @@ async function processBoundTask(
             conversationMessageCount: followUpConversationHistory.length,
             agentContextProvided: Boolean(followUpAgentContext),
             agentContextName: followUpAgentContext?.name,
-            agentContextDescription: followUpAgentContext?.description,
             generationSource: generation.source,
             generationModel: generation.model,
             failureCode: generation.failureCode,
-            failureMessage: generation.failureMessage,
             httpStatus: generation.httpStatus,
           });
           if (!delivered) {
@@ -4881,17 +4865,9 @@ async function processBoundTask(
     const pendingActionsAtError = [
       ...(mcpGetPendingActions?.() ?? []),
       ...(customToolsResult?.getPendingActions() ?? []),
+      ...delegatedPendingActions(),
     ];
-    const dedupedPendingActionsAtError = pendingActionsAtError.filter(
-      (action, index, actions) =>
-        index ===
-        actions.findIndex(
-          (candidate) =>
-            candidate.kind === action.kind &&
-            candidate.title === action.title &&
-            candidate.payloadUrl === action.payloadUrl,
-        ),
-    );
+    const dedupedPendingActionsAtError = dedupePendingActions(pendingActionsAtError);
     // An explicit user stop wins over a just-generated answer. Without this, a
     // fast run (e.g. "count to 100") that calls respond-to-user a beat before
     // the cancel lands would post status="completed" and overwrite the user's
@@ -4995,7 +4971,7 @@ async function processBoundTask(
         fastMode: fastModeForCallback,
         status: "completed",
         result: "",
-        pendingPlan: proposePlanRef.value,
+        pendingPlan: await sealReplyTexts(proposePlanRef.value, PLAN_TEXT_KEYS),
         ...abortFields,
         provider: callbackProvider,
         model: callbackModel,
@@ -5253,6 +5229,15 @@ function buildLateFollowUpCallbackUrl(callbackUrl: string): string | undefined {
   }
 }
 
+/** How long a result is offered again while claw-auth can't check who is calling, and how often. */
+const CALLBACK_UNAVAILABLE_WAIT_MS = 5 * 60_000;
+const CALLBACK_UNAVAILABLE_GAP_MS = 5_000;
+
+/** claw-auth's 503 from its auth gates (middleware/require-auth.ts): nothing of the call was done. */
+function refusedBeforeWork(status: number, body: string): boolean {
+  return status === 503 && /service authentication unavailable|authentication service unavailable/i.test(body);
+}
+
 export async function sendCallback(
   callbackUrl: ProgressDest,
   sessionToken: string,
@@ -5289,7 +5274,7 @@ export async function sendCallback(
     );
     return false;
   }
-  const body = JSON.stringify(payload);
+  let body = JSON.stringify(payload);
   // Retries on transient failures (network throw OR 5xx OR 408/429).
   // We never retry 4xx other than 408/429 — those are caller-shape errors and
   // re-sending won't help. Each attempt is logged so a silent drop becomes
@@ -5298,9 +5283,19 @@ export async function sendCallback(
   const backoffsMs = opts?.backoffsMs ?? [1000, 3000];
   const maxAttempts = backoffsMs.length + 1;
   let lastErr: unknown = null;
+  const unavailableUntil = Date.now() + CALLBACK_UNAVAILABLE_WAIT_MS;
+  const active = activeRuns.get(sid);
+  const abandonedBefore = active?.abandoned === true;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    // Waiting can outlast this pod's hold on the run, or the run's time limit: the new owner, or
+    // the time limit's own notice, is then the answer.
+    if (isFencedSession(fencedSid) || (active?.abandoned === true && !abandonedBefore)) {
+      clog.warn(`[run] no longer offering the result: this pod gave the run up session=${sid}`);
+      metric.count("run_stale_result_suppressed", { session: sid });
+      return false;
+    }
     try {
-      const res = await fetch(url, {
+      const res = await callbackFetch(url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -5327,6 +5322,16 @@ export async function sendCallback(
       clog.error(
         `[run] Callback ${res.status} from ${url} (session=${sid}, attempt=${attempt}, bytes=${body.length}, retryable=${retryable}): ${text.slice(0, 300)}`,
       );
+      if (refusedBeforeWork(res.status, text) && Date.now() < unavailableUntil) {
+        attempt--; // not one of the attempts: the result was never looked at
+        await new Promise((resolve) => setTimeout(resolve, CALLBACK_UNAVAILABLE_GAP_MS));
+        // Stopped by the user meanwhile: the stop is the answer, as when it comes before the result.
+        if (active?.userCancelled === true && payload["status"] === "completed") {
+          const { sessionId, userId, conversationId, agentSlug, fastMode } = payload;
+          body = JSON.stringify({ sessionId, userId, conversationId, agentSlug, fastMode, status: "cancelled" });
+        }
+        continue;
+      }
       if (!retryable || attempt === maxAttempts) return false;
       lastErr = new Error(`HTTP ${res.status}`);
     } catch (err) {
@@ -5334,6 +5339,8 @@ export async function sendCallback(
       clog.error(
         `[run] Callback to ${url} threw (session=${sid}, attempt=${attempt}, bytes=${body.length}): ${describeFetchError(err)}`,
       );
+      // A target the runtime may not call stays refused; sending the result again won't change it.
+      if (err instanceof SafeFetchError) return false;
       if (attempt === maxAttempts) return false;
     }
     const wait = backoffsMs[attempt - 1] ?? 3000;
@@ -5412,7 +5419,7 @@ router.post("/generate-prompt", requireClawAuthService, reportUndeclaredBodyKeys
 
   try {
     const startedAt = Date.now();
-    const llmRes = await fetch(litellmEndpoint("/v1/chat/completions"), {
+    const llmRes = await internalFetch(litellmEndpoint("/v1/chat/completions"), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -5462,12 +5469,11 @@ router.post("/generate-prompt", requireClawAuthService, reportUndeclaredBodyKeys
 // ── Routing card for agent proactivity (called by xyne-claw-auth) ────────
 
 router.post("/generate-routing-card", requireClawAuthService, reportUndeclaredBodyKeys(generateRoutingCardSchema, "generate-routing-card"), validate({ body: generateRoutingCardSchema }), async (req, res: Response) => {
-  const { name, description, systemPrompt, tools, skills, asked } = req.body as GenerateRoutingCardBody;
+  const { name, description, tools, skills, asked } = req.body as GenerateRoutingCardBody;
   try {
     const card = await generateRoutingCard({
       name,
       description: typeof description === "string" ? description : "",
-      systemPrompt,
       tools: Array.isArray(tools) ? tools.filter((t): t is string => typeof t === "string") : [],
       skills: Array.isArray(skills) ? skills.filter((k): k is string => typeof k === "string") : [],
       asked: Array.isArray(asked)
@@ -5814,7 +5820,7 @@ router.post("/suggest-tools", requireClawAuthService, reportUndeclaredBodyKeys(s
 
   try {
     const startedAt = Date.now();
-    const llmRes = await fetch(litellmEndpoint("/v1/chat/completions"), {
+    const llmRes = await internalFetch(litellmEndpoint("/v1/chat/completions"), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

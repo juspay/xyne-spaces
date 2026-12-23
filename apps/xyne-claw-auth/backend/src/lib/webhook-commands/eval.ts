@@ -338,6 +338,8 @@ export async function handleEval(
     channelId,
     conversationId,
     agentSlug: ctx.agent.slug,
+    userId: ctx.payload.userId,
+    orgId: ctx.agent.orgId,
     spacesAppUserId: ctx.agent.spacesAppUserId,
     bot: ctx.agent.bot,
     dispatches: dispatched,

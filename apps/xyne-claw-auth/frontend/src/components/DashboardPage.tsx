@@ -41,6 +41,7 @@ import { listSubagents, type SubagentDef } from "../lib/api";
 import { SkillFilesPanel, readSkillFilesFromFileList, readSkillBundleFromFileList, type PendingSkillFile } from "./SkillFilesPanel";
 import { replaceSkillFiles } from "../lib/api";
 import { withAdminRequestAlert } from "../lib/admin-request-notice";
+import { openStoredTexts } from "../lib/transit";
 
 function SkillCard({ skill, canDelete, canEdit, canRequestGlobal, deletingSkill, savingSkill, onDelete, onSave, onRequestGlobal }: {
   skill: Skill; canDelete: boolean; canEdit: boolean; canRequestGlobal: boolean;
@@ -247,7 +248,7 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
   const loadSkills = useCallback(async () => {
     setSkillsLoading(true);
     try {
-      setSkills(await listSkills(userId));
+      setSkills(await openStoredTexts(await listSkills(userId))); // every row shows its content
     } catch (err) {
       console.error("[dashboard] load skills error:", err);
     } finally {
@@ -324,8 +325,8 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
       if (server?.type === "google") {
         setShowAddConnection(false);
         setEditConnectionServerId(undefined);
-        const { connectGoogle } = await import("../lib/api");
-        const authUrl = await connectGoogle(userId);
+        const { connectOAuth } = await import("../lib/api");
+        const authUrl = await connectOAuth(userId, "google");
         window.location.href = authUrl;
         return;
       }
@@ -333,8 +334,8 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
       if (server?.type === "microsoft") {
         setShowAddConnection(false);
         setEditConnectionServerId(undefined);
-        const { connectMicrosoft } = await import("../lib/api");
-        const authUrl = await connectMicrosoft(userId);
+        const { connectOAuth } = await import("../lib/api");
+        const authUrl = await connectOAuth(userId, "microsoft");
         window.location.href = authUrl;
         return;
       }

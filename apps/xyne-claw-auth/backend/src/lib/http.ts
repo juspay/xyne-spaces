@@ -1,3 +1,4 @@
+import { mintUsageScope } from "./session-tokens.js";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
@@ -24,6 +25,17 @@ export const forbidden = (message = "Forbidden", code?: string): HttpError => ne
 export const notFound = (message = "Not found", code?: string): HttpError => new HttpError(404, message, code);
 export const conflict = (message = "Conflict", code?: string): HttpError => new HttpError(409, message, code);
 
+/** G4 (2026-12): memory curation, subagent evals and the local harness read or write sealed texts outside the data plane. */
+export const G4_PAUSED: boolean = true;
+
+/** Answers 409 `error` while G4_PAUSED (and `when` holds for the request). */
+export function pausedFor(error: string, when: (req: Request) => boolean = () => true): RequestHandler {
+  return (req, res, next) => {
+    if (G4_PAUSED && when(req)) res.status(409).json({ success: false, error });
+    else next();
+  };
+}
+
 export function ok<T>(res: Response, data?: T, extra?: Record<string, unknown>): void {
   res.json({
     success: true,
@@ -40,6 +52,17 @@ export function asyncHandler<Req extends Request = Request>(
   };
 }
 
+/**
+ * A refusal's status: an HttpError's, or a data plane 4xx (lib/data-plane.ts DataPlaneError, by
+ * name: no import cycle). A stored text's write the plane refused (text-changed, a bad device
+ * signature) is the caller's to fix.
+ */
+export function refusalStatus(err: unknown): number | undefined {
+  if (err instanceof HttpError) return err.status;
+  const plane = err as { name?: unknown; status?: unknown } | null;
+  return plane?.name === "DataPlaneError" && typeof plane.status === "number" && plane.status >= 400 && plane.status < 500 ? plane.status : undefined;
+}
+
 export function errorMiddleware(err: unknown, req: Request, res: Response, next: NextFunction): void {
   if (res.headersSent) {
     next(err);
@@ -54,20 +77,34 @@ export function errorMiddleware(err: unknown, req: Request, res: Response, next:
     });
     return;
   }
+  const status = refusalStatus(err);
+  if (status) {
+    const reason = (err as { reason?: unknown }).reason;
+    const code = typeof reason === "string" ? reason : "refused";
+    res.status(status).json({ success: false, error: code, code });
+    return;
+  }
   log.error(`[unhandled] ${req.method} ${req.originalUrl}: ${errMsg(err)}`, err instanceof Error ? err.stack : undefined);
   res.status(500).json({ success: false, error: "Internal server error" });
 }
 
 export interface UsageScope {
+  /** A run the call is for: its row gives the org. */
+  runId?: string | undefined;
   userId?: string | undefined;
   agentSlug?: string | undefined;
   conversationId?: string | undefined;
   orgId?: string | undefined;
 }
 
-/** Headers xyne-claw reads to attribute LLM calls made inside its S2S helper endpoints. */
+/**
+ * Headers xyne-claw reads to attribute LLM calls made inside its S2S helper endpoints. Usage is
+ * stored by the signed x-usage-scope alone (lib/llm-usage.ts); the rest are labels.
+ */
 export function usageHeaders(scope: UsageScope): Record<string, string> {
   const out: Record<string, string> = {};
+  if (scope.runId || scope.userId || scope.orgId) out["x-usage-scope"] = mintUsageScope(scope);
+  if (scope.runId) out["x-usage-run-id"] = scope.runId;
   if (scope.userId) out["x-usage-user-id"] = scope.userId;
   if (scope.agentSlug) out["x-usage-agent-slug"] = scope.agentSlug;
   if (scope.conversationId) out["x-usage-conversation-id"] = scope.conversationId;

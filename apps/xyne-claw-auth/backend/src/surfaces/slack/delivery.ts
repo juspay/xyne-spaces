@@ -106,6 +106,8 @@ export async function deliverSlackResult(input: {
   status: string;
   result: string;
   attachments?: SlackAttachment[];
+  /** Posted after the result as its own message, so a long result can't cut it off. */
+  note?: string;
 }): Promise<void> {
   let botToken: string | null = null;
   if (input.target.connectedSurfaceId) {
@@ -124,6 +126,13 @@ export async function deliverSlackResult(input: {
     threadTs: input.target.threadTs,
     text,
   });
+  if (input.note) {
+    await postSlackMessage(botToken, {
+      channel: input.target.channelId,
+      threadTs: input.target.threadTs,
+      text: prepareSlackResultText(input.note),
+    });
+  }
   if (input.status === "completed" && input.attachments?.length) {
     const { uploaded, failed } = await uploadSlackFiles(botToken, {
       channelId: input.target.channelId,

@@ -6,7 +6,6 @@ import { createLogger, createTraceId } from "../logger.js";
 
 const logger = createLogger("memory-hygiene", createTraceId());
 
-const DEFAULT_BANK_ALLOWLIST = ["xyne-xyne-spaces-architect"];
 // The digital twin bank holds per-user personal memories partitioned by
 // user:<id> tags. Cross-user duplicate collapse there would invalidate one
 // user's memory as a "duplicate" of another's — never touch it, even if the
@@ -109,12 +108,10 @@ function positiveInteger(value: string | undefined, fallback: number): number {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+/** Banks come from the env only: agent banks are per org (bankIdForAgentOrg), so no default names one. */
 export function configuredBanks(): string[] {
-  const configured = process.env["MEMORY_HYGIENE_BANK_ALLOWLIST"];
-  const banks =
-    configured === undefined || configured.trim() === ""
-      ? DEFAULT_BANK_ALLOWLIST
-      : [...new Set(configured.split(",").map((bank) => bank.trim()).filter(Boolean))];
+  const configured = process.env["MEMORY_HYGIENE_BANK_ALLOWLIST"] ?? "";
+  const banks = [...new Set(configured.split(",").map((bank) => bank.trim()).filter(Boolean))];
   return banks.filter((bank) => {
     if (bank !== DIGITAL_TWIN_BANK_ID) return true;
     logger.warn("[memory-hygiene] Digital twin bank excluded from hygiene — refusing", { bank });

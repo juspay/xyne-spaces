@@ -3,6 +3,8 @@ import { prisma } from "../../db.js";
 import { createLogger } from "../../logger.js";
 import { errMsg } from "../../lib/errors.js";
 import { getFile, upsertFile } from "../agentMemoryFiles.js";
+import type { TextActor, TextSource } from "../../lib/data-plane.js";
+import { parseTextMarker } from "xyne-claw-shared/text-refs";
 import {
   ensureAgentIndexBank,
   hashContent,
@@ -28,6 +30,7 @@ import type {
   UsageWindow,
 } from "./types.js";
 import { runtimeAuthHeaders } from "../../lib/internal-call.js";
+import { usageHeaders } from "../../lib/http.js";
 import { internalFetch } from "../../lib/safe-fetch.js";
 
 /**
@@ -216,7 +219,7 @@ function toDistilled(raw: unknown): DistilledPattern | null {
  * returned `markdown` is ignored on purpose — the file is rendered from numbers
  * this side computed, not from numbers the model wrote into prose.
  */
-async function distill(corpus: UsageCorpus, agentDescription: string | null): Promise<DistilledPattern[] | null> {
+async function distill(corpus: UsageCorpus, agentDescription: string | null, orgId: string): Promise<DistilledPattern[] | null> {
   const payload = {
     agentSlug: corpus.slug,
     ...(agentDescription ? { agentDescription } : {}),
@@ -239,7 +242,7 @@ async function distill(corpus: UsageCorpus, agentDescription: string | null): Pr
   try {
     const res = await internalFetch(`${CLAW_URL}${DISTILL_PATH}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", `${CLAW_URL}${DISTILL_PATH}`) },
+      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", `${CLAW_URL}${DISTILL_PATH}`), ...usageHeaders({ orgId, agentSlug: corpus.slug }) },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
@@ -272,13 +275,14 @@ async function distill(corpus: UsageCorpus, agentDescription: string | null): Pr
  * search what an agent is used for and not only what it claims to do.
  *
  * Retain appends, so the kind is swept first; the write waits for the index or
- * an immediate read-back would miss it.
+ * an immediate read-back would miss it. No `text`: only the sweep (a stored text
+ * claw-auth can't read).
  */
 async function writeUsageBlob(
   orgId: string,
   slug: string,
   agentId: string,
-  text: string,
+  text: string | undefined,
   now: Date,
 ): Promise<void> {
   const bankId = await ensureAgentIndexBank(orgId);
@@ -290,6 +294,7 @@ async function writeUsageBlob(
   for (const m of doomed) {
     await provider.deleteMemory(bankId, m.id).catch((e) => log.warn(`[usage-patterns] sweep failed id=${m.id}: ${errMsg(e)}`));
   }
+  if (text === undefined) return;
 
   const contentHash = hashContent(text);
   await provider.retain(
@@ -357,7 +362,7 @@ export async function synthesizeUsagePatterns(
     where: { orgId, slug: agentSlug },
     select: { id: true, description: true },
   });
-  const distilled = await distill(redactCorpus(corpus), agent?.description ?? null);
+  const distilled = await distill(redactCorpus(corpus), agent?.description ?? null, orgId);
   if (distilled === null) return outcome(corpus, 0, 0, "distill-failed");
 
   const patterns = enforceThresholds(distilled, corpus);
@@ -373,7 +378,7 @@ export async function synthesizeUsagePatterns(
     agentSlug,
     owner: { orgId },
     name: FILE_NAME,
-    content: text,
+    content: { curated: text },
     updatedBy: UPDATED_BY,
     loadInPrompt: false,
     sortOrder: 50,
@@ -407,7 +412,7 @@ export async function getUsagePatternFile(orgId: string, agentSlug: string): Pro
     slug: agentSlug,
     name: file.name,
     content: file.content,
-    chars: file.content.length,
+    chars: parseTextMarker(file.content) ? null : file.content.length,
     updatedBy: file.updatedBy,
     updatedAt: file.updatedAt,
     humanEdited: file.updatedBy === HUMAN,
@@ -425,13 +430,16 @@ export async function getUsagePatternFile(orgId: string, agentSlug: string): Pro
 export async function writeUsagePatternFile(
   orgId: string,
   agentSlug: string,
-  content: string,
+  content: TextSource,
+  actor: TextActor,
+  base?: number,
 ): Promise<UsagePatternFile | null> {
   const agent = await prisma.agent.findFirst({ where: { orgId, slug: agentSlug }, select: { id: true } });
   if (!agent) return null;
 
-  await upsertFile({ agentSlug, owner: { orgId }, name: FILE_NAME, content, updatedBy: HUMAN });
-  await writeUsageBlob(orgId, agentSlug, agent.id, content, new Date()).catch((e) =>
+  await upsertFile({ agentSlug, owner: { orgId }, name: FILE_NAME, content, actor, base, updatedBy: HUMAN });
+  // A sealed text isn't mirrored; the stale copy is still swept.
+  await writeUsageBlob(orgId, agentSlug, agent.id, "plain" in content ? content.plain : undefined, new Date()).catch((e) =>
     log.warn(`[usage-patterns] ${agentSlug}: index refresh after manual edit failed: ${errMsg(e)}`),
   );
 

@@ -1,4 +1,5 @@
 import type { BrowserContext, Page } from "playwright";
+import { LevelMeter, readAudioDevice, readPageAudio } from "./audioDiagnostics.js";
 import { openBrowser } from "./browser.js";
 import type { Config } from "./config.js";
 import { LivekitPublisher, decodePcm } from "./livekitPublisher.js";
@@ -8,6 +9,7 @@ import {
   MeetError,
   joinMeeting,
   leaveMeeting,
+  readScreen,
   readState,
   startCapture,
   waitUntilInCall,
@@ -16,6 +18,7 @@ import {
   type Speaker,
 } from "./meetPage.js";
 import { tracePage, traceBrowser } from "./pageTrace.js";
+import { redact } from "./redact.js";
 import { SpeakerRouter } from "./speakerRouter.js";
 import { installSsoResponder, signInWithSso, SsoError } from "./sso.js";
 
@@ -51,11 +54,11 @@ export interface SessionBackend {
   livekitCredentials(speaker?: Speaker): Promise<LivekitCredentials>;
 }
 
-/** The LiveKit participant that gets audio nobody has been seen speaking yet. */
-const DEFAULT_PARTICIPANT = "Google Meet";
 const POLL_MS = 2_000;
 /** How often an in-call session logs how much audio it has captured. */
 const AUDIO_STATS_MS = 60_000;
+/** The first of those comes sooner, so a short test call shows whether audio works. */
+const FIRST_AUDIO_STATS_MS = 10_000;
 /** The backend's limit on a status message (internal-api/meet-bot contract). */
 export const MAX_STATUS_MESSAGE = 1_000;
 
@@ -129,8 +132,9 @@ export class MeetSession {
   private readonly startedAt = Date.now();
   private step: SessionStep | "starting" = "starting";
   /** Audio handed over by the page since the last `audio_stats` line. */
-  private audio = { chunks: 0, samples: 0, withSpeaker: 0 };
+  private audio = { chunks: 0, samples: 0, withSpeaker: 0, level: new LevelMeter() };
   private audioStatsAt = 0;
+  private nextAudioStatsAt = 0;
 
   constructor(
     readonly request: SessionRequest,
@@ -214,11 +218,16 @@ export class MeetSession {
       await this.finish(page, "ended", reason);
     } catch (error) {
       const reason: EndReason = error instanceof MeetError ? error.reason : error instanceof SsoError ? "sso_failed" : "error";
-      const message = error instanceof Error ? error.message : String(error);
+      // Redacted here too: it goes to the backend, which stores and logs it.
+      const message = redact(error instanceof Error ? error.message : String(error));
       // Cancelling is a normal end, not a failure. The full message is logged; the
       // backend gets it cut to its limit.
       if (reason !== "cancelled") {
         log.warn("session_failed", { ...fields, reason, step: this.step, elapsedMs: Date.now() - this.startedAt, message });
+        // A failed join is usually Meet's media not connecting: what Chrome says about both.
+        if (page && !page.isClosed() && (this.step === "join" || this.step === "waiting_room")) {
+          log.warn("meet_join_diagnostics", { ...fields, ...(await readScreen(page)), ...(await readPageAudio(page)) });
+        }
       }
       await this.finish(page, reason === "cancelled" ? "ended" : "failed", reason, reason === "cancelled" ? undefined : message);
     } finally {
@@ -232,21 +241,23 @@ export class MeetSession {
 
   private async startStreaming(page: Page): Promise<void> {
     const { sessionId } = this.request;
-    const publisher = new LivekitPublisher(sessionId, DEFAULT_PARTICIPANT);
+    const publisher = new LivekitPublisher(sessionId, "default");
     this.publisher = publisher;
     await publisher.connect(() => this.credentials());
     this.router = new SpeakerRouter(sessionId, publisher, (speaker) => {
-      const sink = new LivekitPublisher(sessionId, speaker.name);
+      const sink = new LivekitPublisher(sessionId, "speaker");
       // A speaker whose connection fails falls back to the default participant.
       void sink.connect(() => this.credentials(speaker)).catch(() => undefined);
       return sink;
     });
     const router = this.router;
     this.audioStatsAt = Date.now();
+    this.nextAudioStatsAt = this.audioStatsAt + FIRST_AUDIO_STATS_MS;
     await startCapture(page, (base64Pcm, speaker) => {
       const samples = decodePcm(base64Pcm);
       this.audio.chunks += 1;
       this.audio.samples += samples.length;
+      this.audio.level.add(samples);
       if (speaker) this.audio.withSpeaker += 1;
       router.push(samples, speaker);
     });
@@ -264,7 +275,7 @@ export class MeetSession {
     for (;;) {
       if (this.cancelled) return "cancelled";
       if (page.isClosed()) return "left_call";
-      if (Date.now() - this.audioStatsAt >= AUDIO_STATS_MS) this.logAudioStats();
+      if (Date.now() >= this.nextAudioStatsAt) await this.logAudioStats(page);
       const pageState = await readState(page).catch(() => null);
       if (pageState) {
         const state = { ...pageState, livekitDisconnected: this.publisher?.disconnected ?? false };
@@ -290,11 +301,12 @@ export class MeetSession {
   }
 
   /**
-   * How much meeting audio the page handed over in the last `periodMs`: no chunks while
-   * in a call with others means nothing reaches the transcript. Counts only, never audio.
+   * How much meeting audio the page handed over in the last `periodMs` and how loud it was:
+   * no chunks, or null levels, while people talk means nothing reaches the transcript.
+   * `audio_path` then says where it stopped (README.md). Numbers only, never audio.
    */
-  private logAudioStats(): void {
-    const { chunks, samples, withSpeaker } = this.audio;
+  private async logAudioStats(page: Page | null): Promise<void> {
+    const { chunks, samples, withSpeaker, level } = this.audio;
     const periodMs = Date.now() - this.audioStatsAt;
     log.info("audio_stats", {
       ...this.fields,
@@ -302,15 +314,20 @@ export class MeetSession {
       chunks,
       audioSeconds: Math.round(samples / 48_000),
       chunksWithSpeaker: withSpeaker,
+      ...level.read(),
       livekitDisconnected: this.publisher?.disconnected ?? false,
     });
-    this.audio = { chunks: 0, samples: 0, withSpeaker: 0 };
+    this.audio = { chunks: 0, samples: 0, withSpeaker: 0, level: new LevelMeter() };
     this.audioStatsAt = Date.now();
+    this.nextAudioStatsAt = this.audioStatsAt + AUDIO_STATS_MS;
+    if (!page || page.isClosed()) return;
+    const [chrome, device] = await Promise.all([readPageAudio(page), readAudioDevice()]);
+    log.info("audio_path", { ...this.fields, ...chrome, ...device });
   }
 
   /** Leaves the meeting, flushes the audio and reports the final status. */
   private async finish(page: Page | null, status: "ended" | "failed", reason: EndReason, message?: string): Promise<void> {
-    if (this.step === "in_call") this.logAudioStats();
+    if (this.step === "in_call") await this.logAudioStats(page);
     this.enter("leaving");
     if (page && !page.isClosed()) await leaveMeeting(page).catch(() => undefined);
     await this.router?.close().catch(() => undefined);

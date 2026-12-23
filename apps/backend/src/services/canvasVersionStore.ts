@@ -13,20 +13,17 @@ import { prepareYSweetDocKey } from '@/services/ysweetDocKeys';
 export const versionObjectKey = (canvasId: string, versionId: string): string => `${canvasId}/${versionId}.json`;
 
 /**
- * Version objects only while Enc encrypts and decrypts and canvases have store keys: with ENABLE_DB_ENCRYPTION off its
+ * Version objects only while Enc encrypts and canvases have store keys: with ENABLE_DB_ENCRYPTION off its
  * encrypt passes the value through, and a write-once object would never get the store key. A reader opens one only
- * through the answer step, which needs client encryption. Off: versions stay in the row, M2 writes the objects later.
+ * through the answer step. Off: versions stay in the row, M2 writes the objects later.
  */
 export const versionObjectsOn = (): boolean =>
   !!config.gcs.canvasVersionsBucketName &&
-  config.enc.enableDbEncryption &&
-  config.enc.enableDbDecryption &&
-  config.enc.enableStorageEncryption &&
-  config.enc.apiClientEncryptionEnabled;
+  config.enc.enableDbEncryption;
 
 function store() {
   if (!config.gcs.canvasVersionsBucketName) throw new Error('GCS_CANVAS_VERSIONS_BUCKET_NAME is not set');
-  if (!versionObjectsOn()) throw new Error('Canvas version objects need ENABLE_DB_ENCRYPTION, ENABLE_DB_DECRYPTION and ENABLE_STORAGE_ENCRYPTION');
+  if (!versionObjectsOn()) throw new Error('Canvas version objects need ENABLE_DB_ENCRYPTION');
   return getStorageService(config.gcs.canvasVersionsBucketName);
 }
 

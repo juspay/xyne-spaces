@@ -16,12 +16,12 @@ import { runJudgeSite, type JudgeSiteDeps } from "./judge-site.js";
 import { createLogger } from "./logger.js";
 import { optEnabled } from "./optimizations.js";
 import { clawAuthHeaders } from "./run-credentials.js";
+import { internalFetch } from "./safe-fetch.js";
 
 const log = createLogger("memory");
 
 const MAX_PICKED_FILES = 3;
 const ALWAYS = "soul.md";
-const PREVIEW_CHARS = 500;
 
 export interface PromptMemoryFile {
   name: string;
@@ -47,7 +47,7 @@ export async function fetchAgentPromptFiles(
   try {
     const qs = new URLSearchParams({ agentSlug, userId, ...(opts.candidates ? { candidates: "1" } : {}) });
     const url = `${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/memory/agent-prompt-files?${qs.toString()}`;
-    const res = await fetch(
+    const res = await internalFetch(
       url,
       {
         headers: clawAuthHeaders("GET", url),
@@ -85,7 +85,8 @@ function pickQuestions(files: readonly PromptMemoryFile[]): Record<string, XorQu
   const q: Record<string, XorQuestion> = {};
   files.forEach((f, i) => {
     if (f.name === ALWAYS) return;
-    const about = f.description ?? f.content.replace(/\s+/g, " ").slice(0, PREVIEW_CHARS);
+    // The content is a stored text's marker: never previewed.
+    const about = f.description ?? f.name;
     q[`f${i}`] = {
       type: "noul",
       instructions: `To reply to this message as the user, the twin needs the memory file "${f.name}" (${about}).`,

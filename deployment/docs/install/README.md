@@ -296,7 +296,7 @@ and running `setup.sh` again.
 
 | Feature | What it adds | Guide |
 |---|---|---|
-| Agents and sandboxes | claw, claw-auth, Kata microVM sandboxes with a live browser preview | [claw-and-sandbox.md](../features/claw-and-sandbox.md) |
+| Agents and sandboxes | claw, claw-auth, Kata microVM sandboxes | [claw-and-sandbox.md](../features/claw-and-sandbox.md) |
 | Search | Vespa with a GPU embedder, and the ingestion worker | [search.md](../features/search.md) |
 | Calls | LiveKit media servers on VMs, call webhooks, the transcription agent | [calls.md](../features/calls.md) |
 | Document OCR | the OCR service and a GPU model server | [ocr.md](../features/ocr.md) |

@@ -47,7 +47,7 @@ other page is linked below.
 | Argo CD, namespaces, Kubernetes Secrets | always | `02-platform` |
 | Istio, cert-manager, the gateway and its routes | always | Argo CD |
 | Xyne apps: backend, dashboard, zero, zero-replication, ysweet, workers | on | Argo CD |
-| Optional apps: claw, claw-auth, claw-auth-frontend, transcription-agent, lighton-ocr, lighton-model, dashboard-edge, dashboard-external | off | Argo CD |
+| Optional apps: claw, claw-auth, claw-auth-frontend, lighton-ocr, lighton-model, dashboard-edge, dashboard-external | off | Argo CD |
 | Optional stacks: Vespa search, Kata sandboxes, Hindsight, monitoring | off | Argo CD |
 
 ## How an install is built
@@ -88,7 +88,7 @@ exact roles per cloud are on each cloud page.
 | [install/README.md](docs/install/README.md) | you install; the shared steps for every cloud |
 | [install/gcp.md](docs/install/gcp.md), [install/aws.md](docs/install/aws.md), [install/azure.md](docs/install/azure.md) | the parts of the install specific to one cloud |
 | [install/dns.md](docs/install/dns.md) | registering the domain, creating its zone, installs on subdomains |
-| [features/claw-and-sandbox.md](docs/features/claw-and-sandbox.md) | agents, Kata sandboxes, the live preview |
+| [features/claw-and-sandbox.md](docs/features/claw-and-sandbox.md) | agents, Kata sandboxes |
 | [features/search.md](docs/features/search.md) | Vespa search, the embedder, the ingestion worker |
 | [features/calls.md](docs/features/calls.md) | LiveKit calls and transcription |
 | [features/ocr.md](docs/features/ocr.md) | document OCR and the GPU pool |

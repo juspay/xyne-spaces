@@ -1,4 +1,5 @@
 import type { ToolDefinition, ToolExecutionContext } from "../types.js";
+import { serviceFetch } from "../../mcp/outbound.js";
 
 export const SCHEDULE_CONFIG_SCHEMA = {
   XYNE_CLAW_AUTH_URL: {
@@ -102,10 +103,10 @@ export const scheduleTask: ToolDefinition = {
     }
 
     try {
-      // claw-auth's /scheduled-jobs is gated by requireAuth: the runtime's
-      // service assertion plus this run's session token (which names the user).
+      // claw-auth's /scheduled-jobs takes the runtime's service assertion plus
+      // this run's session token, which names the user and agent (requireAgentRun).
       const url = `${authUrl}/claw/api/v1/scheduled-jobs`;
-      const res = await fetch(url, {
+      const res = await serviceFetch(authUrl, url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -127,11 +128,10 @@ export const scheduleTask: ToolDefinition = {
       const job = data.data!;
       const label = (params["label"] as string) ?? (params["task"] as string);
 
-      // A channel-broadcast job is NOT armed on creation. claw-auth persists it
-      // as pending_approval and posts an approval card to this thread; the job
-      // only starts running once the user taps Approve on that card.
+      // Not armed on creation: claw-auth posts a card, and the job starts only
+      // once a person approves it there.
       if (job.requiresApproval || job.status === "pending_approval") {
-        return `"${label}" is set to post its result to a CHANNEL, so it needs approval before it will run. An approval card has been posted in this thread — the schedule activates only after you tap Approve (job ID: ${job.id}).`;
+        return `"${label}" is NOT scheduled yet: it needs a person's approval. An approval card was posted in this Spaces thread, or as a direct message when there is no thread. The schedule starts only after they tap Approve (job ID: ${job.id}).`;
       }
 
       if (type === "once" && job.nextRunAt) {
@@ -160,10 +160,9 @@ type ListedScheduledJob = {
 
 /**
  * Backs scheduled-job-control action='list'. Reuses claw-auth's GET
- * /scheduled-jobs: on the S2S path it scopes to every id alias of the
- * `userId` query param, the same identity the control actions already send
- * in the body (scheduled-jobs.ts resolveScopedUserIdFilter). Filtered to the
- * calling agent so one agent never surfaces another agent's schedules.
+ * /scheduled-jobs, which scopes to the user this run's token names
+ * (scheduled-jobs.ts resolveScopedUserIdFilter). Filtered to the calling
+ * agent so one agent never surfaces another agent's schedules.
  */
 export async function listScheduledJobs(opts: {
   authUrl: string;
@@ -171,9 +170,9 @@ export async function listScheduledJobs(opts: {
   userId: string;
   agentSlug: string;
   includeInactive: boolean;
-  fetchImpl?: typeof fetch;
+  fetchImpl?: (url: string, init: RequestInit) => Promise<Response>;
 }): Promise<string> {
-  const doFetch = opts.fetchImpl ?? fetch;
+  const doFetch = opts.fetchImpl ?? ((url, init) => serviceFetch(opts.authUrl, url, init));
   const qs = new URLSearchParams({ userId: opts.userId, agentSlug: opts.agentSlug });
   try {
     const url = `${opts.authUrl}/claw/api/v1/scheduled-jobs?${qs.toString()}`;
@@ -217,7 +216,7 @@ export const scheduledJobControl: ToolDefinition = {
     "List, pause, resume, cancel, or update the current user's scheduled agent jobs. " +
     "Use action='list' (no jobId needed) to see the user's schedules on this agent with their job IDs — call it first whenever you do not already have the exact jobId (e.g. the user says 'stop my sneakers alert' or the chat was reset with /new). " +
     "When this tool is called from a scheduled-job run, use jobId='current' to control the schedule that triggered this turn. " +
-    "Use action='pause' to temporarily stop future runs, action='resume' to restart a paused job, action='cancel' to permanently stop future runs, and action='update' to rewrite the task/prompt (pass 'task') and/or the label (pass 'label') the job runs on each fire. " +
+    "Use action='pause' to temporarily stop future runs, action='resume' to restart a paused job, action='cancel' to permanently stop future runs, and action='update' to rename it (pass 'label'). The task can't be changed, as a person approved that exact text: cancel the job and schedule a new one. " +
     "Only control jobs owned by the current user/agent; never guess job IDs — list first.",
   source: "custom:schedule",
   configSchema: SCHEDULE_CONFIG_SCHEMA,
@@ -228,7 +227,7 @@ export const scheduledJobControl: ToolDefinition = {
         type: "string",
         enum: ["list", "pause", "resume", "cancel", "update"],
         description:
-          "The action to apply. Use 'list' to find the user's jobs and their IDs. Use 'update' to rewrite the task/prompt (and optionally the label) the job runs on each fire.",
+          "The action to apply. Use 'list' to find the user's jobs and their IDs. Use 'update' to change the job's label.",
       },
       jobId: {
         type: "string",
@@ -239,15 +238,10 @@ export const scheduledJobControl: ToolDefinition = {
         type: "string",
         description: "Optional human-readable reason for audit/logging",
       },
-      task: {
-        type: "string",
-        description:
-          "For action='update': the new task/prompt the agent should run on each fire. Takes effect on the next run.",
-      },
       label: {
         type: "string",
         description:
-          "For action='update': optional new human-friendly label for the job.",
+          "For action='update': the job's new human-friendly label.",
       },
       includeInactive: {
         type: "boolean",
@@ -282,8 +276,8 @@ export const scheduledJobControl: ToolDefinition = {
         includeInactive: params["includeInactive"] === true,
       });
     }
-    if (action === "update" && params["task"] == null && params["label"] == null) {
-      return "Error: action='update' requires 'task' and/or 'label'.";
+    if (action === "update" && params["label"] == null) {
+      return "Error: action='update' requires 'label'. A job's task can't be changed: cancel it and schedule a new one.";
     }
 
     const requestedJobId = String(params["jobId"] ?? "").trim();
@@ -310,7 +304,8 @@ export const scheduledJobControl: ToolDefinition = {
 
     try {
       const controlUrl = `${authUrl}/claw/api/v1/scheduled-jobs/${encodeURIComponent(jobId)}/${action}`;
-      const res = await fetch(
+      const res = await serviceFetch(
+        authUrl,
         controlUrl,
         {
           method: "POST",
@@ -324,10 +319,7 @@ export const scheduledJobControl: ToolDefinition = {
             reason: params["reason"],
             currentScheduledJobId,
             ...(action === "update"
-              ? {
-                  ...(params["task"] != null ? { task: params["task"] } : {}),
-                  ...(params["label"] != null ? { label: params["label"] } : {}),
-                }
+              ? { label: params["label"] }
               : {}),
           }),
           signal: AbortSignal.timeout(10_000),
@@ -345,7 +337,7 @@ export const scheduledJobControl: ToolDefinition = {
       }
 
       if (action === "update") {
-        return `Updated scheduled job ${jobId}${params["task"] != null ? " (new task/prompt)" : ""}${params["label"] != null ? " (new label)" : ""}.`;
+        return `Updated scheduled job ${jobId} (new label).`;
       }
       const status =
         data.data?.status ??

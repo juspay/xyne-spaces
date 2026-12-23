@@ -1,4 +1,3 @@
-import { EgressClient, EgressStatus, SegmentedFileOutput, SegmentedFileProtocol, GCPUpload, S3Upload, EgressInfo } from 'livekit-server-sdk';
 import { type CallRecording } from '@prisma/client';
 import { promises as fs } from 'fs';
 import os from 'os';
@@ -14,13 +13,6 @@ import { getStorageService } from '@/services/storage';
 import { uploadStitchedRecording } from '@/bypassAcl/callServices';
 import { livekitService } from '@/services/liveKitService';
 import { closeHlsPlaylist, stitchHlsToMp4 } from '@/utils/ffmpeg';
-import {
-  callRecorderJobs,
-  isRecorderId,
-  newRecorderId,
-  RECORDER_JOB_TOKEN_TTL_SECONDS,
-  type RecorderJob,
-} from '@/services/callRecorderJobs';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
 import { MessageType, AttachmentEntityType, RecordingType } from '@xyne/shared';
 import { joinTextTemplate } from '@xyne/spec';
@@ -48,74 +40,25 @@ async function recordingFilename(
   return composed.unchanged ? `${recordingName}.mp4` : composed.value;
 }
 
-/** HLS segment length. Smaller = more frequent uploads (less data lost on crash). */
-const SEGMENT_DURATION_SECONDS = 6;
-
 const recordingMimetype = (recordingType: string): string =>
   recordingType === RecordingType.AUDIO_ONLY ? 'audio/mp4' : 'video/mp4';
-
-const RECORDER_SWEEP_AFTER_MS = 2 * 60 * 1000;
-const RECORDER_UNSTARTED_LIMIT_MS = (RECORDER_JOB_TOKEN_TTL_SECONDS + 5 * 60) * 1000;
-
-function recorderJob(
-  room: string,
-  recorderId: string,
-  recordingType: RecordingType,
-  paths: { filenamePrefix: string; playlistPath: string },
-): RecorderJob {
-  const layout =
-    recordingType === RecordingType.AUDIO_ONLY ? undefined
-      : recordingType === RecordingType.AUDIO_SCREEN ? 'speaker-dark' : 'grid-dark';
-  return {
-    room,
-    recorderId,
-    filenamePrefix: paths.filenamePrefix,
-    playlistPath: paths.playlistPath,
-    ...(layout && { layout }),
-    trackFiles: 'none',
-  };
-}
 
 type RecordingAttachmentTarget = Pick<
   CreateMessageAttachmentInput,
   'entityType' | 'entityId' | 'conversationId' | 'channelId' | 'workspaceId' | 'url' | 'size'
 >;
 
-export interface StartRecordingResult {
-  recording: CallRecording;
-  /** true when an ACTIVE recording already existed — no new egress was started (C3). */
-  alreadyActive: boolean;
-}
-
 /**
- * In-call recording, backed by the `call_recordings` table (1 row per session).
- * The table is the single source of truth — the in-memory map below is only a
- * fast-path cache; egressId is always read back from the row. See
- * docs/call_recording_tech_review.md.
+ * Recordings of calls, in the `call_recordings` table (1 row per session). Nothing records calls
+ * now; this stitches, plays, renames and deletes the recordings already made.
  */
 class CallRecordingService {
-  private egressClient: EgressClient;
-  /** Optional fast-path cache of recordingId → egressId. The row is authoritative. */
-  private activeEgress = new Map<string, string>();
-
   private get storageService() {
     return getStorageService(config.gcs.transcriptionBucketName);
   }
 
-  constructor() {
-    this.egressClient = new EgressClient(
-      config.livekit.url,
-      config.livekit.apiKey,
-      config.livekit.apiSecret,
-    );
-  }
-
   getRetentionDays(): number {
     return config.callRecording.retentionDays;
-  }
-
-  isRecordingEnabled(): boolean {
-    return config.callRecording.enabled;
   }
 
   /**
@@ -129,203 +72,34 @@ class CallRecordingService {
     const dir = `recordings/${callExternalId}/${recordingId}`;
     return {
       mp4Path: `${dir}.mp4`,
-      segmentPrefix: `${dir}/`,
-      filenamePrefix: `${dir}/segment`,
       playlistPath: `${dir}/index.m3u8`,
     };
   }
 
-  private buildUploadOutput() {
-    return config.fileStorage.provider === 's3'
-      ? {
-          case: 's3' as const,
-          value: new S3Upload({
-            bucket: config.gcs.transcriptionBucketName,
-            region: config.s3.region,
-            accessKey: config.s3.accessKeyId,
-            secret: config.s3.secretAccessKey,
-            ...((config.s3.endpoint) ? { endpoint: config.s3.endpoint, forcePathStyle: true } : {}),
-          }),
-        }
-      : {
-          case: 'gcp' as const,
-          value: new GCPUpload({
-            bucket: config.gcs.transcriptionBucketName,
-          }),
-        };
-  }
-
   /**
-   * Start a recording for a call. Any participant may call this. The DB partial
-   * unique index enforces a single ACTIVE recording per call: the insert IS the
-   * lock. Concurrent starts return the existing recording (alreadyActive=true)
-   * instead of starting a second egress.
-   *
-   * Sequence: insert ACTIVE row → set per-recording storagePath → startEgress →
-   * patch egressId. If egress fails to start the row is moved to RECORDING_FAILED
-   * so the lock is freed immediately.
-   */
-  async startRecording(params: {
-    call: DbCall;
-    recordingType: RecordingType;
-    startedBy: string;
-    name?: string | null;
-  }): Promise<StartRecordingResult | null> {
-    const { call, recordingType, startedBy, name } = params;
-
-    const { recording, created } = await repositories.callRecordings.startActive({
-      callId: call.id,
-      recordingType,
-      startedBy,
-      name: name ?? null,
-    });
-
-    // Single-active lock already held by another recording — idempotent no-op.
-    if (!created) {
-      logger.info(`[CallRecording] start ignored — recording ${recording.id} already ACTIVE for call ${call.externalId}`);
-      return { recording, alreadyActive: true };
-    }
-
-    const paths = this.buildPaths(call.externalId, recording.id);
-    await repositories.callRecordings.setSegmentPrefix(recording.id, paths.segmentPrefix);
-
-    try {
-      let egressId: string;
-      if (config.callRecording.engine === 'recorder') {
-        egressId = newRecorderId();
-        await repositories.callRecordings.setEgressId(recording.id, egressId);
-        await callRecorderJobs.start(recorderJob(call.externalId, egressId, recordingType, paths));
-      } else {
-        egressId = await this.startEgress(call, recordingType, paths);
-        await repositories.callRecordings.setEgressId(recording.id, egressId);
-      }
-      this.activeEgress.set(recording.id, egressId);
-
-      logger.info(`[CallRecording] Started ${recordingType} HLS recording for call ${call.externalId}, recordingId=${recording.id}, egressId=${egressId}, segments=${paths.segmentPrefix}`);
-      const withEgress = { ...recording, egressId, segmentPrefix: paths.segmentPrefix };
-
-      // Publish active-recording state to room metadata so all clients (incl. late
-      // joiners) show the indicator (H4). Non-blocking; the DB row is authoritative.
-      const starter = await repositories.users.findById(startedBy).catch(() => null);
-      void livekitService.setRecordingState(call.externalId, {
-        recordingId: recording.id,
-        startedBy,
-        startedByName: starter?.name ?? null,
-        startedAt: new Date(recording.startedAt).getTime(),
-        recordingType: recording.recordingType,
-      });
-
-      return { recording: withEgress, alreadyActive: false };
-    } catch (error) {
-      // Free the single-active lock so the call is immediately recordable again (H1).
-      logger.error(`[CallRecording] startEgress failed for call ${call.externalId}, recordingId=${recording.id}:`, error);
-      await repositories.callRecordings.markRecordingFailed(recording.id).catch((e) =>
-        logger.error(`[CallRecording] failed to mark recording ${recording.id} RECORDING_FAILED:`, e));
-      return null;
-    }
-  }
-
-  private async startEgress(
-    call: DbCall,
-    recordingType: RecordingType,
-    paths: { filenamePrefix: string; playlistPath: string },
-  ): Promise<string> {
-    const output = new SegmentedFileOutput({
-      protocol: SegmentedFileProtocol.HLS_PROTOCOL,
-      filenamePrefix: paths.filenamePrefix,
-      playlistName: paths.playlistPath,
-      segmentDuration: SEGMENT_DURATION_SECONDS,
-      output: this.buildUploadOutput(),
-    });
-
-    // An end-to-end encrypted call is recorded through our template page, which joins with
-    // the call key (it fetches it with egress's recorder token), so egress records decrypted
-    // media. The controller refuses encrypted calls when no template is configured.
-    const customBaseUrl = callEncryptionService.isCallEncrypted(call) ? config.callRecording.templateUrl : undefined;
-    let info: EgressInfo;
-    if (recordingType === RecordingType.AUDIO_ONLY) {
-      info = await this.egressClient.startRoomCompositeEgress(call.externalId, output, {
-        audioOnly: true,
-        ...(customBaseUrl ? { customBaseUrl } : {}),
-      });
-    } else {
-      // AUDIO_SCREEN: speaker-dark keeps the active screen-share large.
-      // AUDIO_VIDEO: grid-dark shows all camera tiles equally.
-      const layout = recordingType === RecordingType.AUDIO_SCREEN ? 'speaker-dark' : 'grid-dark';
-      info = await this.egressClient.startRoomCompositeEgress(call.externalId, output, {
-        layout,
-        audioOnly: false,
-        ...(customBaseUrl ? { customBaseUrl } : {}),
-      });
-    }
-    return info.egressId;
-  }
-
-  /**
-   * Stop a specific recording. Moves ACTIVE → STOPPED (freeing the lock) and asks
-   * the egress worker to flush + upload; the egress_ended webhook finalises it.
+   * Stop a recording: ACTIVE → STOPPED, which frees the call's single-active lock.
    * Authorization (starter-only) is enforced in the controller.
    */
-  async stopRecording(recording: CallRecording, callExternalId: string): Promise<void> {
+  async stopRecording(recording: CallRecording): Promise<void> {
     await repositories.callRecordings.markStopped(recording.id);
-    await this.stopEgress(recording, callExternalId);
 
-    // Clear the active-recording indicator on every stop path (HTTP stop, call-end).
-    // The egress_ended webhook still finalizes the file. Non-blocking; row is authoritative.
+    // Clear the active-recording indicator. Non-blocking; row is authoritative.
     const call = await repositories.calls.findById(recording.callId);
     if (call) void livekitService.setRecordingState(call.externalId, null);
   }
 
-  /**
-   * Stop the ACTIVE recording for a call (looked up by externalId / room name).
-   * Used when the call ends so egress can flush to storage before the room tears
-   * down (LiveKit also auto-ends egress, but this triggers a graceful stop).
-   */
+  /** Stop the ACTIVE recording for a call (looked up by externalId / room name), when the call ends. */
   async stopActiveRecordingsForCall(callExternalId: string): Promise<void> {
     const call = await repositories.calls.findByExternalId(callExternalId);
     if (!call) return;
     const active = await repositories.callRecordings.findActiveByCallId(call.id);
     if (!active) return;
-    await this.stopRecording(active, call.externalId);
-  }
-
-  /** Tell the egress worker to stop, if it is still running. */
-  private async stopEgress(recording: CallRecording, callExternalId: string): Promise<void> {
-    let egressId = this.activeEgress.get(recording.id) ?? recording.egressId ?? undefined;
-    if (!egressId) {
-      logger.warn('[CallRecording] egress_tracking_lost', { recording: recording.id, call: callExternalId, reason: 'no_egressId_on_row' });
-      return;
-    }
-    this.activeEgress.delete(recording.id);
-    if (isRecorderId(egressId)) {
-      try {
-        await callRecorderJobs.stop(egressId);
-        logger.info(`[CallRecording] Asked the recorder to stop ${egressId} for recording ${recording.id}`);
-      } catch (err) {
-        logger.error(`[CallRecording] Failed to stop recorder ${egressId} for recording ${recording.id}:`, err);
-      }
-      return;
-    }
-    try {
-      const [egressInfo] = await this.egressClient.listEgress({ egressId });
-      const stoppable =
-        egressInfo?.status === EgressStatus.EGRESS_STARTING ||
-        egressInfo?.status === EgressStatus.EGRESS_ACTIVE;
-      if (!stoppable) {
-        const statusName = egressInfo ? (EgressStatus[egressInfo.status] ?? egressInfo.status) : 'unknown';
-        logger.info(`[CallRecording] Egress ${egressId} already in terminal state ${statusName}, skipping stop`);
-        return;
-      }
-      await this.egressClient.stopEgress(egressId);
-      logger.info(`[CallRecording] Gracefully stopped egress ${egressId} for recording ${recording.id}`);
-    } catch (err) {
-      logger.error(`[CallRecording] Failed to stop egress ${egressId} for recording ${recording.id}:`, err);
-    }
+    await this.stopRecording(active);
   }
 
   /**
-   * Retry fileExists with exponential backoff to handle the race between the
-   * egress_ended webhook arriving and GCS propagation completing.
+   * Retry fileExists with exponential backoff to handle the race between
+   * the upload and GCS propagation completing.
    * Attempts: 1s → 4s → 16s → 64s → 256s (341s total max wait)
    */
   private async waitForFileExists(path: string, maxAttempts = 5, initialDelayMs = 1000): Promise<boolean> {
@@ -343,40 +117,6 @@ class CallRecordingService {
       }
     }
     return false;
-  }
-
-  /**
-   * Handle the egress_ended webhook, correlated by egressId (C2). Egress now
-   * produces HLS segments, so this moves the row to PROCESSING and enqueues the
-   * stitch job rather than finalising directly. Even on egress failure we salvage
-   * a partial recording if any segments landed; only a truly empty recording
-   * moves to UPLOAD_FAILED (freeing the lock).
-   */
-  async handleEgressEnded(egressId: string, completedSuccessfully: boolean): Promise<void> {
-    const recording = await repositories.callRecordings.findByEgressId(egressId);
-    if (!recording) {
-      logger.warn('[CallRecording] egress_ended_no_recording', { egressId, reason: 'no_row_for_egressId' });
-      return;
-    }
-    // activeEgress is keyed by recording.id — delete by that, not egressId, or the entry leaks.
-    this.activeEgress.delete(recording.id);
-
-    // Only rows still awaiting egress act on this; anything else is a redelivery.
-    if (recording.status !== 'RECORDING_ACTIVE' && recording.status !== 'RECORDING_STOPPED') {
-      logger.info(`[CallRecording] egress_ended ignored — recording ${recording.id} already in state ${recording.status}`);
-      return;
-    }
-
-    if (!(await this.hasSegments(recording.segmentPrefix))) {
-      await repositories.callRecordings.markUploadFailed(recording.id);
-      logger.warn('[CallRecording] recording_upload_failed', { recording: recording.id, egressId, completedSuccessfully, reason: 'no_segments' });
-      return;
-    }
-
-    await repositories.callRecordings.markProcessing(recording.id);
-    const { recordingStitchQueue } = await import('@/queues/recordingStitchQueue');
-    await recordingStitchQueue.enqueue(recording.id);
-    logger.info(`[CallRecording] recording ${recording.id} PROCESSING — stitch enqueued (completedSuccessfully=${completedSuccessfully})`);
   }
 
   /**
@@ -452,42 +192,6 @@ class CallRecordingService {
       throw err;
     } finally {
       await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
-    }
-  }
-
-  async sweepRecorderJobs(): Promise<void> {
-    const recordings = await repositories.callRecordings.findAwaitingRecorder(new Date(Date.now() - RECORDER_SWEEP_AFTER_MS));
-    for (const recording of recordings) {
-      const recorderId = recording.egressId;
-      if (!isRecorderId(recorderId)) continue;
-      try {
-        const state = await callRecorderJobs.state(recorderId);
-        if (state === 'failed' || state === 'completed' || state === 'unknown') {
-          logger.warn('[CallRecording] recorder_job_ended_unreported', { recording: recording.id, recorderId, state });
-          await this.handleEgressEnded(recorderId, false);
-          continue;
-        }
-        const waitedMs = Date.now() - new Date(recording.startedAt).getTime();
-        const unstarted = state === 'waiting' || state === 'prioritized' || state === 'delayed';
-        if (unstarted && waitedMs > RECORDER_UNSTARTED_LIMIT_MS && (await callRecorderJobs.removeUnstarted(recorderId))) {
-          logger.warn('[CallRecording] recorder_job_never_started', { recording: recording.id, recorderId, waitedMs });
-          await this.handleEgressEnded(recorderId, false);
-        }
-      } catch (err) {
-        logger.error(`[CallRecording] recorder sweep failed for recording ${recording.id}:`, err);
-      }
-    }
-  }
-
-  /** True if any HLS object landed under the prefix (segments or playlist). */
-  private async hasSegments(segmentPrefix: string | null): Promise<boolean> {
-    if (!segmentPrefix) return false;
-    try {
-      const files = await this.storageService.listFiles(segmentPrefix);
-      return files.length > 0;
-    } catch (err) {
-      logger.warn(`[CallRecording] listFiles failed for ${segmentPrefix}: ${err}`);
-      return false;
     }
   }
 

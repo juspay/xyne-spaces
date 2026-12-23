@@ -32,6 +32,7 @@ import { openForSocket, websocketService } from './websocketService';
 import { readRowFacts } from '@/database/readFacts';
 import { createHash, randomUUID } from 'node:crypto';
 import { redisService } from './redisService';
+import { registerAutoDraftRun } from './autoDraftRunStore';
 import {
   clearConversationAgentProgress,
   listConversationAgentProgress,
@@ -54,13 +55,12 @@ import {
   ExternalEntityType,
   TicketPriority,
   ActivityType,
-  EmailMergeMode,
   NotificationType,
   AutoDraftStatus,
   AutoDraftMode,
 } from '@xyne/shared';
-import { derive, joinTextTemplate, UnreadableString } from '@xyne/spec';
-import { composeSafe } from '@/services/encryption/unreadableBuilder';
+import { derive, joinTextTemplate, UnreadableString, type SubjectPriority } from '@xyne/spec';
+import { composeSafe, matchKeywordsSafe } from '@/services/encryption/unreadableBuilder';
 import { unreadableTextValue, shapedText } from '@/services/llm/unreadablePrompt';
 import { UploadedFileResult } from './fileUploadService';
 import { config } from '@/config/env';
@@ -89,7 +89,6 @@ import { TICKET_CREATED_EVENT } from '@/automations/triggers/ticket-created.trig
 import { emitTicketUpdated } from '@/automations/triggers/ticket-updated.trigger';
 import { v4 as uuidv4 } from 'uuid';
 import { marked } from 'marked';
-import { findDuplicateEmailConversation } from '@/utils/vespaDuplicateDetector';
 import { emailClassificationQueue } from '@/queues/emailClassificationQueue';
 import { ticketDuplicateService, type DuplicateScopeFieldValue } from '@/services/ticketDuplicateService';
 import { tagGenerationPipeline } from '@/tags/pipeline';
@@ -141,8 +140,17 @@ export interface CreateConversationWithEmailParams {
   channelId: string;
   boardId?: string; // @deprecated - Target board for ticket creation. Now fetched from EmailChannelPreference table. Kept for backward compatibility.
   userId: string;
-  emailSubject: string;
-  emailBody: string;
+  /** Sealed for desk Gmail (the provider's subject and body are never text here). */
+  emailSubject: string | UnreadableString;
+  emailBody: string | UnreadableString;
+  /**
+   * Desk Gmail: the new ticket's title (the subject without reply / forward prefixes, sealed) and the
+   * subject's priority keywords, from compose and facts of the sealed message.
+   */
+  ticketTitle?: UnreadableString;
+  subjectPriority?: SubjectPriority;
+  /** Desk Gmail: Google Meet links of the (sealed) body, as a fact. */
+  meetLinks?: string[];
   emailTo: string[];
   emailFrom: string;
   emailCc?: string[];
@@ -179,8 +187,11 @@ export interface CreateConversationWithEmailParams {
 
 export interface AddEmailToConversationParams {
   conversationId: string;
-  emailSubject: string;
-  emailBody: string;
+  /** Sealed for desk Gmail. */
+  emailSubject: string | UnreadableString;
+  emailBody: string | UnreadableString;
+  /** Desk Gmail: Google Meet links of the (sealed) body, as a fact. */
+  meetLinks?: string[];
   emailTo: string[];
   emailFrom: string;
   emailCc?: string[];
@@ -221,11 +232,8 @@ export interface UpdateExternalInteractionParams {
 export interface CreateConversationFromEmailParams {
   channelId: string;
   userId: string;
-  /**
-   * The new ticket's title. The email's subject is sealed (read from the database), and
-   * tickets.title is plain: the caller passes a title it holds as text (demerge: the source ticket's).
-   */
-  ticketTitle: string;
+  /** The new ticket's title (demerge: the source ticket's stored title, sealed). */
+  ticketTitle: UnreadableString;
   /** The demerged email's stored subject and body (sealed). */
   emailSubject: UnreadableString;
   emailBody: UnreadableString;
@@ -251,8 +259,12 @@ export interface IngestEmailThreadParams {
   emails: Array<{
     externalMessageId: string;
     rfcMessageId?: string | null;
-    subject: string;
-    body: string;
+    /** Sealed for desk Gmail. */
+    subject: string | UnreadableString;
+    body: string | UnreadableString;
+    /** Desk Gmail: the subject's priority keywords and the body's Meet links, as facts (both are sealed). */
+    subjectPriority?: SubjectPriority;
+    meetLinks?: string[];
     from: string;
     to: string[];
     cc?: string[];
@@ -306,6 +318,40 @@ export function derivePriorityFromSubject(subject: string): TicketPriority {
   }
 
   return TicketPriority.LOW;
+}
+
+/** derivePriorityFromSubject's keywords, highest priority first. */
+const PRIORITY_KEYWORDS = new Map<string, string[]>([
+  [TicketPriority.CRITICAL, ['critical', 'sev0', 'p0']],
+  [TicketPriority.HIGH, ['urgent', 'high', 'sev1', 'p1']],
+  [TicketPriority.MEDIUM, ['medium', 'normal', 'sev2', 'p2']],
+]);
+
+/** derivePriorityFromSubject for a sealed subject: its keywords matched without reading it. */
+export async function derivePriorityFromSealedSubject(subject: UnreadableString, workspaceId: string): Promise<TicketPriority> {
+  const matches = await matchKeywordsSafe(subject, PRIORITY_KEYWORDS, { workspaceId });
+  return ([...PRIORITY_KEYWORDS.keys()].find((priority) => matches.has(priority)) as TicketPriority | undefined) ?? TicketPriority.LOW;
+}
+
+/**
+ * A new email ticket's title and priority. A plain subject (Outlook, Zoho, compose) is read here; a sealed
+ * one (desk Gmail) comes with them, from compose and facts of the sealed message, and is never read.
+ */
+export function newEmailTicketFields(
+  subject: string | UnreadableString,
+  sealed: { ticketTitle?: UnreadableString; subjectPriority?: SubjectPriority },
+): { title: string | UnreadableString; priority: TicketPriority } {
+  if (typeof subject === 'string') {
+    const title = (subject ?? '').replace(SUBJECT_PREFIX_REGEX, '').trim() || subject;
+    return { title, priority: derivePriorityFromSubject(subject) };
+  }
+  if (!sealed.ticketTitle) throw new Error('A sealed email subject comes with its ticket title');
+  return { title: sealed.ticketTitle, priority: TicketPriority[sealed.subjectPriority ?? 'LOW'] };
+}
+
+/** The text a Meet link scan reads: a plain body, or a sealed body's Meet links (fact `meetLinks`). */
+function meetLinkText(body: string | UnreadableString, meetLinks: string[] | undefined): string {
+  return typeof body === 'string' ? body : (meetLinks ?? []).join(' ');
 }
 
 export class EmailService {
@@ -517,15 +563,15 @@ export class EmailService {
       clientVersionName: params.clientVersionName ?? null,
       clientVersionCode: params.clientVersionCode ?? null,
     });
-    // The description is sealed: whether the new body differs is decided on digests.
-    const currentDescriptionDigest = currentTicket
-      ? (await readRowFacts('Ticket', currentTicket, { description: { textDigest: derive.textDigest } }, currentTicket.workspaceId))
-          .description?.textDigest
+    // The title and the description are sealed: whether the new subject / body differs is decided on digests.
+    const currentTicketFacts = currentTicket
+      ? await readRowFacts('Ticket', currentTicket, { title: { textDigest: derive.textDigest }, description: { textDigest: derive.textDigest } }, currentTicket.workspaceId)
       : undefined;
+    const titleChanged =
+      !!currentTicket && params.subject !== undefined && currentTicketFacts?.title?.textDigest !== plainTextDigest(params.subject);
     const descriptionChanged =
-      !!currentTicket && currentDescriptionDigest !== createHash('sha256').update(params.body, 'utf8').digest('hex');
-    const ticketChanged =
-      !!currentTicket && ((params.subject !== undefined && currentTicket.title !== params.subject) || descriptionChanged);
+      !!currentTicket && currentTicketFacts?.description?.textDigest !== createHash('sha256').update(params.body, 'utf8').digest('hex');
+    const ticketChanged = titleChanged || descriptionChanged;
 
     if (!emailChanged && !ticketChanged) return currentEmail;
 
@@ -566,13 +612,8 @@ export class EmailService {
       void emitTicketUpdated({
         ticket: result.ticket as TicketLike,
         changes: {
-          ...(currentTicket.title !== result.ticket.title && {
-            title: {
-              previousValue: currentTicket.title,
-              newValue: result.ticket.title,
-            },
-          }),
-          // Sealed: the change is reported without the text (the automation re-reads the ticket).
+          // Sealed: the changes are reported without the text (the automation re-reads the ticket).
+          ...(titleChanged && { title: {} }),
           ...(descriptionChanged && { description: {} }),
         },
         performedById: params.updatedBy ?? null,
@@ -645,7 +686,8 @@ export class EmailService {
     conversationId: string;
     channelId: string;
     workspaceId: string | undefined;
-    emailSubject: string;
+    /** Shown as the message when plain; a sealed one (desk Gmail) is not: the ticket's id is shown instead. */
+    emailSubject: string | UnreadableString;
     emailFrom: string;
     emailId: string;
   }): Promise<void> {
@@ -693,7 +735,7 @@ export class EmailService {
           notificationService.createNotification(userId, {
             type: NotificationType.EMAIL_REPLY_RECEIVED,
             title: 'New reply on your ticket',
-            message: emailSubject,
+            message: typeof emailSubject === 'string' ? emailSubject : (ticket?.xyneId ?? 'New reply'),
             relatedEntityType: 'ticket',
             relatedEntityId: ticketId,
             actionUrl,
@@ -822,7 +864,8 @@ export class EmailService {
             conversationId,
           });
       const clawTask = await unreadableTextValue(clawTaskText, { workspaceId });
-      const callbackUrl = `${config.backendUrl.replace(/\/$/, '')}/api/internal/email/autodraft-callback/${encodeURIComponent(conversationId)}/${encodeURIComponent(channelId)}`;
+      // The callback is accepted only for this run, so an unrecorded run is not dispatched.
+      const callbackUrl = `${config.backendUrl.replace(/\/$/, '')}${await registerAutoDraftRun(conversationId, channelId)}`;
       const dispatched = await clawClient.runAgentForAutomation({
         sessionId: randomUUID(),
         agentSlug: effectiveAgentSlug,
@@ -947,7 +990,8 @@ export class EmailService {
     ticketId: string;
     conversationId: string;
     channelId: string;
-    title: string;
+    /** The ticket's stored (sealed) title. */
+    title: UnreadableString;
     description: string;
   }): Promise<void> {
     // Cheapest gate first: almost every ticket in the workspace is created on
@@ -984,12 +1028,21 @@ export class EmailService {
    * inbound email on the ticket's conversation and delegates to triggerAutoDraft.
    * No-ops when ticket / email / autodraft config is missing.
    */
-  async retriggerAutoDraftForTicket(ticketId: string): Promise<boolean> {
+  async retriggerAutoDraftForTicket(ticketId: string, jobChannelId?: string): Promise<boolean> {
     const ticket = await this.prisma.ticket.findUnique({
       where: { id: ticketId },
       select: { id: true, conversationId: true, channelId: true },
     });
     if (!ticket) return false;
+    // A job names the channel it was queued for: a ticket that is not in that channel is left alone.
+    if (jobChannelId && ticket.channelId !== jobChannelId) {
+      logger.warn('[AutoDraft] ticket is not in the channel the job names, skipping', {
+        ticketId,
+        ticketChannelId: ticket.channelId,
+        jobChannelId,
+      });
+      return false;
+    }
 
     const email = await this.prisma.email.findFirst({
       where: { conversationId: ticket.conversationId },
@@ -1297,10 +1350,10 @@ export class EmailService {
     }
 
     // Derive ticket priority outside the transaction so we can look up the SLA policy.
-    const ticketPriorityForSla = derivePriorityFromSubject(emailSubject ?? '');
+    const ticketFields = newEmailTicketFields(emailSubject ?? '', params);
     const slaResolutionDue = await this.getSlaResolutionDue(
       boardId,
-      ticketPriorityForSla,
+      ticketFields.priority,
       receivedAt ?? new Date(),
     );
 
@@ -1309,7 +1362,7 @@ export class EmailService {
     // concurrently, the transaction rolls back everything (no orphaned tickets).
     let txResult: { conversation: any; ticket: any; email: any };
     try {
-      txResult = await createConversationWithEmailTx(this, channelId, userId, channel, receivedAt, emailType, emailSubject, emailBody, emailTo, emailFrom, emailCc, emailBcc, emailReplyTo, externalThreadId, externalMessageId, sentByUserId, normalizedRfcMessageId, rating, clientVersionName, clientVersionCode, externalSourceId, projectId, boardId, firstStage, slaResolutionDue, userGroup, groupId, ticketMetadata, deferChannelSideEffects);
+      txResult = await createConversationWithEmailTx(this, channelId, userId, channel, receivedAt, emailType, emailSubject, emailBody, emailTo, emailFrom, emailCc, emailBcc, emailReplyTo, externalThreadId, externalMessageId, sentByUserId, normalizedRfcMessageId, rating, clientVersionName, clientVersionCode, externalSourceId, projectId, boardId, firstStage, slaResolutionDue, userGroup, groupId, ticketMetadata, ticketFields, deferChannelSideEffects);
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
         await this.emailRepository.backfillRfcMessageIdByExternalMessageId(
@@ -1367,7 +1420,8 @@ export class EmailService {
       ticketDuplicateService.persistDuplicateReferences({
         ticketId: ticket.id,
         ticketCreatedBy: ticket.createdBy,
-        title: ticket.title,
+        // The incoming subject as text (the stored title is sealed and cannot be searched on).
+        title: emailSubject ?? ticket.title,
         description: ticket.description,
         projectId: ticket.projectId,
         userId,
@@ -1459,7 +1513,7 @@ export class EmailService {
     try {
       const zohoTicketId = ticketMetadata?.ticketId as string | undefined;
       const meetResult = await processMeetLinksFromEmail(
-        emailBody,
+        meetLinkText(emailBody, params.meetLinks),
         ticket.xyneId,
         channel.workspaceId,
         externalThreadId,
@@ -1694,7 +1748,7 @@ export class EmailService {
           const zohoTicketId = ticketMetadata?.ticketId as string | undefined;
           
           const meetResult = await processMeetLinksFromEmail(
-            emailBody,
+            meetLinkText(emailBody, params.meetLinks),
             ticket.xyneId,
             ticket.workspaceId,
             externalThreadId,
@@ -1767,10 +1821,8 @@ export class EmailService {
     const conversation = await this.conversationRepository.create(conversationData);
 
     // Step 2: Create ticket in a transaction.
-    // Derive priority + SLA deadline outside the transaction so a slow policy
-    // lookup never holds an open DB transaction.
-    // From the title, which the caller holds as text (the subject is sealed).
-    const ticketPriority = derivePriorityFromSubject(ticketTitle);
+    // Priority and SLA deadline outside the transaction so a slow lookup never holds an open DB transaction.
+    const ticketPriority = await derivePriorityFromSealedSubject(ticketTitle, channel.workspaceId);
     const slaResolutionDue = await this.getSlaResolutionDue(boardId, ticketPriority, new Date());
     const ticket = await createConversationFromEmailTx(this, projectId, ticketTitle, emailBody, userId, conversation, channelId, channel, boardId, stageName, ticketPriority, slaResolutionDue, userGroupId, ticketMetadata);
 
@@ -2155,28 +2207,13 @@ export class EmailService {
       }
     }
 
-    // Cross-thread duplicate check: same subject + sender in same channel.
-    // Gated by per-inbox setting — only runs when auto-merge is enabled for this channel.
-    let vespaMatchConversationId: string | null = null;
+    // The same-subject + same-sender merge (auto-merge) is off until it has an indexed sender-address column:
+    // a new thread always starts its own conversation here (same thread and RFC References still merge above).
     let preference: Awaited<
       ReturnType<typeof this.emailChannelPreferenceRepository.findByChannelId>
     > = null;
     if (!existingFirstEmail) {
       preference = await this.emailChannelPreferenceRepository.findByChannelId(channelId);
-      if (preference?.emailMergeMode === EmailMergeMode.ENABLED) {
-        const duplicateCheck = await findDuplicateEmailConversation(
-          channelId,
-          firstEmail.from,
-          firstEmail.subject,
-        );
-        if (duplicateCheck.isDuplicate && duplicateCheck.match) {
-          vespaMatchConversationId = duplicateCheck.match.conversationId;
-          logger.info('[EmailService] ingestEmailThread: Vespa duplicate found, merging into existing conversation', {
-            conversationId: vespaMatchConversationId,
-            from: firstEmail.from,
-          });
-        }
-      }
     }
 
     let boardId: string | undefined;
@@ -2208,7 +2245,11 @@ export class EmailService {
 
     // Pre-compute SLA due dates before the transaction using the first email's
     // priority (derived from subject) and its receivedAt timestamp.
-    const ingestTicketPriority = derivePriorityFromSubject(firstEmail.subject ?? '');
+    // A sealed subject (desk Gmail) is not read: its priority keywords come as a fact.
+    const ingestTicketPriority =
+      typeof firstEmail.subject === 'string'
+        ? derivePriorityFromSubject(firstEmail.subject ?? '')
+        : TicketPriority[firstEmail.subjectPriority ?? 'LOW'];
     const ingestSlaResolutionDue = existingFirstEmail
       ? null
       : await this.getSlaResolutionDue(
@@ -2237,7 +2278,8 @@ export class EmailService {
 
     let txResult: ThreadTxResult;
     try {
-      ({ result: txResult, vespaMatchConversationId } = await ingestEmailThreadTx(boardId, channelId, userId, channel, firstEmail, projectId, ingestSlaResolutionDue, groupId, ticketMetadata, existingFirstEmail, refsMatchEmail, externalThreadId, vespaMatchConversationId, emailRows, externalSourceId, emails, this));
+      // vespaMatchConversationId: null until same-subject auto-merge returns (see ingestEmailThreadTx).
+      ({ result: txResult } = await ingestEmailThreadTx(boardId, channelId, userId, channel, firstEmail, projectId, ingestSlaResolutionDue, groupId, ticketMetadata, existingFirstEmail, refsMatchEmail, externalThreadId, null, emailRows, externalSourceId, emails, this));
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         logger.warn('[EmailService] ingestEmailThread hit unique conflict, treating as duplicate', {
@@ -2264,6 +2306,7 @@ export class EmailService {
       .map((row, i) => ({
         id: row.id,
         body: emails[i]!.body,
+        meetLinks: emails[i]!.meetLinks,
         externalMessageId: row.externalMessageId,
         uploadedFiles: emails[i]!.uploadedFiles ?? [],
       }))
@@ -2397,7 +2440,7 @@ export class EmailService {
       for (const e of insertedEmails) {
         try {
           const meetResult = await processMeetLinksFromEmail(
-            e.body,
+            meetLinkText(e.body, e.meetLinks),
             txResult.ticketXyneId,
             channel.workspaceId,
             externalThreadId,

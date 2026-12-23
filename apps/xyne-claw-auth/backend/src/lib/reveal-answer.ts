@@ -19,61 +19,27 @@
 
 import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";
-import { citationIconKey, isSealedJson, sanitizeCitations, type Citation } from "xyne-claw-shared";
+import { citationIconKey, sanitizeCitations, type Citation } from "xyne-claw-shared";
+import { REF_MARKER_RE, REF_MARKER_START, collectRefMarkers, fillRefMarkers, fillSealedJson, isSealedJson, sealedJsonIds } from "xyne-claw-shared/text-refs";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 import { dataPlaneRunFor, isTransitRun, revealRefs } from "./data-plane.js";
+import { answerWithFiles, namesFile, noteFiles, ownFiles } from "./delivered-files.js";
 import { takeUnfinished, type ReplyDelta } from "./data-plane-reply.js";
 
 const log = createLogger("reveal-answer");
 
-const MARKER = /⟦ref:(r_[0-9a-f]{24})⟧/g;
 const MAX_REFS = 500;
-
-function markerIds(payload: unknown): string[] {
-  return [...new Set([...JSON.stringify(payload ?? null).matchAll(MARKER)].map((m) => m[1]!))];
-}
-
-function fill(v: unknown, texts: Record<string, string>): unknown {
-  if (typeof v === "string") return v.includes("⟦ref:") ? v.replace(MARKER, (m, id: string) => texts[id] ?? m) : v;
-  if (Array.isArray(v)) return v.map((x) => fill(x, texts));
-  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x, texts)]));
-  return v;
-}
+/** Sealed files opened in one call: each is up to 7 MiB in base64, a reply at most 64 MiB. */
+const MAX_FILES = 5;
 
 /** The texts of `ids` in `sessionId`'s data-plane run; null when the session has none. */
-async function revealed(sessionId: string | undefined, ids: string[]): Promise<Record<string, string> | null> {
+async function revealed(sessionId: string | undefined, ids: string[], batch = MAX_REFS): Promise<Map<string, string> | null> {
   const runId = sessionId ? await dataPlaneRunFor(sessionId) : null;
   if (!runId) return null;
-  const texts: Record<string, string> = {};
-  for (let i = 0; i < ids.length; i += MAX_REFS) Object.assign(texts, await revealRefs(runId, ids.slice(i, i + MAX_REFS)));
+  const texts = new Map<string, string>();
+  for (let i = 0; i < ids.length; i += batch) for (const [id, text] of Object.entries(await revealRefs(runId, ids.slice(i, i + batch)))) texts.set(id, text);
   return texts;
-}
-
-const ONE_MARKER = /^⟦ref:(r_[0-9a-f]{24})⟧$/;
-
-function sealedIds(v: unknown, out: Set<string>): Set<string> {
-  if (isSealedJson(v)) {
-    const id = ONE_MARKER.exec(v.sealedJson)?.[1];
-    if (id) out.add(id);
-  } else if (Array.isArray(v)) v.forEach((x) => sealedIds(x, out));
-  else if (v && typeof v === "object") Object.values(v).forEach((x) => sealedIds(x, out));
-  return out;
-}
-
-function fillSealed(v: unknown, texts: Record<string, string>): unknown {
-  if (isSealedJson(v)) {
-    const text = texts[ONE_MARKER.exec(v.sealedJson)?.[1] ?? ""];
-    if (text === undefined) return v;
-    try {
-      return JSON.parse(text) as unknown;
-    } catch {
-      return v;
-    }
-  }
-  if (Array.isArray(v)) return v.map((x) => fillSealed(x, texts));
-  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fillSealed(x, texts)]));
-  return v;
 }
 
 /** The brand-icon key on each opened citation, as the runtime stamps its own (claw citations.ts). */
@@ -99,16 +65,18 @@ function stampIconKeys(v: unknown): void {
  * is when it has none. Throws when the data plane can't answer, so a callback can be retried.
  */
 export async function openSealedJson<T>(sessionId: string | undefined, payload: T): Promise<T> {
-  const ids = [...sealedIds(payload, new Set())];
+  const ids = [...sealedJsonIds(payload)];
   if (ids.length === 0) return payload;
-  const texts = await revealed(sessionId, ids);
+  const files = sealedJsonIds((payload as { attachments?: unknown } | null)?.attachments);
+  const texts = await revealed(sessionId, ids.filter((id) => !files.has(id)));
+  for (const [id, text] of (texts && (await revealed(sessionId, [...files], MAX_FILES))) ?? []) texts!.set(id, text);
   if (!texts) {
     log.warn(`[reveal-answer] ${ids.length} sealed item(s) but no data-plane run for session=${sessionId ?? "?"}`);
     return payload;
   }
-  const missing = ids.length - Object.keys(texts).length;
+  const missing = ids.length - texts.size;
   if (missing > 0) log.warn(`[reveal-answer] ${missing} of ${ids.length} sealed item(s) not opened session=${sessionId}`);
-  const out = fillSealed(payload, texts) as T;
+  const out = fillSealedJson(payload, texts) as T;
   stampIconKeys(out);
   return out;
 }
@@ -118,16 +86,16 @@ export async function openSealedJson<T>(sessionId: string | undefined, payload: 
  * has none. Throws when the data plane can't answer, so a callback can be retried.
  */
 export async function revealAnswer<T>(sessionId: string | undefined, payload: T): Promise<T> {
-  const ids = markerIds(payload);
+  const ids = collectRefMarkers(payload);
   if (ids.length === 0) return payload;
   const texts = await revealed(sessionId, ids);
   if (!texts) {
     log.warn(`[reveal-answer] ${ids.length} marker(s) but no data-plane run for session=${sessionId ?? "?"}`);
     return payload;
   }
-  const missing = ids.length - Object.keys(texts).length;
+  const missing = ids.length - texts.size;
   if (missing > 0) log.warn(`[reveal-answer] ${missing} of ${ids.length} marker(s) not revealed session=${sessionId}`);
-  return fill(payload, texts) as T;
+  return fillRefMarkers(payload, texts);
 }
 
 const TextPart = z.looseObject({ type: z.literal("text"), text: z.string() });
@@ -165,14 +133,24 @@ const Answer = z.looseObject({ result: z.string().optional().catch(undefined), p
 function dropUnrevealed<T>(payload: T): T {
   const p = Answer.safeParse(payload);
   if (!p.success) return payload;
-  const drop = (text: string) => (text.includes("⟦ref:") ? text.replace(MARKER, "") : text);
+  const drop = (text: string) => (text.includes(REF_MARKER_START) ? text.replace(REF_MARKER_RE, "") : text);
   const texts = [p.data.result, ...(p.data.parts ?? []).map((part) => TextPart.safeParse(part).data?.text)].filter((t): t is string => t !== undefined);
-  if (!texts.some((t) => t.includes("⟦ref:")) || !texts.some((t) => drop(t).trim())) return payload;
+  if (!texts.some((t) => t.includes(REF_MARKER_START)) || !texts.some((t) => drop(t).trim())) return payload;
   return {
     ...p.data,
     ...(p.data.result !== undefined ? { result: drop(p.data.result) } : {}),
     ...(p.data.parts ? { parts: p.data.parts.map((part) => { const text = TextPart.safeParse(part); return text.success ? { ...text.data, text: drop(text.data.text) } : part; }) } : {}),
   } as T;
+}
+
+const WithFiles = z.looseObject({ attachments: z.array(z.unknown()) });
+
+/** An answer without the files that did not open: one has no name or bytes, and would fail the upload of the rest. */
+function dropUnopenedFiles<T>(payload: T): T {
+  const p = WithFiles.safeParse(payload);
+  if (!p.success || !p.data.attachments.some(isSealedJson)) return payload;
+  const attachments = p.data.attachments.filter((a) => !isSealedJson(a));
+  return noteFiles({ ...p.data, attachments } as T, `_${p.data.attachments.length - attachments.length} file(s) could not be attached._`);
 }
 
 /** A run that stopped or failed: its answer may lack blocks the data plane holds. */
@@ -198,10 +176,14 @@ function withUnfinished<T>(payload: T, unfinished: ReplyDelta[]): T {
   } as T;
 }
 
-/** The run's result as it is stored and forwarded: stopped words added, markers filled, citations checked. */
-export async function finishAnswer<T>(sessionId: string | undefined, payload: T): Promise<T> {
+/**
+ * The run's result as it is stored and forwarded: stopped words added, markers filled, citations
+ * checked, large files opened. `keepFiles`: those stay named, for a result that goes to Spaces.
+ */
+export async function finishAnswer<T>(sessionId: string | undefined, payload: T, { keepFiles = false } = {}): Promise<T> {
   // Sealed MCP metadata opens in every run (pending actions, files, sources).
-  let out = await openSealedJson(sessionId, payload);
+  let out = await ownFiles(sessionId, dropUnopenedFiles(await openSealedJson(sessionId, payload)));
+  if (!keepFiles) out = await answerWithFiles(out);
   // The data plane sends a stopped block's words as markers: add them before filling.
   if (sessionId && Stopped.safeParse(out).success) {
     out = withUnfinished(out, await takeUnfinished(sessionId).catch(() => []));
@@ -218,10 +200,15 @@ export async function finishAnswer<T>(sessionId: string | undefined, payload: T)
 const RuntimePost = z.object({ sessionId: z.string().optional().catch(undefined), toolInvocation: z.unknown().optional(), attachment: z.unknown().optional() });
 
 /** For a result route: fill the body's markers before the handler reads it; 503 so the runtime retries. */
-export async function revealAnswerBody(req: Request, res: Response, next: NextFunction): Promise<void> {
+export const revealAnswerBody = (req: Request, res: Response, next: NextFunction): Promise<void> => revealBody(req, res, next, false);
+
+/** revealAnswerBody for a result that goes to Spaces: its large files stay named (delivered-files.ts). */
+export const revealAnswerKeepFiles = (req: Request, res: Response, next: NextFunction): Promise<void> => revealBody(req, res, next, true);
+
+async function revealBody(req: Request, res: Response, next: NextFunction, keepFiles: boolean): Promise<void> {
   const sessionId = RuntimePost.safeParse(req.body).data?.sessionId;
   try {
-    req.body = await finishAnswer(sessionId, req.body as unknown);
+    req.body = await finishAnswer(sessionId, req.body as unknown, { keepFiles });
     next();
   } catch (err) {
     log.error(`[reveal-answer] session=${sessionId ?? "?"}: ${errMsg(err)}`);
@@ -246,14 +233,22 @@ export async function revealProgress<T>(sessionId: string | undefined, payload: 
 
 /** For a progress route: fill the tool card and open the file in the body; progress is never held up by it. */
 export async function revealProgressBody(req: Request, _res: Response, next: NextFunction): Promise<void> {
-  const post = RuntimePost.safeParse(req.body).data;
+  await revealProgressPost(req.body);
+  next();
+}
+
+/** A progress post's tool card and file, filled and opened in place (revealProgressBody). */
+export async function revealProgressPost(body: unknown): Promise<void> {
+  const post = RuntimePost.safeParse(body).data;
   if (post?.toolInvocation !== undefined) {
-    (req.body as { toolInvocation: unknown }).toolInvocation = await revealProgress(post.sessionId, post.toolInvocation);
+    (body as { toolInvocation: unknown }).toolInvocation = await revealProgress(post.sessionId, post.toolInvocation);
   }
   if (post?.attachment !== undefined) {
-    (req.body as { attachment: unknown }).attachment = await revealProgress(post.sessionId, post.attachment);
+    const attachment = await revealProgress(post.sessionId, post.attachment);
+    // A large file comes with the answer.
+    if (namesFile(attachment)) delete (body as { attachment?: unknown }).attachment;
+    else (body as { attachment: unknown }).attachment = attachment;
   }
-  next();
 }
 
 /** For a route that stores what the runtime reports and reads no answer (a delegated run's finish): open its sealed metadata. */

@@ -18,7 +18,7 @@ vi.mock("../config.js", () => ({
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({}) } }));
 
-const { encryptionTransferToken, mintEncryptionScopeToken, runEncryptionScopeToken } = await import("./encryption-scope-token.js");
+const { encryptionTransferToken, mintEncryptionScopeToken, runEncryptionScopeToken, runScopeOwner } = await import("./encryption-scope-token.js");
 
 function decode(token: string) {
   const [h, p, s] = token.split(".");
@@ -72,11 +72,19 @@ describe("runEncryptionScopeToken", () => {
   });
 });
 
+describe("runScopeOwner", () => {
+  it("names the org, user, agent and conversation a run's token carries", () => {
+    const owner = runScopeOwner({ id: "agent-id", orgId: "org-a" }, "claw-user", "chat-1");
+    expect(owner).toEqual({ orgId: "org-a", userId: "claw-user", agentId: "agent-id", conversationId: "chat-1" });
+    const { payload } = decode(runEncryptionScopeToken({ sessionId: "run-1", ...owner })!);
+    expect(payload).toMatchObject({ org: owner.orgId, sub: owner.userId, agt: owner.agentId, conv: owner.conversationId });
+    expect(runScopeOwner({ id: "agent-id", orgId: "org-a" }, "claw-user")).not.toHaveProperty("conversationId");
+  });
+});
+
 describe("encryptionTransferToken", () => {
-  it("authorises one re-seal from one owner to another in the same org, briefly", () => {
-    const { signed, header, payload } = decode(
-      encryptionTransferToken("org-a", { userId: "svc", agentId: "a1", conversationId: "c1" }, { userId: "u2", agentId: "a1", conversationId: "c1__u__u2" })!,
-    );
+  it("authorises one re-seal from one conversation to another of the same user and agent, briefly", () => {
+    const { signed, header, payload } = decode(encryptionTransferToken("org-a", { userId: "u1", agentId: "a1" }, "c1", "c2")!);
     expect(signed).toBe(true);
     expect(header).toEqual({ alg: "ES256", typ: "xyne-claw-transfer+jwt", kid: "claw-1" });
     expect(payload).toMatchObject({
@@ -84,8 +92,8 @@ describe("encryptionTransferToken", () => {
       aud: "xyne-claw-encryption",
       ops: ["reseal"],
       org: "org-a",
-      from: { sub: "svc", agt: "a1", conv: "c1" },
-      to: { sub: "u2", agt: "a1", conv: "c1__u__u2" },
+      from: { sub: "u1", agt: "a1", conv: "c1" },
+      to: { sub: "u1", agt: "a1", conv: "c2" },
     });
     expect((payload["exp"] as number) - (payload["iat"] as number)).toBe(600);
   });
@@ -93,7 +101,7 @@ describe("encryptionTransferToken", () => {
   it("issues nothing when the encryption service isn't configured", () => {
     cfg.clawEncryptionUrl = "";
     try {
-      expect(encryptionTransferToken("o", { userId: "a" }, { userId: "b" })).toBeUndefined();
+      expect(encryptionTransferToken("o", { userId: "a", agentId: "g" }, "c1", "c2")).toBeUndefined();
     } finally {
       cfg.clawEncryptionUrl = "http://xyne-claw-encryption:3010";
     }

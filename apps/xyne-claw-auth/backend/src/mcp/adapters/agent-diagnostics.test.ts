@@ -6,7 +6,13 @@ const isAgentAdmin = vi.fn();
 
 vi.mock("../../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../../db.js", () => ({ prisma: { agentRun: { findMany }, agent: { findUnique } } }));
-vi.mock("../../middleware/agent-acl.js", () => ({ isAgentAdmin }));
+vi.mock("../../middleware/agent-acl.js", () => ({ isAgentAdmin, isOrgAdmin: vi.fn(async () => false) }));
+
+const { runAs, grantsFor } = await import("../../acl/principal.js");
+type Principal = import("../../acl/principal.js").Principal;
+// The tool runs under the calling run's principal (routes/mcp.ts): here an admin's run in "org".
+const adminRun: Principal = { kind: "run", userId: "admin", ids: ["admin"], orgId: "org", sessionId: "s-ops", agentSlug: "ops" };
+const asAdminRun = <T>(fn: () => Promise<T>) => runAs(adminRun, fn);
 
 const { accumulateInvocations, buildAgentDiagnostics, classify, handleGetAgentDiagnostics } = await import("./agent-diagnostics.js");
 type Run = import("./agent-diagnostics.js").DiagRun;
@@ -16,7 +22,7 @@ const run = (over: Partial<Run>): Run => ({
   sessionId: "s", status: "completed", provider: "claude", model: "opus", triggerSource: "spaces", startedAt: t0,
   completedAt: new Date(t0.getTime() + 60_000), totalMs: 60_000, llmTotalMs: 20_000, toolMs: 30_000, llmTurns: 5,
   llmRetries: 0, lastRetryReason: null, error: null, tokensIn: 10_000, tokensOut: 500, tokensCacheRead: 30_000,
-  rating: null, ratingComment: null, toolsUsed: ["a"], parentSessionId: null, ...over,
+  rating: null, toolsUsed: ["a"], parentSessionId: null, ...over,
 });
 
 describe("classify", () => {
@@ -69,7 +75,7 @@ describe("buildAgentDiagnostics", () => {
         run({ sessionId: "d", status: "failed", error: "session_locked", completedAt: null }),
         run({ sessionId: "e", status: "running", completedAt: null }),
         run({ sessionId: "f", status: "cancelled", error: "interrupted (orphaned run)", completedAt: null }),
-        run({ sessionId: "g", rating: "down", ratingComment: "wrong repo", llmRetries: 2, lastRetryReason: "429 Rate limit exceeded" }),
+        run({ sessionId: "g", rating: "down", llmRetries: 2, lastRetryReason: "429 Rate limit exceeded" }),
       ],
     }) as Record<string, any>;
     expect(d.runs).toMatchObject({ total: 6, completed: 3, failed: 2, stuckRunning: 1 });
@@ -83,7 +89,6 @@ describe("buildAgentDiagnostics", () => {
     expect(bb.errorKinds.map((k: { category: string }) => k.category).sort()).toEqual(["permissions", "wrong-path"]);
     expect(JSON.stringify(d)).not.toContain("a.hs");
     expect(d.causeTotals[0]).toEqual({ category: "session-lock", count: 2 });
-    expect(d.ratings.comments).toEqual([{ rating: "down", comment: "wrong repo", sessionId: "g" }]);
     expect(d.heaviestContextSessions[0].sessionId).toBe("b");
     expect(d.slowestSessions[0].sessionId).toBe("b");
   });
@@ -100,9 +105,9 @@ describe("handleGetAgentDiagnostics", () => {
     isAgentAdmin.mockResolvedValue(false);
     expect(JSON.parse(await handleGetAgentDiagnostics({ agentSlug: "x" }, "org", "u")).error).toMatch(/admins of this org/);
     isAgentAdmin.mockResolvedValue(true);
-    expect(JSON.parse(await handleGetAgentDiagnostics({}, "org", "u")).error).toMatch(/agentSlug/);
+    expect(JSON.parse(await asAdminRun(() => handleGetAgentDiagnostics({}, "org", "u"))).error).toMatch(/agentSlug/);
     findUnique.mockResolvedValue(null);
-    expect(JSON.parse(await handleGetAgentDiagnostics({ agentSlug: "x" }, "org", "u")).error).toMatch(/No agent/);
+    expect(JSON.parse(await asAdminRun(() => handleGetAgentDiagnostics({ agentSlug: "x" }, "org", "u"))).error).toMatch(/No agent/);
     expect(findMany).not.toHaveBeenCalled();
   });
 
@@ -112,7 +117,14 @@ describe("handleGetAgentDiagnostics", () => {
     findMany
       .mockResolvedValueOnce([run({ sessionId: "a" })])
       .mockResolvedValueOnce(Array.from({ length: 10 }, (_, i) => ({ id: `r${i}`, toolInvocations: [{ toolName: "webfetch", durationMs: 10 }] })));
-    const out = JSON.parse(await handleGetAgentDiagnostics({ agentSlug: "doctor", days: 99, sampleRuns: 3 }, "org", "admin"));
+    let grants: readonly object[] = [];
+    const out = JSON.parse(await asAdminRun(async () => {
+      const text = await handleGetAgentDiagnostics({ agentSlug: "doctor", days: 99, sampleRuns: 3 }, "org", "admin");
+      grants = grantsFor("AgentRun");
+      return text;
+    }));
+    // The org's runs open to the admin's run, not only the admin's own.
+    expect(grants).toEqual([{ orgId: "org" }]);
     expect(out.windowDays).toBe(30);
     expect(out.tools.sampledRuns).toBe(10);
     expect(out.tools.mostUsed[0]).toEqual({ tool: "webfetch", calls: 10, errorPct: 0 });

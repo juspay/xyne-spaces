@@ -1,16 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LocalHarnessRun } from "@prisma/client";
 
-const state = vi.hoisted(() => ({
-  setPendingAction: vi.fn(async () => true),
-  toolResponse: {} as Record<string, unknown>,
+/** A local harness run's tool calls, progress and result never become a request to claw-auth itself. */
+const own = vi.hoisted(() => ({
+  postOwnCallback: vi.fn(async () => ({ ok: true, status: 200, body: { success: true }, text: async () => "" })),
+  sessionMcpTools: vi.fn(),
 }));
-
+vi.mock("./run-callbacks.js", () => own);
 vi.mock("./service-assertion.js", () => ({
   serviceAuthHeaders: (aud: string, method: string) => ({ "x-service-assertion": `test:${aud}:${method}` }),
-}));
-vi.mock("./internal-service-auth.js", () => ({
-  internalServiceHeaders: (method: string) => ({ "x-service-assertion": `test:internal:${method}` }),
 }));
 vi.mock("./run-control.js", () => ({ runFor: vi.fn() }));
 vi.mock("../config.js", () => ({
@@ -31,12 +29,10 @@ vi.mock("../redis.js", () => ({
   redisService: { getConnection: () => ({ get: vi.fn(async () => null), set: vi.fn(async () => "OK"), del: vi.fn(async () => 1) }) },
 }));
 
-vi.mock("./session-tokens.js", () => ({ mintSessionToken: vi.fn(() => "token") }));
-
 vi.mock("../repositories/localHarnessRepository.js", () => ({
   authenticatedProviders: vi.fn(() => ["codex-cli"]),
   localHarnessRepository: {
-    setPendingAction: state.setPendingAction,
+    setPendingAction: vi.fn(async () => true),
     enqueueRun: vi.fn(async () => ({ id: "run-2" })),
   },
 }));
@@ -51,62 +47,35 @@ function makeRun(overrides: Partial<LocalHarnessRun> = {}): LocalHarnessRun {
     provider: "codex-cli",
     model: null,
     pendingActionId: null,
+    progressUrl: "http://auth.local/claw/api/v1/webhook/progress",
+    callbackUrl: "http://auth.local/claw/api/v1/webhook/result",
     ...overrides,
   } as unknown as LocalHarnessRun;
 }
 
-describe("callToolForRun pending actions", () => {
+describe("local harness relays", () => {
   beforeEach(() => {
     vi.resetModules();
-    state.setPendingAction.mockClear();
-    state.setPendingAction.mockResolvedValue(true);
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(state.toolResponse), {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    })));
+    own.postOwnCallback.mockClear();
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("no request to claw-auth itself"); }));
   });
 
-  it("stores the pending action and tells the CLI to stop", async () => {
-    state.toolResponse = {
-      success: true,
-      data: {
-        content: "Action queued for approval: spaces-create-ticket",
-        pendingAction: { serverType: "xyne-spaces", tool: "spaces-create-ticket", params: {}, userId: "user-1", signature: "sig-1" },
-      },
-    };
-    const { callToolForRun } = await import("./local-harness.js");
-    const result = await callToolForRun(makeRun(), { serverType: "xyne-spaces", toolName: "spaces-create-ticket", params: {} });
-
-    expect(state.setPendingAction).toHaveBeenCalledWith("run-1", "sig-1", expect.objectContaining({ signature: "sig-1" }));
-    expect(result.ok).toBe(true);
-    expect(result.content).toContain("queued for the user's approval");
-    expect(result.content).toContain("do not retry");
-  });
-
-  it("refuses a second write while one is already awaiting approval", async () => {
-    state.toolResponse = {
-      success: true,
-      data: {
-        content: "Action queued for approval: spaces-send-message",
-        pendingAction: { serverType: "xyne-spaces", tool: "spaces-send-message", params: {}, userId: "user-1", signature: "sig-2" },
-      },
-    };
-    const { callToolForRun } = await import("./local-harness.js");
-    const result = await callToolForRun(makeRun({ pendingActionId: "sig-1" }), {
-      serverType: "xyne-spaces",
-      toolName: "spaces-send-message",
-      params: {},
-    });
-
-    expect(state.setPendingAction).not.toHaveBeenCalled();
-    expect(result.ok).toBe(false);
-    expect(result.content).toContain("Another action is awaiting approval");
-  });
-
-  it("passes a normal tool result through untouched", async () => {
-    state.toolResponse = { success: true, data: { content: "3 results" } };
+  it("refuses a connector's tool call: it runs only through the data plane, and nothing is called", async () => {
     const { callToolForRun } = await import("./local-harness.js");
     const result = await callToolForRun(makeRun(), { serverType: "xyne-spaces", toolName: "spaces-search", params: {} });
-    expect(result).toEqual({ ok: true, content: "3 results" });
+    expect(result).toEqual({ ok: false, content: "MCP tool calls go through the data plane" });
+    expect(own.postOwnCallback).not.toHaveBeenCalled();
+    expect(own.sessionMcpTools).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("hands progress and the result to claw-auth's own callbacks as function calls, as the run", async () => {
+    const { relayProgress, relayResult } = await import("./local-harness.js");
+    const run = makeRun();
+    await relayProgress(run, { toolLabel: "Searching" });
+    await relayResult(run, { status: "failed", text: "", error: "boom" });
+    expect(own.postOwnCallback).toHaveBeenNthCalledWith(1, run, run.progressUrl, { toolLabel: "Searching", sessionId: "sess-1" }, {});
+    expect(own.postOwnCallback).toHaveBeenNthCalledWith(2, run, run.callbackUrl, expect.objectContaining({ status: "failed", sessionId: "sess-1", error: "boom" }), {});
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

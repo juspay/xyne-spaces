@@ -1,4 +1,5 @@
 import { clawApiRequest } from '@/services/claw/clawRequest';
+import { appHandback } from '@/services/claw/clawOAuthHandback';
 import { currentOAuthReturnTo } from './oauthReturnTo';
 import { createMcpConnection } from '@/services/claw/clawMcpService';
 import type { CredentialField, McpServer } from '@/services/claw/clawMcpTypes';
@@ -8,17 +9,20 @@ export function getCredentialFields(): Promise<Record<string, CredentialField[]>
   return clawApiRequest<Record<string, CredentialField[]>>('/servers/credential-fields');
 }
 
-function startOAuth(userId: string, serverType: string): Promise<{ authUrl: string }> {
+async function startOAuth(userId: string, serverType: string): Promise<{ authUrl: string }> {
   return clawApiRequest<{ authUrl: string }>(
     `/users/${encodeURIComponent(userId)}/oauth/${encodeURIComponent(serverType)}/authorize`,
-    { method: 'POST', userId, body: JSON.stringify({ returnTo: currentOAuthReturnTo() }) },
+    {
+      method: 'POST',
+      userId,
+      body: JSON.stringify({ returnTo: currentOAuthReturnTo(), app: await appHandback() }),
+    },
   );
 }
 
-export type ConnectStrategy = 'auto' | 'oauth' | 'credentials';
+export type ConnectStrategy = 'oauth' | 'credentials';
 
 export function connectStrategyFor(server: McpServer): ConnectStrategy {
-  if (server.type === 'xyne-spaces') return 'auto';
   if (server.type === 'google' || server.type === 'microsoft' || server.oauth) return 'oauth';
   return 'credentials';
 }

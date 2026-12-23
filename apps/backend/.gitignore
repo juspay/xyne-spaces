@@ -54,9 +54,6 @@ Thumbs.db
 tmp/
 temp/
 
-# Python agent transcriptions
-python-agent/transcriptions/*
-
 # Seed scripts (contains test data)
 scripts/seed-random-users.ts
 

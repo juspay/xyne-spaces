@@ -22,6 +22,7 @@ import { AuthProvider, useAuth } from '@/src/contexts/AuthContext';
 import { EnrollmentProvider, useEnrollment } from '@/src/contexts/EnrollmentContext';
 import { DEFAULT_PORTAL_HOST, PortalHost } from '@/src/components/primitives/portal';
 import { NativeToastModalHost } from '@/src/utils/toast';
+import { ToastHost } from '@/src/ui/toast';
 import {
   AttachmentViewerProvider,
   useAttachmentViewer,
@@ -36,6 +37,7 @@ import {
 } from '@/src/services/EnrollmentStatusService';
 import { logger, initializeLogger } from '@/src/utils/logger';
 import { crashReporter } from '@/src/utils/crashReporter';
+import { getInitialLinkingURL } from '@/src/utils/initialLinkingUrl';
 import { CrashErrorBoundary } from '@/src/components/CrashErrorBoundary';
 import type { EventType } from '@xyne/shared/logger';
 import { verifyMtlsHealthWithRetry } from '@/src/services/MtlsApiService';
@@ -59,6 +61,7 @@ import {
 import { useAppActivityTracking } from '@/src/hooks/useAppActivityTracking';
 import { useScreenDwellTracker } from '@/src/hooks/useScreenDwellTracker';
 import { ensureForegroundListSyncProbeListener } from '@/src/hooks/useForegroundListSyncProbe';
+import { MtlsExpiryWarningGate } from '@/src/features/mtls-expiry';
 import { startupTimings } from '@/src/utils/startupTimings';
 import { markTelemetryReady } from '@/src/services/metrics/metricsQueue';
 import { StartupPhaseProvider, useStartupPhase } from '@/src/providers/StartupPhaseProvider';
@@ -80,6 +83,7 @@ import { useTrackNotificationOpen } from '@/src/observability/logging/hooks/noti
 import { lotusInstrumentation } from '@/src/observability/zero/lotusInstrumentation';
 import { useNotificationNavigation } from '@/src/notifications';
 import { initTheme } from '@/src/design-system';
+import { useAnyTrayOpen } from '@/src/features/conversation/hooks/use-any-tray-open';
 
 const isHandledDeepLinkUrl = (url: string): boolean =>
   parseTicketDeepLink(url) !== null ||
@@ -130,6 +134,28 @@ function AttachmentViewerModals(): ReactElement {
     </>
   );
 }
+
+/**
+ * The app under the root portal host. Android draws the conversation's trays
+ * in that host, beside this rather than in a window over it, so while one is
+ * up screen readers skip everything here and stay in the tray. Re-renders only
+ * as the first tray opens and the last closes.
+ */
+function BehindTrays({ children }: { children: React.ReactNode }): ReactElement {
+  const trayOpen = useAnyTrayOpen();
+  return (
+    <View
+      style={BEHIND_TRAYS_STYLE}
+      collapsable={false}
+      importantForAccessibility={trayOpen ? 'no-hide-descendants' : 'auto'}
+    >
+      {children}
+    </View>
+  );
+}
+
+const BEHIND_TRAYS_STYLE = { flex: 1 } as const;
+
 function SharedAuthBridge({ children }: { children: React.ReactNode }): ReactElement | null {
   const { user } = useAuth();
   if (!user) {
@@ -741,7 +767,7 @@ function RootLayoutNav(): ReactElement {
     const handleInitialURL = async (): Promise<void> => {
       if (didReadInitialDeepLinkRef.current) return;
       didReadInitialDeepLinkRef.current = true;
-      const initialUrl = await Linking.getInitialURL();
+      const initialUrl = await getInitialLinkingURL();
       if (initialUrl && !hasReceivedRuntimeDeepLinkRef.current) {
         if (isHandledDeepLinkUrl(initialUrl)) {
           enqueueDeepLinkRef.current(initialUrl);
@@ -808,6 +834,8 @@ function RootLayoutNav(): ReactElement {
         <WorkspaceSwitchOverlay workspaceName={switchingToWorkspaceName} />
       ) : null}
       <StatusBar barStyle={theme === 'dark' ? 'light-content' : 'dark-content'} />
+      {/* Soft mTLS expiry warning — same bottom-sheet pattern as app-update / Airborne */}
+      <MtlsExpiryWarningGate />
     </>
   );
 }
@@ -862,8 +890,10 @@ export default function RootLayout(): ReactElement {
                             <BubbleAccentProvider>
                               <AttachmentViewerProvider>
                                 <StartupPhaseProvider>
-                                  <RootLayoutNav />
-                                  <AttachmentViewerModals />
+                                  <BehindTrays>
+                                    <RootLayoutNav />
+                                    <AttachmentViewerModals />
+                                  </BehindTrays>
                                 </StartupPhaseProvider>
                               </AttachmentViewerProvider>
                               <PortalHost name={DEFAULT_PORTAL_HOST} />
@@ -872,6 +902,7 @@ export default function RootLayout(): ReactElement {
                                   it mounted, every toast in the app is silent
                                   there. */}
                               <NativeToastModalHost />
+                              <ToastHost />
                             </BubbleAccentProvider>
                           </KeyboardProvider>
                         </SafeAreaProvider>

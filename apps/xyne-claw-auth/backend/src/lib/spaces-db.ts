@@ -14,7 +14,8 @@
 import type { Request } from "express";
 import { errMsg } from "./errors.js";
 import { prisma } from "../db.js";
-import { agentCallsConfigured, agentDirectoryGet, type DirectoryAuth } from "./spaces-agent-client.js";
+import { workspaceOfBot } from "../acl/identity.js";
+import { agentCallsConfigured, agentDirectoryGet, serviceCall, SpacesAgentError, type DirectoryAuth } from "./spaces-agent-client.js";
 import { spacesAppFetch } from "../surfaces/spaces/client.js";
 
 import { createLogger } from "../logger.js";
@@ -54,14 +55,12 @@ export type SpacesAuthCaller =
   | "write-action"
   | "clone-owner-dm"
   | "skill-update-owner-dm"
-  | "awakening"
   | "proactivity"
   | "artifact-apps"
   | "artifact-app-agents"
   | "artifact-app-storage"
   | "conversation-artifacts"
   | "start-run"
-  | "git-scope"
   | "unknown";
 
 /**
@@ -123,8 +122,42 @@ export interface SpacesUserProfile {
   /// JIT to map the user to a claw org via ConnectedSurface. May be null.
   workspaceId: string | null;
   /// The upstream Spaces org for workspaceId (public.workspaces.orgId). Used
-  /// to validate connected_surfaces.surfaceOrgId before assigning a claw org.
+  /// to register or confirm the workspace's claw org (lib/spaces-mapping.ts).
   spacesOrgId: string | null;
+  /// The status of workspaceId in Spaces (public.workspaces.status): non-ACTIVE maps it INACTIVE.
+  workspaceStatus: string | null;
+  /// The Spaces org's name: a Spaces org claw-auth hasn't seen gets its claw org from it.
+  spacesOrgName?: string | null;
+}
+
+/** A user id Spaces itself gave us (a session, a delegation token, or its signed call), and its workspace. */
+export interface SignIn {
+  signedInTo: string | undefined;
+}
+
+/** How a profile is read: as an agent install's bot, in its workspace; or by id, for a sign-in. */
+export type ProfileSource = DirectoryAuth | SignIn;
+
+/** A person is waiting on a sign-in, so it gives up sooner than other calls. */
+const SIGN_IN_PROFILE_TIMEOUT_MS = 4_000;
+
+/**
+ * The profile of a user who is signing in (Spaces POST /api/internal/claw/user-profile), or null
+ * when Spaces has no such user. Throws when Spaces could not say.
+ */
+async function signedInProfile(userId: string): Promise<SpacesUserProfile | null> {
+  let u: Partial<SpacesUserProfile>;
+  try {
+    u = await serviceCall<Partial<SpacesUserProfile>>("POST", "/api/internal/claw/user-profile", { userId }, SIGN_IN_PROFILE_TIMEOUT_MS);
+  } catch (err) {
+    if (err instanceof SpacesAgentError && err.status === 404) return null;
+    throw err;
+  }
+  if (u.id !== userId || !u.email) throw new Error("Spaces answered with an unexpected profile");
+  // A missing status would read as ACTIVE, so without one the workspace's org is left out too: only
+  // the stored mapping then counts, and a workspace switched off is not switched on again.
+  const facts = u.workspaceStatus ? { spacesOrgId: u.spacesOrgId ?? null, workspaceStatus: u.workspaceStatus, spacesOrgName: u.spacesOrgName ?? null } : { spacesOrgId: null, workspaceStatus: null };
+  return { id: u.id, email: u.email, name: u.name || u.email, spacesOrgMemberId: u.spacesOrgMemberId ?? null, workspaceId: u.workspaceId ?? null, ...facts };
 }
 
 /**
@@ -134,22 +167,23 @@ export interface SpacesUserProfile {
  * dashboard once before webhooks work" prerequisite.
  *
  * Returns null when the user isn't in Spaces or the lookup fails. Callers must
- * treat null as "skip JIT, request fails normally".
+ * treat null as "skip JIT, request fails normally". A sign-in's lookup throws instead when
+ * Spaces could not be asked.
  */
 export async function getSpacesUserById(
   userId: string,
   caller: SpacesAuthCaller = "unknown",
-  auth?: DirectoryAuth,
+  auth?: ProfileSource,
 ): Promise<SpacesUserProfile | null> {
-  // Only for an agent install (Spaces reads as that bot, in its workspace); without one there is
-  // no one to ask Spaces as, and Spaces' sync (routes/spaces-sync.ts) brings the user instead.
+  // Without a source the id was not verified by Spaces, so nothing is asked about it.
   if (!userId || !auth) return null;
   const started = Date.now();
-  const r = await agentDirectoryGet<{ user: SpacesUserProfile }>(auth, `/users/${enc(userId)}`);
-  const u = r?.user;
+  const u = "signedInTo" in auth
+    ? await signedInProfile(userId)
+    : (await agentDirectoryGet<{ user: SpacesUserProfile }>(auth, `/users/${enc(userId)}`))?.user;
   log.info(`[spaces-directory] user-lookup userId=${userId} caller=${caller} result=${u ? "hit" : "miss"} ms=${Date.now() - started}`);
   return u
-    ? { id: u.id, email: u.email, name: u.name, spacesOrgMemberId: u.spacesOrgMemberId ?? null, workspaceId: u.workspaceId ?? null, spacesOrgId: u.spacesOrgId ?? null }
+    ? { id: u.id, email: u.email, name: u.name, spacesOrgMemberId: u.spacesOrgMemberId ?? null, workspaceId: u.workspaceId ?? null, spacesOrgId: u.spacesOrgId ?? null, workspaceStatus: u.workspaceStatus ?? null, spacesOrgName: u.spacesOrgName ?? null }
     : null;
 }
 
@@ -185,8 +219,8 @@ export async function getWorkspaceIdForUser(
     // An agent's bot: the workspace claw-auth added it to.
     const bot = synced?.surfaceWorkspaceId
       ? null
-      : await prisma.agentSpacesInstall.findFirst({ where: { botUserId: userId }, select: { workspaceId: true } });
-    const workspaceId = synced?.surfaceWorkspaceId || bot?.workspaceId || null;
+      : await workspaceOfBot(userId);
+    const workspaceId = synced?.surfaceWorkspaceId || bot || null;
     log.info(
       `[spaces-directory] workspace-lookup userId=${userId} caller=${caller} result=${workspaceId ? "hit" : "miss"}${workspaceId ? ` workspaceId=${workspaceId}` : ""} ms=${Date.now() - started}`,
     );

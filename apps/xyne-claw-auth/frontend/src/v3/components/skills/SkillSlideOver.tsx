@@ -21,6 +21,7 @@ import {
 } from "../../../lib/api";
 import type { Skill, SkillFileMeta } from "../../../lib/api";
 import { readSkillFilesFromFileList } from "../../../lib/skillFileUtils";
+import { useOpenedTexts } from "../../../lib/transit";
 
 /* ── Helpers ─────────────────────────────────────────────────────────── */
 
@@ -63,7 +64,7 @@ interface SkillSlideOverProps {
 }
 
 export function SkillSlideOver({
-  skill,
+  skill: listed,
   userId,
   isAgentAdmin = false,
   onClose,
@@ -72,6 +73,7 @@ export function SkillSlideOver({
   onDeleteRequest,
 }: SkillSlideOverProps) {
   const { show: showSnackbar } = useSnackbar();
+  const skill = useOpenedTexts(listed);
 
   /* Meta editing */
   const [editingMeta, setEditingMeta] = useState(false);
@@ -103,7 +105,7 @@ export function SkillSlideOver({
       setEditingMeta(false);
       setEditingContent(false);
     }
-  }, [skill?.id]);
+  }, [skill?.id, skill?.content]);
 
   /* Load files whenever skill changes */
   useEffect(() => {
@@ -142,11 +144,12 @@ export function SkillSlideOver({
       showSnackbar({ variant: "success", title: "Skill updated" });
       onUpdated();
     } catch (err) {
+      // The skill is open, so a 404 is claw-auth refusing the change (deny = not found).
       const status = (err as { status?: number })?.status;
       showSnackbar({
         variant: "error",
         title:
-          status === 403
+          status === 403 || status === 404
             ? "Only the owner can modify this skill"
             : "Failed to update skill",
       });
@@ -164,11 +167,12 @@ export function SkillSlideOver({
       showSnackbar({ variant: "success", title: "Content saved" });
       onUpdated();
     } catch (err) {
+      // The skill is open, so a 404 is claw-auth refusing the change (deny = not found).
       const status = (err as { status?: number })?.status;
       showSnackbar({
         variant: "error",
         title:
-          status === 403
+          status === 403 || status === 404
             ? "Only the owner can modify this skill"
             : "Failed to update skill",
       });
@@ -234,11 +238,12 @@ export function SkillSlideOver({
           "An admin will review and approve before this skill becomes global.",
       });
     } catch (err) {
+      // The skill is open, so a 404 is claw-auth refusing the change (deny = not found).
       const status = (err as { status?: number })?.status;
       showSnackbar({
         variant: "error",
         title:
-          status === 403
+          status === 403 || status === 404
             ? "You don't have permission to publish this skill"
             : "Failed to submit publish request",
       });

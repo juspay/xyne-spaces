@@ -10,6 +10,7 @@
 
 import { UserType } from '@xyne/shared';
 import { db } from '@/database/client';
+import { workspaceFacts } from '@/claw/workspaceFacts';
 
 export interface DirectoryUser {
   id: string;
@@ -18,6 +19,10 @@ export interface DirectoryUser {
   spacesOrgMemberId: string | null;
   workspaceId: string | null;
   spacesOrgId: string | null;
+  /** The workspace's status in Spaces: claw-auth maps a non-ACTIVE one INACTIVE. */
+  workspaceStatus: string | null;
+  /** The Spaces org's name: claw-auth creates the org's Claw org from it on first sight. */
+  spacesOrgName: string | null;
   status: string;
 }
 
@@ -33,14 +38,16 @@ export async function directoryUser(id: string): Promise<DirectoryUser | null> {
     select: { id: true, email: true, name: true, orgMemberId: true, workspaceId: true, status: true },
   });
   if (!u) return null;
-  const ws = u.workspaceId ? await db.workspace.findUnique({ where: { id: u.workspaceId }, select: { orgId: true } }) : null;
+  const ws = u.workspaceId ? await workspaceFacts(u.workspaceId) : undefined;
   return {
     id: u.id,
     email: u.email,
     name: u.name,
     spacesOrgMemberId: u.orgMemberId ?? null,
     workspaceId: u.workspaceId ?? null,
-    spacesOrgId: ws?.orgId ?? null,
+    spacesOrgId: ws?.spacesOrgId ?? null,
+    workspaceStatus: ws?.status ?? null,
+    spacesOrgName: ws?.spacesOrgName ?? null,
     status: String(u.status),
   };
 }
@@ -80,6 +87,11 @@ export async function usersByHandle(handle: string): Promise<UserHit[]> {
     select: { id: true, name: true },
     take: LIMIT,
   });
+}
+
+/** The active user of this org member. */
+export async function usersByOrgMember(orgMemberId: string): Promise<UserHit[]> {
+  return db.user.findMany({ where: { status: 'ACTIVE', orgMemberId }, select: { id: true, name: true }, take: LIMIT });
 }
 
 /** Active user group by mention alias. */

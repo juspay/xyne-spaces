@@ -1,5 +1,5 @@
 import { useCallback, useRef, type MutableRefObject, type RefObject } from 'react';
-import type { EnrichedTextInputInstance } from 'react-native-enriched';
+import type { EnrichedTextInputInstance } from 'react-native-enriched-html';
 
 type UseComposerFocusManagerReturn = {
   scheduleFocusAtEnd: (visibleEnd?: number, expectedText?: string) => void;

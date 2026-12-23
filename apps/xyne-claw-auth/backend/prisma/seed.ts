@@ -4,11 +4,28 @@ import { fileURLToPath } from "node:url";
 import { PrismaClient, type Prisma } from "@prisma/client";
 import { SDLC_AGENT_SLUG, getAllCustomTools } from "xyne-claw-shared";
 import { sdlcAgentDesiredState } from "../src/lib/sdlc-agent-sync.js";
+import { TEXT_AGENT, storeText } from "../src/lib/data-plane.js";
+import { agentRepository } from "../src/repositories/index.js";
 
 const prisma = new PrismaClient();
 
 // Read skill files from the xyne-claw/skills/ directory (monorepo sibling)
 const SEED_DIR = dirname(fileURLToPath(import.meta.url));
+
+/**
+ * Seeded texts live at the data plane (G4): each seed run puts the code's text with reason
+ * `seed`, a new version only when it changed, and the column holds the marker.
+ */
+async function seedPrompt<T extends { id: string; orgId: string }>(agent: T, prompt: string): Promise<T> {
+  const put = await storeText({ orgId: agent.orgId, userId: TEXT_AGENT }, "agent-prompt", { orgId: agent.orgId, agentId: agent.id }, { plain: prompt, reason: "seed" }, { ifChanged: true });
+  if (put.changed) await agentRepository.createAndActivatePromptVersion({ agentId: agent.id, put });
+  return agent;
+}
+
+async function seedSkill(skill: { id: string; orgId: string }, content: string): Promise<void> {
+  const put = await storeText({ orgId: skill.orgId, userId: TEXT_AGENT }, "skill-body", { orgId: skill.orgId, skillId: skill.id }, { plain: content, reason: "seed" }, { ifChanged: true });
+  await prisma.skill.update({ where: { id: skill.id }, data: { content: put.marker } });
+}
 const SKILLS_DIR = join(SEED_DIR, "..", "..", "..", "xyne-claw", "skills");
 
 function readSkillFile(name: string): string | null {
@@ -328,7 +345,7 @@ Some tools (like creating tickets or scheduling calls) require user approval bef
       orgId: defaultOrg.id,
       name: "Assistant",
       description: "Acts as the user's digital representative — the default agent for all calls.",
-      systemPrompt: ASSISTANT_PROMPT,
+      systemPrompt: "",
       scope: "global",
       isDefault: true,
       color: "#6366f1",
@@ -343,7 +360,6 @@ Some tools (like creating tickets or scheduling calls) require user approval bef
     update: {
       name: "Assistant",
       description: "Acts as the user's digital representative — the default agent for all calls.",
-      systemPrompt: ASSISTANT_PROMPT,
       isDefault: true,
       config: {
         toolPermissions: {
@@ -353,7 +369,7 @@ Some tools (like creating tickets or scheduling calls) require user approval bef
         },
       },
     },
-  });
+  }).then((agent) => seedPrompt(agent, ASSISTANT_PROMPT));
   console.log("[seed] Upserted assistant agent (default)");
 
   // Seed digital-twin agent (the user's personal AI — mirrors migration
@@ -407,7 +423,7 @@ You ARE the user. Not "the user's assistant" or "an AI representing the user". T
       orgId: defaultOrg.id,
       name: "Digital Twin",
       description: DIGITAL_TWIN_DESCRIPTION,
-      systemPrompt: DIGITAL_TWIN_PROMPT,
+      systemPrompt: "",
       scope: "global",
       isDefault: false,
       color: "#8b5cf6",
@@ -416,11 +432,10 @@ You ARE the user. Not "the user's assistant" or "an AI representing the user". T
     update: {
       name: "Digital Twin",
       description: DIGITAL_TWIN_DESCRIPTION,
-      systemPrompt: DIGITAL_TWIN_PROMPT,
       color: "#8b5cf6",
       config: DIGITAL_TWIN_CONFIG,
     },
-  });
+  }).then((agent) => seedPrompt(agent, DIGITAL_TWIN_PROMPT));
   console.log("[seed] Upserted digital-twin agent");
 
   // Seed ask-ai agent (Ask AI — the in-house org companion that lives inside Xyne Spaces)
@@ -549,7 +564,7 @@ You:
       orgId: defaultOrg.id,
       name: "Ask AI",
       description: "Intelligent assistant for workspace search, document creation, and data analysis.",
-      systemPrompt: ASK_AI_PROMPT,
+      systemPrompt: "",
       scope: "global",
       color: "#6366f1",
       config: {
@@ -636,7 +651,6 @@ You:
     update: {
       name: "Ask AI",
       description: "Intelligent assistant for workspace search, document creation, codebase research, and data analysis.",
-      systemPrompt: ASK_AI_PROMPT,
       config: {
         // Opt into the shared knowledge bank — injects the `memory-search`
         // tool. Used for SOPs, decisions, past mistakes, and debugging
@@ -704,14 +718,13 @@ You:
         ]
       }
     },
-  });
+  }).then((agent) => seedPrompt(agent, ASK_AI_PROMPT));
   console.log("[seed] Upserted ask-ai agent with spaces, artifacts subagents and genius tool");
 
   const sdlcDesired = sdlcAgentDesiredState();
   const sdlcAgentRow = {
     name: sdlcDesired.name,
     description: sdlcDesired.description,
-    systemPrompt: sdlcDesired.systemPrompt,
     scope: sdlcDesired.scope,
     color: sdlcDesired.color,
     config: sdlcDesired.config,
@@ -719,9 +732,9 @@ You:
 
   const sdlcAgent = await prisma.agent.upsert({
     where: { orgId_slug: { orgId: defaultOrg.id, slug: SDLC_AGENT_SLUG } },
-    create: { slug: SDLC_AGENT_SLUG, orgId: defaultOrg.id, ...sdlcAgentRow },
+    create: { slug: SDLC_AGENT_SLUG, orgId: defaultOrg.id, systemPrompt: "", ...sdlcAgentRow },
     update: sdlcAgentRow,
-  });
+  }).then((agent) => seedPrompt(agent, sdlcDesired.systemPrompt));
 
   const askAiSharedBindings = await prisma.agentProviderCredentials.findMany({
     where: { agentId: askAIAgent.id, sharedCredentialId: { not: null } },
@@ -882,9 +895,9 @@ You:
     if (content) {
       await prisma.skill.upsert({
         where: { orgId_slug: { orgId: defaultOrg.id, slug: def.slug } },
-        create: { slug: def.slug, orgId: defaultOrg.id, name: def.name, description: def.description, content, source: def.source },
-        update: { name: def.name, description: def.description, content },
-      });
+        create: { slug: def.slug, orgId: defaultOrg.id, name: def.name, description: def.description, content: "", source: def.source },
+        update: { name: def.name, description: def.description },
+      }).then((skill) => seedSkill(skill, content));
       console.log(`[seed] Upserted skill: ${def.name}`);
     }
   }
@@ -1222,7 +1235,6 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
   const xyneAgentRow = {
     name: "Xyne",
     description: "Orchestrator",
-    systemPrompt: XYNE_PROMPT,
     scope: "global",
     delegationTier: "orchestrator",
     color: "#6366f1",
@@ -1251,9 +1263,9 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
   };
   const xyneAgent = await prisma.agent.upsert({
     where: { orgId_slug: { orgId: defaultOrg.id, slug: "xyne" } },
-    create: { slug: "xyne", orgId: defaultOrg.id, ...xyneAgentRow },
+    create: { slug: "xyne", orgId: defaultOrg.id, systemPrompt: "", ...xyneAgentRow },
     update: xyneAgentRow,
-  });
+  }).then((agent) => seedPrompt(agent, XYNE_PROMPT));
 
   // Same shared LLM bindings as ask-ai (as for sdlc-agent above), so a fresh
   // install can answer without a credential step.
@@ -1431,7 +1443,7 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
     "  @code-reviewer",
     "",
     "  Ticket: <bug title>",
-    "  Branch: fix/<branch-name>",
+    "  Branch: claw/<branch-name>",
     "",
     "  Files changed:",
     "  - <path/to/file1.ts>",
@@ -1529,7 +1541,7 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
       orgId: defaultOrg.id,
       name: "Xyne Doctor",
       description: "Investigates bugs in the xyne-spaces codebase, implements fixes, and creates PRs.",
-      systemPrompt: DOCTOR_AGENT_PROMPT,
+      systemPrompt: "",
       scope: "global",
       color: "#ef4444",
       config: {
@@ -1542,7 +1554,6 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
     update: {
       name: "Xyne Doctor",
       description: "Investigates bugs in the xyne-spaces codebase, implements fixes, and creates PRs.",
-      systemPrompt: DOCTOR_AGENT_PROMPT,
       config: {
         repoUrl: "ssh://git@github.com/example-org/xyne-spaces.git",
         toolPermissions: {
@@ -1550,7 +1561,7 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
         },
       },
     },
-  });
+  }).then((agent) => seedPrompt(agent, DOCTOR_AGENT_PROMPT));
   console.log("[seed] Upserted doctor-agent");
 
   // Fetch doctor-agent for attaching tools and skills
@@ -1587,9 +1598,9 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
     if (content) {
       await prisma.skill.upsert({
         where: { orgId_slug: { orgId: defaultOrg.id, slug: def.slug } },
-        create: { slug: def.slug, orgId: defaultOrg.id, name: def.name, description: def.description, content, source: def.source },
-        update: { name: def.name, description: def.description, content },
-      });
+        create: { slug: def.slug, orgId: defaultOrg.id, name: def.name, description: def.description, content: "", source: def.source },
+        update: { name: def.name, description: def.description },
+      }).then((skill) => seedSkill(skill, content));
       console.log(`[seed] Upserted skill: ${def.name}`);
     }
   }
@@ -1653,16 +1664,15 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
       orgId: defaultOrg.id,
       name: "Google Assistant",
       description: "Gmail, Calendar, Contacts, Tasks, and Drive — search emails, manage events, look up contacts, track tasks, read files.",
-      systemPrompt: GOOGLE_AGENT_PROMPT,
+      systemPrompt: "",
       scope: "global",
       color: "#4285f4",
     },
     update: {
       name: "Google Assistant",
       description: "Gmail, Calendar, Contacts, Tasks, and Drive — search emails, manage events, look up contacts, track tasks, read files.",
-      systemPrompt: GOOGLE_AGENT_PROMPT,
     },
-  });
+  }).then((agent) => seedPrompt(agent, GOOGLE_AGENT_PROMPT));
 
   // Attach google tools to the google-agent
   const googleToolSlugs = customTools.filter((t) => t.source === "custom:google").map((t) => t.slug);
@@ -1721,16 +1731,15 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
       orgId: defaultOrg.id,
       name: "Microsoft Assistant",
       description: "Outlook Mail, Calendar, Contacts, To Do, OneDrive, and Teams — search emails, manage events, look up contacts, track tasks, read files, and collaborate on Teams.",
-      systemPrompt: MICROSOFT_AGENT_PROMPT,
+      systemPrompt: "",
       scope: "global",
       color: "#0078d4",
     },
     update: {
       name: "Microsoft Assistant",
       description: "Outlook Mail, Calendar, Contacts, To Do, OneDrive, and Teams — search emails, manage events, look up contacts, track tasks, read files, and collaborate on Teams.",
-      systemPrompt: MICROSOFT_AGENT_PROMPT,
     },
-  });
+  }).then((agent) => seedPrompt(agent, MICROSOFT_AGENT_PROMPT));
 
   // Attach microsoft tools to the microsoft-agent
   const microsoftToolSlugs = customTools.filter((t) => t.source === "custom:microsoft").map((t) => t.slug);
@@ -1823,16 +1832,15 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
       orgId: defaultOrg.id,
       name: "Sandbox",
       description: "Isolated code execution in Kata/QEMU microVMs — run shell commands, scripts, multi-step workflows, and full xyne-spaces dev environment setup safely.",
-      systemPrompt: SANDBOX_AGENT_PROMPT,
+      systemPrompt: "",
       scope: "global",
       color: "#0ea5e9",
     },
     update: {
       name: "Sandbox",
       description: "Isolated code execution in Kata/QEMU microVMs — run shell commands, scripts, multi-step workflows, and full xyne-spaces dev environment setup safely.",
-      systemPrompt: SANDBOX_AGENT_PROMPT,
     },
-  });
+  }).then((agent) => seedPrompt(agent, SANDBOX_AGENT_PROMPT));
 
   const sandboxToolSlugs = customTools.filter((t) => t.source === "custom:sandbox").map((t) => t.slug);
   for (const slug of sandboxToolSlugs) {
@@ -1894,16 +1902,15 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
       orgId: defaultOrg.id,
       name: "Xyne Grafana",
       description: "Monitoring and observability agent — investigates incidents, analyzes logs and metrics from Grafana and VictoriaMetrics.",
-      systemPrompt: GRAFANA_AGENT_PROMPT,
+      systemPrompt: "",
       scope: "global",
       color: "#f97316",
     },
     update: {
       name: "Xyne Grafana",
       description: "Monitoring and observability agent — investigates incidents, analyzes logs and metrics from Grafana and VictoriaMetrics.",
-      systemPrompt: GRAFANA_AGENT_PROMPT,
     },
-  });
+  }).then((agent) => seedPrompt(agent, GRAFANA_AGENT_PROMPT));
   console.log("[seed] Upserted grafana-agent");
 
 
@@ -1945,7 +1952,7 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
       orgId: defaultOrg.id,
       name: "Claw",
       description: "Claw concierge — answers platform questions and suggests the right agent for any task.",
-      systemPrompt: CLAW_PROMPT,
+      systemPrompt: "",
       scope: "global",
       color: "#f59e0b",
       // Explicit empty tool allowlist — parseToolsConfig sees this and loads
@@ -1961,7 +1968,6 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
     update: {
       name: "Claw",
       description: "Claw concierge — answers platform questions and suggests the right agent for any task.",
-      systemPrompt: CLAW_PROMPT,
       config: {
         tools: {
           subagents: [],
@@ -1970,7 +1976,7 @@ Three claims, three tokens, each tied to its own source. That's the bar.`;
         },
       },
     },
-  });
+  }).then((agent) => seedPrompt(agent, CLAW_PROMPT));
   console.log("[seed] Upserted claw concierge agent");
 
   // Call Intelligence: runs Spaces' call, recording and summary-template LLM
@@ -2010,7 +2016,7 @@ Every request names an operation and carries everything you need in the Addition
       orgId: defaultOrg.id,
       name: "Call Intelligence",
       description: "Generates call and recording summaries, titles, labels, ticket suggestions and summary-template drafts for Xyne Spaces.",
-      systemPrompt: CALL_INTELLIGENCE_PROMPT,
+      systemPrompt: "",
       scope: "global",
       color: "#0ea5e9",
       config: callIntelligenceConfig,
@@ -2018,10 +2024,9 @@ Every request names an operation and carries everything you need in the Addition
     update: {
       name: "Call Intelligence",
       description: "Generates call and recording summaries, titles, labels, ticket suggestions and summary-template drafts for Xyne Spaces.",
-      systemPrompt: CALL_INTELLIGENCE_PROMPT,
       config: callIntelligenceConfig,
     },
-  });
+  }).then((agent) => seedPrompt(agent, CALL_INTELLIGENCE_PROMPT));
   console.log("[seed] Upserted call-intelligence agent");
 
   // Create dev admin user linked to the default org (for local dev).

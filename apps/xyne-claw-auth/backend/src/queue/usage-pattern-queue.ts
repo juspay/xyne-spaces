@@ -46,7 +46,7 @@ export function getUsagePatternQueue(): Queue<UsagePatternJobData> {
         // a duplicate jobId while the job still exists, so a completed job must
         // outlive its own week or the next enqueue re-runs the same agent.
         removeOnComplete: { age: 8 * 24 * 3600 },
-        removeOnFail: 500,
+        removeOnFail: { age: 86_400 },
       },
     });
   }

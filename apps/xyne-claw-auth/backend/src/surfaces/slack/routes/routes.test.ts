@@ -186,20 +186,26 @@ vi.mock("../config-tokens.js", () => {
   };
 });
 
-vi.mock("../../../middleware/require-auth.js", () => ({
-  requireUserAuth: async (req: Request, res: Response, next: NextFunction) => {
-    if (typeof req.headers["x-user-id"] !== "string") {
-      res.status(401).json({ success: false, error: "User session required" });
-      return;
-    }
-    next();
-  },
-}));
+vi.mock("../../../middleware/require-auth.js", async () => {
+  const { enterAs } = await import("../../../acl/principal.js");
+  return {
+    requireUserAuth: async (req: Request, res: Response, next: NextFunction) => {
+      const userId = req.headers["x-user-id"];
+      if (typeof userId !== "string") {
+        res.status(401).json({ success: false, error: "User session required" });
+        return;
+      }
+      const orgId = typeof req.headers["x-org-id"] === "string" ? req.headers["x-org-id"] : undefined;
+      enterAs(req, { kind: "user", userId, ids: [userId], orgId }, next);
+    },
+  };
+});
 
 vi.mock("../../../middleware/agent-acl.js", () => ({
   getRequesterId: (req: Request) => req.headers["x-user-id"] as string | undefined,
   getOrgId: (req: Request) => req.headers["x-org-id"] as string | undefined,
   isOrgAdmin: vi.fn(async (_userId: string, orgId: string) => mocks.adminOrgs.has(orgId)),
+  isAgentAdmin: vi.fn(async (_userId: string, orgId: string) => mocks.adminOrgs.has(orgId)),
 }));
 
 vi.mock("../../../db.js", () => ({
@@ -238,6 +244,7 @@ vi.mock("../../../db.js", () => ({
       upsert: mocks.installUpsert,
     },
     user: {
+      findUnique: vi.fn(async () => ({ orgId: "org-1" })),
       findFirst: vi.fn(async (args: Record<string, unknown>) => {
         mocks.userFindFirstArgs = args;
         return mocks.userByEmail;
@@ -397,8 +404,30 @@ describe("Slack surfaces route", () => {
     });
     expect(response).toEqual({
       status: 404,
-      body: { success: false, error: "Agent not found" },
+      body: { success: false, error: "Not found" },
     });
+  });
+
+  it.each([
+    ["a member who isn't an org admin", "member-1", "org-1"],
+    ["an admin naming another org", "admin-1", "org-2"],
+  ])("refuses the configuration token from %s, storing nothing", async (_who, userId, bodyOrgId) => {
+    mocks.adminOrgs.clear();
+    if (userId === "admin-1") mocks.adminOrgs.add("org-1");
+    const response = await request("POST", "/config-token", {
+      userId,
+      orgId: "org-1",
+      body: { orgId: bodyOrgId, accessToken: "xoxe.xoxp-original", refreshToken: "xoxe-1-single-use" },
+    });
+    expect(response.status).toBe(404);
+    expect(mocks.rotateRefresh).not.toHaveBeenCalled();
+    expect(mocks.connectedUpsert).not.toHaveBeenCalled();
+  });
+
+  it("refuses the org status view to a member who isn't an org admin", async () => {
+    mocks.adminOrgs.clear();
+    const response = await request("GET", "/agents/status", { userId: "member-1", orgId: "org-1" });
+    expect(response.status).toBe(404);
   });
 
   it("creates a dedicated app, encrypts credentials, and returns an install URL", async () => {

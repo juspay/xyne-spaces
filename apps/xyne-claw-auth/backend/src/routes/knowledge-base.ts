@@ -2,7 +2,9 @@ import { Router, type Request, type Response } from "express";
 import { asyncHandler, ok, unauthorized } from "../lib/http.js";
 import { getRequesterId } from "../middleware/agent-acl.js";
 import { fetchAccessibleKb } from "../lib/spaces-kb.js";
+import { requestSpacesAccess } from "../surfaces/spaces/user-auth.js";
 import { requestWorkspaceHint } from "../lib/spaces-db.js";
+import { guard } from "../acl/guard.js";
 
 const router = Router();
 
@@ -21,7 +23,7 @@ const router = Router();
  * Used by the "Knowledge Base" section in the Create/Edit-Agent UI to render
  * a per-file picker.
  */
-router.get("/tree", asyncHandler(async (req: Request, res: Response) => {
+router.get("/tree", guard({ who: ["user"] }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     throw unauthorized();
@@ -36,7 +38,7 @@ router.get("/tree", asyncHandler(async (req: Request, res: Response) => {
     ...(scopeType ? { scopeType } : {}),
     ...(scopeId ? { scopeId } : {}),
     ...(requestWorkspaceHint(req) ? { workspaceHint: requestWorkspaceHint(req) } : {}),
-    access: { cookie: req.headers.cookie },
+    access: requestSpacesAccess(req),
   });
   if (tree === null) {
     // No active spaces session — the picker should ask the user to log in

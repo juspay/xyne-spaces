@@ -371,10 +371,7 @@ export class EmailController {
           ...(fileAttachments.length > 0 && { attachments: fileAttachments }),
         });
       } else if (externalSource.sourceType === ExternalSourcePlatform.GOOGLE) {
-        const sender = GoogleService.createEmailSender(
-          externalSource.credentials,
-          externalSource.id
-        );
+        const sender = GoogleService.createEmailSender(externalSource);
         try {
           result = await sender.replyToConversation({
             content: outboundBody,
@@ -755,7 +752,7 @@ export class EmailController {
 
       let contacts: Array<{ name: UnreadableString | null; email: string }> = [];
       if (externalSource.sourceType === ExternalSourcePlatform.GOOGLE) {
-        contacts = await GoogleService.listContacts(externalSource.credentials, externalSource.id);
+        contacts = await GoogleService.listContacts(externalSource);
       } else if (externalSource.sourceType === ExternalSourcePlatform.MICROSOFT) {
         // Microsoft's names are read directly (not through the gateway): boxed as the route marks them.
         contacts = (await MicrosoftDeskService.listContacts(externalSource.credentials, externalSource.id)).map(contact => ({
@@ -862,7 +859,8 @@ export class EmailController {
       if (!channelId) throw new ContractError(400, { error: 'channelId required' });
 
       const userId = input.user?.id;
-      if (!userId) throw new ContractError(401, { error: 'Unauthenticated' });
+      const workspaceId = input.user?.workspaceId;
+      if (!userId || !workspaceId) throw new ContractError(401, { error: 'Unauthenticated' });
       const isMember = await this.channelParticipantRepo.isParticipant(channelId, userId);
       if (!isMember) {
         throw new ContractError(403, { error: 'Not a member of this channel' });
@@ -875,7 +873,8 @@ export class EmailController {
         return { agents: [] };
       }
 
-      const allAgents = await listS2SClawAgents();
+      // The member's workspace: Spaces user ids are per workspace, so the channel's.
+      const allAgents = await listS2SClawAgents(workspaceId);
       const agents = allAgents
         .filter(a => a.spacesAppUserId && participantUserIds.has(a.spacesAppUserId))
         .map(a => ({ slug: a.slug, name: a.name, color: a.color }));
@@ -893,6 +892,17 @@ export class EmailController {
     }
   });
 
+  /** The caller is a member of the channel, and the conversation is one of that channel's. */
+  private async requireConversationInChannel(conversationId: string, channelId: string, userId: string): Promise<void> {
+    if (!(await this.channelParticipantRepo.isParticipant(channelId, userId))) {
+      throw new ContractError(403, { error: 'Not a member of this channel' });
+    }
+    const conversation = await this.conversationRepo.findById(conversationId);
+    if (conversation?.channelId !== channelId) {
+      throw new ContractError(404, { error: 'Conversation not found in this channel' });
+    }
+  }
+
   autoDraftTranscript = controller(api.email.autoDraftTranscript, async (input, reply) => {
     try {
       const { conversationId } = input.params;
@@ -903,10 +913,7 @@ export class EmailController {
 
       const userId = input.user?.id;
       if (!userId) throw new ContractError(401, { error: 'Unauthenticated' });
-      const isMember = await this.channelParticipantRepo.isParticipant(channelId, userId);
-      if (!isMember) {
-        throw new ContractError(403, { error: 'Not a member of this channel' });
-      }
+      await this.requireConversationInChannel(conversationId, channelId, userId);
 
       const preference = await this.emailChannelPreferenceRepo.findByChannelId(channelId);
       const agentSlug = preference?.autoDraftAgentSlug?.trim() || 'draft-agent';
@@ -927,6 +934,10 @@ export class EmailController {
 
       reply.status(200);
       reply.header('Cache-Control', 'no-store');
+      // Sealed history opens only in the persona's own browser: another member gets none, not markers.
+      if (userId !== personaUserId && JSON.stringify(transcript.data ?? []).includes('⟦ref:')) {
+        return { available: false, messages: [] };
+      }
       return { available: true, agentSlug, ...transcript };
     } catch (error: any) {
       if (error instanceof ContractError) throw error;
@@ -947,14 +958,12 @@ export class EmailController {
 
       const userId = input.user?.id;
       if (!userId) throw new ContractError(401, { error: 'Unauthenticated' });
-      const isMember = await this.channelParticipantRepo.isParticipant(channelId, userId);
-      if (!isMember) {
-        throw new ContractError(403, { error: 'Not a member of this channel' });
-      }
+      await this.requireConversationInChannel(conversationId, channelId, userId);
 
       const preference = await this.emailChannelPreferenceRepo.findByChannelId(channelId);
       const agentSlug = preference?.autoDraftAgentSlug?.trim() || 'draft-agent';
-      const targetConversationId = uuidv4().replace(/_/g, '-');
+      // A chat of the user's own: claw-auth lets a person claim only `chat-` conversations.
+      const targetConversationId = `chat-${uuidv4()}`;
 
       const forked = await forkClawConversation({
         agentSlug,
@@ -962,6 +971,7 @@ export class EmailController {
         targetConversationId,
         userId,
         spacesWorkspaceId: input.user?.workspaceId,
+        deviceSignature: input.body?.deviceSignature,
       });
 
       if (!forked.success) {

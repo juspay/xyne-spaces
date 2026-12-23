@@ -1,5 +1,16 @@
-import { CLAW_API_BASE, ClawApiError, clawApiRequest, clawRequest } from './clawRequest';
-import { clawAdminPasskeyHeaders } from './clawDevice';
+import { connectorCredentialsBody } from './clawMcpService';
+import {
+  parseTextMarker,
+  textMarker,
+} from '../../../../../packages/xyne-claw-shared/src/text-refs';
+import {
+  CLAW_API_BASE,
+  ClawApiError,
+  clawApiRequest,
+  clawRequest,
+  openClawTexts,
+} from './clawRequest';
+import { clawAdminPasskeyHeaders, clawTextActivateSignature } from './clawDevice';
 import type {
   AdminAccessFlags,
   AdminDateRange,
@@ -33,9 +44,24 @@ export async function listPendingRequests(
   userId: string,
   scope: AdminOrgScope,
 ): Promise<AgentRequestItem[]> {
-  return clawApiRequest<AgentRequestItem[]>(`/agents/requests/pending${scopeQuery(scope)}`, {
-    userId,
-  });
+  const requests = await clawApiRequest<AgentRequestItem[]>(
+    `/agents/requests/pending${scopeQuery(scope)}`,
+    { userId, openTexts: false },
+  );
+  return openClawTexts(requests.map(withSkillBase));
+}
+
+/** A sealed skill proposal (`⟦text:t@n⟧`, base `v:<m>`) gets its base version's marker, opened with it for the diff. */
+function withSkillBase(request: AgentRequestItem): AgentRequestItem {
+  const proposed = parseTextMarker(request.proposedContent);
+  const base = /^v:(\d+)$/.exec(request.baseContentHash ?? '')?.[1];
+  return request.requestType === 'skill_update' && proposed?.version && base
+    ? {
+        ...request,
+        baseContent: textMarker(proposed.id, Number(base)),
+        proposedTextKey: `${proposed.id}@${proposed.version}`,
+      }
+    : request;
 }
 
 export async function getClawAgentBySlug(
@@ -55,6 +81,28 @@ export async function approveAgentRequest(userId: string, requestId: string): Pr
     userId,
     method: 'POST',
   });
+}
+
+/**
+ * Approve or reject a skill_update proposal (applied by claw-auth, not just marked). A sealed one
+ * (`proposedTextKey`, `t_…@n`) is signed by this device: the data plane activates or rejects that version.
+ */
+export async function resolveSkillUpdateRequest(
+  userId: string,
+  requestId: string,
+  decision: 'approve' | 'reject',
+  proposedTextKey?: string | null,
+): Promise<void> {
+  const deviceSignature = proposedTextKey
+    ? await clawTextActivateSignature(
+        proposedTextKey,
+        decision === 'approve' ? 'activate' : 'reject',
+      )
+    : undefined;
+  await clawApiRequest<unknown>(
+    `/skills/skill-update-requests/${encodeURIComponent(requestId)}/${decision}`,
+    { userId, method: 'POST', body: JSON.stringify(deviceSignature ? { deviceSignature } : {}) },
+  );
 }
 
 export async function rejectAgentRequest(
@@ -235,10 +283,9 @@ export async function setMcpGlobalCredentials(
   type: string,
   credentials: Record<string, string>,
 ): Promise<void> {
-  await clawApiRequest<unknown>(
-    `/admin/mcp-servers/${encodeURIComponent(type)}/global-credentials`,
-    { userId, method: 'PUT', body: JSON.stringify({ credentials }) },
-  );
+  const path = `/admin/mcp-servers/${encodeURIComponent(type)}/global-credentials`;
+  const box = await connectorCredentialsBody(`${path}/intake`, userId, credentials);
+  await clawApiRequest<unknown>(path, { userId, method: 'PUT', body: JSON.stringify(box) });
 }
 
 export async function deleteMcpGlobalCredentials(userId: string, type: string): Promise<void> {

@@ -17,8 +17,11 @@ import { ownerUserIdFilter, userIdFilter } from "./userIdFilter.js";
  */
 
 export interface ChatProjectInput {
+  /** A sealed create's row id (texts/intake). */
+  id?: string | undefined;
   name: string;
   icon?: string | null | undefined;
+  /** A stored text's marker, or "" (put by the route first). */
   instructions?: string | undefined;
   instructionsEnabled?: boolean | undefined;
   /**
@@ -81,6 +84,7 @@ export const chatProjectRepository = {
     });
     return prisma.chatProject.create({
       data: {
+        ...(input.id ? { id: input.id } : {}),
         ownerUserId,
         orgId,
         name: input.name,
@@ -153,17 +157,6 @@ export const chatProjectRepository = {
       ),
     );
     return results.reduce((total, result) => total + result.count, 0);
-  },
-
-  /** The instruction text to inject, or "" when absent, disabled or blank —
-   *  same contract as userAgentInstructionRepository.getEnabledText. */
-  getEnabledInstructions: async (projectId: string): Promise<string> => {
-    const row = await prisma.chatProject.findUnique({
-      where: { id: projectId },
-      select: { instructions: true, instructionsEnabled: true },
-    });
-    if (!row || !row.instructionsEnabled) return "";
-    return (row.instructions ?? "").trim();
   },
 
   /** What a run needs: the instructions for whichever project holds this chat,

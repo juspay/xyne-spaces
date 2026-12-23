@@ -17,6 +17,14 @@ export function safeUrl(url: string): string {
   }
 }
 
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
+}
+
 /** The last page load that failed in a page, for error messages (see `tracePage`). */
 export interface NavigationFailure {
   url: string;
@@ -31,11 +39,12 @@ export interface PageTrace {
 /**
  * Logs where a page goes, so a session's path through Google sign-in and Meet can be
  * followed in the logs: every main-frame navigation, every page load that fails (with
- * Chrome's error, e.g. net::ERR_NAME_NOT_RESOLVED) or gets an HTTP error, crashes, and
- * popups. URLs go through `safeUrl`; no page content is logged.
+ * Chrome's error, e.g. net::ERR_NAME_NOT_RESOLVED) or gets an HTTP error, each host whose
+ * other requests fail (e.g. refused by the proxy), crashes, and popups. URLs go through `safeUrl`; no page content is logged.
  */
 export function tracePage(page: Page, fields: Record<string, unknown>): PageTrace {
   let lastFailure: NavigationFailure | null = null;
+  const hostsFailed = new Set<string>();
   const isMain = (request: Request) => {
     try {
       return request.isNavigationRequest() && request.frame() === page.mainFrame();
@@ -47,7 +56,16 @@ export function tracePage(page: Page, fields: Record<string, unknown>): PageTrac
     if (frame === page.mainFrame()) log.info("page_navigated", { ...fields, url: safeUrl(frame.url()) });
   });
   page.on("requestfailed", (request) => {
-    if (!request.isNavigationRequest()) return;
+    if (!request.isNavigationRequest()) {
+      // A host the proxy refuses fails all its requests: one line per host and error, no paths.
+      const error = request.failure()?.errorText ?? "unknown";
+      const host = hostOf(request.url());
+      // Chrome cancelling its own requests is normal.
+      if (!host || error === "net::ERR_ABORTED" || hostsFailed.has(`${host} ${error}`) || hostsFailed.size >= 30) return;
+      hostsFailed.add(`${host} ${error}`);
+      log.warn("page_host_failed", { ...fields, host, error });
+      return;
+    }
     const failure = { url: safeUrl(request.url()), error: request.failure()?.errorText ?? "unknown" };
     const main = isMain(request);
     if (main) lastFailure = failure;

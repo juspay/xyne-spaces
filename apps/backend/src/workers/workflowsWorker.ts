@@ -120,11 +120,17 @@ class WorkflowsWorker {
    * other.
    */
   private async runCronTick({ workflowId, workspaceId: carried }: WorkflowsCronJobData): Promise<void> {
-    // The tick's own workspace when it carries one; else the lookup (older repeatables).
-    const workspaceId = carried ?? (await workspaceForWorkflow(workflowId));
+    // The workflow row's workspace. A tick that carries another one is not for this workflow.
+    const workspaceId = await workspaceForWorkflow(workflowId);
     if (!workspaceId) {
       logger.info(
         `[WORKFLOWS-WORKER] cron tick for unknown workflow ${workflowId} — skipping`,
+      );
+      return;
+    }
+    if (carried && carried !== workspaceId) {
+      logger.warn(
+        `[WORKFLOWS-WORKER] cron tick for workflow ${workflowId} carries workspace ${carried}, the workflow is in ${workspaceId} — skipping`,
       );
       return;
     }

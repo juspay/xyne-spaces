@@ -25,7 +25,6 @@ import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { config } from '@/config/env';
 import type { CanvasBlobEnvelope, SealedCanvasReply, SealedMarkedItem } from '@/services/encryption';
 import { logger } from '@/utils/logger';
-import { sanitizeForLog } from '@/middleware/decryptionMiddleware';
 import { formatToISTLocaleString } from '@/utils/dateUtils';
 import type { Prisma } from '@prisma/client';
 import { canvasContentRev, isCanvasContentKeyed } from '@xyne/shared/zero/mutators';
@@ -171,12 +170,6 @@ function renderSealedPromptTemplate(
   }
   parts.push(template.slice(last));
   return parts.filter((part) => part !== '');
-}
-
-/** The workspace a canvas belongs to, for composing its sealed title. */
-async function canvasWorkspaceId(canvasId: string): Promise<string | undefined> {
-  const canvas = await DatabaseClient.getInstance().canvas.findUnique({ where: { id: canvasId }, select: { workspaceId: true } });
-  return canvas?.workspaceId ?? undefined;
 }
 
 export interface RecordingSummaryTemplateSelection<T extends SummaryTemplateCandidate = DbSummaryTemplate> {
@@ -1859,269 +1852,6 @@ MANDATORY OUTPUT CONTRACT:
   }
 
   /**
-   * Update an existing detailed summary Canvas with new content.
-   * Same canonical canvas id is used, so existing links remain valid.
-   */
-  async updateDetailedSummaryCanvas(
-    canvasId: string,
-    markdownSummary: string,
-    updatedByUserId: string,
-    channelId: string | null,
-    currentVersion: number,
-    callId: string,
-    callTitle?: CallTitle,
-    citationCtx?: CitationContext,
-    callStartedAt?: Date,
-    isRecording: boolean = false,
-  ): Promise<string | null> {
-    try {
-      const prisma = DatabaseClient.getInstance();
-      const now = new Date();
-
-      // Prepare canvas content (title, content, mentions, citations). Falls back to
-      // a timestamp-based title (instead of the bare "(Updated)" placeholder) when
-      // callTitle isn't ready yet — e.g. AI title generation is still racing this update.
-      const { title, content: sanitizedContent, mentionedUserIds } = await this.prepareCanvasContent(
-        markdownSummary,
-        channelId,
-        callStartedAt,
-        callTitle,
-        citationCtx,
-        await canvasWorkspaceId(canvasId),
-      );
-
-      const newVersion = currentVersion + 1;
-
-      // Sync to Y-Sweet (the source of truth) FIRST. If it fails, don't bump the
-      // DB version/metadata — return null so the caller reports the failure
-      // instead of leaving a canvas whose recorded version doesn't match its
-      // (unchanged) content.
-      const ysweetSynced = await writeCanvasContent(canvasId, sanitizedContent as unknown as BlockNoteBlock[]);
-      if (!ysweetSynced) {
-        logger.error(`[CallDocumentService] Y-Sweet sync failed for canvas ${canvasId}; aborting update`);
-        return null;
-      }
-
-      // The content (DB JSON too) is written above.
-      await prisma.canvas.update({
-        where: { id: canvasId },
-        data: {
-          title,
-          lastEditedBy: updatedByUserId,
-          lastEditedAt: now,
-          updatedAt: now,
-          metadata: {
-            source: 'call_detailed_summary',
-            callId,
-            isRecording,
-            isAiGenerated: true,
-            generatedAt: now.toISOString(),
-            mentionedUserIds,
-            version: newVersion,
-            lastUpdatedAt: now.toISOString(),
-          },
-        },
-      });
-
-      logger.info(`[CallDocumentService] Updated detailed summary canvas ${canvasId} for call ${callId}, version ${currentVersion} -> ${newVersion}`);
-
-      // Queue Vespa re-indexing for the updated canvas
-      await this.queueVespaIndexing(canvasId, updatedByUserId, 'update');
-
-      return canvasId;
-    } catch (error) {
-      logger.error('[CallDocumentService] Failed to update detailed summary canvas:', error);
-      return null;
-    }
-  }
-
-  /**
-   * Write the final, complete detailed-summary content into a canvas that was
-   * created from the first delta for live streaming. Keeps the version the
-   * provisional message already announced (no extra increment) and returns
-   * false if the Y-Sweet write fails, so the caller can surface it rather than
-   * reporting success.
-   */
-  async finalizeDetailedSummaryCanvas(
-    canvasId: string,
-    markdownSummary: string,
-    updatedByUserId: string,
-    channelId: string | null,
-    callId: string,
-    callStartedAt: Date,
-    callTitle?: CallTitle,
-    citationCtx?: CitationContext,
-    sideEffectContextPromise?: Promise<CanvasSideEffectContext | null>,
-    isRecording: boolean = false,
-  ): Promise<boolean> {
-    try {
-      const prisma = DatabaseClient.getInstance();
-      const now = new Date();
-
-      const { title, content: sanitizedContent, mentionedUserIds } = await this.prepareCanvasContent(
-        markdownSummary,
-        channelId,
-        callStartedAt,
-        callTitle,
-        citationCtx,
-        await canvasWorkspaceId(canvasId),
-      );
-
-      // Y-Sweet is the source of truth; write the authoritative content first and
-      // bail out if it fails rather than reporting a success that never landed.
-      const ysweetSynced = await writeCanvasContent(canvasId, sanitizedContent as unknown as BlockNoteBlock[]);
-      if (!ysweetSynced) {
-        logger.error(`[CallDocumentService] Final Y-Sweet sync failed for canvas ${canvasId}`);
-        return false;
-      }
-
-      // Refresh title + mentions metadata at the same reserved initial version.
-      await prisma.canvas.update({
-        where: { id: canvasId },
-        data: {
-          title,
-          lastEditedBy: updatedByUserId,
-          lastEditedAt: now,
-          updatedAt: now,
-          metadata: {
-            source: 'call_detailed_summary',
-            callId,
-            isRecording,
-            isAiGenerated: true,
-            generatedAt: now.toISOString(),
-            mentionedUserIds,
-            version: INITIAL_DETAILED_SUMMARY_CANVAS_VERSION,
-          },
-        },
-      });
-
-      // Queue the authoritative index before notifying anyone about the finalized
-      // canvas. The deferred insert handler skips its own Vespa job.
-      await this.queueVespaIndexing(canvasId, updatedByUserId, 'update');
-
-      // Creation side effects were intentionally deferred while this canvas was
-      // empty. Run them now so the handler reads the finalized mention metadata.
-      try {
-        const sideEffectContext = sideEffectContextPromise
-          ? await sideEffectContextPromise
-          : await this.createCanvasSideEffectHandler(updatedByUserId);
-        if (sideEffectContext) {
-          await sideEffectContext.canvasHandler.onDeferredInsert({
-            entityId: canvasId,
-            entityType: 'canvases',
-            operation: 'insert',
-          });
-        }
-      } catch (sideEffectError) {
-        logger.error('[CallDocumentService] Failed to run finalized canvas insert side effects:', sideEffectError);
-      }
-
-      return true;
-    } catch (error) {
-      logger.error('[CallDocumentService] Failed to finalize detailed summary canvas:', error);
-      return false;
-    }
-  }
-
-  /**
-   * Replace the Y-Sweet content of an in-progress detailed-summary canvas
-   * without changing its title, metadata, version, or search index. The final
-   * authoritative write is still handled by finalizeDetailedSummaryCanvas.
-   */
-  async syncStreamingDetailedSummaryCanvas(
-    canvasId: string,
-    markdownSummary: string,
-    _updatedByUserId: string,
-    citationCtx?: CitationContext,
-  ): Promise<boolean> {
-    try {
-      const { blocks } = await convertMarkdownToBlockNote(
-        markdownSummary,
-        new Map<string, ParticipantInfo>(),
-        citationCtx,
-      );
-      if (blocks.length === 0) return true;
-
-      return Boolean(await writeCanvasContent(
-        canvasId,
-        sanitizeBlockNoteContent(blocks) as unknown as BlockNoteBlock[],
-      ));
-    } catch (error) {
-      logger.error(
-        `[CallDocumentService] Failed to sync streaming detailed summary canvas ${canvasId}:`,
-        error,
-      );
-      return false;
-    }
-  }
-
-  /**
-   * Create or update detailed summary Canvas.
-   * If an existing canvas is found for the call, updates it instead of creating a duplicate.
-   */
-  async createOrUpdateDetailedSummaryCanvas(
-    callId: string,
-    markdownSummary: string,
-    createdByUserId: string,
-    conversationId: string | null,
-    channelId: string | null,
-    callStartedAt: Date,
-    callCreatorUserId: string,
-    callTitle?: CallTitle,
-    citationCtx?: CitationContext,
-    workspaceIdOverride?: string,
-    isRecording: boolean = false,
-  ): Promise<{ canvasId: string | null; version: number }> {
-    // Check if an existing canvas exists for this call
-    const existingCanvas = await findExistingDetailedSummaryCanvas(callId);
-
-    if (existingCanvas) {
-      // Update existing canvas instead of creating a new one
-      const updatedCanvasId = await this.updateDetailedSummaryCanvas(
-        existingCanvas.canvasId,
-        markdownSummary,
-        createdByUserId,
-        channelId,
-        existingCanvas.version,
-        callId,
-        callTitle,
-        citationCtx,
-        callStartedAt,
-        isRecording,
-      );
-
-      await this.linkDetailedSummaryCanvasToCall(callId, updatedCanvasId);
-
-      return {
-        canvasId: updatedCanvasId,
-        version: existingCanvas.version + 1,
-      };
-    }
-
-    // No existing canvas, create a new one
-    const canvasId = await this.createDetailedSummaryCanvas(
-      callId,
-      markdownSummary,
-      createdByUserId,
-      conversationId,
-      channelId,
-      callStartedAt,
-      callCreatorUserId,
-      callTitle,
-      citationCtx,
-      workspaceIdOverride,
-      { isRecording },
-    );
-
-    await this.linkDetailedSummaryCanvasToCall(callId, canvasId);
-
-    return {
-      canvasId,
-      version: INITIAL_DETAILED_SUMMARY_CANVAS_VERSION,
-    };
-  }
-
-  /**
    * Put the summary canvas id on the Call row, so the summary can be found from the call alone
    */
   private async linkDetailedSummaryCanvasToCall(
@@ -2612,6 +2342,27 @@ A comprehensive detailed summary has been generated from this call.
   }
 
   /**
+   * Why a detailed summary has no sealed canvas to go to. There is no other way to make one: the
+   * reply is never decrypted here, so the summary is refused (an old canvas made before canvas
+   * encryption is not regenerated).
+   */
+  unsealedSummaryRefusal(existingCanvasId: string | undefined): { reason: string; error: string } {
+    if (!isGatewayLlmEnabled()) {
+      return { reason: 'egress_gateway_off', error: 'Detailed summaries need the egress gateway' };
+    }
+    if (existingCanvasId) {
+      return {
+        reason: 'canvas_not_encrypted',
+        error: 'This summary was made before summaries were encrypted and cannot be regenerated',
+      };
+    }
+    if (!config.ysweet.contentEncryption) {
+      return { reason: 'canvas_encryption_off', error: 'Detailed summaries need canvas encryption (CANVAS_CONTENT_ENCRYPTION_ENABLED)' };
+    }
+    return { reason: 'canvas_key_failed', error: 'Failed to create an encrypted summary canvas' };
+  }
+
+  /**
    * a new sealed-summary canvas gets its key from its creation write. Without one (Enc failed)
    * it is removed, and the summary takes the legacy path.
    */
@@ -2853,26 +2604,22 @@ A comprehensive detailed summary has been generated from this call.
         return `Detailed Summary - ${callTitle || fallback}`;
       };
 
-      // Only a brand-new canvas streams live. A rerun keeps its existing (valid)
-      // content untouched and is written exactly once at the end, so a
-      // mid-generation failure can never leave a previously-good summary erased.
+      // A rerun keeps its existing (valid) content untouched until the new sealed canvas is
+      // written, so a mid-generation failure can never leave a previously-good summary erased.
       const existingCanvas = await findExistingDetailedSummaryCanvas(callId);
       const summaryTemplate = await summaryTemplatePromise;
       // Bot-created calls get the template's own format, from the un-numbered transcript.
       const botTemplate = botCreated ? summaryTemplate : null;
-      const generateSummary = (
-        onDelta?: (accumulatedContent: string) => void | Promise<void>,
-        replyCanvas?: SummaryReplyCanvas,
-      ): Promise<string | null> =>
+      const generateSummary = (replyCanvas: SummaryReplyCanvas): Promise<string | null> =>
         botTemplate
-          ? this.generateBotCallSummary(transcript, callId, botTemplate, onDelta, undefined, replyCanvas, sealed)
+          ? this.generateBotCallSummary(transcript, callId, botTemplate, undefined, undefined, replyCanvas, sealed)
           : this.generateAnnotatedCallSummary(
               numberedTranscript,
               callId,
               summaryTemplate,
               customPrompt,
               channelSummaryPrompt,
-              onDelta,
+              undefined,
               replyCanvas,
               sealed,
             );
@@ -2906,7 +2653,7 @@ A comprehensive detailed summary has been generated from this call.
         }
         newCanvasId = existingCanvas ? null : canvasId;
         const replyCanvas = this.summaryReplyCanvas(canvasId, channel.workspaceId, citationCtx, speakerParticipantMap);
-        await generateSummary(undefined, replyCanvas);
+        await generateSummary(replyCanvas);
         if (!replyCanvas.sealed) {
           logDetailedSummaryFailed(callId, 'generation_failed');
           if (newCanvasId) await this.cleanupFailedDetailedSummaryCanvas(newCanvasId, conversationId, callId, xyneAutomaticBot.id);
@@ -2943,239 +2690,11 @@ A comprehensive detailed summary has been generated from this call.
         return { success: true, canvasUrl, ...(botTemplate && { rawSummary: replyCanvas.sealed.rawSummary }) };
       }
 
-      if (existingCanvas) {
-        const annotatedMarkdown = await generateSummary();
-        if (!annotatedMarkdown) {
-          logDetailedSummaryFailed(callId, 'generation_failed');
-          return { success: false, error: 'Failed to generate detailed summary' };
-        }
-
-        await this.persistCallMarkedItems(
-          callId,
-          extractMarkedItemsFromRecordingSummary(annotatedMarkdown, citationCtx.segments),
-          summaryTemplate,
-        );
-        const detailedSummaryMarkdown =
-          stripRecordingSummaryMarkedItemAnnotations(annotatedMarkdown);
-
-        // A rerun keeps its existing title; only wait on concurrent title
-        // generation when the call has no title yet, so a present title does
-        // not add needless latency here.
-        if (!resolvedCallTitle) {
-          await callTitlePromise;
-        }
-
-        // Single update reserves one version for this generation; the message
-        // announces that same version.
-        const { canvasId, version } = await this.createOrUpdateDetailedSummaryCanvas(
-          callId,
-          detailedSummaryMarkdown,
-          xyneAutomaticBot.id,
-          conversationId,
-          conversation.channelId,
-          call.startedAt,
-          call.createdByUserId,
-          resolvedCallTitle,
-          citationCtx,
-          undefined,
-          false,
-        );
-        if (!canvasId) {
-          logDetailedSummaryFailed(callId, 'canvas_update_failed');
-          return { success: false, error: 'Failed to update detailed summary canvas' };
-        }
-        await this.persistCallSummaryTemplate(call, summaryTemplate);
-
-        const canvasUrl = getCanvasUrl(canvasId);
-        await this.postDetailedSummaryToConversation(
-          conversationId,
-          callId,
-          canvasUrl,
-          await buildCanvasTitle(resolvedCallTitle),
-          channel.workspaceId,
-          version
-        );
-        return { success: true, canvasUrl, ...(botTemplate && { rawSummary: annotatedMarkdown }) };
-      }
-
-      // New canvas: start the LLM first. The first content delta creates the
-      // canvas with that content already in Y-Sweet, then publishes its URL.
-      // This avoids both an empty dangling canvas and waiting for call-title
-      // generation before detailed-summary streaming can begin.
-      // no streaming writer (the engines answer once). The first delta creates the canvas,
-      // finalize writes the authoritative content.
-      let canvasUrl: string | null = null;
-      // The call title the posted link was built from: the link is rebuilt when it changes.
-      let postedCanvasTitleSource: CallTitle | undefined;
-      let canvasInitialization: Promise<void> | null = null;
-      let canvasInitializationError: Error | null = null;
-      const getCanvasInitializationError = (): Error | null => canvasInitializationError;
-      let sideEffectContextPromise: Promise<CanvasSideEffectContext | null> | null = null;
-
-      const ensureStreamingCanvas = async (firstMarkdown: string): Promise<void> => {
-        if (canvasInitialization || canvasInitializationError) {
-          if (canvasInitialization) {
-            await canvasInitialization;
-          }
-          return;
-        }
-
-        canvasInitialization = (async (): Promise<void> => {
-          const canvasId = await this.createDetailedSummaryCanvas(
-            callId,
-            firstMarkdown,
-            xyneAutomaticBot.id,
-            conversationId,
-            conversation.channelId,
-            call.startedAt,
-            call.createdByUserId,
-            resolvedCallTitle,
-            citationCtx,
-            undefined,
-            { deferInsertSideEffects: true },
-          );
-          if (!canvasId) {
-            throw new Error('Failed to create detailed summary canvas');
-          }
-
-          // Resolve the side-effect identity once, concurrently with streaming,
-          // and reuse it during finalization without delaying this first chunk.
-          sideEffectContextPromise = this.createCanvasSideEffectHandler(xyneAutomaticBot.id)
-            .catch(sideEffectIdentityError => {
-              logger.error(`[${callId}] detailed_summary_side_effect_identity_unavailable`, {
-                error: sideEffectIdentityError instanceof Error
-                  ? sideEffectIdentityError.message
-                  : String(sideEffectIdentityError),
-              });
-              return null;
-            });
-
-          newCanvasId = canvasId;
-          await this.linkDetailedSummaryCanvasToCall(callId, canvasId);
-          canvasUrl = getCanvasUrl(canvasId);
-          postedCanvasTitleSource = resolvedCallTitle;
-
-          // The initial Y-Sweet document already contains the first accumulated
-          // chunk. Publish the link only after that write has completed.
-          await this.postDetailedSummaryToConversation(
-            conversationId,
-            callId,
-            canvasUrl,
-            await buildCanvasTitle(postedCanvasTitleSource),
-            channel.workspaceId,
-            INITIAL_DETAILED_SUMMARY_CANVAS_VERSION,
-          );
-        })().catch((initializationError) => {
-          canvasInitializationError = initializationError instanceof Error
-            ? initializationError
-            : new Error(String(initializationError));
-          logger.error(`[${callId}] detailed_summary_canvas_initialization_failed`, {
-            error: canvasInitializationError.message,
-          });
-        });
-
-        await canvasInitialization;
-      };
-
-      let detailedSummaryMarkdown = await generateSummary(async (accumulated: string) => {
-        // Stripped from every delta so `[xyne-action]` is never visible.
-        await ensureStreamingCanvas(stripRecordingSummaryMarkedItemAnnotations(accumulated));
-      });
-
-      if (sealed && detailedSummaryMarkdown) {
-        logger.info(`[${sanitizeForLog(callId)}] e2ee: backend_detailed_summary_sealed`, {
-          citations: (detailedSummaryMarkdown.match(/\[clf-\d+\]/g) ?? []).length,
-          chips: 'segment_number_only',
-          transcriptHeldByBackend: 'sealed_only',
-          // This reply is read here in plaintext to build the canvas (see the threat model on
-          // transcriptService.processSealedTranscript).
-          plaintextReplyRead: 'detailed_summary',
-        });
-      }
-      if (!detailedSummaryMarkdown) {
-        logDetailedSummaryFailed(callId, 'generation_failed');
-        if (newCanvasId) {
-          await this.cleanupFailedDetailedSummaryCanvas(newCanvasId, conversationId, callId, xyneAutomaticBot.id);
-        }
-        return { success: false, error: 'Failed to generate detailed summary' };
-      }
-
-      const rawSummary = botTemplate ? detailedSummaryMarkdown : undefined;
-
-      // Markers come off the ANNOTATED copy; everything downstream renders stripped.
-      await this.persistCallMarkedItems(
-        callId,
-        extractMarkedItemsFromRecordingSummary(detailedSummaryMarkdown, citationCtx.segments),
-        summaryTemplate,
-      );
-      detailedSummaryMarkdown = stripRecordingSummaryMarkedItemAnnotations(detailedSummaryMarkdown);
-
-      // Defensive fallback for providers that return final content without any
-      // content delta. The response is already complete, so initialize the
-      // canvas without starting a writer that nothing would later stop.
-      if (!newCanvasId && !canvasInitializationError) {
-        await ensureStreamingCanvas(detailedSummaryMarkdown);
-      }
-      const initializationFailure = getCanvasInitializationError();
-      if (initializationFailure || !newCanvasId || !canvasUrl) {
-        logDetailedSummaryFailed(callId, 'canvas_create_failed', initializationFailure);
-        if (newCanvasId) {
-          await this.cleanupFailedDetailedSummaryCanvas(newCanvasId, conversationId, callId, xyneAutomaticBot.id);
-        }
-        return {
-          success: false,
-          error: initializationFailure?.message || 'Failed to create detailed summary canvas',
-        };
-      }
-
-      await callTitlePromise;
-      const finalizedCanvasId = newCanvasId;
-      const finalizedCanvasUrl = canvasUrl;
-
-      // Finalize at the same initial version: authoritative content + title/mentions
-      // + re-index. Returns false if the Y-Sweet write fails so we don't report
-      // success on a lost final write.
-      const finalized = await this.finalizeDetailedSummaryCanvas(
-        finalizedCanvasId,
-        detailedSummaryMarkdown,
-        xyneAutomaticBot.id,
-        conversation.channelId,
-        callId,
-        call.startedAt,
-        resolvedCallTitle,
-        citationCtx,
-        sideEffectContextPromise ?? undefined,
-        false,
-      );
-      if (!finalized) {
-        logDetailedSummaryFailed(callId, 'canvas_finalize_failed');
-        await this.cleanupFailedDetailedSummaryCanvas(finalizedCanvasId, conversationId, callId, xyneAutomaticBot.id);
-        return { success: false, error: 'Failed to write final detailed summary content' };
-      }
-      await this.persistCallSummaryTemplate(call, summaryTemplate);
-
-      // If the title LLM completed after the first content delta, update the
-      // already-posted link to match the finalized canvas title. This remains
-      // at the initial version and therefore does not display an "updated" indicator.
-      // The title is built from the call title alone, so it changed exactly when that did.
-      if (postedCanvasTitleSource !== resolvedCallTitle) {
-        try {
-          await this.postDetailedSummaryToConversation(
-            conversationId,
-            callId,
-            finalizedCanvasUrl,
-            await buildCanvasTitle(resolvedCallTitle),
-            channel.workspaceId,
-            INITIAL_DETAILED_SUMMARY_CANVAS_VERSION,
-          );
-        } catch (messageTitleError) {
-          logger.warn(`[${callId}] detailed_summary_message_title_refresh_failed`, {
-            error: messageTitleError instanceof Error ? messageTitleError.message : String(messageTitleError),
-          });
-        }
-      }
-
-      return { success: true, canvasUrl: finalizedCanvasUrl, ...(rawSummary && { rawSummary }) };
+      // No sealed canvas to write to: refused. The reply is never decrypted here, so there is no
+      // plaintext-canvas path (an old canvas made before canvas encryption is not regenerated).
+      const refusal = this.unsealedSummaryRefusal(existingCanvas?.canvasId);
+      logDetailedSummaryFailed(callId, refusal.reason);
+      return { success: false, error: refusal.error };
     } catch (error) {
       logDetailedSummaryFailed(callId, 'unexpected_error', error);
       // If a brand-new canvas + link was already published before the throw,

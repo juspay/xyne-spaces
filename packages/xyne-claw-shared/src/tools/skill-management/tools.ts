@@ -9,13 +9,12 @@
  *                   `serverType==="skill"` branch persists the Skill row owned
  *                   by the approver. Nothing is written until approval.
  *
- *   update-skill  → NON-write tool that PROPOSES a change. It cannot self-apply
- *                   because the approver is the skill's OWNER, who may be a
- *                   different user. execute() posts to claw-auth's
- *                   /skills/:slug/propose-update, which computes the diff,
- *                   records a SkillChangeRequest, and DMs the owner a card
- *                   showing ONLY the diff. The owner's click drives the actual
- *                   update via flow-action's `actionType==="skill-update"`.
+ *   update-skill  → NON-write tool that PROPOSES a change. It cannot self-apply:
+ *                   only an admin approves a skill update. execute() posts to
+ *                   claw-auth's /skills/:slug/propose-update, which records a
+ *                   skill_update request for the admins' Requests tab and
+ *                   tells the skill's owner. The skill keeps its current
+ *                   version until an admin approves.
  *
  * Both tools deliberately keep persistence OUT of the pod: the pod never has
  * DB access, and centralizing the write in claw-auth keeps one source of truth
@@ -23,6 +22,7 @@
  */
 
 import type { ToolDefinition } from "../types.js";
+import { serviceFetch } from "../../mcp/outbound.js";
 
 // Env is read lazily inside execute() (not at module load) so the values are
 // picked up from the pod environment at call time and are trivially stubbable
@@ -79,7 +79,7 @@ export const updateSkillTool: ToolDefinition = {
   slug: "update-skill",
   name: "Update Skill",
   description:
-    "Propose an update to an EXISTING Claw skill. You do not apply the change directly — the skill's owner receives a DM showing ONLY the diff (what you added/removed) and approves or declines it. " +
+    "Propose an update to an EXISTING Claw skill. You do not apply the change directly — an admin reviews the diff (what you added/removed) and approves or declines it, and the skill keeps its current version until then. " +
     "PREFERRED: provide `edits` — an array of {oldText, newText} anchored replacements. oldText must be copied EXACTLY from the current skill and must be unique within it; newText replaces it. " +
     "To insert a new section, use an edit whose oldText is the exact line/heading you want to insert after, and whose newText is that same line followed by your new section. " +
     "Edits scale with the CHANGE size, so they work on skills of any length. " +
@@ -107,7 +107,7 @@ export const updateSkillTool: ToolDefinition = {
         },
       },
       content: { type: "string", description: "Full replacement — small skills (<~8K chars) only; rejected for larger ones. Prefer `edits`." },
-      summary: { type: "string", description: "Optional short note describing what changed and why — shown to the owner alongside the diff." },
+      summary: { type: "string", description: "Optional short note describing what changed and why — shown to the admin alongside the diff." },
     },
     required: ["slug"],
   },
@@ -138,18 +138,39 @@ export const updateSkillTool: ToolDefinition = {
     }
 
     const url = `${authUrl()}/claw/api/v1/internal/skills/${encodeURIComponent(slug)}/propose-update`;
-    let res: Response;
-    try {
-      res = await fetch(url, {
+    const serviceAuth = context.serviceAuth;
+    const post = (body: Record<string, unknown>) =>
+      serviceFetch(authUrl(), url, {
         method: "POST",
         headers: {
           "content-type": "application/json",
           // The runtime's assertion + this run's session token, which names the user to claw-auth.
-          ...context.serviceAuth("POST", url),
+          ...serviceAuth("POST", url),
         },
-        body: JSON.stringify({ ...(edits.length > 0 ? { edits } : { content }), summary, agentSlug }),
+        body: JSON.stringify(body),
         signal: AbortSignal.timeout(20_000),
       });
+    const change = edits.length > 0 ? { edits } : { content };
+    let proposal: Record<string, unknown> = change;
+    let res: Response;
+    try {
+      // A stored skill text: the data plane makes the proposed version (the arguments reach this
+      // pod as references); claw-auth gets its marker and line counts, never the text.
+      if (context.proposeSkillText) {
+        const prepared = await post({ prepare: true });
+        const text = ((await prepared.json().catch(() => ({}))) as { data?: { text?: unknown } }).data?.text;
+        if (prepared.status === 404) return JSON.stringify({ error: `Skill "${slug}" not found in your org. Check the slug.` });
+        if (!prepared.ok) return JSON.stringify({ error: `propose-update failed (HTTP ${prepared.status})` });
+        if (typeof text !== "string") return JSON.stringify({ error: `Skill "${slug}" has no body to update.` });
+        try {
+          const made = await context.proposeSkillText(text, change, summary);
+          proposal = { proposal: made.versionMarker, base: made.base, diff: made.diff };
+        } catch (err) {
+          return JSON.stringify({ error: `The update was not proposed: ${err instanceof Error ? err.message : String(err)}` });
+        }
+      }
+      // The model's note is free text about the skill: it stays out of claw-auth for a stored text.
+      res = await post({ ...proposal, ...(context.proposeSkillText ? {} : { summary }), agentSlug });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return JSON.stringify({ error: `Failed to reach claw-auth at ${url}: ${msg}` });
@@ -170,7 +191,7 @@ export const updateSkillTool: ToolDefinition = {
     }
     return JSON.stringify({
       status: "proposed",
-      message: "Update proposed. The skill owner has been sent a DM showing the diff and can approve or decline it.",
+      message: "Update proposed. Only an admin can approve it (Claw → Admin → Requests); the skill keeps its current version until then.",
       data: json.data ?? null,
     });
   },

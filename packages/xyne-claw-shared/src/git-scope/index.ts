@@ -5,13 +5,14 @@
  * This folder is the "git scope": the list of repos ONE sandbox may use through git-gateway.
  *
  * repos.ts   -> profile to repo list (each address written one standard way)
- * token.ts   -> sign a list (claw-auth) and check a signed list (git-gateway)
+ * token.ts   -> sign a list (the vault signs the same format) and check a signed list (git-gateway)
  * request.ts -> read a git request that reaches git-gateway, and allow or refuse it
+ * push-branches.ts -> which branches of a repo a push may touch
  *
- * Why this is required : claw-auth signs the list and git-gateway checks it. Both must agree
- * byte for byte on the format, so both use this one shared code.
+ * Why this is required : the vault signs the list and git-gateway checks it. Both must agree
+ * byte for byte on the format this folder defines.
  *
- * Flow : runtime asks claw-auth -> claw-auth signs the profile's repos for that sandbox ->
+ * Flow : runtime asks the data plane -> the vault signs the profile's repos for that sandbox ->
  * runtime puts the list on the sandbox's claim -> git-gateway reads the claim, checks the
  * signature, and allows fetch/push only for repos on the list.
  *
@@ -47,7 +48,8 @@
  *                iat      integer  unix seconds, when the list was signed
  *                exp      integer  unix seconds, the claim's end time; exp > iat
  *                repos    array, may be empty, of { "repo": string, "access": "rw" | "r" }
- *                         with exactly those two members; no repo twice
+ *                         with exactly those two members, and on an "rw" entry
+ *                         optionally "push": string[]; no repo twice
  *              claim, ns, tpl, profile: 1 to 253 characters, no control characters.
  *              kid: 1 to 256 characters. iat, exp: 0 to 2^53 - 1.
  *   signature  ECDSA, curve P-256, SHA-256 (ES256, RFC 7518 section 3.4) over
@@ -57,6 +59,9 @@
  *   size       the whole token is at most 16384 characters.
  *
  *   access     "rw" = fetch and push, "r" = fetch only.
+ *   push       the branches a push may touch, one or more, none twice: a branch name
+ *              ("dev"), or the start of one followed by "*" ("fix/*"), never main or master. Without
+ *              it: "claw/*" only. See push-branches.ts.
  *   repo       the repository as "host/segment/segment[/segment...]": what
  *              normalizeRepoUrl (../tools/sandbox/repo-url.ts) returns for the
  *              repository's address. Its steps, in order:
@@ -98,6 +103,7 @@
  * Not rejected: the second valid form of an ECDSA signature (s replaced by
  * n - s). A token is a list, not an identifier; do not key anything on its bytes.
  */
+export * from "./push-branches.js";
 export * from "./repos.js";
 export * from "./template-rule.js";
 export * from "./token.js";

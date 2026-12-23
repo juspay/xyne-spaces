@@ -365,6 +365,6 @@ export const canvasContentKey = controller(api.canvas.key, async ({ body, user, 
 
 /** POST /api/ysweet/validate (legacy address of /internal/ysweet/validate), `ysweet-token` login. */
 export const ysweetValidateLegacy = controller(api.ysweet.validate, async ({ body }) => {
-  // Y-Sweet asks for the user it names (its server token is the auth); run in that user's workspace.
+  // Y-Sweet asks for the user it names (its signed service assertion is the auth); run in that user's workspace.
   return validateYSweetAccessForNamedUser(body);
 });

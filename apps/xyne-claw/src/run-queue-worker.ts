@@ -1,4 +1,5 @@
 import { DelayedError, Worker, type Job } from "bullmq";
+import { toolErrorClass } from "xyne-claw-shared";
 import { executeRunFromPayload, type InternalRunPayload, type RunOutcome } from "./run-execution.js";
 import { abortRunForOwnershipLoss, getActiveRunCount, sendCallback } from "./routes/run.js";
 import { gcsDownloadResultMarker } from "./storage.js";
@@ -34,7 +35,8 @@ import {
   overHighWater,
   underLowWater,
 } from "./pressure.js";
-import { clawAuthHeaders } from "./run-credentials.js";
+import { clawAuthHeaders, runTokenFor } from "./run-credentials.js";
+import { callbackFetch } from "./safe-fetch.js";
 
 const clog = createLogger("run-queue-worker");
 
@@ -71,7 +73,7 @@ export async function postProgressLabel(payload: InternalRunPayload, toolLabel: 
     clog.warn(`[run-queue] ignoring non-allowlisted progressUrl session=${sessionId}`);
     return;
   }
-  const res = await fetch(dest, {
+  const res = await callbackFetch(dest, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -115,7 +117,7 @@ async function notifyTerminalFailure(job: Job<InternalRunPayload> | undefined, e
     status: "failed",
     error: stalled
       ? "run_interrupted: the run's executor was lost twice — please retry"
-      : `run_interrupted: ${err.message}`,
+      : `run_interrupted: ${toolErrorClass(err.message)}`,
   });
 }
 
@@ -135,6 +137,17 @@ async function notifyRunTimeout(job: Job<InternalRunPayload>, limitMs: number): 
   });
 }
 
+/** The job with tokens good for `needSeconds`: its own and its callees' (run-credentials.ts runTokenFor). */
+async function withRunTokens(data: InternalRunPayload, needSeconds: number): Promise<InternalRunPayload> {
+  const [sessionToken, callableAgents] = await Promise.all([
+    data.sessionToken ? runTokenFor(data.sessionToken, needSeconds) : undefined,
+    data.callableAgents
+      ? Promise.all(data.callableAgents.map(async (a) => ("sessionToken" in a && a.sessionToken ? { ...a, sessionToken: await runTokenFor(a.sessionToken, needSeconds) } : a)))
+      : undefined,
+  ]);
+  return { ...data, ...(sessionToken ? { sessionToken } : {}), ...(callableAgents ? { callableAgents } : {}) };
+}
+
 async function runClaimedJob(
   job: Job<InternalRunPayload>,
   token: string | undefined,
@@ -150,7 +163,10 @@ async function runClaimedJob(
     throw new DelayedError();
   }
   metric.count("run_queue_claimed", { agent, session: sessionId, attempt: job.attemptsMade + 1 });
-  await postProgressLabel(job.data, "Working on it...").catch(() => {});
+  const limitMs = maxRunMs();
+  // Enough token for the whole run however long it was queued, plus its result's way back.
+  const payload = await withRunTokens(job.data, limitMs / 1000 + 600);
+  await postProgressLabel(payload, "Working on it...").catch(() => {});
   let fencedOut = false;
   registerOwnedSession(sessionId, ownerToken, () => {
     if (fencedOut) return;
@@ -162,10 +178,9 @@ async function runClaimedJob(
   });
   let outcome: RunOutcome;
   let timedOut = false;
-  const limitMs = maxRunMs();
   try {
     const result = await raceRunDeadline(
-      executeRunFromPayload(job.data, {
+      executeRunFromPayload(payload, {
         onDrainRequested: async () => "reschedule",
         isFencedOut: () => fencedOut,
       }),
@@ -194,7 +209,7 @@ async function runClaimedJob(
   }
   if (outcome === "rescheduled") {
     metric.count("run_queue_rescheduled", { agent, session: sessionId });
-    await postProgressLabel(job.data, "🕒 Re-queued — will resume shortly").catch(() => {});
+    await postProgressLabel(payload, "🕒 Re-queued — will resume shortly").catch(() => {});
     await job.moveToDelayed(Date.now() + 1_000, token);
     throw new DelayedError();
   }

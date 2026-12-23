@@ -542,9 +542,7 @@ pdb:
 {{- $_ := set $env "KATA_ROUTER_URL" "http://xyne-sandbox-router:8080" }}
 {{- $_ := set $env "KATA_NAMESPACE" $root.Values.global.namespace }}
 {{- $_ := set $env "KATA_TEMPLATE" $sb.template.name }}
-{{- $_ := set $env "SANDBOX_PREVIEW_BASE_URL" (include "xyne-root.publicUrl" $root) }}
 {{- else }}
-{{- $_ := set $env "SANDBOX_PREVIEW_BASE_URL" "" }}
 {{- $_ := set $v "serviceAccount" (mergeOverwrite ($v.serviceAccount | default dict) (dict "automount" true)) }}
 {{- end }}
 {{- $_ := set $v "env" $env }}
@@ -558,9 +556,6 @@ pdb:
 {{- $env = mergeOverwrite $env (include "xyne-root.redisEnv" (dict "root" $root) | fromYaml) }}
 {{- $env = mergeOverwrite $env (include "xyne-root.storageEnv" (dict "root" $root "mainBucket" "claw") | fromYaml) }}
 {{- $env = mergeOverwrite $env (include "xyne-root.otelEnv" (dict "root" $root) | fromYaml) }}
-{{- if (index $root.Values.apps "xyne-claw-mcp-service").enabled }}
-{{- $_ := set $env "CLAW_MCP_URL" "http://xyne-claw-mcp-service:3010" }}
-{{- end }}
 {{- $_ := set $v "env" $env }}
 {{- toYaml $v }}
 {{- end }}
@@ -575,21 +570,6 @@ pdb:
 {{- $env := dict "SPACES_BACKEND_URL" "http://xyne-backend" "XYNE_CLAW_AUTH_URL" "http://xyne-claw-auth:3003" "PUBLIC_SPACES_URL" (include "xyne-root.publicUrl" $root) }}
 {{- $env = mergeOverwrite $env (include "xyne-root.otelEnv" (dict "root" $root) | fromYaml) }}
 {{- $_ := set $v "env" $env }}
-{{- toYaml $v }}
-{{- end }}
-
-{{- define "xyne-root.appValues.xyne-transcription-agent" -}}
-{{- $root := .root }}
-{{- $v := include "xyne-root.appBase" (dict "root" $root "xyneImage" true "pool" "general" "identity" "transcription") | fromYaml }}
-{{- $env := dict "BACKEND_URL" "http://xyne-backend" }}
-{{- $env = mergeOverwrite $env (include "xyne-root.redisEnv" (dict "root" $root) | fromYaml) }}
-{{- $env = mergeOverwrite $env (include "xyne-root.storageEnv" (dict "root" $root "mainBucket" "transcription") | fromYaml) }}
-{{- with $root.Values.infra.storage.buckets.transcription }}
-{{- $_ := set $env "TRANSCRIPTION_BUCKET_NAME" . }}
-{{- end }}
-{{- $env = mergeOverwrite $env (include "xyne-root.livekitEnv" (dict "root" $root) | fromYaml) }}
-{{- $_ := set $v "env" $env }}
-{{- $_ := set $v "secretEnv" (include "xyne-root.storageSecretEnv" (dict "root" $root "secret" "xyne-transcription-agent-secrets") | fromYaml) }}
 {{- toYaml $v }}
 {{- end }}
 

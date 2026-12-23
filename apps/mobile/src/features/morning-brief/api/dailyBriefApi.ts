@@ -1,4 +1,5 @@
 import { apiGet, apiPost, apiPostText, apiPut } from '@/src/services/apiClient';
+import { SEALED_TEXT_NOTICE, withSealedNotice } from '@/src/utils/flowAgentUtils';
 
 /**
  * Daily Brief API (proxied by the backend to xyne-claw-auth).
@@ -90,6 +91,8 @@ export interface DailyBriefConfig {
   /** Master opt-in for the scheduled brief. Not the instructions flag. */
   enabled: boolean;
   instructions: string;
+  /** The stored instructions are sealed (saved on the web): `instructions` is empty, typing replaces them. */
+  instructionsSealed?: boolean;
   /** Whether the stored instructions are applied to a run. */
   instructionsEnabled: boolean;
   updatedAt?: string | null;
@@ -101,9 +104,11 @@ export const DAILY_BRIEF_INSTRUCTIONS_LIMIT = 8000;
 export type BriefSwitchSource = 'history_menu' | 'date_picker';
 
 function normalizeConfig(raw: Partial<DailyBriefConfig> | null | undefined): DailyBriefConfig {
+  const sealed = withSealedNotice(raw?.instructions) === SEALED_TEXT_NOTICE;
   return {
     enabled: Boolean(raw?.enabled),
-    instructions: raw?.instructions ?? '',
+    instructions: sealed ? '' : (raw?.instructions ?? ''),
+    ...(sealed ? { instructionsSealed: true } : {}),
     instructionsEnabled: raw?.instructionsEnabled !== false,
     updatedAt: raw?.updatedAt ?? null,
   };
@@ -123,12 +128,13 @@ export const dailyBriefApi = {
     normalizeConfig(await apiPut<Partial<DailyBriefConfig>>('/daily-brief/config', payload)),
 
   /** Today's stored brief (falls back to the most recent one). */
-  getLatest: async (): Promise<DailyBriefLatest> => apiGet<DailyBriefLatest>('/daily-brief/latest'),
+  getLatest: async (): Promise<DailyBriefLatest> =>
+    withSealedNotice(await apiGet<DailyBriefLatest>('/daily-brief/latest')),
 
   /** Recent briefs, newest first. */
   getHistory: async (limit = 30): Promise<DailyBriefHistoryItem[]> => {
     const res = await apiGet<DailyBriefHistoryItem[]>(`/daily-brief/history?limit=${limit}`);
-    return Array.isArray(res) ? res : [];
+    return Array.isArray(res) ? withSealedNotice(res) : [];
   },
 
   /** Every day the user has a brief for, newest first — the date picker's calendar. */
@@ -139,7 +145,9 @@ export const dailyBriefApi = {
 
   /** The stored brief for one YYYY-MM-DD bucket (`status: 'none'` when there isn't one). */
   getByDate: async (date: string): Promise<DailyBriefLatest> =>
-    apiGet<DailyBriefLatest>(`/daily-brief/by-date/${encodeURIComponent(date)}`),
+    withSealedNotice(
+      await apiGet<DailyBriefLatest>(`/daily-brief/by-date/${encodeURIComponent(date)}`),
+    ),
 
   /** Fire-and-forget switch beacon — a failed beacon must never surface to the reader. */
   trackSwitch: async (source: BriefSwitchSource): Promise<void> => {

@@ -1,3 +1,4 @@
+import { isSealedText } from "./device";
 export interface User {
   readonly id: string;
   readonly email: string;
@@ -183,6 +184,9 @@ export interface Agent extends AgentLight {
 /** Shown where the server left out run text (task, result, transcript): it is the person's own. */
 export const RUN_TEXT_HIDDEN = "Only visible to the person who ran it";
 
+/** A run's task as shown: a task sealed for Claw's data plane is stored as a reference. */
+export const runTaskText = <T extends string | null | undefined>(task: T): T | string => (isSealedText(task) ? "Encrypted task" : task);
+
 export interface ScheduledJob {
   readonly id: string;
   readonly userId: string;
@@ -204,6 +208,8 @@ export interface ScheduledJob {
   /** Override target channel for `replyMode = "channel"`. Null = use the
    *  originating `channelId`. Settable from the Scheduled Jobs UI. */
   readonly targetChannelId: string | null;
+  /** The Spaces workspace it posts in. */
+  readonly workspaceId: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 }

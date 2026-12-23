@@ -2,7 +2,7 @@ import type { UnreadableString } from '@xyne/spec';
 import { sendExternal } from '@/services/encryption/egress';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { decrypt } from '@/services/encryptionService';
 import { logger } from '@/utils/logger';
 import {
@@ -253,7 +253,7 @@ export class AppStoreClient {
    * ran out is NOT — the caller must not treat that run as having covered the window.
    */
   async listReviews(
-    source: ExternalSource,
+    source: DbExternalSource,
     cutoff: Date | null,
     maxPages: number,
   ): Promise<ListReviewsResult> {
@@ -370,7 +370,7 @@ export class AppStoreClient {
 
   /** Current response for one review, used to reconcile PENDING_PUBLISH and to guard overwrites. */
   async getReviewResponse(
-    source: ExternalSource,
+    source: DbExternalSource,
     reviewId: string,
   ): Promise<{ body: string; occurredAt: Date; state: AppStoreResponseState } | null> {
     const credentials = this.decryptCredentials(source.credentials);
@@ -399,7 +399,7 @@ export class AppStoreClient {
 
   /** Create-or-overwrite. Apple has no PATCH, and deleting first would drop the live response. */
   async reply(
-    source: ExternalSource,
+    source: DbExternalSource,
     reviewId: string,
     body: string,
   ): Promise<{ occurredAt: Date; state: AppStoreResponseState }> {
@@ -434,7 +434,7 @@ export class AppStoreClient {
    * and the poll's pass B moves it to PUBLISHED.
    */
   async replyUnreadable(
-    source: ExternalSource,
+    source: DbExternalSource,
     reviewId: string,
     body: UnreadableString,
     workspaceId: string,

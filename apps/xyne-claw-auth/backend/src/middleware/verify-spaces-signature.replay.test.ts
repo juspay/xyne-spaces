@@ -6,29 +6,13 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const src = readFileSync(resolve(here, "./verify-spaces-signature.ts"), "utf8");
 
-// Pins the L-12 hardening follow-up: the replay set is authoritative in Redis
-// (shared across replicas, survives restarts) with the in-memory map demoted
-// to a Redis-down fallback. A refactor that quietly drops back to per-pod
-// memory reopens the cross-replica replay window.
+// The replay set lives in Redis only (lib/claim-once.ts), shared across replicas; what each answer
+// gives is tested in verify-spaces-signature.test.ts and lib/claim-once.test.ts.
 
 describe("webhook signature replay guard", () => {
-  it("records signatures in Redis atomically with a TTL", () => {
-    // SET NX EX in one call — check-then-set as two round trips would race
-    // between replicas receiving the same replay simultaneously.
-    expect(src).toMatch(/redis\.set\(key, "1", "EX", SEEN_SIGNATURE_TTL_SEC, "NX"\)/);
-  });
-
   it("stores a hash of the signature, never the raw HMAC", () => {
     expect(src).toContain('createHash("sha256").update(signature)');
     expect(src).toContain("spaces-sig-replay:");
-  });
-
-  it("rejects on a Redis replay verdict before falling back", () => {
-    const guard = src.slice(src.indexOf("const redisVerdict"), src.indexOf("next();"));
-    expect(guard).toContain('redisVerdict === "replay"');
-    expect(guard).toContain('verificationFailure("replayed_signature"');
-    // The in-memory path runs ONLY when Redis was unavailable (verdict null).
-    expect(guard).toContain("redisVerdict === null");
   });
 
   it("exempts flow_action callbacks from replay dedup (owner-directed unblock)", () => {
@@ -37,28 +21,20 @@ describe("webhook signature replay guard", () => {
     // re-clicked/retried approval must not be replay-rejected as a duplicate.
     const guard = src.slice(src.indexOf("const isFlowAction"), src.indexOf("next();"));
     expect(guard).toContain('req.headers["x-xyne-event"] === "flow_action"');
-    expect(guard).toContain("if (!isInternalReverify && !isFlowAction)");
+    expect(guard).toContain("if (!isFlowAction)");
   });
 
-  it("skips the replay dedup for claw-auth's own re-verification (the proxy hop)", () => {
-    // A single approval is signature-verified twice in one chain: /webhook edge
-    // (external) then /flow/action (claw-auth's own signed proxy hop). The
-    // replay set must record only the edge check, or the proxied re-verify of
-    // the SAME signature is rejected as "duplicate signature" and every Spaces
-    // flow-action approval 401s. Gate: replay runs only when NOT claw-auth itself.
-    const guard = src.slice(src.indexOf("const isInternalReverify"), src.indexOf("next();"));
-    expect(guard).toContain('callerService(req) === "xyne-claw-auth"');
-    expect(guard).toContain("!isInternalReverify");
-    // The HMAC authenticity check must NOT be inside the skip — only the replay
-    // record/check is gated. (The match comparison lives above this slice.)
-    expect(guard).toContain("checkSignatureReplayRedis");
+  it("runs the replay dedup for every caller but a flow action (no claw-auth re-verification hop)", () => {
+    const guard = src.slice(src.indexOf("const isFlowAction"), src.indexOf("next();"));
+    expect(src).not.toContain("isInternalReverify");
+    expect(guard).toContain("claimSignature");
   });
 
   it("keeps the TTL aligned with the timestamp skew window", () => {
     // The replay set only needs to cover the window in which a stale timestamp
     // would still pass; a shorter TTL reopens replays early, a longer one just
     // wastes memory. Deriving one from the other keeps them locked together.
-    expect(src).toContain("const SEEN_SIGNATURE_TTL_MS = MAX_TIMESTAMP_SKEW_MS");
+    expect(src).toContain("const SEEN_SIGNATURE_TTL_MS = 2 * MAX_TIMESTAMP_SKEW_MS");
     expect(src).toContain("Math.ceil(SEEN_SIGNATURE_TTL_MS / 1000)");
   });
 });

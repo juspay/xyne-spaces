@@ -1,0 +1,63 @@
+import { afterEach, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  session: undefined as unknown,
+  connects: 0,
+  fetch: undefined as ((url: string, init?: RequestInit) => Promise<Response>) | undefined,
+}));
+
+vi.mock("@modelcontextprotocol/sdk/client/streamableHttp.js", () => ({
+  StreamableHTTPClientTransport: class {
+    constructor(readonly url: URL, options: { fetch: typeof mocks.fetch }) { mocks.fetch = options.fetch; }
+  },
+}));
+vi.mock("@modelcontextprotocol/sdk/client/index.js", () => ({
+  Client: class {
+    async connect(transport: { url: URL }) {
+      mocks.connects++;
+      await mocks.fetch!(String(transport.url), { method: "POST", headers: { accept: "application/json" } });
+    }
+    async close() {}
+  },
+}));
+vi.mock("../sandbox/tools.js", () => ({ getSandboxSession: async () => mocks.session }));
+
+import { evictSandboxPwClient, getSandboxPwClient } from "./client.js";
+
+const sandbox = (services: unknown) => {
+  let calls = 0;
+  mocks.session = {
+    id: "box-1",
+    sandboxHeaders: (port: number) => ({ "X-Sandbox-Port": String(port), "X-Sandbox-Token": `t${++calls}` }),
+    request: async () => Response.json(services),
+  };
+};
+const get = () => getSandboxPwClient("key", "http://router:8080", {});
+
+afterEach(() => { evictSandboxPwClient("key", "box-1"); vi.unstubAllGlobals(); mocks.connects = 0; });
+
+it("calls the sandbox's browser server through the router, each request signed on its own", async () => {
+  const sent = vi.fn(async (_url: string, _init: RequestInit) => new Response());
+  vi.stubGlobal("fetch", sent);
+  sandbox({ playwrightMcp: { up: true, port: 8931 } });
+
+  expect((await get()).ok).toBe(true);
+  expect((await get()).ok).toBe(true);
+  expect(mocks.connects).toBe(1);
+  await mocks.fetch!("http://router:8080/mcp", { method: "POST" });
+
+  const headers = sent.mock.calls.map(([, init]) => init.headers as Headers);
+  expect(sent.mock.calls[0]![0]).toBe("http://router:8080/mcp");
+  expect(sent.mock.calls[0]![1].redirect).toBe("error");
+  expect(headers.map((h) => h.get("X-Sandbox-Token"))).toEqual(["t1", "t2"]);
+  expect(headers[0]!.get("X-Sandbox-Port")).toBe("8931");
+  expect(headers[0]!.get("accept")).toBe("application/json");
+});
+
+it("says what to do when the sandbox has no browser server, or not yet", async () => {
+  sandbox({ cdp: { up: true, port: 9223 } });
+  expect(await get()).toMatchObject({ ok: false, error: expect.stringContaining("Destroy it and set it up again") });
+  sandbox({ playwrightMcp: { up: false, port: null } });
+  expect(await get()).toMatchObject({ ok: false, error: expect.stringContaining("retry in ~10s") });
+  expect(mocks.connects).toBe(0);
+});

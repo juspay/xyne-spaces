@@ -1,8 +1,8 @@
-import { createStorageService, setStorageLogger, type StorageConfig, type StorageService } from '@xyne/storage';
+import { createStorageService, setStorageLogger, type StorageConfig, type StorageService, type UploadOptions, type UploadResult } from '@xyne/storage';
 import { config } from '../../config/env';
 import { logger } from '../../utils/logger';
 import { withRetry } from '../../utils/retry';
-import { SafeStorageService } from './safeStorageService';
+import { SafeStorageService, type SealedFileSource } from './safeStorageService';
 
 setStorageLogger(logger);
 
@@ -52,15 +52,10 @@ const UNENCRYPTED_BUCKETS: ReadonlyMap<string, string> = new Map<string, string>
 ].filter((entry): entry is [string, string] => !!entry[0]));
 
 function withEncryption(service: StorageService, bucketName: string): StorageService {
-  const { enableStorageEncryption, enableStorageDecryption, storageFileChunkSize } = config.enc;
   if (storageProvider() !== 'gcs' || UNENCRYPTED_BUCKETS.has(bucketName)) return service;
-  if (!enableStorageEncryption && !enableStorageDecryption) return service;
-  return new SafeStorageService(service, {
-    encryptWrites: enableStorageEncryption,
-    // Objects this process encrypts must stay readable by it.
-    decryptReads: enableStorageEncryption || enableStorageDecryption,
-    chunkSize: storageFileChunkSize,
-  });
+  // Files are encrypted exactly when stored text is: one switch, ENABLE_DB_ENCRYPTION.
+  if (!config.enc.enableDbEncryption) return service;
+  return new SafeStorageService(service, { chunkSize: config.enc.storageFileChunkSize });
 }
 
 const cache = new Map<string, StorageService>();
@@ -105,3 +100,14 @@ export function getStorageService(bucketName?: string | null): StorageService {
 
 /** Convenience: default singleton based on config */
 export const storageService: StorageService = getStorageService();
+
+/**
+ * A sealed file stored in the default bucket as `workspaceId`'s storage container, never opened here
+ * (SafeStorageService.uploadSealed). Refused where storage is not encrypted.
+ */
+export function uploadSealedFile(source: SealedFileSource, workspaceId: string, options: UploadOptions): Promise<UploadResult> {
+  if (!(storageService instanceof SafeStorageService)) {
+    return Promise.reject(new Error('A sealed file is stored only while storage encryption is on'));
+  }
+  return storageService.uploadSealed(source, workspaceId, options);
+}

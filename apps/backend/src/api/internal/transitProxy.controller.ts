@@ -63,8 +63,8 @@ export const clawClientManifest = controller(internalApi.claw.clientManifest, as
 
 /** The encryption service's manifest for `tag`, encrypted to the pinned client `proxyClient`. */
 async function relayClientManifest(tag: string, proxyClient: NonNullable<Request['proxyClient']>): Promise<{ clientManifest: string }> {
-  if (!config.enc.apiClientEncryptionEnabled) {
-    throw new ContractError(503, { error: 'API client encryption is not enabled' });
+  if (!config.enc.enableDbEncryption) {
+    throw new ContractError(503, { error: 'Encryption is not enabled' });
   }
   let result: Awaited<ReturnType<ReturnType<typeof getEncryptionProvider>['getTransitClientManifest']>>;
   try {

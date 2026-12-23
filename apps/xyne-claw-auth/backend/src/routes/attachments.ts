@@ -16,6 +16,7 @@ import { CONFIG } from "../config.js";
 import { internalFetch } from "../lib/safe-fetch.js";
 import { createLogger } from "../logger.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
+import { guard } from "../acl/guard.js";
 
 const log = createLogger("attachments-ingest");
 
@@ -44,7 +45,8 @@ export async function forwardAttachmentIngest(body: unknown): Promise<{ ok: bool
   return { ok: clawRes.ok, status: clawRes.status, data };
 }
 
-attachmentsInternalRouter.post("/ingest", async (req: Request, res: Response) => {
+// A pure proxy to the runtime's converters: no rows read or written here.
+attachmentsInternalRouter.post("/ingest", guard({ who: ["service:xyne-spaces", "service:xyne-claw"] }), async (req: Request, res: Response) => {
   try {
     const { status, data } = await forwardAttachmentIngest(req.body);
     res.status(status).json(data);

@@ -5,7 +5,7 @@ import { ChannelParticipantRepository } from '@/database/repositories/channelPar
 import { ChannelRepository } from '@/database/repositories/channelRepository';
 import { EmailClassificationRepository } from '@/database/repositories/emailClassificationRepository';
 import { type AccessCheck, ContractError, controller } from '@/framework/api';
-import { DESK_EMAIL_SOURCE_TYPE, DEFAULT_DESK_EMAIL_CONFIG, deskEmailConfigKey, invalidateTagConfigCache, tagService } from '@/tags';
+import { DESK_EMAIL_SOURCE_TYPE, DEFAULT_DESK_EMAIL_CONFIG, deskEmailConfigKey, tagService } from '@/tags';
 import { TagsConfigShapeSchema } from '@/tags';
 import { generateLlmTags } from '@/tags/generators/llm';
 import { tagRepository } from '@/database/repositories/tagRepository';
@@ -72,9 +72,6 @@ export const updateChannelTagsConfig = controller(
     try {
       const configKey = deskEmailConfigKey(params.channelId);
       await tagService.upsertConfig(configKey, DESK_EMAIL_SOURCE_TYPE, caller.workspaceId, body, caller.userId);
-      // Evict the worker-side Redis cache so the pipeline picks up the new config on the very next
-      // job rather than waiting for the TTL to expire.
-      await invalidateTagConfigCache(configKey);
       return { categories: body.categories };
     } catch (error) {
       throw internal(error, '[DESK-TAGS-CONFIG] Failed to update config', { error: 'Failed to update tag generation config' });

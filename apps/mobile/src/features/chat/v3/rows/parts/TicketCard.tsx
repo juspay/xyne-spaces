@@ -1,58 +1,16 @@
-import { Ticket as TicketIcon, TriangleAlert } from 'lucide-react-native';
+import { Ticket as TicketIcon } from 'lucide-react-native';
 import { type ReactElement } from 'react';
 import { Text, View } from 'react-native';
 
 import Avatar from '@/src/components/ui/avatar';
 import { useUser } from '@/src/hooks/useUsers';
+import { ICON_SIZE } from '@/src/design-system/tokens';
+import { TicketPriorityIcon } from '@/src/ui/icons';
 
 import type { TicketPreview } from '../../model/chatRow.types';
 import { useChatRenderTokens } from '../../theme/ChatRenderProvider';
 
-const BAR_HEIGHTS = [6, 10, 14];
-
-const priorityActiveBarCount = (priority: string | null | undefined): number => {
-  switch (priority?.toUpperCase()) {
-    case 'HIGH':
-      return 3;
-    case 'MEDIUM':
-      return 2;
-    case 'CRITICAL':
-      return 0;
-    default:
-      return 1;
-  }
-};
-
 const ticketIdLabel = (ticketId: string): string => ticketId.trim() || 'TICKET';
-
-function PriorityIndicator({
-  priority,
-  activeColor,
-}: {
-  priority: string | null | undefined;
-  activeColor: string;
-}): ReactElement {
-  if (priority?.toUpperCase() === 'CRITICAL') {
-    return <TriangleAlert size={14} color={activeColor} strokeWidth={2} />;
-  }
-
-  const active = priorityActiveBarCount(priority);
-  return (
-    <View className='h-3.5 flex-row items-end gap-0.5'>
-      {BAR_HEIGHTS.map((height, index) => (
-        <View
-          key={height}
-          className='w-0.5 rounded-sm'
-          style={{
-            height,
-            backgroundColor: activeColor,
-            opacity: index < active ? 1 : 0.25,
-          }}
-        />
-      ))}
-    </View>
-  );
-}
 
 export function TicketCard({
   ticket,
@@ -64,15 +22,6 @@ export function TicketCard({
   const tokens = useChatRenderTokens();
   const assignee = useUser(ticket.assigneeId ?? '');
   const ownText = tokens.embeddedMutedUser;
-  const priority = ticket.priority?.toUpperCase();
-  const priorityColor =
-    priority === 'CRITICAL'
-      ? tokens.ticketPriorityCriticalColor
-      : priority === 'HIGH'
-        ? tokens.ticketPriorityHighColor
-        : priority === 'MEDIUM'
-          ? tokens.ticketPriorityMediumColor
-          : tokens.ticketPriorityLowColor;
 
   return (
     <View
@@ -112,7 +61,7 @@ export function TicketCard({
         </View>
 
         <View className='min-w-0 shrink flex-row items-center justify-end gap-1.5'>
-          <PriorityIndicator priority={ticket.priority} activeColor={priorityColor} />
+          <TicketPriorityIcon priority={ticket.priority} size={ICON_SIZE.sm} />
           <View className='min-w-0 shrink flex-row items-center gap-1 rounded-full bg-ticket-label-blue-bg px-1.5 py-0.5'>
             <View className='h-1 w-1 shrink-0 rounded-full bg-ticket-label-blue-text' />
             <Text

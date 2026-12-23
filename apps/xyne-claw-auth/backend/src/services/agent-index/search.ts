@@ -11,6 +11,8 @@ export interface FindAgentsOpts {
    *  provider — semantics decide the ranking, never whether a hard requirement
    *  can be skipped. */
   requiresCapability?: string[];
+  /** The agents the caller may see: others are left out before the limit. */
+  visible?: ReadonlySet<string>;
   limit?: number;
 }
 
@@ -82,7 +84,11 @@ export async function findAgents(orgId: string, need: string, opts: FindAgentsOp
     tagGroups: filterGroup(kinds, capabilities),
   });
 
-  const ranked = rankByAgent(results).slice(0, opts.limit ?? DEFAULT_LIMIT);
+  // Visibility first, then the limit: agents the caller may not see take no place in the shortlist.
+  const { visible } = opts;
+  const ranked = rankByAgent(results)
+    .filter((m) => !visible || visible.has(m.slug))
+    .slice(0, opts.limit ?? DEFAULT_LIMIT);
   return ranked.length > 0 ? enrich(orgId, ranked) : ranked;
 }
 

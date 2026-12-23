@@ -18,7 +18,12 @@ import { queries } from '../../../zero/queries';
 import { mutators } from '../../../zero/mutators';
 import { useActiveUsers } from '../../../hooks/useUsers';
 import type { Board, UserAssignmentState } from '@xyne/shared';
-import { AuditEntityType, RotationInterval, TicketPriority } from '@xyne/shared';
+import {
+  AuditEntityType,
+  isAssignmentOfflineUntil,
+  RotationInterval,
+  TicketPriority,
+} from '@xyne/shared';
 import type { User } from '../../../machines/stateMachine';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { v4 as uuidv4 } from 'uuid';
@@ -149,6 +154,7 @@ export const AssignmentConfigScreen = ({
   const [localMaxWorkloadEnabled, setLocalMaxWorkloadEnabled] = useState<boolean>(false);
   const [maxWorkloadInput, setMaxWorkloadInput] = useState<string>('');
   const [localCapOverflow, setLocalCapOverflow] = useState<string>('OFF');
+  const [localEaseInNewMembers, setLocalEaseInNewMembers] = useState<boolean>(false);
   const [localRotationInterval, setLocalRotationInterval] = useState<RotationInterval>(
     RotationInterval.WEEKLY,
   );
@@ -374,6 +380,8 @@ export const AssignmentConfigScreen = ({
 
   const savedCapOverflow = (userGroup?.metadata as { capOverflowPriority?: string } | undefined)
     ?.capOverflowPriority;
+  const savedEaseInNewMembers =
+    (userGroup?.metadata as { easeInNewMembers?: boolean } | undefined)?.easeInNewMembers === true;
 
   // Initialize rotation settings from user group
   useEffect(() => {
@@ -385,6 +393,7 @@ export const AssignmentConfigScreen = ({
       setLocalMaxWorkloadEnabled(savedMaxWorkload !== null);
       setMaxWorkloadInput(savedMaxWorkload !== null ? String(savedMaxWorkload) : '');
       setLocalCapOverflow(savedCapOverflow ?? 'OFF');
+      setLocalEaseInNewMembers(savedEaseInNewMembers);
     }
   }, [
     userGroup?.autoRotationEnabled,
@@ -392,6 +401,7 @@ export const AssignmentConfigScreen = ({
     userGroup?.reassignOnUnavailable,
     userGroup?.maxWorkload,
     savedCapOverflow,
+    savedEaseInNewMembers,
   ]);
 
   const boards = useMemo(() => allBoards || [], [allBoards]);
@@ -888,11 +898,15 @@ export const AssignmentConfigScreen = ({
         nextCapOverflow !==
         ((userGroup?.metadata as { capOverflowPriority?: string } | undefined)
           ?.capOverflowPriority ?? null);
+      const easeInNewMembersChanged = localEaseInNewMembers !== savedEaseInNewMembers;
 
       const pendingServerResults = [
         // Ordered before batchUpdate on purpose: its post-commit handoff reads both settings
         // from committed rows — reassignOnUnavailable gates it, maxWorkload caps candidates.
-        ...(reassignOnUnavailableChanged || maxWorkloadChanged || capOverflowChanged
+        ...(reassignOnUnavailableChanged ||
+        maxWorkloadChanged ||
+        capOverflowChanged ||
+        easeInNewMembersChanged
           ? [
               zero.mutate(
                 mutators.userGroup.update({
@@ -902,6 +916,7 @@ export const AssignmentConfigScreen = ({
                   }),
                   ...(maxWorkloadChanged && { maxWorkload: nextMaxWorkload }),
                   ...(capOverflowChanged && { capOverflowPriority: nextCapOverflow }),
+                  ...(easeInNewMembersChanged && { easeInNewMembers: localEaseInNewMembers }),
                   timestamp: Date.now(),
                 }),
               ).server,
@@ -1021,12 +1036,17 @@ export const AssignmentConfigScreen = ({
     const localState = getUserLocalState(user.id);
     const assignmentUnavailableUntil = user.assignmentUnavailableUntil as number | undefined;
     const isUnavailable = isPausedFromAssignment(user);
-    const unavailableTooltip = assignmentUnavailableUntil
-      ? `Unavailable until ${formatExpiryTime(assignmentUnavailableUntil, false)}`
-      : 'Unavailable for ticket assignment';
-    const pausedSwitchTooltip = assignmentUnavailableUntil
-      ? `Paused from ticket assignment until ${formatExpiryTime(assignmentUnavailableUntil, false)}. They can resume from Preferences > Availability.`
-      : 'Paused from ticket assignment. They can resume from Preferences > Availability.';
+    const isOffline = isAssignmentOfflineUntil(assignmentUnavailableUntil);
+    const unavailableTooltip = isOffline
+      ? 'Offline for ticket assignment'
+      : assignmentUnavailableUntil
+        ? `On a break until ${formatExpiryTime(assignmentUnavailableUntil, false)}`
+        : 'Unavailable for ticket assignment';
+    const pausedSwitchTooltip = isOffline
+      ? 'Offline for ticket assignment. They can go online from Preferences > Availability.'
+      : assignmentUnavailableUntil
+        ? `On a break from ticket assignment until ${formatExpiryTime(assignmentUnavailableUntil, false)}. They can go online from Preferences > Availability.`
+        : 'Paused from ticket assignment. They can go online from Preferences > Availability.';
 
     const renderAvailabilitySwitch = (checked: boolean, onToggle: () => void): ReactElement =>
       isUnavailable ? (
@@ -1376,6 +1396,36 @@ export const AssignmentConfigScreen = ({
                     checked={localReassignOnUnavailable}
                     onCheckedChange={checked => {
                       setLocalReassignOnUnavailable(checked);
+                      setHasChanges(true);
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className='rounded-2xl border border-border bg-card p-4'>
+                <div className='mb-4'>
+                  <h2 className='text-sm font-semibold text-foreground'>New members</h2>
+                  <p className='mt-1 text-[13px] leading-[1.4] text-muted-foreground'>
+                    Choose how tickets reach someone who has just joined this group.
+                  </p>
+                </div>
+
+                <div className='flex items-center justify-between gap-4 border-t border-border pt-4'>
+                  <div className='min-w-0'>
+                    <span className='block text-[13px] font-medium text-foreground'>
+                      Ease in new members
+                    </span>
+                    <p className='mt-1 text-xs leading-[1.4] text-muted-foreground'>
+                      {localEaseInNewMembers
+                        ? 'New members are counted as busier than they are, so they get fewer tickets. This doesn’t wear off while it’s on.'
+                        : 'Tickets go to whoever has the least open work, so a new member may get several in a row. Set a max workload to limit that.'}
+                    </p>
+                  </div>
+                  <Switch
+                    aria-label='Ease in new members'
+                    checked={localEaseInNewMembers}
+                    onCheckedChange={checked => {
+                      setLocalEaseInNewMembers(checked);
                       setHasChanges(true);
                     }}
                   />
@@ -1857,7 +1907,7 @@ export const AssignmentConfigScreen = ({
               boardComplexityScores={boardComplexityScores}
               expertiseMappings={expertiseMappings}
               isCurrentUserGroupMember={isCurrentUserGroupMember}
-              userGroupMappings={userGroupMembers}
+              userGroupMappings={savedEaseInNewMembers ? userGroupMembers : null}
               maxWorkload={userGroup?.maxWorkload ?? null}
             />
           )}

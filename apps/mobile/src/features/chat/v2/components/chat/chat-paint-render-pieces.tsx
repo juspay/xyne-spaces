@@ -1,3 +1,4 @@
+import { RecordingMessageCard } from '@/src/components/recordings/RecordingMessageCard';
 import { Image } from 'expo-image';
 import { memo, useCallback, type ReactElement, type ReactNode } from 'react';
 import {
@@ -14,17 +15,17 @@ import {
   ChevronRight,
   Download,
   Image as ImageIcon,
-  Mic,
   Paperclip,
   Play,
   Smile,
   Ticket,
-  TriangleAlert,
   Video,
 } from 'lucide-react-native';
 
 import Avatar from '@/src/components/ui/avatar';
 import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
+import { ICON_SIZE } from '@/src/design-system/tokens';
+import { TicketPriorityIcon } from '@/src/ui/icons';
 import { cn } from '@/src/utils/cn';
 import {
   ATTACHMENT_GRID_GAP,
@@ -342,35 +343,6 @@ const PaintMediaPlaceholder = memo(function PaintMediaPlaceholder({
   );
 });
 
-const TicketPriorityIndicator = ({
-  priority,
-  color,
-}: {
-  priority: string | null;
-  color: string;
-}): ReactElement => {
-  const normalized = priority?.toUpperCase() ?? 'LOW';
-  if (normalized === 'CRITICAL') {
-    return <TriangleAlert size={14} color={color} strokeWidth={2} />;
-  }
-  const activeBars = normalized === 'HIGH' ? 3 : normalized === 'MEDIUM' ? 2 : 1;
-  return (
-    <View className='h-[14px] flex-row items-end gap-[2px]'>
-      {[6, 10, 14].map((height, index) => (
-        <View
-          key={height}
-          className='w-[3px] rounded-[1.5px]'
-          style={{
-            backgroundColor: color,
-            height,
-            opacity: index < activeBars ? 1 : 0.25,
-          }}
-        />
-      ))}
-    </View>
-  );
-};
-
 const ticketIdLabel = (ticketId: string): string => ticketId.trim() || 'TICKET';
 
 const TicketAssigneeRow = ({
@@ -450,13 +422,8 @@ const PaintTicketPreviewCard = memo(function PaintTicketPreviewCard({
   onPress?: (() => void) | undefined;
   onLongPress?: (() => void) | undefined;
 }): ReactElement | null {
-  const {
-    embeddedBgUser,
-    embeddedMutedUser,
-    embeddedTitleUser,
-    rootAccentUser,
-    ticketPriorityLowColor,
-  } = useChatRenderTokens();
+  const { embeddedBgUser, embeddedMutedUser, embeddedTitleUser, rootAccentUser } =
+    useChatRenderTokens();
   const { theme } = useUniwind();
   const ticket = row.ticketPreview;
   if (!ticket) return null;
@@ -525,7 +492,7 @@ const PaintTicketPreviewCard = memo(function PaintTicketPreviewCard({
           </Text>
         </View>
         <View className='min-w-0 shrink flex-row items-center justify-end gap-1.5'>
-          <TicketPriorityIndicator priority={ticket.priority} color={ticketPriorityLowColor} />
+          <TicketPriorityIcon priority={ticket.priority} size={ICON_SIZE.sm} />
           <View className='min-w-0 shrink flex-row items-center gap-1 rounded-full bg-ticket-label-blue-bg px-1.5 py-0.5'>
             <View className='h-1 w-1 shrink-0 rounded-full bg-ticket-label-blue-text' />
             <Text
@@ -577,52 +544,14 @@ const PaintRecordingPreviewCard = memo(function PaintRecordingPreviewCard({
   row: ChatPaintRow;
   isCurrentUser: boolean;
 }): ReactElement | null {
-  const router = useRouter();
-  const { embeddedBgUser, embeddedTitleUser, embeddedMutedUser, ambientAccentColor } =
-    useChatRenderTokens();
-  const recording = row.recordingPreview;
-  const openRecording = useCallback((): void => {
-    if (!recording) return;
-    router.push({
-      pathname: '/recording/[recordingId]',
-      params: { recordingId: recording.callId },
-    });
-  }, [router, recording]);
-
-  if (!recording) return null;
-
-  return (
-    <PaintTicketCardShell
-      className={cn(
-        'mb-2.5 flex-row items-center gap-2.5 self-stretch rounded-lg px-2.5 py-2',
-        isCurrentUser ? '' : 'bg-conversation-composer-forwarded-bg-other',
-      )}
-      style={isCurrentUser ? { backgroundColor: embeddedBgUser } : undefined}
-      onPress={openRecording}
-    >
-      <View
-        className='h-8 w-8 shrink-0 items-center justify-center rounded-full'
-        style={{ backgroundColor: `${ambientAccentColor}26` }}
-      >
-        <Mic size={16} color={ambientAccentColor} strokeWidth={2.2} />
-      </View>
-      <View className='min-w-0 flex-1 flex-col'>
-        <Text
-          className={cn('text-sm font-medium', isCurrentUser ? '' : 'text-foreground')}
-          style={isCurrentUser ? { color: embeddedTitleUser } : undefined}
-          numberOfLines={1}
-        >
-          {recording.title || 'Recording shared'}
-        </Text>
-        <Text
-          className={cn('text-xs', isCurrentUser ? '' : 'text-tertiary')}
-          style={isCurrentUser ? { color: embeddedMutedUser } : undefined}
-        >
-          {formatAttachmentDuration(recording.durationMs / 1000)}
-        </Text>
-      </View>
-    </PaintTicketCardShell>
-  );
+  const tokens = useChatRenderTokens();
+  return row.recordingPreview ? (
+    <RecordingMessageCard
+      recording={row.recordingPreview}
+      isCurrentUser={isCurrentUser}
+      tokens={tokens}
+    />
+  ) : null;
 });
 
 const PaintParentPreview = memo(function PaintParentPreview({

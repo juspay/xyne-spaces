@@ -33,6 +33,7 @@ import { errMsg } from "./errors.js";
 import { createLogger } from "../logger.js";
 import { twinScopedKey } from "./twin-scope.js";
 import type { CardClick } from "./transit.js";
+import type { SpacesHistoryRequest } from "./data-plane.js";
 
 const log = createLogger("message-queue");
 
@@ -86,7 +87,13 @@ export interface QueuedMessage {
    *  the card's message (instead of `eventId`) and the click. */
   runMessage?: string;
   runCard?: CardClick;
+  /** Spaces' signed word for which agent the message or card went to (lib/transit.ts RunSigned):
+   *  the data plane refuses `runApproval` without it. */
+  spacesAgent?: string;
+  /** A mention's sender, by their raw Spaces id: who may approve it again if `runApproval` ran out while it waited. */
+  spacesUserId?: string;
   context?: string;
+  spacesHistory?: SpacesHistoryRequest;
   resultForwardUrl?: string;
   resolveMentions?: boolean;
   /** Experiment context (/experiment). Carried so a lock-contention re-queue of
@@ -393,18 +400,18 @@ export async function dequeueMessage(conversationId: string, agentSlug: string, 
  * Drop the WAITING messages for a conversation (the FIFO list + dedupe set),
  * WITHOUT touching the busy marker — the active run keeps running and keeps its
  * slot. Used by `/queue clear`. `/stop` handles cancelling the active run
- * separately. Returns the number of queued messages that were discarded.
+ * separately. Returns the discarded messages: a queued automation's caller still waits for its result.
  */
-export async function clearQueue(conversationId: string, agentSlug: string, twinUserScopeId?: string): Promise<number> {
-  if (!conversationId || !agentSlug) return 0;
+export async function clearQueue(conversationId: string, agentSlug: string, twinUserScopeId?: string): Promise<QueuedMessage[]> {
+  if (!conversationId || !agentSlug) return [];
   try {
     const redis = redisService.getConnection();
-    const discarded = await redis.llen(queueKey(conversationId, agentSlug, twinUserScopeId)).catch(() => 0);
+    const discarded = await peekQueue(conversationId, agentSlug, twinUserScopeId, QUEUE_CAP);
     await redis.del(queueKey(conversationId, agentSlug, twinUserScopeId), seenKey(conversationId, agentSlug, twinUserScopeId));
     return discarded;
   } catch (err) {
     log.warn("clearQueue failed", { conversationId, agentSlug, error: errMsg(err) });
-    return 0;
+    return [];
   }
 }
 

@@ -138,11 +138,34 @@ Every line is JSON with an `event` and, for a session, its `sessionId`: filter o
 | Every page | `page_navigated` (URL), `page_load_failed` (URL and Chrome's error, e.g. `net::ERR_TUNNEL_CONNECTION_FAILED`), `page_http_error` |
 | Google sign-in | `sso_page` (each screen: URL, heading, buttons), `sso_action` (`filled_email`, `clicked_next`, `clicked_interstitial`), `sso_assertion_issued`, `sso_request_rejected`, `sso_signed_in` |
 | Joining | `meet_state` (phase `join` or `waiting_room`: flags and participant count), `meet_dialog_dismissed`, `meet_join_clicked` |
-| In the call | `livekit_publishing`, `speaker_joined_transcript` (a count), `meeting_state` (on change), `audio_stats` (each minute: audio chunks and seconds captured) |
-| End | `session_failed` (reason, the `step` it failed in, full message), `session_finished` (status, reason, duration) |
+| In the call | `livekit_publishing`, `speaker_joined_transcript` (a count), `meeting_state` (on change), `audio_stats` (after 10 s, then each minute: audio chunks and seconds captured, and how loud) and `audio_path` (what Chrome and the sound card report) |
+| End | `livekit_audio_sent` (per LiveKit participant: seconds and loudness sent), `session_failed` (reason, the `step` it failed in, full message), `session_finished` (status, reason, duration) |
+
+No transcript although people talked? Compare these, in the order the sound travels
+(`audio_path` counts are totals since joining):
+
+| Seen while someone talks | The sound stops at |
+|---|---|
+| `packetsReceived` 0 or not rising | The network: Meet's media doesn't reach the bot (see `connections`) |
+| `packetsReceived` rises, `samplesDecoded` doesn't | Chrome isn't playing the call: check `tracksPlaying` (it decodes only a track a media element plays), then `sinks`, `streams`, `deviceError` |
+| `samplesDecoded` rises, `energy` stays about 0 | Decoding: what Chrome gets out of the packets is silence |
+| `energy` rises, `audio_stats` levels are null or below about -60 | The page's mixer: check `tracksInMixer`, `audioContext` |
+| `audio_stats` levels are fine, `livekit_audio_sent` isn't | The bot's LiveKit publisher |
+| `livekit_audio_sent` is fine | After the bot, see the transcription agent's log (below) |
+
+In the agent's log, for the bot's participants (`meet-bot-…`): `e2ee_state` `DECRYPTION_FAILED` or
+`MISSING_KEY` means the call key doesn't match; no `speech_detected` means it heard only silence;
+`speech_detected` without `transcription_generated` means speech-to-text failed (`STT_…` lines).
+
+The bot never got in? `meet_join_diagnostics` has the screen it was stuck on, the media connections
+and `iceErrors` (Meet's relay refused), and `page_host_failed` the hosts that couldn't be reached.
+No `session_started` at all: the backend's `[MEET-BOT] dispatch_refused` says `bot_busy` (at capacity)
+or `bot_unreachable` (not running).
 
 What is never logged: query strings (they carry SAML messages and Google's sign-in
 state) and the SSO profile's id (URLs go through `safeUrl` in `src/pageTrace.ts`),
 keys, tokens, cookies, request or response bodies, participants' names, the meeting's
 audio, chat or transcript, and page text other than a Google sign-in screen's heading and buttons.
+Every text also goes through `redact` (`src/redact.ts`), which cuts URL queries, tokens and
+email addresses out of errors. LiveKit lines call a participant `default` or `speaker`.
 A failed session's message goes to the backend cut to 1,000 characters; the log keeps it whole.

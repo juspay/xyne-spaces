@@ -1,5 +1,5 @@
 import type { EncryptedTableConfig } from '@xyne/shared';
-import type { DerivedFacts, FieldFacts } from '@xyne/spec';
+import type { DerivedFacts, FieldFacts, ExtractorParams } from '@xyne/spec';
 import type { ProcessingResult } from '@/services/fileProcessor/types';
 import type { CanvasBlob } from '@xyne/shared/crypto/canvasBlob';
 
@@ -158,6 +158,27 @@ export type SealCallStorageKeyInput = {
 };
 
 /**
+ * What the split transcription pipeline gets for a call. The call agent (apps/call-agent-backend)
+ * carries all three and can open none.
+ */
+export type TranscriptionSession = {
+  /** The call key, for the media service's pinned key (PROXY_MEDIA_CLIENT_KEYS). */
+  mediaKey: string;
+  /** `STT_TARGET`, sealed for the egress proxy and this call. */
+  sttTarget: string;
+  /** The call's keys, which the encryption service takes back with each caption and transcript. */
+  grant: string;
+};
+
+export type OpenTranscriptionSessionInput = {
+  workspaceId: string;
+  /** The call's room name (externalId), as for the `CALL` key. */
+  callId: string;
+  /** The egress proxy, which has the speech transcribed. */
+  proxyClient: { role: 'egress'; version: number };
+};
+
+/**
  * A call recording's storage key for one of its two pinned clients: the recorder (egress),
  * which encrypts what it uploads, and the stitch worker, which reads it back. `grant` opens
  * only with that client's pinned key (derived with the proxy lane's server key `keyVersion`).
@@ -175,6 +196,17 @@ export type SealRecordingStorageKeyInput = {
   proxyClient: { role: 'recording' | 'stitch'; version: number };
 };
 
+/** LiveKit work done by the egress gateway with our LiveKit API key pair (a `livekit` SealEventTarget). */
+export type LivekitOperation =
+  /** A server API call; the gateway signs it with the permission the method needs, and allows only the methods it knows. */
+  | { type: 'api'; service: string; method: string; timeoutSecs?: number }
+  /** Answers `{ token }`: to join one room. `canPublishSources` as LiveKit names them; absent: all. */
+  | { type: 'join-token'; room: string; identity: string; name?: string; metadata?: string; ttlSecs: number; canPublishSources?: string[] }
+  /** Answers `{ token }`: for the call agent to register as a worker. */
+  | { type: 'agent-token' }
+  /** Answers `{ valid }`: whether LiveKit signed this webhook token over a body with this SHA-256 (base64). */
+  | { type: 'verify-webhook'; token: string; bodySha256: string };
+
 /** Where a sealed request goes, and how (see EncryptionProvider.sealEvent). */
 export type SealEventTarget =
   /** An app's bot webhook, signed with the app's signing secret (`X-Xyne-Signature`). */
@@ -189,6 +221,11 @@ export type SealEventTarget =
   /** A desk mailbox's Gmail, People or OAuth token call, POST by default; a GET's or a token's answer is encrypted for this lane. */
   | { type: 'gmail'; path: string; authorization?: string; method?: 'GET'; encryptReply?: boolean }
   /**
+   * LiveKit work the egress gateway does with our LiveKit API key pair, given as KMS ciphertext (base64)
+   * that only the encryption service opens, inside the seal. `body`: an `api` operation's request, else `{}`.
+   */
+  | { type: 'livekit'; apiKey: string; apiSecret: string; operation: LivekitOperation }
+  /**
    * Any request the backend makes: its own https URL, method and headers (keys included). The
    * encryption service opens the workspace's sealed values inside the seal; every string of the
    * answer is always encrypted for the lane. https only, never trusted: the egress proxy checks the address and
@@ -198,8 +235,11 @@ export type SealEventTarget =
       type: 'request';
       url: string;
       method?: string;
-      headers?: Record<string, string>;
+      /** `Authorization` may be parts (stored values: a sealed token among them), opened inside the seal. */
+      headers?: Record<string, string | readonly string[]>;
       timeoutSecs?: number;
+      /** The answer comes back as one encrypted string, even when it is JSON. */
+      replyAsText?: boolean;
       /** `body` is one JSON string, opened and sent as that text (a webhook's raw body). */
       rawBody?: boolean;
     }
@@ -277,10 +317,20 @@ export type ComposeCanvasItem =
   | { template: 'canvasPlainBlockNote'; returnType: 'both'; inputs: { blocks: unknown[]; doc: string } }
   /** An SDK write's sealed content → the update that replaces the doc's body with its markdown. */
   | { template: 'canvasSealedMarkdown'; inputs: { content: CanvasBlobEnvelope; doc: string } }
+  /** New markdown (a sealed value of the workspace) over the live doc; blocks markdown can't hold are kept. */
+  | { template: 'canvasMarkdownEdit'; inputs: { markdown: string; doc: string } }
   /** M1: a plain pinned snapshot `doc` (or `blocks`) as fresh encrypted items, every older item deleted. */
   | { template: 'canvasPlainYsweetDoc'; inputs: { doc: string; blocks?: unknown[] } }
   /** The egress proxy's `rawSummary` blob (AAD `canvas-raw/v1|<canvasId>`) → the summary canvas. */
   | { template: 'canvasSealedCallSummary'; inputs: CanvasReplyCompose['inputs'] & { reply: CanvasBlobEnvelope; doc?: string } };
+
+/** A keyed canvas's content for a Claw reader the backend authorized: the markdown comes back sealed to that Claw key. */
+export type CanvasMarkdownForClawInput = {
+  workspaceId: string;
+  canvasId: string;
+  content: CanvasBlobEnvelope;
+  proxyClient: { role: 'claw'; version: number };
+};
 
 export type ComposeCanvasInput<T extends ComposeCanvasItem = ComposeCanvasItem> = { workspaceId: string; canvasId: string } & T;
 
@@ -400,8 +450,17 @@ export type SealFileChunksInput = TransitCaller & {
   sourceHeader?: string;
   /** Plaintext bytes per chunk, for the first call of a plaintext file. */
   chunkSize?: number;
-  chunks: FileChunk[];
-};
+} & (
+  | { chunks: FileChunk[]; sourceValue?: never }
+  | {
+      /**
+       * A whole file as one sealed workspace value (base64 / base64url text, door 4), opened only by the
+       * encryption service and cut into `chunkSize` chunks: an inline image of a desk email.
+       */
+      sourceValue: string;
+      chunks?: never;
+    }
+);
 
 export type OpenFileChunksInput = TransitCaller & {
   workspaceId: string;
@@ -409,13 +468,6 @@ export type OpenFileChunksInput = TransitCaller & {
   header: string;
   /** The transit header (base64) from the file's first call; omitted on the first call. */
   transitHeader?: string;
-  chunks: FileChunk[];
-};
-
-export type OpenPlaintextFileChunksInput = {
-  workspaceId: string;
-  /** The stored file's header (base64). */
-  header: string;
   chunks: FileChunk[];
 };
 
@@ -486,6 +538,8 @@ export type TransformRequestInput<T> = TransitCaller & {
   mutator?: string;
   /** `{ <field>: [<fact names>] }` from the contract's sourceToDerived. */
   contractDerived?: Record<string, string[]>;
+  /** Public inputs a fact needs besides the text, by fact name (verifiedIdToken's keys, audience and issuers). */
+  extractorParams?: ExtractorParams;
   /** Owner of the row the request writes: the workspace whose DEK its fields go under. */
   entityId?: string;
   entityType?: string;
@@ -608,18 +662,10 @@ export interface EncryptionProvider {
   /** The transit public key registered for `owner`; `undefined` when none. */
   transitClientKey(owner: TransitKeyOwner): Promise<string | undefined>;
   /** Forget the transit keys registered for these workspace logins and auth sessions (they were revoked). */
-  deleteTransitClientKeys(ids: { workspaceAccessIds: string[]; sessionIds: string[] }): Promise<void>;
+  deleteTransitClientKeys(ids: { workspaceAccessIds: string[] }): Promise<void>;
   encryptBatch(items: EncryptBatchItem[]): Promise<string[]>;
   // Disabled 2026-12-17: the backend no longer decrypts (no callers; enc-rust's batch-decrypt route is disabled too).
   // decryptBatch(values: string[]): Promise<string[]>;
-  /**
-   * Transit-encrypt the configured plaintext fields of `body` for the client of `caller`.
-   * Without a key the body comes back as is when it has nothing to encrypt,
-   * else the service answers 400 `TRANSIT_KEY_REQUIRED`.
-   */
-  encryptResponse<T>(body: T, caller: TransitCaller): Promise<TransitEncryptResult<T>>;
-  /** Decrypt the transit ciphertext in `body`, which the client of `caller` encrypted. */
-  decryptRequest<T>(body: T, caller: TransitCaller): Promise<T>;
   initializeOrg(orgId: string): Promise<void>;
   provisionEntity(input: ProvisionEntityInput): Promise<void>;
   backfillEntities(items: ProvisionEntityInput[]): Promise<ProvisionEntityResult[]>;
@@ -639,6 +685,8 @@ export interface EncryptionProvider {
    * neither the key nor the transcript.
    */
   sealCallStorageKey(input: SealCallStorageKeyInput): Promise<CallStorageKey>;
+  /** Opens a call for the split transcription pipeline. */
+  openTranscriptionSession(input: OpenTranscriptionSessionInput): Promise<TranscriptionSession>;
   /**
    * A call recording's storage key for its recorder or stitch worker: one key per recording
    * under the workspace's storage key, created by the recorder's first request. The backend
@@ -653,11 +701,6 @@ export interface EncryptionProvider {
   sealFileChunks(input: SealFileChunksInput): Promise<FileChunksResult>;
   /** Chunks of a stored file re-encrypted for the caller's transit key. */
   openFileChunksForTransit(input: OpenFileChunksInput): Promise<FileChunksResult>;
-  /**
-   * Chunks of a stored file as plaintext, for reads while API client encryption is off (clients
-   * then send and receive files as plaintext). The encryption service refuses it otherwise.
-   */
-  decryptFileChunks(input: OpenPlaintextFileChunksInput): Promise<FileChunksResult>;
 
   /**
    * A stored file's text for the search index, extracted next to its plaintext: the encryption
@@ -681,7 +724,7 @@ export interface EncryptionProvider {
    */
   sealEvent(input: SealEventInput): Promise<{ sealed: string }>;
   /**
-   * Rule-driven counterpart of decryptRequest. Transit-encrypted fields the rule marks
+   * Transit-encrypted fields the rule marks
    * `client: true` come back as workspace-DEK ciphertext (`transform: MASTER_DEK`, ready to
    * store as-is) or plaintext (`transform: NONE`); everything else is returned as sent, so
    * the backend never holds the plaintext of a MASTER_DEK field. `derived` carries the
@@ -710,9 +753,10 @@ export interface EncryptionProvider {
    */
   notificationPreviewForLogin(workspaceAccessId: string, preview: string): Promise<string>;
   /**
-   * DEK-to-transit counterpart of encryptResponse: storage ciphertext (ENC:v1|<dekId>|…) in
-   * `body` comes back as transit ciphertext (ENC:v1|tk-…|…) for the client of `caller`;
-   * plaintext configured fields are transit-encrypted as encryptResponse does;
+   * Storage ciphertext (ENC:v1|<dekId>|…) in `body` comes back as transit ciphertext
+   * (ENC:v1|tk-…|…) for the client of `caller`, and plaintext configured fields are
+   * transit-encrypted; without a key the body comes back as is when it has nothing to encrypt,
+   * else the service answers 400 `TRANSIT_KEY_REQUIRED`;
    * the backend never sees the plaintext.
    */
   /** Re-encrypts `body`'s stored ciphertext to `caller`'s key; only `workspaceId`'s keys (the workspace the answer is for). */
@@ -731,4 +775,6 @@ export interface EncryptionProvider {
   grantCanvasKeyToIngress(input: GrantCanvasKeyToIngressInput): Promise<CanvasProxyGrant | null>;
   /** Enc's compose-batch in canvas mode: all canvas content in and out, never plaintext back. Never makes a key. */
   composeCanvas<T extends ComposeCanvasItem>(input: ComposeCanvasInput<T>): Promise<ComposeCanvasAnswer<T>>;
+  /** A keyed canvas's markdown as transit ciphertext for Claw (see CanvasMarkdownForClawInput). */
+  canvasMarkdownForClaw(input: CanvasMarkdownForClawInput): Promise<string>;
 }

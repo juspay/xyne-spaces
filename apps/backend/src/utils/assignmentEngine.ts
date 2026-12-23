@@ -133,8 +133,10 @@ async function resolveStartOffsets(
   workloadMap: Map<string, number>,
   hasWorkloadHistory: (userId: string) => boolean,
   userGroupMappingByUserId: Map<string, UserGroupMapping>,
+  userGroup: { metadata: unknown } | null,
 ): Promise<Map<string, number>> {
   const offsets = new Map<string, number>();
+  if ((userGroup?.metadata as { easeInNewMembers?: boolean } | null | undefined)?.easeInNewMembers !== true) return offsets;
   const newcomers: string[] = [];
 
   for (const userId of pool) {
@@ -471,7 +473,7 @@ export async function evaluateAssignmentRule(
 
   const workloadHistoryUserIds = new Set(allWorkloadMappings.map((w: UserWorkloadMapping) => w.userId));
   const hasWorkloadHistory = (userId: string) => workloadHistoryUserIds.has(userId);
-  const offsetMap = await resolveStartOffsets(finalEligibleUserIds, workloadMap, hasWorkloadHistory, userGroupMappingByUserId);
+  const offsetMap = await resolveStartOffsets(finalEligibleUserIds, workloadMap, hasWorkloadHistory, userGroupMappingByUserId, userGroup);
 
   for (const userId of finalEligibleUserIds) {
     const weightedActiveTasks = workloadMap.get(userId) || 0;
@@ -508,6 +510,7 @@ export async function evaluateAssignmentRule(
         percentage,
         maxTickets,
         userTickets,
+        lastChange: userWorkload?.updatedAt?.getTime() ?? 0,
         currentPercent,
         percentDiff,
       },
@@ -526,7 +529,7 @@ export async function evaluateAssignmentRule(
   if (shareRanked) {
     candidates.splice(0, candidates.length, ...shareRanked);
   } else {
-    candidates.sort((a, b) => a.score - b.score);
+    candidates.sort((a, b) => a.score - b.score || a.details?.lastChange - b.details?.lastChange);
   }
 
   // Pick the first candidate who has not exceeded their maxTickets (if set)
@@ -605,7 +608,7 @@ export async function evaluateAssignmentRule(
 
     // Calculate scores for fallback candidates
     const fallbackCandidates: AssignmentCandidate[] = [];
-    const fallbackOffsetMap = await resolveStartOffsets(fallbackUserIds, workloadMap, hasWorkloadHistory, userGroupMappingByUserId);
+    const fallbackOffsetMap = await resolveStartOffsets(fallbackUserIds, workloadMap, hasWorkloadHistory, userGroupMappingByUserId, userGroup);
     for (const userId of fallbackUserIds) {
       const weightedActiveTasks = workloadMap.get(userId) || 0;
       const startOffset = fallbackOffsetMap.get(userId) ?? 0;
@@ -638,6 +641,7 @@ export async function evaluateAssignmentRule(
           percentage,
           maxTickets,
           userTickets,
+          lastChange: userWorkload?.updatedAt?.getTime() ?? 0,
           currentPercent,
           percentDiff,
         },
@@ -650,7 +654,7 @@ export async function evaluateAssignmentRule(
     if (fallbackShareRanked) {
       fallbackCandidates.splice(0, fallbackCandidates.length, ...fallbackShareRanked);
     } else {
-      fallbackCandidates.sort((a, b) => a.score - b.score);
+      fallbackCandidates.sort((a, b) => a.score - b.score || a.details?.lastChange - b.details?.lastChange);
     }
 
     // Pick first fallback candidate who hasn't exceeded maxTickets
@@ -730,7 +734,7 @@ interface SharedContext {
   usePercentageForBoard:    boolean;
   shareConfig:              ShareWindowConfig | null;
   maxWorkload:              number | null;
-  userGroup:                { name: string; workspaceId: string } | null;
+  userGroup:                { name: string; workspaceId: string; metadata: unknown } | null;
   totalTicketsOnBoard:      number;
 }
 
@@ -788,7 +792,7 @@ async function pickBest(
     : eligible;
 
   const hasWorkloadHistory = (id: string) => (workloadsByUserId.get(id)?.length ?? 0) > 0;
-  const offsetMap = await resolveStartOffsets(finalEligible, workloadMap, hasWorkloadHistory, userGroupMappingByUserId);
+  const offsetMap = await resolveStartOffsets(finalEligible, workloadMap, hasWorkloadHistory, userGroupMappingByUserId, userGroup);
 
   // Score candidates
   const score = (userId: string): AssignmentCandidate => {
@@ -807,12 +811,12 @@ async function pickBest(
     return {
       userId,
       score: effectiveActiveTasks - expertBonus - percentDiff,
-      details: { weightedActiveTasks, startOffset, effectiveActiveTasks, expertBonus, hasExpertise: expert, percentage, maxTickets, userTickets, currentPct, percentDiff },
+      details: { weightedActiveTasks, startOffset, effectiveActiveTasks, expertBonus, hasExpertise: expert, percentage, maxTickets, userTickets, lastChange: userWorkload?.updatedAt?.getTime() ?? 0, currentPct, percentDiff },
     };
   };
 
   const selectFrom = (candidates: AssignmentCandidate[], preRanked: boolean): AssignmentResult => {
-    if (!preRanked) candidates.sort((a, b) => a.score - b.score);
+    if (!preRanked) candidates.sort((a, b) => a.score - b.score || a.details?.lastChange - b.details?.lastChange);
     let excluded: AssignmentCandidate | undefined;
     let cappedCount = 0;
     let ticketCappedCount = 0;

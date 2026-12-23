@@ -36,11 +36,13 @@ RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/shared --fi
 COPY apps/backend/prisma apps/backend/prisma
 RUN pnpm --filter xyne-spaces-backend exec prisma generate
 
-# Claw transit's browser side, imported by relative path (and the citation sanitizer and
-# canonical JSON it uses).
+# Claw transit's browser side, imported by relative path (and the citation sanitizer, canonical
+# JSON, task command names and text markers it uses).
 COPY packages/xyne-claw-shared/browser packages/xyne-claw-shared/browser
 COPY packages/xyne-claw-shared/src/citation-sanitizer.ts packages/xyne-claw-shared/src/citation-sanitizer.ts
 COPY packages/xyne-claw-shared/src/mcp/canonical-json.ts packages/xyne-claw-shared/src/mcp/canonical-json.ts
+COPY packages/xyne-claw-shared/src/task-command-names.ts packages/xyne-claw-shared/src/task-command-names.ts
+COPY packages/xyne-claw-shared/src/text-refs.ts packages/xyne-claw-shared/src/text-refs.ts
 # Card-click run rule, imported by relative path from flowActionService.
 COPY packages/xyne-claw-shared/src/flow/card-runs.ts packages/xyne-claw-shared/src/flow/card-runs.ts
 
@@ -130,6 +132,12 @@ FROM nginxinc/nginx-unprivileged:1.27-alpine AS runner
 # up for the upgrade and back down.
 USER root
 RUN apk upgrade --no-cache
+# The base ships /etc/nginx owned by the nginx user (drwxrwxr-x nginx root), so
+# the runtime uid could unlink the root-owned nginx.conf.template and
+# security-headers.conf and write replacements in their place — a directory-write
+# bypass of the read-only file modes. Nothing at runtime writes /etc/nginx (the
+# CMD renders into /tmp), so hand the directory back to root.
+RUN chown -R root:root /etc/nginx && chmod 755 /etc/nginx
 USER 101
 
 # Static assets + Electron OTA releases. Read-only — the uid-101 worker only
@@ -147,8 +155,14 @@ ENV ENABLE_MIGRATION=false
 
 EXPOSE 8080
 
-# uid 101 can't write /etc/nginx, so render the config into /tmp (writable) and
-# run from there. ENTRYPOINT cleared so only this renders+runs (we do envsubst
-# ourselves rather than via the base image's template entrypoint).
+# Render the config into /tmp (writable) and run from there; /etc/nginx is
+# root-owned (see the chown above) so nothing renders into it. ENTRYPOINT
+# cleared so only this renders+runs (we do envsubst ourselves rather than via
+# the base image's template entrypoint).
+#
+# This image runs as uid 101 (the base's nginx user), NOT 1001: /var/cache/nginx
+# is owned by 101 and nginx cannot create its client_temp dir under any other
+# uid. A chart overriding runAsUser away from 101 crash-loops the pod with
+# `mkdir() "/var/cache/nginx/client_temp" failed (13: Permission denied)`.
 ENTRYPOINT []
 CMD ["/bin/sh", "-c", "envsubst '${ENABLE_MIGRATION}' < /etc/nginx/nginx.conf.template > /tmp/nginx.conf && exec nginx -c /tmp/nginx.conf -g 'daemon off;'"]

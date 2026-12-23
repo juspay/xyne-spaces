@@ -16,7 +16,7 @@ import { calendarSyncErrorMessage, isPermanentCalendarAuthError } from '@/queues
 import type { AutoAssignSweepJobData } from '@/queues/autoAssignSweepQueue';
 import { emailClassificationQueue, type EmailClassificationJobData } from '@/queues/emailClassificationQueue';
 import { callRecordingService } from '@/services/callRecordingService';
-import { getCalendarCredentialsBySourceId } from '@/services/calendarTokenRefresh';
+import { getCalendarCredentialsBySourceId, textToken } from '@/services/calendarTokenRefresh';
 import {
   CALENDAR_SYNC_LOOKAHEAD_DAYS,
   MAX_CALENDAR_EVENTS_PER_SYNC,
@@ -27,13 +27,14 @@ import {
   fetchGoogleIncrementalChanges,
 } from '@/services/googleCalendarApi';
 import { GoogleCalendarWatchService } from '@/services/googleCalendarWatchService';
-import { GoogleService } from '@/services/googleService';
+import { GoogleService, type GmailSourceRow } from '@/services/googleService';
 import { classifyAndTagThread } from '@/services/messageClassification';
 import { meetBotService } from '@/services/meetBotService';
 import {
   fetchAllMicrosoftEventsForBaseline,
   fetchMicrosoftDeltaChanges,
   fetchMicrosoftEventsInRange,
+  isMicrosoftCalendarDeltaLink,
 } from '@/services/microsoftCalendarApi';
 import { MicrosoftCalendarSubscriptionService } from '@/services/microsoftCalendarSubscriptionService';
 import { userAssignmentStateService } from '@/services/userAssignmentStateService';
@@ -218,12 +219,29 @@ async function sweepAutoAssign(data: AutoAssignSweepJobData): Promise<AutoAssign
  * Moved from queues/autoAssignSweepQueue.ts. Auto-assign sweep: enqueue assignment for one desk's
  * unassigned tickets, in the desk's own workspace as the user who asked for the sweep.
  */
-export function sweepUnassignedTicketsInDeskWorkspace(data: AutoAssignSweepJobData): Promise<AutoAssignSweepResult> {
+export async function sweepUnassignedTicketsInDeskWorkspace(data: AutoAssignSweepJobData): Promise<AutoAssignSweepResult> {
+  // The desk's workspace is the channel row's; the one the job carries is only logged.
+  const workspaceId = await resolveWorkspaceIdFromModel(DatabaseClient.getInstance(), 'channel', { id: data.channelId });
+  if (workspaceId !== data.workspaceId) {
+    logger.warn(
+      `[AUTO-ASSIGN-SWEEP] Channel ${data.channelId} is in workspace ${workspaceId}; the job carried ${data.workspaceId}`,
+    );
+  }
+  // The sweep runs as the user who asked for it only when that user is in the desk's workspace.
+  const requesterWorkspaceId = await resolveWorkspaceIdFromModel(DatabaseClient.getInstance(), 'user', {
+    id: data.requestedBy,
+  }).catch(() => null);
+  if (requesterWorkspaceId !== workspaceId) {
+    logger.warn(
+      `[AUTO-ASSIGN-SWEEP] User ${data.requestedBy} is not in workspace ${workspaceId} of channel ${data.channelId} — skipping`,
+    );
+    return { enqueued: 0, skippedNoEmail: 0, skippedNoGroup: 0, lastJobId: null };
+  }
   return inWorkspace(
     ['Ticket', 'EmailChannelPreference', 'Conversation', 'Message'],
     'auto-assign sweep: enqueue assignment for one desk\'s unassigned tickets',
-    { userId: data.requestedBy, workspaceId: data.workspaceId },
-    async () => await sweepAutoAssign(data),
+    { userId: data.requestedBy, workspaceId },
+    async () => await sweepAutoAssign({ ...data, workspaceId }),
   );
 }
 
@@ -246,13 +264,9 @@ type GmailRenewResult =
   | { status: 'deactivated'; reason: string }
   | { status: 'failed'; reason: string };
 
-async function renewGmailWatchForSource(source: {
-  id: string;
-  name: string;
-  credentials: string;
-}): Promise<GmailRenewResult> {
+async function renewGmailWatchForSource(source: GmailSourceRow & { name: string }): Promise<GmailRenewResult> {
   try {
-    const svc = GoogleService.fromEncryptedCredentials(source.credentials, source.id);
+    const svc = GoogleService.forSource(source);
     const result = await svc.renewGmailWatch();
     logger.info(`${GMAIL_RENEWAL_TAG} renewed`, {
       sourceName: source.name,
@@ -673,7 +687,7 @@ async function microsoftPerformManualSync(sourceId: string): Promise<void> {
 
   try {
     const { events, truncated } = await fetchMicrosoftEventsInRange(
-      credentials.accessToken,
+      textToken(credentials.accessToken),
       now,
       future,
       MAX_CALENDAR_EVENTS_PER_SYNC
@@ -711,6 +725,16 @@ async function microsoftPerformManualSync(sourceId: string): Promise<void> {
   }
 }
 
+/** The job without its deltaLink when that is not a calendar delta link: the sync then resumes from the stored cursor. */
+function microsoftJobWithUsableDeltaLink(jobData: MicrosoftCalendarSyncJobData): MicrosoftCalendarSyncJobData {
+  if (jobData.deltaLink == null || isMicrosoftCalendarDeltaLink(jobData.deltaLink)) return jobData;
+  logger.warn(`${MICROSOFT_CALENDAR_TAG} Job deltaLink is not a calendar delta link, using the stored cursor`, {
+    sourceId: jobData.sourceId,
+  });
+  const { deltaLink: _ignored, ...rest } = jobData;
+  return rest;
+}
+
 async function microsoftPerformIncrementalSync(
   sourceId: string,
   jobData: MicrosoftCalendarSyncJobData
@@ -735,7 +759,7 @@ async function microsoftPerformIncrementalSync(
     });
 
     const { events, deltaLink, truncated } = await fetchAllMicrosoftEventsForBaseline(
-      credentials.accessToken,
+      textToken(credentials.accessToken),
       CALENDAR_SYNC_LOOKAHEAD_DAYS,
       MAX_CALENDAR_EVENTS_PER_SYNC
     );
@@ -764,7 +788,7 @@ async function microsoftPerformIncrementalSync(
   try {
     const deltaLink = jobData.deltaLink ?? subscription.lastSyncCursor;
     const result = await fetchMicrosoftDeltaChanges(
-      credentials.accessToken,
+      textToken(credentials.accessToken),
       deltaLink,
       MAX_CALENDAR_EVENTS_PER_SYNC
     );
@@ -780,7 +804,7 @@ async function microsoftPerformIncrementalSync(
         deltaLink: newDeltaLink,
         truncated,
       } = await fetchAllMicrosoftEventsForBaseline(
-        credentials.accessToken,
+        textToken(credentials.accessToken),
         CALENDAR_SYNC_LOOKAHEAD_DAYS,
         MAX_CALENDAR_EVENTS_PER_SYNC
       );
@@ -885,7 +909,7 @@ export function runMicrosoftCalendarIncrementalSyncJob(
     const sourceId = await microsoftResolveSourceId(jobData);
     let continuation: MicrosoftIncrementalContinuation | null;
     try {
-      continuation = await microsoftPerformIncrementalSync(sourceId, jobData);
+      continuation = await microsoftPerformIncrementalSync(sourceId, microsoftJobWithUsableDeltaLink(jobData));
     } catch (err) {
       await microsoftDeactivateSourceOnPermanentAuthError(sourceId, err);
       throw err;
@@ -1012,19 +1036,6 @@ export function markUserOfflineInWorkspace(userId: string, workspaceId: string) 
 }
 
 /**
- * Moved from queues/recorderSweepQueue.ts. Recorder sweep: settle recordings stuck waiting for a
- * recorder, one workspace at a time.
- */
-export function sweepRecorderJobsAcrossWorkspaces(): Promise<void> {
-  return forEachWorkspace(
-    ['CallRecording', 'Call'],
-    'recorder sweep: settle recordings stuck waiting for a recorder, one workspace at a time',
-    'recorder-sweep-queue',
-    async () => await callRecordingService.sweepRecorderJobs(),
-  ).then(() => undefined);
-}
-
-/**
  * Moved from queues/recordingCleanupQueue.ts. Recording cleanup: expire old recordings, one
  * workspace at a time.
  */
@@ -1080,6 +1091,26 @@ export function reassignOpenTicketsAwayFromUserInWorkspace(
           logger.info(`⏭️ [TICKET-REASSIGNMENT] Group ${userGroupId} does not reassign on unavailable; skipping user ${userId}`);
           return;
         }
+      }
+
+      // Tickets move only away from a member who has stopped taking work in the group, as every caller that
+      // schedules this has just made true: removed from the group, deactivated, or not active for assignment
+      // (no state row counts as not active). A member who is still taking work keeps their tickets.
+      const [membership, assignmentState, member] = await Promise.all([
+        prisma.userGroupMapping.findFirst({ where: { userId, userGroupId }, select: { id: true } }),
+        prisma.userAssignmentState.findFirst({ where: { userId, userGroupId }, select: { isActiveForAssignment: true } }),
+        prisma.user.findUnique({ where: { id: userId }, select: { status: true } }),
+      ]);
+      const stillTakingWork =
+        membership !== null &&
+        assignmentState?.isActiveForAssignment === true &&
+        member !== null &&
+        member.status !== UserStatus.INACTIVE;
+      if (stillTakingWork) {
+        logger.warn(
+          `⏭️ [TICKET-REASSIGNMENT] User ${userId} is an active member of group ${userGroupId} and available for assignment; skipping`,
+        );
+        return;
       }
 
       logger.info(`🔄 [TICKET-REASSIGNMENT] Processing open tickets for user ${userId} in group ${userGroupId}`);

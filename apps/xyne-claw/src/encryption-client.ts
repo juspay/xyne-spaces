@@ -15,6 +15,7 @@ import { SERVER } from "./config.js";
 import { currentRunSessionId } from "./run-context.js";
 import { runScopeFor } from "./run-encryption-scope.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
+import { internalFetch } from "./safe-fetch.js";
 
 const SCOPE_TOKEN_HEADER = "x-claw-scope-token";
 const TRANSFER_TOKEN_HEADER = "x-claw-transfer-token";
@@ -61,13 +62,19 @@ function runContext(sessionId: string | undefined): { token: string; scope: (pat
   };
 }
 
+/** A fork: sent to the data plane, which checks the user's device asked for it and has the
+ *  vault re-seal it (the vault re-seals for the data plane only). */
+const SESSION_FORK = "sessions/fork";
+const MAX_FORK_REFS = 500;
+
 /** POST to the service with the run's token; returns the status and the reply (null when not JSON). */
 async function post(op: string, tokenHeader: Record<string, string>, body: unknown): Promise<{ status: number; ok: boolean; reply: unknown }> {
-  const url = `${SERVER.encryptionUrl}/v1/${op}`;
+  const [base, aud] = op === SESSION_FORK ? [SERVER.dataPlaneUrl, "xyne-claw-data-plane" as const] : [SERVER.encryptionUrl, "xyne-claw-encryption" as const];
+  const url = `${base}/v1/${op}`;
   try {
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...serviceAuthHeaders("POST", url, { aud: "xyne-claw-encryption" }), ...tokenHeader },
+      headers: { "Content-Type": "application/json", ...serviceAuthHeaders("POST", url, { aud }), ...tokenHeader },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
@@ -82,9 +89,11 @@ const failed = (op: string, status: number, reply: unknown) => {
   return new EncryptionUnavailableError(`encryption service ${op} failed (${status}${error ? `: ${error}` : ""})`);
 };
 
-/** One batched call: a reply item per item sent, in order. */
-async function call(op: "encrypt" | "decrypt" | "reseal", token: string, items: unknown[]): Promise<Array<z.infer<typeof ItemReply>>> {
-  const { status, ok, reply } = await post(op, { [op === "reseal" ? TRANSFER_TOKEN_HEADER : SCOPE_TOKEN_HEADER]: token }, { items });
+type Op = "encrypt" | "decrypt" | typeof SESSION_FORK;
+
+/** One batched call: a reply item per item sent, in order. `extra`: more body fields. */
+async function call(op: Op, token: string, items: unknown[], extra: Record<string, unknown> = {}): Promise<Array<z.infer<typeof ItemReply>>> {
+  const { status, ok, reply } = await post(op, { [op === SESSION_FORK ? TRANSFER_TOKEN_HEADER : SCOPE_TOKEN_HEADER]: token }, { items, ...extra });
   const parsed = ItemsReply.safeParse(reply);
   if (!ok || !parsed.success || parsed.data.items.length !== items.length) throw failed(op, status, reply);
   return parsed.data.items;
@@ -112,15 +121,16 @@ function batches<T extends { size: number }>(items: T[]): T[][] {
 
 /** Each item's output (`key` of its reply) by owner, or SealedForOtherScopeError naming the owner's path. */
 async function batched<I>(
-  op: "encrypt" | "decrypt" | "reseal",
+  op: Op,
   token: string,
   key: "ciphertext" | "data",
   items: Array<{ owner: number; size: number; path: string; item: I }>,
   owners: number,
+  extra?: Record<string, unknown>,
 ): Promise<string[][]> {
   const out: string[][] = Array.from({ length: owners }, () => []);
   for (const batch of batches(items)) {
-    const replies = await call(op, token, batch.map((b) => b.item));
+    const replies = await call(op, token, batch.map((b) => b.item), extra);
     batch.forEach((b, i) => {
       const value = replies[i]![key];
       if (typeof value !== "string") throw new SealedForOtherScopeError(b.path, replies[i]!.error ?? "unknown");
@@ -160,11 +170,35 @@ export async function openRecords(records: Array<{ path: string; sealed: string 
 }
 
 /**
- * Re-seal chunk ciphertexts for another owner under a claw-auth transfer token (a session
- * copied to another conversation or user). Paths are the chunks' own; the plaintext stays
- * in the encryption service. Throws if any chunk does not move.
+ * Re-seal chunk ciphertexts for another conversation of the same user and agent under a
+ * claw-auth transfer token (a forked session), as the user's device asked (`deviceSignature`,
+ * checked by the data plane). Paths are the chunks' own; the plaintext stays in the
+ * encryption service. Throws if any chunk does not move.
  */
-export async function resealChunks(transferToken: string, chunks: Array<{ path: string; ciphertext: string }>): Promise<string[]> {
+export async function resealChunks(transferToken: string, deviceSignature: string, chunks: Array<{ path: string; ciphertext: string }>): Promise<string[]> {
   const items = chunks.map((c, owner) => ({ owner, size: c.ciphertext.length, path: c.path, item: c }));
-  return (await batched("reseal", transferToken, "ciphertext", items, chunks.length)).map((p) => p[0]!);
+  return (await batched(SESSION_FORK, transferToken, "ciphertext", items, chunks.length, { deviceSignature })).map((p) => p[0]!);
+}
+
+const ForkReply = z.object({ copied: z.array(z.string()), missing: z.array(z.string()), failed: z.array(z.string()) });
+
+/**
+ * The second half of a fork: copy the references a forked transcript points at, and the
+ * source's saved results with their names, for the target conversation (the data plane
+ * re-seals them under the same ids). Throws if the data plane refuses or any doesn't move.
+ */
+export async function forkRefs(transferToken: string, deviceSignature: string, refs: string[]): Promise<{ copied: number; missing: number }> {
+  const out = { copied: 0, missing: 0 };
+  let i = 0;
+  do {
+    const batch = refs.slice(i, i + MAX_FORK_REFS);
+    const { status, ok, reply } = await post(SESSION_FORK, { [TRANSFER_TOKEN_HEADER]: transferToken }, { refs: batch, ...(i === 0 ? { files: true } : {}), deviceSignature });
+    const parsed = ForkReply.safeParse(reply);
+    if (!ok || !parsed.success) throw failed("fork", status, reply);
+    if (parsed.data.failed.length > 0) throw new EncryptionUnavailableError(`${parsed.data.failed.length} references could not be re-sealed`);
+    out.copied += parsed.data.copied.length;
+    out.missing += parsed.data.missing.length;
+    i += MAX_FORK_REFS;
+  } while (i < refs.length);
+  return out;
 }

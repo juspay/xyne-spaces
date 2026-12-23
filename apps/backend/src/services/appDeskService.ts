@@ -1,6 +1,7 @@
 import type { UnreadableString } from '@xyne/spec';
 import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
-import { Prisma, ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
+import { Prisma } from '@prisma/client';
 import type { DbEmail as Email } from '@/database/db';
 import { EmailType, ActivityType, ChannelType } from '@xyne/shared';
 import { derive } from '@xyne/spec';
@@ -227,7 +228,7 @@ export class AppDeskService {
   private async resolveConversationAppSource(
     conversation: DbConversation,
     emails: Email[],
-  ): Promise<ExternalSource> {
+  ): Promise<DbExternalSource> {
     const channelSources = await this.externalSourceRepo.listChannelAppSources(conversation.channelId);
     const link = await this.externalMessageRepo.findLatestAppDeskLinkByEmailIds(
       emails.map(e => e.id),

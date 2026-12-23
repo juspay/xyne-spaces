@@ -1,6 +1,6 @@
 import type { UnreadableString } from '@xyne/spec';
 import { toDisplayFilename } from '@/utils/filename';
-import { storageService, getStorageService } from './storage/index';
+import { storageService, getStorageService, uploadSealedFile, type SealedFileSource } from './storage/index';
 import { decryptStream } from '../migration/self-serve/migrationCrypto';
 import { logger } from '../utils/logger';
 import { ExternalSourceRepository } from '../database/repositories/externalSourceRepository';
@@ -21,6 +21,12 @@ export interface ExternalAttachment {
   /** Pre-fetched bytes — when provided, the URL fetch is skipped. */
   buffer?: Buffer;
   /**
+   * A file the backend holds only sealed (a desk Gmail attachment or inline image), stored as the
+   * workspace's container without being opened; its name sealed too. `fileName` is then not read.
+   * Takes precedence over `fileUrl` / `buffer`.
+   */
+  sealed?: { file: SealedFileSource; name: UnreadableString; extension: string | null; workspaceId: string };
+  /**
    * Path to bytes already in OUR storage (self-serve migration collection). Streamed straight
    * to the final location — no fetch/token, bounded memory. Takes precedence over `fileUrl`/`buffer`.
    */
@@ -36,7 +42,8 @@ export interface ExternalAttachment {
 }
 
 export interface DownloadedAttachment {
-  originalName: string;
+  /** Sealed for a sealed file (ExternalAttachment.sealed). */
+  originalName: string | UnreadableString;
   fileName: string;
   fileSize: number;
   mimeType: string;
@@ -283,6 +290,39 @@ export class ExternalAttachmentService {
     } = options;
 
     const { fileUrl, mimeType: expectedMimeType, size: expectedSize } = attachment;
+
+    // A sealed file: stored as the workspace's container by the encryption service, its name kept sealed
+    // (the stored object's name is an id and the extension fact, never the file's name).
+    if (attachment.sealed) {
+      const { file, name, extension, workspaceId } = attachment.sealed;
+      const finalMimeType = expectedMimeType || 'application/octet-stream';
+      const fileExtension = extension ? `.${extension}` : this.getExtensionFromMimeType(finalMimeType);
+      const stored = await uploadSealedFile(file, workspaceId, {
+        filename: `attachment-${uuidv4().substring(0, 8)}${fileExtension}`,
+        contentType: finalMimeType,
+        metadata: { downloadedAt: new Date().toISOString(), expectedMimeType: expectedMimeType || 'unknown' },
+        scopeType,
+        scopeId,
+      });
+      if (stored.size > maxFileSize) {
+        await storageService.deleteFile(stored.path).catch(() => undefined);
+        throw new Error(`File too large: ${stored.size} bytes (max: ${maxFileSize})`);
+      }
+      return {
+        originalName: name,
+        fileName: stored.filename,
+        fileSize: stored.size,
+        mimeType: finalMimeType,
+        fileUrl: stored.path,
+        metadata: {
+          gcsPath: stored.path,
+          downloadedAt: new Date().toISOString(),
+          ...(attachment.contentId && { contentId: attachment.contentId }),
+          ...(attachment.metadata ?? {}),
+        },
+      };
+    }
+
     const fileName = toDisplayFilename(attachment.fileName, 'attachment');
 
     // Bytes already in our storage (self-serve migration): stream straight to the final

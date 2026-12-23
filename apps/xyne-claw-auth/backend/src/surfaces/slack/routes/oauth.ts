@@ -5,12 +5,16 @@
  */
 import { Router, type Request, type Response } from "express";
 import { CONFIG } from "../../../config.js";
+import { guard } from "../../../acl/guard.js";
+import { userPrincipal } from "../../../acl/identity.js";
+import { runAs } from "../../../acl/principal.js";
 import { prisma } from "../../../db.js";
+import { asyncHandler } from "../../../lib/http.js";
 import { createLogger } from "../../../logger.js";
 import { encryptSurfaceSecret, decryptSurfaceSecret } from "../../../lib/surface-resolver.js";
 import { slackClientWithoutToken, slackErrorCode } from "../api.js";
 import { slackCallbackUri } from "../manifest.js";
-import { takeOAuthState } from "../oauth-state.js";
+import { takeOAuthState, type SlackOAuthState } from "../oauth-state.js";
 import { objectPayload } from "./shared.js";
 import { getSlackSurface, listConnectionsForTeam, recordInstall } from "../store.js";
 import type { SlackConnectOutcomeParam } from "./types.js";
@@ -34,13 +38,25 @@ function frontendOrganizationUrl(param: SlackConnectOutcomeParam, value: string)
   return url.toString();
 }
 
-router.get("/oauth/callback", async (req: Request, res: Response) => {
+// Slack redirects the browser here; the one-time OAuth state names the install and who started it, and
+// the install is made as them.
+router.get("/oauth/callback", guard({ who: ["public"] }), asyncHandler(async (req: Request, res: Response) => {
   const state = await takeOAuthState(req.query["state"]);
   if (!state) {
     res.status(400).json({ success: false, error: "Invalid or expired Slack OAuth state" });
     return;
   }
+  try {
+    await runAs(await userPrincipal(state.userId, undefined), () => finishInstall(state, req, res));
+  } catch (err) {
+    log.error("[surfaces-slack] OAuth callback failed", {
+      errorType: err instanceof Error ? err.name : "UnknownError",
+    });
+    res.redirect(frontendOrganizationUrl("slack_error", "connection_failed"));
+  }
+}));
 
+async function finishInstall(state: SlackOAuthState, req: Request, res: Response): Promise<void> {
   const oauthError = typeof req.query["error"] === "string" ? req.query["error"] : "";
   if (oauthError) {
     res.redirect(frontendOrganizationUrl("slack_error", oauthError));
@@ -135,4 +151,4 @@ router.get("/oauth/callback", async (req: Request, res: Response) => {
     });
     res.redirect(frontendOrganizationUrl("slack_error", "connection_failed"));
   }
-});
+}

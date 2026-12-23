@@ -12,6 +12,8 @@ export type SentMessagesModel = {
   hasMore: boolean;
   isLoading: boolean;
   isLoadingMore: boolean;
+  /** The first page failed to load and nothing is cached: not "none sent". */
+  loadFailed: boolean;
 };
 
 type SentCursor = { messageId: string; createdAt: number };
@@ -124,5 +126,6 @@ export function useSentMessages(enabled: boolean): SentMessagesModel {
     hasMore,
     isLoading: enabled && isLoading && !firstPageSettledRef.current,
     isLoadingMore,
+    loadFailed: enabled && liveDetails.type === 'error' && rows.length === 0,
   };
 }

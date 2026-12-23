@@ -11,6 +11,8 @@ import { randomUUID } from "node:crypto";
 import { streamSimple, type Api, type AssistantMessage, type Context, type Model, type SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { SERVER } from "./config.js";
 import { createLogger } from "./logger.js";
+import { currentRunSessionToken } from "./run-credentials.js";
+import { internalFetch } from "./safe-fetch.js";
 
 const log = createLogger("llm-usage");
 
@@ -30,6 +32,8 @@ export interface UsageScope {
   orgId?: string | undefined;
   /** The run's claude credential is a subscription OAuth token, not an API key. */
   claudeOauth?: boolean | undefined;
+  /** The usage scope claw-auth signed for a helper call (x-usage-scope); in a run, its token. */
+  proof?: string | undefined;
 }
 
 export interface LlmCallEvent {
@@ -57,6 +61,8 @@ export interface LlmCallEvent {
   responseId?: string;
   startedAt: string;
   durationMs: number;
+  /** What claw-auth attributes the call by, and nothing else (its lib/llm-usage.ts). */
+  proof?: string;
 }
 
 const scopeStore = new AsyncLocalStorage<UsageScope>();
@@ -194,9 +200,10 @@ export function recordChatCompletion(
   }
 }
 
-function eventScope(s: UsageScope): Pick<LlmCallEvent, "id" | "runId" | "userId" | "agentSlug" | "conversationId" | "ticketId" | "orgId"> {
+function eventScope(s: UsageScope): Pick<LlmCallEvent, "id" | "runId" | "userId" | "agentSlug" | "conversationId" | "ticketId" | "orgId" | "proof"> {
   const { claudeOauth: _ignored, ...ids } = s;
-  return { id: randomUUID(), ...(defined(ids) as Omit<UsageScope, "claudeOauth">) } as LlmCallEvent;
+  const proof = s.proof ?? currentRunSessionToken();
+  return { id: randomUUID(), ...(defined(ids) as Omit<UsageScope, "claudeOauth">), ...(proof ? { proof } : {}) } as LlmCallEvent;
 }
 
 /**
@@ -219,6 +226,7 @@ export function usageScopeMiddleware(req: { headers: Record<string, unknown>; bo
       agentSlug: pick("x-usage-agent-slug", "agentSlug"),
       conversationId: pick("x-usage-conversation-id", "conversationId"),
       orgId: pick("x-usage-org-id", "orgId"),
+      proof: typeof req.headers["x-usage-scope"] === "string" ? req.headers["x-usage-scope"] : undefined,
     },
     next,
   );
@@ -237,7 +245,7 @@ type Sender = (events: LlmCallEvent[]) => Promise<void>;
 
 const postToAuth: Sender = async (events) => {
   const url = `${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/llm-usage`;
-  const res = await fetch(url, {
+  const res = await internalFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(serviceSigningConfigured() ? serviceAuthHeaders("POST", url) : {}) },
     body: JSON.stringify({ events }),

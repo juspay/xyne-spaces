@@ -20,6 +20,8 @@ import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { searchEvalVespa } from "xyne-claw-shared/mcp/search-eval-vespa";
 import type { SearchEvalRunJobData, SearchEvalRunProgress } from "./search-eval-run-queue.js";
+import { runAs } from "../acl/principal.js";
+import { userPrincipal } from "../acl/identity.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("search-eval-run-worker");
@@ -102,10 +104,15 @@ function extractDebugPayloads(resp: unknown): SearchDebugPayload[] {
   return Array.isArray(debug?.payloads) ? (debug.payloads as SearchDebugPayload[]) : [];
 }
 
+/** Each job runs as the person who started it, in the run's org. */
 async function processJob(job: Job<SearchEvalRunJobData>): Promise<SearchEvalRunProgress> {
-  const { runId, sheetId, permissionMode, queryType, rankProfile, rankProfileInputs, asOfTimestamp, userId } = job.data;
+  return runAs(await userPrincipal(job.data.userId, job.data.orgId), () => runJob(job));
+}
 
-  const sheet = await searchEvalRepository.getSheet(sheetId);
+async function runJob(job: Job<SearchEvalRunJobData>): Promise<SearchEvalRunProgress> {
+  const { runId, sheetId, orgId, permissionMode, queryType, rankProfile, rankProfileInputs, asOfTimestamp, userId } = job.data;
+
+  const sheet = await searchEvalRepository.getSheet(sheetId, orgId);
   const queries = sheet?.queries ?? [];
 
   const progress: SearchEvalRunProgress = { phase: "running", queriesTotal: queries.length, queriesDone: 0 };
@@ -215,8 +222,13 @@ async function processJob(job: Job<SearchEvalRunJobData>): Promise<SearchEvalRun
   progress.phase = "done";
   await job.updateProgress(progress);
   const summary = computeSearchEvalSummary(outcomes);
-  await searchEvalRepository.updateRunStatus(runId, "completed", summary);
+  await searchEvalRepository.updateRunStatus(runId, orgId, "completed", summary);
   return progress;
+}
+
+/** Mark the run failed, as the person who started it. */
+async function markFailed({ runId, userId, orgId }: SearchEvalRunJobData): Promise<void> {
+  await runAs(await userPrincipal(userId, orgId), () => searchEvalRepository.updateRunStatus(runId, orgId, "failed"));
 }
 
 let worker: Worker<SearchEvalRunJobData> | undefined;
@@ -229,7 +241,7 @@ export function initSearchEvalRunWorker(): Worker<SearchEvalRunJobData> {
   });
   worker.on("failed", (job, err) => {
     log.error(`[search-eval-run] job ${job?.id} failed:`, err instanceof Error ? err.message : err);
-    if (job?.data?.runId) void searchEvalRepository.updateRunStatus(job.data.runId, "failed").catch(() => {});
+    if (job) void markFailed(job.data).catch((e: unknown) => log.warn(`[search-eval-run] could not mark ${job.data.runId} failed:`, e));
   });
   log.info("[search-eval-run] Worker started");
   return worker;

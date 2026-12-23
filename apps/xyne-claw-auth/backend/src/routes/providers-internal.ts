@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { normalizeProviderName } from "../lib/provider-hints.js";
 import { userProviderCredentialsRepository } from "../repositories/index.js";
 import { createLogger } from "../logger.js";
+import { guard } from "../acl/guard.js";
 
 const log = createLogger("providers-internal");
 
@@ -9,9 +10,10 @@ const MAX_PROVIDERS = 6;
 
 export const providersInternalRouter = Router();
 
-providersInternalRouter.post("/available", async (req: Request, res: Response) => {
-  const body = (req.body ?? {}) as { userId?: unknown; providers?: unknown };
-  const userId = typeof body.userId === "string" ? body.userId.trim() : "";
+providersInternalRouter.post("/available", guard({ who: ["run"] }), async (req: Request, res: Response) => {
+  const body = (req.body ?? {}) as { providers?: unknown };
+  // The run's user, from its token (requireAgentRun), never the body.
+  const userId = req.session?.userId ?? "";
   const requested = Array.isArray(body.providers)
     ? [
         ...new Set(

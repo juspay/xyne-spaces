@@ -123,7 +123,7 @@ export class BitbucketManager {
     sourceBranchName?: string,
     projectName?: string,
     repoName?: string,
-    ticketTitle?: string,
+    _ticketTitle?: string,
     ticketDescription?: string,
     xyneId?: string,
     ticketId?: string,
@@ -137,12 +137,8 @@ export class BitbucketManager {
       const url = this.buildPullRequestUrl(projectName, repoName);
 
       let prTitle = 'Xyne Generated PR';
-      if (xyneId && ticketTitle) {
-        prTitle = `feat: ${xyneId} ${ticketTitle}`;
-      } else if (xyneId) {
+      if (xyneId) {
         prTitle = `feat: ${xyneId}`;
-      } else if (ticketTitle) {
-        prTitle = `feat: ${ticketTitle}`;
       }
       if (draft) {
         prTitle = `[Draft] ${prTitle}`;

@@ -20,6 +20,7 @@ import {
   getSandboxSession,
   probeSession,
 } from "../sandbox/index.js";
+import { serviceFetch } from "../../mcp/outbound.js";
 
 const MAX_RECORDING_BYTES = 1024 * 1024 * 1024;
 const CONTACT_SHEET_FRAMES = 12;
@@ -75,7 +76,7 @@ function finiteDuration(raw: string): number {
 }
 
 async function runLongSandboxCommand(
-  session: NonNullable<ReturnType<typeof getSandboxSession>>,
+  session: NonNullable<Awaited<ReturnType<typeof getSandboxSession>>>,
   command: string,
 ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
   const jobId = await session.commands.runDetached(command);
@@ -140,8 +141,8 @@ export const analyzeSkillRecording: ToolDefinition = {
       context.meta?.["agentSlug"],
     );
     if (!storeKey) return "Error: No conversation context is available for the sandbox.";
-    const session = getSandboxSession(storeKey);
-    if (!session || !(await probeSession(session, storeKey))) {
+    const session = await getSandboxSession(storeKey, context);
+    if (!session || !(await probeSession(session))) {
       return "Error: No live sandbox exists for this conversation. Call sandbox-create first, then retry.";
     }
 
@@ -187,7 +188,8 @@ export const analyzeSkillRecording: ToolDefinition = {
         downloadTimeout.unref();
         const authBase = (process.env["XYNE_CLAW_AUTH_URL"] ?? AUTH_URL_DEFAULT).replace(/\/+$/, "");
         const recordingUrl = `${authBase}/claw/api/v1/internal/run/${encodeURIComponent(context.sessionId)}/recordings/${encodeURIComponent(selected.attachmentId)}`;
-        const response = await fetch(
+        const response = await serviceFetch(
+          authBase,
           recordingUrl,
           {
             headers: {

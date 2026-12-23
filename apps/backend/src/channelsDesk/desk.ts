@@ -5,7 +5,7 @@
 import { AppPermissionStatus, AppPermissionType, MessageType, TicketPriority, UserType, type BoardMetadata } from '@xyne/shared';
 import { joinTextTemplate } from '@xyne/spec';
 import type { TicketLike } from '@/automations/triggers/ticket-context';
-import { insertChannelsDeskTicket } from '@/bypassAcl/channelsDeskServices';
+import { insertChannelsDeskTicket, readChannelsDeskTicketsForThreads, type ChannelsDeskThreadTicket } from '@/bypassAcl/channelsDeskServices';
 import { db } from '@/database/client';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { emailClassificationQueue } from '@/queues/emailClassificationQueue';
@@ -131,7 +131,7 @@ export async function createChannelsDeskTicket(conversationId: string): Promise<
     projectId: board.projectId,
     boardId,
     stageName: firstStage.name,
-    // The message is sealed and Ticket.title is not, so the title is generic.
+    // A generic title: none is derived from the sealed message.
     title: 'New conversation',
     description: plainDescription.unchanged ? message.content : plainDescription.value,
     // Created as the desk's owner, like other desks' inbound tickets; the merchant is the requester (email row).
@@ -223,17 +223,16 @@ async function afterCreate(ticket: DbTicket, sourceChannelId: string): Promise<v
   }
 }
 
-// DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
-// /**
-//  * The desk tickets for the caller's own threads (SDK `tickets.forThreads`). The threads are read under
-//  * the caller's access first; null if any of them isn't one they can open.
-//  */
-// export async function channelsDeskTicketsForThreads(
-//   workspaceId: string,
-//   conversationIds: string[],
-// ): Promise<ChannelsDeskThreadTicket[] | null> {
-//   const ids = [...new Set(conversationIds)];
-//   const visible = await db.conversation.count({ where: { conversationId: { in: ids } } });
-//   if (visible !== ids.length) return null;
-//   return readChannelsDeskTicketsForThreads(workspaceId, ids);
-// }
+/**
+ * The desk tickets for the caller's own threads (SDK `tickets.forThreads`). The threads are read under
+ * the caller's access first; null if any of them isn't one they can open.
+ */
+export async function channelsDeskTicketsForThreads(
+  workspaceId: string,
+  conversationIds: string[],
+): Promise<ChannelsDeskThreadTicket[] | null> {
+  const ids = [...new Set(conversationIds)];
+  const visible = await db.conversation.count({ where: { conversationId: { in: ids } } });
+  if (visible !== ids.length) return null;
+  return readChannelsDeskTicketsForThreads(workspaceId, ids);
+}

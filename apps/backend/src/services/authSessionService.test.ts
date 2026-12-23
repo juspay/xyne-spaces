@@ -4,6 +4,7 @@ const store = {
   revokeActiveAuthSessionsTx: jest.fn(),
   revokeAuthSessionByIdTx: jest.fn(),
   revokeAuthSessionsForOrgMemberTx: jest.fn(),
+  revokeWorkspaceAccessForOrgMemberTx: jest.fn(),
   rotateAuthSessionTokenTx: jest.fn(),
 };
 const deleteTransitClientKeys = jest.fn();
@@ -13,15 +14,19 @@ const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest
 jest.mock('@/bypassAcl/transactions/authSessionStore', () => store);
 jest.mock('@/services/encryption', () => ({ getEncryptionProvider: () => ({ deleteTransitClientKeys }) }));
 jest.mock('@/services/redisService', () => ({ redisService: { set: redisSet, get: jest.fn() } }));
+const ysweetCloseSessions = jest.fn(async () => undefined);
 jest.mock('@/utils/ysweetUtils', () => ({
   YSweetHttpError: class extends Error {},
-  ysweetCloseSessions: jest.fn(async () => undefined),
+  ysweetCloseSessions,
 }));
 const db = {
   authSession: { findMany: jest.fn() },
   authSessionWorkspaceAccess: { findMany: jest.fn(), findFirst: jest.fn() },
 };
 jest.mock('@/database/client', () => ({ db }));
+const findLiveWorkspaceAccessRowsAcrossWorkspaces = jest.fn();
+const findLiveWorkspaceLogin = jest.fn();
+jest.mock('@/bypassAcl/serviceLayerServices', () => ({ findLiveWorkspaceAccessRowsAcrossWorkspaces, findLiveWorkspaceLogin }));
 jest.mock('@/config/env', () => ({
   config: { env: 'test', session: { expiryDays: 30 }, jwt: { expirationSeconds: 900 } },
 }));
@@ -71,7 +76,7 @@ describe('issueOnLogin', () => {
     const issued = await authSessionService.issueOnLogin(req(), res(), { orgMemberId: 'm-1', orgId: 'o-1', workspaceId: 'ws-1' });
     expect(issued).toMatchObject({ sessionId: 's-new', workspaceAccessId: 'wa-new' });
     expect(store.replaceActiveAuthSessionTx).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'ws-1' }));
-    expect(deleteTransitClientKeys).toHaveBeenCalledWith({ workspaceAccessIds: ['wa-1', 'wa-2'], sessionIds: ['s-old'] });
+    expect(deleteTransitClientKeys).toHaveBeenCalledWith({ workspaceAccessIds: ['wa-1', 'wa-2'] });
   });
 
   it('skips the delete when nothing was superseded', async () => {
@@ -91,7 +96,7 @@ describe('issueOnLogin', () => {
     ).resolves.toMatchObject({ sessionId: 's-new' });
     expect(logger.error).toHaveBeenCalledWith(
       expect.stringContaining('Failed to delete transit keys'),
-      expect.objectContaining({ sessionIds: ['s-old'] }),
+      expect.objectContaining({ workspaceAccessIds: ['wa-1', 'wa-2'] }),
     );
   });
 });
@@ -109,7 +114,7 @@ describe('createExternalSession', () => {
       workspaceId: 'ws-1',
     });
     expect(issued).toMatchObject({ sessionId: 's-sdk', workspaceAccessId: 'wa-sdk' });
-    expect(deleteTransitClientKeys).toHaveBeenCalledWith({ workspaceAccessIds: ['wa-1', 'wa-2'], sessionIds: ['s-old'] });
+    expect(deleteTransitClientKeys).toHaveBeenCalledWith({ workspaceAccessIds: ['wa-1', 'wa-2'] });
   });
 });
 
@@ -118,22 +123,35 @@ describe('revoking sessions deletes their transit keys', () => {
     store.revokeAuthSessionByIdTx.mockResolvedValue(revoked);
     await expect(authSessionService.revokeById('s-old', AuthSessionRevokeReason.LOGOUT)).resolves.toBe(true);
     expect(redisSet).toHaveBeenCalledWith('auth:revoked-sid:s-old', '1', 900);
-    expect(deleteTransitClientKeys).toHaveBeenCalledWith({ workspaceAccessIds: ['wa-1', 'wa-2'], sessionIds: ['s-old'] });
+    expect(deleteTransitClientKeys).toHaveBeenCalledWith({ workspaceAccessIds: ['wa-1', 'wa-2'] });
   });
 
   it('revokeAllForOrgMember', async () => {
     store.revokeAuthSessionsForOrgMemberTx.mockResolvedValue({ sessionIds: ['s-a', 's-b'], workspaceAccessIds: ['wa-a'] });
     await expect(authSessionService.revokeAllForOrgMember('m-1', AuthSessionRevokeReason.PASSWORD_CHANGED)).resolves.toBe(2);
-    expect(deleteTransitClientKeys).toHaveBeenCalledWith({ workspaceAccessIds: ['wa-a'], sessionIds: ['s-a', 's-b'] });
+    expect(deleteTransitClientKeys).toHaveBeenCalledWith({ workspaceAccessIds: ['wa-a'] });
+  });
+
+  it('revokeWorkspaceForOrgMember ends that workspace\'s logins, their keys and canvases, and keeps the sessions', async () => {
+    store.revokeWorkspaceAccessForOrgMemberTx.mockResolvedValue({ sessionIds: [], workspaceAccessIds: ['wa-a', 'wa-b'], enteredSessionIds: ['s-a'] });
+    await expect(authSessionService.revokeWorkspaceForOrgMember('m-1', 'ws-1', AuthSessionRevokeReason.ACCOUNT_DEACTIVATED)).resolves.toBe(2);
+    expect(store.revokeWorkspaceAccessForOrgMemberTx).toHaveBeenCalledWith('m-1', 'ws-1');
+    expect(deleteTransitClientKeys).toHaveBeenCalledWith({ workspaceAccessIds: ['wa-a', 'wa-b'] });
+    expect(ysweetCloseSessions).toHaveBeenCalledWith(['s-a']);
+    expect(redisSet).not.toHaveBeenCalled();
+  });
+
+  it('revokeWorkspaceForOrgMember with no logins there touches nothing', async () => {
+    store.revokeWorkspaceAccessForOrgMemberTx.mockResolvedValue({ sessionIds: [], workspaceAccessIds: [], enteredSessionIds: [] });
+    await expect(authSessionService.revokeWorkspaceForOrgMember('m-1', 'ws-1', AuthSessionRevokeReason.ACCOUNT_DEACTIVATED)).resolves.toBe(0);
+    expect(deleteTransitClientKeys).not.toHaveBeenCalled();
+    expect(ysweetCloseSessions).not.toHaveBeenCalled();
   });
 
   it('revokeOnLogout, including the token\'s own sid', async () => {
     store.revokeActiveAuthSessionsTx.mockResolvedValue(revoked);
     await authSessionService.revokeOnLogout(req(), res(), { orgMemberId: 'm-1', sessionId: 's-token' });
-    expect(deleteTransitClientKeys).toHaveBeenCalledWith({
-      workspaceAccessIds: ['wa-1', 'wa-2'],
-      sessionIds: ['s-old', 's-token'],
-    });
+    expect(deleteTransitClientKeys).toHaveBeenCalledWith({ workspaceAccessIds: ['wa-1', 'wa-2'] });
   });
 
   it('revokeOnLogout completes when the delete fails', async () => {
@@ -153,33 +171,11 @@ describe('revoking sessions deletes their transit keys', () => {
 });
 
 describe('deadTransitKeyOwners', () => {
-  it('answers only the ids with no live row', async () => {
-    db.authSessionWorkspaceAccess.findMany.mockResolvedValue([{ id: 'wa-live' }]);
-    db.authSession.findMany.mockResolvedValue([{ id: 's-live' }]);
-    await expect(
-      authSessionService.deadTransitKeyOwners({ workspaceAccessIds: ['wa-live', 'wa-gone', 'wa-gone'], sessionIds: ['s-live', 's-gone'] }),
-    ).resolves.toEqual({ workspaceAccessIds: ['wa-gone'], sessionIds: ['s-gone'] });
-  });
-
-  it('counts a login live only while its own row and its session are active and unexpired', async () => {
-    db.authSessionWorkspaceAccess.findMany.mockResolvedValue([]);
-    db.authSession.findMany.mockResolvedValue([]);
-    await authSessionService.deadTransitKeyOwners({ workspaceAccessIds: ['wa-1'], sessionIds: ['s-1'] });
-    const live = { status: AuthSessionStatus.ACTIVE, refreshTokenExpiry: { gt: expect.any(Date) } };
-    expect(db.authSessionWorkspaceAccess.findMany).toHaveBeenCalledWith({
-      where: { id: { in: ['wa-1'] }, status: AuthSessionStatus.ACTIVE, authSession: live },
-      select: { id: true },
+  it('answers only the logins with no live row', async () => {
+    findLiveWorkspaceAccessRowsAcrossWorkspaces.mockResolvedValue([{ id: 'wa-live' }]);
+    await expect(authSessionService.deadTransitKeyOwners({ workspaceAccessIds: ['wa-live', 'wa-gone', 'wa-gone'] })).resolves.toEqual({
+      workspaceAccessIds: ['wa-gone'],
     });
-    expect(db.authSession.findMany).toHaveBeenCalledWith({ where: { id: { in: ['s-1'] }, ...live }, select: { id: true } });
-  });
-
-  it('skips the query for an empty kind', async () => {
-    db.authSession.findMany.mockResolvedValue([]);
-    await expect(authSessionService.deadTransitKeyOwners({ workspaceAccessIds: [], sessionIds: ['s-1'] })).resolves.toEqual({
-      workspaceAccessIds: [],
-      sessionIds: ['s-1'],
-    });
-    expect(db.authSessionWorkspaceAccess.findMany).not.toHaveBeenCalled();
   });
 });
 
@@ -203,21 +199,17 @@ describe('workspaceLogins', () => {
 
 describe('isLiveWorkspaceLogin', () => {
   it('is live for an active access row of that workspace on a live session', async () => {
-    db.authSessionWorkspaceAccess.findFirst.mockResolvedValue({ id: 'wa-1' });
+    findLiveWorkspaceLogin.mockResolvedValue({ id: 'wa-1' });
     await expect(authSessionService.isLiveWorkspaceLogin('wa-1', 'ws-1')).resolves.toBe(true);
-    expect(db.authSessionWorkspaceAccess.findFirst).toHaveBeenCalledWith({
-      where: {
-        id: 'wa-1',
-        workspaceId: 'ws-1',
-        status: AuthSessionStatus.ACTIVE,
-        authSession: { status: AuthSessionStatus.ACTIVE, refreshTokenExpiry: { gt: expect.any(Date) } },
-      },
-      select: { id: true },
+    expect(findLiveWorkspaceLogin).toHaveBeenCalledWith('wa-1', 'ws-1', {
+      status: AuthSessionStatus.ACTIVE,
+      refreshTokenExpiry: { gt: expect.any(Date) },
     });
+    expect(db.authSessionWorkspaceAccess.findFirst).not.toHaveBeenCalled();
   });
 
   it('is not live when no such row exists: another workspace, a revoked login or an expired session', async () => {
-    db.authSessionWorkspaceAccess.findFirst.mockResolvedValue(null);
+    findLiveWorkspaceLogin.mockResolvedValue(null);
     await expect(authSessionService.isLiveWorkspaceLogin('wa-1', 'ws-2')).resolves.toBe(false);
   });
 });

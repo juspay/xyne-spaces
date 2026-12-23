@@ -1,14 +1,14 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { EXTRA_CONNECTORS } from "../mcp/extra-connectors.js";
-import { AWAKENING_SEND_TOOL } from "../awakening/send-tool.js";
+import { isAgentRunUser } from "../lib/agent-owned-run.js";
+import { isBotSend } from "../lib/bot-send.js";
 import { errMsg } from "../lib/errors.js";
 import { sdlcRunChannelId, withSdlcRunTools } from "../lib/sdlc-run-tools.js";
 import crypto from "node:crypto";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
-import { internalFetch } from "../lib/safe-fetch.js";
 import { listStoredConnectionTools, listToolsForUser, prepareDispatch, type DispatchCredentials } from "../mcp/runner.js";
-import { listRunCredential, runTools } from "../lib/data-plane.js";
+import { dataPlaneRunFor, listRunCredential, runTools } from "../lib/data-plane.js";
 import { connectionTarget } from "../lib/mcp-connection-relay.js";
 import type { SealedMcpCredential } from "../lib/mcp-credential-vault.js";
 import { recordServerTools } from "../tool-sync.js";
@@ -84,8 +84,11 @@ import {
   type SubagentToolRefs,
 } from "./mcp-agent-tools.js";
 import { keywordQueryWords, listTools, searchToolsWithFallback } from "../services/tool-index/index.js";
-import { botBearer, getAgentBotAuth, spacesBotUrl, type BotRef } from "../lib/spaces-bot.js";
+import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
+import { spacesBot } from "../surfaces/spaces/client.js";
 import { spacesDbAvailable } from "../lib/spaces-db.js";
+import { guard } from "../acl/guard.js";
+import { ownSubagent } from "../acl/policies/runtime.js";
 
 const log = createLogger("mcp");
 
@@ -457,12 +460,26 @@ export function signAction(action: Record<string, unknown>): string {
   return hmac(CONFIG.actionSigningKey, canonicalActionPayload(action));
 }
 
+/** The fields an agent-call proposal card's HMAC covers (minted in postAgentCallProposal, checked by flow-action). */
+export function agentCallPayload(card: {
+  targetAgentSlug: string;
+  task: string;
+  proposerAgentSlug: string;
+  conversationId: string;
+  channelId: string;
+  spacesAppId: string;
+  orgId: string;
+}): Record<string, unknown> {
+  return { actionType: "agent-call", ...card };
+}
+
 export type WriteActionCore = {
   serverType: string;
   tool: string;
   params: Record<string, unknown>;
   userId: string;
   subagentId?: string;
+  queuedBy?: string;
 };
 
 /** The fields a pending write action's HMAC covers — mint and every verifier
@@ -470,6 +487,8 @@ export type WriteActionCore = {
  *  decided the call (EffectiveCredentials.viaSubagent): approval re-resolves
  *  that identity from it, so it must be tamper-proof, and a surface that drops
  *  it then fails verification instead of running on the parent's account.
+ *  `queuedBy` is bound only when an agent the run called queued the write: the approval uses that
+ *  agent's connection, not the caller's.
  *  Every other action keeps the four-field payload it was always signed over. */
 export function writeActionPayload(action: {
   serverType: string;
@@ -477,6 +496,7 @@ export function writeActionPayload(action: {
   params: Record<string, unknown>;
   userId: string;
   subagentId?: unknown;
+  queuedBy?: unknown;
 }): WriteActionCore {
   return {
     serverType: action.serverType,
@@ -484,6 +504,7 @@ export function writeActionPayload(action: {
     params: action.params,
     userId: action.userId,
     ...(typeof action.subagentId === "string" && action.subagentId ? { subagentId: action.subagentId } : {}),
+    ...(typeof action.queuedBy === "string" && action.queuedBy ? { queuedBy: action.queuedBy } : {}),
   };
 }
 
@@ -576,13 +597,16 @@ async function postAgentCallProposal(
     return `propose-agent-call failed: target agent "${targetSlug}" was not found or is not visible to the running user.`;
   }
 
-  const actionPayload = {
-    actionType: "agent-call",
+  // Signed over everything the click acts on: who proposes, in which org, and where the run posts.
+  const actionPayload = agentCallPayload({
     targetAgentSlug: target.slug,
     task,
     proposerAgentSlug: proposer.slug,
     conversationId,
-  };
+    channelId,
+    spacesAppId: proposer.spacesAppId ?? "",
+    orgId: proposer.orgId,
+  });
   const flow = buildAgentCallProposalFlow({
     proposerAgentSlug: proposer.slug,
     proposerAgentName: proposer.name,
@@ -594,22 +618,20 @@ async function postAgentCallProposal(
     channelId,
     signature: signAction(actionPayload),
   });
-  flow.data = { ...(flow.data ?? {}), ...(proposer.spacesAppId ? { spacesAppId: proposer.spacesAppId } : {}) };
+  flow.data = { ...(flow.data ?? {}), orgId: proposer.orgId, ...(proposer.spacesAppId ? { spacesAppId: proposer.spacesAppId } : {}) };
 
-  const postRes = await internalFetch(spacesBotUrl("/chat/postMessage"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${await botBearer(proposerBot)}` },
-    body: JSON.stringify({
-      channelId,
-      conversationId,
-      flow,
-      userId: proposerAuth.botUserId,
-    }),
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!postRes.ok) {
-    const body = await postRes.text().catch(() => "");
-    return `propose-agent-call failed: could not post proposal card (${postRes.status}: ${body.slice(0, 200)})`;
+  try {
+    await spacesBot("chat/postMessage", {
+      body: {
+        channelId,
+        conversationId,
+        flow,
+        userId: proposerAuth.botUserId,
+      },
+      runId: await dataPlaneRunFor(context.sessionId),
+    }, proposerBot);
+  } catch (err) {
+    return `propose-agent-call failed: could not post proposal card (${errMsg(err).slice(0, 200)})`;
   }
 
   return `Proposal card posted for ${target.name}. The user decides now; do NOT call propose-agent-call again for the same task.`;
@@ -890,15 +912,10 @@ async function loadSlackSurfaceCredentials(
 /**
  * Add a tool to the agent's `direct` allowlist for THIS run only.
  *
- * `apps-send-message` never appears in the agent tool picker (it acts as the
- * bot identity, so it is deliberately not offered for interactive runs), which
- * means a strict `tools.direct` allowlist always excludes it. For an AWAKENED
- * run that is fatal rather than merely restrictive: nobody is in a thread to
- * receive the agent's final answer, so this tool is the ONLY way it can speak.
- * Without it the agent reasons correctly, decides to reply, finds no tool, and
- * says nothing — the whole feature is inert. (Observed live 2026-08-25.)
+ * For a tool that never appears in the agent tool picker, so a strict
+ * `tools.direct` allowlist would always exclude it.
  *
- * Per-run and in-memory: the stored agent config is untouched, and interactive
+ * Per-run and in-memory: the stored agent config is untouched, and other
  * runs of the same agent are unaffected.
  */
 function withDirectTool(config: AgentToolsConfig, toolName: string): AgentToolsConfig {
@@ -977,15 +994,6 @@ export async function withSurfaceDefaultToolsConfig(
       log.info(`[mcp/tools] spaces default injected from session spacesAppId (run-context absent) app=${sessionSpacesAppId}`);
     }
     effective = withSubagent(effective, "spaces");
-  }
-
-  // An awakened run (heartbeat / reflex) has no thread its answer is posted
-  // into, so the bot-identity send tool is its only voice. Grant it for this
-  // run regardless of the agent's stored allowlist; the write POLICY
-  // (observe / reply / act, plus shadow) still governs whether the call is
-  // permitted — see awakening/write-policy.ts, enforced at /mcp/call.
-  if (runCtx?.triggerSource === "heartbeat" || runCtx?.triggerSource === "reflex") {
-    effective = withDirectTool(effective, AWAKENING_SEND_TOOL);
   }
 
   // A run that can reach its user on WhatsApp may message them there.
@@ -1085,7 +1093,7 @@ export function verifyActionSignatureAny(
 /**
  * Who may call what under /:sessionId/mcp. A tool call (/call) runs only through the data
  * plane, so its result never reaches the runtime; the data plane may call nothing else here.
- * Listing, catalog and the rest stay with the runtime (and claw-auth itself).
+ * Listing, catalog and the rest stay with the runtime.
  */
 function mcpCallerGate(req: Request, res: Response, next: NextFunction): void {
   const caller = callerService(req);
@@ -1107,7 +1115,8 @@ const router = Router();
 // which 401'd "Bearer token required" on every delivery: claw callbacks send
 // a service assertion + x-session-token, never a Bearer. Found 2026-07-16 when a drain
 // dropped ~50 handoff callbacks; the route had never worked.
-router.use("/:sessionId/mcp", requireService("xyne-claw", "xyne-claw-auth", "xyne-claw-data-plane"), mcpCallerGate, requireSessionToken);
+const requireRuntimeOrDataPlane = requireService("xyne-claw", "xyne-claw-data-plane");
+router.use("/:sessionId/mcp", requireRuntimeOrDataPlane, mcpCallerGate, requireSessionToken);
 router.use("/:sessionId/actions", requireRuntime, requireSessionToken);
 
 /**
@@ -1226,6 +1235,7 @@ async function buildMcpResolutionEntries(args: {
       include: { mcpServer: true },
     });
     for (const c of agentConns) {
+      if (SPACES_SERVER_TYPES.has(c.mcpServer.type)) continue;
       const alreadyListed = entries.some((e) => e.serverType === c.mcpServer.type);
       if (!alreadyListed) {
         entries.unshift({ type: "agent", serverType: c.mcpServer.type, serverName: c.mcpServer.name });
@@ -1446,7 +1456,7 @@ async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId
       ? (async () => {
           const appCreds = await getAppTokenCredentials(userId, runCtx);
           if (!appCreds) return null;
-          return await listToolsForUser(userId, "xyne-spaces", "Xyne Spaces", appCreds, undefined, { cutoff: true });
+          return await listToolsForUser(userId, "xyne-spaces", "Xyne Spaces", appCreds, undefined, { cutoff: true, agentOrgId: sessionAgentOrgId });
         })().catch((err) => {
           log.error("[mcp/tools] App token fallback failed:", err);
           return null;
@@ -1515,7 +1525,7 @@ async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId
     // surface's bot) are listed here.
     const serverTools = effective.sealed
       ? await listStoredForRun(sessionId, userId, entry.serverType, entry.serverName, effective.sealed, agentSlug, effective.instance)
-      : await listToolsForUser(userId, entry.serverType, entry.serverName, effective.credentials, agentSlug, { cutoff: true });
+      : await listToolsForUser(userId, entry.serverType, entry.serverName, effective.credentials, agentSlug, { cutoff: true, agentOrgId: sessionAgentOrgId });
     return { entry, serverTools };
   }
 
@@ -1577,272 +1587,281 @@ async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId
   };
 }
 
-router.get("/:sessionId/mcp/tools", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.get("/:sessionId/mcp/tools", guard({ who: ["run"] }), async (req: Request<{ sessionId: string }>, res: Response) => {
   try {
-    const userId = req.session!.userId;
-    const agentSlug = req.session?.agentSlug;
-    const spacesAppId = req.session?.spacesAppId;
-    const {
-      data,
-      entries,
-      automationAppSwap,
-      subagentListingEntries,
-      sessionAgentOrgId,
-      sessionAgentTools,
-      strictAgentToolsConfig,
-      tenantUniqueId,
-    } = await listContextMcpServers({ userId, sessionId: req.params.sessionId, agentSlug, spacesAppId });
-
-    // gateway: off until its JWT key and service URLs move behind the data plane.
-    // // Add gateway tools selected in the agent config as extra MCP groups.
-    // // This is additive: legacy MCP loading remains unchanged.
-    // if ((agentSlug || spacesAppId) && tenantUniqueId) {
-      // const agent = spacesAppId
-        // ? await prisma.agent.findUnique({ where: { spacesAppId }, select: { config: true } })
-        // : agentSlug && sessionAgentOrgId
-          // ? await prisma.agent.findUnique({
-              // where: { orgId_slug: { orgId: sessionAgentOrgId, slug: agentSlug } },
-              // select: { config: true },
-            // })
-          // : null;
-      // const config = parseToolsConfig(
-        // (agent?.config as Record<string, unknown> | null | undefined) ?? undefined,
-      // );
-      // const selectedGatewayEntries = getEnabledGatewayConfigEntries(config);
-      // const selectedGatewayToolKeys = new Set(
-        // (config?.direct ?? []).filter(
-          // (key): key is string => typeof key === "string" && parseGatewayToolSelectionKey(key) !== null,
-        // ),
-      // );
-      // const selectedGatewayToolTargets = Array.from(selectedGatewayToolKeys)
-        // .map(parseGatewayToolSelectionKey)
-        // .filter(
-          // (target): target is NonNullable<ReturnType<typeof parseGatewayToolSelectionKey>> => target !== null,
-        // );
-      // const selectedGatewayServiceNames = new Set([
-        // ...selectedGatewayEntries.map((entry) => entry.serviceName),
-        // ...selectedGatewayToolTargets.map((target) => target.serviceName),
-      // ]);
-
-      // if (selectedGatewayServiceNames.size > 0) {
-        // const gatewayRows = await prisma.serviceRegistry.findMany({
-          // where: {
-            // tenantUniqueId,
-            // serviceName: { in: Array.from(selectedGatewayServiceNames) },
-          // },
-          // select: {
-            // serviceName: true,
-            // backendId: true,
-            // tools: true,
-          // },
-          // orderBy: [{ serviceName: "asc" }, { backendId: "asc" }],
-        // });
-
-        // for (const row of gatewayRows) {
-          // const serviceEnabled = selectedGatewayEntries.some((entry) =>
-            // gatewayEntryMatchesBackend(entry, row.serviceName, row.backendId),
-          // );
-          // const rowTools = parseGatewayTools(row.tools);
-          // const exposedTools = serviceEnabled
-            // ? rowTools
-            // : rowTools.filter((tool) =>
-                // selectedGatewayToolKeys.has(
-                  // gatewayToolSelectionKey(row.serviceName, row.backendId, tool.name),
-                // ),
-              // );
-          // if (exposedTools.length === 0) continue;
-
-          // const tools = exposedTools.map((tool) => ({
-            // name: tool.name,
-            // description: tool.description,
-            // inputSchema: tool.inputSchema,
-            // serviceName: row.serviceName,
-            // backendId: row.backendId,
-            // selectionKey: gatewayToolSelectionKey(row.serviceName, row.backendId, tool.name),
-          // }));
-          // const writeTools = exposedTools
-            // .filter((tool) => requiresGatewayToolApproval(tool))
-            // .map((tool) => tool.name);
-
-          // data.push({
-            // serverType: gatewayCatalogSource(row.serviceName, row.backendId),
-            // // Runtime tool names are derived from serverName in xyne-claw.
-            // // Keep the historical namespace stable (service/backendId) while
-            // // the toolbox catalog presents the friendly "Service (backendId)"
-            // // label to users.
-            // serverName: `${row.serviceName}/${row.backendId}`,
-            // displayName: gatewayDisplayName(row.serviceName, row.backendId),
-            // tools,
-            // writeTools,
-          // });
-        // }
-      // }
-    // }
-
-    // Append custom HTTP tools (bitbucket/slack/grafana) to their servers — see
-    // CUSTOM_TOOL_INJECTIONS. Slack/grafana surface even when the upstream MCP
-    // list failed (createIfMissing); all dedupe by tool name.
-    injectCustomTools(data, entries);
-
-    // Append Knowledge Base tools as a DEDICATED `knowledge-base` server when
-    // EITHER the agent has at least one AgentCollection grant (allowlist mode)
-    // OR the agent is configured with kbScope="USER" (inherits caller's full
-    // KB). Kept separate from `xyne-spaces` so the parent agent (not the
-    // spaces subagent) can call them directly — see the parent-hoist branch
-    // in xyne-claw/src/routes/run.ts. Without that separation the tools
-    // would be folded into the spaces subagent's palette and only reachable
-    // through delegation.
-    if (agentSlug || spacesAppId) {
-      const agentRow = spacesAppId
-        ? await prisma.agent.findUnique({
-            where: { spacesAppId },
-            select: { kbScope: true, _count: { select: { collections: true } } },
-          })
-        : agentSlug && sessionAgentOrgId
-          ? await prisma.agent.findUnique({
-              where: { orgId_slug: { orgId: sessionAgentOrgId, slug: agentSlug } },
-              select: { kbScope: true, _count: { select: { collections: true } } },
-            })
-          : null;
-      const isUserScoped = agentRow?.kbScope === "USER";
-      const kbCount = agentRow?._count.collections ?? 0;
-      if (isUserScoped || kbCount > 0) {
-        data.push({
-          serverType: KNOWLEDGE_BASE_SERVER_TYPE,
-          serverName: "Knowledge Base",
-          tools: [...KB_TOOLS],
-          writeTools: [], // all four tools are read-only by design
-        });
-        log.info(
-          `[mcp/tools] added knowledge-base server (agent=${agentSlug}, scope=${isUserScoped ? "USER" : "COLLECTIONS"}, grants=${kbCount}, tools=${KB_TOOLS.length})`,
-        );
-      }
-    }
-
-    // System Tools, surfaced for every agent so they can be selected (catalogued as `custom:*`
-    // slugs); agents that did NOT select one get it filtered out by the tools.custom gate in
-    // xyne-claw/src/routes/run.ts. Both groups are named "Built-in", so the tools' names stay.
-    //   mcp-builtin      webfetch: runs in the MCP service for the data plane (in-process-dispatch.ts).
-    //   claw-builtin  agent introspection and the orchestrator: claw-auth's own data, run here.
-    data.push(
-      { serverType: WEBFETCH_SERVER_TYPE, serverName: WEBFETCH_SERVER_NAME, tools: [...WEBFETCH_TOOLS], writeTools: [] },
-      { serverType: BUILTIN_SERVER_TYPE, serverName: BUILTIN_SERVER_NAME, tools: [...AGENT_INTROSPECT_TOOLS, ...ORCHESTRATOR_TOOLS], writeTools: [] },
-    );
-
-    // ── Non-automation runs: app-tools shows ONLY its app-native tools ─────
-    // The app-tools server mounts the full Spaces registry so it can be the
-    // sole Spaces server on automation runs (the entry-stage swap above). On
-    // every OTHER run those registry tools must not be reachable through the
-    // bot identity — a human's call would execute with app credentials and
-    // skip user ACLs. So outside the swap, app-tools is reduced to its
-    // app-native tools regardless of whether a user xyne-spaces server is
-    // present (the old name-collision de-dup left the full registry exposed
-    // whenever the user server happened to be missing).
-    if (!automationAppSwap) {
-      const appToolsIdx = data.findIndex((s2) => s2.serverType === "xyne-spaces-app-tools");
-      if (appToolsIdx >= 0) {
-        const appTools = data[appToolsIdx]!;
-        const kept = appTools.tools.filter((t) => APP_ONLY_TOOL_NAMES.has(t.name));
-        const removed = appTools.tools.length - kept.length;
-        if (removed > 0) {
-          // McpServerTools.tools/writeTools are readonly — replace the object.
-          data[appToolsIdx] = {
-            ...appTools,
-            tools: kept,
-            writeTools: appTools.writeTools.filter((n) => APP_ONLY_TOOL_NAMES.has(n)),
-          };
-          log.info(
-            `[mcp/tools] hid ${removed} Spaces registry tool(s) on xyne-spaces-app-tools ` +
-            `(non-automation run) for userId=${userId}`,
-          );
-        }
-      }
-    }
-
-    if (strictAgentToolsConfig && sessionAgentTools) {
-      const entryTypes = new Map<string, EnforcementLogType>();
-      for (const entry of entries) {
-        const type = enforcementLogTypeForEntry(entry);
-        entryTypes.set(serverToolsKey(entry.serverType, entry.serverName), type);
-        entryTypes.set(entry.serverType, type);
-      }
-      for (const serverTools of data) {
-        if (!entryTypes.has(serverTools.serverType)) entryTypes.set(serverTools.serverType, "virtual");
-      }
-      data.splice(
-        0,
-        data.length,
-        ...enforceMcpToolsListing(
-          data,
-          strictAgentToolsConfig,
-          sessionAgentTools.slug,
-          entryTypes,
-          sessionAgentTools.subagentToolRefs,
-          automationAppSwap ? APP_SWAP_CONFIGURED_AS : undefined,
-        ),
-      );
-    }
-
-    // Under the swap, app-tools is this run's xyne-spaces: list it under that type so the
-    // runner's grant matching and the "configured but unresolved" check see the server the
-    // agent config names. /mcp/call and /actions/sign route xyne-spaces back to app-tools.
-    if (automationAppSwap) {
-      const appToolsIdx = data.findIndex((s) => s.serverType === "xyne-spaces-app-tools");
-      if (appToolsIdx >= 0) {
-        const appTools = data[appToolsIdx]!;
-        data[appToolsIdx] = {
-          ...appTools,
-          serverType: "xyne-spaces",
-          serverName: "Xyne Spaces",
-          // App-only tools (apps-send-message) exist only on app-tools, so the agent can pick them
-          // only under that name: carry it, or claw's re-filter, matching xyne-spaces__, drops them.
-          tools: appTools.tools.map((t) =>
-            APP_ONLY_TOOL_NAMES.has(t.name) && !t.selectionKey ? { ...t, selectionKey: `xyne-spaces-app-tools__${t.name}` } : t,
-          ),
-        };
-      }
-    }
-
-    // Servers the agent's selection grants that never reached `data`: no
-    // credential path for this user, or a listing that failed. Dropping them
-    // silently left the agent unaware that its config promised those tools, so
-    // it could not offer the one fix — the user connecting the server.
-    let unresolvedConfigured: UnresolvedConfiguredServer[] = [];
-    if (sessionAgentTools?.hasStoredSelection && sessionAgentTools.toolsConfig) {
-      try {
-        unresolvedConfigured = await findUnresolvedConfiguredServers({
-          userId,
-          config: sessionAgentTools.toolsConfig,
-          // Under the swap app-tools is listed as xyne-spaces; it still resolves its own name, or
-          // the agent is told app-tools failed to load when it is serving this run.
-          resolvedServerTypes: new Set([
-            ...data.map((server) => server.serverType),
-            ...(automationAppSwap && data.some((s) => s.serverType === "xyne-spaces") ? ["xyne-spaces-app-tools"] : []),
-          ]),
-          credentialedServerTypes: new Set([
-            ...entries.map((entry) => entry.serverType),
-            ...subagentListingEntries.map((entry) => entry.serverType),
-          ]),
-        });
-      } catch (err) {
-        log.warn(`[mcp/tools] unresolved-configured lookup failed (non-fatal) agent=${sessionAgentTools.slug}:`, err);
-      }
-      if (unresolvedConfigured.length > 0) {
-        log.info(
-          `[mcp/tools] configured-but-unresolved agent=${sessionAgentTools.slug} ` +
-          unresolvedConfigured.map((u) => `${u.serverType}:${u.reason}`).join(","),
-        );
-      }
-    }
-
-    // `unresolvedConfigured` rides beside `data`, not inside it: older claw
-    // builds read only `data` and keep working unchanged.
-    res.json({ success: true, data, ...(unresolvedConfigured.length > 0 ? { unresolvedConfigured } : {}) });
+    const listed = await listSessionMcpTools({
+      userId: req.session!.userId,
+      sessionId: req.params.sessionId,
+      agentSlug: req.session?.agentSlug,
+      spacesAppId: req.session?.spacesAppId,
+    });
+    res.json({ success: true, ...listed });
   } catch (err) {
     log.error("[mcp/tools] error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
 });
+
+/** The run's MCP tool listing (GET /:sessionId/mcp/tools), as the runtime reads it. */
+export async function listSessionMcpTools(run: { userId: string; sessionId: string; agentSlug?: string | undefined; spacesAppId?: string | undefined }) {
+  const { userId, agentSlug, spacesAppId } = run;
+  const {
+    data,
+    entries,
+    automationAppSwap,
+    subagentListingEntries,
+    sessionAgentOrgId,
+    sessionAgentTools,
+    strictAgentToolsConfig,
+    tenantUniqueId,
+  } = await listContextMcpServers({ userId, sessionId: run.sessionId, agentSlug, spacesAppId });
+
+  // gateway: off until its JWT key and service URLs move behind the data plane.
+  // // Add gateway tools selected in the agent config as extra MCP groups.
+  // // This is additive: legacy MCP loading remains unchanged.
+  // if ((agentSlug || spacesAppId) && tenantUniqueId) {
+    // const agent = spacesAppId
+      // ? await prisma.agent.findUnique({ where: { spacesAppId }, select: { config: true } })
+      // : agentSlug && sessionAgentOrgId
+        // ? await prisma.agent.findUnique({
+            // where: { orgId_slug: { orgId: sessionAgentOrgId, slug: agentSlug } },
+            // select: { config: true },
+          // })
+        // : null;
+    // const config = parseToolsConfig(
+      // (agent?.config as Record<string, unknown> | null | undefined) ?? undefined,
+    // );
+    // const selectedGatewayEntries = getEnabledGatewayConfigEntries(config);
+    // const selectedGatewayToolKeys = new Set(
+      // (config?.direct ?? []).filter(
+        // (key): key is string => typeof key === "string" && parseGatewayToolSelectionKey(key) !== null,
+      // ),
+    // );
+    // const selectedGatewayToolTargets = Array.from(selectedGatewayToolKeys)
+      // .map(parseGatewayToolSelectionKey)
+      // .filter(
+        // (target): target is NonNullable<ReturnType<typeof parseGatewayToolSelectionKey>> => target !== null,
+      // );
+    // const selectedGatewayServiceNames = new Set([
+      // ...selectedGatewayEntries.map((entry) => entry.serviceName),
+      // ...selectedGatewayToolTargets.map((target) => target.serviceName),
+    // ]);
+
+    // if (selectedGatewayServiceNames.size > 0) {
+      // const gatewayRows = await prisma.serviceRegistry.findMany({
+        // where: {
+          // tenantUniqueId,
+          // serviceName: { in: Array.from(selectedGatewayServiceNames) },
+        // },
+        // select: {
+          // serviceName: true,
+          // backendId: true,
+          // tools: true,
+        // },
+        // orderBy: [{ serviceName: "asc" }, { backendId: "asc" }],
+      // });
+
+      // for (const row of gatewayRows) {
+        // const serviceEnabled = selectedGatewayEntries.some((entry) =>
+          // gatewayEntryMatchesBackend(entry, row.serviceName, row.backendId),
+        // );
+        // const rowTools = parseGatewayTools(row.tools);
+        // const exposedTools = serviceEnabled
+          // ? rowTools
+          // : rowTools.filter((tool) =>
+              // selectedGatewayToolKeys.has(
+                // gatewayToolSelectionKey(row.serviceName, row.backendId, tool.name),
+              // ),
+            // );
+        // if (exposedTools.length === 0) continue;
+
+        // const tools = exposedTools.map((tool) => ({
+          // name: tool.name,
+          // description: tool.description,
+          // inputSchema: tool.inputSchema,
+          // serviceName: row.serviceName,
+          // backendId: row.backendId,
+          // selectionKey: gatewayToolSelectionKey(row.serviceName, row.backendId, tool.name),
+        // }));
+        // const writeTools = exposedTools
+          // .filter((tool) => requiresGatewayToolApproval(tool))
+          // .map((tool) => tool.name);
+
+        // data.push({
+          // serverType: gatewayCatalogSource(row.serviceName, row.backendId),
+          // // Runtime tool names are derived from serverName in xyne-claw.
+          // // Keep the historical namespace stable (service/backendId) while
+          // // the toolbox catalog presents the friendly "Service (backendId)"
+          // // label to users.
+          // serverName: `${row.serviceName}/${row.backendId}`,
+          // displayName: gatewayDisplayName(row.serviceName, row.backendId),
+          // tools,
+          // writeTools,
+        // });
+      // }
+    // }
+  // }
+
+  // Append custom HTTP tools (bitbucket/slack/grafana) to their servers — see
+  // CUSTOM_TOOL_INJECTIONS. Slack/grafana surface even when the upstream MCP
+  // list failed (createIfMissing); all dedupe by tool name.
+  injectCustomTools(data, entries);
+
+  // Append Knowledge Base tools as a DEDICATED `knowledge-base` server when
+  // EITHER the agent has at least one AgentCollection grant (allowlist mode)
+  // OR the agent is configured with kbScope="USER" (inherits caller's full
+  // KB). Kept separate from `xyne-spaces` so the parent agent (not the
+  // spaces subagent) can call them directly — see the parent-hoist branch
+  // in xyne-claw/src/routes/run.ts. Without that separation the tools
+  // would be folded into the spaces subagent's palette and only reachable
+  // through delegation.
+  if (agentSlug || spacesAppId) {
+    const agentRow = spacesAppId
+      ? await prisma.agent.findUnique({
+          where: { spacesAppId },
+          select: { kbScope: true, _count: { select: { collections: true } } },
+        })
+      : agentSlug && sessionAgentOrgId
+        ? await prisma.agent.findUnique({
+            where: { orgId_slug: { orgId: sessionAgentOrgId, slug: agentSlug } },
+            select: { kbScope: true, _count: { select: { collections: true } } },
+          })
+        : null;
+    const isUserScoped = agentRow?.kbScope === "USER";
+    const kbCount = agentRow?._count.collections ?? 0;
+    if (isUserScoped || kbCount > 0) {
+      data.push({
+        serverType: KNOWLEDGE_BASE_SERVER_TYPE,
+        serverName: "Knowledge Base",
+        tools: [...KB_TOOLS],
+        writeTools: [], // all four tools are read-only by design
+      });
+      log.info(
+        `[mcp/tools] added knowledge-base server (agent=${agentSlug}, scope=${isUserScoped ? "USER" : "COLLECTIONS"}, grants=${kbCount}, tools=${KB_TOOLS.length})`,
+      );
+    }
+  }
+
+  // System Tools, surfaced for every agent so they can be selected (catalogued as `custom:*`
+  // slugs); agents that did NOT select one get it filtered out by the tools.custom gate in
+  // xyne-claw/src/routes/run.ts. Both groups are named "Built-in", so the tools' names stay.
+  //   mcp-builtin      webfetch: runs in the MCP service for the data plane (in-process-dispatch.ts).
+  //   claw-builtin  agent introspection and the orchestrator: claw-auth's own data, run here.
+  data.push(
+    { serverType: WEBFETCH_SERVER_TYPE, serverName: WEBFETCH_SERVER_NAME, tools: [...WEBFETCH_TOOLS], writeTools: [] },
+    { serverType: BUILTIN_SERVER_TYPE, serverName: BUILTIN_SERVER_NAME, tools: [...AGENT_INTROSPECT_TOOLS, ...ORCHESTRATOR_TOOLS], writeTools: [] },
+  );
+
+  // ── Non-automation runs: app-tools shows ONLY its app-native tools ─────
+  // The app-tools server mounts the full Spaces registry so it can be the
+  // sole Spaces server on automation runs (the entry-stage swap above). On
+  // every OTHER run those registry tools must not be reachable through the
+  // bot identity — a human's call would execute with app credentials and
+  // skip user ACLs. So outside the swap, app-tools is reduced to its
+  // app-native tools regardless of whether a user xyne-spaces server is
+  // present (the old name-collision de-dup left the full registry exposed
+  // whenever the user server happened to be missing).
+  if (!automationAppSwap) {
+    const appToolsIdx = data.findIndex((s2) => s2.serverType === "xyne-spaces-app-tools");
+    if (appToolsIdx >= 0) {
+      const appTools = data[appToolsIdx]!;
+      const kept = appTools.tools.filter((t) => APP_ONLY_TOOL_NAMES.has(t.name));
+      const removed = appTools.tools.length - kept.length;
+      if (removed > 0) {
+        // McpServerTools.tools/writeTools are readonly — replace the object.
+        data[appToolsIdx] = {
+          ...appTools,
+          tools: kept,
+          writeTools: appTools.writeTools.filter((n) => APP_ONLY_TOOL_NAMES.has(n)),
+        };
+        log.info(
+          `[mcp/tools] hid ${removed} Spaces registry tool(s) on xyne-spaces-app-tools ` +
+          `(non-automation run) for userId=${userId}`,
+        );
+      }
+    }
+  }
+
+  if (strictAgentToolsConfig && sessionAgentTools) {
+    const entryTypes = new Map<string, EnforcementLogType>();
+    for (const entry of entries) {
+      const type = enforcementLogTypeForEntry(entry);
+      entryTypes.set(serverToolsKey(entry.serverType, entry.serverName), type);
+      entryTypes.set(entry.serverType, type);
+    }
+    for (const serverTools of data) {
+      if (!entryTypes.has(serverTools.serverType)) entryTypes.set(serverTools.serverType, "virtual");
+    }
+    data.splice(
+      0,
+      data.length,
+      ...enforceMcpToolsListing(
+        data,
+        strictAgentToolsConfig,
+        sessionAgentTools.slug,
+        entryTypes,
+        sessionAgentTools.subagentToolRefs,
+        automationAppSwap ? APP_SWAP_CONFIGURED_AS : undefined,
+      ),
+    );
+  }
+
+  // Under the swap, app-tools is this run's xyne-spaces: list it under that type so the
+  // runner's grant matching and the "configured but unresolved" check see the server the
+  // agent config names. /mcp/call and /actions/sign route xyne-spaces back to app-tools.
+  if (automationAppSwap) {
+    const appToolsIdx = data.findIndex((s) => s.serverType === "xyne-spaces-app-tools");
+    if (appToolsIdx >= 0) {
+      const appTools = data[appToolsIdx]!;
+      data[appToolsIdx] = {
+        ...appTools,
+        serverType: "xyne-spaces",
+        serverName: "Xyne Spaces",
+        // App-only tools (apps-send-message) exist only on app-tools, so the agent can pick them
+        // only under that name: carry it, or claw's re-filter, matching xyne-spaces__, drops them.
+        tools: appTools.tools.map((t) =>
+          APP_ONLY_TOOL_NAMES.has(t.name) && !t.selectionKey ? { ...t, selectionKey: `xyne-spaces-app-tools__${t.name}` } : t,
+        ),
+      };
+    }
+  }
+
+  // Servers the agent's selection grants that never reached `data`: no
+  // credential path for this user, or a listing that failed. Dropping them
+  // silently left the agent unaware that its config promised those tools, so
+  // it could not offer the one fix — the user connecting the server.
+  let unresolvedConfigured: UnresolvedConfiguredServer[] = [];
+  if (sessionAgentTools?.hasStoredSelection && sessionAgentTools.toolsConfig) {
+    try {
+      unresolvedConfigured = await findUnresolvedConfiguredServers({
+        userId,
+        config: sessionAgentTools.toolsConfig,
+        // Under the swap app-tools is listed as xyne-spaces; it still resolves its own name, or
+        // the agent is told app-tools failed to load when it is serving this run.
+        resolvedServerTypes: new Set([
+          ...data.map((server) => server.serverType),
+          ...(automationAppSwap && data.some((s) => s.serverType === "xyne-spaces") ? ["xyne-spaces-app-tools"] : []),
+        ]),
+        credentialedServerTypes: new Set([
+          ...entries.map((entry) => entry.serverType),
+          ...subagentListingEntries.map((entry) => entry.serverType),
+        ]),
+      });
+    } catch (err) {
+      log.warn(`[mcp/tools] unresolved-configured lookup failed (non-fatal) agent=${sessionAgentTools.slug}:`, err);
+    }
+    if (unresolvedConfigured.length > 0) {
+      log.info(
+        `[mcp/tools] configured-but-unresolved agent=${sessionAgentTools.slug} ` +
+        unresolvedConfigured.map((u) => `${u.serverType}:${u.reason}`).join(","),
+      );
+    }
+  }
+
+  // `unresolvedConfigured` rides beside `data`, not inside it: older claw
+  // builds read only `data` and keep working unchanged.
+  return { data, ...(unresolvedConfigured.length > 0 ? { unresolvedConfigured } : {}) };
+}
 
 /** A write held for approval, as the model reads it: the card goes out after the run's reply. */
 const queuedForApproval = (tool: string) =>
@@ -1850,7 +1869,7 @@ const queuedForApproval = (tool: string) =>
   `ends, and it runs only if they approve. Do not call ${tool} again for this action; finish your reply and say ` +
   `it is waiting for their approval.`;
 
-router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ownSubagent } }), async (req: Request<{ sessionId: string }>, res: Response) => {
   const startedAt = Date.now();
   try {
     const userId = req.session!.userId;
@@ -1861,7 +1880,7 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
     const strictAgentToolsConfig = isStrictAgentToolsEnabled()
       ? await withSurfaceDefaultToolsConfig(sessionAgentTools?.toolsConfig, req.params.sessionId, spacesAppId, userId)
       : undefined;
-    const { serverType: requestedServerType, tool, params, permission, backendId, subagentId, argsWithheld } = req.body as {
+    const { serverType: requestedServerType, tool, params, permission, backendId, subagentId, argsWithheld, needsApproval } = req.body as {
       serverType?: string;
       tool?: string;
       params?: Record<string, unknown>;
@@ -1874,6 +1893,10 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
       // and the arguments go into the dispatch there. A branch that must read them answers
       // `needArgs` with what for, and is asked again with them (audited).
       argsWithheld?: boolean;
+      // The data plane won't run this call without the person's approval (its own list of reads;
+      // the bot's send once the conversation used the person's own connection): it asks again,
+      // with the arguments, for the approval card.
+      needsApproval?: boolean;
     };
     const withheld = argsWithheld === true;
     const needArgs = (reason: "proactivity" | "builtin" | "approval"): void => {
@@ -1934,7 +1957,8 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
           resolveConnectorDefinitionForUser(type, userId).catch(() => undefined),
         ),
       );
-      const writes = definitions.some((definition) => isWriteTool(definition, tool));
+      // Nobody asked for this run, so a call that needs approval is refused like a write.
+      const writes = needsApproval === true || definitions.some((definition) => isWriteTool(definition, tool));
       const isAgentConnector = sessionAgentTools?.id
         ? Boolean(
             await prisma.agentMcpConnection.findFirst({
@@ -2171,9 +2195,9 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
       // );
 
       // // Hard deny. Distinct from "ask": there is no approval that unblocks it,
-      // // because there is nobody to ask. Used by unattended runs (an awakened
-      // // agent in shadow or observe mode) where a write must be impossible
-      // // rather than merely queued behind a card no human will ever click.
+      // // because there is nobody to ask. Used by unattended runs where a write
+      // // must be impossible rather than merely queued behind a card no human
+      // // will ever click.
       // if (effectivePermission === "deny") {
         // log.info(`[mcp/call] denied ${serverType}/${tool} for user=${userId} (permission=deny)`);
         // res.json({
@@ -2266,20 +2290,24 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
     // this EXCLUDES the ambient Spaces session (xyne-spaces also resolves to
     // source "user") — every spaces-agent run reads Spaces, so marking it
     // would hide nearly everything and defeat the feature. See
-    // isPrivateUserCredential. Fire-and-forget — never block the tool call.
+    // isPrivateUserCredential. It also hides the run from the thread's other
+    // members (acl/policies/agent-run.ts sharedRuns), so unmarked means not run.
     if (isPrivateUserCredential(serverType, effective.source)) {
-      agentRunRepository
-        .markUsedUserToken(req.params.sessionId)
-        .catch((e) =>
-          log.warn(
-            `[mcp/call] markUsedUserToken failed for ${req.params.sessionId}: ${errMsg(e)}`,
-          ),
-        );
+      // Not recorded, not run.
+      try {
+        const marked = await agentRunRepository.markUsedUserToken(req.params.sessionId);
+        if (marked.count === 0) log.warn(`[mcp/call] no run row to mark for ${req.params.sessionId}`);
+      } catch (e) {
+        log.warn(`[mcp/call] could not record personal connection use for ${req.params.sessionId}: ${errMsg(e)}`);
+        res.status(503).json({ success: false, error: "Could not record this run's use of your connection; try again" });
+        return;
+      }
     }
 
-    // Write tools always require approval — cannot be overridden by agent config
+    // Write tools always require approval — cannot be overridden by agent config.
+    // So does a call the data plane won't run without it (`needsApproval`).
     const definition = await resolveConnectorDefinitionForUser(serverType, userId);
-    const writes = isWriteTool(definition, tool);
+    const writes = needsApproval === true || isWriteTool(definition, tool);
     const effectivePermission = writes ? "ask" : (permission ?? "allow");
 
     log.info(
@@ -2295,9 +2323,9 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
     );
 
     // Hard deny. Distinct from "ask": there is no approval that unblocks it,
-    // because there is nobody to ask. Used by unattended runs (an awakened
-    // agent in shadow or observe mode) where a write must be impossible
-    // rather than merely queued behind a card no human will ever click.
+    // because there is nobody to ask. Used by unattended runs where a write
+    // must be impossible rather than merely queued behind a card no human
+    // will ever click.
     if (effectivePermission === "deny") {
       log.info(`[mcp/call] denied ${serverType}/${tool} for user=${userId} (permission=deny)`);
       res.json({
@@ -2311,6 +2339,12 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
 
     if (effectivePermission === "ask") {
       // The approval card shows the arguments, and the approved write runs them.
+      // No approval can run these, so no card: the Slack bot of the run's own workspace is known only
+      // during the run, and app-tools' other writes need a person's token no card brings.
+      if (effective.connectionId.startsWith("slack-surface:") || (serverType === "xyne-spaces-app-tools" && !isBotSend(serverType, tool))) {
+        res.json({ success: true, data: { content: `Not run: ${tool} needs approval, and it can't be approved from this run. Tell the person what you would have done instead.` } });
+        return;
+      }
       if (withheld) {
         needArgs("approval");
         return;
@@ -2334,6 +2368,7 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
         params: callParams,
         userId,
         subagentId: effective.viaSubagent,
+        queuedBy: req.session!.callee ? agentSlug : undefined,
       });
       const signature = signAction(action);
       res.json({
@@ -2407,7 +2442,7 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
   }
 });
 
-router.post("/:sessionId/actions/sign", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId: ownSubagent } }), async (req: Request<{ sessionId: string }>, res: Response) => {
   try {
     const userId = req.session!.userId;
     const agentSlug = req.session?.agentSlug;
@@ -2420,7 +2455,7 @@ router.post("/:sessionId/actions/sign", async (req: Request<{ sessionId: string 
         params?: Record<string, unknown>;
         userId?: string;
         signature?: string;
-        subagentId?: string;
+        subagentId?: string; queuedBy?: string;
       };
       // Initial-signing shape (2026-07-15): claw's custom-tool write wrapper
       // (custom-tools.ts signWriteAction) sends the bare action — it CANNOT
@@ -2445,6 +2480,7 @@ router.post("/:sessionId/actions/sign", async (req: Request<{ sessionId: string 
     // fresh signature binds whatever the resolver reports below.
     let subagentId = body.subagentId;
     let signedSubagentId: string | undefined;
+    let queuedBy: string | undefined = req.session!.callee ? req.session!.agentSlug : undefined;
 
     if (body.pendingAction && typeof body.pendingAction === "object") {
       // Re-sign shape: verify the existing signature before re-issuing.
@@ -2466,6 +2502,7 @@ router.post("/:sessionId/actions/sign", async (req: Request<{ sessionId: string 
         params: actionParams,
         userId: pendingUserId,
         subagentId: body.pendingAction.subagentId,
+        queuedBy: body.pendingAction.queuedBy,
       });
       if (!verifyActionSignature(action, signature)) {
         res.status(400).json({ success: false, error: "Invalid pendingAction signature" });
@@ -2473,6 +2510,7 @@ router.post("/:sessionId/actions/sign", async (req: Request<{ sessionId: string 
       }
       subagentId = action.subagentId;
       signedSubagentId = action.subagentId;
+      queuedBy = action.queuedBy;
       serverType = st;
       tool = t;
     } else if (typeof body.serverType === "string" && typeof body.tool === "string") {
@@ -2568,6 +2606,11 @@ router.post("/:sessionId/actions/sign", async (req: Request<{ sessionId: string 
         (ct) => ct.source === `custom:${serverType}` && ct.slug === tool && ct.isWriteTool === true,
       );
       if (customWriteTool) {
+        // These are made as the approver's own agents, skills and apps: an agent's own run has nobody to own them.
+        if (isAgentRunUser(userId)) {
+          res.status(400).json({ success: false, error: `${tool} needs a person to approve it as their own, and this run has none.` });
+          return;
+        }
         // Registry match is the validation; fall through to signing.
         if (tool === "create-skill") {
           // Signed with the action, so the approval links the skill to the hub it was proposed in.
@@ -2615,7 +2658,7 @@ router.post("/:sessionId/actions/sign", async (req: Request<{ sessionId: string 
       }
     }
 
-    const signedAction = writeActionPayload({ serverType, tool, params: actionParams, userId, subagentId: signedSubagentId });
+    const signedAction = writeActionPayload({ serverType, tool, params: actionParams, userId, subagentId: signedSubagentId, queuedBy });
     const signedSignature = signAction(signedAction);
 
     log.info(`[actions/sign] Signed write action: user=${userId} server=${serverType} tool=${tool}`);
@@ -2636,7 +2679,7 @@ router.post("/:sessionId/actions/sign", async (req: Request<{ sessionId: string 
  * Must stay nested under `/mcp/`: `requireRuntime` + `requireSessionToken`
  * are registered on that prefix — a sibling path would be unauthenticated.
  */
-router.get("/:sessionId/mcp/tools/search", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.get("/:sessionId/mcp/tools/search", guard({ who: ["run"] }), async (req: Request<{ sessionId: string }>, res: Response) => {
   try {
     const userId = req.session!.userId;
     const orgId = await resolveSessionAgentOrgId(userId, req.session?.spacesAppId);

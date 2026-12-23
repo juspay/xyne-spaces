@@ -18,29 +18,14 @@ export interface ClawAttachmentPayload {
   metadata?: Record<string, unknown>;
 }
 
-/**
- * MCP metadata the data plane sealed as JSON (claw-encryption plane/tool.rs `seal_meta`):
- * citation records, a pending write action, a generated file, debug. The runtime carries the
- * marker and never reads it; claw-auth opens it where it receives the post (lib/reveal-answer.ts).
- */
-export interface SealedJson {
-  sealedJson: string;
-}
-
-export function isSealedJson(v: unknown): v is SealedJson {
-  return !!v && typeof v === "object" && typeof (v as { sealedJson?: unknown }).sealedJson === "string";
-}
+// Sealed MCP metadata (text-refs.ts): the runtime carries the marker and never reads it; claw-auth
+// opens it where it receives the post (lib/reveal-answer.ts).
+import { isSealedJson, type SealedJson } from "../text-refs.js";
+export { isSealedJson, type SealedJson };
 
 export interface ClawStreamMeta {
   conversationId?: string | null;
   agentSlug?: string | null;
-}
-
-export interface ClawSandboxPreviewPayload extends ClawStreamMeta {
-  sandboxId: string;
-  sandboxPreviewUrl: string;
-  sandboxCodePreviewUrl: string;
-  sandboxTermUrl?: string;
 }
 
 export interface ClawProgressLabelPayload extends ClawStreamMeta {
@@ -73,7 +58,6 @@ export type ClawStreamEvent =
   | { event: "delta";           seq: number; sessionId: string; textDelta: string; partId?: string | undefined }
   /** From an MCP tool, sealed until claw-auth opens it. */
   | { event: "attachment";      seq: number; sessionId: string; attachment: ClawAttachmentPayload | SealedJson }
-  | { event: "sandbox-preview"; seq: number; sessionId: string; payload: ClawSandboxPreviewPayload }
   /** @deprecated Rolling-deploy compatibility for claw pods predating ui-widget. */
   | { event: "plan";            seq: number; sessionId: string; todos: Todo[] }
   | { event: "pr";              seq: number; sessionId: string; pr: Record<string, unknown> }

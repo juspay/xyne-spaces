@@ -197,14 +197,14 @@ async function exchangeIn(conversationId: string): Promise<Exchange | null> {
   const episode = await db.agentProactivityDecision.findFirst({
     where: { conversationId, outcome: 'posted', agentSlug: { not: null } },
     orderBy: { createdAt: 'desc' },
-    select: { id: true, kind: true, parentEpisodeId: true, agentSlug: true },
+    select: { id: true, kind: true, parentEpisodeId: true, agentSlug: true, workspaceId: true },
   });
   if (!episode?.agentSlug) return null;
   // Follow-ups count against the question the agent first answered.
   const root =
     episode.kind === 'FOLLOW_UP' && episode.parentEpisodeId ? episode.parentEpisodeId : episode.id;
   const [agent, followUps] = await Promise.all([
-    agentBySlug(episode.agentSlug),
+    agentBySlug(episode.workspaceId, episode.agentSlug),
     db.agentProactivityDecision.count({
       where: { parentEpisodeId: root, kind: 'FOLLOW_UP', outcome: 'posted' },
     }),
@@ -320,7 +320,7 @@ export async function watchMessage(
     const [customerFacing, tagsAgent, exchange, ownQuietThread, mentionsPeople] =
       await Promise.all([
         isCustomerFacing(channelId, channel.type),
-        includesAgent(mentioned),
+        includesAgent(message.workspaceId, mentioned),
         isReply ? exchangeIn(message.conversationId) : Promise.resolve(null),
         isReply && message.conversation.createdBy === message.senderId
           ? db.message
@@ -616,7 +616,7 @@ async function runEpisode(
     });
   };
 
-  const agents = await proactiveAgentsIn(episode.channelId);
+  const agents = await proactiveAgentsIn(episode.workspaceId, episode.channelId);
   const route = await timed('route', () => xor.route(snapshot, agents));
   await saveXorCalls(decision, 'route', recorder.take());
   count('route', route.kind === 'none' ? route.reason : route.kind);
@@ -907,7 +907,7 @@ async function check(
     return settle(episode.id, { outcome: 'held', reason: 'turned_off', agentSlug });
   }
   // Who posts is the agent's own bot, never anything the draft carried back.
-  const agentRow = await agentBySlug(agentSlug);
+  const agentRow = await agentBySlug(episode.workspaceId, agentSlug);
   const agentUserId = agentRow?.spacesAppUserId;
   if (!agentRow || !agentUserId) {
     return settle(episode.id, { outcome: 'held', reason: 'unknown_agent', agentSlug });
@@ -1021,7 +1021,7 @@ async function check(
       if (!(await claimDelivery(episode.id, agentSlug))) return;
       const asked = latest.asked;
       const conversationId = asked[asked.length - 1]?.conversationId ?? episode.conversationId;
-      const agents = await agentUserIds();
+      const agents = await agentUserIds(episode.workspaceId);
       // Written as the agent's bot: the message is its own.
       await postAnswerAsAgentInWorkspace(episode.workspaceId, {
         channelId: episode.channelId,
@@ -1084,7 +1084,7 @@ async function runFollowUp(
     return db.agentProactivityDecision.update({ where: { id: row.id }, data: { outcome, reason } });
   };
 
-  const agent = await agentByUserId(exchange.agentUserId);
+  const agent = await agentByUserId(message.workspaceId, exchange.agentUserId);
   const channel = await channelInfo(message.channelId);
   if (!agent || !channel) return void (await finish('quiet', 'agent_gone'));
   const card: AgentCard = {

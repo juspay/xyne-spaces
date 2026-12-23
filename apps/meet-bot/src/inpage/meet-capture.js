@@ -17,22 +17,32 @@
 
   const SAMPLE_RATE = 48000;
   const remoteTracks = new Map();
+  const peerConnections = new Set();
+  const iceErrors = new Set();
   let audioContext = null;
   let mixer = null;
 
   function connectToMixer(entry) {
     if (!audioContext || entry.source) return;
-    entry.source = audioContext.createMediaStreamSource(new MediaStream([entry.track]));
+    const stream = new MediaStream([entry.track]);
+    // Chrome decodes a call's track only while a media element plays it: with Web Audio alone
+    // the packets arrive and the mixer gets silence. Muted, and never added to the page.
+    entry.player = new Audio();
+    entry.player.muted = true;
+    entry.player.srcObject = stream;
+    entry.player.play().catch(() => undefined);
+    entry.source = audioContext.createMediaStreamSource(stream);
     entry.source.connect(mixer);
   }
 
   function addRemoteTrack(track) {
     if (!track || track.kind !== 'audio' || remoteTracks.has(track.id)) return;
-    const entry = { track, source: null };
+    const entry = { track, source: null, player: null };
     remoteTracks.set(track.id, entry);
     connectToMixer(entry);
     track.addEventListener('ended', () => {
       if (entry.source) entry.source.disconnect();
+      if (entry.player) entry.player.srcObject = null;
       remoteTracks.delete(track.id);
     });
   }
@@ -41,6 +51,11 @@
   if (NativePeerConnection) {
     const PatchedPeerConnection = function (...args) {
       const pc = new NativePeerConnection(...args);
+      peerConnections.add(pc);
+      pc.addEventListener('icecandidateerror', (event) => {
+        // e.g. "701 turns:workspace.turns.goog:443": Meet's relay couldn't be reached.
+        if (iceErrors.size < 10) iceErrors.add(`${event.errorCode} ${(event.url || '').split('?')[0]}`);
+      });
       pc.addEventListener('track', (event) => addRemoteTrack(event.track));
       return pc;
     };
@@ -115,6 +130,20 @@
       alone: ["You're the only one here", 'No one else is here'],
     },
   };
+
+  // What a screen the bot is stuck on shows, for the logs: only these names, never page text.
+  const SCREEN = {
+    join_button: ['Join now', 'Ask to join', 'Join here too', 'Join anyway'],
+    already_in_call_elsewhere: ['Switch here'],
+    media_dialog: ['Do you want people to see and hear you'],
+    connection_problem: ['encountered a problem joining', 'Check your connection', 'network connection', 'You are offline'],
+    loading: ['Getting ready'],
+    signed_out: ['Sign in'],
+  };
+
+  function screen() {
+    return Object.keys(SCREEN).filter((name) => hasText(SCREEN[name]));
+  }
 
   function pageText() {
     return (document.body ? document.body.innerText : '').replace(/’/g, "'");
@@ -250,6 +279,51 @@
     };
   }
 
+  // Where the meeting's audio stands inside Chrome, as totals since joining. In order:
+  // packetsReceived (it arrived), samplesDecoded (Chrome is playing it: stays 0 without a
+  // working audio device), energy (it isn't silence). Numbers and states only.
+  async function audioDiagnostics() {
+    const received = { packetsReceived: 0, packetsLost: 0, bytesReceived: 0 };
+    const decoded = { samplesDecoded: 0, samplesConcealed: 0, energy: 0 };
+    const connections = [];
+    for (const pc of peerConnections) {
+      if (pc.connectionState === 'closed') {
+        peerConnections.delete(pc);
+        continue;
+      }
+      const stats = await pc.getStats();
+      let route = null;
+      stats.forEach((s) => {
+        if (s.type === 'inbound-rtp' && s.kind === 'audio') {
+          for (const key of Object.keys(received)) received[key] += s[key] || 0;
+          decoded.samplesDecoded += s.totalSamplesReceived || 0;
+          decoded.samplesConcealed += s.concealedSamples || 0;
+          decoded.energy += s.totalAudioEnergy || 0;
+        }
+        if (s.type === 'transport' && s.selectedCandidatePairId) {
+          const pair = stats.get(s.selectedCandidatePairId);
+          const local = pair && stats.get(pair.localCandidateId);
+          // e.g. "relay/tls" through Meet's relay. Never the addresses.
+          if (local) route = `${local.candidateType}/${local.relayProtocol || local.protocol}`;
+        }
+      });
+      connections.push(`${pc.connectionState}:${route}`);
+    }
+    const tracks = [...remoteTracks.values()];
+    return {
+      connections,
+      iceErrors: [...iceErrors],
+      ...received,
+      ...decoded,
+      energy: Number(decoded.energy.toFixed(6)),
+      tracks: tracks.length,
+      tracksMuted: tracks.filter(({ track }) => track.muted).length,
+      tracksInMixer: tracks.filter(({ source }) => source).length,
+      tracksPlaying: tracks.filter(({ player }) => player && !player.paused).length,
+      audioContext: audioContext ? audioContext.state : null,
+    };
+  }
+
   function toBase64(int16) {
     const bytes = new Uint8Array(int16.buffer, int16.byteOffset, int16.byteLength);
     let binary = '';
@@ -295,5 +369,5 @@
     if (audioContext) await audioContext.close();
   }
 
-  window.__xyneMeetBot = { state, startCapture, stopCapture };
+  window.__xyneMeetBot = { state, screen, startCapture, stopCapture, audioDiagnostics };
 })();

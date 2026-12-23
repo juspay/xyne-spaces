@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NextFunction, Request, Response } from "express";
 import { exportSPKI, generateKeyPair, SignJWT, type CryptoKey } from "jose";
 import { createHash, generateKeyPairSync, randomUUID, sign as signRaw } from "node:crypto";
@@ -23,22 +23,23 @@ const state = vi.hoisted(() => ({
     spacesInternalUrl: "http://spaces.local",
     encryptionKey: Buffer.from("00".repeat(32), "hex"),
     sessionSigningKey: Buffer.from("11".repeat(32), "hex"),
-    legacySessionSigningKey: Buffer.from("22".repeat(32), "hex"),
     spacesDelegationPublicKeys: {} as Record<string, string>,
   },
 }));
 
 vi.mock("../config.js", () => ({ CONFIG: state.config }));
 const seenJti = vi.hoisted(() => new Set<string>());
+const redisDown = vi.hoisted(() => ({ value: false }));
 vi.mock("../redis.js", () => ({
-  redisService: { getConnection: () => ({ set: async (k: string) => (seenJti.has(k) ? null : (seenJti.add(k), "OK")) }) },
+  redisService: { getConnection: () => ({ set: async (k: string) => redisDown.value ? Promise.reject(new Error("down")) : (seenJti.has(k) ? null : (seenJti.add(k), "OK")), get: async () => "another call's value" }) },
 }));
 vi.mock("../lib/users-jit.js", () => ({
   ensureUserExists: vi.fn(async () => undefined),
   resolveClawUserIdForSpacesIdentity: vi.fn(async () => state.clawUserId),
+  userIdAliasesFor: vi.fn(async (id: string) => [id]),
 }));
 vi.mock("../db.js", () => ({
-  prisma: { user: { findUnique: vi.fn() }, orgMember: { findUnique: vi.fn() } },
+  prisma: { user: { findUnique: vi.fn() }, orgMember: { findUnique: vi.fn() }, agent: { findUnique: vi.fn() }, agentRun: { findUnique: vi.fn(async () => null) } },
 }));
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() }),
@@ -92,7 +93,7 @@ function call(headers: Record<string, string>, request: { method?: string; url?:
     headers: { ...headers },
     ...(request.body ? { rawBody: Buffer.from(request.body) } : {}),
   } as unknown as Request;
-  const res = { status: vi.fn().mockReturnThis(), json: vi.fn(), setHeader: vi.fn() } as unknown as Response;
+  const res = { status: vi.fn().mockReturnThis(), json: vi.fn(), setHeader: vi.fn(), locals: {} } as unknown as Response;
   const next: NextFunction = vi.fn();
   return { req, res, next };
 }
@@ -115,6 +116,8 @@ describe("requireAuth: Spaces delegation token", () => {
     expect(req.headers["x-user-id"]).toBe("claw-canonical-1");
     expect(req.headers["x-spaces-user-id"]).toBe("spaces-user-1");
     expect(req.headers["x-spaces-workspace-id"]).toBe("ws-1");
+    const { ensureUserExists } = await import("../lib/users-jit.js");
+    expect(ensureUserExists).toHaveBeenCalledWith("spaces-user-1", "require-auth", undefined, { signedInTo: "ws-1" });
   });
 
   it.each([
@@ -171,6 +174,19 @@ describe("requireAuth: delegation bound to one request", () => {
     await requireAuth(again.req, again.res, again.next);
     expect(again.next).not.toHaveBeenCalled();
     expect(again.res.status).toHaveBeenCalledWith(401);
+  });
+
+  it("answers 503 when Redis can't say whether the token was used", async () => {
+    const { requireAuth } = await import("./require-auth.js");
+    const { req, res, next } = call({ "x-spaces-delegation": await delegation() });
+    redisDown.value = true;
+    try {
+      await requireAuth(req, res, next);
+    } finally {
+      redisDown.value = false;
+    }
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(503);
   });
 
   it("stacked auth on one request claims the token once", async () => {
@@ -333,5 +349,142 @@ describe("requireAuth: no shared key — a service names no user", () => {
     await requireAuth(req, res, next);
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(401);
+  });
+});
+
+describe("requireResultToken", () => {
+  /** A result POST for `sessionId`, with `token` as its run token. */
+  async function result(sessionId: string, token?: string) {
+    const { requireResultToken } = await import("./require-auth.js");
+    const { req, res, next } = call(token ? { "x-session-token": token } : {});
+    (req as unknown as { body: unknown }).body = { sessionId };
+    await requireResultToken((r) => r.body?.sessionId)(req, res, next);
+    return { res, next };
+  }
+
+  it("takes the run's own token only, and hands the route its user", async () => {
+    const { mintSessionToken } = await import("../lib/session-tokens.js");
+    const { resultRun } = await import("./require-auth.js");
+    const token = mintSessionToken({ sessionId: "sess-1", userId: "claw-user-9", agentSlug: "a", ttlSeconds: 600 });
+    const own = await result("sess-1", token);
+    expect(own.next).toHaveBeenCalledOnce();
+    expect(resultRun(own.res)).toMatchObject({ sid: "sess-1", uid: "claw-user-9", aslug: "a" });
+    for (const [sessionId, t] of [["sess-1", undefined], ["sess-2", token]] as const) {
+      const { res, next } = await result(sessionId, t);
+      expect(next).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(401);
+    }
+  });
+
+  it("still takes a token that expired within a day: a long or queued run's result isn't lost", async () => {
+    const { mintSessionToken } = await import("../lib/session-tokens.js");
+    const token = mintSessionToken({ sessionId: "sess-1", userId: "claw-user-9", ttlSeconds: 600 });
+    const now = Date.now();
+    const at = vi.spyOn(Date, "now");
+    try {
+      at.mockReturnValue(now + 600_000 + 23 * 3600_000);
+      expect((await result("sess-1", token)).next).toHaveBeenCalledOnce();
+      at.mockReturnValue(now + 600_000 + 25 * 3600_000);
+      expect((await result("sess-1", token)).next).not.toHaveBeenCalled();
+    } finally {
+      at.mockRestore();
+    }
+  });
+});
+
+describe("refreshRunToken: a queued run's token", () => {
+  afterEach(() => vi.useRealTimers());
+  const start = Date.parse("2026-12-01T00:00:00Z");
+  const at = (hours: number) => vi.setSystemTime(start + hours * 3600_000);
+
+  it("is re-issued for 6 h with the same claims, but never past 30 h from its first", async () => {
+    const { mintSessionToken, refreshRunToken, verifySessionToken } = await import("../lib/session-tokens.js");
+    vi.useFakeTimers();
+    at(0);
+    const queued = mintSessionToken({ sessionId: "s1", userId: "u1", agentSlug: "a1", ttlSeconds: 6 * 3600 });
+    at(8);
+    expect(refreshRunToken(queued, "s2")).toEqual({ refused: "sid-mismatch" });
+    const first = refreshRunToken(queued, "s1");
+    if (!("token" in first)) throw new Error(first.refused);
+    expect(verifySessionToken(first.token)).toMatchObject({ sid: "s1", uid: "u1", aslug: "a1", exp: start / 1000 + 14 * 3600, oiat: start / 1000 });
+    at(28);
+    const second = refreshRunToken(first.token, "s1");
+    if (!("token" in second)) throw new Error(second.refused);
+    expect(verifySessionToken(second.token)).toMatchObject({ exp: start / 1000 + 30 * 3600, oiat: start / 1000 });
+    at(30);
+    expect(refreshRunToken(second.token, "s1")).toEqual({ refused: "too-old" });
+  });
+
+  it("is not a callback's own short-lived token", async () => {
+    const { mintSessionToken, refreshRunToken } = await import("../lib/session-tokens.js");
+    expect(refreshRunToken(mintSessionToken({ sessionId: "s1", userId: "u1", ttlSeconds: 3600 }), "s1")).toEqual({ refused: "not-a-run-token" });
+  });
+});
+
+describe("building the principal", () => {
+  it("answers 503 when the database fails, instead of leaving the callback waiting", async () => {
+    const { mintSessionToken } = await import("../lib/session-tokens.js");
+    const { requireAgentRun, requireResultToken } = await import("./require-auth.js");
+    const jit = await import("../lib/users-jit.js");
+    vi.mocked(jit.userIdAliasesFor).mockRejectedValue(new Error("db down"));
+    try {
+      const token = mintSessionToken({ sessionId: "sess-1", userId: "claw-user-9", ttlSeconds: 600 });
+      const callback = call({ "x-session-token": token });
+      (callback.req as unknown as { body: unknown }).body = { sessionId: "sess-1" };
+      await requireResultToken((r) => r.body?.sessionId)(callback.req, callback.res, callback.next);
+      expect(callback.next).not.toHaveBeenCalled();
+      expect(callback.res.status).toHaveBeenCalledWith(503);
+
+      const tool = call({ "x-session-token": token, "x-service-assertion": runtimeAssertion() });
+      await requireAgentRun(tool.req, tool.res, tool.next);
+      expect(tool.next).not.toHaveBeenCalled();
+      expect(tool.res.status).toHaveBeenCalledWith(503);
+
+      const user = call({ "x-spaces-delegation": await delegation() });
+      const { requireAuth } = await import("./require-auth.js");
+      await requireAuth(user.req, user.res, user.next);
+      expect(user.next).not.toHaveBeenCalled();
+      expect(user.res.status).toHaveBeenCalledWith(503);
+    } finally {
+      vi.mocked(jit.userIdAliasesFor).mockImplementation(async (id: string) => [id]);
+    }
+  });
+
+  it("carries the run token's workspace, across stacked gates", async () => {
+    const { mintSessionToken } = await import("../lib/session-tokens.js");
+    const { requireAgentRun, requireResultToken } = await import("./require-auth.js");
+    const { principalOf } = await import("../acl/principal.js");
+    const { prisma } = await import("../db.js");
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({ orgId: "org-1" } as never);
+    const token = mintSessionToken({ sessionId: "sess-1", userId: "claw-user-9", workspaceId: "ws-1", ttlSeconds: 600 });
+    const { req, res, next } = call({ "x-session-token": token, "x-service-assertion": runtimeAssertion() });
+    await requireAgentRun(req, res, next);
+    expect(principalOf(req)).toMatchObject({ kind: "run", orgId: "org-1", workspaceId: "ws-1" });
+    await requireResultToken(() => "sess-1")(req, res, next);
+    expect(next).toHaveBeenCalledTimes(2);
+    expect(principalOf(req)).toMatchObject({ kind: "run", orgId: "org-1", workspaceId: "ws-1" });
+    vi.mocked(prisma.user.findUnique).mockReset();
+  });
+
+  it("reads a run's org and ids once per request, across stacked gates", async () => {
+    const { mintSessionToken } = await import("../lib/session-tokens.js");
+    const { requireAgentRun } = await import("./require-auth.js");
+    const { principalOf } = await import("../acl/principal.js");
+    const { prisma } = await import("../db.js");
+    const jit = await import("../lib/users-jit.js");
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({ orgId: "org-1" } as never);
+    vi.mocked(prisma.user.findUnique).mockClear();
+    vi.mocked(jit.userIdAliasesFor).mockClear();
+    const token = mintSessionToken({ sessionId: "sess-1", userId: "claw-user-9", agentSlug: "a", ttlSeconds: 600 });
+    const { req, res, next } = call({ "x-session-token": token, "x-service-assertion": runtimeAssertion() });
+    await requireAgentRun(req, res, next);
+    (req.headers as Record<string, string>)["x-service-assertion"] = runtimeAssertion();
+    await requireAgentRun(req, res, next);
+    expect(next).toHaveBeenCalledTimes(2);
+    expect(principalOf(req)).toMatchObject({ kind: "run", userId: "claw-user-9", ids: ["claw-user-9"], orgId: "org-1", sessionId: "sess-1", agentSlug: "a" });
+    // attachOrgContext's read per gate, and no second read of the same row for the principal.
+    expect(prisma.user.findUnique).toHaveBeenCalledTimes(2);
+    expect(jit.userIdAliasesFor).toHaveBeenCalledTimes(1);
+    vi.mocked(prisma.user.findUnique).mockReset();
   });
 });

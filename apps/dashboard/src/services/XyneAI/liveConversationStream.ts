@@ -17,7 +17,9 @@
  *    because the server replays a Postgres snapshot on reconnect and heals the
  *    missed window — Redis pub/sub itself has no replay;
  *  - the retry budget resets whenever an event actually arrives, so a long,
- *    healthy run is never cut off by an early reconnect.
+ *    healthy run is never cut off by an early reconnect;
+ *  - a `live-disabled` event or a 404 means there is no live stream for this
+ *    viewer at all: reconnecting can't change that, so the loop stops and says so.
  *
  * `fetch` rather than axios because the browser needs a readable response body,
  * and rather than `EventSource` so this works identically everywhere without
@@ -84,18 +86,27 @@ export interface LiveConversationStreamOptions {
 }
 
 /**
- * Consume the stream until it ends, the caller closes it, or the retry budget is
- * exhausted. Resolves either way — it never rejects, so callers can rely on
- * their own terminal handling rather than a catch block.
+ * How the stream ended: `ended` (closed, aborted, or the retry budget ran out) or
+ * `unavailable` (the server has no live stream for this viewer: `live-disabled` or 404).
+ */
+export type LiveStreamEnd = 'ended' | 'unavailable';
+
+/**
+ * Consume the stream until it ends, the caller closes it, the retry budget is
+ * exhausted, or the server says there is no live stream. Resolves either way —
+ * it never rejects, so callers can rely on their own terminal handling rather
+ * than a catch block.
  *
  * Resolving does NOT mean the run finished: a caller that has not seen a `done`
- * must reconcile against the backend rather than assume completion.
+ * must reconcile against the backend rather than assume completion (by polling,
+ * when the stream was `unavailable`).
  */
 export async function consumeConversationLiveStream(
   options: LiveConversationStreamOptions,
-): Promise<void> {
+): Promise<LiveStreamEnd> {
   const { conversationId, agentSlug, signal, isClosed, onEvent } = options;
   let reconnects = 0;
+  let unavailable = false;
   const transit = new TransitReader(
     `${CLAW_API_BASE}/api/v1/agent-chat/${encodeURIComponent(agentSlug)}/chat`,
     {},
@@ -124,6 +135,10 @@ export async function consumeConversationLiveStream(
         },
       );
 
+      if (res.status === 404) {
+        unavailable = true;
+        break;
+      }
       if (res.ok && res.body) {
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
@@ -139,7 +154,8 @@ export async function consumeConversationLiveStream(
             } catch {
               parsed = {};
             }
-            reconnects = 0; // events are flowing — reset the retry budget
+            if (currentEvent === 'live-disabled') unavailable = true;
+            else reconnects = 0; // events are flowing — reset the retry budget
             deliver(currentEvent, parsed);
           }
           currentEvent = '';
@@ -148,7 +164,7 @@ export async function consumeConversationLiveStream(
 
         for (;;) {
           const { done, value } = await reader.read();
-          if (done || isClosed()) break;
+          if (done || isClosed() || unavailable) break;
           buffer += decoder.decode(value, { stream: true });
           let nl: number;
           while ((nl = buffer.indexOf('\n')) !== -1) {
@@ -169,10 +185,11 @@ export async function consumeConversationLiveStream(
     }
 
     await queue;
-    if (isClosed() || signal.aborted) break;
+    if (unavailable || isClosed() || signal.aborted) break;
     reconnects += 1;
     if (reconnects > MAX_RECONNECTS) break;
     await new Promise(resolve => setTimeout(resolve, RECONNECT_DELAY_MS));
   }
   await queue;
+  return unavailable ? 'unavailable' : 'ended';
 }

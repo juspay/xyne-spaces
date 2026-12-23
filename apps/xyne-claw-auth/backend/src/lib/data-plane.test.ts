@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { createHash } from "node:crypto";
 
 const store = new Map<string, string>();
 
@@ -18,19 +19,58 @@ vi.mock("./service-assertion.js", () => ({
   serviceAuthHeaders: (aud: string, method: string, path: string) => ({ "x-service-assertion": `${aud} ${method} ${path}` }),
 }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ warn: () => {}, info: () => {}, error: () => {} }) }));
-vi.mock("../config.js", () => ({
-  CONFIG: { clawDataPlaneUrl: "http://plane", clawEncryptionUrl: "http://enc", selfUrl: "http://claw-auth", litellmBaseUrl: "http://litellm:4000", xorUrl: "https://xor.example/v1/decisions", xorApiKey: "xor-key", litellmApiKey: "platform-key", litellmAutomationApiKey: "automation-key" },
+// claw-auth's own progress callbacks are function calls (lib/run-callbacks.ts).
+const own = vi.hoisted(() => ({ postOwnCallback: vi.fn() }));
+vi.mock("./run-callbacks.js", () => own);
+vi.mock("./session-tokens.js", async (orig) => ({
+  ...(await orig<typeof import("./session-tokens.js")>()),
+  mintSessionToken: (c: { sessionId: string; userId: string }) => `tok-${c.sessionId}-${c.userId}`,
 }));
+vi.mock("../config.js", () => ({
+  CONFIG: { clawDataPlaneUrl: "http://plane", clawEncryptionUrl: "http://enc", selfUrl: "http://claw-auth", litellmBaseUrl: "http://litellm:4000", xorUrl: "https://xor.example/v1/decisions", xorApiKey: "xor-key", litellmApiKey: "platform-key", litellmAutomationApiKey: "automation-key", webhookHistoryWordLimit: 1500 },
+}));
+// The run's agent's bot in a workspace (lib/spaces-bot.ts), or null where it isn't added.
+const botAuth = vi.hoisted(() => vi.fn(async (agentId: string, ws?: string | null) =>
+  agentId === "agent-1" && (ws ?? "ws1") === "ws1" ? { token: "bot-jwt-secret", botUserId: "bot-me", appId: "app-1", workspaceId: "ws1" } : null));
+vi.mock("./spaces-bot.js", () => ({ getAgentBotAuth: botAuth }));
 
+const mint = vi.hoisted(() => vi.fn((s: { userId: string; creds?: unknown[] }) => `scope-${s.userId}-${s.creds?.length ?? 0}-creds`));
 vi.mock("./encryption-scope-token.js", () => ({
   ENCRYPTION_SCOPE_TOKEN_HEADER: "x-claw-scope-token",
   MAX_RUN_CREDENTIALS: 64,
   runEncryptionScopeToken: (s: { creds: unknown[] }) => `token-with-${s.creds.length}-creds`,
-  mintEncryptionScopeToken: (s: { userId: string; creds: unknown[] }) => `scope-${s.userId}-${s.creds.length}-creds`,
+  mintEncryptionScopeToken: mint,
 }));
 
+// A tiny in-memory claw-auth database for ensureText: equality wheres (and Json `equals`).
+const rows: Record<string, Array<Record<string, unknown>>> = {};
+const matches = (row: Record<string, unknown>, where: Record<string, unknown>) =>
+  Object.entries(where).every(([k, v]) => (k === "skill" ? true : v && typeof v === "object" && "equals" in v ? JSON.stringify(row[k]) === JSON.stringify((v as { equals: unknown }).equals) : row[k] === v));
+const table = (name: string) => ({
+  findFirst: async ({ where }: { where: Record<string, unknown> }) => {
+    const r = (rows[name] ?? []).find((x) => matches(x, where));
+    if (!r) return null;
+    return name === "agent" ? { ...r, promptVersions: (rows["agentPromptVersion"] ?? []).filter((v) => v["agentId"] === r["id"]).map((v) => ({ ...v })) } : { ...r };
+  },
+  findUnique: async ({ where }: { where: Record<string, unknown> }) => ({ ...(rows[name] ?? []).find((x) => matches(x, where)) }),
+  findMany: async ({ where }: { where: Record<string, unknown> }) => (rows[name] ?? []).filter((x) => matches(x, where)).map((x) => ({ ...x })),
+  updateMany: async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+    const hit = (rows[name] ?? []).filter((x) => matches(x, where));
+    for (const x of hit) Object.assign(x, data);
+    return { count: hit.length };
+  },
+  update: async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => Object.assign((rows[name] ?? []).find((x) => matches(x, where))!, data),
+  create: async ({ data }: { data: Record<string, unknown> }) => {
+    const r = { id: `${name}-${(rows[name] ??= []).length + 1}`, createdAt: new Date(0), ...data };
+    rows[name]!.push(r);
+    return r;
+  },
+});
+const fakeDb = new Proxy({} as Record<string, unknown>, { get: (_t, k: string) => (k === "$transaction" ? (fn: (tx: unknown) => unknown) => fn(fakeDb) : table(k)) });
+vi.mock("../db.js", () => ({ prisma: fakeDb, asSealedImport: (fn: () => unknown) => fn() }));
+
 const { credentialHandle } = await import("./provider-credential-scope.js");
-const { addRunCredentials, listRunCredential, prepareDataPlaneRun, claimTicketFor, cancelDataPlaneRun, copyRefs, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, runStartText, approvedRunIn } = await import("./data-plane.js");
+const { textTarget, putText, copyText, deleteTexts, ensureText, addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, spacesBotCall, runStartText, approvedRunIn, sealHeld } = await import("./data-plane.js");
 const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
 
 describe("taskCommandName", () => {
@@ -46,7 +86,10 @@ describe("taskCommandName", () => {
 
 type Call = { path: string; headers: Record<string, string>; body: Record<string, unknown> };
 let calls: Call[] = [];
+let titleMade = true;
 let nextRef = 0;
+/** What the fake plane answers on /v1/texts/*. */
+let onTexts: (path: string, body: Record<string, unknown>) => unknown = () => ({});
 
 /** A data plane that mints ids and remembers what it was sent. */
 function fakePlane(status = 200) {
@@ -75,15 +118,15 @@ function fakePlane(status = 200) {
           ...(typeof body["context"] === "string" ? { context: sealed(body["context"]) } : {}),
           ...(files ? { files: files.map((f) => f.name) } : {}),
           ...(keys ? { streamKeys: keys.map((k) => ({ keyId: k.id, epk: "e", box: "b" })) } : {}),
+          ...(body["title"] === true ? { title: { ref: "r_title", marker: "⟦ref:r_title⟧" } } : {}),
         });
       }
+      if (path === "/v1/runs/title") return json({ made: titleMade });
       if (path === "/v1/runs/cancel" || path === "/v1/runs/credentials") return json({ ok: true });
-      if (path === "/v1/refs/copy") {
-        const refs = body["refs"] as string[];
-        return json({ copied: refs.filter((r) => r !== "r_gone"), missing: refs.filter((r) => r === "r_gone"), failed: [] });
-      }
       if (path === "/v1/runs/reissue") return json({ runId: body["runId"], claimTicket: "ticket-2", expiresAt: 2 });
+      if (path.startsWith("/v1/texts/")) return json(onTexts(path, body));
       if (path === "/v1/mcp/execute") return json({ result: { isError: true, httpStatus: 404, facts: { id: "t1" } } });
+      if (path === "/v1/spaces/bot") return json({ status: 200, facts: { messageId: "m1" } });
       const items = body["items"] as Array<{ text: string }>;
       return json({
         items: items.map((it) => {
@@ -97,11 +140,12 @@ function fakePlane(status = 200) {
 
 /** A stored credential of user u1, and a run token scope listing `creds`. */
 const cred = (path: string) => ({ org: "org-a", user: "u1", path });
-const scope = (creds: Array<ReturnType<typeof cred>> = [], automation = false) => ({ sessionId: "s", orgId: "org-a", userId: "u1", creds, automation });
+const scope = (creds: Array<ReturnType<typeof cred>> = [], automation = false) => ({ sessionId: "s", orgId: "org-a", userId: "u1", agentId: "agent-1", creds, automation });
 
 beforeEach(() => {
   calls = [];
   nextRef = 0;
+  titleMade = true;
   store.clear();
 });
 
@@ -159,9 +203,45 @@ describe("prepareDataPlaneRun", () => {
   it("refuses a run without a scope token, and surfaces data-plane failures", async () => {
     fakePlane();
     await expect(prepareDataPlaneRun({ sessionId: "s", scopeToken: undefined, task: "x", context: undefined, providerConfigs: undefined, tokenScope: scope() })).rejects.toBeInstanceOf(DataPlaneError);
+    // The run grant opens the agent's own texts by its id: a token without one never starts.
+    await expect(prepareDataPlaneRun({ sessionId: "s", scopeToken: "t", task: "x", context: undefined, providerConfigs: undefined, tokenScope: { ...scope(), agentId: "" } })).rejects.toMatchObject({ status: 400 });
     expect(calls).toHaveLength(0);
     fakePlane(401);
     await expect(prepareDataPlaneRun({ sessionId: "s", scopeToken: "t", task: "x", context: undefined, providerConfigs: undefined, tokenScope: scope() })).rejects.toMatchObject({ status: 401 });
+  });
+});
+
+describe("runs/start spacesHistory", () => {
+  beforeEach(() => {
+    botAuth.mockClear();
+    rows["agentSpacesInstall"] = [
+      { workspaceId: "ws1", botUserId: "bot-me", agent: { slug: "me" } },
+      { workspaceId: "ws1", botUserId: "bot-other", agent: { slug: "other" } },
+      { workspaceId: "ws2", botUserId: "bot-far", agent: { slug: "far" } },
+    ];
+  });
+  const start = (spacesHistory: unknown, extra: Record<string, unknown> = {}) =>
+    prepareDataPlaneRun({ sessionId: "s", scopeToken: "t", tokenScope: scope(), task: "x", context: undefined, providerConfigs: undefined, spacesHistory: spacesHistory as never, ...extra });
+
+  it.each([
+    ["the agent isn't in the named workspace", { conversationId: "v1", workspaceId: "ws9" }, {}],
+    ["a /goal continuation (it reads the run it continues)", { conversationId: "v1" }, { approval: { continues: "run_origin", turn: "goal-next", maxTurns: 10 } }],
+    ["none asked", undefined, {}],
+  ])("sends none when %s, and the run still starts", async (_c, history, extra) => {
+    fakePlane();
+    await start(history, extra);
+    expect(calls[0]!.body).not.toHaveProperty("spacesHistory");
+  });
+
+  it("is read as the run's own agent's bot: its token, its bot excluded, the workspace's other agents labelled", async () => {
+    fakePlane();
+    const run = await start({ conversationId: "v1" });
+    expect(botAuth).toHaveBeenCalledWith("agent-1", undefined);
+    expect(calls[0]!.body["spacesHistory"]).toEqual({
+      botToken: "bot-jwt-secret", conversationId: "v1", excludeUserId: "bot-me", agents: { "bot-other": "other" }, wordLimit: 1500,
+    });
+    // The bot token goes to the data plane only: never into the run, its record or the runtime.
+    expect(JSON.stringify([run, [...store.values()]])).not.toContain("bot-jwt-secret");
   });
 });
 
@@ -182,6 +262,30 @@ describe("executeSpacesCall", () => {
     expect(calls).toEqual([
       { path: "/v1/mcp/execute", headers: expect.objectContaining({ "x-claw-scope-token": "scope-u1-0-creds" }), body: { dispatch, argsJson: "{}", proof: { spacesUser: true } } },
     ]);
+  });
+});
+
+describe("spacesBotCall", () => {
+  const input = { agentId: "agent-1", token: "bot-tok", route: "chat/postMessage", manifest: "ENC:manifest", runId: "run_1" };
+  it.each([
+    { markers: false, body: { markdownText: "Queued" }, ops: ["encrypt"], runId: undefined },
+    { markers: true, body: { markdownText: "⟦ref:r_000000000000000000000000⟧" }, ops: ["encrypt", "decrypt"], runId: "run_1" },
+  ])("may decrypt and names the run only with markers ($markers)", async ({ markers, body, ops, runId }) => {
+    fakePlane();
+    rows["agent"] = [{ id: "agent-1", orgId: "org-a" }];
+    expect(await spacesBotCall({ ...input, body, markers })).toEqual({ status: 200, facts: { messageId: "m1" } });
+    expect(mint).toHaveBeenLastCalledWith(expect.objectContaining({ orgId: "org-a", userId: "agent", agentId: "agent-1", ops, ttlSeconds: 120 }));
+    expect(calls[0]).toEqual({
+      path: "/v1/spaces/bot",
+      headers: expect.objectContaining({ "x-claw-scope-token": "scope-agent-0-creds" }),
+      body: { bot: { token: "bot-tok" }, route: "chat/postMessage", body, manifest: "ENC:manifest", ...(runId ? { runId } : {}) },
+    });
+  });
+
+  it("keeps the plane's reason on a refusal", async () => {
+    fakePlane(409);
+    rows["agent"] = [{ id: "agent-1", orgId: "org-a" }];
+    await expect(spacesBotCall({ ...input, body: {}, markers: false })).rejects.toMatchObject({ status: 409, reason: "nope" });
   });
 });
 
@@ -279,6 +383,35 @@ describe("run approvals", () => {
     expect(await approvedRunIn("u1", "chat-2")).toBeUndefined();
   });
 
+  it("a sealed chat turn sends its box in place of any text; its command is only the one sent beside it", async () => {
+    fakePlane();
+    const sealedTask = { keyId: "intake-1", epk: "e", sealed: "s" };
+    const run = await prepareDataPlaneRun({
+      sessionId: "s5", scopeToken: "t", tokenScope: convScope(), task: "/spec ignored", sealedTask, command: "/design",
+      context: undefined, providerConfigs: undefined, approval: { deviceSignature: "dev_1.p.s" },
+    });
+    expect(calls[0]!.body).toEqual({ sealedTask, command: "/design", deviceSignature: "dev_1.p.s" });
+    expect(run.taskMeta.command).toBe("/design");
+    calls = [];
+    const plain = await prepareDataPlaneRun({
+      sessionId: "s6", scopeToken: "t", tokenScope: convScope(), task: "/spec ignored", sealedTask,
+      context: undefined, providerConfigs: undefined, approval: { deviceSignature: "dev_1.p.s" },
+    });
+    expect(calls[0]!.body).toEqual({ sealedTask, deviceSignature: "dev_1.p.s" });
+    expect(plain.taskMeta).not.toHaveProperty("command");
+    expect(await sealedTitleOf("s6")).toBeUndefined();
+    calls = [];
+    await prepareDataPlaneRun({
+      sessionId: "s7", scopeToken: "t", tokenScope: convScope(), task: "", sealedTask, makeTitle: true,
+      context: undefined, providerConfigs: undefined, approval: { deviceSignature: "dev_1.p.s" },
+    });
+    expect(calls[0]!.body).toEqual({ sealedTask, title: true, deviceSignature: "dev_1.p.s" });
+    expect(await sealedTitleOf("s7")).toBe("⟦ref:r_title⟧");
+    expect(calls.at(-1)).toMatchObject({ path: "/v1/runs/title", body: { runId: "run_1" } });
+    titleMade = false;
+    expect(await sealedTitleOf("s7")).toBeUndefined();
+  });
+
   it("a thread message's run names the message", async () => {
     fakePlane();
     await prepareDataPlaneRun({
@@ -317,21 +450,6 @@ describe("run approvals", () => {
   });
 });
 
-describe("copyRefs", () => {
-  it("sends the ids in batches with the transfer token and adds up the outcome", async () => {
-    fakePlane();
-    const refs = [...Array.from({ length: 600 }, (_, i) => `r_${i}`), "r_gone"];
-    expect(await copyRefs("transfer-jwt", refs)).toEqual({ copied: 600, missing: 1, failed: 0 });
-    expect(calls.map((c) => [c.path, (c.body["refs"] as string[]).length, c.headers["x-claw-transfer-token"]])).toEqual([
-      ["/v1/refs/copy", 500, "transfer-jwt"],
-      ["/v1/refs/copy", 101, "transfer-jwt"],
-    ]);
-    vi.unstubAllGlobals();
-    fakePlane(401);
-    await expect(copyRefs("bad", ["r_1"])).rejects.toMatchObject({ status: 401 });
-  });
-});
-
 describe("codex OAuth", () => {
   it("passes the ChatGPT account id the data plane read from the token, never a token", async () => {
     fakePlane();
@@ -349,30 +467,43 @@ describe("reply streaming", () => {
     fakePlane();
     const progress = progressTargetOf({ progressUrl: "http://claw-auth/claw/api/v1/internal/run-stream/st-1/progress", conversationId: "conv-1", agentSlug: "agent-a" });
     await prepareDataPlaneRun({ sessionId: "sess-1", scopeToken: "t", task: "x", context: undefined, providerConfigs: undefined, tokenScope: scope(), progress });
-    expect(await progressTargetFor("sess-1", "run_1")).toEqual({ url: "http://claw-auth/claw/api/v1/internal/run-stream/st-1/progress", conversationId: "conv-1", agentSlug: "agent-a" });
+    expect(await progressTargetFor("sess-1", "run_1")).toEqual({ url: "http://claw-auth/claw/api/v1/internal/run-stream/st-1/progress", conversationId: "conv-1", agentSlug: "agent-a", userId: "u1" });
     expect(await progressTargetFor("sess-1", "run_other")).toBeNull();
     expect(await progressTargetFor("sess-2", "run_1")).toBeNull();
     expect(progressTargetOf({ conversationId: "conv-1", agentSlug: "a" })).toBeUndefined();
   });
 
-  it("posts each delta in order, in the runtime's old progress shape", async () => {
+  it("posts each delta in order, in the runtime's old progress shape, to claw-auth's own callback as the run", async () => {
     const posted: Array<Record<string, unknown>> = [];
-    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: { body: string }) => {
+    const fetchMock = vi.fn(async (_url: string, init: { body: string }) => {
       posted.push(JSON.parse(init.body) as Record<string, unknown>);
-      return new Response("{}", { status: posted.length === 2 ? 500 : 200 });
-    }));
-    const delivered = await forwardReplyDeltas({ url: "http://claw-auth/progress", conversationId: "conv-1" }, "sess-1", [
+      return new Response("{}", { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    own.postOwnCallback.mockReset();
+    own.postOwnCallback.mockImplementation(async (_run: unknown, _u: string, body: Record<string, unknown>) => {
+      posted.push(body);
+      return { ok: posted.length !== 2, status: posted.length === 2 ? 500 : 200, text: async () => "" };
+    });
+    const url = "http://claw-auth/claw/api/v1/internal/run-stream/st-1/progress";
+    const delivered = await forwardReplyDeltas({ url, conversationId: "conv-1", userId: "u1", agentSlug: "agent-a" }, "sess-1", [
       { kind: "reasoning", partId: "1:0", text: "thinking" },
       { kind: "text", partId: "1:1", text: "Hello" },
     ]);
     expect(posted).toEqual([
-      { conversationId: "conv-1", sessionId: "sess-1", reasoningDelta: "thinking", partId: "1:0" },
-      { conversationId: "conv-1", sessionId: "sess-1", textDelta: "Hello", partId: "1:1" },
+      { sessionId: "sess-1", reasoningDelta: "thinking", partId: "1:0" },
+      { sessionId: "sess-1", textDelta: "Hello", partId: "1:1" },
     ]);
+    expect(own.postOwnCallback).toHaveBeenCalledWith({ sessionId: "sess-1", userId: "u1", agentSlug: "agent-a" }, url, posted[0], { timeoutMs: 15_000 });
+    expect(fetchMock).not.toHaveBeenCalled();
     expect(delivered).toBe(false);
+    // With no user stored for the run, nothing is posted: the progress routes act as the run.
+    posted.length = 0;
+    expect(await forwardReplyDeltas({ url }, "sess-1", [{ kind: "text", partId: "1:1", text: "Hello" }])).toBe(false);
+    expect(posted).toEqual([]);
     // Only to configured internal origins: a run's progressUrl can't send it anywhere else.
     posted.length = 0;
-    expect(await forwardReplyDeltas({ url: "http://169.254.169.254/x" }, "sess-1", [{ kind: "text", partId: "1:1", text: "Hello" }])).toBe(false);
+    expect(await forwardReplyDeltas({ url: "http://169.254.169.254/x", userId: "u1" }, "sess-1", [{ kind: "text", partId: "1:1", text: "Hello" }])).toBe(false);
     expect(posted).toEqual([]);
   });
 });
@@ -446,5 +577,237 @@ describe("listRunCredential", () => {
     expect(calls.filter((c) => c.path === "/v1/runs/credentials")).toHaveLength(swaps);
     expect(store.has("claw:data-plane-run-lock:sess-2")).toBe(false);
     await expect(listRunCredential("no-run", github)).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe("connectors through the data plane", () => {
+  it("sends each request to its route, for the acting person", async () => {
+    const plane = await import("./data-plane.js");
+    const { mcpExecutor } = await import("../mcp/executor.js");
+    const replies: Record<string, unknown> = {
+      "/v1/mcp/credentials/obtain": { ciphertext: "ct" },
+      "/v1/mcp/grant/start": { flow: "f", url: "https://provider.test" },
+      "/v1/mcp/grant/finish": { ciphertext: "ct" },
+      "/v1/mcp/issued": { ok: true, result: { content: "no such channel", isError: true } },
+      "/v1/mcp/sessions/close": { ok: true, closed: 2 },
+    };
+    const sent: Array<{ path: string; token: string | undefined; body: unknown }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: { headers: Record<string, string>; body: string }) => {
+      const path = new URL(url).pathname;
+      sent.push({ path, token: init.headers["x-claw-scope-token"], body: JSON.parse(init.body) });
+      return new Response(JSON.stringify(replies[path]), { status: 200, headers: { "content-type": "application/json" } });
+    }));
+    const actor = { orgId: "org-a", userId: "u1" };
+    const credential = { org: "org-a", user: "u1", path: "creds/mcp/user/srv" };
+    const claim = { org: "org-a", sub: "u1", path: "creds/mcp/user/srv" };
+
+    expect(await plane.obtainConnectorCredential(actor, credential, { serverType: "asana", httpTemplate: undefined, box: undefined, required: [], check: undefined })).toBe("ct");
+    expect(await plane.startConnectorGrant(actor, credential, { serverType: "google", redirectUri: "https://claw/cb", state: "s" })).toEqual({ flow: "f", url: "https://provider.test" });
+    expect(await plane.finishConnectorGrant(actor, credential, { serverType: "google", flow: "f", code: "c" })).toBe("ct");
+    expect(await plane.closeMcpSessions({ scopedKeys: ["u1:slack"] })).toBe(2);
+    // An agent's own run has no user row: its agent's org stands in.
+    expect(await plane.connectionActor("agent", "org-a")).toEqual({ orgId: "org-a", userId: "agent" });
+    const dispatch = { tool: "send" } as unknown as Parameters<ReturnType<typeof mcpExecutor>["callTool"]>[1];
+    await expect(mcpExecutor().listTools("agent", dispatch, "org-a")).rejects.toThrow(/bad \/v1\/mcp\/issued reply/);
+
+    expect(sent).toEqual([
+      { path: "/v1/mcp/credentials/obtain", token: "scope-u1-1-creds", body: { credential: claim, serverType: "asana", required: [] } },
+      { path: "/v1/mcp/grant/start", token: "scope-u1-1-creds", body: { credential: claim, serverType: "google", redirectUri: "https://claw/cb", state: "s" } },
+      { path: "/v1/mcp/grant/finish", token: "scope-u1-1-creds", body: { credential: claim, serverType: "google", flow: "f", code: "c" } },
+      { path: "/v1/mcp/sessions/close", token: undefined, body: { scopedKeys: ["u1:slack"] } },
+      { path: "/v1/mcp/issued", token: "scope-agent-0-creds", body: { dispatch: { tool: "send", action: "list" } } },
+    ]);
+  });
+});
+
+describe("sealedTaskRefusal", () => {
+  const refused = (status: number, reason: string) => new DataPlaneError(status, `data plane /v1/runs/start ${status}: ${reason}`, reason);
+
+  it("names the data plane's refusals of a sealed turn", () => {
+    expect(sealedTaskRefusal(refused(409, "intake-key-changed"))).toEqual({ status: 409, error: "intake-key-changed" });
+    expect(sealedTaskRefusal(refused(403, "signature-wrong-task"))).toEqual({ status: 403, error: "task-seal-refused" });
+    expect(sealedTaskRefusal(refused(403, "signature-wrong-intake-key"))).toEqual({ status: 403, error: "task-seal-refused" });
+    expect(sealedTaskRefusal(refused(403, "signature-wrong-command"))).toEqual({ status: 403, error: "task-seal-refused" });
+  });
+
+  it("leaves every other refusal to its own answer", () => {
+    expect(sealedTaskRefusal(refused(403, "device-signature-required"))).toBeUndefined();
+    expect(sealedTaskRefusal(refused(503, "intake-not-configured"))).toBeUndefined();
+    expect(sealedTaskRefusal(new Error("data plane /v1/runs/start 409: intake-key-changed"))).toBeUndefined();
+  });
+});
+
+describe("textTarget", () => {
+  const sha = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 32);
+  it.each([
+    ["agent-prompt", { orgId: "o1", agentId: "a1" }, "agents/a1/prompt", { org: "o1", user: "agent", agent: "a1" }],
+    ["prompt-note", { orgId: "o1", agentId: "a1", version: 4 }, "agents/a1/note/4", { org: "o1", user: "agent", agent: "a1" }],
+    ["subagent-prompt", { orgId: "o1", subagentId: "s1" }, "subagent_definitions/s1/prompt", { org: "o1", user: "subagent", agent: "s1" }],
+    ["subagent-samples", { orgId: "o1", subagentId: "s1" }, "subagent_definitions/s1/samples", { org: "o1", user: "subagent", agent: "s1" }],
+    ["subagent-eval", { orgId: "o1", subagentId: "s1" }, "subagent_definitions/s1/eval", { org: "o1", user: "subagent", agent: "s1" }],
+    ["skill-body", { orgId: "o1", skillId: "k1" }, "skills/k1/body", { org: "o1", user: "org" }],
+    ["skill-file", { orgId: "o1", skillId: "k1", relativePath: "docs/a b.md" }, `skills/k1/files/${sha("docs/a b.md")}`, { org: "o1", user: "org" }],
+    ["user-instructions", { orgId: "o1", userId: "u1", agentSlug: "daily-brief" }, "user_agent_instructions/u1/daily-brief", { org: "o1", user: "u1" }],
+    ["user-instructions", { orgId: "o1", userId: "u1", agentSlug: "helper", agentId: "a1" }, "user_agent_instructions/u1/helper", { org: "o1", user: "u1", agent: "a1" }],
+    ["project-instructions", { orgId: "o1", projectId: "p1", ownerUserId: "u1" }, "chat_projects/p1", { org: "o1", user: "u1" }],
+    // A person's memory file is the person's, whatever agent it is for (no agent row needed).
+    ["memory-file", { orgId: "o1", agentSlug: "digital-twin", userId: "u1", name: "people.md" }, "agent_memory_files/digital-twin/u1/people.md", { org: "o1", user: "u1" }],
+    ["memory-file", { orgId: "o1", agentSlug: "helper", userId: null, name: "usage-patterns.md", agentId: "a1" }, "agent_memory_files/helper/-/usage-patterns.md", { org: "o1", user: "agent", agent: "a1" }],
+    ["loop-instruction", { orgId: "o1", commandId: "l1" }, "loop_command_definitions/l1/instruction", { org: "o1", user: "org" }],
+    ["loop-judge", { orgId: "o1", commandId: "l1" }, "loop_command_definitions/l1/judge", { org: "o1", user: "org" }],
+    ["draft", { orgId: "o1", requestId: "r1", requesterId: "u1" }, "agent_requests/r1", { org: "o1", user: "u1" }],
+  ] as const)("%s → %s", (kind, row, slot, owner) => {
+    expect(textTarget(kind, row as never)).toEqual({ kind, slot, owner });
+  });
+
+  it.each([
+    ["a slot part with a slash", "agent-prompt", { orgId: "o1", agentId: "a1/../a2" }],
+    ["a dot-dot part", "skill-body", { orgId: "o1", skillId: ".." }],
+    ["a bad org", "skill-body", { orgId: "o 1", skillId: "k1" }],
+    ["a shared memory file without its agent", "memory-file", { orgId: "o1", agentSlug: "helper", userId: null, name: "x.md" }],
+    ["a note for version 0", "prompt-note", { orgId: "o1", agentId: "a1", version: 0 }],
+  ] as const)("refuses %s", (_name, kind, row) => {
+    expect(() => textTarget(kind, row as never)).toThrow();
+  });
+});
+
+describe("texts client", () => {
+  const actor = { orgId: "o1", userId: "u1" };
+  const target = { kind: "skill-body" as const, slot: "skills/k1/body", owner: { org: "o1", user: "org" } };
+  const put = { id: "t_000000000000000000000001", version: 2, active: true, marker: "⟦text:t_000000000000000000000001⟧", versionMarker: "⟦text:t_000000000000000000000001@2⟧", facts: { chars: 3, tokens: 1, empty: false }, changed: true };
+
+  it("sends a browser box as it came, a server text with its reason, and leaves out what isn't set", async () => {
+    fakePlane();
+    onTexts = () => put;
+    const box = { keyId: "intake-1", epk: "e", sealed: "s" };
+    expect(await putText(actor, { target, source: { box, deviceSignature: "d.s.g" }, base: 1 })).toEqual(put);
+    await putText(actor, { target, id: put.id, source: { plain: "body", reason: "skill-import" }, ifChanged: false });
+    expect(calls.map((c) => [c.path, c.body, c.headers["x-claw-scope-token"]])).toEqual([
+      ["/v1/texts/put", { target, box, deviceSignature: "d.s.g", base: 1 }, "scope-u1-0-creds"],
+      ["/v1/texts/put", { target, id: put.id, plain: "body", reason: "skill-import" }, "scope-u1-0-creds"],
+    ]);
+  });
+
+  it("copies with a server reason, deletes nothing without a call, and keeps the plane's refusal", async () => {
+    fakePlane();
+    onTexts = () => put;
+    await copyText(actor, { from: "t_000000000000000000000009@3", to: target, reason: "clone" });
+    expect(await deleteTexts(actor, [])).toBe(0);
+    expect(calls).toEqual([expect.objectContaining({ path: "/v1/texts/copy", body: { from: "t_000000000000000000000009@3", to: target, reason: "clone" } })]);
+    fakePlane(403);
+    await expect(putText(actor, { target, source: { plain: "x", reason: "seed" } })).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe("sealHeld", () => {
+  it("seals claw-auth's held text for the row's owner, encrypt only, with its reason; empty stays empty", async () => {
+    calls.length = 0;
+    fakePlane();
+    const out = await sealHeld({ orgId: "o1", userId: "u1", agentId: "a1", conversationId: "c1" }, ["great answer", ""], "rating");
+    expect(out).toEqual([expect.stringMatching(/^⟦ref:r_\d{24}⟧$/), ""]);
+    expect(calls).toEqual([expect.objectContaining({ path: "/v1/refs/seal", body: { items: [{ text: "great answer" }], reason: "rating" } })]);
+    expect(mint).toHaveBeenLastCalledWith(expect.objectContaining({ orgId: "o1", userId: "u1", agentId: "a1", conversationId: "c1", ops: ["encrypt"] }));
+    expect(await sealHeld({ orgId: "o1", userId: "u1" }, [""], "rating")).toEqual([""]);
+    expect(calls).toHaveLength(1);
+  });
+});
+
+describe("ensureText", () => {
+  const ids = (n: number) => `t_${String(n).padStart(24, "0")}`;
+  /** A plane whose import mints an id per item and remembers what it got. */
+  function importingPlane(beforeReply: () => void = () => {}) {
+    fakePlane();
+    let n = 0;
+    onTexts = (path, body) => {
+      if (path !== "/v1/texts/import") return {};
+      beforeReply();
+      const items = body["items"] as Array<{ target: { slot: string }; versions: Array<{ version: number }> }>;
+      return { items: items.map((it) => ({ slot: it.target.slot, id: ids(++n), marker: `⟦text:${ids(n)}⟧`, versions: it.versions.map((v) => v.version), existed: false })) };
+    };
+  }
+  beforeEach(() => {
+    for (const k of Object.keys(rows)) delete rows[k];
+  });
+
+  it("imports an agent's prompt history with its numbers and notes, then stores version markers", async () => {
+    rows["agent"] = [{ id: "a1", orgId: "o1", systemPrompt: "prompt two", activePromptVersion: 2 }];
+    rows["agentPromptVersion"] = [
+      { id: "v1", agentId: "a1", version: 1, systemPrompt: "prompt one", note: null, createdAt: new Date("2026-01-01T00:00:00Z") },
+      { id: "v2", agentId: "a1", version: 2, systemPrompt: "prompt two", note: "tightened", createdAt: new Date("2026-02-01T00:00:00Z") },
+    ];
+    importingPlane();
+    expect(await ensureText("agent-prompt", { orgId: "o1", agentId: "a1" })).toEqual({ id: ids(1), version: 2 });
+    const sent = calls[0]!;
+    expect(sent.headers["x-claw-scope-token"]).toBe("scope-agent-0-creds");
+    expect(sent.body).toEqual({
+      items: [
+        { target: { kind: "agent-prompt", slot: "agents/a1/prompt", owner: { org: "o1", user: "agent", agent: "a1" } }, versions: [{ version: 1, text: "prompt one", createdAt: "2026-01-01T00:00:00.000Z" }, { version: 2, text: "prompt two", createdAt: "2026-02-01T00:00:00.000Z" }], active: 2 },
+        { target: { kind: "prompt-note", slot: "agents/a1/note/2", owner: { org: "o1", user: "agent", agent: "a1" } }, versions: [{ version: 1, text: "tightened", createdAt: "2026-02-01T00:00:00.000Z" }], active: 1 },
+      ],
+    });
+    expect(rows["agent"]![0]).toMatchObject({ systemPrompt: `⟦text:${ids(1)}⟧`, activePromptVersion: 2, activePromptVersionId: "v2" });
+    expect(rows["agentPromptVersion"]!.map((v) => [v["systemPrompt"], v["note"]])).toEqual([[`⟦text:${ids(1)}@1⟧`, null], [`⟦text:${ids(1)}@2⟧`, `⟦text:${ids(2)}⟧`]]);
+    // Now a marker: no second import, and the note is found by its version.
+    expect(await ensureText("prompt-note", { orgId: "o1", agentId: "a1", version: 2 })).toEqual({ id: ids(2) });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("adds a prompt no version row holds as the next version, with its row", async () => {
+    rows["agent"] = [{ id: "a1", orgId: "o1", systemPrompt: "edited by hand", activePromptVersion: 1 }];
+    rows["agentPromptVersion"] = [{ id: "v1", agentId: "a1", version: 1, systemPrompt: "first", note: null, createdAt: new Date(0) }];
+    importingPlane();
+    expect(await ensureText("agent-prompt", { orgId: "o1", agentId: "a1" })).toEqual({ id: ids(1), version: 2 });
+    expect(rows["agentPromptVersion"]![1]).toMatchObject({ agentId: "a1", version: 2, systemPrompt: `⟦text:${ids(1)}@2⟧` });
+    expect(rows["agent"]![0]).toMatchObject({ activePromptVersion: 2, activePromptVersionId: rows["agentPromptVersion"]![1]!["id"] });
+  });
+
+  it("imports a person's text under that person, and an org's under the server", async () => {
+    rows["agentMemoryFile"] = [{ id: "f1", orgId: "o1", agentSlug: "digital-twin", userId: "u1", name: "people.md", content: "Ann leads infra" }];
+    rows["skill"] = [{ id: "k1", orgId: "o1", content: "# skill" }];
+    importingPlane();
+    await ensureText("memory-file", { orgId: "o1", agentSlug: "digital-twin", userId: "u1", name: "people.md" });
+    await ensureText("skill-body", { orgId: "o1", skillId: "k1" });
+    expect(calls.map((c) => c.headers["x-claw-scope-token"])).toEqual(["scope-u1-0-creds", "scope-agent-0-creds"]);
+    expect([rows["agentMemoryFile"]![0]!["content"], rows["skill"]![0]!["content"]]).toEqual([`⟦text:${ids(1)}⟧`, `⟦text:${ids(2)}⟧`]);
+  });
+
+  it("imports a Json column as its JSON and stores a JSON string marker", async () => {
+    rows["subagentDefinition"] = [{ id: "s1", orgId: "o1", samples: [{ q: "is it red?", a: true }] }];
+    importingPlane();
+    await ensureText("subagent-samples", { orgId: "o1", subagentId: "s1" });
+    expect((calls[0]!.body["items"] as Array<{ versions: unknown }>)[0]!.versions).toEqual([{ version: 1, text: '[{"q":"is it red?","a":true}]' }]);
+    expect(rows["subagentDefinition"]![0]!["samples"]).toBe(`⟦text:${ids(1)}⟧`);
+  });
+
+  it("imports a loop command's texts with the snapshots' history and rewrites the snapshots; steps' args stay plain", async () => {
+    rows["loopCommandDefinition"] = [{ id: "l1", orgId: "o1", instruction: "do it twice", judgeQuestion: null, steps: [{ command: "/a", args: "x" }], version: 2 }];
+    rows["loopCommandVersion"] = [
+      { id: "lv1", commandId: "l1", version: 1, createdAt: new Date(0), snapshot: { template: "t", instruction: "do it", judgeQuestion: "done?", steps: [{ command: "/a", args: "" }] } },
+      { id: "lv2", commandId: "l1", version: 2, createdAt: new Date(0), snapshot: { template: "t", instruction: "do it twice", judgeQuestion: null, steps: [{ command: "/a", args: "x" }] } },
+    ];
+    importingPlane();
+    expect(await ensureText("loop-judge", { orgId: "o1", commandId: "l1" })).toEqual({ id: ids(2), version: 1 });
+    const items = calls[0]!.body["items"] as Array<{ target: { slot: string }; versions: Array<{ version: number }>; active: number }>;
+    expect(items.map((i) => [i.target.slot, i.versions.map((v) => v.version), i.active])).toEqual([
+      ["loop_command_definitions/l1/instruction", [1, 2], 2],
+      ["loop_command_definitions/l1/judge", [1], 1],
+    ]);
+    expect(rows["loopCommandDefinition"]![0]).toMatchObject({ instruction: `⟦text:${ids(1)}⟧`, judgeQuestion: null, steps: [{ command: "/a", args: "x" }] });
+    expect(rows["loopCommandVersion"]!.map((v) => v["snapshot"])).toEqual([
+      { template: "t", instruction: `⟦text:${ids(1)}@1⟧`, judgeQuestion: `⟦text:${ids(2)}@1⟧`, steps: [{ command: "/a", args: "" }] },
+      { template: "t", instruction: `⟦text:${ids(1)}@2⟧`, judgeQuestion: null, steps: [{ command: "/a", args: "x" }] },
+    ]);
+  });
+
+  it("leaves an empty column and a missing row alone, and gives up when the row keeps changing", async () => {
+    rows["chatProject"] = [{ id: "p1", orgId: "o1", instructions: "" }];
+    rows["skill"] = [{ id: "k1", orgId: "o1", content: "v1" }];
+    importingPlane(() => void (rows["skill"]![0]!["content"] = `edited ${calls.length}`));
+    expect(await ensureText("project-instructions", { orgId: "o1", projectId: "p1", ownerUserId: "u1" })).toBeUndefined();
+    expect(await ensureText("skill-body", { orgId: "o1", skillId: "gone" })).toBeUndefined();
+    expect(calls).toHaveLength(0);
+    await expect(ensureText("skill-body", { orgId: "o1", skillId: "k1" })).rejects.toMatchObject({ status: 409, reason: "text-changed" });
+    expect(calls).toHaveLength(2);
+    expect(rows["skill"]![0]!["content"]).toBe("edited 2");
   });
 });

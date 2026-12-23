@@ -15,6 +15,13 @@ vi.mock("../config.js", () => ({
   CONFIG: { localHarnessEnabled: true, localHarnessPollTimeoutMs: 1000, internalUrl: "http://auth.local" },
 }));
 
+vi.mock("../db.js", () => ({
+  prisma: {
+    user: { findUnique: vi.fn(async () => ({ orgId: "org-1" })) },
+    userSurfaceIdentity: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+    localHarnessSession: { upsert: vi.fn(async () => ({})) },
+  },
+}));
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn() }),
 }));

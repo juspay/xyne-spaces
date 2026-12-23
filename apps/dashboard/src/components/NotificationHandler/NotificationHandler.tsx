@@ -7,6 +7,7 @@ import { websocketService } from '../../services/clients/socketClient';
 import { hydrateDynamicHeaders } from '../../services/clients/dynamicHeaders';
 import { useDeferredClientCommand, type ClientCommand } from '../../hooks/useDeferredClientCommand';
 import { toast } from 'sonner';
+import { finishHandback } from '../../services/claw/clawOAuthHandback';
 import { useAuthContext } from '../../providers/AuthProvider';
 import { useNavigate, useParams } from 'react-router-dom';
 import { API_BASE_URL } from '../../config';
@@ -639,6 +640,27 @@ export const NotificationHandler: React.FC = () => {
     }
     return undefined;
   }, [isElectron, handleNotificationClick]);
+
+  // A connector sign-in this app started, handed back from the system browser.
+  useEffect(() => {
+    const onClawOAuthFinish = window.electronAPI?.onClawOAuthFinish;
+    if (!onClawOAuthFinish) return undefined;
+    return onClawOAuthFinish(({ id, proof }) => {
+      finishHandback(id, proof)
+        .then(done => {
+          if (!done?.connected) {
+            toast.error("Couldn't finish connecting. Start again from the connector.");
+            return;
+          }
+          void queryClient.invalidateQueries({ queryKey: ['claw-mcp-health'] });
+          // Pages that list connections refetch on `?<type>_connected=true`, as after a web sign-in.
+          const params = new URLSearchParams(window.location.search);
+          params.set(`${done.serverType}_connected`, 'true');
+          void navigate({ search: `?${params.toString()}` }, { replace: true });
+        })
+        .catch(() => toast.error("Couldn't finish connecting. Start again from the connector."));
+    });
+  }, [navigate]);
 
   useEffect(() => {
     const meetingDetector = window.electronAPI?.meetingDetector;

@@ -17,7 +17,7 @@
 import { UnreadableString, openForEgress } from '@xyne/spec';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption/provider';
-import type { SealEventTarget } from '@/services/encryption/types';
+import type { LivekitOperation, SealEventTarget } from '@/services/encryption/types';
 import { logger } from '@/utils/logger';
 import { recordApiEgress } from '@/services/otel/apiMetrics';
 
@@ -60,10 +60,55 @@ function withStoredValues(value: unknown, seen = new WeakSet<object>()): unknown
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withStoredValues(item, seen)]));
 }
 
+/**
+ * A seal-event `target` with each box replaced by the value it holds (a sealed access token for the `mail` target):
+ * the encryption service opens it inside the seal, under the event's workspace, as it opens a body's values.
+ */
+export function sealTarget<T>(target: T): StoredValues<T> {
+  return withStoredValues(target) as StoredValues<T>;
+}
+
+/** `T` with each UnreadableString as the stored string it is sent as (sealTarget). */
+type StoredValues<T> = T extends UnreadableString ? string : T extends object ? { [K in keyof T]: StoredValues<T[K]> } : T;
+
 /** The parts of a UnreadableText as the stored values, for a direct request (nothing is encrypted). */
 function joinForDirect(text: UnreadableText): string {
   return text.map((part) => (part instanceof UnreadableString ? openForEgress(part) : part)).join('');
 }
+
+/**
+ * A request's headers for the way it goes: an `Authorization` given as a UnreadableText stays parts (stored values,
+ * a sealed token among them) through the gateway, which opens them inside the seal, and is joined direct.
+ */
+function requestHeaders(headers: ExternalRequest['direct']['headers'], viaGateway: boolean): Record<string, string | readonly string[]> {
+  const out: Record<string, string | readonly string[]> = {};
+  for (const [name, value] of Object.entries(headers ?? {})) {
+    if (typeof value === 'string') out[name] = value;
+    else if (Array.isArray(value) && name.toLowerCase() === 'authorization') {
+      out[name] = viaGateway ? (withStoredValues(value) as readonly string[]) : joinForDirect(value as UnreadableText);
+    } else throw new Error(`Header ${name} must be a string: only Authorization may carry sealed parts`);
+  }
+  return out;
+}
+
+/**
+ * The egress gateway did not deliver: its own status (400 the target is not acceptable, 413 the answer is over a size
+ * cap, 502 the target did not answer) and its short reason (never request text).
+ */
+export class EgressGatewayRefusal extends Error {
+  constructor(
+    readonly operation: string,
+    readonly targetType: string,
+    readonly status: number,
+    readonly reason: string,
+  ) {
+    super(`Egress gateway refused ${operation} (${targetType}) with status ${status}: ${reason}`);
+    this.name = 'EgressGatewayRefusal';
+  }
+}
+
+/** The gateway's status for an answer over its size caps. */
+export const EGRESS_ANSWER_TOO_LARGE = 413;
 
 export type ChatRole = 'system' | 'user' | 'assistant';
 export type UnreadableChatMessage = { role: ChatRole; content: UnreadableText | UnreadablePart };
@@ -101,8 +146,10 @@ export interface ExternalRequest {
   /**
    * The request: its URL, method and headers (keys included) are the caller's, whether it goes
    * through the gateway or direct. The gateway is generic: nothing in it is per feature.
+   * `Authorization` may be a UnreadableText (unreadableText`Bearer ${token}`): a token stored sealed, opened only
+   * inside the seal (through the gateway) or joined as it is (direct, nothing encrypted). No other header may.
    */
-  direct: { url: string; method?: string; headers?: Record<string, string> };
+  direct: { url: string; method?: string; headers?: Record<string, string | UnreadableText> };
   /**
    * One of our own in-cluster services (Claw): always sent direct, never through the gateway,
    * which only delivers to public https hosts. The body's boxes go as the values they hold, as
@@ -122,6 +169,13 @@ export interface ExternalRequest {
   rawBody?: boolean;
   /** The workspace whose keys the sealed values are under (required when a box is in the body). */
   workspaceId?: string;
+  /** Through the gateway, the answer comes back as one encrypted text (a whole resource stored sealed), not field by field. */
+  replyAsText?: boolean;
+  /**
+   * Through the gateway, a successful answer's base64url `field` comes back as a transit file container
+   * for the backend's lane (`{ file, size }`), to store sealed (uploadSealedFile). Gmail only.
+   */
+  replyFile?: { field: string };
   timeoutMs?: number;
   /** For logs and metrics only. */
   operation: string;
@@ -155,6 +209,59 @@ export async function sendExternal(request: ExternalRequest): Promise<ExternalRe
   }
 }
 
+/**
+ * A LiveKit operation, done by the egress gateway with our LiveKit API key pair, which this process
+ * holds only as ciphertext. An `api` call's answer comes back as sendExternal's. Never sent direct:
+ * without the gateway or the pair it fails.
+ */
+export async function sendLivekit(
+  operation: LivekitOperation,
+  { body, workspaceId, timeoutMs }: { body?: unknown; workspaceId?: string; timeoutMs: number },
+): Promise<ExternalResponse> {
+  const name = operation.type === 'api' ? `livekit.${operation.service}.${operation.method}` : `livekit.${operation.type}`;
+  let ok = false;
+  try {
+    if (!isEgressGatewayOn() || !config.livekit.apiKey || !config.livekit.apiSecret) {
+      throw new Error('LiveKit needs TRANSIT_PROXY_EGRESS_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET');
+    }
+    const signal = AbortSignal.timeout(timeoutMs);
+    const { sealed } = await getEncryptionProvider().sealEvent({
+      proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
+      target: { type: 'livekit', apiKey: config.livekit.apiKey, apiSecret: config.livekit.apiSecret, operation },
+      body: externalBody(body ?? {}),
+      ...(workspaceId ? { workspaceId } : {}),
+    });
+    const response = await deliver(sealed, name, 'livekit', signal);
+    ok = response.status < 400;
+    return response;
+  } finally {
+    recordApiEgress({ operation: name, via: 'gateway', status: ok ? 'ok' : 'error' });
+  }
+}
+
+/** Hands a seal to the gateway: the target's answer. */
+async function deliver(sealed: string, operation: string, target: string, signal: AbortSignal): Promise<ExternalResponse> {
+  const response = await fetch(`${config.internal.transitProxyEgressUrl}/deliver`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sealed }),
+    redirect: 'manual',
+    signal,
+  });
+  const text = await response.text().catch(() => '');
+  if (!response.ok) {
+    // The proxy's own errors are short reasons, never request text.
+    logger.warn('[egress] gateway refused the request', { operation, target, status: response.status });
+    throw new EgressGatewayRefusal(operation, target, response.status, text.slice(0, 200));
+  }
+  const delivered = JSON.parse(text) as { status?: unknown; body?: unknown; headers?: unknown };
+  const headers = safeHeaders((name) => {
+    const value = (delivered.headers as Record<string, unknown> | undefined)?.[name];
+    return typeof value === 'string' ? value : null;
+  });
+  return { status: typeof delivered.status === 'number' ? delivered.status : 0, body: delivered.body, viaGateway: true, ...(headers ? { headers } : {}) };
+}
+
 async function sendExternalRequest(request: ExternalRequest): Promise<ExternalResponse> {
   const json = JSON.stringify(withStoredValues(request.body));
   // A raw body goes direct as its text; through the gateway as one JSON string, opened there.
@@ -166,9 +273,11 @@ async function sendExternalRequest(request: ExternalRequest): Promise<ExternalRe
       type: 'request',
       url: request.direct.url,
       method: request.direct.method ?? 'POST',
-      headers: { 'Content-Type': 'application/json', ...request.direct.headers },
+      headers: { 'Content-Type': 'application/json', ...requestHeaders(request.direct.headers, true) },
       ...(request.timeoutMs ? { timeoutSecs: Math.ceil(request.timeoutMs / 1000) } : {}),
       ...(request.rawBody && { rawBody: true }),
+      ...(request.replyAsText && { replyAsText: true }),
+      ...(request.replyFile && { replyFile: request.replyFile }),
     };
     const { sealed } = await getEncryptionProvider().sealEvent({
       proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
@@ -176,25 +285,7 @@ async function sendExternalRequest(request: ExternalRequest): Promise<ExternalRe
       ...(request.workspaceId ? { workspaceId: request.workspaceId } : {}),
       target,
     });
-    const response = await fetch(`${config.internal.transitProxyEgressUrl}/deliver`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sealed }),
-      redirect: 'manual',
-      signal: timeout,
-    });
-    const text = await response.text().catch(() => '');
-    if (!response.ok) {
-      // The proxy's own errors are short reasons, never request text.
-      logger.warn('[egress] gateway refused the request', { operation: request.operation, target: target.type, status: response.status });
-      throw new Error(`Egress gateway refused ${request.operation} (${target.type}) with status ${response.status}: ${text.slice(0, 200)}`);
-    }
-    const delivered = JSON.parse(text) as { status?: unknown; body?: unknown; headers?: unknown };
-    const headers = safeHeaders((name) => {
-      const value = (delivered.headers as Record<string, unknown> | undefined)?.[name];
-      return typeof value === 'string' ? value : null;
-    });
-    return { status: typeof delivered.status === 'number' ? delivered.status : 0, body: delivered.body, viaGateway: true, ...(headers ? { headers } : {}) };
+    return deliver(sealed, request.operation, target.type, timeout);
   }
 
   const method = request.direct.method ?? 'POST';
@@ -202,7 +293,7 @@ async function sendExternalRequest(request: ExternalRequest): Promise<ExternalRe
   const hasBody = method !== 'GET' && method !== 'HEAD';
   const response = await fetch(request.direct.url, {
     method,
-    headers: { ...(hasBody ? { 'Content-Type': 'application/json' } : {}), ...request.direct.headers },
+    headers: { ...(hasBody ? { 'Content-Type': 'application/json' } : {}), ...(requestHeaders(request.direct.headers, false) as Record<string, string>) },
     ...(hasBody ? { body } : {}),
     redirect: 'manual',
     signal: timeout,

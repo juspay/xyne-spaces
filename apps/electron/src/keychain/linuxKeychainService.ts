@@ -1,5 +1,6 @@
 import log from 'electron-log/main';
 import { exec, execFile } from 'child_process';
+import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -12,6 +13,7 @@ import { safeRecordMetric } from '../services/telemetry';
 import { IKeychain } from './IKeychain';
 import { config } from '../app/config';
 import { deviceCaCommonName, isIssuedByDeviceCa } from './deviceCa';
+import { execWithStdin } from './execWithStdin';
 
 const execAsync = promisify(exec);
 // Shell-free variant (argument array, no /bin/sh) for commands that handle a value parsed out of
@@ -111,18 +113,9 @@ class LinuxKeychainService implements IKeychain {
 
         log.info(`Generating CSR for ${commonName}...`);
 
-        const keyPath = path.join(os.tmpdir(), `key_${Date.now()}.pem`);
-        await writeFileAsync(keyPath, this.privateKeyPem);
-
-        try {
-            const cmd = `${OPENSSL} req -new -key "${keyPath}" -subj "/CN=${commonName}" -sha384`;
-            const { stdout } = await execAsync(cmd);
-            return stdout;
-        } catch (error) {
-            throw error;
-        } finally {
-            try { await unlinkAsync(keyPath); } catch { }
-        }
+        // `cat |` because Node's stdin is a socket, which Linux cannot open as /dev/stdin.
+        const script = `cat | ${OPENSSL} req -new -key /dev/stdin -subj "$1" -sha384`;
+        return (await execWithStdin('sh', ['-c', script, 'sh', `/CN=${commonName}`], this.privateKeyPem)).toString();
     }
 
     /**
@@ -138,26 +131,23 @@ class LinuxKeychainService implements IKeychain {
 
         await this.ensureNssDb();
 
-        const keyPath = path.join(os.tmpdir(), `key_${Date.now()}.pem`);
-        const certPath = path.join(os.tmpdir(), `cert_${Date.now()}.pem`);
-        const p12Path = path.join(os.tmpdir(), `identity_${Date.now()}.p12`);
-
-        await writeFileAsync(keyPath, this.privateKeyPem);
-        await writeFileAsync(certPath, certPem);
+        // pk12util reads only a real file, so the bundle is encrypted with a one-time passphrase.
+        const p12Path = path.join(os.tmpdir(), `identity_${randomUUID()}.p12`);
+        const passphrase = randomUUID();
 
         try {
-            // The bundle is a per-call temp file, imported immediately and removed in the finally
-            // below. The passphrase is fixed so the export and import agree.
-            // Create PKCS#12 bundle
-            const p12Cmd = `${OPENSSL} pkcs12 -export -in "${certPath}" -inkey "${keyPath}" -out "${p12Path}" -passout pass:changeit -name "${this.label}"`;
-            await execAsync(p12Cmd);
+            const p12 = await execWithStdin(
+                OPENSSL,
+                ['pkcs12', '-export', '-passout', `pass:${passphrase}`, '-name', this.label],
+                `${this.privateKeyPem}\n${certPem}`,
+            );
+            await writeFileAsync(p12Path, p12, { mode: 0o600, flag: 'wx' });
 
             // Import PKCS#12 into all NSS databases (Chrome + Firefox)
             const allNssDirs = this.getAllNssDbDirs();
             for (const dir of allNssDirs) {
                 try {
-                    const importCmd = `pk12util -d sql:${dir} -i "${p12Path}" -W changeit`;
-                    await execAsync(importCmd);
+                    await execFileAsync('pk12util', ['-d', `sql:${dir}`, '-i', p12Path, '-W', passphrase]);
                     log.info(`Certificate imported into NSS DB: ${dir}`);
                 } catch (e: any) {
                     log.warn(`Failed to import certificate into ${dir}:`, e.stderr || e.message);
@@ -183,8 +173,6 @@ class LinuxKeychainService implements IKeychain {
             });
             throw new Error(`Certificate Import Failed: ${e.stderr || e.message}`);
         } finally {
-            try { await unlinkAsync(keyPath); } catch { }
-            try { await unlinkAsync(certPath); } catch { }
             try { await unlinkAsync(p12Path); } catch { }
 
             // Clear memory

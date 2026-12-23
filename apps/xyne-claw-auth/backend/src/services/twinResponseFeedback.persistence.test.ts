@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   info: vi.fn(),
   warn: vi.fn(),
+  asPerson: vi.fn(async (_userId: string, _orgId: unknown, fn: () => Promise<unknown>) => fn()),
 }));
 
 vi.mock("../db.js", () => ({
@@ -15,6 +16,8 @@ vi.mock("../db.js", () => ({
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ info: mocks.info, warn: mocks.warn, error: vi.fn(), debug: vi.fn() }),
 }));
+// Runs as the twin's owner (lib/act-as.ts).
+vi.mock("../lib/act-as.js", () => ({ asPerson: mocks.asPerson }));
 
 import { recordTwinApprovalOutcome, recordTwinApprovalPending } from "./twinResponseFeedback.js";
 
@@ -29,6 +32,7 @@ beforeEach(() => {
   mocks.create.mockReset().mockResolvedValue({});
   mocks.info.mockReset();
   mocks.warn.mockReset();
+  mocks.asPerson.mockClear();
 });
 
 afterEach(() => {
@@ -305,5 +309,19 @@ describe("recordTwinApprovalOutcome", () => {
     expect(mocks.create).not.toHaveBeenCalled();
     expect(mocks.info).not.toHaveBeenCalled();
     expect(mocks.warn).not.toHaveBeenCalled();
+  });
+});
+
+describe("twin owner", () => {
+  it("writes both rows as the twin's owner, and a refusal writes nothing and only warns", async () => {
+    await recordTwinApprovalPending({ userId: "u", conversationId: "c", sourceMessageId: "s1", delivery: { action: "reply" } } as PendingRow);
+    await recordTwinApprovalOutcome({ mentionedUserId: "u2", sourceMessageId: "s2" }, "declined");
+    expect(mocks.asPerson.mock.calls.map((c) => c[0])).toEqual(["u", "u2"]);
+
+    mocks.upsert.mockClear();
+    mocks.asPerson.mockRejectedValueOnce(new Error("act-as: a user principal may not act as another person"));
+    await recordTwinApprovalOutcome({ mentionedUserId: "victim", sourceMessageId: "s3" }, "accepted");
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    expect(mocks.warn).toHaveBeenCalledTimes(1);
   });
 });

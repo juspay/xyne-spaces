@@ -255,14 +255,14 @@ describe("the call record", () => {
     const edit = vi.fn(async () => ({ id: "c1" }));
     const tool = async () => {
       const before = spacesNow();
-      await recordedHostOp("canvas-edit", edit);
+      await recordedHostOp("attachments-ingest", edit);
       return spacesFetch(`/api/messages/claw?before=${before}`);
     };
     vi.setSystemTime(1_000);
     const r1 = await run(env, spaces(), tool);
     expect(needsOf(r1).record.host).toEqual([
       { k: 0, op: "clock", status: 200, answer: 1_000 },
-      { k: 1, op: "canvas-edit", status: 200, answer: { id: "c1" } },
+      { k: 1, op: "attachments-ingest", status: 200, answer: { id: "c1" } },
     ]);
     vi.setSystemTime(9_000);
     expect(await run(env, next(spaces(), r1, { opened: { [TOK]: "hi" } }), tool)).toEqual({ result: { title: "hi" } });

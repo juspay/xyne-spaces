@@ -2,13 +2,7 @@ import { createLogger } from "../logger.js";
 import { extension } from "../http/extension.js";
 import { initEvalSweeper, closeEvalSweeper } from "../queue/eval-sweeper.js";
 import { initFastDriftSweeper, closeFastDriftSweeper } from "../queue/fast-drift-sweeper.js";
-import { ERROR_PIPELINE } from "../config.js";
-import { runner as errorPipelineRunner } from "../error-pipeline/runner/runner.js";
 import { connectDb } from "../db.js";
-import { closeAwakeningQueues } from "../queue/awakening-queue.js";
-import { closeAwakeningTickWorker } from "../queue/awakening-tick-worker.js";
-import { closeAwakeningWindowWorker } from "../queue/awakening-window-worker.js";
-import { closeAwakeningReflexWorker } from "../queue/awakening-reflex-worker.js";
 import { initScheduledJobsWorker, closeWorker } from "../queue/scheduled-jobs-worker.js";
 import { closeQueue } from "../queue/scheduled-jobs-queue.js";
 import { initDailyBriefWorker, closeDailyBriefWorker } from "../queue/daily-brief-worker.js";
@@ -18,8 +12,8 @@ import { initRunRecoveryWorker, closeRunRecoveryWorker } from "../queue/run-reco
 import { initAgentRunQueue, closeAgentRunQueue } from "../lib/agent-run-queue.js";
 import { initProviderRetryWorker, closeProviderRetryWorker } from "../queue/provider-retry-worker.js";
 import { closeExperimentSupervisor } from "../queue/experiment-supervisor.js";
-import { initDigitalTwinBackfillWorker } from "../queue/digital-twin-backfill-worker.js";
-import { initAgentBackfillWorker, closeAgentBackfillWorker } from "../queue/agent-backfill-worker.js";
+// Disabled: shared agent memory is off.
+// import { initAgentBackfillWorker, closeAgentBackfillWorker } from "../queue/agent-backfill-worker.js";
 import { closeAgentBackfillQueue } from "../queue/agent-backfill-queue.js";
 import { closeEvalImportWorker } from "../queue/eval-import-worker.js";
 import { initEvalGenerationWorker, closeEvalGenerationWorker } from "../queue/eval-generation-worker.js";
@@ -27,10 +21,9 @@ import { initSearchEvalRunWorker, closeSearchEvalRunWorker } from "../queue/sear
 import { initEntityExtractionWorker, closeEntityExtractionWorker } from "../queue/entity-extraction-worker.js";
 import { closeEntityExtractionQueue } from "../queue/entity-extraction-queue.js";
 import { initEvalJudgeWorker, closeEvalJudgeWorker } from "../queue/eval-judge-worker.js";
-import { initFailureCuratorWorker, closeFailureCuratorWorker } from "../services/failure-curator-worker.js";
-import { initUsagePatternWorker, closeUsagePatternWorker } from "../queue/usage-pattern-worker.js";
+import { closeUsagePatternWorker } from "../queue/usage-pattern-worker.js";
 import { closeUsagePatternQueue } from "../queue/usage-pattern-queue.js";
-import { initUsagePatternCron, closeUsagePatternCron } from "../services/usagePatternCron.js";
+import { closeUsagePatternCron } from "../services/usagePatternCron.js";
 import { closeBackfillQueue } from "../queue/digital-twin-backfill-queue.js";
 import { bootstrapCustomTools } from "../bootstrap-tools.js";
 import { beginLocalHarnessDrain } from "../routes/local-harness.js";
@@ -38,11 +31,11 @@ import { initLocalHarnessExpirySweep } from "../services/localHarnessExpiry.js";
 // Disabled: the Gmail inbox is off.
 // import { initProactiveWorkers, closeProactiveWorkers } from "../queue/proactive-workers.js";
 import { closeProactiveQueues } from "../queue/proactive-queue.js";
-import { initMemoryCron } from "../services/memoryCronService.js";
+// Disabled: shared agent memory is off.
+// import { initMemoryCron } from "../services/memoryCronService.js";
 import { initSlackConfigTokenCron } from "../surfaces/slack/config-token-cron.js";
 // Disabled: WhatsApp is off.
 // import { initMessagingAccountManager, closeMessagingAccountManager } from "../surfaces/messaging/bootstrap.js";
-import { initDigitalTwinDaily } from "../services/digitalTwinDailyCron.js";
 import { startMcpRestartListener } from "../lib/mcp-restart-signal.js";
 import { initRoutingCardCron } from "../agent-proactivity/card-cron.js";
 import {
@@ -73,9 +66,11 @@ const WORKERS: WorkerEntry[] = [
   { name: "provider-retry-worker", init: initProviderRetryWorker, close: closeProviderRetryWorker },
   { name: "experiment-supervisor", /* off: Spaces thread mentions only (2026-11-12) */ // init: initExperimentSupervisor,
     closeSync: closeExperimentSupervisor },
-  { name: "digital-twin-backfill-worker", init: initDigitalTwinBackfillWorker },
+  { name: "digital-twin-backfill-worker", /* off: G4 step 1, curators paused (2026-12) */ // init: initDigitalTwinBackfillWorker,
+  },
   { name: "digital-twin-backfill-queue", close: closeBackfillQueue },
-  { name: "agent-backfill-worker", init: initAgentBackfillWorker, close: closeAgentBackfillWorker },
+  // Disabled: shared agent memory is off.
+  // { name: "agent-backfill-worker", init: initAgentBackfillWorker, close: closeAgentBackfillWorker },
   { name: "agent-backfill-queue", close: closeAgentBackfillQueue },
   { name: "eval-import-worker", /* off: Spaces thread mentions only (2026-11-12) */ // init: initEvalImportWorker,
     close: closeEvalImportWorker },
@@ -84,38 +79,30 @@ const WORKERS: WorkerEntry[] = [
   { name: "search-eval-run-worker", init: initSearchEvalRunWorker, close: closeSearchEvalRunWorker },
   { name: "entity-extraction-worker", init: initEntityExtractionWorker, close: closeEntityExtractionWorker },
   { name: "entity-extraction-queue", close: closeEntityExtractionQueue },
-  { name: "memory-cron", init: initMemoryCron },
+  // Disabled: shared agent memory is off.
+  // { name: "memory-cron", init: initMemoryCron },
   { name: "slack-config-token-cron", init: initSlackConfigTokenCron },
   // Messaging channels: leases + sockets for WhatsApp/Telegram accounts. Must
   // stop early on shutdown so the lease release and socket close reach Redis
   // and the messenger before the shared connection goes away.
   // Disabled: WhatsApp is off.
   // { name: "messaging-account-manager", init: initMessagingAccountManager, close: closeMessagingAccountManager },
-  { name: "digital-twin-daily", init: initDigitalTwinDaily },
+  { name: "digital-twin-daily", /* off: G4 step 1, curators paused (2026-12) */ // init: initDigitalTwinDaily,
+  },
   { name: "agent-proactivity-card-cron", init: initRoutingCardCron },
   // Daily Brief: bounded worker (caps concurrent LLM runs) + leader-locked
   // enqueue cron (fans out opted-in users once/day). See services/dailyBrief*.
   { name: "daily-brief-worker", init: initDailyBriefWorker, close: closeDailyBriefWorker },
   { name: "daily-brief-queue", close: closeDailyBriefQueue },
   { name: "daily-brief-cron", init: initDailyBriefCron },
-  { name: "failure-curator-worker", init: initFailureCuratorWorker, closeSync: closeFailureCuratorWorker },
   // Usage patterns: weekly leader-locked cron enqueues one job per ACTIVE
   // agent, bounded worker drains them. Same two-stage shape as Daily Brief,
   // and the reason synthesis is no longer only whatever a human clicks.
-  { name: "usage-pattern-worker", init: initUsagePatternWorker, close: closeUsagePatternWorker },
+  { name: "usage-pattern-worker", /* off: G4 step 1, curators paused (2026-12) */ // init: initUsagePatternWorker,
+    close: closeUsagePatternWorker },
   { name: "usage-pattern-queue", close: closeUsagePatternQueue },
-  { name: "usage-pattern-cron", init: initUsagePatternCron, closeSync: closeUsagePatternCron },
-  // Awakened agents: one fleet-wide tick fans out to per-agent window jobs.
-  // ensureTickScheduler is idempotent, so every pod calling it converges on
-  // a single scheduler — which is also what makes a Redis wipe self-heal on
-  // the next boot instead of silently stopping every awakened agent.
-  { name: "awakening-tick-worker", /* off: Spaces thread mentions only (2026-11-12) */ // init: initAwakeningTickWorker,
-    close: closeAwakeningTickWorker },
-  { name: "awakening-window-worker", /* off: Spaces thread mentions only (2026-11-12) */ // init: initAwakeningWindowWorker,
-    close: closeAwakeningWindowWorker },
-  { name: "awakening-reflex-worker", /* off: Spaces thread mentions only (2026-11-12) */ // init: initAwakeningReflexWorker,
-    close: closeAwakeningReflexWorker },
-  { name: "awakening-queues", close: closeAwakeningQueues },
+  { name: "usage-pattern-cron", /* off: G4 step 1, curators paused (2026-12) */ // init: initUsagePatternCron,
+    closeSync: closeUsagePatternCron },
   { name: "local-harness-expiry", init: initLocalHarnessExpirySweep },
   // Disabled: the Gmail inbox is off.
   // { name: "proactive-workers", init: initProactiveWorkers, close: closeProactiveWorkers },
@@ -136,21 +123,16 @@ const SHUTDOWN_SEQUENCE: string[] = [
   "search-eval-run-worker",
   "entity-extraction-worker",
   "entity-extraction-queue",
-  "failure-curator-worker",
   "usage-pattern-cron",
   "usage-pattern-worker",
   "usage-pattern-queue",
-  "awakening-tick-worker",
-  "awakening-window-worker",
-  "awakening-reflex-worker",
-  "awakening-queues",
   // "proactive-workers", // Disabled: the Gmail inbox is off.
   "proactive-queues",
   "scheduled-jobs-queue",
   "daily-brief-worker",
   "daily-brief-queue",
   "digital-twin-backfill-queue",
-  "agent-backfill-worker",
+  // "agent-backfill-worker", // Disabled: shared agent memory is off.
   "agent-backfill-queue",
 ];
 
@@ -175,24 +157,12 @@ export function bootWorkers(): void {
     }
   })();
 
-  if (ERROR_PIPELINE.isRunnerPod) {
-    log.info("[boot] runner pod — starting pipeline workers, skipping all other background workers/crons");
-    errorPipelineRunner.start();
-    return;
-  }
-
-  // Normal API pod: the full background fleet, no runner.
   for (const worker of WORKERS) {
     worker.init?.();
   }
 
   startMcpRestartListener();
 
-  // Off: Spaces thread mentions only (2026-11-12). Awakening reads Spaces as the
-  // agent itself, which has no read path yet.
-  // void ensureTickScheduler().catch((err) =>
-  //   log.error("[boot] awakening tick scheduler registration failed:", err),
-  // );
   // Upsert custom tools from the shared registry so newly added tools (e.g.
   // google-sheets-create, google-forms-create) show up in the agent UI on
   // restart without needing a manual POST /tools/sync call.
@@ -207,13 +177,8 @@ export function bootWorkers(): void {
 }
 
 export async function shutdownWorkers(): Promise<void> {
-  if (ERROR_PIPELINE.isRunnerPod) {
-    errorPipelineRunner.stop();
-    return;
-  }
-
   await extension?.stop?.().catch(() => {});
-  // API pod: drain the background fleet (none of it ran on the runner pod).
+  // Drain the background fleet.
   for (const name of SHUTDOWN_SEQUENCE) {
     const worker = WORKERS.find((entry) => entry.name === name);
     if (worker === undefined) continue;

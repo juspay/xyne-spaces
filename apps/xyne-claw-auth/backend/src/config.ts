@@ -1,4 +1,3 @@
-import { createHmac } from "node:crypto";
 import { derivePurposeKey, registerDecryptionFallback } from "./crypto.js";
 
 const requiredEnv = (name: string): string => {
@@ -12,8 +11,6 @@ interface EncryptionKeys {
   data: Buffer;
   actionSigning: Buffer;
   sessionSigning: Buffer;
-  oauthStateSigning: Buffer;
-  legacySessionSigning: Buffer;
 }
 
 let derived: EncryptionKeys | undefined;
@@ -38,8 +35,6 @@ export function encryptionKeys(): EncryptionKeys {
     data,
     actionSigning: derivePurposeKey(root, "action-approval/hmac-sha256/v1"),
     sessionSigning: derivePurposeKey(root, "session-token/hmac-sha256/v1"),
-    oauthStateSigning: derivePurposeKey(root, "oauth-state/hmac-sha256/v1"),
-    legacySessionSigning: createHmac("sha256", root).update("xyne-claw-auth/session-token/v1").digest(),
   };
   return derived;
 }
@@ -72,8 +67,9 @@ export const CONFIG = {
    */
   trustedProxyHops: Number(process.env["TRUSTED_PROXY_HOPS"] ?? 1),
   selfUrl: process.env["AUTH_SERVICE_URL"] ?? `http://localhost:${process.env["AUTH_SERVICE_PORT"] ?? 3003}`,
-  // Cluster-internal URL used for service-to-service callbacks (claw → claw-auth)
-  // and self-dispatch (claw-auth → its own /run). Setting this to the in-cluster
+  // Cluster-internal URL used for service-to-service callbacks (claw → claw-auth).
+  // claw-auth never calls it itself: its own callbacks are function calls (lib/run-callbacks.ts).
+  // Setting this to the in-cluster
   // K8s service DNS keeps the high-volume /webhook/progress + /webhook/result
   // traffic off the public ingress (~100k+ progress events/day in prod).
   // Falls back to `selfUrl` so single-node / dev deployments keep working.
@@ -87,16 +83,7 @@ export const CONFIG = {
   get sessionSigningKey(): Buffer {
     return encryptionKeys().sessionSigning;
   },
-  get oauthStateSigningKey(): Buffer {
-    return encryptionKeys().oauthStateSigning;
-  },
   get legacyActionSigningKey(): Buffer {
-    return encryptionKeys().root;
-  },
-  get legacySessionSigningKey(): Buffer {
-    return encryptionKeys().legacySessionSigning;
-  },
-  get legacyOauthStateSigningKey(): Buffer {
     return encryptionKeys().root;
   },
   xyneClawUrl: process.env["XYNE_CLAW_URL"] ?? "http://localhost:3002",
@@ -120,8 +107,6 @@ export const CONFIG = {
    */
   clawServicePrivateKey: (process.env["CLAW_SERVICE_PRIVATE_KEY"] ?? "").replace(/\\n/g, "\n").trim(),
   clawServiceKeyId: process.env["CLAW_SERVICE_KEY_ID"] ?? "claw-1",
-  /** Base URL of the MCP service, e.g. http://xyne-claw-mcp-service:3010. */
-  clawMcpUrl: (process.env["CLAW_MCP_URL"] ?? "").trim().replace(/\/+$/, ""),
   // The xyne-claw runtime's public keys ({"<kid>": "<SPKI PEM>"}): verify its service assertions.
   clawRuntimePublicKeys: parseDelegationPublicKeys(process.env["CLAW_RUNTIME_PUBLIC_KEYS"]),
   // The data plane's public keys ({"<kid>": "<SPKI PEM>"}): it runs MCP tool calls (/mcp/call).
@@ -136,6 +121,8 @@ export const CONFIG = {
    * its task, context and provider keys are sealed there, and claw gets references only.
    */
   clawDataPlaneUrl: (process.env["CLAW_DATA_PLANE_URL"] ?? "").trim().replace(/\/+$/, ""),
+  /** Required for bot posts: the data plane's Spaces lane version (its CLAW_SPACES_TRANSIT_KEY_VERSION); the `claw` manifest is fetched for it. */
+  spacesTransitLane: /^[1-9]\d{0,8}$/.exec((process.env["CLAW_SPACES_TRANSIT_KEY_VERSION"] ?? "").trim())?.[0] ?? "",
   /**
    * Platform LiteLLM keys (the "spaces" provider). claw-auth seals them per run for the data
    * plane; the runtime no longer holds them. The automation key serves automation and
@@ -151,14 +138,6 @@ export const CONFIG = {
   xorApiKey: (
     process.env["XOR_API_KEY"] || process.env["OUR_NORMAL_JEV_API_KEY"] || process.env["OUR_JEV_API_KEY"] || process.env["LITELLM_API_KEY"] || ""
   ).trim(),
-  /**
-   * EC P-256 private key (PKCS#8 PEM) that signs sandbox git scopes (routes/git-scope.ts).
-   * Its own key, never the service-assertion key: the git-gateway holds only its public
-   * half (openssl ec -in <key>.pem -pubout), in its git-gateway-scope-keys config. Empty: the route answers 503.
-   */
-  clawGitScopePrivateKey: (process.env["CLAW_GIT_SCOPE_PRIVATE_KEY"] ?? "").replace(/\\n/g, "\n").trim(),
-  /** `kid` of the git-scope key; the gateway keys its public-key set by it. Empty: the route answers 503. */
-  clawGitScopeKeyId: (process.env["CLAW_GIT_SCOPE_KEY_ID"] ?? "").trim(),
   /**
    * Claw agent (prisma.agent.id) that "import from Spaces" eval jobs act as, on
    * behalf of the importing user. It must be added to the workspace in Spaces;
@@ -493,22 +472,6 @@ if (CONFIG.localHarnessEnabled && CONFIG.isProduction && !CONFIG.clawServicePriv
     "(the local-harness MCP relay and run callbacks are signed with it).",
   );
 }
-
-// Grafana → error auto-fix pipeline (lives here — claw stays stateless; the
-// queues + fix records ride this service's existing Redis).
-export const ERROR_PIPELINE = {
-  jwtSecret: process.env["ERROR_PIPELINE_JWT_SECRET"] ?? "",
-  isRunnerPod: (process.env["ERROR_PIPELINE_RUNNER_POD"] ?? "false") === "true",
-  itemTimeoutMs: 60 * 60 * 1000,
-  maxAttempts: 3,
-  dedupTtlSeconds: 2 * 24 * 60 * 60,
-  maxStreamLen: 1000,
-  runnerPollMs: 3000,
-  agentSlug: process.env["ERROR_PIPELINE_AGENT_SLUG"] ?? "doctor-agent",
-  // Identity the agent runs as; resolved from the agent row
-  agentUserId: process.env["ERROR_PIPELINE_AGENT_USER_ID"] ?? "",
-  agentTimeoutMs: 30 * 60 * 1000,
-} as const;
 
 export const CLAUDE_OAUTH = {
   clientId: process.env["CLAUDE_OAUTH_CLIENT_ID"] ?? "",

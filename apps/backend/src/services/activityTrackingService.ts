@@ -5,6 +5,7 @@ import { triggerNudgesFromActivity } from '@/services/nudges/nudgeTriggerService
 import { sudoQueryService } from '@/services/hyperAnalytics/sudoQueryService';
 import { resolveModule } from '@/services/hyperAnalytics/moduleRoutes';
 import { canonicalizeTrackingCategory } from '@/services/trackingCategoryAliases';
+import { config } from '@/config/env';
 
 export type { ActivityEventPayload };
 
@@ -83,7 +84,9 @@ class ActivityTrackingService {
         timestamp: new Date(payload.timestamp),
       };
 
-      await this.repository.create(createInput);
+      if (config.userActivityEventsEnabled) {
+        await this.repository.create(createInput);
+      }
 
       // Trigger nudge evaluation for this activity event (fire-and-forget)
       void triggerNudgesFromActivity({

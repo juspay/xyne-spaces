@@ -1,6 +1,5 @@
 // Export all repositories
 export { AgentRepository } from './agents';
-export { ModelRepository } from './models';
 export { ToolRepository, AgentToolsMappingRepository } from './tools';
 export {
   WorkflowRepository,
@@ -70,7 +69,6 @@ export { SummaryTemplateRepository } from './summaryTemplateRepository';
 
 // Import statements for the container
 import { AgentRepository } from './agents';
-import { ModelRepository } from './models';
 import { ToolRepository, AgentToolsMappingRepository } from './tools';
 import {
   WorkflowRepository,
@@ -127,7 +125,6 @@ export class RepositoryContainer {
   private static instance: RepositoryContainer;
 
   public agents: AgentRepository;
-  public models: ModelRepository;
   public tools: ToolRepository;
   public agentToolsMappings: AgentToolsMappingRepository;
   public tickets: TicketRepository;
@@ -179,7 +176,6 @@ export class RepositoryContainer {
 
   private constructor() {
     this.agents = new AgentRepository();
-    this.models = new ModelRepository();
     this.tools = new ToolRepository();
     this.agentToolsMappings = new AgentToolsMappingRepository();
     this.tickets = new TicketRepository();

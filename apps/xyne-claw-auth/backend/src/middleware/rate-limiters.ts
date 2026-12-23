@@ -1,13 +1,14 @@
 import rateLimit, { ipKeyGenerator, type RateLimitRequestHandler } from "express-rate-limit";
 import type { Request, Response } from "express";
 import { createHash } from "node:crypto";
-import { SERVICE_ASSERTION_HEADER, verifyServiceAssertion, type ServiceName } from "../lib/service-assertion.js";
+import { SERVICE_ASSERTION_HEADER, verifyServiceAssertion, type CallerService } from "../lib/service-assertion.js";
+import { CLAW_SESSION_HEADER, clawSessionToken } from "../lib/spaces-session.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("rate-limiters");
 
 /**
- * A stable per-caller identifier taken from the session cookie.
+ * A stable per-caller identifier taken from the Claw session token.
  *
  * The limiter is mounted at the API root, which is BEFORE any auth middleware
  * runs, so `x-user-id` is not set yet: http/routes.ts strips the inbound header
@@ -15,19 +16,28 @@ const log = createLogger("rate-limiters");
  * always found nothing and fell through to the IP, and behind a load balancer
  * that is one bucket for every signed-in person in the company.
  *
- * The cookie is the one caller identity available synchronously at that point,
+ * The token is the one caller identity available synchronously at that point,
  * with no /me round trip. It is not proof of identity, and it does not need to
  * be: this only decides which counter to increment, and every route still
  * authenticates for real downstream. Hashed so a live session id never becomes
  * a store key or turns up in a log line.
  */
+/** A Claw session token's `sid` claim, unverified; undefined when it has none. */
+function tokenSession(token: string): string | undefined {
+  try {
+    const sid = (JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as { sid?: unknown }).sid;
+    return typeof sid === "string" && sid ? sid : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function sessionKey(req: Request): string | null {
-  const raw = req.headers?.cookie;
-  if (!raw) return null;
-  for (const name of ["user_session_id", "xyne_last_workspace"]) {
-    const match = new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(raw);
-    const value = match?.[1]?.trim();
-    if (value) return createHash("sha256").update(`${name}:${value}`).digest("hex").slice(0, 24);
+  const clawSession = req.headers ? clawSessionToken(req) : undefined;
+  if (clawSession) {
+    // Keyed on the session the token names (unverified), so the bucket outlives each token.
+    const session = tokenSession(clawSession) ?? clawSession;
+    return createHash("sha256").update(`${CLAW_SESSION_HEADER}:${session}`).digest("hex").slice(0, 24);
   }
   return null;
 }
@@ -52,33 +62,35 @@ function identityOrIpKey(req: Request): string {
 function requesterKey(req: Request): string {
   const verified = verifiedUserKey(req);
   if (verified) return verified;
-  const cookie = sessionKey(req);
-  if (cookie) return `sess:${cookie}`;
+  const session = sessionKey(req);
+  if (session) return `sess:${session}`;
   return clientIpKey(req);
 }
 
 /**
  * True when the request carries a valid service assertion from one of `allow`
- * (signature, audience, lifetime, method + path). The limiter runs before auth
+ * (signature, audience, lifetime, method + path, and the query when it is signed). The limiter runs before auth
  * and must stay synchronous, so the single-use jti is NOT claimed here — the
  * route's own requireService / requireAuth does that and rejects a replay. A
  * replayed assertion can at most skip this counter, never reach a handler.
  */
-function hasValidServiceAssertion(req: Request, allow: readonly ServiceName[]): boolean {
+function hasValidServiceAssertion(req: Request, allow: readonly CallerService[]): boolean {
   const raw = req.headers?.[SERVICE_ASSERTION_HEADER];
   if (!raw) return false;
-  const path = (req.originalUrl || req.url || "").split("?")[0] ?? "";
-  return typeof verifyServiceAssertion(raw, { allow, method: req.method, path }) !== "string";
+  const url = req.originalUrl || req.url || "";
+  const at = url.indexOf("?");
+  const [path, query] = at === -1 ? [url, ""] : [url.slice(0, at), url.slice(at + 1)];
+  return typeof verifyServiceAssertion(raw, { allow, method: req.method, path, query }) !== "string";
 }
 
-/** The runtime and claw-auth itself are never limited; Spaces only on SPACES_UNLIMITED_PREFIXES. */
+/** The runtime is never limited; Spaces only on SPACES_UNLIMITED_PREFIXES. */
 function isInternalCaller(req: Request, _res: Response): boolean {
-  return hasValidServiceAssertion(req, ["xyne-claw", "xyne-claw-auth"]);
+  return hasValidServiceAssertion(req, ["xyne-claw"]);
 }
 
 /**
  * Spaces-backend routes (Spaces service assertion) that skip apiLimiter. Those calls
- * carry no user or cookie, so the requester key falls back to the address and
+ * carry no user or session, so the requester key falls back to the address and
  * every Spaces call shares one bucket. The agent check runs inside installApp,
  * which stamps AGENT/APP once, so a 429 there fails the install. Xyne Colleague's
  * config is read once per call start; a 429 would quietly put the call on its

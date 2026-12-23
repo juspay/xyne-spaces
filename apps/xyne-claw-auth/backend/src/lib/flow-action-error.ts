@@ -137,10 +137,18 @@ export const SPACES_USER_TOKEN_REQUIRED = {
 export const isSpacesUserTokenRequired = (err: unknown): boolean =>
   (err as { reason?: unknown } | null)?.reason === SPACES_USER_TOKEN_REQUIRED.reason;
 
+/** The bot can't post in a channel it isn't in, and can't add itself (lib/bot-send.ts). */
+export class BotNotInChannelError extends Error {
+  override name = "BotNotInChannelError";
+}
+
 /** Classify a thrown / returned tool failure into a typed, user-readable error. */
 export function classifyToolError(err: unknown, ctx: ClassifyToolErrorContext): FlowActionErrorResponse {
   if (isSpacesUserTokenRequired(err)) {
     return flowActionError("PERMISSION_DENIED", SPACES_USER_TOKEN_REQUIRED.message);
+  }
+  if (err instanceof BotNotInChannelError) {
+    return flowActionError("PERMISSION_DENIED", "The bot isn't part of that channel. Add it to the channel, then try again.");
   }
   const raw = errMsg(err);
   const status = ctx.status ?? extractErrorStatus(err);

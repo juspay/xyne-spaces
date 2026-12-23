@@ -1,6 +1,7 @@
 import type { ToolDefinition, ToolExecutionContext } from "../types.js";
 
 import { createLogger } from "../../logger.js";
+import { runCallbackFetch, serviceFetch } from "../../mcp/outbound.js";
 const log = createLogger("tools");
 
 /**
@@ -14,7 +15,7 @@ function pushToolInvocation(
   invocation: unknown,
 ): void {
   if (!progressUrl || !sessionId) return;
-  fetch(progressUrl, {
+  runCallbackFetch(progressUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -145,7 +146,7 @@ const fetchResearchAgentTools = async (
 ): Promise<string> => {
   const apiUrl = context.config["RESEARCH_AGENT_API_URL"] || RESEARCH_AGENT_API_URL_DEFAULT;
   const apiKey = context.config["RESEARCH_AGENT_API_KEY"] ?? "";
-  const response = await fetch(`${apiUrl}${path}`, {
+  const response = await serviceFetch(apiUrl, `${apiUrl}${path}`, {
     method: "GET",
     headers: getResearchAgentHeaders(apiKey),
     signal: AbortSignal.timeout(30_000),
@@ -165,7 +166,7 @@ const fetchResearchAgentOptions = async (
 ): Promise<string> => {
   const apiUrl = context.config["RESEARCH_AGENT_API_URL"] || RESEARCH_AGENT_API_URL_DEFAULT;
   const apiKey = context.config["RESEARCH_AGENT_API_KEY"] ?? "";
-  const response = await fetch(`${apiUrl}${path}`, {
+  const response = await serviceFetch(apiUrl, `${apiUrl}${path}`, {
     method: "GET",
     headers: getResearchAgentHeaders(apiKey),
     signal: AbortSignal.timeout(30_000),
@@ -396,7 +397,7 @@ export const queryCodebase: ToolDefinition = {
           sessionBody.repository_id = repositoryId;
         }
         
-        const sessionRes = await fetch(sessionUrl, {
+        const sessionRes = await serviceFetch(apiUrl, sessionUrl, {
           method: "POST",
           headers: sessionHeaders,
           body: JSON.stringify(sessionBody),
@@ -421,7 +422,7 @@ export const queryCodebase: ToolDefinition = {
           system_prompt: systemPrompt || undefined,
         };
 
-        const streamRes = await fetch(chatUrl, {
+        const streamRes = await serviceFetch(apiUrl, chatUrl, {
           method: "POST",
           headers: sessionHeaders,
           body: JSON.stringify(chatBody),
@@ -726,7 +727,7 @@ Review Guidelines:
           sessionBody.repository_id = repositoryId;
         }
 
-        const sessionRes = await fetch(sessionUrl, {
+        const sessionRes = await serviceFetch(apiUrl, sessionUrl, {
           method: "POST",
           headers: sessionHeaders,
           body: JSON.stringify(sessionBody),
@@ -751,7 +752,7 @@ Review Guidelines:
           system_prompt: systemPrompt,
         };
 
-        const streamRes = await fetch(chatUrl, {
+        const streamRes = await serviceFetch(apiUrl, chatUrl, {
           method: "POST",
           headers: sessionHeaders,
           body: JSON.stringify(chatBody),

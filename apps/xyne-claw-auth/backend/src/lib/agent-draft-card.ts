@@ -56,7 +56,7 @@ export async function postAgentDraftCard(args: {
 
   const postPlain = async (markdownText: string): Promise<void> => {
     await postAgentMessage(
-      { spacesAppUserId: ctx.spacesAppUserId, bot },
+      bot,
       {
         channelId: ctx.channelId,
         conversationId: ctx.conversationId,
@@ -101,7 +101,7 @@ export async function postAgentDraftCard(args: {
     // Persist an assistant transcript row: the interactive card exists only in
     // Spaces, so without this the claw chat shows nothing for this turn and the
     // next user message groups as a sibling branch.
-    try {
+    if (ctx.conversationId) try {
       const parentId = await chatMessageRepository
         .latestMessageId(ctx.conversationId, ctx.agentSlug)
         .catch(() => null);

@@ -3,30 +3,171 @@
 # with a new @app.websocket("/{full_path:path}") proxy route added so that
 # Chromium-CDP / Playwright-MCP / any other WS protocol can be routed
 # through the same X-Sandbox-* header contract that HTTP already uses.
+#
+# Every call carries X-Sandbox-Token: a JWT the claw runtime signs for one port
+# of one sandbox (apps/xyne-claw/src/service-assertion.ts, signSandboxCall).
+# CLAW_RUNTIME_PUBLIC_KEYS holds the runtime's public keys; without one the
+# router doesn't start.
+#
+# POST /sealed/tool makes a tool call the claw data plane sealed to this router
+# (sealed_calls.py), and POST /sealed/file one that sends a large file. SANDBOX_ROUTER_PRIVATE_KEY (P-256, PKCS#8) and
+# CLAW_DATA_PLANE_PUBLIC_KEYS are for it; without them the router doesn't start.
 
 import asyncio
+import json
 import os
+import re
 import traceback
+from urllib.parse import urlsplit
 
 import httpx
+import jwt
 import websockets
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import load_pem_public_key
 from fastapi import FastAPI, Request, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import StreamingResponse, RedirectResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
-app = FastAPI()
+from sealed_calls import FILE_TOOL, Call, CallRefused, SealedCalls, file_records, open_file, run_tool
+
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
 DEFAULT_SANDBOX_PORT = 8888
 DEFAULT_NAMESPACE = "default"
 DEFAULT_PROXY_TIMEOUT = 180.0
 
-# Path mode for human-driven preview. When a request's :path starts with
-# /claw-preview/<sandboxId>/<rest>, route to the noVNC port on that sandbox
-# instead of consulting X-Sandbox-* headers (the browser can't set custom
-# headers on a navigation). Header mode below is unchanged — Playwright/MCP
-# keeps using --cdp-header X-Sandbox-* exactly as before.
-CLAW_PREVIEW_PREFIX = "/claw-preview/"
-CLAW_PREVIEW_NAMESPACE = os.environ.get("CLAW_PREVIEW_NAMESPACE", "xyne-apps")
-CLAW_PREVIEW_DEFAULT_PORT = 6080
+TOKEN_HEADER = "x-sandbox-token"
+TOKEN_TYP = "xyne-sandbox+jwt"
+TOKEN_ISSUER = "xyne-claw"
+TOKEN_AUDIENCE = "xyne-sandbox-router"
+CLOCK_SKEW_SECONDS = 30
+# Each call is signed on its own. A runtime that connects to the browser itself
+# gets its headers once and reconnects with them, so that port allows longer.
+BROWSER_PORT = 9223
+MAX_CALL_SECONDS = 120
+MAX_BROWSER_SECONDS = 12 * 60 * 60
+# Chromium's /json/version and /json/list answers, which are read whole.
+MAX_DISCOVERY_BYTES = 1024 * 1024
+
+DNS_LABEL = re.compile(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?")
+
+
+def _load_public_keys(name: str) -> dict:
+    """The setting `name`, {"<kid>": "<P-256 public key PEM>"}, as in claw-auth."""
+    raw = os.environ.get(name, "")
+    keys = {}
+    for kid, pem in (json.loads(raw) if raw.strip() else {}).items():
+        key = load_pem_public_key(pem.replace("\\n", "\n").encode())
+        if not isinstance(key, ec.EllipticCurvePublicKey) or not isinstance(key.curve, ec.SECP256R1):
+            raise ValueError(f"{name} entry {kid} is not a P-256 key")
+        keys[kid] = key
+    if not keys:
+        raise ValueError(f"{name} is not set")
+    return keys
+
+
+def _csv(name: str, default: str = "") -> set:
+    return {v.strip() for v in (os.environ.get(name) or default).split(",") if v.strip()}
+
+
+PUBLIC_KEYS = _load_public_keys("CLAW_RUNTIME_PUBLIC_KEYS")
+SEALED_CALLS = SealedCalls(os.environ.get("SANDBOX_ROUTER_PRIVATE_KEY", ""), _load_public_keys("CLAW_DATA_PLANE_PUBLIC_KEYS"))
+MAX_SEALED_CALL_BYTES = 2 * 1024 * 1024
+# The workspace server, the browser's CDP forwarder and the Playwright MCP server.
+ALLOWED_PORTS = {int(p) for p in _csv("SANDBOX_PORTS", "8888,9223,8931")}
+# The namespaces sandboxes run in. Empty: any namespace the runtime signed for.
+ALLOWED_NAMESPACES = _csv("SANDBOX_NAMESPACES")
+
+
+class Refused(Exception):
+    def __init__(self, status: int, detail: str):
+        super().__init__(detail)
+        self.status = status
+        self.detail = detail
+
+
+def _unauthorized(sandbox_id: str, reason: str) -> Refused:
+    print(f"Refused a call for sandbox {sandbox_id!r}: {reason}")
+    return Refused(401, "Unauthorized")
+
+
+def _check_token(token: str, sandbox_id: str, namespace: str, port: int) -> None:
+    try:
+        header = jwt.get_unverified_header(token)
+        key = PUBLIC_KEYS.get(header.get("kid"))
+        if header.get("typ") != TOKEN_TYP:
+            raise _unauthorized(sandbox_id, "wrong token type")
+        if key is None:
+            raise _unauthorized(sandbox_id, "key id not in CLAW_RUNTIME_PUBLIC_KEYS")
+        claims = jwt.decode(
+            token,
+            key,
+            algorithms=["ES256"],
+            audience=TOKEN_AUDIENCE,
+            issuer=TOKEN_ISSUER,
+            leeway=CLOCK_SKEW_SECONDS,
+            options={"require": ["iat", "exp", "iss", "aud"]},
+        )
+    except jwt.PyJWTError as e:
+        raise _unauthorized(sandbox_id, type(e).__name__)
+    if (claims.get("sbx"), claims.get("ns"), claims.get("port")) != (sandbox_id, namespace, port):
+        raise _unauthorized(sandbox_id, "signed for another sandbox, namespace or port")
+    limit = MAX_BROWSER_SECONDS if port == BROWSER_PORT else MAX_CALL_SECONDS
+    if claims["exp"] - claims["iat"] > limit:
+        raise _unauthorized(sandbox_id, "signed for too long")
+
+
+def _target(headers) -> tuple:
+    """The sandbox, namespace and port a call may go to, or Refused."""
+    sandbox_id = headers.get("X-Sandbox-ID")
+    if not sandbox_id:
+        raise Refused(400, "X-Sandbox-ID header is required.")
+    if not DNS_LABEL.fullmatch(sandbox_id):
+        raise Refused(400, "Invalid sandbox id format.")
+    namespace = headers.get("X-Sandbox-Namespace", DEFAULT_NAMESPACE)
+    if not DNS_LABEL.fullmatch(namespace):
+        raise Refused(400, "Invalid namespace format.")
+    try:
+        port = int(headers.get("X-Sandbox-Port", DEFAULT_SANDBOX_PORT))
+    except ValueError:
+        raise Refused(400, "Invalid port format.")
+    _check_token(headers.get(TOKEN_HEADER, ""), sandbox_id, namespace, port)
+    if port not in ALLOWED_PORTS or (ALLOWED_NAMESPACES and namespace not in ALLOWED_NAMESPACES):
+        raise Refused(403, "Port or namespace not allowed.")
+    return sandbox_id, namespace, port
+
+
+class BadAnswer(Exception):
+    """The sandbox answered with something the router doesn't pass on."""
+
+
+async def _discovery(resp: httpx.Response, netloc: str):
+    """Chromium's discovery JSON, with each webSocketDebuggerUrl on this router.
+
+    Chromium reports the address it was asked on, 127.0.0.1:<port>, which is the
+    client's own pod to the client. The path stays, so the client's WebSocket comes
+    back through proxy_websocket with the same X-Sandbox-* headers.
+    """
+    body = b""
+    async for chunk in resp.aiter_raw():
+        body += chunk
+        if len(body) > MAX_DISCOVERY_BYTES:
+            raise BadAnswer("discovery answer too large")
+    try:
+        data = json.loads(body)
+        for entry in data if isinstance(data, list) else [data]:
+            if entry.get("webSocketDebuggerUrl") is not None:
+                url = urlsplit(entry["webSocketDebuggerUrl"])
+                entry["webSocketDebuggerUrl"] = url._replace(scheme="ws", netloc=netloc).geturl()
+    except (ValueError, TypeError, AttributeError, RecursionError):
+        raise BadAnswer("discovery answer is not Chromium's")
+    return data
+
+
+class _Connect(websockets.connect):
+    # The first try only: a redirect ends the connection.
+    MAX_REDIRECTS_ALLOWED = 1
+
 
 
 def _get_proxy_timeout() -> float:
@@ -47,7 +188,8 @@ def _get_proxy_timeout() -> float:
 
 
 proxy_timeout = _get_proxy_timeout()
-client = httpx.AsyncClient(timeout=proxy_timeout)
+# A command holds its connection until it ends: a call must not wait for another sandbox's.
+client = httpx.AsyncClient(timeout=proxy_timeout, limits=httpx.Limits(max_connections=None, max_keepalive_connections=20))
 
 print(f"Sandbox router (WS-capable) configured with proxy timeout: {proxy_timeout}s")
 
@@ -57,196 +199,75 @@ async def health_check():
     return {"status": "ok"}
 
 
-# ── /claw-preview/<sandboxId>/<rest> — human-driven preview via noVNC ──
-# Registered BEFORE the catch-all proxy_request below so FastAPI matches
-# this more-specific path first. The existing X-Sandbox-* header path
-# (used by Playwright/MCP) is byte-identical to what shipped in v17.
-@app.api_route(
-    "/claw-preview/{sandbox_path:path}",
-    methods=['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
-)
-async def proxy_claw_preview_http(request: Request, sandbox_path: str):
-    parts = sandbox_path.split("/", 1)
-    sandbox_id = parts[0]
-    rest = parts[1] if len(parts) > 1 else ""
-
-    if not sandbox_id:
-        raise HTTPException(status_code=400, detail="claw-preview path requires a sandboxId")
-    if not sandbox_id.replace("-", "").isalnum():
-        raise HTTPException(status_code=400, detail="Invalid claw-preview sandboxId")
-
-    # On the bare prefix (no path past sandboxId), redirect into vnc.html
-    # with auto-connect so the user lands directly on the live screen.
-    # websockify's --web mount has no index.html, so without this the user
-    # would get a 404 and have to type /vnc.html themselves.
-    if rest == "":
-        # noVNC's `path` setting is anchored at host root (NOT relative to the
-        # vnc.html URL), so we must override it explicitly. Default is just
-        # "websockify" which would resolve to wss://host/websockify and fall
-        # through to whatever else owns / on this domain — the dashboard, in
-        # our case. Pass the full prefix so noVNC dials wss://host/claw-preview/<id>/websockify.
-        #
-        # quality=9 (max JPEG) + compression=0 (no zlib): trades ~3× bandwidth
-        # for noticeably lower input-to-update latency — the zlib pass on
-        # both client and server adds 5-15ms per frame which is the largest
-        # client-side contribution.
-        return RedirectResponse(
-            url=(
-                f"/claw-preview/{sandbox_id}/vnc.html"
-                f"?autoconnect=true&resize=remote"
-                f"&path=claw-preview/{sandbox_id}/websockify"
-                f"&quality=9&compression=0"
-            ),
-            status_code=302,
-        )
-
-    namespace = CLAW_PREVIEW_NAMESPACE
-    port = CLAW_PREVIEW_DEFAULT_PORT
-    target_host = f"{sandbox_id}.{namespace}.svc.cluster.local"
-    upstream_path = "/" + rest
-    target_url = str(
-        request.url.replace(
-            scheme="http", hostname=target_host, port=port, path=upstream_path,
-        )
-    )
-
-    print(f"[claw-preview] '{sandbox_id}' -> {target_url}")
-
+async def _sealed_call(request: Request) -> Call:
+    """The sealed call for the sandbox the request names, opened."""
     try:
-        headers = {k: v for (k, v) in request.headers.items() if k.lower() != 'host'}
-        # Same loopback-Host trick as proxy_request — keeps DNS-rebinding
-        # checks happy on anything served behind 127.0.0.1.
-        headers["host"] = f"127.0.0.1:{port}"
-
-        req = client.build_request(
-            method=request.method,
-            url=target_url,
-            headers=headers,
-            content=await request.body(),
-        )
-        resp = await client.send(req, stream=True)
-        return StreamingResponse(
-            content=resp.aiter_bytes(),
-            status_code=resp.status_code,
-            headers=resp.headers,
-        )
-    except httpx.ConnectError as e:
-        print(f"ERROR: claw-preview connect to {target_url} failed: {e}")
-        raise HTTPException(
-            status_code=502, detail=f"Could not reach sandbox {sandbox_id}",
-        )
-    except Exception as e:
-        print(f"ERROR: claw-preview unexpected {type(e).__name__}: {e}")
-        traceback.print_exc()
-        raise HTTPException(
-            status_code=500,
-            detail=f"Internal error in claw-preview proxy: {type(e).__name__}: {e}",
-        )
-
-
-@app.websocket("/claw-preview/{sandbox_path:path}")
-async def proxy_claw_preview_ws(websocket: WebSocket, sandbox_path: str):
-    parts = sandbox_path.split("/", 1)
-    sandbox_id = parts[0]
-    rest = parts[1] if len(parts) > 1 else ""
-
-    if not sandbox_id or not sandbox_id.replace("-", "").isalnum():
-        await websocket.close(code=1008, reason="invalid claw-preview sandboxId")
-        return
-
-    namespace = CLAW_PREVIEW_NAMESPACE
-    port = CLAW_PREVIEW_DEFAULT_PORT
-    target_host = f"{sandbox_id}.{namespace}.svc.cluster.local"
-
-    upstream_path = "/" + rest
-    if websocket.url.query:
-        upstream_path += f"?{websocket.url.query}"
-    target = f"ws://{target_host}:{port}{upstream_path}"
-
-    print(f"[claw-preview WS] '{sandbox_id}' -> {target}")
-    await websocket.accept()
-
-    skip = {b"host", b"connection", b"upgrade", b"origin",
-            b"sec-websocket-key", b"sec-websocket-version",
-            b"sec-websocket-extensions", b"sec-websocket-accept",
-            b"sec-websocket-protocol"}
-    forward_headers = [
-        (k.decode("ascii", "replace"), v.decode("latin-1", "replace"))
-        for (k, v) in websocket.headers.raw
-        if k.lower() not in skip
-    ]
-    # Mirror header-mode's loopback-Origin spoof. websockify doesn't enforce
-    # Origin by default but matching the rest of the router's posture costs
-    # nothing.
-    forward_headers.append(("Origin", f"http://127.0.0.1:{port}"))
-
-    connect_kwargs = dict(max_size=None, ping_interval=None,
-                          open_timeout=10, close_timeout=10)
-    upstream_ctx = websockets.connect(
-        target, extra_headers=forward_headers, **connect_kwargs)
-
+        sandbox_id, namespace, port = _target(request.headers)
+    except Refused as e:
+        raise HTTPException(status_code=e.status, detail=e.detail)
+    if port != DEFAULT_SANDBOX_PORT:
+        raise HTTPException(status_code=403, detail="Port or namespace not allowed.")
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_SEALED_CALL_BYTES:
+            raise HTTPException(status_code=413, detail="Call too large.")
     try:
-        async with upstream_ctx as upstream:
-            async def client_to_upstream():
-                try:
-                    while True:
-                        msg = await websocket.receive()
-                        if msg.get("type") == "websocket.disconnect":
-                            return
-                        if msg.get("bytes") is not None:
-                            await upstream.send(msg["bytes"])
-                        elif msg.get("text") is not None:
-                            await upstream.send(msg["text"])
-                except WebSocketDisconnect:
-                    return
-                except Exception as e:
-                    print(f"[claw-preview WS] c2u error '{sandbox_id}': {e}")
+        call = json.loads(body)["call"]
+        if not isinstance(call, str):
+            raise TypeError
+    except (ValueError, KeyError, TypeError, RecursionError):
+        raise HTTPException(status_code=400, detail="Expected { call }.")
+    try:
+        return SEALED_CALLS.open(call, sandbox_id, namespace)
+    except CallRefused as e:
+        print(f"Refused a sealed call for sandbox {sandbox_id!r}: {e}")
+        raise HTTPException(status_code=403, detail="Call refused.")
 
-            async def upstream_to_client():
-                try:
-                    async for frame in upstream:
-                        if isinstance(frame, (bytes, bytearray)):
-                            await websocket.send_bytes(bytes(frame))
-                        else:
-                            await websocket.send_text(frame)
-                except websockets.ConnectionClosed:
-                    return
-                except Exception as e:
-                    print(f"[claw-preview WS] u2c error '{sandbox_id}': {e}")
 
-            await asyncio.gather(
-                client_to_upstream(),
-                upstream_to_client(),
-                return_exceptions=True,
-            )
+def _workspace(call: Call, path: str) -> tuple:
+    """The URL and headers of a request to the sandbox's workspace server."""
+    port = DEFAULT_SANDBOX_PORT
+    return f"http://{call.sandbox}.{call.namespace}.svc.cluster.local:{port}{path}", {"host": f"127.0.0.1:{port}"}
 
-    except websockets.InvalidHandshake as e:
-        print(f"[claw-preview WS] upstream handshake failed '{sandbox_id}': {e}")
-    except (OSError, asyncio.TimeoutError) as e:
-        print(f"[claw-preview WS] upstream connect failed '{sandbox_id}': {e}")
-    except Exception as e:
-        print(f"[claw-preview WS] unexpected error '{sandbox_id}': {e}")
-    finally:
-        try:
-            await websocket.close()
-        except Exception:
-            pass
+
+@app.post("/sealed/tool")
+async def sealed_tool(request: Request):
+    call = await _sealed_call(request)
+    try:
+        answer = await run_tool(client, *_workspace(call, "/tool"), call.work, call.timeout)
+    except (httpx.ConnectError, httpx.ConnectTimeout):
+        raise HTTPException(status_code=502, detail=f"Could not connect to the backend sandbox: {call.sandbox}")
+    except httpx.TimeoutException:
+        answer = {"error": "timeout"}
+    except httpx.HTTPError as e:
+        print(f"Sealed call to sandbox {call.sandbox!r} failed: {type(e).__name__}")
+        answer = {"error": "sandbox-error"}
+    return {"answer": SealedCalls.seal_answer(answer, call)}
+
+
+@app.post("/sealed/file")
+async def sealed_file(request: Request):
+    """A file too large for an answer, as sealed records (sealed_calls.py file_records)."""
+    call = await _sealed_call(request)
+    if call.work["tool"] != FILE_TOOL:
+        raise HTTPException(status_code=403, detail="Call refused.")
+    try:
+        resp, first, deadline = await open_file(client, *_workspace(call, "/file"), call.work["args"], call.timeout)
+    except (httpx.ConnectError, httpx.ConnectTimeout):
+        raise HTTPException(status_code=502, detail=f"Could not connect to the backend sandbox: {call.sandbox}")
+    except httpx.HTTPError as e:
+        print(f"Sealed file from sandbox {call.sandbox!r} failed: {type(e).__name__}")
+        resp, first, deadline = None, {"error": "sandbox-error"}, 0
+    return StreamingResponse(file_records(resp, first, deadline, call), media_type="application/octet-stream")
 
 
 @app.api_route("/{full_path:path}", methods=['GET', 'POST', 'PUT', 'DELETE', 'PATCH'])
 async def proxy_request(request: Request, full_path: str):
-    sandbox_id = request.headers.get("X-Sandbox-ID")
-    if not sandbox_id:
-        raise HTTPException(status_code=400, detail="X-Sandbox-ID header is required.")
-
-    namespace = request.headers.get("X-Sandbox-Namespace", DEFAULT_NAMESPACE)
-    if not namespace.replace("-", "").isalnum():
-        raise HTTPException(status_code=400, detail="Invalid namespace format.")
-
     try:
-        port = int(request.headers.get("X-Sandbox-Port", DEFAULT_SANDBOX_PORT))
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid port format.")
+        sandbox_id, namespace, port = _target(request.headers)
+    except Refused as e:
+        raise HTTPException(status_code=e.status, detail=e.detail)
 
     target_host = f"{sandbox_id}.{namespace}.svc.cluster.local"
     target_url = str(
@@ -256,7 +277,7 @@ async def proxy_request(request: Request, full_path: str):
     print(f"Proxying request for sandbox '{sandbox_id}' to URL: {target_url}")
 
     try:
-        headers = {key: value for (key, value) in request.headers.items() if key.lower() != 'host'}
+        headers = {key: value for (key, value) in request.headers.items() if key.lower() not in ('host', TOKEN_HEADER)}
         # Override Host so the upstream sees a "loopback-shaped" hostname.
         # Reason: Chrome DevTools (CDP) refuses HTTP requests whose Host
         # isn't localhost or an IP (DNS-rebinding protection). httpx would
@@ -276,56 +297,27 @@ async def proxy_request(request: Request, full_path: str):
 
         resp = await client.send(req, stream=True)
 
-        # CDP-discovery rewrite. Chromium's /json/version + /json + /json/list
-        # endpoints embed the URL the upstream sees ITSELF as in the
-        # `webSocketDebuggerUrl` field of the returned JSON. Since we rewrite
-        # the upstream Host to "127.0.0.1:<port>" (DNS-rebinding workaround
-        # above), chromium reports `ws://127.0.0.1:<port>/devtools/...`.
-        # Playwright clients parse that URL and connect directly — but
-        # 127.0.0.1 from the client's perspective is its own pod, not the
-        # sandbox. So we have to swap the URL back to the client-facing
-        # address (this router) before returning. We keep the path so the
-        # router's @app.websocket route picks it up on the subsequent WS
-        # upgrade and forwards (with the same X-Sandbox-* headers the client
-        # supplied — playwright-mcp's --cdp-header propagates them to both
-        # discovery and WS).
-        path_normalized = full_path.rstrip("/")
-        is_cdp_discovery = path_normalized in ("json/version", "json", "json/list")
-        if is_cdp_discovery and resp.status_code == 200:
-            body = await resp.aread()
-            try:
-                # Use the client's view of us as the new prefix. request.url.netloc
-                # is e.g. "sandbox-router-test-svc:8080" — exactly what the client
-                # used to reach us, so any subsequent ws:// URL parsed from this
-                # response will hit us too.
-                client_netloc = request.url.netloc
-                inner_prefix = f"ws://127.0.0.1:{port}"
-                outer_prefix = f"ws://{client_netloc}"
-                text = body.decode("utf-8", errors="replace")
-                rewritten = text.replace(inner_prefix, outer_prefix)
-                # Also handle the localhost variant chromium sometimes reports.
-                rewritten = rewritten.replace(
-                    f"ws://localhost:{port}", outer_prefix
-                )
-                # Drop content-length so FastAPI/uvicorn computes the new one.
-                resp_headers = {
-                    k: v for (k, v) in resp.headers.items()
-                    if k.lower() not in ("content-length", "transfer-encoding")
-                }
-                return StreamingResponse(
-                    content=iter([rewritten.encode("utf-8")]),
-                    status_code=resp.status_code,
-                    headers=resp_headers,
-                )
-            except Exception as e:
-                print(f"WARN: failed to rewrite CDP discovery response: {e}")
-                # Fall through to passthrough below.
+        # A call goes to the sandbox it was signed for and nowhere else.
+        is_cdp_discovery = full_path.rstrip("/") in ("json/version", "json", "json/list")
+        try:
+            if 300 <= resp.status_code < 400:
+                raise BadAnswer(f"redirect ({resp.status_code})")
+            if is_cdp_discovery and resp.is_success:
+                data = await _discovery(resp, request.url.netloc)
+                await resp.aclose()
+                return JSONResponse(data, status_code=resp.status_code)
+        except BadAnswer as e:
+            await resp.aclose()
+            print(f"Refused an answer from sandbox {sandbox_id!r}: {e}")
+            raise HTTPException(status_code=502, detail=f"The sandbox's answer was refused: {e}")
 
         return StreamingResponse(
-            content=resp.aiter_bytes(),
+            content=resp.aiter_raw(),
             status_code=resp.status_code,
             headers=resp.headers,
         )
+    except HTTPException:
+        raise
     except httpx.ConnectError as e:
         print(f"ERROR: Connection to sandbox at {target_url} failed. Error: {e}")
         raise HTTPException(
@@ -341,20 +333,10 @@ async def proxy_request(request: Request, full_path: str):
 # conflict with the HTTP catch-all above. Same X-Sandbox-* header contract.
 @app.websocket("/{full_path:path}")
 async def proxy_websocket(websocket: WebSocket, full_path: str):
-    sandbox_id = websocket.headers.get("X-Sandbox-ID")
-    if not sandbox_id:
-        await websocket.close(code=1008, reason="X-Sandbox-ID required")
-        return
-
-    namespace = websocket.headers.get("X-Sandbox-Namespace", DEFAULT_NAMESPACE)
-    if not namespace.replace("-", "").isalnum():
-        await websocket.close(code=1008, reason="invalid namespace")
-        return
-
     try:
-        port = int(websocket.headers.get("X-Sandbox-Port", DEFAULT_SANDBOX_PORT))
-    except ValueError:
-        await websocket.close(code=1008, reason="invalid port")
+        sandbox_id, namespace, port = _target(websocket.headers)
+    except Refused as e:
+        await websocket.close(code=1008, reason=e.detail)
         return
 
     target_host = f"{sandbox_id}.{namespace}.svc.cluster.local"
@@ -372,7 +354,7 @@ async def proxy_websocket(websocket: WebSocket, full_path: str):
     skip = {b"host", b"connection", b"upgrade", b"origin",
             b"sec-websocket-key", b"sec-websocket-version",
             b"sec-websocket-extensions", b"sec-websocket-accept",
-            b"sec-websocket-protocol"}
+            b"sec-websocket-protocol", TOKEN_HEADER.encode()}
     forward_headers = [
         (k.decode("ascii", "replace"), v.decode("latin-1", "replace"))
         for (k, v) in websocket.headers.raw
@@ -391,7 +373,7 @@ async def proxy_websocket(websocket: WebSocket, full_path: str):
     # try-additional-then-fallback pattern doesn't work because the
     # TypeError is raised inside `__aenter__` (when create_connection
     # is invoked), not at the websockets.connect() call itself.
-    upstream_ctx = websockets.connect(
+    upstream_ctx = _Connect(
         target, extra_headers=forward_headers, **connect_kwargs)
 
     try:
@@ -424,11 +406,14 @@ async def proxy_websocket(websocket: WebSocket, full_path: str):
                 except Exception as e:
                     print(f"WS u2c error for {sandbox_id}: {e}")
 
-            await asyncio.gather(
-                client_to_upstream(),
-                upstream_to_client(),
-                return_exceptions=True,
-            )
+            # When one side ends, so does the other.
+            tasks = [asyncio.create_task(client_to_upstream()), asyncio.create_task(upstream_to_client())]
+            try:
+                await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
 
     except websockets.InvalidHandshake as e:
         print(f"WS upstream handshake failed for {sandbox_id}: {e}")

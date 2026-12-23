@@ -27,7 +27,6 @@ import {
   ChartBarIcon,
   BrainIcon,
   MagnifyingGlassIcon,
-  PulseIcon,
   ShieldCheckIcon,
   BuildingsIcon,
   SignOutIcon,
@@ -53,7 +52,7 @@ export interface ShellV3Props {
   isAgentAdmin?: boolean;
   /** CLAW_ADMIN or the narrower SEARCH_EVAL_ACCESS role — gates the Search Evals nav item independently of Admin. */
   hasSearchEvalAccess?: boolean;
-  /** Org admin (trust level) — gates Error Pipeline and Digital Twin Users. */
+  /** Org admin (trust level) — gates Digital Twin Users. */
   isOrgAdmin?: boolean;
 }
 
@@ -129,7 +128,6 @@ const SIDEBAR_GROUPS: SidebarGroupConfig[] = [
       { label: "Runs", path: "/v3/runs", icon: ClockCounterClockwiseIcon },
       { label: "Metrics", path: "/v3/metrics", icon: ChartBarIcon },
       { label: "Search Evals", path: "/v3/search-evals", icon: MagnifyingGlassIcon },
-      { label: "Error Pipeline", path: "/v3/error-pipeline", icon: PulseIcon },
     ],
   },
   {
@@ -306,13 +304,13 @@ function SidebarFlyout({
 export function ShellV3({ children, isAgentAdmin = false, hasSearchEvalAccess = false, isOrgAdmin = false }: ShellV3Props) {
   // Admin section appended only for agent admins. Search Evals opens up to the
   // narrower SEARCH_EVAL_ACCESS grant (isAgentAdmin implies hasSearchEvalAccess too).
-  // Error Pipeline and Digital Twin Users are org-admin only.
+  // Digital Twin Users is org-admin only.
   const sidebarGroups: SidebarGroupConfig[] = (isAgentAdmin ? [...SIDEBAR_GROUPS, ADMIN_GROUP] : SIDEBAR_GROUPS)
     .map((g) => ({
       ...g,
       items: g.items.filter((i) => {
         if (i.path === "/v3/search-evals") return isAgentAdmin || hasSearchEvalAccess;
-        if (i.path === "/v3/error-pipeline" || i.path === "/v3/configurations/digital-twin") return isOrgAdmin;
+        if (i.path === "/v3/configurations/digital-twin") return isOrgAdmin;
         return true;
       }),
     }))

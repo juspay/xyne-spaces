@@ -8,7 +8,7 @@ import { normalizeRfcMessageId } from '@/utils/emailRfcMessageId';
 import { syncTicketEmailCount } from '@/database/syncTicketEmailCount';
 import { currentWorkspaceScope } from '@/database/tenant/context';
 import { advanceLastEmailAt } from '@/database/ticketLastEmailAt';
-import { EmailService, derivePriorityFromSubject, SUBJECT_PREFIX_REGEX, UpdateExternalInteractionParams } from '@/services/emailService';
+import { EmailService, UpdateExternalInteractionParams } from '@/services/emailService';
 import { transaction, inWorkspace } from '../base';
 import type { ExternalSourceLink } from '@/services/emailService';
 import { generateTicketId } from '@/bypassAcl/transactions/ticketIdService';
@@ -48,7 +48,7 @@ export function updateExternalInteractionTx(self: EmailService, emailChanged: bo
     return { email, ticket };
   });
 }
-export function createConversationWithEmailTx(self: EmailService, channelId: string, userId: string, channel: any, receivedAt: Date | undefined, emailType: EmailType, emailSubject: string, emailBody: string, emailTo: string[], emailFrom: string, emailCc: string[], emailBcc: string[], emailReplyTo: string[], externalThreadId: string, externalMessageId: string, sentByUserId: string | undefined, normalizedRfcMessageId: string | undefined, rating: number | undefined, clientVersionName: string | undefined, clientVersionCode: string | undefined, externalSourceId: string | undefined, projectId: any, boardId: any, firstStage: any, slaResolutionDue: Date | null, userGroup: any, groupId: any, ticketMetadata: Record<string, unknown> | undefined, deferChannelSideEffects = false) {
+export function createConversationWithEmailTx(self: EmailService, channelId: string, userId: string, channel: any, receivedAt: Date | undefined, emailType: EmailType, emailSubject: string | UnreadableString, emailBody: string | UnreadableString, emailTo: string[], emailFrom: string, emailCc: string[], emailBcc: string[], emailReplyTo: string[], externalThreadId: string, externalMessageId: string, sentByUserId: string | undefined, normalizedRfcMessageId: string | undefined, rating: number | undefined, clientVersionName: string | undefined, clientVersionCode: string | undefined, externalSourceId: string | undefined, projectId: any, boardId: any, firstStage: any, slaResolutionDue: Date | null, userGroup: any, groupId: any, ticketMetadata: Record<string, unknown> | undefined, ticketFields: { title: string | UnreadableString; priority: TicketPriority }, deferChannelSideEffects = false) {
   return transaction(['ChannelUserStatus', 'Conversation', 'Email', 'ExternalMessage', 'Project', 'Ticket'], 'createConversationWithEmail: conversation, email, ticket and unread-count writes must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
     // Create conversation
     const conv = await tx.conversation.create({
@@ -94,11 +94,11 @@ export function createConversationWithEmailTx(self: EmailService, channelId: str
 
     // Generate xyneId and create ticket
     const xyneId = await generateTicketId(tx, projectId);
-    const ticketTitle = (emailSubject ?? '').replace(SUBJECT_PREFIX_REGEX, '').trim() || emailSubject;
-    const ticketPriority = derivePriorityFromSubject(emailSubject);
+    // newEmailTicketFields: read from a plain subject, from compose and facts for a sealed one.
+    const ticketPriority = ticketFields.priority;
     const createdTicket = await tx.ticket.create({
       data: {
-        title: ticketTitle,
+        title: ticketFields.title,
         description: emailBody,
         createdBy: userId,
         updatedBy: userId,
@@ -138,14 +138,14 @@ export function createConversationWithEmailTx(self: EmailService, channelId: str
     return { conversation: conv, ticket: createdTicket, email: createdEmail };
   }, { maxWait: 5_000, timeout: 15_000 });
 }
-export function addEmailToConversationTx(self: EmailService, emailData: { createdAt?: Date | undefined; type: EmailType; subject: string; body: string; to: string[]; from: string; cc: string[]; bcc: string[]; replyTo: string[]; conversationId: string; channelId: any; externalThreadId: string; externalMessageId: string; rfcMessageId: string | null | undefined; sentByUserId: string | undefined; rating: number | undefined; clientVersionName: string | undefined; clientVersionCode: string | undefined; }, externalMessageId: string, externalThreadId: string, externalSourceId: string, workspaceId?: string) {
+export function addEmailToConversationTx(self: EmailService, emailData: { createdAt?: Date | undefined; type: EmailType; subject: string | UnreadableString; body: string | UnreadableString; to: string[]; from: string; cc: string[]; bcc: string[]; replyTo: string[]; conversationId: string; channelId: any; externalThreadId: string; externalMessageId: string; rfcMessageId: string | null | undefined; sentByUserId: string | undefined; rating: number | undefined; clientVersionName: string | undefined; clientVersionCode: string | undefined; }, externalMessageId: string, externalThreadId: string, externalSourceId: string, workspaceId?: string) {
   return transaction(['Channel', 'Email', 'ExternalMessage', 'Ticket'], 'addEmailToConversation: email insert plus external-message link must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
     const created = await self.emailRepository.create(emailData, tx, { workspaceId });
     await linkExternalMessageInTx(tx, { externalId: externalMessageId, externalThreadId, externalSourceId }, created.id, created.workspaceId);
     return created;
   }, { maxWait: 5_000, timeout: 15_000 });
 }
-export function createConversationFromEmailTx(self: EmailService, projectId: string, ticketTitle: string, emailBody: UnreadableString, userId: string, conversation: DbConversation, channelId: string, channel: any, boardId: string, stageName: string, ticketPriority: TicketPriority, slaResolutionDue: Date | null, userGroupId: string | undefined, ticketMetadata: Record<string, unknown> | undefined) {
+export function createConversationFromEmailTx(self: EmailService, projectId: string, ticketTitle: UnreadableString, emailBody: UnreadableString, userId: string, conversation: DbConversation, channelId: string, channel: any, boardId: string, stageName: string, ticketPriority: TicketPriority, slaResolutionDue: Date | null, userGroupId: string | undefined, ticketMetadata: Record<string, unknown> | undefined) {
   return transaction(['Project', 'Ticket'], 'createConversationFromEmail: ticket id sequence plus ticket insert must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
     // Generate xyneId using project-scoped format
     const xyneId = await generateTicketId(tx, projectId);
@@ -174,7 +174,13 @@ export function createConversationFromEmailTx(self: EmailService, projectId: str
   });
 }
 
-export async function ingestEmailThreadTx(boardId: string | undefined, channelId: string, userId: string, channel: any, firstEmail: { externalMessageId: string; rfcMessageId?: string | null; subject: string; body: string; from: string; to: string[]; cc?: string[]; bcc?: string[]; replyTo?: string[]; receivedAt: Date; type?: EmailType; uploadedFiles?: UploadedFileResult[]; }, projectId: string | undefined, ingestSlaResolutionDue: Date | null, groupId: string | null, ticketMetadata: Record<string, unknown> | undefined, existingFirstEmail: any, refsMatchEmail: { conversationId: string; externalThreadId: string; } | null, externalThreadId: string, vespaMatchConversationId: string | null, emailRows: { createdAt: Date; id: string; type: EmailType; subject: string; body: string; to: string[]; from: string; cc: string[]; bcc: string[]; replyTo: string[]; channelId: string; externalThreadId: string; externalMessageId: string; rfcMessageId: string | undefined; }[], externalSourceId: string, emails: { externalMessageId: string; rfcMessageId?: string | null; subject: string; body: string; from: string; to: string[]; cc?: string[]; bcc?: string[]; replyTo?: string[]; receivedAt: Date; type?: EmailType; uploadedFiles?: UploadedFileResult[]; }[], self: EmailService) {
+/**
+ * `vespaMatchConversationId` is always null for now: same-subject + same-sender auto-merge is off until it has an
+ * indexed sender-address column (follow-up PR), and the only caller passes null. Its merge path (the `else if
+ * (vespaMatchConversationId)` branch, the lastEmailAt guard, the caught-up unread bump and `wasVespaMerge`) is kept,
+ * unreachable, so the feature plugs back in without re-deriving it.
+ */
+export async function ingestEmailThreadTx(boardId: string | undefined, channelId: string, userId: string, channel: any, firstEmail: { externalMessageId: string; rfcMessageId?: string | null; subject: string | UnreadableString; body: string | UnreadableString; from: string; to: string[]; cc?: string[]; bcc?: string[]; replyTo?: string[]; receivedAt: Date; type?: EmailType; uploadedFiles?: UploadedFileResult[]; }, projectId: string | undefined, ingestSlaResolutionDue: Date | null, groupId: string | null, ticketMetadata: Record<string, unknown> | undefined, existingFirstEmail: any, refsMatchEmail: { conversationId: string; externalThreadId: string; } | null, externalThreadId: string, vespaMatchConversationId: string | null, emailRows: { createdAt: Date; id: string; type: EmailType; subject: string | UnreadableString; body: string | UnreadableString; to: string[]; from: string; cc: string[]; bcc: string[]; replyTo: string[]; channelId: string; externalThreadId: string; externalMessageId: string; rfcMessageId: string | undefined; }[], externalSourceId: string, emails: { externalMessageId: string; rfcMessageId?: string | null; subject: string | UnreadableString; body: string | UnreadableString; from: string; to: string[]; cc?: string[]; bcc?: string[]; replyTo?: string[]; receivedAt: Date; type?: EmailType; uploadedFiles?: UploadedFileResult[]; }[], self: EmailService) {
   const result = await transaction(['Board', 'ChannelUserStatus', 'Conversation', 'Email', 'EmailRead', 'ExternalMessage', 'Message', 'Project', 'Stage', 'StageTransition', 'Ticket', 'TicketStageEta'], 'ingestEmailThread: conversation, ticket, email and external-message writes must commit atomically; tx is not ACL-wrapped', self.prisma, async tx => {
     let conversationId: string;
     let ticketId: string | undefined;
@@ -305,6 +311,7 @@ export async function ingestEmailThreadTx(boardId: string | undefined, channelId
         previousLatestEmailId = previousLatest?.id ?? null;
       }
     } else if (vespaMatchConversationId) {
+      // Unreachable for now: vespaMatchConversationId is always null until same-subject auto-merge returns.
       let shouldCreateConversation = false;
       conversationId = vespaMatchConversationId;
       isNew = false;

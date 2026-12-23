@@ -7,7 +7,6 @@ const root = mkdtempSync(path.join(tmpdir(), "claw-session-exists-"));
 process.env["XYNE_CLAW_DATA_DIR"] = root;
 process.env["SESSION_ARCHIVE_RETRY_ATTEMPTS"] = "1";
 process.env["SESSION_ARCHIVE_RETRY_BACKOFF_MS"] = "0";
-process.env["SESSION_ARCHIVE_TIMEOUT_MS"] = "1000";
 
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 

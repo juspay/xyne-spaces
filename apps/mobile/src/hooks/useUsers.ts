@@ -1,1 +1,8 @@
-export { searchUsers, useUsers, useUser, useSelf, useUserSearch } from '@xyne/shared/hooks';
+export {
+  searchUsers,
+  useUsers,
+  useUsersById,
+  useUser,
+  useSelf,
+  useUserSearch,
+} from '@xyne/shared/hooks';

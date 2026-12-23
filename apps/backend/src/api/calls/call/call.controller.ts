@@ -21,7 +21,6 @@ import { callController } from '@/controllers/callController';
 import { DatabaseClient, db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { ContractError, controller, file } from '@/framework/api';
-import { callEncryptionService } from '@/services/callEncryptionService';
 import { callNotesCanvasService } from '@/services/callNotesCanvasService';
 import { callRecordingService } from '@/services/callRecordingService';
 import { callShareService } from '@/services/callShareService';
@@ -451,7 +450,7 @@ async function muteParticipantMicrophones(roomName: string, identities: string[]
   for (const participant of participants) {
     if (!identitySet.has(participant.identity)) {
       logger.info(
-        `[CallController] muteParticipantMicrophones SKIPPING participant | roomName=${roomName}, identity=${participant.identity}, name=${participant.name} not in identitySet`,
+        `[CallController] muteParticipantMicrophones SKIPPING participant | roomName=${roomName}, identity=${participant.identity} not in identitySet`,
       );
       continue;
     }
@@ -562,16 +561,12 @@ export const muteParticipant = controller(
   },
 );
 
-/**
- * POST /calls/:callId/recording/start: any participant may start a recording. The DB partial
- * unique index enforces a single ACTIVE recording per call, so concurrent starts collapse to one egress.
- */
+/** POST /calls/:callId/recording/start: nothing records calls now, so every start is refused. */
 export const startCallRecording = controller(
   api.calls.call.recordingStart,
   { invalidRequest: badBody(`Invalid recordingType. Must be one of: ${Object.values(RecordingType).join(', ')}`) },
-  async ({ params, body, user }) => {
+  async ({ params, user }) => {
     const { callId } = params;
-    const { recordingType = RecordingType.AUDIO_SCREEN, name } = body;
     const userId = user!.id;
     try {
       const call = await repositories.calls.findByExternalId(callId);
@@ -581,43 +576,11 @@ export const startCallRecording = controller(
         throw new ContractError(403, { success: false, error: 'Only call participants can start recording' });
       }
 
-      // Egress records an end-to-end encrypted call through the recording template, which
-      // joins with the call key: from the backend for a key it derives, from the Xyne egress
-      // (its pinned recording client) for one held by the encryption service.
-      if (!callEncryptionService.canRecordCall(call)) {
-        throw new ContractError(409, {
-          success: false,
-          error: 'Recording is not available on end-to-end encrypted calls',
-          code: 'CALL_ENCRYPTED',
-        });
-      }
-
-      const result = await callRecordingService.startRecording({
-        call,
-        recordingType,
-        startedBy: userId,
-        name: name ?? null,
+      throw new ContractError(409, {
+        success: false,
+        error: 'Call recording is not available right now',
+        code: 'RECORDING_DISABLED',
       });
-      if (!result) throw new ContractError(500, { success: false, error: 'Failed to start recording' });
-
-      const { recording, alreadyActive } = result;
-
-      // Room-metadata indicator is published inside callRecordingService.startRecording
-      // so every start path (incl. non-HTTP callers) stays consistent.
-
-      logger.info(`[CallController] startCallRecording | callId=${callId}, recordingId=${recording.id}, recordingType=${recordingType}, alreadyActive=${alreadyActive}, userId=${userId}`);
-      return {
-        success: true as const,
-        alreadyActive,
-        recording: {
-          id: recording.id,
-          name: recording.name,
-          recordingType: recording.recordingType,
-          status: recording.status,
-          startedBy: recording.startedBy,
-          startedAt: recording.startedAt,
-        },
-      };
     } catch (error) {
       return failure(error, 'Failed to start recording', () =>
         logger.error(`[CallController] startCallRecording failed | callId=${callId}, error=`, error));
@@ -657,9 +620,7 @@ export const stopCallRecording = controller(
         await repositories.callRecordings.rename(recording.id, name.trim());
       }
 
-      // stopRecording clears the room-metadata indicator (every stop path) and the
-      // egress_ended webhook finalizes the file + posts it to the thread.
-      await callRecordingService.stopRecording(recording, call.externalId);
+      await callRecordingService.stopRecording(recording);
 
       logger.info(`[CallController] stopCallRecording | callId=${callId}, recordingId=${recording.id}, userId=${userId}`);
       return { success: true as const, recordingId: recording.id };

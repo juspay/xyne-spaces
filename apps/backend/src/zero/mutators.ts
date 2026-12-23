@@ -7,6 +7,7 @@ import { AutomationStatus } from '../automations/types/status';
 import { toDisplayFilename } from '@/utils/filename';
 import { buildAutomationMetadata, parseAutomationMetadata } from '../automations/types/workflow-adapter';
 import {
+  UserType,
   ChannelRole,
   ChannelType,
   ChannelVisibility,
@@ -89,7 +90,6 @@ import {
   SDLC_TRACK_FLAT_RELATION,
   SDLC_TRACK_MEMBERSHIP_RELATION,
   withExtension,
-  updateSubTicketsMdFromZero,
   parseBoardEtaManagement,
   mergeBoardEtaManagement,
   parseTicketEtaManagement,
@@ -172,12 +172,13 @@ import {
 import { v4 as uuidv4 } from 'uuid';
 import { contractMutators, defineContractMutator } from './encryptedMutation';
 import type { AnyTransaction, UnreadableTransaction } from './unreadableTransaction';
-import { composeSubTicketAnchorMd } from './mutation-sync/conversationMd';
+import { composeSubTicketAnchorMd, composeSubTicketsMd } from './mutation-sync/conversationMd';
 import { detectVcsProvider } from '@/utils/repoUrlParser';
 import { getStorageService } from '@/services/storage';
 import { summaryTemplateService } from '@/services/summaryTemplateService';
 import { repositories } from '@/database/repositories';
 import { db } from '@/database/client';
+import { newConnectId } from '@/database/connectGroup';
 import { parseDlAliases, dlAddressesFor } from '@/services/dlResolver';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { ticketReassignmentQueue } from '@/queues/ticketReassignmentQueue';
@@ -188,6 +189,7 @@ import { keepRunApproval } from '@/claw/runApproval';
 import { addChannelParticipant, removeChannelParticipant } from '@/zero/utils/channelParticipantUtils';
 import { typingService } from '@/services/typingService';
 import { logger } from '@/utils/logger';
+import { redisService } from '@/services/redisService';
 import { queueScheduledCallPillSync } from '@/services/scheduledCallPillSync';
 import { callEncryptionService } from '@/services/callEncryptionService';
 import type { CallEncryptionState } from '@/database/repositories/callRepository';
@@ -1120,6 +1122,18 @@ async function createNonParticipantSystemMessages(
   } catch (error) {
     logger.error('❌ [NON-PARTICIPANT] Error creating non-participant system messages:', error);
     // Don't throw - let the message creation succeed even if system message fails
+  }
+}
+
+/**
+ * Close a removed member's open sockets on every pod: a socket is only checked when it opens.
+ * Best-effort, after commit, as bulkUpdateUserStatus does for a deactivation.
+ */
+async function disconnectRemovedUsers(userIds: string[]): Promise<void> {
+  try {
+    await redisService.broadcastUserDisconnect(userIds);
+  } catch (error) {
+    logger.error('[Mutator] Failed to broadcast socket disconnect for removed users:', error);
   }
 }
 
@@ -2447,6 +2461,7 @@ export function createMutators(
           await tx.mutate.channels.update({
             id: channelId,
             isArchived: true,
+            updatedAt: now,
           });
 
           logger.info(`✅ [ARCHIVE-CHANNEL] Channel ${channelId} archived by ${authData.sub}`);
@@ -2466,6 +2481,7 @@ export function createMutators(
           await tx.mutate.channels.update({
             id: channelId,
             isArchived: false,
+            updatedAt: Date.now(),
           });
 
           const user = await tx.run(zql.users.where('id', authData.sub).one());
@@ -6471,11 +6487,11 @@ export function createMutators(
           const ticketRecord = ticket as Record<string, unknown>;
           for (const field of fields) {
             const previousValue = ticketRecord[field];
-            // The description is unreadable and cannot be compared: clients send it only when it
-            // changed, so "sent" is "changed".
+            // The title and the description are unreadable and cannot be compared: clients send
+            // them only when they changed, so "sent" is "changed".
             const changed =
-              field === 'description'
-                ? params.description !== undefined
+              field === 'description' || field === 'title'
+                ? params[field] !== undefined
                 : params[field] !== undefined && params[field] !== previousValue;
             if (changed) {
               updateData[field] = params[field];
@@ -6492,9 +6508,9 @@ export function createMutators(
 
               activities.push({
                 activityType,
-                // Both are STATUS activities; `field` tells them apart. A DESCRIPTION activity
-                // carries no text: the description is encrypted and nothing renders old / new.
-                value: field === 'description'
+                // Both are STATUS activities; `field` tells them apart. A TITLE or DESCRIPTION
+                // activity carries no text: it is encrypted and nothing renders old / new.
+                value: field === 'description' || field === 'title'
                   ? {}
                   : field === 'stageName' || field === 'statusV2'
                     ? { field, oldValue: previousValue, newValue: params[field] }
@@ -7564,7 +7580,7 @@ export function createMutators(
               zql.ticket_sub_ticket_mappings.where('subTicketId', subTicketId),
             )) as Array<{ ticketId: string }>;
             for (const mapping of mappings) {
-              await updateSubTicketsMdFromZero(tx, zql, mapping.ticketId);
+              await composeSubTicketsMd(tx, mapping.ticketId);
             }
             if (mappedTicketId && mappings[0]) {
               // parent_message_md is stored encrypted: the encryption service builds the anchor.
@@ -8172,6 +8188,7 @@ export function createMutators(
             reassignOnUnavailable,
             maxWorkload,
             capOverflowPriority,
+            easeInNewMembers,
             userResponsibilityUpdates,
             userRoleUpdates,
             timestamp,
@@ -8213,8 +8230,12 @@ export function createMutators(
             ...(description !== undefined && { description }),
             ...(reassignOnUnavailable !== undefined && { reassignOnUnavailable }),
             ...(maxWorkload !== undefined && { maxWorkload }),
-            ...(capOverflowPriority !== undefined && {
-              metadata: { ...((userGroup.metadata as Record<string, unknown> | undefined) ?? {}), capOverflowPriority },
+            ...((capOverflowPriority !== undefined || easeInNewMembers !== undefined) && {
+              metadata: {
+                ...((userGroup.metadata as Record<string, unknown> | undefined) ?? {}),
+                ...(capOverflowPriority !== undefined && { capOverflowPriority }),
+                ...(easeInNewMembers !== undefined && { easeInNewMembers }),
+              },
             }),
             updatedAt: timestamp,
           });
@@ -9283,7 +9304,6 @@ export function createMutators(
               action: 'created',
               relationType,
               targetTicketId,
-              targetTicketTitle: targetTicket?.title ?? null,
               targetTicketXyneId: targetTicket?.xyneId ?? null,
             },
             channelId: sourceTicket?.channelId ?? null,
@@ -9293,8 +9313,7 @@ export function createMutators(
           if (!user?.name && !user?.displayName) {
             throw new Error('User name is required but not available');
           }
-          const referenceTitle =
-            targetTicket?.title || targetTicket?.xyneId || targetTicketId;
+          const referenceTitle = targetTicket?.xyneId || targetTicketId;
           const relationLabel = formatTicketReferenceRelationLabel(relationType);
           const activityMessage = `${user.displayName || user.name} added related ticket "${referenceTitle}" (${relationLabel})`;
 
@@ -9353,7 +9372,6 @@ export function createMutators(
               relationType,
               oldRelationType: reference.relationType,
               targetTicketId: reference.targetTicketId,
-              targetTicketTitle: targetTicket?.title ?? null,
               targetTicketXyneId: targetTicket?.xyneId ?? null,
             },
             channelId: sourceTicket?.channelId ?? null,
@@ -9363,8 +9381,7 @@ export function createMutators(
           if (!user?.name && !user?.displayName) {
             throw new Error('User name is required but not available');
           }
-          const referenceTitle =
-            targetTicket?.title || targetTicket?.xyneId || reference.targetTicketId;
+          const referenceTitle = targetTicket?.xyneId || reference.targetTicketId;
           const newLabel = formatTicketReferenceRelationLabel(relationType);
           const oldLabel = formatTicketReferenceRelationLabel(reference.relationType);
           const activityMessage = `${user.displayName || user.name} updated related ticket label from "${oldLabel}" to "${newLabel}" for "${referenceTitle}"`;
@@ -9420,7 +9437,6 @@ export function createMutators(
               action: 'removed',
               relationType: reference.relationType,
               targetTicketId: reference.targetTicketId,
-              targetTicketTitle: targetTicket?.title ?? null,
               targetTicketXyneId: targetTicket?.xyneId ?? null,
             },
             channelId: sourceTicket?.channelId ?? null,
@@ -9430,8 +9446,7 @@ export function createMutators(
           if (!user?.name && !user?.displayName) {
             throw new Error('User name is required but not available');
           }
-          const referenceTitle =
-            targetTicket?.title || targetTicket?.xyneId || reference.targetTicketId;
+          const referenceTitle = targetTicket?.xyneId || reference.targetTicketId;
           const relationLabel = formatTicketReferenceRelationLabel(reference.relationType);
           const activityMessage = `${user.displayName || user.name} removed related ticket "${referenceTitle}" (${relationLabel})`;
 
@@ -9461,8 +9476,10 @@ export function createMutators(
     canvas: {
       create: defineContractMutator(
         'canvas.create',
-        async ({ tx, args: { id, title, channelId, folderId, projectId, visibility, content, timestamp, participantId, connectId } }) => {
+        async ({ tx, args: { id, title, channelId, folderId, projectId, visibility, content, timestamp, participantId } }) => {
           const now = timestamp;
+          // server-generated: the client's connectId arg is ignored.
+          const connectId = newConnectId();
           const {
             projectId: resolvedProjectId,
             channelId: resolvedChannelId,
@@ -9509,18 +9526,16 @@ export function createMutators(
           });
 
           // Slack Connect: create this canvas's private connect_group row (id == connectId).
-          if (connectId) {
-            await tx.mutate.connect_group.insert({
-              id: connectId,
-              entityType: ConnectEntityType.CANVAS,
-              entityId: id,
-              hostWorkspaceId: authData.workspaceId,
-              connectId,
-              status: 'ACTIVE',
-              createdAt: now,
-              updatedAt: now,
-            });
-          }
+          await tx.mutate.connect_group.insert({
+            id: connectId,
+            entityType: ConnectEntityType.CANVAS,
+            entityId: id,
+            hostWorkspaceId: authData.workspaceId,
+            connectId,
+            status: 'ACTIVE',
+            createdAt: now,
+            updatedAt: now,
+          });
 
           // Add creator as participant with OWNER role
           await tx.mutate.canvas_participants.insert({
@@ -9531,7 +9546,7 @@ export function createMutators(
             role: CanvasRole.OWNER,
             joinedAt: now,
             updatedAt: now,
-            ...(connectId ? { canvasConnectId: connectId } : {}),
+            canvasConnectId: connectId,
           });
           asyncTasks.push(async () => {
             try {
@@ -10894,7 +10909,7 @@ export function createMutators(
         },
       ),
       updateMetadata: defineContractMutator('bookmark.updateMetadata',
-        async ({ tx, args: { entityId, entityType, metadata } }) => {
+        async ({ tx, args: { entityId, entityType, metadata, timestamp } }) => {
           const bookmark = await getActiveBookmark(tx, entityId, entityType);
 
           if (!bookmark) {
@@ -10904,7 +10919,7 @@ export function createMutators(
           await tx.mutate.bookmarks.update({
             id: bookmark.id,
             metadata: metadata,
-            updatedAt: Date.now(),
+            updatedAt: timestamp,
           });
 
           enqueueBookmarkReminderSync({
@@ -10939,28 +10954,30 @@ export function createMutators(
           }
 
           // Emit UserActivityEvent for feedback loop
-          try {
-            const { db } = await import('@/database/client');
-            await db.userActivityEvent.create({
-              data: {
-                userId: ctx.userID,
-                workspaceId: ctx.workspaceId,
-                sessionId: 'system',
-                eventCategory: 'NUDGE',
-                eventName: 'NUDGE_DISMISSED',
-                url: '',
-                triggerType: 'SYSTEM',
-                platform: Platform.WEB,
-                timestamp: new Date(timestamp),
-                contextMetadata: {
-                  nudgeId,
-                  nudgeKind: nudge.nudgeKind,
-                  sourceId: nudge.sourceId,
+          if (config.userActivityEventsEnabled) {
+            try {
+              const { db } = await import('@/database/client');
+              await db.userActivityEvent.create({
+                data: {
+                  userId: ctx.userID,
+                  workspaceId: ctx.workspaceId,
+                  sessionId: 'system',
+                  eventCategory: 'NUDGE',
+                  eventName: 'NUDGE_DISMISSED',
+                  url: '',
+                  triggerType: 'SYSTEM',
+                  platform: Platform.WEB,
+                  timestamp: new Date(timestamp),
+                  contextMetadata: {
+                    nudgeId,
+                    nudgeKind: nudge.nudgeKind,
+                    sourceId: nudge.sourceId,
+                  },
                 },
-              },
-            });
-          } catch (err) {
-            logger.warn('[Nudges.dismiss] Failed to emit activity event', { nudgeId, error: err });
+              });
+            } catch (err) {
+              logger.warn('[Nudges.dismiss] Failed to emit activity event', { nudgeId, error: err });
+            }
           }
         },
       ),
@@ -13363,7 +13380,7 @@ export function createMutators(
     },
     query: {
       upsert: defineContractMutator('query.upsert',
-        async ({ tx, args: { id, title, queryJson, entityType, targetEntity, visualType, dashboardId, createdBy, timestamp, mappingId } }) => {
+        async ({ tx, args: { id, title, queryJson, entityType, targetEntity, visualType, position, dashboardId, createdBy, timestamp, mappingId } }) => {
           const now = timestamp;
 
           const existingQuery = await tx.run(zql.queries.where('id', id).one())
@@ -13376,6 +13393,7 @@ export function createMutators(
             entityType: entityType ?? null,
             targetEntity: targetEntity ?? null,
             visualType: visualType ? (visualType as QueryVisualizationType) : null,
+            ...(position !== undefined && { position }),
             createdBy: existingQuery?.createdBy ?? createdBy,
             updatedAt: now,
             createdAt: existingQuery?.createdAt ?? now,
@@ -14313,7 +14331,7 @@ export function createMutators(
               zql.tickets.where('id', row.releaseId).one(),
             );
             if (releaseTicket) {
-              const devTitle = devTicket?.title ?? 'dev ticket';
+              const devTitle = devTicket?.xyneId ?? 'dev ticket';
               const message = failureReason
                 ? `${devTitle} → ${stageName} (reason: ${failureReason})`
                 : `${devTitle} → ${stageName}`;
@@ -15131,6 +15149,7 @@ export function createMutators(
             leftAt: timestamp,
             updatedAt: timestamp,
           });
+          asyncTasks.push(() => disconnectRemovedUsers([userId]));
         }
       ),
     },
@@ -15356,6 +15375,11 @@ export function createMutators(
             memberId,
             leftAt: timestamp,
           });
+          // People only: an app or bot keeps working after the person who made it leaves.
+          const accounts = await tx.run(
+            zql.users.where('orgMemberId', memberId).where('userType', UserType.USER),
+          );
+          asyncTasks.push(() => disconnectRemovedUsers(accounts.map(account => account.id)));
         },
       ),
     },

@@ -7,8 +7,14 @@
 import { config } from '@/config/env';
 import { clawUserTokenHeader } from '@/services/clawUserToken';
 import { logger } from '@/utils/logger';
+import { findAgentBotInstall } from '@/bypassAcl/workspace/claw';
+import { findAgentInstall } from '@/claw/agentApps';
+import { botNoteHeader, type BotNoteInstall, type BotNotePlace } from '@/claw/botNote';
+import { mintClawRevoke } from '@/claw/deviceRevoke';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import { spacesCanSign } from '@/claw/jwt';
+import { isWorkspaceUnmapped, workspaceFacts, workspaceQuery } from '@/claw/workspaceFacts';
+import { clawSessionHeaderFor } from '@/services/accessTokenService';
 import { clawDelegationHeaders } from '@/services/clawDelegationToken';
 import { db } from '@/database/client';
 import type { Response } from 'express';
@@ -17,8 +23,6 @@ import { sendWebhookNotification } from '@/apps/core/eventSubscriptionUtils';
 import { attachXyneAiFlowToken } from '@/apps/core/flowToken';
 import { BaseAppEvent, AppEventType } from '@/apps/types';
 import { decrypt } from '@/services/encryptionService';
-import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
-import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
 import { Agent } from 'undici';
 import { z } from 'zod';
 import { approvedActionInstructions, type ClawApprovedAction } from '@/services/clawApprovedAction';
@@ -45,7 +49,15 @@ export interface ClawRunRequest {
   spacesWorkspaceId?: string;
   userName: string;
   userEmail: string;
-  query: string;
+  /** The turn's typed text, sent as `task`. Absent on a sealed turn. */
+  query?: string;
+  /**
+   * The typed text sealed in the browser for Claw's data plane, in place of `query`: relayed to
+   * claw-auth as received and never opened here.
+   */
+  sealedTask?: { keyId: string; epk: string; sealed: string };
+  /** The sealed text's command (`/design`), in the open. Only with `sealedTask`. */
+  command?: string;
   agentSlug: string;
   provider: string;
   conversationId: string;
@@ -458,9 +470,17 @@ function inferMimeType(filename: string | undefined, existingMimeType: string): 
   return mimeMap[ext || ''] || 'application/octet-stream';
 }
 
+/**
+ * The signed-in user's Claw session token for a claw-auth call made on their request
+ * (services/accessTokenService.ts clawSessionHeaderFor). claw-auth never gets their cookie.
+ */
 function extractCookieHeader(req: { headers?: { cookie?: string } }): Record<string, string> {
-  const cookie = req.headers?.cookie;
-  return cookie ? { Cookie: cookie } : {};
+  return clawSessionHeaderFor(req.headers);
+}
+
+/** The mobile app's `x-platform`: claw-auth takes a plain text from it, which it has no device key to seal. */
+function extractPlatformHeader(req: { headers?: { 'x-platform'?: string | string[] } }): Record<string, string> {
+  return req.headers?.['x-platform'] === 'mobile' ? { 'x-platform': 'mobile' } : {};
 }
 
 /**
@@ -516,9 +536,9 @@ const DelegationFor = z.object({ userId: z.string(), workspaceId: z.string().opt
  * token for this exact request (method, path, body), which claw-auth accepts once.
  * Without Spaces' signing key Claw isn't called at all (fail closed).
  */
-function clawFetch(url: string, init: RequestInit = {}): Promise<globalThis.Response> {
+async function clawFetch(url: string, init: RequestInit = {}): Promise<globalThis.Response> {
   if (!spacesCanSign()) {
-    return Promise.reject(new Error('Spaces signing key not configured (CLAW_DELEGATION_PRIVATE_KEY); cannot call xyne-claw-auth'));
+    throw new Error('Spaces signing key not configured (CLAW_DELEGATION_PRIVATE_KEY); cannot call xyne-claw-auth');
   }
   const headers = { ...((init.headers ?? {}) as Record<string, string>) };
   const pending = headers[DELEGATION_FOR];
@@ -531,7 +551,11 @@ function clawFetch(url: string, init: RequestInit = {}): Promise<globalThis.Resp
   }
   Object.assign(
     headers,
-    clawDelegationHeaders(userId, { method: init.method ?? 'GET', url, body }, workspaceId)
+    clawDelegationHeaders(
+      userId,
+      { method: init.method ?? 'GET', url, body },
+      { workspaceId, workspace: workspaceId ? await workspaceFacts(workspaceId) : undefined }
+    )
   );
   return fetch(url, { ...init, headers });
 }
@@ -724,7 +748,10 @@ export async function runClawAgentStream(
     ...(request.spacesWorkspaceId && { spacesWorkspaceId: request.spacesWorkspaceId }),
     userName: request.userName,
     userEmail: request.userEmail,
-    task: request.query,
+    // A sealed turn carries its box and no `task`.
+    ...(request.sealedTask
+      ? { sealedTask: request.sealedTask, ...(request.command && { command: request.command }) }
+      : { task: request.query }),
     agentSlug: request.agentSlug,
     provider: request.provider,
     ...(request.providerOverride && { providerOverride: request.providerOverride }),
@@ -787,7 +814,7 @@ export async function runClawAgentStream(
             agentSlug: request.agentSlug,
             userId: request.userId,
             provider: request.provider,
-            task: request.query,
+            ...(!request.sealedTask && { task: request.query }),
           },
         },
       })}\n\n`
@@ -804,6 +831,7 @@ export async function runClawAgentStream(
   // Transit: deltas and tool cards then pass through here as ciphertext and markers.
   const transitHeader = browserRunHeaders(req.headers);
   const transitKey = transitHeader[CLAW_TRANSIT_KEY_HEADER];
+  const note = await agentRunNote(req.user.workspaceId, request.agentSlug, { kind: 'chat', person: req.user.id });
   const response = await clawFetch(clawAuthUrl, {
     method: 'POST',
     headers: {
@@ -814,6 +842,7 @@ export async function runClawAgentStream(
       ...transitHeader,
       // The token Claw calls /internal/claw/user/... with, as this user, for this run.
       ...clawUserTokenHeader(req.user),
+      ...note,
     },
     // Any sealed value goes as the value it holds (the text, while nothing is encrypted).
     body: externalBody(payload),
@@ -985,6 +1014,8 @@ export async function runClawAgentStream(
                   ...(Array.isArray(parsed.parts) && { parts: parsed.parts }),
                   // A transit run: the browser checks the opened answer's citations.
                   ...ClawCitationTokens.safeParse(parsed).data,
+                  // Why a turn failed, as claw-auth names it; the dashboard decides what to do.
+                  ...(typeof parsed.errorCode === 'string' && { errorCode: parsed.errorCode }),
                 })}\n\n`
               );
               if (typeof (res as any).flush === 'function') (res as any).flush();
@@ -1004,6 +1035,7 @@ export async function runClawAgentStream(
                 `data: ${JSON.stringify({
                   type: 'error',
                   error: parsed.error || 'Unknown error',
+                  ...(typeof parsed.errorCode === 'string' && { errorCode: parsed.errorCode }),
                 })}\n\n`
               );
               if (typeof (res as any).flush === 'function') (res as any).flush();
@@ -1243,11 +1275,10 @@ export async function listAccessibleClawAgents(req: {
  *    off that key's own /v1/models. Picks from this list pin provider
  *    "litellm" (they ride the agent credential). The key is never exposed.
  * 2. When the agent has no such credential (the normal production case — Ask
- *    AI runs on the keyless platform "spaces" provider), fall back to the
- *    workspace's allowed model list: the `models` table rows synced daily from
- *    LiteLLM (modelSyncService), with the org LLM credential's defaultModel as
- *    the "Recommended" label. Picks from this list pin provider "spaces",
- *    which claw-auth applies through the agent's modelSettings.model.
+ *    AI runs on the keyless platform "spaces" provider), claw-auth's own
+ *    platform list serves, and its picks pin provider "spaces", which
+ *    claw-auth applies through the agent's modelSettings.model. There is no
+ *    Spaces-side fallback list any more (nothing reads the `models` table).
  *
  * `pinProvider` tells the composer which providerOverride.provider a pick must
  * be sent with — a "litellm" pin silently no-ops for agents without the
@@ -1274,8 +1305,7 @@ export async function warmClawAgent(
 
 export async function listClawAgentModels(
   req: { headers?: { cookie?: string }; userId: string },
-  agentSlug?: string,
-  workspaceId?: string
+  agentSlug?: string
 ): Promise<{
   success: boolean;
   data: ClawAgentModel[];
@@ -1320,8 +1350,8 @@ export async function listClawAgentModels(
       }
       if (result.success) {
         // Deliberate empty answer (no credential AND no platform list on the
-        // claw side) — the workspace's synced allowed list may still serve.
-        return listWorkspaceAllowedModels(workspaceId);
+        // claw side): nothing to offer, so the picker hides.
+        return { success: true, data: [], defaultModel: null, pinProvider: 'spaces' };
       }
     } else {
       const errorText = await response.text();
@@ -1336,53 +1366,9 @@ export async function listClawAgentModels(
   return { success: true, data: [], defaultModel: null, pinProvider: 'litellm' };
 }
 
-/**
- * Platform fallback for the model picker: the workspace's allowed LiteLLM
- * models from the `models` table (synced daily by modelSyncService) plus the
- * org LLM credential's defaultModel. Fail-soft — a missing sync or credential
- * yields an empty list / null default, and the picker simply hides.
- */
-async function listWorkspaceAllowedModels(workspaceId?: string): Promise<{
-  success: boolean;
-  data: ClawAgentModel[];
-  defaultModel: string | null;
-  pinProvider: 'spaces';
-}> {
-  let data: ClawAgentModel[] = [];
-  let defaultModel: string | null = null;
-  const effectiveWorkspaceId = workspaceId ?? config.defaultWorkspaceId;
-  try {
-    const rows = await db.model.findMany({
-      // The models table is workspace-scoped; without the filter this would
-      // leak another workspace's allowed list.
-      where: { provider: 'litellm-api', workspaceId: effectiveWorkspaceId },
-      select: { name: true },
-      orderBy: { name: 'asc' },
-    });
-    data = rows.map((r) => ({ id: r.name, name: r.name }));
-  } catch (err) {
-    logger.error('[ClawAgentService] listWorkspaceAllowedModels db error:', err);
-  }
-  try {
-    const credential = await orgLLMCredentialService.getCredentialByWorkspaceId(
-      effectiveWorkspaceId,
-      OrgLLMServiceAccountPurpose.DEFAULT,
-    );
-    // The sync strips claude/gemini from the table; a default naming a model
-    // that is not in the menu could never be re-selected once un-picked.
-    const candidate = credential?.defaultModel ?? null;
-    defaultModel = candidate && data.some((m) => m.id === candidate) ? candidate : null;
-  } catch (err) {
-    logger.error('[ClawAgentService] listWorkspaceAllowedModels credential error:', err);
-  }
-  return { success: true, data, defaultModel, pinProvider: 'spaces' };
-}
-
 export interface ClawConversationListQuery {
   /** Keep only the conversations this agent answered in. */
   agentSlug?: string;
-  /** Title search. */
-  q?: string;
   /** Rows per page (claw-auth default 50, max 100). */
   limit?: string;
   /** `nextCursor` of the previous page. */
@@ -1417,7 +1403,7 @@ export async function listClawConversations(
   if (query.fullAgentList && query.agentSlug) {
     path = `/claw/api/v1/agent-chat/${encodeURIComponent(query.agentSlug)}/conversations`;
   } else {
-    for (const key of ['agentSlug', 'q', 'limit', 'cursor', 'projectId'] as const) {
+    for (const key of ['agentSlug', 'limit', 'cursor', 'projectId'] as const) {
       const value = query[key];
       if (value) params.set(key, value);
     }
@@ -1829,10 +1815,19 @@ export interface ClawChatProject {
   conversationIds?: string[];
 }
 
+/** A text the browser sealed for the data plane, relayed to claw-auth as it came (its SealedTextInput). */
+export interface SealedTextInput {
+  box: { keyId: string; epk: string; sealed: string };
+  deviceSignature: string;
+  base?: number;
+}
+
 export interface ClawChatProjectInput {
+  /** A create with sealed instructions: the row id texts/intake named. */
+  id?: string;
   name?: string;
   icon?: string | null;
-  instructions?: string;
+  instructions?: string | SealedTextInput;
   instructionsEnabled?: boolean;
   spacesProjectId?: string | null;
   defaultAgentSlug?: string | null;
@@ -2072,7 +2067,7 @@ export class ClawActionRefusedError extends Error {
 }
 
 export async function approveClawAction(
-  req: { headers?: { cookie?: string }; userId: string },
+  req: { headers?: { cookie?: string }; userId: string; workspaceId: string },
   payload: {
     sessionId?: string;
     actionId?: string;
@@ -2103,12 +2098,14 @@ export async function approveClawAction(
     ...(payload.subagentId ? { subagentId: payload.subagentId } : {}),
   };
 
+  const note = await agentRunNote(req.workspaceId, agentSlug, { kind: 'chat', person: req.userId });
   const response = await clawFetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       ...extractUserIdHeader(req.userId),
       ...extractCookieHeader(req),
+      ...note,
     },
     body: JSON.stringify({
       pendingAction,
@@ -2193,9 +2190,95 @@ export function agentSlugFromWebhookUrl(url: string | null | undefined): string 
   return null;
 }
 
-/** List enabled Claw agents via S2S (used by email auto-draft agent picker). */
-export async function listS2SClawAgents(): Promise<S2SClawAgent[]> {
-  const url = `${getClawBaseUrl()}/claw/api/v1/agents`;
+/**
+ * A workspace's agent list, reused for a minute: it is read on every dispatch (repair re-runs
+ * included) and every routed message, and agent settings change rarely. Bounded: the oldest
+ * workspace's is dropped first. An entry past its minute stays as the last good list.
+ */
+const AGENT_LIST_TTL_MS = 60_000;
+const AGENT_LIST_MAX = 1_000;
+const agentLists = new Map<string, { at: number; agents: S2SClawAgent[] }>();
+
+/**
+ * The enabled Claw agents added to `workspaceId`, via S2S, for callers acting in a workspace with
+ * no person (dispatch, pickers, proactivity), cached a minute. Each carries the app and bot of its
+ * install in this workspace. A workspace claw-auth has no org for (its 404 `workspace_unmapped`)
+ * has none. `lastGoodOnError`: when claw-auth can't answer (network error, 5xx), the workspace's
+ * last list, if any; never on a refusal (a 4xx, e.g. 409 for a workspace mapped elsewhere).
+ */
+export async function listS2SClawAgents(workspaceId: string, opts: { lastGoodOnError?: boolean } = {}): Promise<S2SClawAgent[]> {
+  const hit = agentLists.get(workspaceId);
+  if (hit && Date.now() - hit.at < AGENT_LIST_TTL_MS) return hit.agents;
+  let agents: S2SClawAgent[];
+  try {
+    agents = await fetchS2SClawAgents(workspaceId);
+  } catch (err) {
+    // Only while claw-auth can't answer (network, 5xx): a refusal (409, …) is its answer.
+    const refused = err instanceof ClawAgentsHttpError && err.status < 500;
+    if (opts.lastGoodOnError && hit && !refused) return hit.agents;
+    throw err;
+  }
+  agentLists.delete(workspaceId);
+  agentLists.set(workspaceId, { at: Date.now(), agents });
+  if (agentLists.size > AGENT_LIST_MAX) agentLists.delete(agentLists.keys().next().value!);
+  return agents;
+}
+
+/** How long a run waits for its bot note's agent lookup. */
+const AGENT_INSTALL_TIMEOUT_MS = 3_000;
+const agentInstalls = new Map<string, { at: number; install: BotNoteInstall }>();
+
+/**
+ * The install of the agent `slug` in `workspaceId`, whatever the agent's scope; null when it has none.
+ * claw-auth names the app and bot; Spaces confirms them against its own install.
+ */
+async function agentInstallBySlug(workspaceId: string, slug: string): Promise<BotNoteInstall | null> {
+  const key = `${workspaceId}|${slug}`;
+  const hit = agentInstalls.get(key);
+  if (hit && Date.now() - hit.at < AGENT_LIST_TTL_MS) return hit.install;
+  // Without the workspace's facts (workspaceQuery): a workspace with an agent is mapped already, and a call's turn has no tenant context to read them in.
+  const url = `${getClawBaseUrl()}/claw/api/v1/internal/agents/installed?${new URLSearchParams({ workspaceId, slug })}`;
+  const res = await clawFetch(url, { headers: clawServiceHeaders('GET', url), signal: AbortSignal.timeout(AGENT_INSTALL_TIMEOUT_MS) });
+  if (await isWorkspaceUnmapped(res)) return null;
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const { data } = (await res.json()) as { data?: S2SClawAgent[] };
+  const agent = data?.find((candidate) => candidate.slug === slug);
+  if (!agent?.spacesAppId || !agent.spacesAppUserId) return null;
+  const install = await findAgentBotInstall({ appId: agent.spacesAppId, botUserId: agent.spacesAppUserId, workspaceId });
+  if (!install) return null;
+  agentInstalls.delete(key);
+  agentInstalls.set(key, { at: Date.now(), install });
+  if (agentInstalls.size > AGENT_LIST_MAX) agentInstalls.delete(agentInstalls.keys().next().value!);
+  return install;
+}
+
+/**
+ * The bot note header (claw/botNote.ts) for a run Spaces asks the agent `slug` of `workspaceId` for;
+ * `{}` when the agent isn't added there or can't be looked up in time. The run starts either way.
+ * A caller that has already found the agent gives its `appId`, which saves the lookup.
+ */
+export async function agentRunNote(workspaceId: string, slug: string, place: BotNotePlace, appId?: string): Promise<Record<string, string>> {
+  try {
+    const install = await (appId ? findAgentInstall(appId, workspaceId) : agentInstallBySlug(workspaceId, slug));
+    return install ? botNoteHeader(install, place) : {};
+  } catch (error) {
+    logger.warn('[ClawAgentService] no bot note for the run', { slug, workspaceId, error: error instanceof Error ? error.message : String(error) });
+    return {};
+  }
+}
+
+/** claw-auth answered /installed with an error status. */
+class ClawAgentsHttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
+async function fetchS2SClawAgents(workspaceId: string): Promise<S2SClawAgent[]> {
+  const url = `${getClawBaseUrl()}/claw/api/v1/internal/agents/installed?${await workspaceQuery(workspaceId)}`;
   let res: globalThis.Response;
   try {
     res = await clawFetch(url, {
@@ -2209,9 +2292,11 @@ export async function listS2SClawAgents(): Promise<S2SClawAgent[]> {
     );
   }
 
+  // A workspace claw-auth has no org for has no agents; any other 404 is an error.
+  if (await isWorkspaceUnmapped(res)) return [];
   if (!res.ok) {
     const body = await safeReadText(res);
-    throw new Error(`[ClawAgentService] listS2SClawAgents: HTTP ${res.status} — ${body}`);
+    throw new ClawAgentsHttpError(res.status, `[ClawAgentService] listS2SClawAgents: HTTP ${res.status} — ${body}`);
   }
 
   const json = (await res.json()) as { success: boolean; data?: S2SClawAgent[]; error?: string };
@@ -2262,8 +2347,8 @@ export class ClawAgentLookupError extends Error {
 /**
  * Whether a Claw agent is published as this Spaces app. Asks claw-auth, which
  * owns the agent↔app link, via its internal by-spaces-app lookup — unfiltered by
- * visibility/org/enabled, unlike listS2SClawAgents (which would miss personal and
- * disabled agents). Authenticated with Spaces' signed service assertion.
+ * visibility/org/enabled, unlike listS2SClawAgents (which lists only a workspace's
+ * enabled global agents). Authenticated with Spaces' signed service assertion.
  * Returns true/false only on a well-formed answer; every other outcome throws
  * ClawAgentLookupError. With Claw off (XYNE_CLAW_ENABLED=false: a stack with no
  * claw-auth) no app can be a Claw agent, so the answer is false without asking.
@@ -2337,18 +2422,16 @@ export interface ScopedClawIdentity {
 /**
  * Agents this specific user can reach, rather than every agent that exists.
  *
- * The difference from `listS2SClawAgents` is one query parameter, and it is the
- * whole point: `?userId=` makes claw-auth's `listVisible` return global ∪ owned
- * ∪ shared for that user, so private agents appear and other orgs' agents do
- * not. Without it the caller gets the unscoped roster — the same agent repeated
- * once per org, and dispatches that fail later because the chosen agent has no
- * app installed in the caller's workspace.
+ * Unlike `listS2SClawAgents` (a workspace's installed global agents, no person),
+ * this rides the user's delegation token: claw-auth's `listVisible` returns
+ * global ∪ owned ∪ shared for that user in their org, so private agents appear
+ * and other orgs' agents do not.
  *
  * `x-org-id` completes the narrowing. The dashboard gets it for free because it
  * forwards a session cookie and claw-auth's `requireAuth` derives the org from
  * it; a bearer-authenticated caller has no cookie, so the org is sent directly.
  *
- * Returns the same `S2SClawAgent` shape as the unscoped list — claw-auth's
+ * Returns the same `S2SClawAgent` shape as the workspace list — claw-auth's
  * default `light` projection carries `spacesAppId` and `spacesAppUserId`, so a
  * dispatch can still resolve its install from this result.
  */
@@ -2361,7 +2444,7 @@ export async function listScopedClawAgents(
       ...clawServiceHeaders('GET', url),
       ...extractUserIdHeader(identity.userId, identity.workspaceId),
       ...(identity.orgId ? { 'x-org-id': identity.orgId } : {}),
-      ...(identity.cookie ? { Cookie: identity.cookie } : {}),
+      ...clawSessionHeaderFor(identity.cookie ? { cookie: identity.cookie, 'x-workspace-id': identity.workspaceId } : undefined),
     },
     signal: AbortSignal.timeout(15_000),
   });
@@ -2411,7 +2494,11 @@ export async function runScopedClawAgent(
 
 /** Run a claw agent via S2S (non-streaming, callback-based). Mirrors legacy clawClient.runAgent(). */
 export async function runS2SClawAgent(req: S2SRunAgentRequest): Promise<S2SRunAgentResponse> {
-  const agent = (await listS2SClawAgents()).find((candidate) => candidate.slug === req.agentSlug);
+  const workspaceId = req.workspaceId ?? req.spacesWorkspaceId;
+  if (!workspaceId) {
+    throw new Error(`[ClawAgentService] runS2SClawAgent: a workspace is required to run agent "${req.agentSlug}"`);
+  }
+  const agent = (await listS2SClawAgents(workspaceId)).find((candidate) => candidate.slug === req.agentSlug);
   if (!agent?.spacesAppId) {
     throw new Error(
       `[ClawAgentService] runS2SClawAgent: agent "${req.agentSlug}" has no registered Spaces app`
@@ -2432,7 +2519,7 @@ export async function runS2SClawAgent(req: S2SRunAgentRequest): Promise<S2SRunAg
  */
 async function dispatchClawAgent(
   req: S2SRunAgentRequest,
-  _spacesAppId: string,
+  spacesAppId: string,
   caller: string,
 ): Promise<S2SRunAgentResponse> {
   const workspaceId = req.workspaceId ?? req.spacesWorkspaceId;
@@ -2442,6 +2529,7 @@ async function dispatchClawAgent(
   const url = getS2SAutomationUrl();
   const sessionId = req.sessionId ?? randomUUID();
   const task = await runTextValue(req.task, workspaceId, 'task');
+  const note = await agentRunNote(workspaceId, req.agentSlug, { kind: 'automation', channel: req.channelId }, spacesAppId);
   const payload = {
     sessionId,
     agentSlug: req.agentSlug,
@@ -2469,7 +2557,7 @@ async function dispatchClawAgent(
       delivered = await sendExternal({
         operation: `claw:${caller}`,
         inCluster: true,
-        direct: { url, headers: { 'X-Source': 'XyneSpaces', ...clawServiceHeaders('POST', url) } },
+        direct: { url, headers: { 'X-Source': 'XyneSpaces', ...clawServiceHeaders('POST', url), ...note } },
         body: payload,
         workspaceId,
         timeoutMs: 30_000,
@@ -2497,6 +2585,7 @@ async function dispatchClawAgent(
         'Content-Type': 'application/json',
         'X-Source': 'XyneSpaces',
         ...clawServiceHeaders('POST', url),
+        ...note,
       },
       body,
       signal: AbortSignal.timeout(30_000),
@@ -2518,14 +2607,15 @@ async function dispatchClawAgent(
 
 /**
  * Revoke every Claw device and delegation of the user (logout, deactivation): their browsers'
- * device keys stop starting runs and opening history at once (Claw's data plane, devices.rs).
+ * device keys stop starting runs and opening history at once (Claw's data plane, devices.rs, which
+ * checks the signed revoke that claw-auth relays).
  */
-export async function revokeClawDevices(userId: string, workspaceId?: string): Promise<void> {
+export async function revokeClawDevices(user: { id: string; memberId: string }, workspaceId?: string): Promise<void> {
   const url = `${getClawBaseUrl()}/claw/api/v1/devices/revoke`;
   const response = await clawFetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...extractUserIdHeader(userId, workspaceId) },
-    body: JSON.stringify({ all: true }),
+    headers: { 'Content-Type': 'application/json', ...extractUserIdHeader(user.id, workspaceId) },
+    body: JSON.stringify({ spacesRevoke: mintClawRevoke(user) }),
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) throw new Error(`claw-auth devices/revoke: HTTP ${response.status}`);
@@ -2611,7 +2701,7 @@ export async function runClawAgent(req: AppMentionAgentRequest): Promise<{ dispa
   // /webhook/<agentSlug> URL was removed from the installation flow, so the
   // webhook cannot be resolved from its URL suffix anymore. Resolve the agent
   // first and use its Spaces app user id to find the corresponding install.
-  const agents = await listS2SClawAgents();
+  const agents = await listS2SClawAgents(req.workspaceId);
   const agent = agents.find((candidate) => candidate.slug === req.agentSlug);
 
   let installedApp = agent?.spacesAppUserId
@@ -2783,8 +2873,10 @@ export async function forkClawConversation(params: {
   targetConversationId: string;
   userId: string;
   spacesWorkspaceId?: string;
+  /** The user's Claw device asking for this fork; Claw copies the history only with it. */
+  deviceSignature?: string;
 }): Promise<{ success: boolean; error?: string }> {
-  const { agentSlug, sourceConversationId, targetConversationId, userId, spacesWorkspaceId } =
+  const { agentSlug, sourceConversationId, targetConversationId, userId, spacesWorkspaceId, deviceSignature } =
     params;
   const url = `${getClawBaseUrl()}/claw/api/v1/agent-chat/${encodeURIComponent(agentSlug)}/chat/${encodeURIComponent(sourceConversationId)}/fork`;
   let res: globalThis.Response;
@@ -2796,7 +2888,7 @@ export async function forkClawConversation(params: {
         ...extractUserIdHeader(userId, spacesWorkspaceId),
         ...clawServiceHeaders('POST', url),
       },
-      body: JSON.stringify({ targetConversationId }),
+      body: JSON.stringify({ targetConversationId, deviceSignature }),
       signal: AbortSignal.timeout(30_000),
     });
   } catch (err) {
@@ -2845,15 +2937,16 @@ export async function getDailyBriefConfig(
 
 /** PUT the user's Daily Brief config ({ enabled?, instructions?, instructionsEnabled? }). */
 export async function saveDailyBriefConfig(
-  req: { headers?: { cookie?: string } },
+  req: { headers?: { cookie?: string; 'x-platform'?: string | string[] } },
   userId: string,
-  body: { enabled?: boolean; instructions?: string | null; instructionsEnabled?: boolean }
+  body: { enabled?: boolean; instructions?: string | SealedTextInput | null; instructionsEnabled?: boolean }
 ): Promise<unknown> {
   const response = await clawFetch(`${DAILY_BRIEF_BASE()}/config`, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
       ...extractCookieHeader(req),
+      ...extractPlatformHeader(req),
       ...extractUserIdHeader(userId),
     },
     body: JSON.stringify(body),

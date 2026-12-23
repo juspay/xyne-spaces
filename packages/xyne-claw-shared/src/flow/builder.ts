@@ -7,7 +7,7 @@
  * in xyne-claw-shared. They mirror @xyne/shared/types/flowUI exactly.
  */
 
-import { twinDeliveryParts, type TwinDelivery, type TwinReplyDestination } from "../types/twin-delivery.js";
+import { JOB_CONTEXT_ID, JOB_CARD_ID, JOB_TASK_ID } from './job-approval.js';
 import type { UserQuestion } from "../tools/types.js";
 import { normalizeUnifiedPatch } from "./unified-patch.js";
 
@@ -350,9 +350,14 @@ export function buildWriteApprovalFlow(
     /** Signed into the action when a subagent's credential decided the call —
      *  flow-action re-resolves that credential from it on approve. */
     subagentId?: string;
+    /** Signed: the called agent that queued the write, and the card's own id. */
+    queuedBy?: string;
+    cardId?: string;
     channelId?: string;
     conversationId?: string;
   },
+  /** False for an agent's own run: it has no person to continue as. */
+  opts: { canContinue?: boolean } = {},
 ): FlowDefinition {
   return new FlowBuilder(`write-approval-${crypto.randomUUID()}`)
     .setTitle('Action Approval')
@@ -367,7 +372,9 @@ export function buildWriteApprovalFlow(
     })
     .addRow('actions', [
       FlowBuilder.button('approve', '✓  Approve', { type: 'submit', actionId: 'approve-write', successMessage: 'Approved' }, { variant: 'primary' }),
-      FlowBuilder.button('approve-continue', '✓  Approve & Continue', { type: 'submit', actionId: 'approve-continue', successMessage: 'Approved — continuing' }, { variant: 'secondary' }),
+      ...(opts.canContinue === false
+        ? []
+        : [FlowBuilder.button('approve-continue', '✓  Approve & Continue', { type: 'submit', actionId: 'approve-continue', successMessage: 'Approved — continuing' }, { variant: 'secondary' })]),
       FlowBuilder.button('decline', '✕  Decline', { type: 'submit', actionId: 'decline-write' }, { variant: 'destructive' }),
     ])
     .setData({
@@ -379,6 +386,8 @@ export function buildWriteApprovalFlow(
       signature: action.signature,
       agentSlug: action.agentSlug,
       ...(action.subagentId ? { subagentId: action.subagentId } : {}),
+      ...(action.queuedBy ? { queuedBy: action.queuedBy } : {}),
+      ...(action.cardId ? { cardId: action.cardId } : {}),
       ...(action.channelId !== undefined ? { channelId: action.channelId } : {}),
       ...(action.conversationId !== undefined ? { conversationId: action.conversationId } : {}),
     })
@@ -404,9 +413,14 @@ export function buildWriteResultFlow(opts: {
     signature: string;
     agentSlug: string;
     subagentId?: string;
+    /** Signed: the called agent that queued the write, and the card's own id. */
+    queuedBy?: string;
+    cardId?: string;
     channelId?: string;
     conversationId?: string;
     spacesAppId?: string;
+    /** False for an agent's own run, as in buildWriteApprovalFlow. */
+    canContinue?: boolean;
   };
 }): FlowDefinition {
   const b = new FlowBuilder(`write-result-${crypto.randomUUID()}`)
@@ -426,7 +440,9 @@ export function buildWriteResultFlow(opts: {
   if (!opts.ok && opts.retry) {
     b.addRow('res-actions', [
       FlowBuilder.button('retry', '↻  Retry', { type: 'submit', actionId: 'retry-write', successMessage: 'Retrying' }, { variant: 'primary' }),
-      FlowBuilder.button('retry-continue', '↻  Retry & Continue', { type: 'submit', actionId: 'retry-continue', successMessage: 'Retrying' }, { variant: 'secondary' }),
+      ...(opts.retry.canContinue === false
+        ? []
+        : [FlowBuilder.button('retry-continue', '↻  Retry & Continue', { type: 'submit', actionId: 'retry-continue', successMessage: 'Retrying' }, { variant: 'secondary' })]),
     ]).setData({
       actionType: 'write',
       serverType: opts.retry.serverType,
@@ -436,6 +452,8 @@ export function buildWriteResultFlow(opts: {
       signature: opts.retry.signature,
       agentSlug: opts.retry.agentSlug,
       ...(opts.retry.subagentId ? { subagentId: opts.retry.subagentId } : {}),
+      ...(opts.retry.queuedBy ? { queuedBy: opts.retry.queuedBy } : {}),
+      ...(opts.retry.cardId ? { cardId: opts.retry.cardId } : {}),
       ...(opts.retry.channelId !== undefined ? { channelId: opts.retry.channelId } : {}),
       ...(opts.retry.conversationId !== undefined ? { conversationId: opts.retry.conversationId } : {}),
       ...(opts.retry.spacesAppId !== undefined ? { spacesAppId: opts.retry.spacesAppId } : {}),
@@ -446,179 +464,55 @@ export function buildWriteResultFlow(opts: {
 }
 
 /**
- * Digital Twin approval — shows draft response + Approve/Decline + optional edit textarea.
- * Context data stored in flowJSON.data so flow-action.ts can post as the user.
- */
-export interface TwinApprovalFlowParams {
-  /** The Twin's structured proposal — react and/or reply, and where. */
-  delivery: TwinDelivery;
-  /** The message that triggered the Twin (the react target + display context). */
-  sourceMessageId?: string;
-  /** Origin channel + thread the mention came from (the default reply target). */
-  targetChannelId: string;
-  targetConversationId: string;
-  mentionedUserId: string;
-  workspaceId: string;
-  /** The person who mentioned the user (display + dm_sender destination). */
-  senderId?: string;
-  senderName: string;
-  channelName: string;
-  /** The incoming message text (shown as context + paired for learning). */
-  task: string;
-  agentSlug?: string;
-  dmChannelId?: string;
-  spacesBaseUrl?: string;
-}
-
-/** Human label for a resolved reply destination, shown in the approval card. */
-function twinDestinationLabel(
-  dest: TwinReplyDestination | undefined,
-  originChannelName: string,
-  senderName: string,
-): string {
-  switch (dest?.kind) {
-    case undefined:
-    case "origin_thread": return "this thread";
-    case "origin_channel": return `#${originChannelName} (new message)`;
-    case "dm_sender": return `DM to ${senderName}`;
-    case "dm": return `DM to ${dest.userName ?? "a teammate"}`;
-    case "channel": return `#${dest.channelName ?? dest.channelId}`;
-    case "thread": return `a thread in #${dest.channelName ?? dest.channelId}`;
-  }
-}
-
-/**
- * Digital Twin approval DM. Renders the Twin's STRUCTURED proposal (react with
- * an emoji and/or reply, and where) — never raw assistant text — and, on Approve,
- * hands the delivery back to the flow-action handler which executes it as the
- * user. React targets the triggering message; a reply's destination defaults to
- * the origin thread and is shown explicitly when the Twin chose to reply elsewhere.
- */
-export function buildTwinApprovalFlow(params: TwinApprovalFlowParams): FlowDefinition {
-  const {
-    delivery, sourceMessageId, targetChannelId, targetConversationId,
-    mentionedUserId, workspaceId, senderId, senderName, channelName, task,
-    agentSlug, dmChannelId, spacesBaseUrl,
-  } = params;
-
-  const { emoji: willReact, message: willReply } = twinDeliveryParts(delivery.action);
-  const message = delivery.message ?? "";
-  const dest = delivery.destination;
-  const destLabel = twinDestinationLabel(dest, channelName, senderName);
-
-  // Deep link back to the originating thread so the reviewer can open the full
-  // context in one tap. Rendered as a Slack-mrkdwn link the TextNode parser
-  // turns into an <a>. `spaces-tools.ts` uses the same /chat/dir/<ch>/<conv> path.
-  const threadLink = spacesBaseUrl
-    ? `\n\n<${spacesBaseUrl.replace(/\/+$/, '')}/chat/dir/${targetChannelId}/${targetConversationId}|↗ Open thread>`
-    : '';
-
-  // One-line summary of what Approve will do, so the reviewer sees intent at a glance.
-  const planParts: string[] = [];
-  if (willReact) planParts.push(`react ${delivery.emoji ?? ''}`.trim());
-  if (willReply) planParts.push(`reply in *${destLabel}*`);
-  const planLine = `*On approve:* ${planParts.join(' · ')}`;
-  const reasonLine = willReply && dest && dest.kind !== 'origin_thread' && delivery.destinationReason
-    ? `\n_Why here: ${delivery.destinationReason}_`
-    : '';
-
-  const b = new FlowBuilder(`twin-approval-${crypto.randomUUID()}`)
-    .setTitle('Digital Twin Response')
-    .addText('context', `*${senderName}* mentioned you in *#${channelName}*:\n> ${task}${threadLink}`)
-    .addDivider('d1')
-    .addText('plan', `${planLine}${reasonLine}`);
-
-  // Editable body only when the Twin is actually posting a message.
-  if (willReply) {
-    b.addTextarea('edit', 'editedContent', { label: 'Proposed reply:', rows: 10 });
-  }
-
-  b.addDivider('d2')
-    .addRow('actions', [
-      FlowBuilder.button('approve', willReply ? 'Approve & Send' : 'Approve', { type: 'submit', actionId: 'twin-approve', successMessage: 'Done' }, { variant: 'primary' }),
-      FlowBuilder.button('decline', 'Decline', { type: 'submit', actionId: 'twin-decline' }, { variant: 'destructive' }),
-    ])
-    .setData({
-      actionType: 'twin-approval',
-      targetChannelId,
-      targetConversationId,
-      mentionedUserId,
-      workspaceId,
-      // The reply body (the approve handler prefers the edited textarea value).
-      messageContent: message,
-      // Structured delivery — read back by the approve handler to execute react
-      // and/or post-to-destination. Stored flat so it survives the flow JSON
-      // round-trip through Spaces without nested-object surprises.
-      deliveryAction: delivery.action,
-      ...(delivery.emoji ? { deliveryEmoji: delivery.emoji } : {}),
-      destinationKind: dest?.kind ?? 'origin_thread',
-      ...(dest?.kind === 'channel' ? { destinationChannelId: dest.channelId, ...(dest.channelName ? { destinationChannelName: dest.channelName } : {}) } : {}),
-      ...(dest?.kind === 'thread' ? { destinationChannelId: dest.channelId, destinationConversationId: dest.conversationId, ...(dest.channelName ? { destinationChannelName: dest.channelName } : {}) } : {}),
-      // DM to a specific person: carry their userId so the approve handler can
-      // open/resolve the DM channel. `dm_sender` needs nothing extra — it resolves
-      // to the stored senderId at approve time.
-      ...(dest?.kind === 'dm' ? { destinationUserId: dest.userId, ...(dest.userName ? { destinationUserName: dest.userName } : {}) } : {}),
-      ...(delivery.destinationReason ? { destinationReason: delivery.destinationReason } : {}),
-      ...(sourceMessageId ? { sourceMessageId } : {}),
-      // Persist the incoming message + participants so the approve/decline
-      // handlers can record the outcome for the daily learning loop.
-      incomingTask: task,
-      channelName,
-      ...(senderId ? { senderId } : {}),
-      ...(agentSlug ? { agentSlug } : {}),
-      ...(dmChannelId ? { dmChannelId } : {}),
-    });
-
-  const flow = b.build();
-  if (willReply) flow.state.values['editedContent'] = message;
-  return flow;
-}
-
-/**
- * Scheduled-job channel-post approval card.
- *
- * A scheduled job whose result is configured to post as a TOP-LEVEL message in a
- * channel (`replyMode === "channel"`) is a broadcast — it should never be armed
- * silently. claw-auth creates such a job in `pending_approval` and posts THIS
- * card to the thread the request came from. Only the creator may approve; on
- * Approve the flow-action handler flips the row to `active` and enqueues it in
- * BullMQ. Decline cancels the row. Nothing is scheduled until Approve.
+ * Approval card for a scheduled job an agent set up, or one that posts to a channel. claw-auth keeps
+ * the job `pending_approval` and posts THIS card; on Approve the clicking browser signs the job as
+ * shown here (job-approval.ts), and the flow-action handler stores that approval and starts the
+ * schedule. Decline cancels the job. Nothing is scheduled until Approve.
  */
 export interface ScheduledJobApprovalFlowParams {
   scheduledJobId: string;
+  /** Who may approve: the person it was set up for, or "agent" for a job of the agent's own run. */
   creatorUserId: string;
-  /** Human summary of the schedule, e.g. "Every weekday at 9:00 AM IST" or "Once, in ~2h". */
+  /** Human summary of the schedule. */
   scheduleSummary: string;
-  /** The task/prompt the job will run. */
+  /** The exact task and context the job runs with: shown whole, as they are what gets signed. */
   task: string;
-  /** Channel the result would post into (targetChannelId ?? channelId). */
-  targetChannelId: string;
-  /** Optional human channel name for display (falls back to the id). */
-  channelName?: string;
-  /** Optional job label. */
+  context?: string;
+  /** Where its results go, e.g. "replies in this thread". */
+  postsTo: string;
   label?: string;
-  agentSlug?: string;
+  agentId: string;
+  agentSlug: string;
+  /** The thread the card is in, when whoever can see it may approve (a job of the agent's own run). */
+  conversationId?: string;
 }
 
 export function buildScheduledJobApprovalFlow(params: ScheduledJobApprovalFlowParams): FlowDefinition {
-  const {
-    scheduledJobId, creatorUserId, scheduleSummary, task,
-    targetChannelId, channelName, label, agentSlug,
-  } = params;
+  const { scheduledJobId, creatorUserId, scheduleSummary, task, context, postsTo, label, agentId, agentSlug, conversationId } = params;
+  const name = label?.replace(/[\s*_~`<>|]+/g, ' ').trim();
+  // As they are, not converted to mrkdwn: the browser signs this text.
+  const exact = (id: string, content: string): FlowComponent => ({ id, type: 'text', props: { content } });
 
-  const channelLabel = channelName ? `#${channelName}` : targetChannelId;
-  const taskLine = task.length > 400 ? `${task.slice(0, 400)}…` : task;
-
-  const b = new FlowBuilder(`schedule-approval-${crypto.randomUUID()}`)
-    .setTitle('Scheduled post to a channel — approval needed')
-    .addText('intro', `This scheduled job is set to post its result as a **new message in ${channelLabel}**, visible to everyone in that channel. It will not run until you approve it.`, { variant: 'muted', size: 'sm' })
+  return new FlowBuilder(`schedule-approval-${crypto.randomUUID()}`)
+    .setTitle('Scheduled job: approval needed')
+    .addText(
+      'intro',
+      conversationId
+        ? 'The agent wants to schedule this. It will run as **whoever approves it**, with their connections, for up to 90 days.'
+        : 'This will run as **you**, with your connections, for up to 90 days. It does not run until you approve it.',
+      { variant: 'muted', size: 'sm' },
+    )
     .addDivider('d1')
     .addText('summary', [
-      label ? `*Job:* ${label}` : null,
+      name ? `*Job:* ${name}` : null,
       `*Schedule:* ${scheduleSummary}`,
-      `*Posts to:* ${channelLabel}`,
-      `*Task:* ${taskLine}`,
+      `*Posts:* ${postsTo}, in this workspace`,
     ].filter(Boolean).join('\n'))
+    .addCard(JOB_CARD_ID, [
+      FlowBuilder.text('task-label', '*Task:*'),
+      exact(JOB_TASK_ID, task),
+      ...(context ? [FlowBuilder.text('context-label', '*Context:*'), exact(JOB_CONTEXT_ID, context)] : []),
+    ], { maxHeight: '280px', overflowY: 'auto' })
     .addDivider('d2')
     .addRow('actions', [
       FlowBuilder.button('approve', '✓  Approve & schedule', { type: 'submit', actionId: 'schedule-approve', successMessage: 'Scheduled' }, { variant: 'primary' }),
@@ -628,12 +522,12 @@ export function buildScheduledJobApprovalFlow(params: ScheduledJobApprovalFlowPa
       actionType: 'schedule-approval',
       scheduledJobId,
       creatorUserId,
-      targetChannelId,
-      ...(channelName ? { channelName } : {}),
-      ...(agentSlug ? { agentSlug } : {}),
-    });
-
-  return b.build();
+      agentId,
+      agentSlug,
+      ...(label ? { label } : {}),
+      ...(conversationId ? { conversationId } : {}),
+    })
+    .build();
 }
 
 
@@ -919,8 +813,9 @@ function diffLineComponent(id: string, kind: 'ctx' | 'add' | 'del', text: string
 }
 
 /**
- * Skill-update approval — raised by the `update-skill` tool, DM'd to the
- * skill's owner. Git-style rendering (2026-07-15 redesign): header + stat
+ * Skill-update notice — raised by the `update-skill` tool, DM'd to the
+ * skill's owner. Only an admin approves (Claw's Requests tab); the skill keeps
+ * its current version until then. Git-style rendering (2026-07-15 redesign): header + stat
  * chips, one-line summary, per-hunk cards with green/red line highlighting,
  * an explicit SHRINK WARNING when the proposal deletes far more than it adds
  * (the guard that would have flagged the truncated-tool-args incident), and
@@ -938,7 +833,6 @@ export function buildSkillUpdateApprovalFlow(
     diff?: { hunks: Array<{ header: string; lines: Array<{ kind: 'ctx' | 'add' | 'del'; text: string }> }>; added: number; removed: number };
     /** Legacy fallback: preformatted fenced diff text. Used when `diff` absent. */
     diffText?: string;
-    summary?: string;
     agentSlug?: string;
     /** Unique app id — lets the /action handler resolve the agent token
      *  unambiguously (agentSlug alone is ambiguous for global/multi-org
@@ -954,9 +848,6 @@ export function buildSkillUpdateApprovalFlow(
   const stats = context.diff ? `  ·  *+${context.diff.added}* / *−${context.diff.removed}*  ·  ${context.diff.hunks.length} hunk${context.diff.hunks.length === 1 ? '' : 's'}` : '';
   b.addText('meta', `proposed by *${context.proposerName}* on \`${context.skillSlug}\`${stats}`, { variant: 'muted', size: 'sm' });
 
-  if (context.summary) {
-    b.addText('summary', `*Summary:* ${context.summary.length > 300 ? `${context.summary.slice(0, 300)}…` : context.summary}`);
-  }
 
   // Shrink warning — a proposal that deletes much more than it adds is the
   // signature of truncated tool arguments (a "full replacement" that lost its
@@ -1004,11 +895,10 @@ export function buildSkillUpdateApprovalFlow(
     b.addText('diff', context.diffText);
   }
 
+  // The proposal is a stored text: only an admin's device can open and decide it (G4).
+  const reviewUrl = `${(context.spacesBaseUrl ?? '').replace(/\/$/, '')}/ai/admin?tab=requests`;
   b.addDivider('d2')
-    .addRow('actions', [
-      FlowBuilder.button('approve', '✓  Approve', { type: 'submit', actionId: 'skill-update-approve', successMessage: 'Approved' }, { variant: 'primary' }),
-      FlowBuilder.button('decline', '✕  Decline', { type: 'submit', actionId: 'skill-update-decline' }, { variant: 'destructive' }),
-    ])
+    .addText('review', `Only an admin can approve this update, in Claw: [open the requests](${reviewUrl}). The skill keeps its current version until then.`)
     .setData({
       actionType: 'skill-update',
       requestId: context.requestId,
@@ -1084,6 +974,9 @@ export function buildTicketProposalFlow(
     /** Signed into the action when a subagent's credential decided the call —
      *  flow-action re-resolves that credential from it on approve. */
     subagentId?: string;
+    /** Signed: the called agent that queued the write, and the card's own id. */
+    queuedBy?: string;
+    cardId?: string;
     channelId?: string;
     conversationId?: string;
   },
@@ -1113,6 +1006,8 @@ export function buildTicketProposalFlow(
       signature: action.signature,
       agentSlug: action.agentSlug,
       ...(action.subagentId ? { subagentId: action.subagentId } : {}),
+      ...(action.queuedBy ? { queuedBy: action.queuedBy } : {}),
+      ...(action.cardId ? { cardId: action.cardId } : {}),
       ...(action.channelId !== undefined ? { channelId: action.channelId } : {}),
       ...(action.conversationId !== undefined ? { conversationId: action.conversationId } : {}),
     })

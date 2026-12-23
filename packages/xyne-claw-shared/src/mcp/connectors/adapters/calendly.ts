@@ -13,7 +13,7 @@ import type { HttpMcpAdapter } from "../types.js";
  * below MUST match those exact names — `routes/mcp.ts` uses an `.includes(tool)`
  * check to force the "ask" approval gate, so any mismatch causes write tools
  * to execute silently without user confirmation. Keep this list in sync with
- * the canonical seed in `routes/calendly-oauth.ts → ensureCalendlyServer`.
+ * the canonical seed in claw-auth's `routes/oauth-token.ts`.
  */
 export const calendlyAdapter: HttpMcpAdapter = {
   transport: "http",

@@ -11,12 +11,12 @@ import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
-import { mintSessionToken } from "./session-tokens.js";
-import { ingestArtifactSignals } from "./conversation-artifact-signals.js";
 import { authenticatedProviders, localHarnessRepository } from "../repositories/localHarnessRepository.js";
+import { G4_PAUSED } from "./http.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
-import { callbackFetch, internalFetch } from "./safe-fetch.js";
-import { internalServiceHeaders } from "./internal-service-auth.js";
+import { internalFetch } from "./safe-fetch.js";
+import { postRunCallback } from "./internal-service-auth.js";
+import { sessionMcpTools } from "./run-callbacks.js";
 import { runFor } from "./run-control.js";
 import { BrowserRun } from "./transit.js";
 import { z } from "zod";
@@ -24,8 +24,6 @@ import { z } from "zod";
 const log = createLogger("local-harness");
 
 export { LOCAL_HARNESS_PROVIDERS, isLocalHarnessProvider };
-
-const SESSION_TOKEN_TTL_SECONDS = 3600;
 
 export interface StreamAttachment {
   fileName: string;
@@ -75,6 +73,12 @@ export function pinnedModelForProvider(config: unknown, provider: LocalHarnessPr
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
+/** G4 step 1: the device can't fill sealed-text markers and has no passkey, so every run takes the server. */
+function localHarnessPaused(): undefined {
+  log.info("[local-harness] local-harness paused (G4 step 1)");
+  return undefined;
+}
+
 export async function resolveLocalHarnessTarget(args: {
   userId: string;
   orgId: string;
@@ -88,6 +92,7 @@ export async function resolveLocalHarnessTarget(args: {
   personalProvider?: string | undefined;
 }): Promise<{ provider: LocalHarnessProvider; device: LocalHarnessDevice } | undefined> {
   if (!CONFIG.localHarnessEnabled) return undefined;
+  if (G4_PAUSED) return localHarnessPaused();
 
   // Account-wide default (onboarding / Claw Settings "use for all my agents").
   // Ranks below the per-agent pick and above the agent's own providerOrder: it
@@ -143,6 +148,7 @@ export async function resolveLocalHarnessTargetForProvider(
   provider: LocalHarnessProvider,
 ): Promise<{ provider: LocalHarnessProvider; device: LocalHarnessDevice } | undefined> {
   if (!CONFIG.localHarnessEnabled) return undefined;
+  if (G4_PAUSED) return localHarnessPaused();
   const devices = await localHarnessRepository
     .listOnlineDevicesForProvider(userId, provider)
     .catch(() => [] as LocalHarnessDevice[]);
@@ -398,25 +404,6 @@ type McpServerTools = {
   writeTools?: string[];
 };
 
-function sessionAuthHeaders(run: Pick<LocalHarnessRun, "sessionId" | "userId" | "agentSlug">, method: string, url: string): Record<string, string> {
-  const token = mintSessionToken({
-    sessionId: run.sessionId,
-    userId: run.userId,
-    agentSlug: run.agentSlug,
-    ttlSeconds: SESSION_TOKEN_TTL_SECONDS,
-  });
-  return {
-    "Content-Type": "application/json",
-    Authorization: `Bearer ${token}`,
-    "x-session-token": token,
-    ...serviceAuthHeaders("xyne-claw-auth", method, url),
-  };
-}
-
-function mcpUrl(sessionId: string, suffix: string): string {
-  return `${CONFIG.internalUrl}/claw/api/v1/sessions/${encodeURIComponent(sessionId)}/mcp/${suffix}`;
-}
-
 export const LOCAL_TOOL_SERVER_TYPE = "local";
 
 async function localToolsForRun(run: LocalHarnessRun): Promise<LocalHarnessToolSpec[]> {
@@ -460,16 +447,13 @@ async function localToolsForRun(run: LocalHarnessRun): Promise<LocalHarnessToolS
 }
 
 export async function listToolsForRun(run: LocalHarnessRun): Promise<LocalHarnessToolSpec[]> {
-  const res = await internalFetch(
-    mcpUrl(run.sessionId, "tools"),
-    { headers: sessionAuthHeaders(run, "GET", mcpUrl(run.sessionId, "tools")) },
-    { timeoutMs: 60_000 },
-  );
-  if (!res.ok) {
+  // The run's own listing, the one the runtime reads, as the run.
+  const res = await sessionMcpTools(run);
+  if (res.status !== 200) {
     log.warn(`[local-harness] tool listing failed run=${run.id} status=${res.status}`);
     return [];
   }
-  const body = (await res.json()) as { success?: boolean; data?: McpServerTools[] };
+  const body = res.body as { success?: boolean; data?: McpServerTools[] };
   const servers = Array.isArray(body.data) ? body.data : [];
 
   const specs: LocalHarnessToolSpec[] = await localToolsForRun(run);
@@ -585,96 +569,13 @@ export async function callToolForRun(
       return { ok: false, content: `${call.toolName} failed: ${err instanceof Error ? err.message : String(err)}` };
     }
   }
-  const res = await internalFetch(
-    mcpUrl(run.sessionId, "call"),
-    {
-      method: "POST",
-      headers: sessionAuthHeaders(run, "POST", mcpUrl(run.sessionId, "call")),
-      body: JSON.stringify({ serverType: call.serverType, tool: call.toolName, params: call.params }),
-    },
-    // A tool call is bounded by the run itself, not the helper's 15 s default.
-    { timeoutMs: CONFIG.localHarnessRunTimeoutMs },
-  );
-
-  const body = (await res.json().catch(() => ({}))) as {
-    success?: boolean;
-    error?: string;
-    data?: { content?: string; pendingAction?: unknown } | string;
-  };
-
-  if (!res.ok || body.success === false) {
-    const message = body.error ?? `Tool call failed (HTTP ${res.status})`;
-    log.info(`[local-harness] tool call rejected run=${run.id} tool=${call.serverType}/${call.toolName}: ${message}`);
-    return { ok: false, content: message };
-  }
-
-  const data = body.data;
-  const content = typeof data === "string" ? data : (data?.content ?? "");
-
-  if (typeof data !== "string" && data?.pendingAction) {
-    const action = data.pendingAction as Record<string, unknown>;
-    const actionId = typeof action["signature"] === "string" ? action["signature"] : "";
-    if (!actionId) {
-      return { ok: false, content: `${call.toolName} could not be queued for approval — the action was not signed.` };
-    }
-    if (run.pendingActionId) {
-      return {
-        ok: false,
-        content: `Another action is awaiting approval. Stop now and wait for the user to answer the approval card before calling ${call.toolName}.`,
-      };
-    }
-    const stored = await localHarnessRepository
-      .setPendingAction(run.id, actionId, action as never)
-      .catch(() => false);
-    if (!stored) {
-      return {
-        ok: false,
-        content: `Another action is awaiting approval. Stop now and wait for the user to answer the approval card before calling ${call.toolName}.`,
-      };
-    }
-    log.info(`[local-harness] run ${run.id} stopped on approval for ${call.serverType}/${call.toolName}`);
-    return {
-      ok: true,
-      content:
-        `${call.toolName} is queued for the user's approval. Stop now: reply with one short sentence saying the action ` +
-        `awaits approval, and do not retry or work around it.`,
-    };
-  }
-
-  const envelope = run.envelope as unknown as { conversationId?: string };
-  if (envelope?.conversationId) {
-    void ingestArtifactSignals({
-      conversationId: envelope.conversationId,
-      runId: run.sessionId,
-      userId: run.userId,
-      orgId: run.orgId,
-      toolName: call.toolName,
-      toolResult: content,
-    });
-  }
-
-  return { ok: true, content };
-}
-
-function callbackHeaders(run: Pick<LocalHarnessRun, "sessionId" | "userId" | "agentSlug">, url: string): Record<string, string> {
-  return {
-    "Content-Type": "application/json",
-    ...internalServiceHeaders("POST", url),
-    "x-session-token": mintSessionToken({
-      sessionId: run.sessionId,
-      userId: run.userId,
-      agentSlug: run.agentSlug,
-      ttlSeconds: SESSION_TOKEN_TTL_SECONDS,
-    }),
-  };
+  // A connector's tool call runs only through the data plane (routes/mcp.ts mcpCallerGate).
+  log.info(`[local-harness] tool call refused run=${run.id} tool=${call.serverType}/${call.toolName}: not through the data plane`);
+  return { ok: false, content: "MCP tool calls go through the data plane" };
 }
 
 export async function relayProgress(run: LocalHarnessRun, body: Record<string, unknown>): Promise<void> {
-  await callbackFetch(run.progressUrl, {
-    method: "POST",
-    headers: callbackHeaders(run, run.progressUrl),
-    body: JSON.stringify({ ...body, sessionId: run.sessionId }),
-  }).catch((err) => {
+  await postRunCallback(run, run.progressUrl, { ...body, sessionId: run.sessionId }).catch((err) => {
     log.warn(`[local-harness] progress relay failed run=${run.id}: ${err instanceof Error ? err.message : String(err)}`);
   });
 }
@@ -740,10 +641,7 @@ export async function relayResult(
     ? await describeLocalHarnessRun(run).catch(() => null)
     : null;
 
-  await callbackFetch(run.callbackUrl, {
-    method: "POST",
-    headers: callbackHeaders(run, run.callbackUrl),
-    body: JSON.stringify({
+  await postRunCallback(run, run.callbackUrl, {
       status: toCallbackStatus(result.status),
       result: result.text,
       sessionId: run.sessionId,
@@ -757,7 +655,6 @@ export async function relayResult(
       ...(result.toolsUsed?.length ? { toolsUsed: result.toolsUsed } : {}),
       ...(result.tokenUsage ? { tokenUsage: result.tokenUsage } : {}),
       ...(result.error ? { error: result.error } : {}),
-    }),
   }).catch((err) => {
     log.warn(`[local-harness] result relay failed run=${run.id}: ${err instanceof Error ? err.message : String(err)}`);
   });

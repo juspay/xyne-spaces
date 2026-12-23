@@ -17,6 +17,11 @@
       "import": "./dist/sdlc.js",
       "default": "./dist/sdlc.js"
     },
+    "./ai/constants": {
+      "types": "./dist/ai/constants.d.ts",
+      "import": "./dist/ai/constants.js",
+      "default": "./dist/ai/constants.js"
+    },
     "./commands": {
       "types": "./dist/commands.d.ts",
       "import": "./dist/commands.js",
@@ -86,6 +91,26 @@
       "types": "./dist/utils/index.d.ts",
       "import": "./dist/utils/index.js",
       "default": "./dist/utils/index.js"
+    },
+    "./crypto": {
+      "types": "./dist/crypto/index.d.ts",
+      "import": "./dist/crypto/index.js",
+      "default": "./dist/crypto/index.js"
+    },
+    "./zero/types": {
+      "types": "./dist/zero/types.d.ts",
+      "import": "./dist/zero/types.js",
+      "default": "./dist/zero/types.js"
+    },
+    "./activity-metadata": {
+      "types": "./dist/utils/activityMetadataParser.d.ts",
+      "import": "./dist/utils/activityMetadataParser.js",
+      "default": "./dist/utils/activityMetadataParser.js"
+    },
+    "./forwarded-message": {
+      "types": "./dist/forwardedMessage.d.ts",
+      "import": "./dist/forwardedMessage.js",
+      "default": "./dist/forwardedMessage.js"
     },
     "./automations/variable-ref": {
       "types": "./dist/automations/variable-ref.d.ts",

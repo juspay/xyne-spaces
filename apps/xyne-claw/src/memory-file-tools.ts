@@ -17,9 +17,11 @@
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { SERVER } from "./config.js";
+import { currentDataPlaneRun, sealArgsFor, writeMemoryText } from "./data-plane.js";
 
 import { createLogger } from "./logger.js";
 import { clawAuthHeaders } from "./run-credentials.js";
+import { internalFetch } from "./safe-fetch.js";
 const log = createLogger("memory-file-tools");
 
 const MAX_WRITE_CHARS = 20_000;
@@ -64,7 +66,7 @@ export function buildMemoryFileTools(
       try {
         const qs = new URLSearchParams({ agentSlug, userId, ...(name ? { name } : {}) });
         const url = `${baseUrl()}/claw/api/v1/internal/memory/agent-file?${qs.toString()}`;
-        const res = await fetch(url, {
+        const res = await internalFetch(url, {
           headers: clawHeaders(userId, "GET", url),
           signal: AbortSignal.timeout(8_000),
         });
@@ -74,7 +76,7 @@ export function buildMemoryFileTools(
         const data = (await res.json()) as {
           data?: {
             file?: { name: string; content: string } | null;
-            files?: Array<{ name: string; chars: number; loadInPrompt: boolean }>;
+            files?: Array<{ name: string; chars: number | null; loadInPrompt: boolean }>;
           };
         };
         if (name) {
@@ -92,7 +94,7 @@ export function buildMemoryFileTools(
           return { content: [{ type: "text" as const, text: "No memory files yet." }], details: {} };
         }
         const list = files
-          .map((f) => `- ${f.name} (${f.chars} chars${f.loadInPrompt ? ", loaded in prompt" : ""})`)
+          .map((f) => `- ${f.name} (${typeof f.chars === "number" ? `${f.chars} chars` : "sealed"}${f.loadInPrompt ? ", loaded in prompt" : ""})`)
           .join("\n");
         return {
           content: [{ type: "text" as const, text: `Available memory files:\n${list}\n\nCall read-memory-file with a name to read one.` }],
@@ -135,13 +137,19 @@ export function buildMemoryFileTools(
         return { content: [{ type: "text" as const, text: "Error: name and content are required." }], details: {} };
       }
       try {
+        const run = currentDataPlaneRun();
+        if (!run) throw new Error("not in a data plane run");
         const url = `${baseUrl()}/claw/api/v1/internal/memory/agent-file`;
-        const res = await fetch(url, {
-          method: "POST",
-          headers: clawHeaders(userId, "POST", url),
-          body: JSON.stringify({ agentSlug, userId, name, content: content.slice(0, MAX_WRITE_CHARS), mode }),
-          signal: AbortSignal.timeout(8_000),
-        });
+        const post = (body: Record<string, unknown>) =>
+          internalFetch(url, { method: "POST", headers: clawHeaders(userId, "POST", url), body: JSON.stringify(body), signal: AbortSignal.timeout(8_000) });
+        // A file that still holds legacy plaintext is moved to the data plane first, so an append keeps it.
+        const prepared = await post({ agentSlug, userId, name, prepare: true });
+        if (!prepared.ok) {
+          return { content: [{ type: "text" as const, text: `Could not save memory (${prepared.status}).` }], details: {} };
+        }
+        // `content` is the model's reference (sealArgs): the data plane writes the text, claw-auth keeps its marker.
+        const text = await writeMemoryText(run, { agentSlug, name, mode, content });
+        const res = await post({ agentSlug, userId, name, ref: text.marker, chars: text.facts.chars });
         if (!res.ok) {
           const txt = await res.text().catch(() => "");
           return { content: [{ type: "text" as const, text: `Could not save memory (${res.status}): ${txt.slice(0, 160)}` }], details: {} };
@@ -160,5 +168,7 @@ export function buildMemoryFileTools(
     },
   };
 
+  // The data plane seals what the model writes as the file's content.
+  if (currentDataPlaneRun()) sealArgsFor(writeTool.name, { type: "object", properties: { content: { type: "string" } } });
   return [readTool, writeTool];
 }

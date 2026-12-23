@@ -100,6 +100,96 @@ export const GATEWAY_ANSWERS = {
       sourceToDerived: { id: { externalId: derive.externalId }, threadId: { externalId: derive.externalId } },
     }),
   },
+  // ── A desk mailbox's Gmail (deskGmailApi.ts), all factsOnly: ids, label ids, cursors and addresses.
+  /** `GET users/me/history`: each added message's id, thread and labels, the new historyId, the next page. */
+  gmailHistory: {
+    path: '/internal/gateway-answers/gmail-history',
+    contract: defineRequestContract({
+      schema: z.object({
+        history: z
+          .array(
+            z.object({
+              messagesAdded: z
+                .array(z.object({ message: z.object({ id: unreadableString().optional(), threadId: unreadableString().optional(), labelIds: z.array(unreadableString()).optional() }).optional() }))
+                .optional(),
+            }),
+          )
+          .optional(),
+        historyId: unreadableString().optional(),
+        nextPageToken: unreadableString().optional(),
+      }),
+      sourceToDerived: {
+        'history[].messagesAdded[].message.id': { externalId: derive.externalId },
+        'history[].messagesAdded[].message.threadId': { externalId: derive.externalId },
+        'history[].messagesAdded[].message.labelIds[]': { externalId: derive.externalId },
+        historyId: { externalId: derive.externalId },
+        nextPageToken: { pageToken: derive.pageToken },
+      },
+    }),
+  },
+  /** `GET users/me/messages`: each message's id and thread, the next page. */
+  gmailMessageList: {
+    path: '/internal/gateway-answers/gmail-message-list',
+    contract: defineRequestContract({
+      schema: z.object({
+        messages: z.array(z.object({ id: unreadableString().optional(), threadId: unreadableString().optional() })).optional(),
+        nextPageToken: unreadableString().optional(),
+      }),
+      sourceToDerived: {
+        'messages[].id': { externalId: derive.externalId },
+        'messages[].threadId': { externalId: derive.externalId },
+        nextPageToken: { pageToken: derive.pageToken },
+      },
+    }),
+  },
+  /** `GET users/me/profile`: the mailbox's address and current historyId. */
+  gmailProfile: {
+    path: '/internal/gateway-answers/gmail-profile',
+    contract: defineRequestContract({
+      schema: z.object({ emailAddress: unreadableString().optional(), historyId: unreadableString().optional() }),
+      sourceToDerived: { emailAddress: { emailAddress: derive.emailAddress }, historyId: { externalId: derive.externalId } },
+    }),
+  },
+  /** `POST users/me/watch`: the historyId it starts from and its expiry (ms since 1970, as text). */
+  gmailWatch: {
+    path: '/internal/gateway-answers/gmail-watch',
+    contract: defineRequestContract({
+      schema: z.object({ historyId: unreadableString().optional(), expiration: unreadableString().optional() }),
+      sourceToDerived: { historyId: { externalId: derive.externalId }, expiration: { externalId: derive.externalId } },
+    }),
+  },
+  /** `GET users/me/messages/{id}?format=metadata`: the Message-Id and References headers a reply threads on. */
+  gmailThreadingHeaders: {
+    path: '/internal/gateway-answers/gmail-threading-headers',
+    contract: defineRequestContract({
+      schema: z.object({ payload: z.object({ headers: z.array(z.object({ name: unreadableString().optional(), value: unreadableString().optional() })).optional() }).optional() }),
+      sourceToDerived: {
+        'payload.headers[].name': { externalId: derive.externalId },
+        'payload.headers[].value': { messageRef: derive.messageRef, messageRefs: derive.messageRefs },
+      },
+    }),
+  },
+  /**
+   * `GET users/me/messages/{id}` (format full), answered whole as one sealed text (`replyAsText`, wrapped as
+   * `{ text }`): the message kept sealed for compose (`gmailMessageText`: subject, body, sender name,
+   * attachment names and inline bytes), and its facts (fact `gmailMessage`: ids, labels, dates, addresses,
+   * threading headers, subject hash and priority, Meet links, attachment shapes) for the desk pipeline.
+   */
+  gmailMessage: {
+    path: '/internal/gateway-answers/gmail-message',
+    contract: defineRequestContract({
+      schema: z.object({ text: unreadableString() }),
+      sourceToDerived: { text: { gmailMessage: derive.gmailMessage } },
+    }),
+  },
+  /** A Google API error answer: its status and reasons (rateLimitExceeded, …), for retries; the message is dropped. */
+  googleApiError: {
+    path: '/internal/gateway-answers/google-api-error',
+    contract: defineRequestContract({
+      schema: z.object({ error: z.object({ status: unreadableString().optional(), errors: z.array(z.object({ reason: unreadableString().optional() })).optional() }).optional() }),
+      sourceToDerived: { 'error.status': { externalId: derive.externalId }, 'error.errors[].reason': { externalId: derive.externalId } },
+    }),
+  },
   /** Microsoft Graph `createReply` (a reply draft): its ids, as the desk stores them for threading. */
   outlookDraft: {
     path: '/internal/gateway-answers/outlook-draft',
@@ -557,6 +647,70 @@ export const GATEWAY_ANSWERS = {
       },
     }),
   },
+  // ── Google's OAuth token endpoint: tokens stored sealed, the ID token read only as checked facts ──
+  /**
+   * `POST https://oauth2.googleapis.com/token` (an authorization code, or a refresh): the access, refresh and ID
+   * tokens come back as the workspace stores them (ExternalSource's sealed columns), never as text; the ID token's
+   * identity is a fact only when its signature, issuer, audience and expiry check out (verifiedIdToken, with Google's
+   * keys as extractorParams). `expires_in` is a number, plain.
+   */
+  googleOAuthToken: {
+    path: '/internal/gateway-answers/google-oauth-token',
+    contract: defineRequestContract({
+      schema: z.object({
+        access_token: unreadableString().optional(),
+        refresh_token: unreadableString().optional(),
+        id_token: unreadableString().optional(),
+        expires_in: z.number().optional(),
+      }),
+      sourceToDerived: {
+        id_token: { verifiedIdToken: derive.verifiedIdToken },
+      },
+    }),
+  },
+  /**
+   * `POST https://oauth2.googleapis.com/token` for a sign-in: only the ID token's checked identity, as facts
+   * (verifiedIdToken). The manifest rule is `factsOnly`: every token in the answer is dropped after its facts, so
+   * nothing of it comes back, and no workspace key is needed (a sign-in has no workspace yet).
+   */
+  googleSignInToken: {
+    path: '/internal/gateway-answers/google-sign-in-token',
+    contract: defineRequestContract({
+      // `error`: an error answer's code (`invalid_grant` when the user revoked access, …), its description dropped;
+      // read for any token-endpoint error, so a revoked mailbox or calendar is marked disconnected.
+      schema: z.object({ id_token: unreadableString().optional(), error: unreadableString().optional() }),
+      sourceToDerived: { id_token: { verifiedIdToken: derive.verifiedIdToken }, error: { externalId: derive.externalId } },
+    }),
+  },
+  /**
+   * Google's ID token signing keys (JWKS, `GET …/oauth2/v3/certs`), public: each key's id, algorithm, type, modulus and
+   * exponent as facts (id- and base64url-shaped), for the `verifiedIdToken` fact's `extractorParams`.
+   */
+  googleSigningKeys: {
+    path: '/internal/gateway-answers/google-signing-keys',
+    contract: defineRequestContract({
+      schema: z.object({
+        keys: z
+          .array(
+            z.object({
+              kid: unreadableString().optional(),
+              alg: unreadableString().optional(),
+              kty: unreadableString().optional(),
+              n: unreadableString().optional(),
+              e: unreadableString().optional(),
+            }),
+          )
+          .optional(),
+      }),
+      sourceToDerived: {
+        'keys[].kid': { externalId: derive.externalId },
+        'keys[].alg': { externalId: derive.externalId },
+        'keys[].kty': { externalId: derive.externalId },
+        'keys[].n': { pageToken: derive.pageToken },
+        'keys[].e': { pageToken: derive.pageToken },
+      },
+    }),
+  },
   /** A watch channel (`POST …/events/watch`): its id, resource id and expiry (ms since 1970, as text). */
   googleCalendarChannel: {
     path: '/internal/gateway-answers/google-calendar-channel',
@@ -606,6 +760,98 @@ export const GATEWAY_ANSWERS = {
   tags: aiAnswer('/internal/gateway-answers/tags', { tagPicks: derive.tagPicks }),
   /** A ticket title and type: the type as a fact; the title is sealed (compose replyJsonText). */
   ticketTitle: aiAnswer('/internal/gateway-answers/ticket-title', { ticketTitleReply: derive.ticketTitleReply }),
+  // ── LiveKit's server API (livekitGateway.ts), all factsOnly but the room metadata: the backend reads
+  // ids, statuses and counts it or LiveKit made; names, metadata and messages are dropped. Enums come as
+  // their names (`externalId` shape).
+  /** RoomService ListRooms: each room's name (the call id). `numParticipants` is a number (not encrypted). */
+  livekitRooms: {
+    path: '/internal/gateway-answers/livekit-rooms',
+    contract: defineRequestContract({
+      schema: z.object({
+        rooms: z.array(z.object({ name: unreadableString().optional(), sid: unreadableString().optional(), numParticipants: z.number().optional() })).optional(),
+      }),
+      sourceToDerived: { 'rooms[].name': { externalId: derive.externalId }, 'rooms[].sid': { externalId: derive.externalId } },
+    }),
+  },
+  /** One room's metadata, sealed for the call's workspace: merged by compose jsonMerge, never read. */
+  livekitRoomMetadata: {
+    path: '/internal/gateway-answers/livekit-room-metadata',
+    contract: defineRequestContract({
+      schema: z.object({ rooms: z.array(z.object({ name: unreadableString().optional(), metadata: unreadableString().optional() })).optional() }),
+      sourceToDerived: { 'rooms[].name': { externalId: derive.externalId } },
+    }),
+  },
+  /** RoomService ListParticipants: identity (user, agent or bot id), kind, and each track's sid, source and mute (a boolean). */
+  livekitParticipants: {
+    path: '/internal/gateway-answers/livekit-participants',
+    contract: defineRequestContract({
+      schema: z.object({
+        participants: z
+          .array(
+            z.object({
+              identity: unreadableString().optional(),
+              kind: unreadableString().optional(),
+              tracks: z.array(z.object({ sid: unreadableString().optional(), source: unreadableString().optional(), muted: z.boolean().optional() })).optional(),
+            }),
+          )
+          .optional(),
+      }),
+      sourceToDerived: {
+        'participants[].identity': { externalId: derive.externalId },
+        'participants[].kind': { externalId: derive.externalId },
+        'participants[].tracks[].sid': { externalId: derive.externalId },
+        'participants[].tracks[].source': { externalId: derive.externalId },
+      },
+    }),
+  },
+  /** AgentDispatchService CreateDispatch: the dispatch's id, agent, and its jobs' worker and participant. */
+  livekitDispatch: {
+    path: '/internal/gateway-answers/livekit-dispatch',
+    contract: defineRequestContract({
+      schema: z.object({
+        id: unreadableString().optional(),
+        agentName: unreadableString().optional(),
+        state: z.object({ jobs: z.array(z.object({ state: z.object({ workerId: unreadableString().optional(), participantIdentity: unreadableString().optional() }).optional() })).optional() }).optional(),
+      }),
+      sourceToDerived: {
+        id: { externalId: derive.externalId },
+        agentName: { externalId: derive.externalId },
+        'state.jobs[].state.workerId': { externalId: derive.externalId },
+        'state.jobs[].state.participantIdentity': { externalId: derive.externalId },
+      },
+    }),
+  },
+  /** AgentDispatchService ListDispatch (also behind getDispatch): each dispatch, as livekitDispatch. */
+  livekitDispatches: {
+    path: '/internal/gateway-answers/livekit-dispatches',
+    contract: defineRequestContract({
+      schema: z.object({
+        agentDispatches: z
+          .array(
+            z.object({
+              id: unreadableString().optional(),
+              agentName: unreadableString().optional(),
+              state: z.object({ jobs: z.array(z.object({ state: z.object({ workerId: unreadableString().optional(), participantIdentity: unreadableString().optional() }).optional() })).optional() }).optional(),
+            }),
+          )
+          .optional(),
+      }),
+      sourceToDerived: {
+        'agentDispatches[].id': { externalId: derive.externalId },
+        'agentDispatches[].agentName': { externalId: derive.externalId },
+        'agentDispatches[].state.jobs[].state.workerId': { externalId: derive.externalId },
+        'agentDispatches[].state.jobs[].state.participantIdentity': { externalId: derive.externalId },
+      },
+    }),
+  },
+  /** A Twirp error answer: its code (not_found, …), for isLiveKitNotFoundError. The message is dropped. */
+  livekitError: {
+    path: '/internal/gateway-answers/livekit-error',
+    contract: defineRequestContract({
+      schema: z.object({ code: unreadableString().optional() }),
+      sourceToDerived: { code: { externalId: derive.externalId } },
+    }),
+  },
 } as const;
 
 export type GatewayAnswerName = keyof typeof GATEWAY_ANSWERS;

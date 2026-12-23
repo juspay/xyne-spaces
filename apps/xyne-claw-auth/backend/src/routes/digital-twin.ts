@@ -27,12 +27,17 @@
  */
 
 import { Router, type Request, type Response } from "express";
+import { errorMiddleware, pausedFor, refusalStatus } from "../lib/http.js";
+import { getOrgId } from "../middleware/agent-acl.js";
+import { TextInput, textSource } from "./texts.js";
 import type { DigitalTwinPipelineEvent, Prisma } from "@prisma/client";
 import { errMsg } from "../lib/errors.js";
 import { DIGITAL_TWIN_BANK_ID, getMemoryProvider } from "xyne-claw-shared";
 import { prisma } from "../db.js";
 import { createLogger, createTraceId } from "../logger.js";
 import { requireUserAuth } from "../middleware/require-auth.js";
+import { guard } from "../acl/guard.js";
+import * as twin from "../acl/policies/digital-twin.js";
 import { countUserRecords } from "../services/userMemoryFetcher.js";
 import { fetchSourceRecords } from "../services/twinSourceRecords.js";
 import { recordPipelineEvent } from "../services/digitalTwinPipelineEvents.js";
@@ -173,6 +178,7 @@ function guarded(failMsg: string, fn: TwinHandler) {
     try {
       await handler(req, res);
     } catch (err) {
+      if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
       logger.error(failMsg, { err: errMsg(err) });
       res.status(500).json({ success: false, error: "Internal error" });
     }
@@ -230,7 +236,7 @@ function toEventSummary(row: PipelineEventRow) {
 
 // ── 1. Status ──────────────────────────────────────────────────────────────
 
-digitalTwinRouter.get("/status", requireUserAuth, guarded("[digital-twin] /status failed", async (req, res, userId) => {
+digitalTwinRouter.get("/status", requireUserAuth, guard({ who: ["user"] }), guarded("[digital-twin] /status failed", async (req, res, userId) => {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: {
@@ -298,7 +304,7 @@ digitalTwinRouter.get("/status", requireUserAuth, guarded("[digital-twin] /statu
 
 // ── 2. Estimate (consent-screen support) ───────────────────────────────────
 
-digitalTwinRouter.get("/estimate", requireUserAuth, guarded("[digital-twin] /estimate failed", async (req, res, userId) => {
+digitalTwinRouter.get("/estimate", requireUserAuth, guard({ who: ["user"] }), guarded("[digital-twin] /estimate failed", async (req, res, userId) => {
   const fromStr = String(req.query["from"] ?? "");
   const toStr = String(req.query["to"] ?? new Date().toISOString().slice(0, 10));
   const from = new Date(fromStr);
@@ -319,7 +325,9 @@ digitalTwinRouter.get("/estimate", requireUserAuth, guarded("[digital-twin] /est
 
 // ── 3. Enable ──────────────────────────────────────────────────────────────
 
-digitalTwinRouter.post("/enable", requireUserAuth, guarded("[digital-twin] /enable failed", async (req, res, userId) => {
+// Enabling without a backfill still seeds the default files.
+const asksBackfill = (req: Request): boolean => (req.body as { backfill?: unknown } | undefined)?.backfill != null;
+digitalTwinRouter.post("/enable", requireUserAuth, guard({ who: ["user"] }), pausedFor("memory-curation-paused", asksBackfill), guarded("[digital-twin] /enable failed", async (req, res, userId) => {
   const body = (req.body ?? {}) as { backfill?: { from?: string; to?: string } | null };
   const now = new Date();
   let backfillState: StrictBackfillState | null = null;
@@ -386,7 +394,7 @@ digitalTwinRouter.post("/enable", requireUserAuth, guarded("[digital-twin] /enab
 // from the exact cursor. Distinct from /disable (which turns the Twin off and
 // clears state): pause keeps the Twin enabled and the state intact.
 
-digitalTwinRouter.post("/backfill/pause", requireUserAuth, guarded("[digital-twin] /backfill/pause failed", async (req, res, userId) => {
+digitalTwinRouter.post("/backfill/pause", requireUserAuth, guard({ who: ["user"] }), guarded("[digital-twin] /backfill/pause failed", async (req, res, userId) => {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { digitalTwinBackfillState: true },
@@ -405,7 +413,7 @@ digitalTwinRouter.post("/backfill/pause", requireUserAuth, guarded("[digital-twi
   res.json({ success: true, data: { paused: pausedSources > 0, pausedSources, cancelledJobs } });
 }));
 
-digitalTwinRouter.post("/backfill/resume", requireUserAuth, guarded("[digital-twin] /backfill/resume failed", async (req, res, userId) => {
+digitalTwinRouter.post("/backfill/resume", requireUserAuth, guard({ who: ["user"] }), pausedFor("memory-curation-paused"), guarded("[digital-twin] /backfill/resume failed", async (req, res, userId) => {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { digitalTwinEnabled: true, digitalTwinBackfillState: true },
@@ -448,7 +456,7 @@ digitalTwinRouter.post("/backfill/resume", requireUserAuth, guarded("[digital-tw
 // Named documents (soul.md, people.md, …) the twin always loads. Up to
 // MAX_LOADED_FILES are injected into the system prompt, each ≤ MAX_FILE_CHARS.
 
-digitalTwinRouter.get("/memory-files", requireUserAuth, guarded("[digital-twin] list memory-files failed", async (req, res, userId) => {
+digitalTwinRouter.get("/memory-files", requireUserAuth, guard({ who: ["user"] }), guarded("[digital-twin] list memory-files failed", async (req, res, userId) => {
   // Make sure a returning user who enabled before this feature still gets the
   // default structure.
   await ensureDefaultFiles(TWIN_AGENT_SLUG, userId).catch(() => {});
@@ -459,29 +467,33 @@ digitalTwinRouter.get("/memory-files", requireUserAuth, guarded("[digital-twin] 
   });
 }));
 
-digitalTwinRouter.put("/memory-files/:name", requireUserAuth, guarded("[digital-twin] put memory-file failed", async (req, res, userId) => {
+digitalTwinRouter.put("/memory-files/:name", requireUserAuth, guard({ who: ["user"], params: { name: twin.ownFile } }), guarded("[digital-twin] put memory-file failed", async (req, res, userId) => {
   const name = String(req.params.name ?? "");
   if (!MEMORY_FILE_NAME_RE.test(name)) {
     res.status(400).json({ success: false, error: "Invalid file name" });
     return;
   }
-  const body = (req.body ?? {}) as { content?: unknown };
-  if (typeof body.content !== "string") {
-    res.status(400).json({ success: false, error: "content (string) is required" });
+  const content = TextInput.safeParse((req.body ?? {}).content);
+  if (!content.success) {
+    res.status(400).json({ success: false, error: "content (a string or a sealed text) is required" });
     return;
   }
-  const overCap = body.content.length > MAX_FILE_CHARS;
+  const overCap = typeof content.data === "string" && content.data.length > MAX_FILE_CHARS;
+  const { source, base } = textSource(req, content.data);
+  const orgId = getOrgId(req);
   const file = await upsertFile({
     agentSlug: TWIN_AGENT_SLUG,
     owner: userId,
     name,
-    content: body.content,
+    content: source,
+    ...(orgId ? { actor: { orgId, userId } } : {}),
+    base,
     updatedBy: "user",
   });
   res.json({ success: true, data: { file, truncated: overCap, maxChars: MAX_FILE_CHARS } });
 }));
 
-digitalTwinRouter.post("/memory-files/:name/load", requireUserAuth, guarded("[digital-twin] toggle memory-file load failed", async (req, res, userId) => {
+digitalTwinRouter.post("/memory-files/:name/load", requireUserAuth, guard({ who: ["user"], params: { name: twin.ownFile } }), guarded("[digital-twin] toggle memory-file load failed", async (req, res, userId) => {
   try {
     const name = String(req.params.name ?? "");
     const body = (req.body ?? {}) as { load?: unknown };
@@ -504,7 +516,7 @@ digitalTwinRouter.post("/memory-files/:name/load", requireUserAuth, guarded("[di
   }
 }));
 
-digitalTwinRouter.delete("/memory-files/:name", requireUserAuth, guarded("[digital-twin] delete memory-file failed", async (req, res, userId) => {
+digitalTwinRouter.delete("/memory-files/:name", requireUserAuth, guard({ who: ["user"], params: { name: twin.ownFile } }), guarded("[digital-twin] delete memory-file failed", async (req, res, userId) => {
   const name = String(req.params.name ?? "");
   const deleted = await deleteFile(TWIN_AGENT_SLUG, userId, name);
   res.json({ success: true, data: { deleted } });
@@ -513,7 +525,7 @@ digitalTwinRouter.delete("/memory-files/:name", requireUserAuth, guarded("[digit
 // Rebuild the persona files from approved memories (soul synthesizer, Phase 4).
 // N LLM calls (~30-60s) → runs in the background, returns 202. The client
 // re-fetches /memory-files after a short delay to see the result.
-digitalTwinRouter.post("/synthesize", requireUserAuth, withUser(async (req, res, userId) => {
+digitalTwinRouter.post("/synthesize", requireUserAuth, guard({ who: ["user"] }), pausedFor("memory-curation-paused"), withUser(async (req, res, userId) => {
   if (inFlightSynth.has(userId)) {
     res.status(202).json({ success: true, data: { status: "already-running" } });
     return;
@@ -532,7 +544,7 @@ digitalTwinRouter.post("/synthesize", requireUserAuth, withUser(async (req, res,
 // RANGE. Runs in the background (Hindsight invalidations are slow HTTP calls);
 // responds 202 and the client polls /status (memoryDeleteInProgress + the
 // dropping memoryCount) for a live indicator. Used to wipe + re-backfill clean.
-digitalTwinRouter.post("/memories/delete", requireUserAuth, withUser(async (req, res, userId) => {
+digitalTwinRouter.post("/memories/delete", requireUserAuth, guard({ who: ["user"] }), withUser(async (req, res, userId) => {
   const body = (req.body ?? {}) as { mode?: string; from?: string; to?: string };
   const mode = body.mode === "range" ? "range" : "all";
 
@@ -602,7 +614,7 @@ digitalTwinRouter.post("/memories/delete", requireUserAuth, withUser(async (req,
   });
 }));
 
-digitalTwinRouter.post("/disable", requireUserAuth, guarded("[digital-twin] /disable failed", async (req, res, userId) => {
+digitalTwinRouter.post("/disable", requireUserAuth, guard({ who: ["user"] }), guarded("[digital-twin] /disable failed", async (req, res, userId) => {
   const { deleteMemories } = (req.body ?? {}) as { deleteMemories?: boolean };
 
   const cancelledJobs = await disableTwin(userId);
@@ -678,7 +690,7 @@ digitalTwinRouter.post("/disable", requireUserAuth, guarded("[digital-twin] /dis
  * memory list (node id === memory id). Returns an empty graph if the provider
  * lacks the API.
  */
-digitalTwinRouter.get("/graph", requireUserAuth, guarded("[digital-twin] /graph failed", async (req, res, userId) => {
+digitalTwinRouter.get("/graph", requireUserAuth, guard({ who: ["user"] }), guarded("[digital-twin] /graph failed", async (req, res, userId) => {
   if (typeof memory.getMemoryGraph !== "function") {
     res.json({ success: true, data: { nodes: [], edges: [] } });
     return;
@@ -709,7 +721,7 @@ digitalTwinRouter.get("/graph", requireUserAuth, guarded("[digital-twin] /graph 
 
 // ── 4. Clusters (grouped pending view) ─────────────────────────────────────
 
-digitalTwinRouter.get("/clusters", requireUserAuth, guarded("[digital-twin] /clusters failed", async (req, res, userId) => {
+digitalTwinRouter.get("/clusters", requireUserAuth, guard({ who: ["user"] }), guarded("[digital-twin] /clusters failed", async (req, res, userId) => {
   // Aggregate pending counts by subsystem + pull 3 top-signal previews per cluster.
   const grouped = await prisma.userMemoryCandidate.groupBy({
     by: ["subsystem"],
@@ -736,7 +748,7 @@ digitalTwinRouter.get("/clusters", requireUserAuth, guarded("[digital-twin] /clu
   res.json({ success: true, data: { clusters } });
 }));
 
-digitalTwinRouter.get("/clusters/:subsystem", requireUserAuth, guarded("[digital-twin] /clusters/:subsystem failed", async (req, res, userId) => {
+digitalTwinRouter.get("/clusters/:subsystem", requireUserAuth, guard({ who: ["user"] }), guarded("[digital-twin] /clusters/:subsystem failed", async (req, res, userId) => {
   const subsystem = String(req.params["subsystem"]);
   const candidates = await prisma.userMemoryCandidate.findMany({
     where: { userId, subsystem, status: { in: ["pending"] } },
@@ -748,7 +760,7 @@ digitalTwinRouter.get("/clusters/:subsystem", requireUserAuth, guarded("[digital
 
 // ── 5. Cluster batch-approve ───────────────────────────────────────────────
 
-digitalTwinRouter.post("/clusters/:subsystem/approve", requireUserAuth, guarded("[digital-twin] /clusters/:subsystem/approve failed", async (req, res, userId) => {
+digitalTwinRouter.post("/clusters/:subsystem/approve", requireUserAuth, guard({ who: ["user"] }), guarded("[digital-twin] /clusters/:subsystem/approve failed", async (req, res, userId) => {
   const subsystem = String(req.params["subsystem"]);
   const body = (req.body ?? {}) as { candidateIds?: string[] };
 
@@ -822,7 +834,7 @@ digitalTwinRouter.post("/clusters/:subsystem/approve", requireUserAuth, guarded(
 
 // ── 6. Per-candidate edit / approve / reject ───────────────────────────────
 
-digitalTwinRouter.patch("/candidates/:id", requireUserAuth, guarded("[digital-twin] PATCH /candidates/:id failed", async (req, res, userId) => {
+digitalTwinRouter.patch("/candidates/:id", requireUserAuth, guard({ who: ["user"], params: { id: twin.candidate } }), guarded("[digital-twin] PATCH /candidates/:id failed", async (req, res, userId) => {
   const id = String(req.params["id"]);
   const body = (req.body ?? {}) as { editedText?: string; status?: string };
 
@@ -883,7 +895,7 @@ function sourceCategory(source: string): "daily" | "upload" | "backfill" | "othe
   return "other";
 }
 
-digitalTwinRouter.get("/metrics", requireUserAuth, guarded("[digital-twin] GET /metrics failed", async (req, res, userId) => {
+digitalTwinRouter.get("/metrics", requireUserAuth, guard({ who: ["user"] }), guarded("[digital-twin] GET /metrics failed", async (req, res, userId) => {
   // Optional ?days=7|30|90 window applied to approvedAt/rejectedAt.
   // Pending candidates are always counted from createdAt regardless of window.
   const daysParam = Number(req.query["days"]);
@@ -1037,7 +1049,7 @@ function parseEnum<T extends string>(raw: unknown, allowed: readonly T[]): T | n
   return (allowed as readonly string[]).includes(value) ? (value as T) : null;
 }
 
-digitalTwinRouter.patch("/settings", requireUserAuth, guarded("[digital-twin] PATCH /settings failed", async (req, res, userId) => {
+digitalTwinRouter.patch("/settings", requireUserAuth, guard({ who: ["user"] }), guarded("[digital-twin] PATCH /settings failed", async (req, res, userId) => {
   const body = (req.body ?? {}) as {
     responseSuffix?: string | null;
     memoryApprovalMode?: string;
@@ -1114,7 +1126,7 @@ digitalTwinRouter.patch("/settings", requireUserAuth, guarded("[digital-twin] PA
 
 // ── 9. .md upload (manual seed memories) ───────────────────────────────────
 
-digitalTwinRouter.post("/upload-md", requireUserAuth, guarded("[digital-twin] /upload-md failed", async (req, res, userId) => {
+digitalTwinRouter.post("/upload-md", requireUserAuth, guard({ who: ["user"] }), pausedFor("memory-curation-paused"), guarded("[digital-twin] /upload-md failed", async (req, res, userId) => {
   const body = (req.body ?? {}) as { filename?: string; content?: string };
   const filename = (body.filename ?? "").trim();
   const content = (body.content ?? "").trim();
@@ -1156,7 +1168,7 @@ digitalTwinRouter.post("/upload-md", requireUserAuth, guarded("[digital-twin] /u
 // the fed records + full LLM trace on demand. Scoped to the requesting user —
 // the detail route 404s when the row belongs to another user.
 
-digitalTwinRouter.get("/pipeline/events", requireUserAuth, guarded("[digital-twin] GET /pipeline/events failed", async (req, res, userId) => {
+digitalTwinRouter.get("/pipeline/events", requireUserAuth, guard({ who: ["user"] }), guarded("[digital-twin] GET /pipeline/events failed", async (req, res, userId) => {
   const rawLimit = Number(req.query["limit"]);
   const limit = Number.isFinite(rawLimit) && rawLimit > 0
     ? Math.min(Math.floor(rawLimit), PIPELINE_EVENTS_MAX_LIMIT)
@@ -1232,7 +1244,7 @@ digitalTwinRouter.get("/pipeline/events", requireUserAuth, guarded("[digital-twi
 // an "ok" run already created candidates, so re-running it would duplicate them.
 // Fetch + LLM distill takes minutes, so this returns 202 and the work continues
 // in the background, writing its own events that the feed picks up.
-digitalTwinRouter.post("/pipeline/events/:id/retry", requireUserAuth, guarded("[digital-twin] POST /pipeline/events/:id/retry failed", async (req, res, userId) => {
+digitalTwinRouter.post("/pipeline/events/:id/retry", requireUserAuth, guard({ who: ["user"], params: { id: twin.pipelineEvent } }), pausedFor("memory-curation-paused"), guarded("[digital-twin] POST /pipeline/events/:id/retry failed", async (req, res, userId) => {
   const eventId = String(req.params["id"] ?? "");
   const event = await prisma.digitalTwinPipelineEvent.findFirst({
     where: { id: eventId, userId },
@@ -1281,7 +1293,7 @@ digitalTwinRouter.post("/pipeline/events/:id/retry", requireUserAuth, guarded("[
   });
 }));
 
-digitalTwinRouter.get("/pipeline/events/:id", requireUserAuth, guarded("[digital-twin] GET /pipeline/events/:id failed", async (req, res, userId) => {
+digitalTwinRouter.get("/pipeline/events/:id", requireUserAuth, guard({ who: ["user"], params: { id: twin.pipelineEvent } }), guarded("[digital-twin] GET /pipeline/events/:id failed", async (req, res, userId) => {
   const id = String(req.params["id"]);
 
   const row = await prisma.digitalTwinPipelineEvent.findUnique({ where: { id } });

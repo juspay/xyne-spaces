@@ -1,26 +1,34 @@
 import { beginJudgeRun } from "./judge-trace.js";
 import { pinRunOptimizations, tierOptimizationDefaults } from "./optimizations.js";
 import {
+  type ActiveRunControl,
+  buildInterruptSummary,
   ensureActiveRun,
   finishActiveRun,
   normalizeExperimentContext,
   processTask,
+  sendCallback,
 } from "./routes/run.js";
 import { resolveTaskCommandMode } from "./task-commands.js";
 import type {
   CallableAgentLightSpec,
   CallableAgentSpec,
 } from "./agent-delegation.js";
+import { RunNotStartedError } from "./data-plane.js";
 import { createLogger } from "./logger.js";
 import { withUsageScope } from "./llm-usage.js";
 import { pinRunSessionToken } from "./run-credentials.js";
 import { holdRunScopeToken } from "./run-encryption-scope.js";
 import { isSafeId } from "./safe-id.js";
+import { gcsDownloadResultMarker } from "./storage.js";
+import { runMemoryBankId } from "./memory-search.js";
 
 const clog = createLogger("run-execution");
 
 export interface InternalRunPayload {
   userId?: string;
+  /** The org the run acts in: names the agent's memory bank (bankIdForAgentOrg). */
+  orgId?: string;
   userName?: string;
   userEmail?: string;
   task?: string;
@@ -80,16 +88,6 @@ export interface InternalRunPayload {
   recordingRefs?: Array<{ attachmentId: string; fileName: string; mimeType: string; fileSize: number }>;
   /** What the user attached, as saved-result names at the data plane (claw-auth saved them). */
   savedFiles?: string[];
-  /** Set by claw-auth's awakening dispatcher for an unattended run. */
-  awakening?: {
-    kind: string;
-    writePolicy: string;
-    shadow: boolean;
-    injectEnabled?: boolean;
-    windowStartMs?: number;
-    windowEndMs?: number;
-    entryPath?: string;
-  };
   additionalInstructions?: string;
   researchContext?: {
     type: string;
@@ -186,6 +184,18 @@ export interface RunExecutionState {
   outcome?: RunOutcome;
 }
 
+/** What to answer for a run that never started here; undefined when another pod answers for it. */
+async function answerForNotStarted(err: RunNotStartedError, active: ActiveRunControl, markerKey: string): Promise<Record<string, unknown> | undefined> {
+  if (active.userCancelled) return { status: "cancelled" };
+  // Refused: another pod has the run, or it ended. Given up or draining: it is started again elsewhere.
+  if (err.refused || active.abandoned || active.drainCancelled) return undefined;
+  // An earlier delivery of the same job may have finished it.
+  if (await gcsDownloadResultMarker(markerKey).catch(() => null)) return undefined;
+  // A new message is waiting for this turn to end (applyGracefulInterrupt).
+  if (active.gracefulInterruptRequested) return { status: "completed", result: buildInterruptSummary("") };
+  return { status: "failed", error: "The run could not be started. Please try again." };
+}
+
 export async function executeRunFromPayload(
   payload: InternalRunPayload,
   hooks?: RunExecutionHooks,
@@ -234,13 +244,13 @@ export async function executeRunFromPayload(
     fastMode,
     resumedFromHandoff,
     optimizations,
-    memoryBankId,
+    memoryBankId: payloadMemoryBankId,
+    orgId,
     senderName,
     channelName,
     mode,
     experiment: rawExperiment,
     planContinuation,
-    awakening,
     generateFollowUpSuggestions: shouldGenerateFollowUpSuggestions,
     agentHandoff,
   } = payload;
@@ -263,6 +273,8 @@ export async function executeRunFromPayload(
     clog.error(`[run-execution] refusing run: encryptionScopeToken does not match its session/user (sessionId=${sessionId})`);
     return "failed";
   }
+  // The agent's bank in the run's org, as /run derives it (memory-search.ts).
+  const memoryBankId = runMemoryBankId(agentSlug, orgId, payloadMemoryBankId);
   const effectiveMode = resolveTaskCommandMode(payload.dataPlane?.task?.command, mode);
   const experiment = normalizeExperimentContext(rawExperiment);
   const activeRun = ensureActiveRun(sessionId, payload);
@@ -329,7 +341,6 @@ export async function executeRunFromPayload(
       planContinuation,
       shouldGenerateFollowUpSuggestions,
       typeof callbackUrl === "string" ? callbackUrl : undefined,
-      awakening,
       agentHandoff,
       state,
     ));
@@ -337,6 +348,19 @@ export async function executeRunFromPayload(
     clog.error(
       `[run-execution] run threw (sessionId=${sessionId}): ${err instanceof Error ? err.stack ?? err.message : String(err)}`,
     );
+    if (err instanceof RunNotStartedError) {
+      const answer = await answerForNotStarted(err, activeRun, idempotencyKey ?? sessionId);
+      if (answer && callbackUrl) {
+        await sendCallback(callbackUrl, trimmedSessionToken, {
+          sessionId,
+          userId: userId ?? null,
+          conversationId: conversationId ?? null,
+          agentSlug: agentSlug ?? null,
+          ...answer,
+        });
+      }
+      if (activeRun.userCancelled) return "cancelled";
+    }
     return "failed";
   } finally {
     finishActiveRun(sessionId, activeRun);

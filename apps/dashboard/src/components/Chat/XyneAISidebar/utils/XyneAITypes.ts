@@ -304,6 +304,8 @@ export interface ConversationHistory {
   threadConversationId?: string;
   title: string;
   titleGenerated?: boolean;
+  /** The title's reference while this browser hasn't opened it (XyneAISessionsV2Service). */
+  sealedTitle?: { marker: string; generated: boolean } | undefined;
   messages: StoredMessage[];
   createdAt: Date;
   lastUpdated: Date;
@@ -632,6 +634,9 @@ export interface Message {
     provider?: string;
   };
   parentId?: string | null; // Parent message ID for tree branching
+  /** A question whose text this browser doesn't have (`content` is a label for it): it can't be
+   *  sent again or edited. */
+  textUnavailable?: boolean;
   /**
    * Stable React key that does NOT change when the message's `id` is swapped
    * from a client temp id (`bot-<ts>`) to the server id at completion. Keying

@@ -1,8 +1,10 @@
+import { openFile, type RunAttachment } from "../lib/delivered-files.js";
 import { randomUUID } from "node:crypto";
 import { errMsg } from "../lib/errors.js";
 import { gcsService } from "./storageService.js";
 import { chatAttachmentRepository } from "../repositories/chatAttachmentRepository.js";
 import { createLogger } from "../logger.js";
+import { currentPrincipal, isPerson } from "../acl/principal.js";
 
 const log = createLogger("chat-attachment-service");
 
@@ -23,16 +25,19 @@ export interface UploadedAttachment {
   height: number | null;
 }
 
-export interface Base64Attachment {
-  fileName: string;
-  mimeType: string;
-  data: string;
-}
+export type Base64Attachment = RunAttachment;
 
 export interface PersistedAttachmentRef {
   id: string;
   originalFilename: string;
   mimeType: string;
+}
+
+/** The acting person's org: every attachment row is the uploader's, in their org (acl/models). */
+function actingOrgId(): string {
+  const p = currentPrincipal();
+  if (!isPerson(p) || !p.orgId) throw new Error("chat attachments: no acting person with an org");
+  return p.orgId;
 }
 
 function sanitizeFilename(name: string): string {
@@ -53,6 +58,7 @@ export async function uploadChatAttachments(
   uploaderUserId: string,
 ): Promise<UploadedAttachment[]> {
   const results: UploadedAttachment[] = [];
+  const orgId = actingOrgId();
   let thumbCursor = 0;
 
   for (let i = 0; i < files.length; i++) {
@@ -72,6 +78,7 @@ export async function uploadChatAttachments(
 
     const row = await chatAttachmentRepository.create({
       uploaderUserId,
+      orgId,
       url: destPath,
       thumbnailUrl,
       originalFilename: f.originalname,
@@ -103,14 +110,17 @@ export async function persistBase64ChatAttachments(
   attachments: Base64Attachment[] | undefined,
 ): Promise<PersistedAttachmentRef[]> {
   const results: PersistedAttachmentRef[] = [];
-  for (const attachment of attachments ?? []) {
+  if (!attachments?.length) return results;
+  const orgId = actingOrgId();
+  for (const attachment of attachments) {
     try {
-      const buffer = Buffer.from(attachment.data, "base64");
+      const buffer = attachment.file ? await openFile({ size: attachment.size, file: attachment.file }) : Buffer.from(attachment.data, "base64");
       const destPath = pathFor(uploaderUserId, attachment.fileName);
       await gcsService.uploadFile(buffer, destPath, attachment.mimeType);
       const row = await chatAttachmentRepository.create({
         chatMessageId,
         uploaderUserId,
+        orgId,
         url: destPath,
         originalFilename: attachment.fileName,
         mimeType: attachment.mimeType,

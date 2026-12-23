@@ -92,3 +92,10 @@ export function takeDebug(toolCallId: string): HeldDebug | undefined {
   debugByCallId.delete(toolCallId);
   return Object.keys(found).length > 0 ? found : undefined;
 }
+
+/** A tool call's citations and debug as held, without taking them (data-plane.ts sealToolEnd seals copies for the card). */
+export function heldFor(toolCallId: string): { citations?: HeldCitation[]; debug?: HeldDebug } {
+  const citations = citationsByCallId.get(toolCallId);
+  const debug = debugByCallId.get(toolCallId);
+  return { ...(citations?.length ? { citations } : {}), ...(debug ? { debug } : {}) };
+}

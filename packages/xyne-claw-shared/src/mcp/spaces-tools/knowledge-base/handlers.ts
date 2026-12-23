@@ -22,7 +22,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { Citation } from "../../../types/citation.js";
 import { createLogger } from "../../../logger.js";
 import { callEnv } from "../../call-env.js";
-import { spacesFetchBuffer, search as spacesVespaSearch } from "../../xyne-spaces-client.js";
+import { spacesFetch, spacesFetchBuffer } from "../../xyne-spaces-client.js";
 import { fetchAgentKbTree, indexKbTree, type KbCollectionNode } from "./tree.js";
 import { KB_TOOL_NAMES, type KbScope, type KbToolName } from "./tools.js";
 import { extractXlsxText, isXlsxFile } from "./xlsx.js";
@@ -506,36 +506,65 @@ function countAccessibleFilesInTree(n: KbCollectionNode): number {
   return total;
 }
 
+// ── The KB routes ────────────────────────────────────────────────────────────
+//
+// kb-search, kb-search-within-doc and kb-get-chunks read Vespa through the
+// backend's /api/vespaSearch/claw/kb/* routes. The backend adds the bot's
+// workspace and access to every query, and answers the chunk text as Vespa
+// holds it, encrypted to the data plane, which opens it before the handler
+// sees it. Behind the encryption gateway the file's chunk map is hashed, so a
+// chunk's pages come from its text's `[Page N]` ingestion prefix.
+
+const KB_ROUTES = "/api/vespaSearch/claw/kb";
+
+/** A KB chunk as a KB route answers it: its index in the file and its text. */
+interface KbChunk {
+  index: number;
+  text: string;
+  pages?: number[];
+  labels?: string[];
+}
+
+interface KbSearchAnswer {
+  hits?: Array<{ docId: string; collectionId?: string; chunks?: Array<{ index?: number; text: string }> }>;
+}
+
+interface KbDocSearchAnswer {
+  totalChunks?: number;
+  hits?: Array<KbChunk & { score: number }>;
+}
+
+interface KbChunksAnswer {
+  totalChunks: number;
+  start: number;
+  end: number;
+  chunks: KbChunk[];
+}
+
+/** One KB route's answer: a GET without `body`, a POST with it. */
+async function kbFetch<T>(path: string, body?: unknown): Promise<T> {
+  const init = body === undefined ? undefined : { method: "POST", body: JSON.stringify(body) };
+  return (await spacesFetch(`${KB_ROUTES}${path}`, init, undefined, { sessionFallback: false })) as T;
+}
+
+const PAGE_PREFIX = /^\[Page (\d+)(?:-(\d+))?\]\s*/;
+
+/** A chunk's text without its `[Page N]` / `[Page N-M]` ingestion prefix. */
+function stripPagePrefix(text: string): string {
+  return text.replace(PAGE_PREFIX, "");
+}
+
+/** A chunk's pages: the chunk map's when the route answered them, else its text's `[Page N]` prefix. */
+function chunkPages(c: { text: string; pages?: number[] }): number[] | undefined {
+  if (c.pages && c.pages.length > 0) return c.pages;
+  const m = PAGE_PREFIX.exec(c.text);
+  if (!m) return undefined;
+  const first = Number(m[1]);
+  const last = m[2] ? Number(m[2]) : first;
+  return last > first && last - first <= 50 ? Array.from({ length: last - first + 1 }, (_, i) => first + i) : [first];
+}
+
 // ── kb-search ────────────────────────────────────────────────────────────────
-
-/**
- * One result row as returned by spaces' `/api/vespaSearch/claw` after
- * `transformCollection()` formatting. We pluck only what we need.
- */
-interface VespaCollectionHit {
-  id: string;
-  type: string;
-  title?: string;
-  subtitle?: string;
-  context?: string;
-  /** The matched chunks, best first; `index` is the chunk's position in the file. */
-  chunks?: Array<{ index?: number; text?: string }>;
-  searchContext?: {
-    docId?: string;
-    collectionId?: string;
-    folderId?: string;
-  };
-}
-
-interface VespaClawSearchResponse {
-  success?: boolean;
-  data?: {
-    grouped?: boolean;
-    groups?: Array<{ groupValue: string; count: number; results: VespaCollectionHit[] }>;
-    results?: VespaCollectionHit[];
-    totalCount?: number;
-  };
-}
 
 /**
  * Build the Vespa-side scope filter for kb-search. Pushes the agent's grant
@@ -650,55 +679,29 @@ export async function handleKbSearch(args: {
 
   // Fetch a bit more than `limit` so the post-filter pass (single-file grants,
   // revoked-since-index files) has room to drop ineligible hits without
-  // starving the result list. Capped at vespa's reasonable upper bound.
-  const params: Record<string, string> = {
-    q,
-    apps: "file",
-    subApp: "collections",
-    limit: String(Math.min(Math.max(limit * 2, limit), 50)),
-    rankProfile: "default_native",
-    // claw = lean + the 3 best matched chunks (claw_chunks), which becomes each hit's snippet.
-    presentationSummary: "claw",
+  // starving the result list. Capped at the route's upper bound. Bumping
+  // `offset` paginates the underlying Vespa results; the post-filter still
+  // trims to `limit` per page.
+  const body = {
+    query: q,
+    hits: Math.min(Math.max(limit * 2, 1), 50),
+    ...(scope.kind === "collection" && scope.ids.length > 0 ? { collectionIds: scope.ids } : {}),
+    ...(scope.kind === "file" && scope.docIds.length > 0 ? { docIds: scope.docIds } : {}),
+    ...(args.createdBy ? { createdBy: args.createdBy } : {}),
+    ...(args.before ? { before: args.before } : {}),
+    ...(args.after ? { after: args.after } : {}),
+    ...(args.on ? { on: args.on } : {}),
+    ...(args.range ? { range: args.range } : {}),
+    ...(typeof args.offset === "number" && args.offset > 0 ? { offset: args.offset } : {}),
   };
-  if (scope.kind === "collection" && scope.ids.length > 0) {
-    params["collectionId"] = scope.ids.join(",");
-  } else if (scope.kind === "file" && scope.docIds.length > 0) {
-    params["fileId"] = scope.docIds.join(",");
-  }
 
-  // Optional Vespa-side filters mirrored from spaces-search. The spaces
-  // searchHandler maps `from` → file.createdBy, and the date filters
-  // (before/after/on/range) → file.created* — see backend/src/services/
-  // vespaSearch/index.ts. Bumping `offset` paginates the underlying Vespa
-  // results; the post-filter still trims to `limit` per page.
-  if (args.createdBy) params["from"] = args.createdBy;
-  if (args.before) params["before"] = args.before;
-  if (args.after) params["after"] = args.after;
-  if (args.on) params["on"] = args.on;
-  if (args.range) params["range"] = args.range;
-  if (typeof args.offset === "number" && args.offset > 0) params["offset"] = String(args.offset);
-
-
-  let raw: unknown;
+  let data: KbSearchAnswer;
   try {
-    raw = await spacesVespaSearch(params);
+    data = await kbFetch<KbSearchAnswer>("/search", body);
   } catch (err) {
     log.warn("[kb-search] vespa call failed");
     return { content: `KB search failed: ${err instanceof Error ? err.message : "unknown error"}`, isError: true };
   }
-
-  const data = raw as VespaClawSearchResponse;
-
-
-  if (!data?.success || !data.data) {
-    return {
-      content: `No matching files for query "${args.query}" in this agent's KB scope.`,
-    };
-  }
-
-  const flat: VespaCollectionHit[] = data.data.grouped && data.data.groups
-    ? data.data.groups.flatMap(g => g.results ?? [])
-    : (data.data.results ?? []);
 
   type Hit = {
     fileId: string;
@@ -706,35 +709,31 @@ export async function handleKbSearch(args: {
     path?: string;
     collectionId: string;
     collectionName: string;
-    snippet?: string;
     chunks?: Array<{ index?: number; text: string }>;
   };
   const hits: Hit[] = [];
   const seen = new Set<string>();
-  for (const r of flat) {
-    const sc = r.searchContext ?? {};
+  for (const r of data?.hits ?? []) {
     // Vespa's docId on file docs is collectionItem.fileId, but everywhere else
     // (accessibleFileIds, filesById, grants, the spaces download endpoint) uses
     // collectionItem.id. Translate before the allow-check.
-    const vespaDocId = sc.docId ?? r.id;
-    const collectionId = sc.collectionId;
-    if (!vespaDocId || !collectionId) continue;
-    const itemId = ctx.vespaDocIdToItemId.get(vespaDocId);
+    const collectionId = r.collectionId;
+    if (!r.docId || !collectionId) continue;
+    const itemId = ctx.vespaDocIdToItemId.get(r.docId);
     if (!itemId || seen.has(itemId) || !fileAllowed(ctx, itemId)) continue;
     seen.add(itemId);
     const fileMeta = ctx.filesById.get(itemId);
     const chunks = (r.chunks ?? [])
-      .filter((c): c is { index?: number; text: string } => typeof c?.text === "string" && c.text.trim() !== "")
+      .filter((c) => typeof c?.text === "string" && c.text.trim() !== "")
       .map((c) => ({ ...(Number.isInteger(c.index) ? { index: c.index } : {}), text: c.text }));
     hits.push({
       fileId: itemId,
-      name: r.title || fileMeta?.name || itemId,
+      name: fileMeta?.name || itemId,
       // Convention-based KBs repeat file names across folders (`service.md` in
       // every area). Without the path the model can't tell the hits apart.
       ...(fileMeta?.path ? { path: fileMeta.path } : {}),
       collectionId,
-      collectionName: r.subtitle || fileMeta?.collectionName || collectionId,
-      ...(typeof r.context === "string" && r.context.trim() ? { snippet: r.context.trim() } : {}),
+      collectionName: fileMeta?.collectionName || collectionId,
       ...(chunks.length > 0 ? { chunks } : {}),
     });
     if (hits.length >= limit) break;
@@ -759,14 +758,11 @@ export async function handleKbSearch(args: {
         (h.path ? `path="${escapeXmlAttr(h.path)}" ` : "") +
         `collection="${escapeXmlAttr(h.collectionName)}" cite="[clf-__TOOL_CALL_ID__#${i}]">`,
     );
-    if (h.chunks) {
-      // One element per matched chunk, best first; `idx` is what kb-get-chunks' startChunkIndex takes.
-      for (const c of h.chunks) {
-        const idx = c.index !== undefined ? ` idx="${c.index}"` : "";
-        lines.push(`    <chunk${idx}>${escapeXmlText(snippetText(c.text, KB_CHUNK_MAX_CHARS))}</chunk>`);
-      }
-    } else if (h.snippet) {
-      lines.push(`    <snippet>${escapeXmlText(snippetText(h.snippet, KB_SNIPPET_MAX_CHARS))}</snippet>`);
+    // One element per matched chunk, best first; `idx` is what kb-get-chunks' startChunkIndex takes.
+    // A file matched only by its name or meaning has none.
+    for (const c of h.chunks ?? []) {
+      const idx = c.index !== undefined ? ` idx="${c.index}"` : "";
+      lines.push(`    <chunk${idx}>${escapeXmlText(snippetText(c.text, KB_CHUNK_MAX_CHARS))}</chunk>`);
     }
     lines.push(`  </hit>`);
     citations.push(fileCitation(ctx, h.fileId, h.name, h.collectionId, i));
@@ -825,10 +821,6 @@ function collectAllowedVespaDocIds(ctx: KbResolution, folderId: string): string[
  * and sends the agent down the same blind-search path this tool exists to avoid.
  */
 const LIST_FILES_MAX_ROWS = 400;
-
-/** Max characters of a kb-search hit's fallback snippet shown to the model:
- *  one Docling chunk, ~500 tokens at ~4 chars/token. */
-const KB_SNIPPET_MAX_CHARS = 2000;
 
 /** Max characters of each matched chunk in a kb-search hit. Up to 3 per hit, so a hit stays
  *  near one Docling chunk in total while every matched chunk still shows. */
@@ -1008,57 +1000,11 @@ export async function handleKbReadFile(args: {
 
 // ── kb-get-chunks / kb-search-within-doc ────────────────────────────────────
 //
-// Both tools delegate the actual Vespa read to spaces'
-// /api/vespaSearch/claw endpoint in `includeChunkLevel=true` mode. The
-// spaces handler is the trust boundary for the permissions check on the doc;
+// Both tools read through the KB routes (/kb/chunks, /kb/doc-search). The
+// route's query is the trust boundary for the permissions check on the doc;
 // our role here is the two-layer KB allowlist gate (`fileAllowed`) plus
 // translating the spaces-side `fileId` (collectionItem.id) → Vespa `docId`
 // (collectionItem.fileId) before issuing the HTTP call.
-
-interface ChunkPayload {
-  index: number;
-  text: string;
-  page_numbers?: number[];
-  block_labels?: string[];
-}
-
-interface WithinDocHit {
-  rank: number;
-  chunk_index: number | null;
-  score: number;
-  snippet: string;
-  page_numbers?: number[];
-  block_labels?: string[];
-}
-
-interface ChunksResponse {
-  success?: boolean;
-  data?: {
-    mode?: "chunks";
-    docId?: string;
-    title?: string;
-    total_chunks?: number;
-    returned?: number;
-    start?: number;
-    end?: number;
-    has_more?: boolean;
-    chunks?: ChunkPayload[];
-  };
-  error?: string;
-}
-
-interface WithinDocResponse {
-  success?: boolean;
-  data?: {
-    mode?: "within-doc";
-    docId?: string;
-    title?: string;
-    query?: string;
-    total_chunks?: number;
-    hits?: WithinDocHit[];
-  };
-  error?: string;
-}
 
 function formatPages(pageNumbers: number[] | undefined): string {
   if (!pageNumbers || pageNumbers.length === 0) return "";
@@ -1112,21 +1058,12 @@ export async function handleKbGetChunks(args: {
 
 
   const limit = Math.min(Math.max(args.limit ?? 15, 1), 30);
-  const start = Math.max(args.startChunkIndex, 0);
-  const params: Record<string, string> = {
-    apps: "file",
-    subApp: "collections",
-    fileId: fileMeta.vespaDocId,
-    includeChunkLevel: "true",
-    startChunkIndex: String(start),
-    chunkLimit: String(limit),
-    q: "",
-    filterOnly: "true",
-  };
+  const start = Math.max(Math.trunc(args.startChunkIndex) || 0, 0);
+  const qs = new URLSearchParams({ docId: fileMeta.vespaDocId, start: String(start), limit: String(limit) });
 
-  let raw: unknown;
+  let d: KbChunksAnswer;
   try {
-    raw = await spacesVespaSearch(params);
+    d = await kbFetch<KbChunksAnswer>(`/chunks?${qs}`);
   } catch (err) {
     log.warn("[kb-get-chunks] vespa call failed");
     return {
@@ -1135,21 +1072,13 @@ export async function handleKbGetChunks(args: {
     };
   }
 
-  const resp = raw as ChunksResponse;
-  if (!resp?.success || !resp.data) {
-    return {
-      content: resp?.error ?? `No chunks returned for \`${args.fileId}\`.`,
-      isError: true,
-    };
-  }
-  const d = resp.data;
   const chunks = d.chunks ?? [];
-  const total = d.total_chunks ?? chunks.length;
-  const returned = d.returned ?? chunks.length;
-  const startIdx = d.start ?? start;
-  const endIdx = d.end ?? (returned > 0 ? startIdx + returned - 1 : startIdx);
-  const hasMore = d.has_more ?? false;
-  const title = d.title ?? fileMeta.name;
+  const total = d.totalChunks;
+  const returned = chunks.length;
+  const startIdx = d.start;
+  const endIdx = d.end >= startIdx ? d.end : startIdx;
+  const hasMore = d.end + 1 < total;
+  const title = fileMeta.name;
 
   const lines: string[] = [];
   lines.push(
@@ -1159,8 +1088,9 @@ export async function handleKbGetChunks(args: {
   lines.push(`  <title>${escapeXmlText(title)}</title>`);
   const citations: Citation[] = [];
   for (const c of chunks) {
-    const pages = formatPages(c.page_numbers);
-    const labels = c.block_labels?.join(",") ?? "";
+    const pageNumbers = chunkPages(c);
+    const pages = formatPages(pageNumbers);
+    const labels = c.labels?.join(",") ?? "";
     // Citation token format: `[clf-<toolCallId>#<chunkIndex>]`. The literal
     // `__TOOL_CALL_ID__` sentinel is replaced with the actual toolCallId by
     // xyne-claw/src/mcp.ts:injectToolCallIdIntoClawCitations before the tool
@@ -1172,7 +1102,7 @@ export async function handleKbGetChunks(args: {
         (labels ? ` labels="${escapeXmlAttr(labels)}"` : "") +
         ` cite="[clf-__TOOL_CALL_ID__#${c.index}]">`,
     );
-    lines.push(`    ${escapeXmlText(c.text)}`);
+    lines.push(`    ${escapeXmlText(stripPagePrefix(c.text))}`);
     lines.push(`  </chunk>`);
     // page_numbers is 1-based (Docling) and sorted; first entry is the page the
     // chunk starts on — that's where the viewer should land.
@@ -1183,7 +1113,7 @@ export async function handleKbGetChunks(args: {
         fileMeta.name,
         fileMeta.collectionId,
         c.index,
-        c.page_numbers?.[0],
+        pageNumbers?.[0],
       ),
     );
   }
@@ -1232,18 +1162,10 @@ export async function handleKbSearchWithinDoc(args: {
   }
 
   const limit = Math.min(Math.max(args.limit ?? 15, 1), 30);
-  const params: Record<string, string> = {
-    q,
-    apps: "file",
-    subApp: "collections",
-    fileId: fileMeta.vespaDocId,
-    includeChunkLevel: "true",
-    chunkLimit: String(limit),
-  };
 
-  let raw: unknown;
+  let d: KbDocSearchAnswer;
   try {
-    raw = await spacesVespaSearch(params);
+    d = await kbFetch<KbDocSearchAnswer>("/doc-search", { docId: fileMeta.vespaDocId, query: q, limit });
   } catch (err) {
     log.warn("[kb-search-within-doc] vespa call failed");
     return {
@@ -1252,62 +1174,50 @@ export async function handleKbSearchWithinDoc(args: {
     };
   }
 
-  const resp = raw as WithinDocResponse;
-  if (!resp?.success || !resp.data) {
-    return {
-      content: resp?.error ?? `No matching chunks for "${q}" in \`${args.fileId}\`.`,
-      isError: true,
-    };
-  }
-  const d = resp.data;
   const hits = d.hits ?? [];
-  const title = d.title ?? fileMeta.name;
+  const title = fileMeta.name;
 
   const lines: string[] = [];
   lines.push(
     `<doc_search docId="${escapeXmlAttr(args.fileId)}" query="${escapeXmlAttr(q)}" ` +
       `hits="${hits.length}"` +
-      (typeof d.total_chunks === "number" ? ` total_chunks="${d.total_chunks}"` : "") +
+      (typeof d.totalChunks === "number" ? ` total_chunks="${d.totalChunks}"` : "") +
       `>`,
   );
   lines.push(`  <title>${escapeXmlText(title)}</title>`);
   const citations: Citation[] = [];
-  for (const h of hits) {
-    const pages = formatPages(h.page_numbers);
-    const labels = h.block_labels?.join(",") ?? "";
+  for (const [i, h] of hits.entries()) {
+    const pageNumbers = chunkPages(h);
+    const pages = formatPages(pageNumbers);
+    const labels = h.labels?.join(",") ?? "";
     // See kb-get-chunks above: `[clf-__TOOL_CALL_ID__#<N>]` — the sentinel is
     // swapped for the real toolCallId in xyne-claw/src/mcp.ts and the dashboard
     // CitationMark regex resolves it via findCitationForChunk(...).
-    const cite =
-      h.chunk_index === null
-        ? ""
-        : ` cite="[clf-__TOOL_CALL_ID__#${h.chunk_index}]"`;
     lines.push(
-      `  <hit rank="${h.rank}" chunk_index="${h.chunk_index ?? ""}" ` +
+      `  <hit rank="${i + 1}" chunk_index="${h.index}" ` +
         `score="${h.score.toFixed(4)}"` +
         (pages ? ` pages="${pages}"` : "") +
         (labels ? ` labels="${escapeXmlAttr(labels)}"` : "") +
-        `${cite}>`,
+        ` cite="[clf-__TOOL_CALL_ID__#${h.index}]">`,
     );
-    if (h.snippet) {
-      lines.push(`    <snippet>${escapeXmlText(h.snippet)}</snippet>`);
+    const snippet = stripPagePrefix(h.text);
+    if (snippet) {
+      lines.push(`    <snippet>${escapeXmlText(snippet)}</snippet>`);
     }
     lines.push(`  </hit>`);
-    if (h.chunk_index !== null) {
-      citations.push(
-        fileCitation(
-          ctx,
-          args.fileId,
-          fileMeta.name,
-          fileMeta.collectionId,
-          h.chunk_index,
-          h.page_numbers?.[0],
-        ),
-      );
-    }
+    citations.push(
+      fileCitation(
+        ctx,
+        args.fileId,
+        fileMeta.name,
+        fileMeta.collectionId,
+        h.index,
+        pageNumbers?.[0],
+      ),
+    );
   }
   // Always include at least one whole-file citation so the chip can resolve
-  // even when no hit had a chunk_index.
+  // even when no chunk matched.
   if (citations.length === 0) {
     citations.push(fileCitation(ctx, args.fileId, fileMeta.name, fileMeta.collectionId));
   }

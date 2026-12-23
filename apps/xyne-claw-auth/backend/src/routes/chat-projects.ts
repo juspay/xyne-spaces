@@ -19,7 +19,6 @@
  */
 
 import { Router, type Request, type Response } from "express";
-import { prisma } from "../db.js";
 import {
   chatProjectRepository,
   chatProjectKnowledgeRepository,
@@ -27,8 +26,12 @@ import {
   isChatProjectKnowledgeType,
   DuplicateKnowledgeError,
 } from "../repositories/index.js";
-import { getOrgId, getRequesterId } from "../middleware/agent-acl.js";
-import { getRequesterAliases } from "../middleware/pin-user-id-param.js";
+import { guard } from "../acl/guard.js";
+import { isPersonInOrg, principalOf } from "../acl/principal.js";
+import * as chatProject from "../acl/policies/chat-project.js";
+import { errorMiddleware, refusalStatus } from "../lib/http.js";
+import { deleteNamedTexts, storeText } from "../lib/data-plane.js";
+import { TextInput, textSource } from "./texts.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("chat-projects");
@@ -163,33 +166,23 @@ interface ProjectCaller {
 }
 
 /**
- * Projects are not conversation-scoped, so orgId cannot be taken from an owning
- * chat row the way title/pin do it. Use the header, falling back to the
- * caller's own org — the same order resolveCallbackOrgId uses.
+ * The signed-in person (the guard admitted only users). A person with no org is refused: projects
+ * are scoped to it.
  * Writes the error response itself and returns null when it cannot resolve.
  */
-async function requireProjectCaller(req: Request, res: Response): Promise<ProjectCaller | null> {
-  const aliases = getRequesterAliases(req);
-  if (aliases.length === 0) {
-    res.status(401).json({ success: false, error: "Authentication required" });
-    return null;
-  }
-  const headerOrgId = getOrgId(req);
-  const orgId = headerOrgId
-    ?? (await prisma.user
-      .findFirst({ where: { id: { in: aliases } }, select: { orgId: true } })
-      .catch(() => null))?.orgId;
-  if (!orgId) {
+function requireProjectCaller(req: Request, res: Response): ProjectCaller | null {
+  const p = principalOf(req);
+  if (!isPersonInOrg(p)) {
     res.status(400).json({ success: false, error: "Organization context is required" });
     return null;
   }
-  return { aliases, primaryUserId: getRequesterId(req) ?? aliases[0]!, orgId };
+  return { aliases: [...p.ids], primaryUserId: p.userId, orgId: p.orgId };
 }
 
 interface ProjectFields {
   name?: string | undefined;
   icon?: string | null | undefined;
-  instructions?: string | undefined;
+  instructions?: TextInput | undefined;
   instructionsEnabled?: boolean | undefined;
   spacesProjectId?: string | null | undefined;
   defaultAgentSlug?: string | null | undefined;
@@ -230,14 +223,14 @@ function parseProjectBody(
   }
 
   if (body["instructions"] !== undefined) {
-    const instructions = body["instructions"];
-    if (typeof instructions !== "string") {
-      return { error: "instructions must be a string" };
+    const instructions = TextInput.safeParse(body["instructions"]);
+    if (!instructions.success) {
+      return { error: "instructions must be a string or a sealed text" };
     }
-    if (instructions.length > MAX_PROJECT_INSTRUCTIONS_CHARS) {
+    if (typeof instructions.data === "string" && instructions.data.length > MAX_PROJECT_INSTRUCTIONS_CHARS) {
       return { error: `instructions must be at most ${MAX_PROJECT_INSTRUCTIONS_CHARS} characters` };
     }
-    value.instructions = instructions;
+    value.instructions = instructions.data;
   }
 
   if (body["instructionsEnabled"] !== undefined) {
@@ -263,10 +256,25 @@ function parseProjectBody(
   return { value };
 }
 
+/** A project's instructions put at the data plane: the marker its column holds ("" clears it). */
+async function storeInstructions(req: Request, caller: ProjectCaller, projectId: string, input: TextInput): Promise<string> {
+  if (input === "") return "";
+  const { source, base } = textSource(req, input);
+  const actor = { orgId: caller.orgId, userId: caller.primaryUserId };
+  return (await storeText(actor, "project-instructions", { orgId: caller.orgId, projectId, ownerUserId: caller.primaryUserId }, source, { base })).marker;
+}
+
+/** A refusal (seal-in-browser, the data plane's 4xx) keeps its status; anything else is a 500. */
+function failProject(req: Request, res: Response, what: string, err: unknown): void {
+  if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
+  log.error(`[chat-projects] ${what} error:`, err);
+  res.status(500).json({ success: false, error: "Internal server error" });
+}
+
 // GET /agent-chat/chat/projects — the caller's projects, with chat counts
-chatProjectsRouter.get("/chat/projects", async (req: Request, res: Response): Promise<void> => {
+chatProjectsRouter.get("/chat/projects", guard({ who: ["user"] }), async (req: Request, res: Response): Promise<void> => {
   try {
-    const caller = await requireProjectCaller(req, res);
+    const caller = requireProjectCaller(req, res);
     if (!caller) return;
 
     const [projects, counts] = await Promise.all([
@@ -285,9 +293,9 @@ chatProjectsRouter.get("/chat/projects", async (req: Request, res: Response): Pr
 });
 
 // POST /agent-chat/chat/projects — create
-chatProjectsRouter.post("/chat/projects", async (req: Request, res: Response): Promise<void> => {
+chatProjectsRouter.post("/chat/projects", guard({ who: ["user"] }), async (req: Request, res: Response): Promise<void> => {
   try {
-    const caller = await requireProjectCaller(req, res);
+    const caller = requireProjectCaller(req, res);
     if (!caller) return;
 
     const parsed = parseProjectBody(req.body, true);
@@ -296,27 +304,44 @@ chatProjectsRouter.post("/chat/projects", async (req: Request, res: Response): P
       return;
     }
 
+    const { instructions, ...fields } = parsed.value;
+    // A sealed text names its row (texts/intake with create): the project is made with that id.
+    const rowId = (req.body as { id?: unknown } | undefined)?.id;
+    const sealed = instructions !== undefined && typeof instructions !== "string";
+    if (sealed && (typeof rowId !== "string" || !/^c[0-9a-f]{24}$/.test(rowId))) {
+      res.status(400).json({ success: false, error: "id (the intake's rowId) is required with sealed instructions" });
+      return;
+    }
+
     // Aliases go in so the sort-order lookup spans projects stored under the
     // caller's other verified id; the row itself is still written under one.
-    const created = await chatProjectRepository.create(
+    let created = await chatProjectRepository.create(
       caller.primaryUserId,
       caller.orgId,
-      { ...parsed.value, name: parsed.value.name as string },
+      { ...fields, name: fields.name as string, ...(sealed ? { id: rowId as string } : {}) },
       caller.aliases,
     );
+    if (instructions) {
+      try {
+        const marker = await storeInstructions(req, caller, created.id, instructions);
+        created = (await chatProjectRepository.update(created.id, caller.primaryUserId, caller.orgId, { instructions: marker })) ?? created;
+      } catch (err) {
+        await chatProjectRepository.remove(created.id, caller.primaryUserId, caller.orgId).catch(() => {});
+        throw err;
+      }
+    }
 
     res.status(201).json({ success: true, data: { ...created, chatCount: 0 } });
   } catch (err) {
-    log.error("[chat-projects] create error:", err);
-    res.status(500).json({ success: false, error: "Internal server error" });
+    failProject(req, res, "create", err);
   }
 });
 
 // PUT /agent-chat/chat/projects/reorder
 // Declared before `/chat/projects/:projectId` so "reorder" is never read as an id.
-chatProjectsRouter.put("/chat/projects/reorder", async (req: Request, res: Response): Promise<void> => {
+chatProjectsRouter.put("/chat/projects/reorder", guard({ who: ["user"] }), async (req: Request, res: Response): Promise<void> => {
   try {
-    const caller = await requireProjectCaller(req, res);
+    const caller = requireProjectCaller(req, res);
     if (!caller) return;
 
     const projectIds = (req.body as { projectIds?: unknown } | undefined)?.projectIds;
@@ -400,9 +425,10 @@ function parseKnowledgeBody(body: unknown): { value: ParsedKnowledge } | { error
 // GET /agent-chat/chat/projects/:projectId/knowledge
 chatProjectsRouter.get(
   "/chat/projects/:projectId/knowledge",
+  guard({ who: ["user"], params: { projectId: chatProject.own } }),
   async (req: Request<{ projectId: string }>, res: Response): Promise<void> => {
     try {
-      const caller = await requireProjectCaller(req, res);
+      const caller = requireProjectCaller(req, res);
       if (!caller) return;
 
       const project = await chatProjectRepository.findOwned(
@@ -427,9 +453,10 @@ chatProjectsRouter.get(
 // POST /agent-chat/chat/projects/:projectId/knowledge
 chatProjectsRouter.post(
   "/chat/projects/:projectId/knowledge",
+  guard({ who: ["user"], params: { projectId: chatProject.own } }),
   async (req: Request<{ projectId: string }>, res: Response): Promise<void> => {
     try {
-      const caller = await requireProjectCaller(req, res);
+      const caller = requireProjectCaller(req, res);
       if (!caller) return;
 
       const project = await chatProjectRepository.findOwned(
@@ -502,12 +529,13 @@ chatProjectsRouter.post(
 // DELETE /agent-chat/chat/projects/:projectId/knowledge/:knowledgeId
 chatProjectsRouter.delete(
   "/chat/projects/:projectId/knowledge/:knowledgeId",
+  guard({ who: ["user"], params: { projectId: chatProject.own } }),
   async (
     req: Request<{ projectId: string; knowledgeId: string }>,
     res: Response,
   ): Promise<void> => {
     try {
-      const caller = await requireProjectCaller(req, res);
+      const caller = requireProjectCaller(req, res);
       if (!caller) return;
 
       const project = await chatProjectRepository.findOwned(
@@ -540,9 +568,10 @@ chatProjectsRouter.delete(
 // GET /agent-chat/chat/projects/:projectId — owner-only
 chatProjectsRouter.get(
   "/chat/projects/:projectId",
+  guard({ who: ["user"], params: { projectId: chatProject.own } }),
   async (req: Request<{ projectId: string }>, res: Response): Promise<void> => {
     try {
-      const caller = await requireProjectCaller(req, res);
+      const caller = requireProjectCaller(req, res);
       if (!caller) return;
 
       const project = await chatProjectRepository.findOwned(
@@ -573,9 +602,10 @@ chatProjectsRouter.get(
 // PATCH /agent-chat/chat/projects/:projectId — owner-only field updates
 chatProjectsRouter.patch(
   "/chat/projects/:projectId",
+  guard({ who: ["user"], params: { projectId: chatProject.own } }),
   async (req: Request<{ projectId: string }>, res: Response): Promise<void> => {
     try {
-      const caller = await requireProjectCaller(req, res);
+      const caller = requireProjectCaller(req, res);
       if (!caller) return;
 
       const parsed = parseProjectBody(req.body, false);
@@ -588,21 +618,25 @@ chatProjectsRouter.patch(
         return;
       }
 
-      const updated = await chatProjectRepository.update(
-        req.params.projectId,
-        caller.aliases,
-        caller.orgId,
-        parsed.value,
-      );
+      const { instructions, ...fields } = parsed.value;
+      const owned = await chatProjectRepository.findOwned(req.params.projectId, caller.aliases, caller.orgId);
+      if (!owned) {
+        res.status(404).json({ success: false, error: "Project not found" });
+        return;
+      }
+      const updated = await chatProjectRepository.update(owned.id, caller.aliases, caller.orgId, {
+        ...fields,
+        ...(instructions !== undefined ? { instructions: await storeInstructions(req, caller, owned.id, instructions) } : {}),
+      });
       if (!updated) {
         res.status(404).json({ success: false, error: "Project not found" });
         return;
       }
+      if (instructions === "") await deleteNamedTexts({ orgId: caller.orgId, userId: caller.primaryUserId }, [owned.instructions]);
 
       res.json({ success: true, data: updated });
     } catch (err) {
-      log.error("[chat-projects] update error:", err);
-      res.status(500).json({ success: false, error: "Internal server error" });
+      failProject(req, res, "update", err);
     }
   },
 );
@@ -611,9 +645,10 @@ chatProjectsRouter.patch(
 // Cascades its membership rows; the chats themselves return to the main list.
 chatProjectsRouter.delete(
   "/chat/projects/:projectId",
+  guard({ who: ["user"], params: { projectId: chatProject.own } }),
   async (req: Request<{ projectId: string }>, res: Response): Promise<void> => {
     try {
-      const caller = await requireProjectCaller(req, res);
+      const caller = requireProjectCaller(req, res);
       if (!caller) return;
 
       const removed = await chatProjectRepository.remove(

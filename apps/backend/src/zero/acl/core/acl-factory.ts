@@ -109,7 +109,6 @@ import { LinkAccessACL } from '../tables/link-access-acl';
 import { LinksACL } from '../tables/links-acl';
 import { LookupValuesACL } from '../tables/lookup-values-acl';
 import { MerchantsACL } from '../tables/merchants-acl';
-import { ModelsACL } from '../tables/models-acl';
 import { QueriesACL } from '../tables/queries-acl';
 import { RcasACL } from '../tables/rcas-acl';
 import { RecapsACL } from '../tables/recaps-acl';
@@ -253,8 +252,6 @@ export class ACLFactory {
         return new MessagesACL(ctx);
       case 'message_artifacts':
         return new MessageArtifactsACL(ctx, table);
-      case 'models':
-        return new ModelsACL(ctx);
       case 'notification_preferences':
         return new NotificationPreferencesACL(ctx);
       case 'org_members':

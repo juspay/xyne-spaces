@@ -1,9 +1,9 @@
 import type { UnreadableString } from '@xyne/spec';
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import type { NormalizedData } from './types';
 
 export interface InteractionReplyContext {
-  source: ExternalSource;
+  source: DbExternalSource;
   externalThreadId: string;
   /** Plain, or an UnreadableString (an automation reply using an email's text): Google Play and App Store only. */
   body: string | UnreadableString;
