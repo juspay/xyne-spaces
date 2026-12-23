@@ -43,7 +43,58 @@ const TABLES: Record<string, { owner: string | null; org: boolean }> = {
   DigitalTwinPipelineEvent: { owner: "userId", org: false },
   SurfaceCall: { owner: "userId", org: true },
   SandboxRepoConfig: { owner: null, org: true },
+  AgentRequest: { owner: null, org: true },
+  CustomConnector: { owner: null, org: true },
+  LoopCommandVersion: { owner: null, org: true },
+  ChatProjectKnowledge: { owner: null, org: true },
+  ArtifactComment: { owner: null, org: true },
+  UserAgentConfig: { owner: "userId", org: true },
+  UserAgentInstruction: { owner: "userId", org: true },
+  SurfaceAccessToken: { owner: "userId", org: true },
+  AgentRunStats: { owner: null, org: true },
+  AgentRunToolStats: { owner: null, org: true },
+  FastSubagentCall: { owner: null, org: true },
+  XorReviewSample: { owner: null, org: true },
+  ActiveGoal: { owner: null, org: true },
+  AgentWidgetBinding: { owner: null, org: true },
+  EvalGeneration: { owner: null, org: true },
+  ExperimentRun: { owner: null, org: true },
+  GeneratedContent: { owner: "userId", org: true },
+  GatewayServiceRequest: { owner: null, org: true },
+  GlobalMcpCredentials: { owner: null, org: true },
+  InboxSource: { owner: "userId", org: true },
+  LlmCallUsage: { owner: null, org: true },
+  LocalHarnessRun: { owner: "userId", org: true },
+  LoopCommandDefinition: { owner: null, org: true },
+  LoopSequenceRun: { owner: null, org: true },
+  ProactivePrefs: { owner: "userId", org: true },
+  SharedProviderCredential: { owner: null, org: true },
+  Skill: { owner: null, org: true },
+  SubagentDefinition: { owner: null, org: true },
 };
+
+const SERVICE_RIGHTS = [
+  "AgentRun: run-lookup read",
+  "AgentRun: scheduler read",
+  "AgentRun: xyne-claw read",
+  "AgentRun: xyne-spaces read",
+  "AgentWidgetBinding: xyne-spaces write",
+  "DigitalTwinPipelineEvent: scheduler write",
+  "FastSubagentAlert: scheduler write",
+  "FastSubagentCall: scheduler read",
+  "GeneratedContent: scheduler read",
+  "GlobalMcpCredentials: xyne-claw-data-plane write",
+  "LlmCallUsage: xyne-claw write",
+  "LocalHarnessRun: scheduler read",
+  "MemoryRecallHit: scheduler read",
+  "PendingBatchReview: scheduler write",
+  "SandboxRepoConfig: xyne-spaces read",
+  "ScheduledJob: scheduler read",
+  "SharedProviderCredential: xyne-claw-data-plane write",
+  "Skill: xyne-spaces write",
+  "SubagentDefinition: xyne-claw-data-plane read",
+  "XorReviewSample: scheduler read",
+];
 
 const user = (userId: string, orgId: string): Principal => ({ kind: "user", userId, ids: [userId], orgId });
 const A = user("a", "org-1");
@@ -86,4 +137,10 @@ describe.each(Object.entries(TABLES))("%s", (model, { owner, org }) => {
     await expect(table.findMany({})).rejects.toThrow(/no principal/);
     expect(db.tables[model]).toHaveLength(1);
   });
+});
+
+/** Every right a service has on a table; it reaches every org's rows, so a new one belongs here too. */
+it("opens tables only to the services listed here", () => {
+  const rights = Object.entries(MODEL_RULES).flatMap(([model, rule]) => Object.entries(rule.services ?? {}).map(([name, right]) => `${model}: ${name} ${right}`));
+  expect(rights.sort()).toEqual(SERVICE_RIGHTS);
 });

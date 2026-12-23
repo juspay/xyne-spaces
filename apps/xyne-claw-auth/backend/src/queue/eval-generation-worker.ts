@@ -4,6 +4,8 @@
  * writing an EvalTurnResult per turn and ticking progress. Resilient to the
  * browser closing; cancellable via a Redis flag.
  */
+import { userPrincipal } from "../acl/identity.js";
+import { runAs } from "../acl/principal.js";
 import { Worker, type Job } from "bullmq";
 import { redisService } from "../redis.js";
 import { evalRepository } from "../repositories/index.js";
@@ -79,7 +81,12 @@ async function pool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>
   );
 }
 
+/** As the person who started it: the run is their org's. */
 async function processJob(job: Job<EvalGenerationJobData>): Promise<EvalGenerationProgress> {
+  return runAs(await userPrincipal(job.data.userId, undefined), () => runJob(job));
+}
+
+async function runJob(job: Job<EvalGenerationJobData>): Promise<EvalGenerationProgress> {
   const { runId, agentSlug, userId, conversationIds, genProvider, genModel, optimizations } = job.data;
   const jobId = job.id!;
   // Pin the generation LLM for every replayed turn when the run requested one.
@@ -213,7 +220,11 @@ export function initEvalGenerationWorker(): Worker<EvalGenerationJobData> {
   });
   worker.on("failed", (job, err) => {
     log.error(`[eval-run] job ${job?.id} failed:`, err instanceof Error ? err.message : err);
-    if (job?.data?.runId) void evalRepository.updateRunStatus(job.data.runId, "failed").catch(() => {});
+    if (!job?.data?.runId) return;
+    const { runId, userId } = job.data;
+    void userPrincipal(userId, undefined)
+      .then((owner) => runAs(owner, () => evalRepository.updateRunStatus(runId, "failed")))
+      .catch((e) => log.warn(`[eval-run] could not mark run ${runId} failed:`, e instanceof Error ? e.message : e));
   });
   log.info("[eval-run] Worker started");
   return worker;

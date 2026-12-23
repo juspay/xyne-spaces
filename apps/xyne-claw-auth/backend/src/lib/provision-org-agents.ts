@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
+import { getDefaultOrgId } from "./users-jit.js";
 
 const log = createLogger("provision-org-agents");
 
@@ -8,7 +9,7 @@ const DEFAULT_AGENT_SLUGS = ["ask-ai", "xyne-spaces-architect", "call-intelligen
 
 /**
  * Idempotent: copies `ask-ai`, `xyne-spaces-architect` and `call-intelligence`
- * into `orgId` from the oldest org that already has them. Safe to call multiple
+ * into `orgId` from the default org's global agents and skills. Safe to call multiple
  * times — skips slugs that already exist, and exits immediately when all are present.
  *
  * Copies: agent row, skills (with content), AgentSkill links, AgentTool links.
@@ -25,12 +26,15 @@ export async function provisionDefaultAgents(orgId: string): Promise<void> {
   const toProvision = DEFAULT_AGENT_SLUGS.filter((s) => !existingSlugs.has(s));
   if (toProvision.length === 0) return;
 
+  const defaultOrgId = await getDefaultOrgId();
+  if (!defaultOrgId || defaultOrgId === orgId) return;
+
   for (const slug of toProvision) {
     const source = await prisma.agent.findFirst({
-      where: { slug, orgId: { not: orgId } },
-      orderBy: { createdAt: "asc" },
+      where: { slug, orgId: defaultOrgId, scope: "global" },
       include: {
         skills: {
+          where: { skill: { scope: "global" } },
           include: { skill: true },
         },
         tools: true,
@@ -38,7 +42,7 @@ export async function provisionDefaultAgents(orgId: string): Promise<void> {
     });
 
     if (!source) {
-      log.warn(`[provision-org-agents] no source agent for slug=${slug} — skipping (no org has it yet)`);
+      log.warn(`[provision-org-agents] the default org has no global agent slug=${slug} — skipping`);
       continue;
     }
 

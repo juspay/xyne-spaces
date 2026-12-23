@@ -89,7 +89,11 @@ describe.each(routes)("$name connection", ({ router, url, ask, save, body, agent
     expect((await call(router, save, url, { ...body, box })).status).toBeLessThan(300);
     expect(m.obtain.mock.calls[0]![1]).toMatchObject({ org: intake["org"], user: intake["user"], path });
     expect(m.obtain.mock.calls[0]![1].agent).toBe(agent);
-    const written = m.upsert.mock.calls[0]![0] as { create?: Body; update?: Body; data?: Body };
+    const written = m.upsert.mock.calls[0]![0] as { where?: Body; create?: Body; update?: Body; data?: Body };
+    if (path.startsWith("creds/mcp/global/")) {
+      expect(written.where).toEqual({ mcpServerId_orgId: { mcpServerId: "srv-1", orgId: "org-1" } });
+      expect(written.create).toMatchObject({ mcpServerId: "srv-1", orgId: "org-1" });
+    }
     for (const row of written.data ? [written.data] : [written.create, written.update]) {
       expect(row).toMatchObject({ encryptedCreds: "ct-new", iv: null, authTag: null });
     }

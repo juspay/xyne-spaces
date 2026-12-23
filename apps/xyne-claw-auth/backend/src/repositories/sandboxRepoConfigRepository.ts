@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { peek } from "../acl/principal.js";
 
-// Every method is scoped to one org. Rows with no org (from before profiles were per org) are never read.
+// Every method is scoped to one org.
 export const sandboxRepoConfigRepository = {
   list: (orgId: string) => prisma.sandboxRepoConfig.findMany({ where: { orgId }, orderBy: { key: "asc" } }),
 
@@ -13,7 +13,7 @@ export const sandboxRepoConfigRepository = {
    * orgs. A peek across every org, which answers only taken or free.
    */
   keyTakenInAnyOrg: async (key: string) => {
-    const where = { key, orgId: { not: null } };
+    const where = { key };
     return !!(await peek("SandboxRepoConfig", where, () => prisma.sandboxRepoConfig.findFirst({ where, select: { id: true } })));
   },
 

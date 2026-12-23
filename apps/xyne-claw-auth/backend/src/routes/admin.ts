@@ -489,17 +489,12 @@ router.put("/mcp-servers/:type/global-credentials", guard({ who: ["user"], param
 
   // Tried and sealed by the data plane, under the org.
   const sealed = await sealTypedConnector({ actorUserId: requesterId, ref: { kind: "global", orgId: credOrgId, mcpServerId: server.id }, server, box });
-  // Manual upsert: the composite unique includes a nullable orgId, which
-  // Prisma's upsert-where can't address for the NULL default row.
-  const existing = await prisma.globalMcpCredentials.findFirst({
-    where: { mcpServerId: server.id, orgId: credOrgId },
-  });
   const data = { ...sealed, setByUserId: requesterId };
-  const row = existing
-    ? await prisma.globalMcpCredentials.update({ where: { id: existing.id }, data })
-    : await prisma.globalMcpCredentials.create({
-        data: { ...data, mcpServerId: server.id, orgId: credOrgId },
-      });
+  const row = await prisma.globalMcpCredentials.upsert({
+    where: { mcpServerId_orgId: { mcpServerId: server.id, orgId: credOrgId } },
+    create: { ...data, mcpServerId: server.id, orgId: credOrgId },
+    update: data,
+  });
 
   // Evict every cached MCP child whose env was baked from the OLD global
   // creds — running children belong to users who don't have personal creds
@@ -513,7 +508,7 @@ router.put("/mcp-servers/:type/global-credentials", guard({ who: ["user"], param
     actorUserId: requesterId,
     eventType: "MCP_GLOBAL_CREDENTIALS_SET",
     targetId: server.id,
-    description: `Global credentials updated for MCP server ${server.type}${credOrgId ? ` (org ${credOrgId})` : " (default)"}`,
+    description: `Global credentials updated for MCP server ${server.type} (org ${credOrgId})`,
   });
 
   ok(res, {
@@ -538,7 +533,7 @@ router.delete("/mcp-servers/:type/global-credentials", guard({ who: ["user"], pa
     actorUserId: requesterId,
     eventType: "MCP_GLOBAL_CREDENTIALS_REMOVED",
     targetId: server.id,
-    description: `Global credentials removed for MCP server ${server.type}${orgIdParam ? ` (org ${orgIdParam})` : " (default)"}`,
+    description: `Global credentials removed for MCP server ${server.type} (org ${orgIdParam})`,
   });
   ok(res);
 }));

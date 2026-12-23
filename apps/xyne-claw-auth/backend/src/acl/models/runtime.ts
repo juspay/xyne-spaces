@@ -8,4 +8,6 @@ export const RUNTIME_MODELS = {
   // editor lists a workspace's org's profiles (/internal/sandbox-profiles reads); its changes run as
   // the org admin who made them.
   SandboxRepoConfig: { org: "orgId", services: { "xyne-spaces": "read" } },
+  // Runs sent to a person's own computer. The expiry sweep finds every org's abandoned ones.
+  LocalHarnessRun: { owner: "userId", org: "orgId", services: { scheduler: "read" } },
 } satisfies ModelRules;
