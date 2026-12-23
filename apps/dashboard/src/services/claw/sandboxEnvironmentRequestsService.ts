@@ -187,9 +187,16 @@ export interface SandboxEnvironmentFields {
   ports: Record<string, number>;
   sessionTimeoutMs?: number;
   idleTimeoutMs?: number;
+  /** Only with prebuildDisk: run once in the builder, in the main repository. */
   extraBuildCommands?: string;
   image: string;
-  diskSize: string;
+  /**
+   * true: a builder makes a disk with the public GitHub repositories on it, and each sandbox starts from it. Left out:
+   * no disk; each sandbox clones every repository when it starts, and its install steps run there.
+   */
+  prebuildDisk?: boolean;
+  /** Only with prebuildDisk: the disk's size. */
+  diskSize?: string;
   resources: string;
   warmCount: number;
   env: Array<{ name: string; value: string }>;

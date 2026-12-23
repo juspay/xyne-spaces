@@ -12,9 +12,9 @@ import {
   settingsFingerprint,
 } from "./generate.js";
 import { parseSandboxEnvironmentPlatform } from "./platform.js";
-import { environmentNames, parseEnvironmentSettings, profileFromSettings, type RepoVisibility } from "./settings.js";
+import { environmentNames, offDiskProblems, parseEnvironmentSettings, profileFromSettings, type RepoVisibility } from "./settings.js";
 import { tarArchive } from "./tar.js";
-import { TEST_CLAW_ORG, TEST_CLUSTER, TEST_LISTS, TEST_PLATFORM_FILE, TEST_VISIBILITY, testSettings } from "./test-fixtures.js";
+import { TEST_CLAW_ORG, TEST_CLUSTER, TEST_LISTS, TEST_PLATFORM_FILE, TEST_VISIBILITY, noDiskSettings, testSettings } from "./test-fixtures.js";
 
 type Json = Record<string, any>;
 
@@ -91,6 +91,29 @@ describe("request settings", () => {
 
   it.each(["Acme", "acme_web", "-acme", "acme-", "1acme", "a".repeat(41), "acme/../x"])("refuses the name %s", (name) => {
     expect(problemsOf({ name })[0]).toContain("name:");
+  });
+
+  it("takes a request with no pre-built disk, which names no disk size and no extra build commands", () => {
+    expect(parseEnvironmentSettings(noDiskSettings(), TEST_LISTS, TEST_CLUSTER)).toEqual({ ok: true, settings: noDiskSettings() });
+    expect(parseEnvironmentSettings(noDiskSettings({ prebuildDisk: false }), TEST_LISTS, TEST_CLUSTER).ok).toBe(true);
+    const noDisk = (overrides: Json): string[] => {
+      const result = parseEnvironmentSettings({ ...noDiskSettings(), ...overrides }, TEST_LISTS, TEST_CLUSTER);
+      return result.ok ? [] : result.problems;
+    };
+    expect(noDisk({ diskSize: "60Gi" })).toEqual(["diskSize: only a pre-built disk has a size, and this request does not pre-build one; leave it out, or pre-build a disk"]);
+    expect(noDisk({ extraBuildCommands: "npm run build" })).toEqual([
+      "extraBuildCommands: they run only in the builder of a pre-built disk, and this request does not pre-build one; run the command in a boot step, or pre-build a disk",
+    ]);
+    expect(noDisk({ prebuildDisk: "yes" })[0]).toContain("prebuildDisk");
+    // one that pre-builds a disk names its size
+    expect(problemsOf({ diskSize: undefined })).toEqual(["diskSize: a pre-built disk needs a size"]);
+  });
+
+  it("lets an install step of a request with no pre-built disk install in any repository: each sandbox installs after its clone", () => {
+    const steps = [{ type: "install" as const, packages: [".", "../shared"] }, { type: "install" as const, packages: ["."], cmd: "pnpm install" }];
+    expect(offDiskProblems(noDiskSettings({ steps }), new Map())).toEqual([]);
+    // with a disk, the main repository (on Bitbucket) is not on it: refused as before
+    expect(offDiskProblems(testSettings({ steps }), TEST_VISIBILITY)).toHaveLength(2);
   });
 
   it("refuses values that are not on the platform's lists", () => {
@@ -242,13 +265,16 @@ describe("generated files", () => {
         : value && typeof value === "object"
           ? Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, v]) => [k, sorted(v)]))
           : value;
-    const fingerprint = (version: number): string => {
-      const text = JSON.stringify(sorted({ v: version, settings: input.settings, lists: input.lists, cluster: input.cluster, onDisk: ["github.com/acme-org/shared-lib"] }));
+    // the choice of a disk is not in the settings it hashes: onDisk says it, a list with a disk and null with none
+    const { prebuildDisk: _choice, ...settings } = input.settings;
+    const fingerprint = (version: number, onDisk: string[] | null = ["github.com/acme-org/shared-lib"]): string => {
+      const text = JSON.stringify(sorted({ v: version, settings, lists: input.lists, cluster: input.cluster, onDisk }));
       return createHash("sha256").update(text, "utf8").digest("hex");
     };
     expect(GENERATOR_VERSION).toBe(7);
     expect(settingsFingerprint(input)).toBe(fingerprint(GENERATOR_VERSION));
     expect(fingerprint(GENERATOR_VERSION - 1)).not.toBe(settingsFingerprint(input));
+    expect(settingsFingerprint({ ...input, settings: settings as typeof input.settings })).toBe(fingerprint(GENERATOR_VERSION, null));
   });
 
   it("writes one object per file, each in the fixed namespace with the fingerprint and the environment label", () => {
@@ -572,6 +598,130 @@ describe("generated files", () => {
         }
       }
     }
+  });
+});
+
+const BEFORE_THE_CHOICE = {
+  base: {
+    fingerprint: "351207ffbe24903500183853757cfb2eab45f235a38a745ad1dd98f4348c93f8",
+    files: [
+      ["acme-web/apply-notes.md", "47fe37c241a48f1e6be832a9a8e397ed39bb38e30bf1fc5e2856351bc002ac46"],
+      ["acme-web/k8s/bake/sandboxes/PersistentVolumeClaim.acme-web-golden-pvc.yaml", "45b61d2162c650c8dc315fade9cb3a14d2cbc13d9aac6f53183998364c8a6976"],
+      ["acme-web/k8s/bake/sandboxes/Job.acme-web-golden-builder.yaml", "91d31888a8cf173d8d6d2b4a70603c90c0228e3d6a35f2c0a31056485d0315a9"],
+      ["acme-web/k8s/golden/sandboxes/VolumeSnapshot.acme-web-golden-snap-v1.yaml", "368629432657d7406499af32dbfbe0642d191b392ff484ef1f88677ecdc3ca2d"],
+      ["acme-web/k8s/golden/sandboxes/ConfigMap.prebake-acme-web.yaml", "b3e244c129f45e4806df91bc6ea971830d5d23bdc822df077bb64fbd2a65f5c8"],
+      ["acme-web/k8s/golden/sandboxes/SandboxTemplate.acme-web-workspace-template.yaml", "9d1823470c990dfe974703186e378f09769fef8fa647e56329ea1b39057d3ed6"],
+      ["acme-web/k8s/golden/sandboxes/SandboxWarmPool.acme-web-warmpool.yaml", "fee15095ba3b92ad27cd141a7fa7f56bd2bda6d8fb729ff21704b025db6fba84"],
+    ],
+  },
+  publicMainExtra: {
+    fingerprint: "862d6d4ca339ad71b02ce8b7edc031b95fc0b15f5952e94858e31c04f136e0c3",
+    files: [
+      ["acme-web/apply-notes.md", "bb3666609aaceb1400faa7219edf4d0f4539a53c00792b12b569c42951cb7633"],
+      ["acme-web/k8s/bake/sandboxes/PersistentVolumeClaim.acme-web-golden-pvc.yaml", "b394f8cfaae2981368b2ec30e9af9f8cf270d118178ce2f42470a32b963f85b6"],
+      ["acme-web/k8s/bake/sandboxes/Job.acme-web-golden-builder.yaml", "9284b50bd9b1ff6c10c5fc8e0995a5bef7c617541b40be4f97fad390e314aae1"],
+      ["acme-web/k8s/golden/sandboxes/VolumeSnapshot.acme-web-golden-snap-v1.yaml", "0b37386fde0ba8b91cbac8aeaf00c570c660f441ce49b87da2d47755975382bc"],
+      ["acme-web/k8s/golden/sandboxes/ConfigMap.prebake-acme-web.yaml", "e09aa3d5455fd43ebd37d2ed597310ae6863a5536ea808cc8a5a1813cc87d52a"],
+      ["acme-web/k8s/golden/sandboxes/SandboxTemplate.acme-web-workspace-template.yaml", "a097d99cd363f052322acaafdf2d06c2376c5c1c2667ee310fdf29ca9b1b4906"],
+      ["acme-web/k8s/golden/sandboxes/SandboxWarmPool.acme-web-warmpool.yaml", "0e102b2c1bcc574b2d5d839d85c95901427424b39928342bf2e129b8e6d18c39"],
+    ],
+  },
+  emptyDisk: {
+    fingerprint: "66f4e59f4223d15c76a528bdc3d8cb5f30738d5106aa44cf4a391921dc5a02fb",
+    files: [
+      ["acme-web/apply-notes.md", "d4db8f33a00239adf1c13cf25461f695aab75ae0c3466857b8210e0e2bbb29d5"],
+      ["acme-web/k8s/bake/sandboxes/PersistentVolumeClaim.acme-web-golden-pvc.yaml", "208398be3655ee4bbbbf15c672ee4feea50c23e5a3189e51bb149e4505a122c0"],
+      ["acme-web/k8s/bake/sandboxes/Job.acme-web-golden-builder.yaml", "7de509c7f7302b73ff5e7ee4d925492ed6b3037792f3cb3d7dffef368e3b0858"],
+      ["acme-web/k8s/golden/sandboxes/VolumeSnapshot.acme-web-golden-snap-v1.yaml", "1702958a1889b9a705e624938fa35fc8e0e167b7c04cdc930c562c69eb70e002"],
+      ["acme-web/k8s/golden/sandboxes/ConfigMap.prebake-acme-web.yaml", "119a9739671797719a456a7decdd66bc3077d728a295bc60a695b5da0b17df9c"],
+      ["acme-web/k8s/golden/sandboxes/SandboxTemplate.acme-web-workspace-template.yaml", "eeac6c15e17a03f879787d09ac221518cdd6c794d225fbf06128a8d4ba446061"],
+      ["acme-web/k8s/golden/sandboxes/SandboxWarmPool.acme-web-warmpool.yaml", "5b02ac17cf584ec396dd93f7c2ea99e81e89b72b6d552869426ec6ed4960e4e1"],
+    ],
+  },
+};
+
+describe("generated files with and without a pre-built disk", () => {
+  const sums = (set: ReturnType<typeof generate>) => ({ fingerprint: set.fingerprint, files: set.files.map((file) => [file.path, file.sha256]) });
+  const noDisk = (overrides = {}, visibility: RepoVisibility = TEST_VISIBILITY) =>
+    generateEnvironmentFiles({ settings: noDiskSettings(overrides), lists: TEST_LISTS, cluster: TEST_CLUSTER, visibility, requestId: "req-1" });
+  const NO_DISK_FILES = [
+    "acme-web/apply-notes.md",
+    "acme-web/k8s/golden/sandboxes/ConfigMap.prebake-acme-web.yaml",
+    "acme-web/k8s/golden/sandboxes/SandboxTemplate.acme-web-workspace-template.yaml",
+    "acme-web/k8s/golden/sandboxes/SandboxWarmPool.acme-web-warmpool.yaml",
+  ];
+
+  it("with a disk, gives byte for byte the files it gave before there was a choice", () => {
+    // recorded from the generator before prebuildDisk was added, for the same settings with no such field
+    expect(sums(generate())).toEqual(BEFORE_THE_CHOICE.base);
+    expect(sums(generate({ ...PUBLIC_MAIN, extraBuildCommands: "npm run build" }))).toEqual(BEFORE_THE_CHOICE.publicMainExtra);
+    expect(sums(generate({}, new Map([["github.com/acme-org/shared-lib", "private"]])))).toEqual(BEFORE_THE_CHOICE.emptyDisk);
+  });
+
+  it("with none, gives exactly four files: no disk, no builder, no snapshot, and a template with no disk", () => {
+    const set = noDisk();
+    expect(set.files.map((file) => file.path)).toEqual(NO_DISK_FILES);
+    expect(set.offDisk).toEqual([]);
+    const text = set.files.map((file) => file.content).join("\n");
+    for (const word of ["PersistentVolumeClaim", "kind: Job", "VolumeSnapshot", "volumeClaimTemplates", "golden-pvc", "golden-builder", "golden-snap", "60Gi", "BUILD_REPOS", "persistentVolumeClaim"]) {
+      expect(text, word).not.toContain(word);
+    }
+    expect(generatedObjects(set).map(({ object }) => object["kind"])).toEqual(["ConfigMap", "SandboxTemplate", "SandboxWarmPool"]);
+    const template = objectOf(set, "SandboxTemplate");
+    expect(template.spec).not.toHaveProperty("volumeClaimTemplates");
+    const pod = template.spec.podTemplate.spec;
+    expect(pod.volumes.map((volume: Json) => volume.name)).toEqual(["prebake", "git-gateway-ca"]);
+    expect(pod.containers[0].volumeMounts).toEqual([
+      { name: "prebake", mountPath: "/etc/sandbox", readOnly: true },
+      { name: "git-gateway-ca", mountPath: "/etc/git-gateway-ca", readOnly: true },
+    ]);
+  });
+
+  it("with none, the template is the one with a disk, less its disk: same security, network, ports, boot script and warm pool", () => {
+    const withDisk = objectOf(generate(), "SandboxTemplate");
+    const without = objectOf(noDisk(), "SandboxTemplate");
+    const { volumeClaimTemplates: _claim, ...diskSpec } = withDisk.spec;
+    const { volumeMounts: diskMounts, ...diskContainer } = diskSpec.podTemplate.spec.containers[0];
+    const { volumeMounts: mounts, ...container } = without.spec.podTemplate.spec.containers[0];
+    expect(container).toEqual(diskContainer);
+    expect(mounts).toEqual(diskMounts.filter((mount: Json) => mount.name !== "workspace"));
+    expect({ ...without.spec.podTemplate.spec, containers: [] }).toEqual({ ...diskSpec.podTemplate.spec, containers: [] });
+    expect({ ...without.spec, podTemplate: null }).toEqual({ ...diskSpec, podTemplate: null });
+    expect(without.spec.podTemplate.metadata).toEqual(diskSpec.podTemplate.metadata);
+    const pod = without.spec.podTemplate.spec;
+    expect([pod.runtimeClassName, pod.automountServiceAccountToken, pod.dnsPolicy, without.spec.envVarsInjectionPolicy]).toEqual(["sandbox-vm", false, "None", "Disallowed"]);
+    expect(container.securityContext).toMatchObject({ privileged: false, runAsNonRoot: true, seccompProfile: { type: "RuntimeDefault" } });
+    expect(container.ports.map((port: Json) => port.containerPort)).toEqual([8888, 3000, 4000]);
+    expect(objectOf(noDisk(), "ConfigMap").data).toEqual(objectOf(generate(), "ConfigMap").data);
+    expect(objectOf(noDisk(), "SandboxWarmPool").spec).toEqual(objectOf(generate(), "SandboxWarmPool").spec);
+  });
+
+  it("with none, is made whatever GitHub says, takes install steps for any repository, and has its own fingerprint", () => {
+    const steps = [{ type: "install" as const, packages: [".", "../shared"] }];
+    expect(noDisk({ steps }, new Map()).files.map((file) => file.path)).toEqual(NO_DISK_FILES);
+    expect(noDisk({}, new Map()).fingerprint).toBe(noDisk({}, new Map([["github.com/acme-org/shared-lib", "private"]])).fingerprint);
+    expect(noDisk().fingerprint).not.toBe(generate().fingerprint);
+    // nothing is on a disk, so even when no repository is public it is not the disk-with-nothing set
+    expect(noDisk().fingerprint).not.toBe(generate({}, new Map([["github.com/acme-org/shared-lib", "private"]])).fingerprint);
+    expect(noDisk({ prebuildDisk: false }).files).toEqual(noDisk().files);
+    expect(() => generate({ steps }, new Map())).toThrow(GenerationRefused);
+  });
+
+  it("with none, refuses a disk size or extra build commands", () => {
+    for (const odd of [{ diskSize: "60Gi" }, { extraBuildCommands: "npm run build" }]) {
+      expect(() => noDisk(odd)).toThrow("only a request that pre-builds a disk has them");
+    }
+  });
+
+  it("with none, writes notes that say what to apply, that each sandbox clones every repository through the git gateway, and that it takes no disk of the quota", () => {
+    const notes = linesOf(noDisk(), "apply-notes.md")!;
+    for (const file of NO_DISK_FILES.slice(1)) expect(notes).toContain(`stacks/example/k8s/${file.slice("acme-web/k8s/".length)}`);
+    expect(notes).toContain("clones every repository on the list when it starts, through the git gateway");
+    expect(notes).toContain("install steps too, run in the sandbox after that clone");
+    expect(notes).toContain("It uses no disk at all, so it takes nothing of the namespace's quota on disks");
+    expect(notes).toContain("no builder, no snapshot, and no disk for its sandboxes");
+    expect(notes).not.toMatch(/Job|VolumeSnapshot|golden-|bake\//);
+    expect(notes).toContain("- The sandboxes: `example.com/egress: ws`, port 3130");
   });
 });
 

@@ -75,6 +75,7 @@ export function testSettings(overrides: Partial<EnvironmentSettings> = {}): Envi
     steps: [{ type: "run", label: "migrate", cmd: "npm run migrate" }],
     ports: { web: 3000, api: 4000 },
     image: "golden",
+    prebuildDisk: true,
     diskSize: "60Gi",
     resources: "standard",
     warmCount: 1,
@@ -82,4 +83,10 @@ export function testSettings(overrides: Partial<EnvironmentSettings> = {}): Envi
     network: "package-sites",
     ...overrides,
   };
+}
+
+/** testSettings with no pre-built disk: no prebuildDisk, no disk size, no extra build commands. */
+export function noDiskSettings(overrides: Partial<EnvironmentSettings> = {}): EnvironmentSettings {
+  const { prebuildDisk: _choice, diskSize: _size, extraBuildCommands: _commands, ...rest } = testSettings();
+  return { ...rest, ...overrides };
 }

@@ -105,6 +105,7 @@ const fields = {
     { url: 'https://github.com/acme/lib.git', branch: 'v2', folder: 'common', access: 'r' },
   ],
   image: 'golden',
+  prebuildDisk: true,
   diskSize: '60Gi',
   resources: 'standard',
   warmCount: 1,
@@ -418,6 +419,29 @@ describe('what an approver reads before approving', () => {
     );
     expect(none).not.toContain('Not on the disk');
     expect(none).not.toContain('The disk holds no repository');
+  });
+
+  it('says whether the environment has a pre-built disk, and with none says nothing of a disk and shows no build commands', () => {
+    const offDisk = [{ repo: 'github.com/acme/closed', folder: 'closed', reason: 'private' }];
+    const emptyDisk = 'TEST-ONLY: the disk holds no code.';
+    const preview = { ok: true, fingerprint: 'f', files: [], offDisk, emptyDisk };
+    const withDisk = textOf(drawn(environment({}, { preview })));
+    expect(withDisk).toContain('Pre-built disk');
+    expect(withDisk).toContain(
+      'Yes, 60Gi: a builder clones the public GitHub repositories onto it',
+    );
+    expect(withDisk).toContain('Extra build commands');
+    expect(withDisk).toContain('the disk holds the public GitHub ones');
+    const { prebuildDisk: _p, diskSize: _d, extraBuildCommands: _e, ...noDisk } = fields;
+    const page = textOf(drawn({ ...environment({}, { preview }), fields: noDisk }));
+    expect(page).toContain(
+      'No: no disk and no builder; each sandbox clones every repository when it starts, through the git gateway, and its install steps run there',
+    );
+    expect(page).toContain('each sandbox clones all of them');
+    expect(page).not.toContain('60Gi');
+    expect(page).not.toContain('Not on the disk');
+    expect(page).not.toContain(emptyDisk);
+    expect(page).not.toContain('Extra build commands');
   });
 
   it('says when no repository is on the disk: its disk is still made, with none on it', () => {

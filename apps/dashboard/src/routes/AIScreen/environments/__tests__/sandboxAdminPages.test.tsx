@@ -64,6 +64,33 @@ vi.mock('@/components/ui/Button', () => ({
   buttonVariants: () => '',
 }));
 vi.mock('@/components/ui/Badge', () => ({ Badge: passThrough }));
+// a box drawn with what it holds: its id, whether it is ticked, whether it can be changed
+vi.mock('@/components/ui/Checkbox/Checkbox', () => ({
+  Checkbox: ({
+    id,
+    checked,
+    disabled,
+    label,
+  }: {
+    id?: string;
+    checked: boolean;
+    disabled?: boolean;
+    label?: string;
+  }) => (
+    <label>
+      <input
+        type='checkbox'
+        id={id}
+        checked={checked}
+        disabled={disabled}
+        readOnly
+        data-track-category='TEST-ONLY'
+        data-track-name='TEST-ONLY'
+      />
+      {label}
+    </label>
+  ),
+}));
 vi.mock('@/components/ui/Input', () => ({ default: nothing }));
 vi.mock('@/components/ui/Switch', () => ({ Switch: nothing }));
 // each drop-down drawn with what it holds: the value chosen, its trigger's id and each option's value
@@ -145,7 +172,14 @@ import {
   sandboxEnvironmentRequestsKey,
   sandboxProfileToEditKey,
 } from '../../library/admin/hooks/adminQueryKeys';
-import { firstProblem, SandboxEnvironmentRequestPage } from '../SandboxEnvironmentRequestForm';
+import {
+  firstProblem,
+  NO_DISK_BUILD_COMMANDS_TEXT,
+  PREBUILD_DISK_HINT,
+  RepositoryNotes,
+  SandboxEnvironmentRequestPage,
+  toFields,
+} from '../SandboxEnvironmentRequestForm';
 import { SandboxEnvironmentRequestsPanel } from '../SandboxEnvironmentRequestsPanel';
 import { SandboxProfileFormPage } from '../SandboxProfileForm';
 
@@ -317,30 +351,50 @@ describe('the workspace of a request', () => {
     expect(textOf(page)).toContain('Choose a workspace');
   });
 
-  it('says, under a repository, that the builder leaves it off the disk, as a note that sends the request all the same', () => {
+  /** The notes under the repositories, for a list of one repository, with a pre-built disk or none. */
+  const notesOf = (prebuildDisk: boolean): string =>
+    renderToStaticMarkup(
+      <RepositoryNotes
+        urls={['https://github.com/acme/web.git']}
+        gitOrgs={{
+          refusalOf: () => undefined,
+          warningOf: () => offDisk.warning,
+          diskWarning: offDisk.disk,
+        }}
+        prebuildDisk={prebuildDisk}
+      />,
+    );
+
+  it('says, under a repository, that the builder leaves it off the disk, as a note that sends the request all the same, only with a pre-built disk', () => {
     offered.workspaces = [{ id: 'ws-1', name: 'Acme web team' }];
     offDisk.warning =
       'not put on the disk (it is on Bitbucket). Each sandbox clones it when it starts.';
     try {
+      const notes = notesOf(true);
+      expect(notes).toContain('role="status"');
+      expect(textOf(notes)).toContain(`Repository 1: ${offDisk.warning}`);
+      expect(notes).not.toContain('role="alert"');
+      // the form starts with no pre-built disk: nothing is said of a disk there is not
+      expect(notesOf(false)).toBe('');
       const page = requestForm('ws-1');
-      expect(page).toContain('role="status"');
-      expect(textOf(page)).toContain(`Repository 1: ${offDisk.warning}`);
-      expect(page).not.toContain('role="alert" class="text-sm text-destructive">Repository 1');
+      expect(textOf(page)).not.toContain(offDisk.warning);
       expect(page).not.toContain('<button disabled="">Send for review</button>');
     } finally {
       offDisk.warning = undefined;
     }
   });
 
-  it('says, under the repositories, that no repository would be on the disk, as a note that sends the request all the same', () => {
+  it('says, under the repositories, that no repository would be on the disk, as a note that sends the request all the same, only with a pre-built disk', () => {
     offered.workspaces = [{ id: 'ws-1', name: 'Acme web team' }];
     offDisk.disk =
       'No repository on this list is public on GitHub, so the builder puts no code on the disk.';
     try {
-      const page = requestForm('ws-1');
-      expect(page).toContain(
+      expect(notesOf(true)).toContain(
         `role="status" class="rounded-lg border border-warning/50 bg-warning/5 p-2 text-sm text-foreground">${offDisk.disk}</p>`,
       );
+      expect(notesOf(false)).not.toContain('puts no code on the disk');
+      const page = requestForm('ws-1');
+      expect(page).not.toContain('puts no code on the disk');
       expect(page).not.toContain('<button disabled="">Send for review</button>');
     } finally {
       offDisk.disk = undefined;
@@ -370,6 +424,72 @@ describe('the workspace of a request', () => {
   });
 });
 
+describe('the choice of a pre-built disk', () => {
+  /** A form that can be sent, with no pre-built disk. */
+  const STATE: Parameters<typeof firstProblem>[0] = {
+    name: 'acme-web',
+    displayName: 'Acme web',
+    description: '',
+    workspaceId: 'ws-1',
+    repos: [
+      { url: 'https://github.com/acme/web.git', branch: 'main', folder: '', access: 'r', push: [] },
+    ],
+    steps: [{ type: 'install', packages: ['.'] }],
+    ports: [],
+    sessionMinutes: '',
+    idleMinutes: '',
+    extraBuildCommands: '',
+    image: 'golden',
+    prebuildDisk: false,
+    diskSize: '60Gi',
+    resources: 'standard',
+    warmCount: '1',
+    env: [],
+    network: 'package-sites',
+  };
+  const lists = LISTS as unknown as Parameters<typeof firstProblem>[1];
+
+  it('offers it unticked in the request form, says what each answer means, and asks no disk size or build commands then', () => {
+    const page = requestForm();
+    const box = /<input[^>]*id="env-request-prebuild-disk"[^>]*>/.exec(page)?.[0] ?? '';
+    expect(box).toContain('type="checkbox"');
+    expect(box).not.toMatch(/checked/);
+    expect(textOf(page)).toContain('Pre-build a disk');
+    expect(page).toContain(PREBUILD_DISK_HINT);
+    expect(PREBUILD_DISK_HINT).toMatch(/^Ticked: .*Not ticked: no disk/);
+    expect(page).not.toContain('Disk size');
+    expect(page).not.toContain('Extra build commands');
+    expect(page).not.toContain('data-trigger="env-request-disk"');
+  });
+
+  it('sends no disk, no disk size and no build commands when unticked; all of them when ticked', () => {
+    const off = toFields(STATE);
+    expect(off).not.toHaveProperty('prebuildDisk');
+    expect(off).not.toHaveProperty('diskSize');
+    expect(off).not.toHaveProperty('extraBuildCommands');
+    expect(off.steps).toEqual([{ type: 'install', packages: ['.'] }]);
+    expect(
+      toFields({ ...STATE, prebuildDisk: true, extraBuildCommands: 'npm run build' }),
+    ).toMatchObject({
+      prebuildDisk: true,
+      diskSize: '60Gi',
+      extraBuildCommands: 'npm run build',
+    });
+    expect(firstProblem(STATE, lists)).toBeNull();
+  });
+
+  it('stops a form with build commands and no pre-built disk, and puts the cursor on the choice', () => {
+    expect(firstProblem({ ...STATE, extraBuildCommands: 'npm run build' }, lists)).toEqual({
+      field: 'env-request-prebuild-disk',
+      message: NO_DISK_BUILD_COMMANDS_TEXT,
+    });
+    expect(firstProblem({ ...STATE, extraBuildCommands: ' \n' }, lists)).toBeNull();
+    expect(
+      firstProblem({ ...STATE, prebuildDisk: true, extraBuildCommands: 'npm run build' }, lists),
+    ).toBeNull();
+  });
+});
+
 describe("a repository's branches to push", () => {
   /** A form row's label, as the forms draw it. */
   const BRANCHES = 'Branches its sandboxes may push';
@@ -393,13 +513,13 @@ describe("a repository's branches to push", () => {
     }
   });
 
-  /** The change form, opened on a profile whose repositories get what `repos` says. */
-  function changeForm(repos: unknown): string {
+  /** The change form, opened on a profile whose repositories get what `repos` says, kept by the vault as `stored`. */
+  function changeForm(repos: unknown, stored: Record<string, unknown> = {}): string {
     const client = new QueryClient();
     client.setQueryData(sandboxProfileToEditKey('acme-web'), {
       key: 'acme-web',
       baseHash: '0'.repeat(64),
-      stored: {},
+      stored,
       config: {
         name: 'Acme web',
         description: '',
@@ -437,6 +557,30 @@ describe("a repository's branches to push", () => {
     expect(page).toContain('aria-label="Branches to push, github.com/acme/web"');
     expect(page).toContain('aria-label="Remove dev"');
     expect(textOf(page)).toContain('can be changed: read only or read and write, and the branches they may push');
+  });
+
+  it('shows in the change form whether the environment has a pre-built disk, ticked or not, and lets nobody change it', () => {
+    const box = (page: string): string =>
+      /<input[^>]*id="profile-edit-prebuild-disk"[^>]*>/.exec(page)?.[0] ?? '';
+    const withDisk = changeForm(null, {
+      approvedRequest: { fields: { prebuildDisk: true, diskSize: '60Gi' }, files: [] },
+    });
+    expect(box(withDisk)).toMatch(/checked=""/);
+    expect(box(withDisk)).toMatch(/disabled=""/);
+    expect(textOf(withDisk)).toContain('make a new environment to change it');
+    expect(textOf(withDisk)).toContain(
+      'A new install step may install packages only in one of those',
+    );
+    for (const stored of [
+      {},
+      { approvedRequest: { fields: {}, files: [] } },
+      { approvedRequest: { fields: { prebuildDisk: false } } },
+    ]) {
+      const page = changeForm(null, stored);
+      expect(box(page)).not.toMatch(/checked/);
+      expect(box(page)).toMatch(/disabled=""/);
+      expect(textOf(page)).toContain('its install steps run there, for any repository');
+    }
   });
 
   it('says so, and offers no switch, when claw-auth could not say what the repositories get', () => {
@@ -491,6 +635,7 @@ describe("a repository's branches to push", () => {
       idleMinutes: '',
       extraBuildCommands: '',
       image: 'golden',
+      prebuildDisk: true,
       diskSize: '60Gi',
       resources: '',
       warmCount: '1',

@@ -10,6 +10,7 @@ import {
   environmentNames,
   isReservedEnvName,
   placeholderIn,
+  prebuildsDisk,
   profileFromSettings,
   type EnvironmentSettings,
   type RepoVisibility,
@@ -47,6 +48,10 @@ const CLONE_GIT_VARIABLES = `export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev
  * gateway with. A builder has nothing to sign in with now: it clones the public
  * GitHub repositories of the request over HTTPS, with no login, and only those
  * (C1, C5). Every other repository is cloned by each sandbox when it starts.
+ *
+ * A request that pre-builds no disk (settings.ts prebuildsDisk) gets a set with
+ * no builder, no disk and no snapshot: its rules for those are replaced by one,
+ * that there are none, and its sandboxes mount no disk (C1, C3, C9).
  */
 
 export interface ChecklistInput {
@@ -141,6 +146,8 @@ function check({ files, fingerprint, settings, lists, cluster, visibility }: Che
   const profile = profileFromSettings(settings);
   const { gitGateway, proxy } = cluster.services;
   const sandboxClass = SANDBOX_CLASSES[settings.network];
+  const withDisk = prebuildsDisk(settings);
+  const sum = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
   // the git hosts of the profile's repositories: each one the git gateway serves
   const gitHostsOf = [...new Set(gitScopeReposForProfile(profile).map((repo) => repo.slice(0, repo.indexOf("/"))))].sort();
   if (gitHostsOf.some((host) => !cluster.gatewayGitHosts.includes(host))) fail("C5", "a repository is on a git host the git gateway does not serve");
@@ -149,9 +156,13 @@ function check({ files, fingerprint, settings, lists, cluster, visibility }: Che
   const inUnit = (unit: string, file: string): string => `k8s/${unit}/${cluster.namespace}/${file}.yaml`;
   const expectedFiles = [
     "apply-notes.md",
-    inUnit("bake", `PersistentVolumeClaim.${names.disk}`),
-    inUnit("bake", `Job.${names.builder}`),
-    inUnit("golden", `VolumeSnapshot.${names.snapshotPrefix}-v1`),
+    ...(withDisk
+      ? [
+          inUnit("bake", `PersistentVolumeClaim.${names.disk}`),
+          inUnit("bake", `Job.${names.builder}`),
+          inUnit("golden", `VolumeSnapshot.${names.snapshotPrefix}-v1`),
+        ]
+      : []),
     inUnit("golden", `ConfigMap.${names.bootSteps}`),
     inUnit("golden", `SandboxTemplate.${names.template}`),
     inUnit("golden", `SandboxWarmPool.${names.warmPool}`),
@@ -174,9 +185,7 @@ function check({ files, fingerprint, settings, lists, cluster, visibility }: Che
   }
   const ofKind = (kind: string): Obj[] => objects.filter((entry) => entry.object["kind"] === kind).map((entry) => entry.object);
   const allowedKinds: Record<string, number> = {
-    PersistentVolumeClaim: 1,
-    Job: 1,
-    VolumeSnapshot: 1,
+    ...(withDisk ? { PersistentVolumeClaim: 1, Job: 1, VolumeSnapshot: 1 } : {}),
     SandboxTemplate: 1,
     SandboxWarmPool: 1,
     ConfigMap: 1,
@@ -315,7 +324,7 @@ function check({ files, fingerprint, settings, lists, cluster, visibility }: Che
       }
     }
   };
-  checkPod("builder", builderPod);
+  if (withDisk) checkPod("builder", builderPod);
   checkPod("sandbox", sandboxPod);
 
   // ── C1: no file names a Secret; the builder has its disk and the clone step's memory folder, and nothing else ──
@@ -327,110 +336,115 @@ function check({ files, fingerprint, settings, lists, cluster, visibility }: Che
     });
     if (references !== 0) fail("C1", `${path} references a Secret; no generated file may, the builder neither: it clones with no login`);
   }
-  const builderVolumes = [
-    { name: "workspace", persistentVolumeClaim: { claimName: names.disk } },
-    { name: "clone-home", emptyDir: { medium: "Memory", sizeLimit: "16Mi" } },
-  ];
-  if (!same(builderSpec["volumes"], builderVolumes)) fail("C1", "the builder has a volume other than its disk and the clone step's memory folder");
-  for (const container of arr(builderSpec["containers"]).map(obj)) {
-    if (container["ports"] !== undefined) fail("C19", "the builder opens a port");
-    if (!same(container["volumeMounts"], [{ name: "workspace", mountPath: WORKSPACE_PATH }])) fail("C1", "the build step, which runs the repositories' own code, mounts more than the disk");
-    if (container["envFrom"] !== undefined) fail("C1", "the builder reads variables from another object");
-    if (arr(container["env"]).some((variable) => /^(?:GIT_|SSH_)/.test(str(obj(variable)["name"])))) fail("C1", "the build step is given a git or ssh setting");
-  }
-  const cloneSteps = arr(builderSpec["initContainers"]).map(obj);
-  const clone = cloneSteps[0];
-  if (cloneSteps.length !== 1 || clone?.["name"] !== "clone") fail("C5", "the builder must have exactly one step before the build: the clone");
-  if (clone?.["envFrom"] !== undefined) fail("C1", "the clone step reads variables from another object");
-  const cloneMounts = [
-    { name: "workspace", mountPath: WORKSPACE_PATH },
-    { name: "clone-home", mountPath: "/tmp/clone-home" },
-  ];
-  if (!same(clone?.["volumeMounts"], cloneMounts)) fail("C1", "the clone step must mount the disk and its memory folder, and nothing else");
-  if (!same(arr(clone?.["env"]).map((variable) => str(obj(variable)["name"])), ["BUILD_REPOS", "BUILD_GIT_PROXY"])) {
-    fail("C5", "the clone step is given something besides its list of repositories and the proxy");
-  }
-
-  // ── C5, C9, C24: what the builder clones (the public GitHub repositories, and only those), and that a failure stops it ──
-  // a value is compared as the container gets it: Kubernetes turns "$$" into "$" (see literalEnvValue)
-  const envOf = (container: Obj | undefined, variableName: string): string =>
-    str(arr(container?.["env"]).map(obj).find((variable) => variable["name"] === variableName)?.["value"]).replace(/\$\$/g, "$");
-  const build = arr(builderSpec["containers"]).map(obj)[0];
-  if (arr(builderSpec["containers"]).length !== 1 || build?.["name"] !== "build") fail("C9", "the builder must have exactly one build step");
-  const cloneScript = str(arr(clone?.["command"])[2]);
-  const buildScript = str(arr(build?.["command"])[2]);
-  const wanted = [
-    { url: profile.repoUrl ?? "", branch: profile.defaultBranch ?? "", folder: (profile.workDir ?? "").replace(/^\/workspace\//, "") },
-    ...(profile.auxRepos ?? []).map((aux) => ({ url: aux.url, branch: aux.defaultBranch ?? "", folder: aux.workDir.replace(/^\/workspace\//, "") })),
-  ].map((repo) => {
-    const [scope = ""] = gitScopeReposForProfile({ repoUrl: repo.url });
-    // public on GitHub, as GitHub said with no login: anybody may read it, so the builder may clone it with none
-    const open = scope.startsWith("github.com/") && visibility.get(scope) === "public";
-    // cloned from GitHub's own address of the repository; the disk keeps the request's own address, which a sandbox's git sends to the gateway
-    return { ...repo, scope, open, line: `${repo.folder}|${repo.branch}|https://${scope}.git|${repo.url}` };
-  });
-  const onDisk = wanted.filter((repo) => repo.open);
-  const cloneLines = envOf(clone, "BUILD_REPOS").split("\n").filter(Boolean);
-  if (!same(cloneLines, onDisk.map((repo) => repo.line)) || !sameSet(wanted.map((repo) => repo.scope), gitScopeReposForProfile(profile))) {
-    fail("C5", "the builder's clone list is not exactly the profile's public GitHub repositories, with their branches and folders");
-  }
-  if (envOf(clone, "BUILD_GIT_PROXY") !== `${proxy.address}:${BUILDER_CLASS.proxyPort}`) fail("C5", "the clone step does not go out through the builders' port of the gatekeeper");
-  if (envOf(build, "BUILD_FOLDERS") !== onDisk.map((repo) => repo.folder).join(" ") || envOf(build, "BUILD_MAIN_FOLDER") !== wanted[0]?.folder) {
-    fail("C24", "the folders the build keeps on the disk are not exactly those of the profile's repositories on it");
-  }
-  if ((envOf(build, "EXTRA_BUILD_COMMANDS") || undefined) !== (settings.extraBuildCommands?.trim() ? settings.extraBuildCommands : undefined)) {
-    fail("C5", "the extra build commands in the file are not the ones in the request");
-  }
-  if (envOf(build, "EXTRA_BUILD_COMMANDS") && !wanted[0]?.open) fail("C24", "the extra build commands run in the main repository, which is not on the disk");
-  for (const [what, script] of [["clone", cloneScript], ["build", buildScript]] as const) {
-    if (!script.startsWith("set -euo pipefail\n") || SWALLOWED_FAILURE.test(script)) fail("C9", `in the ${what} script a failed step does not fail the build`);
-    if (wanted.some((repo) => script.includes(repo.url) || script.includes(repo.scope))) fail("C5", `a repository address is written into the ${what} script; it may only arrive as a variable`);
-  }
-  const sum = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
-  if (sum(cloneScript) !== REVIEWED_SCRIPTS.clone) fail("C5", "the clone script is not the reviewed one");
-  if (sum(buildScript) !== REVIEWED_SCRIPTS.build) fail("C24", "the build script is not the reviewed one");
-  // one clone, and every git call through the one fixed function that switches off logins, redirects, every transport
-  // but HTTPS, hooks and file-watch programs. The function and the git variables are held to their exact text: another
-  // value or one more "-c" or GIT_ variable is refused. No ssh at all, and no address but the proxy's in the script.
-  const count = (piece: string): number => cloneScript.split(piece).length - 1;
-  // each of them once: a second "export" further down would take the first one's place
-  const gitVariables = [...(cloneScript.match(/\bGIT_[A-Z_]+/g) ?? [])].sort();
-  const fixedGit =
-    count(CLONE_GIT_FUNCTION) === 1 &&
-    count(CLONE_GIT_VARIABLES) === 1 &&
-    count(" -c ") === 7 &&
-    count("git_https()") === 1 &&
-    (cloneScript.match(/(?<![\w.\/-])git(?![\w-])/g) ?? []).length === 1 &&
-    (cloneScript.match(/https?:\/\//g) ?? []).length === 1 &&
-    same(gitVariables, ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT"]);
-  if ((cloneScript.match(/\bgit_https clone\b/g) ?? []).length !== 1 || !fixedGit || /ssh|credential\.helper=\S|\.netrc|askpass/i.test(cloneScript.replace(CLONE_GIT_FUNCTION, ""))) {
-    fail("C5", "the clone script must clone in one place only, over HTTPS with the platform's settings only: no login, no other transport, no redirect, no hook");
-  }
-  if (FETCHES.test(buildScript)) fail("C5", "the build script fetches code itself; only the clone step may");
-  const extraAt = buildScript.indexOf('bash -euo pipefail -c "$EXTRA_BUILD_COMMANDS"');
-  if (extraAt < 0 || buildScript.lastIndexOf("\nonly_listed_folders\n") < extraAt || !buildScript.includes("is not on the profile's list")) {
-    fail("C24", "the build does not check, after its last command, that the disk holds only the profile's folders");
-  }
-  if (obj(job?.["spec"])["activeDeadlineSeconds"] !== cluster.buildTimeoutSeconds) fail("C18", "the builder has no maximum build time, or not the platform's");
-  // removed by itself, it would be made and run again by the next apply of the deploy repo
-  if (!same(Object.keys(obj(job?.["spec"])).sort(), ["activeDeadlineSeconds", "backoffLimit", "template"])) fail("C18", "the builder Job sets something a generated Job does not have (a time after which it is removed, a schedule, parallel runs)");
-
-  // ── one disk, one snapshot number, one template name ───────────────────────
-  const snapshotName = str(nameOf(snapshot));
-  if (nameOf(disk) !== names.disk || nameOf(job) !== names.builder) fail("C8", "the disk or the builder does not carry its derived name");
-  if (!new RegExp(`^${names.snapshotPrefix}-v[1-9]\\d*$`).test(snapshotName)) fail("C9", "the snapshot does not carry its derived name and number");
-  if (obj(obj(snapshot?.["spec"])["source"])["persistentVolumeClaimName"] !== names.disk) fail("C9", "the snapshot is not taken of this environment's disk");
-  const builderDisks = arr(builderSpec["volumes"]).map(obj).filter((volume) => volume["persistentVolumeClaim"] !== undefined);
-  if (builderDisks.length !== 1 || obj(builderDisks[0]!["persistentVolumeClaim"])["claimName"] !== names.disk) fail("C24", "the builder does not write to this environment's own disk, and only to it");
-  const claims = arr(obj(template?.["spec"])["volumeClaimTemplates"]).map(obj);
-  for (const claim of [disk, claims[0]]) {
-    const { dataSource: _snapshot, ...spec } = obj(claim?.["spec"]);
-    if (!same(spec, { accessModes: ["ReadWriteOnce"], storageClassName: cluster.storageClass, resources: { requests: { storage: settings.diskSize } } })) {
-      fail("C17", "a disk does not have the chosen size and the fixed storage class");
+  // with no pre-built disk there is no builder, no disk and no snapshot: none of their rules, and none of them in the set
+  if (withDisk) {
+    const builderVolumes = [
+      { name: "workspace", persistentVolumeClaim: { claimName: names.disk } },
+      { name: "clone-home", emptyDir: { medium: "Memory", sizeLimit: "16Mi" } },
+    ];
+    if (!same(builderSpec["volumes"], builderVolumes)) fail("C1", "the builder has a volume other than its disk and the clone step's memory folder");
+    for (const container of arr(builderSpec["containers"]).map(obj)) {
+      if (container["ports"] !== undefined) fail("C19", "the builder opens a port");
+      if (!same(container["volumeMounts"], [{ name: "workspace", mountPath: WORKSPACE_PATH }])) fail("C1", "the build step, which runs the repositories' own code, mounts more than the disk");
+      if (container["envFrom"] !== undefined) fail("C1", "the builder reads variables from another object");
+      if (arr(container["env"]).some((variable) => /^(?:GIT_|SSH_)/.test(str(obj(variable)["name"])))) fail("C1", "the build step is given a git or ssh setting");
     }
-  }
-  if (claims.length !== 1 || !same(obj(claims[0]!["spec"])["dataSource"], { apiGroup: "snapshot.storage.k8s.io", kind: "VolumeSnapshot", name: snapshotName })) {
-    fail("C9", "the template does not start from the one snapshot of this set");
+    const cloneSteps = arr(builderSpec["initContainers"]).map(obj);
+    const clone = cloneSteps[0];
+    if (cloneSteps.length !== 1 || clone?.["name"] !== "clone") fail("C5", "the builder must have exactly one step before the build: the clone");
+    if (clone?.["envFrom"] !== undefined) fail("C1", "the clone step reads variables from another object");
+    const cloneMounts = [
+      { name: "workspace", mountPath: WORKSPACE_PATH },
+      { name: "clone-home", mountPath: "/tmp/clone-home" },
+    ];
+    if (!same(clone?.["volumeMounts"], cloneMounts)) fail("C1", "the clone step must mount the disk and its memory folder, and nothing else");
+    if (!same(arr(clone?.["env"]).map((variable) => str(obj(variable)["name"])), ["BUILD_REPOS", "BUILD_GIT_PROXY"])) {
+      fail("C5", "the clone step is given something besides its list of repositories and the proxy");
+    }
+
+    // ── C5, C9, C24: what the builder clones (the public GitHub repositories, and only those), and that a failure stops it ──
+    // a value is compared as the container gets it: Kubernetes turns "$$" into "$" (see literalEnvValue)
+    const envOf = (container: Obj | undefined, variableName: string): string =>
+      str(arr(container?.["env"]).map(obj).find((variable) => variable["name"] === variableName)?.["value"]).replace(/\$\$/g, "$");
+    const build = arr(builderSpec["containers"]).map(obj)[0];
+    if (arr(builderSpec["containers"]).length !== 1 || build?.["name"] !== "build") fail("C9", "the builder must have exactly one build step");
+    const cloneScript = str(arr(clone?.["command"])[2]);
+    const buildScript = str(arr(build?.["command"])[2]);
+    const wanted = [
+      { url: profile.repoUrl ?? "", branch: profile.defaultBranch ?? "", folder: (profile.workDir ?? "").replace(/^\/workspace\//, "") },
+      ...(profile.auxRepos ?? []).map((aux) => ({ url: aux.url, branch: aux.defaultBranch ?? "", folder: aux.workDir.replace(/^\/workspace\//, "") })),
+    ].map((repo) => {
+      const [scope = ""] = gitScopeReposForProfile({ repoUrl: repo.url });
+      // public on GitHub, as GitHub said with no login: anybody may read it, so the builder may clone it with none
+      const open = scope.startsWith("github.com/") && visibility.get(scope) === "public";
+      // cloned from GitHub's own address of the repository; the disk keeps the request's own address, which a sandbox's git sends to the gateway
+      return { ...repo, scope, open, line: `${repo.folder}|${repo.branch}|https://${scope}.git|${repo.url}` };
+    });
+    const onDisk = wanted.filter((repo) => repo.open);
+    const cloneLines = envOf(clone, "BUILD_REPOS").split("\n").filter(Boolean);
+    if (!same(cloneLines, onDisk.map((repo) => repo.line)) || !sameSet(wanted.map((repo) => repo.scope), gitScopeReposForProfile(profile))) {
+      fail("C5", "the builder's clone list is not exactly the profile's public GitHub repositories, with their branches and folders");
+    }
+    if (envOf(clone, "BUILD_GIT_PROXY") !== `${proxy.address}:${BUILDER_CLASS.proxyPort}`) fail("C5", "the clone step does not go out through the builders' port of the gatekeeper");
+    if (envOf(build, "BUILD_FOLDERS") !== onDisk.map((repo) => repo.folder).join(" ") || envOf(build, "BUILD_MAIN_FOLDER") !== wanted[0]?.folder) {
+      fail("C24", "the folders the build keeps on the disk are not exactly those of the profile's repositories on it");
+    }
+    if ((envOf(build, "EXTRA_BUILD_COMMANDS") || undefined) !== (settings.extraBuildCommands?.trim() ? settings.extraBuildCommands : undefined)) {
+      fail("C5", "the extra build commands in the file are not the ones in the request");
+    }
+    if (envOf(build, "EXTRA_BUILD_COMMANDS") && !wanted[0]?.open) fail("C24", "the extra build commands run in the main repository, which is not on the disk");
+    for (const [what, script] of [["clone", cloneScript], ["build", buildScript]] as const) {
+      if (!script.startsWith("set -euo pipefail\n") || SWALLOWED_FAILURE.test(script)) fail("C9", `in the ${what} script a failed step does not fail the build`);
+      if (wanted.some((repo) => script.includes(repo.url) || script.includes(repo.scope))) fail("C5", `a repository address is written into the ${what} script; it may only arrive as a variable`);
+    }
+    if (sum(cloneScript) !== REVIEWED_SCRIPTS.clone) fail("C5", "the clone script is not the reviewed one");
+    if (sum(buildScript) !== REVIEWED_SCRIPTS.build) fail("C24", "the build script is not the reviewed one");
+    // one clone, and every git call through the one fixed function that switches off logins, redirects, every transport
+    // but HTTPS, hooks and file-watch programs. The function and the git variables are held to their exact text: another
+    // value or one more "-c" or GIT_ variable is refused. No ssh at all, and no address but the proxy's in the script.
+    const count = (piece: string): number => cloneScript.split(piece).length - 1;
+    // each of them once: a second "export" further down would take the first one's place
+    const gitVariables = [...(cloneScript.match(/\bGIT_[A-Z_]+/g) ?? [])].sort();
+    const fixedGit =
+      count(CLONE_GIT_FUNCTION) === 1 &&
+      count(CLONE_GIT_VARIABLES) === 1 &&
+      count(" -c ") === 7 &&
+      count("git_https()") === 1 &&
+      (cloneScript.match(/(?<![\w.\/-])git(?![\w-])/g) ?? []).length === 1 &&
+      (cloneScript.match(/https?:\/\//g) ?? []).length === 1 &&
+      same(gitVariables, ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT"]);
+    if ((cloneScript.match(/\bgit_https clone\b/g) ?? []).length !== 1 || !fixedGit || /ssh|credential\.helper=\S|\.netrc|askpass/i.test(cloneScript.replace(CLONE_GIT_FUNCTION, ""))) {
+      fail("C5", "the clone script must clone in one place only, over HTTPS with the platform's settings only: no login, no other transport, no redirect, no hook");
+    }
+    if (FETCHES.test(buildScript)) fail("C5", "the build script fetches code itself; only the clone step may");
+    const extraAt = buildScript.indexOf('bash -euo pipefail -c "$EXTRA_BUILD_COMMANDS"');
+    if (extraAt < 0 || buildScript.lastIndexOf("\nonly_listed_folders\n") < extraAt || !buildScript.includes("is not on the profile's list")) {
+      fail("C24", "the build does not check, after its last command, that the disk holds only the profile's folders");
+    }
+    if (obj(job?.["spec"])["activeDeadlineSeconds"] !== cluster.buildTimeoutSeconds) fail("C18", "the builder has no maximum build time, or not the platform's");
+    // removed by itself, it would be made and run again by the next apply of the deploy repo
+    if (!same(Object.keys(obj(job?.["spec"])).sort(), ["activeDeadlineSeconds", "backoffLimit", "template"])) fail("C18", "the builder Job sets something a generated Job does not have (a time after which it is removed, a schedule, parallel runs)");
+
+    // ── one disk, one snapshot number, one template name ───────────────────────
+    const snapshotName = str(nameOf(snapshot));
+    if (nameOf(disk) !== names.disk || nameOf(job) !== names.builder) fail("C8", "the disk or the builder does not carry its derived name");
+    if (!new RegExp(`^${names.snapshotPrefix}-v[1-9]\\d*$`).test(snapshotName)) fail("C9", "the snapshot does not carry its derived name and number");
+    if (obj(obj(snapshot?.["spec"])["source"])["persistentVolumeClaimName"] !== names.disk) fail("C9", "the snapshot is not taken of this environment's disk");
+    const builderDisks = arr(builderSpec["volumes"]).map(obj).filter((volume) => volume["persistentVolumeClaim"] !== undefined);
+    if (builderDisks.length !== 1 || obj(builderDisks[0]!["persistentVolumeClaim"])["claimName"] !== names.disk) fail("C24", "the builder does not write to this environment's own disk, and only to it");
+    const claims = arr(obj(template?.["spec"])["volumeClaimTemplates"]).map(obj);
+    for (const claim of [disk, claims[0]]) {
+      const { dataSource: _snapshot, ...spec } = obj(claim?.["spec"]);
+      if (!same(spec, { accessModes: ["ReadWriteOnce"], storageClassName: cluster.storageClass, resources: { requests: { storage: settings.diskSize } } })) {
+        fail("C17", "a disk does not have the chosen size and the fixed storage class");
+      }
+    }
+    if (claims.length !== 1 || !same(obj(claims[0]!["spec"])["dataSource"], { apiGroup: "snapshot.storage.k8s.io", kind: "VolumeSnapshot", name: snapshotName })) {
+      fail("C9", "the template does not start from the one snapshot of this set");
+    }
+  } else {
+    if (arr(obj(template?.["spec"])["volumeClaimTemplates"]).length > 0) fail("C9", "the template of an environment with no pre-built disk gives its sandboxes a disk");
+    if (settings.diskSize !== undefined || settings.extraBuildCommands !== undefined) fail("C24", "the request pre-builds no disk, yet names a disk size or extra build commands");
   }
   if (nameOf(template) !== names.template || nameOf(template) !== profile.template) fail("C8", "the template's name is not the one the profile names");
   if (obj(template?.["spec"])["networkPolicyManagement"] !== "Unmanaged") fail("C21", 'the template does not set network management to "Unmanaged"');
@@ -467,8 +481,10 @@ function check({ files, fingerprint, settings, lists, cluster, visibility }: Che
   const caMount = { name: "git-gateway-ca", mountPath: "/etc/git-gateway-ca", readOnly: true };
   const bootVolume = { name: "prebake", configMap: { name: names.bootSteps, defaultMode: 0o555, items: [{ key: "prebake.sh", path: "prebake.sh" }] } };
   const bootMount = { name: "prebake", mountPath: "/etc/sandbox", readOnly: true };
-  if (!same(obj(sandboxPod["spec"])["volumes"], [bootVolume, caVolume]) || !same(workspace?.["volumeMounts"], [bootMount, caMount, { name: "workspace", mountPath: WORKSPACE_PATH }])) {
-    fail("C1", "a sandbox mounts something other than its boot script, the gateway's CA certificate and its own disk");
+  // with no pre-built disk the workspace folder is the VM's own, as in the hand-written kata-workspace-template
+  const sandboxMounts = [bootMount, caMount, ...(withDisk ? [{ name: "workspace", mountPath: WORKSPACE_PATH }] : [])];
+  if (!same(obj(sandboxPod["spec"])["volumes"], [bootVolume, caVolume]) || !same(workspace?.["volumeMounts"], sandboxMounts)) {
+    fail("C1", withDisk ? "a sandbox mounts something other than its boot script, the gateway's CA certificate and its own disk" : "a sandbox mounts something other than its boot script and the gateway's CA certificate");
   }
   if (!same(Object.keys(obj(workspace?.["readinessProbe"])).filter((key) => /^(?:exec|httpGet|grpc|tcpSocket)$/.test(key)), ["tcpSocket"])) fail("C9", "the sandbox's readiness check does more than look at its port");
   const boot = obj(bootSteps?.["data"]);

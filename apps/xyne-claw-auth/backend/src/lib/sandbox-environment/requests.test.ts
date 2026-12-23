@@ -28,7 +28,7 @@ import {
   type RequestStore,
 } from "./requests.js";
 import { parseRepoSetupConfigForSave, templateDiskRecordFromRows } from "../sandbox-repo-configs.js";
-import { TEST_CLAW_ORG, TEST_PLATFORM_FILE, TEST_VISIBILITY, testOrgTokenBox, testSettings } from "./test-fixtures.js";
+import { TEST_CLAW_ORG, TEST_PLATFORM_FILE, TEST_VISIBILITY, noDiskSettings, testOrgTokenBox, testSettings } from "./test-fixtures.js";
 import { DataPlaneError, type SandboxOrgToken } from "../data-plane.js";
 import { HttpError } from "../http.js";
 import type { SandboxEnvironmentPlatform } from "./platform.js";
@@ -554,6 +554,59 @@ describe("sandbox environment requests", () => {
     db.state.askedGitHub = [];
     await submitRequest(db.store, PLATFORM, "asker", testSettings());
     expect(db.state.askedGitHub).toEqual([]);
+  });
+
+  it("with no pre-built disk, sends an install step for any repository and asks GitHub nothing; with a disk the same step is still refused", async () => {
+    const steps = [{ type: "install" as const, packages: ["."] }, { type: "install" as const, packages: ["../shared"], cmd: "pnpm install" }];
+    db.state.askedGitHub = [];
+    db.state.visibility = new Map([["github.com/acme-org/shared-lib", "private"]]);
+    const sent = await submitRequest(db.store, PLATFORM, "asker", noDiskSettings({ steps }));
+    expect(sent).toMatchObject({ status: "pending" });
+    expect(db.state.askedGitHub).toEqual([]);
+    await rejectRequest(db.store, "admin", sent.id, null);
+    await expect(submitRequest(db.store, PLATFORM, "asker", testSettings({ steps }))).rejects.toMatchObject({ status: 400, message: expect.stringContaining("steps.0: installs packages in web, which is not on the disk") });
+  });
+
+  it("with no pre-built disk, refuses extra build commands and a disk size, and saves nothing", async () => {
+    await expect(submitRequest(db.store, PLATFORM, "asker", noDiskSettings({ extraBuildCommands: "npm run build" }))).rejects.toMatchObject({
+      status: 400,
+      message: "extraBuildCommands: they run only in the builder of a pre-built disk, and this request does not pre-build one; run the command in a boot step, or pre-build a disk",
+    });
+    await expect(submitRequest(db.store, PLATFORM, "asker", noDiskSettings({ diskSize: "60Gi" }))).rejects.toMatchObject({ status: 400, message: expect.stringContaining("diskSize: only a pre-built disk has a size") });
+    expect(db.requests).toEqual([]);
+  });
+
+  it("with no pre-built disk, shows four files and nothing about a disk, approves them without asking GitHub, and keeps the choice out of the fields", async () => {
+    db.state.askedGitHub = [];
+    // GitHub says nothing: with no disk, nothing waits for it
+    db.state.visibility = new Map();
+    const request = await submitRequest(db.store, PLATFORM, "asker", noDiskSettings());
+    const { preview } = await requestDetail(db.store, PLATFORM, request.id, "admin");
+    if (!preview?.ok) throw new Error(`TEST-ONLY: no files: ${JSON.stringify(preview)}`);
+    expect(preview.files.map((file) => file.path)).toEqual([
+      "acme-web/apply-notes.md",
+      "acme-web/k8s/golden/sandboxes/ConfigMap.prebake-acme-web.yaml",
+      "acme-web/k8s/golden/sandboxes/SandboxTemplate.acme-web-workspace-template.yaml",
+      "acme-web/k8s/golden/sandboxes/SandboxWarmPool.acme-web-warmpool.yaml",
+    ]);
+    expect([preview.offDisk, preview.emptyDisk]).toEqual([[], null]);
+    const approved = await approve(db.store, PLATFORM, "admin", request.id, db.vault(PLANE));
+    expect(approved).toMatchObject({ status: "approved" });
+    expect(db.filesOf(request.id)).toEqual(preview.files);
+    expect(db.environments[0]!.fields).toEqual(noDiskSettings());
+    expect(db.environments[0]!.fields).not.toHaveProperty("prebuildDisk");
+    expect(db.state.askedGitHub).toEqual([]);
+  });
+
+  it("with a pre-built disk, keeps prebuildDisk and the disk size in the request's fields and in the approved record", async () => {
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    expect(request.fields).toMatchObject({ prebuildDisk: true, diskSize: "60Gi" });
+    const prepared = await prepare(db.store, PLATFORM, "admin", request.id);
+    expect((prepared.approval.config as { approvedRequest: { fields: unknown } }).approvedRequest.fields).toMatchObject({ prebuildDisk: true, diskSize: "60Gi" });
+    expect(JSON.stringify(prepared.approval.settings)).not.toContain("prebuildDisk");
+    await approve(db.store, PLATFORM, "admin", request.id, db.vault(PLANE));
+    expect(db.environments[0]!.fields).toMatchObject({ prebuildDisk: true, diskSize: "60Gi" });
+    expect(db.filesOf(request.id).map((file) => file.path)).toContain("acme-web/k8s/bake/sandboxes/PersistentVolumeClaim.acme-web-golden-pvc.yaml");
   });
 
   it("answers a request whose install step only GitHub's missing answer refuses with 503, try again, as the approval does", async () => {

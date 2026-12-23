@@ -9,7 +9,8 @@
  * replaces claw/*; a switch to read only leaves no list.
  * Nothing is changed here: another admin of the org approves the request, with the values before and after in front of
  * them. Everything else of a profile needs a new environment; a built-in profile
- * changes in code. claw-auth checks all of it again (sandbox-environment/profile-edits.ts).
+ * changes in code. Whether it has a pre-built disk is shown, never asked: the vault keeps it with the approved request,
+ * which no change touches. claw-auth checks all of it again (sandbox-environment/profile-edits.ts).
  */
 import { useState, type ReactElement, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -18,6 +19,7 @@ import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { SandboxSetupStep } from '@xyne/shared';
 import { Button } from '@/components/ui/Button';
+import { Checkbox } from '@/components/ui/Checkbox/Checkbox';
 import Input from '@/components/ui/Input';
 import {
   Select,
@@ -46,6 +48,7 @@ import {
   type SandboxRepoAccess,
 } from '@/services/claw/sandboxEnvironmentRequestsService';
 import { pushBranchReasons } from '@/services/claw/sandboxPushBranches';
+import { approvedWithDisk } from '../../../../../../packages/xyne-claw-shared/src/sandbox-env/environment-approval';
 import { cn } from '@/utils/classNames';
 import {
   sandboxEnvironmentRequestsPrefix,
@@ -764,6 +767,26 @@ function EditForm({
                   onChange={idleTimeoutMs => patch({ idleTimeoutMs })}
                 />
               </Row>
+            </div>
+          </Section>
+
+          <Section
+            title='Disk'
+            hint='Chosen when the environment was approved. It can’t be changed here: make a new environment to change it.'
+          >
+            <div className='flex flex-col gap-1'>
+              <Checkbox
+                id='profile-edit-prebuild-disk'
+                checked={approvedWithDisk(profile.stored)}
+                onChange={() => undefined}
+                disabled
+                label='Pre-build a disk'
+              />
+              <span className='text-xs text-muted-foreground'>
+                {approvedWithDisk(profile.stored)
+                  ? 'Its sandboxes start from the disk its builder made, with the public GitHub repositories it was approved with on it. A new install step may install packages only in one of those.'
+                  : 'No disk: each sandbox clones every repository when it starts, through the git gateway, and its install steps run there, for any repository.'}
+              </span>
             </div>
           </Section>
 
