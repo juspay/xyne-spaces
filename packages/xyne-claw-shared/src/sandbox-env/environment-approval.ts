@@ -90,7 +90,14 @@ export interface EnvironmentFields {
   idleTimeoutMs?: number | undefined;
   extraBuildCommands?: string | undefined;
   image: string;
-  diskSize: string;
+  /**
+   * true: a builder makes a disk with the request's public GitHub repositories on it, and each sandbox starts from its
+   * snapshot. Left out (or false): no disk, no builder; each sandbox clones every repository when it starts. Not on the
+   * signed settings: it is in the profile's record of the request (APPROVED_RECORD_MEMBER), which no change touches.
+   */
+  prebuildDisk?: boolean | undefined;
+  /** Only with prebuildDisk: the size of the disk. */
+  diskSize?: string | undefined;
   resources: string;
   warmCount: number;
   env: Array<{ name: string; value: string }>;
@@ -150,7 +157,6 @@ const REQUIRED: Readonly<Record<string, Check>> = {
   steps: list(step),
   ports: (value) => isRecord(value) && Object.entries(value).every(([name, port]) => PORT_NAME_PATTERN.test(name) && whole(1)(port)),
   image: like(LISTED_PATTERN),
-  diskSize: like(LISTED_PATTERN),
   resources: like(LISTED_PATTERN),
   warmCount: whole(0),
   env: list(exactly({ name: like(ENV_NAME_PATTERN), value: text })),
@@ -160,8 +166,22 @@ const OPTIONAL: Readonly<Record<string, Check>> = {
   sessionTimeoutMs: whole(1),
   idleTimeoutMs: whole(1),
   extraBuildCommands: text,
+  prebuildDisk: (value) => typeof value === "boolean",
+  diskSize: like(LISTED_PATTERN),
   orgTokens: (value) => isRecord(value) && Object.keys(value).length > 0 && Object.entries(value).every(([org, hash]) => isGatewayOrg(org) && isOrgTokenBoxHash(hash)),
 };
+
+/** Whether a request's fields ask for a pre-built disk: only `prebuildDisk: true` does; left out is no disk. */
+export const prebuildsDisk = (fields: { readonly prebuildDisk?: unknown } | null | undefined): boolean => fields?.prebuildDisk === true;
+
+/**
+ * Whether an approved environment has a pre-built disk, from its config as the vault keeps it: its record of the request
+ * (APPROVED_RECORD_MEMBER), which no change of the profile can touch. No record: no disk.
+ */
+export function approvedWithDisk(config: unknown): boolean {
+  const record = isRecord(config) ? config[APPROVED_RECORD_MEMBER] : undefined;
+  return isRecord(record) && isRecord(record["fields"]) && prebuildsDisk(record["fields"]);
+}
 
 /** Every field a saved request has or may have. */
 export const ENVIRONMENT_FIELDS: readonly string[] = [...Object.keys(REQUIRED), ...Object.keys(OPTIONAL)];

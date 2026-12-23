@@ -34,14 +34,24 @@ import { sandboxEnvironmentRequestKey } from '../hooks/adminQueryKeys';
 const ORG = 'github.com/acme';
 const HASH = 'ab'.repeat(32);
 
-/** The text of the page, its tags left out. */
-const textOf = (page: string): string =>
-  page
-    .replace(/<[^>]+>/g, '')
+/**
+ * The text of the page, its tags left out. React writes every < and > of a text or an attribute as
+ * an entity, so each < of the page opens a tag and the next > closes it.
+ */
+const textOf = (page: string): string => {
+  let text = '';
+  let inTag = false;
+  for (const char of page) {
+    if (char === '<') inTag = true;
+    else if (char === '>' && inTag) inTag = false;
+    else if (!inTag) text += char;
+  }
+  return text
     .replaceAll('&quot;', '"')
     .replaceAll('&#x27;', "'")
     .replaceAll('&gt;', '>')
     .replaceAll('&amp;', '&');
+};
 
 /**
  * What the approver sees of a request. `stored`: how the check of the stored profile ended, null while it runs.
@@ -95,6 +105,7 @@ const fields = {
     { url: 'https://github.com/acme/lib.git', branch: 'v2', folder: 'common', access: 'r' },
   ],
   image: 'golden',
+  prebuildDisk: true,
   diskSize: '60Gi',
   resources: 'standard',
   warmCount: 1,
@@ -263,7 +274,9 @@ describe('what an approver reads before approving', () => {
     );
     expect(page).toContain('https://github.com/acme/lib.git @ v2 → common · Read only');
     expect(page).not.toMatch(/lib\.git @ v2 → common · Read only · branches/);
-    expect(page).toContain('Branches named in place of claw/*: https://github.com/acme/web.git: dev, fix/*');
+    expect(page).toContain(
+      'Branches named in place of claw/*: https://github.com/acme/web.git: dev, fix/*',
+    );
   });
 
   describe("a change of a repository's access and branches", () => {
@@ -305,7 +318,9 @@ describe('what an approver reads before approving', () => {
 
     it("draws an added repository's branches with it", () => {
       const config = editedConfig(stored, {
-        addRepos: [{ url: 'https://github.com/acme/api.git', branch: 'main', access: 'rw', push: ['api/*'] }],
+        addRepos: [
+          { url: 'https://github.com/acme/api.git', branch: 'main', access: 'rw', push: ['api/*'] },
+        ],
       });
       const page = textOf(drawn(edited(config, { before: stored })));
       expect(page).toContain(
@@ -315,7 +330,9 @@ describe('what an approver reads before approving', () => {
 
     it('says in red that it cannot be approved when the stored profile has no record of what was approved', () => {
       const { approvedRequest: _record, ...bare } = stored;
-      const config = editedConfig(bare, { repoAccess: [{ repo: 'github.com/acme/web', access: 'r' }] });
+      const config = editedConfig(bare, {
+        repoAccess: [{ repo: 'github.com/acme/web', access: 'r' }],
+      });
       const page = textOf(drawn(edited(config, { before: bare })));
       expect(page).toContain(
         'What this change does to the access of its repositories cannot be worked out here, so it cannot be approved.',
@@ -408,6 +425,29 @@ describe('what an approver reads before approving', () => {
     );
     expect(none).not.toContain('Not on the disk');
     expect(none).not.toContain('The disk holds no repository');
+  });
+
+  it('says whether the environment has a pre-built disk, and with none says nothing of a disk and shows no build commands', () => {
+    const offDisk = [{ repo: 'github.com/acme/closed', folder: 'closed', reason: 'private' }];
+    const emptyDisk = 'TEST-ONLY: the disk holds no code.';
+    const preview = { ok: true, fingerprint: 'f', files: [], offDisk, emptyDisk };
+    const withDisk = textOf(drawn(environment({}, { preview })));
+    expect(withDisk).toContain('Pre-built disk');
+    expect(withDisk).toContain(
+      'Yes, 60Gi: a builder clones the public GitHub repositories onto it',
+    );
+    expect(withDisk).toContain('Extra build commands');
+    expect(withDisk).toContain('the disk holds the public GitHub ones');
+    const { prebuildDisk: _p, diskSize: _d, extraBuildCommands: _e, ...noDisk } = fields;
+    const page = textOf(drawn({ ...environment({}, { preview }), fields: noDisk }));
+    expect(page).toContain(
+      'No: no disk and no builder; each sandbox clones every repository when it starts, through the git gateway, and its install steps run there',
+    );
+    expect(page).toContain('each sandbox clones all of them');
+    expect(page).not.toContain('60Gi');
+    expect(page).not.toContain('Not on the disk');
+    expect(page).not.toContain(emptyDisk);
+    expect(page).not.toContain('Extra build commands');
   });
 
   it('says when no repository is on the disk: its disk is still made, with none on it', () => {

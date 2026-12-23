@@ -4,6 +4,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { Plus, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/Button';
+import { Checkbox } from '@/components/ui/Checkbox/Checkbox';
 import Input from '@/components/ui/Input';
 import {
   Select,
@@ -42,6 +43,7 @@ import {
   orgTokenFieldId,
   OrgTokenFields,
   useSandboxOrgs,
+  type SandboxOrgsCheck,
 } from './SandboxOrgTokens';
 import { adminSandboxTabUrl } from './sandboxPaths';
 import { useSandboxWorkspaces, type SandboxWorkspace } from './useSandboxWorkspaces';
@@ -53,6 +55,16 @@ const MINUTE_MS = 60_000;
 /** What a builder can download: claw-auth's build step skips the rest (sandbox-environment/generate.ts). */
 const DISK_PACKAGES_TEXT =
   'While the disk is built, only npm packages can be downloaded, and only for the repositories on the disk. Ruby, Rust and Python packages, and those a yarn.lock takes from yarn’s own registry, are not put on the disk.';
+/** With no pre-built disk, every install runs in the sandbox: it reaches what the network choice lets it reach. */
+const NO_DISK_PACKAGES_TEXT =
+  'With no pre-built disk, install steps run in each sandbox when it starts: with Package sites off they can download nothing.';
+
+/** What the two answers to "Pre-build a disk" mean, under the box. Exported for its test. */
+export const PREBUILD_DISK_HINT =
+  'Ticked: a builder clones the public GitHub repositories onto a disk, installs their npm packages and runs the extra build commands, and every sandbox starts from a copy of that disk. Not ticked: no disk and no builder; each sandbox clones every repository when it starts, through the git gateway, and runs the boot steps, install steps too, there. This choice can’t be changed after approval: a different one is a new environment.';
+/** Said when extra build commands are typed and no disk is pre-built: they run only in its builder. */
+export const NO_DISK_BUILD_COMMANDS_TEXT =
+  'Extra build commands run only in the builder of a pre-built disk. Tick Pre-build a disk, or clear them and run the command in a boot step.';
 
 interface RepoRow {
   url: string;
@@ -83,6 +95,8 @@ interface FormState {
   idleMinutes: string;
   extraBuildCommands: string;
   image: string;
+  /** "Pre-build a disk": off at first. diskSize and extraBuildCommands are sent only when it is on. */
+  prebuildDisk: boolean;
   diskSize: string;
   resources: string;
   warmCount: string;
@@ -123,6 +137,7 @@ function initialState(lists: SandboxEnvironmentLists, workspaceId: string): Form
     idleMinutes: '',
     extraBuildCommands: '',
     image: Object.keys(lists.images)[0] ?? '',
+    prebuildDisk: false,
     diskSize: lists.diskSizes[0] ?? '',
     resources: Object.keys(lists.resourceSizes)[0] ?? '',
     warmCount: String(Math.min(Math.max(1, lists.warmCount.min), lists.warmCount.max)),
@@ -205,6 +220,9 @@ export function firstProblem(state: FormState, lists: SandboxEnvironmentLists): 
       };
     }
   }
+  if (!state.prebuildDisk && state.extraBuildCommands.trim()) {
+    return { field: 'env-request-prebuild-disk', message: NO_DISK_BUILD_COMMANDS_TEXT };
+  }
   const warm = Number(state.warmCount);
   if (!Number.isInteger(warm) || warm < lists.warmCount.min || warm > lists.warmCount.max) {
     return {
@@ -239,6 +257,8 @@ const FIELD_LABELS: Array<[path: RegExp, label: string]> = [
   [/^env\.(?=[A-Za-z_]\w*: )/, 'Variable '],
   [/^ports\.(?=\w+: )/, 'Port '],
   [/^extraBuildCommands: /, 'Extra build commands: '],
+  [/^diskSize: /, 'Disk size: '],
+  [/^prebuildDisk: /, 'Pre-build a disk: '],
   [/^warmCount: /, 'Warm count: '],
   [/^displayName: /, 'Profile name: '],
   [/^workspaceId: /, 'Workspace: '],
@@ -257,7 +277,8 @@ function problemText(problem: string): string {
   return problem;
 }
 
-function toFields(state: FormState): SandboxEnvironmentFields {
+/** What is sent for the form as it stands. Exported for its test. */
+export function toFields(state: FormState): SandboxEnvironmentFields {
   const session = minutes(state.sessionMinutes);
   const idle = minutes(state.idleMinutes);
   return {
@@ -276,9 +297,13 @@ function toFields(state: FormState): SandboxEnvironmentFields {
     ports: Object.fromEntries(state.ports.map(row => [row.name.trim(), Number(row.port)])),
     ...(session !== undefined ? { sessionTimeoutMs: session } : {}),
     ...(idle !== undefined ? { idleTimeoutMs: idle } : {}),
-    ...(state.extraBuildCommands.trim() ? { extraBuildCommands: state.extraBuildCommands } : {}),
+    // with no disk there is no builder to run them: firstProblem stops a form that has some
+    ...(state.prebuildDisk && state.extraBuildCommands.trim()
+      ? { extraBuildCommands: state.extraBuildCommands }
+      : {}),
     image: state.image,
-    diskSize: state.diskSize,
+    // left out with no disk: claw-auth refuses a disk size for an environment that has none
+    ...(state.prebuildDisk ? { prebuildDisk: true, diskSize: state.diskSize } : {}),
     resources: state.resources,
     warmCount: Number(state.warmCount),
     env: state.env.map(row => ({ name: row.name.trim(), value: row.value })),
@@ -610,6 +635,56 @@ function StepEditor({
   );
 }
 
+/**
+ * Under the repositories: why one can't be used, and, for a pre-built disk only, what its builder leaves off the disk
+ * and whether the disk holds none (only to read, never a refusal). With no disk, nothing is said of one. Exported for
+ * its test.
+ */
+export function RepositoryNotes({
+  urls,
+  gitOrgs,
+  prebuildDisk,
+}: {
+  urls: string[];
+  gitOrgs: Pick<SandboxOrgsCheck, 'refusalOf' | 'warningOf' | 'diskWarning'>;
+  prebuildDisk: boolean;
+}): ReactElement {
+  return (
+    <>
+      {urls.map((url, index) => {
+        const refusal = gitOrgs.refusalOf(url);
+        const warning = refusal || !prebuildDisk ? undefined : gitOrgs.warningOf(url);
+        return refusal ? (
+          // the same key as its row above: rows have no id of their own
+          // eslint-disable-next-line react/no-array-index-key
+          <p key={index} role='alert' className='text-sm text-destructive'>
+            Repository {index + 1}: {refusal}
+          </p>
+        ) : warning ? (
+          // only to read: it never stops the request
+          // eslint-disable-next-line react/no-array-index-key
+          <p
+            key={index}
+            role='status'
+            className='rounded-lg border border-warning/50 bg-warning/5 p-2 text-sm text-foreground'
+          >
+            Repository {index + 1}: {warning}
+          </p>
+        ) : null;
+      })}
+      {prebuildDisk && gitOrgs.diskWarning && (
+        // only to read: it never stops the request
+        <p
+          role='status'
+          className='rounded-lg border border-warning/50 bg-warning/5 p-2 text-sm text-foreground'
+        >
+          {gitOrgs.diskWarning}
+        </p>
+      )}
+    </>
+  );
+}
+
 function RequestForm({
   lists,
   canGenerate,
@@ -873,36 +948,11 @@ function RequestForm({
                 />
               </div>
             ))}
-            {state.repos.map((repo, index) => {
-              const refusal = gitOrgs.refusalOf(repo.url);
-              const warning = refusal ? undefined : gitOrgs.warningOf(repo.url);
-              return refusal ? (
-                // the same key as its row above: rows have no id of their own
-                // eslint-disable-next-line react/no-array-index-key
-                <p key={index} role='alert' className='text-sm text-destructive'>
-                  Repository {index + 1}: {refusal}
-                </p>
-              ) : warning ? (
-                // only to read: it never stops the request
-                // eslint-disable-next-line react/no-array-index-key
-                <p
-                  key={index}
-                  role='status'
-                  className='rounded-lg border border-warning/50 bg-warning/5 p-2 text-sm text-foreground'
-                >
-                  Repository {index + 1}: {warning}
-                </p>
-              ) : null;
-            })}
-            {gitOrgs.diskWarning && (
-              // only to read: it never stops the request
-              <p
-                role='status'
-                className='rounded-lg border border-warning/50 bg-warning/5 p-2 text-sm text-foreground'
-              >
-                {gitOrgs.diskWarning}
-              </p>
-            )}
+            <RepositoryNotes
+              urls={state.repos.map(repo => repo.url)}
+              gitOrgs={gitOrgs}
+              prebuildDisk={state.prebuildDisk}
+            />
             <AddButton
               what='repository'
               onClick={() => patch({ repos: [...state.repos, NEW_SANDBOX_REPO] })}
@@ -916,8 +966,23 @@ function RequestForm({
 
           <Section
             title='Build'
-            hint='A builder clones the public GitHub repositories, with no login, runs the standard install for each lock file it finds (npm, pnpm, yarn, bundler, cargo), and the result is saved as the disk every sandbox starts from. It has no git key and no token, so it clones no private or Bitbucket repository.'
+            hint={
+              state.prebuildDisk
+                ? 'A builder clones the public GitHub repositories, with no login, runs the standard install for each lock file it finds (npm, pnpm, yarn, bundler, cargo), and the result is saved as the disk every sandbox starts from. It has no git key and no token, so it clones no private or Bitbucket repository.'
+                : 'No disk is built. Each sandbox starts empty, clones every repository when it starts, through the git gateway, and runs the boot steps there.'
+            }
           >
+            <div className='flex flex-col gap-1'>
+              <Checkbox
+                id='env-request-prebuild-disk'
+                checked={state.prebuildDisk}
+                onChange={prebuildDisk => patch({ prebuildDisk })}
+                label='Pre-build a disk'
+                data-track-category={TRACK}
+                data-track-name='Environment request: pre-build a disk'
+              />
+              <span className='text-xs text-muted-foreground'>{PREBUILD_DISK_HINT}</span>
+            </div>
             <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
               <Row label='Base image'>
                 <Choice
@@ -930,14 +995,16 @@ function RequestForm({
                   }))}
                 />
               </Row>
-              <Row label='Disk size'>
-                <Choice
-                  id='env-request-disk'
-                  value={state.diskSize}
-                  onChange={diskSize => patch({ diskSize })}
-                  options={lists.diskSizes.map(value => ({ value, label: value }))}
-                />
-              </Row>
+              {state.prebuildDisk && (
+                <Row label='Disk size'>
+                  <Choice
+                    id='env-request-disk'
+                    value={state.diskSize}
+                    onChange={diskSize => patch({ diskSize })}
+                    options={lists.diskSizes.map(value => ({ value, label: value }))}
+                  />
+                </Row>
+              )}
               <Row label='CPU and memory'>
                 <Choice
                   id='env-request-resources'
@@ -962,20 +1029,26 @@ function RequestForm({
                   onChange={event => patch({ warmCount: event.target.value })}
                 />
               </Row>
-              <Row
-                wide
-                label='Extra build commands'
-                hint='Optional. Runs once in the builder after the standard install, in the main repository, so only when that one is on the disk (a public GitHub repository). Only npm packages can be downloaded there: a command that fails stops the build. The reviewer reads this before approving.'
-              >
-                <Textarea
-                  value={state.extraBuildCommands}
-                  onChange={event => patch({ extraBuildCommands: event.target.value })}
-                  placeholder='npm run build'
-                  spellCheck={false}
-                  rows={Math.min(12, Math.max(3, state.extraBuildCommands.split('\n').length + 1))}
-                  className={cn('resize-y leading-5', mono)}
-                />
-              </Row>
+              {/* shown with no disk only while it holds text, so that it can be cleared */}
+              {(state.prebuildDisk || state.extraBuildCommands.trim() !== '') && (
+                <Row
+                  wide
+                  label='Extra build commands'
+                  hint='Optional. Runs once in the builder after the standard install, in the main repository, so only when that one is on the disk (a public GitHub repository). Only npm packages can be downloaded there: a command that fails stops the build. The reviewer reads this before approving.'
+                >
+                  <Textarea
+                    value={state.extraBuildCommands}
+                    onChange={event => patch({ extraBuildCommands: event.target.value })}
+                    placeholder='npm run build'
+                    spellCheck={false}
+                    rows={Math.min(
+                      12,
+                      Math.max(3, state.extraBuildCommands.split('\n').length + 1),
+                    )}
+                    className={cn('resize-y leading-5', mono)}
+                  />
+                </Row>
+              )}
             </div>
           </Section>
 
@@ -1135,7 +1208,9 @@ function RequestForm({
                 </span>
               </span>
             </div>
-            <p className='text-xs text-muted-foreground'>{DISK_PACKAGES_TEXT}</p>
+            <p className='text-xs text-muted-foreground'>
+              {state.prebuildDisk ? DISK_PACKAGES_TEXT : NO_DISK_PACKAGES_TEXT}
+            </p>
           </Section>
         </div>
       </div>

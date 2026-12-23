@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { isSafeGitRef } from "../tools/sandbox/git-scope-signer.js";
-import { BRANCH_PATTERN, ENVIRONMENT_FIELDS, ApprovalShapeError, environmentApproval, environmentFieldProblems, environmentListOf, type EnvironmentFields } from "./environment-approval.js";
+import {
+  BRANCH_PATTERN,
+  ENVIRONMENT_FIELDS,
+  ApprovalShapeError,
+  approvedWithDisk,
+  environmentApproval,
+  environmentFieldProblems,
+  environmentListOf,
+  prebuildsDisk,
+  type EnvironmentFields,
+} from "./environment-approval.js";
 
 const HASH = "ab".repeat(32);
 /** Every field a request can have. */
@@ -24,6 +34,7 @@ const FULL: EnvironmentFields = {
   idleTimeoutMs: 60_000,
   extraBuildCommands: "npm run build\n",
   image: "golden",
+  prebuildDisk: true,
   diskSize: "60Gi",
   resources: "standard",
   warmCount: 0,
@@ -99,7 +110,8 @@ describe("what approving a new environment approves", () => {
       idleTimeoutMs: [-1, null],
       extraBuildCommands: [null, ["x"]],
       image: ["", "a b"],
-      diskSize: [1],
+      prebuildDisk: ["yes", 1, null],
+      diskSize: [1, "60 Gi"],
       resources: [null],
       warmCount: [-1, "1"],
       env: [{}, [{ name: "A" }], [{ name: "a b", value: "" }], [{ name: "A", value: "", secret: true }]],
@@ -116,11 +128,32 @@ describe("what approving a new environment approves", () => {
       }
     }
     for (const name of ["healthCheck", "__proto__", "toString"]) expect(environmentFieldProblems(JSON.parse(`{"${name}":1}`)).join()).toContain(`${name}: is not a setting of a request`);
-    for (const name of Object.keys(FULL).filter((field) => !["sessionTimeoutMs", "idleTimeoutMs", "extraBuildCommands", "orgTokens"].includes(field))) {
+    for (const name of Object.keys(FULL).filter((field) => !["sessionTimeoutMs", "idleTimeoutMs", "extraBuildCommands", "prebuildDisk", "diskSize", "orgTokens"].includes(field))) {
       const { [name as keyof EnvironmentFields]: _gone, ...rest } = FULL;
       expect(environmentFieldProblems(rest)).toEqual([`${name}: is missing`]);
     }
     for (const fields of [null, undefined, [], "x"]) expect(environmentFieldProblems(fields)).toHaveLength(1);
+  });
+
+  it("takes a request with no pre-built disk, which has no disk size, and keeps the choice in the profile's record, never in the signed settings", () => {
+    const { prebuildDisk: _p, diskSize: _d, extraBuildCommands: _e, ...noDisk } = FULL;
+    expect(environmentFieldProblems(noDisk)).toEqual([]);
+    expect(environmentFieldProblems({ ...noDisk, prebuildDisk: false })).toEqual([]);
+    const withDisk = approvalOf(FULL);
+    expect(JSON.stringify(withDisk.settings)).not.toContain("prebuildDisk");
+    const recorded = (approval: ReturnType<typeof approvalOf>): unknown => (approval.config["approvedRequest"] as { fields: unknown }).fields;
+    expect(recorded(withDisk)).toMatchObject({ prebuildDisk: true, diskSize: "60Gi" });
+    expect(recorded(approvalOf(noDisk))).not.toHaveProperty("prebuildDisk");
+    expect(approvalOf(noDisk).settings).toEqual(withDisk.settings);
+  });
+
+  it("says a request has a pre-built disk only for prebuildDisk: true, from its fields or from an approved profile's record", () => {
+    expect([prebuildsDisk(FULL), prebuildsDisk({ prebuildDisk: false }), prebuildsDisk({}), prebuildsDisk(null), prebuildsDisk({ prebuildDisk: "true" })]).toEqual([true, false, false, false, false]);
+    const { config } = approvalOf(FULL);
+    expect(approvedWithDisk(config)).toBe(true);
+    const record = config["approvedRequest"] as Record<string, unknown>;
+    expect(approvedWithDisk({ ...config, approvedRequest: { ...record, fields: { ...FULL, prebuildDisk: false } } })).toBe(false);
+    for (const other of [{ ...config, approvedRequest: undefined }, { approvedRequest: { fields: null } }, { approvedRequest: [] }, null, "x", []]) expect(approvedWithDisk(other)).toBe(false);
   });
 
   it("takes only a branch that a sandbox's claim can use", () => {

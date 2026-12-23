@@ -31,7 +31,10 @@ import {
   commandWarnings,
   type CommandWarning,
 } from '../../../../../../../../packages/xyne-claw-shared/src/sandbox-env/command-warnings';
-import { environmentFieldProblems } from '../../../../../../../../packages/xyne-claw-shared/src/sandbox-env/environment-approval';
+import {
+  environmentFieldProblems,
+  prebuildsDisk,
+} from '../../../../../../../../packages/xyne-claw-shared/src/sandbox-env/environment-approval';
 import {
   holdsHiddenCharacter,
   visible,
@@ -395,6 +398,7 @@ function Settings({ detail }: { detail: SandboxEnvironmentRequestDetail }): Reac
     detail,
   );
   const ports = Object.entries(fields.ports);
+  const withDisk = prebuildsDisk(fields);
   return (
     <>
       {warnings && (
@@ -411,10 +415,15 @@ function Settings({ detail }: { detail: SandboxEnvironmentRequestDetail }): Reac
         <Entry label='Profile name'>{fields.displayName}</Entry>
         <Workspace id={fields.workspaceId} warnings={warnings} />
         {fields.description && <Entry label='Description'>{fields.description}</Entry>}
-        <Entry label='Image, disk, size, warm count'>
+        <Entry label='Image, size, warm count'>
           {fields.image}
-          {warnings?.isNew?.image && <NewMark />} · {fields.diskSize} · {fields.resources} ·{' '}
-          {fields.warmCount} kept ready
+          {warnings?.isNew?.image && <NewMark />} · {fields.resources} · {fields.warmCount} kept
+          ready
+        </Entry>
+        <Entry label='Pre-built disk'>
+          {withDisk
+            ? `Yes, ${fields.diskSize ?? 'no size given'}: a builder clones the public GitHub repositories onto it, and every sandbox starts from a copy of it`
+            : 'No: no disk and no builder; each sandbox clones every repository when it starts, through the git gateway, and its install steps run there'}
         </Entry>
         <Entry label='Ports'>
           {ports.length > 0 ? ports.map(([name, port]) => `${name} ${port}`).join(', ') : 'None'}
@@ -431,7 +440,13 @@ function Settings({ detail }: { detail: SandboxEnvironmentRequestDetail }): Reac
           {timeoutText(fields.idleTimeoutMs)}
         </Entry>
       </div>
-      <Entry label='Repositories (a run’s list; the disk holds the public GitHub ones)'>
+      <Entry
+        label={
+          withDisk
+            ? 'Repositories (a run’s list; the disk holds the public GitHub ones)'
+            : 'Repositories (a run’s list; each sandbox clones all of them)'
+        }
+      >
         {fields.repos.map((repo, index) => (
           <span key={index} className='block font-mono'>
             {repo.url} @ {repo.branch}
@@ -440,12 +455,12 @@ function Settings({ detail }: { detail: SandboxEnvironmentRequestDetail }): Reac
           </span>
         ))}
       </Entry>
-      {detail.preview?.ok && detail.preview.emptyDisk && (
+      {withDisk && detail.preview?.ok && detail.preview.emptyDisk && (
         <Notice title='The disk holds no repository'>
           <span className='text-xs text-muted-foreground'>{detail.preview.emptyDisk}</span>
         </Notice>
       )}
-      {detail.preview?.ok && <OffDisk repos={detail.preview.offDisk} />}
+      {withDisk && detail.preview?.ok && <OffDisk repos={detail.preview.offDisk} />}
       <GitOrgs
         orgs={orgs}
         orgTokens={orgTokens}
@@ -471,22 +486,25 @@ function Settings({ detail }: { detail: SandboxEnvironmentRequestDetail }): Reac
           <pre className={code}>{stepsText(fields.steps)}</pre>
         </div>
       )}
-      <div className='flex flex-col gap-0.5 rounded-lg border border-border bg-background p-2'>
-        <span className='text-xs font-medium text-foreground'>
-          Extra build commands · read these before approving
-        </span>
-        <span className='text-xs text-muted-foreground'>
-          The only free text that runs in the builder. It runs after the clone, in the main
-          repository, in a step that has no git.
-        </span>
-        <pre className={`mt-1 ${code}`}>
-          {fields.extraBuildCommands?.trim()
-            ? fields.extraBuildCommands
-            : fields.extraBuildCommands
-              ? 'Only spaces and line breaks.'
-              : 'None.'}
-        </pre>
-      </div>
+      {/* no builder, so none: claw-auth refuses them for a request with no disk; shown should one be there all the same */}
+      {(withDisk || fields.extraBuildCommands !== undefined) && (
+        <div className='flex flex-col gap-0.5 rounded-lg border border-border bg-background p-2'>
+          <span className='text-xs font-medium text-foreground'>
+            Extra build commands · read these before approving
+          </span>
+          <span className='text-xs text-muted-foreground'>
+            The only free text that runs in the builder. It runs after the clone, in the main
+            repository, in a step that has no git.
+          </span>
+          <pre className={`mt-1 ${code}`}>
+            {fields.extraBuildCommands?.trim()
+              ? fields.extraBuildCommands
+              : fields.extraBuildCommands
+                ? 'Only spaces and line breaks.'
+                : 'None.'}
+          </pre>
+        </div>
+      )}
     </>
   );
 }

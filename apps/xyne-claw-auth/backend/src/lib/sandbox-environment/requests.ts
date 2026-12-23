@@ -36,6 +36,7 @@ import {
   offDiskFindings,
   offDiskWhy,
   parseEnvironmentSettings,
+  prebuildsDisk,
   profileFromSettings,
   resolveRepos,
   type EnvironmentSettings,
@@ -134,7 +135,9 @@ const log = createLogger("sandbox-environment-requests");
  * approval screen say so, and a request that would install packages for one, or run extra build commands in one, is
  * refused; so is a change of a profile that would install packages for one. While GitHub gives no answer, these are
  * answered 503, to try again. The same request, with the same answers from GitHub, gives the same files every time, so
- * what an approver reads in the preview is what is approved, byte for byte.
+ * what an approver reads in the preview is what is approved, byte for byte. All of that is for a request that pre-builds
+ * a disk (settings.ts prebuildsDisk): one that does not has no builder, so GitHub is not asked, every repository is
+ * cloned by each sandbox when it starts, and its install steps run there, for any repository.
  *
  * A request for a name that is taken (by any org; the refusal never says whose) is refused. A change that needs new
  * machine files is a new environment under a new name.
@@ -498,6 +501,18 @@ function settingsOrRefuse(input: unknown, platform: SandboxEnvironmentPlatform, 
   return parsed.settings;
 }
 
+/**
+ * What GitHub says of a request's repositories, asked only when it pre-builds a disk: with none, nothing is put on a disk
+ * and GitHub is not asked.
+ */
+async function diskVisibility(store: Pick<RequestStore, "repoVisibility">, settings: unknown): Promise<RepoVisibility> {
+  return prebuildsDisk(settings as { prebuildDisk?: unknown }) ? store.repoVisibility(listedRepos(settings)) : new Map();
+}
+
+/** The repositories of a request that pre-builds a disk that GitHub said nothing of: its files wait for them. None with no disk. */
+const unansweredOf = (settings: EnvironmentSettings, visibility: RepoVisibility) =>
+  prebuildsDisk(settings) ? diskPlan(resolveRepos(settings), visibility).offDisk.filter((repo) => repo.reason === "unknown") : [];
+
 /** The places on the signed list of a request's repositories; none when they don't read (the settings check says why). */
 function listedRepos(settings: unknown): string[] {
   try {
@@ -525,6 +540,7 @@ function offDiskRefusal(found: readonly OffDiskProblem[]): HttpError | null {
  * off the disk (settings.ts offDiskFindings). GitHub is asked only when the settings have either.
  */
 async function offDiskOrRefuse(store: RequestStore, settings: EnvironmentSettings): Promise<void> {
+  if (!prebuildsDisk(settings)) return;
   const installs = settings.steps.some((step) => step.type === "install" && step.packages.length > 0);
   if (!installs && !settings.extraBuildCommands?.trim()) return;
   const refusal = offDiskRefusal(offDiskFindings(settings, await store.repoVisibility(listedRepos(settings))));
@@ -610,7 +626,7 @@ export function previewOf(platform: SandboxEnvironmentPlatform, row: RequestRow,
   try {
     const set = generate(platform, row, parsed.settings, visibility);
     // files are made only once GitHub has said of every github.com repository, so each one off the disk stays off it
-    const emptyDisk = set.offDisk.length === resolveRepos(parsed.settings).length ? EMPTY_DISK_WARNING : null;
+    const emptyDisk = prebuildsDisk(parsed.settings) && set.offDisk.length === resolveRepos(parsed.settings).length ? EMPTY_DISK_WARNING : null;
     return { ok: true, fingerprint: set.fingerprint, files: set.files, offDisk: set.offDisk, emptyDisk };
   } catch (err) {
     if (err instanceof GenerationRefused) return { ok: false, problems: err.problems };
@@ -895,7 +911,8 @@ export const EMPTY_DISK_WARNING =
  * Which git orgs these repositories belong to, and whether this Claw org has a token for each: what the form asks a token
  * for ("missing"), also when another Claw org has one. An address that isn't one is left out; sending the request says what is wrong with it.
  * An address on a git host the gateway doesn't serve is refused. `forEdit`: the repositories are added to a profile,
- * where none is ever on the disk, so nothing is said about the disk and GitHub is not asked.
+ * where none is ever on the disk, so nothing is said about the disk and GitHub is not asked. What is said of the disk is
+ * for a request that pre-builds one: the form shows it only while that is chosen, and the choice may change after a check.
  */
 export async function orgChoices(store: RequestStore, platform: SandboxEnvironmentPlatform, repos: readonly string[], forEdit = false): Promise<OrgChoices> {
   const refused: OrgChoices["refused"] = [];
@@ -1043,7 +1060,7 @@ export async function requestDetail(store: RequestStore, platform: SandboxEnviro
   const orgs = await orgsOfRow(store, platform, row, orgTokensUnread);
   const problems = orgTokenProblems(orgs);
   // a token missing, or one another request added first: the approval refuses it, so it is not shown as approvable
-  const generated: Preview = problems.length > 0 ? { ok: false, problems } : previewOf(platform, row, await store.repoVisibility(listedRepos(savedRequest(row.fields).settings)));
+  const generated: Preview = problems.length > 0 ? { ok: false, problems } : previewOf(platform, row, await diskVisibility(store, savedRequest(row.fields).settings));
   // so is one whose workspace is not one of the org's now, or whose person left it (approvalFor), unless the vault has it already
   const notOurs = !alreadyApproved && !(await store.ownsWorkspace(workspaceId));
   const left = !alreadyApproved && !(await store.isWorkspaceMember(workspaceId, requestedByUserId));
@@ -1138,9 +1155,9 @@ async function approvalFor(
 
   const profile = parseRepoSetupConfig(profileFromSettings(settings));
   if (!profile.ok) throw badRequest(`The profile of this request is not valid — ${profile.error}`);
-  const visibility = await store.repoVisibility(listedRepos(settings));
+  const visibility = await diskVisibility(store, settings);
   // GitHub did not answer: nothing is wrong with the request, so it is no refusal; the files are made once it answers
-  const unanswered = diskPlan(resolveRepos(settings), visibility).offDisk.filter((repo) => repo.reason === "unknown");
+  const unanswered = unansweredOf(settings, visibility);
   if (unanswered.length > 0) {
     throw new HttpError(503, `GitHub did not say whether ${unanswered.map((repo) => repo.scopeRepo).join(", ")} is public, so the files can't be made yet; try again in a few minutes`);
   }
@@ -1204,9 +1221,9 @@ async function finishApproved(
  */
 async function approvalAgain(store: RequestStore, platform: SandboxEnvironmentPlatform, row: RequestRow): Promise<Approval> {
   const settings = settingsOrRefuse(savedRequest(row.fields).settings, platform, store.clawOrg);
-  const visibility = await store.repoVisibility(listedRepos(settings));
+  const visibility = await diskVisibility(store, settings);
   // without GitHub's answer the files would not be the approved ones
-  const unanswered = diskPlan(resolveRepos(settings), visibility).offDisk.filter((repo) => repo.reason === "unknown");
+  const unanswered = unansweredOf(settings, visibility);
   if (unanswered.length > 0) {
     throw new HttpError(503, `GitHub did not say whether ${unanswered.map((repo) => repo.scopeRepo).join(", ")} is public, so this can't be finished yet; try again in a few minutes`);
   }

@@ -278,10 +278,12 @@ describe("a change of a repository's access and branches", () => {
 });
 
 describe("a change's new install steps and the environment's disk", () => {
-  const profileOf = (config: Record<string, unknown> = base) => {
+  /** The profile as the vault keeps it, with its record of the request: approved with a pre-built disk, unless `prebuildDisk` says not (null: left out). */
+  const profileOf = (config: Record<string, unknown> = base, prebuildDisk?: boolean | null) => {
     const found = editableProfile(profilesOf([{ key: "team-web", config }]), "team-web");
     if (!found.ok) throw new Error(found.problem);
-    return found.profile;
+    const fields = prebuildDisk === undefined ? { prebuildDisk: true, diskSize: "60Gi" } : prebuildDisk === null ? {} : { prebuildDisk };
+    return { ...found.profile, stored: { ...found.profile.stored, approvedRequest: { fields, files: [] } } };
   };
   const withSteps = (steps: Array<Record<string, unknown>>, more: ProfileChanges = {}) => editedConfig(base, { ...more, steps: [...base.steps, ...steps] });
   const refusal = (index: number, folder: string, why: string) => `steps.${index}: installs packages in ${folder}, which is not on the disk (${why}). Packages are installed only for a repository on the disk; remove this step`;
@@ -317,6 +319,21 @@ describe("a change's new install steps and the environment's disk", () => {
     expect(editOffDiskProblems(profileOf(bitbucket), editedConfig(bitbucket, { steps: [...base.steps, { type: "install", packages: ["../lib"] }] }), allPublic)).toEqual([
       { problem: refusal(2, "lib", "it is on git.example.net, not on GitHub"), waitsFor: [] },
     ]);
+  });
+
+  it("refuses no install step of an environment approved with no pre-built disk, and asks GitHub nothing: its sandboxes install after the clone", () => {
+    const config = withSteps([{ type: "install", packages: ["."] }, { type: "install", packages: ["../lib"], cmd: "pnpm install" }]);
+    const added = withSteps([{ type: "install", packages: ["../api"] }], add("https://github.com/acme/api.git"));
+    const lib = new Map([["github.com/acme/lib", "private"]] as const);
+    for (const profile of [profileOf(base, false), profileOf(base, null)]) {
+      expect([editVisibilityAsks(profile, config), editOffDiskProblems(profile, config, lib)]).toEqual([null, []]);
+      expect([editVisibilityAsks(profile, added), editOffDiskProblems(profile, added, new Map())]).toEqual([null, []]);
+    }
+    // the same steps on one approved with a disk: refused as before
+    expect(editOffDiskProblems(profileOf(base, true), config, new Map([["github.com/acme/web", "public"], ...lib]))).toHaveLength(1);
+    // a profile with no record of its request has no disk either
+    const { approvedRequest: _record, ...bare } = profileOf().stored;
+    expect(editVisibilityAsks({ ...profileOf(), stored: bare }, config)).toBeNull();
   });
 
   it("says nothing of the disk of a profile this system did not make, and asks GitHub nothing for it: it knows nothing of that disk", () => {

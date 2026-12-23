@@ -10,6 +10,7 @@ import {
   WORKSPACE_ID_PATTERN,
   environmentProfile,
   environmentTemplate,
+  prebuildsDisk,
   resolveRepos,
   type ResolvedRepo,
 } from "xyne-claw-shared/sandbox-env/environment-approval";
@@ -20,7 +21,7 @@ import { gatewayOrgOfRepo } from "xyne-claw-shared/sandbox-env/repo-orgs";
 import { PLACEHOLDER_PATTERN, type OrgCluster, type SandboxEnvironmentLists } from "./platform.js";
 
 // the parts the browser works out again before an approval (xyne-claw-shared sandbox-env/environment-approval.ts)
-export { BRANCH_PATTERN, ENVIRONMENT_NAME_PATTERN, FOLDER_PATTERN, resolveRepos, type ResolvedRepo };
+export { BRANCH_PATTERN, ENVIRONMENT_NAME_PATTERN, FOLDER_PATTERN, prebuildsDisk, resolveRepos, type ResolvedRepo };
 
 /**
  * What a person fills in to ask for a sandbox environment, and the rules each
@@ -37,6 +38,13 @@ export { BRANCH_PATTERN, ENVIRONMENT_NAME_PATTERN, FOLDER_PATTERN, resolveRepos,
  * the branches its sandboxes may push (`push`): they replace claw/*, and the rules
  * are the git gateway's own (xyne-claw-shared git-scope/push-branches.ts
  * pushListProblems). Left out or empty: claw/*. A read only one names none.
+ *
+ * Whether the environment has a pre-built disk is the request's own choice (`prebuildDisk`), off when it is left out.
+ * On: a builder clones the public GitHub repositories onto a disk of the size chosen (`diskSize`), installs their
+ * packages, runs the extra build commands, and each sandbox starts from a snapshot of it. Off: no disk, no builder, no
+ * size and no extra build commands; each sandbox clones every repository when it starts, through the git gateway, and
+ * its boot steps install what it needs then. The choice is in the profile's record of the request, never in the
+ * signed settings, and no change of the profile touches it: a new choice is a new environment.
  */
 
 /** The port the workspace server listens on: always open, so never one a person names. */
@@ -138,10 +146,13 @@ export const settingsShape = z.strictObject({
   ports: z.record(z.string().regex(PORT_NAME_PATTERN, "port names are letters and digits"), z.number().int().min(1024).max(65535)),
   sessionTimeoutMs: positiveMs.optional(),
   idleTimeoutMs: positiveMs.optional(),
-  /** Free text, run once in the builder after the standard install, in the main repository: only when that one is on the disk (offDiskProblems). The one thing in a request a reviewer has to read. */
+  /** Free text, run once in the builder after the standard install, in the main repository: only with a pre-built disk, and only when that one is on the disk (offDiskProblems). The one thing in a request a reviewer has to read. */
   extraBuildCommands: z.string().max(8000).regex(/^[^\0]*$/, "must not hold a NUL character").optional(),
   image: z.string().min(1),
-  diskSize: z.string().min(1),
+  /** true: a builder makes the disk each sandbox starts from. Left out or false: no disk (see the top of this file). */
+  prebuildDisk: z.boolean().optional(),
+  /** Only with prebuildDisk: the disk's size, from the platform's list. */
+  diskSize: z.string().min(1).optional(),
   resources: z.string().min(1),
   warmCount: z.number().int().min(0),
   env: z.array(z.strictObject({ name: z.string().regex(ENV_NAME_PATTERN, "must be capital letters, digits and '_'"), value: z.string().max(1000) })).max(40),
@@ -151,6 +162,12 @@ export const settingsShape = z.strictObject({
 export type EnvironmentSettings = z.infer<typeof settingsShape>;
 
 export type SettingsParseResult = { ok: true; settings: EnvironmentSettings } | { ok: false; problems: string[] };
+
+/** Why a request with no pre-built disk names no disk size. */
+export const NO_DISK_SIZE = "only a pre-built disk has a size, and this request does not pre-build one; leave it out, or pre-build a disk";
+/** Why a request with no pre-built disk has no extra build commands. */
+export const NO_DISK_BUILD_COMMANDS =
+  "they run only in the builder of a pre-built disk, and this request does not pre-build one; run the command in a boot step, or pre-build a disk";
 
 /** Every name a generated environment's objects carry. All are derived from the one name; none is typed. */
 export function environmentNames(name: string) {
@@ -299,6 +316,8 @@ const isInstallStep = (step: unknown): step is { type: "install"; packages: stri
  * packages are in such a repository, and for extra build commands when the main repository is one.
  */
 export function offDiskFindings(settings: EnvironmentSettings, visibility: RepoVisibility): OffDiskProblem[] {
+  // with no disk, every install step runs in the sandbox after its clone, and there are no extra build commands (parseEnvironmentSettings)
+  if (!prebuildsDisk(settings)) return [];
   const repos = resolveRepos(settings);
   const { offDisk } = diskPlan(repos, visibility);
   const off = offDiskFolders(offDisk);
@@ -366,7 +385,13 @@ export function parseEnvironmentSettings(input: unknown, lists: SandboxEnvironme
   const problems: string[] = [];
 
   if (!Object.hasOwn(lists.images, settings.image)) problems.push("image: not on the list of base images");
-  if (!lists.diskSizes.includes(settings.diskSize)) problems.push("diskSize: not on the list of disk sizes");
+  if (prebuildsDisk(settings)) {
+    if (settings.diskSize === undefined) problems.push("diskSize: a pre-built disk needs a size");
+    else if (!lists.diskSizes.includes(settings.diskSize)) problems.push("diskSize: not on the list of disk sizes");
+  } else {
+    if (settings.diskSize !== undefined) problems.push(`diskSize: ${NO_DISK_SIZE}`);
+    if (settings.extraBuildCommands !== undefined) problems.push(`extraBuildCommands: ${NO_DISK_BUILD_COMMANDS}`);
+  }
   if (!Object.hasOwn(lists.resourceSizes, settings.resources)) problems.push("resources: not on the list of CPU and memory sizes");
   if (settings.warmCount < lists.warmCount.min || settings.warmCount > lists.warmCount.max) {
     problems.push(`warmCount: must be between ${lists.warmCount.min} and ${lists.warmCount.max}`);

@@ -7,7 +7,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // the test run turns JSX into React.createElement, and the pages have no React of their own in scope
 vi.stubGlobal('React', React);
 
-const { clicks, navigate, signedIn, offered, passThrough, nothing, offDisk, newRepo, sent, focused } = vi.hoisted(() => ({
+const {
+  clicks,
+  navigate,
+  signedIn,
+  offered,
+  passThrough,
+  nothing,
+  offDisk,
+  newRepo,
+  sent,
+  focused,
+} = vi.hoisted(() => ({
   /** Each change the change form sent, as submitSandboxProfileEdit was given it. */
   sent: [] as unknown[],
   /** Each field a problem put the cursor in, by id. */
@@ -64,6 +75,33 @@ vi.mock('@/components/ui/Button', () => ({
   buttonVariants: () => '',
 }));
 vi.mock('@/components/ui/Badge', () => ({ Badge: passThrough }));
+// a box drawn with what it holds: its id, whether it is ticked, whether it can be changed
+vi.mock('@/components/ui/Checkbox/Checkbox', () => ({
+  Checkbox: ({
+    id,
+    checked,
+    disabled,
+    label,
+  }: {
+    id?: string;
+    checked: boolean;
+    disabled?: boolean;
+    label?: string;
+  }) => (
+    <label>
+      <input
+        type='checkbox'
+        id={id}
+        checked={checked}
+        disabled={disabled}
+        readOnly
+        data-track-category='TEST-ONLY'
+        data-track-name='TEST-ONLY'
+      />
+      {label}
+    </label>
+  ),
+}));
 vi.mock('@/components/ui/Input', () => ({ default: nothing }));
 vi.mock('@/components/ui/Switch', () => ({ Switch: nothing }));
 // each drop-down drawn with what it holds: the value chosen, its trigger's id and each option's value
@@ -113,8 +151,9 @@ vi.mock('@/services/claw/sandboxEnvironmentRequestsService', () => ({
   },
 }));
 // the real rules, the ones claw-auth uses
-vi.mock('@/services/claw/sandboxPushBranches', async () =>
-  import('../../../../services/claw/sandboxPushBranches'),
+vi.mock(
+  '@/services/claw/sandboxPushBranches',
+  async () => import('../../../../services/claw/sandboxPushBranches'),
 );
 vi.mock('@/utils/classNames', () => ({ cn: (...names: unknown[]) => names.join(' ') }));
 vi.mock('../useSandboxWorkspaces', () => ({ useSandboxWorkspaces: () => offered }));
@@ -145,7 +184,14 @@ import {
   sandboxEnvironmentRequestsKey,
   sandboxProfileToEditKey,
 } from '../../library/admin/hooks/adminQueryKeys';
-import { firstProblem, SandboxEnvironmentRequestPage } from '../SandboxEnvironmentRequestForm';
+import {
+  firstProblem,
+  NO_DISK_BUILD_COMMANDS_TEXT,
+  PREBUILD_DISK_HINT,
+  RepositoryNotes,
+  SandboxEnvironmentRequestPage,
+  toFields,
+} from '../SandboxEnvironmentRequestForm';
 import { SandboxEnvironmentRequestsPanel } from '../SandboxEnvironmentRequestsPanel';
 import { SandboxProfileFormPage } from '../SandboxProfileForm';
 
@@ -317,30 +363,50 @@ describe('the workspace of a request', () => {
     expect(textOf(page)).toContain('Choose a workspace');
   });
 
-  it('says, under a repository, that the builder leaves it off the disk, as a note that sends the request all the same', () => {
+  /** The notes under the repositories, for a list of one repository, with a pre-built disk or none. */
+  const notesOf = (prebuildDisk: boolean): string =>
+    renderToStaticMarkup(
+      <RepositoryNotes
+        urls={['https://github.com/acme/web.git']}
+        gitOrgs={{
+          refusalOf: () => undefined,
+          warningOf: () => offDisk.warning,
+          diskWarning: offDisk.disk,
+        }}
+        prebuildDisk={prebuildDisk}
+      />,
+    );
+
+  it('says, under a repository, that the builder leaves it off the disk, as a note that sends the request all the same, only with a pre-built disk', () => {
     offered.workspaces = [{ id: 'ws-1', name: 'Acme web team' }];
     offDisk.warning =
       'not put on the disk (it is on Bitbucket). Each sandbox clones it when it starts.';
     try {
+      const notes = notesOf(true);
+      expect(notes).toContain('role="status"');
+      expect(textOf(notes)).toContain(`Repository 1: ${offDisk.warning}`);
+      expect(notes).not.toContain('role="alert"');
+      // the form starts with no pre-built disk: nothing is said of a disk there is not
+      expect(notesOf(false)).toBe('');
       const page = requestForm('ws-1');
-      expect(page).toContain('role="status"');
-      expect(textOf(page)).toContain(`Repository 1: ${offDisk.warning}`);
-      expect(page).not.toContain('role="alert" class="text-sm text-destructive">Repository 1');
+      expect(textOf(page)).not.toContain(offDisk.warning);
       expect(page).not.toContain('<button disabled="">Send for review</button>');
     } finally {
       offDisk.warning = undefined;
     }
   });
 
-  it('says, under the repositories, that no repository would be on the disk, as a note that sends the request all the same', () => {
+  it('says, under the repositories, that no repository would be on the disk, as a note that sends the request all the same, only with a pre-built disk', () => {
     offered.workspaces = [{ id: 'ws-1', name: 'Acme web team' }];
     offDisk.disk =
       'No repository on this list is public on GitHub, so the builder puts no code on the disk.';
     try {
-      const page = requestForm('ws-1');
-      expect(page).toContain(
+      expect(notesOf(true)).toContain(
         `role="status" class="rounded-lg border border-warning/50 bg-warning/5 p-2 text-sm text-foreground">${offDisk.disk}</p>`,
       );
+      expect(notesOf(false)).not.toContain('puts no code on the disk');
+      const page = requestForm('ws-1');
+      expect(page).not.toContain('puts no code on the disk');
       expect(page).not.toContain('<button disabled="">Send for review</button>');
     } finally {
       offDisk.disk = undefined;
@@ -370,6 +436,72 @@ describe('the workspace of a request', () => {
   });
 });
 
+describe('the choice of a pre-built disk', () => {
+  /** A form that can be sent, with no pre-built disk. */
+  const STATE: Parameters<typeof firstProblem>[0] = {
+    name: 'acme-web',
+    displayName: 'Acme web',
+    description: '',
+    workspaceId: 'ws-1',
+    repos: [
+      { url: 'https://github.com/acme/web.git', branch: 'main', folder: '', access: 'r', push: [] },
+    ],
+    steps: [{ type: 'install', packages: ['.'] }],
+    ports: [],
+    sessionMinutes: '',
+    idleMinutes: '',
+    extraBuildCommands: '',
+    image: 'golden',
+    prebuildDisk: false,
+    diskSize: '60Gi',
+    resources: 'standard',
+    warmCount: '1',
+    env: [],
+    network: 'package-sites',
+  };
+  const lists = LISTS as unknown as Parameters<typeof firstProblem>[1];
+
+  it('offers it unticked in the request form, says what each answer means, and asks no disk size or build commands then', () => {
+    const page = requestForm();
+    const box = /<input[^>]*id="env-request-prebuild-disk"[^>]*>/.exec(page)?.[0] ?? '';
+    expect(box).toContain('type="checkbox"');
+    expect(box).not.toMatch(/checked/);
+    expect(textOf(page)).toContain('Pre-build a disk');
+    expect(page).toContain(PREBUILD_DISK_HINT);
+    expect(PREBUILD_DISK_HINT).toMatch(/^Ticked: .*Not ticked: no disk/);
+    expect(page).not.toContain('Disk size');
+    expect(page).not.toContain('Extra build commands');
+    expect(page).not.toContain('data-trigger="env-request-disk"');
+  });
+
+  it('sends no disk, no disk size and no build commands when unticked; all of them when ticked', () => {
+    const off = toFields(STATE);
+    expect(off).not.toHaveProperty('prebuildDisk');
+    expect(off).not.toHaveProperty('diskSize');
+    expect(off).not.toHaveProperty('extraBuildCommands');
+    expect(off.steps).toEqual([{ type: 'install', packages: ['.'] }]);
+    expect(
+      toFields({ ...STATE, prebuildDisk: true, extraBuildCommands: 'npm run build' }),
+    ).toMatchObject({
+      prebuildDisk: true,
+      diskSize: '60Gi',
+      extraBuildCommands: 'npm run build',
+    });
+    expect(firstProblem(STATE, lists)).toBeNull();
+  });
+
+  it('stops a form with build commands and no pre-built disk, and puts the cursor on the choice', () => {
+    expect(firstProblem({ ...STATE, extraBuildCommands: 'npm run build' }, lists)).toEqual({
+      field: 'env-request-prebuild-disk',
+      message: NO_DISK_BUILD_COMMANDS_TEXT,
+    });
+    expect(firstProblem({ ...STATE, extraBuildCommands: ' \n' }, lists)).toBeNull();
+    expect(
+      firstProblem({ ...STATE, prebuildDisk: true, extraBuildCommands: 'npm run build' }, lists),
+    ).toBeNull();
+  });
+});
+
 describe("a repository's branches to push", () => {
   /** A form row's label, as the forms draw it. */
   const BRANCHES = 'Branches its sandboxes may push';
@@ -377,7 +509,13 @@ describe("a repository's branches to push", () => {
 
   it('asks for them in the request form for a read and write repository only, with claw/* when none are named', () => {
     for (const key of Object.keys(newRepo)) delete newRepo[key];
-    Object.assign(newRepo, { url: '', branch: 'main', folder: '', access: 'rw', push: ['dev', 'fix/*'] });
+    Object.assign(newRepo, {
+      url: '',
+      branch: 'main',
+      folder: '',
+      access: 'rw',
+      push: ['dev', 'fix/*'],
+    });
     try {
       const page = requestForm();
       expect(count(page, BRANCHES)).toBe(1);
@@ -393,13 +531,13 @@ describe("a repository's branches to push", () => {
     }
   });
 
-  /** The change form, opened on a profile whose repositories get what `repos` says. */
-  function changeForm(repos: unknown): string {
+  /** The change form, opened on a profile whose repositories get what `repos` says, kept by the vault as `stored`. */
+  function changeForm(repos: unknown, stored: Record<string, unknown> = {}): string {
     const client = new QueryClient();
     client.setQueryData(sandboxProfileToEditKey('acme-web'), {
       key: 'acme-web',
       baseHash: '0'.repeat(64),
-      stored: {},
+      stored,
       config: {
         name: 'Acme web',
         description: '',
@@ -407,7 +545,14 @@ describe("a repository's branches to push", () => {
         defaultBranch: 'main',
         workDir: '/workspace/web',
         steps: [],
-        auxRepos: [{ name: 'lib', url: 'https://github.com/acme/lib.git', defaultBranch: 'main', workDir: '/workspace/lib' }],
+        auxRepos: [
+          {
+            name: 'lib',
+            url: 'https://github.com/acme/lib.git',
+            defaultBranch: 'main',
+            workDir: '/workspace/lib',
+          },
+        ],
       },
       repos,
       waitingRequestId: null,
@@ -422,8 +567,23 @@ describe("a repository's branches to push", () => {
 
   it('offers in the change form a switch of each repository the profile has, and its branches when it is read and write', () => {
     const page = changeForm([
-      { repo: 'github.com/acme/web', url: 'https://github.com/acme/web.git', branch: 'main', folder: 'web', access: 'rw', push: ['dev'], from: 'approved' },
-      { repo: 'github.com/acme/lib', url: 'https://github.com/acme/lib.git', branch: 'main', folder: 'lib', access: 'r', from: 'approved' },
+      {
+        repo: 'github.com/acme/web',
+        url: 'https://github.com/acme/web.git',
+        branch: 'main',
+        folder: 'web',
+        access: 'rw',
+        push: ['dev'],
+        from: 'approved',
+      },
+      {
+        repo: 'github.com/acme/lib',
+        url: 'https://github.com/acme/lib.git',
+        branch: 'main',
+        folder: 'lib',
+        access: 'r',
+        from: 'approved',
+      },
     ]);
     const chosen = (trigger: string): string | undefined => {
       const at = page.indexOf(`data-trigger="${trigger}"`);
@@ -436,13 +596,41 @@ describe("a repository's branches to push", () => {
     expect(count(page, BRANCHES)).toBe(1);
     expect(page).toContain('aria-label="Branches to push, github.com/acme/web"');
     expect(page).toContain('aria-label="Remove dev"');
-    expect(textOf(page)).toContain('can be changed: read only or read and write, and the branches they may push');
+    expect(textOf(page)).toContain(
+      'can be changed: read only or read and write, and the branches they may push',
+    );
+  });
+
+  it('shows in the change form whether the environment has a pre-built disk, ticked or not, and lets nobody change it', () => {
+    const box = (page: string): string =>
+      /<input[^>]*id="profile-edit-prebuild-disk"[^>]*>/.exec(page)?.[0] ?? '';
+    const withDisk = changeForm(null, {
+      approvedRequest: { fields: { prebuildDisk: true, diskSize: '60Gi' }, files: [] },
+    });
+    expect(box(withDisk)).toMatch(/checked=""/);
+    expect(box(withDisk)).toMatch(/disabled=""/);
+    expect(textOf(withDisk)).toContain('make a new environment to change it');
+    expect(textOf(withDisk)).toContain(
+      'A new install step may install packages only in one of those',
+    );
+    for (const stored of [
+      {},
+      { approvedRequest: { fields: {}, files: [] } },
+      { approvedRequest: { fields: { prebuildDisk: false } } },
+    ]) {
+      const page = changeForm(null, stored);
+      expect(box(page)).not.toMatch(/checked/);
+      expect(box(page)).toMatch(/disabled=""/);
+      expect(textOf(page)).toContain('its install steps run there, for any repository');
+    }
   });
 
   it('says so, and offers no switch, when claw-auth could not say what the repositories get', () => {
     const page = changeForm(null);
     expect(page).not.toContain('data-trigger="profile-edit-access-');
-    expect(textOf(page)).toContain('The access of these repositories could not be read, so it can&#x27;t be changed');
+    expect(textOf(page)).toContain(
+      'The access of these repositories could not be read, so it can&#x27;t be changed',
+    );
   });
 
   /** The words a person reads for one refused branch list, under its repository. */
@@ -453,10 +641,18 @@ describe("a repository's branches to push", () => {
     for (const key of Object.keys(newRepo)) delete newRepo[key];
     try {
       const refused = ['*', 'main', 'master', 'release*', 'release/x'];
-      Object.assign(newRepo, { url: '', branch: 'trunk', folder: '', access: 'rw', push: ['dev', ...refused] });
+      Object.assign(newRepo, {
+        url: '',
+        branch: 'trunk',
+        folder: '',
+        access: 'rw',
+        push: ['dev', ...refused],
+      });
       const page = requestForm();
       for (const branch of refused) {
-        expect(page).toContain(`<li>Repository 1, branches to push: &quot;${branch}&quot; ${NOT_A_PATTERN}</li>`);
+        expect(page).toContain(
+          `<li>Repository 1, branches to push: &quot;${branch}&quot; ${NOT_A_PATTERN}</li>`,
+        );
       }
       expect(page).not.toContain('&quot;dev&quot; must be');
       Object.assign(newRepo, { push: ['tr*'] });
@@ -464,7 +660,9 @@ describe("a repository's branches to push", () => {
         'Repository 1, branches to push: &quot;tr*&quot; covers the repository&#x27;s own branch, which takes work by pull request only',
       );
       Object.assign(newRepo, { push: Array.from({ length: 33 }, (_, at) => `dev-${at}`) });
-      expect(textOf(requestForm())).toContain('Repository 1, branches to push: at most 32 branches');
+      expect(textOf(requestForm())).toContain(
+        'Repository 1, branches to push: at most 32 branches',
+      );
       Object.assign(newRepo, { access: 'r', push: ['dev'] });
       expect(textOf(requestForm())).toContain(
         'Repository 1, branches to push: a read-only repository is never pushed to, so it has no branches',
@@ -478,7 +676,13 @@ describe("a repository's branches to push", () => {
   });
 
   it('sends no request whose list would be refused, and puts the cursor on that list', () => {
-    const repo = { url: 'https://github.com/acme/web.git', branch: 'main', folder: '', access: 'rw' as const, push: ['dev'] };
+    const repo = {
+      url: 'https://github.com/acme/web.git',
+      branch: 'main',
+      folder: '',
+      access: 'rw' as const,
+      push: ['dev'],
+    };
     const state: Parameters<typeof firstProblem>[0] = {
       name: 'acme-web',
       displayName: 'Acme web',
@@ -491,6 +695,7 @@ describe("a repository's branches to push", () => {
       idleMinutes: '',
       extraBuildCommands: '',
       image: 'golden',
+      prebuildDisk: true,
       diskSize: '60Gi',
       resources: '',
       warmCount: '1',
@@ -499,12 +704,17 @@ describe("a repository's branches to push", () => {
     };
     const lists = LISTS as unknown as Parameters<typeof firstProblem>[1];
     expect(firstProblem(state, lists)).toBeNull();
-    const second = (next: Partial<typeof repo>) => ({ ...state, repos: [repo, { ...repo, ...next }] });
+    const second = (next: Partial<typeof repo>) => ({
+      ...state,
+      repos: [repo, { ...repo, ...next }],
+    });
     expect(firstProblem(second({ push: ['dev', '*'] }), lists)).toEqual({
       field: 'env-request-repo-push-1',
       message: `Repository 2, branches to push: "*" ${NOT_A_PATTERN.replaceAll('&quot;', '"')}`,
     });
-    expect(firstProblem(second({ push: Array.from({ length: 33 }, (_, at) => `dev-${at}`) }), lists)).toEqual({
+    expect(
+      firstProblem(second({ push: Array.from({ length: 33 }, (_, at) => `dev-${at}`) }), lists),
+    ).toEqual({
       field: 'env-request-repo-push-1',
       message: 'Repository 2, branches to push: at most 32 branches',
     });
@@ -523,8 +733,20 @@ describe("a repository's branches to push", () => {
         getElementById: (id: string) => ({ focus: () => focused.push(id) }),
       });
     });
-    const web = { repo: 'github.com/acme/web', url: 'https://github.com/acme/web.git', branch: 'main', folder: 'web', from: 'approved' };
-    const lib = { repo: 'github.com/acme/lib', url: 'https://github.com/acme/lib.git', branch: 'trunk', folder: 'lib', from: 'approved' };
+    const web = {
+      repo: 'github.com/acme/web',
+      url: 'https://github.com/acme/web.git',
+      branch: 'main',
+      folder: 'web',
+      from: 'approved',
+    };
+    const lib = {
+      repo: 'github.com/acme/lib',
+      url: 'https://github.com/acme/lib.git',
+      branch: 'trunk',
+      folder: 'lib',
+      from: 'approved',
+    };
     /** Send for review clicked on the change form drawn with `repos`; then what was sent. */
     const clickSend = async (repos: unknown): Promise<unknown[]> => {
       changeForm(repos);
@@ -538,18 +760,38 @@ describe("a repository's branches to push", () => {
         { ...web, access: 'rw', push: ['dev', 'master'] },
         { ...lib, access: 'rw', push: ['tr*'] },
       ]);
-      expect(page).toContain(`<li>github.com/acme/web, branches to push: &quot;master&quot; ${NOT_A_PATTERN}</li>`);
+      expect(page).toContain(
+        `<li>github.com/acme/web, branches to push: &quot;master&quot; ${NOT_A_PATTERN}</li>`,
+      );
       expect(textOf(page)).toContain(
         'github.com/acme/lib, branches to push: &quot;tr*&quot; covers the repository&#x27;s own branch',
       );
-      expect(await clickSend([{ ...web, access: 'rw', push: ['dev', 'master'] }, { ...lib, access: 'r' }])).toEqual([]);
+      expect(
+        await clickSend([
+          { ...web, access: 'rw', push: ['dev', 'master'] },
+          { ...lib, access: 'r' },
+        ]),
+      ).toEqual([]);
       expect(focused).toEqual(['profile-edit-push-github.com/acme/web']);
-      expect(await clickSend([{ ...web, access: 'rw', push: ['dev'] }, { ...lib, access: 'r', push: ['dev'] }])).toEqual([]);
-      expect(focused).toEqual(['profile-edit-push-github.com/acme/web', 'profile-edit-access-github.com/acme/lib']);
+      expect(
+        await clickSend([
+          { ...web, access: 'rw', push: ['dev'] },
+          { ...lib, access: 'r', push: ['dev'] },
+        ]),
+      ).toEqual([]);
+      expect(focused).toEqual([
+        'profile-edit-push-github.com/acme/web',
+        'profile-edit-access-github.com/acme/lib',
+      ]);
     });
 
     it('sends a change whose lists can be sent', async () => {
-      expect(await clickSend([{ ...web, access: 'rw', push: ['dev', 'fix/*'] }, { ...lib, access: 'r' }])).toEqual([{ name: 'TEST-ONLY changed' }]);
+      expect(
+        await clickSend([
+          { ...web, access: 'rw', push: ['dev', 'fix/*'] },
+          { ...lib, access: 'r' },
+        ]),
+      ).toEqual([{ name: 'TEST-ONLY changed' }]);
       expect(focused).toEqual([]);
     });
   });

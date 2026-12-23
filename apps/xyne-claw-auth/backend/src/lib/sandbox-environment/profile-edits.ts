@@ -29,7 +29,9 @@
  *
  * A repository that is added is not on the environment's disk: a sandbox clones it when it starts. So a boot step a
  * change brings may not install packages for it, nor for a repository the builder left off the disk (editOffDiskProblems),
- * as a new environment may not (settings.ts offDiskFindings).
+ * as a new environment may not (settings.ts offDiskFindings). An environment approved with no pre-built disk has none to
+ * leave a repository off: its install steps run in the sandbox after the clone, for any repository. Whether it has one is
+ * in its record of the request (approvedWithDisk), which a change can't touch: the vault refuses one that does.
  */
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -48,6 +50,7 @@ import {
 } from "xyne-claw-shared/sandbox-env/profile-changes";
 import { GITHUB_HOST } from "xyne-claw-shared/sandbox-env/org-tokens";
 import { gatewayOrgsOf } from "xyne-claw-shared/sandbox-env/repo-orgs";
+import { approvedWithDisk } from "xyne-claw-shared/sandbox-env/environment-approval";
 import { parseRepoSetupConfig, parseRepoSetupConfigForSave, templateDiskRecordFromRows } from "../sandbox-repo-configs.js";
 import type { OrgProfiles, ProfileRow } from "../sandbox-profile-store.js";
 import { splitApprovedConfig } from "./approved-record.js";
@@ -344,11 +347,11 @@ function approvedRepos(profile: EditableProfile): ResolvedRepo[] {
 
 /**
  * What GitHub has to say before editOffDiskProblems can tell: the github.com repositories the environment was approved
- * with. Null when the change brings no install step with packages, or the profile is not one this system made: nothing
- * is checked then, and GitHub is not asked.
+ * with. Null when the change brings no install step with packages, the profile is not one this system made, or it has no
+ * pre-built disk: nothing is checked then, and GitHub is not asked.
  */
 export function editVisibilityAsks(profile: EditableProfile, config: Config): string[] | null {
-  if (!profile.row.generated || broughtInstalls(profile.stored, config).size === 0) return null;
+  if (!profile.row.generated || !approvedWithDisk(profile.stored) || broughtInstalls(profile.stored, config).size === 0) return null;
   return approvedRepos(profile)
     .filter((repo) => repo.host === GITHUB_HOST)
     .map((repo) => repo.scopeRepo);
@@ -359,10 +362,11 @@ export function editVisibilityAsks(profile: EditableProfile, config: Config): st
  * disk. The disk holds only the repositories the environment was approved with that are public on GitHub (settings.ts
  * diskPlan), never one added later. `visibility`: what GitHub says now of editVisibilityAsks' repositories. Steps the
  * profile has already are left as they are. None for a profile this system did not make (not generated): it has no
- * approved repositories (approvedConfig), so nothing is known of its disk.
+ * approved repositories (approvedConfig), so nothing is known of its disk. None for an environment approved with no
+ * pre-built disk (approvedWithDisk): there is no disk to be off.
  */
 export function editOffDiskProblems(profile: EditableProfile, config: Config, visibility: RepoVisibility): OffDiskProblem[] {
-  if (!profile.row.generated) return [];
+  if (!profile.row.generated || !approvedWithDisk(profile.stored)) return [];
   const brought = broughtInstalls(profile.stored, config);
   if (brought.size === 0) return [];
   const { onDisk, offDisk } = diskPlan(approvedRepos(profile), visibility);

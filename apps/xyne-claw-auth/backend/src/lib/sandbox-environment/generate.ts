@@ -10,6 +10,7 @@ import {
   gitAddressStarts,
   offDiskProblems,
   offDiskWhy,
+  prebuildsDisk,
   resolveRepos,
   type EnvironmentNetwork,
   type EnvironmentSettings,
@@ -29,6 +30,13 @@ import {
  *    golden (the snapshot of the disk, the boot script, the template, the warm
  *    pool).
  *  - notes for whoever applies it.
+ *
+ * That is for a request that pre-builds a disk (settings.ts prebuildsDisk). One
+ * that does not gets no disk, no builder and no snapshot: golden alone, with the
+ * boot script, a template whose sandboxes keep the workspace folder in their own
+ * VM (as the hand-written kata-workspace-template does), and the warm pool. Each
+ * of its sandboxes clones every repository when it starts, through the git
+ * gateway, and runs the boot steps, install steps too, after that clone.
  *
  * The network is the cluster's own, as it stands: a set holds no network rule,
  * no port and no list of sites. A pod carries the label of one of the classes
@@ -59,6 +67,7 @@ import {
  * 5: the builder clones over ssh, with a git key that only its clone step has; it no longer uses the git gateway.
  * 6: no network rule, port or site list of its own: the pods use the cluster's classes, as the hand-written files do.
  * 7: the builder has no git key: it clones only the public GitHub repositories, over HTTPS with no login; the others are cloned by each sandbox at start.
+ *    Still 7 with the choice of no pre-built disk: a set with a disk is byte for byte what it was, and one with none says so in its fingerprint (settingsFingerprint).
  */
 export const GENERATOR_VERSION = 7;
 /** On every generated object and pod. */
@@ -163,10 +172,13 @@ function canonical(value: unknown): unknown {
  * and the generator's own version.
  */
 export function settingsFingerprint(input: Omit<GenerateInput, "requestId">): string {
-  const onDisk = diskPlan(resolveRepos(input.settings), input.visibility).onDisk.map((repo) => repo.scopeRepo);
+  // the choice is said by onDisk, a list with a disk and null with none: so a set with a disk has the fingerprint, and
+  // the bytes, it had before the choice was there
+  const { prebuildDisk: _choice, ...settings } = input.settings;
+  const onDisk = prebuildsDisk(input.settings) ? diskPlan(resolveRepos(input.settings), input.visibility).onDisk.map((repo) => repo.scopeRepo) : null;
   return sha256(
     JSON.stringify(
-      canonical({ v: GENERATOR_VERSION, settings: input.settings, lists: input.lists, cluster: input.cluster, onDisk }),
+      canonical({ v: GENERATOR_VERSION, settings, lists: input.lists, cluster: input.cluster, onDisk }),
     ),
   );
 }
@@ -383,7 +395,9 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
   const env = settings.name;
   const names = environmentNames(env);
   const repos = resolveRepos(settings);
-  const { onDisk, offDisk } = diskPlan(repos, visibility);
+  // no disk: nothing is cloned in advance, so nothing is left off a disk either, and GitHub's answers do not count
+  const withDisk = prebuildsDisk(settings);
+  const { onDisk, offDisk } = withDisk ? diskPlan(repos, visibility) : { onDisk: [], offDisk: [] };
   const size = lists.resourceSizes[settings.resources];
   const image = cluster.images[settings.image];
   const gitHosts = [...new Set(repos.map((repo) => repo.host))].sort();
@@ -391,7 +405,8 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
   const problems: string[] = [];
   if (!size) problems.push("resources: not on the list of CPU and memory sizes");
   if (!image) problems.push("image: not on the list of base images");
-  if (!lists.diskSizes.includes(settings.diskSize)) problems.push("diskSize: not on the list of disk sizes");
+  if (withDisk && (settings.diskSize === undefined || !lists.diskSizes.includes(settings.diskSize))) problems.push("diskSize: not on the list of disk sizes");
+  if (!withDisk && (settings.diskSize !== undefined || settings.extraBuildCommands !== undefined)) problems.push("diskSize, extraBuildCommands: only a request that pre-builds a disk has them");
   for (const host of gitHosts) {
     if (!cluster.gatewayGitHosts.includes(host)) problems.push(`repos: the git gateway does not serve ${host}, so a sandbox cannot fetch from it`);
   }
@@ -595,22 +610,27 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
               },
               resources: size.sandbox,
               securityContext: CONTAINER_SECURITY,
-              volumeMounts: [{ name: "prebake", mountPath: "/etc/sandbox", readOnly: true }, caMount, workspaceMount],
+              // with no disk the workspace folder is the VM's own, as in the hand-written kata-workspace-template
+              volumeMounts: [{ name: "prebake", mountPath: "/etc/sandbox", readOnly: true }, caMount, ...(withDisk ? [workspaceMount] : [])],
             },
           ],
         },
       },
-      volumeClaimTemplates: [
-        {
-          metadata: { name: "workspace" },
-          spec: {
-            accessModes: ["ReadWriteOnce"],
-            storageClassName: cluster.storageClass,
-            resources: { requests: { storage: settings.diskSize } },
-            dataSource: { apiGroup: "snapshot.storage.k8s.io", kind: "VolumeSnapshot", name: snapshot },
-          },
-        },
-      ],
+      ...(withDisk
+        ? {
+            volumeClaimTemplates: [
+              {
+                metadata: { name: "workspace" },
+                spec: {
+                  accessModes: ["ReadWriteOnce"],
+                  storageClassName: cluster.storageClass,
+                  resources: { requests: { storage: settings.diskSize } },
+                  dataSource: { apiGroup: "snapshot.storage.k8s.io", kind: "VolumeSnapshot", name: snapshot },
+                },
+              },
+            ],
+          }
+        : {}),
     },
   };
 
@@ -621,13 +641,15 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
     spec: { replicas: settings.warmCount, sandboxTemplateRef: { name: names.template } },
   };
 
-  const units: Array<[string, Array<Record<string, unknown> & { kind: string; metadata: { name: string } }>]> = [
-    ["bake", [disk, builder]],
-    ["golden", [snapshotDoc, bootSteps, template, warmPool]],
-  ];
+  const units: Array<[string, Array<Record<string, unknown> & { kind: string; metadata: { name: string } }>]> = withDisk
+    ? [
+        ["bake", [disk, builder]],
+        ["golden", [snapshotDoc, bootSteps, template, warmPool]],
+      ]
+    : [["golden", [bootSteps, template, warmPool]]];
   const fileName = (doc: { kind: string; metadata: { name: string } }): string => `${doc.kind}.${doc.metadata.name}.yaml`;
   const listOf = (unit: string): string[] => units.find(([name]) => name === unit)![1].map((doc) => `   - \`${cluster.deployFolder}/${unit}/${cluster.namespace}/${fileName(doc)}\``);
-  const notes = [
+  const whose = [
     `# Sandbox environment "${env}"`,
     "",
     `Request ${requestId}. Settings fingerprint ${fingerprint}.`,
@@ -642,6 +664,29 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
     "",
     "Do not apply these files if a repository belongs to another organization.",
     "",
+  ];
+  const sandboxNetwork = `- The sandboxes: \`${cluster.egressLabel}: ${network.egressClass}\`, port ${network.port} of the gatekeeper${settings.network === "none" ? ", which lets nothing through. Git works, through the git gateway" : ". They reach the package sites on that class's list, and git through the git gateway"}.`;
+  const noDiskNotes = [
+    ...whose,
+    "## No disk",
+    "",
+    "This environment has no pre-built disk: no builder, no snapshot, and no disk for its sandboxes. Each sandbox keeps its workspace folder in its own VM, and clones every repository on the list when it starts, through the git gateway, which holds the organization's own login. Its boot steps, install steps too, run in the sandbox after that clone, at every start.",
+    "",
+    "It uses no disk at all, so it takes nothing of the namespace's quota on disks (persistent volume claims).",
+    "",
+    "Nothing applies these files for you. Read them, add them to the deploy repo, and apply them:",
+    "",
+    ...listOf("golden"),
+    "",
+    "## The network",
+    "",
+    "Nothing here opens a port, adds a network rule or lists a site. The sandboxes use a class the cluster already has:",
+    "",
+    sandboxNetwork,
+    "",
+  ];
+  const notes = withDisk ? [
+    ...whose,
     "## What is on the disk",
     "",
     "The builder clones only public GitHub repositories, over HTTPS and with no login, as anybody could. It is given nothing to sign in with.",
@@ -675,7 +720,7 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
     "",
     "Nothing here opens a port, adds a network rule or lists a site. The pods use classes the cluster already has:",
     "",
-    `- The sandboxes: \`${cluster.egressLabel}: ${network.egressClass}\`, port ${network.port} of the gatekeeper${settings.network === "none" ? ", which lets nothing through. Git works, through the git gateway" : ". They reach the package sites on that class's list, and git through the git gateway"}.`,
+    sandboxNetwork,
     `- The builder: \`${cluster.egressLabel}: ${BUILDER_NETWORK.egressClass}\`, port ${BUILDER_NETWORK.port}. It clones from GitHub and installs npm packages. Ruby, Rust and Python packages, and those yarn takes from its own registry, are not on that class's list, so they are not put on the disk.`,
     "",
     "## The builder's two steps",
@@ -686,7 +731,7 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
     "",
     `Run the same Job again (delete it and apply its file, or have the deploy tool replace it). It clones every repository on the disk anew. Sandboxes keep starting from \`${snapshot}\` until a new snapshot is taken under a new name and the template points at it.`,
     "",
-  ].join("\n");
+  ].join("\n") : noDiskNotes.join("\n");
 
   const texts: Array<[string, string]> = [
     [NOTES_FILE, notes],

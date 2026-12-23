@@ -167,8 +167,10 @@ export const pushText = (push: readonly string[] | undefined): string =>
   push && push.length > 0 ? push.join(', ') : DEFAULT_PUSH_TEXT;
 
 /** A form row's branches as they are sent: only for read and write, and left out when none are named. */
-export const sentPush = (access: SandboxRepoAccess, push: readonly string[]): { push?: string[] } =>
-  access === 'rw' && push.length > 0 ? { push: [...push] } : {};
+export const sentPush = (
+  access: SandboxRepoAccess,
+  push: readonly string[],
+): { push?: string[] } => (access === 'rw' && push.length > 0 ? { push: [...push] } : {});
 
 export interface SandboxEnvironmentFields {
   name: string;
@@ -187,9 +189,16 @@ export interface SandboxEnvironmentFields {
   ports: Record<string, number>;
   sessionTimeoutMs?: number;
   idleTimeoutMs?: number;
+  /** Only with prebuildDisk: run once in the builder, in the main repository. */
   extraBuildCommands?: string;
   image: string;
-  diskSize: string;
+  /**
+   * true: a builder makes a disk with the public GitHub repositories on it, and each sandbox starts from it. Left out:
+   * no disk; each sandbox clones every repository when it starts, and its install steps run there.
+   */
+  prebuildDisk?: boolean;
+  /** Only with prebuildDisk: the disk's size. */
+  diskSize?: string;
   resources: string;
   warmCount: number;
   env: Array<{ name: string; value: string }>;

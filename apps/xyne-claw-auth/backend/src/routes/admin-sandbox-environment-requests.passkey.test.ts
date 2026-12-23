@@ -856,7 +856,18 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
       expect([stored().config, queue.rows]).toEqual([edit.config, []]);
     });
 
+    it("brings an install step for any repository of an environment approved with no pre-built disk, and asks GitHub nothing", async () => {
+      const steps = [...profile.steps, { type: "install", packages: ["."] }];
+      github.asked = [];
+      // its record of the request has no prebuildDisk: no disk, so the sandbox installs after its clone
+      const sent = await send({ steps });
+      expect([sent.status, sent.json().data["kind"], github.asked]).toEqual([200, "profile-edit", []]);
+    });
+
     it("brings no install step for a repository off the disk: refused when it is sent, in red and refused at approval, 503 while GitHub says nothing", async () => {
+      // approved with a pre-built disk: its record of the request says so
+      const withDisk = { ...profile, approvedRequest: { fields: { prebuildDisk: true, diskSize: "60Gi" }, files: [{ path: "team-web/note.txt", sha256: "ab".repeat(32), bytes: 10 }] } };
+      plane.dp!.addProfile(standInEnvironment("team-web", withDisk, { workspaceId: "ws_1" }));
       const install = { type: "install", packages: ["."] };
       const steps = [...profile.steps, install];
       // the profile's one repository is not public on GitHub, so no builder put it on the disk
@@ -876,7 +887,7 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
       } finally {
         github.silent = false;
       }
-      expect([queue.rows, stored().config]).toEqual([[], profile]);
+      expect([queue.rows, stored().config]).toEqual([[], withDisk]);
       // a change that brings no install step asks GitHub nothing
       github.asked = [];
       const named = await send({ name: "Team" });
@@ -901,7 +912,7 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
       const prepared = await call("POST", `/${id}/approval`, "admin", {}, {});
       const approved = await call("POST", `/${id}/approve`, "admin", await editProof(id, edit), {});
       expect([prepared.status, prepared.json().error, approved.status, approved.json().error]).toEqual([400, offDisk, 400, offDisk]);
-      expect([stored().config, queue.rows.length, plane.calls.includes("/v1/sandbox-env/profile-edit")]).toEqual([profile, 1, false]);
+      expect([stored().config, queue.rows.length, plane.calls.includes("/v1/sandbox-env/profile-edit")]).toEqual([withDisk, 1, false]);
     });
 
     it("is asked for only while the profile's workspace is one of the org's: refused as for a new environment, member or not, before anything is kept", async () => {

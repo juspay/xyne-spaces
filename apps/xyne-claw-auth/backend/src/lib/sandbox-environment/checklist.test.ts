@@ -4,7 +4,7 @@ import { parseAllDocuments, stringify } from "yaml";
 import { checklistProblems } from "./checklist.js";
 import { ENVIRONMENT_LABEL, FINGERPRINT_ANNOTATION, generateEnvironmentFiles, type GeneratedFile } from "./generate.js";
 import type { EnvironmentSettings, RepoVisibility } from "./settings.js";
-import { TEST_CLUSTER, TEST_LISTS, TEST_VISIBILITY, testSettings } from "./test-fixtures.js";
+import { TEST_CLUSTER, TEST_LISTS, TEST_VISIBILITY, noDiskSettings, testSettings } from "./test-fixtures.js";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the tests reach into generated YAML to break one thing at a time */
 
@@ -325,5 +325,44 @@ describe("security checklist for a generated set", () => {
   it("says so, instead of throwing, when a file cannot be read", () => {
     const g = generated();
     expect(g.problems(g.withText(TEMPLATE, () => "kind: [unclosed\n"))).not.toEqual([]);
+  });
+});
+
+describe("security checklist for a set with no pre-built disk", () => {
+  const rules = (problems: string[]): string[] => problems.map((problem) => problem.slice(0, problem.indexOf(":")));
+
+  it("passes what the generator writes, whatever GitHub says: there is no disk for a repository to be on", () => {
+    expect(generated(noDiskSettings()).problems()).toEqual([]);
+    expect(generated(noDiskSettings({ network: "none" }), new Map()).problems()).toEqual([]);
+    expect(generated(noDiskSettings({ steps: [{ type: "install", packages: ["."] }] }), PRIVATE_SHARED).problems()).toEqual([]);
+  });
+
+  it("refuses a disk given to its sandboxes, as a claim of the template or a mount", () => {
+    const g = generated(noDiskSettings());
+    const claim = { metadata: { name: "workspace" }, spec: { accessModes: ["ReadWriteOnce"], storageClassName: "fast-disk", resources: { requests: { storage: "60Gi" } } } };
+    expect(rules(g.problems(g.withObject(TEMPLATE, (o) => (o.spec.volumeClaimTemplates = [claim]))))).toContain("C9");
+    expect(rules(g.problems(g.withObject(TEMPLATE, (o) => sandbox(o).containers[0].volumeMounts.push({ name: "workspace", mountPath: "/home/nixuser/workspace" }))))).toContain("C1");
+    expect(rules(g.problems(g.withObject(TEMPLATE, (o) => sandbox(o).volumes.push({ name: "workspace", emptyDir: {} }))))).toContain("C1");
+  });
+
+  it("refuses a set that holds a disk, a builder or a snapshot, or the files of a set with one", () => {
+    const g = generated(noDiskSettings());
+    const withDisk = generated(testSettings()).set.files;
+    for (const kind of ["PersistentVolumeClaim", "Job", "VolumeSnapshot"]) {
+      const extra = withDisk.find((file) => file.path.includes(`/${kind}.`))!;
+      expect(rules(g.problems([...g.set.files, extra])), kind).toContain("C3");
+    }
+    // the files of the same request with a disk, checked as a request with none
+    const settings = noDiskSettings();
+    const problems = checklistProblems({ files: withDisk, fingerprint: g.set.fingerprint, settings, lists: TEST_LISTS, cluster: TEST_CLUSTER, visibility: TEST_VISIBILITY });
+    expect(rules(problems)).toEqual(expect.arrayContaining(["C3", "C1"]));
+  });
+
+  it("refuses a request with no pre-built disk that names a disk size or extra build commands", () => {
+    const { set } = generated(noDiskSettings());
+    for (const odd of [{ diskSize: "60Gi" }, { extraBuildCommands: "npm run build" }]) {
+      const settings = noDiskSettings(odd);
+      expect(rules(checklistProblems({ files: set.files, fingerprint: set.fingerprint, settings, lists: TEST_LISTS, cluster: TEST_CLUSTER, visibility: TEST_VISIBILITY }))).toContain("C24");
+    }
   });
 });
