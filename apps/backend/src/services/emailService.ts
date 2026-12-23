@@ -27,7 +27,7 @@ import { Prisma } from '@prisma/client';
 import { adapterRegistry } from '@/integrations/core/adapterRegistry';
 import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
 import { plainMailText, type MailText } from '@/services/email/unreadableMail';
-import { withCustomerReplyDlp } from '@/services/dlp/egress';
+import { withCustomerReplyDlp } from '@/services/dlp/customerReply';
 import { ChannelExternalSourceResolver } from '@/services/channelExternalSourceResolver';
 import { openForSocket, websocketService } from './websocketService';
 import { readRowFacts } from '@/database/readFacts';

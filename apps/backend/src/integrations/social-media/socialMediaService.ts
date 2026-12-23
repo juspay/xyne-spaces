@@ -12,7 +12,8 @@ import { type IngestionOptions } from '@/integrations/core/types';
 import { isSocialMediaPlatform } from './constants';
 import { logger } from '@/utils/logger';
 import { acquireLock, releaseLock } from '@/utils/distributedLock';
-import { applyDlpForEgress, auditDlpEgress, dlpEgressOptions, dlpRestoreFor } from '@/services/dlp/egress';
+import { auditDlpEgress, dlpRestoreFor } from '@/services/dlp/customerReply';
+import { applyDlpForEgress, dlpEgressOptions } from '@/services/dlp/egress';
 
 export { InteractionReplyValidationError };
 
