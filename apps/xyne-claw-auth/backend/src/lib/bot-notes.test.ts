@@ -79,10 +79,12 @@ describe("bot notes", () => {
     expect(await sent("ws1")).toEqual([good]);
   });
 
-  it("goes without the note only when Spaces refuses it", async () => {
+  it("passes on the refusal of the last note, and any other failure at once", async () => {
     const n = await note();
     await keepBotNote(n);
-    expect(await sent("ws1", 1)).toEqual([n, undefined]);
+    const refusal = vi.fn(async () => { throw new Error("refused"); });
+    await expect(withBotNote("ws1", () => true, refusal)).rejects.toThrow("refused");
+    expect(refusal).toHaveBeenCalledOnce();
     const call = vi.fn(async () => { throw new Error("down"); });
     await expect(withBotNote("ws1", () => false, call)).rejects.toThrow("down");
     expect(call).toHaveBeenCalledOnce();
@@ -108,11 +110,11 @@ describe("bot notes", () => {
     expect(await hasBotNote("ws1")).toBe(false);
     const n = await note();
     await keepBotNote(n);
-    expect(await sent("ws1", 2)).toEqual([n, good, undefined]);
+    expect(await sent("ws1", 1)).toEqual([n, good]);
     // Another approver's newer ticket is tried first and doesn't replace this one.
     const other = await ticket(plane.privateKey, "data-plane-1", undefined, "om-2", 86_400);
     await keepBotNote(other);
-    expect(await sent("ws1", 3)).toEqual([n, other, good, undefined]);
+    expect(await sent("ws1", 2)).toEqual([n, other, good]);
   });
 
   it("a note about to end counts as none", async () => {

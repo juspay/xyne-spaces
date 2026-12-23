@@ -11,7 +11,7 @@ import { CONFIG } from "../config.js";
 
 /** Per action type, the flowJSON.data fields its click reads. */
 const SIGNED_FIELDS: Readonly<Record<string, readonly string[]>> = {
-  "schedule-approval": ["scheduledJobId", "creatorUserId", "agentSlug", "spacesAppId"],
+  "schedule-approval": ["scheduledJobId", "creatorUserId", "agentSlug", "spacesAppId", "conversationId"],
   "capacity-retry": ["retryToken", "userId", "agentSlug", "channelId", "conversationId", "spacesAppId"],
 };
 

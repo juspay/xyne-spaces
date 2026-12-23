@@ -671,6 +671,18 @@ export async function openSignature(conversationId: string, transitKey: string, 
  *  device clock a little fast is still within it. */
 export const DELEGATION_SECONDS = 90 * 24 * 3600 - 3600;
 
+/** `text` cut to at most `max` UTF-8 bytes, between characters. */
+function withinBytes(text: string, max: number): string {
+  let left = max;
+  let out = "";
+  for (const char of text) {
+    left -= new TextEncoder().encode(char).length;
+    if (left < 0) break;
+    out += char;
+  }
+  return out;
+}
+
 /**
  * What the passkey approves for `job`: it may start runs of its agent without this browser, only
  * with this task and context (the data plane compares their SHA-256), for 90 days or until revoked,
@@ -683,9 +695,14 @@ async function jobDelegation(job: ScheduledJob): Promise<Record<string, unknown>
     task: await sha256Hex(job.task),
     ...(job.context !== undefined ? { context: await sha256Hex(job.context) } : {}),
     ...(job.workspaceId ? { workspace: job.workspaceId } : {}),
-    ...(job.label ? { label: [...job.label].slice(0, 64).join("") } : {}),
+    ...(job.label ? { label: withinBytes(job.label, 64) } : {}),
     until: nowSeconds() + DELEGATION_SECONDS,
   };
+}
+
+/** The same approval signed by this browser's device, from the job's card. It also ends when this browser is removed. */
+export async function jobSignature(job: ScheduledJob): Promise<string> {
+  return deviceSignature({ op: "delegate", ...(await jobDelegation(job)) });
 }
 
 /** SHA-256 hex of a write's canonical arguments (`canonicalJson`): the `args` a tool signature names. */

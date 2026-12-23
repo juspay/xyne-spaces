@@ -113,7 +113,7 @@ const noteRefused = (err: unknown): boolean => err instanceof SpacesAgentError &
 
 /** A service call for an agent's install, with its workspace's bot note. */
 const installCall = <T>(install: SpacesAgentInstall, method: "GET" | "POST", path: string, body?: unknown): Promise<T> =>
-  withBotNote(install.workspaceId, noteRefused, (note) => serviceCall<T>(method, path, body, SERVICE_TIMEOUT_MS, note));
+  (noteOnItsWay.get(install.workspaceId) ?? Promise.resolve()).then(() => withBotNote(install.workspaceId, noteRefused, (note) => serviceCall<T>(method, path, body, SERVICE_TIMEOUT_MS, note)));
 
 const PERSON_NOTE_PATH = "/api/claw-agents/bot-note";
 const PERSON_NOTE_TIMEOUT_MS = 3_000;
@@ -121,6 +121,8 @@ const PERSON_NOTE_TIMEOUT_MS = 3_000;
 const NOTE_RECHECK_MS = 10 * 60_000;
 const NOTE_RETRY_MS = 30_000;
 const noteNextCheck = new Map<string, number>();
+/** Per workspace, the check for a person's note now running: a bot token asked for meanwhile waits for it. */
+const noteOnItsWay = new Map<string, Promise<void>>();
 
 /** Asks Spaces for a bot note from the person `clawSession` names, for that session's workspace, and keeps it. Never throws. */
 async function askPersonBotNote(clawSession: string): Promise<boolean> {
@@ -138,9 +140,13 @@ export async function keepPersonBotNote(clawSession: string, workspaceId: string
   if (Date.now() < (noteNextCheck.get(workspaceId) ?? 0)) return;
   if (noteNextCheck.size > 5000) noteNextCheck.clear();
   noteNextCheck.set(workspaceId, Date.now() + NOTE_RETRY_MS);
-  const has = await hasBotNote(workspaceId).catch(() => null);
-  if (has === null) return;
-  if (has || (await askPersonBotNote(clawSession))) noteNextCheck.set(workspaceId, Date.now() + NOTE_RECHECK_MS);
+  const check = (async () => {
+    const has = await hasBotNote(workspaceId).catch(() => null);
+    if (has === null) return;
+    if (has || (await askPersonBotNote(clawSession))) noteNextCheck.set(workspaceId, Date.now() + NOTE_RECHECK_MS);
+  })().finally(() => noteOnItsWay.delete(workspaceId));
+  noteOnItsWay.set(workspaceId, check);
+  await check;
 }
 
 // ── Agent apps ───────────────────────────────────────────────────────────────

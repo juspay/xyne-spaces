@@ -507,7 +507,7 @@ function JobCard({
               <PlayIcon size={15} />
             </button>
           )}
-          {(isActive || isPaused) && (
+          {(canEditJob || job.status === "pending_approval") && (
             <button
               type="button"
               onClick={handleDelete}
@@ -791,12 +791,23 @@ export function ScheduledJobsTab({ jobs, onJobsChange, agentId, userId }: Props)
 
   const activeJobs = jobs.filter((j) => j.status === "active");
   const pausedJobs = jobs.filter((j) => j.status === "paused");
+  const waitingJobs = jobs.filter((j) => j.status === "pending_approval");
   const inactiveJobs = jobs.filter(
-    (j) => j.status !== "active" && j.status !== "paused",
+    (j) => !["active", "paused", "pending_approval"].includes(j.status),
   );
 
   return (
     <div className="flex flex-col gap-5 p-4">
+      {waitingJobs.length > 0 && (
+        <section className="flex flex-col gap-2">
+          <p className="px-1 text-[11px] font-semibold uppercase tracking-wide text-xyne-fg-tertiary">
+            Waiting for approval on its card in Spaces
+          </p>
+          {waitingJobs.map((job) => (
+            <JobCard key={job.id} job={job} onUpdate={handleUpdate} onDelete={handleDelete} approval={approvalFor(job)} />
+          ))}
+        </section>
+      )}
       {activeJobs.length > 0 && (
         <section className="flex flex-col gap-2">
           <p className="px-1 text-[11px] font-semibold uppercase tracking-wide text-xyne-fg-tertiary">

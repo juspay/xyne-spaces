@@ -69,6 +69,7 @@ export { FlowBuilder, mdToMrkdwn, buildWriteApprovalFlow, buildWriteResultFlow, 
 export type { FlowDefinition, FlowComponent, FlowAction, SelectOption, ChartArtifact } from "./flow/builder.js";
 export { buildPlanFlow, PLAN_COMPONENT_ID } from "./flow/plan-flow.js";
 export { cardClickStartsRun } from "./flow/card-runs.js";
+export { scheduledJobOnCard } from "./flow/job-approval.js";
 export { isFlowJsonContent, parseFlowJsonComponents, extractTextFromFlowJson, extractCleanTextFromFlowJson } from "./flow/flow-text.js";
 export { buildAgentCardFlow, buildAgentSummaryFlow, buildAgentUpdateApprovalFlow, agentIdentity, AGENT_COMPONENT_ID, AGENT_EDITS_STATE_KEY, MAX_AGENT_LIST_CARDS } from "./flow/agent-card.js";
 export { validateMcpProposal } from "./flow/mcp-proposal.js";

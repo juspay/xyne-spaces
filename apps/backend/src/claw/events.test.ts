@@ -114,19 +114,15 @@ describe('claw events', () => {
     mockTwin.mockReset().mockResolvedValue(null);
   });
 
-  it('only an event that starts a run carries a note; the twin\'s names no person', async () => {
-    for (const type of ['EMAIL', 'ADDITIONAL_FORM_FIELD_UPDATED', 'USER_MENTIONED']) expect((await noteOf(mention, type)).note).toBeUndefined();
+  it('only an event that starts a run carries a note; a mention of a person names no one', async () => {
+    for (const type of ['EMAIL', 'ADDITIONAL_FORM_FIELD_UPDATED']) expect((await noteOf(mention, type)).note).toBeUndefined();
     expect((await noteOf(mention, 'DIRECT_MESSAGE')).note).toBeDefined();
-    mockTwin.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'bot1' });
     const { claims } = await noteOf(mention, 'USER_MENTIONED');
     expect(claims).toMatchObject({ bot: 'bot1', thread: 't1' });
     expect(claims.person).toBeUndefined();
-    const { where } = mockTwin.mock.lastCall![0] as { where: { id: string; OR: Array<{ email: { equals: string } }> } };
-    expect(where.id).toBe('bot1');
-    expect(where.OR.map((o) => o.email.equals)).toEqual(['twin@app.example', 'twin-ws1@app.example']);
   });
 
-  it('an event is delivered without a note when the sender or twin can not be looked up', async () => {
+  it('an event is delivered without a note when the sender can not be looked up', async () => {
     mockTwin.mockRejectedValueOnce(new Error('db down'));
     expect((await noteOf(mention, 'USER_MENTIONED')).note).toBeUndefined();
   });

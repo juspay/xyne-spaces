@@ -1,13 +1,13 @@
 /**
  * Bot notes: Spaces' signed word that an agent's bot is needed, and where. Spaces makes one when it
- * sends claw-auth an event, a card click, a chat or a run it starts itself, and gives a signed-in
+ * sends claw-auth an event, a card click, a chat, a PR change or a run it starts itself, and gives a signed-in
  * person one on /api/claw-agents/bot-note. claw-auth sends it back, in the same header, on the
  * /api/claw-agents/service routes. It is good for the agents installed in its workspace: an agent
  * may call another one there.
  *
  * Header `x-claw-bot-note: <JWT>`, typ "claw-bot-note+jwt", claims { iss and aud "xyne-spaces" /
  * "xyne-spaces-api", ws, kind, app?, bot?, person?, channel?, thread?, msg?, iat, exp, jti }.
- * `person` is absent when nobody triggered the run; `app` and `bot` on a person's own note. A note
+ * `person` is absent when nobody triggered the run; `app` and `bot` on a person's own note and a PR's. A note
  * lasts a day.
  *
  * A scheduled job runs with nobody there, so its note comes from Claw's data plane: a job ticket, in

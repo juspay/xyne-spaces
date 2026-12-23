@@ -109,23 +109,21 @@ export async function hasBotNote(workspaceId: string): Promise<boolean> {
   return (await keptNotes(workspaceId)).some(({ field, exp }) => field === NOTE && exp > nowSeconds() + RENEW_BEFORE_SECONDS);
 }
 
-/**
- * Runs a Spaces call with the workspace's notes in turn while Spaces refuses them (`refused`), and
- * last without one: Spaces decides whether it needs a note.
- */
+/** Runs a Spaces call with the workspace's notes in turn while Spaces refuses them (`refused`). With none, Spaces refuses the call. */
 export async function withBotNote<T>(workspaceId: string, refused: (err: unknown) => boolean, call: (headers: Record<string, string>) => Promise<T>): Promise<T> {
   const notes = await keptNotes(workspaceId).catch((err) => {
     log.warn(`[bot-notes] notes not read: ${errMsg(err)}`);
     return [];
   });
-  for (const { note } of notes) {
+  for (const { note } of notes.slice(0, -1)) {
     try {
       return await call({ [BOT_NOTE_HEADER]: note });
     } catch (err) {
       if (!refused(err)) throw err;
     }
   }
-  return call({});
+  const last = notes.at(-1);
+  return call(last ? { [BOT_NOTE_HEADER]: last.note } : {});
 }
 
 /** Keeps the bot note a request carries before its route runs. Its signature is the check: any route may bring one. */

@@ -5,7 +5,6 @@ import { agentBotDirectoryUser, agentBotFindUsers, agentBotGroupsByAlias, findAg
 import { BindBody, bindClawUser, mintPasskeyVouch, VouchBody } from '@/claw/passkeyVouch';
 import { ClawAgentError, mintAgentAppToken } from '@/claw/agentApps';
 import { BOT_NOTE_HEADER, personBotNote, readBotNote } from '@/claw/botNote';
-import { config } from '@/config/env';
 
 /**
  * /api/claw-agents (claw/routes.ts before): Claw agents, which are Spaces apps with an AGENT bot
@@ -17,8 +16,8 @@ import { config } from '@/config/env';
  *   GET  /service/users?appId=&workspaceId=&botUserId=&name= | email= | handle=   mention lookup (≤ 2 active users)
  *   GET  /service/groups?appId=&workspaceId=&botUserId=&alias=  mention lookup (≤ 2 active groups)
  * A bot note in `x-claw-bot-note` (claw/botNote.ts) says which workspace claw-auth may act in: the ids
- * must name an agent there. Without a note they are used only until CLAW_BOT_NOTES_REQUIRED is on. Spaces checks the install and reads for that bot (bypassAcl/workspace/claw.ts), so the
- * answer covers only that workspace.
+ * must name an agent there, and without a note the answer is 403. Spaces checks the install and reads for
+ * that bot (bypassAcl/workspace/claw.ts), so the answer covers only that workspace.
  *
  * Agents call the app API itself, /api/apps, with their 10-minute app token (authenticateApp
  * accepts it), through the ingress transit proxy.
@@ -59,7 +58,7 @@ type InstallNames = { appId?: unknown; workspaceId?: unknown; botUserId?: unknow
 
 /**
  * The agent install claw-auth names (`appId`, `workspaceId`, `botUserId`), when its bot note or job
- * ticket (`x-claw-bot-note` header) is for that workspace. Without one, too, until notes are required.
+ * ticket (`x-claw-bot-note` header) is for that workspace.
  */
 async function installClaim(headers: Record<string, unknown>, names: InstallNames): Promise<{ appId: string; workspaceId: string; botUserId: string }> {
   const claim = { appId: str(names.appId), workspaceId: str(names.workspaceId), botUserId: str(names.botUserId) };
@@ -69,9 +68,8 @@ async function installClaim(headers: Record<string, unknown>, names: InstallName
   if (note && note.workspaceId !== claim.workspaceId) throw new ClawAgentError('the bot note is for another workspace', 403);
   // A job's ticket: only while the person who approved the job is active in that workspace.
   if (note && (!note.orgMemberId || found(await agentBotFindUsers(claim, { orgMemberId: note.orgMemberId })).length)) return claim;
-  if (config.xyneClaw.botNotesRequired) throw new ClawAgentError('a valid bot note is required', 403);
-  logger.info('[ClawAgents] asked for without a valid bot note', { appId: claim.appId, workspaceId: claim.workspaceId });
-  return claim;
+  logger.warn('[ClawAgents] asked for without a valid bot note', { appId: claim.appId, workspaceId: claim.workspaceId });
+  throw new ClawAgentError('a valid bot note is required', 403);
 }
 
 /** A directory read's value; 404 when the named bot isn't the agent's live install there. */
