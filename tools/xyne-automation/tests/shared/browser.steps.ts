@@ -22,36 +22,7 @@ import {
   assertValidUserAlias,
 } from '@/tests/shared/support/literal-validation';
 import { clickHoverActionOnMessage as hoverAndClickActionOnMessage } from '@/tests/shared/support/message-hover';
-
-function resolvePathValue(source: unknown, path: string): unknown {
-  return path.split('.').reduce<unknown>((currentValue, segment) => {
-    if (!currentValue || typeof currentValue !== 'object') {
-      return undefined;
-    }
-
-    return (currentValue as Record<string, unknown>)[segment];
-  }, source);
-}
-
-function resolveStoredText(text: unknown): string {
-  return String(text).replace(/user:([^.,\s]+)(?:\.([^,\s]+(?:\.[^,\s]+)*))/g, (_, key, field) => {
-    const user = testContext.storedUsers.get(key);
-    if (!user) {
-      throw new Error(`No stored user found for alias "${key}".`);
-    }
-
-    if (!field) {
-      throw new Error(`Missing stored user field for alias "${key}".`);
-    }
-
-    const value = resolvePathValue(user, field);
-    if (value === undefined) {
-      throw new Error(`Invalid stored user field "${field}" for alias "${key}".`);
-    }
-
-    return String(value);
-  });
-}
+import { parseStepArgs, resolveStoredText } from '@/tests/shared/support/step-args';
 
 function fillSelector(selector: string, text: string): string {
   return selector.split('{}').join(resolveStoredText(text));
@@ -80,51 +51,6 @@ function messageBubbleIn(selector: string, messageText: string): Locator {
     .first()
     .locator(`[data-testid^="chat-message-"]:has-text("${messageText}")`)
     .last();
-}
-
-// Parses step args written as `key=value, key=value` into a request body. Values resolve
-// `user:<alias>.<path>` stored text; `$uuid` and `$now` generate an id and a timestamp;
-// `true`/`false` become booleans; `[a|b]` becomes an array of resolved values.
-// `$uuid:<name>` generates an id and remembers it; `$id:<name>` reuses it in a later step.
-function parseStepArgs(args: string): Record<string, unknown> {
-  const body: Record<string, unknown> = {};
-  if (args.trim() === '') return body;
-  for (const pair of args.split(/,\s+/)) {
-    const separator = pair.indexOf('=');
-    assert.ok(separator > 0, `Expected "key=value" in step args, got "${pair}".`);
-    const key = pair.slice(0, separator).trim();
-    const raw = pair.slice(separator + 1).trim();
-    body[key] =
-      raw.startsWith('[') && raw.endsWith(']')
-        ? raw
-            .slice(1, -1)
-            .split('|')
-            .filter((item) => item.length > 0)
-            .map(parseStepArgValue)
-        : parseStepArgValue(raw);
-  }
-  return body;
-}
-
-function parseStepArgValue(raw: string): unknown {
-  if (raw === '$uuid') return randomUUID();
-  if (raw.startsWith('$uuid:')) {
-    const id = randomUUID();
-    testContext.namedIds.set(raw.slice('$uuid:'.length), id);
-    return id;
-  }
-  if (raw.startsWith('$id:')) {
-    const id = testContext.namedIds.get(raw.slice('$id:'.length));
-    assert.ok(
-      id,
-      `No id was generated as "${raw.replace('$id:', '$uuid:')}" earlier in the scenario.`
-    );
-    return id;
-  }
-  if (raw === '$now') return Date.now();
-  if (raw === 'true') return true;
-  if (raw === 'false') return false;
-  return resolveStoredText(raw);
 }
 
 function getStoredConversation(
@@ -372,6 +298,14 @@ export default class BrowserSteps {
     await testContext.activePage.locator(selector).first().waitFor({
       state: 'hidden',
     });
+  }
+
+  @Step('waiting up to <seconds> seconds for <selector> to disappear')
+  public async waitForSelectorToDisappearWithin(seconds: string, selector: string): Promise<void> {
+    await testContext.activePage
+      .locator(selector)
+      .first()
+      .waitFor({ state: 'hidden', timeout: Number(seconds) * 1000 });
   }
 
   @Step('waiting for <selector> to disappear fast')
@@ -1463,6 +1397,28 @@ export default class BrowserSteps {
       .locator(fillSelector(selector, text))
       .first()
       .click({ timeout: config.timeout });
+  }
+
+  // Playwright dismisses native confirm() dialogs by default; this accepts the next one instead.
+  @Step('accepting the next browser dialog')
+  public async acceptNextBrowserDialog(): Promise<void> {
+    testContext.activePage.once('dialog', (dialog) => {
+      void dialog.accept();
+    });
+  }
+
+  // Cuts the active browser's network, then brings it back, to check what survives a drop.
+  @Step('going offline for <seconds> seconds')
+  public async goOfflineFor(seconds: string): Promise<void> {
+    const durationMs = Number.parseInt(String(seconds), 10) * 1000;
+    assert.ok(
+      durationMs > 0 && durationMs <= 120000,
+      `Offline time must be 1 to 120s. Got: ${seconds}`
+    );
+    const context = testContext.activePage.context();
+    await context.setOffline(true);
+    await testContext.activePage.waitForTimeout(durationMs);
+    await context.setOffline(false);
   }
 
   @Step('hovering over <selector> filled with <text>')

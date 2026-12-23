@@ -319,6 +319,7 @@ function ParticipantItem({
                 type='button'
                 className='flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[state=open]:bg-muted'
                 aria-label={`More actions for ${participantName}`}
+                data-testid='participant-actions-button'
                 title='More actions'
               >
                 {isMutingThis || isRemovingThis ? (
@@ -336,6 +337,7 @@ function ParticipantItem({
                 data-ph-capture-attribute-track-id='mute_participant'
                 data-track-category='CALLS'
                 data-track-name='MUTE_PARTICIPANT'
+                data-testid='mute-participant-menu-item'
                 data-track-metadata={JSON.stringify({ callId, participantUserId: userId })}
               >
                 <MicOff className='h-4 w-4' />
@@ -349,6 +351,7 @@ function ParticipantItem({
                   data-ph-capture-attribute-track-id='remove_participant'
                   data-track-category='CALLS'
                   data-track-name='REMOVE_PARTICIPANT'
+                  data-testid='remove-participant-menu-item'
                   data-track-metadata={JSON.stringify({ callId, participantUserId: userId })}
                 >
                   <UserX className='h-4 w-4' />
@@ -420,6 +423,7 @@ function RequestedParticipantItem({
             data-ph-capture-attribute-track-id='approve_lobby_request'
             data-track-category='CALLS'
             data-track-name='APPROVE_LOBBY_REQUEST'
+            data-testid='admit-join-request-button'
           >
             {approvingId === participant.id ? (
               <div className='w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin' />
@@ -439,6 +443,7 @@ function RequestedParticipantItem({
             data-ph-capture-attribute-track-id='reject_lobby_request'
             data-track-category='CALLS'
             data-track-name='REJECT_LOBBY_REQUEST'
+            data-testid='decline-join-request-button'
           >
             {rejectingId === participant.id ? (
               <div className='w-3 h-3 border-2 border-gray-400 border-t-transparent rounded-full animate-spin' />

@@ -1,6 +1,6 @@
 # Call Joining E2E Flow
-> CL-04, CL-15 and CL-16 in docs/test-plans/calls.md. Each scenario makes its own channel and owns
-> its users (user-51 to user-57).
+> CL-04, CL-15, CL-16, CL-100, CL-103 and CL-104 in docs/test-plans/calls.md. Each scenario makes
+> its own channel and owns its users (user-51 to user-57, user-128 to user-133).
 
 ## CL-04 Starting a call in a channel with a live call joins that call
 * Using browser
@@ -52,3 +52,47 @@
 * Verifying participant count is "3"
 * Switching to main browser
 * Verifying participant count is "3"
+
+## CL-103 Starting a new call right after the last one ended
+* Using browser
+* Logging in user "user-129" on temp browser "member-browser-5"
+* Ensuring user "user-128" is logged in
+* creating "private" channel "channel-call-103" via API for user "user-128" in project "project-1" with members "user-129"
+* Starting call in current channel
+* Leaving call as the only participant
+* waiting for text "started a call" to appear in "[data-testid='virtuoso-item-list']"
+* Starting call in current channel
+* Verifying participant count is "1"
+* verifying text "A call is going on" is visible in "[data-testid='virtuoso-item-list']"
+
+## CL-104 Member leaves and rejoins straight away
+* Using browser
+* Logging in user "user-131" on temp browser "member-browser-6"
+* Ensuring user "user-130" is logged in
+* creating "private" channel "channel-call-104" via API for user "user-130" in project "project-1" with members "user-131"
+* Starting call in current channel
+* switching to temp browser "member-browser-6"
+* opening stored path "user-130.channels.channel-call-104.url"
+* Joining live call in current conversation
+* Verifying participant count is "2"
+* Leaving call as a participant
+* Joining live call in current conversation
+* Verifying participant count is "2"
+* Switching to main browser
+* Verifying participant count is "2"
+
+## CL-100 Member stays in the call through a short network drop
+* Using browser
+* Logging in user "user-133" on temp browser "member-browser-7"
+* Ensuring user "user-132" is logged in
+* creating "private" channel "channel-call-100" via API for user "user-132" in project "project-1" with members "user-133"
+* Starting call in current channel
+* switching to temp browser "member-browser-7"
+* opening stored path "user-132.channels.channel-call-100.url"
+* Joining live call in current conversation
+* Verifying participant count is "2"
+* going offline for "5" seconds
+* verifying "[data-testid='call-window']" is visible
+* Verifying participant count is "2"
+* Switching to main browser
+* Verifying participant count is "2"

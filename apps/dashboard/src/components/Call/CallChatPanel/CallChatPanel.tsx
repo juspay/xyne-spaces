@@ -179,7 +179,7 @@ export function CallChatPanel({
   );
 
   return (
-    <div className='flex flex-col h-full'>
+    <div className='flex flex-col h-full' data-testid='call-chat-panel'>
       {/* Header */}
       <div className='flex items-center justify-between px-4 py-3 border-b border-border min-h-[52px]'>
         <h3 className='text-sm font-semibold text-foreground'>External Chat</h3>
@@ -227,6 +227,7 @@ export function CallChatPanel({
           <textarea
             data-track-category='CALLS'
             data-track-name='CALL_CHAT_INPUT'
+            data-testid='call-chat-input'
             ref={inputRef}
             value={input}
             onChange={e => setInput(e.target.value)}
@@ -249,6 +250,7 @@ export function CallChatPanel({
             data-ph-capture-attribute-track-id='send_call_chat_message'
             data-track-category='CALLS'
             data-track-name='SEND_CALL_CHAT_MESSAGE'
+            data-testid='call-chat-send-button'
             className={cn(
               'p-2 rounded-lg transition-colors shrink-0',
               input.trim() && !isSending

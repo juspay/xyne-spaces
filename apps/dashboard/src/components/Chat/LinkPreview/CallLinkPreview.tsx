@@ -232,6 +232,7 @@ const CallLinkPreviewComponent: React.FC<CallLinkPreviewProps> = ({ metadata, on
       <div
         className='call-link-preview group/call-card relative flex w-full max-w-[520px] items-center gap-3 rounded-lg border border-border bg-card px-2 py-1 shadow-xs'
         aria-label={`Call preview: ${title}${presentation ? ` (${presentation.label})` : ''}`}
+        data-testid='call-link-preview'
       >
         {/* Matches the "Join call" chip above. */}
         <span

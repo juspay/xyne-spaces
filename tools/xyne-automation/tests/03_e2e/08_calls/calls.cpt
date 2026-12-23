@@ -38,6 +38,7 @@
 * waiting for "[data-testid='call-window']" to disappear
 
 # Ending call for everyone
+* Waiting until the host sees others in the call
 * clicking on "[data-testid='end-call-button']"
 * waiting for "[data-testid='end-call-modal']" to appear
 * clicking on "[data-track-name='END_CALL_FOR_EVERYONE']"
@@ -51,6 +52,7 @@
 * waiting for "[data-testid='call-window']" to disappear
 
 # Leaving call as the host without ending it
+* Waiting until the host sees others in the call
 * clicking on "[data-testid='end-call-button']"
 * waiting for "[data-testid='end-call-modal']" to appear
 * clicking on "[data-track-name='END_CALL_LEAVE_SELF']"
@@ -70,3 +72,7 @@
 
 # Verifying own mic is muted
 * waiting for "[data-testid='mic-toggle-button'][aria-pressed='true']" to appear
+
+# Waiting until the host sees others in the call
+* Opening call participants panel
+* waiting up to "60" seconds for "[data-testid='mute-all-button']" to appear

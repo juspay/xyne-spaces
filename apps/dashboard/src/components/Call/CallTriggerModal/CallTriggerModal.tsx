@@ -233,6 +233,7 @@ export const CallTriggerModal: React.FC<CallTriggerModalProps> = ({
             data-track-category='CALLS'
             data-ph-capture-attribute-track-id='start_call_now'
             data-track-name='StartCallNow'
+            data-testid='start-call-now-button'
             data-track-metadata={JSON.stringify({
               channelId,
               targetUserIds,

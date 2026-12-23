@@ -67,6 +67,7 @@ export function CallRow({
         }
         data-track-category='CALLS'
         data-track-name='upcoming-call-click'
+        data-testid='upcoming-call-row'
       >
         <div
           className={cn(
@@ -90,6 +91,7 @@ export function CallRow({
           }}
           data-track-category='CALLS'
           data-track-name='JOIN_UPCOMING_CALL'
+          data-testid='upcoming-call-join-button'
           data-track-metadata={JSON.stringify({
             source: 'upcoming_calls_list',
             callId: call.externalId,
@@ -115,6 +117,7 @@ export function CallRow({
             className='shrink-0 size-6 p-0 text-muted-foreground hover:text-foreground'
             data-track-category='CALLS'
             data-track-name='upcoming-call-more-options'
+            data-testid='upcoming-call-more-options-button'
             onClick={e => e.stopPropagation()}
             aria-label={`More options for ${title}`}
           >

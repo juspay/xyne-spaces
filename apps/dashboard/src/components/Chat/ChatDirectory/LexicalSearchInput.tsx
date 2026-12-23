@@ -95,6 +95,8 @@ interface LexicalSearchInputProps {
   // Hide the leading search magnifier. The command menu passes this; other consumers
   // (e.g. call-history search) keep the icon by default.
   hideSearchIcon?: boolean;
+  // Rendered as data-testid on the contenteditable, so E2E tests can type into it.
+  testId?: string;
 }
 
 export interface InitialQueryData {
@@ -733,6 +735,7 @@ export function LexicalSearchInput({
   currentUserID,
   hideSearchIcon = false,
   onToggleQuotesReady,
+  testId,
 }: LexicalSearchInputProps) {
   const { isMobile } = usePlatform();
   const showLeadingIcon = !hideSearchIcon && !isMobile;
@@ -773,6 +776,7 @@ export function LexicalSearchInput({
                   spellCheck={true}
                   autoCorrect='on'
                   autoCapitalize='none'
+                  data-testid={testId}
                 />
                 {autocompleteSuffix && (
                   <span

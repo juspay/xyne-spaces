@@ -21,6 +21,8 @@ interface DatePickerProps {
    * when the picker is opened from inside a higher-stacked overlay. */
   contentClassName?: string;
   displayLabel?: string;
+  /** data-testid for the trigger; defaults to the original ticket-due-date selector id. */
+  testId?: string;
 }
 
 // ==================== UTILITY FUNCTIONS ====================
@@ -179,6 +181,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
   isInitialOpen = false,
   contentClassName,
   displayLabel,
+  testId,
 }) => {
   const [isOpen, setIsOpen] = useState(isInitialOpen);
   const [months, setMonths] = useState<Array<{ year: number; month: number }>>([]);
@@ -367,7 +370,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
           role='button'
           tabIndex={0}
           id={id}
-          data-testid='ticket-due-date-selector'
+          data-testid={testId ?? 'ticket-due-date-selector'}
           onClick={() => setIsOpen(!isOpen)}
           onKeyDown={e => {
             if (e.key === 'Enter' || e.key === ' ') {

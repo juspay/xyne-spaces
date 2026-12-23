@@ -58,7 +58,10 @@ export function CallNotesPanel({
   );
 
   return (
-    <div className='flex flex-col h-full bg-background text-foreground'>
+    <div
+      className='flex flex-col h-full bg-background text-foreground'
+      data-testid='call-notes-panel'
+    >
       <div className='flex items-center justify-between px-4 py-3 border-b border-border'>
         <div className='flex items-center gap-2 min-w-0'>
           <NotebookPen size={20} className='text-muted-foreground shrink-0' />
