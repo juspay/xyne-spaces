@@ -156,6 +156,7 @@ import { getFlowMeta } from '../../Board/FlowRun/flowRun.utils';
 import { FormViewerDialog } from './FormViewerDialog';
 import Tooltip from '../../ui/Tooltip';
 import { PiiTextEditor, TextWithPiiChips, editablePieces } from '../../ui/PiiChip';
+import { cancelledTitleChange } from '../../ui/PiiChip/piiEditorRules';
 import { useShareableOrigin } from '../../../hooks/useShareableOrigin';
 import { useEmailChannelPreference } from '../../../hooks/useEmailChannelPreference';
 import { isReleaseTicket, isDeskChannelType } from '@xyne/shared';
@@ -1430,6 +1431,16 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
   // scan replaces a value the user just typed with a token), and comparing with it would send
   // the same text again and write a second and third "title updated" activity.
   const lastSentTitleRef = useRef('');
+  // Set when an edit is thrown away (Escape, Cancel) and cleared when the next one starts: the
+  // save handlers return while it is set, so a blur after Escape never saves.
+  const titleEditCancelled = useRef(false);
+  const descriptionEditCancelled = useRef(false);
+  useEffect(() => {
+    if (editingTitle) titleEditCancelled.current = false;
+  }, [editingTitle]);
+  useEffect(() => {
+    if (editingDescription) descriptionEditCancelled.current = false;
+  }, [editingDescription]);
   // Whether the text held a hidden value when editing started: that edit uses the chip editor
   // throughout, also after the last chip is removed.
   const titleChipEdit = useMemo(
@@ -2570,7 +2581,21 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
     }
   };
 
+  // Cancel in "Confirm Title Change" (email desk): the field shows the stored title again at
+  // once, and the edit is over. The open editor only reads its value when it mounts, so it is closed.
+  const cancelTitleChange = (): void => {
+    const reset = cancelledTitleChange(ticket.title);
+    titleEditCancelled.current = true;
+    setTitleValue(reset.titleValue);
+    setEditingTitle(reset.editing);
+    setPendingTitleValue(reset.pendingTitle);
+  };
+
   const handleSaveTitle = (): void => {
+    // Escape (or Cancel) ended this edit: nothing is saved, whatever blur follows.
+    if (titleEditCancelled.current) {
+      return;
+    }
     const trimmedTitle = titleValue.trim();
     if (trimmedTitle && trimmedTitle !== lastSentTitleRef.current) {
       if (!isEmailDeskTicket) lastSentTitleRef.current = trimmedTitle;
@@ -2594,6 +2619,9 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
   };
 
   const handleSaveDescription = (): void => {
+    if (descriptionEditCancelled.current) {
+      return;
+    }
     const nextDescription = descriptionValue.trim();
     // Send it only when it changed: the server treats a sent description as changed (it
     // cannot compare encrypted text), so the comparison happens here, on what is sent.
@@ -4210,6 +4238,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                   onSubmit={handleSaveTitle}
                   onBlur={handleSaveTitle}
                   onCancel={() => {
+                    titleEditCancelled.current = true;
                     setTitleValue(ticket.title);
                     setEditingTitle(false);
                   }}
@@ -4226,6 +4255,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                   onKeyDown={e => {
                     if (e.key === 'Enter') handleSaveTitle();
                     if (e.key === 'Escape') {
+                      titleEditCancelled.current = true;
                       setTitleValue(ticket.title);
                       setEditingTitle(false);
                     }
@@ -4821,6 +4851,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                   onSubmit={handleSaveDescription}
                   onBlur={handleSaveDescription}
                   onCancel={() => {
+                    descriptionEditCancelled.current = true;
                     setDescriptionValue(resolveTicketDescription(ticket));
                     setEditingDescription(false);
                   }}
@@ -4840,6 +4871,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                       return;
                     }
                     if (e.key === 'Escape') {
+                      descriptionEditCancelled.current = true;
                       setDescriptionValue(resolveTicketDescription(ticket));
                       setEditingDescription(false);
                     }
@@ -4862,6 +4894,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                   type='button'
                   onMouseDown={e => e.preventDefault()}
                   onClick={() => {
+                    descriptionEditCancelled.current = true;
                     setDescriptionValue(resolveTicketDescription(ticket));
                     setEditingDescription(false);
                   }}
@@ -6066,7 +6099,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
         <Dialog
           open={showTitleChangeConfirmDialog}
           onOpenChange={open => {
-            if (!open) setTitleValue(ticket.title);
+            if (!open) cancelTitleChange();
             setShowTitleChangeConfirmDialog(open);
           }}
           title='Confirm Title Change'
@@ -6079,7 +6112,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
               <Button
                 variant='secondary'
                 onClick={() => {
-                  setTitleValue(ticket.title);
+                  cancelTitleChange();
                   setShowTitleChangeConfirmDialog(false);
                 }}
                 data-track-category='Support'
@@ -6097,6 +6130,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                     }),
                   );
                   setShowTitleChangeConfirmDialog(false);
+                  setEditingTitle(false);
                 }}
                 data-track-category='Support'
                 data-track-name='ConfirmTitleChange'

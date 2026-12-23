@@ -1,13 +1,18 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent, ReactElement, ReactNode } from 'react';
 import { Eye, EyeOff, Loader2, Lock } from 'lucide-react';
+import { toast } from 'sonner';
 import { parseDlpToken } from '@xyne/shared';
-import { revealDlpToken, type DlpAccessRequestOutcome } from '../../../services/dlpService';
+import {
+  cancelDlpAccessRequest,
+  revealDlpToken,
+  type DlpAccessRequestResult,
+} from '../../../services/dlpService';
 import { cn } from '../../../utils/classNames';
 import { Tooltip } from '../Tooltip';
 import { cardLabel, piiTypeLabel } from './piiText';
 import { RequestAccessPopover } from './RequestAccessPopover';
-import { offersRequestAccess, requestOutcomeView } from './requestAccess';
+import { canCancelRequest, offersRequestAccess, requestOutcomeView } from './requestAccess';
 
 /** A revealed value is shown for this long, then hidden again. */
 const REVEAL_VISIBLE_MS = 60_000;
@@ -96,8 +101,30 @@ export function PiiChip({ token, revealable, className }: PiiChipProps): ReactEl
 
   // What asking for access came to. Kept here only: after a reload the chip starts over, and
   // asking again answers "already requested".
-  const [requested, setRequested] = useState<DlpAccessRequestOutcome | null>(null);
+  const [requested, setRequested] = useState<DlpAccessRequestResult | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   useEffect(() => setRequested(null), [token]);
+
+  // Takes back the request this chip sent a moment ago; the chip then offers to ask again.
+  const cancelRequest = async (): Promise<void> => {
+    const requestIdToCancel = requested?.requestId;
+    if (!requestIdToCancel || cancelling) {
+      return;
+    }
+    setCancelling(true);
+    try {
+      await cancelDlpAccessRequest(requestIdToCancel);
+      if (mounted.current) {
+        setRequested(null);
+      }
+    } catch {
+      toast.error('The request could not be cancelled. An admin may have decided it already.');
+    } finally {
+      if (mounted.current) {
+        setCancelling(false);
+      }
+    }
+  };
 
   const toggle = useCallback(async (): Promise<void> => {
     if (state.status === 'loading') {
@@ -186,20 +213,43 @@ export function PiiChip({ token, revealable, className }: PiiChipProps): ReactEl
     </Tooltip>
   );
 
-  if (state.status !== 'denied') {
-    return chip;
-  }
-  // Refused: the chip, then what the user can do about it or what they already did. The request
-  // control sits beside the chip, not inside it, so each is its own button.
+  const denied = state.status === 'denied';
+  // The chip is always the first child of this one span, refused or not, so React keeps the same
+  // element (and keyboard focus stays on it) when a click turns it into a refusal. Until then the
+  // span takes no part in layout. Refused: the chip, then what the user can do about it or what
+  // they already did; each control is its own button beside the chip, never inside it.
   return (
-    <span className='inline-flex max-w-full flex-wrap items-baseline gap-x-1'>
+    <span
+      className={denied ? 'inline-flex max-w-full flex-wrap items-baseline gap-x-1' : 'contents'}
+    >
       {chip}
-      {requested && (
+      {denied && requested && (
         <span className='text-[0.92em] text-muted-foreground' role='status'>
-          · {requestOutcomeView(requested).text}
+          · {requestOutcomeView(requested.outcome).text}
         </span>
       )}
-      {offersRequestAccess(canReveal, state.status, requested) && (
+      {denied && canCancelRequest(requested) && (
+        <>
+          <span className='text-[0.92em] text-muted-foreground' aria-hidden>
+            ·
+          </span>
+          <button
+            type='button'
+            data-pii-request-cancel=''
+            disabled={cancelling}
+            className='cursor-pointer rounded text-[0.92em] text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60'
+            onClick={(event): void => {
+              event.preventDefault();
+              event.stopPropagation();
+              void cancelRequest();
+            }}
+            onKeyDown={(event): void => event.stopPropagation()}
+          >
+            Cancel request
+          </button>
+        </>
+      )}
+      {offersRequestAccess(canReveal, state.status, requested?.outcome ?? null) && (
         <>
           <span className='text-[0.92em] text-muted-foreground' aria-hidden>
             ·

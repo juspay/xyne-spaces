@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Node } from '@tiptap/core';
+import { Slice, type Fragment } from '@tiptap/pm/model';
+import type { EditorView } from '@tiptap/pm/view';
 import { useEditor, EditorContent, type Editor, type JSONContent } from '@tiptap/react';
 import Document from '@tiptap/extension-document';
 import Text from '@tiptap/extension-text';
@@ -9,6 +11,7 @@ import History from '@tiptap/extension-history';
 import Placeholder from '@tiptap/extension-placeholder';
 import { cn } from '../../../utils/classNames';
 import { editablePieces } from './piiEditableText';
+import { blurSaves, pastedStoredText, piiClipboardPayload, type EditClose } from './piiEditorRules';
 
 const CHIP_NODE = 'piiTextChip';
 
@@ -72,6 +75,41 @@ const toDoc = (stored: string, multiline: boolean): JSONContent => {
   };
 };
 
+/** The stored text of a fragment of the document: chips as their stored runs, one line per paragraph. */
+const fragmentToStored = (fragment: Fragment): string => {
+  const lines: string[] = [];
+  let inline = '';
+  fragment.forEach(node => {
+    if (node.isBlock) {
+      let line = '';
+      node.forEach(child => {
+        line +=
+          child.type.name === CHIP_NODE ? String(child.attrs['raw'] ?? '') : (child.text ?? '');
+      });
+      lines.push(line);
+    } else {
+      inline += node.type.name === CHIP_NODE ? String(node.attrs['raw'] ?? '') : (node.text ?? '');
+    }
+  });
+  return lines.length > 0 ? lines.join('\n') : inline;
+};
+
+const putSelectionOnClipboard = (view: EditorView, event: Event, remove: boolean): boolean => {
+  const clipboard = (event as ClipboardEvent).clipboardData;
+  if (!clipboard || view.state.selection.empty) {
+    return false;
+  }
+  const stored = fragmentToStored(view.state.selection.content().content);
+  for (const [type, text] of Object.entries(piiClipboardPayload(stored))) {
+    clipboard.setData(type, text);
+  }
+  event.preventDefault();
+  if (remove) {
+    view.dispatch(view.state.tr.deleteSelection().scrollIntoView());
+  }
+  return true;
+};
+
 const toStored = (editor: Editor): string => {
   const lines: string[] = [];
   editor.state.doc.forEach(paragraph => {
@@ -118,6 +156,8 @@ export function PiiTextEditor({
   className,
 }: PiiTextEditorProps): ReactElement {
   const [initialDoc] = useState(() => toDoc(value, multiline));
+  // How this edit ended; a blur after that is the editor closing, not the user leaving it.
+  const closedBy = useRef<EditClose>(null);
   const cb = useRef({ onChange, onSubmit, onCancel, onBlur });
   cb.current = { onChange, onSubmit, onCancel, onBlur };
 
@@ -132,7 +172,11 @@ export function PiiTextEditor({
     ],
     content: initialDoc,
     onUpdate: ({ editor: current }) => cb.current.onChange(toStored(current)),
-    onBlur: () => cb.current.onBlur?.(),
+    onBlur: () => {
+      if (blurSaves(closedBy.current)) {
+        cb.current.onBlur?.();
+      }
+    },
     editorProps: {
       attributes: {
         class: cn(
@@ -143,15 +187,41 @@ export function PiiTextEditor({
       handleKeyDown: (_view, event) => {
         if (event.key === 'Escape') {
           event.preventDefault();
+          // Set before the parent unmounts the editor: the blur that follows must not save.
+          closedBy.current = 'cancel';
           cb.current.onCancel?.();
           return true;
         }
         if (event.key === 'Enter' && (!multiline || event.metaKey || event.ctrlKey)) {
           event.preventDefault();
+          closedBy.current = 'submit';
           cb.current.onSubmit?.();
           return true;
         }
         return false;
+      },
+      // Copy and cut carry the stored text (tokens included) under a private type, so a chip
+      // that is cut and pasted back is the same chip; other apps get the placeholder text.
+      handleDOMEvents: {
+        copy: (view, event) => putSelectionOnClipboard(view, event, false),
+        cut: (view, event) => putSelectionOnClipboard(view, event, true),
+      },
+      handlePaste: (view, event) => {
+        const data = event.clipboardData;
+        if (!data) {
+          return false;
+        }
+        const { stored, fromChips } = pastedStoredText(type => data.getData(type), multiline);
+        // Several lines of ordinary text into a description: the editor's own paste does that.
+        if (!stored || (multiline && !fromChips)) {
+          return false;
+        }
+        const pasted = view.state.schema.nodeFromJSON(toDoc(stored, multiline));
+        view.dispatch(
+          view.state.tr.replaceSelection(new Slice(pasted.content, 1, 1)).scrollIntoView(),
+        );
+        event.preventDefault();
+        return true;
       },
     },
   });

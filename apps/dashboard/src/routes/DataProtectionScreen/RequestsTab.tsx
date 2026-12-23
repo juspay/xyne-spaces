@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Button } from '../../components/ui/Button/Button';
 import { Dialog } from '../../components/ui/Dialog/Dialog';
@@ -16,7 +17,12 @@ import {
   type DlpAccessRequest,
   type DlpAccessRequestStatus,
 } from '../../services/dlpService';
-import { entityLabel, formatDateTime, requestStatusLabel } from './DataProtectionScreen.utils';
+import {
+  entityLabel,
+  formatDateTime,
+  requestPlacePath,
+  requestStatusLabel,
+} from './DataProtectionScreen.utils';
 import { GiveAccessDialog } from './GiveAccessDialog';
 import { useDlpNames } from './useDlpNames';
 
@@ -38,6 +44,8 @@ type RequestTableRow = {
   requester: string;
   piiType: string;
   place: string;
+  /** The in-app path that opens the place, when there is one. */
+  placePath: string | null;
   reason: string;
   requestedAt: string;
   status: string;
@@ -81,7 +89,16 @@ export function RequestsTab(): ReactElement {
           requester: names.userName(request.requesterId),
           piiType: piiTypeLabel(request.piiType),
           // Where the value sits, then the kind of text it was seen in.
-          place: `${names.scopeName(request.contextType, request.contextId)} · ${entityLabel(request.entityType)}`,
+          place: [
+            // A thread is named by its channel; other places by their own name.
+            request.contextType === 'CONVERSATION' && request.channelId
+              ? `Thread in ${names.scopeName('CHANNEL', request.channelId).replace(/^Channel: /, 'channel ')}`
+              : names.scopeName(request.contextType, request.contextId),
+            entityLabel(request.entityType),
+          ].join(' · '),
+          // The backend builds the link (a ticket's is the one its notifications use); the local
+          // one is the fallback for an answer without it.
+          placePath: request.link ?? requestPlacePath(request),
           reason: request.reason,
           requestedAt: formatDateTime(request.createdAt),
           status: requestStatusLabel(request.status),
@@ -105,7 +122,24 @@ export function RequestsTab(): ReactElement {
     () => [
       { field: 'requester', header: 'Requester' },
       { field: 'piiType', header: 'Type of value' },
-      { field: 'place', header: 'Place' },
+      {
+        field: 'place',
+        header: 'Place',
+        renderCell: (value, row): ReactElement => (
+          <span className='flex flex-col gap-0.5'>
+            <span>{String(value)}</span>
+            {row.placePath && (
+              <Link to={row.placePath} className='text-xs text-primary hover:underline'>
+                {row.request.ticketId
+                  ? 'Open ticket'
+                  : row.request.contextType === 'CONVERSATION'
+                    ? 'Open thread'
+                    : 'Open channel'}
+              </Link>
+            )}
+          </span>
+        ),
+      },
       {
         field: 'reason',
         header: 'Reason',
