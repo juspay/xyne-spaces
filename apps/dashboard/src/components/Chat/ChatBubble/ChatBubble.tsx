@@ -35,6 +35,8 @@ import {
   isDeskChannelType,
   resolveConversationAnchorType,
   UserType,
+  containsDlpToken,
+  stripDlpTokens,
   type ConversationAnchorType,
 } from '@xyne/shared';
 import { mutators } from '../../../zero/mutators';
@@ -86,6 +88,7 @@ import { SubTicketModal } from '../../Tickets/SubTicketModal/SubTicketModal';
 import { CreateTicketModal } from '../../Tickets/CreateTicketModal/CreateTicketModal';
 import { discussionTitleOfBody } from '../ChatInput/ChatInput.utils';
 import { ForwardMessageForm } from '../ForwardMessageModal/ForwardMessageModal';
+import { ShareHiddenValuesDialog } from '../ShareHiddenValuesDialog/ShareHiddenValuesDialog';
 import { xyneAIActor, type ThreadInfo } from '../../../machines/xyneAIMachine';
 import DOMPurify from 'dompurify';
 import { CallParticipantsSelectionModal } from '../../Call/CallParticipantsSelectionModal';
@@ -273,6 +276,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
   const [isDeleting, setIsDeleting] = useState(false);
   const [isEmojiPickerOpen, setIsEmojiPickerOpen] = useState(false);
   const [isForwardModalOpen, setIsForwardModalOpen] = useState(false);
+  const [isShareHiddenValuesOpen, setIsShareHiddenValuesOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const isScrollingRef = useRef(false);
   const pressTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -399,7 +403,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
       previewText = UNDECRYPTABLE_MESSAGE_TEXT;
     } else if (content && typeof content === 'string') {
       const parser = new DOMParser();
-      const doc = parser.parseFromString(content, 'text/html');
+      const doc = parser.parseFromString(stripDlpTokens(content), 'text/html');
       const textContent = doc.body.textContent || '';
       previewText = textContent.trim().substring(0, 100);
     }
@@ -1125,6 +1129,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
       return;
     }
 
+    const shareConversationId = conversation?.conversationId || message.conversationId;
     const actions: MessageHoverToolbarActions = {
       showEditAction: canEditMessage,
       // Capability flags + content-copy handler for the centralized hover
@@ -1183,6 +1188,12 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
       ...(!isMessageDeleted &&
         (isCallMessage || !isSystemMessage) &&
         !isSharedEntityMessage && { onForwardMessage: handleForwardMessage }),
+      // Offered only on a message that holds hidden (DLP) values; the share covers its thread.
+      ...(!isMessageDeleted &&
+        shareConversationId &&
+        containsDlpToken(message.content) && {
+          onShareHiddenValues: (): void => setIsShareHiddenValuesOpen(true),
+        }),
       isPinned: conversation?.pinned || false,
       ...(shouldShowSendToChannel && !isMessageDeleted && { onSendToChannel: handleSendToChannel }),
       ...(canEditMessage && { onEditMessage: handleEditMessage }),
@@ -1219,8 +1230,8 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
           messageShortcuts,
           onRunShortcut: (shortcut: AppShortcutWithApp) => {
             const plainText =
-              new DOMParser().parseFromString(message.content ?? '', 'text/html').body
-                .textContent ?? '';
+              new DOMParser().parseFromString(stripDlpTokens(message.content ?? ''), 'text/html')
+                .body.textContent ?? '';
             void appsService
               .executeShortcutAction(
                 channelId,
@@ -1494,8 +1505,10 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
                 !isSystemMessage
                   ? {
                       text:
-                        new DOMParser().parseFromString(message.content ?? '', 'text/html').body
-                          .textContent ?? '',
+                        new DOMParser().parseFromString(
+                          stripDlpTokens(message.content ?? ''),
+                          'text/html',
+                        ).body.textContent ?? '',
                       senderName: sender?.name ?? '',
                       messageId: message.messageId,
                     }
@@ -1919,6 +1932,14 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
             onSuccess={() => setIsForwardModalOpen(false)}
           />
         </Dialog>
+      )}
+
+      {isShareHiddenValuesOpen && (conversation?.conversationId || message.conversationId) && (
+        <ShareHiddenValuesDialog
+          conversationId={conversation?.conversationId || message.conversationId}
+          open={isShareHiddenValuesOpen}
+          onOpenChange={setIsShareHiddenValuesOpen}
+        />
       )}
 
       {showParticipantsModal && (

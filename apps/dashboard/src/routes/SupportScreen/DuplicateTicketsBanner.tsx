@@ -1,3 +1,4 @@
+import { TextWithPiiChips } from '../../components/ui/PiiChip';
 import { ReactElement, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { TicketReferenceRelation } from '@xyne/shared';
@@ -131,7 +132,9 @@ const DuplicateTicketsBanner = ({ ticketId }: DuplicateTicketsBannerProps): Reac
                 <span className='shrink-0 font-mono text-xs text-muted-foreground'>
                   {entry.xyneId}
                 </span>
-                <span className='min-w-0 truncate text-sm text-foreground'>{entry.title}</span>
+                <span className='min-w-0 truncate text-sm text-foreground'>
+                  <TextWithPiiChips text={entry.title} />
+                </span>
               </Link>
             </li>
           ))}

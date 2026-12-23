@@ -1,3 +1,5 @@
+import { stripDlpTokens } from '@xyne/shared';
+import { TextWithPiiChips } from '../../ui/PiiChip';
 import { logger, Event as LogEvent } from '../../../utils/logger';
 import React, {
   ReactElement,
@@ -2379,7 +2381,9 @@ export const EmailComposer = ({
                         Subject
                       </span>
                       <span className='flex-1 text-sm font-medium text-foreground wrap-anywhere'>
-                        {isComposeMode ? composeSubject.trim() : ticketSubject?.trim()}
+                        <TextWithPiiChips
+                          text={isComposeMode ? composeSubject.trim() : ticketSubject?.trim()}
+                        />
                       </span>
                     </div>
                   )}
@@ -2390,7 +2394,7 @@ export const EmailComposer = ({
                     <div
                       className='prose prose-sm dark:prose-invert max-w-none text-sm text-foreground wrap-anywhere'
                       dangerouslySetInnerHTML={{
-                        __html: DOMPurify.sanitize(emailContent),
+                        __html: DOMPurify.sanitize(stripDlpTokens(emailContent)),
                       }}
                     />
                   ) : (
@@ -2995,7 +2999,9 @@ export const EmailComposer = ({
                   {hasEmailBody && (
                     <div
                       className='px-1 pb-3 text-sm leading-relaxed text-foreground/90 wrap-break-word [&_p]:my-1'
-                      dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(emailContent) }}
+                      dangerouslySetInnerHTML={{
+                        __html: DOMPurify.sanitize(stripDlpTokens(emailContent)),
+                      }}
                     />
                   )}
                   {aiPaneOpen ? (

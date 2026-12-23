@@ -2,6 +2,7 @@
  * How related-context items are named and coloured, shared by the composer's chip
  * row and the popup that opens from it, so both describe an item the same way.
  */
+import { stripDlpTokens } from '@xyne/shared';
 import { FileText, MessageSquare, Ticket, Video, type LucideIcon } from 'lucide-react';
 
 import type { RelatedItem, RelatedKind, RelatedLabel } from '../../../types/search';
@@ -48,9 +49,9 @@ export const KINDS: Record<RelatedKind, { icon: LucideIcon; name: string }> = {
   call: { icon: Video, name: 'Call' },
 };
 
+// Plain text for labels: search marks go, and a hidden-value token becomes its placeholder.
 export const plain = (value: string | undefined): string =>
-  (value ?? '')
-    .replace(/<\/?hi>/gi, '')
+  stripDlpTokens((value ?? '').replace(/<\/?hi>/gi, ''))
     .replace(/\s+/g, ' ')
     .trim();
 

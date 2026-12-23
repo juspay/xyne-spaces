@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import {
   Fragment,
   createContext,
@@ -416,14 +417,14 @@ export function selectionTrayItems(
     ...s.tickets.map(t =>
       pill(
         { kind: 'ticket', id: t.id },
-        t.xyneId ?? t.title,
+        t.xyneId ?? stripDlpTokens(t.title),
         <TicketToken className={PILL_ICON} />,
       ),
     ),
     ...s.transcripts.map(t =>
       pill(
         { kind: 'call', id: t.id },
-        t.title,
+        stripDlpTokens(t.title),
         <PhoneDefault className={PILL_ICON} />,
         open?.transcript && t.channelId ? (): void => open.transcript?.(t) : undefined,
       ),

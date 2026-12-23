@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import {
   readFormEntityValue,
   serializeCsv,
@@ -162,7 +163,8 @@ export function buildReleaseDetailDevTicketRows(
       const actual = readFormEntityValue(fev);
       const value =
         typeof actual === 'string' ? actual : actual === null ? '' : JSON.stringify(actual);
-      if (value) customValuesByFieldId.set(fev.fieldId, value);
+      // Grid cells and the CSV take plain strings: a hidden value shows as its placeholder.
+      if (value) customValuesByFieldId.set(fev.fieldId, stripDlpTokens(value));
     }
     // Dev owner precedence: assignee -> creator (reporter) -> 'Unknown'.
     // Only 'Unknown' when neither the assignee nor the creator resolves to a user.
@@ -171,7 +173,8 @@ export function buildReleaseDetailDevTicketRows(
     rows.push({
       internalTicketId: artRow.ticketId,
       ticketId,
-      title: devTicket?.title ?? artRow.ticketId,
+      // Grid cells, the CSV and dialog text take a plain string.
+      title: stripDlpTokens(devTicket?.title ?? artRow.ticketId),
       devOwner: assignedOwner ?? reportedOwner ?? 'Unknown',
       type: devTicket?.ticketType ?? '',
       status: devTicket?.stageName ?? 'Unknown',

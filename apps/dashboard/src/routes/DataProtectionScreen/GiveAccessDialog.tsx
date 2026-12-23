@@ -1,0 +1,259 @@
+import { useMemo, useRef, useState } from 'react';
+import type { ReactElement } from 'react';
+import { toast } from 'sonner';
+import { Button } from '../../components/ui/Button/Button';
+import { Combobox } from '../../components/ui/Combobox/Combobox';
+import { Dialog } from '../../components/ui/Dialog/Dialog';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../../components/ui/Select';
+import { piiTypeLabel } from '../../components/ui/PiiChip';
+import { useAuth } from '../../hooks/useAuth';
+import { useActiveUsers } from '../../hooks/useUsers';
+import {
+  DLP_GRANT_PII_TYPES,
+  createDlpGrant,
+  dlpErrorCode,
+  type DlpGrantPiiType,
+  type DlpGrantScopeType,
+} from '../../services/dlpService';
+import { SCOPE_LABELS } from './DataProtectionScreen.utils';
+import type { DlpNames, NamedOption } from './useDlpNames';
+
+type SubjectType = 'USER' | 'GROUP';
+/** A thread share is made from the thread, never here. */
+type AdminScope = Exclude<DlpGrantScopeType, 'CONVERSATION'>;
+const ADMIN_SCOPES: AdminScope[] = ['WORKSPACE', 'PROJECT', 'BOARD', 'CHANNEL'];
+const MAX_OPTIONS = 50;
+
+interface PickerProps {
+  label: string;
+  placeholder: string;
+  options: NamedOption[];
+  selectedId: string;
+  onSelect: (id: string) => void;
+}
+
+/** One searchable single choice. */
+function Picker({ label, placeholder, options, selectedId, onSelect }: PickerProps): ReactElement {
+  const [query, setQuery] = useState('');
+  const selected = options.find(option => option.id === selectedId);
+  // The combobox reports an empty input right after a pick. That one is not the user clearing.
+  const justPicked = useRef(false);
+  const items = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return options
+      .filter(option => !needle || option.name.toLowerCase().includes(needle))
+      .slice(0, MAX_OPTIONS)
+      .map(option => ({ label: option.name, value: option.id }));
+  }, [options, query]);
+
+  return (
+    <Combobox
+      label={label}
+      placeholder={placeholder}
+      queryString={selected?.name ?? query}
+      onInputValueChange={(value): void => {
+        if (justPicked.current) {
+          justPicked.current = false;
+          return;
+        }
+        setQuery(value);
+        if (selected && value !== selected.name) {
+          onSelect('');
+        }
+      }}
+      items={items}
+      value={selected ? { label: selected.name, value: selected.id } : null}
+      onValueChange={(value): void => {
+        justPicked.current = true;
+        onSelect(value ?? '');
+        setQuery('');
+      }}
+    />
+  );
+}
+
+export interface GiveAccessDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  names: DlpNames;
+  onCreated: () => void;
+}
+
+/** Gives a person or a user group the right to see hidden values in one place. */
+export function GiveAccessDialog({
+  open,
+  onOpenChange,
+  names,
+  onCreated,
+}: GiveAccessDialogProps): ReactElement {
+  const { user } = useAuth();
+  const activeUsers = useActiveUsers();
+  const [subjectType, setSubjectType] = useState<SubjectType>('USER');
+  const [subjectId, setSubjectId] = useState('');
+  const [scopeType, setScopeType] = useState<AdminScope>('CHANNEL');
+  const [scopeId, setScopeId] = useState('');
+  const [piiType, setPiiType] = useState<DlpGrantPiiType>('ALL');
+  const [saving, setSaving] = useState(false);
+
+  const userOptions = useMemo<NamedOption[]>(
+    () => activeUsers.flatMap(u => (u.name ? [{ id: u.id, name: u.name }] : [])),
+    [activeUsers],
+  );
+  const scopeOptions: Record<Exclude<AdminScope, 'WORKSPACE'>, NamedOption[]> = {
+    PROJECT: names.projects,
+    BOARD: names.boards,
+    CHANNEL: names.channels,
+  };
+  const targetId = scopeType === 'WORKSPACE' ? (user?.workspaceId ?? '') : scopeId;
+  const canSave = subjectId !== '' && targetId !== '';
+
+  const save = async (): Promise<void> => {
+    setSaving(true);
+    try {
+      await createDlpGrant({
+        subjectType,
+        ...(subjectType === 'USER' ? { userId: subjectId } : { userGroupId: subjectId }),
+        scopeType,
+        scopeId: targetId,
+        piiType,
+      });
+      toast.success('Access given');
+      setSubjectId('');
+      setScopeId('');
+      onCreated();
+      onOpenChange(false);
+    } catch (error) {
+      toast.error(
+        dlpErrorCode(error) === 'GRANT_EXISTS'
+          ? 'This access already exists'
+          : 'The access could not be given. Check the choices and try again.',
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title='Give access to hidden values'
+      description='The person or group will be able to see hidden values in the place you pick. They still need to be able to open that place. Every value they see is recorded in the reveal log.'
+      className='w-full max-w-md'
+    >
+      {/* The Dialog's own title and description are for screen readers only: show them here. */}
+      <div className='flex flex-col gap-4 p-6'>
+        <div className='flex flex-col gap-1.5'>
+          <h2 className='text-base font-semibold text-foreground'>Give access to hidden values</h2>
+          <p className='text-sm text-muted-foreground'>
+            The person or group will be able to see hidden values in the place you pick. They still
+            need to be able to open that place. Every value they see is recorded in the reveal log.
+          </p>
+        </div>
+        <div className='flex flex-col gap-1.5'>
+          <span className='text-sm font-medium text-foreground'>Give access to</span>
+          <Select
+            value={subjectType}
+            onValueChange={(value): void => {
+              setSubjectType(value as SubjectType);
+              setSubjectId('');
+            }}
+          >
+            <SelectTrigger className='w-full' aria-label='Person or user group'>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value='USER'>A person</SelectItem>
+              <SelectItem value='GROUP'>A user group</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        {subjectType === 'USER' ? (
+          <Picker
+            key='user'
+            label='Person'
+            placeholder='Search people'
+            options={userOptions}
+            selectedId={subjectId}
+            onSelect={setSubjectId}
+          />
+        ) : (
+          <Picker
+            key='group'
+            label='User group'
+            placeholder='Search user groups'
+            options={names.groups}
+            selectedId={subjectId}
+            onSelect={setSubjectId}
+          />
+        )}
+
+        <div className='flex flex-col gap-1.5'>
+          <span className='text-sm font-medium text-foreground'>Where</span>
+          <Select
+            value={scopeType}
+            onValueChange={(value): void => {
+              setScopeType(value as AdminScope);
+              setScopeId('');
+            }}
+          >
+            <SelectTrigger className='w-full' aria-label='Where the access applies'>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {ADMIN_SCOPES.map(scope => (
+                <SelectItem key={scope} value={scope}>
+                  {SCOPE_LABELS[scope]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        {scopeType !== 'WORKSPACE' && (
+          <Picker
+            key={scopeType}
+            label={SCOPE_LABELS[scopeType]}
+            placeholder={`Search ${SCOPE_LABELS[scopeType].toLowerCase()}s`}
+            options={scopeOptions[scopeType]}
+            selectedId={scopeId}
+            onSelect={setScopeId}
+          />
+        )}
+
+        <div className='flex flex-col gap-1.5'>
+          <span className='text-sm font-medium text-foreground'>Type of value</span>
+          <Select
+            value={piiType}
+            onValueChange={(value): void => setPiiType(value as DlpGrantPiiType)}
+          >
+            <SelectTrigger className='w-full' aria-label='Type of value'>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {DLP_GRANT_PII_TYPES.map(type => (
+                <SelectItem key={type} value={type}>
+                  {piiTypeLabel(type)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        <div className='flex justify-end gap-2 pt-1'>
+          <Button variant='outline' size='sm' onClick={(): void => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button size='sm' disabled={!canSave} loading={saving} onClick={(): void => void save()}>
+            Give access
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}

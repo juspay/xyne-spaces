@@ -1,4 +1,5 @@
 /* eslint-disable local-rules/require-tracking-on-click */
+import { TextWithPiiChips } from '../../components/ui/PiiChip';
 import { ReactElement, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { RocketShip as Rocket } from '@xyne/icons';
@@ -174,7 +175,9 @@ export const ReleasesSection = ({ projectId }: ReleasesSectionProps): ReactEleme
                 <td className='px-4 py-2 font-mono text-xs text-muted-foreground'>
                   {ticket.xyneId || '—'}
                 </td>
-                <td className='px-4 py-2 font-medium'>{ticket.title || 'Release ticket'}</td>
+                <td className='px-4 py-2 font-medium'>
+                  <TextWithPiiChips text={ticket.title || 'Release ticket'} />
+                </td>
                 <td className='px-4 py-2'>
                   <span className='text-xs px-2 py-0.5 rounded bg-background border border-border'>
                     {ticket.statusV2}

@@ -1,0 +1,114 @@
+// Plain-language names for the values the DLP API returns.
+import type { DlpGrantScopeType, DlpStatus } from '../../services/dlpService';
+
+export const MODE_TEXT: Record<DlpStatus['mode'], { label: string; meaning: string }> = {
+  off: { label: 'Off', meaning: 'Nothing is scanned and no value is hidden.' },
+  audit: {
+    label: 'Audit',
+    meaning: 'Text is scanned and what is found is counted, but no value is hidden yet.',
+  },
+  enforce: {
+    label: 'Enforce',
+    meaning: 'Personal values found in text are hidden and shown only to people with access.',
+  },
+};
+
+const SCAN_STATUS_LABELS: Record<string, string> = {
+  PENDING: 'Waiting to be scanned',
+  SCANNING: 'Being scanned',
+  CLEAN: 'Scanned, nothing found',
+  TOKENIZED: 'Scanned, values hidden',
+  AUDITED: 'Scanned in audit mode',
+  SKIPPED: 'Skipped',
+  FAILED: 'Scan failed, will be retried',
+};
+export const SCAN_STATUS_ORDER = Object.keys(SCAN_STATUS_LABELS);
+export const scanStatusLabel = (status: string): string => SCAN_STATUS_LABELS[status] ?? status;
+
+export const SCOPE_LABELS: Record<DlpGrantScopeType, string> = {
+  WORKSPACE: 'Whole workspace',
+  PROJECT: 'Project',
+  BOARD: 'Board',
+  CHANNEL: 'Channel',
+  CONVERSATION: 'One thread',
+};
+
+export const sourceLabel = (source: string): string =>
+  source === 'MENTION' ? 'Shared from a thread' : source === 'ADMIN' ? 'Admin' : source;
+
+const REVOKE_REASONS: Record<string, string> = {
+  MANUAL: 'Revoked by a person',
+  REMOVED_FROM_CHANNEL: 'The person was removed from the channel',
+  REMOVED_FROM_WORKSPACE: 'The person left or was deactivated',
+  MENTION_REMOVED: 'The mention was removed from the thread',
+  GROUP_DELETED: 'The user group was deleted',
+};
+export const revokeReasonLabel = (reason: string | null): string =>
+  reason ? (REVOKE_REASONS[reason] ?? reason) : '';
+
+const ENTITY_LABELS: Record<string, string> = {
+  message: 'Message',
+  ticket: 'Ticket description',
+  ticket_title: 'Ticket title',
+  email: 'Email body',
+  email_subject: 'Email subject',
+  form_value: 'Ticket field',
+  ticket_activity: 'Ticket activity',
+  form_field: 'Ticket filter',
+};
+export const entityLabel = (entityType: string): string => ENTITY_LABELS[entityType] ?? entityType;
+
+const BASIS_LABELS: Record<string, string> = {
+  GRANT: 'Access given by an admin or a share',
+  SENDER: 'Sent the message',
+  CONVERSATION_CREATOR: 'Started the thread',
+  DM_PARTICIPANT: 'Member of the direct message',
+  CHANNEL_ADMIN: 'Admin of the channel',
+  TICKET_CREATOR: 'Created the ticket',
+  ASSIGNEE: 'Assigned to the ticket',
+  ASSIGNED_GROUP: 'In the group assigned to the ticket',
+  EGRESS: 'Sent out in a reply or to an app',
+  FINGERPRINT: 'Typed into a ticket filter',
+};
+const DENY_LABELS: Record<string, string> = {
+  not_eligible: 'This kind of account cannot see hidden values',
+  no_entity_access: 'Cannot open the place the value is shown in',
+  malformed_token: 'The value reference was not valid',
+  origin_not_found: 'The place the value was first written no longer exists',
+  no_origin_access: 'Cannot open the place the value was first written',
+  no_grant: 'No access to this value',
+  rate_limited: 'Too many requests in a short time',
+  unknown_token: 'The value reference was not genuine',
+  not_present: 'The value is no longer in that text',
+};
+/** Why a reveal was allowed or refused, in plain words; the raw code when it is not known. */
+export const auditReasonLabel = (row: {
+  decision: string;
+  basis: string | null;
+  denyReason: string | null;
+}): string => {
+  if (row.decision === 'ALLOWED') {
+    return row.basis ? (BASIS_LABELS[row.basis] ?? row.basis) : '';
+  }
+  return row.denyReason ? (DENY_LABELS[row.denyReason] ?? row.denyReason) : '';
+};
+
+export const formatDateTime = (value: string): string => {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? ''
+    : date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+};
+
+export const formatAge = (seconds: number): string => {
+  if (seconds < 60) {
+    return `${Math.round(seconds)} seconds`;
+  }
+  if (seconds < 3600) {
+    return `${Math.round(seconds / 60)} minutes`;
+  }
+  if (seconds < 86_400) {
+    return `${Math.round(seconds / 3600)} hours`;
+  }
+  return `${Math.round(seconds / 86_400)} days`;
+};

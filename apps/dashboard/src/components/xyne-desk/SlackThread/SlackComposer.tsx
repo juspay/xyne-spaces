@@ -1,6 +1,7 @@
 import { ReactElement, useEffect, useRef, useState, useCallback } from 'react';
 import { useEditor, EditorContent } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
+import { DlpTokenExtensions } from '../../ui/TipTapExtensions/DlpTokenExtension';
 import Placeholder from '@tiptap/extension-placeholder';
 import LinkExtension from '@tiptap/extension-link';
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight';
@@ -57,6 +58,7 @@ const SlackComposer = ({
 
   const editor = useEditor({
     extensions: [
+      ...DlpTokenExtensions,
       StarterKit.configure({
         codeBlock: false,
         bold: { HTMLAttributes: { class: 'font-semibold' } },

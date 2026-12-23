@@ -1,3 +1,4 @@
+import { TextWithPiiChips } from '../../ui/PiiChip';
 import React, { ReactElement, useMemo } from 'react';
 import type { Ticket } from '@xyne/shared';
 import { CalendarDefault as Calendar, UserDefault as User } from '@xyne/icons';
@@ -90,7 +91,9 @@ export const TicketHoverCard = ({ ticket }: { ticket: Ticket }): ReactElement =>
         )}
       </div>
 
-      <p className='line-clamp-2 text-sm font-medium text-foreground'>{ticket.title}</p>
+      <p className='line-clamp-2 text-sm font-medium text-foreground'>
+        <TextWithPiiChips text={ticket.title} />
+      </p>
 
       {descriptionText && (
         <p className='line-clamp-3 whitespace-pre-line text-xs text-muted-foreground'>

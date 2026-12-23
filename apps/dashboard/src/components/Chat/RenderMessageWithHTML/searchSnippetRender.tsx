@@ -1,6 +1,7 @@
 import { logger, Event as LogEvent } from '../../../utils/logger';
 import React, { useMemo } from 'react';
 import { RenderMessageWithHTML } from './RenderMessageWithHTML'; // Adjust import path as needed
+import { repairPiiHighlights } from '../../ui/PiiChip';
 
 interface SearchSnippetRendererProps {
   message: string;
@@ -22,7 +23,8 @@ export const getSmartSnippet = (html: string, limit: number): string => {
   if (!html) return '';
 
   const parser = new DOMParser();
-  const doc = parser.parseFromString(html, 'text/html');
+  // A highlight mark inside a hidden-value token would break the token: remove those first.
+  const doc = parser.parseFromString(repairPiiHighlights(html), 'text/html');
   const body = doc.body;
 
   // 1. Traverse and Collect Words with Highlight Metadata
@@ -51,6 +53,17 @@ export const getSmartSnippet = (html: string, limit: number): string => {
   if (words.length <= limit) {
     return body.innerHTML;
   }
+
+  // No highlighted word: the result may have matched on a hidden value, which has no visible
+  // word to mark. The window is then placed around the first hidden value instead. A token is
+  // one word (it holds no space), so the word limit never cuts it in half.
+  const firstHiddenWord = words.some(word => word.isHighlighted)
+    ? -1
+    : words.findIndex(
+        word =>
+          word.node.parentElement?.closest('[data-dlp-token]') ||
+          (word.node.textContent ?? '').slice(word.startOffset, word.endOffset).includes('⟦dlp1'),
+      );
 
   // 2. Optimized Sliding Window (O(N))
   // Calculate score for the very first window
@@ -82,6 +95,13 @@ export const getSmartSnippet = (html: string, limit: number): string => {
       maxScore = currentScore;
       bestStartIndex = i;
     }
+  }
+
+  if (firstHiddenWord >= 0) {
+    bestStartIndex = Math.max(
+      0,
+      Math.min(firstHiddenWord - Math.floor(limit / 2), words.length - limit),
+    );
   }
 
   // 3. Extract the DOM Range

@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { useEffect, useMemo, useState } from 'react';
 import { useZero } from './useZero';
 import type { TicketReferenceMapping } from '@xyne/shared';
@@ -79,7 +80,8 @@ export const useTicketReferences = ({
     return projectTickets
       .filter(candidate => candidate.id !== ticketId)
       .map(candidate => {
-        const label = candidate.title || candidate.xyneId || candidate.id;
+        // An option label is a plain string: a hidden value shows as its placeholder.
+        const label = stripDlpTokens(candidate.title ?? '') || candidate.xyneId || candidate.id;
         const subtitle = candidate.xyneId || candidate.id;
 
         return {

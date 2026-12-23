@@ -1,3 +1,4 @@
+import { TextWithPiiChips } from '../PiiChip';
 import React, { useState } from 'react';
 import { ChevronDown, ChevronRight, Mail } from 'lucide-react';
 import { EmailBodyRenderer } from '../../xyne-desk/EmailBody/EmailBodyRenderer';
@@ -54,7 +55,7 @@ export const ChannelEmailCard: React.FC<ChannelEmailCardProps> = ({
         <Mail className='h-4 w-4 shrink-0 text-muted-foreground' />
         <div className='min-w-0 flex-1'>
           <p className='truncate text-sm font-medium text-foreground'>
-            {subject || '(no subject)'}
+            <TextWithPiiChips text={subject || '(no subject)'} />
           </p>
           <p className='truncate text-xs text-muted-foreground'>{fromDisplay}</p>
         </div>

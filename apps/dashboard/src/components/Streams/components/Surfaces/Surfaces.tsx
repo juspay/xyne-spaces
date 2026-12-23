@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { ReactElement, type ComponentType } from 'react';
 import { SparkleAi } from '../../../icons/SparkleAi';
 import {
@@ -260,7 +261,7 @@ const TicketTitle = ({ source }: TitleProps): ReactElement => {
     enabled: ticketId !== '',
   });
   if (!ticket) return <>Ticket</>;
-  return <>{ticket.xyneId || ticket.title || 'Ticket'}</>;
+  return <>{ticket.xyneId || stripDlpTokens(ticket.title ?? '') || 'Ticket'}</>;
 };
 
 /**

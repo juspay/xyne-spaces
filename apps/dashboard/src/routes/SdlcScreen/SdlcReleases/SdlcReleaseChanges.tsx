@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import {
   ChevronDown,
@@ -70,7 +71,7 @@ export function SdlcReleaseChanges({
       buildChangeRows(
         buildGroupedByApp([...changes]),
         buildValuesByChangeId([...(formValues ?? []), ...(changeLogValues ?? [])]),
-        new Map(devTickets.map(ticket => [ticket.xyneId, ticket.title])),
+        new Map(devTickets.map(ticket => [ticket.xyneId, stripDlpTokens(ticket.title ?? '')])),
       ),
     [changes, formValues, changeLogValues, devTickets],
   );

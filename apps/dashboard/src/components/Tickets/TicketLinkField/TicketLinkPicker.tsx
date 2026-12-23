@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { Plus } from 'lucide-react';
 import type { TicketFieldSearchResult } from '../../../hooks/useTicketFieldSearch';
 import UserAvatar, { AvatarShape, AvatarSize } from '../../UserAvatar/UserAvatar';
@@ -188,7 +189,7 @@ export const TicketLinkPicker: React.FC<TicketLinkPickerProps> = ({
                     </span>
                     <span className='min-w-0 flex-1 truncate text-sm text-foreground'>
                       <HighlightedTitle
-                        title={ticket.title || ticket.xyneId || ticket.id}
+                        title={stripDlpTokens(ticket.title ?? '') || ticket.xyneId || ticket.id}
                         query={hasQuery ? trimmedQuery : ''}
                       />
                     </span>

@@ -1,3 +1,4 @@
+import { TextWithPiiChips } from '../../ui/PiiChip';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, FileText, Spinner as Loader2 } from '@xyne/icons';
 import { useSelector } from '@xstate/react';
@@ -160,7 +161,12 @@ export const StageFormConflictDialog: React.FC<StageFormConflictDialogProps> = (
     if (conflict.fieldType !== FormFieldType.DOC) {
       return (
         <p className='text-sm text-foreground'>
-          {formatValue(conflict.fieldType, side === 'theirs' ? conflict.theirs : conflict.mine)}
+          <TextWithPiiChips
+            text={formatValue(
+              conflict.fieldType,
+              side === 'theirs' ? conflict.theirs : conflict.mine,
+            )}
+          />
         </p>
       );
     }

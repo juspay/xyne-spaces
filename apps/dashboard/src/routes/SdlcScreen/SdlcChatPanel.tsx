@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import {
   useEffect,
   useMemo,
@@ -100,7 +101,7 @@ const FADE_PX = 24;
 
 /** The text of an opening message's first line: a titled discussion's title. */
 function firstLineOf(html: string): string {
-  const body = new DOMParser().parseFromString(html, 'text/html').body;
+  const body = new DOMParser().parseFromString(stripDlpTokens(html), 'text/html').body;
   const first = body.firstElementChild ?? body;
   return (first.textContent ?? '').replace(/\s+/g, ' ').trim();
 }
@@ -244,7 +245,9 @@ export function SdlcChatPanel({
   const threadTitle = useMemo(() => {
     if (!selectedConversation) return '';
     const ticket = parseTicketMd(selectedConversation.ticket_md);
-    if (ticket?.title) return ticket.xyneId ? `${ticket.xyneId} · ${ticket.title}` : ticket.title;
+    // A plain string (heading and its title attribute): a hidden value shows as its placeholder.
+    const ticketTitle = stripDlpTokens(ticket?.title ?? '');
+    if (ticketTitle) return ticket?.xyneId ? `${ticket.xyneId} · ${ticketTitle}` : ticketTitle;
     const opening = getInitialMessageFromConversation(selectedConversation);
     return (opening && firstLineOf(opening.content)) || 'Discussion';
   }, [selectedConversation]);

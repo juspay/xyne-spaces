@@ -1,3 +1,4 @@
+import { TextWithPiiChips } from '../../ui/PiiChip';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   CircleCheck,
@@ -215,7 +216,9 @@ export const TicketNode: React.FC<{ node: FlowComponent; children?: React.ReactN
         </span>
       </div>
 
-      <p className='text-[15px] leading-[1.4] text-foreground'>{props.title}</p>
+      <p className='text-[15px] leading-[1.4] text-foreground'>
+        <TextWithPiiChips text={props.title} />
+      </p>
     </div>
   );
 

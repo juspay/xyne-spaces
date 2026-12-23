@@ -1,3 +1,5 @@
+import { containsDlpToken, stripDlpTokens } from '@xyne/shared';
+import { TextWithPiiChips } from '../../components/ui/PiiChip';
 import React, { useState, useMemo, useCallback, useEffect, useRef, useDeferredValue } from 'react';
 import {
   useParams,
@@ -3048,7 +3050,7 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
     userNamesById,
   ]);
   const selectedRunExportTitle = selectedFlowRunRootTicket
-    ? `${selectedFlowRunRootTicket.xyneId} ${selectedFlowRunRootTicket.title} — ${noun.singularTitle} Tracker`
+    ? `${selectedFlowRunRootTicket.xyneId} ${stripDlpTokens(selectedFlowRunRootTicket.title ?? '')} — ${noun.singularTitle} Tracker`
     : flowRunExportTitle;
   const flowAskAIThreadInfo = useMemo((): ThreadInfo | null => {
     if (!selectedFlowRunRootTicket?.conversationId) return null;
@@ -3057,7 +3059,7 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
       ...(selectedFlowRunRootTicket.channelId && {
         channelId: selectedFlowRunRootTicket.channelId,
       }),
-      previewText: `${selectedFlowRunRootTicket.xyneId} ${selectedFlowRunRootTicket.title}`,
+      previewText: `${selectedFlowRunRootTicket.xyneId} ${stripDlpTokens(selectedFlowRunRootTicket.title ?? '')}`,
     };
   }, [selectedFlowRunRootTicket]);
   const handleFlowRunExport = useCallback(
@@ -3922,13 +3924,15 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
         isFormFieldGroup(groupBy) && groupBy.fieldType === FormFieldType.STRING
           ? group.displayName
           : group.key;
+      // A group named by a hidden value cannot seed a new ticket: its token belongs to another row.
+      const seedsGroupValue = !containsDlpToken(String(formFieldGroupValue ?? ''));
       setCreateTicketSeed({
         ...viewCreateTicketSeed,
         status: groupStatus ?? column.status,
         stageName: column.stageName,
         assignee: groupAssignee ?? viewCreateTicketSeed?.assignee ?? null,
         priority: group.priority ?? viewCreateTicketSeed?.priority ?? null,
-        ...(isFormFieldGroup(groupBy) && hasGroupValue
+        ...(isFormFieldGroup(groupBy) && hasGroupValue && seedsGroupValue
           ? {
               dynamicFields: {
                 // Only MULTI_SELECT and USER take an array; a scalar field rejects one.
@@ -4708,7 +4712,10 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                 <div className='h-6 w-px shrink-0 bg-border' aria-hidden='true' />
                 <div className='flex min-w-0 flex-auto items-center gap-2.5'>
                   <h2 className='truncate text-[15px] font-bold tracking-[-0.01em] text-foreground'>
-                    {selectedFlowRunRootTicket?.title ?? noun.singularTitle} run
+                    <TextWithPiiChips
+                      text={selectedFlowRunRootTicket?.title ?? noun.singularTitle}
+                    />{' '}
+                    run
                   </h2>
                   <span className='shrink-0 whitespace-nowrap rounded-full bg-muted px-2.5 py-1 text-xs font-semibold text-muted-foreground'>
                     {flowRunGraph.nodes.length} nodes
@@ -4924,7 +4931,7 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                             )}
                           </div>
                           <div className='truncate text-sm font-semibold text-foreground'>
-                            {root.title}
+                            <TextWithPiiChips text={root.title} />
                           </div>
                           {summary && (
                             <div className='h-1 w-full overflow-hidden rounded-full bg-muted'>
@@ -5332,7 +5339,11 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                                       <div className='mb-1 flex items-center justify-between gap-2'>
                                         <span
                                           className='max-w-[160px] truncate rounded-md bg-background px-1.5 py-0.5 font-mono text-[10px] font-semibold text-foreground/70 ring-1 ring-inset ring-border/70'
-                                          title={activityTicket?.title ?? undefined}
+                                          title={
+                                            activityTicket?.title
+                                              ? stripDlpTokens(activityTicket.title)
+                                              : undefined
+                                          }
                                         >
                                           {activityTicket?.xyneId ??
                                             activity.ticketId.slice(0, 8).toUpperCase()}
@@ -5495,7 +5506,7 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                             groupBy !== 'merchantId' && 'capitalize',
                           )}
                         >
-                          {group.displayName}
+                          <TextWithPiiChips text={group.displayName} />
                         </h3>
                       </div>
                       <span className='text-xs font-medium bg-background text-muted-foreground px-2 py-0.5 rounded-lg'>
@@ -5643,7 +5654,7 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                                 groupBy !== 'merchantId' && 'capitalize',
                               )}
                             >
-                              {group.displayName}
+                              <TextWithPiiChips text={group.displayName} />
                             </h3>
                           </div>
                           <span

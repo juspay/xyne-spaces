@@ -1,15 +1,19 @@
 import { ReactElement, useState, useEffect, useMemo, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { SearchDefault as Search, CheckTickSingle as Check, Spinner as Loader2 } from '@xyne/icons';
-import { FormFieldType } from '@xyne/shared';
+import { FormFieldType, containsDlpToken, toFingerprintFilterValue } from '@xyne/shared';
+import { toast } from 'sonner';
 import Input from '../../../../ui/Input/Input';
 import { Button } from '../../../../ui/Button';
 import {
+  getFormFieldFingerprints,
   getFormFieldValues,
   type FormFieldValuesResponse,
 } from '../../../../../services/ticketService';
+import { TextWithPiiChips } from '../../../../ui/PiiChip';
 import { UserSubmenu } from '../UserSubmenu/UserSubmenu';
 import { DateRange } from '../../types';
+import { HIDDEN_VALUE_LABEL, isHiddenFilterValue } from '../../../TicketsHeader/filterChips';
 
 interface DynamicFieldSubmenuProps {
   fieldId: string;
@@ -26,6 +30,10 @@ const PAGE_SIZE = 50;
 // The most values the server lists for one field.
 const TEXT_VALUES_LIMIT = 1000;
 const SEARCH_DEBOUNCE_MS = 300;
+
+// A hidden value has no text to search: it is listed only while nothing is typed.
+const matchesSearch = (option: string, lower: string): boolean =>
+  !lower || (!isHiddenFilterValue(option) && option.toLowerCase().includes(lower));
 
 // Stable identity: a fresh [] each render would invalidate the memos below.
 const NO_VALUES: string[] = [];
@@ -86,14 +94,36 @@ export const DynamicFieldSubmenu = ({
     searchInputRef.current?.focus();
   }, []);
 
-  const options = useMemo(
-    () => (usesStoredValues ? (storedValues?.values ?? NO_VALUES) : enumOptions),
-    [usesStoredValues, storedValues, enumOptions],
-  );
+  // A stored text value that DLP has hidden is offered by its fingerprint (`fp` + textHash): the
+  // filter, the URL and a saved view then hold that and never the value. `hiddenText` keeps the
+  // token text of each such option, only to show its chip.
+  const { options, hiddenText } = useMemo(() => {
+    const hidden = new Map<string, string>();
+    if (!usesStoredValues) return { options: enumOptions, hiddenText: hidden };
+    const values = storedValues?.values ?? NO_VALUES;
+    if (fieldType !== FormFieldType.STRING) return { options: values, hiddenText: hidden };
+    const seen = new Set<string>();
+    const list: string[] = [];
+    values.forEach((value, index) => {
+      const option = storedValues?.options[index];
+      let filterValue = value;
+      if (option?.tokenized || containsDlpToken(value)) {
+        // Without a fingerprint a hidden value cannot be filtered on, so it is not offered.
+        if (!option?.textHash) return;
+        filterValue = toFingerprintFilterValue(option.textHash);
+        hidden.set(filterValue, value);
+      }
+      if (!seen.has(filterValue)) {
+        seen.add(filterValue);
+        list.push(filterValue);
+      }
+    });
+    return { options: list, hiddenText: hidden };
+  }, [usesStoredValues, storedValues, enumOptions, fieldType]);
 
   const matching = useMemo(() => {
     const lower = searchQuery.trim().toLowerCase();
-    return lower ? options.filter(opt => opt.toLowerCase().includes(lower)) : options;
+    return lower ? options.filter(opt => matchesSearch(opt, lower)) : options;
   }, [options, searchQuery]);
 
   const filteredOptions = useMemo(() => {
@@ -101,9 +131,7 @@ export const DynamicFieldSubmenu = ({
     // Enum options keep their configured order. Stored values are server-paged, so selected
     // ones are hoisted to the top to stay visible when the page omits them.
     if (!usesStoredValues) return matching;
-    const visibleSelected = selectedValues.filter(
-      value => !lower || value.toLowerCase().includes(lower),
-    );
+    const visibleSelected = selectedValues.filter(value => matchesSearch(value, lower));
     const selectedSet = new Set(visibleSelected);
     return [
       ...visibleSelected,
@@ -170,9 +198,21 @@ export const DynamicFieldSubmenu = ({
       isTypedValueUsable &&
       !filteredOptions.includes(typedValue);
 
-    const addTypedValue = (): void => {
+    const addTypedValue = async (): Promise<void> => {
       if (!canAddTyped) return;
-      onChange([...new Set([...selectedValues, typedValue])]);
+      // A typed text value that DLP would hide is filtered by its fingerprint, so the value
+      // itself is not kept in the filter. If the lookup fails nothing is added: the typed text
+      // could be such a value, and it would go into the filter, the URL and any saved view.
+      let value = typedValue;
+      if (fieldType === FormFieldType.STRING) {
+        const results = await getFormFieldFingerprints(fieldId, [typedValue]).catch(() => null);
+        if (!results) {
+          toast.error('The filter could not be added. Try again.');
+          return;
+        }
+        if (results[0]?.pii) value = results[0].fingerprint;
+      }
+      onChange([...new Set([...selectedValues, value])]);
       setSearchQuery('');
       // A typed value keeps the old free-text flow: apply and close.
       if (fieldType === FormFieldType.STRING || fieldType === FormFieldType.NUMBER) {
@@ -200,7 +240,7 @@ export const DynamicFieldSubmenu = ({
                 onKeyDown={e => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
-                    addTypedValue();
+                    void addTypedValue();
                   }
                 }}
                 placeholder={usesStoredValues ? 'Search or type a value...' : 'Search options...'}
@@ -228,7 +268,7 @@ export const DynamicFieldSubmenu = ({
               {canAddTyped && (
                 <button
                   type='button'
-                  onClick={addTypedValue}
+                  onClick={() => void addTypedValue()}
                   className='w-full flex items-center px-3 py-2 rounded-md transition-all hover:bg-muted text-foreground focus-visible:ring-2 focus-visible:ring-ring border-b border-border/50'
                   data-track-category='Tickets'
                   data-track-name='AddTypedDynamicFieldFilter'
@@ -275,7 +315,18 @@ export const DynamicFieldSubmenu = ({
                     data-track-label='Filter value'
                     data-track-metadata={JSON.stringify({ selected: !isSelected })}
                   >
-                    <span className='text-sm text-left truncate'>{option}</span>
+                    <span className='text-sm text-left truncate'>
+                      {isHiddenFilterValue(option) ? (
+                        // Chips name the type only; a value is never shown inside the list.
+                        hiddenText.has(option) ? (
+                          <TextWithPiiChips text={hiddenText.get(option)} revealable={false} />
+                        ) : (
+                          HIDDEN_VALUE_LABEL
+                        )
+                      ) : (
+                        option
+                      )}
+                    </span>
                     {isSelected && <Check className='w-4 h-4 text-blue-600 shrink-0' />}
                   </button>
                 );

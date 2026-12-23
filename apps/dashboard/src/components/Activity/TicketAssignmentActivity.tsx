@@ -1,3 +1,4 @@
+import { TextWithPiiChips } from '../ui/PiiChip';
 import { ReactElement } from 'react';
 import type { ActivityWithRelated } from '../../types/activity';
 import { UserPlus } from '@xyne/icons';
@@ -45,10 +46,16 @@ export const TicketAssignmentActivity = ({
     <div className='flex flex-col gap-1 mt-2'>
       <div className='text-sm font-medium wrap-break-word whitespace-normal'>
         {isRecipientAssigned ? (
-          <>You have been assigned to ticket &ldquo;{ticket.title}&rdquo;</>
+          <>
+            You have been assigned to ticket &ldquo;
+            <TextWithPiiChips text={ticket.title} />
+            &rdquo;
+          </>
         ) : (
           <>
-            {assignedUserName} has been assigned to ticket &ldquo;{ticket.title}&rdquo;
+            {assignedUserName} has been assigned to ticket &ldquo;
+            <TextWithPiiChips text={ticket.title} />
+            &rdquo;
           </>
         )}
       </div>
