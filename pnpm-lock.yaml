@@ -1747,9 +1747,6 @@ importers:
       '@xyne/transform':
         specifier: workspace:*
         version: link:../../packages/transform
-      yaml:
-        specifier: 2.9.0
-        version: 2.9.0
     devDependencies:
       '@types/node':
         specifier: 22.20.1
@@ -2165,10 +2162,6 @@ importers:
         version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.1)(jiti@2.7.0)(jsdom@29.1.1(@noble/hashes@2.2.0))(lightningcss@1.32.0)(tsx@4.23.1)(yaml@2.9.0)
 
   packages/brain-core:
-    dependencies:
-      yaml:
-        specifier: 2.9.0
-        version: 2.9.0
     devDependencies:
       '@types/node':
         specifier: 20.19.43
@@ -2176,6 +2169,9 @@ importers:
       typescript:
         specifier: 5.9.3
         version: 5.9.3
+      yaml:
+        specifier: 2.9.0
+        version: 2.9.0
 
   packages/cache:
     dependencies:

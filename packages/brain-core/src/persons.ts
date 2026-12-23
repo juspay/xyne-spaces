@@ -27,7 +27,7 @@
  *
  *   [^1]: s_a9777a76dab9 · 2026-11-27
  */
-import YAML from "yaml";
+import { writeHeader } from "./header.js";
 import { normalizeName } from "./ids.js";
 
 export const PERSON_NOTE_TYPES = ["does", "position"] as const;
@@ -83,7 +83,7 @@ export function addPersonNote(page: PersonPage, note: PersonNote): PersonPage {
 
 /** The page as its file's text: frontmatter, title, prose, notes section, footnotes (one per source). */
 export function renderPersonPage(page: PersonPage): string {
-  const frontmatter: Record<string, unknown> = {
+  const frontmatter: Record<string, string | string[]> = {
     slug: page.slug,
     title: page.name,
     type: "thing",
@@ -109,7 +109,7 @@ export function renderPersonPage(page: PersonPage): string {
   // The prose keeps its own footnotes: renumber them after the notes' ones.
   const prose = renumberFootnotes(page.prose, footnoteBySource.size);
 
-  const parts = [`---\n${YAML.stringify(frontmatter).trimEnd()}\n---`, `# ${page.name}`];
+  const parts = [`---\n${writeHeader(frontmatter)}\n---`, `# ${page.name}`];
   if (prose.body) parts.push(prose.body);
   parts.push([notesHeading(page.name), ...noteLines].join("\n"));
   const definitions = [

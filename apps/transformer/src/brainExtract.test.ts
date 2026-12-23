@@ -64,12 +64,18 @@ const FILES: File[] = [
   source('acme-notes.md', `# Acme notes\n\nXYNE-17198 closes on Friday.\n\n## Risks\n\n### Login\n\n${many(900, (n) => `line ${n} of the login notes${n % 3 === 0 ? '\n' : ''}`)}\n\n## No blank lines\n${many(900, (n) => `line ${n}`)}\n\n## Next\nAsha calls.\n`),
   source('2026-12-07_call-notes.txt', `${'one long line '.repeat(500)}\n`),
   source('empty.md', ''),
+  // Headers as they are written by hand, and older tasks with their long lines folded.
+  thing('vespa', { title: '"Search: \\"Vespa\\""', aliases: "[the engine, 'Asha''s', \"a, b\",]", identifiers: '\n  - XYNE-1   # the ticket\n  - "x, y"', oneLiner: '>-\n  Vespa is the search engine\n  behind Spaces search and the brain index here', owner: '', url: 'https://docs.example/a#b' }),
+  task({ task: '"Reproduce the failure that Mayank saw\n  on the Friday call: it happens when two\n  join at once"', owner: "it's Asha" }),
   // Files that aren't what they are asked for as.
   event('2026-12-07-x', { type: 'thing' }),
   thing('Not A Slug'),
   thing('vespa', { kind: 'gadget' }),
   ['brain-thing', 'notes.md', '---\ntitle: Deal notes\n---\nThe Acme deal closes in March.\n'],
   ['brain-thing', 'notes.md', '---\ntitle: [\n---\nThe Acme deal closes in March.\n'],
+  thing('vespa', { title: '!Urgent Acme deal' }),
+  thing('vespa', { title: 'Asked in Acme: why' }),
+  task({ task: '{acme: 1}' }),
   ['brain-event', 'notes.md', 'no frontmatter'],
   ['brain-task', 'notes.md', 'no frontmatter'],
   task({ taskId: 'asha' }),
@@ -97,7 +103,7 @@ test('a Brain file is read as @xyne/brain-core reads it', () => {
     if ('gives' in (ours as object)) read += 1;
   }
   // The refused files at the end of the list, and no other.
-  assert.equal(FILES.length - read, 8);
+  assert.equal(FILES.length - read, 11);
 });
 
 test("a file's bytes become the text @xyne/brain-core makes of them", () => {

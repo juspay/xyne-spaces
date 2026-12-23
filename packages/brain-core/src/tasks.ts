@@ -22,7 +22,7 @@
  * app (apps/second-brain/src/tasks.ts).
  */
 import { createHash } from "node:crypto";
-import YAML from "yaml";
+import { readHeader, writeHeader } from "./header.js";
 import { isName, NAME_MAX, normalizeName, SOURCE_ID_RE } from "./ids.js";
 import { SLUG_RE } from "./pages.js";
 
@@ -105,8 +105,8 @@ export function foldTask(task: Task): Task {
 export function parseTask(text: string): Task {
   if (!text.startsWith("---\n")) throw new Error("task file has no frontmatter");
   const end = text.indexOf("\n---", 4);
-  const data = (YAML.parse(text.slice(4, end)) ?? {}) as Record<string, unknown>;
-  const field = (key: string) => (data[key] == null ? "" : String(data[key]));
+  const data = readHeader(text.slice(4, end));
+  const field = (key: string) => String(data[key] ?? "");
 
   const history: TaskEntry[] = [];
   for (const line of text.slice(end + 4).split("\n")) {
@@ -146,7 +146,7 @@ export function renderTask(task: Task): string {
   const lines = task.history.map(
     (entry) => `- ${entry.date} · ${entry.state} · ${entry.note.replace(/\s+/g, " ").trim()} [${entry.sourceId}]`,
   );
-  return `---\n${YAML.stringify(frontmatter).trimEnd()}\n---\n## History\n${lines.join("\n")}\n`;
+  return `---\n${writeHeader(frontmatter)}\n---\n## History\n${lines.join("\n")}\n`;
 }
 
 /**

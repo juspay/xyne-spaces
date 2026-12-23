@@ -1,4 +1,5 @@
 export * from "./ids.js";
+export * from "./header.js";
 export * from "./pages.js";
 export * from "./sources.js";
 export * from "./derive.js";

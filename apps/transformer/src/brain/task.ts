@@ -1,5 +1,5 @@
 // Reads a Brain task: a Markdown file with YAML frontmatter and its history. The reading half of @xyne/brain-core's tasks.ts.
-import YAML from 'yaml';
+import { readHeader } from './header.js';
 
 export const TASK_STATES = ['requested', 'committed', 'done', 'dropped', 'moved-to-ticket'] as const;
 
@@ -47,8 +47,8 @@ function foldTask(task: Task): Task {
 export function parseTask(text: string): Task {
   if (!text.startsWith('---\n')) throw new Error('task file has no frontmatter');
   const end = text.indexOf('\n---', 4);
-  const data = (YAML.parse(text.slice(4, end)) ?? {}) as Record<string, unknown>;
-  const field = (key: string) => (data[key] == null ? '' : String(data[key]));
+  const data = readHeader(text.slice(4, end));
+  const field = (key: string) => String(data[key] ?? '');
 
   const history: TaskEntry[] = [];
   for (const line of text.slice(end + 4).split('\n')) {

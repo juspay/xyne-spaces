@@ -1,5 +1,5 @@
 // Reads a Brain page: a Markdown file with YAML frontmatter. The reading half of @xyne/brain-core's pages.ts.
-import YAML from 'yaml';
+import { readHeader, type HeaderValue } from './header.js';
 import { isName, NAME_MAX, PAGE_ID_RE } from './ids.js';
 
 export const PAGE_TYPES = ['thing', 'event'] as const;
@@ -95,9 +95,8 @@ interface ParseResult {
   errors: string[];
 }
 
-function asString(v: unknown): string {
-  if (v instanceof Date) return v.toISOString().slice(0, 10);
-  return typeof v === 'string' ? v.trim() : v == null ? '' : String(v).trim();
+function asString(v: HeaderValue | undefined): string {
+  return String(v ?? '').trim();
 }
 
 /** A date as YYYY-MM-DD, or "" for anything else (a time after it is dropped): these fields are stored readable. */
@@ -106,15 +105,15 @@ export function dayOf(value: string): string {
   return DATE_RE.test(day) ? day : '';
 }
 
-function asList(v: unknown): string[] {
-  if (v == null || v === '') return [];
+function asList(v: HeaderValue | undefined): string[] {
+  if (!v) return [];
   return (Array.isArray(v) ? v : [v]).map(asString).filter(Boolean);
 }
 
-function splitFrontmatter(text: string): { data: unknown; body: string } | null {
+function splitFrontmatter(text: string): { data: Record<string, HeaderValue>; body: string } | null {
   const m = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(text.replace(/\r\n?/g, '\n'));
   if (!m) return null;
-  return { data: YAML.parse(m[1]!), body: m[2]! };
+  return { data: readHeader(m[1]!), body: m[2]! };
 }
 
 export function stripGenerated(body: string): string {
@@ -138,14 +137,14 @@ export function parsePage(path: string, text: string): ParseResult {
   const fileSlug = (parts.pop() ?? '').replace(/\.md$/, '');
   const folder = parts.pop() ?? '';
 
-  let fm: { data: unknown; body: string } | null;
+  let fm: ReturnType<typeof splitFrontmatter>;
   try {
     fm = splitFrontmatter(text);
   } catch (e) {
-    return { errors: [`frontmatter is not valid YAML: ${(e as Error).message.split('\n')[0]}`] };
+    return { errors: [`the frontmatter can't be read: ${(e as Error).message}`] };
   }
-  if (!fm || typeof fm.data !== 'object' || fm.data === null) return { errors: ['missing YAML frontmatter between --- lines'] };
-  const d = fm.data as Record<string, unknown>;
+  if (!fm) return { errors: ['missing YAML frontmatter between --- lines'] };
+  const d = fm.data;
 
   // `docId` is the frontmatter name the local brain used for the slug; `slug` is accepted too.
   const slug = asString(d['slug']) || asString(d['docId']);

@@ -24,11 +24,9 @@
   "engines": {
     "node": ">=18.17.0"
   },
-  "dependencies": {
-    "yaml": "2.9.0"
-  },
   "devDependencies": {
     "@types/node": "20.19.43",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "yaml": "2.9.0"
   }
 }
