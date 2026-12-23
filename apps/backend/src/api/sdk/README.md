@@ -1,15 +1,5 @@
 # `/api/sdk` — the Xyne Spaces public API
 
-> **Not served.** Every HTTP route under `/api/sdk` has been removed: the retired v1/v2
-> routers, the public and authenticated routers, the v3 query/mutate dispatch, the direct
-> routes, `GET /v3/encryption-rules`, the Claw proxy, and the typed `api.sdk` routes
-> (`/health`, `/version`, the SSO device flow). The code behind them stays in this directory
-> as plain, unmounted functions and data — `sdkOperationHandler` and `SDK_V3` (v1/, v3/),
-> `DIRECT_ROUTES`, `directRouteHandlers` and `findDirectRoute` (direct.ts), `encryptionRules`
-> / `v3EncryptionRules`, `relayClawRequest` (claw/proxy.ts), `retiredSdkVersionError`,
-> `sdkVersionInfo` / `sdkHealthReport` (sdk.controller.ts), and the `sdkSso*` functions
-> (auth-sso/). The rest of this document describes the surface as it was served.
-
 The HTTP surface behind [`@xyne/spaces-sdk`](https://www.npmjs.com/package/@xyne/spaces-sdk).
 It authenticates the caller's Spaces session (the dashboard's cookie, or the same JWT as a
 Bearer header), then hands the work to code the product itself already runs.
@@ -26,25 +16,26 @@ same function within a few frames of stack.
 
 | File | Owns |
 |---|---|
-| `v1/mapper.ts` | SDK operation id → catalog operation or route |
-| `v1/parser.ts` | SDK operation id → the arguments its target expects |
-| `v1/index.ts` | The operation dispatch (`sdkOperationHandler`) every version builds on |
-| `v1/types.ts` | Shared types for the two above |
-| `v3/index.ts` | v3, the live version: v1's operation ids and routes, the Claw routes below, and `GET /encryption-rules` |
-| `operations.ts` | v3's operation resolver, importable without the router (the request-body decrypt uses it) |
-| `encryption-rules.ts` | `GET /encryption-rules`: operation id → client-encrypted Zero mutator, and its mention fields |
-| `retired.ts` | v1 and v2: every request answers `503 unavailable` |
-| `claw/proxy.ts` | `/claw/api/*`: Claw's product API, forwarded as the caller |
-| `claw/allowlist.ts` | Which Claw routes the proxy forwards |
-| `claw/session.ts` | The caller's session, rebuilt as the cookie Claw reads |
+| `catalog/mapper.ts` | SDK operation id → catalog operation or route (`resolveOperation`) |
+| `catalog/parser.ts` | SDK operation id → the arguments its target expects, and the mention fields (`MENTION_FIELDS`, `mentions.ts`) |
+| `catalog/run.ts` | Running an operation call (`runOperation`) for `/query` and `/mutate`; an id that resolves to a direct route re-enters the SDK API's router (`runSdkRoute`) |
+| `catalog/types.ts` | Shared types for the files above |
+| `catalog/exclusions.json` | The catalog operations the SDK does not expose, each with a reason |
+| `v3/index.ts` | v3, the live version: the catalog's operation ids (`V3`) |
+| `encryption-rules.ts` | The answer of `GET /encryption-rules`: operation id → client-encrypted Zero mutator and its mention fields, and SDK address → the manifest rule its request follows |
+| `retired.ts` | v1 and v2: their operation endpoints answer `503 unavailable` |
+| `claw/` | The Claw relay. Commented out until SDK 0.5.0 (see [Coming in SDK 0.5.0](#coming-in-sdk-050)) |
 | `query.ts` | Run one catalog query |
 | `mutation.ts` | Run one catalog mutator |
-| `direct.ts` | Call the product controllers behind the catalog gaps |
-| `handler.ts` | Request id, and the one error envelope |
+| `direct.ts` | Every address of `/api/sdk/v3` (`ROUTES`), each a typed route with the SDK's steps: the SDK API's own routes and copies of product routes (`mountSdkRoutes`), and the manifest rule each request follows (`sdkRequestRules`) |
+| `sdk.controller.ts`, `sdk-routes.ts` | The SDK API's own typed routes (`sdkApi` in `@xyne/spec`: `/query`, `/mutate`, `/encryption-rules`, `/me`, `/channels-desk/tickets`), plus `/version`, `/health` and the retired versions' endpoints (`api.sdk`, `api.sdkRetired`) |
+| `controllerError.ts` | A typed route's refusal as the SDK error for its status |
+| `handler.ts` | Request id, call log, and the one error envelope (`sdkRouteSteps`: what each SDK API route runs besides its typed route's steps) |
 | `errors.ts` | The error catalog, and `SdkApiError` |
 | `schemas/search.ts` | The search request schema |
+| `index.ts` | `mountSdkRoutes`, called by `app.ts` when the SDK API is on |
 
-`v1/` is the half that matters. Everything else is plumbing shared with the
+`catalog/` is the half that matters. Everything else is plumbing shared with the
 product.
 
 ---
@@ -64,9 +55,8 @@ SDK-specific token. `authenticateSdk` (`middleware/sdkAuth.ts`) takes it two way
   own) is ignored and the cookie answers. A session JWT that fails is refused
   as itself (`TOKEN_EXPIRED` can be refreshed), never swapped for the cookie.
 
-Whatever authenticated the call is the one session it acts as: the cookie sent
-on to claw-auth is rebuilt from that token (`claw/session.ts`), never copied
-from the request.
+Whatever authenticated the call is the one session it acts as. The login is each
+route's login step (framework/api.ts `build`, login `sdk`).
 
 Either way every check of `authMiddleware.authenticate` runs: the JWT, a revoked
 session, a user removed from the workspace or org, the email-domain policy. An
@@ -96,11 +86,14 @@ dashboard. The SDK (0.3.0 and later) does its half:
   (`direct.ts`), behind the SDK's login and run through their own controllers:
   `GET /transit/config`, `GET /transit/server-keys`, `POST /transit/register`
   (the route's own per-session rate limit, refused as `rate_limited`) and
-  `GET /encryption-manifest`. Session callers only: an app guest token gets
-  `forbidden`. The artifact bridge never forwards these four, since an app's
-  request runs as the viewer's dashboard session, whose key `register` would
-  replace. SDK 0.3.0–0.3.3 call the dashboard's `/api/transit/*` and
-  `/api/encryption-manifest` with the cookie, which still works.
+  `GET /encryption-manifest`. `register` takes `{ publicKey, pop }`. When the
+  encryption service holds a new key for verification (`TRANSIT_KEY_OTP_MODE`),
+  it answers 403 `TRANSIT_KEY_VERIFICATION_REQUIRED` and emails the member a code;
+  the client sends it sealed to `POST /transit/register/verify` and can ask for
+  another with `POST /transit/register/resend`. Session callers only: an app
+  guest token gets `forbidden`. The artifact bridge never forwards these, since
+  an app's request runs as the viewer's dashboard session, whose key `register`
+  would replace.
 - **Responses.** `encryptResponseBodyMiddleware` encrypts every JSON response
   for the session's registered key (`ENC:v1|tk-<version>|…`); the SDK decrypts.
   Event streams are not encrypted. A session with no registered key gets
@@ -112,17 +105,24 @@ dashboard. The SDK (0.3.0 and later) does its half:
   `GET /api/sdk/v3/encryption-rules`
   (`{ ops: { [opId]: { mutator, mentionFields } } }`). It expands mention
   shorthand in a `mentionFields` field before encrypting it, since the server
-  expands those (`MENTION_FIELDS` in `v1/parser.ts`) but leaves ciphertext alone.
-- **Server side of a write.** The request-body decrypt leaves a `/mutate` call
-  whose op runs a Zero mutator alone (`sdkMutatorNameFor` in `operations.ts`),
-  as it does a Zero push, and `/mutate` passes the caller's transit identity to
+  expands those (`MENTION_FIELDS` in `catalog/parser.ts`) but leaves ciphertext alone.
+- **Every other request.** Each SDK address follows a manifest `REQUEST` rule by
+  name, as every typed route does (framework/api.ts `requestRuleGate`): a product
+  route's copy follows the product route's rule (`tickets.update`), an SDK API
+  route its own (`sdkApi.query`). `GET /encryption-rules` lists them under
+  `routes`: `{ "POST /tickets": { name, route, plaintextFiles? } }`, so the client
+  encrypts exactly the fields the rule does not keep plaintext. A body that breaks
+  its rule is refused (409 `ENC_MANIFEST_STALE` from the encryption service, or 400
+  `ENC_CONTRACT_VIOLATION`); no rule is 400 `ENC_NO_MANIFEST_RULE`. Files go
+  encrypted (`x-file-encryption: XEF1`) except to a `plaintextFiles` route.
+- **Server side of a write.** `/query` and `/mutate` skip the transform
+  (`skipTransform` rules): `/mutate` passes the caller's transit identity to
   `runCatalogMutation`. Its `prepareEncryptedMutations` sends a ruled mutator's
   args to the encryption service exactly as for a Zero push, and refuses
   transit ciphertext in the args of a mutator without a rule.
   Its verdicts surface as `validation_failed` with the service's code as
   `reason` (`ENC_MANIFEST_STALE`: refetch the manifest and resend;
-  `TRANSIT_KEY_REQUIRED`: register again), or `503 unavailable` with
-  `reason: ENC_NOT_CONFIGURED`.
+  `TRANSIT_KEY_REQUIRED`: register again).
 
 ---
 
@@ -140,16 +140,18 @@ Both are mounted *before* the auth middleware on purpose, so a probe can tell
 
 ### Versions
 
-`/api/sdk/v3` is the only version served. Its operation ids, parsers and direct
-routes are v1's (the code still lives in `v1/`, which every version builds on);
-`V3_OVERRIDES` in `operations.ts` is where an id would change meaning. v3 is the
+`/api/sdk/v3` is the only version served. It serves the catalog's operation ids,
+parsers and direct routes (`catalog/`) as they are; a later version that changes
+what an id means resolves that id with its own target first. v3 is the
 version that speaks transit encryption (see [Transit encryption](#transit-encryption)).
 
 `/api/sdk/v1` (SDK 0.1.x) and `/api/sdk/v2` (SDK 0.2.x) are **retired**: they
-predate transit encryption, so every request to them answers `503 unavailable`
-with `reason: "api_version_retired"` and an upgrade message. `retired.ts` is
-mounted in `app.ts` before authentication and whether or not the SDK API is
-enabled, so an old client gets that answer with any session or none.
+predate transit encryption, so their operation endpoints (`POST /query` and
+`POST /mutate`, where every call of those clients goes) answer `503 unavailable`
+with `reason: "api_version_retired"` and an upgrade message. They are typed routes
+with no login (`api.sdkRetired`), mounted whether or not the SDK API is enabled,
+so an old client gets that answer with any session or none. Their other
+addresses are unknown addresses (`404`).
 
 Tables below write `v3`.
 
@@ -162,7 +164,7 @@ Tables below write `v3`.
 
 This pair is the bulk of the API: **492 operation ids**, 9 of them retired. `op` is an
 **SDK operation id** — `tickets.listKanban`, `channels.join` — not the name of a
-Zero operation. `v1/mapper.ts` resolves it; `v1/parser.ts` shapes the arguments;
+Zero operation. `catalog/mapper.ts` resolves it; `catalog/parser.ts` shapes the arguments;
 the target's own zod schema validates the result.
 
 That indirection is the point of versioning the surface. A caller never names a
@@ -174,7 +176,7 @@ is a 400, not a silent read, because reads go to the replica pool and writes ope
 a transaction.
 
 `generated` carries any row id the parser minted — Zero's optimistic-write model
-expects the writer to supply primary keys, so v1 mints them server-side and hands
+expects the writer to supply primary keys, so the SDK API mints them server-side and hands
 them back rather than making a caller invent them.
 
 Two other kinds of id:
@@ -187,7 +189,7 @@ Two other kinds of id:
   route with the parsed arguments as its body, and the response is the route's.
 
 Every catalog query and mutator should be mapped here or listed in
-`v1/exclusions.json` with a reason. Nothing enforces this automatically, so a
+`catalog/exclusions.json` with a reason. Nothing enforces this automatically, so a
 change to the catalog needs a matching change to one of the two.
 
 Retargets that change what an existing id returns:
@@ -242,7 +244,7 @@ scope apply as they do for the dashboard.
 | `GET /api/sdk/v3/conversations/recent-visited` | → `{ days, channels }` |
 | `GET /api/sdk/v3/conversations/by-message/:messageId` | → the conversation row. 404 unless the caller could read that message (workspace, private-channel membership, `visibleTo`) |
 
-#### Notifications and daily brief
+#### Notifications
 
 | | |
 |---|---|
@@ -252,26 +254,6 @@ scope apply as they do for the dashboard.
 | `PATCH /api/sdk/v3/notifications/:id/read` | `{ channelId?, conversationId? }` → `{}` |
 | `PATCH /api/sdk/v3/notifications/:id/dismiss` | → `{}` |
 | `GET`/`PUT /api/sdk/v3/notifications/preferences` | Per-type `{ browserEnabled, emailEnabled, slackEnabled }`; `PUT` → `{}` |
-| `GET /api/sdk/v3/daily-brief/latest` | Today's (or the latest) brief |
-| `GET /api/sdk/v3/daily-brief/history` | `?limit` |
-| `GET /api/sdk/v3/daily-brief/dates` | `?limit` |
-| `GET /api/sdk/v3/daily-brief/by-date/:date` | `:date` is `YYYY-MM-DD` |
-| `GET`/`PUT /api/sdk/v3/daily-brief/config` | `{ enabled?, instructions?, instructionsEnabled? }` |
-| `GET`/`PUT /api/sdk/v3/daily-brief/settings` | `{ agentSlug }`; the write is org-admin only, enforced by claw-auth |
-
-#### Radar
-
-| | |
-|---|---|
-| `GET /api/sdk/v3/radar/feed/pending-me` | → `{ threads }` |
-| `GET /api/sdk/v3/radar/feed/waiting-on` | → `{ threads }` |
-| `GET /api/sdk/v3/radar/feed/pending-others` | `?page&mutedPage&pageSize&holders&channels&createdFrom&createdTo` → a page; without `page`, `{ threads }` |
-| `POST /api/sdk/v3/radar/items/:itemId/resolve` | → the action result |
-| `POST /api/sdk/v3/radar/items/:itemId/dismiss` | → the action result |
-| `GET /api/sdk/v3/radar/rules` | → `{ rules }` |
-| `POST /api/sdk/v3/radar/rules` | `{ conditions }` → `{ rule }`; at most `MAX_RULES` |
-| `PATCH /api/sdk/v3/radar/rules/:ruleId` | `{ conditions }` → `{ rule }` |
-| `DELETE /api/sdk/v3/radar/rules/:ruleId` | → `{ id }` |
 
 #### Emojis, canvases, tickets
 
@@ -284,6 +266,7 @@ scope apply as they do for the dashboard.
 | `POST /api/sdk/v3/canvases/create` | `{ title, markdown?, visibility?, channelId? }` → `{ id, title, url, visibility, channelId }`; a `channelId` must be one the caller belongs to. A transit client sends no `markdown` and writes it with the PATCH |
 | `GET /api/sdk/v3/canvases/:canvasId/markdown` | → `{ id, title, markdown, url }`; the content of the live document, converted to Markdown; view access required. A canvas with a content key answers a transit session `{ id, title, url, content, canvasContentKey }` (the blob and its key sealed for that session; the backend never decrypts) and anyone else 409 `CANVAS_ENCRYPTED` |
 | `PATCH /api/sdk/v3/canvases/:canvasId/markdown` | `{ markdown }` → `{ id, title, url }`; replaces the content (whiteboards in it are kept); edit access required. A canvas with a content key takes `{ content, baseRev }` instead: `{ v: 1, blocks: null, markdown }` sealed under its key; the backend applies it to the live document (if that fails, it stays a markdown reply that the next editor applies); 409 `CANVAS_REV_CONFLICT` when `baseRev` is not the stored `rev` |
+| `POST /api/sdk/v3/canvases/:canvasId/versions` | `{ id, name, content?, contentHash? }` → the saved version; edit access required. Also the operation id `canvases.saveVersion` |
 | `POST /api/sdk/v3/canvases/upload` | Multipart `file` + `canvasId`, `width?`, `height?` → `{ attachmentId, fileName, fileSize, mimeType, thumbnailUrl }`; edit access required |
 | `GET /api/sdk/v3/canvases/labels` | `?canvasIds` (comma-separated, ≤ 200) → `{ labels: { [canvasId]: Label[] } }` |
 | `GET /api/sdk/v3/canvases/labels/suggestions` | `?query&offset&limit` → `{ labels, offset, limit }` |
@@ -293,7 +276,7 @@ scope apply as they do for the dashboard.
 | `POST /api/sdk/v3/sub-tickets/link` | `{ ticketId, mappedTicketId, subTicketTitle? }` → `{ subTicketId, mappingId }`. Attaches the existing ticket `mappedTicketId` under `ticketId`, as the app's "Add existing sub-ticket" does: write access to the parent, read access to the child, manual boards only, no cycles, one parent per ticket (otherwise 409) |
 | `POST /api/sdk/v3/sub-tickets/unlink` | `{ mappingId }` → empty `204`. Removes the link and its sub-ticket row; the child ticket itself is kept |
 
-#### Desk metrics and desk report
+#### Desk metrics
 
 Access is the controllers' own: channel membership, desk owner or channel
 admin (guests keep trend-only reads on the two dashboard metrics routes), and
@@ -305,97 +288,24 @@ params are JSON-encoded string arrays, as the dashboard sends them.
 | `GET /api/sdk/v3/channels/:channelId/metrics` | `?timeRange&dateBasis&assigneeIds&stageNames&priorities&userGroupIds&tagValues&aiCategories&customFieldKeys&customFieldPerKeyFilters` → `DeskMetricsResponse` (`timeRange` is `startMs_endMs`, ≤ 90 days, default last 7) |
 | `GET /api/sdk/v3/desk-metrics/aggregate` | The same filters + `?channelIds` (comma-separated, ≤ 20) → `DeskMetricsAggregateResponse` (`perDesk`, `skipped`) |
 | `GET /api/sdk/v3/desk-metrics/desks` | → `{ desks }`, trimmed to desks the caller manages |
-| `GET /api/sdk/v3/desk-report/:channelId/latest` | → `{ report, canGenerate }`; `report` is null if none was ever generated |
-| `GET /api/sdk/v3/desk-report/:channelId/view` | `?download=1` → the latest completed report as **`text/html`**, not JSON (passed through with the controller's `Content-Type`, `Content-Disposition` and CSP) |
-| `POST /api/sdk/v3/desk-report/:channelId/generate` | → `{ started: true }`. **Starts an agent run**; owner / channel admin only. A refusal (run already in flight, no owner, agent not installed, report disabled) is `validation_failed` |
-| `GET /api/sdk/v3/claw/desk-metrics/desks` | → `{ desks }` (the agent-facing mount) |
-| `POST /api/sdk/v3/claw/desk-metrics/query` | `{ channelIds, timeRange?, lastDays?, metrics?, includeTickets?, customFieldBreakdown?, …filters }` → `DeskMetricsQueryResponse` (`desks`, `skipped`, `perDesk?`, `notes`). No `metricsEnabled` gate |
 
-### Claw
+### Coming in SDK 0.5.0
 
-Xyne Claw (`apps/xyne-claw-auth`) is a separate service. Two ways in:
+Claw, and what Claw powers (radar, connectors, the daily brief and the desk report), are not served until SDK 0.5.0. Their
+routes are kept commented out: the contracts in `@xyne/spec` `sdk-api/` (`claw`,
+`claw-api`, `connectors`, `radar`), their controllers in `sdk.controller.ts` and
+`sdk-routes.ts`, their entries in `direct.ts`, and the relay in `claw/`. Their addresses
+answer 404 until then:
 
-**Relayed with the deployment's service credential**:
-
-| | |
-|---|---|
-| `GET /api/sdk/v3/claw/agents` | Agents this caller can dispatch |
-| `GET /api/sdk/v3/claw/runs/:sessionId` | Status and result of a run |
-
-The SDK can't start a run: under encryption a run needs a passkey-approved
-browser (or a scheduled job's delegation), and an SDK caller has neither.
-
-**As the caller**:
-
-| | |
-|---|---|
-| `* /api/sdk/v3/claw/api/<path>` | Claw's `/claw/api/v1/<path>`, if `claw/allowlist.ts` allows it |
-
-How "as the caller" works: claw-auth never checks a Spaces JWT itself. It
-forwards the request's `Cookie` to Spaces `/api/auth/me`, which reads
-`xyne_last_workspace` and then `xyne_ws_<ws>_token`. `claw/session.ts` rebuilds
-exactly that cookie from the JWT that just authenticated the SDK call (Bearer
-first, then the workspace cookie). claw-auth sees the user's ordinary session:
-it passes `requireAuth`, the cookie-only `requireUserAuth` and
-`requireNoAccessToken`, and every Claw ACL runs as that user. No S2S key is
-sent, and no identity header from the caller is forwarded. App guest tokens are
-refused (`forbidden`).
-
-The run stream calls `runClawAgentStream` (the Ask AI v2 path) with debugger
-frames off, so it sends the dashboard's frames: `start`, `delta`,
-`reasoning_delta`, `tool_invocation`, `plan`, `attachment`, `ui_flow`,
-`complete`, `follow_ups`, `error`, a `ping` every 20 s, and `end` last. A caller
-hanging up stops the upstream fetch, not the run.
-
-The proxy:
-
-- **Allowlist, deny by default.** Allowed: the user-facing mounts (agents,
-  subagents, skills, tools, memory, runs, run cancel/interrupt, agent-chat,
-  scheduled jobs, KB, the caller's users/connections/OAuth, servers, settings,
-  artifacts, artifact apps, design systems/shares, chain workflows, spaces,
-  organizations (GET), daily brief, proactive inbox, sandbox (GET), digital twin,
-  local harness devices, gateway registry, dashboard, research agent). Denied:
-  every internal, webhook, pod-session, CLI, OAuth-callback and admin route,
-  and admin-only routes inside allowed mounts. A denied route is `not_found`
-  without reaching Claw.
-- **Request:** method, path, query and body pass through. JSON and form bodies
-  are re-encoded; anything else (multipart) is streamed unread. Only
-  `content-type`, `content-length`, `accept` and the request id are forwarded.
-- **Response:** Claw's 2xx JSON body verbatim (`{ success, data, ... }`; the SDK
-  unwraps it). Event streams and binary bodies are piped as they arrive. Claw's
-  4xx/5xx becomes the SDK envelope by status, with Claw's `code` as `reason`
-  (409 `SLUG_TAKEN` is `validation_failed`, reason `SLUG_TAKEN`; a 503 is
-  `internal`, retryable).
-
-### Connectors
-
-External data through the **viewer's own** claw-auth connection (Pulse, GitHub,
-Grafana, …), relayed through Spaces by `clawConnectorsService`:
-
-| | |
-|---|---|
-| `GET /api/sdk/v3/connectors` | Connectors the viewer can see → `{ connectors }` |
-| `GET /api/sdk/v3/connectors/:type/tools` | The connector's tools, write ones flagged → `{ tools }` |
-| `POST /api/sdk/v3/connectors/:type/call` | `{ tool, args? }` → `{ content }` (raw MCP text) |
-| `POST /api/sdk/v3/connectors/:type/connect` | `{ returnTo? }` → `{ kind: 'oauth', authUrl }` or `{ kind: 'manual', settingsUrl }` |
-
-- **Runs as the viewer.** claw-auth resolves the viewer's personal connection, or
-  the org's shared one — never credentials pinned to an agent. The token stays in
-  claw-auth; the app only ever sees the tool's output.
-- **Read-only.** A write tool is refused with `403 forbidden`,
-  `details: { connector, tool, reason: 'write_tool' }`.
-- No connection yet is `409 not_connected`, `details: { connector }`; the app can
-  call `connect` and open the returned `authUrl` (or send the user to
-  `settingsUrl` for connectors set up with a credential form). `connect` is
-  limited to 10 per minute per viewer (it can register an OAuth client with the
-  provider); past that it is `429 rate_limited`.
-- App calls get their own MCP session in claw-auth, never one an agent run
-  opened, so an agent's pinned credential can't serve a viewer's call.
-- Claw's own plumbing (`xyne-spaces`, `xyne-spaces-app-tools`,
-  `heisenberg`, `research-agent-mcp`) is never listed
-  and reads as `404`.
-- `:type` is the connector's `McpServer.type`, `/^[a-z0-9][a-z0-9_-]{0,63}$/`.
-  A tool the connector does not advertise is a `400`.
+- `GET /claw/agents`, `GET /claw/runs/:sessionId`, `GET /claw/desk-metrics/desks`,
+  `POST /claw/desk-metrics/query`, and the Claw relay `* /claw/api/<path>`;
+- `GET /connectors`, `GET /connectors/:type/tools`, `POST /connectors/:type/call`,
+  `POST /connectors/:type/connect`;
+- `/radar/feed/*`, `/radar/items/:itemId/*`, `/radar/rules[/:ruleId]`.
+- the daily brief, which a Claw agent writes and claw-auth stores: `/daily-brief/latest`,
+  `/history`, `/dates`, `/by-date/:date`, `/config`, `/settings`;
+- the desk report, which a Claw agent writes: `/desk-report/:channelId/latest`, `/view`,
+  `/generate`.
 
 ---
 
@@ -430,7 +340,7 @@ produce lands on exactly one of them.
 | `not_connected` | 409 | | The viewer has no usable connection for this connector |
 | `rate_limited` | 429 | ✓ | Too many connector sign-ins started; wait, then retry |
 | `internal` | 500 | ✓ | Everything else |
-| `unavailable` | 503 | | A retired API version (`reason: api_version_retired`), or encryption not configured for a client-encrypted mutation (`reason: ENC_NOT_CONFIGURED`). Unlike `internal`, its `message` is kept |
+| `unavailable` | 503 | | A retired API version (`reason: api_version_retired`), or a handler that answered 503. Unlike `internal`, its `message` is kept |
 
 This replaced a twelve-code vocabulary. Three of those codes had no producer
 anywhere in the codebase, `rate_limited` described a limiter that does not
@@ -452,7 +362,7 @@ Three behaviours worth knowing:
   error is echoed too, since the mapping cannot tell them apart — give a new
   domain failure a typed error if its message should not be public.
 - **An unknown operation id is a 404**, not a 400 — whether it is missing from
-  `v1/mapper.ts` or names a catalog operation that no longer exists. Both are
+  `catalog/mapper.ts` or names a catalog operation that no longer exists. Both are
   tagged before dispatch, so neither can be confused with an operation that ran
   and refused.
 
@@ -483,7 +393,9 @@ bodies are never logged: arguments and results carry message text, emails and
 ticket content. A request rejected before an operation resolves (failed auth,
 unknown path) still gets a line, without `op`; a client that hangs up first is
 logged as `499` with `aborted: true`. Device-flow sign-in (`/api/sdk/auth/sso`)
-is mounted ahead of this router and is not in the call log.
+is mounted ahead of this router and is not in the call log. An address no route
+serves gets the contract gate's `404 { error: 'Not found' }`, before the SDK API
+sees it.
 
 ---
 
@@ -520,15 +432,40 @@ drifted: the SDK's copy omitted the mutator name passed to
 
 ### Direct
 
-`direct.ts` invokes the product controller through a capturing stub — controllers
-write their own Express response, so the body is intercepted and re-emitted in
-the SDK envelope. The principal is presented on `req.user`, which is where both
-the controllers and `tenantScopeMiddleware` read identity from.
+Every address in `direct.ts` (`ROUTES`) is a typed route, built like every other
+(framework/api.ts `build`), with the SDK API's login and steps:
 
-A route may declare `query` and `body` schemas (the controller receives the parsed
-values, so unaccepted fields are stripped) and `guards`, which run first and
-restate protection the product route gets from somewhere that does not apply
-under `/api/sdk` — a URL-keyed ACL, or nothing.
+- **A product route the SDK also serves** is a copy of it at the SDK address
+  (`mountSdkCopy`, as `mountClawUser` serves the Claw routes): its contract, rate
+  limit, upload parsing, access checks, controller and answer check, so the SDK
+  and the product cannot drift. The copy follows the product route's manifest rule
+  by its name, under the `default` tag, and its files are handled as the product
+  route's (`clientFileEncryption`).
+- **An SDK operation with no product route to share** is one of the SDK API's own
+  typed routes: its contract in `@xyne/spec` `sdk-api/`, its controller in
+  `sdk.controller.ts`, placed in `sdk-routes.ts` (`mountSdkApi`). Its rule is named
+  `sdkApi.<name>`.
+
+Both are mounted on the SDK API's router at `/api/sdk/v3` only when
+`SDK_API_ENABLED` is on; otherwise the contract gate answers 404.
+
+What each route runs besides its typed route's steps (`sdkRouteSteps` in
+`handler.ts`): the request id and call log; its own `query` and `body` schemas
+(which may coerce), `mapQuery` / `mapBody` adjustments and `guards`, before the
+contract's check; `unwrap` into the SDK's response shape; and the error envelope
+for every refusal, whether a step writes it (a request that breaks its contract, a
+missing manifest rule, the encryption service's verdict, a controller's
+`ContractError`: `controllerError`, with its `code` kept as the reason) or passes
+it on (an `SdkApiError`, an `AppError`, an upload or body limit). A copy's checks
+and controller see its product route's method and address, with the request's
+ids (`POST /api/tickets/t1` for `PATCH /api/sdk/v3/tickets/t1`), so a check keyed
+by the URL (the route ACL) decides as it does for the product. Guards add what the
+SDK asks for besides, or restate protection the product route gets from somewhere
+a copy does not reach. A page or file answer (the Vespa schema) is written as
+the product route writes it; so are its own plain-text refusals.
+
+An operation id that resolves to a direct route re-enters the SDK API's router at
+that route's address (`runSdkRoute`), so all of its steps run.
 
 ---
 
@@ -536,7 +473,7 @@ under `/api/sdk` — a URL-keyed ACL, or nothing.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SDK_API_ENABLED` | `false` | Was the master switch for mounting the routes; nothing reads it now that no route is mounted |
+| `SDK_API_ENABLED` | `false` | Master switch. No `/api/sdk/v3` route is mounted when false |
 | `DATABASE_READ_REPLICA_POOL_URL` | — | Where reads go. Required in production; outside it, falls back to the primary pool |
 | `JWT_SECRET` | — | Signs and verifies session tokens. Already required by the app |
 
@@ -562,12 +499,12 @@ spend their own API budget.
 
 ## Extending it
 
-**A new Zero query or mutator** needs one entry in `v1/mapper.ts` to be
-reachable, plus one in `v1/parser.ts` if its arguments need shaping. If it is
-deliberately not exposed, list it in `v1/exclusions.json` with a written reason
+**A new Zero query or mutator** needs one entry in `catalog/mapper.ts` to be
+reachable, plus one in `catalog/parser.ts` if its arguments need shaping. If it is
+deliberately not exposed, list it in `catalog/exclusions.json` with a written reason
 instead. Nothing checks this automatically, so keep the two in step by hand.
 
-`v1/exclusions.json` is the other half of `v1/mapper.ts`: between them they
+`catalog/exclusions.json` is the other half of `catalog/mapper.ts`: between them they
 partition the catalog, and every operation must be in exactly one. An entry
 carries a reason from a fixed grammar —
 `superseded-by:<name> | legacy-unused | internal | deferred:<why>` — so "not
@@ -580,9 +517,12 @@ it inside the published package would hand every consumer a list of internal
 operation names and the reasons each is withheld — which is the opposite of what
 the versioned surface is for.
 
-**A new direct route** is one entry in `DIRECT_ROUTES` in `direct.ts`, backed by either a
-`controller` (writes an Express response, gets captured) or a `service` (returns a
-value). Never both — the type enforces it.
+**A new direct route** is one entry in `ROUTES` in `direct.ts`, naming the typed route
+it serves (`typed: { contract }`): the product's own contract when the app has the route
+(a session route with a manifest rule), else a new one in `@xyne/spec` `sdk-api/` with
+its controller in `sdk.controller.ts`, its place in `sdk-routes.ts`, and its rule
+(`sdkApi.<name>`, `default` tag) in the private `apps/encryption/manifest.json`. There
+is no other kind of route here.
 
 **Changing the error envelope** means `handler.ts` and `errors.ts` together,
 and the SDK's `core/errors.ts` by hand: nothing checks that the two agree, so a

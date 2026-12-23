@@ -1,0 +1,192 @@
+/**
+ * Running an SDK operation call, for the `/query` and `/mutate` endpoints.
+ *
+ * A client posts an operation id and its arguments; this resolves the id through
+ * `mapper.ts`, shapes the arguments through `parser.ts`, and runs the result on
+ * the same code path the app's own query/mutate fallback takes.
+ *
+ * What a caller never sends, and never sees, is the name of the Zero operation
+ * behind its request. That is the difference between this and the old unversioned
+ * `/api/sdk/catalog/*` routes (gone; unrelated to this folder): there, the client named the catalog
+ * operation, so every catalog rename was a breaking change for every installed
+ * copy of the SDK.
+ *
+ * The endpoint has to agree with the operation's kind. Posting a mutator to
+ * `/query` is a 400 rather than a silent read, because the two endpoints are not
+ * interchangeable server-side — reads go to the replica pool and writes open a
+ * transaction.
+ *
+ * The endpoints are typed routes (`sdkApi.query`, `sdkApi.mutate`, sdk.controller.ts), served by
+ * the SDK API behind its login; this file is what they run.
+ */
+
+import type { Request, Response } from 'express';
+import type { Context } from '@xyne/shared';
+import { db } from '@/database/client';
+import type { AuthData } from '@/zero/mutators';
+import type { TransitCaller } from '@/services/encryption/types';
+import type { AuthenticatedUser } from '@/types/express';
+import { callQuery } from '../query';
+import { callMutator } from '../mutation';
+import { runSdkRoute } from '@/framework/api';
+import { SdkApiError } from '../errors';
+import { parseArgs } from './parser';
+import type { OperationKind, OperationTarget } from './types';
+
+/** The SDK auth context for the session user (orgId is not on the session, so it is looked up). */
+async function buildAuthContext(user: AuthenticatedUser | undefined): Promise<{ ctx: Context; authData: AuthData }> {
+  if (!user) {
+    throw new SdkApiError('unauthenticated', 'Missing authenticated principal.');
+  }
+
+  // Fetch orgId from orgMember table (not available on req.user)
+  const orgMember = await db.orgMember.findUnique({
+    where: { memberId: user.memberId },
+    select: { orgId: true },
+  });
+
+  if (!orgMember) {
+    throw new SdkApiError('unauthenticated', 'Organization membership not found.');
+  }
+
+  const ctx: Context = {
+    userID: user.id,
+    workspaceId: user.workspaceId,
+    role: user.role,
+    orgRole: user.orgRole,
+    memberId: user.memberId,
+  };
+
+  const authData: AuthData = {
+    sub: user.id,
+    email: user.email,
+    name: user.name,
+    displayName: user.displayName ?? undefined,
+    workspaceId: user.workspaceId,
+    orgId: orgMember.orgId,
+    role: user.role,
+    orgRole: user.orgRole,
+    memberId: user.memberId,
+  };
+
+  return { ctx, authData };
+}
+
+/**
+ * What makes one API version differ from another: the label it reports and the
+ * operation ids it resolves. Everything else — parsers, direct routes, the
+ * error envelope — is shared, so a new version is a new resolver, never a copy of this file.
+ */
+export interface SdkVersion {
+  readonly label: 'v3';
+  readonly resolve: (op: string) => OperationTarget | undefined;
+}
+
+/** The call's name for the call log (`req.sdkCall`): the operation id and what it resolved to. */
+export function operationCallName(version: SdkVersion, op: unknown): NonNullable<Request['sdkCall']> | undefined {
+  if (typeof op !== 'string' || !op) return undefined;
+  const target = version.resolve(op);
+  return { op, kind: !target || target.kind === 'retired' ? 'unknown' : target.kind };
+}
+
+/** One operation call, as the endpoint's typed route received it. */
+export interface OperationCall {
+  readonly op: string;
+  readonly args: unknown;
+  readonly user: AuthenticatedUser | undefined;
+  readonly transitCaller: TransitCaller;
+}
+
+/**
+ * What an operation call answers: a query's `data`, a mutator's success (with the ids it minted),
+ * or, for an id that resolves to a direct route, that route run on the caller's request, which
+ * writes the answer itself.
+ */
+export type OperationAnswer =
+  | { readonly kind: 'data'; readonly data: unknown }
+  | { readonly kind: 'written'; readonly generated?: Readonly<Record<string, string>> }
+  | { readonly kind: 'direct'; readonly run: (req: Request, res: Response) => Promise<void> };
+
+/**
+ * Run an operation id on its endpoint. The endpoint has to agree with the operation's kind: a
+ * mutator posted to `/query` is refused, naming the right endpoint.
+ */
+export async function runOperation(
+  version: SdkVersion,
+  endpoint: Extract<OperationKind, 'query' | 'mutator'>,
+  call: OperationCall,
+): Promise<OperationAnswer> {
+  const { ctx, authData } = await buildAuthContext(call.user);
+  const { op, args } = call;
+
+  const target = version.resolve(op);
+  if (!target) {
+    throw new SdkApiError('not_found', `Unknown operation "${op}" in API ${version.label}.`);
+  }
+  if (target.kind === 'retired') {
+    throw new SdkApiError('not_found', `Operation "${op}" was retired: ${target.reason}`);
+  }
+  if (target.kind === 'direct') {
+    // Accepted on either endpoint: an id that moved onto a route was shipped
+    // as a query or a mutator, and the client still posts it there.
+    const parsed = parseArgs(op, args);
+    return { kind: 'direct', run: (req, res) => runDirect(target, parsed.args as Record<string, unknown>, req, res) };
+  }
+  if (target.kind !== endpoint) {
+    // Naming the right endpoint rather than just refusing: this is a client
+    // bug, and the fix is mechanical.
+    throw new SdkApiError(
+      'validation_failed',
+      `Operation "${op}" is a ${target.kind}; send it to /api/sdk/${version.label}/${
+        target.kind === 'mutator' ? 'mutate' : target.kind
+      }.`,
+    );
+  }
+
+  const parsed = parseArgs(op, args);
+
+  if (endpoint === 'query') {
+    const data = await callQuery(target.name, parsed.args, ctx);
+    const result = parsed.mapResult ? parsed.mapResult(data) : data;
+    return { kind: 'data', data: result ?? null };
+  }
+
+  await callMutator(target.name, parsed.args, authData, call.transitCaller);
+  // `generated` carries any id this layer minted, so a caller that just created
+  // a row learns its id without having had to supply one.
+  return { kind: 'written', ...(parsed.generated ? { generated: parsed.generated } : {}) };
+}
+
+/**
+ * Run an operation id that resolves to a direct route.
+ *
+ * The request is re-entered into the SDK API's router under the route's method and
+ * path (runSdkRoute), with the parsed arguments as its body, so the route's own steps
+ * (its manifest rule included) and response shaping apply unchanged. It is the request
+ * itself that is rewritten, not a copy: the tenant scope holds this object, and route
+ * steps mark it. Settles when the route has answered, or rejects with whatever it
+ * failed with.
+ */
+function runDirect(
+  target: Extract<OperationTarget, { kind: 'direct' }>,
+  args: Record<string, unknown>,
+  req: Request,
+  res: Response,
+): Promise<void> {
+  const path = target.path(args);
+  const original = { method: req.method, url: req.url, body: req.body as unknown, apiContract: req.apiContract };
+  req.body = args;
+
+  return new Promise<void>((resolve, reject) => {
+    // Back to what the error handler should log: the request as it arrived. Reaching it at all
+    // means the route did not answer: either it failed, or nothing matched, which is a mapper bug
+    // rather than a caller's.
+    const failed = (err?: unknown): void => {
+      Object.assign(req, original);
+      reject(err ?? new SdkApiError('internal', `No direct route serves ${target.method} ${path}.`));
+    };
+    res.once('finish', () => resolve());
+    res.once('close', () => resolve());
+    if (!runSdkRoute(req, res, target.method, path, failed)) failed();
+  });
+}
