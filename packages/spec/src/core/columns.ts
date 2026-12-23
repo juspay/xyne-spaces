@@ -12,8 +12,8 @@ import type { z } from 'zod';
  */
 
 const agentToolsMapping = ['specialDescription'] as const;
-/** The Brain's page index: the written text derive passes on to compose (title, one-liner, a task's text, the names it shows). */
-const brainPage = ['title', 'oneLiner', 'taskText', 'owner', 'taskFor'] as const;
+/** The Brain's page index: the written text derive passes on to compose (a page's name, title, one-liner, a task's text, the people it shows). */
+const brainPage = ['slug', 'title', 'oneLiner', 'taskText', 'owner', 'taskFor'] as const;
 const call = ['title', 'aiSummary', 'description'] as const;
 const callMessage = ['message'] as const;
 const canvas = ['title'] as const;

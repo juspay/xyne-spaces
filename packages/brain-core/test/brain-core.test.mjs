@@ -8,7 +8,7 @@ import {
   embedText,
   generatedFor,
   isBrainScope,
-  pageDocId,
+  pageDigest,
   parsePage,
   sourceIdOf,
   toText,
@@ -67,9 +67,8 @@ test("checkPages: links, sources and event references", () => {
 });
 
 test("ids are stable and opaque", () => {
-  assert.match(pageDocId("u1", "vespa"), /^p_[0-9a-f]{20}$/);
-  assert.equal(pageDocId("u1", "vespa"), pageDocId("u1", "vespa"));
-  assert.notEqual(pageDocId("u1", "vespa"), pageDocId("u2", "vespa"));
+  assert.match(pageDigest("vespa"), /^[0-9a-f]{64}$/);
+  assert.notEqual(pageDigest("vespa"), pageDigest("vespa-2"));
   assert.match(sourceIdOf("file-1", 1), /^s_[0-9a-f]{12}$/);
   assert.notEqual(sourceIdOf("file-1", 1), sourceIdOf("file-1", 2));
   assert.equal(vespaDocId("u1", "p_x"), "u1~p_x");

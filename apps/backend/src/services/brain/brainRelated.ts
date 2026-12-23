@@ -46,7 +46,7 @@ export const ROW_FIELDS = {
   lastDate: true,
 } as const;
 
-type SealedField = 'title' | 'oneLiner' | 'taskText' | 'owner' | 'taskFor';
+type SealedField = 'slug' | 'title' | 'oneLiner' | 'taskText' | 'owner' | 'taskFor';
 /** A row as `db` reads it: the sealed columns are boxed. */
 export type BrainPageRow = Omit<Pick<BrainPage, keyof typeof ROW_FIELDS>, SealedField> & Record<SealedField, UnreadableString | null>;
 
@@ -82,11 +82,11 @@ export async function relatedRows(owner: Owner, page: BrainPageRow, brainOwner: 
   const read = async (where: Prisma.BrainPageWhereInput, rest: { orderBy?: Prisma.BrainPageOrderByWithRelationInput[]; take?: number } = {}) =>
     (await db.brainPage.findMany({ where: { ...mine, ...where }, select: ROW_FIELDS, ...rest })) as BrainPageRow[];
   /** Events, newest first, at most MAX_EVENTS. */
-  const events = (where: Prisma.BrainPageWhereInput, take = MAX_EVENTS + 1) => read({ type: 'event', ...where }, { orderBy: [{ date: 'desc' }, { slug: 'desc' }], take });
-  /** The pages these slugs name (a track, a task's track), for their titles. */
-  const named = (slugs: readonly (string | null | undefined)[]) => {
-    const wanted = [...new Set(slugs.filter((slug): slug is string => !!slug))];
-    return wanted.length > 0 ? read({ slug: { in: wanted }, type: { not: 'task' } }) : Promise.resolve([]);
+  const events = (where: Prisma.BrainPageWhereInput, take = MAX_EVENTS + 1) => read({ type: 'event', ...where }, { orderBy: NEWEST, take });
+  /** The pages with these ids (a track, a task's track), for their titles. */
+  const named = (ids: readonly (string | null | undefined)[]) => {
+    const wanted = [...new Set(ids.filter((id): id is string => !!id))];
+    return wanted.length > 0 ? read({ pageId: { in: wanted }, type: { not: 'task' } }) : Promise.resolve([]);
   };
   /** The person pages of these keys (a track's owner, an event's first participant), for their titles. */
   const peopleBy = (keys: readonly (string | null | undefined)[]) => {
@@ -94,20 +94,19 @@ export async function relatedRows(owner: Owner, page: BrainPageRow, brainOwner: 
     return wanted.length > 0 ? read({ type: 'thing', kind: 'person', personKeys: { hasSome: wanted } }) : Promise.resolve([]);
   };
   const result = (cut: boolean, ...groups: BrainPageRow[][]): RelatedRows => {
-    const bySlug = new Map([page, ...groups.flat()].map((row) => [row.slug, row]));
-    // In slug order, as the sections' lists without another order are.
-    return { rows: [...bySlug.values()].sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0)), cut };
+    const byId = new Map([page, ...groups.flat()].map((row) => [row.pageId, row]));
+    return { rows: [...byId.values()], cut };
   };
 
   if (page.type === 'event') {
-    const [ledTo, replacedBy] = await Promise.all([events({ causedBy: { has: page.slug } }), events({ supersedes: { has: page.slug } })]);
+    const [ledTo, replacedBy] = await Promise.all([events({ causedBy: { has: page.pageId } }), events({ supersedes: { has: page.pageId } })]);
     return result(ledTo.length > MAX_EVENTS || replacedBy.length > MAX_EVENTS, ledTo, replacedBy);
   }
 
   if (page.kind === 'person') {
     const names = page.personKeys;
     const [theirs, tasks] = await Promise.all([
-      events({ OR: [{ personKeys: { hasSome: names } }, { affects: { has: page.slug } }] }),
+      events({ OR: [{ personKeys: { hasSome: names } }, { affects: { has: page.pageId } }] }),
       read({ type: 'task', state: { in: OPEN_STATES }, personKeys: { hasSome: names } }, { orderBy: [{ pageUpdatedAt: 'desc' }], take: MAX_CHILDREN }),
     ]);
     // "decided:" under each meeting listed: the newest ones they and the Brain's owner were both in.
@@ -116,7 +115,7 @@ export async function relatedRows(owner: Owner, page: BrainPageRow, brainOwner: 
     const meetings = theirs
       .filter((event) => event.kind === 'meeting' && isIn(event, names) && isIn(event, ownerNames))
       .slice(0, MEETINGS_SHOWN)
-      .map((event) => event.slug);
+      .map((event) => event.pageId);
     const [decisions, tracks] = await Promise.all([
       meetings.length > 0 ? read({ type: 'event', kind: 'decision', causedBy: { hasSome: meetings } }) : [],
       named(tasks.map((task) => task.partOf)),
@@ -126,25 +125,25 @@ export async function relatedRows(owner: Owner, page: BrainPageRow, brainOwner: 
 
   if (page.kind !== 'product' && page.kind !== 'project') {
     const [children, about] = await Promise.all([
-      read({ partOf: page.slug }, { orderBy: [{ pageUpdatedAt: 'desc' }], take: MAX_CHILDREN }),
-      events({ affects: { has: page.slug } }),
+      read({ partOf: page.pageId }, { orderBy: [{ pageUpdatedAt: 'desc' }], take: MAX_CHILDREN }),
+      events({ affects: { has: page.pageId } }),
     ]);
     return result(about.length > MAX_EVENTS, children, about);
   }
 
   // A product or project: its tracks, everything under them, and the events about any of it.
-  const tree = await thingsUnder(mine, page.slug);
-  const isTrack = (row: BrainPageRow) => row.partOf === page.slug && !NOT_TRACKS.includes(row.kind);
+  const tree = await thingsUnder(mine, page.pageId);
+  const isTrack = (row: BrainPageRow) => row.partOf === page.pageId && !NOT_TRACKS.includes(row.kind);
   // As the Tracks table picks them (derive.ts): the ones worked on last.
   const shown = tree
     .filter(isTrack)
-    .sort((a, b) => (b.pageUpdatedAt ?? '').localeCompare(a.pageUpdatedAt ?? '') || a.slug.localeCompare(b.slug))
+    .sort((a, b) => (b.pageUpdatedAt ?? '').localeCompare(a.pageUpdatedAt ?? '') || a.pageId.localeCompare(b.pageId))
     .slice(0, MAX_TRACKS);
-  const about = await events({ affects: { hasSome: [page.slug, ...tree.map((row) => row.slug)] } });
+  const about = await events({ affects: { hasSome: [page.pageId, ...tree.map((row) => row.pageId)] } });
   const cut = about.length > MAX_EVENTS;
   const own = await trackEvents(read, shown, tree, about, cut);
   const [titles, people] = await Promise.all([
-    named(shown.map((track) => track.slug)),
+    named(shown.map((track) => track.pageId)),
     peopleBy([...shown, ...about, ...own].map((row) => row.ownerKey)),
   ]);
   return result(cut, tree, about, own, titles, people);
@@ -158,25 +157,25 @@ async function thingsUnder(mine: { ownerUserId: string; workspaceId: string }, r
   while (level.length > 0 && out.length < MAX_TREE) {
     const rows = await db.brainPage.findMany({
       where: { ...mine, type: 'thing', partOf: { in: level } },
-      select: { ...ROW_FIELDS, title: false, oneLiner: false, taskText: false, taskFor: false },
+      select: { ...ROW_FIELDS, slug: false, title: false, oneLiner: false, taskText: false, taskFor: false },
       orderBy: [{ pageUpdatedAt: 'desc' }],
       take: MAX_TREE - out.length,
     });
-    const next = rows.filter((row) => !seen.has(row.slug));
-    for (const row of next) seen.add(row.slug);
-    out.push(...next.map((row) => ({ ...row, title: null, oneLiner: null, taskText: null, taskFor: null }) as BrainPageRow));
-    level = next.map((row) => row.slug);
+    const next = rows.filter((row) => !seen.has(row.pageId));
+    for (const row of next) seen.add(row.pageId);
+    out.push(...next.map((row) => ({ ...row, slug: null, title: null, oneLiner: null, taskText: null, taskFor: null }) as BrainPageRow));
+    level = next.map((row) => row.pageId);
   }
   return out;
 }
 
 type Read = (where: Prisma.BrainPageWhereInput, rest?: { orderBy?: Prisma.BrainPageOrderByWithRelationInput[]; take?: number }) => Promise<BrainPageRow[]>;
-const NEWEST: Prisma.BrainPageOrderByWithRelationInput[] = [{ date: 'desc' }, { slug: 'desc' }];
-const OLDEST: Prisma.BrainPageOrderByWithRelationInput[] = [{ date: 'asc' }, { slug: 'asc' }];
+const NEWEST: Prisma.BrainPageOrderByWithRelationInput[] = [{ date: 'desc' }, { pageId: 'desc' }];
+const OLDEST: Prisma.BrainPageOrderByWithRelationInput[] = [{ date: 'asc' }, { pageId: 'asc' }];
 
 /** Events older than `event`, in the order of NEWEST. */
 const olderThan = (event: BrainPageRow): Prisma.BrainPageWhereInput => ({
-  OR: [{ date: { lt: event.date ?? '' } }, { date: event.date, slug: { lt: event.slug } }],
+  OR: [{ date: { lt: event.date ?? '' } }, { date: event.date, pageId: { lt: event.pageId } }],
 });
 
 /**
@@ -187,16 +186,16 @@ const olderThan = (event: BrainPageRow): Prisma.BrainPageWhereInput => ({
  */
 async function trackEvents(read: Read, shown: BrainPageRow[], tree: BrainPageRow[], about: BrainPageRow[], cut: boolean): Promise<BrainPageRow[]> {
   const children = new Map<string, string[]>();
-  for (const row of tree) if (row.partOf) children.set(row.partOf, [...(children.get(row.partOf) ?? []), row.slug]);
-  const under = (slug: string): string[] => {
-    const all = new Set([slug]);
+  for (const row of tree) if (row.partOf) children.set(row.partOf, [...(children.get(row.partOf) ?? []), row.pageId]);
+  const under = (id: string): string[] => {
+    const all = new Set([id]);
     for (const at of all) for (const child of children.get(at) ?? []) all.add(child);
     return [...all];
   };
   /** The events about each page, newest first, as `events` is. */
   const byPage = (events: BrainPageRow[]): Map<string, BrainPageRow[]> => {
     const out = new Map<string, BrainPageRow[]>();
-    for (const event of events) for (const slug of event.affects) out.set(slug, [...(out.get(slug) ?? []), event]);
+    for (const event of events) for (const id of event.affects) out.set(id, [...(out.get(id) ?? []), event]);
     return out;
   };
   const statusesOf = byPage(about.filter((event) => event.kind === 'status'));
@@ -205,14 +204,14 @@ async function trackEvents(read: Read, shown: BrainPageRow[], tree: BrainPageRow
   const found: BrainPageRow[] = [];
   if (cut) {
     const eventsOf = byPage(about);
-    const quiet = shown.map((track) => under(track.slug)).filter((slugs) => !slugs.some((slug) => eventsOf.has(slug)));
+    const quiet = shown.map((track) => under(track.pageId)).filter((ids) => !ids.some((id) => eventsOf.has(id)));
     await Promise.all(
-      quiet.map((slugs) => limit(async () => found.push(...(await read({ type: 'event', affects: { hasSome: slugs } }, { orderBy: NEWEST, take: 1 }))))),
+      quiet.map((ids) => limit(async () => found.push(...(await read({ type: 'event', affects: { hasSome: ids } }, { orderBy: NEWEST, take: 1 }))))),
     );
   }
 
   // Each track's statuses, newest first, until one that nothing replaced: usually the first, so usually one read.
-  let trying = shown.map((track) => ({ track, list: statusesOf.get(track.slug) ?? [], at: 0 }));
+  let trying = shown.map((track) => ({ track, list: statusesOf.get(track.pageId) ?? [], at: 0 }));
   while (trying.length > 0) {
     // 1. Past the ones already read: the next older ones, or none are left.
     if (cut) {
@@ -221,7 +220,7 @@ async function trackEvents(read: Read, shown: BrainPageRow[], tree: BrainPageRow
           .filter(({ list, at }) => at >= list.length)
           .map((entry) =>
             limit(async () => {
-              const about = { type: 'event', affects: { has: entry.track.slug } };
+              const about = { type: 'event', affects: { has: entry.track.pageId } };
               const last = entry.list.at(-1);
               const older = await read({ ...about, kind: 'status', ...(last ? olderThan(last) : {}) }, { orderBy: NEWEST, take: STATUS_READ });
               entry.list = [...entry.list, ...older];
@@ -234,10 +233,10 @@ async function trackEvents(read: Read, shown: BrainPageRow[], tree: BrainPageRow
     if (trying.length === 0) break;
 
     // 2. Those whose status was replaced try their next one.
-    const replacing = await read({ type: 'event', supersedes: { hasSome: [...new Set(trying.map(({ list, at }) => list[at]!.slug))] } });
+    const replacing = await read({ type: 'event', supersedes: { hasSome: [...new Set(trying.map(({ list, at }) => list[at]!.pageId))] } });
     found.push(...replacing);
     const replaced = new Set(replacing.flatMap((event) => event.supersedes));
-    trying = trying.filter(({ list, at }) => replaced.has(list[at]!.slug)).map((entry) => ({ ...entry, at: entry.at + 1 }));
+    trying = trying.filter(({ list, at }) => replaced.has(list[at]!.pageId)).map((entry) => ({ ...entry, at: entry.at + 1 }));
   }
   return found;
 }

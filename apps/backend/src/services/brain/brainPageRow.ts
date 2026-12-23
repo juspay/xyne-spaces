@@ -4,10 +4,11 @@
  * file job (brainIndexer.ts), which reads them from the stored file, so the file stays the source of truth.
  */
 import type { Prisma } from '@prisma/client';
-import { pageDocId, type BrainPageFields, type BrainTaskFields } from '@xyne/brain-core';
+import { pageDigest, type BrainPageFields, type BrainTaskFields } from '@xyne/brain-core';
 import type { UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
-import { nameColumns, personKeyOf, personKeyOfName, type SealedName } from './brainPersonKeys';
+import { pageIdOf } from './brainPageIds';
+import { nameColumns, personKeyOf, type SealedName } from './brainPersonKeys';
 
 export async function savePageRow(args: {
   ownerId: string;
@@ -15,36 +16,37 @@ export async function savePageRow(args: {
   fileId: string;
   /** The file version these fields were read from. */
   fileVersion: number;
-  slug: string;
+  /** The page: its slug's digest, and the slug itself, workspace ciphertext. */
+  digest: string;
+  slug: UnreadableString | null;
   type: string;
   fields: BrainPageFields;
-  /** Digests of an event's participants, or of a person's other names. */
+  /** Digests of an event's participants, or of a person's own names. */
   people: string[];
   owner: SealedName;
   /** Workspace ciphertext, stored as it is. */
   title: UnreadableString | null;
   oneLiner: UnreadableString | null;
 }): Promise<{ pageId: string }> {
-  const { ownerId, slug, fields } = args;
-  const pageId = pageDocId(ownerId, slug);
+  const { ownerId, fields } = args;
+  const idOf = (digest: string): string => pageIdOf(ownerId, digest);
+  const pageId = idOf(args.digest);
   const owner = nameColumns(ownerId, args.owner);
-  // A person's own names: their page's name, which is readable, and the sealed other ones.
-  const own = fields.kind === 'person' ? personKeyOfName(ownerId, slug) : null;
   const row = {
     workspaceId: args.workspaceId,
-    pageId,
+    slug: args.slug,
     fileId: args.fileId,
     fileVersion: args.fileVersion,
     type: args.type,
     kind: fields.kind,
     date: fields.date || null,
-    partOf: fields.partOf || null,
-    affects: fields.affects,
-    causedBy: fields.causedBy,
-    supersedes: fields.supersedes,
-    links: fields.links,
+    partOf: fields.partOf ? idOf(fields.partOf) : null,
+    affects: fields.affects.map(idOf),
+    causedBy: fields.causedBy.map(idOf),
+    supersedes: fields.supersedes.map(idOf),
+    links: fields.links.map(idOf),
     sourceIds: fields.sourceIds,
-    personKeys: [...new Set([...(own ? [own] : []), ...args.people.map((digest) => personKeyOf(ownerId, digest))])],
+    personKeys: [...new Set(args.people.map((digest) => personKeyOf(ownerId, digest)))],
     title: args.title,
     oneLiner: args.oneLiner,
     state: fields.state || null,
@@ -52,13 +54,13 @@ export async function savePageRow(args: {
     ownerKey: owner.key,
     pageUpdatedAt: fields.updatedAt || null,
   };
-  await saveRow(ownerId, slug, row);
+  await saveRow(ownerId, pageId, row);
   return { pageId };
 }
 
-type SealedColumn = 'title' | 'oneLiner' | 'taskText' | 'owner' | 'taskFor';
+type SealedColumn = 'slug' | 'title' | 'oneLiner' | 'taskText' | 'owner' | 'taskFor';
 /** A row's columns; the sealed ones are boxed, as `db` takes them. */
-type RowData = Omit<Prisma.BrainPageUncheckedCreateInput, 'ownerUserId' | 'slug' | SealedColumn> & { fileId: string; fileVersion: number } & Partial<
+type RowData = Omit<Prisma.BrainPageUncheckedCreateInput, 'ownerUserId' | 'pageId' | SealedColumn> & { fileId: string; fileVersion: number } & Partial<
     Record<SealedColumn, UnreadableString | null>
   >;
 
@@ -66,17 +68,17 @@ type RowData = Omit<Prisma.BrainPageUncheckedCreateInput, 'ownerUserId' | 'slug'
  * Write a file's row, unless the row already has a newer version of that file: the write and the file jobs
  * run apart, so an older one can come last.
  */
-async function saveRow(ownerUserId: string, slug: string, row: RowData): Promise<void> {
+async function saveRow(ownerUserId: string, pageId: string, row: RowData): Promise<void> {
   const update = () =>
     db.brainPage.updateMany({
-      where: { ownerUserId, slug, OR: [{ fileId: { not: row.fileId } }, { fileVersion: { lte: row.fileVersion } }] },
+      where: { ownerUserId, pageId, OR: [{ fileId: { not: row.fileId } }, { fileVersion: { lte: row.fileVersion } }] },
       data: row,
     });
   if ((await update()).count > 0) return;
-  const newer = await db.brainPage.findUnique({ where: { ownerUserId_slug: { ownerUserId, slug } }, select: { id: true } });
+  const newer = await db.brainPage.findUnique({ where: { ownerUserId_pageId: { ownerUserId, pageId } }, select: { id: true } });
   if (newer) return;
   try {
-    await db.brainPage.create({ data: { ownerUserId, slug, ...row } });
+    await db.brainPage.create({ data: { ownerUserId, pageId, ...row } });
   } catch (err) {
     // Written by another one just now: the same rule decides.
     if ((err as { code?: string }).code !== 'P2002') throw err;
@@ -98,18 +100,17 @@ export async function saveTaskRow(args: {
   taskText: UnreadableString | null;
 }): Promise<{ pageId: string }> {
   const { ownerId, taskId, fields } = args;
-  const pageId = pageDocId(ownerId, taskId);
+  const pageId = pageIdOf(ownerId, pageDigest(taskId));
   const owner = nameColumns(ownerId, args.owner);
   const taskFor = nameColumns(ownerId, args.for);
   const row = {
     workspaceId: args.workspaceId,
-    pageId,
     fileId: args.fileId,
     fileVersion: args.fileVersion,
     type: 'task',
     kind: 'task',
     date: fields.firstDate || fields.updatedAt || null,
-    partOf: fields.track || null,
+    partOf: fields.track ? pageIdOf(ownerId, fields.track) : null,
     affects: [],
     causedBy: [],
     supersedes: [],
@@ -129,6 +130,6 @@ export async function saveTaskRow(args: {
     firstSourceId: fields.firstSourceId || null,
     lastDate: fields.lastDate || null,
   };
-  await saveRow(ownerId, taskId, row);
+  await saveRow(ownerId, pageId, row);
   return { pageId };
 }

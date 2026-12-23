@@ -5690,9 +5690,12 @@ model BrainPage {
   id          String   @id @default(cuid())
   workspaceId String
   ownerUserId String
-  slug        String
-  /// pageDocId(owner, slug): the page's id in Vespa.
+  /// What stands for the page wherever it is stored, readable names being nowhere: a keyed hash of its slug, or of a
+  /// task's id (services/brain/brainPageIds.ts). Also its id in Vespa and its file's name. partOf, affects, causedBy,
+  /// supersedes and links hold these ids.
   pageId      String
+  /// Sealed: the page's own name, for the links shown to it. Null for a task.
+  slug        String?
   /// The KB file (collection_items.fileId) holding the page, and the version of it this row was read from.
   fileId      String
   fileVersion Int      @default(0)
@@ -5732,11 +5735,10 @@ model BrainPage {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  @@unique([ownerUserId, slug])
+  @@unique([ownerUserId, pageId])
   @@index([ownerUserId, fileId])
   @@index([ownerUserId, partOf])
   @@index([ownerUserId, type, date(sort: Desc)])
-  @@index([pageId])
   // Lists, kept per person (the btree_gin extension): another Brain's rows are never collected.
   @@index([ownerUserId(ops: raw("text_ops")), affects], type: Gin)
   @@index([ownerUserId(ops: raw("text_ops")), causedBy], type: Gin)

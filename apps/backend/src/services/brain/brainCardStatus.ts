@@ -77,10 +77,10 @@ const runPagesKey = (runId: string) => `brain:run-pages:${runId}`;
 const lastRunKey = (ownerId: string) => `brain:last-run:${ownerId}`;
 
 /** Remember that a batch wrote a page: created (new) or updated. */
-export async function recordRunPage(runId: string, slug: string, created: boolean): Promise<void> {
+export async function recordRunPage(runId: string, pageId: string, created: boolean): Promise<void> {
   const redis = redisService.getClient();
   // The first write of a page in a batch decides: a page created then edited counts as created.
-  await redis.hsetnx(runPagesKey(runId), slug, created ? 'created' : 'updated');
+  await redis.hsetnx(runPagesKey(runId), pageId, created ? 'created' : 'updated');
   await redis.expire(runPagesKey(runId), RUN_PAGES_TTL_SECONDS);
 }
 

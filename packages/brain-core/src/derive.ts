@@ -3,7 +3,7 @@
 // stored; they sit between GEN_START and GEN_END so a reader can tell them from the agent's prose. Ported from
 // apps/second-brain/src/derive.ts (pages are keyed by slug).
 import { normalizeName } from "./ids.js";
-import { GEN_END, GEN_START, type Page } from "./pages.js";
+import { GEN_END, GEN_START, SLUG_RE, type Page } from "./pages.js";
 import { OPEN_TASK_STATES, type Task } from "./tasks.js";
 
 export const STALE_DAYS = 14;
@@ -13,11 +13,14 @@ export function today(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-const link = (p: Page) => `[[${p.slug}|${p.title.replace(/[|\]]/g, " ")}]]`;
+const link = (p: Page) => `[[${p.linkName ?? p.slug}|${p.title.replace(/[|\]]/g, " ")}]]`;
 /** A link inside a Markdown table cell: its alias pipe must be escaped or it splits the row. */
 const cellLink = (p: Page) => link(p).replace("|", "\\|");
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000);
 const cell = (s: string) => s.replace(/\|/g, "/").replace(/\s+/g, " ").trim();
+
+/** The ones worked on last first. Not by name: the backend has ids for slugs. */
+const latestFirst = (a: Page, b: Page): number => b.updatedAt.localeCompare(a.updatedAt) || a.slug.localeCompare(b.slug);
 
 /** Events whose affects include any of the slugs, newest first (ties: slug). */
 function eventsAffecting(events: Page[], slugs: Set<string>): Page[] {
@@ -175,7 +178,7 @@ function personTaskSection(person: Page, tasks: Task[], pages: Map<string, Page>
     const state = isQuiet(task) ? `unknown (last mentioned ${task.updatedAt})` : task.state;
     const due = task.due ? `${task.due}${task.due < asOf ? " ⚠ overdue" : ""}` : "";
     const from = task.history[0]?.sourceId ?? task.createdFrom;
-    return `| ${cell(task.task)} | ${cell(task.for || "")} | ${track ? cellLink(track) : cell(task.track)} | ${state} | ${due} | ${from} |`;
+    return `| ${cell(task.task)} | ${cell(task.for || "")} | ${track ? cellLink(track) : SLUG_RE.test(task.track) ? task.track : ""} | ${state} | ${due} | ${from} |`;
   };
   const rest = rows.length - PERSON_TASK_LIMIT;
   return [
@@ -235,12 +238,10 @@ export function generatedFor(page: Page, pages: Map<string, Page>, asOf = today(
   if (page.type === "thing" && (page.kind === "project" || page.kind === "product")) {
     const children = [...pages.values()]
       .filter((p) => p.type === "thing" && p.partOf === page.slug && p.kind !== "ticket" && p.kind !== "document")
-      .sort((a, b) => a.slug.localeCompare(b.slug));
-    // The ones worked on last, when there are too many to list.
-    const shown = new Set([...children].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.slug.localeCompare(b.slug)).slice(0, TABLE_LIMIT));
+      .sort(latestFirst);
     if (children.length) {
       out.push(`## Tracks — as of ${asOf}`, "", "| track | state | since | owner | last update |", "|---|---|---|---|---|");
-      for (const t of children.filter((child) => shown.has(child))) {
+      for (const t of children.slice(0, TABLE_LIMIT)) {
         const subtree = new Set([t.slug, ...descendants(t.slug, pages).map((d) => d.slug)]);
         const last = eventsAffecting(events, subtree)[0];
         if (t.kind === "product" || t.kind === "project") {
@@ -295,7 +296,7 @@ export function generatedFor(page: Page, pages: Map<string, Page>, asOf = today(
     // Parts: components (and other things) that set partOf to this page, so a split-off part is always reachable.
     const parts = [...pages.values()]
       .filter((p) => p.type === "thing" && p.partOf === page.slug && !PARTS_EXCLUDED_KINDS.has(p.kind))
-      .sort((a, b) => a.slug.localeCompare(b.slug));
+      .sort(latestFirst);
     if (parts.length) out.push("## Parts", "", ...table(parts.map((p) => `- ${link(p)}${p.oneLiner ? ` — ${p.oneLiner}` : ""}`), "parts"), "");
 
     // Open work: the open tasks of this thing (never on products and projects, whose tracks have them).
@@ -304,15 +305,15 @@ export function generatedFor(page: Page, pages: Map<string, Page>, asOf = today(
 
     // Timeline: the events that affected it, and its closed tasks, newest first.
     const timeline = [
-      ...eventsAffecting(events, new Set([page.slug])).map((event) => ({ date: event.date, line: eventLine(event) })),
-      ...tasks.filter((task) => !OPEN_TASK_STATES.has(task.state)).map((task) => ({ date: task.updatedAt, line: closedTaskLine(task) })),
-    ].sort((a, b) => b.date.localeCompare(a.date) || a.line.localeCompare(b.line));
+      ...eventsAffecting(events, new Set([page.slug])).map((event) => ({ date: event.date, line: eventLine(event), key: event.slug })),
+      ...tasks.filter((task) => !OPEN_TASK_STATES.has(task.state)).map((task) => ({ date: task.updatedAt, line: closedTaskLine(task), key: task.taskId })),
+    ].sort((a, b) => b.date.localeCompare(a.date) || a.key.localeCompare(b.key));
     if (timeline.length) {
       out.push("## Timeline", "", ...capped(timeline.map((item) => item.line), LOGBOOK_LIMIT, "events", timeline.at(-1)?.date, ctx.cut), "");
     }
     const tickets = [...pages.values()]
       .filter((p) => p.type === "thing" && p.kind === "ticket" && p.partOf === page.slug)
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.slug.localeCompare(b.slug));
+      .sort(latestFirst);
     if (tickets.length) {
       out.push("## Tickets", "", ...capped(tickets.map((t) => `- ${link(t)} — ${t.oneLiner}`), LIST_LIMIT, "tickets"), "");
     }
@@ -353,7 +354,7 @@ function meetingsSection(meetings: Page[], events: Page[], owner: BrainOwner | u
   const lines: string[] = [];
   for (const meeting of meetings.slice(0, LIST_LIMIT)) {
     lines.push(eventLine(meeting));
-    const decisions = events.filter((e) => e.kind === "decision" && e.causedBy.includes(meeting.slug));
+    const decisions = events.filter((e) => e.kind === "decision" && e.causedBy.includes(meeting.slug)).sort((a, b) => a.date.localeCompare(b.date) || a.slug.localeCompare(b.slug));
     for (const decision of decisions) lines.push(`  - decided: ${link(decision)}`);
   }
   if (cut) {

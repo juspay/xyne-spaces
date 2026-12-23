@@ -15,11 +15,12 @@ jest.mock('@/database/client', () => ({
   },
 }));
 jest.mock('@/services/brain/brainCollection', () => ({ findBrainRoot: jest.fn() }));
+jest.mock('@/services/brain/brainPageIds', () => ({ askedPageId: (owner: string, id: string) => (id.startsWith('p_') ? id : `p_${owner}-${id}`) }));
 
 import { createHash } from 'node:crypto';
 import { db } from '@/database/client';
 import { findBrainRoot } from '@/services/brain/brainCollection';
-import { brainFileUrl, brainPageLinksByDocId, brainPageLinksBySlug, brainSourceLinks } from './brainLinks';
+import { brainFileUrl, brainPageLinks, brainSourceLinks } from './brainLinks';
 
 const sid = (fileId: string, version: number) => `s_${createHash('sha256').update(`${fileId}:${version}`).digest('hex').slice(0, 12)}`;
 const mocked = db as unknown as {
@@ -83,15 +84,16 @@ describe('brainSourceLinks', () => {
 
 describe('brain page links', () => {
   it('maps the caller\'s pages by docId or slug to their latest file', async () => {
-    mocked.brainPage.findMany.mockResolvedValue([{ pageId: 'p_1', slug: 'zero-sync', fileId: 'pf1' }]);
-    mocked.collectionItem.findMany.mockResolvedValue([item('pi1', 'pf1', 3, true, 'thing', 'zero-sync.md')]);
+    mocked.brainPage.findMany.mockResolvedValue([{ pageId: 'p_U1-zero-sync', fileId: 'pf1' }]);
+    mocked.collectionItem.findMany.mockResolvedValue([item('pi1', 'pf1', 3, true, 'thing', 'p_U1-zero-sync.md')]);
 
-    const byDocId = await brainPageLinksByDocId(OWNER, ['p_1', 'p_other']);
-    expect(byDocId.get('p_1')).toMatchObject({ collectionItemId: 'pi1', versionNumber: 3, url: '/W1/knowledge-base/_/U1/root/thing/pi1' });
-    expect(mocked.brainPage.findMany.mock.calls[0][0].where).toEqual({ ownerUserId: 'U1', workspaceId: 'W1', pageId: { in: ['p_1', 'p_other'] } });
+    const byDocId = await brainPageLinks(OWNER, ['p_U1-zero-sync', 'p_other']);
+    expect(byDocId.get('p_U1-zero-sync')).toMatchObject({ collectionItemId: 'pi1', versionNumber: 3, url: '/W1/knowledge-base/_/U1/root/thing/pi1' });
+    expect(mocked.brainPage.findMany.mock.calls[0][0].where).toEqual({ ownerUserId: 'U1', workspaceId: 'W1', pageId: { in: ['p_U1-zero-sync', 'p_other'] } });
 
-    const bySlug = await brainPageLinksBySlug(OWNER, ['zero-sync']);
-    expect(bySlug.get('zero-sync')?.fileName).toBe('zero-sync.md');
-    expect(mocked.brainPage.findMany.mock.calls[1][0].where).toEqual({ ownerUserId: 'U1', workspaceId: 'W1', slug: { in: ['zero-sync'] } });
+    const bySlug = await brainPageLinks(OWNER, ['zero-sync']);
+    expect(bySlug.get('zero-sync')?.collectionItemId).toBe('pi1');
+    // A slug is looked up by its hash: the rows have no readable one.
+    expect(mocked.brainPage.findMany.mock.calls[1][0].where).toEqual({ ownerUserId: 'U1', workspaceId: 'W1', pageId: { in: ['p_U1-zero-sync'] } });
   });
 });

@@ -317,7 +317,7 @@ export interface TaskSearchInput {
   text?: string;
   owner?: string;
   for?: string;
-  /** The track's slug. */
+  /** The track: its digest or docId. */
   track?: string;
   state?: string;
   limit?: number;

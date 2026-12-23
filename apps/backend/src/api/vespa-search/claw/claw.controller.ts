@@ -1,5 +1,4 @@
 import { api } from '@xyne/spec';
-import { pageDocId } from '@xyne/brain-core';
 import { CLAW_USER_PREFIX } from '@/framework/clawUser';
 import {
   BrainWriteError,
@@ -76,10 +75,10 @@ import {
 } from '@/services/vespaSearch/clawBrain';
 import { db } from '@/database/client';
 import { readBrainFile } from '@/services/brain/brainFileRead';
+import { askedPageId } from '@/services/brain/brainPageIds';
 import { generatedSectionsOf } from '@/services/brain/brainGenerated';
 import {
-  brainPageLinksByDocId,
-  brainPageLinksBySlug,
+  brainPageLinks,
   brainSourceLinks,
   type BrainFileLink,
   type BrainOwner,
@@ -408,7 +407,7 @@ async function brainLinksFor(principal: BrainPrincipal, pageDocIds: string[], so
   if (!principal.brains.includes('calls')) return none;
   const owner: BrainOwner = { userId: principal.userId, workspaceId: principal.workspaceId };
   try {
-    const [pages, sources] = await Promise.all([brainPageLinksByDocId(owner, pageDocIds), brainSourceLinks(owner, sourceIds)]);
+    const [pages, sources] = await Promise.all([brainPageLinks(owner, pageDocIds), brainSourceLinks(owner, sourceIds)]);
     return { pages, sources };
   } catch (error) {
     logger.warn('[clawBrain] could not resolve the KB links of brain hits', { error: error instanceof Error ? error.message : String(error) });
@@ -433,10 +432,19 @@ function readWithLinks<T extends { page: Hit }>(read: T, links: { pages: Links; 
   return { ...read, page: withKb(read.page, links.pages, 'docId'), sourceLinks };
 }
 
+/**
+ * The ids to look a page up by, for an id or slug asked for: as it is (a channel wiki page has its slug in the index), and as
+ * the caller's own Brain has it, where a slug is only a hash (brainPageIds.ts).
+ */
+function lookupIds(principal: BrainPrincipal, asked: string): string[] {
+  const own = principal.brains.includes('calls') ? askedPageId(principal.userId, asked) : null;
+  return [...new Set([asked, ...(own ? [own] : [])])];
+}
+
 /** A page with the docIds of the pages linking to it. */
 async function brainPageRead(docId: string, principal: BrainPrincipal, policy: ReturnType<typeof policyFor>, full: boolean) {
   const [pageRaw, linkedRaw] = await Promise.all([
-    runVespa(buildPagesByDocId([docId], principal)),
+    runVespa(buildPagesByDocId(lookupIds(principal, docId), principal)),
     runVespa(buildLinkedFrom(docId, principal, full ? LINKED_FROM_FULL : LINKED_FROM_SHOWN)),
   ]);
   const page = pageHitsOf(pageRaw, policy, true).pages[0];
@@ -556,7 +564,7 @@ export const clawBrainTitles = controller(
   async ({ body, user, transitCaller }) =>
     vespaAnswer(async () => {
       const principal = await brainPrincipalOf(user, body.scope);
-      const docIds = [...new Set(body.docIds)].slice(0, TITLES_MAX);
+      const docIds = [...new Set(body.docIds.flatMap((id) => lookupIds(principal, id)))].slice(0, TITLES_MAX * 2);
       const { pages } = pageHitsOf(await runVespa(buildPageTitles(docIds, principal)), policyFor('brain_page', principal, transitCaller));
       return { success: true as const, pages: pages.map(pageRefOf) };
     }),
@@ -603,7 +611,7 @@ export const vespaBrainLink = controller(api.vespaSearch.brainLink, { invalidReq
   const owner: BrainOwner = { userId, workspaceId };
   let link: BrainFileLink | undefined;
   if (query.sourceId) link = (await brainSourceLinks(owner, [query.sourceId])).get(query.sourceId);
-  else if (query.page) link = (await brainPageLinksBySlug(owner, [query.page])).get(query.page);
+  else if (query.page) link = (await brainPageLinks(owner, [query.page])).get(query.page);
   else throw new ContractError(400, { error: 'Give a sourceId or a page.' });
   if (!link) throw new ContractError(404, { error: 'Not found in your Brain.' });
   return { success: true as const, link };
@@ -637,7 +645,7 @@ async function brainWrite<T>(work: () => Promise<T>): Promise<T> {
 }
 
 /** POST /vespaSearch/claw/brain/build/claim */
-export const clawBrainBuildClaim = controller(api.vespaSearch.claw.brainBuildClaim, async (ctx) => {
+export const clawBrainBuildClaim = controller(api.vespaSearch.claw.brainBuildClaim, { encryptAnswer: true }, async (ctx) => {
   const p = brainWriterOf(ctx);
   return { success: true as const, ...(await claimBuild(p.userId, p.workspaceId)) };
 });
@@ -658,7 +666,7 @@ export const clawBrainTaskSearch = controller(
     vespaAnswer(async () => {
       const principal = await brainPrincipalOf(user, 'calls');
       const policy = policyFor('brain_page', principal, transitCaller);
-      const trackDocId = body.track ? pageDocId(principal.userId, body.track) : null;
+      const trackDocId = body.track ? askedPageId(principal.userId, body.track) : null;
       const answer = await runVespa(buildTaskSearch(body, principal, trackDocId));
       const { pages } = pageHitsOf(answer, policy, true);
       return { success: true as const, tasks: pages };
@@ -703,9 +711,9 @@ export const clawBrainBuildItem = controller(api.vespaSearch.claw.brainBuildItem
 });
 
 /** POST /vespaSearch/claw/brain/pages/check: the build's check step across the caller's pages. */
-export const clawBrainPagesCheck = controller(api.vespaSearch.claw.brainPagesCheck, async (ctx) => {
+export const clawBrainPagesCheck = controller(api.vespaSearch.claw.brainPagesCheck, { encryptAnswer: true }, async (ctx) => {
   const owner = brainWriterOf(ctx);
-  const result = await checkBrainPages(owner.userId, owner.workspaceId, ctx.body.slugs);
+  const result = await checkBrainPages(owner.userId, owner.workspaceId, ctx.body.pages);
   return { success: true as const, ...result };
 });
 
@@ -729,6 +737,7 @@ export const clawBrainPageWrite = controller(api.vespaSearch.claw.brainPageWrite
     ...(await writePage({
       userId: p.userId,
       workspaceId: p.workspaceId,
+      digest: body.page,
       slug: body.slug,
       type: body.type,
       markdown: body.markdown,
@@ -752,6 +761,6 @@ export const clawBrainFileRead = controller(api.vespaSearch.claw.brainFileRead, 
 export const clawBrainPageVersions = controller(api.vespaSearch.claw.brainPageVersions, async (ctx) => {
   const { body } = ctx;
   const p = brainWriterOf(ctx);
-  return { success: true as const, pages: await pageVersions(p.userId, p.workspaceId, body.slugs) };
+  return { success: true as const, pages: await pageVersions(p.userId, p.workspaceId, body.pages) };
 });
 

@@ -7,7 +7,6 @@ import { IngestionStatus } from '@xyne/shared';
 import {
   BUILD_FAILURES,
   checkPageGraph,
-  pageDocId,
   sourceIdOf,
   TASK_ID_RE,
   taskFileName,
@@ -38,6 +37,7 @@ import {
   takeBuildLock,
 } from './brainBuildLock';
 import { readLastRun, recordRunPage, saveLastRun } from './brainCardStatus';
+import { pageFileName, pageIdOf } from './brainPageIds';
 import { savePageRow, saveTaskRow } from './brainPageRow';
 import type { SealedName } from './brainPersonKeys';
 import { findSources } from './brainSourceLookup';
@@ -71,8 +71,7 @@ export async function claimBuild(userId: string, workspaceId: string) {
   const ownerName = await ownerNameOf(userId);
   const containers = await db.brainPage.findMany({
     where: { ownerUserId: userId, workspaceId, kind: { in: ['product', 'project', 'track'] } },
-    orderBy: { slug: 'asc' },
-    select: { slug: true, kind: true, partOf: true },
+    select: { pageId: true, slug: true, kind: true, partOf: true },
   });
 
   return {
@@ -81,7 +80,7 @@ export async function claimBuild(userId: string, workspaceId: string) {
     items: items.map((i) => ({ id: i.id, kind: i.kind as 'file' | 'call', sourceId: i.sourceId, callId: i.callId })),
     ...(ownerName ? { ownerName } : {}),
     today: new Date().toISOString().slice(0, 10),
-    containers,
+    containers: containers.map(({ pageId, ...container }) => ({ page: pageId, ...container })),
   };
 }
 
@@ -204,6 +203,8 @@ async function writeFile(args: {
   rootId: string;
   folderId: string;
   fileName: string;
+  /** What people see the file as, sealed, where `fileName` is only an id (the attachment's name; a list shows it). */
+  shownName?: UnreadableString;
   markdown: UnreadableString;
   /** Required to replace an existing file: its current version (409 otherwise). */
   baseVersion?: number;
@@ -243,6 +244,7 @@ async function writeFile(args: {
       uploadedById: args.userId,
       workspaceId: args.workspaceId,
       ingestionStatus: IngestionStatus.PENDING,
+      ...(args.shownName ? { shownName: args.shownName } : {}),
     });
     fileId = item.fileId;
     version = item.versionNumber;
@@ -257,6 +259,7 @@ async function writeFile(args: {
       ownerId: args.userId,
       workspaceId: args.workspaceId,
       ingestionStatus: IngestionStatus.PENDING,
+      ...(args.shownName ? { shownName: args.shownName } : {}),
     });
     fileId = item.fileId;
     version = item.versionNumber;
@@ -298,11 +301,11 @@ export async function writeCallSource(args: {
 }
 
 /** Save a written file's row with it. The file's job is already queued and fills the row too, so if this fails the write still counts. */
-async function saveRowNow(userId: string, slug: string, save: () => Promise<unknown>): Promise<void> {
+async function saveRowNow(userId: string, id: string, save: () => Promise<unknown>): Promise<void> {
   try {
     await save();
   } catch (error) {
-    logger.error('[brain] row not saved with its file; the file job will', { userId, slug, error });
+    logger.error('[brain] row not saved with its file; the file job will', { userId, id, error });
   }
 }
 
@@ -368,13 +371,15 @@ export async function taskVersions(userId: string, workspaceId: string, taskIds:
 }
 
 /**
- * One page, into Brain/wiki/<type>/<slug>.md, and its brain_pages row, so the rest of the build (links,
+ * One page, into Brain/wiki/<type>/<page id>.md, and its brain_pages row, so the rest of the build (links,
  * generated sections) sees the page at once. Search has it after the file job.
  */
 export async function writePage(args: {
   userId: string;
   workspaceId: string;
-  slug: string;
+  /** The page: its slug's digest, and the slug itself, which is only stored. */
+  digest: string;
+  slug: UnreadableString;
   type: 'thing' | 'event';
   markdown: UnreadableString;
   title: UnreadableString;
@@ -388,15 +393,16 @@ export async function writePage(args: {
   await keepBuildAlive(args.userId);
   await noteActivity(args.userId, args.workspaceId, 'writing pages');
   const brain = await ensureBrainCollection(args.userId, args.workspaceId);
+  const pageId = pageIdOf(args.userId, args.digest);
 
   // A slug is one page: a page that exists as the other type keeps its type (one file, one index entry).
   const otherType = args.type === 'thing' ? 'event' : 'thing';
   const asOtherType = await db.collectionItem.findFirst({
-    where: { collectionId: brain.byPath[`wiki/${otherType}`]!, name: `${args.slug}.md`, isLatest: true, deletedAt: null },
+    where: { collectionId: brain.byPath[`wiki/${otherType}`]!, name: pageFileName(pageId), isLatest: true, deletedAt: null },
     select: { id: true },
   });
   if (asOtherType) {
-    throw new BrainWriteError(409, `${args.slug} is already a ${otherType} page; write it with type "${otherType}"`);
+    throw new BrainWriteError(409, `This page is already a ${otherType} page; write it with type "${otherType}"`);
   }
 
   const r = await writeFile({
@@ -404,16 +410,18 @@ export async function writePage(args: {
     workspaceId: args.workspaceId,
     rootId: brain.root.id,
     folderId: brain.byPath[`wiki/${args.type}`]!,
-    fileName: `${args.slug}.md`,
+    fileName: pageFileName(pageId),
+    shownName: args.slug,
     markdown: args.markdown,
     ...(args.baseVersion !== undefined ? { baseVersion: args.baseVersion } : {}),
   });
-  await saveRowNow(args.userId, args.slug, () =>
+  await saveRowNow(args.userId, pageId, () =>
     savePageRow({
       ownerId: args.userId,
       workspaceId: args.workspaceId,
       fileId: r.fileId,
       fileVersion: r.version,
+      digest: args.digest,
       slug: args.slug,
       type: args.type,
       fields: args.fields,
@@ -425,26 +433,27 @@ export async function writePage(args: {
   );
   // For the card's "4 new pages, 3 updated".
   const runId = await runningBuild(args.userId);
-  if (runId) await recordRunPage(runId, args.slug, r.created);
-  return { pageId: pageDocId(args.userId, args.slug), fileId: r.fileId, version: r.version };
+  if (runId) await recordRunPage(runId, pageId, r.created);
+  return { pageId, fileId: r.fileId, version: r.version };
 }
 
-/** Which of these slugs are pages of the person's brain, with each page's current version. */
-export async function pageVersions(userId: string, workspaceId: string, slugs: string[]) {
+/** Which of these pages (digests of slugs) are in the person's brain, with each one's current version. */
+export async function pageVersions(userId: string, workspaceId: string, digests: string[]) {
   await keepBuildAlive(userId);
   const brain = await ensureBrainCollection(userId, workspaceId);
   const folders = { thing: brain.byPath['wiki/thing']!, event: brain.byPath['wiki/event']! };
+  const digestOf = new Map(digests.map((digest) => [pageFileName(pageIdOf(userId, digest)), digest]));
   const items = await db.collectionItem.findMany({
     where: {
       collectionId: { in: [folders.thing, folders.event] },
-      name: { in: slugs.map((s) => `${s}.md`) },
+      name: { in: [...digestOf.keys()] },
       isLatest: true,
       deletedAt: null,
     },
     select: { name: true, collectionId: true, versionNumber: true },
   });
   return items.map((i) => ({
-    slug: i.name.replace(/\.md$/, ''),
+    page: digestOf.get(i.name)!,
     type: i.collectionId === folders.event ? 'event' : 'thing',
     version: i.versionNumber,
   }));
@@ -458,8 +467,9 @@ export async function pageVersions(userId: string, workspaceId: string, slugs: s
 export async function checkBrainPages(
   userId: string,
   workspaceId: string,
-  onlySlugs?: string[],
-): Promise<{ problems: PageGraphProblems[] }> {
+  /** Digests of slugs. */
+  onlyPages?: string[],
+): Promise<{ problems: { page: string; problems: string[] }[]; names: { page: string; slug: UnreadableString | null }[] }> {
   await keepBuildAlive(userId);
   await noteActivity(userId, workspaceId, 'checking links');
   const brain = await ensureBrainCollection(userId, workspaceId);
@@ -469,42 +479,50 @@ export async function checkBrainPages(
   const sourceFolders = Object.entries(brain.byPath)
     .filter(([path]) => path === 'sources' || path.startsWith('sources/'))
     .map(([, id]) => id);
+  const only = onlyPages?.map((digest) => pageIdOf(userId, digest));
   const problems: PageGraphProblems[] = [];
   let checked = 0;
   let after = '';
   for (;;) {
     // 1. The next pages to check. Tasks share brain_pages but don't link to anything.
     const batch: GraphRow[] = await db.brainPage.findMany({
-      where: { ...mine, type: { in: ['thing', 'event'] }, slug: { gt: after, ...(onlySlugs ? { in: onlySlugs } : {}) } },
+      where: { ...mine, type: { in: ['thing', 'event'] }, pageId: { gt: after, ...(only ? { in: only } : {}) } },
       select: GRAPH_FIELDS,
-      orderBy: { slug: 'asc' },
+      orderBy: { pageId: 'asc' },
       take: CHECK_BATCH,
     });
     if (batch.length === 0) break;
-    after = batch[batch.length - 1]!.slug;
+    after = batch[batch.length - 1]!.pageId;
     checked += batch.length;
 
     // 2. The pages they point at, and those above them (a partOf loop), and the sources they cite.
-    const pages = new Map(batch.map((row) => [row.slug, row]));
+    const pages = new Map(batch.map((row) => [row.pageId, row]));
     let wanted = batch.flatMap((row) => [...row.links, ...row.affects, ...row.causedBy, ...row.supersedes, ...(row.partOf ? [row.partOf] : [])]);
-    while ((wanted = [...new Set(wanted)].filter((slug) => !pages.has(slug))).length > 0) {
-      const found: GraphRow[] = await db.brainPage.findMany({ where: { ...mine, type: { in: ['thing', 'event'] }, slug: { in: wanted } }, select: GRAPH_FIELDS });
+    while ((wanted = [...new Set(wanted)].filter((id) => !pages.has(id))).length > 0) {
+      const found: GraphRow[] = await db.brainPage.findMany({ where: { ...mine, type: { in: ['thing', 'event'] }, pageId: { in: wanted } }, select: GRAPH_FIELDS });
       if (found.length === 0) break;
-      for (const row of found) pages.set(row.slug, row);
+      for (const row of found) pages.set(row.pageId, row);
       wanted = found.flatMap((row) => (row.partOf ? [row.partOf] : []));
     }
     const sources = await findSources(brain.root.id, sourceFolders, batch.flatMap((row) => row.sourceIds));
 
     // 3. Check.
-    problems.push(...checkPageGraph([...pages.values()], new Set(sources.keys()), batch.map((row) => row.slug)));
+    problems.push(...checkPageGraph([...pages.values()].map(({ pageId, ...row }) => ({ ...row, slug: pageId })), new Set(sources.keys()), batch.map((row) => row.pageId)));
     if (batch.length < CHECK_BATCH) break;
   }
 
   logger.info('[brain] pages checked', { userId, pages: checked, withProblems: problems.length });
-  return { problems };
+
+  // The names of the pages the problems are about or mention, for the agent.
+  const named = problems.flatMap((page) => [page.slug, ...page.problems.flatMap((problem) => problem.match(/p_[0-9a-f]{20}/g) ?? [])]);
+  const rows = named.length > 0 ? await db.brainPage.findMany({ where: { ...mine, pageId: { in: [...new Set(named)] } }, select: { pageId: true, slug: true } }) : [];
+  return {
+    problems: problems.map((page) => ({ page: page.slug, problems: page.problems })),
+    names: rows.map((row) => ({ page: row.pageId, slug: row.slug })),
+  };
 }
 
 /** What the link check reads of a page. */
-const GRAPH_FIELDS = { slug: true, type: true, partOf: true, affects: true, causedBy: true, supersedes: true, links: true, sourceIds: true } as const;
-type GraphRow = { slug: string; type: string; partOf: string | null; affects: string[]; causedBy: string[]; supersedes: string[]; links: string[]; sourceIds: string[] };
+const GRAPH_FIELDS = { pageId: true, type: true, partOf: true, affects: true, causedBy: true, supersedes: true, links: true, sourceIds: true } as const;
+type GraphRow = { pageId: string; type: string; partOf: string | null; affects: string[]; causedBy: string[]; supersedes: string[]; links: string[]; sourceIds: string[] };
 const CHECK_BATCH = 500;

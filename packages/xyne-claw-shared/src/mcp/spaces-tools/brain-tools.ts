@@ -14,6 +14,7 @@
  * `[clf-__TOOL_CALL_ID__#N]` token plus a citation in `_meta.citations`, as the KB tools do), so a
  * citation in the answer opens the file.
  */
+import { pageDigest, parsePage, SLUG_RE } from "@xyne/brain-core";
 import type { Citation } from "../../types/citation.js";
 import { spacesFetch } from "../xyne-spaces-client.js";
 import { errMsg } from "../errors.js";
@@ -48,8 +49,17 @@ export async function brainFetch<T>(path: string, body?: unknown): Promise<T> {
 
 const notFound = (e: unknown): boolean => (e as { status?: unknown } | null)?.status === 404;
 
+/**
+ * How a request that builds the brain names a page: by its docId, or by its slug's digest. The backend stores no slug
+ * readable (it can name a person), so these tools send digests and the slug itself only sealed.
+ */
+export function pageRef(slugOrDocId: string): string {
+  return SLUG_RE.test(slugOrDocId) ? pageDigest(slugOrDocId) : slugOrDocId;
+}
+
 /** A page or task of the user's own brain as saved, with its version. */
 export interface BrainFile {
+  /** A page's slug (as its file says), or the task's id. */
   id: string;
   type: "thing" | "event" | "task";
   version: number;
@@ -59,7 +69,9 @@ export interface BrainFile {
 /** Read a page (slug or docId) or task (t_…) from its saved file, to change it; null when there is none. */
 export async function brainFile(id: string): Promise<BrainFile | null> {
   try {
-    return await brainFetch<BrainFile>(`/file?id=${encodeURIComponent(id)}`);
+    const file = await brainFetch<BrainFile>(`/file?id=${encodeURIComponent(id.startsWith("t_") ? id : pageRef(id))}`);
+    // The backend answers with the page's docId: only the file has its slug.
+    return file.type === "task" ? file : { ...file, id: parsePage(`${file.type}/${file.id}.md`, file.markdown).page?.slug || file.id };
   } catch (e) {
     if (notFound(e)) return null;
     throw e;

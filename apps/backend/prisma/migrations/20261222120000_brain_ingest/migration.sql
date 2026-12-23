@@ -21,14 +21,14 @@ CREATE TABLE "non_zero"."brain_inbox" (
     CONSTRAINT "brain_inbox_pkey" PRIMARY KEY ("id")
 );
 
--- "title", "oneLiner" and "taskText" hold workspace ciphertext: the backend stores them without reading them.
+-- "slug", "title", "oneLiner", "taskText", "owner" and "taskFor" hold workspace ciphertext: the backend stores them without reading them.
 -- CreateTable
 CREATE TABLE "non_zero"."brain_pages" (
     "id" TEXT NOT NULL,
     "workspaceId" TEXT NOT NULL,
     "ownerUserId" TEXT NOT NULL,
-    "slug" TEXT NOT NULL,
     "pageId" TEXT NOT NULL,
+    "slug" TEXT,
     "fileId" TEXT NOT NULL,
     "fileVersion" INTEGER NOT NULL DEFAULT 0,
     "type" TEXT NOT NULL,
@@ -68,7 +68,7 @@ CREATE UNIQUE INDEX "brain_inbox_ownerUserId_itemKey_key" ON "non_zero"."brain_i
 CREATE INDEX "brain_inbox_ownerUserId_status_idx" ON "non_zero"."brain_inbox"("ownerUserId", "status");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "brain_pages_ownerUserId_slug_key" ON "non_zero"."brain_pages"("ownerUserId", "slug");
+CREATE UNIQUE INDEX "brain_pages_ownerUserId_pageId_key" ON "non_zero"."brain_pages"("ownerUserId", "pageId");
 
 -- CreateIndex
 CREATE INDEX "brain_pages_ownerUserId_fileId_idx" ON "non_zero"."brain_pages"("ownerUserId", "fileId");
@@ -80,10 +80,7 @@ CREATE INDEX "brain_pages_ownerUserId_partOf_idx" ON "non_zero"."brain_pages"("o
 -- CreateIndex
 CREATE INDEX "brain_pages_ownerUserId_type_date_idx" ON "non_zero"."brain_pages"("ownerUserId", "type", "date" DESC);
 
--- CreateIndex
-CREATE INDEX "brain_pages_pageId_idx" ON "non_zero"."brain_pages"("pageId");
-
--- The person's id comes first in each, so a page name or a person many Brains have is found in this one alone. GIN
+-- The person's id comes first in each, so a person many Brains have is found in this one alone. GIN
 -- holds a plain text column only with this extension.
 CREATE EXTENSION IF NOT EXISTS btree_gin;
 

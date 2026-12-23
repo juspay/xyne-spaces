@@ -3,7 +3,7 @@
 // cross-checks a set of pages (checkPages). Ported from apps/second-brain/src/pages.ts; the only change
 // in the format is that a footnote names its source without line numbers.
 import { createHash } from "node:crypto";
-import { isName, NAME_MAX } from "./ids.js";
+import { isName, NAME_MAX, PAGE_ID_RE } from "./ids.js";
 import YAML from "yaml";
 
 export const PAGE_TYPES = ["thing", "event"] as const;
@@ -55,8 +55,10 @@ export interface Footnote {
 }
 
 export interface Page {
-  /** The page's slug: the file name without `.md`. */
+  /** The page's slug, as its file says it. The backend, which can't read it, has the page's id here. */
   slug: string;
+  /** What a link to the page names, where `slug` is an id: a placeholder for the sealed slug. */
+  linkName?: string;
   title: string;
   type: PageType;
   kind: string;
@@ -134,7 +136,7 @@ export function pagePath(type: PageType, slug: string): string {
 
 /**
  * Parse a page and check everything that can be checked without the rest of the brain.
- * `path` is `<type>/<slug>.md` (a leading `wiki/` is allowed).
+ * `path` is `<type>/<slug>.md`, or `<type>/<page id>.md` for a stored file (a leading `wiki/` is allowed).
  */
 export function parsePage(path: string, text: string): ParseResult {
   const errors: string[] = [];
@@ -162,7 +164,8 @@ export function parsePage(path: string, text: string): ParseResult {
   const state = asString(d["state"]).toLowerCase();
 
   if (!SLUG_RE.test(slug)) errors.push(`slug "${slug}" must be lowercase letters, digits and hyphens`);
-  if (slug !== fileSlug) errors.push(`slug "${slug}" must equal the file name "${fileSlug}"`);
+  // A stored page's file is named by its id (its slug is only inside, sealed).
+  if (slug !== fileSlug && !PAGE_ID_RE.test(fileSlug)) errors.push(`slug "${slug}" must equal the file name "${fileSlug}"`);
   if (!PAGE_TYPES.includes(type)) errors.push(`type "${type}" must be one of ${PAGE_TYPES.join(", ")}`);
   else if (folder !== type) errors.push(`page is in folder "${folder}" but type is "${type}"`);
   const allowedKinds: readonly string[] = type === "event" ? EVENT_KINDS : THING_KINDS;

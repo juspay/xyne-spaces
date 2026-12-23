@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyTaskChange, brainExtract, generatedFor, isBrainExtractProfile, nameDigest, pageFieldsOf, pageNamesOf, parsePage, renderTask, ROW_LIMITS } from "../dist/index.js";
+import { applyTaskChange, brainExtract, generatedFor, isBrainExtractProfile, nameDigest, pageDigest, pageFieldsOf, pageNamesOf, parsePage, renderTask, ROW_LIMITS, rowFieldsOf } from "../dist/index.js";
 
 const S1 = "s_0123456789ab";
 
@@ -9,15 +9,18 @@ const page = `---\nslug: moved-to-vespa\ntitle: Moved brain search to Vespa\ntyp
 test("brain extract: a page's structure is plain, its written text sealed", () => {
   const { chunks, brain } = brainExtract("brain-event", "moved-to-vespa.md", page);
   assert.deepEqual(chunks, []);
-  assert.equal(brain.plain.slug, "moved-to-vespa");
+  // Its name, and the pages it points at, are digests; the name itself is sealed.
+  assert.equal(brain.plain.digest, pageDigest("moved-to-vespa"));
+  assert.equal(brain.sealed.slug, "moved-to-vespa");
+  assert.ok(!/vespa/i.test(JSON.stringify(brain.plain)));
   assert.equal(brain.plain.type, "event");
-  assert.deepEqual(brain.plain.affects, ["vespa"]);
+  assert.deepEqual(brain.plain.affects, [pageDigest("vespa")]);
   // Its people are digests, whatever way a name is written; the names are sealed.
   assert.deepEqual(brain.plain.people, [nameDigest("asha-k")]);
   assert.equal(brain.plain.ownerDigest, nameDigest("Asha K"));
   assert.deepEqual([brain.sealed.owner, brain.sealed.people], ["Asha K", ["asha k"]]);
   assert.ok(!/asha/i.test(JSON.stringify(brain.plain)));
-  assert.deepEqual(brain.plain.links, { 1: "vespa" });
+  assert.deepEqual(brain.plain.links, { 1: pageDigest("vespa") });
   assert.deepEqual(brain.plain.sourceIds, [S1]);
   assert.equal(brain.sealed.title, "Moved brain search to Vespa");
   assert.match(brain.sealed.oneLiner, /Postgres to Vespa/);
@@ -31,8 +34,8 @@ test("brain extract: a page's structure is plain, its written text sealed", () =
 
 test("a page's row fields are the same from the write tool's parse and the file job's extract", () => {
   const written = pageFieldsOf(parsePage("event/moved-to-vespa.md", page).page);
-  assert.deepEqual(written, pageFieldsOf(brainExtract("brain-event", "moved-to-vespa.md", page).brain.plain));
-  assert.deepEqual(written.links, ["vespa"]);
+  assert.deepEqual(written, rowFieldsOf(brainExtract("brain-event", `p_${"0a".repeat(10)}.md`, page).brain.plain));
+  assert.deepEqual(written.links, [pageDigest("vespa")]);
   assert.deepEqual(written.sourceIds, [S1]);
   // Its written text goes separately, sealed.
   assert.ok(!JSON.stringify(written).includes("Moved brain search") && !JSON.stringify(written).includes("Postgres"));
@@ -46,7 +49,7 @@ test("a page's other names are never plain; a person's are digests to match by",
   assert.deepEqual(project.sealed.aliases, ["Acme buyout"]);
   assert.deepEqual(project.plain.people, []);
   const person = brainExtract("brain-thing", "falcon.md", thing("person")).brain;
-  assert.deepEqual(person.plain.people, [nameDigest("Acme buyout")]);
+  assert.deepEqual(person.plain.people, [nameDigest("falcon"), nameDigest("Acme buyout")]);
   assert.ok(!JSON.stringify(person.plain).includes("Acme"));
 });
 
@@ -62,7 +65,7 @@ test("free text where a slug or a name goes is left out", () => {
   const odd = page.replace("affects: [vespa]", "affects: [vespa, the Acme deal]").replace("participants: [Asha K]", `participants: [Asha K, "${"Acme ".repeat(30)}"]\nowner: "${"Acme ".repeat(30)}"\ncausedBy: [the Acme call]`);
   const { plain } = brainExtract("brain-event", "moved-to-vespa.md", odd).brain;
   assert.ok(!JSON.stringify(plain).includes("Acme"));
-  assert.deepEqual([plain.affects, plain.people, plain.ownerDigest], [["vespa"], [nameDigest("Asha K")], nameDigest("Asha K")]);
+  assert.deepEqual([plain.affects, plain.people, plain.ownerDigest], [[pageDigest("vespa")], [nameDigest("Asha K")], nameDigest("Asha K")]);
   assert.ok(parsePage("event/moved-to-vespa.md", odd).errors.some((e) => e.includes("are names")));
 });
 
@@ -153,4 +156,20 @@ test("sections built from keys and sealed names are the ones built from names", 
   assert.match(byName[0], /\| Meera \|/);
   assert.ok(!byName[1].includes("Do t_4"));
   assert.deepEqual(byKey, byName);
+});
+
+test("a stored page's file is named by its id: its name comes from inside the file", () => {
+  const problems = (fileName) => brainExtract("brain-event", fileName, page).brain.plain.problems;
+  const stored = `p_${"0a".repeat(10)}.md`;
+  assert.equal(brainExtract("brain-event", stored, page).brain.sealed.slug, "moved-to-vespa");
+  assert.equal(problems(stored), problems("moved-to-vespa.md"));
+  // Any other name must be the slug.
+  assert.equal(problems("another-name.md"), problems("moved-to-vespa.md") + 1);
+});
+
+test("a task's track is a digest", () => {
+  const task = applyTaskChange("u1", null, { op: "create", task: "Fix it", state: "requested", track: "asha-pricing", sourceId: S1, date: "2026-09-02", note: "asked" });
+  const { plain } = brainExtract("brain-task", `${task.taskId}.md`, renderTask(task)).brain;
+  assert.equal(plain.track, pageDigest("asha-pricing"));
+  assert.ok(!/asha/i.test(JSON.stringify(plain)));
 });

@@ -20,6 +20,7 @@ export * from './types/index';
 export * from './config/index';
 export * from './utils/mentionRanking';
 export * from './utils/attachmentFilename';
+export * from './utils/collectionItemName';
 export * from './utils/channelSectionSuggestions';
 export * from './tags';
 export * from './board-types';

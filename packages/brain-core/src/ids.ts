@@ -3,11 +3,12 @@ import { createHash } from "node:crypto";
 const sha256 = (s: string): string => createHash("sha256").update(s).digest("hex");
 
 /**
- * A page's id in the index: opaque, so no slug is stored as an id, and computed with no lookup, so a
- * link to a page written moments ago resolves at once. The agent writes and links pages by slug.
+ * A page's name (its slug) as it leaves the encryption service or Claw for the backend. A slug can name a person or
+ * a deal and is easy to guess, so the backend stores neither it nor this: its keyed hash is the page's id
+ * (backend services/brain/brainPageIds.ts), and the slug itself is kept sealed. The agent writes and links by slug.
  */
-export function pageDocId(ownerId: string, slug: string): string {
-  return `p_${sha256(`${ownerId}\n${slug}`).slice(0, 20)}`;
+export function pageDigest(slug: string): string {
+  return sha256(slug);
 }
 
 /** A source's id: one per version of a Knowledge Base file, so a new version is a new source. */
@@ -25,6 +26,7 @@ export function vespaDocId(ownerId: string, id: string): string {
   return `${ownerId}~${id}`;
 }
 
+/** A page's id, everywhere it is stored: the index, brain_pages and its file's name (`<id>.md`). */
 export const PAGE_ID_RE = /^p_[0-9a-f]{20}$/;
 export const SOURCE_ID_RE = /^s_[0-9a-f]{12}$/;
 

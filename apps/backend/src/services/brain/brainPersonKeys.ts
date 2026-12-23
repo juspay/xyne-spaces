@@ -16,7 +16,7 @@ export function personKeyOf(ownerUserId: string, digest: string): string {
   return textHash(`brain-person:${ownerUserId}:${digest}`);
 }
 
-/** The key of a name this process may read: a person page's slug, the Brain owner's own name. Null for no name. */
+/** The key of a name this process may read: the Brain owner's own. Null for no name. */
 export function personKeyOfName(ownerUserId: string, name: string): string | null {
   const digest = nameDigest(name);
   return digest ? personKeyOf(ownerUserId, digest) : null;

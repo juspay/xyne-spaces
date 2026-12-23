@@ -18,6 +18,7 @@ import {
   GEN_START,
   newPersonPage,
   OPEN_TASK_STATES,
+  pageDigest,
   pageFieldsOf,
   pageNamesOf,
   parsePage,
@@ -37,7 +38,7 @@ import {
   type TaskChange,
 } from "@xyne/brain-core";
 import { errMsg } from "../errors.js";
-import { brainFetch, brainFile } from "./brain-tools.js";
+import { brainFetch, brainFile, pageRef } from "./brain-tools.js";
 import type { ToolDef } from "./xyne-spaces-tools.js";
 
 type ToolResult = Awaited<ReturnType<ToolDef["handler"]>>;
@@ -71,6 +72,7 @@ async function savePersonPage(page: PersonPage, baseVersion: number | null): Pro
   const { page: parsed, errors } = parsePage(`thing/${page.slug}.md`, markdown);
   if (!parsed || errors.length) throw new Error(`the person page has problems:\n- ${errors.join("\n- ")}`);
   const saved = await brainFetch<{ version: number }>("/page", {
+    page: pageDigest(page.slug),
     slug: page.slug,
     type: "thing",
     markdown,
@@ -202,8 +204,8 @@ async function trackSlug(track: string): Promise<string> {
     const file = await brainFile(track);
     if (file) page = { slug: file.id, type: file.type };
   } else if (SLUG_RE.test(track)) {
-    const known = await brainFetch<{ pages: Array<{ slug: string; type: string }> }>("/pages/versions", { slugs: [track] });
-    page = known.pages[0];
+    const known = await brainFetch<{ pages: Array<{ type: string }> }>("/pages/versions", { pages: [pageDigest(track)] });
+    if (known.pages[0]) page = { slug: track, type: known.pages[0].type };
   }
   if (!page) throw new Error(`there is no page "${track}": use an existing page's slug (spaces-brain-search finds it), write that page first, or leave track out`);
   if (page.type !== "thing") throw new Error(`"${track}" is not a thing page: a task belongs to a track or another thing`);
@@ -231,7 +233,7 @@ export const spacesBrainFindTask: ToolDef = {
     const query: Record<string, string> = {};
     for (const key of ["text", "owner", "for", "track", "state"]) {
       const value = strArg(args[key]);
-      if (value) query[key] = value;
+      if (value) query[key] = key === "track" ? pageRef(value) : value;
     }
     try {
       const found = await brainFetch<{ tasks: TaskHit[] }>("/tasks/search", query);

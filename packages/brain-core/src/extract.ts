@@ -1,9 +1,9 @@
 // A Brain file's index data, built next to its plaintext (the transformer, behind the encryption
 // service), so the backend that stores and links it never reads the file. `plain` is what the backend
-// may read (ids, slugs, links, enums, dates, and digests of people's names), and only in those shapes: the encryption service refuses
+// may read (ids, enums, dates, and digests of page names and people's names), and only in those shapes: the encryption service refuses
 // an answer with anything else in it (apps/encryption-rust brain_plain.rs, which must know the same fields); `sealed` is the written text, which the
 // encryption service encrypts before the result leaves it, as it does `chunks`.
-import { isName, nameDigest, normalizeName, SOURCE_ID_RE } from "./ids.js";
+import { isName, nameDigest, normalizeName, pageDigest, SOURCE_ID_RE } from "./ids.js";
 import { dayOf, embedText, EVENT_KINDS, parsePage, SLUG_RE, stripGenerated, THING_KINDS, type Footnote, type Page } from "./pages.js";
 import { chunkSource, sourceIdentifiers, titleFor } from "./sources.js";
 import { parseTask, TASK_ID_RE, TASK_STATES, TICKET_KEY_RE, type Task } from "./tasks.js";
@@ -20,7 +20,8 @@ export function isBrainExtractProfile(profile: unknown): profile is BrainExtract
 export type SealedValues = Record<string, string | string[] | null>;
 
 export interface BrainPagePlain {
-  slug: string;
+  /** pageDigest of its slug, as every page it points at is given. */
+  digest: string;
   type: string;
   kind: string;
   date: string;
@@ -32,19 +33,18 @@ export interface BrainPagePlain {
   people: string[];
   /** Digest of the name it shows (PageNames.owner), "" for none. */
   ownerDigest: string;
-  /** Reference number → target slug. */
+  /** Reference number → digest of the page it links to. */
   links: Record<string, string>;
   state: string;
   status: string;
   updatedAt: string;
   footnotes: Footnote[];
   sourceIds: string[];
-  path: string;
   /** How many rule problems the page has (never their text: a message can quote the page). */
   problems: number;
 }
 
-/** What a page's index row (brain_pages) keeps of it, besides its slug, type and sealed text. */
+/** What a page's index row (brain_pages) keeps of it, besides its name, type and sealed text. Pages are digests. */
 export interface BrainPageFields {
   kind: string;
   date: string;
@@ -52,7 +52,7 @@ export interface BrainPageFields {
   affects: string[];
   causedBy: string[];
   supersedes: string[];
-  /** The slugs its links go to, each once. */
+  /** The pages its links go to, each once. */
   links: string[];
   sourceIds: string[];
   state: string;
@@ -61,7 +61,7 @@ export interface BrainPageFields {
 
 /** The names of a page's row. They travel sealed: the backend gets digests to match by, and stores `owner` as ciphertext. */
 export interface PageNames {
-  /** An event's participants, or a person's other names, each person once. Empty for any other page. */
+  /** An event's participants, or a person's own names (their page's name first), each person once. Empty for any other page. */
   people: string[];
   /** The one name shown for it: a track's owner, an event's first participant. "" for none. */
   owner: string;
@@ -83,7 +83,7 @@ export function pageNamesOf(page: Page): PageNames {
     const people = peopleOf(page.participants, ROW_LIMITS.participants);
     return { people, owner: people[0] ?? "" };
   }
-  return { people: page.kind === "person" ? peopleOf(page.aliases, ROW_LIMITS.aliases) : [], owner: peopleOf([page.owner], 1)[0] ?? "" };
+  return { people: page.kind === "person" ? peopleOf([page.slug, ...page.aliases], ROW_LIMITS.aliases + 1) : [], owner: peopleOf([page.owner], 1)[0] ?? "" };
 }
 
 /** A task's names: who does it, and who it is for ("" for none). */
@@ -100,31 +100,65 @@ const searchName = (name: string): string => name.trim().toLowerCase();
  */
 export const ROW_LIMITS = { refs: 200, participants: 200, aliases: 100, links: 2000, sourceIds: 2000 } as const;
 
-/** The slugs of a page that may be readable: anything else in their place (free text) is left out. */
-function readableOf(page: Page | BrainPagePlain) {
-  const slugs = (values: string[]): string[] => values.filter((value) => SLUG_RE.test(value)).slice(0, ROW_LIMITS.refs);
+/** The pages a page's fields name, as digests. Anything else in their place (free text) is left out. */
+function refsOf(page: Page) {
+  const digests = (slugs: string[]): string[] => slugs.filter((slug) => SLUG_RE.test(slug)).slice(0, ROW_LIMITS.refs).map(pageDigest);
   return {
-    partOf: SLUG_RE.test(page.partOf) ? page.partOf : "",
-    affects: slugs(page.affects),
-    causedBy: slugs(page.causedBy),
-    supersedes: slugs(page.supersedes),
+    partOf: digests([page.partOf])[0] ?? "",
+    affects: digests(page.affects),
+    causedBy: digests(page.causedBy),
+    supersedes: digests(page.supersedes),
   };
 }
 
-/** A page's row fields, from the parsed page (the write tools) or its extract (the file job). */
-export function pageFieldsOf(page: Page | BrainPagePlain): BrainPageFields {
+/** The pages a page's text links to, as digests, by reference number. */
+function linkDigestsOf(page: Page): Record<string, string> {
+  const links = Object.entries(page.links).filter(([, slug]) => SLUG_RE.test(slug)).slice(0, ROW_LIMITS.links);
+  return Object.fromEntries(links.map(([n, slug]) => [n, pageDigest(slug)]));
+}
+
+/** A page's row fields, from its extract (the file job). */
+export function rowFieldsOf(page: Omit<BrainPagePlain, "digest" | "type">): BrainPageFields {
   return {
-    ...readableOf(page),
+    partOf: page.partOf,
+    affects: page.affects,
+    causedBy: page.causedBy,
+    supersedes: page.supersedes,
     kind: page.kind,
     date: page.date,
-    links: [...new Set(Object.values(page.links))].filter((slug) => SLUG_RE.test(slug)).slice(0, ROW_LIMITS.links),
+    links: [...new Set(Object.values(page.links))],
     sourceIds: page.sourceIds.slice(0, ROW_LIMITS.sourceIds),
     state: page.state,
     updatedAt: page.updatedAt,
   };
 }
 
-/** title, oneLiner, body (the agent's prose, no generated block), embedText, aliases, identifiers, nameKeys, file (the whole file), and the row's names: owner, people (as searched). */
+/** A page's row fields, from the parsed page (the write tools): the same values its file gives later. */
+export function pageFieldsOf(page: Page): BrainPageFields {
+  return rowFieldsOf({ ...plainOf(page), problems: 0 });
+}
+
+/** What the backend may read of a page. */
+function plainOf(page: Page): Omit<BrainPagePlain, "problems"> {
+  const names = pageNamesOf(page);
+  return {
+    ...refsOf(page),
+    digest: pageDigest(page.slug),
+    type: page.type,
+    kind: page.kind,
+    date: page.date,
+    people: names.people.map(nameDigest),
+    ownerDigest: nameDigest(names.owner),
+    links: linkDigestsOf(page),
+    state: page.state,
+    status: page.status === "validated" ? "validated" : "draft",
+    updatedAt: page.updatedAt,
+    footnotes: Object.values(page.footnotes).slice(0, ROW_LIMITS.sourceIds),
+    sourceIds: page.sourceIds.slice(0, ROW_LIMITS.sourceIds),
+  };
+}
+
+/** slug, title, oneLiner, body (the agent's prose, no generated block), embedText, aliases, identifiers, nameKeys, file (the whole file), and the row's names: owner, people (as searched). */
 export interface BrainPageExtract {
   chunks: string[];
   brain: { plain: BrainPagePlain; sealed: SealedValues };
@@ -144,6 +178,7 @@ export interface BrainSourceExtract {
 export interface BrainTaskFields {
   due: string;
   state: string;
+  /** Digest of the page it belongs to, "" for none. */
   track: string;
   ticket: string;
   createdFrom: string;
@@ -172,7 +207,7 @@ export function taskFieldsOf(task: Task): BrainTaskFields {
   return {
     due: dayOf(task.due),
     state: TASK_STATES.includes(task.state) ? task.state : "requested",
-    track: only(SLUG_RE, task.track),
+    track: SLUG_RE.test(task.track) ? pageDigest(task.track) : "",
     ticket: only(TICKET_KEY_RE, task.ticket),
     createdFrom: only(SOURCE_ID_RE, task.createdFrom),
     updatedAt: dayOf(task.updatedAt),
@@ -192,7 +227,7 @@ export interface BrainTaskExtract {
 export type BrainExtract = BrainPageExtract | BrainSourceExtract | BrainTaskExtract;
 
 /**
- * A Brain file's index data for `profile`. `fileName` is the file's name (a page's slug + `.md`);
+ * A Brain file's index data for `profile`. `fileName` is the file's name (a page's id or slug + `.md`);
  * `text` its content. Throws when the file is not what the profile says (a page that doesn't parse,
  * a task with no id); the message never quotes the file.
  */
@@ -223,24 +258,9 @@ function extractPage(folder: "thing" | "event", fileName: string, text: string):
   return {
     chunks: [],
     brain: {
-      plain: {
-        ...readableOf(page),
-        people: names.people.map(nameDigest),
-        ownerDigest: nameDigest(names.owner),
-        slug: page.slug,
-        type: page.type,
-        kind: page.kind,
-        date: page.date,
-        links: Object.fromEntries(Object.entries(page.links).filter(([, slug]) => SLUG_RE.test(slug)).slice(0, ROW_LIMITS.links)),
-        state: page.state,
-        status: page.status === "validated" ? "validated" : "draft",
-        updatedAt: page.updatedAt,
-        footnotes: Object.values(page.footnotes).slice(0, ROW_LIMITS.sourceIds),
-        sourceIds: page.sourceIds.slice(0, ROW_LIMITS.sourceIds),
-        path: `${page.type}/${page.slug}.md`,
-        problems: errors.length,
-      },
+      plain: { ...plainOf(page), problems: errors.length },
       sealed: {
+        slug: page.slug,
         title: page.title,
         oneLiner: page.oneLiner,
         body: stripGenerated(page.body),

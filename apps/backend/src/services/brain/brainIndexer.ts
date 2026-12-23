@@ -21,8 +21,7 @@
 import { AttachmentEntityType, hasFileContainerMagic } from '@xyne/shared';
 import {
   brainExtract,
-  pageDocId,
-  pageFieldsOf,
+  rowFieldsOf,
   sourceIdOf,
   TASKS_FOLDER,
   toText,
@@ -48,6 +47,7 @@ import { logger } from '@/utils/logger';
 import { brainLocationOf, type BrainLocation } from './brainCollection';
 import { sealedExtract } from './brainExtractGuard';
 import { addInboxItem, removeFileFromInbox } from './brainInbox';
+import { pageFileName, pageIdOf } from './brainPageIds';
 import { savePageRow, saveTaskRow } from './brainPageRow';
 import { findSources } from './brainSourceLookup';
 
@@ -293,7 +293,8 @@ function pageFields(
   sealed: Record<string, SealedValue | undefined>,
   sources: Map<string, string[]>,
 ): Record<string, unknown> {
-  const ref = (slug: string) => pageDocId(ctx.ownerId, slug);
+  const ref = (digest: string) => pageIdOf(ctx.ownerId, digest);
+  const docId = ref(plain.digest);
 
   // The page's citations of sources that still exist, each source and span once.
   const citedByKey = new Map<string, BrainPagePlain['footnotes'][number]>();
@@ -306,8 +307,9 @@ function pageFields(
   const folderIds = [...new Set(cited.flatMap((footnote) => sources.get(footnote.sourceId) ?? []))];
 
   return {
-    docId: ref(plain.slug),
-    slug: plain.slug,
+    docId,
+    // A page is found by its id: its name is only in `nameKeys` and `title`, which the gateway encrypts.
+    slug: docId,
     ownerId: ctx.ownerId,
     workspaceId: ctx.workspaceId,
     orgId: ctx.orgId,
@@ -329,11 +331,11 @@ function pageFields(
     oneLiner: forIndex(sealed.oneLiner),
     body: forIndex(sealed.body),
     embedText: forIndex(sealed.embedText),
-    links: Object.fromEntries(Object.entries(plain.links).map(([n, slug]) => [n, ref(slug)])),
+    links: Object.fromEntries(Object.entries(plain.links).map(([n, digest]) => [n, ref(digest)])),
     // A citation of a source that's gone stays in the text but points at nothing (decided 2026-12-16).
     sources: cited.map((f) => ({ sourceId: f.sourceId, span: f.span })),
     status: plain.status,
-    path: plain.path,
+    path: `${plain.type}/${pageFileName(docId)}`,
     updatedAt: dayMs(plain.updatedAt) || Date.now(),
     // The newest footnote date: "newest" for thing pages follows when things happened, not when they were written.
     lastSourceAt: Math.max(0, ...plain.footnotes.map((footnote) => dayMs(footnote.date))),
@@ -346,8 +348,8 @@ async function indexPage(ctx: BrainCtx, item: Item): Promise<void> {
   if (!(await isStillLatest(item))) return;
   if (plain.problems) logger.warn('[brain] indexing a page with problems', { file: item.name, problems: plain.problems });
 
-  // A renamed page file: drop what was indexed under its old slug.
-  const stale = await db.brainPage.findMany({ where: { ownerUserId: ctx.ownerId, fileId: item.fileId, NOT: { slug: plain.slug } } });
+  // The file names another page now: drop what was indexed for it before.
+  const stale = await db.brainPage.findMany({ where: { ownerUserId: ctx.ownerId, fileId: item.fileId, NOT: { pageId: pageIdOf(ctx.ownerId, plain.digest) } } });
   for (const old of stale) {
     await remove(PAGE_SCHEMA, ctx, old.pageId);
     await db.brainPage.delete({ where: { id: old.id } });
@@ -359,9 +361,10 @@ async function indexPage(ctx: BrainCtx, item: Item): Promise<void> {
     workspaceId: ctx.workspaceId,
     fileId: item.fileId,
     fileVersion: item.versionNumber,
-    slug: plain.slug,
+    digest: plain.digest,
+    slug: single(sealed.slug),
     type: plain.type,
-    fields: pageFieldsOf(plain),
+    fields: rowFieldsOf(plain),
     people: plain.people,
     owner: { digest: plain.ownerDigest, name: single(sealed.owner) },
     title: single(sealed.title),
@@ -397,7 +400,6 @@ async function indexTask(ctx: BrainCtx, item: Item): Promise<void> {
     taskText: single(sealed.taskText),
   });
 
-  const ref = (slug: string) => pageDocId(ctx.ownerId, slug);
   await put(PAGE_SCHEMA, ctx, pageId, {
     docId: pageId,
     slug: plain.taskId,
@@ -412,7 +414,7 @@ async function indexTask(ctx: BrainCtx, item: Item): Promise<void> {
     body: forIndex(sealed.body),
     embedText: forIndex(sealed.taskText),
     state: plain.state,
-    partOf: plain.track ? ref(plain.track) : '',
+    partOf: plain.track ? pageIdOf(ctx.ownerId, plain.track) : '',
     owner: forIndex(sealed.ownerName),
     for: forIndex(sealed.forName),
     participants: [sealed.ownerName, sealed.forName].flatMap((name) => (name ? forIndex(name) : [])),

@@ -1,13 +1,14 @@
 import { BRAIN_SOURCES_SCOPE, SOURCE_ID_RE, sourceIdOf } from '@xyne/brain-core';
 import { db } from '@/database/client';
 import { findBrainRoot, type BrainRoot } from '@/services/brain/brainCollection';
+import { askedPageId } from '@/services/brain/brainPageIds';
 
 /**
  * Where a Brain file sits in the Knowledge Base, so a citation (Ask AI) or a footnote / wiki link
  * (the KB viewer) can open it (review R-4, R-5).
  *
  * A source id is `sourceIdOf(fileId, version)`, a one-way hash, and a page is known by its docId
- * (`pageDocId(owner, slug)`) or its slug. Both are resolved here, and only in the caller's own Brain:
+ * (a keyed hash of its slug, brainPageIds.ts) or its slug. Both are resolved here, and only in the caller's own Brain:
  * the Brain root is looked up by the caller (scopeType BRAIN, scopeId = the caller), and pages by
  * `brain_pages.ownerUserId = the caller`. An id of anyone else's Brain resolves to nothing.
  */
@@ -119,20 +120,22 @@ export async function brainSourceLinks(owner: BrainOwner, sourceIds: readonly st
 
 /**
  * Pages → their files (latest version), in the caller's Brain, through `brain_pages`
- * (ownerUserId + pageId or slug → fileId). Keyed by the id asked for: a docId (`p_…`) or a slug.
+ * (ownerUserId + pageId → fileId). Keyed by the id asked for: a docId (`p_…`), as the search index
+ * answers them, or a slug, as `[[slug]]` links name them.
  */
-async function pageLinks(owner: BrainOwner, by: 'pageId' | 'slug', ids: readonly string[]): Promise<Map<string, BrainFileLink>> {
+export async function brainPageLinks(owner: BrainOwner, ids: readonly string[]): Promise<Map<string, BrainFileLink>> {
   const out = new Map<string, BrainFileLink>();
-  const wanted = uniqueCapped(ids, (id) => id.length > 0 && id.length <= 200);
+  const asked = new Map(uniqueCapped(ids, (id) => id.length > 0 && id.length <= 200).map((id) => [id, askedPageId(owner.userId, id)]));
+  const wanted = [...new Set([...asked.values()].filter((pageId): pageId is string => pageId !== null))];
   if (wanted.length === 0) return out;
 
   const rows = await db.brainPage.findMany({
     where: {
       ownerUserId: owner.userId,
       workspaceId: owner.workspaceId,
-      ...(by === 'pageId' ? { pageId: { in: wanted } } : { slug: { in: wanted } }),
+      pageId: { in: wanted },
     },
-    select: { pageId: true, slug: true, fileId: true },
+    select: { pageId: true, fileId: true },
   });
   if (rows.length === 0) return out;
   const root = await findBrainRoot(owner.userId, owner.workspaceId);
@@ -142,15 +145,10 @@ async function pageLinks(owner: BrainOwner, by: 'pageId' | 'slug', ids: readonly
     select: ITEM_FIELDS,
   });
   const itemByFile = new Map(items.map((item) => [item.fileId, item]));
-  for (const row of rows) {
-    const item = itemByFile.get(row.fileId);
-    if (item) out.set(by === 'pageId' ? row.pageId : row.slug, linkOf(owner, root, item, undefined));
+  const fileOf = new Map(rows.map((row) => [row.pageId, row.fileId]));
+  for (const [id, pageId] of asked) {
+    const item = itemByFile.get(fileOf.get(pageId ?? '') ?? '');
+    if (item) out.set(id, linkOf(owner, root, item, undefined));
   }
   return out;
 }
-
-/** Page docIds (`p_…`, as the search index answers them) → their files. */
-export const brainPageLinksByDocId = (owner: BrainOwner, docIds: readonly string[]) => pageLinks(owner, 'pageId', docIds);
-
-/** Page slugs (as `[[slug]]` links name them) → their files. */
-export const brainPageLinksBySlug = (owner: BrainOwner, slugs: readonly string[]) => pageLinks(owner, 'slug', slugs);

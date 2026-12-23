@@ -1,16 +1,25 @@
-import { UnreadableString } from '@xyne/spec';
+import { openForEncryptionService, UnreadableString } from '@xyne/spec';
 import { generatedBlocks, type BrainPageRow } from '../brainGenerated';
 
 jest.mock('@/database/client', () => ({ db: {} }));
 jest.mock('@/services/encryption/unreadableBuilder', () => ({ composeBatch: jest.fn() }));
 
 const box = (v: string) => UnreadableString.make(v);
-const row = (over: Partial<BrainPageRow> & { slug: string }): BrainPageRow => ({
-  pageId: `p_${over.slug}`, type: 'thing', kind: 'track', date: null, partOf: null, affects: [], causedBy: [], supersedes: [], personKeys: [],
+type Names = { slug: string; partOf?: string | null; affects?: string[]; causedBy?: string[]; supersedes?: string[] };
+/** A row given by slugs, as it is stored: the page and the pages it points at are ids, its own slug sealed. */
+const ids = ({ slug, partOf = null, affects = [], causedBy = [], supersedes = [] }: Names) => {
+  const all = (slugs: string[]) => slugs.map((s) => `p_${s}`);
+  return { slug: box(slug), pageId: `p_${slug}`, partOf: partOf && `p_${partOf}`, affects: all(affects), causedBy: all(causedBy), supersedes: all(supersedes) };
+};
+/** The block as it is read once opened. */
+const filled = ({ block, values }: { block: string; values: UnreadableString[] }) => block.replace(/\{\{v:(\d+)\}\}/g, (_match, n: string) => openForEncryptionService(values[Number(n)]!));
+type Over = Omit<Partial<BrainPageRow>, keyof Names> & Names;
+const row = (over: Over): BrainPageRow => ({
+  type: 'thing', kind: 'track', date: null, personKeys: [],
   title: box(`T-${over.slug}`), oneLiner: box(`O-${over.slug}`), taskText: null, state: null, owner: null, ownerKey: null, taskFor: null, taskForKey: null, pageUpdatedAt: null,
-  due: null, ticket: null, createdFrom: null, firstSourceId: null, lastDate: null, ...over,
+  due: null, ticket: null, createdFrom: null, firstSourceId: null, lastDate: null, ...over, ...ids(over),
 });
-const task = (over: Partial<BrainPageRow> & { slug: string }) => row({ type: 'task', kind: 'task', title: null, oneLiner: null, taskText: box('Write the runbook'), state: 'committed', ...over });
+const task = (over: Over) => row({ type: 'task', kind: 'task', title: null, oneLiner: null, taskText: box('Write the runbook'), state: 'committed', ...over });
 
 const brain = [
   row({ slug: 'pay' }),
@@ -24,7 +33,9 @@ describe('generatedBlocks', () => {
     expect([...blocks.keys()]).toEqual(['p_pay']);
     const { block, values } = blocks.get('p_pay')!;
     expect(block).toContain('2026-12-03');
-    expect(block).not.toMatch(/T-cutover|O-cutover|runbook/);
+    // Not even the name of the page it links to is readable here.
+    expect(block).not.toMatch(/cutover|runbook/);
+    expect(filled(blocks.get('p_pay')!)).toContain('[[cutover|T-cutover]]');
     const named = [...block.matchAll(/\{\{v:(\d+)\}\}/g)].map((m) => Number(m[1]));
     expect(new Set(named)).toEqual(new Set(values.map((_, i) => i)));
   });
@@ -49,9 +60,9 @@ describe('generatedBlocks', () => {
     const person = blocks.get('p_asha-k')!.block;
     expect(person).toContain('## Meetings with Ravi');
     expect(person.match(/Write|{{v:\d+}} \|  \|/g)).toHaveLength(1);
-    const tracks = blocks.get('p_prod')!.block.split('\n').filter((line) => line.startsWith('| [['));
+    const tracks = filled(blocks.get('p_prod')!).split('\n').filter((line) => line.startsWith('| [['));
     expect(tracks[0]).toMatch(/^\| \[\[pay.*\[\[asha-k/);
-    expect(tracks[1]).toMatch(/^\| \[\[sync.*\| \{\{v:\d+\}\} \|/);
+    expect(tracks[1]).toMatch(/^\| \[\[sync.*\| Meera \|/);
     for (const { block } of blocks.values()) expect(block).not.toMatch(/k-asha|k-ash\b|k-me|Asha K|Meera/);
   });
 

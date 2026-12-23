@@ -4,7 +4,7 @@
  * and their "as of", "stale" and "overdue" went out of date until the next change of the Brain.
  *
  * They come from the person's brain_pages rows alone, and only the ones each page needs (brainRelated.ts): no file is read. Other pages' titles and
- * one-liners, the tasks' text and people's names are sealed there (people are matched by their keys, brainPersonKeys.ts), so the block is built with `{{v:N}}` placeholders and filled in
+ * names (slugs) and one-liners, the tasks' text and people's names are sealed there (people are matched by their keys, brainPersonKeys.ts), so the block is built with `{{v:N}}` placeholders and filled in
  * behind encryption (the brainGenerated template); this process never reads them.
  */
 import { generatedFor, type BrainOwner, type Page, type Task, type TaskState } from '@xyne/brain-core';
@@ -22,11 +22,13 @@ type Token = (value: UnreadableString) => string;
 /** Plain text in a block must never read as a placeholder. */
 const plainText = (text: string | null): string => (text ?? '').replace(/\{\{/g, '{ {');
 
-/** A page from its row. One whose title isn't known yet (only its name is indexed) shows its slug. */
+/** A page from its row, known here by its id; a link to it names it by its sealed slug, which also stands for a missing title. */
 function rowToPage(row: BrainPageRow, token: Token): Page {
+  const linkName = row.slug ? token(row.slug) : row.pageId;
   return {
-    slug: row.slug,
-    title: row.title ? token(row.title) : row.slug,
+    slug: row.pageId,
+    linkName,
+    title: row.title ? token(row.title) : linkName,
     type: row.type as Page['type'],
     kind: row.kind,
     aliases: row.kind === 'person' ? row.personKeys : [],
@@ -60,7 +62,7 @@ function rowToTask(row: BrainPageRow, token: Token): Task {
   const first = { date: row.date ?? '', state, note: '', sourceId: row.firstSourceId ?? '' };
   const last = row.lastDate && row.lastDate !== row.date ? [{ date: row.lastDate, state, note: '', sourceId: '' }] : [];
   return {
-    taskId: row.slug,
+    taskId: row.pageId,
     task: row.taskText ? token(row.taskText) : '',
     owner: row.owner ? token(row.owner) : '',
     ownerKey: row.ownerKey ?? '',
@@ -104,7 +106,7 @@ export function generatedBlocks(
   const values: UnreadableString[] = [];
   const token: Token = (value) => `{{v:${values.push(value) - 1}}}`;
   const pageRows = rows.filter((row) => row.type !== 'task');
-  const pages = new Map(pageRows.map((row) => [row.slug, rowToPage(row, token)]));
+  const pages = new Map(pageRows.map((row) => [row.pageId, rowToPage(row, token)]));
   const tasks = rows.filter((row) => row.type === 'task').map((row) => rowToTask(row, token));
 
   const people = new Map([...pages.values()].filter((page) => page.kind === 'person').flatMap((page) => page.aliases.map((key) => [key, page] as const)));
@@ -115,7 +117,7 @@ export function generatedBlocks(
   const blocks = new Map<string, { block: string; values: UnreadableString[] }>();
   for (const row of pageRows) {
     if (!wanted.has(row.pageId)) continue;
-    const block = generatedFor(pages.get(row.slug)!, pages, asOf, { owner: shownOwner, tasks, cut, personOf: (key) => people.get(key) });
+    const block = generatedFor(pages.get(row.pageId)!, pages, asOf, { owner: shownOwner, tasks, cut, personOf: (key) => people.get(key) });
     if (block) blocks.set(row.pageId, localize(block, values));
   }
   return blocks;

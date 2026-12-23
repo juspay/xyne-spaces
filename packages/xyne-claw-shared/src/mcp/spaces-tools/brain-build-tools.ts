@@ -13,10 +13,10 @@
  * Text goes to the backend as sealed fields and is stored as Knowledge Base files the backend never
  * opens; the file worker indexes them into the brain's search schemas.
  */
-import { BUILD_FAILURE_REASONS, buildCallSource, callSourceFileName, pageFieldsOf, parsePage, SLUG_RE, type CallPart } from "@xyne/brain-core";
+import { BUILD_FAILURE_REASONS, buildCallSource, callSourceFileName, pageDigest, pageFieldsOf, parsePage, SLUG_RE, type CallPart } from "@xyne/brain-core";
 import { spacesFetch } from "../xyne-spaces-client.js";
 import { errMsg } from "../errors.js";
-import { brainFetch } from "./brain-tools.js";
+import { brainFetch, brainFile, pageRef } from "./brain-tools.js";
 import { brainPeopleTaskTools, sealedNamesOf } from "./brain-people-task-tools.js";
 import type { ToolDef } from "./xyne-spaces-tools.js";
 
@@ -62,7 +62,7 @@ export const spacesBrainStartBuild: ToolDef = {
         items?: ClaimItem[];
         ownerName?: string;
         today?: string;
-        containers?: Array<{ slug: string; kind: string; partOf: string | null }>;
+        containers?: Array<{ page: string; slug: string | null; kind: string; partOf: string | null }>;
       }>("/build/claim", {});
       if (res.busy) return ok("Already building: another build of this brain is running. Stop here.");
       const items = res.items ?? [];
@@ -70,7 +70,11 @@ export const spacesBrainStartBuild: ToolDef = {
 
       const calls = items.filter((i) => i.kind === "call");
       const files = items.filter((i) => i.kind === "file");
-      const containers = res.containers ?? [];
+      // The backend knows pages by id: their names arrive sealed for this tool.
+      const nameOf = new Map((res.containers ?? []).map((c) => [c.page, c.slug || c.page]));
+      const containers = (res.containers ?? [])
+        .map((c) => ({ slug: nameOf.get(c.page)!, kind: c.kind, partOf: c.partOf && nameOf.get(c.partOf) }))
+        .sort((a, b) => a.slug.localeCompare(b.slug));
       return ok(
         [
           `runId: ${res.runId}`,
@@ -163,6 +167,13 @@ function targetsOf(page: NonNullable<ReturnType<typeof parsePage>["page"]>): str
   return [...new Set([...Object.values(page.links), ...page.affects, ...page.causedBy, ...page.supersedes, ...(page.partOf ? [page.partOf] : [])])];
 }
 
+/** Which of these pages exist, by slug: their type and current version. */
+async function knownPages(slugs: string[]): Promise<Map<string, { type: string; version: number }>> {
+  const slugOf = new Map(slugs.slice(0, 200).map((slug) => [pageDigest(slug), slug]));
+  const known = await brainFetch<{ pages: Array<{ page: string; type: string; version: number }> }>("/pages/versions", { pages: [...slugOf.keys()] });
+  return new Map(known.pages.map((p) => [slugOf.get(p.page)!, { type: p.type, version: p.version }]));
+}
+
 export const spacesBrainWritePage: ToolDef = {
   name: "spaces-brain-write-page",
   description: [
@@ -193,10 +204,7 @@ export const spacesBrainWritePage: ToolDef = {
     if (page.kind === "person") return err("Person pages are written with spaces-brain-write-person (it keeps their notes).");
     try {
       const targets = targetsOf(page);
-      const known = await brainFetch<{ pages: Array<{ slug: string; type: string; version: number }> }>("/pages/versions", {
-        slugs: [...new Set([slug, ...targets])].slice(0, 200),
-      });
-      const bySlug = new Map(known.pages.map((p) => [p.slug, p]));
+      const bySlug = await knownPages([...new Set([slug, ...targets])]);
       const missing = targets.filter((t) => t !== slug && !bySlug.has(t));
       if (missing.length) return err(`These pages don't exist yet: ${missing.join(", ")}. Write them first, or remove the references.`);
       const wrongType = [...page.affects, ...(page.partOf ? [page.partOf] : [])].filter((t) => bySlug.get(t)?.type === "event");
@@ -208,6 +216,7 @@ export const spacesBrainWritePage: ToolDef = {
       if (current && version === undefined) return err(`${slug} already exists. Open it with spaces-brain-read-page (docId "${slug}", edit: true), keep its facts, and write it again with the version you get.`);
       if (current && version !== current.version) return err(`${slug} changed since you opened it. Open it again with spaces-brain-read-page (edit: true), add your change to that text, and write it with its version.`);
       const saved = await brainFetch<{ pageId: string; version: number }>("/page", {
+        page: pageDigest(slug),
         slug,
         type,
         markdown,
@@ -255,10 +264,30 @@ export const spacesBrainItemDone: ToolDef = {
   },
 };
 
-interface PageProblems {
-  slug: string;
-  problems: string[];
+interface PageCheck {
+  /** Pages by id, in the problems' text too. */
+  problems: { page: string; problems: string[] }[];
+  /** The slug of each of those ids that is a page. */
+  names: { page: string; slug: string | null }[];
 }
+
+const PAGE_IDS_RE = /p_[0-9a-f]{20}/g;
+
+/** The page's problems with slugs for ids. A page that doesn't exist has no name in the brain: it is read from the page naming it. */
+async function namedProblems(page: PageCheck["problems"][number], names: Map<string, string>): Promise<{ slug: string; problems: string[] }> {
+  const problems = page.problems.map((problem) => problem.replace(PAGE_IDS_RE, (id) => names.get(id) ?? id));
+  const slug = names.get(page.page) ?? page.page;
+  if (!problems.some((problem) => problem.match(PAGE_IDS_RE))) return { slug, problems };
+  const file = await brainFile(page.page).catch(() => null);
+  const targets = file && file.type !== "task" ? targetsOf(parsePage(`${file.type}/${page.page}.md`, file.markdown).page!).filter((target) => SLUG_RE.test(target)) : [];
+  if (targets.length === 0) return { slug, problems };
+  const known = await knownPages(targets).catch(() => null);
+  const missing = known ? targets.slice(0, 200).filter((target) => !known.has(target)) : [];
+  return { slug, problems: missing.length ? [...problems, `not pages: ${missing.join(", ")}`] : problems };
+}
+
+/** At most this many pages are opened to name what they wrongly point at. */
+const NAMED_PAGES = 20;
 
 export const spacesBrainCheckPages: ToolDef = {
   name: "spaces-brain-check-pages",
@@ -277,14 +306,17 @@ export const spacesBrainCheckPages: ToolDef = {
   async handler(args) {
     const slugs = Array.isArray(args["slugs"]) ? args["slugs"].map(strArg).filter(Boolean) : undefined;
     try {
-      const res = await brainFetch<{ problems: PageProblems[] }>("/pages/check", slugs ? { slugs } : {});
+      const res = await brainFetch<PageCheck>("/pages/check", slugs ? { pages: slugs.map(pageRef).filter((ref) => /^[0-9a-f]{64}$/.test(ref)) } : {});
+      const names = new Map(res.names.flatMap((name) => (name.slug ? [[name.page, name.slug] as const] : [])));
 
       const lines: string[] = [];
       if (res.problems.length === 0) {
         lines.push("No problems found.");
       } else {
         lines.push(`${res.problems.length} page(s) have problems; fix each and check again:`);
-        for (const page of res.problems) {
+        const named = await Promise.all(res.problems.slice(0, NAMED_PAGES).map((page) => namedProblems(page, names)));
+        const rest = res.problems.slice(NAMED_PAGES).map((page) => ({ slug: names.get(page.page) ?? page.page, problems: page.problems.map((problem) => problem.replace(PAGE_IDS_RE, (id) => names.get(id) ?? id)) }));
+        for (const page of [...named, ...rest]) {
           lines.push(`- ${page.slug}:`, ...page.problems.map((problem) => `    - ${problem}`));
         }
       }

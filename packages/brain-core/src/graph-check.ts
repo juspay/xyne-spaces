@@ -12,7 +12,7 @@
  * The same rules as `checkPages` (pages.ts), worded for the agent.
  */
 
-/** What the check needs to know about one page. */
+/** What the check needs to know about one page. The backend has page ids for slugs, here and in the problems. */
 export interface PageGraphRow {
   slug: string;
   type: string;

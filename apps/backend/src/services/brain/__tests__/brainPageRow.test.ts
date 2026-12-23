@@ -1,15 +1,16 @@
 const mockPages = { updateMany: jest.fn(), findUnique: jest.fn(), create: jest.fn() };
 jest.mock('@/database/client', () => ({ db: { brainPage: mockPages } }));
 
-import { nameDigest } from '@xyne/brain-core';
+import { nameDigest, pageDigest } from '@xyne/brain-core';
 import { UnreadableString } from '@xyne/spec';
 import { extractNameDigests, setTextHashKey } from '@xyne/transform';
 import { savePageRow, saveTaskRow } from '../brainPageRow';
+import { askedPageId, pageIdOfName } from '../brainPageIds';
 import { personKeyOfName } from '../brainPersonKeys';
 
 const fields = { kind: 'track', date: '', partOf: '', affects: [], causedBy: [], supersedes: [], links: [], sourceIds: [], state: '', updatedAt: '2026-12-22' };
 const save = (fileVersion: number) =>
-  savePageRow({ ownerId: 'u1', workspaceId: 'w1', fileId: 'f1', fileVersion, slug: 'pay', type: 'thing', fields, people: [], owner: { digest: '', name: null }, title: UnreadableString.make('t'), oneLiner: null });
+  savePageRow({ ownerId: 'u1', workspaceId: 'w1', fileId: 'f1', fileVersion, digest: pageDigest('pay'), slug: UnreadableString.make('pay'), type: 'thing', fields, people: [], owner: { digest: '', name: null }, title: UnreadableString.make('t'), oneLiner: null });
 
 beforeAll(() => setTextHashKey('ab'.repeat(32)));
 
@@ -22,7 +23,7 @@ describe('savePageRow', () => {
     mockPages.updateMany.mockResolvedValue({ count: 1 });
     await save(2);
     expect(mockPages.updateMany.mock.calls[0][0].where).toEqual({
-      ownerUserId: 'u1', slug: 'pay', OR: [{ fileId: { not: 'f1' } }, { fileVersion: { lte: 2 } }],
+      ownerUserId: 'u1', pageId: pageIdOfName('u1', 'pay'), OR: [{ fileId: { not: 'f1' } }, { fileVersion: { lte: 2 } }],
     });
     expect(mockPages.create).not.toHaveBeenCalled();
   });
@@ -39,7 +40,7 @@ describe('savePageRow', () => {
     mockPages.findUnique.mockResolvedValue(null);
     mockPages.create.mockRejectedValue(Object.assign(new Error('unique'), { code: 'P2002' }));
     await save(1);
-    expect(mockPages.create.mock.calls[0][0].data).toMatchObject({ ownerUserId: 'u1', slug: 'pay', fileVersion: 1 });
+    expect(mockPages.create.mock.calls[0][0].data).toMatchObject({ ownerUserId: 'u1', pageId: pageIdOfName('u1', 'pay'), fileVersion: 1 });
     expect(mockPages.updateMany).toHaveBeenCalledTimes(2);
   });
 });
@@ -56,7 +57,7 @@ describe("a row's people", () => {
 
   it('are keys, and the shown name stays sealed: neither a name nor its digest is stored', async () => {
     await savePageRow({
-      ownerId: 'u1', workspaceId: 'w1', fileId: 'f1', fileVersion: 1, slug: 'sync-up', type: 'event', fields: { ...fields, kind: 'meeting' },
+      ownerId: 'u1', workspaceId: 'w1', fileId: 'f1', fileVersion: 1, digest: pageDigest('sync-up'), slug: UnreadableString.make('sync-up'), type: 'event', fields: { ...fields, kind: 'meeting' },
       people: ['Asha K', 'Ravi P'].map(nameDigest), owner: name('Asha K'), title: UnreadableString.make('t'), oneLiner: null,
     });
     const { personKeys, owner, ownerKey, ...rest } = saved();
@@ -67,10 +68,10 @@ describe("a row's people", () => {
     for (const leak of ['Asha', 'asha', 'Ravi', nameDigest('Asha K'), nameDigest('Ravi P')]) expect(readable).not.toContain(leak);
   });
 
-  it("of a person page are its own names, its page's name first", async () => {
+  it('of a person page are its own names', async () => {
     await savePageRow({
-      ownerId: 'u1', workspaceId: 'w1', fileId: 'f1', fileVersion: 1, slug: 'asha-k', type: 'thing', fields: { ...fields, kind: 'person' },
-      people: [nameDigest('Ash')], owner: { digest: '', name: UnreadableString.make('') }, title: null, oneLiner: null,
+      ownerId: 'u1', workspaceId: 'w1', fileId: 'f1', fileVersion: 1, digest: pageDigest('asha-k'), slug: UnreadableString.make('asha-k'), type: 'thing', fields: { ...fields, kind: 'person' },
+      people: ['asha-k', 'Ash'].map(nameDigest), owner: { digest: '', name: UnreadableString.make('') }, title: null, oneLiner: null,
     });
     expect(saved()).toMatchObject({ personKeys: [key('Asha K'), key('Ash')], owner: null, ownerKey: null });
   });
@@ -90,5 +91,32 @@ describe("a row's people", () => {
     const names = ['Asha K', 'asha-k', 'Zoë  Müller', 'आशा के', '--'];
     expect(extractNameDigests(names.join('\n'))).toEqual([nameDigest('Asha K'), nameDigest('zoë müller'), nameDigest('आशा के')]);
     expect(extractNameDigests('')).toEqual([]);
+  });
+});
+
+describe("a page's name", () => {
+  it('is stored only sealed: the row, and every page it points at, has ids', async () => {
+    for (const fn of Object.values(mockPages)) fn.mockReset();
+    mockPages.updateMany.mockResolvedValue({ count: 0 });
+    mockPages.findUnique.mockResolvedValue(null);
+    const [asha, deal] = [pageDigest('asha-k'), pageDigest('acme-deal')];
+    await savePageRow({
+      ownerId: 'u1', workspaceId: 'w1', fileId: 'f1', fileVersion: 1, digest: pageDigest('asha-sync'), slug: UnreadableString.make('asha-sync'), type: 'event',
+      fields: { ...fields, kind: 'meeting', partOf: deal, affects: [asha, deal], causedBy: [deal], supersedes: [asha], links: [asha] },
+      people: [], owner: { digest: '', name: null }, title: null, oneLiner: null,
+    });
+    const row = mockPages.create.mock.calls[0][0].data as Record<string, unknown>;
+    expect(row).toMatchObject({ pageId: pageIdOfName('u1', 'asha-sync'), partOf: pageIdOfName('u1', 'acme-deal'), affects: ['asha-k', 'acme-deal'].map((slug) => pageIdOfName('u1', slug)) });
+    expect(row['slug']).toBeInstanceOf(UnreadableString);
+    const readable = JSON.stringify(Object.values(row).filter((value) => !(value instanceof UnreadableString)));
+    for (const leak of ['asha', 'acme', asha, deal]) expect(readable).not.toContain(leak);
+  });
+
+  it('gives the same id however a request names the page, and another id in another Brain', () => {
+    const id = pageIdOfName('u1', 'asha-k');
+    expect(id).toMatch(/^p_[0-9a-f]{20}$/);
+    expect([askedPageId('u1', 'asha-k'), askedPageId('u1', pageDigest('asha-k')), askedPageId('u1', id)]).toEqual([id, id, id]);
+    expect(askedPageId('u1', 'Asha K')).toBeNull();
+    expect(pageIdOfName('u2', 'asha-k')).not.toBe(id);
   });
 });
