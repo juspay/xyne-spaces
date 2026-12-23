@@ -66,6 +66,21 @@ describe.each<[string, Gate]>([["requireAgentRun", requireAgentRun as Gate], ["r
   });
 });
 
+it("a run's token gives the signer its push profile, and the routes for called agents the kind of run", async () => {
+  m.findRun.mockResolvedValue({ status: "running", completedAt: null });
+  const sessionOf = async (gate: Gate, over: Partial<Parameters<typeof mintSessionToken>[0]>) => {
+    const id = sid();
+    const raw = token(id, HOUR, over);
+    const req = { method: "POST", url: "/", path: "/", params: { sessionId: id }, query: {}, body: {}, headers: { "x-session-token": raw, authorization: `Bearer ${raw}` } } as unknown as Request;
+    await new Promise<void>((resolve, reject) => { void gate(req, { locals: {} } as unknown as Response, ((err?: Error) => (err ? reject(err) : resolve())) as () => void); });
+    return req.session;
+  };
+  expect(await sessionOf(requireSessionToken as Gate, { pushProfile: "alpha" })).toMatchObject({ pushProfile: "alpha" });
+  expect(await sessionOf(requireSessionToken as Gate, {})).not.toHaveProperty("pushProfile");
+  expect(await sessionOf(requireAgentRun as Gate, { readOnlyJob: true })).toMatchObject({ readOnlyJob: true });
+  expect(await sessionOf(requireAgentRun as Gate, {})).not.toHaveProperty("readOnlyJob");
+});
+
 describe("an ended run", () => {
   it("still delivers its result, and the finish of an agent it called", async () => {
     const id = sid();

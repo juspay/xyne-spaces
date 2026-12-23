@@ -572,6 +572,7 @@ async function enterAgentRun(req: Request, res: Response, next: NextFunction, ma
     ...(run.aslug ? { agentSlug: run.aslug } : {}),
     ...(run.appid ? { spacesAppId: run.appid } : {}),
     ...(run.conv ? { sessionConversationId: run.conv } : {}),
+    ...(run.job ? { readOnlyJob: run.job } : {}),
     runIssuedAt: run.oiat ?? run.iat,
   };
   const orgId = await attachOrgContext(req, run.uid);

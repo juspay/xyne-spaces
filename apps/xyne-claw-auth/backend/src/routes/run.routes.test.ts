@@ -113,6 +113,15 @@ describe("the end of a run, for an agent it called", () => {
     expect(m.mint).toHaveBeenCalledWith(expect.objectContaining({ callee: true, runIssuedAt: 1234 }));
   });
 
+  it("lets the callee push by its own settings, for the kind of run its caller is in", async () => {
+    m.resolve.mockResolvedValue({ spec: { slug: "callee", providerConfigs: [], agentConfig: { sandboxRepo: "alpha" } } });
+    const query = { caller: "orch", callee: "callee" };
+    await call(internalRunRouter, "/callable-agent-spec", { query, session: { ...session, pushProfile: "callers-own" } });
+    expect(m.mint).toHaveBeenLastCalledWith(expect.objectContaining({ callee: true, pushProfile: "alpha", readOnlyJob: undefined }));
+    await call(internalRunRouter, "/callable-agent-spec", { query, session: { ...session, readOnlyJob: true } });
+    expect(m.mint).toHaveBeenLastCalledWith(expect.objectContaining({ callee: true, pushProfile: undefined, readOnlyJob: true }));
+  });
+
   it("takes the callee's finish also after the run ended", () => {
     expect(routeOf(internalRunRouter, "/delegated-run/finish").stack.map((l) => l.handle)).toContain(requireAgentRunOrEnded);
   });

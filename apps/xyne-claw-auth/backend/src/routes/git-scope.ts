@@ -70,13 +70,13 @@ router.post("/:sessionId/git-scope", guard({ who: ["run"] }), async (req: Reques
     const rows = run.orgId ? await sandboxRepoConfigRepository.list(run.orgId) : [];
     const configs = effectiveRepoConfigsFromRows(run.orgId, rows, run.workspaceId);
     const branchKey = await resolveGitScopeBranchKey(session);
-    const decision = decideGitScope({ request, run, configs, key, now, diskRecord: templateDiskRecordFromRows(run.orgId, rows), branchKey });
+    const decision = decideGitScope({ request, run, configs, key, now, diskRecord: templateDiskRecordFromRows(run.orgId, rows), branchKey, pushProfile: session.pushProfile });
     if (!decision.ok) {
       refuse(decision.status, decision.error, request.profile);
       return;
     }
     log.info(
-      `[git-scope] signed session=${session.sessionId} profile=${request.profile} claim=${request.namespace}/${request.claimName} template=${request.template} exp=${request.endTime} repos=${decision.repoCount} kid=${key.kid}`,
+      `[git-scope] signed session=${session.sessionId} profile=${request.profile} claim=${request.namespace}/${request.claimName} template=${request.template} exp=${request.endTime} repos=${decision.repoCount} push=${decision.mayPush} kid=${key.kid}`,
     );
     // reply with the signed list
     res.json({ token: decision.token });
