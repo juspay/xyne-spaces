@@ -5,7 +5,7 @@ const calls: Array<{ path: string; body: Record<string, unknown> }> = [];
 const answers: Record<string, unknown> = {};
 const files: Record<string, { id: string; type: string; version: number; markdown: string }> = {};
 vi.mock("./brain-tools.js", async (original) => ({
-  pageRef: (await original<typeof import("./brain-tools.js")>()).pageRef,
+  ...(({ fileText, pageRef }) => ({ fileText, pageRef }))(await original<typeof import("./brain-tools.js")>()),
   brainFetch: async (path: string, body: Record<string, unknown>) => {
     calls.push({ path, body });
     return answers[path];
@@ -19,6 +19,8 @@ import { spacesBrainCheckPages, spacesBrainFinishBuild, spacesBrainItemDone, spa
 import { spacesBrainNotePerson, spacesBrainNoteTask } from "./brain-people-task-tools.js";
 
 const ctx = { userId: "u1" } as never;
+/** The text a write sent as its file. */
+const sentText = (body: Record<string, unknown>) => Buffer.from(String(body["file"]), "base64").toString("utf8");
 const S1 = "s_0123456789ab";
 const event = `---\nslug: 2026-12-07-moved-to-vespa\ntitle: Moved brain search to Vespa\ntype: event\nkind: decision\ndate: 2026-12-07\naffects: [vespa]\nparticipants: [Asha K]\noneLiner: The team decided to move brain search from Postgres to Vespa for speed\nupdatedAt: 2026-12-07\n---\nThe team moved brain search to [Vespa][1][^1].\n\n[1]: [[vespa|Vespa]]\n[^1]: ${S1} · 2026-12-07\n`;
 
@@ -43,6 +45,7 @@ describe("writing a page or a task sends its row fields with it", () => {
       owner: "Asha K",
     });
     expect(body["oneLiner"]).toMatch(/Postgres to Vespa/);
+    expect(sentText(body)).toBe(event);
     expect(JSON.stringify(body["fields"])).not.toMatch(/Moved|Postgres|Asha|vespa/i);
     // Asking which pages exist names none of them either.
     expect(JSON.stringify(calls.find((c) => c.path === "/pages/versions")!.body)).not.toMatch(/vespa/);
@@ -115,20 +118,20 @@ describe("changing a page, person or task starts from its saved file, at the ver
   it("a person's note is added to the page as saved, keeping the notes already there", async () => {
     const note = (text: string, date: string) => spacesBrainNotePerson.handler({ name: "Asha K", type: "does", text, sourceId: S1, date }, ctx);
     await note("Runs the Vespa cluster.", "2026-12-07");
-    files["asha-k"] = { id: "asha-k", type: "thing", version: 6, markdown: String(saved()[0]!.body["markdown"]) };
+    files["asha-k"] = { id: "asha-k", type: "thing", version: 6, markdown: sentText(saved()[0]!.body) };
     await note("Reviews the rollout.", "2026-12-08");
     expect(saved()[1]!.body).toMatchObject({ slug: "asha-k", baseVersion: 6 });
-    expect(saved()[1]!.body["markdown"]).toMatch(/Reviews the rollout[\s\S]*Runs the Vespa cluster/);
+    expect(sentText(saved()[1]!.body)).toMatch(/Reviews the rollout[\s\S]*Runs the Vespa cluster/);
   });
 
   it("a task is updated from its saved file, keeping its history", async () => {
     const change = { task: "Wire the alert", owner: "Asha K", track: "vespa", sourceId: S1 };
     await spacesBrainNoteTask.handler({ op: "create", ...change, state: "committed", date: "2026-12-07", note: "Asha took it on" }, ctx);
     const taskId = String(saved()[0]!.body["taskId"]);
-    files[taskId] = { id: taskId, type: "task", version: 2, markdown: String(saved()[0]!.body["markdown"]) };
+    files[taskId] = { id: taskId, type: "task", version: 2, markdown: sentText(saved()[0]!.body) };
     await spacesBrainNoteTask.handler({ op: "update", taskId, state: "done", sourceId: "s_aaaaaaaaaaaa", date: "2026-12-09", note: "Alert is live" }, ctx);
     expect(saved()[1]!.body).toMatchObject({ taskId, baseVersion: 2, fields: { state: "done" } });
-    expect(saved()[1]!.body["markdown"]).toMatch(/Asha took it on[\s\S]*Alert is live/);
+    expect(sentText(saved()[1]!.body)).toMatch(/Asha took it on[\s\S]*Alert is live/);
   });
 });
 

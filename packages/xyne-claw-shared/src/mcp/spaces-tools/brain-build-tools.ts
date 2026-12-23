@@ -16,7 +16,7 @@
 import { BUILD_FAILURE_REASONS, buildCallSource, callSourceFileName, pageDigest, pageFieldsOf, parsePage, SLUG_RE, type CallPart } from "@xyne/brain-core";
 import { spacesFetch } from "../xyne-spaces-client.js";
 import { errMsg } from "../errors.js";
-import { brainFetch, brainFile, pageRef } from "./brain-tools.js";
+import { brainFetch, brainFile, fileText, pageRef } from "./brain-tools.js";
 import { brainPeopleTaskTools, sealedNamesOf } from "./brain-people-task-tools.js";
 import type { ToolDef } from "./xyne-spaces-tools.js";
 
@@ -152,7 +152,7 @@ export const spacesBrainAddCall: ToolDef = {
       const saved = await brainFetch<{ sourceId: string; created: boolean }>("/source/call", {
         callId: call.externalId,
         fileName: callSourceFileName(part),
-        markdown: source.text,
+        file: fileText(source.text),
       });
       const text = source.text.length > CALL_TEXT_LIMIT ? `${source.text.slice(0, CALL_TEXT_LIMIT)}\n… (cut here: the rest is in spaces-brain-read-source ${saved.sourceId})` : source.text;
       return ok(`sourceId: ${saved.sourceId}${saved.created ? "" : " (already in the brain)"}\ntitle: ${source.title}\n\n${text}`);
@@ -219,7 +219,7 @@ export const spacesBrainWritePage: ToolDef = {
         page: pageDigest(slug),
         slug,
         type,
-        markdown,
+        file: fileText(markdown),
         title: page.title,
         oneLiner: page.oneLiner,
         ...sealedNamesOf(page),

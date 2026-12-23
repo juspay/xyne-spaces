@@ -436,14 +436,6 @@ export type SealFileChunksInput = TransitCaller & {
     }
 );
 
-/** A workspace-DEK value (a sealed text field) to be sealed whole as a file container. */
-export type SealValueFileInput = {
-  /** Workspace whose storage key the file goes under; the value must be under one of its keys. */
-  workspaceId: string;
-  /** The sealed value, as `openForEncryptionService` hands it over (still ciphertext). */
-  value: string;
-};
-
 export type OpenFileChunksInput = TransitCaller & {
   workspaceId: string;
   /** The stored file's header (base64). */
@@ -694,8 +686,6 @@ export interface EncryptionProvider {
    * service opens itself, so the backend never holds their plaintext.
    */
   sealFileChunks(input: SealFileChunksInput): Promise<FileChunksResult>;
-  /** A sealed text field stored as a file without the backend opening it (`seal-value`; the brain's pages). */
-  sealValueFile(input: SealValueFileInput): Promise<FileChunksResult>;
   /** Chunks of a stored file re-encrypted for the caller's transit key. */
   openFileChunksForTransit(input: OpenFileChunksInput): Promise<FileChunksResult>;
   /**

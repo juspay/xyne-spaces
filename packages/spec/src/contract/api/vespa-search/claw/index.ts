@@ -50,6 +50,12 @@ const brainPageRowFields = z.object({
 });
 const when = z.union([z.number(), z.string()]);
 
+/**
+ * A brain file's whole text, as base64: a sealed value holding a file's bytes that way is what the encryption service
+ * makes a stored file of (seal-chunks' `sourceValue`), as for a desk email's inline images.
+ */
+const brainFileText = unreadableString();
+
 /** A brain task's row fields, as @xyne/brain-core `taskFieldsOf` reads them from the task. */
 const brainTaskRowFields = z.object({
   due: dayOrEmpty,
@@ -516,13 +522,13 @@ export const claw = route('/claw', {
     }),
     response: z.object({ success: z.literal(true), tasks: z.array(z.record(z.string(), z.unknown())) }),
   },
-  /** One task file, written into Brain/tasks/<taskId>.md. `markdown` arrives sealed and is stored without being read. */
+  /** One task file, written into Brain/tasks/<taskId>.md. `file` arrives sealed and is stored without being read. */
   brainTaskWrite: {
     method: 'POST',
     path: '/brain/task',
     body: z.object({
       taskId: z.string().regex(/^t_[0-9a-f]{12}$/),
-      markdown: unreadableString(),
+      file: brainFileText,
       // The task's index row, as brainPageWrite's.
       taskText: unreadableString(),
       /** Who does it, and who it is for; empty for no one. Stored sealed, matched by digest. */
@@ -532,7 +538,7 @@ export const claw = route('/claw', {
       baseVersion: z.number().int().min(1).optional(),
     }),
     // Nothing is derived from the text: it is stored as a file without being read.
-    sourceToDerived: { markdown: {}, taskText: {}, owner: { nameDigests: derive.nameDigests }, for: { nameDigests: derive.nameDigests } },
+    sourceToDerived: { file: {}, taskText: {}, owner: { nameDigests: derive.nameDigests }, for: { nameDigests: derive.nameDigests } },
     response: z.object({ success: z.literal(true), taskId: z.string(), version: z.number() }),
   },
   /** The current version of each of these tasks that exists. */
@@ -555,7 +561,7 @@ export const claw = route('/claw', {
     response: z.object({ success: z.literal(true) }),
   },
   /**
-   * A call's source text, written into Brain/sources/calls. `markdown` arrives sealed and is stored
+   * A call's source text, written into Brain/sources/calls. `file` arrives sealed and is stored
    * without the backend opening it. The caller must have been in the call.
    */
   brainCallSource: {
@@ -564,15 +570,15 @@ export const claw = route('/claw', {
     body: z.object({
       callId: z.string().min(1).max(100),
       fileName: z.string().min(4).max(160),
-      markdown: unreadableString(),
+      file: brainFileText,
     }),
     // Nothing is derived from the text: it is stored as a file without being read.
-    sourceToDerived: { markdown: {} },
+    sourceToDerived: { file: {} },
     response: z.object({ success: z.literal(true), sourceId: z.string(), fileId: z.string(), created: z.boolean() }),
   },
   /**
    * One page, written into Brain/wiki/<type>/<page id>.md: a new file, or a new version of the page's file
-   * when `baseVersion` matches its current version (409 when it doesn't). `markdown` arrives sealed.
+   * when `baseVersion` matches its current version (409 when it doesn't). `file` arrives sealed.
    */
   brainPageWrite: {
     method: 'POST',
@@ -582,9 +588,9 @@ export const claw = route('/claw', {
       page: pageDigest,
       slug: unreadableString(),
       type: z.enum(['thing', 'event']),
-      markdown: unreadableString(),
+      file: brainFileText,
       // The page's index row (brain_pages), read from the page by the tool that checked it: the backend
-      // can't read the markdown. The file job writes the same values again from the stored file.
+      // can't read the file. The file job writes the same values again from the stored file.
       title: unreadableString(),
       oneLiner: unreadableString(),
       /** An event's participants, or a person's other names, one per line. Only their digests are used. */
@@ -594,7 +600,7 @@ export const claw = route('/claw', {
       fields: brainPageRowFields,
       baseVersion: z.number().int().min(1).optional(),
     }),
-    sourceToDerived: { markdown: {}, slug: {}, title: {}, oneLiner: {}, people: { nameDigests: derive.nameDigests }, owner: { nameDigests: derive.nameDigests } },
+    sourceToDerived: { file: {}, slug: {}, title: {}, oneLiner: {}, people: { nameDigests: derive.nameDigests }, owner: { nameDigests: derive.nameDigests } },
     response: z.object({ success: z.literal(true), pageId: z.string(), fileId: z.string(), version: z.number() }),
   },
   /**

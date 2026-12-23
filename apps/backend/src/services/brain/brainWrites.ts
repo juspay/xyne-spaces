@@ -1,6 +1,6 @@
 /**
  * The build run's writes into a person's Brain (brain-ingest-flow.md, steps D–E). Each write is a
- * Knowledge Base file stored from a sealed text field the backend never opens (storeSealedTextFile),
+ * Knowledge Base file stored from a sealed field the backend never opens (uploadSealedFile),
  * then queued for the file worker, which indexes it into the brain's schemas (brainIndexer.ts).
  */
 import { IngestionStatus } from '@xyne/shared';
@@ -22,7 +22,7 @@ import { repositories } from '@/database/repositories';
 import { CollectionRepository } from '@/database/repositories/collectionRepository';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { callShareService } from '@/services/callShareService';
-import { storeSealedTextFile } from '@/services/encryption/sealedFile';
+import { uploadSealedFile } from '@/services/storage';
 import { SubApp } from '@/vespa/src/types';
 import { logger } from '@/utils/logger';
 import { ensureBrainCollection } from '@/bypassAcl/brainServices';
@@ -205,7 +205,8 @@ async function writeFile(args: {
   fileName: string;
   /** What people see the file as, sealed, where `fileName` is only an id (the attachment's name; a list shows it). */
   shownName?: UnreadableString;
-  markdown: UnreadableString;
+  /** The file's whole text as base64, sealed. */
+  file: UnreadableString;
   /** Required to replace an existing file: its current version (409 otherwise). */
   baseVersion?: number;
   /** If the file already exists, keep it and write nothing (a call source is written once per call). */
@@ -226,12 +227,13 @@ async function writeFile(args: {
   if (!existing && args.baseVersion !== undefined) {
     throw new BrainWriteError(409, `${args.fileName} doesn't exist yet; write it without baseVersion`);
   }
-  const stored = await storeSealedTextFile({
-    workspaceId: args.workspaceId,
-    value: args.markdown,
-    fileName: args.fileName,
+  // The encryption service opens the value and seals it as a file under the workspace's storage key; nothing here reads it.
+  const stored = await uploadSealedFile({ kind: 'value', value: args.file }, args.workspaceId, {
+    filename: args.fileName,
     contentType: 'text/markdown',
-    folderId: args.folderId,
+    scopeType: 'collection',
+    scopeId: args.folderId,
+    metadata: { originalName: args.fileName, uploadedAt: new Date().toISOString() },
   });
   let fileId: string;
   let version: number;
@@ -275,7 +277,7 @@ export async function writeCallSource(args: {
   workspaceId: string;
   callId: string;
   fileName: string;
-  markdown: UnreadableString;
+  file: UnreadableString;
 }): Promise<{ sourceId: string; fileId: string; created: boolean }> {
   await keepBuildAlive(args.userId);
   await noteActivity(args.userId, args.workspaceId, 'adding calls');
@@ -293,7 +295,7 @@ export async function writeCallSource(args: {
     rootId: brain.root.id,
     folderId: brain.byPath['sources/calls']!,
     fileName: name,
-    markdown: args.markdown,
+    file: args.file,
     keepExisting: true,
   });
   // The source id is the stored file's (sourceIdOf(fileId, version)): the run cites it in footnotes.
@@ -318,7 +320,7 @@ export async function writeTask(args: {
   userId: string;
   workspaceId: string;
   taskId: string;
-  markdown: UnreadableString;
+  file: UnreadableString;
   taskText: UnreadableString;
   owner: SealedName;
   for: SealedName;
@@ -335,7 +337,7 @@ export async function writeTask(args: {
     rootId: brain.root.id,
     folderId: brain.byPath[TASKS_FOLDER]!,
     fileName: taskFileName(args.taskId),
-    markdown: args.markdown,
+    file: args.file,
     ...(args.baseVersion !== undefined ? { baseVersion: args.baseVersion } : {}),
   });
   await saveRowNow(args.userId, args.taskId, () =>
@@ -381,7 +383,7 @@ export async function writePage(args: {
   digest: string;
   slug: UnreadableString;
   type: 'thing' | 'event';
-  markdown: UnreadableString;
+  file: UnreadableString;
   title: UnreadableString;
   oneLiner: UnreadableString;
   /** Digests of the people the page names (brainPageRow.ts savePageRow). */
@@ -412,7 +414,7 @@ export async function writePage(args: {
     folderId: brain.byPath[`wiki/${args.type}`]!,
     fileName: pageFileName(pageId),
     shownName: args.slug,
-    markdown: args.markdown,
+    file: args.file,
     ...(args.baseVersion !== undefined ? { baseVersion: args.baseVersion } : {}),
   });
   await saveRowNow(args.userId, pageId, () =>

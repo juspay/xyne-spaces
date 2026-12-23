@@ -57,6 +57,9 @@ export function pageRef(slugOrDocId: string): string {
   return SLUG_RE.test(slugOrDocId) ? pageDigest(slugOrDocId) : slugOrDocId;
 }
 
+/** A file's text as a write sends it: base64, sealed on the way, which the encryption service makes a stored file of. */
+export const fileText = (text: string): string => Buffer.from(text, "utf8").toString("base64");
+
 /** A page or task of the user's own brain as saved, with its version. */
 export interface BrainFile {
   /** A page's slug (as its file says), or the task's id. */

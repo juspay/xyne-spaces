@@ -38,7 +38,7 @@ import {
   type TaskChange,
 } from "@xyne/brain-core";
 import { errMsg } from "../errors.js";
-import { brainFetch, brainFile, pageRef } from "./brain-tools.js";
+import { brainFetch, brainFile, fileText, pageRef } from "./brain-tools.js";
 import type { ToolDef } from "./xyne-spaces-tools.js";
 
 type ToolResult = Awaited<ReturnType<ToolDef["handler"]>>;
@@ -75,7 +75,7 @@ async function savePersonPage(page: PersonPage, baseVersion: number | null): Pro
     page: pageDigest(page.slug),
     slug: page.slug,
     type: "thing",
-    markdown,
+    file: fileText(markdown),
     title: parsed.title,
     oneLiner: parsed.oneLiner,
     ...sealedNamesOf(parsed),
@@ -310,7 +310,7 @@ export const spacesBrainNoteTask: ToolDef = {
       const written = parseTask(markdown);
       const saved = await brainFetch<{ version: number }>("/task", {
         taskId,
-        markdown,
+        file: fileText(markdown),
         taskText: next.task,
         ...taskNamesOf(written),
         fields: taskFieldsOf(written),
