@@ -65,3 +65,20 @@ describe("KataClient.createSession claim cleanup", () => {
     expect(deleteNamespacedCustomObject).toHaveBeenCalledTimes(1);
   });
 });
+
+it("hands its signer to the sessions it creates", async () => {
+  const k8sClient = {
+    createNamespacedCustomObject: async () => ({}),
+    deleteNamespacedCustomObject: async () => ({}),
+    getNamespacedCustomObject: async ({ plural }: { plural: string }) =>
+      plural === "sandboxclaims"
+        ? { status: { sandbox: { name: "box-1" } } }
+        : { status: { phase: "Running", conditions: [{ type: "Ready", status: "True" }] } },
+  } as unknown as CustomObjectsApi;
+  const signCall = vi.fn(() => ({ "X-Sandbox-Token": "t" }));
+  const client = new KataClient({ routerUrl: "http://router.test", minCreateSpacingMs: 0, k8sClient, signCall });
+  const session = await client.createSession({ namespace: "ns-1" });
+  expect(session.sandboxHeaders()["X-Sandbox-Token"]).toBe("t");
+  expect(signCall).toHaveBeenCalledWith({ sandboxId: "box-1", namespace: "ns-1", port: 8888 }, 60);
+  await session.destroy();
+});

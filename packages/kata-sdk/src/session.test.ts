@@ -31,3 +31,22 @@ it("gives headers for another port, good for as long as asked", () => {
   });
   expect(signCall).toHaveBeenCalledWith({ sandboxId: "box-1", namespace: "ns-1", port: 9223 }, 600);
 });
+
+it("doesn't follow a redirect", async () => {
+  const fetched = vi.fn(async (_url: string, _init: RequestInit) => new Response("ok"));
+  vi.stubGlobal("fetch", fetched);
+  await session().request("/a", { method: "GET", redirect: "follow" });
+  expect(fetched.mock.calls[0]![1].redirect).toBe("error");
+});
+
+it("says why the sandbox never became ready", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.stubGlobal("fetch", async () => new Response("Unauthorized", { status: 401 }));
+    const ready = expect(session().waitUntilReady(1_500)).rejects.toThrow("Last error: Unauthorized");
+    await vi.advanceTimersByTimeAsync(3_000);
+    await ready;
+  } finally {
+    vi.useRealTimers();
+  }
+});

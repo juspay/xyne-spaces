@@ -59,6 +59,7 @@ export class Session {
 
   async waitUntilReady(timeoutMs = 120_000): Promise<void> {
     const deadline = Date.now() + timeoutMs;
+    let lastError = "";
 
     while (Date.now() < deadline) {
       try {
@@ -66,13 +67,14 @@ export class Session {
         if (response.ok) {
           return;
         }
-      } catch {
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : String(err);
       }
 
       await sleep(1_000);
     }
 
-    throw new Error(`Timed out waiting for sandbox ${this.id} to become ready.`);
+    throw new Error(`Timed out waiting for sandbox ${this.id} to become ready.${lastError && ` Last error: ${lastError}`}`);
   }
 
   async destroy(): Promise<void> {
@@ -127,6 +129,8 @@ export class Session {
     const response = await fetch(`${this.routerUrl}${pathname}`, {
       ...init,
       headers,
+      // A call goes to its own sandbox and nowhere else.
+      redirect: "error",
     });
 
     if (!response.ok) {

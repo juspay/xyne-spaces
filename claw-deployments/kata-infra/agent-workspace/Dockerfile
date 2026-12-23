@@ -21,6 +21,9 @@ RUN apt-get update \
       chromium \
       chromium-driver \
       netcat-openbsd \
+      python3 \
+      python3-numpy \
+      python3-pil \
       locales \
       xz-utils \
  && sed -i '/^# en_US.UTF-8 UTF-8/s/^# //' /etc/locale.gen \

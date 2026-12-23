@@ -1,7 +1,7 @@
 # Agents (claw) and sandboxes
 
 claw runs AI agents for the app; claw-auth holds their accounts and tool credentials. With the
-sandbox addon, each agent session gets its own Kata microVM with a shell, a browser and an editor,
+sandbox addon, each agent session gets its own Kata microVM with a shell and a browser,
 cut off from the cluster and reaching the internet only through an allow-listed proxy.
 
 - [Turn on claw](#turn-on-claw)
