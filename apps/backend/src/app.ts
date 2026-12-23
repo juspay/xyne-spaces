@@ -343,15 +343,15 @@ export class App {
       logger.warn('Continuing startup without Superposition client...');
     }
 
-    // Y_SWEET_SERVER_TOKEN gates /internal/ysweet/validate
-    // (the `ysweet-token` login, requireYSweetServerToken, fails closed with 401 if it's empty). A missing
-    // token here is silent at request time — every canvas connect, every 10s
+    // Y_SWEET_SERVICE_PUBLIC_KEYS (or the old Y_SWEET_SERVER_TOKEN) gates /internal/ysweet/validate
+    // (the `ysweet-token` login, requireYSweetServerToken, fails closed with 401 without one). A missing
+    // value here is silent at request time — every canvas connect, every 10s
     // revalidation poll just 401s — so surface
     // it loudly at boot instead. Warn, don't crash: an empty value is expected in
     // local dev where nothing calls these routes.
-    if (!config.ysweet.serverToken) {
+    if (!config.ysweet.servicePublicKeys && !config.ysweet.serverToken) {
       logger.warn(
-        'Y_SWEET_SERVER_TOKEN is not set.' +
+        'Neither Y_SWEET_SERVICE_PUBLIC_KEYS nor Y_SWEET_SERVER_TOKEN is set. ' +
           'if y-sweet auth validation is enabled in this environment, canvas collaboration will be down.'
       );
     }

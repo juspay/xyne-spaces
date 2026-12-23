@@ -308,6 +308,11 @@ const envSchema = Joi.object({
   // Y-Sweet Configuration
   Y_SWEET_URL: Joi.string().default('http://localhost:8080'),
   Y_SWEET_SERVER_TOKEN: Joi.string().allow('').default(''),
+  // The backend's own P-256 private key (PKCS#8 PEM) for its calls to y-sweet, used for nothing else.
+  Y_SWEET_BACKEND_PRIVATE_KEY: Joi.string().allow('').default(''),
+  Y_SWEET_BACKEND_KEY_ID: Joi.string().allow('').default('spaces-ysweet-1'),
+  // y-sweet's public keys for its signed calls: JSON {"<kid>":"<SPKI PEM>"} (not secret).
+  Y_SWEET_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),
   // y-sweet's object prefix in GCS_CANVAS_BUCKET_NAME (its STORAGE_PREFIX, or the path of its
   // gs:// store); docs are at <prefix>/<docId>/data.ysweet.
   Y_SWEET_STORAGE_PREFIX: Joi.string().allow('').default(''),
@@ -1293,6 +1298,9 @@ export const config = {
   ysweet: {
     url: envVars.Y_SWEET_URL,
     serverToken: envVars.Y_SWEET_SERVER_TOKEN,
+    backendPrivateKey: envVars.Y_SWEET_BACKEND_PRIVATE_KEY as string,
+    backendKeyId: envVars.Y_SWEET_BACKEND_KEY_ID as string,
+    servicePublicKeys: envVars.Y_SWEET_SERVICE_PUBLIC_KEYS as string,
     storagePrefix: envVars.Y_SWEET_STORAGE_PREFIX,
     contentEncryption: envVars.CANVAS_CONTENT_ENCRYPTION_ENABLED,
   },

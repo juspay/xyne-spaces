@@ -188,7 +188,7 @@ function applyCookies(res: Response, contract: AnyRouteContract, cookies: readon
  *   (internalServiceAuth).
  * - `sam-service`: the SAM service's callbacks, `Authorization: Basic <SAM_API_KEY>`
  *   (verifySamCallback).
- * - `ysweet-token`: the y-sweet server, `Authorization: Bearer <Y_SWEET_SERVER_TOKEN>`
+ * - `ysweet-token`: the y-sweet server, its signed service assertion or the old Y_SWEET_SERVER_TOKEN
  *   (requireYSweetServerToken; 401 `{ error: 'Unauthorized' }` without it).
  * - `claw-service`: claw-auth (xyne-claw-auth), its signed one-shot service assertion in
  *   `x-service-assertion`, bound to the request's method and path (authenticateClawService,

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { ysweetValidateResponse } from '../../api/ysweet/index.js';
 
 // ─── Y-Sweet (/internal/ysweet): the y-sweet server's `ysweet-token` login ───────────────────
-// (`Authorization: Bearer <Y_SWEET_SERVER_TOKEN>`; 401 `{ error: 'Unauthorized' }` without it).
+// (y-sweet's signed service assertion, or the old Y_SWEET_SERVER_TOKEN; 401 `{ error: 'Unauthorized' }` without it).
 // The bodies are checked by the handlers (their own 400 `{ error: 'Invalid request', message }`).
 
 /** `/ysweet`. Key order is the mount order. */

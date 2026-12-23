@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 // ─── Y-Sweet (/ysweet/...). ──────────────────────────────────────────────────────────────────
 // `validate`: the y-sweet server itself
-// (`Authorization: Bearer <Y_SWEET_SERVER_TOKEN>`, the `ysweet-token` login), the legacy address
+// (y-sweet's signed service assertion or the old Y_SWEET_SERVER_TOKEN, the `ysweet-token` login), the legacy address
 // of /internal/ysweet/validate (internal-api/ysweet) for y-sweet images older than
 // juspay/y-sweet#11; remove once none are deployed.
 // The bodies are checked by the handlers (their own 400 `{ error: 'Invalid request', message }`).
