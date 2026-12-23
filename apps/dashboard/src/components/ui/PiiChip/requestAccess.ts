@@ -1,7 +1,10 @@
 // Asking for access to a hidden value: the words shown, the reason's rule, and the small store
 // that lets code outside React (the email body's iframe handler) open the request form.
 import { parseDlpToken } from '@xyne/shared';
-import type { DlpAccessRequestOutcome } from '../../../services/dlpService';
+import type {
+  DlpAccessRequestContext,
+  DlpAccessRequestOutcome,
+} from '../../../services/dlpService';
 
 export const REQUEST_REASON_MIN = 10;
 export const REQUEST_REASON_MAX = 500;
@@ -13,19 +16,35 @@ const PLURALS: Record<string, string> = {
   EMAIL: 'Email addresses',
   UPI: 'UPI IDs',
 };
-const THREAD_ORIGINS = new Set(['message', 'email', 'email_subject']);
-
 /**
- * What a request from this token asks for, in plain words: "Phone numbers in this thread".
- * The place comes from the kind of row the token was created in.
+ * What a request from this token asks for, in plain words: "Phone numbers in this thread". The
+ * place is the one the backend says the request is for (`context`), never a guess from the kind of
+ * row: a ticket's value with no thread is asked for its whole channel or board, and the words say so.
+ * Before the place is known only the kind of value is named.
  */
-export function requestAccessSubject(token: string): string {
+export function requestAccessSubject(
+  token: string,
+  context?: DlpAccessRequestContext | null,
+  placeName?: string | null,
+): string {
   const parsed = parseDlpToken(token);
   if (!parsed) {
     return 'This hidden value';
   }
   const what = PLURALS[parsed.type] ?? 'Hidden values';
-  return `${what} ${THREAD_ORIGINS.has(parsed.originType) ? 'in this thread' : 'on this ticket'}`;
+  if (!context) {
+    return what;
+  }
+  switch (context.type) {
+    case 'CONVERSATION':
+      return `${what} in this thread`;
+    case 'CHANNEL':
+      return `${what} in ${placeName ? `channel ${placeName}` : 'this channel'}`;
+    case 'BOARD':
+      return `${what} on ${placeName ? `board ${placeName}` : 'this board'}`;
+    default:
+      return `${what} in this workspace`;
+  }
 }
 
 /** Why the reason cannot be sent yet, or null when it can. */
@@ -52,12 +71,28 @@ export function requestOutcomeView(outcome: DlpAccessRequestOutcome): {
       return { text: 'Already requested', retry: false };
     case 'not_possible':
       return { text: 'Access cannot be requested for this value', retry: false };
+    case 'reason_has_pii':
+      return { text: 'Remove personal details from the reason', retry: true };
+    case 'unavailable':
+      return { text: 'The request could not be checked right now. Try again.', retry: true };
     case 'rate_limited':
       return { text: 'Too many requests. Try again later.', retry: true };
     default:
       return { text: 'The request could not be sent. Try again.', retry: true };
   }
 }
+
+/**
+ * Outcomes the form shows itself and stays open for, so the reason the user typed is not lost:
+ * the reason must be reworded, or it could not be checked.
+ */
+export const keepsRequestFormOpen = (outcome: DlpAccessRequestOutcome): boolean =>
+  outcome === 'reason_has_pii' || outcome === 'unavailable';
+
+/** A request sent from this chip in this session can be taken back while its id is known. */
+export const canCancelRequest = (
+  result: { outcome: DlpAccessRequestOutcome; requestId?: string } | null,
+): boolean => result?.outcome === 'created' && !!result.requestId;
 
 /** A chip offers "Request access" only after a refusal, and only where values may be shown. */
 export const offersRequestAccess = (
