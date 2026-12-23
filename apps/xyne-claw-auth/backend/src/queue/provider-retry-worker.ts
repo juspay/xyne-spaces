@@ -308,9 +308,13 @@ async function updateCard(job: ProviderRetryJob, phase: "retrying" | "exhausted"
   if (!job.card?.messageId) return;
   const principal = await retryPrincipal(job.redispatch).catch(() => null);
   if (!principal) return;
-  const agent = await runAs(principal, () => agentRepository.findBySlug(job.redispatch.agentSlug, job.redispatch.orgId)).catch(() => null);
-  if (!agent) return;
-  const botAuth = await getAgentBotAuth(agent.id, job.redispatch.workspaceId);
+  const botAuth = await runAs(principal, async () => {
+    const agent = await agentRepository.findBySlug(job.redispatch.agentSlug, job.redispatch.orgId);
+    return agent ? getAgentBotAuth(agent.id, job.redispatch.workspaceId) : null;
+  }).catch((err: unknown) => {
+    log.warn(`[capacity-retry] no bot to update the card token=${job.retryToken}: ${errMsg(err)}`);
+    return null;
+  });
   if (!botAuth) return;
   const flow = sealCard(buildCapacityRetryFlow(job.provider, {
     agentSlug: job.redispatch.agentSlug,

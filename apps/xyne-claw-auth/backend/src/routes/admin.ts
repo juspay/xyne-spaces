@@ -432,8 +432,8 @@ router.post("/mcp-servers/:type/revoke-credentials", guard({ who: ["user"], para
   await requireAdminPasskey(req, "mcp-connector-revoke", server.type);
 
   const mcpServerId = server.id;
-  // org.admin checked them, and their passkey: the org's people's connections, not only their own.
-  addGrant("UserMcpConnection", { user: { orgId } });
+  // org.admin checked them, and their passkey: the org's people's connections to it, not only their own.
+  addGrant("UserMcpConnection", { mcpServerId, user: { orgId } });
   const [users, agents, subagents, globals] = await prisma.$transaction([
     prisma.userMcpConnection.deleteMany({ where: { mcpServerId, user: { orgId } } }),
     prisma.agentMcpConnection.deleteMany({ where: { mcpServerId, agent: { orgId } } }),

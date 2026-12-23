@@ -19,8 +19,8 @@ const log = createLogger("spaces-request-auth");
 /** The header Spaces sends a run's Claw user token in (apps/backend services/clawUserToken.ts). */
 export const CLAW_USER_TOKEN_HEADER = "x-xyne-claw-user-token";
 /**
- * How long a run's token is kept: a run token's life. Its own expiry is left for later, as Spaces
- * leaves it (clawUserTokenClaims), so a long run doesn't drop to the agent's identity midway.
+ * How long a run's token is kept: a run token's life. Spaces mints it to last longer than this
+ * (CLAW_USER_JWT_TTL_SECONDS), so a long run keeps its person to the end.
  */
 const CLAW_USER_TOKEN_TTL_SECONDS = 6 * 60 * 60;
 const runTokenKey = (runId: string) => `claw:run-user-token:${runId}`;

@@ -44,8 +44,20 @@ export interface CreateSessionOptions {
   gitScope?: (claim: GitScopeClaim) => Promise<string>;
 }
 
+/** What one call through the sandbox router may reach. */
+export interface SandboxTarget {
+  sandboxId: string;
+  namespace: string;
+  port: number;
+}
+
+/** Returns the headers that let the router accept calls to `target` for `lifetimeSeconds`. */
+export type SandboxCallSigner = (target: SandboxTarget, lifetimeSeconds: number) => Record<string, string>;
+
 export interface KataClientOptions {
   routerUrl: string;
+  /** Signs each call to the router. The router refuses a call without it. */
+  signCall?: SandboxCallSigner;
   namespace?: string;
   template?: string;
   /**
@@ -66,11 +78,6 @@ export interface SessionConstructorOptions {
   namespace: string;
   routerUrl: string;
   k8sClient: CustomObjectsApi;
+  signCall?: SandboxCallSigner;
   idleTimeoutMs?: number;
-}
-
-export interface SandboxRequestHeaders {
-  "X-Sandbox-ID": string;
-  "X-Sandbox-Namespace": string;
-  "X-Sandbox-Port": string;
 }

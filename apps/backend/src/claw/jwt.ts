@@ -5,6 +5,7 @@
  *   - delegation tokens for claw-auth        aud "xyne-claw-auth"
  *   - agent access tokens for Spaces itself  aud "xyne-spaces-api", typ "claw-agent+jwt"
  *   - event tokens on outbound events        aud "xyne-claw-auth",  typ "claw-event+jwt"
+ *   - bot notes, handed back to Spaces       aud "xyne-spaces-api", typ "claw-bot-note+jwt"
  * claw-auth signs its own service assertions with a key Spaces never holds
  * (CLAW_SERVICE_PUBLIC_KEYS here, private half in claw-auth).
  */
@@ -136,10 +137,14 @@ export function verifyEs256(
   return { header, payload };
 }
 
-/** Resolver for tokens Spaces signed itself (agent access tokens). */
+/**
+ * Resolver for tokens Spaces signed itself: the current key, or one of
+ * CLAW_DELEGATION_PUBLIC_KEYS = {"<kid>":"<SPKI PEM>"}, its other keys during a rotation.
+ */
 export function spacesPublicKey(kid: string): KeyObject | undefined {
   const { publicKey } = loadSigner();
-  return publicKey && kid === spacesKeyId() ? publicKey : undefined;
+  if (publicKey && kid === spacesKeyId()) return publicKey;
+  return keySet('CLAW_DELEGATION_PUBLIC_KEYS', config.xyneClaw.delegationPublicKeys || '').get(kid);
 }
 
 const keySetCache = new Map<string, { raw: string; keys: Map<string, KeyObject> }>();

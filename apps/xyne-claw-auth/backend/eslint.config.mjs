@@ -161,6 +161,7 @@ export default [
       "src/repositories/agentRepository.ts",
       "src/repositories/agentRunRepository.ts",
       "src/repositories/experimentRepository.ts",
+      "src/proactive/sweep.ts",
       "src/mcp/adapters/agent-introspect.ts",
       // Runs the metrics queries the next five files build.
       "src/lib/metrics-sql.ts",
@@ -172,8 +173,6 @@ export default [
       "src/lib/run-analytics.ts",
       // Each query carries this file's filterSql.
       "src/lib/llm-usage.ts",
-      // Only tables with no rule yet (acl/unruled.ts).
-      "src/proactive/sweep.ts",
       // A lock, no table.
       "src/surfaces/slack/config-tokens.ts",
       // Hindsight's own database.
@@ -207,6 +206,8 @@ export default [
       "src/services/localHarnessExpiry.ts",
       "src/services/memoryCronService.ts",
       "src/services/usagePatternCron.ts",
+      // An app event before its sender is known: the agent's install, as "run-lookup".
+      "src/routes/webhook-acl.ts",
       // Slack events and commands: finding the signing secret, then the agent.
       "src/surfaces/slack/routes/commands.ts",
       "src/surfaces/slack/routes/events.ts",
