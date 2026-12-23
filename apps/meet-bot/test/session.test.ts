@@ -15,7 +15,7 @@ const inCall: MeetState = {
   aloneMessage: false,
   speaker: null,
   remoteAudioTracks: 3,
-  livekitDisconnected: false,
+  mediaLost: null,
 };
 const limits = { aloneTimeoutMs: 120_000, nobodyJoinedTimeoutMs: 900_000, maxMeetingMs: 4 * 3_600_000 };
 const tracker = () => ({ outOfCallPolls: 0, aloneSince: null as number | null, startedAt: 0 });
@@ -65,8 +65,8 @@ describe("endReasonFor", () => {
     expect(endReasonFor({ ...inCall, participants: 0 }, tracker(), 10 * 60_000, limits)).toBeNull();
   });
 
-  it("stops when LiveKit drops or the meeting runs too long", () => {
-    expect(endReasonFor({ ...inCall, livekitDisconnected: true }, tracker(), 1, limits)).toBe("livekit_disconnected");
+  it("stops when the audio can no longer be transcribed or the meeting runs too long", () => {
+    expect(endReasonFor({ ...inCall, mediaLost: "relay_disconnected" }, tracker(), 1, limits)).toBe("relay_disconnected");
     expect(endReasonFor(inCall, tracker(), limits.maxMeetingMs, limits)).toBe("max_duration");
   });
 });

@@ -96,5 +96,10 @@ export function backendClient(
       const callKey = openCallKey(body, session.sessionId, oneTime.privateKey, config.transit);
       return { livekitUrl: body.livekitUrl, token: body.token, callKey };
     },
+    async meetTicket(): Promise<string> {
+      const { ticket } = await post<{ ticket?: string }>("/relay", {});
+      if (!ticket) throw new BackendError(502, "/relay returned no ticket");
+      return ticket;
+    },
   };
 }

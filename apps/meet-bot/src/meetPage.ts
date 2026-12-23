@@ -41,8 +41,8 @@ export interface MeetState {
   /** Who Meet currently shows as speaking, once capture has started. */
   speaker: string | null;
   remoteAudioTracks: number;
-  /** Not from the page: set by the session from its LiveKit connection. */
-  livekitDisconnected: boolean;
+  /** Not from the page: why the session can no longer have the meeting transcribed (MeetingMedia.lost). */
+  mediaLost: EndReason | null;
 }
 
 /** Why a session stopped; reported to the backend as-is. */
@@ -62,6 +62,7 @@ export type EndReason =
   | "nobody_joined"
   | "max_duration"
   | "livekit_disconnected"
+  | "relay_disconnected"
   | "cancelled"
   | "error";
 
@@ -218,6 +219,24 @@ export async function startCapture(
     onAudio(base64Pcm, speakerFromPage(key, name));
   });
   await page.evaluate("window.__xyneMeetBot.startCapture()");
+}
+
+/**
+ * Tells who Meet shows speaking (null when nobody, or when their name isn't shown yet) and the names
+ * of the others in the meeting: now, and whenever either changes.
+ */
+export async function watchPeople(
+  page: Page,
+  on: { speaker: (speaker: Speaker | null) => void; people: (names: string[]) => void },
+): Promise<void> {
+  await page.exposeBinding("__xyneSpeaker", (source, key: unknown, name: unknown) => {
+    if (source.frame === page.mainFrame()) on.speaker(speakerFromPage(key, name));
+  });
+  await page.exposeBinding("__xynePeople", (source, names: unknown) => {
+    if (source.frame !== page.mainFrame() || !Array.isArray(names)) return;
+    on.people(names.filter((name): name is string => typeof name === "string"));
+  });
+  await page.evaluate("window.__xyneMeetBot.watchPeople()");
 }
 
 export async function leaveMeeting(page: Page): Promise<void> {

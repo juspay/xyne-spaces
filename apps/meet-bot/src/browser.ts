@@ -4,10 +4,11 @@ import type { Config } from "./config.js";
 /**
  * A fresh browser, so every sign-in starts with no saved login. Headed on purpose:
  * Google sign-in and Meet refuse headless Chrome (containers run it on Xvfb).
- * Closing the context closes the browser.
+ * Closing the context closes the browser. `direct` are hosts it reaches without the proxy.
  */
 export async function openBrowser(
   config: Pick<Config, "chromePath" | "browserChannel" | "muteAudio" | "browserProxy" | "chromeSandbox">,
+  direct: string[] = [],
 ): Promise<BrowserContext> {
   const { chromePath, browserChannel, muteAudio, browserProxy, chromeSandbox } = config;
   const browser = await chromium.launch({
@@ -23,8 +24,8 @@ export async function openBrowser(
     chromiumSandbox: chromeSandbox,
     ...(chromePath && { executablePath: chromePath }),
     ...(browserChannel && { channel: browserChannel }),
-    // Chrome ignores HTTPS_PROXY (BROWSER_PROXY, config.ts); in the cluster its only way out is Squid.
-    ...(browserProxy && { proxy: browserProxy }),
+    // Chrome ignores HTTPS_PROXY (BROWSER_PROXY, config.ts); in the cluster that is its only way out.
+    ...(browserProxy && { proxy: { ...browserProxy, bypass: [browserProxy.bypass, ...direct].filter(Boolean).join(",") } }),
   });
   const context = await browser.newContext({
     locale: "en-US",

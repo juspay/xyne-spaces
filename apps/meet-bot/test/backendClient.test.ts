@@ -44,6 +44,15 @@ describe("backendClient", () => {
     await expect(client.livekitCredentials()).rejects.toThrow(/not end-to-end encrypted/);
   });
 
+  it("gets the call's ticket for the gateway, or fails", async () => {
+    const answers = [json(200, { success: true, ticket: "sealed" }), json(200, { success: true })];
+    const fetchImpl = vi.fn(async (_url: string) => answers.shift()!);
+    const client = backendClient(config, session, fetchImpl as unknown as typeof fetch);
+    expect(await client.meetTicket()).toBe("sealed");
+    expect(fetchImpl.mock.calls[0]![0]).toBe("https://backend.example/internal/meet-bot/sessions/call-1/relay");
+    await expect(client.meetTicket()).rejects.toThrow(/no ticket/);
+  });
+
   it("does not retry a 4xx other than 403", async () => {
     const fetchImpl = vi.fn(async () => json(400, { error: "Validation error" }));
     const client = backendClient(config, session, fetchImpl as unknown as typeof fetch);

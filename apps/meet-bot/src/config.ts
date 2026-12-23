@@ -37,6 +37,12 @@ function proxyFromEnv(): Config["browserProxy"] {
   return bypass ? { server, bypass } : { server };
 }
 
+function meetRelayUrl(): string | undefined {
+  const value = process.env.MEET_RELAY_URL?.trim() || undefined;
+  if (value && !/^wss?:\/\//i.test(value)) throw new Error("MEET_RELAY_URL must be a ws:// URL");
+  return value;
+}
+
 export const DEFAULT_SSO_DIR = path.join(APP_ROOT, "sso");
 /** Placeholder sign-in URL: it never has to exist, the bot answers it in its own browser. */
 export const DEFAULT_SSO_SIGN_IN_URL = "https://sso.xyne-automatic.internal/saml/sign-in";
@@ -123,10 +129,15 @@ export interface Config {
   browserChannel: string | undefined;
   muteAudio: boolean;
   /**
+   * The gateway's Meet relay (MEET_RELAY_URL, `ws://<gateway>:3023/meet`): it hears the meeting, and
+   * the bot has none of its audio. Unset, the bot captures the audio and publishes it to LiveKit.
+   */
+  meetRelayUrl: string | undefined;
+  /**
    * The outbound proxy Chrome uses for Google sign-in and Meet (BROWSER_PROXY), with NO_PROXY's
    * hosts going direct; undefined means Chrome's own default. Its own setting, not HTTPS_PROXY,
-   * so a proxy set for other tools on a laptop doesn't reroute Chrome. In the cluster it is
-   * Squid, the only way out.
+   * so a proxy set for other tools on a laptop doesn't reroute Chrome. In the cluster it is the
+   * only way out: the gateway (port 3023) with the Meet relay, else Squid.
    */
   browserProxy: { server: string; bypass?: string } | undefined;
   /**
@@ -160,6 +171,7 @@ export function loadConfig(): Config {
     // Real Google Chrome looks like any desktop browser to Google; bundled Chromium is a fallback.
     browserChannel: chromePath ? undefined : process.env.BROWSER_CHANNEL?.trim() || "chrome",
     muteAudio: bool("MUTE_AUDIO", true),
+    meetRelayUrl: meetRelayUrl(),
     browserProxy: proxyFromEnv(),
     chromeSandbox: bool("CHROME_SANDBOX", true),
     livekitUrlOverride: process.env.LIVEKIT_URL_OVERRIDE?.trim() || undefined,

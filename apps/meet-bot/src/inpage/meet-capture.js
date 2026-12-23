@@ -10,8 +10,11 @@
 // 3. Works out who is speaking from the participant tiles (the talking indicator),
 //    and tags every audio chunk with that speaker so Node can route it to a LiveKit
 //    participant named after them.
-// 4. state() reads what the meeting UI currently shows, for the Node side to act on.
-// Steps 3–4 read Meet's UI (MEET below): when Meet changes its markup, fix it there.
+// 4. watchPeople() instead of startCapture(), where the gateway hears the meeting and this
+//    page has no audio: only tells who is speaking and who is here (window.__xyneSpeaker
+//    and window.__xynePeople, exposed by the bot).
+// 5. state() reads what the meeting UI currently shows, for the Node side to act on.
+// Steps 3–5 read Meet's UI (MEET below): when Meet changes its markup, fix it there.
 (() => {
   if (window.top !== window || window.__xyneMeetBot) return;
 
@@ -364,10 +367,31 @@
     return true;
   }
 
+  const WATCH_EVERY_MS = 100;
+  let watching = null;
+
+  function watchPeople() {
+    if (watching) return;
+    watchTiles();
+    let lastSpeaker = null;
+    let lastPeople = null;
+    watching = setInterval(() => {
+      const { id = null, name = null } = currentSpeaker() || {};
+      const speaker = JSON.stringify([id, name]);
+      if (speaker !== lastSpeaker) window.__xyneSpeaker(id, name);
+      lastSpeaker = speaker;
+      const names = [...participantTiles()].filter(([tid, tile]) => !isSelf(tid, tile)).map(([tid, tile]) => tileName(tile, tid));
+      const people = [...new Set(names.filter(Boolean))].sort();
+      if (JSON.stringify(people) !== lastPeople) window.__xynePeople(people);
+      lastPeople = JSON.stringify(people);
+    }, WATCH_EVERY_MS);
+  }
+
   async function stopCapture() {
+    clearInterval(watching);
     if (observer) observer.disconnect();
     if (audioContext) await audioContext.close();
   }
 
-  window.__xyneMeetBot = { state, screen, startCapture, stopCapture, audioDiagnostics };
+  window.__xyneMeetBot = { state, screen, startCapture, watchPeople, stopCapture, audioDiagnostics };
 })();

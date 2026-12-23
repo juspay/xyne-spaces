@@ -1,9 +1,10 @@
 import type { BrowserContext, Page } from "playwright";
-import { LevelMeter, readAudioDevice, readPageAudio } from "./audioDiagnostics.js";
+import { readAudioDevice, readPageAudio } from "./audioDiagnostics.js";
 import { openBrowser } from "./browser.js";
 import type { Config } from "./config.js";
-import { LivekitPublisher, decodePcm } from "./livekitPublisher.js";
+import { LivekitMedia } from "./livekitMedia.js";
 import { log } from "./log.js";
+import type { MeetingMedia } from "./meetingMedia.js";
 import {
   captureScript,
   MeetError,
@@ -11,7 +12,6 @@ import {
   leaveMeeting,
   readScreen,
   readState,
-  startCapture,
   waitUntilInCall,
   type EndReason,
   type MeetState,
@@ -19,7 +19,7 @@ import {
 } from "./meetPage.js";
 import { tracePage, traceBrowser } from "./pageTrace.js";
 import { redact } from "./redact.js";
-import { SpeakerRouter } from "./speakerRouter.js";
+import { RelayMedia } from "./relayMedia.js";
 import { installSsoResponder, signInWithSso, SsoError } from "./sso.js";
 
 export type SessionStatus = "joining" | "waiting_room" | "in_call" | "ended" | "failed";
@@ -52,6 +52,8 @@ export interface SessionBackend {
    * one it throws, so nothing is ever published in clear.
    */
   livekitCredentials(speaker?: Speaker): Promise<LivekitCredentials>;
+  /** The call's ticket for the gateway's Meet relay: sealed, so the bot can't read it. */
+  meetTicket(): Promise<string>;
 }
 
 const POLL_MS = 2_000;
@@ -102,7 +104,7 @@ export function endReasonFor(
   if (state.ended) return "meeting_ended";
   tracker.outOfCallPolls = state.inCall ? 0 : tracker.outOfCallPolls + 1;
   if (tracker.outOfCallPolls >= OUT_OF_CALL_POLLS) return "left_call";
-  if (state.livekitDisconnected) return "livekit_disconnected";
+  if (state.mediaLost) return state.mediaLost;
   // Alone when Meet says so, or when only the bot's own tile is left (0 tiles means
   // the count can't be read, not that nobody is here). Until anyone else has shown up
   // (the bot often joins first, and people arrive late) it waits longer.
@@ -120,19 +122,15 @@ export function endReasonFor(
 
 /**
  * One meeting, start to finish: a fresh browser signs the bot in with SSO, joins
- * the Meet (or waits in its lobby), streams its audio into the call's LiveKit room
- * one participant per speaker, and leaves when the meeting is over. Every step is
- * reported to the backend.
+ * the Meet (or waits in its lobby), has its audio transcribed (meetingMedia.ts), and
+ * leaves when the meeting is over. Every step is reported to the backend.
  */
 export class MeetSession {
   status: SessionStatus = "joining";
   private cancelled = false;
-  private publisher: LivekitPublisher | null = null;
-  private router: SpeakerRouter | null = null;
+  private readonly media: MeetingMedia;
   private readonly startedAt = Date.now();
   private step: SessionStep | "starting" = "starting";
-  /** Audio handed over by the page since the last `audio_stats` line. */
-  private audio = { chunks: 0, samples: 0, withSpeaker: 0, level: new LevelMeter() };
   private audioStatsAt = 0;
   private nextAudioStatsAt = 0;
 
@@ -140,7 +138,11 @@ export class MeetSession {
     readonly request: SessionRequest,
     private readonly config: Config,
     private readonly backend: SessionBackend,
-  ) {}
+  ) {
+    this.media = config.meetRelayUrl
+      ? new RelayMedia(request.sessionId, backend, config.meetRelayUrl)
+      : new LivekitMedia(request.sessionId, backend, config.livekitUrlOverride);
+  }
 
   cancel(): void {
     this.cancelled = true;
@@ -173,7 +175,8 @@ export class MeetSession {
 
       this.enter("browser_launch");
       const launchStart = Date.now();
-      context = await openBrowser(this.config);
+      const direct = await this.media.prepare();
+      context = await openBrowser(this.config, direct);
       log.info("browser_launched", {
         ...fields,
         ms: Date.now() - launchStart,
@@ -182,6 +185,7 @@ export class MeetSession {
         proxy: Boolean(this.config.browserProxy),
       });
       traceBrowser(context, fields);
+      await this.media.install(context);
       await context.addInitScript({ content: captureScript(this.config.botDisplayName) });
       page = await context.newPage();
       const pageTrace = tracePage(page, fields);
@@ -207,10 +211,10 @@ export class MeetSession {
       await waitUntilInCall(page, this.config.waitingRoomTimeoutMs, () => this.cancelled, fields);
       this.throwIfCancelled();
 
-      // The backend makes the LiveKit room's participants only now, so a bot stuck in
-      // the lobby never leaves a "live" recording behind.
       this.enter("start_streaming");
-      await this.startStreaming(page);
+      await this.media.start(page);
+      this.audioStatsAt = Date.now();
+      this.nextAudioStatsAt = this.audioStatsAt + FIRST_AUDIO_STATS_MS;
       this.enter("in_call");
       await this.setStatus("in_call");
 
@@ -239,35 +243,6 @@ export class MeetSession {
     if (this.cancelled) throw new MeetError("cancelled");
   }
 
-  private async startStreaming(page: Page): Promise<void> {
-    const { sessionId } = this.request;
-    const publisher = new LivekitPublisher(sessionId, "default");
-    this.publisher = publisher;
-    await publisher.connect(() => this.credentials());
-    this.router = new SpeakerRouter(sessionId, publisher, (speaker) => {
-      const sink = new LivekitPublisher(sessionId, "speaker");
-      // A speaker whose connection fails falls back to the default participant.
-      void sink.connect(() => this.credentials(speaker)).catch(() => undefined);
-      return sink;
-    });
-    const router = this.router;
-    this.audioStatsAt = Date.now();
-    this.nextAudioStatsAt = this.audioStatsAt + FIRST_AUDIO_STATS_MS;
-    await startCapture(page, (base64Pcm, speaker) => {
-      const samples = decodePcm(base64Pcm);
-      this.audio.chunks += 1;
-      this.audio.samples += samples.length;
-      this.audio.level.add(samples);
-      if (speaker) this.audio.withSpeaker += 1;
-      router.push(samples, speaker);
-    });
-  }
-
-  private async credentials(speaker?: Speaker): Promise<LivekitCredentials> {
-    const credentials = await this.backend.livekitCredentials(speaker);
-    return this.config.livekitUrlOverride ? { ...credentials, livekitUrl: this.config.livekitUrlOverride } : credentials;
-  }
-
   private async watch(page: Page): Promise<EndReason> {
     const { sessionId } = this.request;
     const tracker: EndTracker = { outOfCallPolls: 0, aloneSince: null, startedAt: Date.now() };
@@ -278,7 +253,7 @@ export class MeetSession {
       if (Date.now() >= this.nextAudioStatsAt) await this.logAudioStats(page);
       const pageState = await readState(page).catch(() => null);
       if (pageState) {
-        const state = { ...pageState, livekitDisconnected: this.publisher?.disconnected ?? false };
+        const state = { ...pageState, mediaLost: this.media.lost };
         const seen = {
           inCall: state.inCall,
           participants: state.participants,
@@ -286,7 +261,7 @@ export class MeetSession {
           // Whether someone is shown speaking, not who: participants' names stay out of logs.
           speaking: Boolean(state.speaker),
           remoteAudioTracks: state.remoteAudioTracks,
-          livekitDisconnected: state.livekitDisconnected,
+          mediaLost: state.mediaLost,
         };
         const seenKey = JSON.stringify(seen);
         if (seenKey !== lastSeen) {
@@ -301,23 +276,11 @@ export class MeetSession {
   }
 
   /**
-   * How much meeting audio the page handed over in the last `periodMs` and how loud it was:
-   * no chunks, or null levels, while people talk means nothing reaches the transcript.
-   * `audio_path` then says where it stopped (README.md). Numbers only, never audio.
+   * How much of the meeting was heard in the last `periodMs`. `audio_path` then says where
+   * the sound stands inside Chrome (README.md). Numbers only, never audio.
    */
   private async logAudioStats(page: Page | null): Promise<void> {
-    const { chunks, samples, withSpeaker, level } = this.audio;
-    const periodMs = Date.now() - this.audioStatsAt;
-    log.info("audio_stats", {
-      ...this.fields,
-      periodMs,
-      chunks,
-      audioSeconds: Math.round(samples / 48_000),
-      chunksWithSpeaker: withSpeaker,
-      ...level.read(),
-      livekitDisconnected: this.publisher?.disconnected ?? false,
-    });
-    this.audio = { chunks: 0, samples: 0, withSpeaker: 0, level: new LevelMeter() };
+    log.info("audio_stats", { ...this.fields, periodMs: Date.now() - this.audioStatsAt, ...this.media.stats(), mediaLost: this.media.lost });
     this.audioStatsAt = Date.now();
     this.nextAudioStatsAt = this.audioStatsAt + AUDIO_STATS_MS;
     if (!page || page.isClosed()) return;
@@ -330,8 +293,7 @@ export class MeetSession {
     if (this.step === "in_call") await this.logAudioStats(page);
     this.enter("leaving");
     if (page && !page.isClosed()) await leaveMeeting(page).catch(() => undefined);
-    await this.router?.close().catch(() => undefined);
-    await this.publisher?.close().catch(() => undefined);
+    await this.media.close();
     await this.setStatus(status, reason, message);
     log.info("session_finished", { ...this.fields, status, reason, durationMs: Date.now() - this.startedAt });
   }
