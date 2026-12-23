@@ -167,6 +167,29 @@ describe("requireAuth: unverifiable identity is 503, not 401", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each(["requireAuth", "requireUserAuth"] as const)("%s: a signed-in person with no Claw user gets a clear 409, a linked one passes", async (gate) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ user: { id: "spaces-1", workspaceId: "ws-1" } }), { status: 200, headers: { "content-type": "application/json" } })));
+    const auth = await import("./require-auth.js");
+    const { ensureUserExists } = await import("../lib/users-jit.js");
+    const run = async () => {
+      const res = mockRes();
+      const next: NextFunction = vi.fn();
+      await auth[gate]({ ...COOKIE, headers: { ...COOKIE.headers } } as Request, res, next);
+      return { res, next };
+    };
+    state.clawUserId = undefined;
+    const unlinked = await run();
+    expect(unlinked.next).not.toHaveBeenCalled();
+    expect(unlinked.res._status).toBe(409);
+    expect((unlinked.res._body as { code?: string }).code).toBe("NOT_LINKED_TO_CLAW");
+    expect(ensureUserExists).toHaveBeenCalledWith("spaces-1", "require-auth", undefined, "sign-in");
+
+    state.clawUserId = "claw-1";
+    const linked = await run();
+    expect(linked.res._status).not.toBe(409);
+    vi.unstubAllGlobals();
+  });
+
   it("still returns 401 when Spaces actively rejects the session", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 401 })));
     const { requireAuth } = await import("./require-auth.js");

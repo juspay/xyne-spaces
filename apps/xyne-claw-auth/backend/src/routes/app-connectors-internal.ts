@@ -125,7 +125,7 @@ async function clawUserFor(body: { spacesUserId: string; workspaceId?: string | 
   const resolve = () => resolveClawUserIdForSpacesIdentity(body.spacesUserId, body.workspaceId ?? null);
   let id = await resolve();
   if (!id) {
-    await ensureUserExists(body.spacesUserId, "artifact-apps").catch((err: unknown) => {
+    await ensureUserExists(body.spacesUserId, "artifact-apps", undefined, "sign-in").catch((err: unknown) => {
       log.warn(`[app-connectors] ensureUserExists(${body.spacesUserId}) failed: ${errMsg(err)}`);
     });
     id = await resolve();

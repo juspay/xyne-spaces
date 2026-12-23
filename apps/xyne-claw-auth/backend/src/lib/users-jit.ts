@@ -10,8 +10,8 @@
  *
  * `ensureUserExists(userId, caller, orgHint, via)` plugs that gap: when a request
  * lands for a `userId` we don't have a row for, we look the profile up in Spaces
- * (a signed service call read as the agent's bot `via` names, in its workspace)
- * and upsert it locally. Idempotent — repeat calls are cheap.
+ * (a signed service call: as the agent's bot `via` names, in its workspace, or for a user
+ * who just signed in) and upsert it locally. Idempotent — repeat calls are cheap.
  * Returns true if the local row is present after the call, false if Spaces
  * doesn't know this user either (caller should treat that as a hard miss
  * and surface a normal 4xx).
@@ -22,7 +22,7 @@ import { Prisma, type User } from "@prisma/client";
 import { prisma } from "../db.js";
 import { resolveSurfacePerson } from "./identity-resolution.js";
 import { resolveWorkspaceOrg, type WorkspaceOrg } from "./spaces-mapping.js";
-import { getSpacesUserById, type SpacesAuthCaller, type SpacesUserProfile } from "./spaces-db.js";
+import { getSpacesUserById, type ProfileSource, type SpacesAuthCaller, type SpacesUserProfile } from "./spaces-db.js";
 import type { DirectoryAuth } from "./spaces-agent-client.js";
 
 import { createLogger } from "../logger.js";
@@ -174,8 +174,9 @@ export async function findUserByAnyId(rawId: string): Promise<User | null> {
   return canonicalId ? prisma.user.findUnique({ where: { id: canonicalId } }) : null;
 }
 
-async function linkSpacesIdentity(spacesUser: SpacesUserProfile, orgId: string, userId: string): Promise<void> {
-  if (!spacesUser.workspaceId) return;
+/** Link the Spaces user to the Claw user. False when it could not be (logged). */
+async function linkSpacesIdentity(spacesUser: SpacesUserProfile, orgId: string, userId: string): Promise<boolean> {
+  if (!spacesUser.workspaceId) return false;
 
   // The `surfaces` registry row for "spaces" is seeded by migration
   // 20260706205659_slice0_surface_foundation. Read-only here: a missing or
@@ -187,7 +188,7 @@ async function linkSpacesIdentity(spacesUser: SpacesUserProfile, orgId: string, 
       `[users-jit] cannot link Spaces identity: surface row id="spaces" ${surface ? `has key "${surface.key}"` : "is missing"} — ` +
         `expected migration 20260706205659_slice0_surface_foundation to seed it`,
     );
-    return;
+    return false;
   }
 
   const existing = await prisma.userSurfaceIdentity.findUnique({
@@ -205,14 +206,14 @@ async function linkSpacesIdentity(spacesUser: SpacesUserProfile, orgId: string, 
       `[users-jit] Spaces identity conflict user=${spacesUser.id} workspace=${spacesUser.workspaceId} ` +
         `existingClawUser=${existing.userId} canonicalClawUser=${userId}`,
     );
-    return;
+    return false;
   }
   if (existing?.orgId && existing.orgId !== orgId) {
     log.warn(
       `[users-jit] Spaces identity org conflict user=${spacesUser.id} workspace=${spacesUser.workspaceId} ` +
         `existingOrg=${existing.orgId} canonicalOrg=${orgId}`,
     );
-    return;
+    return false;
   }
 
   await prisma.userSurfaceIdentity.upsert({
@@ -247,6 +248,7 @@ async function linkSpacesIdentity(spacesUser: SpacesUserProfile, orgId: string, 
       lastSeenAt: new Date(),
     },
   });
+  return true;
 }
 
 /**
@@ -260,6 +262,7 @@ async function linkSpacesIdentity(spacesUser: SpacesUserProfile, orgId: string, 
  *   3. Fallback — the default org (Juspay). Once a second tenant is live, set
  *      `JIT_UNMAPPED_WORKSPACE_POLICY=reject` to FAIL CLOSED for unmapped
  *      workspaces so a new Spaces tenant can't silently pollute the default org.
+ *      A sign-in always fails closed here.
  *
  * Returns null only when nothing resolves AND the policy refuses a fallback —
  * the caller treats null as "skip JIT" (a normal hard miss).
@@ -267,8 +270,9 @@ async function linkSpacesIdentity(spacesUser: SpacesUserProfile, orgId: string, 
 async function resolveOrgForNewUser(
   spacesUser: SpacesUserProfile,
   orgHint?: string,
+  signIn = false,
 ): Promise<string | null> {
-  const policy = (process.env["JIT_UNMAPPED_WORKSPACE_POLICY"] ?? "default").trim().toLowerCase();
+  const policy = signIn ? "reject" : (process.env["JIT_UNMAPPED_WORKSPACE_POLICY"] ?? "default").trim().toLowerCase();
 
   // 1. Spaces workspace -> org mapping, registered or confirmed from what Spaces said about the
   //    workspace (its org and status); without that, the stored ACTIVE mapping only. A workspace
@@ -294,7 +298,7 @@ async function resolveOrgForNewUser(
   if (policy === "reject") {
     log.warn(
       `[users-jit] unmapped workspace "${spacesUser.workspaceId ?? "(none)"}" for user ${spacesUser.id}; ` +
-        `JIT_UNMAPPED_WORKSPACE_POLICY=reject -> refusing JIT (no default-org fallback)`,
+        `${signIn ? "sign-in" : "JIT_UNMAPPED_WORKSPACE_POLICY=reject"} -> refusing JIT (no default-org fallback)`,
     );
     return null;
   }
@@ -316,22 +320,56 @@ async function resolveOrgForNewUser(
   return getDefaultOrgId();
 }
 
+/** After a sign-in that could not be linked, how long before Spaces is asked about that user again. */
+const SIGN_IN_RETRY_MS = 30_000;
+
+/** Sign-ins being linked, and those that just could not be: a page's parallel calls ask Spaces once. */
+const signIns = new Map<string, Promise<boolean>>();
+
+/**
+ * Make sure the Spaces user has a Claw user (see the top of this file). `via` says how to read their
+ * profile: the agent install the request came through, or "sign-in" for a user Spaces has just
+ * verified. Without it Spaces is not asked, and only users already here are found.
+ */
 export async function ensureUserExists(
   userId: string,
   caller: SpacesAuthCaller = "unknown",
   orgHint?: string,
-  /** The agent install the request came through: Spaces reads the profile as that agent's bot,
-   *  in its workspace. Without one, only users Spaces already synced are found. */
-  via?: DirectoryAuth,
+  via?: ProfileSource,
 ): Promise<boolean> {
   if (!userId) return false;
+  if (via !== "sign-in") return mirrorUser(userId, caller, orgHint, via);
+
+  const running = signIns.get(userId);
+  if (running) return running;
+  const attempt = mirrorUser(userId, caller, orgHint, via);
+  signIns.set(userId, attempt);
+  let linked = true;
+  try {
+    linked = await attempt;
+    return linked;
+  } finally {
+    // Linked, or failed on our side: the next call checks again. Not linked: it waits a little.
+    if (linked) signIns.delete(userId);
+    else setTimeout(() => signIns.delete(userId), SIGN_IN_RETRY_MS).unref();
+  }
+}
+
+async function mirrorUser(
+  userId: string,
+  caller: SpacesAuthCaller,
+  orgHint: string | undefined,
+  via: ProfileSource | undefined,
+): Promise<boolean> {
+  const signIn = via === "sign-in";
 
   // Do not return early just because a legacy Claw user exists. Reading their
   // live Spaces profile lets this path create the missing workspace
   // UserSurfaceIdentity (cross-workspace alias) on their next authenticated
   // request. Only skip once an ACTIVE identity row proves the linkage exists.
   const existing = await prisma.user.findUnique({ where: { id: userId } });
-  if (existing) {
+  // A person linked before has a Claw id of their own, so a sign-in looks for the link either way.
+  if (existing || signIn) {
     const identity = await prisma.userSurfaceIdentity.findFirst({
       where: {
         surfaceId: "spaces",
@@ -346,13 +384,13 @@ export async function ensureUserExists(
     if (identity) return true;
   }
   const spacesUser = await getSpacesUserById(userId, caller, via);
-  if (!spacesUser) return Boolean(existing);
+  if (!spacesUser) return !signIn && Boolean(existing);
 
   // The user row must carry an orgId at INSERT time (orgId is NOT NULL). Resolve
   // via §13.2 (hint → workspace mapping → default). Fail closed if nothing
   // resolves rather than attempting an org-less insert that would violate the
   // constraint. Downstream treats a false return as a normal hard miss.
-  const orgId = await resolveOrgForNewUser(spacesUser, orgHint);
+  const orgId = await resolveOrgForNewUser(spacesUser, orgHint, signIn);
   if (!orgId) {
     log.error(
       `[users-jit] could not resolve an org for user ${spacesUser.id} (workspace=${spacesUser.workspaceId ?? "none"}). ` +
@@ -430,9 +468,9 @@ export async function ensureUserExists(
   }
 
   await ensureOrgMembership(canonicalUserId, orgId);
-  await linkSpacesIdentity(spacesUser, orgId, canonicalUserId);
+  const linked = await linkSpacesIdentity(spacesUser, orgId, canonicalUserId);
 
-  return true;
+  return linked || !signIn;
 }
 
 /**

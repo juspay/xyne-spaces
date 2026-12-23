@@ -5,9 +5,13 @@ const m = vi.hoisted(() => ({
   respond: (_p: string): unknown => ({}),
   synced: null as { surfaceWorkspaceId: string } | null,
   bot: null as { workspaceId: string } | null,
+  service: vi.fn(),
+  SpacesAgentError: class extends Error { constructor(message: string, public status: number) { super(message); } },
 }));
 vi.mock("./spaces-agent-client.js", () => ({
   agentCallsConfigured: () => true,
+  serviceCall: m.service,
+  SpacesAgentError: m.SpacesAgentError,
   agentDirectoryGet: vi.fn(async (auth: unknown, path: string, query: Record<string, string> = {}) => {
     const full = Object.keys(query).length ? `${path}?${new URLSearchParams(query).toString()}` : path;
     m.calls.push({ auth, path: full });
@@ -38,7 +42,20 @@ describe("Spaces directory (as the agent's bot, never across workspaces)", () =>
     expect(m.calls).toEqual([]);
   });
 
-  it("looks a user up only through an agent's directory", async () => {
+  it("reads the profile of a user who just signed in by their own id, without the workspace's org", async () => {
+    m.service.mockResolvedValueOnce({ id: "u1", email: "a@x.io", name: "Ada", spacesOrgMemberId: "m1", workspaceId: "ws1", spacesOrgId: "o1" });
+    expect(await getSpacesUserById("u1", "require-auth", "sign-in")).toEqual({
+      id: "u1", email: "a@x.io", name: "Ada", spacesOrgMemberId: "m1", workspaceId: "ws1", spacesOrgId: null, workspaceStatus: null, spacesOrgName: null,
+    });
+    expect(m.service).toHaveBeenCalledWith("POST", "/api/internal/claw/user-profile", { userId: "u1" });
+    m.service.mockResolvedValueOnce({ id: "someone-else", email: "b@x.io", name: "Bob" });
+    expect(await getSpacesUserById("u1", "require-auth", "sign-in")).toBeNull();
+    m.service.mockRejectedValueOnce(new m.SpacesAgentError("User not found", 404));
+    expect(await getSpacesUserById("u1", "require-auth", "sign-in")).toBeNull();
+    expect(m.calls).toEqual([]);
+  });
+
+  it("otherwise looks a user up only through an agent's directory", async () => {
     m.respond = () => ({ user: { id: "u1", email: "a@x.io", name: "Ada", spacesOrgMemberId: null, workspaceId: "ws1", spacesOrgId: "o1" } });
     expect(await getSpacesUserById("u1")).toBeNull();
     const auth = { clawAgentId: "a1", workspaceId: "ws1" };

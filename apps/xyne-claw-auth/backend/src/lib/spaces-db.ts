@@ -14,7 +14,7 @@
 import type { Request } from "express";
 import { errMsg } from "./errors.js";
 import { prisma } from "../db.js";
-import { agentCallsConfigured, agentDirectoryGet, type DirectoryAuth } from "./spaces-agent-client.js";
+import { agentCallsConfigured, agentDirectoryGet, serviceCall, SpacesAgentError, type DirectoryAuth } from "./spaces-agent-client.js";
 import { spacesAppFetch } from "../surfaces/spaces/client.js";
 
 import { createLogger } from "../logger.js";
@@ -130,6 +130,31 @@ export interface SpacesUserProfile {
 }
 
 /**
+ * How a profile is read: as an agent install's bot, in its workspace; or "sign-in", for a user
+ * whose identity Spaces has just verified (their session or a delegation token), by their id alone.
+ */
+export type ProfileSource = DirectoryAuth | "sign-in";
+
+/** The profile of a user Spaces has just verified (Spaces POST /api/internal/claw/user-profile). */
+async function signedInProfile(userId: string): Promise<SpacesUserProfile | null> {
+  try {
+    const u = await serviceCall<Partial<SpacesUserProfile>>("POST", "/api/internal/claw/user-profile", { userId });
+    if (u.id !== userId || !u.email || !u.name) {
+      log.warn(`[spaces-directory] sign-in profile of userId=${userId}: unexpected answer`);
+      return null;
+    }
+    // The answer has no workspace status, so its org is left out: the workspace's org then comes
+    // from the stored mapping only, and a workspace switched off is not switched on again.
+    return { id: u.id, email: u.email, name: u.name, spacesOrgMemberId: u.spacesOrgMemberId ?? null, workspaceId: u.workspaceId ?? null, spacesOrgId: null, workspaceStatus: null };
+  } catch (err) {
+    if (!(err instanceof SpacesAgentError && err.status === 404)) {
+      log.warn(`[spaces-directory] sign-in profile of userId=${userId} failed: ${errMsg(err)}`);
+    }
+    return null;
+  }
+}
+
+/**
  * Look up a Spaces user's profile by id. Used by `ensureUserExists` to JIT-
  * create the matching claw_auth `users` row the first time a request
  * references a user we haven't seen yet — eliminates the "log in to the
@@ -141,14 +166,14 @@ export interface SpacesUserProfile {
 export async function getSpacesUserById(
   userId: string,
   caller: SpacesAuthCaller = "unknown",
-  auth?: DirectoryAuth,
+  auth?: ProfileSource,
 ): Promise<SpacesUserProfile | null> {
-  // Only for an agent install (Spaces reads as that bot, in its workspace); without one there is
-  // no one to ask Spaces as, and Spaces' sync (routes/spaces-sync.ts) brings the user instead.
+  // Without a source the id was not verified by Spaces, so nothing is asked about it.
   if (!userId || !auth) return null;
   const started = Date.now();
-  const r = await agentDirectoryGet<{ user: SpacesUserProfile }>(auth, `/users/${enc(userId)}`);
-  const u = r?.user;
+  const u = auth === "sign-in"
+    ? await signedInProfile(userId)
+    : (await agentDirectoryGet<{ user: SpacesUserProfile }>(auth, `/users/${enc(userId)}`))?.user;
   log.info(`[spaces-directory] user-lookup userId=${userId} caller=${caller} result=${u ? "hit" : "miss"} ms=${Date.now() - started}`);
   return u
     ? { id: u.id, email: u.email, name: u.name, spacesOrgMemberId: u.spacesOrgMemberId ?? null, workspaceId: u.workspaceId ?? null, spacesOrgId: u.spacesOrgId ?? null, workspaceStatus: u.workspaceStatus ?? null, spacesOrgName: u.spacesOrgName ?? null }
