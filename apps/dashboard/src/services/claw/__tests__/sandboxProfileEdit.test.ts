@@ -243,7 +243,14 @@ describe('sending a change', () => {
   const ORG = 'github.com/acme';
   const hashed = (text: string): string => createHash('sha256').update(text).digest('hex');
   const choices = (orgs: unknown[] = []): void => {
-    answers['POST /orgs'] = { orgs, refused: [], offDisk: [], requestId: 'r1', clawOrg: 'org-1' };
+    answers['POST /orgs'] = {
+      orgs,
+      refused: [],
+      offDisk: [],
+      emptyDisk: null,
+      requestId: 'r1',
+      clawOrg: 'org-1',
+    };
   };
 
   it('signs the whole profile after the change, made of the stored one, and sends only what changed', async () => {

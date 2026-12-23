@@ -344,10 +344,11 @@ function approvedRepos(profile: EditableProfile): ResolvedRepo[] {
 
 /**
  * What GitHub has to say before editOffDiskProblems can tell: the github.com repositories the environment was approved
- * with. Null when the change brings no install step with packages: nothing is checked then, and GitHub is not asked.
+ * with. Null when the change brings no install step with packages, or the profile is not one this system made: nothing
+ * is checked then, and GitHub is not asked.
  */
 export function editVisibilityAsks(profile: EditableProfile, config: Config): string[] | null {
-  if (broughtInstalls(profile.stored, config).size === 0) return null;
+  if (!profile.row.generated || broughtInstalls(profile.stored, config).size === 0) return null;
   return approvedRepos(profile)
     .filter((repo) => repo.host === GITHUB_HOST)
     .map((repo) => repo.scopeRepo);
@@ -357,9 +358,11 @@ export function editVisibilityAsks(profile: EditableProfile, config: Config): st
  * Why a change's new install steps can't be: one installs packages in a repository that is not on the environment's
  * disk. The disk holds only the repositories the environment was approved with that are public on GitHub (settings.ts
  * diskPlan), never one added later. `visibility`: what GitHub says now of editVisibilityAsks' repositories. Steps the
- * profile has already are left as they are.
+ * profile has already are left as they are. None for a profile this system did not make (not generated): it has no
+ * approved repositories (approvedConfig), so nothing is known of its disk.
  */
 export function editOffDiskProblems(profile: EditableProfile, config: Config, visibility: RepoVisibility): OffDiskProblem[] {
+  if (!profile.row.generated) return [];
   const brought = broughtInstalls(profile.stored, config);
   if (brought.size === 0) return [];
   const { onDisk, offDisk } = diskPlan(approvedRepos(profile), visibility);

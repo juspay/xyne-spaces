@@ -541,6 +541,7 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
       refused: [],
       // the main repository is on a Bitbucket server; the other one is public, so its builder clones it
       offDisk: [{ url: form0().repos[0]!.url, warning: expect.stringContaining("not put on the disk (it is on git.example.net, not on GitHub)") }],
+      emptyDisk: null,
     });
     // GitHub was asked with no login, about the github.com repository only
     expect(github.asked).toEqual([{ url: "https://api.github.com/repos/acme-org/shared-lib", login: false }]);
@@ -651,7 +652,6 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
       "which orgs need a token": (list) => call("POST", "/orgs", "asker", list, { repos: urls }),
       "a request with git orgs": async (list) => call("POST", "/", "asker", list, { fields: { ...form, name: "acme-api" }, requestId: ID, ask: await ask(ID, { ...form, name: "acme-api" }) }),
       "a new token for an org": (list) => call("POST", "/org-tokens/replace", "asker", list, { org: ORGS[0], requestId: randomUUID(), ...token("new") }),
-      "the approval's first step": (list) => call("POST", "/req-1/approval", "admin", list, {}),
       "the approval": (list) => call("POST", "/req-1/approve", "admin", { ...header(plane.dp!.passkey("admin", APPROVE, targetOf(approval))), ...list }, {}),
     };
     for (const [what, attempt] of Object.entries(tries)) {
@@ -662,9 +662,35 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
     }
     for (const [what, attempt] of Object.entries(tries)) {
       plane.calls.length = 0;
-      once(await attempt(listHeader(plane.dp!.passkey(what === "the approval" || what === "the approval's first step" ? "admin" : "asker", LIST, "org-1"))), what);
+      once(await attempt(listHeader(plane.dp!.passkey(what === "the approval" ? "admin" : "asker", LIST, "org-1"))), what);
     }
     expect(plane.dp!.profiles.has("org-1:acme-web")).toBe(true);
+  });
+
+  it("prepares an approval with no list and no passkey for it; the approval reads the list, and checks every org again before anything is written", async () => {
+    plane.calls.length = 0;
+    const first = await call("POST", "/req-1/approval", "admin", NO_LIST, {});
+    expect([first.status, listReads()]).toEqual([200, 0]);
+    const { approval } = first.json().data as unknown as { approval: Approval };
+    expect(approval.settings.requestId).toBe("req-1");
+    // an org loses its token after the first step: the approval reads the list again and refuses it, with nothing written
+    const before = JSON.stringify([queue.rows, queue.audits, [...plane.dp!.profiles]]);
+    plane.dp!.orgTokens.delete(`org-1:${ORGS[0]}`);
+    const approved = await call("POST", "/req-1/approve", "admin", header(plane.dp!.passkey("admin", APPROVE, targetOf(approval))), {});
+    expect([approved.status, approved.json().error, listReads()]).toEqual([409, expect.stringContaining(`${ORGS[0]}: your organization has no git token for this org`), 1]);
+    expect(JSON.stringify([queue.rows, queue.audits, [...plane.dp!.profiles]])).toBe(before);
+    expect(plane.calls).not.toContain("/v1/sandbox-env/approve");
+  });
+
+  it("the stand-in data plane, as the data plane's take_challenge: a challenge that is not a string is a bad request, never an unknown one", async () => {
+    const actor = { org: "org-1", user: "admin" };
+    for (const passkey of [{ challenge: null }, { challenge: {} }, { challenge: 7 }, {}, "TEST-ONLY-plain-string", null]) {
+      const answer = await plane.dp!.handle(LIST_PATH, { actor, passkey }, "TEST-ONLY-scope-token:admin");
+      expect(answer, JSON.stringify(passkey)).toEqual({ status: 400, body: { error: "challenge must be a string" } });
+    }
+    // a string that was never given is unknown, as before
+    const unknown = await plane.dp!.handle(LIST_PATH, { actor, passkey: { challenge: "TEST-ONLY-never-given" } }, "TEST-ONLY-scope-token:admin");
+    expect(unknown).toEqual({ status: 403, body: { error: "challenge-unknown" } });
   });
 
   it("shows a request's git orgs as unknown until the admin confirms with the passkey for the list, and reads none for a rejection", async () => {
@@ -980,6 +1006,41 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
       expect((await call("POST", `/${ID}/approve`, "admin", await editProof(ID, edit), {})).status).toBe(200);
       expect(plane.dp!.orgTokens.get(`org-1:${org}`)).toMatchObject({ box: box("first"), version: 1, requestedBy: "asker", approvedBy: "admin" });
       expect(stored().config).toEqual(edit.config);
+    });
+
+    describe("that adds a repository of a git org, without the passkey for the org's list of git tokens", () => {
+      // acme-org has a token: which orgs have one is read from the list, and only with the passkey for it
+      const add = { addRepos: [{ url: "https://github.com/acme-org/lib.git", branch: "main", access: "r" as const }] };
+      const kept = () => [...plane.dp!.asks.keys()].filter((key) => key.startsWith("org-1:team-web:"));
+
+      it("is refused when it is sent, and nothing is kept or saved", async () => {
+        plane.calls.length = 0;
+        const res = await call("POST", "/profiles/team-web/edits", "asker", NO_LIST, await bodyOf("team-web", await open(), add));
+        expect([res.status, res.json().code, listReads()]).toEqual([403, "admin-passkey-required", 0]);
+        expect([queue.rows, kept(), stored().config]).toEqual([[], [], profile]);
+        expect(plane.calls).not.toContain("/v1/sandbox-env/ask");
+      });
+
+      it("shows its detail with each git org unknown, and says the list was not read", async () => {
+        const id = (await send(add)).json().data["id"] as string;
+        plane.calls.length = 0;
+        const unread = await call("GET", `/${id}`, "admin", NO_LIST);
+        expect([unread.status, listReads()]).toEqual([200, 0]);
+        expect(unread.json().data).toMatchObject({ orgTokensUnread: true, orgs: [{ org: "github.com/acme-org", state: "unknown" }] });
+        const read = await call("GET", `/${id}`, "admin");
+        expect(read.json().data).toMatchObject({ orgTokensUnread: false, orgs: [{ org: "github.com/acme-org", state: "has-token" }] });
+      });
+
+      it("is not approved, and nothing changes; with the passkey for the list it is", async () => {
+        const id = (await send(add)).json().data["id"] as string;
+        const edit = await prepareEdit(id);
+        plane.calls.length = 0;
+        const refused = await call("POST", `/${id}/approve`, "admin", { ...NO_LIST, ...(await editProof(id, edit)) }, {});
+        expect([refused.status, refused.json().code, listReads()]).toEqual([403, "admin-passkey-required", 0]);
+        expect([stored().config, queue.rows.length, queue.audits, plane.calls.includes("/v1/sandbox-env/profile-edit")]).toEqual([profile, 1, [], false]);
+        expect((await call("POST", `/${id}/approve`, "admin", await editProof(id, edit), {})).status).toBe(200);
+        expect(stored().config).toEqual(edit.config);
+      });
     });
 
     it("switches a repository's access and names its branches, each by another admin's passkey; a list the gateway never takes is refused by name", async () => {

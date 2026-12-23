@@ -263,7 +263,7 @@ export function installStepProblems(steps: readonly unknown[], mainFolder: strin
   const found: OffDiskProblem[] = [];
   steps.forEach((step, index) => {
     if (!which(index) || !isInstallStep(step)) return;
-    const folders = step.packages.map((pkg) => posix.normalize(`${mainFolder}/${pkg}`).split("/")[0]!);
+    const folders = step.packages.flatMap((pkg) => packageFolder(mainFolder, pkg) ?? []);
     const hits = [...new Set(step.cmd ? [mainFolder, ...folders] : folders)].flatMap((folder) => {
       const repo = off.get(folder);
       return repo ? [{ folder, ...repo }] : [];
@@ -275,6 +275,16 @@ export function installStepProblems(steps: readonly unknown[], mainFolder: strin
     found.push({ problem: `steps.${index}: installs packages in ${shown.folder}, which is not on the disk (${shown.why}). Packages are installed only for a repository on the disk; remove this step`, waitsFor });
   });
   return found;
+}
+
+/**
+ * The repository folder a package is installed in, as the sandbox works it out: it runs `cd <workDir>/<package>`, and
+ * workDir is /workspace/<main folder> (xyne-claw-shared tools/sandbox/tools.ts). A way round through /workspace
+ * (../../workspace/lib) still lands in a repository's folder; null for a path out of /workspace, where no repository is.
+ */
+function packageFolder(mainFolder: string, pkg: string): string | null {
+  const path = posix.normalize(`/workspace/${mainFolder}/${pkg}`);
+  return path.startsWith("/workspace/") ? path.slice("/workspace/".length).split("/")[0]! : null;
 }
 
 const isInstallStep = (step: unknown): step is { type: "install"; packages: string[]; cmd?: unknown } => {

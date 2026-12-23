@@ -27,7 +27,11 @@ const { clicks, navigate, signedIn, offered, passThrough, nothing, offDisk, newR
   passThrough: ({ children }: { children?: ReactNode }): ReactNode => children ?? null,
   nothing: (): null => null,
   /** What useSandboxOrgs says of every repository row: off the disk, and why. */
-  offDisk: { warning: undefined as string | undefined },
+  offDisk: {
+    warning: undefined as string | undefined,
+    /** What useSandboxOrgs says of the whole list: no repository on the disk. */
+    disk: undefined as string | undefined,
+  },
 }));
 const wordsOf = (children: ReactNode): string =>
   Children.toArray(children)
@@ -125,6 +129,9 @@ vi.mock('../SandboxOrgTokens', () => ({
     orgs: [],
     refusalOf: () => undefined,
     warningOf: () => offDisk.warning,
+    get diskWarning() {
+      return offDisk.disk;
+    },
     checked: null,
     needsCheck: false,
     check: nothing,
@@ -323,6 +330,22 @@ describe('the workspace of a request', () => {
     } finally {
       offDisk.warning = undefined;
     }
+  });
+
+  it('says, under the repositories, that no repository would be on the disk, as a note that sends the request all the same', () => {
+    offered.workspaces = [{ id: 'ws-1', name: 'Acme web team' }];
+    offDisk.disk =
+      'No repository on this list is public on GitHub, so the builder puts no code on the disk.';
+    try {
+      const page = requestForm('ws-1');
+      expect(page).toContain(
+        `role="status" class="rounded-lg border border-warning/50 bg-warning/5 p-2 text-sm text-foreground">${offDisk.disk}</p>`,
+      );
+      expect(page).not.toContain('<button disabled="">Send for review</button>');
+    } finally {
+      offDisk.disk = undefined;
+    }
+    expect(requestForm('ws-1')).not.toContain('puts no code on the disk');
   });
 
   it('says so, and sends nothing, when there is no workspace to ask for', () => {

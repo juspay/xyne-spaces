@@ -7,9 +7,9 @@ import type { RepoVisibility } from "./settings.js";
  * uses (skill-import.ts). A builder clones those, and only those, with no login (generate.ts). Nothing here holds or
  * sends a key or a token, so the answer can only ever be what GitHub shows to everybody.
  *
- * The call goes through claw-auth's egress proxy, as every call to an outside API does (providerFetch, boot/egress-proxy.ts):
- * where a deployment lets claw-auth out only through that proxy, a call on a connection of its own (safeFetch) gets no
- * answer. https only, to api.github.com only.
+ * The call goes through claw-auth's egress proxy like the WhatsApp calls (providerFetch, boot/egress-proxy.ts): where a
+ * deployment lets claw-auth out only through that proxy, a call on a connection of its own (safeFetch) gets no answer.
+ * https only, to api.github.com only.
  *
  *   200, the same repository, not private -> "public"
  *   404, a redirect, or another repository (renamed or moved) -> "private": GitHub shows nobody without a login a
@@ -34,8 +34,11 @@ export async function githubVisibility(repos: readonly string[], fetchOf: typeof
           redirect: "manual",
           signal: AbortSignal.timeout(ANSWER_WITHIN_MS),
         });
-        if (res.status === 404 || (res.status >= 300 && res.status < 400)) return [repo, "private"];
-        if (res.status !== 200) return [repo, "unknown"];
+        if (res.status !== 200) {
+          // its body is not read: let go of it, so the connection is not held for it
+          await res.body?.cancel().catch(() => undefined);
+          return [repo, res.status === 404 || (res.status >= 300 && res.status < 400) ? "private" : "unknown"];
+        }
         const body = (await res.json()) as { full_name?: unknown; private?: unknown };
         const same = typeof body.full_name === "string" && body.full_name.toLowerCase() === path;
         return [repo, same && body.private === false ? "public" : "private"];

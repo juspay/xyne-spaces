@@ -108,6 +108,7 @@ const {
   sandboxAdminActionErrorText,
   sandboxOrgTokenProblem,
   submitSandboxEnvironmentRequest,
+  typedAddressRefusals,
 } = await import('./sandboxEnvironmentRequestsService');
 const { ClawApiError } = await import('./clawRequest');
 type Fields = import('./sandboxEnvironmentRequestsService').SandboxEnvironmentFields;
@@ -269,6 +270,7 @@ const CHOICES: Choices = {
   ],
   refused: [],
   offDisk: [],
+  emptyDisk: null,
 };
 /** The form's check of its one repository: its git orgs as CHOICES has them. */
 const CHECKED: Checked = { ...CHOICES, repos: ['https://github.com/acme/web.git'] };
@@ -486,6 +488,23 @@ describe('sandbox environment requests in the dashboard service', () => {
     ]);
   });
 
+  it('asks, as they are typed, why addresses that name no git org cannot be used: with no passkey, and only those addresses', async () => {
+    const personal = 'https://git.example.net/scm/~someone/own.git';
+    const refused = [{ url: personal, problem: 'the git gateway doesn’t serve git.example.net' }];
+    answers.byPath[`${REQUESTS}/orgs`] = { ...CHOICES, refused };
+    expect(
+      await typedAddressRefusals('asker', [' https://github.com/acme/web.git ', ` ${personal} `, ' ', 'not an address'], true),
+    ).toEqual(refused);
+    expect(
+      sent.map(call => [call.path, JSON.parse(call.init.body!) as unknown, call.init.headers]),
+    ).toEqual([[`${REQUESTS}/orgs`, { repos: [personal, 'not an address'], forEdit: true }, {}]]);
+    expect(device.passkeys).toEqual([]);
+    // every address names a git org, or none is typed: nothing is asked
+    sent.length = 0;
+    expect(await typedAddressRefusals('asker', ['https://github.com/acme/web.git', ' '])).toEqual([]);
+    expect([sent, device.passkeys]).toEqual([[], []]);
+  });
+
   it('sends no request with addresses that were not checked, and none when the passkey at Send is cancelled', async () => {
     const unchecked: Array<[string, unknown]> = [
       ['no check', null],
@@ -628,13 +647,13 @@ describe('sandbox environment requests in the dashboard service', () => {
     await approveSandboxEnvironmentRequest('admin', shownRequest());
     const target = await sandboxEnvApproveTarget(APPROVAL);
     expect(target).toMatch(/^req-test-only-1:[0-9a-f]{64}$/);
-    // each of the two steps reads the org's list of git tokens, with a passkey of its own; then the approval's
-    expect(device.passkeys).toEqual([LIST, LIST, ['sandbox-env-approve', target]]);
+    // the first step reads no list and asks no passkey; the second reads the list, with a passkey of its own, then the approval's
+    expect(device.passkeys).toEqual([LIST, ['sandbox-env-approve', target]]);
     expect(
       sent.map(call => [call.path, call.init.method, call.init.body, call.init.headers]),
     ).toEqual([
       [`${REQUESTS}/orgs`, 'POST', JSON.stringify({ repos: [], forEdit: false }), {}],
-      [`${REQUESTS}/req-test-only-1/approval`, 'POST', '{}', LIST_HEADER],
+      [`${REQUESTS}/req-test-only-1/approval`, 'POST', '{}', undefined],
       [
         `${REQUESTS}/req-test-only-1/approve`,
         'POST',
@@ -658,8 +677,8 @@ describe('sandbox environment requests in the dashboard service', () => {
     ]);
     answers.byPath[APPROVAL_PATH] = { approval };
     await approveSandboxEnvironmentRequest('admin', shownRequest({ fields: named }));
-    // each step reads the org's list of git tokens with a passkey of its own, then the approval's
-    expect(device.passkeys).toEqual([LIST, LIST, ['sandbox-env-approve', await sandboxEnvApproveTarget(approval)]]);
+    // the approval reads the org's list of git tokens with a passkey of its own, then the approval's
+    expect(device.passkeys).toEqual([LIST, ['sandbox-env-approve', await sandboxEnvApproveTarget(approval)]]);
     // claw-auth prepares other branches than the screen showed, or none
     await refusedWithoutPasskey(
       shownRequest({ fields: named }),
@@ -696,7 +715,7 @@ describe('sandbox environment requests in the dashboard service', () => {
   });
 
   it('sends no approval when one of its passkey prompts is cancelled', async () => {
-    for (const skip of [0, 1, 2]) {
+    for (const skip of [0, 1]) {
       sent.length = 0;
       device.passkeys.length = 0;
       device.cancel = true;
@@ -708,7 +727,7 @@ describe('sandbox environment requests in the dashboard service', () => {
       expect(
         sent.map(call => call.path),
         `prompt ${skip + 1}`,
-      ).toEqual([`${REQUESTS}/orgs`, ...(skip > 0 ? [APPROVAL_PATH] : [])]);
+      ).toEqual([`${REQUESTS}/orgs`, APPROVAL_PATH]);
     }
   });
 
@@ -867,7 +886,9 @@ describe('sandbox environment requests in the dashboard service', () => {
       const fieldsShown = (fields: unknown, rest: Record<string, unknown> = {}): Detail =>
         shownRequest({ fields, ...rest });
       const files = (entries: unknown[]): Detail =>
-        shownRequest({ preview: { ok: true, fingerprint: 'f', files: entries, offDisk: [] } });
+        shownRequest({
+          preview: { ok: true, fingerprint: 'f', files: entries, offDisk: [], emptyDisk: null },
+        });
       const one = { path: BUILDER, content: BUILDER_TEXT, sha256: '' };
       const odd: Record<string, Detail> = {
         'a field the screen does not know': fieldsShown({ ...FIELDS, hooks: 'x' }),
@@ -990,7 +1011,7 @@ describe('sandbox environment requests in the dashboard service', () => {
       device.passkeys.length = 0;
       answers.byPath[APPROVAL_PATH] = prepared;
       await approveSandboxEnvironmentRequest('admin', shown);
-      expect(device.passkeys).toEqual([LIST, LIST, passkey]);
+      expect(device.passkeys).toEqual([LIST, passkey]);
     };
     const { orgTokens: _o, sessionTimeoutMs: _s, idleTimeoutMs: _i, ...fewer } = FIELDS;
     const approval = approvalFor(fewer);

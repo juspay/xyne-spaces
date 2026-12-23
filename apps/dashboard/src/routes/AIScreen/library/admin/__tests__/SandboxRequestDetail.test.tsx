@@ -157,7 +157,7 @@ describe('what an approver reads before approving', () => {
   });
 
   it('hides no boot step, build command or line of a file below an edge, or in a closed row', () => {
-    const preview = { ok: true, fingerprint: 'ab'.repeat(32), files, offDisk: [] };
+    const preview = { ok: true, fingerprint: 'ab'.repeat(32), files, offDisk: [], emptyDisk: null };
     const page = drawn(environment({}, { preview }));
     expect(page.match(/step-\d+;/g)).toHaveLength(40);
     expect(page.match(/build-\d+;/g)).toHaveLength(40);
@@ -380,7 +380,12 @@ describe('what an approver reads before approving', () => {
       { repo: 'github.com/acme/closed', folder: 'closed', reason: 'private' },
     ];
     const page = textOf(
-      drawn(environment({}, { preview: { ok: true, fingerprint: 'f', files: [], offDisk } })),
+      drawn(
+        environment(
+          {},
+          { preview: { ok: true, fingerprint: 'f', files: [], offDisk, emptyDisk: null } },
+        ),
+      ),
     );
     expect(page).toContain('Not on the disk: each sandbox clones these when it starts');
     expect(page).toContain('git.example.net/acme/web → web · on git.example.net, not on GitHub');
@@ -394,9 +399,28 @@ describe('what an approver reads before approving', () => {
     );
     // nothing to say when every repository is on the disk
     const none = textOf(
-      drawn(environment({}, { preview: { ok: true, fingerprint: 'f', files: [], offDisk: [] } })),
+      drawn(
+        environment(
+          {},
+          { preview: { ok: true, fingerprint: 'f', files: [], offDisk: [], emptyDisk: null } },
+        ),
+      ),
     );
     expect(none).not.toContain('Not on the disk');
+    expect(none).not.toContain('The disk holds no repository');
+  });
+
+  it('says when no repository is on the disk: its disk is still made, with none on it', () => {
+    const offDisk = [{ repo: 'github.com/acme/closed', folder: 'closed', reason: 'private' }];
+    const emptyDisk =
+      'No repository on this list is public on GitHub, so the builder puts no code on the disk.';
+    const page = textOf(
+      drawn(
+        environment({}, { preview: { ok: true, fingerprint: 'f', files: [], offDisk, emptyDisk } }),
+      ),
+    );
+    expect(page).toContain(`The disk holds no repository${emptyDisk}`);
+    expect(page).toContain('Not on the disk: each sandbox clones these when it starts');
   });
 
   it('draws both files under one path, and all of a step whatever is in it', () => {
@@ -407,7 +431,10 @@ describe('what an approver reads before approving', () => {
     }));
     const page = textOf(
       drawn(
-        environment({}, { preview: { ok: true, fingerprint: 'f', files: twice, offDisk: [] } }),
+        environment(
+          {},
+          { preview: { ok: true, fingerprint: 'f', files: twice, offDisk: [], emptyDisk: null } },
+        ),
       ),
     );
     expect(page).toContain('first-text');
