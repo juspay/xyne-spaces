@@ -27,6 +27,15 @@ export function livekitThroughGateway(livekitUrl: string = config.livekit.url): 
   return isEgressGatewayOn() && config.enc.enableDbEncryption && /^(wss|https):/i.test(livekitUrl);
 }
 
+/** LiveKit answers with proto names (`agent_dispatches`, `worker_id`); the contracts read camelCase. */
+function camelKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(camelKeys);
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, inner]) => [key.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase()), camelKeys(inner)]),
+  );
+}
+
 function rawOf(value: unknown): Raw {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Raw) : {};
 }
@@ -144,7 +153,7 @@ async function callLiveKit(
     timeoutMs: (timeout + GATEWAY_OVERHEAD_SECONDS) * 1000,
   });
   if (answer.status < 200 || answer.status >= 300) throw await twirpError(answer);
-  return answer;
+  return { ...answer, body: camelKeys(answer.body) };
 }
 
 class GatewayRpc implements LiveKitRpc {

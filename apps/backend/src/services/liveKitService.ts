@@ -60,16 +60,17 @@ const NO_EXPLICIT_DISPATCH = 'none';
 
 /**
  * Retry pacing for the agent-missing watch loop: 30s, 1m, 2m, 4m, 8m, then every 10m, each
- * plus 1-10s of jitter. Unbounded on purpose — under explicit dispatch there is no ambient
- * worker pool to fall back on, so a call that loses its agent must keep retrying for as long
- * as the call itself runs. This same loop handles both "agent crashed mid-call" and "agent
- * pod is temporarily at capacity" — LiveKit gives no way to tell those apart (see
- * `checkDispatchClaimed` below), so both are just retried rather than distinguished.
+ * plus 1-10s of jitter, for at most MAX_REDISPATCH_ATTEMPTS rounds (~16m): a check that misreads
+ * the agent as missing would otherwise add one more agent every round for as long as the call
+ * runs. A later agent_left webhook starts a fresh watch. This same loop handles both "agent
+ * crashed mid-call" and "agent pod is temporarily at capacity" — LiveKit gives no way to tell
+ * those apart (see `checkDispatchClaimed` below), so both are just retried rather than distinguished.
  */
 const REDISPATCH_RETRY_INITIAL_MS = 30 * 1000;
 const REDISPATCH_RETRY_MAX_MS = 10 * 60 * 1000;
 const REDISPATCH_JITTER_MIN_MS = 1000;
 const REDISPATCH_JITTER_MAX_MS = 10 * 1000;
+const MAX_REDISPATCH_ATTEMPTS = 5;
 
 /** Serializes re-dispatches for one room against duplicate webhook deliveries/replicas. */
 const REDISPATCH_COOLDOWN_SECONDS = 15;
@@ -665,9 +666,13 @@ export class LiveKitService {
     }
   }
 
-  /** Unbounded backoff loop — keeps retrying until the agent rejoins, the call ends, or everyone leaves. */
+  /** Backoff loop — retries until the agent rejoins, the call ends, everyone leaves, or MAX_REDISPATCH_ATTEMPTS rounds. */
   private scheduleRedispatchWatch(roomName: string, agentName: string, excludeIdentity?: string, retryIndex = 0): void {
     if (this.redispatchWatchers.has(roomName)) return;
+    if (retryIndex >= MAX_REDISPATCH_ATTEMPTS) {
+      logger.error(`[${roomName}] agent_redispatch_gave_up | attempts=${retryIndex}, agent=${agentName}`);
+      return;
+    }
 
     const delayMs = nextRedispatchDelayMs(retryIndex);
     logger.info(`[${roomName}] agent_redispatch_watch_scheduled | retry_index=${retryIndex}, next_check_in_ms=${delayMs}`);
