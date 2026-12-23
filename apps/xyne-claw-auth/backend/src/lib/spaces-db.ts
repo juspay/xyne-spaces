@@ -129,29 +129,34 @@ export interface SpacesUserProfile {
   spacesOrgName?: string | null;
 }
 
-/**
- * How a profile is read: as an agent install's bot, in its workspace; or "sign-in", for a user
- * whose identity Spaces has just verified (their session or a delegation token), by their id alone.
- */
-export type ProfileSource = DirectoryAuth | "sign-in";
+/** A user id Spaces itself gave us (a session, a delegation token, or its signed call), and its workspace. */
+export interface SignIn {
+  signedInTo: string | undefined;
+}
 
-/** The profile of a user Spaces has just verified (Spaces POST /api/internal/claw/user-profile). */
+/** How a profile is read: as an agent install's bot, in its workspace; or by id, for a sign-in. */
+export type ProfileSource = DirectoryAuth | SignIn;
+
+/** A person is waiting on a sign-in, so it gives up sooner than other calls. */
+const SIGN_IN_PROFILE_TIMEOUT_MS = 4_000;
+
+/**
+ * The profile of a user who is signing in (Spaces POST /api/internal/claw/user-profile), or null
+ * when Spaces has no such active user. Throws when Spaces could not say.
+ */
 async function signedInProfile(userId: string): Promise<SpacesUserProfile | null> {
+  let u: Partial<SpacesUserProfile>;
   try {
-    const u = await serviceCall<Partial<SpacesUserProfile>>("POST", "/api/internal/claw/user-profile", { userId });
-    if (u.id !== userId || !u.email || !u.name) {
-      log.warn(`[spaces-directory] sign-in profile of userId=${userId}: unexpected answer`);
-      return null;
-    }
-    // The answer has no workspace status, so its org is left out: the workspace's org then comes
-    // from the stored mapping only, and a workspace switched off is not switched on again.
-    return { id: u.id, email: u.email, name: u.name, spacesOrgMemberId: u.spacesOrgMemberId ?? null, workspaceId: u.workspaceId ?? null, spacesOrgId: null, workspaceStatus: null };
+    u = await serviceCall<Partial<SpacesUserProfile>>("POST", "/api/internal/claw/user-profile", { userId }, SIGN_IN_PROFILE_TIMEOUT_MS);
   } catch (err) {
-    if (!(err instanceof SpacesAgentError && err.status === 404)) {
-      log.warn(`[spaces-directory] sign-in profile of userId=${userId} failed: ${errMsg(err)}`);
-    }
-    return null;
+    if (err instanceof SpacesAgentError && err.status === 404) return null;
+    throw err;
   }
+  if (u.id !== userId || !u.email) throw new Error("Spaces answered with an unexpected profile");
+  // A missing status would read as ACTIVE, so without one the workspace's org is left out too: only
+  // the stored mapping then counts, and a workspace switched off is not switched on again.
+  const facts = u.workspaceStatus ? { spacesOrgId: u.spacesOrgId ?? null, workspaceStatus: u.workspaceStatus, spacesOrgName: u.spacesOrgName ?? null } : { spacesOrgId: null, workspaceStatus: null };
+  return { id: u.id, email: u.email, name: u.name || u.email, spacesOrgMemberId: u.spacesOrgMemberId ?? null, workspaceId: u.workspaceId ?? null, ...facts };
 }
 
 /**
@@ -161,7 +166,8 @@ async function signedInProfile(userId: string): Promise<SpacesUserProfile | null
  * dashboard once before webhooks work" prerequisite.
  *
  * Returns null when the user isn't in Spaces or the lookup fails. Callers must
- * treat null as "skip JIT, request fails normally".
+ * treat null as "skip JIT, request fails normally". A sign-in's lookup throws instead when
+ * Spaces could not be asked.
  */
 export async function getSpacesUserById(
   userId: string,
@@ -171,7 +177,7 @@ export async function getSpacesUserById(
   // Without a source the id was not verified by Spaces, so nothing is asked about it.
   if (!userId || !auth) return null;
   const started = Date.now();
-  const u = auth === "sign-in"
+  const u = "signedInTo" in auth
     ? await signedInProfile(userId)
     : (await agentDirectoryGet<{ user: SpacesUserProfile }>(auth, `/users/${enc(userId)}`))?.user;
   log.info(`[spaces-directory] user-lookup userId=${userId} caller=${caller} result=${u ? "hit" : "miss"} ms=${Date.now() - started}`);

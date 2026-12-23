@@ -12,8 +12,8 @@
  * lands for a `userId` we don't have a row for, we look the profile up in Spaces
  * (a signed service call: as the agent's bot `via` names, in its workspace, or for a user
  * who just signed in) and upsert it locally. Idempotent — repeat calls are cheap.
- * Returns true if the local row is present after the call, false if Spaces
- * doesn't know this user either (caller should treat that as a hard miss
+ * Returns true if the local row is present after the call (for a sign-in, if the
+ * user is linked), false if not (caller should treat that as a hard miss
  * and surface a normal 4xx).
  */
 
@@ -283,12 +283,20 @@ async function resolveOrgForNewUser(
       : undefined;
     let mapping: WorkspaceOrg;
     try {
-      mapping = await resolveWorkspaceOrg(spacesUser.workspaceId, facts);
+      // A sign-in in a workspace Spaces calls ACTIVE takes the stored mapping as it is; what Spaces
+      // says registers one only when there is none.
+      const stored = signIn && facts?.status === "ACTIVE" ? await resolveWorkspaceOrg(spacesUser.workspaceId, undefined) : undefined;
+      mapping = stored?.kind === "active" ? stored : await resolveWorkspaceOrg(spacesUser.workspaceId, facts);
     } catch (err) {
       log.warn(`[users-jit] workspace=${spacesUser.workspaceId} mapping refused: ${err instanceof Error ? err.message : String(err)}`);
       return null;
     }
-    if (mapping.kind === "active") return mapping.orgId;
+    if (mapping.kind === "active") {
+      if (!signIn) return mapping.orgId;
+      const org = await prisma.organization.findUnique({ where: { id: mapping.orgId, status: "ACTIVE" }, select: { id: true } });
+      if (!org) log.warn(`[users-jit] org=${mapping.orgId} of workspace=${spacesUser.workspaceId} is not active; not linking user ${spacesUser.id}`);
+      return org?.id ?? null;
+    }
     if (mapping.kind === "inactive") {
       log.warn(`[users-jit] workspace=${spacesUser.workspaceId} is inactive; refusing JIT for user ${spacesUser.id}`);
       return null;
@@ -320,16 +328,20 @@ async function resolveOrgForNewUser(
   return getDefaultOrgId();
 }
 
-/** After a sign-in that could not be linked, how long before Spaces is asked about that user again. */
-const SIGN_IN_RETRY_MS = 30_000;
+/** How long before Spaces is asked again about a user it said could not be linked, or after an error. */
+const NOT_LINKED_RETRY_MS = 30_000;
+const SIGN_IN_ERROR_RETRY_MS = 5_000;
 
 /** Sign-ins being linked, and those that just could not be: a page's parallel calls ask Spaces once. */
 const signIns = new Map<string, Promise<boolean>>();
 
 /**
  * Make sure the Spaces user has a Claw user (see the top of this file). `via` says how to read their
- * profile: the agent install the request came through, or "sign-in" for a user Spaces has just
- * verified. Without it Spaces is not asked, and only users already here are found.
+ * profile: the agent install the request came through, or a sign-in (a user Spaces has just
+ * verified). Without it Spaces is not asked, and only users already here are found.
+ *
+ * A sign-in throws when it could not be checked (Spaces or the database failed): the user may well
+ * be fine, so that is not the same as false, "can't be linked".
  */
 export async function ensureUserExists(
   userId: string,
@@ -338,20 +350,21 @@ export async function ensureUserExists(
   via?: ProfileSource,
 ): Promise<boolean> {
   if (!userId) return false;
-  if (via !== "sign-in") return mirrorUser(userId, caller, orgHint, via);
+  if (!via || !("signedInTo" in via)) return mirrorUser(userId, caller, orgHint, via);
 
   const running = signIns.get(userId);
   if (running) return running;
   const attempt = mirrorUser(userId, caller, orgHint, via);
   signIns.set(userId, attempt);
-  let linked = true;
+  const forgetIn = (ms: number) => setTimeout(() => signIns.delete(userId), ms).unref();
   try {
-    linked = await attempt;
-    return linked;
-  } finally {
-    // Linked, or failed on our side: the next call checks again. Not linked: it waits a little.
+    const linked = await attempt;
     if (linked) signIns.delete(userId);
-    else setTimeout(() => signIns.delete(userId), SIGN_IN_RETRY_MS).unref();
+    else forgetIn(NOT_LINKED_RETRY_MS);
+    return linked;
+  } catch (err) {
+    forgetIn(SIGN_IN_ERROR_RETRY_MS);
+    throw err;
   }
 }
 
@@ -361,7 +374,8 @@ async function mirrorUser(
   orgHint: string | undefined,
   via: ProfileSource | undefined,
 ): Promise<boolean> {
-  const signIn = via === "sign-in";
+  const signIn = !!via && "signedInTo" in via;
+  const signedInTo = signIn ? via.signedInTo : undefined;
 
   // Do not return early just because a legacy Claw user exists. Reading their
   // live Spaces profile lets this path create the missing workspace
@@ -373,6 +387,7 @@ async function mirrorUser(
     const identity = await prisma.userSurfaceIdentity.findFirst({
       where: {
         surfaceId: "spaces",
+        ...(signedInTo ? { surfaceWorkspaceId: signedInTo } : {}),
         surfaceUserId: userId,
         status: "ACTIVE",
         userId: { not: null },
@@ -391,6 +406,8 @@ async function mirrorUser(
   // resolves rather than attempting an org-less insert that would violate the
   // constraint. Downstream treats a false return as a normal hard miss.
   const orgId = await resolveOrgForNewUser(spacesUser, orgHint, signIn);
+  // A sign-in's refusal is an answer (logged there), not a broken setup.
+  if (!orgId && signIn) return false;
   if (!orgId) {
     log.error(
       `[users-jit] could not resolve an org for user ${spacesUser.id} (workspace=${spacesUser.workspaceId ?? "none"}). ` +

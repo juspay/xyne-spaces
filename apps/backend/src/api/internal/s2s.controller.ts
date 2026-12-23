@@ -1,4 +1,5 @@
 import { api } from '@xyne/spec';
+import { workspaceFacts } from '@/claw/workspaceFacts';
 import { handleClawCallAiCallback } from '@/controllers/clawCallAiCallback.handler';
 import { ContractError, controller } from '@/framework/api';
 import { coerceTwinReplyDraft } from '@/services/twinReplyDraftService';
@@ -152,16 +153,20 @@ export const internalClawUserProfile = controller(api.internal.clawUserProfile, 
       throw new ContractError(400, { error: 'userId is required' });
     }
     const user = await readClawUserProfileForNamedUser(userId.trim());
-    if (!user) {
+    // Someone deactivated or gone gets no Claw user.
+    if (!user || user.status !== 'ACTIVE' || user.leftAt) {
       throw new ContractError(404, { error: 'User not found' });
     }
+    const workspace = await workspaceFacts(user.workspaceId);
     return {
       id: user.id,
       email: user.email,
       name: user.name,
       spacesOrgMemberId: user.orgMemberId || null,
       workspaceId: user.workspaceId || null,
-      spacesOrgId: user.workspace?.orgId ?? null,
+      spacesOrgId: workspace?.spacesOrgId ?? null,
+      workspaceStatus: workspace?.status ?? null,
+      spacesOrgName: workspace?.spacesOrgName ?? null,
     };
   } catch (error) {
     if (error instanceof ContractError) throw error;

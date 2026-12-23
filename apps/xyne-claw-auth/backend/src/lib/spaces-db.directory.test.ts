@@ -42,17 +42,32 @@ describe("Spaces directory (as the agent's bot, never across workspaces)", () =>
     expect(m.calls).toEqual([]);
   });
 
-  it("reads the profile of a user who just signed in by their own id, without the workspace's org", async () => {
-    m.service.mockResolvedValueOnce({ id: "u1", email: "a@x.io", name: "Ada", spacesOrgMemberId: "m1", workspaceId: "ws1", spacesOrgId: "o1" });
-    expect(await getSpacesUserById("u1", "require-auth", "sign-in")).toEqual({
-      id: "u1", email: "a@x.io", name: "Ada", spacesOrgMemberId: "m1", workspaceId: "ws1", spacesOrgId: null, workspaceStatus: null, spacesOrgName: null,
+  describe("a user who is signing in", () => {
+    const signedIn = () => getSpacesUserById("u1", "require-auth", { signedInTo: "ws1" });
+    const answer = { id: "u1", email: "a@x.io", name: "Ada", spacesOrgMemberId: "m1", workspaceId: "ws1", spacesOrgId: "o1" };
+
+    it("is read by their own id, with the workspace's status and org", async () => {
+      m.service.mockResolvedValueOnce({ ...answer, workspaceStatus: "ACTIVE", spacesOrgName: "Acme" });
+      expect(await signedIn()).toEqual({ ...answer, workspaceStatus: "ACTIVE", spacesOrgName: "Acme" });
+      expect(m.service).toHaveBeenCalledWith("POST", "/api/internal/claw/user-profile", { userId: "u1" }, 4_000);
+      expect(m.calls).toEqual([]);
     });
-    expect(m.service).toHaveBeenCalledWith("POST", "/api/internal/claw/user-profile", { userId: "u1" });
-    m.service.mockResolvedValueOnce({ id: "someone-else", email: "b@x.io", name: "Bob" });
-    expect(await getSpacesUserById("u1", "require-auth", "sign-in")).toBeNull();
-    m.service.mockRejectedValueOnce(new m.SpacesAgentError("User not found", 404));
-    expect(await getSpacesUserById("u1", "require-auth", "sign-in")).toBeNull();
-    expect(m.calls).toEqual([]);
+
+    it("without a workspace status, leaves the workspace's org out; without a name, uses the email", async () => {
+      m.service.mockResolvedValueOnce({ ...answer, name: "" });
+      expect(await signedIn()).toMatchObject({ name: "a@x.io", spacesOrgId: null, workspaceStatus: null });
+    });
+
+    it("is null when Spaces has no such user, and throws when it could not say", async () => {
+      m.service.mockRejectedValueOnce(new m.SpacesAgentError("User not found", 404));
+      expect(await signedIn()).toBeNull();
+      m.service.mockRejectedValueOnce(new m.SpacesAgentError("Internal error", 500));
+      await expect(signedIn()).rejects.toThrow("Internal error");
+      m.service.mockResolvedValueOnce({ ...answer, id: "someone-else" });
+      await expect(signedIn()).rejects.toThrow("unexpected profile");
+      m.service.mockResolvedValueOnce({ ...answer, email: "" });
+      await expect(signedIn()).rejects.toThrow("unexpected profile");
+    });
   });
 
   it("otherwise looks a user up only through an agent's directory", async () => {
