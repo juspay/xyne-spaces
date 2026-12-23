@@ -53,6 +53,9 @@ function vaultSetupOf(config: RepoSetupConfig): Record<string, unknown> {
 // built-ins of this build (the deployed list of built-ins is not this repo's): one with no repository, one with one
 const NO_REPO_BUILT_IN = Object.keys(REPO_CONFIGS).find((key) => !REPO_CONFIGS[key]!.repoUrl)!;
 const REPO_BUILT_IN = Object.keys(REPO_CONFIGS).find((key) => REPO_CONFIGS[key]!.repoUrl)!;
+/** What claw-auth answers for this run: its org's environments, and the two built-ins above switched on for it (which
+ * built-ins a run has is claw-auth's; their setup is the runtime's own code). */
+const RUN_LIST: Record<string, RepoSetupConfig> = { ...PROFILES, [NO_REPO_BUILT_IN]: REPO_CONFIGS[NO_REPO_BUILT_IN]!, [REPO_BUILT_IN]: REPO_CONFIGS[REPO_BUILT_IN]! };
 
 let k8s: FakeK8s;
 let router: FakeRouter;
@@ -62,7 +65,7 @@ let conversation = 0;
 beforeAll(async () => {
   [k8s, router] = await Promise.all([startFakeK8s(), startFakeRouter()]);
   k8s.useAsKubeconfig();
-  setRepoConfigLoader(async () => PROFILES);
+  setRepoConfigLoader(async () => RUN_LIST);
   for (const [key, config] of Object.entries(PROFILES)) signer.setupFor[key] = vaultSetupOf(config);
   signer.setupFor["proj-named"] = vaultSetupOf(PROFILES["proj-a"]!);
   // the lists the vault stand-in signs: proj-a's and proj-named's repo can be pushed
@@ -114,7 +117,7 @@ async function withSharedSandboxBuiltIn<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } finally {
-    setRepoConfigLoader(async () => PROFILES);
+    setRepoConfigLoader(async () => RUN_LIST);
   }
 }
 
@@ -353,7 +356,7 @@ describe("sandbox-repo-setup", () => {
       expect(k8s.claimBodies.length).toBe(claimsBefore);
       expect(signer.seals.length).toBe(askedBefore);
     } finally {
-      setRepoConfigLoader(async () => PROFILES);
+      setRepoConfigLoader(async () => RUN_LIST);
     }
   });
 
@@ -426,7 +429,7 @@ describe("what a sandbox may push, in sandbox-repo-setup's answer", () => {
       expect(out.push).not.toContain("dev");
       expect(out.push).not.toContain("example.test/acme/app");
     } finally {
-      setRepoConfigLoader(async () => PROFILES);
+      setRepoConfigLoader(async () => RUN_LIST);
     }
   }, 30_000);
 
@@ -630,7 +633,7 @@ describe("a shared read-only sandbox's own profile is not a profile for the norm
     try {
       return await fn();
     } finally {
-      setRepoConfigLoader(async () => PROFILES);
+      setRepoConfigLoader(async () => RUN_LIST);
     }
   }
 
@@ -720,7 +723,7 @@ describe("a workspace profile's repositories that are not on the disk", () => {
     };
   });
   afterEach(() => {
-    setRepoConfigLoader(async () => PROFILES);
+    setRepoConfigLoader(async () => RUN_LIST);
     delete signer.setupFor["ws-env"];
     router.stdoutFor = null;
     rmSync(disk, { recursive: true, force: true });

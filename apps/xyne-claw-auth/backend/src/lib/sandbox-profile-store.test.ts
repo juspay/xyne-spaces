@@ -39,7 +39,7 @@ vi.mock("../repositories/index.js", () => ({
 
 const { DataPlaneError } = await import("./data-plane.js");
 const store = await import("./sandbox-profile-store.js");
-const { loadEffectiveRepoConfigs, loadRuntimeRepoConfigs } = await import("./sandbox-repo-configs.js");
+const { loadEffectiveRepoConfigs } = await import("./sandbox-repo-configs.js");
 const { requestStoreOf } = await import("./sandbox-environment/requests.js");
 
 const at = new Date(0);
@@ -215,9 +215,9 @@ describe("the one profile store: every read from the data plane, failing closed"
       expect([rows.length, rows[0], environments, stored.size], what).toEqual([1, expect.objectContaining({ key: other["key"], enabled: false, invalid: true, offMark: false, generated: false, config: {}, workspaceId: null, approvedRequestId: null }), [], 0]);
       expect([logged.length, logged[0]], what).toEqual([1, expect.stringContaining(`\\"${other["key"] as string}\\"`)]);
       expect(logged.join(), what).not.toMatch(/SECRET-NAME|TEST-ONLY-login|github\.com/);
-      // no run gets it: a built-in stays as it is in code for the runtime, and is off for the org the row is in
-      const [org, runtime] = [await loadEffectiveRepoConfigs(ORG, "ws_1"), await loadRuntimeRepoConfigs()];
-      expect([Object.hasOwn(org, other["key"] as string), runtime], what).toEqual([false, DEFAULT_REPO_CONFIGS]);
+      // no run gets it: it is off for the org the row is in, and a run of another org has the built-ins as they are in code
+      const [org, otherOrg] = [await loadEffectiveRepoConfigs(ORG, "ws_1"), await loadEffectiveRepoConfigs("org-2", "ws_2")];
+      expect([Object.hasOwn(org, other["key"] as string), otherOrg], what).toEqual([false, DEFAULT_REPO_CONFIGS]);
       // and its name stays taken
       expect((await requestStoreOf(adminOf("org-2")).profilesOfEveryOrg()).map((entry) => entry.key), what).toEqual([other["key"]]);
     }

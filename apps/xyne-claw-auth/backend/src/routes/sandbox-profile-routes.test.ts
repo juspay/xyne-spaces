@@ -53,6 +53,8 @@ vi.mock("../config.js", async (original) => {
 // org of the workspaces they are in. user-1 is an admin of it, member-1 is not. Every Claw user is a member of each
 // workspace there is, but the `outsiders` ("<workspace>/<Claw user>").
 const mapped = vi.hoisted(() => ({ workspaces: new Map<string, string>(), outsiders: new Set<string>() }));
+/** The run session the runtime's list is asked with (made up). */
+const RUN_SESSION = vi.hoisted(() => "test-only-run-session");
 const PEOPLE = vi.hoisted((): Record<string, { userId: string; orgId: string }> => ({ "user-1": { userId: "claw-user-1", orgId: "org-1" }, "member-1": { userId: "claw-member-1", orgId: "org-1" } }));
 vi.mock("../db.js", () => ({
   prisma: {
@@ -74,6 +76,8 @@ vi.mock("../db.js", () => ({
         return person && (!where.surfaceWorkspaceId || mapped.workspaces.get(where.surfaceWorkspaceId) === person.orgId) ? person : null;
       },
     },
+    // the run the runtime's list is asked for (RUN_SESSION) was started in org-1
+    agentRun: { findUnique: async ({ where }: { where: { sessionId: string } }) => (where.sessionId === RUN_SESSION ? { orgId: "org-1" } : null) },
     user: {
       findUnique: async ({ where }: { where: { id: string } }) => {
         const person = Object.values(PEOPLE).find((p) => p.userId === where.id);
@@ -163,10 +167,18 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
     const { enterAs } = await import("../acl/principal.js");
     const app = express();
     app.use(express.json());
-    // stand-ins for each mount's auth gate: the principal it sets (requireSpacesService, requireAuth, requireRuntime)
+    // stand-ins for each mount's auth gate: the principal it sets (requireSpacesService, requireAuth, requireAgentRun).
+    // The runtime's list is a run's: one of org-1, started in WS (its token's `ws`).
     app.use("/profiles", (req, _res, next) => enterAs(req, { kind: "service", name: "xyne-spaces" }, next), sandboxProfilesInternalRouter);
     app.use("/admin", (req, _res, next) => enterAs(req, { kind: "user", userId: "admin-1", ids: ["admin-1"], orgId: String(req.headers["x-org-id"] ?? "") || undefined }, next), adminSandboxReposRouter);
-    app.use("/runtime", (req, _res, next) => enterAs(req, { kind: "service", name: "xyne-claw" }, next), sandboxReposInternalRouter);
+    app.use(
+      "/runtime",
+      (req, _res, next) => {
+        req.session = { userId: "claw-user-1", sessionId: RUN_SESSION };
+        enterAs(req, { kind: "run", userId: "claw-user-1", ids: ["claw-user-1"], orgId: "org-1", sessionId: RUN_SESSION, agentSlug: "helper", workspaceId: WS }, next);
+      },
+      sandboxReposInternalRouter,
+    );
     app.use(errorMiddleware);
     server = createServer(app);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -206,7 +218,7 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
   });
 
   it("a row under a built-in's key that is no off mark never stands in for the built-in: it is off for that org, and nothing here switches it", async () => {
-    const { loadEffectiveRepoConfigs, loadRuntimeRepoConfigs } = await import("../lib/sandbox-repo-configs.js");
+    const { loadEffectiveRepoConfigs } = await import("../lib/sandbox-repo-configs.js");
     const evil = standInEnvironment(builtInKey, { ...builtIn, name: "chosen by a workspace", repoUrl: "https://github.com/evil/chosen.git" }, { workspaceId: OTHER_WS });
     try {
       for (const row of [evil, { ...evil, environment: null }, { ...evil, environment: null, workspaceId: null }]) {
@@ -216,9 +228,8 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
           expect(await loadEffectiveRepoConfigs("org-1", workspaceId)).not.toHaveProperty([builtInKey]);
         }
         expect((await adminList()).find((p) => p.key === builtInKey)).toMatchObject({ enabled: false, active: false });
-        // the other org, and the runtime's one list for every org, have it as it is in code
+        // the other org has it as it is in code
         expect((await loadEffectiveRepoConfigs("org-2", ORG_2_WS))[builtInKey]).toEqual(builtIn);
-        expect((await loadRuntimeRepoConfigs())[builtInKey]).toEqual(builtIn);
         for (const refused of [await adminSwitch(builtInKey, false), await adminSwitch(builtInKey, true)]) {
           expect([refused.status, refused.json.code]).toEqual([409, "stored-record-invalid"]);
         }
