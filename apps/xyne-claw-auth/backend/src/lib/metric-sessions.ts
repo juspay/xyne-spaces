@@ -210,9 +210,11 @@ export function normaliseSessionsRequest(req: MetricSessionsRequest): Normalised
   };
 }
 
-/** Tool kinds page over agent_run_tool_stats (alias t); the rest over agent_runs (alias r). */
-const sourceTable = (q: NormalisedSessionsRequest): Prisma.Sql =>
-  q.kind === "tool" ? Prisma.sql`"agent_run_tool_stats" t` : Prisma.sql`"agent_runs" r`;
+/** Tool kinds page over agent_run_tool_stats (alias t); the rest over agent_runs (alias r). The table always comes with its filter. */
+const filteredSource = (w: AnalyticsWindow, q: NormalisedSessionsRequest): Prisma.Sql =>
+  q.kind === "tool"
+    ? Prisma.sql`"agent_run_tool_stats" t WHERE ${sessionFilter(w, q)}`
+    : Prisma.sql`"agent_runs" r WHERE ${sessionFilter(w, q)}`;
 const sourceId = (q: NormalisedSessionsRequest): Prisma.Sql => (q.kind === "tool" ? Prisma.sql`t."runId"` : Prisma.sql`r.id`);
 const sourceCompletedAt = (q: NormalisedSessionsRequest): Prisma.Sql =>
   q.kind === "tool" ? Prisma.sql`t."completedAt"` : Prisma.sql`r."completedAt"`;
@@ -306,8 +308,7 @@ export function sessionPageSql(w: AnalyticsWindow, q: NormalisedSessionsRequest)
   return Prisma.sql`
     WITH page AS MATERIALIZED (
       SELECT ${sourceId(q)} AS id, ${sortExpr} AS sort_key
-      FROM ${sourceTable(q)}
-      WHERE ${sessionFilter(w, q)}
+      FROM ${filteredSource(w, q)}
         ${cursorPredicate(q)}
       ${orderBy}
       LIMIT ${q.limit + 1}
@@ -331,7 +332,7 @@ export function sessionPageSql(w: AnalyticsWindow, q: NormalisedSessionsRequest)
 function countSql(w: AnalyticsWindow, q: NormalisedSessionsRequest): Prisma.Sql {
   return Prisma.sql`
     SELECT count(*)::int AS n FROM (
-      SELECT 1 FROM ${sourceTable(q)} WHERE ${sessionFilter(w, q)} LIMIT ${SESSION_COUNT_CAP + 1}
+      SELECT 1 FROM ${filteredSource(w, q)} LIMIT ${SESSION_COUNT_CAP + 1}
     ) s
   `;
 }
