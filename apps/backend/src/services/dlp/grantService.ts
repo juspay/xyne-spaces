@@ -12,6 +12,7 @@ import { db } from '@/database/client';
 import { readFormEntityValueText } from '@/database/repositories/formEntityValueRepository';
 import { repositories } from '@/database/repositories';
 import { dlpConfigOf } from './dlpConfig';
+import type { DlpDefaultRevealRole } from './types';
 import {
   canOpenChannel,
   decideTokens,
@@ -393,6 +394,34 @@ interface ShareContext {
   conversationId: string;
   channel: RevealChannel;
   canShare: boolean;
+  /** The thread's creator and its ticket, to tell who already sees the whole thread. */
+  createdBy: string | null;
+  ticket: RevealTicket | null;
+}
+
+/**
+ * Whether `user` sees every hidden value of the thread by a default role: its creator, an admin
+ * of its channel, a member of its DM, or the creator / assignee / assigned-group member of its
+ * ticket. `channel` is the thread's channel as that user stands in it. With `enabled`, only the
+ * roles switched on for the workspace count.
+ */
+function holdsThreadRole(
+  user: { id: string; groupIds: string[] },
+  thread: { createdBy: string | null; ticket: RevealTicket | null },
+  channel: RevealChannel,
+  enabled?: readonly DlpDefaultRevealRole[],
+): boolean {
+  const on = (role: DlpDefaultRevealRole): boolean => !enabled || enabled.includes(role);
+  const isDm = channel.scopeType === 'DM' || channel.scopeType === 'GROUP_DM';
+  const { ticket } = thread;
+  return (
+    (on('CONVERSATION_CREATOR') && thread.createdBy === user.id) ||
+    (on('CHANNEL_ADMIN') && !isDm && channel.userRole === 'ADMIN') ||
+    (ticket !== null &&
+      ((on('TICKET_CREATOR') && ticket.createdBy === user.id) ||
+        (on('ASSIGNEE') && ticket.assignedTo === user.id) ||
+        (on('ASSIGNED_GROUP') && ticket.userGroupId !== null && user.groupIds.includes(ticket.userGroupId))))
+  );
 }
 
 /**
@@ -413,29 +442,35 @@ async function shareContext(caller: Caller, conversationId: string): Promise<Sha
   if (!channel) {
     return null;
   }
-  if (!mayRevealAtAll(user) || !canOpenChannel(channel, workspaceId)) {
-    return { conversationId, channel, canShare: false };
-  }
-  const isDm = channel.scopeType === 'DM' || channel.scopeType === 'GROUP_DM';
   const ticket = await ticketOfConversation(conversationId, workspaceId);
-  const holdsRole =
-    conversation.createdBy === user.id ||
-    (!isDm && channel.userRole === 'ADMIN') ||
-    (ticket !== null &&
-      (ticket.createdBy === user.id || ticket.assignedTo === user.id || (ticket.userGroupId !== null && user.groupIds.includes(ticket.userGroupId))));
+  const thread = { createdBy: conversation.createdBy, ticket };
+  if (!mayRevealAtAll(user) || !canOpenChannel(channel, workspaceId)) {
+    return { conversationId, channel, canShare: false, ...thread };
+  }
   // Only someone who already sees the thread's values by a role, or a DLP admin. Having posted in
   // the thread is not enough: anyone who can open a public channel could post once and share.
-  const canShare = holdsRole || (await isDlpAdmin(user.id));
-  return { conversationId, channel, canShare };
+  const canShare = holdsThreadRole(user, thread, channel) || (await isDlpAdmin(user.id));
+  return { conversationId, channel, canShare, ...thread };
 }
 
-/** People who can receive a share: mentioned in the thread, eligible to reveal, and able to open it. */
-async function eligibleReceivers(context: ShareContext, workspaceId: string): Promise<string[]> {
-  const mentioned = await db.conversationParticipant.findMany({
-    where: { conversationId: context.conversationId, workspaceId, participationType: 'MENTIONED' },
-    select: { userId: true },
-  });
-  const eligible: string[] = [];
+/**
+ * The people mentioned in the thread who are eligible to reveal and able to open it. `byRole`
+ * marks those who already see every value of the thread by a default role (its creator, a channel
+ * admin, a DM member, the people on its ticket): they are listed so the sharer sees who has
+ * access, and a share would give them nothing.
+ */
+async function eligibleReceivers(context: ShareContext, workspaceId: string): Promise<Array<{ userId: string; byRole: boolean }>> {
+  const [mentioned, config] = await Promise.all([
+    db.conversationParticipant.findMany({
+      where: { conversationId: context.conversationId, workspaceId, participationType: 'MENTIONED' },
+      select: { userId: true },
+    }),
+    dlpConfigOf(workspaceId),
+  ]);
+  const isDm = context.channel.scopeType === 'DM' || context.channel.scopeType === 'GROUP_DM';
+  // Every member of a DM sees its values.
+  const dmRole = isDm && config.defaultReveal.includes('DM_PARTICIPANT');
+  const eligible: Array<{ userId: string; byRole: boolean }> = [];
   for (const userId of new Set(mentioned.map(row => row.userId))) {
     const user = await loadRevealUser(userId, workspaceId);
     if (!user || !mayRevealAtAll(user)) {
@@ -443,7 +478,7 @@ async function eligibleReceivers(context: ShareContext, workspaceId: string): Pr
     }
     const channel = (await loadChannels([context.channel.id], userId, workspaceId)).get(context.channel.id);
     if (channel && canOpenChannel(channel, workspaceId)) {
-      eligible.push(userId);
+      eligible.push({ userId, byRole: dmRole || holdsThreadRole(user, context, channel, config.defaultReveal) });
     }
   }
   return eligible;
@@ -466,11 +501,11 @@ export async function conversationShareState(caller: Caller, conversationId: str
   return {
     canShare: true,
     people: receivers
-      .filter(userId => userId !== caller.id)
-      .map(userId => {
-      const share = byUser.get(userId);
-      return { userId, ...(share && { grantId: share.id, sharedBy: share.createdBy, sharedAt: share.createdAt }) };
-    }),
+      .filter(({ userId }) => userId !== caller.id)
+      .map(({ userId, byRole }) => {
+        const share = byUser.get(userId);
+        return { userId, hasAccessByRole: byRole, ...(share && { grantId: share.id, sharedBy: share.createdBy, sharedAt: share.createdAt }) };
+      }),
   };
 }
 
@@ -489,7 +524,7 @@ export async function shareConversation(caller: Caller, conversationId: string, 
   if (wanted.includes(caller.id)) {
     throw new DlpGrantError(400, 'NOT_ELIGIBLE', 'You cannot share hidden values with yourself', { userIds: [caller.id] });
   }
-  const receivers = new Set(await eligibleReceivers(context, caller.workspaceId));
+  const receivers = new Set((await eligibleReceivers(context, caller.workspaceId)).map(receiver => receiver.userId));
   const notEligible = wanted.filter(userId => !receivers.has(userId));
   if (notEligible.length > 0) {
     throw new DlpGrantError(400, 'NOT_ELIGIBLE', 'Only people mentioned in the thread can be given access', { userIds: notEligible });
