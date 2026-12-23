@@ -268,7 +268,7 @@ Set `XYNE_SKIP_BASELINE_BOOTSTRAP=true` to disable bootstrap for fail-fast verif
 
 ## User catalog
 
-`fixtures/catalog.json` defines available test users. Currently: `admin-1` through `admin-3`, `user-1` through `user-191`. The chat permission specs (`05_messaging/15_`–`17_`) own `user-6` through `user-13` and `admin-3`; the canvas specs (`07_canvas/06_` onward) own `user-14` through `user-18`; the call specs (`08_calls/`, `01_api/02_calls/`) own `user-19` through `user-191`, one set per scenario, because a user is in one call at a time and a channel's live call is joined rather than duplicated; don't reuse them elsewhere.
+`fixtures/catalog.json` defines the fixed test users: `admin-1` through `admin-3`, `user-1` through `user-18`, and `user-103`. The chat permission specs (`05_messaging/15_`–`17_`) own `user-6` through `user-13` and `admin-3`; the canvas specs (`07_canvas/06_` onward) own `user-14` through `user-18`; don't reuse them elsewhere. Any other `user-<n>` alias is a **fresh user per run**: `getUserCatalogEntry` gives it a new email built from the run id (`XYNE_RUN_ID`) and `<n>`, the same for every worker and retry in that run, and the test login creates it on first use. The call specs (`08_calls/`, `01_api/02_calls/`) use fresh users `user-19` and up, one set per scenario, because a user is in one call at a time and a channel's live call is joined rather than duplicated. Fresh users always start with no history, so a scenario may assume an empty call list.
 
 A catalog entry with `"workspace": "secondary"` (currently `user-10`, `user-18` and `user-103`) logs into a second test workspace ("Test Workspace 2", same test org) via `POST /api/test/auth/login?workspace=secondary`. Use it only for cross-workspace isolation tests.
 

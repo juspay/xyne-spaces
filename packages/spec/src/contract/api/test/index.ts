@@ -58,4 +58,18 @@ export const test = route('/test', {
       added: z.array(z.object({ userId: z.string(), email: z.string() })),
     }),
   },
+  /** Makes a PENDING call live with the creator's participant_joined, as LiveKit would send it. */
+  activateCall: {
+    method: 'POST',
+    path: '/fixtures/calls/activate',
+    body: z.object({ callId: z.unknown().optional(), userId: z.unknown().optional() }),
+    response: z.object({ success: z.literal(true), callId: z.string() }),
+  },
+  /** Ends a live call with room_finished, as LiveKit would send it: ENDED, the final message and history. */
+  endCall: {
+    method: 'POST',
+    path: '/fixtures/calls/end',
+    body: z.object({ callId: z.unknown().optional() }),
+    response: z.object({ success: z.literal(true), callId: z.string() }),
+  },
 });

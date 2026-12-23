@@ -477,7 +477,9 @@ export const auth = defineAuth(api, {
     telephony: 'session',
   },
   test: {
+    activateCall: 'public',
     channelParticipants: 'public',
+    endCall: 'public',
     login: 'public',
     logout: 'public',
   },

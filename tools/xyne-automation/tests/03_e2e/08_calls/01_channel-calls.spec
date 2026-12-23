@@ -20,7 +20,8 @@
 * Logging in user "user-22" on temp browser "member-browser-2"
 * Ensuring user "user-21" is logged in
 * creating "private" channel "channel-call-02" via API for user "user-21" in project "project-1" with members "user-22"
-* Starting call in current channel
+* starting call "call-02" via API for user "user-21" in channel "channel-call-02"
+* making call "call-02" of user "user-21" live through the test fixture
 * switching to temp browser "member-browser-2"
 * opening stored path "user-21.channels.channel-call-02.url"
 * Waiting for live call in current conversation

@@ -3,7 +3,8 @@
 > and owns its users (user-97 to user-104; user-103 belongs to the secondary test workspace).
 > The host starts the call through the API and joins it by opening its link (/call/<externalId>),
 > which joins anyone in the workspace straight away. A message holding the guest link
-> (/external/call/<externalId>) gets a call preview card.
+> (/external/call/<externalId>) gets a call preview card. CL-92 and CL-93 make the call live (and
+> end it) through the test call fixtures instead of a host browser.
 
 ## CL-94 Opening a call link joins the call
 * Using browser
@@ -24,8 +25,7 @@
 * Ensuring user "user-99" is logged in
 * creating "private" channel "channel-call-92" via API for user "user-99" in project "project-1" with members "user-100"
 * starting call "call-92" via API for user "user-99" in channel "channel-call-92"
-* opening stored path "user-99.calls.call-92.url"
-* waiting up to "60" seconds for "[data-testid='call-window']" to appear
+* making call "call-92" of user "user-99" live through the test fixture
 * switching to temp browser "member-browser-2"
 * opening stored path "user-99.channels.channel-call-92.url"
 * waiting for "[data-testid='chat-list-loading']" to disappear
@@ -40,17 +40,14 @@
 * Ensuring user "user-101" is logged in
 * creating "private" channel "channel-call-93" via API for user "user-101" in project "project-1" with members "user-102"
 * starting call "call-93" via API for user "user-101" in channel "channel-call-93"
-* opening stored path "user-101.calls.call-93.url"
-* waiting up to "60" seconds for "[data-testid='call-window']" to appear
+* making call "call-93" of user "user-101" live through the test fixture
 * switching to temp browser "member-browser-3"
 * opening stored path "user-101.channels.channel-call-93.url"
 * waiting for "[data-testid='chat-list-loading']" to disappear
 * typing "user:user-101.calls.call-93.guestUrl" in "[data-testid='message-input']"
 * clicking on "[data-testid='send-message-button']"
 * waiting up to "60" seconds for "[aria-label^='Call preview:'] [data-testid='join-button']" to appear
-* Switching to main browser
-* Leaving call as the only participant
-* switching to temp browser "member-browser-3"
+* ending call "call-93" of user "user-101" through the test fixture
 * waiting up to "60" seconds for "[aria-label^='Call preview:'] [data-testid='join-button']" to disappear
 * verifying "[aria-label^='Open call']" is visible
 

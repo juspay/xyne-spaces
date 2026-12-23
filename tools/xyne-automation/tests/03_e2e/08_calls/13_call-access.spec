@@ -19,7 +19,8 @@
 * Logging in user "user-108" on temp browser "outsider-browser-1"
 * Ensuring user "user-106" is logged in
 * creating "public" channel "channel-call-83" via API for user "user-106" in project "project-1" with members "user-107"
-* Starting call in current channel
+* starting call "call-83" via API for user "user-106" in channel "channel-call-83"
+* making call "call-83" of user "user-106" live through the test fixture
 * switching to temp browser "outsider-browser-1"
 * opening stored path "user-106.channels.channel-call-83.url"
 * clicking on "[data-track-name='JOIN_CHANNEL_BUTTON_CLICK']"
@@ -113,7 +114,8 @@
 * Logging in user "user-123" on temp browser "outsider-browser-6"
 * Ensuring user "user-121" is logged in
 * creating "private" channel "channel-call-80" via API for user "user-121" in project "project-1" with members "user-122"
-* Starting call in current channel
+* starting call "call-80" via API for user "user-121" in channel "channel-call-80"
+* making call "call-80" of user "user-121" live through the test fixture
 * switching to temp browser "member-browser-6"
 * opening stored path "user-121.channels.channel-call-80.url"
 * Waiting for live call in current conversation
