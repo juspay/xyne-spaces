@@ -159,8 +159,6 @@ export default [
     files: [
       // Reads ruled tables, each query with rawScope() (raw-sql-needs-scope checks it).
       "src/repositories/agentRunRepository.ts",
-      "src/services/failure-curator-detection.ts",
-      "src/services/failure-curator-worker.ts",
       "src/mcp/adapters/agent-introspect.ts",
       // Runs the metrics queries the next five files build.
       "src/lib/metrics-sql.ts",
@@ -197,12 +195,13 @@ export default [
       "src/acl/identity.ts",
       "src/lib/service-assertion.ts",
       "src/middleware/require-auth.ts",
+      // Reads whether the run a checked token names has finished, as "run-lookup".
+      "src/lib/run-ended.ts",
       // Workers that sweep rows across people, with the rights acl/models/* lists for "scheduler".
       "src/lib/agent-run-queue.ts",
       "src/queue/fast-drift-sweeper.ts",
       "src/queue/scheduled-jobs-worker.ts",
       "src/services/digitalTwinDailyCron.ts",
-      "src/services/failure-curator-worker.ts",
       "src/services/memoryCronService.ts",
       "src/services/usagePatternCron.ts",
       // Slack events and commands, after Slack's signature is checked.
