@@ -26,12 +26,11 @@ import { countLiveMeetLinkCalls, createMeetLinkCall, findOwnCalendarMeetsBetween
 import { resolveCallSttRouting } from '@/services/callSttRouting';
 import { LIVEKIT_ROOM_MAX_PARTICIPANTS, livekitService } from '@/services/liveKitService';
 import type { SealedTranscript, TranscriptEntry } from '@/services/transcriptService';
+import { processTranscriptReadyInCallWorkspace } from '@/bypassAcl/workspace/transcriptionAgent';
 import { setMeetBotTranscriptSource } from '@/bypassAcl/meetBotTranscriptSource';
 import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
 import { callEncryptionService, type SealedCallKey } from '@/services/callEncryptionService';
 import { getEncryptionProvider } from '@/services/encryption';
-import { noteTakerCallRepository } from '@/database/repositories/noteTakerCallRepository';
-import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptService';
 import { acquireLock, releaseLock } from '@/utils/distributedLock';
 import { logger } from '@/utils/logger';
 
@@ -725,7 +724,10 @@ class MeetBotService {
       LIVE_CARRIER,
     );
     // Without a room nobody joins one: being in the meeting is what makes the carrier live.
-    if (updated && meetBot.relayed && event.status === 'in_call') await noteTakerCallRepository.activateMeetBotCarrier(carrier, new Date());
+    if (updated && meetBot.relayed && event.status === 'in_call') {
+      const now = new Date();
+      await updateMeetBotCarrier(carrier, { status: CallStatus.ACTIVE, startedAt: now, lastActivityAt: now }, [CallStatus.PENDING]);
+    }
     if (updated) await this.mirrorOnLinkCalls(carrier, { status: event.status, reason: event.reason ?? null });
   }
 
@@ -895,7 +897,17 @@ class MeetBotService {
     logger.info('[MEET-BOT] session_closed', { callId: latest.externalId, status, reason, updated: !!updated });
     if (meetBotOf(latest)?.relayed && latest.status === CallStatus.ACTIVE) {
       // As after room_finished (noteTakerWebhookController), in case it never does.
-      setTimeout(() => void noteTakerTranscriptService.reconcileTranscript(latest.externalId), RELAYED_TRANSCRIPT_GRACE_MS).unref();
+      setTimeout(() => void this.reconcileRelayedTranscript(latest), RELAYED_TRANSCRIPT_GRACE_MS).unref();
+    }
+  }
+
+  /** Delivers what was stored of a relayed meeting, if the call agent never said it was ready. */
+  private async reconcileRelayedTranscript(carrier: DbCall): Promise<void> {
+    try {
+      const latest = await findMeetBotCarrierByExternalId(carrier.externalId, carrier.workspaceId!);
+      if (latest) await processTranscriptReadyInCallWorkspace(latest, true);
+    } catch (error) {
+      logger.error('[MEET-BOT] relayed_transcript_reconcile_failed', { callId: carrier.externalId, error });
     }
   }
 

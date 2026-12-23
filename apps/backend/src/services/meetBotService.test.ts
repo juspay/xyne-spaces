@@ -54,8 +54,7 @@ jest.mock('@/services/liveKitService', () => ({
     resolveAgentNameForUser: jest.fn(async () => 'agent-a'),
   },
 }));
-jest.mock('@/database/repositories/noteTakerCallRepository', () => ({ noteTakerCallRepository: { activateMeetBotCarrier: jest.fn() } }));
-jest.mock('@/services/noteTakerTranscriptService', () => ({ noteTakerTranscriptService: { reconcileTranscript: jest.fn() } }));
+jest.mock('@/bypassAcl/workspace/transcriptionAgent', () => ({ processTranscriptReadyInCallWorkspace: jest.fn() }));
 const mockOpenMeetTicket = jest.fn();
 jest.mock('@/services/encryption', () => ({ getEncryptionProvider: () => ({ openMeetTicket: mockOpenMeetTicket }) }));
 jest.mock('@/bypassAcl/callServices', () => ({ pinCallEncryptionKeyVersion: jest.fn() }));
@@ -98,8 +97,7 @@ import { processMeetTranscriptAsOwner, storeMeetTranscriptAsOwner } from '@/bypa
 import { setMeetBotTranscriptSource } from '@/bypassAcl/meetBotTranscriptSource';
 import { findMeetTranscriptCall, findMeetTranscriptUserIds } from '@/services/meetTranscriptQueries';
 import { livekitService } from '@/services/liveKitService';
-import { noteTakerCallRepository } from '@/database/repositories/noteTakerCallRepository';
-import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptService';
+import { processTranscriptReadyInCallWorkspace } from '@/bypassAcl/workspace/transcriptionAgent';
 import type { DbCall } from '@/database/db';
 import {
   MeetBotError,
@@ -604,19 +602,21 @@ describe("the bot's callbacks", () => {
     jest.useFakeTimers();
     try {
       const joining = carrier('PENDING', { status: 'joining', relayed: true });
+      (updateMeetBotCarrier as jest.Mock).mockResolvedValue(joining);
+      const activated = [joining, expect.objectContaining({ status: 'ACTIVE', startedAt: expect.any(Date) }), ['PENDING']];
       await meetBotService.reportStatus(joining, { status: 'waiting_room' });
-      expect(noteTakerCallRepository.activateMeetBotCarrier).not.toHaveBeenCalled();
+      expect(updateMeetBotCarrier).not.toHaveBeenCalledWith(...activated);
       await meetBotService.reportStatus(joining, { status: 'in_call' });
-      expect(noteTakerCallRepository.activateMeetBotCarrier).toHaveBeenCalledWith(joining, expect.any(Date));
+      expect(updateMeetBotCarrier).toHaveBeenCalledWith(...activated);
 
       const live = carrier('ACTIVE', { status: 'in_call', relayed: true });
       (findMeetBotCarrierByExternalId as jest.Mock).mockResolvedValue(live);
       await meetBotService.reportStatus(live, { status: 'ended', reason: 'meeting_ended' });
       expect(livekitService.deleteRoom).not.toHaveBeenCalled();
       expect((updateMeetBotCarrier as jest.Mock).mock.calls.at(-1)[1]).toMatchObject({ status: 'ENDED' });
-      expect(noteTakerTranscriptService.reconcileTranscript).not.toHaveBeenCalled();
-      jest.runAllTimers();
-      expect(noteTakerTranscriptService.reconcileTranscript).toHaveBeenCalledWith('room-1');
+      expect(processTranscriptReadyInCallWorkspace).not.toHaveBeenCalled();
+      await jest.runAllTimersAsync();
+      expect(processTranscriptReadyInCallWorkspace).toHaveBeenCalledWith(live, true);
     } finally {
       jest.useRealTimers();
     }
