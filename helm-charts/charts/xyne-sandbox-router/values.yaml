@@ -43,8 +43,14 @@ service:
 
 env:
   PROXY_TIMEOUT_SECONDS: "300"
+  # Comma-separated namespaces the sandboxes run in. Empty: any the runtime signed for.
+  SANDBOX_NAMESPACES: ""
 
-secretEnv: {}
+# The runtime's public key, from the map claw-auth already holds. The router doesn't start without it.
+secretEnv:
+  CLAW_RUNTIME_PUBLIC_KEYS:
+    name: xyne-claw-auth-secrets
+    key: CLAW_RUNTIME_PUBLIC_KEYS
 
 envFromSecrets: []
 envFromConfigMaps: []
@@ -170,7 +176,15 @@ networkPolicy:
   enabled: false
   policyTypes:
     - Ingress
-  ingress: []
+  # Only the claw runtime, in the same namespace.
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: xyne-claw
+      ports:
+        - port: 8080
+          protocol: TCP
   egress: []
 
 serviceMonitor:

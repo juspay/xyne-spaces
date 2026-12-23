@@ -1,12 +1,14 @@
 import type { CustomObjectsApi } from "@kubernetes/client-node";
 import { CommandsModule } from "./commands.js";
 import { FilesystemModule } from "./filesystem.js";
-import type { SandboxRequestHeaders, SessionConstructorOptions } from "./types.js";
+import type { SandboxCallSigner, SessionConstructorOptions } from "./types.js";
 
 const SANDBOX_CLAIMS_GROUP = "extensions.agents.x-k8s.io";
 const SANDBOX_CLAIMS_VERSION = "v1alpha1";
 const SANDBOX_CLAIMS_PLURAL = "sandboxclaims";
 const SANDBOX_PORT = 8888;
+/** One call: the router checks the signature when the call starts, however long it then runs. */
+const CALL_LIFETIME_SECONDS = 60;
 const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 
 function sleep(delayMs: number): Promise<void> {
@@ -22,6 +24,7 @@ export class Session {
 
   private readonly routerUrl: string;
   private readonly k8sClient: CustomObjectsApi;
+  private readonly signCall: SandboxCallSigner | undefined;
   private destroyed = false;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly idleTimeoutMs: number;
@@ -33,6 +36,7 @@ export class Session {
     this.namespace = options.namespace;
     this.routerUrl = options.routerUrl.replace(/\/$/, "");
     this.k8sClient = options.k8sClient;
+    this.signCall = options.signCall;
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
     this.commands = new CommandsModule(this);
     this.files = new FilesystemModule(this);
@@ -104,11 +108,13 @@ export class Session {
     await this.destroy();
   }
 
-  sandboxHeaders(): SandboxRequestHeaders {
+  /** Headers for a call to this sandbox's `port` through the router, good for `lifetimeSeconds`. */
+  sandboxHeaders(port = SANDBOX_PORT, lifetimeSeconds = CALL_LIFETIME_SECONDS): Record<string, string> {
     return {
       "X-Sandbox-ID": this.id,
       "X-Sandbox-Namespace": this.namespace,
-      "X-Sandbox-Port": String(SANDBOX_PORT),
+      "X-Sandbox-Port": String(port),
+      ...this.signCall?.({ sandboxId: this.id, namespace: this.namespace, port }, lifetimeSeconds),
     };
   }
 
@@ -116,10 +122,7 @@ export class Session {
     this.resetIdleTimer();
 
     const headers = new Headers(init.headers);
-    const sandboxHeaders = this.sandboxHeaders();
-    headers.set("X-Sandbox-ID", sandboxHeaders["X-Sandbox-ID"]);
-    headers.set("X-Sandbox-Namespace", sandboxHeaders["X-Sandbox-Namespace"]);
-    headers.set("X-Sandbox-Port", sandboxHeaders["X-Sandbox-Port"]);
+    for (const [name, value] of Object.entries(this.sandboxHeaders())) headers.set(name, value);
 
     const response = await fetch(`${this.routerUrl}${pathname}`, {
       ...init,
