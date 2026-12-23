@@ -111,7 +111,7 @@ import { linkHubSkill, readHubKnowledge } from '@/sdlc/hubKnowledge';
 import { promoteRegisteredAgent } from '@/sdlc/sdlcHubAgents';
 import { sdlcVcs } from '@/sdlc/vcs';
 import { sdlcWikiPageStore, type PageAction } from '@/sdlc/wiki/SdlcWikiPageStore';
-import { addReactionAsUser } from '@/services/reactionService';
+import { syncReactionCopy } from '@/services/reactionService';
 import { createTwinReplyDraft, destinationNameLookup } from '@/services/twinReplyDraftService';
 import { workspaceJoinRequestService } from '@/services/workspaceJoinRequestService';
 import { buildRouteRequest, packageRoute, routeFailure, sendRouteResponse } from '@/workflowsV2/router';
@@ -2313,13 +2313,10 @@ async function inRowWorkspace<T>(model: string, where: Record<string, unknown>, 
   return asService(['Channel', 'Conversation', 'Canvas', 'WorkflowExecution', 'Message'], reason, 'claw-callback', workspaceId, fn);
 }
 
-/**
- * Adds a reaction as the user (services/twinReplyDelivery.ts, after it checked they can read the
- * message). In their workspace, because the reaction is also kept on the message, which is not theirs.
- */
-export function reactAsNamedUser(userId: string, messageId: string, emoji: string) {
-  return asNamedUser(userId, 'twin reply: react as the approving user, in their workspace', async () =>
-    await addReactionAsUser(messageId, userId, emoji));
+/** Copies the user's reaction, already saved with their own access, onto the message, which may be another person's. */
+export function syncReactionCopyInWorkspace(messageId: string, userId: string, emoji: string, conversationId: string | null) {
+  return asNamedUser(userId, "reaction copy: update reactions_md on another person's message", async () =>
+    await syncReactionCopy(messageId, userId, emoji, conversationId));
 }
 
 /**

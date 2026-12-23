@@ -1,15 +1,13 @@
 import { expandMentionShorthand } from '@xyne/shared';
 import { ChatController } from '@/apps/controllers/chatController';
 import { unifiedDMService } from '@/bots/unified/services/unified-dm-service';
-import { reactAsNamedUser } from '@/bypassAcl/apiRouteServices';
-import { MessageRepository } from '@/database/repositories/messageRepository';
+import { syncReactionCopyInWorkspace } from '@/bypassAcl/apiRouteServices';
 import { ContractError } from '@/framework/api';
 import { logger } from '@/utils/logger';
+import { addReactionAsUser } from './reactionService';
 import type { TwinReplyDraft } from './twinReplyDraft';
 
 type Target = { channelId: string; conversationId?: string };
-
-const messageRepository = new MessageRepository();
 
 /** Where the reply goes: a thread, or a new message in a channel or DM. Unknown kinds go to the origin thread. */
 async function targetOf(draft: TwinReplyDraft, userId: string): Promise<Target> {
@@ -32,15 +30,6 @@ async function targetOf(draft: TwinReplyDraft, userId: string): Promise<Target> 
   return { channelId: draft.channelId, conversationId: draft.conversationId };
 }
 
-/** Reacts as the user, to a message they can read. */
-async function react(draft: TwinReplyDraft, userId: string): Promise<void> {
-  if (!draft.sourceMessageId || !draft.emoji) return;
-  if (!(await messageRepository.getConversationIdByMessageId(draft.sourceMessageId))) {
-    throw new ContractError(404, { error: 'Message not found' });
-  }
-  await reactAsNamedUser(userId, draft.sourceMessageId, draft.emoji.trim());
-}
-
 /**
  * Delivers a twin reply draft its owner approved: reacts to the message and/or posts the reply
  * (`editedMessage` when the owner changed it). Runs in the owner's own request, so their access
@@ -52,9 +41,9 @@ export async function deliverTwinReply(
   editedMessage?: string,
 ): Promise<Target | undefined> {
   const willReply = draft.action !== 'react';
-  if (draft.action !== 'reply') {
+  if (draft.action !== 'reply' && draft.sourceMessageId && draft.emoji) {
     try {
-      await react(draft, userId);
+      await addReactionAsUser(draft.sourceMessageId, userId, draft.emoji.trim(), syncReactionCopyInWorkspace);
     } catch (error) {
       if (!willReply) throw error;
       logger.warn('[twin-delivery] reaction failed, still sending the reply', { error });

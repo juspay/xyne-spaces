@@ -1,14 +1,12 @@
 const postAsUser = jest.fn();
 const openDm = jest.fn();
 const reactAs = jest.fn();
-const conversationOf = jest.fn();
+const syncCopy = jest.fn();
 jest.mock('@xyne/shared', () => jest.requireActual('@xyne/shared/utils/mentionShorthand'));
 jest.mock('@/apps/controllers/chatController', () => ({ ChatController: class { postAsUser = postAsUser; } }));
 jest.mock('@/bots/unified/services/unified-dm-service', () => ({ unifiedDMService: { getOrCreateDirectMessage: openDm } }));
-jest.mock('@/bypassAcl/apiRouteServices', () => ({ reactAsNamedUser: reactAs }));
-jest.mock('@/database/repositories/messageRepository', () => ({
-  MessageRepository: class { getConversationIdByMessageId = conversationOf; },
-}));
+jest.mock('@/bypassAcl/apiRouteServices', () => ({ syncReactionCopyInWorkspace: syncCopy }));
+jest.mock('./reactionService', () => ({ addReactionAsUser: reactAs }));
 jest.mock('@/framework/api', () => ({
   ContractError: class extends Error {
     constructor(readonly status: number, readonly body: { error: string }) { super(body.error); }
@@ -27,7 +25,6 @@ const draft = (over: Partial<TwinReplyDraft> = {}): TwinReplyDraft => ({
 
 beforeEach(() => {
   jest.resetAllMocks();
-  conversationOf.mockResolvedValue('conv');
   openDm.mockResolvedValue('dm');
 });
 
@@ -56,15 +53,13 @@ it("sends the owner's edit, with its mentions expanded", async () => {
   expect(postAsUser.mock.calls[0][1].markdownText).toContain('data-user-id="user-ada-1"');
 });
 
-it('reacts only to a message the owner can read', async () => {
+it("reacts with the owner's own access, and reports a refusal", async () => {
   expect(await deliverTwinReply(draft({ action: 'react' }), 'owner')).toBeUndefined();
-  expect(reactAs).toHaveBeenCalledWith('owner', 'msg', '👍');
+  expect(reactAs).toHaveBeenCalledWith('msg', 'owner', '👍', syncCopy);
   expect(postAsUser).not.toHaveBeenCalled();
 
-  reactAs.mockClear();
-  conversationOf.mockResolvedValue(null);
-  await expect(deliverTwinReply(draft({ action: 'react' }), 'owner')).rejects.toThrow('Message not found');
-  expect(reactAs).not.toHaveBeenCalled();
+  reactAs.mockRejectedValue(new Error('not readable'));
+  await expect(deliverTwinReply(draft({ action: 'react' }), 'owner')).rejects.toThrow('not readable');
 });
 
 it('still replies when the reaction fails, and fails when the reply does', async () => {
