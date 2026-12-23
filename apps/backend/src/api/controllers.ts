@@ -172,7 +172,6 @@ export {
   clawUserThreads,
 } from '@/api/conversations/claw/claw.controller';
 export { clawConversationEmails, clawEmailMeta } from '@/api/email/claw/claw.controller';
-export { clawMemoryIndex, clawMemorySearch } from '@/api/memory/claw/claw.controller';
 export {
   clawAddCanvasLabels,
   clawCanvasCount,
@@ -246,7 +245,6 @@ export { sendEmailReply } from '@/api/email/email.controller';
 export { sdlcAddChannelRepositories, sdlcChannelContext, sdlcChannelNavTarget, sdlcCheckRepositoryAccess, sdlcCleanupLegacy, sdlcCreateChannel, sdlcCreateLink, sdlcCreateRepository, sdlcCreateSandboxProfile, sdlcCreateVcsCredential, sdlcDeleteLink, sdlcDeleteVcsCredential, sdlcGetChannel, sdlcLinkKnowledgeSkill, sdlcListAgents, sdlcListEnvironments, sdlcListKnowledge, sdlcListProjectRepositories, sdlcListRepositoryContexts, sdlcListSandboxProfiles, sdlcListSandboxTemplates, sdlcListVcsCredentials, sdlcListVcsProviders, sdlcMarkAgentPending, sdlcRemoveChannelRepository, sdlcRepositoryContext, sdlcResetSandboxProfile, sdlcResolveRepositoryLink, sdlcSearchProjectRepositories, sdlcSetArtifactArchived, sdlcSetKnowledgePin, sdlcSetSandboxProfileEnabled, sdlcUnlinkKnowledgeSkill, sdlcUpdateSandboxProfile, sdlcUpdateVcsCredential, sdlcValidateVcsCredential } from '@/api/sdlc/sdlc.controller';
 export { migrateToSharedSub, seedSyncCursors } from '@/api/integrations/google/google.controller';
 export { deskCallSettings, deskCallSettingsDelete, deskCallSettingsSet, telephonyConnection, telephonyConnectionCreate, telephonyConnectionDelete, telephonyConnections, telephonyConnectionUpdate, telephonyLinkCall, telephonyProviders, telephonyRoutingKeys, telephonySoftphone, telephonySubscribe } from '@/api/integrations/telephony/telephony.controller';
-export { memoryCleanupAll, memoryDelete, memoryDeleteSessions, memoryIndex, memoryReplaceSession, memorySearch, memorySessionHistory, memoryUpdate } from '@/api/memory/memory.controller';
 export { vespaSchema, vespaSearch, vespaSearchIntent } from '@/api/vespa-search/vespa-search.controller';
 export { internalSdlcAgentRegistered, internalSdlcHubKnowledge, internalSdlcHubSkill, internalSdlcRepositoryContext } from '@/api/internal/sdlc.controller';
 export { internalDeadTransitKeyOwners, internalTransitKeyOwnerInWorkspace } from '@/api/internal/transitKeyOwners.controller';

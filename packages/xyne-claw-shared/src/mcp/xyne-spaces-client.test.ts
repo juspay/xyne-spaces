@@ -67,7 +67,7 @@ describe("app tokens", () => {
     expect(appTokenPath("/api/email/conv-1/reply")).toBe("/api/apps/email/conv-1/reply");
     expect(appTokenPath("/api/tickets/XYNE-1")).toBe("/api/tickets/claw/XYNE-1");
     expect(appTokenPath("/api/tickets/claw")).toBe("/api/tickets/claw");
-    expect(appTokenPath("/api/memory/claw/search")).toBe("/api/memory/claw/search");
+    expect(appTokenPath("/api/collections/claw/search")).toBe("/api/collections/claw/search");
     expect(appTokenPath("/api/apps/chat/postMessage")).toBe("/api/apps/chat/postMessage");
   });
 
@@ -105,14 +105,14 @@ describe("user tokens", () => {
   it("fall back from a /claw route to its session twin, except on the typed reads and under a call record", async () => {
     const calls = stubFetch(404, { error: "nope" });
     const auth = { ...base, token: USER, sessionId: "s-1", workspaceId: "ws-1" };
-    await expect(spacesFetch("/api/memory/claw/search", { method: "POST", body: "{}" }, auth)).rejects.toThrow(/404/);
+    await expect(spacesFetch("/api/collections/claw/search", { method: "POST", body: "{}" }, auth)).rejects.toThrow(/404/);
     await expect(spacesFetch("/api/messages/claw/m-1", undefined, auth, { sessionFallback: false })).rejects.toThrow(/404/);
-    await expect(run({}, spaces(), () => spacesFetch("/api/memory/claw/search", { method: "POST", body: "{}" }, auth))).rejects.toThrow(/404/);
+    await expect(run({}, spaces(), () => spacesFetch("/api/collections/claw/search", { method: "POST", body: "{}" }, auth))).rejects.toThrow(/404/);
     expect(calls.map((c) => c.url)).toEqual([
-      "http://spaces/api/memory/claw/search",
-      "http://spaces/api/memory/search",
+      "http://spaces/api/collections/claw/search",
+      "http://spaces/api/collections/search",
       "http://spaces/api/messages/claw/m-1",
-      "http://spaces/api/memory/claw/search",
+      "http://spaces/api/collections/claw/search",
     ]);
   });
 });

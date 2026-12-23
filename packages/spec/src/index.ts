@@ -18,7 +18,6 @@ export { internalApi, internalAuth, internalRouteNames } from './contract/intern
 export { sdkApi, sdkApiAuth, sdkRouteNames } from './contract/sdk-api/index.js';
 export type { AccessibleNode } from './contract/api/collections/index.js';
 export { appsContentFormatSchema, appsFlowInputSchema, appsChatPostMessageBodySchema, appsChatPostEphemeralBodySchema, appsChatPostEphemeralResponseSchema, appsChatUpdateMessageBodySchema, appsChatActionResponseSchema, appsChatDeleteMessageBodySchema, appsChatAgentProgressBodySchema, appsChatAgentProgressResponseSchema } from './contract/api/apps/chat/index.js';
-export { memorySearchBodySchema, memoryUpdateBodySchema, memoryReplaceSessionBodySchema, memoryDeleteSessionsBodySchema } from './contract/api/memory/index.js';
 export { appsSlackChatDeleteBodySchema, appsSlackChatDeleteResponseSchema, appsSlackChatPostMessageBodySchema, appsSlackChatPostEphemeralBodySchema, appsSlackChatUpdateBodySchema } from './contract/api/apps/slack/index.js';
 export { conversationConflict as appsWorkflowConversationConflictSchema, conversationStreamEvent as appsWorkflowConversationStreamEventSchema, deliveryAccepted as appsWorkflowDeliveryAcceptedSchema, deliveryRefused as appsWorkflowDeliveryRefusedSchema, turn as appsWorkflowTurnSchema, workflowError as appsWorkflowErrorSchema } from './contract/api/apps/workflows/index.js';
 export { activityPayloadSchema } from './contract/api/activity/index.js';

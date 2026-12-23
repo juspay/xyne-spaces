@@ -4,7 +4,6 @@ const mocks = vi.hoisted(() => ({
   spacesFetchBuffer: vi.fn(),
   spacesFetch: vi.fn(),
   search: vi.fn(),
-  memorySearch: vi.fn(),
   appFetch: vi.fn(),
   appFetchBuffer: vi.fn(),
 }));
