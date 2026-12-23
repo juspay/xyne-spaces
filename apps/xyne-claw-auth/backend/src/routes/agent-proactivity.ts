@@ -99,7 +99,7 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
     res.status(409).json({ success: false, error: err instanceof AgentIdentityError ? err.message : "agent identity unavailable" });
     return;
   }
-  if (!(await ensureUserExists(identity.spacesAppUserId, "proactivity", agent.orgId))) {
+  if (!(await ensureUserExists(identity.spacesAppUserId, "proactivity", agent.orgId, { clawAgentId: agent.id, workspaceId }))) {
     res.status(409).json({ success: false, error: "could not mirror the agent's Spaces user" });
     return;
   }
@@ -135,13 +135,13 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
     // never even offers the write tools.
     toolPermissions: denySpacesWrites(existingPermissions),
   };
-  // The agent's bot, whose run this is: its keys are read and its rows written as that user.
+  // The agent's bot, whose run this is: its keys are read, and the run started and written, as that user.
   const bot = await userPrincipal(identity.spacesAppUserId, agent.orgId);
   const { providerConfigs, providerOrder, parent: providerParent } = await runAs(bot, () =>
     resolveAgentProviderConfigs(agent as Parameters<typeof resolveAgentProviderConfigs>[0], { headlessBulk: true }),
   );
 
-  const dispatched = await runFor({
+  const dispatched = await runAs(bot, () => runFor({
     userId: identity.spacesAppUserId,
     task,
     context,
@@ -164,7 +164,7 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
     ...(providerParent ? { provider: providerParent } : {}),
     ...(Object.keys(providerConfigs).length > 0 ? { providerConfigs } : {}),
     ...(providerOrder.length > 1 ? { providerOrder } : {}),
-  }, { userId: identity.spacesAppUserId }).catch((err: unknown) => {
+  }, { userId: identity.spacesAppUserId })).catch((err: unknown) => {
     log.warn(`[proactivity] dispatch failed agent=${agent.slug}: ${err instanceof Error ? err.message : err}`);
     return null;
   });
@@ -264,7 +264,7 @@ agentProactivityRouter.get(
   "/proactivity/episodes/:episodeId/drafts",
   requireSpacesService,
   guard({ who: ["service:xyne-spaces"] }),
-  async (req: Request<{ episodeId: string }>, res: Response) => {
+  asyncHandler(async (req: Request<{ episodeId: string }>, res: Response) => {
     const episodeId = str(req.params.episodeId);
     const channelId = str(req.query["channelId"]);
     if (!episodeId || !channelId) {
@@ -325,5 +325,5 @@ agentProactivityRouter.get(
         toolCalls: toolCallsOf(toolInvocations),
       })),
     });
-  },
+  }),
 );

@@ -127,7 +127,6 @@ const SERVICE_RIGHTS = [
   "Agent: xyne-claw read",
   "Agent: xyne-claw-data-plane read",
   "Agent: xyne-spaces write",
-  "AgentAuditLog: xyne-spaces write",
   "AgentMcpConnection: xyne-claw-data-plane write",
   "AgentProviderCredentials: xyne-claw-data-plane write",
   "AgentRun: run-lookup read",
@@ -201,6 +200,39 @@ describe.each(Object.entries(TABLES))("%s", (model, { owner, org }) => {
     if (!shared) await expect(runAs(B, () => table.create({ data: { ...row(), id: "row-x" } }))).rejects.toThrow(/^acl:/);
     await expect(table.findMany({})).rejects.toThrow(/no principal/);
     expect(db.tables[model]).toHaveLength(1);
+  });
+});
+
+/** Tables an agent's own run reaches by its agent too. Every such run has the same person ("agent"), so org and agent are what separate them. */
+const BY_AGENT = ["AgentMemoryFile", "AgentRun", "ChatConversationMeta", "ChatMessage", "Conversation", "MemoryRecallHit", "ScheduledJob"];
+const agentRun = (orgId: string, agentSlug: string): Principal => ({ kind: "run", userId: "agent", ids: ["agent"], orgId, sessionId: "s", agentSlug });
+
+it("names the tables with an agent's rows", () => {
+  expect(Object.entries(MODEL_RULES).filter(([, rule]) => "agent" in rule).map(([model]) => model).sort()).toEqual(BY_AGENT);
+});
+
+describe.each(Object.entries(TABLES).filter(([, { owner, org }]) => owner && org))("%s, the same person's id in another org", (model, { owner }) => {
+  it("reaches nothing and creates nothing", async () => {
+    const row = { id: "row-a", agentSlug: "helper", [owner!]: "a", orgId: "org-1" };
+    const db = memoryDb({ [model]: [row] });
+    const table = (db.client as Record<string, Delegate>)[model[0]!.toLowerCase() + model.slice(1)]!;
+    const elsewhere = user("a", "org-2");
+    expect(await runAs(elsewhere, () => table.findMany({}))).toEqual([]);
+    expect(await runAs(elsewhere, () => table.deleteMany({}))).toEqual({ count: 0 });
+    await expect(runAs(elsewhere, () => table.create({ data: { ...row, id: "row-x" } }))).rejects.toThrow(/^acl:/);
+  });
+});
+
+describe.each(BY_AGENT)("%s, an agent's own run", (model) => {
+  it("reaches only its agent's rows in its org", async () => {
+    const owner = TABLES[model]!.owner;
+    const row = { id: "row-a", agentSlug: "helper", orgId: "org-1", ...(owner ? { [owner]: "agent" } : {}) };
+    const db = memoryDb({ [model]: [row] });
+    const table = (db.client as Record<string, Delegate>)[model[0]!.toLowerCase() + model.slice(1)]!;
+    const seen = async (p: Principal) => (await runAs(p, () => table.findMany({}))).length;
+    expect(await seen(agentRun("org-1", "helper"))).toBe(1);
+    expect(await seen(agentRun("org-1", "other"))).toBe(0);
+    expect(await seen(agentRun("org-2", "helper"))).toBe(0);
   });
 });
 

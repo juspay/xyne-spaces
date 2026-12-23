@@ -9,6 +9,7 @@ import { guard } from "../../../acl/guard.js";
 import { userPrincipal } from "../../../acl/identity.js";
 import { runAs } from "../../../acl/principal.js";
 import { prisma } from "../../../db.js";
+import { asyncHandler } from "../../../lib/http.js";
 import { createLogger } from "../../../logger.js";
 import { encryptSurfaceSecret, decryptSurfaceSecret } from "../../../lib/surface-resolver.js";
 import { slackClientWithoutToken, slackErrorCode } from "../api.js";
@@ -39,7 +40,7 @@ function frontendOrganizationUrl(param: SlackConnectOutcomeParam, value: string)
 
 // Slack redirects the browser here; the one-time OAuth state names the install and who started it, and
 // the install is made as them.
-router.get("/oauth/callback", guard({ who: ["public"] }), async (req: Request, res: Response) => {
+router.get("/oauth/callback", guard({ who: ["public"] }), asyncHandler(async (req: Request, res: Response) => {
   const state = await takeOAuthState(req.query["state"]);
   if (!state) {
     res.status(400).json({ success: false, error: "Invalid or expired Slack OAuth state" });
@@ -53,7 +54,7 @@ router.get("/oauth/callback", guard({ who: ["public"] }), async (req: Request, r
     });
     res.redirect(frontendOrganizationUrl("slack_error", "connection_failed"));
   }
-});
+}));
 
 async function finishInstall(state: SlackOAuthState, req: Request, res: Response): Promise<void> {
   const oauthError = typeof req.query["error"] === "string" ? req.query["error"] : "";

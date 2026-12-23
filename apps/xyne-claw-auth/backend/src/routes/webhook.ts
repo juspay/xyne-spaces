@@ -112,7 +112,7 @@ import { currentPrincipal, enterAs, principalOf, runAs } from "../acl/principal.
 import { sharedRuns, threadRuns } from "../acl/policies/agent-run.js";
 import { agentOfAppIn, userPrincipal } from "../acl/identity.js";
 import { queuedPrincipal } from "../lib/queued-principal.js";
-import { appEventSender, automationPrincipal, resolveResultContext, RUN_EVENT_TYPES, senderWritesConversation } from "./webhook-acl.js";
+import { appEventSender, beforeSender, automationPrincipal, resolveResultContext, RUN_EVENT_TYPES, senderWritesConversation } from "./webhook-acl.js";
 import * as session from "../acl/policies/session.js";
 import { sendStoredExternalResultCallback, isInternalCallbackOrigin, isAllowedExternalCallbackUrl, type ExternalResultCallbackConfig } from "../surfaces/external-api/delivery.js";
 import { decryptSurfaceSecret, encryptSurfaceSecret } from "../lib/surface-resolver.js";
@@ -169,7 +169,7 @@ import type { Todo } from "xyne-claw-shared";
 
 import { countTrailingBase64Padding, safePathSegment } from "../lib/url-path.js";
 import { callbackFetch, internalFetch, safeFetch } from "../lib/safe-fetch.js";
-import { usageHeaders, type UsageScope } from "../lib/http.js";
+import { asyncHandler, usageHeaders, type UsageScope } from "../lib/http.js";
 import { revealAnswerBody, revealProgressBody } from "../lib/reveal-answer.js";
 
 const clog = createLogger("webhook");
@@ -1037,8 +1037,8 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
 
   // Verify the sender has an account in claw-auth — JIT-mirror from Spaces
   // first so a user who's never opened the dashboard still goes through.
-  // An app event's sender was already looked up (verifyAppEvent): with no principal they have none.
-  const unknownSender = !principalOf(req);
+  // An app event's sender was already looked up (verifyAppEvent): unless it acts as them, they have none.
+  const unknownSender = principalOf(req)?.kind !== "user";
   let senderClawUserId = unknownSender ? undefined : await resolveClawUserIdForSpacesIdentity(payload.userId).catch(() => undefined);
   let senderUser = senderClawUserId ? await userRepository.findById(senderClawUserId) : null;
   if (!senderUser && !unknownSender) {
@@ -6194,8 +6194,8 @@ router.post("/automation", requireSpacesService, guard({ who: ["service:xyne-spa
 });
 
 // The Xyne Colleague's conversation with its agent in a call (lib/agent-conversation.ts).
-router.post("/agent-conversation", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), handleAgentConversationTurn);
-router.post("/agent-conversation/cancel", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), handleAgentConversationCancel);
+router.post("/agent-conversation", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), asyncHandler(handleAgentConversationTurn));
+router.post("/agent-conversation/cancel", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), asyncHandler(handleAgentConversationCancel));
 router.post("/agent-conversation/:sessionId/progress", requireRuntime, requireResultToken((req) => req.params["sessionId"]), guard({ who: ["run"], params: { sessionId: session.own } }), handleAgentConversationProgress);
 
 router.post("/pr-event", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), async (req: Request, res: Response) => {
@@ -6843,10 +6843,10 @@ async function verifyAppEvent(req: Request, res: Response, next: () => void): Pr
   res.locals["clawAgentRow"] = agentRow;
   res.locals["spacesEvent"] = ev;
   res.locals["clawUserToken"] = clawUserToken;
-  // The rest of the event acts as its sender, the person the token names. A sender with no
-  // Claw account yet only gets the setup notice (handleWebhook), which reads no one's rows.
+  // The rest of the event acts as its sender, the person the token names. One who can't be linked to
+  // a Claw account only gets the setup notice (handleWebhook), which reads no one's rows.
   const sender = await appEventSender(ev, agentRow);
-  if (!sender) return handleWebhook(req, res, clawUserToken);
+  if (!sender) return beforeSender(() => handleWebhook(req, res, clawUserToken));
   enterAs(req, sender, next);
 }
 

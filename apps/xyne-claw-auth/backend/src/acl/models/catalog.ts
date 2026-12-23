@@ -86,7 +86,7 @@ export const CATALOG_MODELS = {
   ChannelAuthState: { org: "connectedSurface.orgId" },
   // Which agents may call which; both are in one org.
   AgentDelegationGrant: { org: "orgId" },
-  AgentAuditLog: { org: "orgId", services: { "xyne-spaces": "write" } },
+  AgentAuditLog: { org: "orgId" },
   // Keys and connections of an agent or a subagent. The data plane stores one it sealed again after a
   // refresh, as it does the shared ones above.
   AgentProviderCredentials: { org: "agent.orgId", services: { "xyne-claw-data-plane": "write" } },
