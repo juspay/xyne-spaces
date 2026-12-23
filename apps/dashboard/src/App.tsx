@@ -10,6 +10,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from './services/clients/queryClient';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AppThemeProvider, AppToaster } from './components/AppShell/AppShell';
+import { RequestAccessHost } from './components/ui/PiiChip';
 import { ShortcutsProvider } from './shortcuts';
 import { TooltipProvider } from './components/ui/Tooltip';
 import Wallpaper from './components/Wallpaper/Wallpaper';
@@ -194,6 +195,8 @@ const App = (): ReactElement => {
                     <WorkspaceSwitchToastListener />
                     <OpenInDesktopApp />
                     <AppToaster className='visual-regression-hide' />
+                    {/* The "Request access" form for hidden values shown where no popover fits (email bodies). */}
+                    <RequestAccessHost />
                   </TooltipProvider>
                 </ShortcutsProvider>
               </AppThemeProvider>

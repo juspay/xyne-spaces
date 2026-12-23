@@ -33,8 +33,21 @@ export const SCOPE_LABELS: Record<DlpGrantScopeType, string> = {
   CONVERSATION: 'One thread',
 };
 
-export const sourceLabel = (source: string): string =>
-  source === 'MENTION' ? 'Shared from a thread' : source === 'ADMIN' ? 'Admin' : source;
+const SOURCE_LABELS: Record<string, string> = {
+  ADMIN: 'Admin',
+  MENTION: 'Shared from a thread',
+  REQUEST: 'Request',
+};
+export const sourceLabel = (source: string): string => SOURCE_LABELS[source] ?? source;
+
+const REQUEST_STATUS_LABELS: Record<string, string> = {
+  PENDING: 'Waiting',
+  APPROVED: 'Approved',
+  DENIED: 'Denied',
+  CANCELLED: 'Cancelled by the requester',
+};
+export const requestStatusLabel = (status: string): string =>
+  REQUEST_STATUS_LABELS[status] ?? status;
 
 const REVOKE_REASONS: Record<string, string> = {
   MANUAL: 'Revoked by a person',
