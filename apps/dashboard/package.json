@@ -179,7 +179,7 @@
     "lucide-react": "0.544.0",
     "marked": "15.0.12",
     "mermaid": "11.16.1",
-    "papaparse": "5.5.4",
+    "papaparse": "5.7.1",
     "pdfjs-dist": "5.4.296",
     "posthog-js": "1.413.2",
     "prosemirror-state": "1.4.4",
