@@ -2,17 +2,19 @@
  * Spaces' vouch for a user's first Claw passkey (xyne-claw-encryption plane/devices.rs).
  *
  * The data plane keeps the user's passkeys and accepts the first one only on Spaces' word,
- * never claw-auth's: a token Spaces signs for the signed-in person, naming the person and the
- * data plane's register challenge. claw-auth only carries it.
+ * never claw-auth's: a token Spaces signs for the signed-in person, naming the person, their
+ * email, the new passkey and the data plane's register challenge. claw-auth only carries it. The
+ * data plane then emails that address a code before it saves the passkey.
  *
  * Claims: iss "xyne-spaces", aud "xyne-claw-data-plane", typ "claw-passkey-vouch+jwt",
- * prp "claw-first-passkey", chal <challenge>, sub <Spaces user id>, om <org member id: the
+ * prp "claw-first-passkey", chal <challenge>, pk <the passkey: SHA-256 hex of its attestation
+ * object>, email <the person's>, sub <Spaces user id>, om <org member id: the
  * person>, ids <that person's Spaces user ids in this workspace>, cids <the Claw user ids
  * bound to that person (bindClawUser)>, auth_time <sign-in>, iat, exp (iat + 5 min), jti.
  * Claw's user id must be in `ids` (older users, whose Claw id is their Spaces id) or `cids`.
  *
  * Claw user ids are claw-auth's own (`claw-user-<uuid>`), so Spaces learns them once:
- * claw-auth binds the id on the person's own live, fresh session before their first passkey,
+ * claw-auth binds the id on the person's own live session before their first passkey,
  * signed as claw-auth. A binding is never moved to another person.
  */
 
@@ -25,7 +27,10 @@ import { DATA_PLANE_AUDIENCE, SPACES_ISSUER, signSpacesJwt } from './jwt';
 const VOUCH_TYP = 'claw-passkey-vouch+jwt';
 const LIFETIME_SECONDS = 300;
 
-export const VouchBody = z.object({ challenge: z.base64url().min(16).max(128) });
+export const VouchBody = z.object({
+  challenge: z.base64url().min(16).max(128),
+  passkey: z.string().regex(/^[0-9a-f]{64}$/),
+});
 export const BindBody = z.object({ clawUserId: z.string().min(1).max(128).regex(/^[\w-]+$/) });
 
 type SignedInUser = { id: string; memberId: string; sid?: string };
@@ -36,11 +41,7 @@ export type VouchResult =
 
 export type BindResult = { ok: true } | { ok: false; status: number; error: 'sign-in-again' | 'bound-to-another-person' };
 
-/**
- * The user's session `sid`, while it is active. Any active session for now: the first passkey
- * will need an email verification instead (claw-encryption docs/future_plan.html
- * #first-passkey-email-verification).
- */
+/** The user's session `sid`, while it is active: of any age, since the emailed code follows. */
 async function activeSession(user: SignedInUser): Promise<{ createdAt: Date; orgId: string } | null> {
   const session = user.sid
     ? await db.authSession.findFirst({
@@ -74,14 +75,16 @@ export async function bindClawUser(user: SignedInUser, clawUserId: string): Prom
   }
 }
 
-/** The vouch for `challenge`, for the user signed in with session `sid`. */
-export async function mintPasskeyVouch(user: SignedInUser, challenge: string): Promise<VouchResult> {
+/** The vouch for `passkey`, made for `challenge`, for the user signed in with session `sid`. */
+export async function mintPasskeyVouch(user: SignedInUser, { challenge, passkey }: z.infer<typeof VouchBody>): Promise<VouchResult> {
   const session = await activeSession(user);
   if (!session) {
     return { ok: false, status: 403, error: 'sign-in-again' };
   }
-  // As the signed-in person: their user row in this workspace, and the Claw ids bound to them.
-  const [people, bound] = await Promise.all([
+  // As the signed-in person: their org membership (its email is the one they sign in with), their
+  // user row in this workspace, and the Claw ids bound to them.
+  const [member, people, bound] = await Promise.all([
+    db.orgMember.findUnique({ where: { memberId: user.memberId }, select: { email: true } }),
     db.user.findMany({ where: { orgMemberId: user.memberId, status: 'ACTIVE' }, select: { id: true } }),
     db.clawUserBinding.findMany({ where: { orgMemberId: user.memberId }, select: { clawUserId: true } }),
   ]);
@@ -99,6 +102,8 @@ export async function mintPasskeyVouch(user: SignedInUser, challenge: string): P
       cids: bound.map((b) => b.clawUserId),
       prp: 'claw-first-passkey',
       chal: challenge,
+      pk: passkey,
+      email: member?.email,
       auth_time: Math.floor(session.createdAt.getTime() / 1000),
       iat: now,
       exp: now + LIFETIME_SECONDS,
