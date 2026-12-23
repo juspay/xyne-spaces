@@ -1,12 +1,7 @@
 import { Agent, EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
+import { proxyConfigured } from "xyne-claw-shared/mcp/outbound";
 
 const DEFAULT_CONNECTIONS_PER_ORIGIN = 256;
-
-function proxyConfigured(): boolean {
-  return Boolean(
-    process.env["HTTPS_PROXY"] || process.env["https_proxy"] || process.env["HTTP_PROXY"] || process.env["http_proxy"],
-  );
-}
 
 export function installGlobalHttpDispatcher(): number {
   const configured = Number(process.env["XYNE_CLAW_HTTP_CONNECTIONS_PER_ORIGIN"]);

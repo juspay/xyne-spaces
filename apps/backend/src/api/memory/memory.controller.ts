@@ -60,7 +60,7 @@ export const memoryIndex = controller(
 );
 
 /**
- * POST /memory/replaceSession: replaces all SOPs and Facts of a session. Inherits repoUrl,
+ * POST /memory/replaceSession: replaces the caller's own SOPs and Facts of a session. Inherits repoUrl,
  * commitId and ticketId from one existing doc, deletes the current docs, then inserts the given ones.
  */
 export const memoryReplaceSession = controller(api.memory.replaceSession, { invalidRequest }, async ({ body, user }) => {
@@ -73,20 +73,8 @@ export const memoryReplaceSession = controller(api.memory.replaceSession, { inva
     const owner = await prisma.user.findUnique({ where: { id: userId } });
     if (!owner) throw new ContractError(404, { success: false, error: 'User not found' });
 
-    // Fetch one existing doc to inherit repoUrl/commitId/ticketId
-    const existing = await searchMemory({ query: '', scope: 'all', limit: 1, offset: 0, sessionId }, userId);
-    const contextDoc = existing.documents[0];
-
-    // Verify this session's memory belongs to the caller before replacing it. replaceSession
-    // deletes the existing docs for `sessionId`. The doc's `userId` field stores the owner's
-    // email; contextDoc is the session's first existing doc.
-    if (contextDoc && !contextDoc.userId) {
-      logger.warn('replaceSession on a memory doc with no owner', { sessionId });
-    }
-    if (contextDoc?.userId && contextDoc.userId !== owner.email && contextDoc.userId !== userId) {
-      logger.warn('Blocked cross-user replaceSession', { sessionId, owner: contextDoc.userId });
-      throw new ContractError(403, { success: false, error: 'Forbidden' });
-    }
+    // One of the caller's existing docs, to inherit repoUrl/commitId/ticketId
+    const contextDoc = await vespaKnowledgeIngestionService.getOwnSessionDoc(sessionId, userId);
 
     const repoUrl = contextDoc?.repoUrl ?? '';
     const commitId = contextDoc?.commitId ?? '';
@@ -94,7 +82,7 @@ export const memoryReplaceSession = controller(api.memory.replaceSession, { inva
 
     await vespaKnowledgeIngestionService.replaceSession(
       sessionId,
-      owner.email,
+      owner,
       docs.map((d) => ({ ...d, repoUrl, commitId, ticketId, reviewStatus })),
     );
 
@@ -143,14 +131,15 @@ export const memorySessionHistory = controller(
   },
 );
 
-/** DELETE /memory/sessions: deletes every memory doc of the given sessions (MEMORY admin). 204. */
+/** DELETE /memory/sessions: deletes the workspace's memory docs of the given sessions (MEMORY admin). 204. */
 export const memoryDeleteSessions = controller(api.memory.deleteSessions, { checks: memoryAdmin, invalidRequest }, async ({ body, user }, reply) => {
   const { sessionIds } = body;
   try {
-    if (!user?.id) throw new ContractError(401, { success: false, error: 'Unauthorized' });
+    const userId = user?.id;
+    if (!userId) throw new ContractError(401, { success: false, error: 'Unauthorized' });
 
     logger.info(`[DocumentController] deleteBySessionIds count=${sessionIds.length}`);
-    await Promise.all(sessionIds.map((sessionId) => vespaKnowledgeIngestionService.deleteSession(sessionId)));
+    await Promise.all(sessionIds.map((sessionId) => vespaKnowledgeIngestionService.deleteSession(sessionId, userId)));
 
     reply.status(204);
     return null;
@@ -162,7 +151,7 @@ export const memoryDeleteSessions = controller(api.memory.deleteSessions, { chec
 });
 
 /**
- * DELETE /memory/vespa-memory: deletes ALL docs of the Vespa memory schema (all users, all
+ * DELETE /memory/vespa-memory: deletes ALL memory docs of the admin's workspace (all users, all
  * sessions), page by page until none is left (MEMORY admin). 204. Irreversible.
  */
 export const memoryCleanupAll = controller(api.memory.vespaMemory, { checks: memoryAdmin }, async ({ user }, reply) => {
@@ -175,7 +164,7 @@ export const memoryCleanupAll = controller(api.memory.vespaMemory, { checks: mem
     let totalDeleted = 0;
     let hasMore = true;
     while (hasMore) {
-      const result = await searchMemory({ query: '', scope: MemoryScope.ALL, limit: 400, offset: 0 }, '');
+      const result = await searchMemory({ query: '', scope: MemoryScope.ALL, limit: 400, offset: 0 }, userId);
       const docs = result.documents;
       if (docs.length === 0) break;
 

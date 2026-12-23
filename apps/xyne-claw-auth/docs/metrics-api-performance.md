@@ -39,7 +39,6 @@ Symbols are in §2. "Cold" is the first request for a fresh cache key (range ove
 | `GET /sessions` | drill-down lists (tool, failed, slow, model) | tool kinds `agent_run_tool_stats`, others `agent_runs`; `users`; model kind `agent_run_stats` | tool kinds: `agent_run_tool_stats_orgId_tool_completedAt_idx`, newest first; metrics_window for the rest | tool: O(log N + M_w) bitmap or O(P/ρ) ordered walk; slow Θ(R_o) | O(P), 8 to 16 KB | 0.02 to 0.23 s (never cached) |
 | `GET /global` (legacy) | apps/dashboard workspace shape | composed from the blocks above | composed | sum of the blocks | O(D + A + 20), 22.6 KB | 0.16 to 0.27 s / 3 ms |
 | `GET /agent/:slug` (legacy) | apps/dashboard agent shape | composed blocks | composed | sentiment dominates | 21.7 KB | 30d xyne 0.36 to 0.57 s / 4 to 7 ms |
-| `GET /agent/:slug/improvements`; `POST /improvements/:id/apply\|dismiss`; `POST /improvements/backfill` | FailureCurator candidates | `agents`, `user_roles`, `agent_shares`, `agent_improvement_candidates` | unique `(slug, orgId)`; `(agentSlug, status, updatedAt)` | O(log N + I_a log I_a); backfill is LLM-bound | ≤ 100 rows | 10 to 30 ms (empty tables) / 2 ms |
 | `POST /tools/backfill` | write stats rows for runs that lack them (admin button loops it in slices of `maxRows` 5000) | `agent_runs` (`toolInvocations`, `result`, `toolsUsed`, `metadata`); writes both stats tables | `agent_runs_pkey` walk with an anti-join on `agent_run_stats_pkey` | O(N) per full pass + O(B) per summarised run | O(1), about 150 B | 969 local runs (force) in 1.1 s; one missed run 0.16 s; nothing to do 15 ms |
 
 ## 2. Notation and method
@@ -66,7 +65,7 @@ Symbols are in §2. "Cold" is the first request for a fresh cache key (range ove
 | M_w | tool rows of one tool in the window | 1 to 9,608 (`search-tools`) |
 | B | stored `toolInvocations` bytes per run | 13.0 KB |
 | ρ | share of window runs matching a drill-down filter | per request |
-| Local to one section | E_t errored rows of one tool; r_g rows in one group; R_a runs of one agent in the window; H memory-recall hits; I_a improvement candidates; G grants per agent; U_g unused grants; R_c runs in conversations that cite anything | |
+| Local to one section | E_t errored rows of one tool; r_g rows in one group; R_a runs of one agent in the window; H memory-recall hits; G grants per agent; U_g unused grants; R_c runs in conversations that cite anything | |
 
 ### 2.2 Bench
 
@@ -232,14 +231,6 @@ All routes live under `/claw/api/v1/metrics`, mounted as `requireAuth`, `metrics
 - **SQL**: composed blocks `summary`, `runs/daily`, `legacy/slow-sessions`, `tools/rollup` (top 30 tools by total time) and `sentiment`, at most 3 in flight (§3.1, §3.2, §3.12, §3.7, §3.6 at the `xyne` scope). Cold it is dominated by `sentiment` (heap read plus regex) and the tool rollup.
 - **Space**: O(D + 20 + 30 + 12). **Bench** 30d xyne: cold 0.36 to 0.57 s, warm 4 to 7 ms, 21,790 B (`slowSessions` 7.9 KB, `perDay` 5.5 KB, `toolLatency` 5.1 KB, `sentiment` 1.9 KB).
 
-### 3.15 GET /agent/:slug/improvements, POST /improvements/:id/apply|dismiss, POST /improvements/backfill
-
-- **Purpose**: FailureCurator improvement candidates for one agent: list, apply, dismiss, and re-run the curator. Called by Overview "Improvement suggestions" (single agent only).
-- **SQL**: list = `agent.findFirst(slug, orgId)`, `isClawAdmin`, `agentShare.findUnique` for a non-admin non-owner, then `agentImprovementCandidate.findMany(orgId, agentSlug, status = 'pending') ORDER BY confidence DESC, updatedAt DESC LIMIT 100`. Apply/dismiss = `findUnique(id)`, the same authorisation, one `update`. Backfill runs the curator over N days (LLM-bound, minutes, synchronous, not measured).
-- **Indexes**: `agents` unique `(slug, orgId)`; `agent_improvement_candidates_agentSlug_status_updatedAt_idx`.
-- **Time**: O(log) lookups + O(I_a log I_a). **Space**: O(100) rows. **Bench**: tables empty, cold 10 to 30 ms, warm 2 to 3 ms, 36 B.
-- **Notes**: not cached and not routed through `runAnalytics` (no statement timeout, JIT at server default). Needs `x-org-id` (400 without it).
-
 ### 3.16 POST /tools/backfill (CLAW_ADMIN)
 
 - **Purpose**: write `agent_run_stats` and `agent_run_tool_stats` rows for finished runs that lack them (every run that finished before the tables existed). `force: true` rewrites every row in range, which a change to the summary shape needs. Parameters include `maxRows` and optionally `sinceDays`; the response reports `remaining` and `failed`.
@@ -299,7 +290,7 @@ Claw reports the per-call series (TTFT, decode ms, token buckets, model, compact
 | Invalidation | `invalidateMetricsCache(orgId?)` bumps generations locally and with Redis `INCR`; old keys expire by TTL, no SCAN. Called by the backfill. |
 | Failure policy | Redis errors are logged and ignored. A failed `compute` (timeout, server error) is remembered in-process for 15 s and re-thrown to every caller of that key. 4xx (e.g. the exact-citation gate) is never remembered; failures are never written to Redis. |
 | HTTP | Cached GETs send `Cache-Control: private, max-age=30`; `window.cached` says whether this call computed. |
-| Not cached | `/sessions` (cursor pages), `/agent/:slug/improvements`, POSTs. Legacy slow sessions are cached per viewer alias set. |
+| Not cached | `/sessions` (cursor pages), POSTs. Legacy slow sessions are cached per viewer alias set. |
 | Memory | Rollup about 40 KB, most blocks under 15 KB; worst case 500 × 40 KB ≈ 20 MB per process. |
 | Staleness | Up to about 60 s behind, plus compute time. |
 
@@ -323,7 +314,7 @@ P0 paints first, then P1 (the tab's first cards), then P2 (`LazyCard`, mounted w
 | Tab | P0 | P1 | P2 (lazy) | P3 (on interaction) |
 |---|---|---|---|---|
 | every tab | `/summary` (headline); the `/agents?scope=all` roster (not a metrics endpoint); `/agents/active` only once the picker is opened | | | |
-| Overview | | `/runs/daily`, shared by 4 cards | workspace: `/agents/top?limit=20`. One agent: `/sentiment`, `/agent/:slug/improvements`, `/tools?limit=5`. Both: `/routes`, `/sessions?kind=slow&limit=10` | session drawers: `/sessions?kind=failed\|slow\|model…` |
+| Overview | | `/runs/daily`, shared by 4 cards | workspace: `/agents/top?limit=20`. One agent: `/sentiment`, `/tools?limit=5`. Both: `/routes`, `/sessions?kind=slow&limit=10` | session drawers: `/sessions?kind=failed\|slow\|model…` |
 | Tools | | `/tools?sort=errors&dir=desc&limit=25`, `/tools/error-classes?limit=6&perTool=2` | drawer failure modes: `/tools/error-classes?tool=&limit=10` | drawer: `/sessions?kind=tool&tool=&signal=&count=1` (next page prefetched on intent); `/tools?search=<tool>` only when the tool is off the loaded page |
 | LLM | | `/llm-calls` (`&includeSubagents=1` behind the toggle) | | model rows: `/sessions?kind=model…` |
 | Quality | | `/tools?sort=duplicates&dir=desc&limit=25`, `/tools/citations` | | `exact=1` behind the toggle, only with an agent filter or `days <= 7` |
@@ -435,7 +426,7 @@ The partial covering index `agent_runs_metrics_window_idx` (`INCLUDE` plus `WHER
 | `/llm-calls` (calls and runs statements) | 8 s | off | 64 MB (capped at 128) |
 | exact citations | 15 s | off | default |
 | `/sessions` | 3 s, `force_custom_plan` | off | default |
-| `/agent/:slug/improvements`, `grantServers`, the backfill | none (plain Prisma) | server default | default |
+| `grantServers`, the backfill | none (plain Prisma) | server default | default |
 
 A timeout surfaces as HTTP 500 with Postgres 57014 and is remembered for 15 s per cache key. `work_mem` is per sort or hash node per process; one cold `/llm-calls` can reserve on the order of 2 × 3 × 64 MB in the worst case.
 

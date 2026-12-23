@@ -1,5 +1,6 @@
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
+import { isAgentRunUser } from "./agent-owned-run.js";
 import { ingestDeliveredArtifact } from "./conversation-artifact-signals.js";
 import { designShareUrl, upsertDesignShare } from "../routes/design-shares.js";
 import { setArtifactVersionRef } from "./conversation-artifacts.js";
@@ -63,7 +64,7 @@ export async function recordDeliveredArtifacts(
   const isLearn = /^\/learn(?:\s|$)/.test(task?.trimStart().toLowerCase() ?? "");
   const designCommand = deliveredDesignCommand(task);
   const designHtml =
-    designCommand && orgId && args.allowDesignShare !== false ? findDeliveredHtml(attachments) : undefined;
+    designCommand && orgId && args.allowDesignShare !== false && !isAgentRunUser(userId) ? findDeliveredHtml(attachments) : undefined;
   // A review room is its own kind, keyed by the delivered file: every run
   // leaves a new room instead of re-pointing one share, and it never enters
   // the design pane where a follow-up message would revise it.
@@ -124,6 +125,7 @@ export async function recordDeliveredArtifacts(
 
   const command = deliveredDesignCommand(task);
   if (!command || !orgId || args.allowDesignShare === false) return noDesignShare(liveArtifacts);
+  if (isAgentRunUser(userId)) return noDesignShare(liveArtifacts);
   const html = findDeliveredHtml(attachments);
   if (!html) return noDesignShare(liveArtifacts);
 

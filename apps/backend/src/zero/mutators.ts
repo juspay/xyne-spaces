@@ -178,6 +178,7 @@ import { getStorageService } from '@/services/storage';
 import { summaryTemplateService } from '@/services/summaryTemplateService';
 import { repositories } from '@/database/repositories';
 import { db } from '@/database/client';
+import { newConnectId } from '@/database/connectGroup';
 import { parseDlAliases, dlAddressesFor } from '@/services/dlResolver';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { ticketReassignmentQueue } from '@/queues/ticketReassignmentQueue';
@@ -9522,8 +9523,10 @@ export function createMutators(
     canvas: {
       create: defineContractMutator(
         'canvas.create',
-        async ({ tx, args: { id, title, channelId, folderId, projectId, visibility, content, timestamp, participantId, connectId } }) => {
+        async ({ tx, args: { id, title, channelId, folderId, projectId, visibility, content, timestamp, participantId } }) => {
           const now = timestamp;
+          // server-generated: the client's connectId arg is ignored.
+          const connectId = newConnectId();
           const {
             projectId: resolvedProjectId,
             channelId: resolvedChannelId,
@@ -9570,18 +9573,16 @@ export function createMutators(
           });
 
           // Slack Connect: create this canvas's private connect_group row (id == connectId).
-          if (connectId) {
-            await tx.mutate.connect_group.insert({
-              id: connectId,
-              entityType: ConnectEntityType.CANVAS,
-              entityId: id,
-              hostWorkspaceId: authData.workspaceId,
-              connectId,
-              status: 'ACTIVE',
-              createdAt: now,
-              updatedAt: now,
-            });
-          }
+          await tx.mutate.connect_group.insert({
+            id: connectId,
+            entityType: ConnectEntityType.CANVAS,
+            entityId: id,
+            hostWorkspaceId: authData.workspaceId,
+            connectId,
+            status: 'ACTIVE',
+            createdAt: now,
+            updatedAt: now,
+          });
 
           // Add creator as participant with OWNER role
           await tx.mutate.canvas_participants.insert({
@@ -9592,7 +9593,7 @@ export function createMutators(
             role: CanvasRole.OWNER,
             joinedAt: now,
             updatedAt: now,
-            ...(connectId ? { canvasConnectId: connectId } : {}),
+            canvasConnectId: connectId,
           });
           asyncTasks.push(async () => {
             try {

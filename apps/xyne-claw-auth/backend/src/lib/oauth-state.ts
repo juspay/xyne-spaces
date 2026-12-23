@@ -1,8 +1,9 @@
 /**
  * Connector OAuth sign-ins, bound to the person who started them.
  *
- *   start     authorize() keeps the flow (who, PKCE verifier, client secret, return page) in Redis
- *             under a random `state`: single use, 10 minutes, nothing secret in the URL.
+ *   start     startOAuth() keeps the flow (who, the data plane's flow id, return page) in Redis
+ *             under a random `state`: single use, 10 minutes. The PKCE verifier and client secret
+ *             stay in the data plane (its plane/connect.rs).
  *   callback  the provider sends the browser back with `code` and `state`. Spaces' session cookie
  *             is SameSite=Strict, so a redirect from the provider arrives without it and the
  *             callback can't tell who is there. It stores nothing: it parks the code under a new
@@ -35,6 +36,8 @@ import { htmlPage } from "./html-page.js";
 import { defaultOAuthReturn, resolveOAuthReturn, withOAuthResult } from "./oauth-return.js";
 import { resolveCanonicalUserIdOrSelf } from "./users-jit.js";
 import { guard } from "../acl/guard.js";
+import { runAs } from "../acl/principal.js";
+import { userPrincipal } from "../acl/identity.js";
 
 const log = createLogger("oauth-state");
 
@@ -60,7 +63,8 @@ interface Flow {
   userId: string;
   returnTo: string;
   app?: AppHandback;
-  extra: Record<string, unknown>;
+  /** The data plane's flow, which finishes the sign-in with the code. */
+  flow: string;
 }
 
 interface Parked extends Flow {
@@ -68,8 +72,8 @@ interface Parked extends Flow {
 }
 
 export type FinishResult = { ok: true } | { ok: false; error: string };
-/** Exchanges `code` and stores the connection for `userId`; `extra` is what startOAuth kept. */
-export type Finisher = (userId: string, code: string, extra: Record<string, unknown>) => Promise<FinishResult>;
+/** Has `code` exchanged and stores the connection for `userId`; `flow` is the one startOAuth began. */
+export type Finisher = (userId: string, code: string, flow: string) => Promise<FinishResult>;
 
 const finishers = new Map<string, Finisher>();
 
@@ -111,23 +115,25 @@ export function appHandback(value: unknown): AppHandback | undefined {
     : undefined;
 }
 
-/** Starts a sign-in for `userId`: the `state` to put in the provider's consent URL. */
+/** Starts a sign-in for `userId`, begun by `begin` with the `state` made here: the consent URL. */
 export async function startOAuth(
   type: string,
   userId: string,
   start: { returnTo?: unknown; app?: unknown },
-  extra: Record<string, unknown> = {},
+  begin: (userId: string, state: string) => Promise<{ flow: string; url: string }>,
 ): Promise<string> {
   const state = newId();
   const app = appHandback(start.app);
+  const canonicalUserId = await resolveCanonicalUserIdOrSelf(userId);
+  const { flow, url } = await begin(canonicalUserId, state);
   await put(STATE_PREFIX + state, {
     type,
-    userId: await resolveCanonicalUserIdOrSelf(userId),
+    userId: canonicalUserId,
     returnTo: resolveOAuthReturn(start.returnTo),
     ...(app ? { app } : {}),
-    extra,
+    flow,
   });
-  return state;
+  return url;
 }
 
 /** `GET /<type>/callback`, the provider's redirect back: parks the code for the finish step. */
@@ -223,13 +229,17 @@ oauthFinishRouter.get("/oauth/finish/:id", oauthLimiter, guard({ who: ["public"]
   }
 });
 
-/** Takes the parked sign-in and runs its finisher: where to land, or null when already taken. */
+/**
+ * Takes the parked sign-in and runs its finisher, as the person who started it (the callers checked
+ * that it is the signed-in person): where to land, or null when already taken.
+ */
 async function complete(key: string, finish: Finisher): Promise<{ result: FinishResult; type: string; landing: string } | null> {
   const mine = await take<Parked>(key);
   if (!mine) return null;
   let result: FinishResult;
   try {
-    result = await finish(mine.userId, mine.code, mine.extra);
+    const starter = await userPrincipal(mine.userId, undefined);
+    result = await runAs(starter, () => finish(mine.userId, mine.code, mine.flow));
   } catch (err) {
     log.error(`[${mine.type}-oauth] finish failed for user ${mine.userId}: ${errMsg(err)}`);
     result = { ok: false, error: "internal_error" };

@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { serviceAuthHeaders } from "./service-assertion.js";
 import { createLogger } from "./logger.js";
 import { SERVER } from "./config.js";
+import { internalFetch } from "./safe-fetch.js";
 
 const log = createLogger("run-credentials");
 let warnedNoKey = false;
@@ -70,7 +71,7 @@ export async function runTokenFor(sessionToken: string, needSeconds: number): Pr
   if (!claims?.sid || (claims.exp ?? 0) - Date.now() / 1000 >= needSeconds) return sessionToken;
   const url = `${SERVER.authServiceUrl.replace(/\/$/, "")}/claw/api/v1/sessions/${encodeURIComponent(claims.sid)}/run-token`;
   try {
-    const res = await fetch(url, { method: "POST", headers: clawAuthHeaders("POST", url, sessionToken), signal: AbortSignal.timeout(10_000) });
+    const res = await internalFetch(url, { method: "POST", headers: clawAuthHeaders("POST", url, sessionToken), signal: AbortSignal.timeout(10_000) });
     const body = (await res.json().catch(() => ({}))) as { token?: unknown };
     if (res.ok && typeof body.token === "string") return body.token;
     log.warn(`[run-credentials] no fresh token for session=${claims.sid}: HTTP ${res.status}`);

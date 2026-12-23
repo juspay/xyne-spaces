@@ -51,7 +51,13 @@ router.post("/", requireRuntime, requireAgentRun, guard({ who: ["run"], body: { 
   };
 
   const redis = redisService.getConnection();
-  await redis.set(`${PENDING_QUESTION_PREFIX}${questionId}`, JSON.stringify(data), "EX", PENDING_QUESTION_TTL);
+  const key = `${PENDING_QUESTION_PREFIX}${questionId}`;
+  const value = JSON.stringify(data);
+  // An id already in use is stored again only for the person it was asked to: a run can't replace another's.
+  if ((await redis.set(key, value, "EX", PENDING_QUESTION_TTL, "NX")) !== "OK") {
+    if (!(await ownQuestion(principalOf(req)!, questionId))) throw notFound("Not found");
+    await redis.set(key, value, "EX", PENDING_QUESTION_TTL);
+  }
 
   log.info(`[pending-questions] Stored question set ${questionId} (${questions.length} questions)`);
   ok(res);

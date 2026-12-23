@@ -2,6 +2,8 @@ import { CONFIG } from "../config.js";
 import { createLogger } from "../logger.js";
 import { failOverToServerRun, localHarnessProviderLabel, relayResult } from "../lib/local-harness.js";
 import { localHarnessRepository } from "../repositories/localHarnessRepository.js";
+import { runAs } from "../acl/principal.js";
+import { userPrincipal } from "../acl/identity.js";
 
 const log = createLogger("local-harness-expiry");
 
@@ -29,13 +31,15 @@ export function initLocalHarnessExpirySweep(): void {
             `agent=${run.agentSlug} provider=${run.provider} reason="${reason}"`,
         );
 
-        if (await failOverToServerRun(run, reason)) continue;
-
-        await relayResult(
-          run,
-          { status: "failed", text: "", error: `${localHarnessProviderLabel(run.provider)}: ${reason}` },
-          { localHarnessUnreachable: true },
-        );
+        // The fallback run and the failed turn are the run's person's: written as them.
+        await runAs(await userPrincipal(run.userId, run.orgId), async () => {
+          if (await failOverToServerRun(run, reason)) return;
+          await relayResult(
+            run,
+            { status: "failed", text: "", error: `${localHarnessProviderLabel(run.provider)}: ${reason}` },
+            { localHarnessUnreachable: true },
+          );
+        }).catch((err) => log.warn(`[local-harness] fallback failed id=${run.id}:`, err instanceof Error ? err.message : err));
       }
     })();
   }, SWEEP_INTERVAL_MS);

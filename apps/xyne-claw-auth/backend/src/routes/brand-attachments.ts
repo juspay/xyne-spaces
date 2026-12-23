@@ -48,8 +48,8 @@ function savedDesignSystemIdOf(metadata: unknown): string | null {
  */
 brandAttachmentsRouter.get("/attachments/:id/brand-summary", guard({ who: ["user"], params: { id: ownAttachment } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   try {
-    // Only the uploader's own (the guard).
-    const att = await chatAttachmentRepository.findById(req.params.id);
+    // Only the uploader's own (the guard, and the ChatAttachment rule).
+    const att = await chatAttachmentRepository.findOwned(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
 
     // A brand summary is a few KB. Refusing anything larger keeps a malformed
@@ -110,7 +110,7 @@ brandAttachmentsRouter.post("/attachments/:id/brand-saved", guard({ who: ["user"
       return;
     }
 
-    const att = await chatAttachmentRepository.findById(req.params.id);
+    const att = await chatAttachmentRepository.findOwned(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
 
     const existing = savedDesignSystemIdOf(att.metadata);

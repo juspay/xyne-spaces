@@ -8,6 +8,7 @@
     "dev": "tsx watch --exclude \"**/node_modules/**\" --exclude \"**/dist/**\" --exclude \"**/.git/**\" --env-file=.env src/main.ts",
     "start": "node --import tsx/esm src/main.ts",
     "typecheck": "tsc --noEmit",
+    "lint": "eslint . && pnpm --filter xyne-claw-shared run lint",
     "test": "vitest run",
     "test:watch": "vitest",
     "postinstall": "patch-package"
@@ -44,8 +45,10 @@
     "@types/express": "4.17.25",
     "@types/jsonwebtoken": "9.0.10",
     "@types/node": "22.20.1",
+    "eslint": "9.39.5",
     "patch-package": "8.0.1",
     "typescript": "5.9.3",
+    "typescript-eslint": "8.65.0",
     "vitest": "3.2.7"
   }
 }

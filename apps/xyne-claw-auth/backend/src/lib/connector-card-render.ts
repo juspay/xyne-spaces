@@ -10,6 +10,7 @@ import { userProviderCredentialsRepository } from "../repositories/index.js";
 import { connectorAccessSelect, isUsableInOrg, userOrgId } from "./connector-visibility.js";
 import { availabilityForServerIds } from "./connector-availability.js";
 import { postFlowCard, type FlowCardTarget } from "./flow-card-delivery.js";
+import { SPACES_SERVERS } from "./spaces-session-server-types.js";
 import {
   PROVIDER_CONNECT_METHOD,
   PROVIDER_DESCRIPTIONS,
@@ -76,7 +77,7 @@ export async function resolveSuggestedConnectors(args: {
   // for payloads from older claw builds that sent both.
   const listAll = suggestions.listAll === true && suggestions.serverTypes.length === 0;
   const totalCount = listAll
-    ? await prisma.mcpServer.count({ where: { enabled: true } })
+    ? await prisma.mcpServer.count({ where: { enabled: true, type: { notIn: [...SPACES_SERVERS] } } })
     : undefined;
 
   const candidates = listAll
@@ -91,7 +92,7 @@ export async function resolveSuggestedConnectors(args: {
       });
   // The agent's org (else the person's): built-ins, and that org's approved custom connectors.
   const orgId = id.agentOrgId ?? (await userOrgId(id.userId));
-  const visibleRows = candidates.filter((row) => isUsableInOrg(row, orgId));
+  const visibleRows = candidates.filter((row) => isUsableInOrg(row, orgId) && !SPACES_SERVERS.has(row.type));
   const rows = listAll ? visibleRows.slice(0, MCP_SUGGEST_ROSTER_SAMPLE) : visibleRows;
   const byType = new Map(rows.map((row) => [row.type, row]));
 

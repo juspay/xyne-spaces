@@ -106,7 +106,7 @@ vi.mock("../repositories/index.js", () => ({
       state.messageUpdates.push(data);
       return { id: "assistant-1" };
     }),
-    findByConversation: vi.fn(async () => []),
+    forConversation: vi.fn(async () => []),
     latestMessageId: vi.fn(async () => null),
     latestLocalFolderContext: vi.fn(async () => state.stickyFolder),
     partialParts: vi.fn(async () => null),
@@ -304,6 +304,62 @@ describe("run/stream local harness", () => {
     expect(state.dispatchArgs).toHaveLength(0);
     expect(capture.frames.map((f) => f.event)).toContain("run");
     expect(capture.frames.find((f) => f.event === "run")?.data["sessionId"]).toBe("server-session");
+  });
+
+  describe("a browser's turn", () => {
+    const signed = (body: Record<string, unknown>): Request => {
+      const req = makeRequest(body);
+      req.headers["x-claw-device-signature"] = "device.payload.signature";
+      return req;
+    };
+    const { task: _task, ...sealedBody } = { ...runBody, sealedTask: { keyId: "k1", epk: "ZXBr", sealed: "Ym94" } };
+
+    it("is asked to refresh when its question came as text, and nothing is stored or run", async () => {
+      const { runStreamRouter } = await import("./run-stream.js");
+      const { res, capture } = makeResponse();
+      handle(runStreamRouter, signed(runBody), res);
+      await capture.ended;
+
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(res.json).toHaveBeenCalledWith({ success: false, error: expect.stringMatching(/^refresh-required: /) });
+      expect(state.runStarts).toHaveLength(0);
+      expect(state.fetchBodies).toHaveLength(0);
+    });
+
+    it("runs as text when it goes to a local harness", async () => {
+      state.target = { provider: "codex-cli", device: { id: "device-1" } };
+      const { runStreamRouter } = await import("./run-stream.js");
+      handle(runStreamRouter, signed(runBody), makeResponse().res);
+      await vi.waitFor(() => expect(state.dispatchArgs).toHaveLength(1));
+    });
+
+    it("takes a sealed turn's command from the field beside the box", async () => {
+      const { runFor } = await import("../lib/run-control.js");
+      const { runStreamRouter } = await import("./run-stream.js");
+      handle(runStreamRouter, signed({ ...sealedBody, command: "/compact" }), makeResponse().res);
+      await vi.waitFor(() => expect(state.fetchBodies).toHaveLength(1));
+      expect(state.fetchBodies[0]).toMatchObject({ task: "", compactBeforeRun: true });
+      expect(vi.mocked(runFor).mock.lastCall?.[1]).toMatchObject({ browser: { signed: { sealedTask: sealedBody.sealedTask, command: "/compact" } } });
+
+      const { res } = makeResponse();
+      handle(runStreamRouter, signed({ ...sealedBody, command: "/compact the salary report" }), res);
+      await vi.waitFor(() => expect(res.status).toHaveBeenCalledWith(400));
+      expect(state.fetchBodies).toHaveLength(1);
+    });
+
+    it("runs on the server when sealed, and fails when a local model was picked for it", async () => {
+      const { runStreamRouter } = await import("./run-stream.js");
+      handle(runStreamRouter, signed(sealedBody), makeResponse().res);
+      await vi.waitFor(() => expect(state.fetchBodies).toHaveLength(1));
+
+      state.target = { provider: "codex-cli", device: { id: "device-1" } };
+      const { res, capture } = makeResponse();
+      handle(runStreamRouter, signed({ ...sealedBody, providerOverride: { provider: "local-harness", model: "local-harness:codex-cli" } }), res);
+      await capture.ended;
+      expect(capture.frames.at(-1)).toMatchObject({ event: "done", data: { status: "failed", errorCode: "plain-task-required" } });
+      expect(state.fetchBodies).toHaveLength(1);
+      expect(state.dispatchArgs).toHaveLength(0);
+    });
   });
 
   it("dispatches to the harness with the forward body as server fallback", async () => {

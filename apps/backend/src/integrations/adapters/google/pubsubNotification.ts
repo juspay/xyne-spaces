@@ -10,7 +10,7 @@
  * without a database; the worker passes the real lookups in as deps.
  */
 
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import type { GooglePubSubData, GooglePubSubMessage } from './types';
 
 /** {emailAddress, historyId} from base64 message data, or null when unusable. */
@@ -48,11 +48,11 @@ export type PullDecision = {
 
 export interface PulledNotificationDeps {
   /** Same resolution as the push route: source name from the address, then the display-email fallback. */
-  findSource(emailAddress: string): Promise<ExternalSource | null>;
+  findSource(emailAddress: string): Promise<DbExternalSource | null>;
   /** Mailbox address stored in the source's encrypted credentials. */
-  credentialsEmail(source: ExternalSource): string | undefined;
+  credentialsEmail(source: DbExternalSource): string | undefined;
   /** The push route's ingest: google adapter preprocess, transform, sync. */
-  ingest(source: ExternalSource, payload: GooglePubSubMessage): Promise<unknown[]>;
+  ingest(source: DbExternalSource, payload: GooglePubSubMessage): Promise<unknown[]>;
 }
 
 /**
@@ -72,7 +72,7 @@ export async function handlePulledGmailNotification(
   if (!data) return { action: 'ack', reason: 'invalid-payload' };
 
   const { emailAddress } = data;
-  let source: ExternalSource | null;
+  let source: DbExternalSource | null;
   try {
     source = await deps.findSource(emailAddress);
   } catch (error) {

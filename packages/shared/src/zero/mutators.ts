@@ -6227,12 +6227,7 @@ export const mutators = defineMutators({
         content: z.any().optional(),
         timestamp: z.number(),
         participantId: z.string(),
-        // Slack Connect (Phase 1): caller-generated so the optimistic client run and the
-        // authoritative server run write the SAME value (a uuid minted inside the mutator
-        // would diverge across the two runs). Optional for rolling-deploy safety — when
-        // absent we skip the connect_group row (canvas.connectId stays null and the
-        // workspaceId fallback covers it). This is the host/private row, one per connectId,
-        // so it doubles as the row's primary key (id = connectId).
+        // Accepted for old clients only; the server ignores it and generates its own.
         connectId: z.string().optional(),
         // Legacy fields (pre-XYNE-17290). Accepted so old clients don't get
         // Zod validation errors during a rolling deploy; intentionally

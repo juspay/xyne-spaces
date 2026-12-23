@@ -1,3 +1,5 @@
+import { sharedRuns } from "../../acl/policies/agent-run.js";
+import { currentPrincipal } from "../../acl/principal.js";
 import { prisma } from "../../db.js";
 import { agentRepository } from "../../repositories/agentRepository.js";
 import { agentRunRepository } from "../../repositories/agentRunRepository.js";
@@ -120,6 +122,8 @@ export async function handleChainDebug(ctx: WebhookCommandCtx): Promise<void> {
   }
   lines.push("");
 
+  const p = currentPrincipal();
+  if (p && conversationId) await sharedRuns(p, conversationId, entryAgentSlug);
   const lastRun = conversationId
     ? await agentRunRepository.findLatestByConversation(conversationId, entryAgentSlug).catch(() => null)
     : null;

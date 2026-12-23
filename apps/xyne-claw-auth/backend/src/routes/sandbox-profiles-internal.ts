@@ -8,7 +8,6 @@ import { sandboxRepoConfigRepository } from "../repositories/index.js";
 import {
   SANDBOX_REPO_KEY_PATTERN,
   loadEffectiveRepoConfigs,
-  loadRuntimeRepoConfigs,
   parseRepoSetupConfigForSave,
   parseStoredRepoSetupConfig,
   sameRepoConfig,
@@ -123,12 +122,10 @@ sandboxProfilesInternalRouter.get(
   "/templates",
   guard({ who: ["service:xyne-spaces"] }),
   asyncHandler(async (req, res) => {
-    // the workspace's org when Spaces names one; else every template a profile uses (the runtime's set)
+    // the deployed templates, plus those the workspace's profiles use
     const workspaceId = str(req.query["workspaceId"]);
-    const configs = workspaceId
-      ? await loadEffectiveRepoConfigs(await activeWorkspaceOrg(workspaceId, req))
-      : await loadRuntimeRepoConfigs();
-    ok(res, await listSandboxTemplates(configs));
+    if (!workspaceId) throw badRequest("workspaceId is required");
+    ok(res, await listSandboxTemplates(await loadEffectiveRepoConfigs(await activeWorkspaceOrg(workspaceId, req), workspaceId)));
   }),
 );
 
@@ -186,8 +183,7 @@ sandboxProfilesInternalRouter.put(
       if (!SANDBOX_REPO_KEY_PATTERN.test(key)) {
         throw badRequest("key must be lowercase letters, digits, '.', '_' or '-' (max 64 chars)");
       }
-      // The runtime's cache holds every org's workspace profiles in one map, so a key is still taken
-      // when any org has it; it may belong to another workspace or org.
+      // A key is unique across orgs: taken when any org has it, in this workspace or another.
       const taken = conflict(`sandbox profile key "${key}" is already taken`, "sandbox_profile_exists");
       // a shared read-only sandbox's key is never a workspace's own profile, built-in yet or not
       if (isBuiltIn(key) || isSharedSandboxProfileKey(key) || (await sandboxRepoConfigRepository.keyTakenInAnyOrg(key))) {

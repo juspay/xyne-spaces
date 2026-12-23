@@ -45,10 +45,17 @@ vi.mock("./mcp.js", () => ({
   verifyActionSignatureAny: () => false,
 }));
 vi.mock("../services/goalRelooper.js", () => ({ normalizeGoalCondition: (c: unknown) => (typeof c === "string" && c.trim() ? c.trim() : null) }));
+const claimEventJti = vi.hoisted(() => vi.fn());
+vi.mock("../lib/spaces-event-replay.js", () => ({ claimEventJti }));
+vi.mock("../lib/spaces-delegation.js", () => ({
+  EVENT_HEADER: "x-spaces-event",
+  FLOW_ACTION_PURPOSE: "flow_action",
+  verifySpacesEvent: vi.fn(async () => ({ jti: "j1", purpose: "flow_action", spacesUserId: "user-b", workspaceId: "ws-1" })),
+}));
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => m.stub() } }));
 for (const path of [
-  "../lib/safe-fetch.js", "../lib/run-control.js", "../lib/spaces-delegation.js", "../lib/spaces-request-auth.js",
-  "../lib/spaces-event-replay.js", "../lib/spaces-agent-client.js", "../repositories/index.js", "../services/twinResponseFeedback.js",
+  "../lib/safe-fetch.js", "../lib/run-control.js", "../lib/spaces-request-auth.js",
+  "../lib/spaces-agent-client.js", "../repositories/index.js", "../services/twinResponseFeedback.js",
   "../lib/session-context.js", "../mcpgateway/services/execution.js", "../lib/gateway-approval.js", "../lib/agent-widget-binding.js",
   "../lib/message-queue.js", "../lib/callable-agent-resolver.js", "../surfaces/spaces/client.js", "../lib/fast-mode.js",
   "../lib/xyne-ai-continuation.js", "../lib/skill-apply.js", "../lib/artifact-app-apply.js", "../middleware/agent-acl.js",
@@ -58,7 +65,7 @@ for (const path of [
   vi.doMock(path, () => m.stub());
 }
 
-const { flowActionRouter } = await import("./flow-action.js");
+const { flowActionRouter, agentFlowActionRouter } = await import("./flow-action.js");
 const { runAs } = await import("../acl/principal.js");
 const { servicePrincipal } = await import("../acl/identity.js");
 
@@ -117,5 +124,20 @@ describe("the click's principal", () => {
 
   it("lets a person in an org through to the card's handler", async () => {
     expect(await click("user-b", { actionType: "none" }, "nothing")).toEqual({ status: 200, body: { type: "ack", message: "Unhandled action: nothing" } });
+  });
+});
+
+describe("a click token", () => {
+  type Layer = { route?: { path: string; stack: Array<{ handle: Handle }> } };
+  const verify = (agentFlowActionRouter as unknown as { stack: Layer[] }).stack.find((l) => l.route?.path === "/:appId/action")!.route!.stack[0]!.handle;
+
+  it.each([["replay", 401], ["unavailable", 503]])("whose claim is %s is refused with %i", async (claim, code) => {
+    claimEventJti.mockResolvedValue(claim);
+    const res = { locals: {}, status: vi.fn().mockReturnThis(), json: vi.fn() };
+    const next = vi.fn();
+    await verify({ params: { appId: "app-1" }, headers: {}, body: { context: { userId: "user-b" } } } as unknown as Request, res as unknown as Response, next);
+    expect(res.status).toHaveBeenCalledWith(code);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
+    expect(next).not.toHaveBeenCalled();
   });
 });

@@ -13,6 +13,7 @@ import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
 import { recordKnownMcpTools } from "../lib/mcp-tool-name-index.js";
 import { recordServerTools } from "../tool-sync.js";
+import { isConnectorTool } from "xyne-claw-shared/mcp/connector-tools/index";
 import { PER_CALL_AUTH_SERVER_TYPES, spacesCallAuthMeta } from "xyne-claw-shared/mcp/spaces-call-auth";
 import { getAgentBotAuth, type AgentBotAuth } from "../lib/spaces-bot.js";
 import { EXTRA_CONNECTORS } from "./extra-connectors.js";
@@ -28,10 +29,9 @@ import { MISSING_TOOL_ERROR } from "xyne-claw-shared/mcp/shape";
 /*
  * Builds session keys, credential fingerprints and dispatches, keeps tool-list caches and
  * post-processes results. claw-auth lists and calls a connection itself only with credentials
- * it holds (ones it issued, or ones a person just typed); those go to the MCP service as an
- * `inline` dispatch (mcp/executor.ts); a Spaces server's call goes to the data plane, which runs
- * its call record loop. A stored connection is named by handle (prepareDispatch) and only the
- * data plane opens it.
+ * it issued, as an `inline` dispatch through the data plane (mcp/executor.ts); a Spaces server's
+ * call goes there too, where its call record loop runs. A stored connection is named by handle
+ * (prepareDispatch) and only the data plane opens it. claw-auth never calls the MCP service.
  */
 
 const log = createLogger("runner");
@@ -399,8 +399,7 @@ function forgetToolList(
 }
 
 /**
- * The tools of a connection whose credentials claw-auth holds (issued, or just typed by the
- * person connecting it); never a stored connection's.
+ * The tools of a connection whose credentials claw-auth issued; never a stored connection's.
  */
 export async function listToolsForUser(
   userId: string,
@@ -408,11 +407,11 @@ export async function listToolsForUser(
   serverName: string,
   credentials: Record<string, unknown>,
   agentSlug?: string,
-  options: { fresh?: boolean; lane?: SessionLane; cutoff?: boolean } = {},
+  options: { fresh?: boolean; lane?: SessionLane; cutoff?: boolean; agentOrgId?: string | undefined } = {},
 ): Promise<McpServerTools> {
   const shared = SHARED_TOOL_LIST_SERVER_TYPES.has(serverType);
   const fetchTools = async () => {
-    const listed = await fetchToolsFromServer(userId, serverType, credentials, agentSlug, options.lane);
+    const listed = await fetchToolsFromServer(userId, serverType, credentials, agentSlug, options.lane, options.agentOrgId);
     // No data-plane listing ever covers a server claw-auth lists itself, so this is the only way a
     // tool it gains (e.g. the Vespa search tools) reaches the catalog the agent-config picker reads.
     if (shared) void recordServerTools(serverType, listed).catch((err: unknown) => log.warn(`[mcp/runner] catalog record failed for ${serverType}: ${errMsg(err)}`));
@@ -502,9 +501,10 @@ async function fetchToolsFromServer(
   credentials: Record<string, unknown>,
   agentSlug?: string,
   lane?: SessionLane,
+  agentOrgId?: string,
 ): Promise<McpToolInfo[]> {
   const { ref, credentials: resolved } = await resolveSession(userId, serverType, credentials, agentSlug, lane);
-  return mcpExecutor().listTools(await buildDispatch(userId, ref, resolved, serverType, { credentials }, "", {}, {}));
+  return mcpExecutor().listTools(userId, await buildDispatch(userId, ref, resolved, serverType, { credentials }, "", {}, {}), agentOrgId);
 }
 
 // Servers whose tools' binary output should be forwarded to the user as a file
@@ -520,7 +520,7 @@ const FILE_FORWARDING_SERVERS = new Set<string>([
   "q-analytics-mcp",
 ]);
 
-/** One tool call with credentials claw-auth holds (see listToolsForUser). */
+/** One tool call with credentials claw-auth issued (see listToolsForUser). */
 export async function callTool(
   userId: string,
   serverType: string,
@@ -542,13 +542,13 @@ export async function callTool(
 
   // Every other connector runs in the MCP service, which shapes the result itself.
   if (!isSpacesServer(serverType)) {
-    const dispatch = await buildDispatch(userId, ref, resolved, serverType, { credentials }, tool, params, {});
-    return (await mcpExecutor()
-      .callTool(dispatch)
+    const dispatch = await buildDispatch(userId, ref, resolved, serverType, { credentials }, tool, params, {}, { connectorTools: isConnectorTool(serverType, tool) });
+    return mcpExecutor()
+      .callTool(userId, dispatch)
       .catch((err: unknown) => {
         forgetIfMissing(errMsg(err));
         throw err;
-      })) as McpCallResult;
+      });
   }
 
   // A Spaces call runs only as the person with a Claw user token; the data plane answers facts only.
@@ -576,7 +576,7 @@ const CONNECTOR_TOOLS_KEY_SUFFIX = "::tools";
 
 /** The credentials a dispatched call names: issued ones, or the stored row by handle. */
 export interface DispatchCredentials {
-  /** Issued credentials (Spaces agent tokens, bot tokens, ones a person just typed); empty when `sealed`. */
+  /** Issued credentials (Spaces agent tokens, bot tokens); empty when `sealed`. */
   credentials: Record<string, unknown>;
   /** The connection's vault-sealed row: the data plane opens it, claw-auth never does. */
   sealed?: SealedMcpCredential;
@@ -676,13 +676,7 @@ export async function evictSessionLocal(userId: string, serverType: string, agen
   // scoped session was built on. The pool matches `key` and `${key}:…`.
   dropUserToolLists((candidate) => candidate.startsWith(`${key}#`) || candidate.startsWith(`${key}:`));
   log.info(`[mcp/runner] evicting sessions for ${key}`);
-  if (mcpServiceConfigured()) await mcpExecutor().evict({ scopedKeys: [key] });
-}
-
-export async function evictAllSessionsForUser(userId: string): Promise<void> {
-  const prefix = `${userId}:`;
-  dropUserToolLists((candidate) => candidate.startsWith(prefix));
-  if (mcpServiceConfigured()) await mcpExecutor().evict({ prefixes: [prefix] });
+  if (mcpServiceConfigured()) await mcpExecutor().evict([key]);
 }
 
 function sessionServerType(key: string): string {

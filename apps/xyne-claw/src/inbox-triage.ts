@@ -3,6 +3,7 @@ import { recordChatCompletion } from "./llm-usage.js";
 import { LITELLM, litellmEndpoint } from "./config.js";
 import { createLogger } from "./logger.js";
 import { metric } from "./metrics.js";
+import { internalFetch } from "./safe-fetch.js";
 
 const log = createLogger("inbox-triage");
 
@@ -270,7 +271,7 @@ export async function extractOpenLoops(input: ExtractInput): Promise<ExtractResu
   if (!LITELLM.apiKey) return null;
   const started = Date.now();
   try {
-    const res = await fetch(litellmEndpoint("/v1/chat/completions"), {
+    const res = await internalFetch(litellmEndpoint("/v1/chat/completions"), {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${LITELLM.apiKey}` },
       body: JSON.stringify({

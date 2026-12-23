@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { createLogger } from "../logger.js";
 import { prisma } from "../db.js";
 import { checked, guard } from "../acl/guard.js";
-import { principalOf, isPerson, isSelf, personInOrg, type PersonInOrg } from "../acl/principal.js";
+import { principalOf, isPerson, isSelf, peek, personInOrg, type PersonInOrg } from "../acl/principal.js";
 import * as artifactAcl from "../acl/policies/conversation-artifact.js";
 import { canOpenApp } from "../lib/artifact-app-access.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
@@ -86,10 +86,12 @@ async function clawFileDetails(
 ): Promise<Map<string, ClawFileDetails>> {
   const attachmentIds = rows.filter(isClawFile).map((row) => row.refId);
   if (attachmentIds.length === 0) return new Map();
-  const attachments = await prisma.chatAttachment.findMany({
-    where: { id: { in: attachmentIds } },
-    select: { id: true, metadata: true, mimeType: true, size: true, thumbnailUrl: true },
-  });
+  const attachments = await peek("ChatAttachment", { id: { in: attachmentIds } }, () =>
+    prisma.chatAttachment.findMany({
+      where: { id: { in: attachmentIds } },
+      select: { id: true, metadata: true, mimeType: true, size: true, thumbnailUrl: true },
+    }),
+  );
   const apps = new Map(attachments.map((attachment) => [attachment.id, appRefOf(attachment.metadata)]));
   const openable = await openableAppIds(
     [...apps.values()].flatMap((app) => (app ? [app.appId] : [])),

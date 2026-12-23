@@ -34,6 +34,18 @@ export function deskEmailConfigKey(channelId: string): string {
 const emailRepository = new EmailRepository();
 
 /**
+ * The workspace and tag config key of a `desk-email` source, read from its email row: the email's own workspace and
+ * the config of the channel the email is in.
+ */
+export async function deskEmailTagSource(sourceId: string): Promise<{ workspaceId: string; configKey: string }> {
+  const email = await emailRepository.findById(sourceId);
+  if (!email) {
+    throw new Error(`[TAG-FRAMEWORK] desk-email source: email "${sourceId}" not found`);
+  }
+  return { workspaceId: email.workspaceId, configKey: deskEmailConfigKey(email.channelId) };
+}
+
+/**
  * Context builder for sourceType `desk-email`.
  *
  * `sourceId` is an `Email.id`. The returned context is the ticket's thread

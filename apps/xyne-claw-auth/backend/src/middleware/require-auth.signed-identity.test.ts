@@ -23,15 +23,15 @@ const state = vi.hoisted(() => ({
     spacesInternalUrl: "http://spaces.local",
     encryptionKey: Buffer.from("00".repeat(32), "hex"),
     sessionSigningKey: Buffer.from("11".repeat(32), "hex"),
-    legacySessionSigningKey: Buffer.from("22".repeat(32), "hex"),
     spacesDelegationPublicKeys: {} as Record<string, string>,
   },
 }));
 
 vi.mock("../config.js", () => ({ CONFIG: state.config }));
 const seenJti = vi.hoisted(() => new Set<string>());
+const redisDown = vi.hoisted(() => ({ value: false }));
 vi.mock("../redis.js", () => ({
-  redisService: { getConnection: () => ({ set: async (k: string) => (seenJti.has(k) ? null : (seenJti.add(k), "OK")) }) },
+  redisService: { getConnection: () => ({ set: async (k: string) => redisDown.value ? Promise.reject(new Error("down")) : (seenJti.has(k) ? null : (seenJti.add(k), "OK")), get: async () => "another call's value" }) },
 }));
 vi.mock("../lib/users-jit.js", () => ({
   ensureUserExists: vi.fn(async () => undefined),
@@ -39,7 +39,7 @@ vi.mock("../lib/users-jit.js", () => ({
   userIdAliasesFor: vi.fn(async (id: string) => [id]),
 }));
 vi.mock("../db.js", () => ({
-  prisma: { user: { findUnique: vi.fn() }, orgMember: { findUnique: vi.fn() }, agent: { findUnique: vi.fn() } },
+  prisma: { user: { findUnique: vi.fn() }, orgMember: { findUnique: vi.fn() }, agent: { findUnique: vi.fn() }, agentRun: { findUnique: vi.fn(async () => null) } },
 }));
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() }),
@@ -172,6 +172,19 @@ describe("requireAuth: delegation bound to one request", () => {
     await requireAuth(again.req, again.res, again.next);
     expect(again.next).not.toHaveBeenCalled();
     expect(again.res.status).toHaveBeenCalledWith(401);
+  });
+
+  it("answers 503 when Redis can't say whether the token was used", async () => {
+    const { requireAuth } = await import("./require-auth.js");
+    const { req, res, next } = call({ "x-spaces-delegation": await delegation() });
+    redisDown.value = true;
+    try {
+      await requireAuth(req, res, next);
+    } finally {
+      redisDown.value = false;
+    }
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(503);
   });
 
   it("stacked auth on one request claims the token once", async () => {

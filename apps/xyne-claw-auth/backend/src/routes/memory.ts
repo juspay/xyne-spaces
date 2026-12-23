@@ -15,10 +15,10 @@
  *   - On reject: mark status=rejected; Hindsight is never touched.
  */
 
-import { Router, type Request, type Response } from "express";
+import { Router, type Request, type RequestHandler, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import type { Prisma } from "@prisma/client";
-import { bankIdForAgent, buildRetainMission, DIGITAL_TWIN_BANK_ID, getMemoryProvider, isDigitalTwinAgent } from "xyne-claw-shared";
+import { bankIdForAgentOrg, buildRetainMission, DIGITAL_TWIN_BANK_ID, getMemoryProvider, isDigitalTwinAgent } from "xyne-claw-shared";
 import type { MemoryRecord, EntityGraphEdge } from "xyne-claw-shared";
 import { prisma } from "../db.js";
 import { agentRepository } from "../repositories/index.js";
@@ -88,6 +88,11 @@ function sessionOrgId(req: Request): string {
   return caller(req).orgId;
 }
 
+/** The bank a route's agent names: the twin's single bank, else the agent's bank in the caller's org. */
+function bankFor(req: Request, agentSlug: string): string {
+  return isDigitalTwinAgent(agentSlug) ? DIGITAL_TWIN_BANK_ID : bankIdForAgentOrg(agentSlug, sessionOrgId(req));
+}
+
 /** The person a `user:<id>` tag names; undefined for any other tag. */
 function taggedUser(tag: string): string | undefined {
   return tag.startsWith("user:") ? tag.slice("user:".length) : undefined;
@@ -107,6 +112,11 @@ function runAgent(req: Request): string {
 }
 
 export const memoryRouter = Router();
+/** Shared agent memory is off: of memoryRouter, only the Digital Twin's per-user bank is served. */
+export const twinMemoryOnly: RequestHandler = (req, res, next) => {
+  if (req.path.startsWith("/banks/digital-twin/")) return next();
+  res.status(404).json({ success: false, error: "Agent memory is off" });
+};
 /** Routes a running agent calls for its user (runtime assertion + run token); mounted under /internal/memory. */
 export const memoryInternalRouter = Router();
 
@@ -482,7 +492,7 @@ async function retainReviewRow(review: {
   curatorConfidence: number | null;
   action: string | null;
 }): Promise<string | null> {
-  const bankId = bankIdForAgent(review.agentSlug);
+  const bankId = bankIdForAgentOrg(review.agentSlug, review.orgId);
   // Tuned bank: retain_mission steers Hindsight's fact extraction toward
   // the agent's domain (verified 2026-07-17: unsteered defaults produce
   // thin generic facts). Best-effort agent lookup for the description.
@@ -608,7 +618,7 @@ memoryRouter.post("/banks/:agentSlug/retention-sweep", guard({ who: ["user"], pa
       res.status(400).json({ success: false, error: "maxInvalidations must be a positive integer" });
       return;
     }
-    const summary = await runRetentionSweep(agentSlug, {
+    const summary = await runRetentionSweep(sessionOrgId(req), agentSlug, {
       dryRun: body.dryRun !== false,
       ...(body.maxInvalidations !== undefined ? { maxInvalidations: body.maxInvalidations as number } : {}),
     });
@@ -664,7 +674,7 @@ memoryRouter.get("/banks/:agentSlug/memories", requireUserAuth, guard({ who: ["u
       userTag = canonicalTag;
     }
 
-    const bankId = bankIdForAgent(agentSlug);
+    const bankId = bankFor(req, agentSlug);
 
     // For digital-twin we DO NOT trust Hindsight's tag-filter as a privacy
     // boundary — incident 2026-05-25 confirmed the provider over-matches
@@ -867,7 +877,7 @@ memoryRouter.get("/banks/:agentSlug/stats", requireUserAuth, guard({ who: ["user
     let userTag = (req.query["userTag"] as string | undefined)?.trim();
     const days = RANGE_DAYS[range] ?? 7;
     const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
-    const bankId = bankIdForAgent(agentSlug);
+    const bankId = bankFor(req, agentSlug);
 
     // Per-user privacy gate for the digital-twin bank — see /memories route.
     // Alias-tolerant (raw Spaces id or canonical Claw id), canonicalized so the
@@ -1074,7 +1084,7 @@ memoryRouter.get("/banks/:agentSlug/subsystem-graph", requireUserAuth, guard({ w
   try {
     const agentSlug = req.params["agentSlug"] as string;
     let userTag = (req.query["userTag"] as string | undefined)?.trim();
-    const bankId = bankIdForAgent(agentSlug);
+    const bankId = bankFor(req, agentSlug);
 
     // Per-user privacy gate for the digital-twin bank — see /memories route.
     // Alias-tolerant + canonicalized (see /memories).
@@ -1196,7 +1206,7 @@ memoryRouter.get("/banks/:agentSlug/graph", requireUserAuth, guard({ who: ["user
       ? (await canonicalTwinTag(rawUserTag, caller(req).userId)) ?? undefined
       : rawUserTag;
     if (!(await checkTwinAccess(req, res, agentSlug, "read", { ...(userTag && { userTag }) }))) return;
-    const bankId = bankIdForAgent(agentSlug);
+    const bankId = bankFor(req, agentSlug);
     const getGraph = memory.getEntityGraph?.bind(memory);
     if (!getGraph || !memory.capabilities.entityGraph) {
       res.json({ success: true, data: { nodes: [], edges: [] }, provider: memory.name });
@@ -1332,7 +1342,7 @@ memoryRouter.post("/banks/:agentSlug/recall", requireUserAuth, guard({ who: ["us
     };
     logger.info("[memory] recall request", {
       agentSlug,
-      bankId: bankIdForAgent(agentSlug),
+      bankId: bankFor(req, agentSlug),
       queryLen: query?.length ?? 0,
       budget,
       ...(scope ? { scope } : {}),
@@ -1367,7 +1377,7 @@ memoryRouter.post("/banks/:agentSlug/recall", requireUserAuth, guard({ who: ["us
       tags.push(`user:${requesterId}`);
     }
 
-    const rawResults = await memory.recall(bankIdForAgent(agentSlug), query, {
+    const rawResults = await memory.recall(bankFor(req, agentSlug), query, {
       budget,
       ...(tags.length > 0 ? { tags } : {}),
     });
@@ -1441,7 +1451,7 @@ memoryRouter.get(
         return;
       }
 
-      const history = await getHistory(bankIdForAgent(agentSlug), hindsightMemoryId);
+      const history = await getHistory(bankFor(req, agentSlug), hindsightMemoryId);
       res.json({ success: true, data: history });
     } catch (err) {
       logger.error("[memory] GET /banks/:agentSlug/memories/:id/history failed", {
@@ -1462,7 +1472,7 @@ memoryRouter.delete("/banks/:agentSlug/memories/:hindsightMemoryId", requireUser
     // logged-in user could delete arbitrary Twin memories by ID.
     if (!(await checkTwinAccess(req, res, agentSlug, "delete", { hindsightMemoryId }))) return;
 
-    await memory.deleteMemory(bankIdForAgent(agentSlug), hindsightMemoryId);
+    await memory.deleteMemory(bankFor(req, agentSlug), hindsightMemoryId);
 
     await prisma.pendingMemoryReview.updateMany({
       where: { orgId: sessionOrgId(req), agentSlug, hindsightMemoryId, status: { in: ["pending", "approved"] } },
@@ -1547,7 +1557,7 @@ memoryRouter.post("/banks/:agentSlug/consolidate", requireUserAuth, guard({ who:
     }
 
     // Twin: always the requester's own facts, never the whole shared bank.
-    const result = await consolidate(bankIdForAgent(agentSlug), {
+    const result = await consolidate(bankFor(req, agentSlug), {
       ...(isTwin ? { observationScopes: [[`user:${requesterId}`]] } : {}),
     });
 
@@ -1701,7 +1711,7 @@ memoryRouter.post("/banks/:agentSlug/memories/import", requireUserAuth, guard({ 
     }
 
     if (isTwin) await ensureTwinBank();
-    const bankId = bankIdForAgent(agentSlug);
+    const bankId = bankFor(req, agentSlug);
 
     // Chunk-level isolation: one bad chunk must not lose the rest of the
     // archive. Failures are counted and reported, never silently dropped.
@@ -2453,7 +2463,7 @@ memoryRouter.post("/banks/:agentSlug/clear-all", requireUserAuth, guard({ who: [
       return;
     }
 
-    const deleted = await memory.clearAll(bankIdForAgent(agentSlug));
+    const deleted = await memory.clearAll(bankFor(req, agentSlug));
     const reviews = await prisma.pendingMemoryReview.updateMany({
       where: { orgId: sessionOrgId(req), agentSlug, status: { in: ["pending", "approved"] } },
       data: { status: "rejected", updatedAt: new Date() },
@@ -2498,7 +2508,7 @@ memoryRouter.delete("/banks/:agentSlug/subsystems/:subsystem", requireUserAuth, 
       return;
     }
 
-    const deleted = await memory.deleteByTag(bankIdForAgent(agentSlug), `subsystem:${subsystem}`);
+    const deleted = await memory.deleteByTag(bankFor(req, agentSlug), `subsystem:${subsystem}`);
     const reviews = await prisma.pendingMemoryReview.updateMany({
       where: { orgId: sessionOrgId(req), agentSlug, subsystem, status: { in: ["pending", "approved"] } },
       data: { status: "rejected", updatedAt: new Date() },
@@ -2567,6 +2577,7 @@ memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, guard({ w
     const now = new Date();
     const reviewDate = now.toISOString().slice(0, 10); // YYYY-MM-DD
     const sessionId = `${source}-${now.getTime()}-${filename}`.slice(0, 200);
+    const bankId = bankIdForAgentOrg(agentSlug, agent.orgId);
 
     // Respond immediately — the parse + map-reduce distill is slow and must not
     // block the request. Candidates appear in the review queue when done.
@@ -2581,12 +2592,11 @@ memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, guard({ w
         // facts. The legacy map-reduce distill (MEMORY_SESSION_INGEST=0)
         // queues per-subsystem review rows instead.
         if (process.env["MEMORY_SESSION_INGEST"] !== "0") {
-          const parsed = await parseSessionFile({ sessionId, agentSlug, userId, filename, source, rawSession: content });
+          const parsed = await parseSessionFile({ sessionId, agentSlug, userId, filename, source, rawSession: content, bankId });
           if (!parsed) {
             logger.warn("[memory] /upload-session parse produced no transcript", { agentSlug, filename, by: userId });
             return;
           }
-          const bankId = bankIdForAgent(agentSlug);
           await memory.ensureBank(bankId, {
             mission: `Shared memory for xyne-claw agent "${agentSlug}".`,
             retainMission: buildRetainMission({ name: agent.name, description: agent.description }),
@@ -2639,7 +2649,7 @@ memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, guard({ w
           return;
         }
 
-        const candidates = await distillSessionFile({ sessionId, agentSlug, userId, filename, source, rawSession: content });
+        const candidates = await distillSessionFile({ sessionId, agentSlug, userId, filename, source, rawSession: content, bankId });
         if (candidates.length === 0) {
           logger.info("[memory] /upload-session produced no candidates", { agentSlug, filename, by: userId });
           return;

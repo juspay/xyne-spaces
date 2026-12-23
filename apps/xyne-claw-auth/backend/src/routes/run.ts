@@ -18,6 +18,7 @@ import {
   requireAuth,
   requireResultToken,
   requireAgentRun,
+  requireAgentRunOrEnded,
 } from "../middleware/require-auth.js";
 import { addRunCredentials, claimTicketFor, DataPlaneError, progressTargetFor } from "../lib/data-plane.js";
 import { endReplyStream, forwardReplyDeltas, markReplyStreaming, ReplyDelta } from "../lib/data-plane-reply.js";
@@ -34,6 +35,7 @@ import {
 import { requireRuntime, requireService } from "../lib/service-assertion.js";
 import { openSealedBody, revealAnswerBody } from "../lib/reveal-answer.js";
 import { cancelRun } from "../lib/run-control.js";
+import { runFinished } from "../lib/run-ended.js";
 import { guard } from "../acl/guard.js";
 import { currentPrincipal, isPerson, type Principal } from "../acl/principal.js";
 import * as conversation from "../acl/policies/conversation.js";
@@ -100,6 +102,8 @@ internalRouter.get("/callable-agent-spec", requireAgentRun, guard({ who: ["run"]
           userId,
           agentSlug: resolvedSpec.spec.slug,
           ...(resolvedSpec.spec.spacesAppId ? { spacesAppId: resolvedSpec.spec.spacesAppId } : {}),
+          callee: true,
+          runIssuedAt: req.session?.runIssuedAt,
           ttlSeconds: 6 * 60 * 60,
         }),
       },
@@ -121,6 +125,7 @@ internalRouter.post("/data-plane/ticket", requireAgentRun, guard({ who: ["run"] 
     return;
   }
   try {
+    if (await runFinished(sessionId, req.session?.runIssuedAt ?? 0)) throw new DataPlaneError(409, "the run has finished");
     res.json({ success: true, data: await claimTicketFor(sessionId) });
   } catch (err) {
     const status = err instanceof DataPlaneError && [404, 409].includes(err.status) ? err.status : 503;
@@ -264,7 +269,7 @@ const DelegatedRunFinishBody = z.looseObject({
   toolsUsed: z.array(Id).max(1000).optional(),
 });
 
-internalRouter.post("/delegated-run/finish", requireAgentRun, guard({ who: ["run"] }), openSealedBody, async (req: Request, res: Response) => {
+internalRouter.post("/delegated-run/finish", requireAgentRunOrEnded, guard({ who: ["run"] }), openSealedBody, async (req: Request, res: Response) => {
   try {
     const parsed = DelegatedRunFinishBody.safeParse(req.body ?? {});
     if (!parsed.success) {
@@ -537,6 +542,7 @@ router.post(
               const row = await prisma.chatAttachment.create({
                 data: {
                   uploaderUserId: userId,
+                  orgId: run.orgId,
                   storageProvider: "gcs",
                   url: destPath,
                   originalFilename: att.fileName,

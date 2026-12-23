@@ -8,7 +8,7 @@
  */
 import { prisma } from "../../db.js";
 import { canReadAgentFile } from "../../lib/agent-file-access.js";
-import { isPersonInOrg, type Principal } from "../principal.js";
+import { addGrant, isPersonInOrg, peek, type Principal } from "../principal.js";
 
 /** Did they upload this file? Nobody else passes, admins included. */
 export async function own(p: Principal, id: string): Promise<boolean> {
@@ -19,9 +19,13 @@ export async function own(p: Principal, id: string): Promise<boolean> {
 export async function read(p: Principal, id: string): Promise<boolean> {
   if (await own(p, id)) return true;
   if (!isPersonInOrg(p)) return false;
-  const file = await prisma.chatAttachment.findUnique({
-    where: { id },
-    select: { id: true, chatMessageId: true, uploaderUserId: true },
-  });
-  return !!file && canReadAgentFile(file, p);
+  const file = await peek("ChatAttachment", { id }, () =>
+    prisma.chatAttachment.findUnique({
+      where: { id },
+      select: { id: true, chatMessageId: true, uploaderUserId: true },
+    }),
+  );
+  if (!file || !(await canReadAgentFile(file, p))) return false;
+  addGrant("ChatAttachment", { id }, { read: true });
+  return true;
 }

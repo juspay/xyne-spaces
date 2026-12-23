@@ -99,7 +99,8 @@ function request(userId: string, spacesUserId?: string): Principal {
 async function mayRead(p: Principal, target = file): Promise<boolean> {
   state.files = [target];
   const { read } = await import("../acl/policies/attachment.js");
-  return read(p, target.id);
+  const { runAs } = await import("../acl/principal.js");
+  return runAs(p, () => read(p, target.id));
 }
 
 function postedInThread(conversationId = THREAD, overrides: Partial<Message> = {}): void {

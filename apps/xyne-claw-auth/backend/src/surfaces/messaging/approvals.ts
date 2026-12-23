@@ -13,6 +13,7 @@
  * own — it is single-use, chat-bound, and re-checked against the live
  * identity at redemption.
  */
+import { asPerson } from "../../lib/act-as.js";
 import { createLogger } from "../../logger.js";
 import { errMsg } from "../../lib/errors.js";
 import { executeApprovedWrite, type SignedWriteAction } from "../../lib/approved-write.js";
@@ -231,6 +232,7 @@ function parseSignedAction(raw: unknown): SignedWriteAction | null {
     ...(str(r["agentSlug"]) ? { agentSlug: str(r["agentSlug"]) } : {}),
     ...(str(r["spacesAppId"]) ? { spacesAppId: str(r["spacesAppId"]) } : {}),
     ...(str(r["subagentId"]) ? { subagentId: str(r["subagentId"]) } : {}),
+    ...(str(r["queuedBy"]) ? { queuedBy: str(r["queuedBy"]) } : {}),
   };
 }
 
@@ -398,8 +400,11 @@ async function recordOutcome(
     orgId,
   };
   try {
-    await chatMessageRepository.create({ ...common, role: "user", content: decision });
-    await chatMessageRepository.create({ ...common, role: "assistant", content: outcome, status: "completed" });
+    // The card's person, from the server's own parked record (no request principal here).
+    await asPerson(option.userId, orgId, async () => {
+      await chatMessageRepository.create({ ...common, role: "user", content: decision });
+      await chatMessageRepository.create({ ...common, role: "assistant", content: outcome, status: "completed" });
+    }, { background: true });
   } catch (err) {
     log.warn(`[approvals] could not record outcome in ${option.conversationId}: ${errMsg(err)}`);
   }

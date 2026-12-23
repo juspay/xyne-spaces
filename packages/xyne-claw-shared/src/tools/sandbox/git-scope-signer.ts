@@ -26,6 +26,7 @@
 
 import type { GitScopeClaim } from "@xyne/kata-sdk";
 import { readUnverifiedGitScope } from "../../git-scope/token.js";
+import { configuredFetch } from "../../mcp/safe-fetch.js";
 
 /** The claw-auth route, for one run session. */
 
@@ -91,7 +92,7 @@ export interface GitScopeSignerTransport {
 export interface RequestGitScopeOptions {
   transport: GitScopeSignerTransport;
   request: GitScopeSignRequest;
-  fetchImpl?: typeof fetch;
+  fetchImpl?: (url: string, init: RequestInit) => Promise<Response>;
   timeoutMs?: number;
 }
 
@@ -108,7 +109,7 @@ export async function requestGitScope(options: RequestGitScopeOptions): Promise<
   }
   // the address for this run's session; tests may pass their own fetch, else the real one is used
   const url = gitScopeSignerUrl(authUrl, transport.runSessionId);
-  const doFetch = options.fetchImpl ?? fetch;
+  const doFetch = options.fetchImpl ?? ((target, init) => configuredFetch(target, init, { origins: [authUrl], stream: true, maxRedirects: 0 }));
 
   // call claw-auth: the service proof says "this is the runtime", the bearer token says
   // "for this run". the body is the claim we want a list for. give up after the timeout.

@@ -26,9 +26,12 @@ vi.mock("../../logger.js", () => ({
 
 const { recordTurnAndDecide, goalLoop } = await import("./goal.js");
 const { validateLoopSpec } = await import("../engine.js");
+const { runAs } = await import("../../acl/principal.js");
 
 const goal = (overrides: Record<string, unknown> = {}) => ({
   conversationId: "conv",
+  userId: "a",
+  agentSlug: "helper",
   condition: "ship it",
   turnCount: 1,
   maxTurns: 5,
@@ -37,7 +40,10 @@ const goal = (overrides: Record<string, unknown> = {}) => ({
   runPayload: { agentSlug: "a" },
   ...overrides,
 });
-const decide = (lastTurnResult = "worked") => recordTurnAndDecide({ conversationId: "conv", lastTurnResult });
+/** The turn of `userId`'s run of `agentSlug` finished (the result callback runs as that run). */
+const decide = (lastTurnResult = "worked", userId = "a", agentSlug = "helper") =>
+  runAs({ kind: "run", userId, ids: [userId], orgId: "org-1", sessionId: "s", agentSlug }, () =>
+    recordTurnAndDecide({ conversationId: "conv", agentSlug, lastTurnResult }));
 
 beforeEach(() => {
   state.goal = goal();
@@ -55,6 +61,12 @@ describe("recordTurnAndDecide", () => {
   it("does nothing without an active goal", async () => {
     state.goal = null;
     expect(await decide()).toEqual({ kind: "noActiveGoal" });
+  });
+
+  it("isn't moved by a teammate's turn in the thread, nor by another agent's", async () => {
+    expect(await decide("B's answer", "b")).toEqual({ kind: "noActiveGoal" });
+    expect(await decide("other agent", "a", "other")).toEqual({ kind: "noActiveGoal" });
+    expect(state.calls).toEqual([]);
   });
 
   it("continues with the next turn while the judge says not met", async () => {

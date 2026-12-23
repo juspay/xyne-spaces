@@ -20,7 +20,7 @@ import type { HttpMcpAdapter } from "../types.js";
  * There is no long-lived personal-access-token flow for this server — a
  * manually pasted "Bearer token" (as a self-serve form field would collect)
  * is not how a user obtains one in the first place, and it wouldn't refresh.
- * See routes/clickup-oauth.ts for the flow.
+ * The data plane runs the sign-in (its plane/connect.rs).
  */
 export const clickupAdapter: HttpMcpAdapter = {
   transport: "http",

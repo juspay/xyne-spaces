@@ -12,7 +12,7 @@ import { prisma } from "../../db.js";
 import { baseConversationId } from "../../lib/conversation-access.js";
 import { conversationKind } from "../../lib/conversation-kind.js";
 import type { Verdict } from "../guard.js";
-import { addGrant, isPersonInOrg, type PersonInOrg, type Principal } from "../principal.js";
+import { addGrant, isPersonInOrg, peek, type PersonInOrg, type Principal } from "../principal.js";
 import { ownedBy, ownerOf, read as readConversation } from "./conversation.js";
 
 /**
@@ -45,9 +45,14 @@ export async function readIn(p: Principal, conversationId: string): Promise<Verd
   return { ok: true, value: isParticipant };
 }
 
-/** The conversation an artifact belongs to, if it's in this org; else null. */
+/**
+ * The conversation an artifact belongs to, if it's in this org; else null. A peek: the database rule
+ * hides another creator's row until read() decides whether to open it.
+ */
 async function conversationOf(orgId: string, id: string): Promise<string | null> {
-  const row = await prisma.conversationArtifact.findFirst({ where: { id, orgId }, select: { conversationId: true } });
+  const where = { id, orgId };
+  const row = await peek("ConversationArtifact", where, () =>
+    prisma.conversationArtifact.findFirst({ where, select: { conversationId: true } }));
   return row?.conversationId ?? null;
 }
 

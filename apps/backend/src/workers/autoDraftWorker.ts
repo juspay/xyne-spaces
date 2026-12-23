@@ -42,12 +42,12 @@ class AutoDraftWorker {
       throw new Error(`AutoDraftWorker: channel ${channelId} not found or has no workspaceId`);
     }
 
-    const dispatched = await retriggerAutoDraft(workspaceId, ticketId);
+    const dispatched = await retriggerAutoDraft(workspaceId, ticketId, channelId);
 
     if (dispatched) {
       logger.info(`[AUTO-DRAFT-WORKER] Draft triggered for ticket ${ticketId}`);
     } else {
-      logger.info(`[AUTO-DRAFT-WORKER] Draft skipped for ticket ${ticketId} — ticket/email not found`);
+      logger.info(`[AUTO-DRAFT-WORKER] Draft skipped for ticket ${ticketId} — ticket/email not found, or ticket not in channel ${channelId}`);
     }
   }
 

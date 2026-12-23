@@ -19,13 +19,14 @@
  * name that target. What the runtime gets in place of a key: data-plane-credentials.ts.
  */
 
+import { isAgentRunUser } from "./agent-owned-run.js";
 import { internalFetch } from "./safe-fetch.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
 import { prisma } from "../db.js";
-import { CardClick, TransitKey, type RunClient } from "./transit.js";
+import { CardClick, INTAKE_KEY_CHANGED, TASK_SEAL_REFUSED, TransitKey, type RunClient, type SealedTask } from "./transit.js";
 import { createLogger } from "../logger.js";
 import type { RunFile } from "./run-files.js";
 import { errMsg } from "./errors.js";
@@ -161,6 +162,20 @@ export class DataPlaneError extends Error {
   }
 }
 
+/**
+ * prepareRun's answer (start-run.ts) when the data plane refused a turn the browser sealed (lib/transit.ts): the
+ * intake key changed, or the device signature doesn't name this box, this intake key or this command.
+ * Undefined for any other refusal, which keeps its own answer.
+ */
+export function sealedTaskRefusal(err: unknown): { status: number; error: string } | undefined {
+  if (!(err instanceof DataPlaneError)) return undefined;
+  if (err.status === 409 && err.reason === INTAKE_KEY_CHANGED) return { status: 409, error: INTAKE_KEY_CHANGED };
+  if (err.status === 403 && (["signature-wrong-task", "signature-wrong-intake-key", "signature-wrong-command"].includes(err.reason ?? ""))) {
+    return { status: 403, error: TASK_SEAL_REFUSED };
+  }
+  return undefined;
+}
+
 /** History opens carry up to 500 texts. */
 const MAX_REPLY_BYTES = 64 * 1024 * 1024;
 
@@ -267,7 +282,10 @@ export async function isTransitRun(sessionId: string): Promise<boolean> {
  */
 export async function transitCitationTokens(sessionId: string): Promise<string[] | undefined> {
   if (!(await isTransitRun(sessionId))) return undefined;
-  const run = await prisma.agentRun.findUnique({ where: { sessionId }, select: { metadata: true } }).catch(() => null);
+  const run = await prisma.agentRun.findUnique({ where: { sessionId }, select: { metadata: true } }).catch((err: unknown) => {
+    log.warn(`[data-plane] citation tokens not read session=${sessionId}: ${errMsg(err)}`);
+    return null;
+  });
   return citationTokensOf(run?.metadata);
 }
 
@@ -450,6 +468,8 @@ interface DataPlaneRunInput {
   approval?: RunApproval | undefined;
   /** The task text the device signature names (runStartText), sent instead of `task`. */
   signedTask?: string | undefined;
+  /** The task as the browser sealed it (lib/transit.ts), sent in place of any text. */
+  sealedTask?: SealedTask | undefined;
   /** The command the runtime expands for this run, when claw-auth names it (runStartText). */
   command?: string | undefined;
   /** The thread message a mention run replies to (TaskMeta `message`). */
@@ -496,13 +516,14 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
   const continuation = !!input.approval && "continues" in input.approval;
   const context = !continuation && input.context?.trim() ? input.context : undefined;
   const cardClick = !!input.approval && "card" in input.approval && !!input.approval.card;
-  const start = runStartText(input);
+  // A sealed task has no text here: its command is the one the browser sent beside it and signed.
+  const start = input.sealedTask ? runStartText({ task: "", command: input.command }) : runStartText(input);
   // Everything the run starts from is sealed at the data plane here: the task, the context
   // and what the user attached (run-files.ts). claw gets references and names.
   const { runId, streamKeys, task, context: sealedContext, files } = await call(
     "/v1/runs/start",
     {
-      ...(continuation || cardClick ? {} : { task: start.task }),
+      ...(continuation || cardClick ? {} : input.sealedTask ? { sealedTask: input.sealedTask, ...(input.command ? { command: input.command } : {}) } : { task: start.task }),
       ...(context ? { context } : {}),
       ...(!continuation && input.files?.length ? { files: input.files } : {}),
       ...(transit ? { transitKeys: [transit.key] } : {}),
@@ -628,8 +649,9 @@ export interface ConnectionActor {
   agentId?: string | undefined;
 }
 
-/** The person acting (the scope token's owner): their org and id. */
-export async function connectionActor(userId: string): Promise<ConnectionActor> {
+/** Who is acting (the scope token's owner): the person's org and id, or `agentOrgId` for a run the agent owns. */
+export async function connectionActor(userId: string, agentOrgId?: string): Promise<ConnectionActor> {
+  if (isAgentRunUser(userId) && agentOrgId) return { orgId: agentOrgId, userId };
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } });
   if (!user?.orgId) throw new Error(`no org for user ${userId}`);
   return { orgId: user.orgId, userId };
@@ -824,6 +846,48 @@ export async function revokeConnectionDelegation(
     feature: grant.feature,
     ...(grant.deviceSignature ? { deviceSignature: grant.deviceSignature } : {}),
   });
+}
+
+// ── Connecting (the data plane's plane/connect.rs) ─────────────────────────────────────────────
+// claw-auth relays what the browser encrypted, or an OAuth code, and stores the ciphertext. What
+// it lists or calls with credentials it issued, and the sessions it closes, go through here too.
+
+const Ciphertext = z.object({ ciphertext: z.string().min(1) });
+
+/** A connector's typed fields opened, tried (`check`) and sealed; a refusal (422) seals nothing. `box` unset: no fields. */
+export async function obtainConnectorCredential(
+  actor: ConnectionActor,
+  credential: CredentialScope,
+  input: { serverType: string; httpTemplate: DispatchRequest["connector"]["httpTemplate"]; box: TypedKeyBox | undefined; required: string[]; check: { name: string; params: Record<string, unknown> } | undefined },
+): Promise<string> {
+  return (await call("/v1/mcp/credentials/obtain", { credential: credentialClaim(credential), ...input }, Ciphertext, scoped(actor, [credential], ["encrypt"]), CONNECT_TIMEOUT_MS)).ciphertext;
+}
+
+/** Longer than the data plane's own limits for a check (45 s for the tool, 45 s for a listing after it). */
+const CONNECT_TIMEOUT_MS = 120_000;
+
+/** Start a connector's OAuth sign-in: the consent URL, and the flow that finishes it. */
+export async function startConnectorGrant(actor: ConnectionActor, credential: CredentialScope, input: { serverType: string; redirectUri: string; state: string }): Promise<{ flow: string; url: string }> {
+  return call("/v1/mcp/grant/start", { credential: credentialClaim(credential), ...input }, z.object({ flow: z.string().min(1), url: z.string().min(1) }), scoped(actor, [credential], ["encrypt"]), CONNECT_TIMEOUT_MS);
+}
+
+/** Exchange the code the provider sent back: the sealed tokens. */
+export async function finishConnectorGrant(actor: ConnectionActor, credential: CredentialScope, input: { serverType: string; flow: string; code: string }): Promise<string> {
+  return (await call("/v1/mcp/grant/finish", { credential: credentialClaim(credential), ...input }, Ciphertext, scoped(actor, [credential], ["encrypt"]), CONNECT_TIMEOUT_MS)).ciphertext;
+}
+
+/** A list or call with credentials claw-auth issued itself (`inline`); never a stored connection's. */
+export async function dispatchIssued<S extends z.ZodType>(actor: ConnectionActor, dispatch: DispatchRequest, result: S): Promise<z.output<S>> {
+  const headers = { [ENCRYPTION_SCOPE_TOKEN_HEADER]: connectionScopeToken(actor, undefined) };
+  const reply = await call("/v1/mcp/issued", { dispatch }, z.object({ result: z.unknown() }), headers, MCP_TIMEOUT_MS);
+  const parsed = result.safeParse(reply.result);
+  if (!parsed.success) throw new DataPlaneError(502, "data plane: bad /v1/mcp/issued reply");
+  return parsed.data;
+}
+
+/** Close live MCP sessions, by key, or a server type's (`"*"`: all). → how many. */
+export async function closeMcpSessions(which: { scopedKeys: string[] } | { serverType: string }): Promise<number> {
+  return (await call("/v1/mcp/sessions/close", which, z.object({ closed: z.number().catch(0) }))).closed;
 }
 
 // ── Stored model credentials (the data plane's plane/credentials.rs) ────────────────────────

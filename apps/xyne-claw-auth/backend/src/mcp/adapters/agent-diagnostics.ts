@@ -1,5 +1,5 @@
 import { prisma } from "../../db.js";
-import { isAgentAdmin } from "../../middleware/agent-acl.js";
+import { adminRunOf } from "./admin-run.js";
 import { createLogger } from "../../logger.js";
 import { normalizeError } from "./fleet-stats.js";
 
@@ -233,7 +233,8 @@ export async function handleGetAgentDiagnostics(
   requestingUserId?: string,
 ): Promise<string> {
   if (!contextOrgId) return JSON.stringify({ error: "contextOrgId is required" });
-  if (!requestingUserId || !(await isAgentAdmin(requestingUserId, contextOrgId))) {
+  // The org's runs, not just the admin's own: orgView opens them for this run (acl/policies/agent-run.ts).
+  if (!requestingUserId || !(await adminRunOf(contextOrgId))) {
     log.warn(`[agent-diagnostics] refused non-admin requester=${requestingUserId ?? "none"} orgId=${contextOrgId}`);
     return JSON.stringify({ error: "get_agent_diagnostics is restricted to agent admins of this org." });
   }

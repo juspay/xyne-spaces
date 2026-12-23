@@ -13,6 +13,7 @@ import { prisma } from "../db.js";
 import { enterAs, isPerson, principalOf, type PersonPrincipal, type Principal } from "../acl/principal.js";
 import { activeOrgOfUser, runPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
+import { runEnded } from "../lib/run-ended.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("require-auth");
@@ -346,7 +347,7 @@ function clearUserPin(req: Request): void {
 
 // The delegation verified for this request: auth is stacked (mount level and per
 // route), and a bound token's jti may be claimed only once.
-type DelegationOutcome = Awaited<ReturnType<typeof verifySpacesDelegation>> | "replay";
+type DelegationOutcome = Awaited<ReturnType<typeof verifySpacesDelegation>> | "replay" | "unavailable";
 const verifiedDelegations = new WeakMap<Request, { raw: string; outcome: DelegationOutcome }>();
 
 async function verifiedDelegation(req: Request, raw: string): Promise<DelegationOutcome> {
@@ -358,7 +359,8 @@ async function verifiedDelegation(req: Request, raw: string): Promise<Delegation
     rawBody: (req as unknown as { rawBody?: Buffer }).rawBody ?? Buffer.alloc(0),
   });
   if (typeof outcome !== "string") {
-    outcome = (await claimDelegationJti(outcome.jti)) ? outcome : "replay";
+    const claim = await claimDelegationJti(outcome.jti);
+    if (claim !== "fresh") outcome = claim;
   }
   verifiedDelegations.set(req, { raw, outcome });
   return outcome;
@@ -381,7 +383,7 @@ async function resolveSignedIdentity(req: Request): Promise<"rejected" | "unavai
     const delegation = await verifiedDelegation(req, delegationRaw);
     if (typeof delegation === "string") {
       log.warn(`[require-auth] delegation token rejected (${delegation}) ${req.method} ${req.originalUrl ?? req.url}`);
-      return "rejected";
+      return delegation === "unavailable" ? "unavailable" : "rejected";
     }
     clearUserPin(req);
     // The token's workspace mapping is registered or confirmed from what Spaces signed into it; a
@@ -488,6 +490,15 @@ export async function requireAuth(
  * requireRuntime; it verifies the assertion itself if not already done.
  */
 export async function requireAgentRun(req: Request, res: Response, next: NextFunction): Promise<void> {
+  await enterAgentRun(req, res, next, false);
+}
+
+/** requireAgentRun, also after the run ended: for a report an agent it called may finish later than it. */
+export async function requireAgentRunOrEnded(req: Request, res: Response, next: NextFunction): Promise<void> {
+  await enterAgentRun(req, res, next, true);
+}
+
+async function enterAgentRun(req: Request, res: Response, next: NextFunction, mayHaveEnded: boolean): Promise<void> {
   const caller = await authenticateCaller(req, ["xyne-claw"]);
   if (caller === "unavailable") {
     res.status(503).json({ success: false, error: "Service authentication unavailable" });
@@ -503,6 +514,18 @@ export async function requireAgentRun(req: Request, res: Response, next: NextFun
     res.status(401).json({ success: false, error: "Run token required" });
     return;
   }
+  try {
+    if (!mayHaveEnded && (await runEnded(run))) {
+      log.warn(`[require-agent-run] run token rejected (run-ended) ${req.method} ${req.originalUrl ?? req.url}`);
+      res.status(401).json({ success: false, error: "Run token required" });
+      return;
+    }
+  } catch (err) {
+    log.warn("[require-agent-run] run lookup failed:", err instanceof Error ? err.message : err);
+    res.setHeader("Retry-After", "1");
+    res.status(503).json({ success: false, error: "Authentication service unavailable", code: "AUTH_UPSTREAM_UNAVAILABLE" });
+    return;
+  }
   clearUserPin(req);
   req.headers["x-user-id"] = run.uid;
   req.session = {
@@ -510,6 +533,8 @@ export async function requireAgentRun(req: Request, res: Response, next: NextFun
     sessionId: run.sid,
     ...(run.aslug ? { agentSlug: run.aslug } : {}),
     ...(run.appid ? { spacesAppId: run.appid } : {}),
+    ...(run.conv ? { sessionConversationId: run.conv } : {}),
+    runIssuedAt: run.oiat ?? run.iat,
   };
   const orgId = await attachOrgContext(req, run.uid);
   rememberUser(req, run.uid, orgId, "run-token");

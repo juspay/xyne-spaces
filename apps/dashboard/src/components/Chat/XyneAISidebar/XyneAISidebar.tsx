@@ -125,17 +125,11 @@ import { resendFailedTurn } from './utils/resendFailedTurn';
 import {
   buildXyneAIStreamThreadId,
   getChannelIdFromStreamThreadId,
+  newStreamSlotKey,
 } from '../../../utils/xyneAIStreamThreadId';
 
 /** A request Buddy passed on waits this long at most for what answers it to show. */
 const BUDDY_HANDOFF_MAX_MS = 15_000;
-
-function newStreamSlotKey(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `draft-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
-}
 
 const DEBUGGER_WIDTH_STORAGE_KEY = 'ask-ai-debug-width';
 
@@ -1858,7 +1852,7 @@ const XyneAISidebar = ({
         break;
       }
     }
-    if (!lastUserMessage) return;
+    if (!lastUserMessage || lastUserMessage.textUnavailable) return;
 
     abortCurrentRequest();
 
@@ -2865,7 +2859,10 @@ const XyneAISidebar = ({
                                     onInterceptPendingAction={onInterceptPendingAction}
                                     onRatingChange={handleRatingChange}
                                     onRegenerate={
-                                      !isLegacyConversation && isLatestBotMessage
+                                      !isLegacyConversation &&
+                                      isLatestBotMessage &&
+                                      ![...displayMessages].reverse().find(m => m.type === 'user')
+                                        ?.textUnavailable
                                         ? () => void handleRegenerate()
                                         : undefined
                                     }
@@ -2883,13 +2880,18 @@ const XyneAISidebar = ({
                                         : undefined
                                     }
                                     onEditSubmit={
-                                      !isLegacyConversation && isLatestUserMessage
+                                      !isLegacyConversation &&
+                                      isLatestUserMessage &&
+                                      !message.textUnavailable
                                         ? (newContent: string, context?: EditedMessageContext) =>
                                             void handleEditMessage(message.id, newContent, context)
                                         : undefined
                                     }
                                     onEditMobile={
-                                      !isLegacyConversation && isLatestUserMessage && isMobile
+                                      !isLegacyConversation &&
+                                      isLatestUserMessage &&
+                                      isMobile &&
+                                      !message.textUnavailable
                                         ? () => handleEditMobile(message.id)
                                         : undefined
                                     }

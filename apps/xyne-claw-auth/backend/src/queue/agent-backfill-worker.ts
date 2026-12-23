@@ -8,29 +8,39 @@
  * agent runs — one backfill at a time keeps it from starving interactive load.
  */
 
-import { UnrecoverableError, Worker, type Job } from "bullmq";
+import { Worker, type Job } from "bullmq";
 import { errMsg } from "../lib/errors.js";
 import { redisService } from "../redis.js";
 import { createLogger, createTraceId } from "../logger.js";
 import { backfillBatches } from "../services/memoryCronService.js";
+import { currentPrincipal, runAs } from "../acl/principal.js";
+import { agentView } from "../acl/policies/agent-run.js";
+import { userPrincipal } from "../acl/identity.js";
 import { AGENT_BACKFILL_QUEUE_NAME, type AgentBackfillJobData } from "./agent-backfill-queue.js";
 
 const logger = createLogger("agent-backfill-worker", createTraceId());
 
 let worker: Worker<AgentBackfillJobData> | undefined;
 
+/**
+ * A backfill, as the person who asked for it, in the agent's org. The route checked they may edit
+ * the agent; it is checked again here, and that check opens the agent's runs, whoever ran them.
+ */
+export async function runAgentBackfillJob(job: Pick<Job<AgentBackfillJobData>, "id" | "data">) {
+  const { orgId, agentSlug, from, to, requestedBy } = job.data;
+  logger.info("[agent-backfill] start", { orgId, agentSlug, from, to, requestedBy, jobId: job.id });
+  const summary = await runAs(await userPrincipal(requestedBy, orgId), async () => {
+    if (!(await agentView(currentPrincipal()!, agentSlug))) throw new Error(`agent-backfill: ${requestedBy} may no longer edit ${agentSlug}`);
+    return backfillBatches(orgId, agentSlug, { from, to });
+  });
+  logger.info("[agent-backfill] done", { agentSlug, jobId: job.id, ...summary });
+  return summary;
+}
+
 export function initAgentBackfillWorker(): Worker<AgentBackfillJobData> {
   worker = new Worker<AgentBackfillJobData>(
     AGENT_BACKFILL_QUEUE_NAME,
-    async (job: Job<AgentBackfillJobData>) => {
-      const { orgId, agentSlug, from, to, requestedBy } = job.data;
-      // A job queued before jobs carried their org can't be scoped to one: it doesn't run.
-      if (!orgId) throw new UnrecoverableError("backfill job has no orgId");
-      logger.info("[agent-backfill] start", { orgId, agentSlug, from, to, requestedBy, jobId: job.id });
-      const summary = await backfillBatches(orgId, agentSlug, { from, to });
-      logger.info("[agent-backfill] done", { agentSlug, jobId: job.id, ...summary });
-      return summary;
-    },
+    runAgentBackfillJob,
     {
       connection: redisService.getConnection(),
       concurrency: 1,

@@ -18,7 +18,7 @@ vi.mock("../config.js", () => ({
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({}) } }));
 
-const { encryptionTransferToken, mintEncryptionScopeToken, runEncryptionScopeToken } = await import("./encryption-scope-token.js");
+const { encryptionTransferToken, mintEncryptionScopeToken, runEncryptionScopeToken, runScopeOwner } = await import("./encryption-scope-token.js");
 
 function decode(token: string) {
   const [h, p, s] = token.split(".");
@@ -69,6 +69,16 @@ describe("runEncryptionScopeToken", () => {
     } finally {
       cfg.clawEncryptionUrl = "http://xyne-claw-encryption:3010";
     }
+  });
+});
+
+describe("runScopeOwner", () => {
+  it("names the org, user, agent and conversation a run's token carries", () => {
+    const owner = runScopeOwner({ id: "agent-id", orgId: "org-a" }, "claw-user", "chat-1");
+    expect(owner).toEqual({ orgId: "org-a", userId: "claw-user", agentId: "agent-id", conversationId: "chat-1" });
+    const { payload } = decode(runEncryptionScopeToken({ sessionId: "run-1", ...owner })!);
+    expect(payload).toMatchObject({ org: owner.orgId, sub: owner.userId, agt: owner.agentId, conv: owner.conversationId });
+    expect(runScopeOwner({ id: "agent-id", orgId: "org-a" }, "claw-user")).not.toHaveProperty("conversationId");
   });
 });
 

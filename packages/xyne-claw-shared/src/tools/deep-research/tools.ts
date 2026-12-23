@@ -10,6 +10,7 @@ import type { ToolDefinition, ToolExecutionContext } from "../types.js";
 import { checkWebEgress } from "../web-egress-guard.js";
 
 import { createLogger } from "../../logger.js";
+import { serviceFetch } from "../../mcp/outbound.js";
 const log = createLogger("tools");
 
 export const DEEP_RESEARCH_CONFIG_SCHEMA = {
@@ -84,7 +85,7 @@ export const deepResearchTool: ToolDefinition = {
     let runId: string | null = null;
 
     try {
-      const createRes = await fetch(`${url}/deep_research/threads`, {
+      const createRes = await serviceFetch(url, `${url}/deep_research/threads`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),
@@ -106,7 +107,8 @@ export const deepResearchTool: ToolDefinition = {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), DEEP_RESEARCH_TIMEOUT_MS);
       try {
-        const streamRes = await fetch(
+        const streamRes = await serviceFetch(
+          url,
           `${url}/deep_research/threads/${threadId}/runs/stream`,
           {
             method: "POST",
@@ -173,7 +175,7 @@ export const deepResearchTool: ToolDefinition = {
           reader.releaseLock();
         }
 
-        const stateRes = await fetch(`${url}/deep_research/threads/${threadId}/state`);
+        const stateRes = await serviceFetch(url, `${url}/deep_research/threads/${threadId}/state`);
         const finalReport = stateRes.ok
           ? ((await stateRes.json()) as { values?: { final_report?: string } }).values?.final_report ?? ""
           : "";
@@ -196,7 +198,7 @@ export const deepResearchTool: ToolDefinition = {
       log.error(`[deep-research] error: ${msg}`);
 
       if (threadId && runId) {
-        fetch(`${url}/deep_research/threads/${threadId}/runs/${runId}/cancel`, {
+        serviceFetch(url, `${url}/deep_research/threads/${threadId}/runs/${runId}/cancel`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ wait: false }),

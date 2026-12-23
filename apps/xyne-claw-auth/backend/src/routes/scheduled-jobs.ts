@@ -56,6 +56,7 @@ import { WHATSAPP_REPLY_MODE } from "../surfaces/messaging/const.js";
 import { channelOfConversationId } from "../surfaces/messaging/ids.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { revealAnswerBody } from "../lib/reveal-answer.js";
+import { sealCard } from "../lib/card-signing.js";
 import { guard } from "../acl/guard.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
 import { isPerson, principalOf } from "../acl/principal.js";
@@ -330,7 +331,7 @@ async function postScheduledJobApprovalCard(opts: {
   }
   const spacesAppUserId = botAuth.botUserId;
 
-  const flow = withSpacesAppId(buildScheduledJobApprovalFlow({
+  const flow = sealCard(withSpacesAppId(buildScheduledJobApprovalFlow({
     scheduledJobId: row.id,
     creatorUserId: row.userId,
     scheduleSummary,
@@ -338,7 +339,7 @@ async function postScheduledJobApprovalCard(opts: {
     targetChannelId,
     ...(row.label ? { label: row.label } : {}),
     agentSlug: row.agentSlug,
-  }), agent.spacesAppId);
+  }), agent.spacesAppId));
 
   // Prefer the origin thread so the creator sees the card in context; otherwise DM them.
   if (row.channelId && row.conversationId) {
@@ -1184,6 +1185,8 @@ export interface ScheduledJobResultPayload {
   toolInvocations?: unknown;
   tokenUsage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
   attachments?: Array<{ fileName: string; mimeType: string; data: string }>;
+  /** Writes the run queued for approval. */
+  pendingActions?: unknown;
   provider?: string;
   model?: string;
   lastTurn?: number;
@@ -1216,7 +1219,8 @@ export async function handleScheduledJobResult(run: Pick<SessionTokenPayload, "s
       where: { scheduledJobId: id, sessionId: run.sid, completedAt: { not: null } },
       select: { id: true },
     }));
-  } catch {
+  } catch (err) {
+    log.error(`[scheduled-jobs/result] Job ${id}: could not check session ${run.sid}: ${errMsg(err)}`);
     return { status: 503, body: { success: false, error: "try again" } };
   }
   if (!job || !jobRun || !(await userIdAliasesFor(job.userId)).includes(run.uid)) {
@@ -1339,9 +1343,16 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
   }
 
   if (payload.sessionId && payload.status === "completed") {
-    await handleRunCompletion(payload.sessionId, "completed").catch((err) => {
+    const completion = await handleRunCompletion(payload.sessionId, "completed").catch((err) => {
       log.warn(`[scheduled-jobs/result] handleRunCompletion completed failed for ${payload.sessionId}:`, err instanceof Error ? err.message : err);
+      return null;
     });
+    // A slow run that recovery replaced: the other one's result and cards are the job's. When
+    // recovery gave up (exhausted) there is no other, so a late result still counts.
+    if (completion?.stale && !completion.exhausted) {
+      log.info(`[scheduled-jobs/result] Job ${id}: ignoring the result of replaced run ${payload.sessionId}`);
+      return;
+    }
   } else if (payload.sessionId) {
     const recoveryFailure = await handleRunCompletion(payload.sessionId, "failed", payload.error ?? payload.status ?? "failed").catch((err) => {
       log.warn(`[scheduled-jobs/result] handleRunCompletion failed for ${payload.sessionId}:`, err instanceof Error ? err.message : err);
@@ -1373,13 +1384,14 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
     });
     return;
   }
-  if (!payload.result && !payload.attachments?.length) {
+  const hasCards = Array.isArray(payload.pendingActions) && payload.pendingActions.length > 0;
+  if (!payload.result && !payload.attachments?.length && !hasCards) {
     // Completed with nothing to deliver — not a failure; do not alarm the thread.
     log.info(`[scheduled-jobs/result] Job ${id}: completed with empty result — nothing to post`);
     return;
   }
 
-  if (row.replyMode === WHATSAPP_REPLY_MODE) {
+  if (row.replyMode === WHATSAPP_REPLY_MODE && (payload.result?.trim() || payload.attachments?.length)) {
     const sent = await notifyUser({
       userId: row.userId,
       orgId: row.orgId,
@@ -1391,8 +1403,9 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
     } else {
       log.warn(`[scheduled-jobs/result] Job ${id}: WhatsApp delivery failed: ${sent.error}`);
     }
-    return;
   }
+  // Its approval cards go to the person's Spaces DM, below.
+  if (row.replyMode === WHATSAPP_REPLY_MODE && !hasCards) return;
 
   // Resolve agent's Spaces app token scoped to the job's org.
   const agent = await prisma.agent.findFirst({
@@ -1431,7 +1444,7 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
   // Deterministic tagging for scheduled results: bare `@Name` / `@email` / `@dotted.handle`
   // shorthand is looked up as the job's agent in the job's workspace, then expanded to the HTML
   // span. Degrades gracefully: no workspace → bracketed forms still expand; misses stay as text.
-  let resultText = payload.result ?? "";
+  let resultText = payload.result || (hasCards ? "This job wants to do something that needs approval." : "");
   if (effectiveWorkspaceId) {
     try {
       resultText = await resolveUnboundMentions(
@@ -1459,9 +1472,13 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
       return;
     }
 
-    if (row.replyMode === "channel" && (row.targetChannelId || row.channelId)) {
+    // Where the result went: its approval cards follow it. Empty: the person's DM.
+    let cardsIn = { channelId: "", conversationId: "" };
+    if (row.replyMode === WHATSAPP_REPLY_MODE) {
+      // Already delivered above.
+    } else if (row.replyMode === "channel" && (row.targetChannelId || row.channelId)) {
       const postChannelId = row.targetChannelId ?? row.channelId!;
-      await deliverToJobThread(
+      const { conversationId } = await deliverToJobThread(
         {
           jobId: row.id,
           channelId: postChannelId,
@@ -1476,6 +1493,7 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
           ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
         },
       );
+      cardsIn = { channelId: postChannelId, conversationId };
       log.info(`[scheduled-jobs/result] Posted result to job thread in channel ${postChannelId}${row.targetChannelId ? " (override)" : ""}`);
     } else if (row.channelId && row.conversationId) {
       // Reply in the original thread (default "thread" mode)
@@ -1505,6 +1523,7 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
         }, bot);
       }
 
+      cardsIn = { channelId: row.channelId, conversationId: row.conversationId };
       log.info(`[scheduled-jobs/result] Posted result to thread ${row.conversationId}`);
     } else if (row.userId) {
       // DM the user. row.userId is Claw-canonical; Spaces keys DMs by its
@@ -1523,7 +1542,37 @@ async function deliverScheduledJobResult(id: string, payload: ScheduledJobResult
         metadata: { contentFormat: "markdown" },
       }, bot);
 
+      cardsIn = { channelId: dmResult.channelId, conversationId: "" };
       log.info(`[scheduled-jobs/result] DM'd result to user ${row.userId}`);
+    }
+    if (hasCards) {
+      const { approvalCardsNote, postRunApprovalCards } = await import("./webhook.js");
+      const sent = await postRunApprovalCards(
+        payload.pendingActions,
+        {
+          ...cardsIn,
+          agentSlug: agent.slug,
+          agentOrgId: agent.orgId,
+          senderId: row.userId,
+          workspaceId: effectiveWorkspaceId,
+          spacesAppId: agent.spacesAppId ?? "",
+          spacesAppUserId,
+        },
+        bot,
+      );
+      const total = (payload.pendingActions as unknown[]).length;
+      if (row.replyMode === WHATSAPP_REPLY_MODE) {
+        const told = await notifyUser({ userId: row.userId, orgId: row.orgId, text: approvalCardsNote(sent, total) });
+        if (!told.ok) log.warn(`[scheduled-jobs/result] Job ${id}: WhatsApp approval note failed: ${told.error}`);
+      } else if (sent < total && cardsIn.channelId) {
+        await spacesAppFetch("/chat/postMessage", {
+          channelId: cardsIn.channelId,
+          ...(cardsIn.conversationId ? { conversationId: cardsIn.conversationId } : {}),
+          markdownText: `I couldn't post ${total - sent} of ${total} approval card${total > 1 ? "s" : ""}, so ${total - sent > 1 ? "those actions" : "that action"} won't run.`,
+          metadata: { contentFormat: "markdown" },
+          userId: spacesAppUserId,
+        }, bot);
+      }
     }
   } catch (err) {
     log.error(`[scheduled-jobs/result] Failed to deliver result for job ${id}:`, err);

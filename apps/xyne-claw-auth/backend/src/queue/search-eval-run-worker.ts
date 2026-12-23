@@ -14,13 +14,14 @@
  */
 import { Worker, type Job } from "bullmq";
 import { redisService } from "../redis.js";
-import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
 import { searchEvalRepository, computeSearchEvalSummary, type SearchEvalTopResult } from "../repositories/index.js";
 import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { searchEvalVespa } from "xyne-claw-shared/mcp/search-eval-vespa";
 import type { SearchEvalRunJobData, SearchEvalRunProgress } from "./search-eval-run-queue.js";
+import { runAs } from "../acl/principal.js";
+import { userPrincipal } from "../acl/identity.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("search-eval-run-worker");
@@ -103,10 +104,13 @@ function extractDebugPayloads(resp: unknown): SearchDebugPayload[] {
   return Array.isArray(debug?.payloads) ? (debug.payloads as SearchDebugPayload[]) : [];
 }
 
-/** A job queued before jobs named the org fails (the run can't be found without it); start it again. */
+/** Each job runs as the person who started it, in the run's org. */
 async function processJob(job: Job<SearchEvalRunJobData>): Promise<SearchEvalRunProgress> {
+  return runAs(await userPrincipal(job.data.userId, job.data.orgId), () => runJob(job));
+}
+
+async function runJob(job: Job<SearchEvalRunJobData>): Promise<SearchEvalRunProgress> {
   const { runId, sheetId, orgId, permissionMode, queryType, rankProfile, rankProfileInputs, asOfTimestamp, userId } = job.data;
-  if (!orgId) throw new Error("search-eval job names no org (queued before it was recorded); start the run again");
 
   const sheet = await searchEvalRepository.getSheet(sheetId, orgId);
   const queries = sheet?.queries ?? [];
@@ -222,10 +226,9 @@ async function processJob(job: Job<SearchEvalRunJobData>): Promise<SearchEvalRun
   return progress;
 }
 
-/** Mark the run failed in its org; a job queued before jobs named the org takes the run's own. */
-async function markFailed(runId: string, jobOrgId: string | undefined): Promise<void> {
-  const orgId = jobOrgId || (await prisma.searchEvalRun.findUnique({ where: { id: runId }, select: { orgId: true } }))?.orgId;
-  if (orgId) await searchEvalRepository.updateRunStatus(runId, orgId, "failed");
+/** Mark the run failed, as the person who started it. */
+async function markFailed({ runId, userId, orgId }: SearchEvalRunJobData): Promise<void> {
+  await runAs(await userPrincipal(userId, orgId), () => searchEvalRepository.updateRunStatus(runId, orgId, "failed"));
 }
 
 let worker: Worker<SearchEvalRunJobData> | undefined;
@@ -238,7 +241,7 @@ export function initSearchEvalRunWorker(): Worker<SearchEvalRunJobData> {
   });
   worker.on("failed", (job, err) => {
     log.error(`[search-eval-run] job ${job?.id} failed:`, err instanceof Error ? err.message : err);
-    if (job?.data?.runId) void markFailed(job.data.runId, job.data.orgId).catch(() => {});
+    if (job) void markFailed(job.data).catch((e: unknown) => log.warn(`[search-eval-run] could not mark ${job.data.runId} failed:`, e));
   });
   log.info("[search-eval-run] Worker started");
   return worker;

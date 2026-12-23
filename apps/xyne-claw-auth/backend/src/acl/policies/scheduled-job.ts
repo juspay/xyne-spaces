@@ -18,13 +18,13 @@
  */
 import { prisma } from "../../db.js";
 import { findUserByAnyId, userIdAliasesFor } from "../../lib/users-jit.js";
-import { addGrant, isPersonInOrg, memoized, type PersonInOrg, type Principal } from "../principal.js";
+import { addGrant, isPersonInOrg, type PersonInOrg, type Principal } from "../principal.js";
 import { edit, editableWhere, invoke, ownRun } from "./agent.js";
 import { agentAdmin } from "./org.js";
 
-/** The job's row, or null. Read once per request, since several rules need it. */
+/** The job's row, or null when `p` can't reach it. Not remembered: a rule below may open the row after an earlier one missed it. */
 export function jobOf(id: string) {
-  return memoized(`scheduledJob:${id}`, () => prisma.scheduledJob.findUnique({ where: { id }, select: { orgId: true, userId: true, agentSlug: true } }));
+  return prisma.scheduledJob.findUnique({ where: { id }, select: { orgId: true, userId: true, agentSlug: true } });
 }
 
 type JobRow = NonNullable<Awaited<ReturnType<typeof jobOf>>>;

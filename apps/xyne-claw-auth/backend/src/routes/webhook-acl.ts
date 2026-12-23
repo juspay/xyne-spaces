@@ -4,8 +4,8 @@
  */
 import { createLogger } from "../logger.js";
 import type { SpacesEvent } from "../lib/spaces-delegation.js";
-import { ensureUserExists, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
-import { userPrincipal } from "../acl/identity.js";
+import { ensureUserExists, orgIdForSpacesUser, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
+import { agentPrincipal, userPrincipal } from "../acl/identity.js";
 import { prisma } from "../db.js";
 import { getSession, setSession, type SessionContext } from "../lib/session-context.js";
 import { getRecoveryContextForSession } from "../queue/run-recovery-worker.js";
@@ -15,6 +15,26 @@ import { write as conversationWrite } from "../acl/policies/conversation.js";
 import { settle } from "../acl/guard.js";
 
 const log = createLogger("webhook");
+
+/**
+ * Who an automation run acts as: the agent itself for its own run (lib/agent-owned-run.ts), else
+ * the person Spaces names (Spaces is trusted for who triggered its automation), mirrored from Spaces
+ * on first sight. Null when the payload names neither, or a person Spaces doesn't know.
+ */
+export async function automationPrincipal(body: Record<string, unknown>, agentSlug: string, agentOrgId: string | null | undefined): Promise<Principal | null> {
+  const field = (key: string): string => (typeof body[key] === "string" ? (body[key] as string) : "");
+  const sessionId = field("sessionId");
+  if (!sessionId) return null;
+  const workspaceId = field("workspaceId") || undefined;
+  if (body["runAs"] === "agent") return agentOrgId ? agentPrincipal(agentOrgId, agentSlug, sessionId, workspaceId) : null;
+  const spacesUserId = field("userId");
+  if (!spacesUserId) return null;
+  let userId = await resolveClawUserIdForSpacesIdentity(spacesUserId, workspaceId);
+  if (!userId && (await orgIdForSpacesUser(spacesUserId, "scheduled-job", agentOrgId ?? undefined))) {
+    userId = await resolveClawUserIdForSpacesIdentity(spacesUserId, workspaceId);
+  }
+  return userId ? userPrincipal(userId, undefined, [spacesUserId]) : null;
+}
 
 /**
  * The context a /result settles. The session the run token names first; when that session was

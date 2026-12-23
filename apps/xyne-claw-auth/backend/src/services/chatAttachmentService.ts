@@ -5,6 +5,7 @@ import { chatAttachmentRepository } from "../repositories/chatAttachmentReposito
 import { createLogger } from "../logger.js";
 import { attachArtifactToApp, type ArtifactAppTarget } from "../lib/artifact-app-session.js";
 import { queueAgentFileThumbnail } from "../lib/agent-file-thumbnail.js";
+import { currentPrincipal, isPerson } from "../acl/principal.js";
 
 const log = createLogger("chat-attachment-service");
 
@@ -42,6 +43,13 @@ export interface PersistedAttachmentRef {
   mimeType: string;
 }
 
+/** The acting person's org: every attachment row is the uploader's, in their org (acl/models). */
+function actingOrgId(): string {
+  const p = currentPrincipal();
+  if (!isPerson(p) || !p.orgId) throw new Error("chat attachments: no acting person with an org");
+  return p.orgId;
+}
+
 function sanitizeFilename(name: string): string {
   return name.replace(/[^\w.\-]+/g, "_").slice(0, 200);
 }
@@ -60,6 +68,7 @@ export async function uploadChatAttachments(
   uploaderUserId: string,
 ): Promise<UploadedAttachment[]> {
   const results: UploadedAttachment[] = [];
+  const orgId = actingOrgId();
   let thumbCursor = 0;
 
   for (let i = 0; i < files.length; i++) {
@@ -79,6 +88,7 @@ export async function uploadChatAttachments(
 
     const row = await chatAttachmentRepository.create({
       uploaderUserId,
+      orgId,
       url: destPath,
       thumbnailUrl,
       originalFilename: f.originalname,
@@ -143,7 +153,9 @@ export async function persistBase64ChatAttachments(
   app?: CallbackAppContext,
 ): Promise<PersistedAttachmentRef[]> {
   const results: PersistedAttachmentRef[] = [];
-  for (const attachment of attachments ?? []) {
+  if (!attachments?.length) return results;
+  const orgId = actingOrgId();
+  for (const attachment of attachments) {
     try {
       const buffer = Buffer.from(attachment.data, "base64");
       const destPath = pathFor(uploaderUserId, attachment.fileName);
@@ -152,6 +164,7 @@ export async function persistBase64ChatAttachments(
       const row = await chatAttachmentRepository.create({
         chatMessageId,
         uploaderUserId,
+        orgId,
         url: destPath,
         originalFilename: attachment.fileName,
         mimeType: attachment.mimeType,

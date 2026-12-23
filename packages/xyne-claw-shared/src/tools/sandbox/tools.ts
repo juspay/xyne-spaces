@@ -22,6 +22,7 @@ import {
   sharedSandboxes,
   sharedSandboxResultMessage,
 } from "./shared-sandbox.js";
+import { serviceFetch } from "../../mcp/outbound.js";
 
 const sandboxLog = createLogger("sandbox-tools");
 
@@ -350,7 +351,8 @@ async function postToExperiment(
 
   try {
     const experimentUrl = `${authUrl}/claw/api/v1/internal/experiments/${encodeURIComponent(experimentId)}${suffix}`;
-    const response = await fetch(
+    const response = await serviceFetch(
+      authUrl,
       experimentUrl,
       {
         method: "POST",

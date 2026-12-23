@@ -338,6 +338,10 @@ export async function searchVespa(input: {
           const startIdx = Math.max(Number(startChunkIndex ?? 0), 0);
           const raw = await orchestratorWrites.getDocument(targetDocId, fileSchema);
           const fields = (raw?.fields ?? {}) as Record<string, any>;
+          // The fetch is by id alone, so another workspace's document is refused before any other rule.
+          if (fields.workspaceId !== workspaceId) {
+            return { status: 403, body: { success: false, error: 'Forbidden' } };
+          }
           // Access rule:
           //   - PRIVATE doc (isPrivate !== false): owner OR in `permissions`.
           //   - PUBLIC doc  (isPrivate === false): owner OR in `permissions`

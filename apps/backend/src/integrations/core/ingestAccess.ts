@@ -11,7 +11,7 @@
  */
 
 import type { Response } from 'express';
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { config } from '@/config/env';
 import type { AccessCheck } from '@/framework/api';
 import type { ExternalSourceAdapter } from './types';
@@ -42,7 +42,7 @@ type AdapterVerdict = { ok: true; adapter: ExternalSourceAdapter } | { ok: false
 
 /** The source the request authenticated as, or the answer instead (a skip, a test payload, a refusal). */
 export type IngestAccess =
-  | { ok: true; adapter: ExternalSourceAdapter; sourceName: string; source: ExternalSource }
+  | { ok: true; adapter: ExternalSourceAdapter; sourceName: string; source: DbExternalSource }
   | { ok: false; answer: IngestAnswer };
 
 /**

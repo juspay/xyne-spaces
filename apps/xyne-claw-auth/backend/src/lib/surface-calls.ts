@@ -1,5 +1,7 @@
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
+import { runAs } from "../acl/principal.js";
+import { userPrincipal } from "../acl/identity.js";
 import {
   browserAccessForRun,
   callPagePanelTool,
@@ -215,11 +217,22 @@ export async function callSurfaceTool(input: {
   };
 }
 
-export async function nextSurfaceCall(deviceId: string): Promise<{
+/** The device side (local-harness bridge, by device token) acts as the device's owner, on their calls only. */
+async function asDeviceOwner<T>(deviceId: string, fn: () => Promise<T>, none: T): Promise<T> {
+  const device = await prisma.localHarnessDevice.findUnique({ where: { id: deviceId }, select: { userId: true, orgId: true } });
+  if (!device) return none;
+  return runAs(await userPrincipal(device.userId, device.orgId), fn);
+}
+
+export function nextSurfaceCall(deviceId: string): Promise<{
   id: string;
   toolName: string;
   args: Record<string, unknown>;
 } | null> {
+  return asDeviceOwner(deviceId, () => claimNext(deviceId), null);
+}
+
+async function claimNext(deviceId: string): Promise<{ id: string; toolName: string; args: Record<string, unknown> } | null> {
   const now = new Date();
   const row = await prisma.surfaceCall.findFirst({
     where: { deviceId, status: "PENDING", expiresAt: { gt: now } },
@@ -241,11 +254,15 @@ export async function nextSurfaceCall(deviceId: string): Promise<{
   };
 }
 
-export async function resolveSurfaceCall(
+export function resolveSurfaceCall(
   deviceId: string,
   callId: string,
   result: SurfaceCallResult,
 ): Promise<boolean> {
+  return asDeviceOwner(deviceId, () => storeResult(deviceId, callId, result), false);
+}
+
+async function storeResult(deviceId: string, callId: string, result: SurfaceCallResult): Promise<boolean> {
   const updated = await prisma.surfaceCall.updateMany({
     where: { id: callId, deviceId, status: "CLAIMED" },
     data: {

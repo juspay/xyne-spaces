@@ -104,6 +104,7 @@ export function applyTrustedMcpBindings(
 
 import type { DeploymentConnectorMatch, DeploymentSearchResult, DeploymentToolMatch, UnresolvedConfiguredServer } from "./tool-catalog.js";
 import { clawAuthHeaders } from "./run-credentials.js";
+import { internalFetch } from "./safe-fetch.js";
 
 export class McpAuthServiceError extends Error {
   readonly status: number;
@@ -131,7 +132,7 @@ async function authFetchEnvelope<T, Extra extends object = Record<string, unknow
   init?: RequestInit,
 ): Promise<{ data: T } & Partial<Extra>> {
   const url = `${SERVER.authServiceUrl}${path}`;
-  const res = await fetch(url, {
+  const res = await internalFetch(url, {
     ...init,
     headers: {
       "Content-Type": "application/json",

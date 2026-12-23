@@ -11,6 +11,10 @@ const attachArtifactToApp = vi.fn();
 vi.mock("./storageService.js", () => ({ gcsService: { uploadFile } }));
 vi.mock("../repositories/chatAttachmentRepository.js", () => ({ chatAttachmentRepository: { create } }));
 vi.mock("../lib/artifact-app-session.js", () => ({ attachArtifactToApp }));
+vi.mock("../acl/principal.js", () => ({
+  currentPrincipal: () => ({ kind: "user", userId: "user-1", ids: ["user-1"], orgId: "org-1" }),
+  isPerson: () => true,
+}));
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn() }),
 }));

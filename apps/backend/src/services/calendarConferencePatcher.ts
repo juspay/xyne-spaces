@@ -17,6 +17,7 @@
  * that it surfaces the error so the reconciler leaves the event untouched.
  */
 
+import type { GoogleAccessToken } from '@/services/googleCalendarApi';
 import { type GCalEvent } from '@/services/googleCalendarCallStore';
 import {
   getGoogleEventById,
@@ -115,7 +116,7 @@ export function isEventReconciledWithOptions(
  * log and skip (event is left untouched until the next sync).
  */
 export async function reconcileEventConference(
-  accessToken: string,
+  accessToken: GoogleAccessToken,
   event: GCalEvent,
   workspaceId: string,
   options: ReconcileConferenceOptions
