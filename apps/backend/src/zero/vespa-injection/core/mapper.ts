@@ -889,6 +889,15 @@ export const mapCollectionParts = async (
  * ownerId/isPrivate). Kept fresh by re-feeding on share changes and by field-scoped
  * updates when channel/group membership changes (see the side-effect fan-out).
  */
+/** The access list of a knowledge-base file: the users with a permission on its root collection (the owner is matched by ownerId). */
+export const computeCollectionFilePermissions = async (item: { rootCollectionId: string }): Promise<string[]> => {
+  const rows = await db.collectionPermission.findMany({
+    where: { collectionId: item.rootCollectionId },
+    select: { userId: true },
+  });
+  return rows.map(row => row.userId).filter((id): id is string => id !== null);
+};
+
 export const computeCanvasPermissions = async (canvasId: string): Promise<string[]> =>
   expandSharePrincipals(await db.canvasParticipant.findMany({ where: { canvasId } }));
 
