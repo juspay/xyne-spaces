@@ -243,7 +243,6 @@ export { deskCallSettings, deskCallSettingsDelete, deskCallSettingsSet, telephon
 export { memoryCleanupAll, memoryDelete, memoryDeleteSessions, memoryIndex, memoryReplaceSession, memorySearch, memorySessionHistory, memoryUpdate } from '@/api/memory/memory.controller';
 export { vespaSchema, vespaSearch, vespaSearchIntent } from '@/api/vespa-search/vespa-search.controller';
 export { internalSdlcAgentRegistered, internalSdlcArtifactsCurrentList, internalSdlcArtifactsCurrentRead, internalSdlcArtifactsList, internalSdlcHubKnowledge, internalSdlcHubSkill, internalSdlcPullRequests, internalSdlcRepositoryContext, internalSdlcWikiPagesList, internalSdlcWikiPagesWrite } from '@/api/internal/sdlc.controller';
-export { internalCanvasContent, internalCanvasRead, internalCanvasUpdate, internalCanvasWrite } from '@/api/internal/canvas.controller';
 export { internalDeadTransitKeyOwners, internalTransitKeyOwnerInWorkspace } from '@/api/internal/transitKeyOwners.controller';
 export { internalAutodraftCallback, internalAutomationClawCallback, internalCallAiClawCallback, internalClawUserProfile, internalConversationAccess, internalDeskCanvasCallback, internalDeskReportCallback, internalTwinReplyDraft, internalWorkflowClawCallback } from '@/api/internal/s2s.controller';
 export { internalTransitProxyClientManifest, internalTransitProxyVerifyToken } from '@/api/internal/transitProxy.controller';

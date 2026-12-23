@@ -4,7 +4,9 @@ import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { runScopedClawAgent } from '@/services/clawAgentService';
+import { registerDeskCanvasRun } from '@/services/deskCanvasRunStore';
 import { keyNewCanvas, writeCanvasContent } from '@/utils/canvasContentWriter';
+import { ysweetGetAsUpdate } from '@/utils/ysweetUtils';
 import { newConnectId } from '@/database/connectGroup';
 import { createCanvasWithConnectGroupTx } from '@/bypassAcl/transactions/connectGroupEntities';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
@@ -28,7 +30,7 @@ interface DeskThreadCanvasDispatchInput {
   cookie?: string | undefined;
 }
 
-export const GENERATING_TEXT = 'Generating canvas from thread…';
+const GENERATING_TEXT = 'Generating canvas from thread…';
 
 /** Single-paragraph canvas body: the generating placeholder and the failure notice. */
 export function paragraphBlocks(text: string): BlockNoteBlock[] {
@@ -99,7 +101,7 @@ async function createTicketCanvas(
   );
 
   await keyNewCanvas(canvasId, { workspaceId });
-  // the placeholder write also makes the key, before claw-auth writes the result.
+  // the placeholder write also makes the key, before the result is written.
   const initialized = await writeCanvasContent(canvasId, paragraphBlocks(GENERATING_TEXT));
   if (!initialized) {
     // Non-fatal: the callback syncs real content over it either way.
@@ -217,9 +219,9 @@ async function dispatch(input: DeskThreadCanvasDispatchInput): Promise<{ canvasI
     const chatTranscript =
       scope === 'chat' || scope === 'both' ? await fetchChatTranscript(conversationIds) : null;
     const task = buildTask({ ticket, scope, conversationIds, chatTranscript });
-    // TODO(claw-enc): move to the claw encryption service
-    // claw-auth writes the result (it holds the key), then reports the run's fate here.
-    const callbackUrl = `${config.xyneClaw.authUrl.replace(/\/$/, '')}/claw/api/v1/internal/desk-canvas/callback/${encodeURIComponent(canvas.id)}`;
+    // claw-auth passes the result on to Spaces, which takes it only for this run, so an unrecorded run is not dispatched.
+    const runId = await registerDeskCanvasRun(canvas.id, await ysweetGetAsUpdate(canvas.id));
+    const callbackUrl = `${config.xyneClaw.authUrl.replace(/\/$/, '')}/claw/api/v1/internal/desk-canvas/callback/${encodeURIComponent(canvas.id)}?runId=${runId}`;
     await runScopedClawAgent({
       identity: {
         userId: user.id,

@@ -16,7 +16,7 @@ import { createLogger } from "./logger.js";
 import { SandboxUnavailableError, isSandboxUnavailableDeferEnabled, isSandboxUnavailable } from "./sandbox-unavailable.js";
 import { CREATE_AGENT_TOOL, checkCreateAgent, createAgentDroppedToolsNote, createAgentRefusedText, createAgentUnknownToolsText } from "./create-agent-check.js";
 import { clawAuthHeaders } from "./run-credentials.js";
-import { signerFor } from "./service-assertion.js";
+import { signerFor, signSandboxCall } from "./service-assertion.js";
 import { judgeWebEgress } from "./xor-decide.js";
 import { callbackFetch, internalFetch } from "./safe-fetch.js";
 const log = createLogger("custom-tools");
@@ -313,6 +313,7 @@ export function loadCustomTools(
       ...(sessionId ? { sessionId } : {}),
       // Tools sign calls through this; they never see a key.
       serviceAuth: signerFor(sessionToken),
+      signSandboxCall,
       ...(sessionToken ? { sessionToken } : {}),
       judgeWebEgress,
     };

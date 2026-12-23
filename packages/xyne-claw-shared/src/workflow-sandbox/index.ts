@@ -10,7 +10,7 @@
  * can never name an existing sandbox.
  */
 import { randomBytes } from "node:crypto";
-import { KataClient, runOnce, type RunOnceFile } from "@xyne/kata-sdk";
+import { KataClient, runOnce, type RunOnceFile, type SandboxCallSigner } from "@xyne/kata-sdk";
 
 /** Inputs are written here; the code runs with these in place. */
 const OUTPUT_DIR = "/mnt/output";
@@ -183,11 +183,12 @@ export async function runWorkflowSandbox(
 }
 
 /** A KataClient for workflow sandboxes: no create spacing (the template clones no snapshot). */
-export function createWorkflowSandboxClient(cfg: WorkflowSandboxConfig): KataClient {
+export function createWorkflowSandboxClient(cfg: WorkflowSandboxConfig, signCall: SandboxCallSigner): KataClient {
   return new KataClient({
     routerUrl: cfg.routerUrl,
     namespace: cfg.namespace,
     template: cfg.template,
     minCreateSpacingMs: 0,
+    signCall,
   });
 }

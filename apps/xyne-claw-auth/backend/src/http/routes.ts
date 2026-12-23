@@ -49,7 +49,7 @@ import { organizationsRouter } from "../routes/organizations.js";
 import { adminBackfillDesignSystemsRouter } from "../routes/admin-backfill-design-systems.js";
 import { dashboardRouter } from "../routes/dashboard.js";
 // TODO(claw-enc): move to the claw encryption service
-import { canvasSdkRouter, deskCanvasCallbackRouter, spacesToolsRelayRouter } from "../routes/canvas-internal.js";
+import { deskCanvasCallbackRouter, spacesToolsRelayRouter } from "../routes/canvas-internal.js";
 // Disabled: WhatsApp is off (see the mount below).
 // import { messagingRouter } from "../surfaces/messaging/routes/index.js";
 import { agentChatRouter, agentChatInternalRouter } from "../routes/agent-chat.js";
@@ -249,7 +249,6 @@ function mountCoreApi(app: Express): void {
   // desk result from xyne-claw; SDK markdown routes for keyed canvases.
   app.use(`${BASE}/internal/spaces-tools`, spacesToolsRelayRouter);
   app.use(`${BASE}/internal/desk-canvas`, requireRuntime, deskCanvasCallbackRouter);
-  app.use(`${BASE}/canvases`, requireSpacesUser, canvasSdkRouter);
 }
 
 function mountOAuthProviders(app: Express): void {

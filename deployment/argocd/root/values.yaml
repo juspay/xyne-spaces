@@ -334,6 +334,7 @@ addons:
     warmPool:
       replicas: 1
     policy:
+      enabled: true
       allowedEgress: []
     values:
       kata: {}

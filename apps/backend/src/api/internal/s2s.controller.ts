@@ -69,9 +69,9 @@ export const internalDeskReportCallback = controller(api.internal.deskReportCall
   handleDeskReportClawCallbackInChannelWorkspace(params, body),
 );
 
-/** POST /internal/desk-canvas/callback/:canvasId: Claw's desk thread canvas result. */
-export const internalDeskCanvasCallback = controller(api.internal.deskCanvasCallback, clawOptions, async ({ params, body }) =>
-  handleDeskCanvasClawCallbackInCanvasWorkspace(params, body),
+/** POST /internal/desk-canvas/callback/:canvasId?runId=: Claw's desk thread canvas result. */
+export const internalDeskCanvasCallback = controller(api.internal.deskCanvasCallback, clawOptions, async ({ params, query, body }) =>
+  handleDeskCanvasClawCallbackInCanvasWorkspace({ ...params, runId: query.runId }, body),
 );
 
 /** POST /internal/automations/claw-callback/:executionId/:stepName?runId=: Claw's result for an automation's parked agent step. */

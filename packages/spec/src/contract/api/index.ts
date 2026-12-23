@@ -706,8 +706,6 @@ export const auth = defineAuth(api, {
         pagesWrite: 'public',
       },
     },
-    // claw-auth's service assertion: the controllers' access check (clawService).
-    canvas: { read: 'public', update: 'public', content: 'public', write: 'public' },
     transitProxy: {
       verifyToken: 'app',
       // Checks the proxy header itself; infra lets only the proxies reach it.

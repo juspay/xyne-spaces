@@ -1,5 +1,3 @@
-// TODO(claw-enc): move to the claw encryption service
-// Interim canvas routes. No /decrypt route: hub knowledge and the twin decrypt in-process.
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { SPACES_HOST_TOKEN_HEADER, type SpacesHostOp } from "xyne-claw-shared/mcp/protocol";
 import { asyncHandler, badRequest, errMsg, HttpError } from "../lib/http.js";
@@ -12,7 +10,6 @@ import { storedRunPrincipal, userPrincipal } from "../acl/identity.js";
 import { resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { createLogger } from "../logger.js";
 import { forwardAttachmentIngest } from "./attachments.js";
-import { readCanvasMarkdown } from "../services/canvasContent.js";
 import { handleDeskCanvasCallback } from "../lib/desk-canvas-callback.js";
 
 const log = createLogger("canvas-internal");
@@ -92,24 +89,6 @@ deskCanvasCallbackRouter.post(
   requireResultToken((req) => (req.body as { sessionId?: string } | undefined)?.sessionId),
   guard({ who: ["run"], params: { canvasId: canvasRun } }),
   asyncHandler(async (req: Request<{ canvasId: string }>, res) => {
-    res.json(await handleDeskCanvasCallback(req.params.canvasId, (req.body ?? {}) as Record<string, unknown>));
-  }),
-);
-
-/** spaces-mcp markdown read for keyed canvases, behind requireSpacesUser. Spaces checks the canvas for this user. */
-export const canvasSdkRouter = Router();
-
-/** The signed-in person's Spaces id (set by the auth gate), and only theirs. */
-const spacesUser = (req: Request): string => {
-  const id = req.headers["x-spaces-user-id"];
-  if (typeof id !== "string" || !id || !isSelf(principalOf(req), id)) throw new HttpError(401, "User session required");
-  return id;
-};
-
-canvasSdkRouter.get(
-  "/:canvasId/markdown",
-  guard({ who: ["user"] }),
-  asyncHandler(async (req: Request<{ canvasId: string }>, res) => {
-    res.json(await readCanvasMarkdown(req.params.canvasId, spacesUser(req)));
+    res.json(await handleDeskCanvasCallback(req.params.canvasId, (req.body ?? {}) as Record<string, unknown>, typeof req.query["runId"] === "string" ? req.query["runId"] : undefined));
   }),
 );
