@@ -87,7 +87,10 @@ export async function replaceSkillFiles(
   const sealed = await Promise.all(
     files.map(file =>
       withSealedClawTexts(file, {
-        content: ['skill-file', { skillFile: { skillSlug: slug, relativePath: file.relativePath } }],
+        content: [
+          'skill-file',
+          { skillFile: { skillSlug: slug, relativePath: file.relativePath } },
+        ],
       }),
     ),
   );
