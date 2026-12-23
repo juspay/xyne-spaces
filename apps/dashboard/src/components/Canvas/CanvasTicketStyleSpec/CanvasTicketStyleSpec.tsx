@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { createReactStyleSpec } from '@blocknote/react';
 import { CircleHelp, Clock3, Flag, UserRound } from 'lucide-react';
 import { useCallback, useRef, useState, type ReactElement } from 'react';
@@ -58,7 +59,8 @@ function CanvasTicketAnchor({ ticketId, contentRef }: CanvasTicketAnchorProps): 
     setSourceText(contentElementRef.current?.textContent?.trim() || '');
   }, []);
 
-  const previewDescription = sourceText || ticket?.description?.trim();
+  // Shown as a plain string: a hidden-value token (either stored form) becomes its placeholder.
+  const previewDescription = stripDlpTokens(sourceText || ticket?.description?.trim() || '');
 
   const trigger = (
     <span
@@ -74,7 +76,7 @@ function CanvasTicketAnchor({ ticketId, contentRef }: CanvasTicketAnchorProps): 
       aria-disabled={!isInteractive || undefined}
       aria-label={
         ticket
-          ? `Open ${ticket.xyneId}: ${ticket.title}`
+          ? `Open ${ticket.xyneId}: ${stripDlpTokens(ticket.title ?? '')}`
           : isUnavailable
             ? 'Ticket unavailable or you do not have access'
             : 'Ticket details are loading'
@@ -87,7 +89,8 @@ function CanvasTicketAnchor({ ticketId, contentRef }: CanvasTicketAnchorProps): 
       )}
       <span ref={setContentElement} className='canvas-ticket-anchor__source' aria-hidden='true' />
       <span className='canvas-ticket-anchor__text' contentEditable={false}>
-        {ticket?.title || (isUnavailable ? 'Ticket unavailable or no access' : 'Loading ticket…')}
+        {stripDlpTokens(ticket?.title ?? '') ||
+          (isUnavailable ? 'Ticket unavailable or no access' : 'Loading ticket…')}
       </span>
       {ticket && (
         <span className='canvas-ticket-anchor__status' contentEditable={false}>
@@ -139,7 +142,7 @@ function CanvasTicketAnchor({ ticketId, contentRef }: CanvasTicketAnchorProps): 
 
           <div className='min-w-0 space-y-1.5'>
             <p className='m-0 whitespace-normal text-sm font-semibold leading-5 text-foreground'>
-              {ticket.title}
+              {stripDlpTokens(ticket.title ?? '')}
             </p>
             {previewDescription && (
               <p className='m-0 max-h-32 overflow-y-auto whitespace-pre-wrap text-xs leading-5 text-muted-foreground'>

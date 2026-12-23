@@ -20,6 +20,7 @@ import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { useAuth } from '../../../hooks/useAuth';
 import { queries } from '../../../zero/queries';
 import type { ResolvedDisplayFormField } from '../../../utils/board/resolveDisplayFormFields';
+import { TextWithPiiChips, applyEditableTextChange, toEditableText } from '../../ui/PiiChip';
 
 export type StageFormDocLocalChange = { file: File } | { removed: true };
 type FormEntityValueForRender = FormEntityValues & {
@@ -180,7 +181,7 @@ export const StageFormFields = ({
                   {field.fieldName}
                 </p>
                 <p className='mt-1 break-all text-sm font-semibold leading-5 text-foreground'>
-                  {displayValue}
+                  <TextWithPiiChips text={displayValue} />
                 </p>
               </div>
             );
@@ -198,8 +199,13 @@ export const StageFormFields = ({
               {field.fieldType === FormFieldType.STRING && (
                 <input
                   type='text'
-                  value={fieldValue[0] ?? ''}
-                  onChange={event => updateFieldValue(field.id, [event.target.value])}
+                  // A hidden value shows as its placeholder; a token the user leaves alone is saved unchanged.
+                  value={toEditableText(fieldValue[0] ?? '')}
+                  onChange={event =>
+                    updateFieldValue(field.id, [
+                      applyEditableTextChange(fieldValue[0] ?? '', event.target.value),
+                    ])
+                  }
                   disabled={disabled}
                   className={stageFormControlClassName}
                   data-track-category='Tickets'

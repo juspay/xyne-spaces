@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { useEffect, useMemo, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import {
@@ -269,7 +270,9 @@ function RunRow({
             {run.status}
           </span>
         </div>
-        {run.error && <span className='text-xs text-red-600 line-clamp-1'>{run.error}</span>}
+        {run.error && (
+          <span className='text-xs text-red-600 line-clamp-1'>{stripDlpTokens(run.error)}</span>
+        )}
       </div>
       <div className='flex flex-col items-end gap-0.5 text-xs text-muted-foreground'>
         <span>Started {new Date(run.startedAt).toLocaleString()}</span>

@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { searchService } from '../services/searchService';
@@ -58,7 +59,8 @@ const fetchPage = async (
   return {
     results: response.results.map(result => ({
       id: result.id,
-      title: stripHighlightMarkup(result.title),
+      // Picker rows are plain strings: a hidden value shows as its placeholder.
+      title: stripDlpTokens(stripHighlightMarkup(result.title)),
       ...(result.searchContext?.xyneId !== undefined
         ? { xyneId: result.searchContext.xyneId ?? null }
         : {}),

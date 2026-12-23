@@ -5848,6 +5848,35 @@
   }
 }
 @layer components {
+  /* A hidden PII value (DLP token) inside an editor: an atomic chip. The value is never
+   shown while editing; the read view has the control that shows it. */
+  .ProseMirror span[data-dlp-token],
+  .ProseMirror span[data-dlp-redacted],
+  .ProseMirror span[data-pii-text-chip] {
+    display: inline-block;
+    padding: 0 6px;
+    border: 1px solid hsl(var(--border));
+    border-radius: 4px;
+    background-color: hsl(var(--muted));
+    font-size: 0.92em;
+    line-height: 1.45;
+    white-space: nowrap;
+    user-select: none;
+  }
+
+  .ProseMirror span[data-dlp-redacted] {
+    color: hsl(var(--muted-foreground));
+  }
+
+  .ProseMirror span[data-dlp-token].ProseMirror-selectednode,
+  .ProseMirror span[data-dlp-redacted].ProseMirror-selectednode,
+  .ProseMirror span[data-pii-text-chip].ProseMirror-selectednode {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 1px;
+  }
+}
+
+@layer components {
   /* Links and citation chips are SKIP_TAGS in the word-wrapper (their content
    must stay whole), so they'd pop in without this — fade them as single units
    when they mount, including chips finalized at stream completion. */

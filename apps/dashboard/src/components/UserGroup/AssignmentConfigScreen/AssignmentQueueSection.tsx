@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { ReactElement, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { isAxiosError } from 'axios';
@@ -116,7 +117,7 @@ export const AssignmentQueueSection = ({
                   )}
                   <span className='min-w-0 flex-1 truncate text-foreground'>
                     {ticket
-                      ? ticket.title || 'Untitled ticket'
+                      ? stripDlpTokens(ticket.title ?? '') || 'Untitled ticket'
                       : ticketsDetails.type === 'complete'
                         ? "Ticket you don't have access to"
                         : 'Loading…'}

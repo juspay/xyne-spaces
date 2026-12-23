@@ -1,4 +1,5 @@
 /* eslint-disable local-rules/require-tracking-on-click */
+import { stripDlpTokens } from '@xyne/shared';
 import { Fragment, ReactElement, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -199,11 +200,13 @@ export function SearchCompareDialog({
                         </div>
                         <p
                           className='mt-1.5 text-[13px] font-medium text-foreground truncate'
-                          title={r.title}
+                          title={stripDlpTokens(r.title ?? '')}
                         >
-                          {r.title || 'Untitled'}
+                          {stripDlpTokens(r.title ?? '') || 'Untitled'}
                         </p>
-                        <p className='text-[11px] text-muted-foreground truncate'>{r.subtitle}</p>
+                        <p className='text-[11px] text-muted-foreground truncate'>
+                          {stripDlpTokens(r.subtitle ?? '')}
+                        </p>
                         <p className='mt-1.5 text-lg font-semibold tabular-nums text-foreground leading-none'>
                           {r.relevanceScore.toFixed(4)}
                         </p>

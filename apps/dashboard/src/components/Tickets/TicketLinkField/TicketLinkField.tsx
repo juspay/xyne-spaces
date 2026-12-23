@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Globe } from 'lucide-react';
 import {
@@ -140,7 +141,7 @@ export const TicketLinkField: React.FC<TicketLinkFieldProps> = ({
     () =>
       existingSubEntries.map(entry => ({
         value: entry.ticket.xyneId || entry.ticket.id,
-        title: entry.ticket.title || entry.ticket.xyneId || entry.ticket.id,
+        title: stripDlpTokens(entry.ticket.title ?? '') || entry.ticket.xyneId || entry.ticket.id,
         addedAt: entry.addedAt,
       })),
     [existingSubEntries],

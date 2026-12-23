@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { TicketToken } from '@xyne/icons';
 import { Search, X } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
@@ -106,11 +107,11 @@ export function CanvasTicketLinkFlow({
                 />
                 <span className='min-w-0 flex-1'>
                   <span className='block truncate text-sm font-medium'>
-                    {ticket.xyneId || ticket.title || 'Untitled ticket'}
+                    {ticket.xyneId || stripDlpTokens(ticket.title ?? '') || 'Untitled ticket'}
                   </span>
                   {ticket.xyneId && ticket.title && (
                     <span className='block truncate text-xs text-muted-foreground'>
-                      {ticket.title}
+                      {stripDlpTokens(ticket.title ?? '')}
                     </span>
                   )}
                 </span>

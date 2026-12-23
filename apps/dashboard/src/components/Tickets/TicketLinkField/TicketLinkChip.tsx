@@ -1,3 +1,4 @@
+import { TextWithPiiChips } from '../../ui/PiiChip';
 import {
   CheckTickCircle as CircleCheck,
   CircleDashed,
@@ -70,7 +71,9 @@ export const TicketLinkChip: React.FC<TicketLinkChipProps> = ({
       <span className='max-w-[45%] shrink-0 truncate font-mono text-[13px] text-muted-foreground'>
         {xyneId}
       </span>
-      <span className='min-w-0 flex-1 truncate text-sm font-medium text-foreground'>{title}</span>
+      <span className='min-w-0 flex-1 truncate text-sm font-medium text-foreground'>
+        <TextWithPiiChips text={title} />
+      </span>
       {assignedTo ? (
         <UserAvatar userId={assignedTo} size={AvatarSize.SM} shape={AvatarShape.CIRCULAR} />
       ) : null}

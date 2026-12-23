@@ -1,3 +1,5 @@
+import { TextWithPiiChips } from '../../ui/PiiChip';
+import { stripDlpTokens } from '@xyne/shared';
 import React from 'react';
 import { Handle, Position, type NodeProps } from 'reactflow';
 import { Archive, GitFork, SkipForward, Ticket as TicketIcon } from 'lucide-react';
@@ -102,7 +104,7 @@ export const FlowTicketNodeCard: React.FC<NodeProps<FlowTicketNodeData>> = ({ da
             </span>
           ) : (
             <Tooltip
-              content={ticket?.title ?? planNode?.title ?? 'Main ticket'}
+              content={stripDlpTokens(ticket?.title ?? planNode?.title ?? 'Main ticket')}
               side='top'
               delayDuration={300}
             >
@@ -111,7 +113,7 @@ export const FlowTicketNodeCard: React.FC<NodeProps<FlowTicketNodeData>> = ({ da
                   isGhost ? 'text-muted-foreground' : 'text-foreground'
                 }`}
               >
-                {ticket?.title ?? planNode?.title ?? 'Main ticket'}
+                <TextWithPiiChips text={ticket?.title ?? planNode?.title ?? 'Main ticket'} />
               </span>
             </Tooltip>
           )}

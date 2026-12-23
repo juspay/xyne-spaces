@@ -9,7 +9,7 @@ import {
   UserDefault,
   UserTwo,
 } from '@xyne/icons';
-import { FormFieldType } from '@xyne/shared';
+import { FormFieldType, textHashOfFingerprintFilterValue } from '@xyne/shared';
 import type { FormFields } from '@xyne/shared';
 import { ASSIGNEE_INVERT_MARKER, UNASSIGNED_FILTER_VALUE } from '../../../zero/queries';
 import {
@@ -121,6 +121,15 @@ const dateClause = (
 const capitalize = (value: string): string =>
   value.charAt(0).toUpperCase() + value.slice(1).toLowerCase();
 
+/** What a filter on a hidden value is called wherever the filter is named. */
+export const HIDDEN_VALUE_LABEL = 'Hidden value';
+/**
+ * True for a filter value that is the fingerprint of a hidden (DLP) value. A plain boolean, not
+ * the shared type guard: on a string that guard would narrow the other branch to `never`.
+ */
+export const isHiddenFilterValue = (value: string | undefined): boolean =>
+  value !== undefined && textHashOfFingerprintFilterValue(value) !== null;
+
 const dynamicValue = (
   field: ResolvedDisplayFormField,
   raw: string[] | { start?: number; end?: number } | undefined,
@@ -129,11 +138,16 @@ const dynamicValue = (
   if (!Array.isArray(raw)) return { ...dateClause(raw.start, raw.end), mono: true };
   if (field.fieldType === FormFieldType.STRING || field.fieldType === FormFieldType.NUMBER) {
     // Several values are exact picks matched as OR; a lone one is still the typed match.
-    if (raw.length > 1) {
-      return { operator: 'is any of', value: summarize(raw, 'values'), mono: true };
+    // A filter on a hidden (DLP) value holds its fingerprint: the chip never shows that string.
+    const labels = raw.map(value => (isHiddenFilterValue(value) ? HIDDEN_VALUE_LABEL : value));
+    if (labels.length > 1) {
+      return { operator: 'is any of', value: summarize(labels, 'values'), mono: true };
+    }
+    if (isHiddenFilterValue(raw[0])) {
+      return { operator: 'is', value: HIDDEN_VALUE_LABEL };
     }
     const operator = field.fieldType === FormFieldType.STRING ? 'contains' : 'equals';
-    return { operator, value: raw[0] ?? 'any', mono: true };
+    return { operator, value: labels[0] ?? 'any', mono: true };
   }
   if (field.fieldType === FormFieldType.BOOLEAN) {
     return {

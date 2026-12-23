@@ -2,6 +2,7 @@ import DOMPurify, { type DOMPurify as DOMPurifyInstance } from 'dompurify';
 import { Image as ImageIcon } from 'lucide-react';
 import { JSX, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { attachEmailPiiReveal, EMAIL_PII_STYLES } from './emailPiiReveal';
 import {
   attachmentViewerActor,
   type AttachmentRef,
@@ -342,7 +343,7 @@ const buildIframeSrcdoc = (
 ): BuiltDoc => {
   if (!rawBody || !rawBody.trim()) {
     return {
-      srcdoc: `<!doctype html><html><head><style>${IFRAME_STYLES}</style></head><body><p style="color:#5f6368;font-style:italic;">No content</p></body></html>`,
+      srcdoc: `<!doctype html><html><head><style>${IFRAME_STYLES}${EMAIL_PII_STYLES}</style></head><body><p style="color:#5f6368;font-style:italic;">No content</p></body></html>`,
       hasBlockedImages: false,
     };
   }
@@ -361,7 +362,7 @@ const buildIframeSrcdoc = (
   const root = doc.getElementById('root');
   if (!root) {
     return {
-      srcdoc: `<!doctype html><html><head><style>${IFRAME_STYLES}</style></head><body>${cidResolved}</body></html>`,
+      srcdoc: `<!doctype html><html><head><style>${IFRAME_STYLES}${EMAIL_PII_STYLES}</style></head><body>${cidResolved}</body></html>`,
       hasBlockedImages: false,
     };
   }
@@ -382,7 +383,7 @@ const buildIframeSrcdoc = (
 <meta charset="utf-8">
 <meta name="color-scheme" content="light">
 <base target="_blank">
-<style>${IFRAME_STYLES}</style>
+<style>${IFRAME_STYLES}${EMAIL_PII_STYLES}</style>
 </head>
 <body>${finalBody}</body>
 </html>`;
@@ -427,6 +428,7 @@ export const EmailBodyRenderer = ({
 
     let resizeObserver: ResizeObserver | null = null;
     let mutationObserver: MutationObserver | null = null;
+    let detachPiiReveal: (() => void) | null = null;
 
     const measure = (): void => {
       const body = iframe.contentDocument?.body;
@@ -443,6 +445,9 @@ export const EmailBodyRenderer = ({
       measure();
       const contentDoc = iframe.contentDocument;
       if (!contentDoc) return;
+
+      // Registered first, so a click on a hidden-value chip never reaches the handlers below.
+      detachPiiReveal = attachEmailPiiReveal(contentDoc);
 
       contentDoc.querySelectorAll('img').forEach(img => {
         img.addEventListener('load', measure);
@@ -601,6 +606,7 @@ export const EmailBodyRenderer = ({
     iframe.addEventListener('load', handleLoad);
     return (): void => {
       iframe.removeEventListener('load', handleLoad);
+      detachPiiReveal?.();
       resizeObserver?.disconnect();
       mutationObserver?.disconnect();
     };

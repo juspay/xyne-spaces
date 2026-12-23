@@ -1,6 +1,7 @@
 import { ReactElement, useState } from 'react';
 import { ChevronDown, ChevronRight, FileText } from '@xyne/icons';
 import { readFormEntityValue, type TypedFormEntityValueRow } from '@xyne/shared';
+import { TextWithPiiChips } from '../../ui/PiiChip';
 
 /**
  * Shared form-submission rendering + matching used by BOTH the Details activity timeline
@@ -139,7 +140,7 @@ export const FormSubmissionBlock = ({
                 {fv.globalField?.fieldName ?? fv.formField?.fieldName ?? fv.fieldId}
               </span>
               <span className='text-[11px] text-foreground text-right wrap-break-word min-w-0'>
-                {renderFormFieldValue(fv)}
+                <TextWithPiiChips text={renderFormFieldValue(fv)} />
               </span>
             </div>
           ))}

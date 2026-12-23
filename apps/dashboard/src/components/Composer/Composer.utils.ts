@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import type { DisplaySearchResult } from '../../types/search';
 import type { ContextSelections } from '../Chat/XyneAISidebar/components/ContextPickerPanel';
 import type { ContextRef, PickedContext, TriggerChar } from './Composer.types';
@@ -63,7 +64,9 @@ export function mentionToken(kind: ContextRef['kind'], mention: string): string 
 
 const stripTags = (value: string): string => {
   if (!value) return '';
-  const text = new DOMParser().parseFromString(value, 'text/html').body.textContent ?? '';
+  // A hidden-value token becomes its placeholder (`[PHONE]`).
+  const text =
+    new DOMParser().parseFromString(stripDlpTokens(value), 'text/html').body.textContent ?? '';
   return text.replace(/\s+/g, ' ').trim();
 };
 
@@ -180,7 +183,7 @@ export function sentMentionToken(item: {
   title: string;
   metadata?: Record<string, unknown>;
 }): string | null {
-  const title = item.title.trim();
+  const title = stripDlpTokens(item.title).trim();
   if (!title) return null;
   switch (item.type) {
     case 'channel':

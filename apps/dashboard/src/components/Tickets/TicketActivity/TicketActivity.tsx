@@ -1,3 +1,4 @@
+import { TextWithPiiChips } from '../../ui/PiiChip';
 import { ReactElement, ReactNode, useMemo, useState } from 'react';
 import { Archive } from 'lucide-react';
 import {
@@ -90,6 +91,10 @@ type ActivityValue = Partial<
 
 type SortOrder = 'newest' | 'oldest';
 
+/** Activity text may hold hidden values (an old or new title, a field value): show them as chips. */
+const withPiiChips = (value: ReactNode): ReactNode =>
+  typeof value === 'string' ? <TextWithPiiChips text={value} /> : value;
+
 const isPotentialAttachmentId = (value: string): boolean =>
   /^c[a-z0-9]{20,}$/i.test(value) ||
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -132,8 +137,8 @@ export const getActivityDescription = (
         details:
           value?.oldValue || value?.newValue ? (
             <>
-              from <span className='font-semibold'>{value?.oldValue || ''}</span> to{' '}
-              <span className='font-semibold'>{value?.newValue || ''}</span>
+              from <span className='font-semibold'>{withPiiChips(value?.oldValue || '')}</span> to{' '}
+              <span className='font-semibold'>{withPiiChips(value?.newValue || '')}</span>
             </>
           ) : (
             ''
@@ -504,8 +509,8 @@ export const getActivityDescription = (
             description: `updated ${fieldLabel}${contextSuffix}`,
             details: (
               <>
-                from <span className='font-semibold'>{oldValue}</span> to{' '}
-                <span className='font-semibold'>{newValue}</span>
+                from <span className='font-semibold'>{withPiiChips(oldValue)}</span> to{' '}
+                <span className='font-semibold'>{withPiiChips(newValue)}</span>
               </>
             ),
           };
@@ -514,13 +519,13 @@ export const getActivityDescription = (
         if (newValue) {
           return {
             description: `set ${fieldLabel}${contextSuffix}`,
-            details: <span className='font-semibold'>{newValue}</span>,
+            details: <span className='font-semibold'>{withPiiChips(newValue)}</span>,
           };
         }
 
         return {
           description: `cleared ${fieldLabel}${contextSuffix}`,
-          details: oldValue ? <span className='font-semibold'>{oldValue}</span> : '',
+          details: oldValue ? <span className='font-semibold'>{withPiiChips(oldValue)}</span> : '',
         };
       }
 
@@ -544,7 +549,7 @@ export const getActivityDescription = (
           description: 'added related ticket',
           details: (
             <>
-              <span className='font-semibold'>{referenceTitle}</span> (
+              <span className='font-semibold'>{withPiiChips(referenceTitle)}</span> (
               {formatReferenceLabel(value?.relationType as TicketReferenceRelation)})
             </>
           ),
@@ -556,7 +561,7 @@ export const getActivityDescription = (
           description: 'removed related ticket',
           details: (
             <>
-              <span className='font-semibold'>{referenceTitle}</span> (
+              <span className='font-semibold'>{withPiiChips(referenceTitle)}</span> (
               {formatReferenceLabel(value?.relationType as TicketReferenceRelation)})
             </>
           ),
@@ -576,7 +581,7 @@ export const getActivityDescription = (
               <span className='font-semibold'>
                 {formatReferenceLabel(value?.relationType as TicketReferenceRelation)}
               </span>{' '}
-              for <span className='font-semibold'>{referenceTitle}</span>
+              for <span className='font-semibold'>{withPiiChips(referenceTitle)}</span>
             </>
           ),
         };
@@ -584,7 +589,7 @@ export const getActivityDescription = (
 
       return {
         description: 'updated related ticket',
-        details: <span className='font-semibold'>{referenceTitle}</span>,
+        details: <span className='font-semibold'>{withPiiChips(referenceTitle)}</span>,
       };
     }
 
@@ -675,7 +680,7 @@ export const getActivityDescription = (
       }
       return {
         description: 'merged this ticket into',
-        details: <span className='font-semibold'>{referenceTitle}</span>,
+        details: <span className='font-semibold'>{withPiiChips(referenceTitle)}</span>,
       };
     }
 
@@ -698,7 +703,7 @@ export const getActivityDescription = (
       }
       return {
         description: 'unmerged this ticket from',
-        details: <span className='font-semibold'>{referenceTitle}</span>,
+        details: <span className='font-semibold'>{withPiiChips(referenceTitle)}</span>,
       };
     }
 
