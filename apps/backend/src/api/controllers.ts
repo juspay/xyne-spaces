@@ -162,7 +162,6 @@ export { clawAccessibleCollections, clawCollectionItems, clawDownloadCollectionI
 export {
   clawAgentCancel,
   clawAgentProgress,
-  clawApproveReplyDraft,
   clawConversationByMessage,
   clawConversationMessage,
   clawConversationMeta,
@@ -244,7 +243,7 @@ export { vespaSchema, vespaSearch, vespaSearchIntent } from '@/api/vespa-search/
 export { internalSdlcAgentRegistered, internalSdlcArtifactsCurrentList, internalSdlcArtifactsCurrentRead, internalSdlcArtifactsList, internalSdlcHubKnowledge, internalSdlcHubSkill, internalSdlcPullRequests, internalSdlcRepositoryContext, internalSdlcWikiPagesList, internalSdlcWikiPagesWrite } from '@/api/internal/sdlc.controller';
 export { internalCanvasContent, internalCanvasRead, internalCanvasUpdate, internalCanvasWrite } from '@/api/internal/canvas.controller';
 export { internalDeadTransitKeyOwners, internalTransitKeyOwnerInWorkspace } from '@/api/internal/transitKeyOwners.controller';
-export { internalAutodraftCallback, internalAutomationClawCallback, internalCallAiClawCallback, internalClawUserProfile, internalConversationAccess, internalDeskCanvasCallback, internalDeskReportCallback, internalGetOrCreateDm, internalPostAsUser, internalReactAsUser, internalTwinReplyDraft, internalWorkflowClawCallback } from '@/api/internal/s2s.controller';
+export { internalAutodraftCallback, internalAutomationClawCallback, internalCallAiClawCallback, internalClawUserProfile, internalConversationAccess, internalDeskCanvasCallback, internalDeskReportCallback, internalTwinReplyDraft, internalWorkflowClawCallback } from '@/api/internal/s2s.controller';
 export { internalTransitProxyClientManifest, internalTransitProxyVerifyToken } from '@/api/internal/transitProxy.controller';
 export { bitbucketWebhook, githubWorkspaceWebhook, qaAlertsWebhook } from '@/api/webhooks/webhooks.controller';
 export { livekitWebhook } from '@/api/livekit/livekit.controller';
