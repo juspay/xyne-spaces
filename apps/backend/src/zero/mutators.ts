@@ -16275,7 +16275,7 @@ export function createMutators(
       grantPermission: defineContractMutator('collection.grantPermission',
         async ({ tx, args: { id, collectionId, userId, userGroupId, channelId, role, timestamp } }) => {
           const collection = await tx.run(zql.collections.where('id', collectionId).one());
-          if (!collection) {
+          if (!collection || collection.workspaceId !== authData.workspaceId) {
             throw new Error('Collection not found');
           }
           if (isBrainScope(collection.scopeType)) {
@@ -16441,7 +16441,7 @@ export function createMutators(
       revokePermission: defineContractMutator('collection.revokePermission',
         async ({ tx, args: { id, collectionId } }) => {
           const collection = await tx.run(zql.collections.where('id', collectionId).one());
-          if (!collection) {
+          if (!collection || collection.workspaceId !== authData.workspaceId) {
             throw new Error('Collection not found');
           }
           if (collection.ownerId !== authData.sub) {
