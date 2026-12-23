@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   process: undefined as undefined | ((job: { data: unknown }) => Promise<void>),
   findBySlug: vi.fn(),
   getAgentBotAuth: vi.fn(),
+  spacesBot: vi.fn(),
 }));
 
 vi.mock("bullmq", () => ({
@@ -35,6 +36,8 @@ vi.mock("../repositories/index.js", () => ({ agentRepository: { findBySlug: mock
 vi.mock("xyne-claw-shared", () => ({ buildCapacityRetryFlow: vi.fn() }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../lib/spaces-bot.js", () => ({ getAgentBotAuth: mocks.getAgentBotAuth, spacesBotUrl: vi.fn() }));
+vi.mock("../surfaces/spaces/client.js", () => ({ spacesBot: mocks.spacesBot }));
+vi.mock("../lib/card-signing.js", () => ({ sealCard: (flow: unknown) => flow }));
 vi.mock("../lib/run-control.js", () => ({ runFor: mocks.runFor }));
 vi.mock("../lib/service-assertion.js", () => ({ serviceAuthHeaders: () => ({}) }));
 vi.mock("../acl/identity.js", () => ({
@@ -186,10 +189,12 @@ describe("the retry card", () => {
   it("is updated as the person whose run it is", async () => {
     const seen: unknown[] = [];
     mocks.findBySlug.mockImplementation(async () => { seen.push(currentPrincipal()); return { id: "agent-1" }; });
-    mocks.getAgentBotAuth.mockImplementation(async () => { seen.push(currentPrincipal()); return null; });
+    mocks.getAgentBotAuth.mockImplementation(async () => { seen.push(currentPrincipal()); return { token: "t", botUserId: "bot-1", appId: "app-1", workspaceId: "ws-1" }; });
+    mocks.spacesBot.mockImplementation(async () => { seen.push(currentPrincipal()); return {}; });
     initProviderRetryWorker();
     await mocks.process!({ data: { retryToken: "tok-card", provider: "spaces", automation: false, attempt: 1, startedAt: 0, card: { messageId: "m1" }, redispatch: { ...redispatch, workspaceId: "ws-1" } } });
     expect(mocks.getAgentBotAuth).toHaveBeenCalledWith("agent-1", "ws-1");
-    expect(seen).toEqual([expect.objectContaining({ userId: "claw-user-1" }), expect.objectContaining({ userId: "claw-user-1" })]);
+    expect(mocks.spacesBot).toHaveBeenCalledWith("chat/updateMessage", expect.anything(), { clawAgentId: "agent-1", workspaceId: "ws-1" });
+    expect(seen).toEqual([expect.objectContaining({ userId: "claw-user-1" }), expect.objectContaining({ userId: "claw-user-1" }), expect.objectContaining({ userId: "claw-user-1" })]);
   });
 });
