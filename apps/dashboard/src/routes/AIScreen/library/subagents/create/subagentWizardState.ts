@@ -24,7 +24,7 @@ export const INITIAL_SUBAGENT_STATE: SubagentWizardState = {
   paramName: DEFAULT_PARAM_NAME,
   paramDescription: '',
   systemPrompt: '',
-  tools: { subagents: [], direct: [], custom: [], gateway: [] },
+  tools: { subagents: [], direct: [], custom: [] },
   researchAgentProductId: '',
   researchAgentRepositoryId: '',
   progressLabels: ['Working…'],

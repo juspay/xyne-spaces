@@ -51,8 +51,7 @@ free-form **`config` JSON**.
 config.tools = {
   "subagents": ["sandbox","grafana-prod-fork"], // subagent NAMES
   "direct":    ["github__search_repositories"], // MCP tool selection keys
-  "custom":    ["webfetch","list_agents"],      // System tool slugs (custom:*)
-  "gateway":   ["some-service"]                 // gateway service names
+  "custom":    ["webfetch","list_agents"]       // System tool slugs (custom:*)
 }
 ```
 ### Other `config` keys
@@ -75,7 +74,6 @@ Related tables: `AgentSkill` (skills), `AgentCollection` (KB grants),
 |---|---|---|---|
 | **MCP tool** | `serverType__tool` | `tools.direct[]` | a connected MCP server |
 | **System / custom tool** | `custom:*` slug | `tools.custom[]` | nothing — claw-auth-executed (e.g. `webfetch`, `kb-*`, the introspection tools `list_agents`) |
-| **Gateway service** | service name | `tools.gateway[]` | tenant gateway service |
 | **Built-in FS tools** | `read/write/grep/find/ls` | always present in the pod | path-scoped; **no `bash`** in the pod (bash lives in the sandbox, §9) |
 
 The catalog is `list_available_tools` → `integrations[]` (each with

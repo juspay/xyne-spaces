@@ -25,7 +25,7 @@ import {
   storedModelList,
   verifyStoredCredential,
 } from "../lib/provider-credential-verify.js";
-import { assertSafeOutboundUrl } from "../mcpgateway/services/http-client.js";
+import { assertSafeOutboundUrl } from "../lib/safe-fetch.js";
 import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, llmEndpointStatus, memberLlmEndpointPolicy, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
 import { guard } from "../acl/guard.js";
 import { isSelf, principalOf } from "../acl/principal.js";
@@ -87,7 +87,7 @@ router.put("/provider-credentials/:provider", guard({ who: ["user"], check: org.
 
   if (baseUrl) {
     try {
-      await assertSafeOutboundUrl(baseUrl);
+      await assertSafeOutboundUrl(baseUrl, { allowLoopbackInDev: true });
     } catch {
       throw badRequest("baseUrl must be a public https endpoint");
     }

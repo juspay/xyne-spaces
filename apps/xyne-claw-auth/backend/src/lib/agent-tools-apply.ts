@@ -86,7 +86,7 @@ async function orgOf(userId: string): Promise<string | null> {
  */
 async function resolveTools(toolIds: string[], orgId: string, userId: string) {
   const { buildAvailableToolsCatalog } = await import("../routes/tools.js");
-  const catalog = await buildAvailableToolsCatalog(undefined, orgId);
+  const catalog = await buildAvailableToolsCatalog(orgId);
   return resolveAgentCapabilities(toolIds, catalog, userId);
 }
 

@@ -700,11 +700,11 @@ export function AgentSlideOver({
         {(() => {
           const cfgTools =
             (fullAgent?.config as {
-              tools?: { subagents?: string[]; direct?: string[]; custom?: string[]; gateway?: string[]; callableAgents?: string[] };
+              tools?: { subagents?: string[]; direct?: string[]; custom?: string[]; callableAgents?: string[] };
             } | undefined)?.tools;
           const subagents = cfgTools?.subagents ?? [];
           const callableAgents = cfgTools?.callableAgents ?? [];
-          const writeToolSlugs = cfgTools?.direct ?? [];
+          const writeToolSlugs = cfgTools?.direct?.filter((key) => !key.startsWith("gateway:")) ?? [];
           const mcpToolSlugs = cfgTools?.custom ?? [];
           const skills = fullAgent?.skills ?? [];
 

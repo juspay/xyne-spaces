@@ -26,7 +26,7 @@ export type ResolvedTools =
   | { status: 'nothing-proposed' };
 
 function grantedNames(tools: ToolSelection): string[] {
-  return [...tools.subagents, ...tools.direct, ...tools.custom, ...tools.gateway];
+  return [...tools.subagents, ...tools.direct, ...tools.custom];
 }
 
 export function bareToolSlug(raw: string): string {
@@ -154,7 +154,6 @@ export function resolveProposedTools(
     subagents: [],
     direct: [],
     custom: [],
-    gateway: [],
     callableAgents: current.callableAgents,
   };
   const expandedMcps = expandMcpNames(mcpNames, catalogs.mcpEntries);

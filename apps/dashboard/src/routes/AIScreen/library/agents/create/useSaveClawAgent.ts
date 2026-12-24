@@ -34,7 +34,6 @@ export function useSaveClawAgent(
           subagents: state.tools.subagents,
           direct: state.tools.direct,
           custom: state.tools.custom,
-          gateway: state.tools.gateway,
           callableAgents: state.tools.callableAgents,
         },
       };

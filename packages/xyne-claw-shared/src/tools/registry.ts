@@ -246,7 +246,7 @@ register(sandbox.gitRead);
 register(videoExplainer.createVideoExplainer);
 register(recordSkill.analyzeSkillRecording);
 
-// Register sandbox-pw tools (browser via @playwright/mcp through sandbox-router-test)
+// Register sandbox-pw tools (the sandbox's browser, through its Playwright MCP server)
 for (const t of sandboxPw.SANDBOX_PW_TOOLS) register(t);
 
 

@@ -136,7 +136,7 @@
 
   <rect x="824" y="969" width="460" height="64" rx="9" fill="#ffffff" stroke="#a855f7" stroke-width="1.5"/>
   <text x="1054" y="995" font-size="15.5" font-weight="700" fill="#0f172a" text-anchor="middle">Claw Auth</text>
-  <text x="1054" y="1014" font-size="11.5" fill="#475569" text-anchor="middle">credential store · MCP gateway · executes the call</text>
+  <text x="1054" y="1014" font-size="11.5" fill="#475569" text-anchor="middle">credential store · MCP tools · executes the call</text>
 
   <line x1="704" y1="993" x2="818" y2="993" stroke="#7e22ce" stroke-width="2.2" marker-end="url(#pu)"/>
   <text x="761" y="983" font-size="10.5" font-weight="600" fill="#7e22ce" text-anchor="middle">tool name + params</text>
