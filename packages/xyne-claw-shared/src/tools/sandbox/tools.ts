@@ -546,6 +546,14 @@ function gitScopeOptions(context: ToolExecutionContext, profileKey: string, conf
   };
 }
 
+/** The longest a repository's sandbox takes to answer after its claim was made. */
+const READY_WITHIN_MS = 10 * 60_000;
+/** Sandboxes taken up from another process that haven't answered here yet, by id: whether each does in time. */
+const TAKEN_UP = new Map<string, { answers: Promise<boolean>; young: boolean }>();
+
+/** Whether a sandbox can be used. One that was taken up is waited for first: it may still be starting. */
+const answersNow = async (session: Session): Promise<boolean> => (await TAKEN_UP.get(session.id)?.answers) ?? true;
+
 const FINDING_SANDBOXES = new Map<string, Promise<void>>();
 /** On the claim of a sandbox that is fetch only because of who started the run (SandboxScope.limited). */
 const LIMITED_LABEL = "xyne.ai/sandbox-limited";
@@ -593,6 +601,12 @@ async function findThreadSandboxes(run: SandboxRun): Promise<void> {
         ? NO_LIST
         : { canPush: !list.ok || list.payload.repos.some((entry) => entry.access === "rw"), limited: labels[LIMITED_LABEL] === "true" };
       rememberSession(inUse ? undefined : storeKey, session, template, ownerFromContext(run), list?.ok ? list.payload.profile : undefined, scope, createdAt);
+      const startsWithinMs = createdAt + READY_WITHIN_MS - Date.now();
+      const answers = session.waitUntilReady(Math.max(startsWithinMs, 15_000)).then(() => {
+        TAKEN_UP.delete(session.id);
+        return true;
+      }, () => false);
+      TAKEN_UP.set(session.id, { answers, young: startsWithinMs > 0 });
       sandboxLog.info(`[sandbox] took up sandbox ${session.id} again`);
     }
   })();
@@ -639,6 +653,11 @@ const WORK_LOST =
 const NEW_SANDBOX = "Call sandbox-repo-setup (or sandbox-create) for a new one.";
 const sessionGone = (sessionId: string): string => `Error: Session ${sessionId} not found. If it was your sandbox, it is gone. ${WORK_LOST} ${NEW_SANDBOX}`;
 const sessionDied = (sessionId: string): string => `Error: Session ${sessionId} died (sandbox pod replaced). ${WORK_LOST} ${NEW_SANDBOX}`;
+/** What is said of the thread's sandbox that doesn't answer; one that never started had nothing in it to lose. */
+const goneNote = (session: Session): string =>
+  TAKEN_UP.get(session.id)?.young
+    ? `The conversation's previous sandbox ${session.id} didn't start in time.`
+    : `The conversation's previous sandbox ${session.id} is gone. ${WORK_LOST}`;
 
 function isSessionOwnedByContext(session: Session, lookupKey: string | undefined, context: { meta?: Record<string, string> } | undefined): boolean {
   // Shared read-only sessions (sbx-git) are accessible to any caller — they hold
@@ -676,6 +695,11 @@ function unauthorizedSessionMessage(sessionId: string): string {
  */
 async function sessionProblem(session: Session, lookupKey: string | undefined, context: ToolExecutionContext): Promise<string | null> {
   if (!isSessionOwnedByContext(session, lookupKey, context)) return unauthorizedSessionMessage(session.id);
+  if (!(await answersNow(session))) {
+    const note = goneNote(session);
+    evictSession(session);
+    return `Error: ${note} ${NEW_SANDBOX}`;
+  }
   if (SESSION_SCOPE.get(session.id)?.canPush === false) return null;
   const answer = await mayPush(context);
   if (answer.mayPush) return null;
@@ -703,6 +727,7 @@ function evictSession(session: Session, storeKey?: string): void {
   SESSION_TEMPLATE.delete(session.id);
   SESSION_PROFILE.delete(session.id);
   SESSION_SCOPE.delete(session.id);
+  TAKEN_UP.delete(session.id);
   forgetSharedSandboxSession(session.id);
   for (const [k, v] of SESSION_STORE.entries()) {
     if (v === session) {
@@ -722,6 +747,7 @@ function evictSession(session: Session, storeKey?: string): void {
 //      declaring dead. A single transient sandbox-router blip or
 //      network glitch shouldn't trigger eviction.
 async function probeSession(session: Session, storeKey?: string): Promise<boolean> {
+  if (!(await answersNow(session))) return false;
   if (isFreshSession(session, storeKey)) return true;
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
@@ -738,7 +764,9 @@ async function probeSession(session: Session, storeKey?: string): Promise<boolea
 
 /** The sandbox this run uses in its thread: one that can push only when `run` may. */
 export async function getSandboxSession(storeKey: string, run: SandboxRun): Promise<Session | undefined> {
-  return SESSION_STORE.get(await threadSlot(storeKey, run));
+  const session = SESSION_STORE.get(await threadSlot(storeKey, run));
+  if (session) await answersNow(session);
+  return session;
 }
 
 export { probeSession };
@@ -1244,8 +1272,8 @@ export const sandboxCreate: ToolDefinition = {
       if (!otherProfile && await probeSession(existing, slot)) {
         return JSON.stringify({ sessionId: existing.id, status: "ready", reused: true, ...(await pushNote(SESSION_SCOPE.get(existing.id), context)) });
       }
+      if (!otherProfile) lost = { note: goneNote(existing) };
       evictSession(existing, slot);
-      if (!otherProfile) lost = { note: `The conversation's previous sandbox ${existing.id} is gone. ${WORK_LOST}` };
     }
 
     try {
@@ -2324,20 +2352,23 @@ async function configureGitIdentity(
  * Check `branch` out in a sandbox that is used again: an existing branch on origin, else one cut from
  * `base`. A branch follows origin's unless the sandbox has commits of its own on it: ones that are
  * neither in origin's branch now nor came from it (refs/claw/origin/<branch>, the tip setup last took,
- * or the remote-tracking branch). The default branch always follows. Prints "kept <branch>" for a
- * branch left with its own commits, and "differs <branch>" when origin's has commits it doesn't.
+ * or the remote-tracking branch). The default branch always follows; its own commits are first saved
+ * under refs/claw/dropped. Prints "kept <branch>" for a branch left with its own commits, "differs
+ * <branch>" when origin's has commits it doesn't, and "saved <branch> <ref>".
  */
 export function checkoutAgainCommand(workDir: string, branch: string, base: string, defaultBranch: string): string {
   const taken = (b: string) => `refs/claw/origin/${b}`;
   const fetched = (b: string) => `seen=$(git rev-parse -q --verify refs/remotes/origin/${b}); git fetch origin ${b} 2>/dev/null && tip=$(git rev-parse FETCH_HEAD)`;
   const hasOwn = (b: string, from: string) =>
-    b === defaultBranch
-      ? "false"
-      : `mine=$(git rev-parse -q --verify refs/heads/${b}) && ! git merge-base --is-ancestor $mine $tip && ` +
-        `! git merge-base --is-ancestor $mine ${taken(from)} 2>/dev/null && ! git merge-base --is-ancestor $mine \${seen:-none} 2>/dev/null`;
+    `mine=$(git rev-parse -q --verify refs/heads/${b}) && ! git merge-base --is-ancestor $mine $tip && ` +
+    `! git merge-base --is-ancestor $mine ${taken(from)} 2>/dev/null && ! git merge-base --is-ancestor $mine \${seen:-none} 2>/dev/null`;
+  const take = (b: string) => `git checkout -B ${b} $tip >/dev/null && git update-ref ${taken(b)} $tip`;
+  const saved = `refs/claw/dropped/${defaultBranch}-$(git rev-parse --short $mine)`;
   const follow = (b: string) =>
-    `if ${hasOwn(b, b)}; then echo kept ${b}; git merge-base --is-ancestor $tip $mine || echo differs ${b}; git checkout ${b} >/dev/null; ` +
-    `else git checkout -B ${b} $tip >/dev/null && git update-ref ${taken(b)} $tip; fi`;
+    b === defaultBranch
+      ? `if ${hasOwn(b, b)}; then saved=${saved} && git update-ref $saved $mine && ${take(b)} && echo saved ${b} $saved; else ${take(b)}; fi`
+      : `if ${hasOwn(b, b)}; then echo kept ${b}; git merge-base --is-ancestor $tip $mine || echo differs ${b}; git checkout ${b} >/dev/null; ` +
+    `else ${take(b)}; fi`;
   return (
     `cd ${workDir} && if ${fetched(branch)}; then ${follow(branch)}; else ` +
     (branch === base
@@ -2347,13 +2378,25 @@ export function checkoutAgainCommand(workDir: string, branch: string, base: stri
   );
 }
 
+/** What to tell the model of what checkoutAgainCommand printed. */
+function checkoutNotes(stdout: string, workDir: string): { log: string[]; notes: string[] } {
+  const log: string[] = [];
+  const notes: string[] = [];
+  for (const [, what, branch, ref] of stdout.matchAll(/^(kept|differs|saved) (\S+)(?: (\S+))?$/gm)) {
+    if (what === "kept") log.push(`${branch} has commits of its own in this sandbox: they were kept.`);
+    else if (what === "differs") notes.push(`Branch ${branch} in ${workDir} and on origin differ: each has commits the other doesn't. The sandbox's own were kept, and origin's were not taken.`);
+    else notes.push(`Branch ${branch} in ${workDir} was set to origin's. The commits it had of its own are saved as ${ref}: put them on a branch of yours if they are needed.`);
+  }
+  return { log, notes };
+}
+
 /** Prints "none" when nothing in the clones at `dirs` would be lost with the sandbox: no change, stash or commit that origin doesn't have. */
 export function unpushedWorkCommand(dirs: string[]): string {
   const look = dirs.map((dir) =>
     `if git -C ${dir} rev-parse -q --verify HEAD >/dev/null 2>&1; then cd ${dir} || exit; ` +
-    `changes=$(git status --porcelain) && [ -z "$changes" ] && ! git rev-parse -q --verify refs/stash >/dev/null && ` +
+    `changes=$(git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r tree; do git -C "$tree" status --porcelain || echo unknown; done) && [ -z "$changes" ] && ! git rev-parse -q --verify refs/stash >/dev/null && ` +
     `pushed=$(git ls-remote --heads origin 2>/dev/null | cut -f1 | git cat-file --batch-check 2>/dev/null | awk '$2 == "commit" { print $1 }'); ` +
-    `[ $? = 0 ] && commits=$(git rev-list --max-count=1 HEAD --branches --not --remotes --glob='refs/claw/origin/*' $pushed) && [ -z "$commits" ] || exit; fi`);
+    `[ $? = 0 ] && commits=$(git rev-list --max-count=1 $(git worktree list --porcelain | sed -n 's/^HEAD //p') --branches --glob='refs/claw/dropped/*' --not --remotes --glob='refs/claw/origin/*' $pushed) && [ -z "$commits" ] || exit; fi`);
   return `${look.join("; ")}; echo none`;
 }
 
@@ -2475,8 +2518,9 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       // git fetch + checkout -B is a no-op on the worktree. Failures are
       // logged but don't abort setup — the image's baked default branch
       // is still usable.
-      const checkoutAuxBranches = async (session: Session) => {
-        if (!config.auxRepos?.length) return;
+      const checkoutAuxBranches = async (session: Session): Promise<string[]> => {
+        const notes: string[] = [];
+        if (!config.auxRepos?.length) return notes;
         for (const aux of config.auxRepos) {
           const branch = auxBranches[aux.name] ?? aux.defaultBranch;
           try {
@@ -2495,6 +2539,9 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
                   log.push(`Aux ${aux.name}: WARN ${branch} checkout failed (exit ${status.exitCode}); leaving on baked default.`);
                 } else {
                   log.push(`Aux ${aux.name}: on ${branch}`);
+                  const said = checkoutNotes(status.stdout, aux.workDir);
+                  log.push(...said.log);
+                  notes.push(...said.notes);
                 }
                 break;
               }
@@ -2504,6 +2551,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
             log.push(`Aux ${aux.name}: WARN error — ${redactSecrets(err instanceof Error ? err.message : String(err))}`);
           }
         }
+        return notes;
       };
 
       const slot = await profileSlot(storeKey, profileKey, context);
@@ -2542,12 +2590,23 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
             cached.commands.run(cmd, 30_000).then(({ stdout }) => stdout.trim(), () => undefined);
           // A finished setup, and one whose steps run in the background, leaves this file. Without
           // it the setup was cut off: it is done again here, or its steps are started below.
-          const unfinished = alive && (await look(`cat "${SANDBOX_READY_FILE}" 2>/dev/null || echo missing`)) === "missing";
+          let setup: string | undefined;
+          for (let attempt = 1; alive && setup === undefined; attempt++) {
+            setup = await look(`cat "${SANDBOX_READY_FILE}" 2>/dev/null || echo missing`);
+            if (setup !== undefined) break;
+            if (attempt === 3) return `Error: Sandbox ${cached.id} isn't answering just now, so how far its setup got is unknown. Nothing was changed: call this again in a moment.`;
+            await new Promise((r) => setTimeout(r, 1_000 * attempt));
+          }
+          const unfinished = setup === "missing";
           const endsSoon = alive && cached.endsAt - Date.now() < LONGEST_RUN_MS;
           const hasWork = (unfinished || endsSoon) && (await look(unpushedWorkCommand(allWorkDirs))) !== "none";
           if (endsSoon && !hasWork) {
             // It stays reachable by its id; nobody using it, it goes after its idle timeout.
             log.push(`Sandbox ${cached.id} ends before a long run would, and holds nothing unpushed — creating a new one.`);
+            lost = {
+              note: `This is a new sandbox: the previous one, ${cached.id}, ends too soon for a long run. Its repositories held nothing unpushed. Files outside them, ignored files and running jobs were not carried over. ` +
+                `It can still be reached by its id until ${new Date(cached.endsAt).toISOString()}, or until it goes idle.`,
+            };
           } else if (unfinished && !hasWork) {
             log.push(`The setup of sandbox ${cached.id} was cut off — doing it again.`);
             resumed = cached;
@@ -2570,17 +2629,16 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
               if (!status.done) log.push(`Checking out ${branchName} is still running.`);
               else if (status.exitCode) log.push(`WARN ${branchName} was not checked out (exit ${status.exitCode}): ${redactSecrets(status.stderr ?? "")}`);
               else log.push(`Checked out ${branchName} on existing session.`);
-              for (const [, what, branch] of status.stdout.matchAll(/^(kept|differs) (\S+)$/gm)) {
-                if (what === "kept") log.push(`${branch} has commits of its own in this sandbox: they were kept.`);
-                else notes.push(`Branch ${branch} in this sandbox and on origin differ: each has commits the other doesn't. The sandbox's own were kept, and origin's were not taken.`);
-              }
+              const said = checkoutNotes(status.stdout, config.workDir);
+              log.push(...said.log);
+              notes.push(...said.notes);
             } catch (err) {
               log.push(`Branch checkout failed: ${redactSecrets(err instanceof Error ? err.message : String(err))} (continuing anyway)`);
             }
             // Re-run aux branch checkouts even on reuse: caller may have
             // passed a different auxBranches map this turn. Idempotent if
             // already on the requested branches.
-            await checkoutAuxBranches(cached);
+            notes.push(...(await checkoutAuxBranches(cached)));
             // Refresh git identity on reuse too — the userEmail/userName in
             // meta come from the caller's /run payload, so if a different
             // user picks up the conversation we want their identity now.
@@ -2608,7 +2666,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
             log.push(`Cached session ${cached.id} was created for another profile — creating a new sandbox for ${profileKey}.`);
           } else if (!alive) {
             log.push(`Cached session ${cached.id} is dead — recreating.`);
-            lost = { note: `The conversation's previous sandbox ${cached.id} is gone. ${WORK_LOST}` };
+            lost = { note: goneNote(cached) };
           }
           if (!alive) evictSession(cached, slot);
         }

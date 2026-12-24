@@ -185,13 +185,15 @@ export interface FakeRouter {
   execute: ((sandbox: string, command: string) => { stdout: string; stderr: string; exit_code: number } | undefined) | null;
   /** The text files in a sandbox, by path. */
   files: Record<string, string>;
+  /** While set, no sandbox answers. */
+  starting: boolean;
   close(): Promise<void>;
 }
 
 export async function startFakeRouter(): Promise<FakeRouter> {
   const jobs: RouterJob[] = [];
   const sent: SentToSandbox[] = [];
-  const router: FakeRouter = { url: "", jobs, refuseFetch: null, sharedRepoState: null, sharedRepoFailReason: "", jobStatus: null, execute: null, files: {}, sent, stdoutFor: null, close: async () => undefined };
+  const router: FakeRouter = { url: "", jobs, refuseFetch: null, sharedRepoState: null, sharedRepoFailReason: "", jobStatus: null, execute: null, files: {}, starting: false, sent, stdoutFor: null, close: async () => undefined };
   const server = createServer(async (req, res) => {
     const raw = await readBody(req);
     const path = req.url ?? "";
@@ -200,6 +202,10 @@ export async function startFakeRouter(): Promise<FakeRouter> {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(body));
     };
+    if (router.starting) {
+      res.writeHead(502);
+      return res.end("could not connect to the backend sandbox");
+    }
     if (req.method === "GET" && path === "/") return send({ ok: true });
     if (req.method === "GET" && path.startsWith("/read?")) {
       const content = router.files[new URL(req.url ?? "", "http://sandbox.test").searchParams.get("path") ?? ""];
