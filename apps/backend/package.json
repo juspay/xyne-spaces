@@ -99,6 +99,7 @@
     "@xyne/litellm-client": "workspace:*",
     "@xyne/file-extract": "workspace:*",
     "@xyne/orchestrator": "workspace:*",
+    "@xyne/redis-iam": "workspace:*",
     "@xyne/shared": "workspace:*",
     "@xyne/spec": "workspace:*",
     "@xyne/storage": "workspace:*",

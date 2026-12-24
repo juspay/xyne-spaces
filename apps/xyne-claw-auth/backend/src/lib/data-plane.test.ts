@@ -70,7 +70,7 @@ const fakeDb = new Proxy({} as Record<string, unknown>, { get: (_t, k: string) =
 vi.mock("../db.js", () => ({ prisma: fakeDb, asSealedImport: (fn: () => unknown) => fn() }));
 
 const { credentialHandle } = await import("./provider-credential-scope.js");
-const { textTarget, putText, copyText, deleteTexts, ensureText, addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, spacesBotCall, runStartText, approvedRunIn, sealHeld } = await import("./data-plane.js");
+const { textTarget, putText, copyText, deleteTexts, isTextOf, ensureText, addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, spacesBotCall, runStartText, approvedRunIn, sealHeld } = await import("./data-plane.js");
 const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
 
 describe("taskCommandName", () => {
@@ -696,6 +696,35 @@ describe("texts client", () => {
     expect(calls).toEqual([expect.objectContaining({ path: "/v1/texts/copy", body: { from: "t_000000000000000000000009@3", to: target, reason: "clone" } })]);
     fakePlane(403);
     await expect(putText(actor, { target, source: { plain: "x", reason: "seed" } })).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe("isTextOf", () => {
+  const actor = { orgId: "o1", userId: "u1" };
+  const target = textTarget("memory-file", { orgId: "o1", agentSlug: "helper", userId: "u1", name: "notes.md" });
+  const ask = () => isTextOf(actor, "t_1", target);
+
+  it("is true only for the text of the target's own kind and slot", async () => {
+    fakePlane();
+    onTexts = () => ({ kind: target.kind, slot: target.slot, versions: [] });
+    expect(await ask()).toBe(true);
+    expect(calls.at(-1)).toMatchObject({ path: "/v1/texts/versions", body: { id: "t_1" } });
+    onTexts = () => ({ kind: target.kind, slot: "agent_memory_files/helper/u1/other.md", versions: [] });
+    expect(await ask()).toBe(false);
+    onTexts = () => ({ kind: "agent-prompt", slot: target.slot, versions: [] });
+    expect(await ask()).toBe(false);
+  });
+
+  it("is false for a text the actor may not read or that isn't there, and throws when the data plane can't say", async () => {
+    for (const status of [403, 404]) {
+      fakePlane(status);
+      expect(await ask()).toBe(false);
+    }
+    fakePlane(503);
+    await expect(ask()).rejects.toMatchObject({ status: 503 });
+    fakePlane();
+    onTexts = () => ({ versions: [] });
+    await expect(ask()).rejects.toBeInstanceOf(DataPlaneError);
   });
 });
 

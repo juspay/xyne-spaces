@@ -122,7 +122,7 @@ describe("one thread, two people", () => {
       ["poll", sandboxPollJob, { jobId: "job-0" }],
       ["write", sandboxWriteFile, { path: "/workspace/a", content: "a" }],
       ["read", sandboxReadFile, { path: "/workspace/a" }],
-      ["git-read", gitRead, { repo: "app", args: ["log"] }],
+      ["git-read", gitRead, { repo: "app", args: "log" }],
       ["destroy", sandboxDestroy, {}],
     ];
     const sent = router.sent.length;

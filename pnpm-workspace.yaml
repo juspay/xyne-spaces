@@ -29,6 +29,7 @@ packages:
   - packages/kata-sdk
   - packages/litellm-client
   - packages/cache
+  - packages/redis-iam
   - packages/orchestrator
   - packages/file-extract
   - packages/xyne-claw-shared
