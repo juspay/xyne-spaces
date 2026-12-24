@@ -386,7 +386,7 @@ type BrainPageRead = NonNullable<Awaited<ReturnType<typeof brainPageRead>>>;
 /** POST /vespaSearch/claw/brain/search: pages (and on the first page sources), the top pages opened. */
 export const clawBrainSearch = controller(
   api.vespaSearch.claw.brainSearch,
-  { encryptAnswer: true, invalidRequest: invalidVespaRequest },
+  { invalidRequest: invalidVespaRequest },
   async ({ body, user, transitCaller }) =>
     vespaAnswer(async () => {
       const principal = await brainPrincipalOf(user, body.scope);
