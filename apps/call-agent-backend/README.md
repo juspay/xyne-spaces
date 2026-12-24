@@ -20,7 +20,10 @@ LiveKit ── encrypted audio ──► call-agent-backend ── encrypted cap
 - **Session.** `POST /internal/transcription-agent/:callId/session` answers this agent's dispatches
   with the call key for the media service, the recogniser for the gateway and a grant for the
   encryption service. It also gives a token for this call, which `transcript-ready` must carry
-  (`x-agent-session`), so deploy this and the backend together. This needs `CALL_E2EE_KEY_SOURCE=encryption-service` and
+  (`x-agent-session`), and a scope token sent as `x-enc-scope` with its caption, state and transcript
+  requests for this call. The scope token lasts about fifteen minutes: after ten, or when one is refused
+  (403, then the request is sent once more), a fresh one comes from `POST /internal/transcription-agent/:callId/scope-token`
+  (with `x-agent-session`). Deploy the backend first, so sessions carry the scope token. This needs `CALL_E2EE_KEY_SOURCE=encryption-service` and
   `TRANSCRIPT_SEALING_ENABLED=true` in the backend; other calls are refused (409) and go untranscribed.
 - **Transcript.** One sealed object (`transcriptions/<call>.sealed`), stored every 5 s while there are new lines. Two agents on one call
   keep each other's lines: a write that loses the race reloads and merges.
@@ -41,7 +44,7 @@ LiveKit ── encrypted audio ──► call-agent-backend ── encrypted cap
 | `BACKEND_URL`, `TRANSCRIPTION_AGENT_API_KEY` | required | |
 | `MEDIA_SERVICE_URL`, `MEDIA_SERVICE_TOKEN` | required | |
 | `GATEWAY_URL` | required | the egress proxy |
-| `ENCRYPTION_SERVICE_URL` | required | only the routes a grant opens are called |
+| `ENCRYPTION_SERVICE_URL` | required | only the call's caption, state and transcript routes are called, with its grant and scope token |
 | `TRANSCRIPTION_BUCKET_NAME` | required | written with the pod's Google identity |
 | `STORAGE_EMULATOR_HOST` | none | local only |
 | `MAX_CALLS` | `200` | calls per pod; beyond it the pod reports itself full |

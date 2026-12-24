@@ -15,7 +15,7 @@ jest.mock('@/database/tenant/context', () => ({
 
 import { canMintScopeTokens, mintScopeToken, SCOPE_TOKEN_HEADER, scopeTokenWorkspace, ScopeTokenError } from './scopeToken';
 import { runWithJobScope } from '@/services/scopeContext';
-import { JOB_NAME_HEADER, scopeHeadersFor } from '@/services/scopeHeaders';
+import { callScopeToken, JOB_NAME_HEADER, scopeHeadersFor } from '@/services/scopeHeaders';
 
 const publicKey = createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(PUBLIC, 'hex')]), format: 'der', type: 'spki' });
 
@@ -82,5 +82,24 @@ describe('scopeHeadersFor', () => {
     expect(() => runWithJobScope({ token, queue: 'q' }, () => scopeHeadersFor({ workspaceId: 'ws2' }))).toThrow(ScopeTokenError);
     expect(runWithJobScope({ queue: 'cron' }, () => scopeHeadersFor({ workspaceId: 'ws1' }))).toEqual({ [JOB_NAME_HEADER]: 'cron' });
     expect(scopeHeadersFor({ workspaceId: 'ws1' })).toEqual({ [JOB_NAME_HEADER]: 'no-job' });
+  });
+});
+
+describe('callScopeToken', () => {
+  it("is limited to the call, in the call's workspace, for the transcription agent", () => {
+    const { valid, claims } = open(callScopeToken('ws1', 'room-1'));
+    expect(valid).toBe(true);
+    expect(claims).toMatchObject({ wid: 'ws1', sub: 'job:transcription-agent', job: 'call:room-1' });
+    expect(claims.exp - claims.nbf).toBe(16 * 60);
+    context.workspaceId = 'ws1';
+    expect(open(callScopeToken('ws1', 'room-1')).claims.wid).toBe('ws1');
+  });
+
+  it('throws in another workspace, and where this process cannot sign', () => {
+    context.workspaceId = 'ws2';
+    expect(() => callScopeToken('ws1', 'room-1')).toThrow(ScopeTokenError);
+    context.workspaceId = null;
+    mockConfig.internal.encryptionScopeSigningKey = '';
+    expect(() => callScopeToken('ws1', 'room-1')).toThrow(ScopeTokenError);
   });
 });

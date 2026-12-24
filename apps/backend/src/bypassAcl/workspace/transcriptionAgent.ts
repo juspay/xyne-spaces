@@ -8,7 +8,8 @@ import type { AgentAnswer } from '@/controllers/transcriptionAgentController';
 /** What the transcription agent asked about the call named in its URL. */
 export type TranscriptionAgentRequest =
   | { kind: 'transcriptReady'; callId: string; body: unknown }
-  | { kind: 'session'; callId: string; body: unknown };
+  | { kind: 'session'; callId: string; body: unknown }
+  | { kind: 'scopeToken'; callId: string };
 
 /**
  * The transcription agent's answer, in the workspace of the call it names, as the call's creator.
@@ -30,6 +31,8 @@ export async function answerTranscriptionAgentInCallWorkspace(
           return agent.transcriptReadyAnswer(request.callId, request.body);
         case 'session':
           return agent.callSessionAnswer(request.callId, request.body);
+        case 'scopeToken':
+          return agent.scopeTokenAnswer(request.callId);
       }
     },
   );

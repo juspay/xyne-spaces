@@ -183,7 +183,7 @@ func (c *call) readSTT(conn *websocket.Conn, speaker speakerRef, s *speechStream
 					continue
 				}
 			}
-			caption, err := c.services.caption(c.ctx, c.session.Grant, r.Text, speaker, float64(start)/1000)
+			caption, err := c.services.caption(c.ctx, c.auth, r.Text, speaker, float64(start)/1000)
 			if err != nil {
 				return err
 			}

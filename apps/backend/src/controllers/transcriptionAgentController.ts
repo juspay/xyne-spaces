@@ -11,6 +11,7 @@ import { callEncryptionService } from '@/services/callEncryptionService';
 import { findCallInItsWorkspace, pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
+import { callScopeToken } from '@/services/scopeHeaders';
 // import { CallController } from './callController';
 
 /**
@@ -183,6 +184,25 @@ class TranscriptionAgentController {
     }
   };
 
+  /**
+   * POST /internal/transcription-agent/:callId/scope-token
+   * A fresh token for the agent's caption, state and transcript requests for this call (the one in
+   * the session lasts minutes). Any call status: the agent stores the transcript after the call
+   * ends, and its agent session (checked by inCallWorkspace) bounds how long it can ask.
+   */
+  scopeTokenAnswer = async (callId: string): Promise<AgentAnswer> => {
+    try {
+      const call = await repositories.calls.findByExternalId(callId);
+      if (!call) {
+        return { status: 404, body: { success: false, error: 'Call not found' } };
+      }
+      return { status: 200, body: { success: true, scopeToken: callScopeToken(call.workspaceId, call.externalId) } };
+    } catch (error) {
+      logger.error(`[${callId}] agent_scope_token_failed`, error);
+      return { status: 503, body: { success: false, error: 'Scope token unavailable' } };
+    }
+  };
+
   /** The session of a call the split pipeline transcribes: relayed, and opened by neither side of it. */
   private async sessionAnswer(call: DbCall, dispatchId: string): Promise<AgentAnswer> {
     const callId = call.externalId;
@@ -197,8 +217,9 @@ class TranscriptionAgentController {
         callId,
         proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
       });
+      const scopeToken = callScopeToken(call.workspaceId, callId);
       logger.info(`[${callId}] agent_call_session_issued | recipient=media, dispatch_id=${dispatchId}`);
-      return { status: 200, body: { success: true, encrypted: true, sessionToken: signAgentSession({ callId, dispatchId }), ...session } };
+      return { status: 200, body: { success: true, encrypted: true, sessionToken: signAgentSession({ callId, dispatchId }), ...session, scopeToken } };
     } catch (error) {
       logger.error(`[${callId}] agent_call_session_failed | reason=transcription_session, dispatch_id=${dispatchId}`, error);
       return { status: 503, body: { success: false, error: 'Transcription session unavailable' } };

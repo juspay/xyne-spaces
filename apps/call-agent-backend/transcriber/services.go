@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -27,7 +28,8 @@ type services struct {
 	backend, media, gateway, encryption service
 }
 
-type service struct{ url, header, secret, session string }
+// session and scope, when set, go as `x-agent-session` and `x-enc-scope`.
+type service struct{ url, header, secret, session, scope string }
 
 func newServices(backend, media, gateway, encryption service) *services {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -43,6 +45,69 @@ type session struct {
 	Grant     string `json:"grant"`     // the call's keys, for the encryption service
 	// Token is sent with every later request to the backend about this call.
 	Token string `json:"sessionToken"`
+	// ScopeToken is sent with every request to the encryption service about this call. It lasts
+	// minutes: callAuth gets a fresh one from the backend.
+	ScopeToken string `json:"scopeToken"`
+}
+
+// How old a scope token may get before it is fetched again; the backend's last fifteen minutes.
+const scopeTokenRefreshAfter = 10 * time.Minute
+
+// callAuth is what the encryption service needs with each request about one call: its grant and a
+// scope token for it, which is refreshed here as it ages.
+type callAuth struct {
+	callID, grant string
+	session       string // the backend's agent session, to ask for a fresh scope token
+
+	mu        sync.Mutex
+	token     string
+	fetchedAt time.Time
+}
+
+func newCallAuth(callID string, s session) *callAuth {
+	return &callAuth{callID: callID, grant: s.Grant, session: s.Token, token: s.ScopeToken, fetchedAt: time.Now()}
+}
+
+// scopeToken is the call's scope token, fetched again when it is older than scopeTokenRefreshAfter
+// or is `refused` (the one the encryption service just refused).
+func (s *services) scopeToken(ctx context.Context, a *callAuth, refused string) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.token != "" && a.token != refused && time.Since(a.fetchedAt) < scopeTokenRefreshAfter {
+		return a.token, nil
+	}
+	backend := s.backend
+	backend.session = a.session
+	var out struct {
+		ScopeToken string `json:"scopeToken"`
+	}
+	err := s.post(ctx, backend, "/"+url.PathEscape(a.callID)+"/scope-token", 15*time.Second, map[string]any{}, &out)
+	if err == nil && out.ScopeToken == "" {
+		err = errors.New("/scope-token: no token")
+	}
+	if err != nil {
+		return "", fmt.Errorf("scope token: %w", err)
+	}
+	a.token, a.fetchedAt = out.ScopeToken, time.Now()
+	return a.token, nil
+}
+
+// toEncryption posts `in` to the encryption service with the call's grant and scope token. A token
+// it refuses (403) is fetched again once, and the request sent again once.
+func (s *services) toEncryption(ctx context.Context, a *callAuth, path string, timeout time.Duration, in map[string]any, out any) error {
+	in["grant"] = a.grant
+	token, err := s.scopeToken(ctx, a, "")
+	for attempt := 0; err == nil; attempt++ {
+		to := s.encryption
+		to.scope = token
+		err = s.post(ctx, to, path, timeout, in, out)
+		var refused statusError
+		if attempt > 0 || !errors.As(err, &refused) || refused.status != http.StatusForbidden {
+			return err
+		}
+		token, err = s.scopeToken(ctx, a, token)
+	}
+	return err
 }
 
 // frame is one RTP packet's payload, still encrypted with the call key.
@@ -176,21 +241,21 @@ func (s *services) transcribe(ctx context.Context, target string, u utterance) (
 	return *out.Body, nil
 }
 
-func (s *services) caption(ctx context.Context, grant, text string, speaker speakerRef, at float64) (out captionAnswer, err error) {
-	body := map[string]any{"grant": grant, "text": text, "speaker": speaker, "at": at}
-	err = s.post(ctx, s.encryption, "/caption", 10*time.Second, body, &out)
+func (s *services) caption(ctx context.Context, a *callAuth, text string, speaker speakerRef, at float64) (out captionAnswer, err error) {
+	body := map[string]any{"text": text, "speaker": speaker, "at": at}
+	err = s.toEncryption(ctx, a, "/caption", 10*time.Second, body, &out)
 	return out, err
 }
 
-func (s *services) statePacket(ctx context.Context, grant string, enabled bool) (packet, error) {
+func (s *services) statePacket(ctx context.Context, a *callAuth, enabled bool) (packet, error) {
 	var out struct{ Packet packet }
-	err := s.post(ctx, s.encryption, "/state", 10*time.Second, map[string]any{"grant": grant, "enabled": enabled}, &out)
+	err := s.toEncryption(ctx, a, "/state", 10*time.Second, map[string]any{"enabled": enabled}, &out)
 	return out.Packet, err
 }
 
-func (s *services) updateTranscript(ctx context.Context, grant string, stored []byte, entries []string) (out transcriptAnswer, err error) {
-	body := map[string]any{"grant": grant, "stored": stored, "entries": entries}
-	err = s.post(ctx, s.encryption, "/transcript", 30*time.Second, body, &out)
+func (s *services) updateTranscript(ctx context.Context, a *callAuth, stored []byte, entries []string) (out transcriptAnswer, err error) {
+	body := map[string]any{"stored": stored, "entries": entries}
+	err = s.toEncryption(ctx, a, "/transcript", 30*time.Second, body, &out)
 	return out, err
 }
 
@@ -245,6 +310,9 @@ func (s *services) once(ctx context.Context, to service, path string, timeout ti
 	}
 	if to.session != "" {
 		req.Header.Set("x-agent-session", to.session)
+	}
+	if to.scope != "" {
+		req.Header.Set("x-enc-scope", to.scope)
 	}
 	resp, err := s.http.Do(req)
 	if err != nil {

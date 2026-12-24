@@ -35,5 +35,13 @@ export const session = controller(internalApi.transcriptionAgent.session, async 
   reply.header('Cache-Control', 'no-store');
   return answered(
     await transcriptionAgentController.inCallWorkspace(params.callId, { kind: 'session', callId: params.callId, body }),
-  ) as { success: true; encrypted: boolean; sessionToken: string; mediaKey: string; sttTarget: string; grant: string };
+  ) as { success: true; encrypted: boolean; sessionToken: string; mediaKey: string; sttTarget: string; grant: string; scopeToken: string };
+});
+
+/** POST /internal/transcription-agent/:callId/scope-token: every answer is `no-store`. */
+export const scopeToken = controller(internalApi.transcriptionAgent.scopeToken, async ({ params, headers }, reply) => {
+  reply.header('Cache-Control', 'no-store');
+  return answered(
+    await transcriptionAgentController.inCallWorkspace(params.callId, { kind: 'scopeToken', callId: params.callId }, headers[AGENT_SESSION_HEADER]),
+  ) as { success: true; scopeToken: string };
 });

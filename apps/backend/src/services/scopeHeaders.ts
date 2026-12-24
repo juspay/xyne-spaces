@@ -56,3 +56,17 @@ export function scopeHeadersFor(target: ScopeTarget): Record<string, string> {
   if (canMintScopeTokens()) throw new ScopeTokenError('No workspace or org to scope the call to');
   return { [JOB_NAME_HEADER]: currentJobQueue() ?? 'no-job' };
 }
+
+/**
+ * The token the transcription agent sends (`x-enc-scope`) with its requests for call `callId` in `workspaceId`.
+ * Valid for fifteen minutes; the agent asks for a fresh one with the call's agent session. Throws when this
+ * process cannot sign, or when the context is another workspace than the call's.
+ */
+export function callScopeToken(workspaceId: string, callId: string): string {
+  if (!canMintScopeTokens()) throw new ScopeTokenError('This process cannot sign scope tokens');
+  const context = currentWorkspaceId();
+  if (context && context !== workspaceId) {
+    throw new ScopeTokenError(`The call is in workspace ${workspaceId}, the context is ${context}`);
+  }
+  return mintScopeToken({ wid: workspaceId, sub: 'job:transcription-agent', job: { kind: 'call', id: callId } });
+}
