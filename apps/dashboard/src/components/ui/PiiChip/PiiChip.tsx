@@ -190,7 +190,7 @@ export function PiiChip({ token, revealable, className }: PiiChipProps): ReactEl
         onKeyDown={onKeyDown}
         className={cn(
           CHIP_CLASS,
-          'cursor-pointer select-none hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          'cursor-pointer select-none hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
           revealed && 'select-text',
           message && 'border-destructive/40',
           className,
@@ -237,7 +237,7 @@ export function PiiChip({ token, revealable, className }: PiiChipProps): ReactEl
             type='button'
             data-pii-request-cancel=''
             disabled={cancelling}
-            className='cursor-pointer rounded text-[0.92em] text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60'
+            className='cursor-pointer rounded text-[0.92em] text-primary hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60'
             onClick={(event): void => {
               event.preventDefault();
               event.stopPropagation();
