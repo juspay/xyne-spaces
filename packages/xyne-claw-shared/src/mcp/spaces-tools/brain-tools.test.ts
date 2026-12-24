@@ -199,7 +199,12 @@ describe("tools", () => {
   it("reads a page and refuses a source id or a bad id", async () => {
     fetchMock.mockResolvedValue({ page: { docId: "p", title: "P", body: "B" }, linkedFrom: [], linkedFromTotal: 0 });
     expect(text(await spacesBrainReadPage.handler({ docId: "p", full: true }, ctx))).toContain("# P (page, unreviewed)");
-    expect(fetchMock).toHaveBeenCalledWith("/api/vespaSearch/claw/brain/page/read", { method: "POST", body: JSON.stringify({ docId: "p", full: true }) }, undefined, { sessionFallback: false });
+    expect(fetchMock).toHaveBeenCalledWith("/api/vespaSearch/claw/brain/page/read", { method: "POST", body: JSON.stringify({ name: "p", full: true }) }, undefined, { sessionFallback: false });
+    // By slug it is asked for sealed (`name`); as a docId only when the user's own Brain has no such page.
+    fetchMock.mockReset();
+    fetchMock.mockRejectedValueOnce(Object.assign(new Error("Spaces API 404: {}"), { status: 404 })).mockResolvedValue({ page: { docId: "p", title: "P", body: "B" }, linkedFrom: [], linkedFromTotal: 0 });
+    expect(text(await spacesBrainReadPage.handler({ docId: "p" }, ctx))).toContain("# P (page, unreviewed)");
+    expect(fetchMock.mock.calls.slice(0, 2).map((call) => call[1]?.body)).toEqual([JSON.stringify({ name: "p" }), JSON.stringify({ docId: "p" })]);
     expect(text(await spacesBrainReadPage.handler({ docId: "s_0123456789ab" }, ctx))).toContain("is a source id");
     expect((await spacesBrainReadPage.handler({ docId: "a b" }, ctx)).isError).toBe(true);
   });
@@ -284,7 +289,7 @@ describe("tools", () => {
     expect(fetchMock.mock.calls[0]?.[1]?.body).not.toContain("scope");
     fetchMock.mockResolvedValue({ page: { docId: "p", title: "P", body: "B" }, linkedFrom: [], linkedFromTotal: 0 });
     await spacesBrainReadPage.handler({ docId: "p", scope: "calls" }, ctx);
-    expect(fetchMock).toHaveBeenLastCalledWith("/api/vespaSearch/claw/brain/page/read", { method: "POST", body: JSON.stringify({ docId: "p", scope: "calls" }) }, undefined, { sessionFallback: false });
+    expect(fetchMock).toHaveBeenLastCalledWith("/api/vespaSearch/claw/brain/page/read", { method: "POST", body: JSON.stringify({ name: "p", scope: "calls" }) }, undefined, { sessionFallback: false });
     fetchMock.mockResolvedValue({ source: { sourceId: "s_0123456789ab" }, chunks: [], from: 1, to: 1, total: 1 });
     await spacesBrainReadSource.handler({ sourceId: "s_0123456789ab", scope: "all" }, ctx);
     expect(fetchMock).toHaveBeenLastCalledWith("/api/vespaSearch/claw/brain/source?sourceId=s_0123456789ab&scope=all", undefined, undefined, { sessionFallback: false });

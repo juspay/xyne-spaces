@@ -13,10 +13,10 @@
  * Text goes to the backend as sealed fields and is stored as Knowledge Base files the backend never
  * opens; the file worker indexes them into the brain's search schemas.
  */
-import { BUILD_FAILURE_REASONS, buildCallSource, callSourceFileName, pageDigest, pageFieldsOf, parsePage, SLUG_RE, type CallPart } from "@xyne/brain-core";
+import { BUILD_FAILURE_REASONS, buildCallSource, callSourceFileName, pageFieldsOf, pageRefsOf, parsePage, SLUG_RE, type CallPart } from "@xyne/brain-core";
 import { spacesFetch } from "../xyne-spaces-client.js";
 import { errMsg } from "../errors.js";
-import { brainFetch, brainFile, fileText, pageRef } from "./brain-tools.js";
+import { brainFetch, brainFile, fileText } from "./brain-tools.js";
 import { brainPeopleTaskTools, sealedNamesOf } from "./brain-people-task-tools.js";
 import type { ToolDef } from "./xyne-spaces-tools.js";
 
@@ -169,9 +169,9 @@ function targetsOf(page: NonNullable<ReturnType<typeof parsePage>["page"]>): str
 
 /** Which of these pages exist, by slug: their type and current version. */
 async function knownPages(slugs: string[]): Promise<Map<string, { type: string; version: number }>> {
-  const slugOf = new Map(slugs.slice(0, 200).map((slug) => [pageDigest(slug), slug]));
-  const known = await brainFetch<{ pages: Array<{ page: string; type: string; version: number }> }>("/pages/versions", { pages: [...slugOf.keys()] });
-  return new Map(known.pages.map((p) => [slugOf.get(p.page)!, { type: p.type, version: p.version }]));
+  const asked = [...new Set(slugs)].slice(0, 200);
+  const known = await brainFetch<{ pages: Array<{ n: number; type: string; version: number }> }>("/pages/versions", { pages: asked.join("\n") });
+  return new Map(known.pages.map((p) => [asked[p.n]!, { type: p.type, version: p.version }]));
 }
 
 export const spacesBrainWritePage: ToolDef = {
@@ -223,13 +223,13 @@ export const spacesBrainWritePage: ToolDef = {
         }
       }
       const saved = await brainFetch<{ pageId: string; version: number }>("/page", {
-        page: pageDigest(slug),
         slug,
         type,
         file: fileText(markdown),
         title: page.title,
         oneLiner: page.oneLiner,
         ...sealedNamesOf(page),
+        ...pageRefsOf(page),
         fields: pageFieldsOf(page),
         ...(current ? { baseVersion: current.version } : {}),
       });
@@ -313,7 +313,7 @@ export const spacesBrainCheckPages: ToolDef = {
   async handler(args) {
     const slugs = Array.isArray(args["slugs"]) ? args["slugs"].map(strArg).filter(Boolean) : undefined;
     try {
-      const res = await brainFetch<PageCheck>("/pages/check", slugs ? { pages: slugs.map(pageRef).filter((ref) => /^[0-9a-f]{64}$/.test(ref)) } : {});
+      const res = await brainFetch<PageCheck>("/pages/check", slugs ? { pages: slugs.join("\n") } : {});
       const names = new Map(res.names.flatMap((name) => (name.slug ? [[name.page, name.slug] as const] : [])));
 
       const lines: string[] = [];

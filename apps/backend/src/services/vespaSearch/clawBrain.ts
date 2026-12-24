@@ -360,8 +360,6 @@ export interface TaskSearchInput {
   /** Names as written in the tasks, in lower case. */
   owner?: UnreadableString;
   for?: UnreadableString;
-  /** The track: its digest or docId. */
-  track?: string;
   state?: string;
   limit?: number;
 }

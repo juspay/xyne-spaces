@@ -7,6 +7,7 @@ import { DatabaseClient } from '@/database/client'
 import { CommonDatabaseClient } from '@/database/commonClient'
 import { describeRejection, logger } from '@/utils/logger'
 import { initTextHashKey } from '@/utils/formEntityValueHash'
+import { initBrainNameHashing } from '@/services/brain/brainHash'
 import { vespaWorker } from './workers/vespaWorker'
 import { startIndexingOrchestrator, stopIndexingOrchestrator } from '@/services/indexing/orchestratorHost'
 import { vespaFileWorker } from './workers/vespaFileWorker'
@@ -83,6 +84,7 @@ class WorkerService {
       // Initialize metrics
       initializeOpenTelemetry();
       initTextHashKey()
+      initBrainNameHashing()
 
       await DatabaseClient.connect()
       const isCommonDatabaseConnected = await CommonDatabaseClient.connect()

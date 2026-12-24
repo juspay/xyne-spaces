@@ -37,3 +37,4 @@ export { CALL_PROVIDER_IDS, type CallProviderId, cleanEmailBodyHtml, cleanEmailB
 export { extractPrNumbers, extractPrUrls, normalisePrUrl } from './utils/prRefs.js';
 export { applyCustomEmojis, collectShortcodeNames, type CustomEmojiRef } from './utils/customEmoji.js';
 export { buildMailMime, bytesToBase64, textToBase64, toBase64Url, type MailMimeAttachment, type MailMimeInput } from './utils/mailMime.js';
+export { setBrainHashKey } from './utils/brain/ids.js';

@@ -18,9 +18,9 @@ import {
   GEN_START,
   newPersonPage,
   OPEN_TASK_STATES,
-  pageDigest,
   pageFieldsOf,
   pageNamesOf,
+  pageRefsOf,
   parsePage,
   parsePersonPage,
   parseTask,
@@ -30,9 +30,9 @@ import {
   renderTask,
   SLUG_RE,
   TASK_STATES,
-  taskDigest,
   taskFieldsOf,
   taskNamesOf,
+  taskTrackOf,
   ticketOf,
   type Page,
   type PersonPage,
@@ -40,7 +40,7 @@ import {
   type TaskChange,
 } from "@xyne/brain-core";
 import { errMsg } from "../errors.js";
-import { brainFetch, brainFile, fileText, pageRef } from "./brain-tools.js";
+import { brainFetch, brainFile, fileText } from "./brain-tools.js";
 import type { ToolDef } from "./xyne-spaces-tools.js";
 
 type ToolResult = Awaited<ReturnType<ToolDef["handler"]>>;
@@ -75,13 +75,13 @@ async function savePersonPage(page: PersonPage, baseVersion: number | null): Pro
   const { page: parsed, errors } = parsePage(`thing/${page.slug}.md`, markdown);
   if (!parsed || errors.length) throw new Error(`the person page has problems:\n- ${errors.join("\n- ")}`);
   const saved = await brainFetch<{ version: number }>("/page", {
-    page: pageDigest(page.slug),
     slug: page.slug,
     type: "thing",
     file: fileText(markdown),
     title: parsed.title,
     oneLiner: parsed.oneLiner,
     ...sealedNamesOf(parsed),
+    ...pageRefsOf(parsed),
     fields: pageFieldsOf(parsed),
     ...(baseVersion !== null ? { baseVersion } : {}),
   });
@@ -207,7 +207,7 @@ async function trackSlug(track: string): Promise<string> {
     const file = await brainFile(track);
     if (file) page = { slug: file.id, type: file.type };
   } else if (SLUG_RE.test(track)) {
-    const known = await brainFetch<{ pages: Array<{ type: string }> }>("/pages/versions", { pages: [pageDigest(track)] });
+    const known = await brainFetch<{ pages: Array<{ type: string }> }>("/pages/versions", { pages: track });
     if (known.pages[0]) page = { slug: track, type: known.pages[0].type };
   }
   if (!page) throw new Error(`there is no page "${track}": use an existing page's slug (spaces-brain-search finds it), write that page first, or leave track out`);
@@ -238,7 +238,7 @@ export const spacesBrainFindTask: ToolDef = {
       const value = strArg(args[key]);
       if (!value) continue;
       // Sealed after this, so no one later can: names are matched as they were stored, trimmed and in lower case.
-      query[key] = key === "track" ? pageRef(value) : key === "owner" || key === "for" ? value.toLowerCase() : value;
+      query[key] = key === "owner" || key === "for" ? value.toLowerCase() : value;
     }
     try {
       const found = await brainFetch<{ tasks: TaskHit[] }>("/tasks/search", query);
@@ -303,7 +303,7 @@ export const spacesBrainNoteTask: ToolDef = {
       if (change.track) change.track = await trackSlug(change.track);
       // The task's id: given for an update; for a new one the backend makes it (a rerun gets the same id).
       if (op === "create" && !change.task) return err("task is required when creating.");
-      const taskId = op === "create" ? (await brainFetch<{ taskId: string }>("/tasks/id", { digest: taskDigest(change.sourceId, change.task!) })).taskId : (change.taskId ?? "");
+      const taskId = op === "create" ? (await brainFetch<{ taskId: string }>("/tasks/id", { task: `${change.sourceId}\n${change.task!}` })).taskId : (change.taskId ?? "");
       if (!taskId) return err("op 'update' needs the taskId from spaces-brain-find-task.");
 
       const current = await currentTask(taskId);
@@ -319,6 +319,7 @@ export const spacesBrainNoteTask: ToolDef = {
         taskText: next.task,
         ticket: ticketOf(written),
         ...taskNamesOf(written),
+        track: taskTrackOf(written),
         fields: taskFieldsOf(written),
         ...(current ? { baseVersion: current.version } : {}),
       });

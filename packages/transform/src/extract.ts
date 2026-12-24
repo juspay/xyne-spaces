@@ -22,6 +22,9 @@ import { gmailMessageBody, parseGmailMessage, senderAddress } from './utils/gmai
 import { verifyIdToken } from './utils/idToken.js';
 import { hmac } from '@noble/hashes/hmac';
 import { sha256 } from '@noble/hashes/sha2';
+import { nameDigest, normalizeName, PAGE_ID_RE, pageDigest, SOURCE_ID_RE, taskDigest } from './utils/brain/ids.js';
+import { SLUG_RE } from './utils/brain/page.js';
+import { TASK_ID_RE } from './utils/brain/task.js';
 
 // ─── run / table ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -106,6 +109,8 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups, params: ExtractorParams
   messageRef: g => extractMessageRef(g.raw),
   envVarNameDigests: g => extractEnvVarNameDigests(g.raw),
   nameDigests: g => extractNameDigests(g.raw),
+  brainRefs: g => extractBrainRefs(g.raw),
+  brainTaskDigest: g => extractBrainTaskDigest(g.raw),
   imgCids: g => imgCids(g.raw),
   subjectPriority: g => subjectPriority(g.raw),
   xchatPlaceholder: g => isXChatPlaceholder(g.raw),
@@ -555,10 +560,21 @@ export function extractEnvVarNameDigests(text: string): string[] {
   return [...new Set(names)].map(sha256Hex);
 }
 
-/** Digest of each name in a text with one name per line, each once: lower case, letters and digits only (@xyne/brain-core nameDigest). */
+/** Keyed digest of each person's name in a text with one name per line, each once (utils/brain/ids.ts nameDigest). */
 export function extractNameDigests(text: string): string[] {
-  const names = text.split('\n').map((name) => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim());
-  return [...new Set(names.filter(Boolean))].map(sha256Hex);
+  return [...new Set(text.split('\n').map(nameDigest).filter(Boolean))];
+}
+
+/** The Brain page each line of a text names: a slug's keyed digest, an id (`p_…`, `t_…`) as it is, '' for anything else. */
+export function extractBrainRefs(text: string): string[] {
+  if (text === '') return [];
+  return text.split('\n').map((line) => (PAGE_ID_RE.test(line) || TASK_ID_RE.test(line) ? line : SLUG_RE.test(line) ? pageDigest(line) : ''));
+}
+
+/** Keyed digest of a new task: the source's id on the first line, the task's text after it. Null for anything else. */
+export function extractBrainTaskDigest(text: string): string | null {
+  const [sourceId = '', ...task] = text.split('\n');
+  return SOURCE_ID_RE.test(sourceId) && normalizeName(task.join(' ')) !== '' ? taskDigest(sourceId, task.join(' ')) : null;
 }
 
 /** `data-flow-appid="…"` of a message's flow card; null when there is none. */

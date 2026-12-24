@@ -4,7 +4,7 @@
  * file job (brainIndexer.ts), which reads them from the stored file, so the file stays the source of truth.
  */
 import type { Prisma } from '@prisma/client';
-import { pageDigest, type BrainPageFields, type BrainTaskFields } from '@xyne/brain-core';
+import { type BrainPageFields, type BrainTaskFields } from '@xyne/brain-core';
 import type { UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
 import { pageIdOf } from './brainPageIds';
@@ -101,7 +101,7 @@ export async function saveTaskRow(args: {
   ticket: UnreadableString | null;
 }): Promise<{ pageId: string }> {
   const { ownerId, taskId, fields } = args;
-  const pageId = pageIdOf(ownerId, pageDigest(taskId));
+  const pageId = pageIdOf(ownerId, taskId);
   const owner = nameColumns(ownerId, args.owner);
   const taskFor = nameColumns(ownerId, args.for);
   const row = {

@@ -8,10 +8,11 @@
  * behind encryption (the brainGenerated template); this process never reads them.
  */
 import { generatedFor, type BrainOwner, type Page, type Task, type TaskState } from '@xyne/brain-core';
-import { brainGeneratedTemplate, UnreadableString } from '@xyne/spec';
+import { brainGeneratedTemplate, derive, UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
+import { deriveFactsFor } from '@/services/encryption/facts';
 import { composeBatch } from '@/services/encryption/unreadableBuilder';
-import { personKeyOfName } from './brainPersonKeys';
+import { personKeyOf } from './brainPersonKeys';
 import { relatedRows, ROW_FIELDS, type BrainPageRow } from './brainRelated';
 
 export type { BrainPageRow };
@@ -124,11 +125,13 @@ export function generatedBlocks(
 }
 
 /** The Brain's owner, by name, for "Meetings with <owner>", with their person key as the other name they are matched by; undefined when the name can't be read here (sealed). */
-async function brainOwnerOf(userId: string): Promise<BrainOwner | undefined> {
-  const user = await db.user.findUnique({ where: { id: userId }, select: { name: true } }).catch(() => null);
+async function brainOwnerOf(owner: { userId: string; workspaceId: string }): Promise<BrainOwner | undefined> {
+  const user = await db.user.findUnique({ where: { id: owner.userId }, select: { name: true } }).catch(() => null);
   const name = typeof user?.name === 'string' ? user.name.trim() : '';
-  const key = name ? personKeyOfName(userId, name) : null;
-  return key ? { name, aliases: [key] } : undefined;
+  if (!name) return undefined;
+  const [facts] = await deriveFactsFor('users', ['name'], [{ name }], { name: { nameDigests: derive.nameDigests } }, owner.workspaceId);
+  const digest = facts?.name?.nameDigests?.[0];
+  return digest ? { name, aliases: [personKeyOf(owner.userId, digest)] } : undefined;
 }
 
 /** Each page's block and the sealed values it names, by docId, from the rows that page needs. */
@@ -142,7 +145,7 @@ export async function sectionBlocksOf(
       where: { ownerUserId: owner.userId, workspaceId: owner.workspaceId, pageId: { in: docIds }, type: { not: 'task' } },
       select: ROW_FIELDS,
     }),
-    brainOwnerOf(owner.userId),
+    brainOwnerOf(owner),
   ]);
   const blocks = await Promise.all(
     (pages as BrainPageRow[]).map(async (page) => {

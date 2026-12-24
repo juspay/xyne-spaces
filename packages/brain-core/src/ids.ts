@@ -1,14 +1,31 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 
 const sha256 = (s: string): string => createHash("sha256").update(s).digest("hex");
 
 /**
- * A page's name (its slug) as it leaves the encryption service or Claw for the backend. A slug can name a person or
- * a deal and is easy to guess, so the backend stores neither it nor this: its keyed hash is the page's id
- * (backend services/brain/brainPageIds.ts), and the slug itself is kept sealed. The agent writes and links by slug.
+ * The key a Brain's names are hashed under: BRAIN_HASH_KEY, which only the transformer has. A page's name, a person's
+ * and a task's text are easy to guess, so nobody else may be able to hash a guess: Claw and the browser send them
+ * sealed, and the backend gets the hash alone. Only with encryption off, where the backend reads the files itself, does
+ * it set a key here (services/brain/brainHash.ts).
+ */
+let brainHashKey: Buffer | null = null;
+
+/** Sets the key (32 bytes, hex), once at startup. Claw never does: it sends names sealed. */
+export function setBrainHashKey(hexKey: string): void {
+  brainHashKey = Buffer.from(hexKey, "hex");
+}
+
+function keyed(kind: "page" | "person" | "task", text: string): string {
+  if (!brainHashKey) throw new Error("a Brain name is hashed only where setBrainHashKey() was called");
+  return createHmac("sha256", brainHashKey).update(`${kind}:${text}`).digest("hex");
+}
+
+/**
+ * A page's name (its slug) as the backend gets it: hashed under the key. The page's id is made of it (backend
+ * services/brain/brainPageIds.ts), and the slug itself is kept sealed. The agent writes and links by slug.
  */
 export function pageDigest(slug: string): string {
-  return sha256(slug);
+  return keyed("page", slug);
 }
 
 /** A source's id: one per version of a Knowledge Base file, so a new version is a new source. */
@@ -38,14 +55,10 @@ export function normalizeName(name: string): string {
     .trim();
 }
 
-/**
- * A name's digest as it leaves the encryption service: the same for every spelling `normalizeName` makes equal,
- * "" for one with no letter or digit. A name is easy to guess, so a digest is never stored: the backend stores its
- * keyed hash. @xyne/transform's `nameDigests` must give the same.
- */
+/** A person's name as the backend gets it, hashed under the key: the same for every spelling `normalizeName` makes equal, "" for one with no letter or digit. */
 export function nameDigest(name: string): string {
   const normalized = normalizeName(name);
-  return normalized ? sha256(normalized) : "";
+  return normalized ? keyed("person", normalized) : "";
 }
 
 /** The longest name of a person: a longer text is not taken for one. */

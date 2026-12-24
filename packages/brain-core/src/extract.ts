@@ -65,12 +65,12 @@ export interface PageNames {
 
 /** `values` that can be a person's name, each person once, at most `limit`. */
 function peopleOf(values: string[], limit: number): string[] {
-  const byDigest = new Map<string, string>();
+  const byName = new Map<string, string>();
   for (const value of values) {
-    const digest = isName(value) ? nameDigest(value) : "";
-    if (digest && !byDigest.has(digest)) byDigest.set(digest, value.trim());
+    const name = isName(value) ? normalizeName(value) : "";
+    if (name && !byName.has(name)) byName.set(name, value.trim());
   }
-  return [...byDigest.values()].slice(0, limit);
+  return [...byName.values()].slice(0, limit);
 }
 
 /** A page's names, from the parsed page (the write tools and the file job alike). */
@@ -87,6 +87,11 @@ export function taskNamesOf(task: Task): { owner: string; for: string } {
   return { owner: peopleOf([task.owner], 1)[0] ?? "", for: peopleOf([task.for], 1)[0] ?? "" };
 }
 
+/** The slug of the page a task belongs to, "" for none. A write sends it sealed. */
+export function taskTrackOf(task: Task): string {
+  return SLUG_RE.test(task.track) ? task.track : "";
+}
+
 /** The key of the ticket a task moved to, "" for none or for words in its place (an older file). A key can hold a word, so it is sealed. */
 export function ticketOf(task: Task): string {
   return TICKET_KEY_RE.test(task.ticket) ? task.ticket : "";
@@ -101,21 +106,40 @@ const searchName = (name: string): string => name.trim().toLowerCase();
  */
 export const ROW_LIMITS = { refs: 200, participants: 200, aliases: 100, links: 2000, sourceIds: 2000 } as const;
 
-/** The pages a page's fields name, as digests. Anything else in their place (free text) is left out. */
-function refsOf(page: Page) {
-  const digests = (slugs: string[]): string[] => slugs.filter((slug) => SLUG_RE.test(slug)).slice(0, ROW_LIMITS.refs).map(pageDigest);
+/** The slugs of the pages a page's fields name. Anything else in their place (free text) is left out. */
+function refSlugsOf(page: Page) {
+  const slugs = (values: string[]): string[] => values.filter((value) => SLUG_RE.test(value)).slice(0, ROW_LIMITS.refs);
   return {
-    partOf: digests([page.partOf])[0] ?? "",
-    affects: digests(page.affects),
-    causedBy: digests(page.causedBy),
-    supersedes: digests(page.supersedes),
+    partOf: slugs([page.partOf])[0] ?? "",
+    affects: slugs(page.affects),
+    causedBy: slugs(page.causedBy),
+    supersedes: slugs(page.supersedes),
   };
+}
+
+/** The slugs of the pages a page's text links to, by reference number. */
+function linkSlugsOf(page: Page): Record<string, string> {
+  return Object.fromEntries(Object.entries(page.links).filter(([, slug]) => SLUG_RE.test(slug)).slice(0, ROW_LIMITS.links));
+}
+
+/** The pages a page's fields name, as digests. */
+function refsOf(page: Page) {
+  const { partOf, ...lists } = refSlugsOf(page);
+  return { partOf: partOf && pageDigest(partOf), affects: lists.affects.map(pageDigest), causedBy: lists.causedBy.map(pageDigest), supersedes: lists.supersedes.map(pageDigest) };
 }
 
 /** The pages a page's text links to, as digests, by reference number. */
 function linkDigestsOf(page: Page): Record<string, string> {
-  const links = Object.entries(page.links).filter(([, slug]) => SLUG_RE.test(slug)).slice(0, ROW_LIMITS.links);
-  return Object.fromEntries(links.map(([n, slug]) => [n, pageDigest(slug)]));
+  return Object.fromEntries(Object.entries(linkSlugsOf(page)).map(([n, slug]) => [n, pageDigest(slug)]));
+}
+
+/** The pages a page's row names, as a write sends them: slugs, one per line. They travel sealed, and the backend gets their digests. */
+export type BrainPageRefs = Record<"partOf" | "affects" | "causedBy" | "supersedes" | "links", string>;
+
+export function pageRefsOf(page: Page): BrainPageRefs {
+  const refs = refSlugsOf(page);
+  const lines = (slugs: string[]): string => slugs.join("\n");
+  return { partOf: refs.partOf, affects: lines(refs.affects), causedBy: lines(refs.causedBy), supersedes: lines(refs.supersedes), links: lines([...new Set(Object.values(linkSlugsOf(page)))]) };
 }
 
 /** A page's row fields, from its extract (the file job). */
@@ -134,9 +158,9 @@ export function rowFieldsOf(page: Omit<BrainPagePlain, "digest" | "type">): Brai
   };
 }
 
-/** A page's row fields, from the parsed page (the write tools): the same values its file gives later. */
-export function pageFieldsOf(page: Page): BrainPageFields {
-  return rowFieldsOf({ ...plainOf(page), problems: 0 });
+/** A page's row fields but the pages it names (pageRefsOf), from the parsed page (the write tools): the same values its file gives later. */
+export function pageFieldsOf(page: Page): Omit<BrainPageFields, keyof BrainPageRefs> {
+  return { kind: page.kind, date: page.date, sourceIds: page.sourceIds.slice(0, ROW_LIMITS.sourceIds), state: page.state, updatedAt: page.updatedAt };
 }
 
 /** What the backend may read of a page. */
@@ -205,13 +229,12 @@ export interface BrainTaskPlain extends BrainTaskFields {
  * A task's row fields, for the write tool and the file job alike. They are stored readable, so a field that
  * isn't what it should be (an older file with words for a ticket) is left empty: the file still has it, sealed.
  */
-export function taskFieldsOf(task: Task): BrainTaskFields {
+export function taskFieldsOf(task: Task): Omit<BrainTaskFields, "track"> {
   const first = task.history[0];
   const only = (pattern: RegExp, value: string): string => (pattern.test(value) ? value : "");
   return {
     due: dayOf(task.due),
     state: TASK_STATES.includes(task.state) ? task.state : "requested",
-    track: SLUG_RE.test(task.track) ? pageDigest(task.track) : "",
     createdFrom: only(SOURCE_ID_RE, task.createdFrom),
     updatedAt: dayOf(task.updatedAt),
     firstDate: first?.date ?? "",
@@ -301,6 +324,7 @@ function extractTask(text: string): BrainTaskExtract {
       plain: {
         taskId: task.taskId,
         ...taskFieldsOf(task),
+        track: taskTrackOf(task) && pageDigest(taskTrackOf(task)),
         ownerDigest: nameDigest(names.owner),
         forDigest: nameDigest(names.for),
       },

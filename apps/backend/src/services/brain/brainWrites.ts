@@ -7,7 +7,6 @@ import { IngestionStatus } from '@xyne/shared';
 import {
   BUILD_FAILURES,
   checkPageGraph,
-  pageDigest,
   sourceIdOf,
   TASK_ID_RE,
   taskFileName,
@@ -41,7 +40,7 @@ import {
 } from './brainBuildLock';
 import { readLastRun, recordRunPage, saveLastRun } from './brainCardStatus';
 import type { BrainFolders } from './brainCollection';
-import { pageFileName, pageIdOf, taskIdOf } from './brainPageIds';
+import { askedPageId, pageFileName, pageIdOf, taskIdOf } from './brainPageIds';
 import { savePageRow, saveTaskRow } from './brainPageRow';
 import type { SealedName } from './brainPersonKeys';
 import { findSources } from './brainSourceLookup';
@@ -371,7 +370,7 @@ export async function writeTask(args: {
   await noteActivity(args.userId, args.workspaceId, 'recording tasks');
   if (!TASK_ID_RE.test(args.taskId)) throw new BrainWriteError(400, 'taskId must look like t_0123456789ab');
   const brain = await ensureBrainCollection(args.userId, args.workspaceId);
-  await requireKnownSources(brain, args.userId, pageIdOf(args.userId, pageDigest(args.taskId)), [args.fields.createdFrom, args.fields.firstSourceId, ...args.fields.sourceIds]);
+  await requireKnownSources(brain, args.userId, pageIdOf(args.userId, args.taskId), [args.fields.createdFrom, args.fields.firstSourceId, ...args.fields.sourceIds]);
   const written = await writeFile({
     userId: args.userId,
     workspaceId: args.workspaceId,
@@ -398,7 +397,7 @@ export async function writeTask(args: {
   return { taskId: args.taskId, version: written.version };
 }
 
-/** The id of the task with this digest (@xyne/brain-core `taskDigest`), for a new task: hashed under a key only the backend has. */
+/** The id of the task with this digest (the `brainTaskDigest` fact), for a new task. */
 export const newTaskId = (userId: string, digest: string): string => taskIdOf(userId, digest);
 
 /** The current version of each of these tasks that exists (to write a change with `baseVersion`). */
@@ -485,23 +484,26 @@ export async function writePage(args: {
   return { pageId, fileId: r.fileId, version: r.version };
 }
 
-/** Which of these pages (digests of slugs) are in the person's brain, with each one's current version. */
-export async function pageVersions(userId: string, workspaceId: string, digests: string[]) {
+/** Which of these pages (`brainRefs`: digests or ids) are in the person's brain, with each one's current version. `n`: its place in `refs`. */
+export async function pageVersions(userId: string, workspaceId: string, refs: string[]) {
   await keepBuildAlive(userId);
   const brain = await ensureBrainCollection(userId, workspaceId);
   const folders = { thing: brain.byPath['wiki/thing']!, event: brain.byPath['wiki/event']! };
-  const digestOf = new Map(digests.map((digest) => [pageFileName(pageIdOf(userId, digest)), digest]));
+  const placeOf = new Map(refs.flatMap((ref, n) => {
+    const pageId = askedPageId(userId, ref);
+    return pageId ? [[pageFileName(pageId), n] as const] : [];
+  }));
   const items = await db.collectionItem.findMany({
     where: {
       collectionId: { in: [folders.thing, folders.event] },
-      name: { in: [...digestOf.keys()] },
+      name: { in: [...placeOf.keys()] },
       isLatest: true,
       deletedAt: null,
     },
     select: { name: true, collectionId: true, versionNumber: true },
   });
   return items.map((i) => ({
-    page: digestOf.get(i.name)!,
+    n: placeOf.get(i.name)!,
     type: i.collectionId === folders.event ? 'event' : 'thing',
     version: i.versionNumber,
   }));
@@ -515,7 +517,7 @@ export async function pageVersions(userId: string, workspaceId: string, digests:
 export async function checkBrainPages(
   userId: string,
   workspaceId: string,
-  /** Digests of slugs. */
+  /** `brainRefs`: digests or ids. */
   onlyPages?: string[],
 ): Promise<{ problems: { page: string; problems: string[] }[]; names: { page: string; slug: UnreadableString | null }[] }> {
   await keepBuildAlive(userId);
@@ -525,7 +527,7 @@ export async function checkBrainPages(
   // A Brain can hold lakhs of pages: they are read a batch at a time, each with only what it points at.
   const mine = { ownerUserId: userId, workspaceId };
   const sourceFolders = sourceFoldersIn(brain);
-  const only = onlyPages?.map((digest) => pageIdOf(userId, digest));
+  const only = onlyPages?.flatMap((ref) => askedPageId(userId, ref) ?? []);
   const problems: PageGraphProblems[] = [];
   let checked = 0;
   let after = '';

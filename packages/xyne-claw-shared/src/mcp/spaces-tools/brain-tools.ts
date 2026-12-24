@@ -14,7 +14,7 @@
  * `[clf-__TOOL_CALL_ID__#N]` token plus a citation in `_meta.citations`, as the KB tools do), so a
  * citation in the answer opens the file.
  */
-import { pageDigest, parsePage, SLUG_RE } from "@xyne/brain-core";
+import { PAGE_ID_RE, parsePage, SLUG_RE } from "@xyne/brain-core";
 import type { Citation } from "../../types/citation.js";
 import { spacesFetch } from "../xyne-spaces-client.js";
 import { errMsg } from "../errors.js";
@@ -49,14 +49,6 @@ export async function brainFetch<T>(path: string, body?: unknown): Promise<T> {
 
 const notFound = (e: unknown): boolean => (e as { status?: unknown } | null)?.status === 404;
 
-/**
- * How a request that builds the brain names a page: by its docId, or by its slug's digest. The backend stores no slug
- * readable (it can name a person), so these tools send digests and the slug itself only sealed.
- */
-export function pageRef(slugOrDocId: string): string {
-  return SLUG_RE.test(slugOrDocId) ? pageDigest(slugOrDocId) : slugOrDocId;
-}
-
 /** A file's text as a write sends it: base64, sealed on the way, which the encryption service makes a stored file of. */
 export const fileText = (text: string): string => Buffer.from(text, "utf8").toString("base64");
 
@@ -72,7 +64,7 @@ export interface BrainFile {
 /** Read a page (slug or docId) or task (t_…) from its saved file, to change it; null when there is none. */
 export async function brainFile(id: string): Promise<BrainFile | null> {
   try {
-    const file = await brainFetch<BrainFile>("/file/read", { id: id.startsWith("t_") ? id : pageRef(id) });
+    const file = await brainFetch<BrainFile>("/file/read", { id });
     // The backend answers with the page's docId: only the file has its slug.
     return file.type === "task" ? file : { ...file, id: parsePage(`${file.type}/${file.id}.md`, file.markdown).page?.slug || file.id };
   } catch (e) {
@@ -598,7 +590,7 @@ export const spacesBrainReadPage: ToolDef = {
         return ok(`slug: ${file.id}\ntype: ${file.type}\nversion: ${file.version}\n\n${file.markdown}`);
       }
       const scope = scopeArg(args);
-      const read = await brainFetch<PageRead>("/page/read", { docId, ...(full ? { full } : {}), ...(scope ? { scope } : {}) });
+      const read = await readPage(docId, { ...(full ? { full } : {}), ...(scope ? { scope } : {}) });
       const cites = new Cites();
       return ok(renderPage(read, full, await titlesFor([read.page], scope), cites), cites.list);
     } catch (e) {
@@ -607,6 +599,21 @@ export const spacesBrainReadPage: ToolDef = {
     }
   },
 };
+
+/**
+ * A page by docId or slug. A slug can name a person or a deal, so it is asked for sealed (`name`), in the user's own Brain. Only
+ * when there is no such page there is it taken for a channel wiki page, whose docId is its slug.
+ */
+async function readPage(docId: string, options: { full?: true; scope?: string }): Promise<PageRead> {
+  const byDocId = (): Promise<PageRead> => brainFetch<PageRead>("/page/read", { docId, ...options });
+  if (PAGE_ID_RE.test(docId) || !SLUG_RE.test(docId) || options.scope === "channels") return byDocId();
+  try {
+    return await brainFetch<PageRead>("/page/read", { name: docId, ...options });
+  } catch (e) {
+    if (!notFound(e) || options.scope === "calls") throw e;
+    return byDocId();
+  }
+}
 
 export const spacesBrainReadSource: ToolDef = {
   name: "spaces-brain-read-source",

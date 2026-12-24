@@ -2,9 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   addPersonNote, applyTaskChange, generatedFor, newPersonPage, parsePage, parsePersonPage, parseTask,
-  personSlug, renderPersonPage, renderTask, taskDigest,
+  personSlug, renderPersonPage, renderTask,
 } from "../dist/index.js";
 
+/** Any id, the same for the same text. */
+const idOf = (text) => `t_${Buffer.from(text).toString("hex").padEnd(12, "0").slice(-12)}`;
 const S1 = "s_0123456789ab";
 const S2 = "s_aaaaaaaaaaaa";
 const T1 = "t_0123456789ab";
@@ -15,9 +17,6 @@ test("tasks: create, update, and the state comes from the latest-dated line", ()
     track: "calls", sourceId: S2, date: "2026-09-02", note: "Mayank took it on",
   });
   assert.equal(created.taskId, T1);
-  // What the backend makes the id of: the same for the same task of the same source, however it is spelled.
-  assert.equal(taskDigest(S2, "Fix the admit button"), taskDigest(S2, "fix the  admit-button"));
-  assert.notEqual(taskDigest(S2, "Fix the admit button"), taskDigest(S1, "Fix the admit button"));
   // An older source, built later, doesn't change the current state.
   const older = applyTaskChange(T1, created, { op: "update", state: "requested", sourceId: S1, date: "2026-08-26", note: "Shubham asked for it" });
   assert.equal(older.state, "committed");
@@ -31,7 +30,7 @@ test("tasks: create, update, and the state comes from the latest-dated line", ()
 test("tasks: Open work on the track, closed tasks in its Timeline, quiet ones apart, none on products", () => {
   const track = parsePage("thing/calls.md", `---\nslug: calls\ntitle: Calls\ntype: thing\nkind: track\npartOf: spaces\noneLiner: The calls track of Spaces covering calling, admit and recordings here\n---\nCalls[^1].\n\n[^1]: ${S1} · 2026-12-01\n`).page;
   const product = parsePage("thing/spaces.md", `---\nslug: spaces\ntitle: Spaces\ntype: thing\nkind: product\noneLiner: Spaces is the team app with channels, calls, canvases and tickets here\n---\nSpaces[^1].\n\n[^1]: ${S1} · 2026-12-01\n`).page;
-  const task = (state, date, text) => applyTaskChange(`t_${taskDigest(S1, text).slice(0, 12)}`, null, { op: "create", task: text, owner: "Mayank", for: "Nasim Sheikh", state, track: "calls", sourceId: S1, date, note: "n" });
+  const task = (state, date, text) => applyTaskChange(idOf(text), null, { op: "create", task: text, owner: "Mayank", for: "Nasim Sheikh", state, track: "calls", sourceId: S1, date, note: "n" });
   const tasks = [task("committed", "2026-12-10", "Fresh task"), task("committed", "2026-10-01", "Quiet task"), task("done", "2026-12-12", "Closed task")];
   const pages = new Map([[track.slug, track], [product.slug, product]]);
   const out = generatedFor(track, pages, "2026-12-16", { tasks });
@@ -45,7 +44,7 @@ test("person pages: Open tasks has all they have to do, once, soonest first, at 
   const track = parsePage("thing/calls.md", `---\nslug: calls\ntitle: Calls\ntype: thing\nkind: track\noneLiner: The calls track of Spaces covering calling, admit and recordings here\n---\nCalls[^1].\n\n[^1]: ${S1} · 2026-12-01\n`).page;
   const person = (name) => parsePage(`thing/${personSlug(name)}.md`, renderPersonPage(addPersonNote(newPersonPage(name, "2026-12-16"), { date: "2026-12-10", type: "does", text: "Works on calls", sourceId: S1 }))).page;
   const [shivral, samit, owner] = ["Shivral Somani", "Samit Barai", "Nasim Sheikh"].map(person);
-  const task = (text, to, extra = {}) => applyTaskChange(`t_${taskDigest(S1, text).slice(0, 12)}`, null, { op: "create", task: text, owner: "Shivral Somani", for: to, state: "committed", track: "calls", sourceId: S1, date: "2026-12-10", note: "n", ...extra });
+  const task = (text, to, extra = {}) => applyTaskChange(idOf(text), null, { op: "create", task: text, owner: "Shivral Somani", for: to, state: "committed", track: "calls", sourceId: S1, date: "2026-12-10", note: "n", ...extra });
   const tasks = [
     task("Later task", "Samit Barai", { due: "2026-12-27" }),
     task("Late task", null, { due: "2026-12-12" }),

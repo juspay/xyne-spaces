@@ -1,4 +1,6 @@
 import { route } from '../../../core/api-route.js';
+import { derive } from '../../../core/extractors.js';
+import { unreadableString } from '../../../core/unreadable-string.js';
 import { z } from 'zod';
 import { brainFileLink, claw } from './claw/index.js';
 import { searchAnswerSchema } from './hits.js';
@@ -18,18 +20,19 @@ export const vespaSearch = route('/vespaSearch', {
   /** Claw's tools (`/claw/...`), before anything a `:param` path could capture. */
   claw,
   /**
-   * Where a source (`sourceId`, s_ + 12 hex) or a wiki page (`page`, the SHA-256 of its slug) of the caller's own
+   * Where a source (`sourceId`, s_ + 12 hex) or a wiki page (`page`, its slug) of the caller's own
    * Brain sits in the Knowledge Base: the KB viewer's footnote and [[slug]] links (review R-5).
-   * Only the caller's Brain is searched; anything else is 404. POST, and never the slug: it can name a person or a deal,
-   * and addresses are logged.
+   * Only the caller's Brain is searched; anything else is 404. The slug can name a person or a deal: it is sealed, and
+   * the backend gets it hashed under a key only the transformer has.
    */
   brainLink: {
     method: 'POST',
     path: '/brain/link',
     body: z.object({
       sourceId: z.string().regex(/^s_[0-9a-f]{12}$/).optional(),
-      page: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+      page: unreadableString().optional(),
     }),
+    sourceToDerived: { page: { brainRefs: derive.brainRefs } },
     response: z.object({ success: z.literal(true), link: brainFileLink }),
   },
   /** Search across the indexed documents; a filter that can match nothing answers empty results. */

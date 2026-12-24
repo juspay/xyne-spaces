@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyTaskChange, brainExtract, unpackExtract, generatedFor, nameDigest, pageDigest, pageFieldsOf, pageNamesOf, parsePage, renderTask, ROW_LIMITS, rowFieldsOf } from "../dist/index.js";
+import { applyTaskChange, brainExtract, unpackExtract, generatedFor, nameDigest, pageDigest, pageFieldsOf, pageNamesOf, pageRefsOf, parsePage, renderTask, ROW_LIMITS, rowFieldsOf, setBrainHashKey } from "../dist/index.js";
+
+setBrainHashKey("0a".repeat(32));
 
 const S1 = "s_0123456789ab";
 
@@ -33,9 +35,15 @@ test("brain extract: a page's structure is plain, its written text sealed", () =
 });
 
 test("a page's row fields are the same from the write tool's parse and the file job's extract", () => {
-  const written = pageFieldsOf(parsePage("event/moved-to-vespa.md", page).page);
-  assert.deepEqual(written, rowFieldsOf(brainExtract("brain-event", `p_${"0a".repeat(10)}.md`, page).brain.plain));
-  assert.deepEqual(written.links, [pageDigest("vespa")]);
+  const parsed = parsePage("event/moved-to-vespa.md", page).page;
+  const written = pageFieldsOf(parsed);
+  // The write sends the pages it names as slugs, sealed; hashed, they are the file job's.
+  const digests = (lines) => lines.split("\n").filter(Boolean).map(pageDigest);
+  const { partOf, ...lists } = pageRefsOf(parsed);
+  const refs = { partOf: digests(partOf)[0] ?? "", ...Object.fromEntries(Object.entries(lists).map(([name, lines]) => [name, digests(lines)])) };
+  assert.deepEqual({ ...written, ...refs }, rowFieldsOf(brainExtract("brain-event", `p_${"0a".repeat(10)}.md`, page).brain.plain));
+  assert.equal(lists.links, "vespa");
+  assert.ok(!/vespa/.test(JSON.stringify(written)));
   assert.deepEqual(written.sourceIds, [S1]);
   // Its written text goes separately, sealed.
   assert.ok(!JSON.stringify(written).includes("Moved brain search") && !JSON.stringify(written).includes("Postgres"));
@@ -117,7 +125,7 @@ test("a row field stops at its limit, in the write tools and the file job alike"
   const big = page.replace("participants: [Asha K]", `participants: [${people.join(", ")}]`).replace("affects: [vespa]", `affects: [${slugs.join(", ")}]`);
   const { plain } = brainExtract("brain-event", "moved-to-vespa.md", big).brain;
   const parsed = parsePage("event/moved-to-vespa.md", big).page;
-  for (const row of [plain, pageFieldsOf(parsed)]) assert.equal(row.affects.length, ROW_LIMITS.refs);
+  for (const affects of [plain.affects, pageRefsOf(parsed).affects.split("\n")]) assert.equal(affects.length, ROW_LIMITS.refs);
   assert.deepEqual([plain.people.length, pageNamesOf(parsed).people.length], [ROW_LIMITS.participants, ROW_LIMITS.participants]);
 });
 

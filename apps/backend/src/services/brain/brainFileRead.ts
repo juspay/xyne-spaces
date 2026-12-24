@@ -15,7 +15,7 @@ import { BrainWriteError } from './brainWrites';
 
 export type BrainFileType = 'thing' | 'event' | 'task';
 
-/** `id`: a page's docId (`p_…`) or digest, or a task's id (`t_…`), in the person's own Brain. Answers with the docId or the task's id. */
+/** `id` (a `brainRefs` fact): a page's docId (`p_…`) or digest, or a task's id (`t_…`), in the person's own Brain. Answers with the docId or the task's id. */
 export async function readBrainFile(
   userId: string,
   workspaceId: string,

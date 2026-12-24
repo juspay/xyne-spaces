@@ -21,7 +21,6 @@
  * not the last line written (calls can be built after newer threads). Ported from the local test
  * app (apps/second-brain/src/tasks.ts).
  */
-import { createHash } from "node:crypto";
 import { readHeader, writeHeader } from "./header.js";
 import { isName, NAME_MAX, normalizeName, SOURCE_ID_RE } from "./ids.js";
 import { isRealDay, SLUG_RE } from "./pages.js";
@@ -82,15 +81,6 @@ export const TASKS_FOLDER = "tasks";
 /** A task's file name. */
 export function taskFileName(taskId: string): string {
   return `${taskId}.md`;
-}
-
-/**
- * What a new task's id is made of: the same task text from the same source always gives the same digest, so a rerun updates the
- * task. The id is its hash under the backend's key (services/brain/brainPageIds.ts taskIdOf): it is stored readable and is the
- * file's name, and this digest alone would tell whether a guess at the task's text is right.
- */
-export function taskDigest(sourceId: string, text: string): string {
-  return createHash("sha256").update(`${sourceId}\n${normalizeName(text)}`).digest("hex");
 }
 
 /** The task with its history in date order, and its current state from the latest-dated line. */

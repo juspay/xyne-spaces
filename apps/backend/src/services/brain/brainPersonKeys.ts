@@ -2,24 +2,16 @@
  * How brain_pages holds people: a keyed hash to match them by (`personKeys`, `ownerKey`, `taskForKey`), and the one
  * name a row shows as ciphertext (`owner`, `taskFor`). No name is in the table readable.
  *
- * The backend never reads a name to hash it. The encryption service answers with a digest of each (the `nameDigests`
- * fact on a write, `brain.plain` for a file job); a digest can be guessed from a list of names, so only its hash under
- * the Brain's key (brainHash.ts) is stored. The Brain's owner is part of it: the same person
+ * The backend never hashes a name. The encryption service answers with a digest of each (the `nameDigests` fact,
+ * `brain.plain` for a file job), hashed under a key only the transformer has; its hash (brainHash.ts) is stored. The Brain's owner is part of it: the same person
  * has another key in another Brain, and rows of two Brains can't be linked by it.
  */
-import { nameDigest } from '@xyne/brain-core';
 import type { UnreadableString } from '@xyne/spec';
 import { brainHash } from './brainHash';
 
 /** The key of the person with this digest in `ownerUserId`'s Brain. */
 export function personKeyOf(ownerUserId: string, digest: string): string {
   return brainHash(`brain-person:${ownerUserId}:${digest}`);
-}
-
-/** The key of a name this process may read: the Brain owner's own. Null for no name. */
-export function personKeyOfName(ownerUserId: string, name: string): string | null {
-  const digest = nameDigest(name);
-  return digest ? personKeyOf(ownerUserId, digest) : null;
 }
 
 /** One name of a row: its digest, and the name itself sealed. */

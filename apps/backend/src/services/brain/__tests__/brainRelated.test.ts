@@ -28,6 +28,7 @@ const mockFindMany = jest.fn(async ({ where, orderBy, take }: { where: Row; orde
 );
 jest.mock('@/database/client', () => ({ db: { brainPage: { findMany: mockFindMany } } }));
 jest.mock('@/services/encryption/unreadableBuilder', () => ({ composeBatch: jest.fn() }));
+jest.mock('@/services/encryption/facts', () => ({ deriveFactsFor: jest.fn() }));
 
 import { openForEncryptionService, UnreadableString } from '@xyne/spec';
 import { generatedBlocks, type BrainPageRow } from '../brainGenerated';

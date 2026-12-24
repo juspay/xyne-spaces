@@ -9,6 +9,7 @@ import {
   generatedFor,
   isBrainScope,
   pageDigest,
+  setBrainHashKey,
   parsePage,
   sourceIdOf,
   toText,
@@ -66,7 +67,12 @@ test("checkPages: links, sources and event references", () => {
   assert.equal(alone.size, 0);
 });
 
-test("ids are stable and opaque", () => {
+test("ids are stable and opaque, and a name is hashed only with the key", () => {
+  assert.throws(() => pageDigest("vespa"), /setBrainHashKey/);
+  setBrainHashKey("0a".repeat(32));
+  const before = pageDigest("vespa");
+  setBrainHashKey("0b".repeat(32));
+  assert.notEqual(pageDigest("vespa"), before);
   assert.match(pageDigest("vespa"), /^[0-9a-f]{64}$/);
   assert.notEqual(pageDigest("vespa"), pageDigest("vespa-2"));
   assert.match(sourceIdOf("file-1", 1), /^s_[0-9a-f]{12}$/);

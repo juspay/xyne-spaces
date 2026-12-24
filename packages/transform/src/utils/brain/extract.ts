@@ -58,12 +58,12 @@ export interface PageNames {
 
 /** `values` that can be a person's name, each person once, at most `limit`. */
 function peopleOf(values: string[], limit: number): string[] {
-  const byDigest = new Map<string, string>();
+  const byName = new Map<string, string>();
   for (const value of values) {
-    const digest = isName(value) ? nameDigest(value) : '';
-    if (digest && !byDigest.has(digest)) byDigest.set(digest, value.trim());
+    const name = isName(value) ? normalizeName(value) : '';
+    if (name && !byName.has(name)) byName.set(name, value.trim());
   }
-  return [...byDigest.values()].slice(0, limit);
+  return [...byName.values()].slice(0, limit);
 }
 
 /** A page's names. */

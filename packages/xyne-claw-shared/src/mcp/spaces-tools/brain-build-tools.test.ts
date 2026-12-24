@@ -1,11 +1,10 @@
-import { pageDigest } from "@xyne/brain-core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const calls: Array<{ path: string; body: Record<string, unknown> }> = [];
 const answers: Record<string, unknown> = {};
 const files: Record<string, { id: string; type: string; version: number; markdown: string }> = {};
 vi.mock("./brain-tools.js", async (original) => ({
-  ...(({ fileText, pageRef }) => ({ fileText, pageRef }))(await original<typeof import("./brain-tools.js")>()),
+  ...(({ fileText }) => ({ fileText }))(await original<typeof import("./brain-tools.js")>()),
   brainFetch: async (path: string, body: Record<string, unknown>) => {
     calls.push({ path, body });
     return answers[path];
@@ -33,47 +32,49 @@ describe("writing a page or a task sends its row fields with it", () => {
     answers["/page"] = { pageId: "p_1", version: 1 };
   });
 
-  it("spaces-brain-write-page: links are digests and dates plain; its name, title and one-liner apart (they are sealed)", async () => {
-    answers["/pages/versions"] = { pages: [{ page: pageDigest("vespa"), type: "thing", version: 1 }] };
+  it("spaces-brain-write-page: dates and kinds plain; its name, the pages it names, title and one-liner apart (they are sealed)", async () => {
+    answers["/pages/versions"] = { pages: [{ n: 1, type: "thing", version: 1 }] };
     const out = await spacesBrainWritePage.handler({ slug: "2026-12-07-moved-to-vespa", type: "event", markdown: event }, ctx);
     expect(out.isError).toBeFalsy();
     const body = calls.find((c) => c.path === "/page")!.body;
     expect(body).toMatchObject({
-      page: pageDigest("2026-12-07-moved-to-vespa"),
       slug: "2026-12-07-moved-to-vespa",
       title: "Moved brain search to Vespa",
-      fields: { kind: "decision", date: "2026-12-07", affects: [pageDigest("vespa")], links: [pageDigest("vespa")], sourceIds: [S1] },
+      fields: { kind: "decision", date: "2026-12-07", sourceIds: [S1] },
+      affects: "vespa",
+      links: "vespa",
+      partOf: "",
       people: "Asha K",
       owner: "Asha K",
     });
     expect(body["oneLiner"]).toMatch(/Postgres to Vespa/);
     expect(sentText(body)).toBe(event);
     expect(JSON.stringify(body["fields"])).not.toMatch(/Moved|Postgres|Asha|vespa/i);
-    // Asking which pages exist names none of them either.
-    expect(JSON.stringify(calls.find((c) => c.path === "/pages/versions")!.body)).not.toMatch(/vespa/);
+    // Which pages exist is asked in one sealed field, a slug per line.
+    expect(calls.find((c) => c.path === "/pages/versions")!.body).toEqual({ pages: "2026-12-07-moved-to-vespa\nvespa" });
   });
 
   it("spaces-brain-note-person: the person page's row goes with it too", async () => {
     answers["/pages/versions"] = { pages: [] };
     const out = await spacesBrainNotePerson.handler({ name: "Asha K", type: "does", text: "Runs the Vespa cluster.", sourceId: S1, date: "2026-12-07" }, ctx);
     expect(out.isError).toBeFalsy();
-    expect(calls.find((c) => c.path === "/page")!.body).toMatchObject({ page: pageDigest("asha-k"), slug: "asha-k", people: "asha-k", type: "thing", title: "Asha K", fields: { kind: "person", sourceIds: [S1] } });
+    expect(calls.find((c) => c.path === "/page")!.body).toMatchObject({ slug: "asha-k", people: "asha-k", type: "thing", title: "Asha K", fields: { kind: "person", sourceIds: [S1] } });
   });
 
   it("spaces-brain-note-task: owner, due and track plain, the task's text apart (it is sealed)", async () => {
     answers["/task"] = { version: 1 };
-    answers["/pages/versions"] = { pages: [{ page: pageDigest("vespa"), type: "thing", version: 1 }] };
+    answers["/pages/versions"] = { pages: [{ n: 0, type: "thing", version: 1 }] };
     const out = await spacesBrainNoteTask.handler(
       { op: "create", task: "Wire the compaction alert", owner: "Asha K", for: "Ravi", due: "2026-12-27", state: "committed", track: "vespa", sourceId: S1, date: "2026-12-07", note: "Asha agreed to wire it" },
       ctx,
     );
     expect(out.isError).toBeFalsy();
     const body = calls.find((c) => c.path === "/task")!.body;
-    expect(body).toMatchObject({ taskText: "Wire the compaction alert", owner: "Asha K", for: "Ravi", fields: { due: "2026-12-27", state: "committed", track: pageDigest("vespa"), firstSourceId: S1, sourceIds: [S1] } });
+    expect(body).toMatchObject({ taskText: "Wire the compaction alert", owner: "Asha K", for: "Ravi", track: "vespa", fields: { due: "2026-12-27", state: "committed", firstSourceId: S1, sourceIds: [S1] } });
     expect(JSON.stringify(body["fields"])).not.toMatch(/Wire|agreed|Asha|Ravi/);
-    // Its id is the backend's, asked for without the text.
+    // Its id is the backend's, asked for in one sealed field.
     expect(body["taskId"]).toBe(T1);
-    expect(JSON.stringify(calls.find((c) => c.path === "/tasks/id")!.body)).not.toMatch(/Wire|compaction/);
+    expect(calls.find((c) => c.path === "/tasks/id")!.body).toEqual({ task: `${S1}\nWire the compaction alert` });
   });
 
   it("spaces-brain-note-task: the track must be a thing page that exists; its docId is turned into its slug", async () => {
@@ -90,7 +91,7 @@ describe("writing a page or a task sends its row fields with it", () => {
 
     files["p_vespa"] = { id: "vespa", type: "thing", version: 1, markdown: "" };
     expect((await spacesBrainNoteTask.handler({ ...change, track: "p_vespa" }, ctx)).isError).toBeFalsy();
-    expect(calls.find((c) => c.path === "/task")!.body).toMatchObject({ fields: { track: pageDigest("vespa") } });
+    expect(calls.find((c) => c.path === "/task")!.body).toMatchObject({ track: "vespa" });
   });
 });
 
@@ -104,7 +105,7 @@ describe("changing a page, person or task starts from its saved file, at the ver
     for (const id of Object.keys(files)) delete files[id];
     answers["/page"] = { version: 6 };
     answers["/task"] = { version: 3 };
-    answers["/pages/versions"] = { pages: [{ page: pageDigest("vespa"), type: "thing", version: 1 }, { page: pageDigest(slug), type: "event", version: 5 }] };
+    answers["/pages/versions"] = { pages: [{ n: 1, type: "thing", version: 1 }, { n: 0, type: "event", version: 5 }] };
   });
 
   it("replaces a page only with the version it was opened at", async () => {
@@ -169,10 +170,10 @@ describe("the agent sees page names, which the backend keeps sealed", () => {
 
   it("the pages with problems, and what they name that is no page", async () => {
     answers["/pages/check"] = { problems: [{ page: search, problems: [`links to "${gone}", which is not a page`, `partOf: "${falcon}" must be a thing, not an event`] }], names: [{ page: search, slug: "falcon-search" }, { page: falcon, slug: "falcon" }] };
-    answers["/pages/versions"] = { pages: [{ page: pageDigest("falcon"), type: "event", version: 1 }] };
+    answers["/pages/versions"] = { pages: [{ n: 1, type: "event", version: 1 }] };
     files[search] = { id: "falcon-search", type: "thing", version: 1, markdown: "---\nslug: falcon-search\ntype: thing\npartOf: falcon\n---\nSee [the old plan][1].\n\n[1]: [[old-plan|Old plan]]\n" };
     const text = (await spacesBrainCheckPages.handler({ slugs: ["falcon-search"] }, ctx)).content[0]!.text;
-    expect(calls[0]!.body).toEqual({ pages: [pageDigest("falcon-search")] });
+    expect(calls[0]!.body).toEqual({ pages: "falcon-search" });
     expect(text).toContain("- falcon-search:");
     expect(text).toContain('partOf: "falcon" must be a thing');
     expect(text).toContain("not pages: old-plan");

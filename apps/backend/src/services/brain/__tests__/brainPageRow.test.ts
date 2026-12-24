@@ -3,17 +3,22 @@ jest.mock('@/database/client', () => ({ db: { brainPage: mockPages } }));
 
 import { nameDigest, pageDigest } from '@xyne/brain-core';
 import { UnreadableString } from '@xyne/spec';
-import { extractNameDigests, setTextHashKey } from '@xyne/transform';
+import { extractNameDigests } from '@xyne/transform';
 import { savePageRow, saveTaskRow } from '../brainPageRow';
-import { askedPageId, pageIdOfName } from '../brainPageIds';
-import { personKeyOfName } from '../brainPersonKeys';
+import { initBrainNameHashing } from '../brainHash';
+import { askedPageId, pageIdOf } from '../brainPageIds';
+import { personKeyOf } from '../brainPersonKeys';
+
+/** The id of the page with this slug, as the transformer's digest gives it. */
+const pageIdOfName = (owner: string, slug: string) => pageIdOf(owner, pageDigest(slug));
 
 const fields = { kind: 'track', date: '', partOf: '', affects: [], causedBy: [], supersedes: [], links: [], sourceIds: [], state: '', updatedAt: '2026-12-22' };
 const save = (fileVersion: number) =>
   savePageRow({ ownerId: 'u1', workspaceId: 'w1', fileId: 'f1', fileVersion, digest: pageDigest('pay'), slug: UnreadableString.make('pay'), type: 'thing', fields, people: [], owner: { digest: '', name: null }, title: UnreadableString.make('t'), oneLiner: null });
 
-jest.mock('@/config/env', () => ({ config: { formFieldTextHashKey: 'ab'.repeat(32) } }));
-beforeAll(() => setTextHashKey('ab'.repeat(32)));
+jest.mock('@/config/env', () => ({ config: { formFieldTextHashKey: 'ab'.repeat(32), enc: { enableDbEncryption: false } } }));
+// Encryption off: the backend reads the names itself, so it hashes them too.
+beforeAll(() => initBrainNameHashing());
 
 describe('savePageRow', () => {
   beforeEach(() => {
@@ -49,7 +54,7 @@ describe('savePageRow', () => {
 describe("a row's people", () => {
   const saved = () => mockPages.updateMany.mock.calls[0][0].data as Record<string, unknown>;
   const name = (value: string) => ({ digest: nameDigest(value), name: UnreadableString.make(value) });
-  const key = (value: string, brain = 'u1') => personKeyOfName(brain, value);
+  const key = (value: string, brain = 'u1') => personKeyOf(brain, nameDigest(value));
 
   beforeEach(() => {
     for (const fn of Object.values(mockPages)) fn.mockReset();
@@ -85,7 +90,6 @@ describe("a row's people", () => {
 
   it('have another key in another Brain', () => {
     expect(key('Asha K', 'u2')).not.toBe(key('Asha K'));
-    expect(key('--')).toBeNull();
   });
 
   it("have the same digest from the write's fact as from the file job", () => {
@@ -116,8 +120,9 @@ describe("a page's name", () => {
   it('gives the same id however a request names the page, and another id in another Brain', () => {
     const id = pageIdOfName('u1', 'asha-k');
     expect(id).toMatch(/^p_[0-9a-f]{20}$/);
-    expect([askedPageId('u1', 'asha-k'), askedPageId('u1', pageDigest('asha-k')), askedPageId('u1', id)]).toEqual([id, id, id]);
-    expect(askedPageId('u1', 'Asha K')).toBeNull();
+    expect([askedPageId('u1', pageDigest('asha-k')), askedPageId('u1', id)]).toEqual([id, id]);
+    // A slug never reaches the backend readable, and it couldn't tell whose id it is.
+    expect(askedPageId('u1', 'asha-k')).toBeNull();
     expect(pageIdOfName('u2', 'asha-k')).not.toBe(id);
   });
 });

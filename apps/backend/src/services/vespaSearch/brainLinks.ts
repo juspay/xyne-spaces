@@ -121,7 +121,7 @@ export async function brainSourceLinks(owner: BrainOwner, sourceIds: readonly st
 /**
  * Pages → their files (latest version), in the caller's Brain, through `brain_pages`
  * (ownerUserId + pageId → fileId). Keyed by the id asked for: a docId (`p_…`), as the search index
- * answers them, or a slug, as `[[slug]]` links name them.
+ * answers them, or a slug's digest, for the `[[slug]]` links.
  */
 export async function brainPageLinks(owner: BrainOwner, ids: readonly string[]): Promise<Map<string, BrainFileLink>> {
   const out = new Map<string, BrainFileLink>();

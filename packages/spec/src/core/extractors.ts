@@ -59,6 +59,8 @@ export const EXTRACTORS = [
   'messageRef',
   'envVarNameDigests',
   'nameDigests',
+  'brainRefs',
+  'brainTaskDigest',
   'imgCids',
   'subjectPriority',
   'xchatPlaceholder',
@@ -227,10 +229,13 @@ export interface ExtractorOutput {
   envVarNameDigests: string[];
   /**
    * A digest of each person's name in a text with one name per line (a Brain row's names), in that order, each once;
-   * spellings that differ only in case and punctuation give the same one. Names are easy to guess: store a keyed
-   * hash of a digest, never the digest.
+   * spellings that differ only in case and punctuation give the same one. Hashed under a key only the transformer has.
    */
   nameDigests: string[];
+  /** The Brain page each line of a text names, in order: a slug's digest under that key, an id as it is, '' for anything else. */
+  brainRefs: string[];
+  /** A new Brain task's digest under that key, from its source's id (the first line) and its text. */
+  brainTaskDigest: string | null;
   /** Every `cid:<value>` an `<img>` tag of an email's HTML references (the images of a quoted trail). */
   imgCids: string[];
   /** A ticket's priority from keywords in its email subject (critical/sev0/p0, urgent/high/…). */
@@ -503,6 +508,8 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   messageRef: z.string().nullable().optional(),
   envVarNameDigests: z.array(z.string()).optional(),
   nameDigests: z.array(z.string()).optional(),
+  brainRefs: z.array(z.string()).optional(),
+  brainTaskDigest: z.string().nullable().optional(),
   imgCids: z.array(z.string()).optional(),
   subjectPriority: z.enum(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']).optional(),
   xchatPlaceholder: z.boolean().optional(),

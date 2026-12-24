@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
+import { setBrainHashKey } from '@xyne/transform';
 import { createTransformerServer, loadConfig } from './server.js';
+
+setBrainHashKey('0a'.repeat(32));
 
 async function withServer(run: (call: (path: string, body?: unknown, key?: string) => Promise<{ status: number; json: any }>) => Promise<void>) {
   const server = createTransformerServer({ port: 0, s2sKey: 'k' });
@@ -48,6 +51,9 @@ test('the key and a valid port are required', () => {
   assert.throws(() => loadConfig({}), /TRANSFORMER_S2S_KEY/);
   assert.throws(() => loadConfig({ TRANSFORMER_S2S_KEY: 'k', TRANSFORMER_PORT: 'x' }), /TRANSFORMER_PORT/);
   assert.deepEqual(loadConfig({ TRANSFORMER_S2S_KEY: 'k' }), { port: 3014, s2sKey: 'k' });
+  // The Brain's key may be missing, but not wrong.
+  assert.equal(loadConfig({ TRANSFORMER_S2S_KEY: 'k', BRAIN_HASH_KEY: '0a'.repeat(32) }).brainHashKey, '0a'.repeat(32));
+  assert.throws(() => loadConfig({ TRANSFORMER_S2S_KEY: 'k', BRAIN_HASH_KEY: 'short' }), /BRAIN_HASH_KEY/);
 });
 
 test('extract-file with a brain profile answers the page structure plain and its text for sealing', async () => {

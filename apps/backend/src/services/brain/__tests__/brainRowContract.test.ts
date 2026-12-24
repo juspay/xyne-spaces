@@ -1,14 +1,13 @@
 import { api, requestPathsOf, UnreadableString } from '@xyne/spec';
 import { openResponseFields } from '@/framework/unreadableResponse';
-import { EVENT_KINDS, pageDigest, ROW_LIMITS, THING_KINDS } from '@xyne/brain-core';
+import { EVENT_KINDS, ROW_LIMITS, THING_KINDS } from '@xyne/brain-core';
 
 const pageFields = api.vespaSearch.claw.brainPageWrite.body.shape.fields;
 const taskFields = api.vespaSearch.claw.brainTaskWrite.body.shape.fields;
 const S1 = 's_0123456789ab';
-const P1 = pageDigest('falcon');
 
 const page = (over: Record<string, unknown> = {}) => ({
-  kind: 'track', date: '', partOf: '', affects: [], causedBy: [], supersedes: [], links: [], sourceIds: [S1],
+  kind: 'track', date: '', sourceIds: [S1],
   state: '', updatedAt: '2026-12-07', ...over,
 });
 
@@ -28,25 +27,20 @@ describe('the row fields a Brain write may send', () => {
   });
 
   it("has brain-core's limits", () => {
-    const { shape } = pageFields;
-    const most: [keyof typeof shape, number, string][] = [
-      ['affects', ROW_LIMITS.refs, P1], ['causedBy', ROW_LIMITS.refs, P1], ['supersedes', ROW_LIMITS.refs, P1],
-      ['links', ROW_LIMITS.links, P1], ['sourceIds', ROW_LIMITS.sourceIds, S1],
-    ];
-    for (const [field, limit, value] of most) {
-      expect([field, shape[field].safeParse(Array(limit).fill(value)).success]).toEqual([field, true]);
-      expect([field, shape[field].safeParse(Array(limit + 1).fill(value)).success]).toEqual([field, false]);
-    }
+    const { sourceIds } = pageFields.shape;
+    expect(sourceIds.safeParse(Array(ROW_LIMITS.sourceIds).fill(S1)).success).toBe(true);
+    expect(sourceIds.safeParse(Array(ROW_LIMITS.sourceIds + 1).fill(S1)).success).toBe(false);
   });
 
-  it('names a page only by its digest: a slug can name a person', () => {
-    expect(pageFields.safeParse(page({ partOf: P1, affects: [P1], links: [P1] })).success).toBe(true);
-    for (const field of ['affects', 'causedBy', 'supersedes', 'links']) expect(pageFields.safeParse(page({ [field]: ['asha-k'] })).success).toBe(false);
-    expect(pageFields.safeParse(page({ partOf: 'asha-k' })).success).toBe(false);
-    expect(taskFields.shape.track.safeParse('asha-k').success).toBe(false);
-    const { body } = api.vespaSearch.claw.brainPageWrite;
-    expect(body.shape.page.safeParse('asha-k').success).toBe(false);
-    expect(requestPathsOf(body).unreadable).toContain('slug');
+  it('names a page only in a sealed field: a slug can name a person', () => {
+    const { brainPageWrite, brainTaskWrite, brainFileRead, brainPageVersions, brainPagesCheck, brainTaskSearch, brainTaskId } = api.vespaSearch.claw;
+    const names = ['partOf', 'affects', 'causedBy', 'supersedes', 'links', 'track', 'slug', 'page'];
+    for (const { shape } of [pageFields, taskFields]) for (const name of names) expect(Object.keys(shape)).not.toContain(name);
+    expect(requestPathsOf(brainPageWrite.body).unreadable).toEqual(expect.arrayContaining(['slug', 'partOf', 'affects', 'causedBy', 'supersedes', 'links']));
+    expect(requestPathsOf(brainTaskWrite.body).unreadable).toContain('track');
+    expect(requestPathsOf(brainTaskSearch.body).unreadable).toContain('track');
+    expect([brainFileRead, brainPageVersions, brainPagesCheck, brainTaskId].map(({ body }) => requestPathsOf(body as never).unreadable)).toEqual([['id'], ['pages'], ['pages'], ['task']]);
+    expect(requestPathsOf(api.vespaSearch.brainLink.body).unreadable).toEqual(['page']);
   });
 
   it('has no readable place for a name: names are sealed fields of their own', () => {

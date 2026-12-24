@@ -9,6 +9,10 @@ import { BRAIN_EXTRACT_PROFILES, brainExtract, ROW_LIMITS } from '../dist/utils/
 import { EVENT_KINDS, PAGE_TYPES, STATES, THING_KINDS } from '../dist/utils/brain/page.js';
 import { toText } from '../dist/utils/brain/source.js';
 import { TASK_STATES } from '../dist/utils/brain/task.js';
+import { runExtractors, setBrainHashKey } from '../dist/index.js';
+
+setBrainHashKey('0a'.repeat(32));
+core.setBrainHashKey('0a'.repeat(32));
 
 /** @typedef {[profile: string, fileName: string, text: string]} File */
 
@@ -150,6 +154,19 @@ test("an answer has all its text in chunks, and nothing of the file's words besi
     assert.deepEqual(plain, extract.brain.plain);
     assert.deepEqual(sealed, Object.fromEntries(Object.entries(extract.brain.sealed).flatMap(([name, value]) => (value === null ? [] : [[name, lock(value)]]))));
   }
+});
+
+test("a request's names get the digests a file's extract has", () => {
+  const facts = (text) => runExtractors(text, ['nameDigests', 'brainRefs', 'brainTaskDigest']);
+  assert.deepEqual(facts('Asha K\nasha-k\n--\nZoë  Müller').nameDigests, [core.nameDigest('asha k'), core.nameDigest('zoë müller')]);
+  const id = `p_${'0a'.repeat(10)}`;
+  assert.deepEqual(facts(`vespa\n${id}\nt_0123456789ab\nThe Acme deal`).brainRefs, [core.pageDigest('vespa'), id, 't_0123456789ab', '']);
+  // The same task of the same source gets the same id, however it is spelled.
+  const task = (source, text) => facts(`${source}\n${text}`).brainTaskDigest;
+  assert.equal(task(S1, 'Fix the admit button'), task(S1, 'fix the  admit-button'));
+  assert.notEqual(task(S1, 'Fix the admit button'), task(S2, 'Fix the admit button'));
+  assert.equal(task('a call', 'Fix it'), null);
+  assert.deepEqual(facts(''), { nameDigests: [], brainRefs: [], brainTaskDigest: null });
 });
 
 test('a readable half with anything but ids, digests, dates and fixed words is refused, never quoted', () => {

@@ -3,6 +3,7 @@ import { generatedBlocks, type BrainPageRow } from '../brainGenerated';
 
 jest.mock('@/database/client', () => ({ db: {} }));
 jest.mock('@/services/encryption/unreadableBuilder', () => ({ composeBatch: jest.fn() }));
+jest.mock('@/services/encryption/facts', () => ({ deriveFactsFor: jest.fn() }));
 
 const box = (v: string) => UnreadableString.make(v);
 type Names = { slug: string; partOf?: string | null; affects?: string[]; causedBy?: string[]; supersedes?: string[] };
