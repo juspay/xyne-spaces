@@ -3,7 +3,7 @@ import { GoogleAuth } from 'google-auth-library';
 export interface RedisIamAuthOptions {
   /** The server's own CA, as base64 of its PEM. The token is only sent to a server it signed. */
   tlsCa: string | undefined;
-  /** Called when a token cannot be fetched; the connect goes ahead with the previous one, if any. */
+  /** Called each time a token cannot be fetched; the client waits and tries again. */
   onTokenError?: (error: Error) => void;
 }
 
@@ -20,6 +20,9 @@ interface RedisClient {
     tls?: object | undefined;
   };
   connect(): Promise<void>;
+  on(event: 'connect', listener: () => void): unknown;
+  once(event: 'end', listener: () => void): unknown;
+  off(event: 'end', listener: () => void): unknown;
 }
 
 /** Where a service reads its Redis settings from is up to the service; these are the values. */
@@ -108,6 +111,9 @@ export function installRedisIamAuth(RedisClass: { prototype: object }, options: 
   let email: string | undefined;
   const originalConnect = proto.connect;
 
+  // When each client last reached the server, and how many of its logins in a row were cut short.
+  const logins = new WeakMap<RedisClient, { at: number; short: number }>();
+
   // A client stays in status 'wait' while its token loads, so ioredis (on construction) and
   // Bull/BullMQ (on seeing 'wait') can both call connect(); they share one attempt.
   const connecting = new WeakMap<RedisClient, Promise<void>>();
@@ -122,24 +128,41 @@ export function installRedisIamAuth(RedisClass: { prototype: object }, options: 
   };
 
   async function connectWithToken(client: RedisClient): Promise<void> {
-    const endedBefore = client.status === 'end';
-    // Left over when a client was closed between reconnects; from here on it means closed during this attempt.
+    // In 'wait', closing the client ends it at once, whatever state it was in before.
+    client.status = 'wait';
     client.manuallyClosing = false;
     prepareOfflineQueue(client);
-
     client.options.tls = tls;
-    try {
-      const login = await withTimeout(fetchLogin(), client.options.connectTimeout || 10_000);
-      client.options.username = login.email;
-      client.options.password = login.token;
-    } catch (error) {
-      options.onTokenError?.(toError(error));
+
+    await pauseAfterShortLogin(client);
+    // Never connect without a login: Bull skips the ready check, so its clients would look ready and stay stuck.
+    for (let failures = 1; client.status === 'wait'; failures++) {
+      try {
+        const login = await withTimeout(fetchLogin(), client.options.connectTimeout || 10_000);
+        client.options.username = login.email;
+        client.options.password = login.token;
+        break;
+      } catch (error) {
+        options.onTokenError?.(toError(error));
+        await pause(client, retryDelay(failures));
+      }
     }
 
-    const closedWhileWaiting = client.manuallyClosing || (client.status === 'end' && !endedBefore);
-    if (closedWhileWaiting) throw new Error('Connection is closed.');
-
+    if (client.status !== 'wait') throw new Error('Connection is closed.');
     return originalConnect.call(client);
+  }
+
+  /** A server that refuses the login closes at once, and Bull would try again within milliseconds. */
+  async function pauseAfterShortLogin(client: RedisClient): Promise<void> {
+    const last = logins.get(client);
+    if (!last) {
+      const login = { at: 0, short: 0 };
+      logins.set(client, login);
+      client.on('connect', () => (login.at = Date.now()));
+      return;
+    }
+    last.short = Date.now() - last.at < 1_000 ? last.short + 1 : 0;
+    if (last.short > 0) await pause(client, retryDelay(last.short));
   }
 
   /** The server's ACL rules are per user, and the user is the service account's email. */
@@ -156,6 +179,24 @@ export function installRedisIamAuth(RedisClass: { prototype: object }, options: 
 /** ioredis sets `condition` inside connect(); commands queued while the token loads read it. */
 function prepareOfflineQueue(client: RedisClient): void {
   client.condition ??= { select: client.options.db, subscriber: false };
+}
+
+/** 0.5 s, doubling up to 5 s, and up to half less so that clients don't all retry together. */
+function retryDelay(attempt: number): number {
+  return Math.min(500 * 2 ** (attempt - 1), 5_000) * (1 - Math.random() / 2);
+}
+
+/** Waits, or returns as soon as the client is closed. */
+function pause(client: RedisClient, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      client.off('end', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    client.once('end', done);
+  });
 }
 
 /** A token request has no timeout of its own, and commands wait for it. */

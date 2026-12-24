@@ -14,6 +14,7 @@ const dir = mkdtempSync(path.join(tmpdir(), 'redis-iam-'));
 const originalConnect = Redis.prototype.connect;
 let installRedisIamAuth, metadata, valkey, own, other;
 let answer; // 'token' | 'error' | 'hang'
+let refuse; // the server refuses good tokens
 let logins, sockets, clients;
 
 function selfSigned(name) {
@@ -53,7 +54,7 @@ before(async () => {
         const [name, ...args] = command.split('\r\n').filter((_, i) => i > 0 && i % 2 === 0);
         if (name.toLowerCase() === 'auth') {
           logins.push(args);
-          loggedIn = args[1] === 'token';
+          loggedIn = args[1] === 'token' && !refuse;
           socket.write(loggedIn ? '+OK\r\n' : '-WRONGPASS invalid\r\n');
         } else if (!loggedIn) socket.write('-NOAUTH Authentication required.\r\n');
         else socket.write(name.toLowerCase() === 'info' ? '$17\r\nredis_version:7.2\r\n' : '+PONG\r\n');
@@ -66,6 +67,7 @@ before(async () => {
 
 beforeEach(() => {
   answer = 'token';
+  refuse = false;
   [logins, sockets, clients] = [[], new Set(), []];
 });
 afterEach(() => clients.forEach((c) => c.disconnect()));
@@ -104,16 +106,47 @@ test('never sends the token to a server another CA signed', async () => {
   assert.deepEqual(logins, []);
 });
 
-test('a token request that hangs ends at the connect timeout, and the client recovers', async () => {
-  answer = 'hang';
-  const errors = [];
-  const redis = client(own.cert, { connectTimeout: 200 }, errors);
-  await assert.rejects(redis.ping(), /NOAUTH|WRONGPASS/);
-  assert.match(errors[0], /no access token after 200 ms/);
-  answer = 'token';
-  metadata.closeAllConnections();
-  await sleep(600);
+// Bull's settings: without a ready check, any open connection counts as ready.
+const BULL = { enableReadyCheck: false, retryStrategy: (times) => Math.min(Math.exp(times), 20_000) };
+
+for (const failure of ['error', 'hang']) {
+  test(`without a token (${failure}) a client never connects, and its commands run once there is one`, async () => {
+    answer = failure;
+    const errors = [];
+    const redis = client(own.cert, { ...BULL, connectTimeout: 200 }, errors);
+    const ping = redis.ping();
+    await sleep(900);
+    assert.ok(errors.length >= 1);
+    assert.equal(sockets.size, 0);
+    assert.equal(redis.status, 'wait');
+    answer = 'token';
+    metadata.closeAllConnections();
+    assert.equal(await ping, 'PONG');
+    assert.deepEqual(logins, [[USER, 'token']]);
+  });
+}
+
+test('a server that refuses the login is not flooded, and the client recovers', async () => {
+  refuse = true;
+  const redis = client(own.cert, BULL);
+  await sleep(1_500);
+  assert.ok(logins.length >= 2 && logins.length <= 5, `${logins.length} logins`);
+  refuse = false;
+  await sleep(2_500);
   assert.equal(await redis.ping(), 'PONG');
+});
+
+test('a client closed while it waits to retry ends at once', async () => {
+  const redis = client();
+  await redis.ping();
+  answer = 'error';
+  await sleep(1_100); // the token expires, and the login counts as a long one
+  sockets.forEach((s) => s.destroy());
+  await sleep(300);
+  const ping = redis.ping();
+  redis.disconnect();
+  await assert.rejects(ping, /Connection is closed/);
+  assert.equal(redis.status, 'end');
 });
 
 test('a client closed between reconnects can connect again', async () => {
