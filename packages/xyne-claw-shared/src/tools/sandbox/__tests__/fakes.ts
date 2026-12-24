@@ -238,7 +238,7 @@ export interface FakeSigner {
   requests: SealForClaimRequest[];
   /** "sign" signs the request; "other-claim" signs a list for a different claim; an Error is what the call fails with. */
   mode: "sign" | "other-claim" | Error;
-  /** The vault's repositories of each built-in; a request that has `repos` gets those, fetch only. */
+  /** The vault's own copy of each built-in's repositories; any other profile is refused, as the vault does. */
   reposFor: Record<string, GitScopeRepo[]>;
   /** The run's push answer by session id; a no signs every repository fetch only. null: may-push fails. */
   pushAnswer: ((sessionId: string) => { mayPush: boolean; reason?: string }) | null;
@@ -267,8 +267,9 @@ export function fakeSigner(): FakeSigner {
       sealForClaim: async (request) => {
         signer.requests.push(request);
         if (signer.mode instanceof Error) throw signer.mode;
-        const push = request.repos && !isSharedSandboxProfileKey(request.profileKey) ? { mayPush: false, reason: "custom-profile" } : (signer.pushAnswer?.(sessionId) ?? { mayPush: false });
-        const repos: GitScopeRepo[] = request.repos?.map((repo) => ({ repo, access: "rw" as const })) ?? signer.reposFor[request.profileKey] ?? [];
+        const repos = signer.reposFor[request.profileKey];
+        if (!repos) throw new Error(`data plane /v1/sandbox/seal-for-claim: 403 not-built-in: the vault has no profile "${request.profileKey}"`);
+        const push = signer.pushAnswer?.(sessionId) ?? { mayPush: false };
         const token = signGitScope(
           {
             v: 1,
@@ -278,7 +279,7 @@ export function fakeSigner(): FakeSigner {
             profile: request.profileKey,
             iat: Math.floor(Date.now() / 1000),
             exp: request.exp,
-            repos: push.mayPush && !request.repos ? repos : repos.map(({ repo }) => ({ repo, access: "r" as const })),
+            repos: push.mayPush && !isSharedSandboxProfileKey(request.profileKey) ? repos : repos.map(({ repo }) => ({ repo, access: "r" as const })),
           },
           privatePem,
           signer.kid,
