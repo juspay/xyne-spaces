@@ -210,6 +210,7 @@ services:
       - MEDIA_SERVICE_TOKEN=${MEDIA_SERVICE_TOKEN:-}
       - TRANSCRIPTION_AGENT_API_KEY=${TRANSCRIPTION_AGENT_API_KEY:-}
       - TRANSCRIPTION_BUCKET_NAME=${TRANSCRIPTION_BUCKET_NAME:-}
+      - CALL_AGENT_SIGNING_KEY=${CALL_AGENT_SIGNING_KEY:-}
     extra_hosts:
       - "host.containers.internal:host-gateway"
 

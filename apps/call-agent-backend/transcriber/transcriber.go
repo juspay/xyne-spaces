@@ -13,6 +13,8 @@ type Config struct {
 	GatewayURL             string
 	EncryptionURL          string
 	Bucket                 *storage.BucketHandle
+	// EncryptionSigner signs every call to the encryption service (CALL_AGENT_SIGNING_KEY).
+	EncryptionSigner *Signer
 	// STTStreaming transcribes speech as it goes (the gateway's /stt/stream); off, each speech
 	// goes whole once it ends (/deliver).
 	STTStreaming bool
@@ -29,6 +31,6 @@ func New(c Config) *Transcriber {
 		service{url: c.BackendURL + "/internal/transcription-agent", header: "x-api-key", secret: c.BackendKey},
 		service{url: c.MediaURL, header: "Authorization", secret: "Bearer " + c.MediaToken},
 		service{url: c.GatewayURL},
-		service{url: c.EncryptionURL + "/internal/encryption/transcription"},
+		service{url: c.EncryptionURL + "/internal/encryption/transcription", signer: c.EncryptionSigner},
 	)}
 }

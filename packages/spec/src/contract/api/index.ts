@@ -692,8 +692,8 @@ export const auth = defineAuth(api, {
       // Checks the proxy header itself; infra lets only the proxies reach it.
       clientManifest: 'public',
     },
-    // The controllers' access checks: claw-auth's service assertion (clawService), or ENC_S2S_KEY for
-    // the transit key routes.
+    // The controllers' access checks: claw-auth's service assertion (clawService), or the encryption
+    // service's (encryptionService) for the transit key routes.
     twinReplyDraft: 'public',
     conversationAccess: 'public',
     autodraftCallback: 'public',

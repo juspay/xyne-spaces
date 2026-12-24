@@ -68,7 +68,7 @@ the bot alone (`src/callKey.ts`):
 
 - a key the encryption service issued comes encrypted to the bot's own transit key (role
   `meet-bot`, `MEET_BOT_TRANSIT_CLIENT_KEY`; the service pins its public half in
-  `PROXY_MEET_BOT_CLIENT_KEYS`). The backend only relays it and can't open it.
+  `meet-bot` row of service_keys). The backend only relays it and can't open it.
 - a key the backend derives (local runs) comes sealed to a one-time X25519 key the bot makes
   for that request.
 

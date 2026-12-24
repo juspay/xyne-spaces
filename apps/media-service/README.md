@@ -28,7 +28,7 @@ ten minutes.
 
 | Variable | Default | |
 |---|---|---|
-| `MEDIA_TRANSIT_CLIENT_KEY` | required | `<version>:<64 hex>`; its public half is in the encryption service's `PROXY_MEDIA_CLIENT_KEYS` |
+| `MEDIA_TRANSIT_CLIENT_KEY` | required | `<version>:<64 hex>`; its public half is in the encryption service's `media` row of service_keys |
 | `MEDIA_TRANSIT_SERVER_KEYS` | required | `<version>:<base64 point>,…`: the encryption service's |
 | `GATEWAY_PUBLIC_KEY` | required | the egress proxy's, which it logs at startup, with or without its `<version>:` |
 | `MEDIA_SERVICE_TOKEN` | required | shared with the call agent |
