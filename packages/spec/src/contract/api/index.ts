@@ -88,7 +88,6 @@ import { internal } from './internal/index.js';
 import { webhooks } from './webhooks/index.js';
 import { livekit } from './livekit/index.js';
 import { automationWebhooks } from './automation-webhooks/index.js';
-import { sam } from './sam/index.js';
 import { joinRequests } from './join-requests/index.js';
 import { community } from './community/index.js';
 import { ysweet } from './ysweet/index.js';
@@ -188,7 +187,6 @@ export const api = route('', {
   webhooks,
   livekit,
   automationWebhooks,
-  sam,
   joinRequests,
   community,
   ysweet,
@@ -637,7 +635,6 @@ export const auth = defineAuth(api, {
   automationWebhooks: {
     trigger: 'public',
   },
-  sam: 'sam-service',
   // Joining: the requester is found by the handler (pending-login or workspace JWT cookie), 401 without one.
   joinRequests: {
     list: 'session',

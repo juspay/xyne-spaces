@@ -13,7 +13,7 @@ export const validateVespaJob = (
   options: { allowFileSchema: boolean },
 ): string | null => {
   if (!job || typeof job !== 'object') return 'job data is not an object';
-  const { schema, jobType, docId, app, data, fields } = job as Partial<VespaJob>;
+  const { schema, jobType, docId, app, fields } = job as Partial<VespaJob>;
 
   if (typeof schema !== 'string' || !(VESPA_SCHEMAS as string[]).includes(schema)) return 'unknown schema';
   if (schema === fileSchema && !options.allowFileSchema) return 'file schema not accepted here';
@@ -24,10 +24,8 @@ export const validateVespaJob = (
     return 'invalid fields';
   }
 
-  if (schema === samTranscriptSchema && jobType !== 'delete') {
-    if (!data || typeof data !== 'object') return 'SAM transcript job missing data';
-    if ((data as { docId?: unknown }).docId !== docId) return 'SAM transcript data.docId does not match docId';
-  }
+  // Nothing feeds this schema any more; a document already indexed can still be deleted.
+  if (schema === samTranscriptSchema && jobType !== 'delete') return 'SAM transcript documents are not indexed';
 
   return null;
 };

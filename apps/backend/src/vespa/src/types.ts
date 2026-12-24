@@ -55,46 +55,6 @@ export interface Chapter {
   content: string;
 }
 
-export interface ActionItem {
-  timestamp: string;
-  assignee: string;
-  content: string;
-  deadLine?: string;
-}
-
-export interface QnA {
-  timestamp: string;
-  questioner: string;
-  answerer: string;
-  question: string;
-  answer: string;
-}
-
-export interface OtherItem {
-  content: string;
-  speaker: string;
-  tags: string[];
-}
-
-export interface AIAnalysis {
-  summary: string;
-  chapters: Chapter[];
-  action_items: ActionItem[];
-  q_n_a: QnA[];
-  others?: OtherItem[];
-}
-
-export interface SamTranscriptInput {
-  meetCode: string;
-  participants: string[];
-  platform: string;
-  type: string;
-  duration: string;
-  aiAnalysedData: AIAnalysis;
-  dateTime: string;
-  merchants: string[];
-}
-
 // Deprecated: Use VESPA_SCHEMAS instead
 
 export enum VespaDocType {

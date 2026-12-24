@@ -71,10 +71,9 @@ import { redisService } from '@/services/redisService';
 import { seedSyncCursor } from '@/services/syncCursorRecovery';
 import { isCallProviderSourceType } from '@/services/telephony/callProviderIds';
 import { userActivityStatusService } from '@/services/userActivityStatusService';
-import { pickSamTranscriptFields } from '@/services/vespaSamTranscriptTransformer';
 import { getTicketBotActorId, getUsersToNotifyForTicket, calculateDaysOverdueMidnight, OPEN_STATUSES, type TicketWithStageInfo } from '@/utils/etaNotificationUtils';
 import { logger } from '@/utils/logger';
-import { fileSchema, samTranscriptSchema, SubApp, type InsertDocument, type VespaSchema } from '@/vespa/src/types';
+import { fileSchema, SubApp, type InsertDocument, type VespaSchema } from '@/vespa/src/types';
 import { TicketsSideEffectHandler } from '@/zero/side-effects/tables/tickets-handler';
 import { MessagesSideEffectHandler } from '@/zero/side-effects/tables/messages-handler';
 import { cleanupDelayedMessageAttachmentsPrisma } from '@/zero/utils/attachmentEntityCleanup';
@@ -3019,14 +3018,6 @@ function summarizeMappedDoc(data: Record<string, unknown>): Record<string, unkno
 }
 
 /**
- * The SAM transcript document a job carries, reduced to the transformer's fields. It gets no workspace or org: the
- * transcript callback does not say which workspace it is for, and the job's own is not taken for it.
- */
-function samTranscriptDocument(docId: string, data: Record<string, unknown>): InsertDocument {
-	return { ...pickSamTranscriptFields(docId, data) } as unknown as InsertDocument;
-}
-
-/**
  * Process a single job from the queue
  */
 export async function processVespaJob(job: Bull.Job<VespaJob>): Promise<any> {
@@ -3052,21 +3043,11 @@ export async function processVespaJob(job: Bull.Job<VespaJob>): Promise<any> {
 		let mappedData: InsertDocument | Partial<InsertDocument>;
 		let writeWorkspaceId: string | undefined;
 
-		const isSamTranscript = schema === samTranscriptSchema;
-		const preTransformedData = job.data.data;
-
 		if (jobType === 'delete') {
 			if (await skipIndexDelete(job, (message) => logger.warn(`[VESPA_WORKER] ${message}`))) {
 				return;
 			}
 			mappedData = {};
-		} else if (isSamTranscript) {
-			if (!preTransformedData) {
-				throw new Error(`SAM transcript job ${job.id} is missing pre-transformed data. Expected job.data.data to be populated.`);
-			}
-			logger.info(`[VESPA_WORKER] Using pre-transformed data for SAM transcript ${docId}`);
-			mappedData = samTranscriptDocument(docId, preTransformedData as Record<string, unknown>);
-			writeWorkspaceId = vespaWorkspaceOf(mappedData);
 		} else if (jobType === 'update' && job.data.fields?.length) {
 			// Field-scoped update: build the full document the same way a 'feed' would,
 			// then only keep the requested fields for the partial Vespa update.
