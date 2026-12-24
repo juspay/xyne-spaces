@@ -153,12 +153,22 @@ function ChatDeeplinkV2(): ReactElement {
 
       if (location.destination !== 'ticketThread') {
         resolvedInPlaceRef.current = true;
+        // The list is rebuilt when `createdAt` changes. Leave it out when the notified
+        // message is already loaded, so an open chat stays as it is.
+        const isLoadedNotification =
+          location.source === 'notification' &&
+          location.destination === 'main' &&
+          getChannelSnapshot({
+            kind: 'channel',
+            channelId: location.channelId,
+            isMember: true,
+          }).some(({ conversationId }) => conversationId === location.conversationId);
         router.setParams({
           channelId: location.channelId,
           threadId: location.destination === 'thread' ? location.threadId : undefined,
           conversationId: location.destination === 'main' ? location.conversationId : undefined,
           messageId: location.messageId,
-          createdAt: String(location.createdAt),
+          ...(isLoadedNotification ? {} : { createdAt: String(location.createdAt) }),
           origin: undefined,
           landing: 'exact',
           source: location.source,
