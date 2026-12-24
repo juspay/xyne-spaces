@@ -3,8 +3,12 @@
 > channel and owns its users (user-75 to user-84). The host is whoever started the call.
 > Host control switches read "Let everyone…": on means allowed, so clicking one blocks it.
 > A blocked mic or camera button is disabled for everyone but the host.
+> Quarantined (`tags: quarantine`): since #4424 the backend gets LiveKit join tokens only through the
+> egress gateway, which the public test stack does not run, so no call window opens. Remove the tags once
+> the backend can sign without the gateway again, or the stack runs one.
 
 ## CL-51 Host mutes everyone
+tags: quarantine
 * Using browser
 * Logging in user "user-76" on temp browser "member-browser-1"
 * Ensuring user "user-75" is logged in
@@ -22,6 +26,7 @@
 * Verifying own mic is muted
 
 ## CL-53 A participant who is not the host has no host controls
+tags: quarantine
 * Using browser
 * Logging in user "user-78" on temp browser "member-browser-2"
 * Ensuring user "user-77" is logged in
@@ -37,6 +42,7 @@
 * verifying "[data-testid='mute-all-button']" is not visible
 
 ## CL-54 Host blocks everyone's mic
+tags: quarantine
 * Using browser
 * Logging in user "user-80" on temp browser "member-browser-3"
 * Ensuring user "user-79" is logged in
@@ -54,6 +60,7 @@
 * Verifying own mic is muted
 
 ## CL-57 Host lifts the mic block
+tags: quarantine
 * Using browser
 * Logging in user "user-82" on temp browser "member-browser-4"
 * Ensuring user "user-81" is logged in
@@ -76,6 +83,7 @@
 * Verifying own mic is on
 
 ## CL-55 Host blocks everyone's camera
+tags: quarantine
 * Using browser
 * Logging in user "user-84" on temp browser "member-browser-5"
 * Ensuring user "user-83" is logged in

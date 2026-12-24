@@ -7,6 +7,9 @@
 > A scheduled call rings only once its start time has passed, and never in a regular channel
 > (`isSilentChannelCall`), so the ringing scenarios schedule a group call 1 minute out and wait.
 > Once its start time passes the call leaves the upcoming list, so the host joins from the pill.
+> Quarantined (`tags: quarantine`): since #4424 the backend gets LiveKit join tokens only through the
+> egress gateway, which the public test stack does not run, so no call window opens. Remove the tags once
+> the backend can sign without the gateway again, or the stack runs one.
 
 ## CL-61 Scheduled call shows as a pill in the channel
 * Using browser
@@ -30,6 +33,7 @@
 * verifying "user:user-43.calls.call-117.title" is visible in "[data-track-name='upcoming-call-click']"
 
 ## CL-64 Host joins the scheduled call from the upcoming list
+tags: quarantine
 * Using browser
 * Logging in user "user-46" on temp browser "invitee-browser-3"
 * Ensuring user "user-45" is logged in
@@ -42,6 +46,7 @@
 * Verifying participant count is "1"
 
 ## CL-69c A scheduled group call rings its invitees once it starts
+tags: quarantine
 * Using browser
 * Logging in user "user-48" on temp browser "invitee-browser-4"
 * Ensuring user "user-47" is logged in
@@ -56,6 +61,7 @@
 * Verifying participant count is "2"
 
 ## CL-69b A scheduled group call with ringing off does not ring its invitees
+tags: quarantine
 * Using browser
 * Logging in user "user-50" on temp browser "invitee-browser-5"
 * Ensuring user "user-49" is logged in

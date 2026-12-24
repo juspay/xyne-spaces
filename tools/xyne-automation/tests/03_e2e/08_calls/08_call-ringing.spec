@@ -5,8 +5,12 @@
 > group calls. On the calls page `new-call-button` is the grid of call options, not a button, so
 > the scenario clicks the instant-call option itself. A typed email plus Enter picks that exact user
 > in the instant-call picker; the fuzzy list only ranks people by name.
+> Quarantined (`tags: quarantine`): since #4424 the backend gets LiveKit join tokens only through the
+> egress gateway, which the public test stack does not run, so no call window opens. Remove the tags once
+> the backend can sign without the gateway again, or the stack runs one.
 
 ## CL-24 Incoming call stops ringing when the caller hangs up
+tags: quarantine
 * Using browser
 * Logging in user "user-62" on temp browser "partner-browser-1"
 * Ensuring user "user-61" is logged in
@@ -21,6 +25,7 @@
 * waiting for "[data-testid='incoming-call-modal']" to disappear
 
 ## CL-25 A group call rings every member
+tags: quarantine
 * Using browser
 * Logging in user "user-64" on temp browser "member-browser-1"
 * Logging in user "user-65" on temp browser "member-browser-2"
@@ -35,6 +40,7 @@
 * waiting up to "60" seconds for "[data-testid='incoming-call-modal']" to appear
 
 ## CL-43 Inviting someone mid-call rings them
+tags: quarantine
 * Using browser
 * Logging in user "user-67" on temp browser "partner-browser-2"
 * Logging in user "user-68" on temp browser "invitee-browser-1"
@@ -57,6 +63,7 @@
 * Verifying participant count is "3"
 
 ## CL-07 Instant call from the calls page rings the chosen person
+tags: quarantine
 * Using browser
 * Logging in user "user-70" on temp browser "partner-browser-3"
 * Ensuring user "user-69" is logged in

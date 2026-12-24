@@ -1,8 +1,12 @@
 # Call Joining E2E Flow
 > CL-04, CL-15 and CL-16 in docs/test-plans/calls.md. Each scenario makes its own channel and owns
 > its users (user-51 to user-57).
+> Quarantined (`tags: quarantine`): since #4424 the backend gets LiveKit join tokens only through the
+> egress gateway, which the public test stack does not run, so no call window opens. Remove the tags once
+> the backend can sign without the gateway again, or the stack runs one.
 
 ## CL-04 Starting a call in a channel with a live call joins that call
+tags: quarantine
 * Using browser
 * Logging in user "user-52" on temp browser "member-browser-1"
 * Ensuring user "user-51" is logged in
@@ -18,6 +22,7 @@
 * Verifying participant count is "2"
 
 ## CL-15 Member rejoins the live call after reloading the page
+tags: quarantine
 * Using browser
 * Logging in user "user-54" on temp browser "member-browser-2"
 * Ensuring user "user-53" is logged in
@@ -34,6 +39,7 @@
 * Verifying participant count is "2"
 
 ## CL-16 A late joiner joins a call that already has two people
+tags: quarantine
 * Using browser
 * Logging in user "user-56" on temp browser "member-browser-3"
 * Logging in user "user-57" on temp browser "member-browser-4"
