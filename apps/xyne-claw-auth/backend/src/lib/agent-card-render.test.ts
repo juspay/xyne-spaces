@@ -4,7 +4,8 @@ import { agentVisibleToUser } from "../repositories/agentRepository.js";
 import { renderAgentProfileCard, renderAgentProfileListCard, renderAgentSummaryCard } from "./agent-card-render.js";
 
 const agent = vi.hoisted(() => ({
-  findFirst: vi.fn(async () => null),
+  findFirst: vi.fn(async ({ where }: { where: { slug: string; OR?: { slug?: string }[] } }) =>
+    where.slug === "helper" && where.OR?.some((rule) => rule.slug === "helper") ? { slug: "helper", name: "Helper" } : null),
   findMany: vi.fn(async () => []),
   count: vi.fn(async () => 0),
 }));
@@ -16,10 +17,12 @@ vi.mock("../repositories/chatMessageRepository.js", () => ({}));
 vi.mock("../routes/tools.js", () => ({}));
 vi.mock("./data-plane.js", () => ({}));
 vi.mock("./agent-card.js", () => ({}));
-vi.mock("./flow-card-delivery.js", () => ({}));
+vi.mock("./flow-card-delivery.js", () => ({ postFlowCard: async (flow: unknown) => flow }));
+vi.mock("../acl/policies/org.js", () => ({ agentAdmin: async () => false }));
+vi.mock("../acl/identity.js", () => ({}));
 
 describe("agent card visibility", () => {
-  it("scopes profiles, lists, both totals and the sample to the viewer's visible agents", async () => {
+  it("shows visible agents and the run’s agent", async () => {
     const id = { orgId: "org", userId: "alice", agentSlug: "helper", channelId: "ch", conversationId: "chat", spacesAppId: undefined };
     const viewer = { kind: "user" as const, userId: id.userId, orgId: id.orgId, ids: ["alice", "alias"] };
     const where = { orgId: id.orgId, ...agentVisibleToUser(viewer.ids) };
@@ -29,6 +32,9 @@ describe("agent card visibility", () => {
       expect(await renderAgentProfileListCard(["second"], id, target)).toBeNull();
       expect(await renderAgentSummaryCard(id, target)).toBeNull();
     });
+    const card = await runAs({ ...viewer, kind: "run", sessionId: "s", agentSlug: "helper" },
+      () => renderAgentProfileListCard(["helper", "second"], id, target));
+    expect(JSON.stringify(card)).toContain("Helper");
     for (const slug of ["first", "second"]) expect(agent.findFirst).toHaveBeenCalledWith({ where: { ...where, slug } });
     expect(agent.count).toHaveBeenCalledWith({ where: { ...where, enabled: true } });
     expect(agent.count).toHaveBeenCalledWith({ where: { ...where, enabled: true, scope: "global" } });

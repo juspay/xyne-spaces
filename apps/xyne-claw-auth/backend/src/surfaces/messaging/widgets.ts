@@ -18,6 +18,7 @@
  * The transforms are pure (`widgetItems`, `connectorCard`) so they can be
  * tested without Redis; the deliver* functions do the I/O.
  */
+import { cardVisibleWhere } from "../../lib/agent-card-visibility.js";
 import type { ChartArtifact, UiWidget } from "xyne-claw-shared";
 import {
   resolveSuggestedConnectors,
@@ -376,24 +377,27 @@ export async function deliverChannelAgentCards(input: {
   card: AgentCardRequest;
 }): Promise<boolean> {
   const { target, card } = input;
+  const visible = await cardVisibleWhere(input);
+  if (!visible) return false;
+  const where = { ...visible, enabled: true };
   const select = { slug: true, name: true, description: true } as const;
   let agents: Array<{ slug: string; name: string; description: string | null }> = [];
   let header = "";
   let body = "";
   if (card.variant === "profile") {
     const slug = card.slug?.trim() || input.currentAgentSlug;
-    const row = slug ? await prisma.agent.findFirst({ where: { slug, orgId: input.orgId, enabled: true }, select }) : null;
+    const row = slug ? await prisma.agent.findFirst({ where: { slug, ...where }, select }) : null;
     if (row) agents = [row];
   } else if (card.variant === "profile-list") {
     const slugs = [...new Set(card.slugs.map((s) => s.trim()).filter(Boolean))].slice(0, AGENT_ROSTER_ROWS);
-    const rows = await prisma.agent.findMany({ where: { slug: { in: slugs }, orgId: input.orgId, enabled: true }, select });
+    const rows = await prisma.agent.findMany({ where: { slug: { in: slugs }, ...where }, select });
     agents = slugs.map((slug) => rows.find((row) => row.slug === slug)).filter((row): row is (typeof rows)[number] => !!row);
     header = `${agents.length === 1 ? "An agent" : `${agents.length} agents`} that can help`;
     body = "Tap one to talk to it.";
   } else if (card.variant === "summary") {
     const [total, rows] = await Promise.all([
-      prisma.agent.count({ where: { orgId: input.orgId, enabled: true } }),
-      prisma.agent.findMany({ where: { orgId: input.orgId, enabled: true }, select, orderBy: { name: "asc" }, take: AGENT_ROSTER_ROWS }),
+      prisma.agent.count({ where }),
+      prisma.agent.findMany({ where, select, orderBy: { name: "asc" }, take: AGENT_ROSTER_ROWS }),
     ]);
     agents = rows;
     header = "Agents you can use";

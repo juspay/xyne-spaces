@@ -7,6 +7,7 @@
  * routes/webhook.ts (2026-07-22 refactor session 1, commit 1) — this state is
  * surface-agnostic and must not live inside any one surface's route file.
  */
+import { contextFromRun, sessionRun } from "./run-context.js";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
 import { getRecoveryContextForSession } from "../queue/run-recovery-worker.js";
@@ -403,17 +404,15 @@ export async function getSessionByConv(
   return JSON.parse(raw) as SessionContext;
 }
 
-/**
- * Single source of truth for "given a callback, find the context that started
- * the run." Tries, in order:
- *   1. the sessionId index            — the normal hot path
- *   2. the durable run-recovery row   — survives a claw-auth restart
- *   3. the (conversationId, agentSlug) index — survives a claw refire that
- *      minted a brand-new sessionId claw-auth never registered (goal turns,
- *      chain hops, run-recovery, scheduled re-triggers)
- * On a conv-index hit we backfill the sessionId index so subsequent callbacks
- * for the same run resolve via the fast path.
- */
+function matchesSessionOwner(ctx: SessionContext, userId: string): boolean {
+  const owner = ctx.responseMode === "approval" ? ctx.mentionedUserId : ctx.senderId;
+  return owner === userId && (ctx.targetUserId == null || ctx.targetUserId === userId);
+}
+
+export function planContextForOwner(ctx: SessionContext | null, userId: string): SessionContext | null {
+  return ctx?.senderId === userId && matchesSessionOwner(ctx, userId) ? ctx : null;
+}
+
 export async function resolveSessionContext(
   sessionId: string,
   conversationId?: string | null,
@@ -422,10 +421,24 @@ export async function resolveSessionContext(
 ): Promise<SessionContext | null> {
   let ctx = sessionId ? await getSession(sessionId) : null;
   if (!ctx && sessionId) ctx = await getRecoveryContextForSession(sessionId);
-  if (!ctx && conversationId && agentSlug) {
-    ctx = await getSessionByConv(conversationId, agentSlug, twinUserScopeId ?? undefined);
-    if (ctx && sessionId) await setSession(sessionId, ctx);
+  if (ctx || !sessionId) return ctx;
+
+  const run = await sessionRun(sessionId);
+  if (!run?.conversationId) return null;
+  if ((!conversationId || conversationId === run.conversationId) && (!agentSlug || agentSlug === run.agentSlug)) {
+    const indexed = await getSessionByConv(run.conversationId, run.agentSlug, twinUserScopeId ?? run.userId);
+    if (indexed && matchesSessionOwner(indexed, run.userId) && (!indexed.agentOrgId || indexed.agentOrgId === run.orgId)) {
+      ctx = indexed;
+    }
   }
+  if (!ctx) {
+    const agent = await prisma.agent.findUnique({
+      where: { orgId_slug: { orgId: run.orgId, slug: run.agentSlug } },
+      select: { id: true, spacesAppId: true, spacesAppUserId: true },
+    });
+    ctx = contextFromRun(run, agent);
+  }
+  await setSession(sessionId, ctx, { skipConversationIndex: true });
   return ctx;
 }
 

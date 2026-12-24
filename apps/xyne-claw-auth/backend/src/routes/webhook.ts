@@ -5,6 +5,7 @@
  * POST /webhook/result — callback from xyne-claw, sends result to mentioned user's DM with approve/decline
  */
 
+import { sessionRun } from "../lib/run-context.js";
 import { answerWithFiles, inlineBytes, MAX_CALLBACK_BYTES, MAX_OPENED_BYTES, openFiles, type RunAttachment } from "../lib/delivered-files.js";
 import { sealCard } from "../lib/card-signing.js";
 import { AGENT_RUN_USER, agentRunConversationId, isAgentRunUser, retrySession } from "../lib/agent-owned-run.js";
@@ -3251,7 +3252,18 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
   let dedupReleaseConversationId = "";
   let dedupReleaseAgentSlug = "";
   try {
-    const resolved = await resolveResultContext(sessionId);
+    const resolved = await resolveResultContext(sessionId, (check) => {
+      clog.warn(`[webhook/result] ${check} mismatch session=${sessionId}`);
+    }).catch(async (error) => {
+      void releaseTwinSlot(sessionId);
+      const registered = (await getSession(sessionId).catch(() => null))
+        ?? (await getRecoveryContextForSession(sessionId).catch(() => null));
+      const run = registered ? null : await sessionRun(sessionId).catch(() => null);
+      resultConversationId = registered?.conversationId ?? run?.conversationId ?? "";
+      resultAgentSlug = registered?.agentSlug ?? run?.agentSlug ?? "";
+      if (resultAgentSlug === "digital-twin") resultUserScope = registered?.mentionedUserId ?? run?.userId ?? "";
+      throw error;
+    });
     if (resolved === null) return;
     void releaseTwinSlot(sessionId);
     if (sessionId && payload.status === "failed" && payload.error === "sse stream broken") {
@@ -3806,8 +3818,8 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
   // cancelled run too — those are exactly the ones that die mid-step.
   await reconcileStalePlanTodos(
     sessionId,
-    ctx?.conversationId ?? payload.conversationId ?? null,
-    ctx?.agentSlug ?? payload.agentSlug ?? null,
+    ctx?.conversationId ?? null,
+    ctx?.agentSlug ?? null,
   ).catch((err) =>
     clog.warn(
       "[webhook/result] plan todo reconcile failed (non-fatal):",
