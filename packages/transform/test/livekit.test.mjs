@@ -1,15 +1,26 @@
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { describe, it } from 'node:test';
 import { runComposeTemplate } from '../dist/index.js';
 
-const claims = async (operation, body) => JSON.parse(await runComposeTemplate('livekitClaims', { operation, ...(body !== undefined && { body }) }));
+const pair = { apiKey: 'key', apiSecret: 'secret', now: 1000 };
+/** What the signed token holds, after checking its signature, issuer and start. */
+const claims = async (operation, body) => {
+  const { token, ...rest } = JSON.parse(await runComposeTemplate('livekitToken', { ...pair, operation, ...(body !== undefined && { body }) }));
+  const [header, payload, signature] = token.split('.');
+  assert.equal(signature, createHmac('sha256', 'secret').update(`${header}.${payload}`).digest('base64url'));
+  assert.deepEqual(JSON.parse(Buffer.from(header, 'base64url')), { alg: 'HS256', typ: 'JWT' });
+  const { iss, nbf, exp, ...signed } = JSON.parse(Buffer.from(payload, 'base64url'));
+  assert.deepEqual([iss, nbf], ['key', 1000]);
+  return { claims: signed, ttlSecs: exp - nbf, ...rest };
+};
 const api = (service, method) => ({ type: 'api', service, method });
-const join = { type: 'join-token', room: 'r', identity: 'u', name: 'N', ttlSecs: 600, canPublishSources: ['microphone'] };
+const join = { type: 'join-token', room: 'r', identity: 'u', name: 'Zoë', ttlSecs: 600, canPublishSources: ['microphone'] };
 
-describe('livekitClaims', () => {
+describe('livekitToken', () => {
   it('allows a join token one room and never more', async () => {
     assert.deepEqual(await claims(join), {
-      claims: { sub: 'u', name: 'N', video: { roomJoin: true, room: 'r', canPublish: true, canSubscribe: true, canPublishData: true, canPublishSources: ['microphone'] } },
+      claims: { sub: 'u', name: 'Zoë', video: { roomJoin: true, room: 'r', canPublish: true, canSubscribe: true, canPublishData: true, canPublishSources: ['microphone'] } },
       ttlSecs: 600,
     });
     assert.equal((await claims({ ...join, canPublishSources: [] })).claims.video.canPublish, false);
@@ -50,4 +61,30 @@ describe('livekitClaims', () => {
     await assert.rejects(claims(api('RoomService', 'RemoveParticipant'), 'secret text'), e => /not JSON/.test(e.message) && !e.message.includes('secret'));
     await assert.rejects(claims({ type: 'verify-webhook', token: 't' }));
   });
+
+  it('never signs with an empty secret', async () => {
+    await assert.rejects(runComposeTemplate('livekitToken', { ...pair, apiSecret: '', operation: { type: 'agent-token' } }));
+  });
+});
+
+const b64 = value => Buffer.from(value).toString('base64url');
+const signed = (claims, secret = 'secret') => {
+  const input = `${b64('{"alg":"HS256"}')}.${b64(JSON.stringify(claims))}`;
+  return `${input}.${createHmac('sha256', secret).update(input).digest('base64url')}`;
+};
+const check = async token => JSON.parse(await runComposeTemplate('livekitWebhook', { token, ...pair })).signedBodySha256;
+const good = { iss: 'key', nbf: 1000, exp: 1300, sha256: 'h' };
+
+it('livekitWebhook answers the hash in a token LiveKit signed, within the clock difference allowed', async () => {
+  for (const claims of [good, { ...good, nbf: 1010 }, { ...good, nbf: undefined, exp: 991 }]) assert.equal(await check(signed(claims)), 'h', JSON.stringify(claims));
+});
+
+it('livekitWebhook answers null for any other token', async () => {
+  for (const bad of [{ nbf: 1011 }, { nbf: 'x' }, { exp: 990 }, { exp: undefined }, { iss: 'other' }, { iss: undefined }, { sha256: '' }, { sha256: undefined }]) {
+    assert.equal(await check(signed({ ...good, ...bad })), null, JSON.stringify(bad));
+  }
+  const [header, , signature] = signed(good).split('.');
+  for (const forged of [signed(good, 'another'), `${header}.${b64(JSON.stringify({ ...good, sha256: 'x' }))}.${signature}`, `${signed(good)}x`, signed(good).slice(0, -1), 'not a token', 'a.b', '']) {
+    assert.equal(await check(forged), null, forged);
+  }
 });

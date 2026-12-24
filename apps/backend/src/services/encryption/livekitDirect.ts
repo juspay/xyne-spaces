@@ -1,12 +1,10 @@
 /**
  * LiveKit work done here with a plain API key pair, for an install with no egress gateway and no
  * encryption (local, the test stack, the public build). Only sendLivekit calls it, and never when
- * encryption is on. What a token may allow is livekitClaims, the same rules the transformer runs for
- * the encryption service, so what works here is not refused there.
+ * encryption is on. It signs and checks with the same functions the transformer runs for the encryption
+ * service, so what works here is not refused there.
  */
-import jwt from 'jsonwebtoken';
-import { TokenVerifier } from 'livekit-server-sdk';
-import { livekitClaims } from '@xyne/transform/utils/livekitClaims';
+import { livekitToken, livekitWebhook } from '@xyne/transform/utils/livekit';
 import { config } from '@/config/env';
 import type { LivekitAnswer, LivekitOperation } from '@/services/encryption/types';
 
@@ -22,20 +20,10 @@ export function livekitOrigin(): string {
 
 /** Does the operation; `body` is an `api` call's JSON. */
 export async function livekitDirect(operation: LivekitOperation, body: string, signal: AbortSignal): Promise<LivekitDirectAnswer> {
-  if (operation.type === 'verify-webhook') return { status: 200, body: { signedBodySha256: await signedBodySha256(operation.token) } satisfies LivekitAnswer };
-  const { claims, ttlSecs, path } = livekitClaims(operation, body);
-  const now = Math.floor(Date.now() / 1000);
-  const token = jwt.sign({ ...claims, iss: config.livekit.apiKey, nbf: now, exp: now + ttlSecs }, config.livekit.apiSecret, { algorithm: 'HS256', noTimestamp: true });
+  const pair = { apiKey: config.livekit.apiKey, apiSecret: config.livekit.apiSecret, now: Math.floor(Date.now() / 1000) };
+  if (operation.type === 'verify-webhook') return { status: 200, body: { signedBodySha256: livekitWebhook(operation.token, pair) } satisfies LivekitAnswer };
+  const { token, path } = livekitToken(operation, body, pair);
   return path === undefined ? { status: 200, body: { token } satisfies LivekitAnswer } : callApi(path, token, body, signal);
-}
-
-/** The hash of the body LiveKit signed this token for; null when LiveKit did not sign it. */
-async function signedBodySha256(token: string): Promise<string | null> {
-  try {
-    return (await new TokenVerifier(config.livekit.apiKey, config.livekit.apiSecret).verify(token)).sha256 || null;
-  } catch {
-    return null;
-  }
 }
 
 async function callApi(path: string, token: string, body: string, signal: AbortSignal): Promise<LivekitDirectAnswer> {

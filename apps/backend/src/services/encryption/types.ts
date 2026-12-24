@@ -198,7 +198,7 @@ export type SealRecordingStorageKeyInput = {
 
 /** LiveKit work that needs our LiveKit API key pair, which only the encryption service opens (a `livekit` SealEventTarget). */
 export type LivekitOperation =
-  /** A server API call: sealed with its signed token, for the egress gateway to send. Only the methods @xyne/transform livekitClaims knows. */
+  /** A server API call: sealed with its signed token, for the egress gateway to send. Only the methods @xyne/transform livekitToken knows. */
   | { type: 'api'; service: string; method: string; timeoutSecs?: number }
   /** Answers `{ token }`: to join one room. `canPublishSources` as LiveKit names them; absent: all. */
   | { type: 'join-token'; room: string; identity: string; name?: string; metadata?: string; ttlSecs: number; canPublishSources?: string[] }
@@ -225,7 +225,7 @@ export type SealEventTarget =
   | { type: 'gmail'; path: string; authorization?: string; method?: 'GET'; encryptReply?: boolean }
   /**
    * LiveKit work with our LiveKit API key pair, given as KMS ciphertext (base64) that only the encryption
-   * service opens. It signs what the transformer's livekitClaims allows; the pair is in no seal. An `api`
+   * service opens. The transformer signs with it (livekitToken, livekitWebhook); the pair is in no seal. An `api`
    * operation is sealed (sealEvent) for `url` (LiveKit's origin), with `body` as its request; any other is answered (answerLivekit).
    */
   | { type: 'livekit'; url: string; apiKey: string; apiSecret: string; operation: LivekitOperation }

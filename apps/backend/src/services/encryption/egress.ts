@@ -216,7 +216,7 @@ export async function sendExternal(request: ExternalRequest): Promise<ExternalRe
  * sendExternal's; any other's is a LivekitAnswer.
  *
  * - Gateway on: the encryption service opens the pair, which this process holds only as ciphertext, and
- *   signs. An `api` call comes back sealed and the gateway sends it, as any request; a token or a
+ *   the transformer signs with it. An `api` call comes back sealed and the gateway sends it, as any request; a token or a
  *   webhook check is the encryption service's own answer and never reaches the gateway.
  * - Gateway off and encryption off (local, the public build): done here, with the plain pair.
  * - Gateway off but encryption on, or the pair is KMS ciphertext: it fails. It never falls back to

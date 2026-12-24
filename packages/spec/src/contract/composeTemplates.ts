@@ -927,7 +927,7 @@ export const jsonMergeTemplate = declareComposeTemplate({
  * one room, or the call agent's to register as a worker. `canPublishSources` as LiveKit names them;
  * absent: all, empty: none.
  */
-export const livekitClaimsOperationSchema = z.discriminatedUnion('type', [
+export const livekitTokenOperationSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('api'), service: z.string(), method: z.string(), timeoutSecs: z.number().optional() }),
   z.strictObject({
     type: z.literal('join-token'),
@@ -941,16 +941,27 @@ export const livekitClaimsOperationSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('agent-token') }),
 ]);
 
-export type LivekitClaimsOperation = z.output<typeof livekitClaimsOperationSchema>;
+export type LivekitTokenOperation = z.output<typeof livekitTokenOperationSchema>;
+
+/** Our LiveKit API key pair, plain, and the time in seconds: a build reads no clock. */
+const livekitKeyPairSchema = z.object({ apiKey: z.string().min(1), apiSecret: z.string().min(1), now: z.number().int() });
+
+export type LivekitKeyPair = z.output<typeof livekitKeyPairSchema>;
 
 /**
- * What a LiveKit token may allow, as JSON `{ claims, ttlSecs, path? }` (@xyne/transform livekitClaims).
- * Asked for by the encryption service itself (seal-event, target livekit), which signs the claims with
- * our key pair; the pair is never an input. `body`: an `api` operation's request JSON.
+ * A signed LiveKit token, as JSON `{ token, path? }` (@xyne/transform livekitToken, which decides what it
+ * may allow). Asked for by the encryption service itself (seal-event, target livekit), which alone opens
+ * the pair. `body`: an `api` operation's request JSON; `path`: where that call goes.
  */
-export const livekitClaimsTemplate = declareComposeTemplate({
-  name: 'livekitClaims',
-  inputs: z.object({ operation: livekitClaimsOperationSchema, body: z.string().optional() }),
+export const livekitTokenTemplate = declareComposeTemplate({
+  name: 'livekitToken',
+  inputs: livekitKeyPairSchema.extend({ operation: livekitTokenOperationSchema, body: z.string().optional() }),
+});
+
+/** Whether LiveKit signed a webhook's token, as JSON `{ signedBodySha256 }`: the body hash in it, or null. Asked for as livekitToken is. */
+export const livekitWebhookTemplate = declareComposeTemplate({
+  name: 'livekitWebhook',
+  inputs: livekitKeyPairSchema.extend({ token: z.string() }),
 });
 
 /** Every compose template, by name: the names the encryption service and the transformer accept. */
@@ -1013,7 +1024,8 @@ export const COMPOSE_TEMPLATES = {
   mailMime: mailMimeTemplate,
   gmailMessageText: gmailMessageTextTemplate,
   jsonMerge: jsonMergeTemplate,
-  livekitClaims: livekitClaimsTemplate,
+  livekitToken: livekitTokenTemplate,
+  livekitWebhook: livekitWebhookTemplate,
   // the indexing orchestrator's search documents (indexingTemplates.ts)
   vespaMessageText: vespaMessageTextTemplate,
   vespaMessageLinks: vespaMessageLinksTemplate,

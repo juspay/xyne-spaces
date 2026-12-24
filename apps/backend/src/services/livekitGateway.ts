@@ -33,7 +33,7 @@ async function livekitAnswer(operation: LivekitOperation): Promise<Raw> {
   return rawOf(answer.body);
 }
 
-/** A signed LiveKit token; its permissions are livekitClaims' (@xyne/transform), not the caller's. */
+/** A signed LiveKit token; its permissions are livekitToken's (@xyne/transform), not the caller's. */
 export async function gatewayToken(operation: Extract<LivekitOperation, { type: 'join-token' | 'agent-token' }>): Promise<string> {
   const { token } = await livekitAnswer(operation);
   if (typeof token !== 'string' || !token) throw new Error(`No ${operation.type} in the answer`);
