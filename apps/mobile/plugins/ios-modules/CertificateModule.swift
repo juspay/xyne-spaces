@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import Network
 import Security
 import CommonCrypto
 import React
@@ -28,6 +29,11 @@ class CertificateModule: NSObject {
   private static let kRequestTimeoutSeconds: TimeInterval = 20
   private static let kResourceTimeoutSeconds: TimeInterval = 60
   private static let kMaxConnectionsPerHost = 6
+
+  /// API calls whose 403 carries an answer the app needs. URLSession never delivers a 403
+  /// on an mTLS connection, so these go through MtlsDirectRequest.
+  private static let kPathsWithReadable403 = ["/transit/register"]
+
   // Pinned CA (inlined, mirrors Android)
   private static let kServerCaPemProd = """
 -----BEGIN CERTIFICATE-----
@@ -238,7 +244,7 @@ X3Lzm0UE40jWh56ZL+VDzSbZQsxBuweMAM4lZfo=
 
   /// requestId -> in-flight task, so JS can abort a superseded request.
   private static let taskLock = NSLock()
-  private static var tasksByRequestId: [String: URLSessionTask] = [:]
+  private static var tasksByRequestId: [String: MtlsCancellable] = [:]
   /// Cancels that arrived before their task was registered.
   private static var cancelledRequestIds = Set<String>()
 
@@ -304,7 +310,7 @@ X3Lzm0UE40jWh56ZL+VDzSbZQsxBuweMAM4lZfo=
   /// step means a concurrent cancel either finds the task and cancels it, or leaves the
   /// tombstone this observes. It can never do neither.
   private static func registerTaskUnlessCancelled(
-    _ task: URLSessionTask,
+    _ task: MtlsCancellable,
     requestId: String?
   ) -> Bool {
     guard let requestId, !requestId.isEmpty else { return true }
@@ -459,8 +465,7 @@ X3Lzm0UE40jWh56ZL+VDzSbZQsxBuweMAM4lZfo=
         }
       }
 
-      let session = Self.mtlsSession(identity: identity, certificate: certificate)
-      let task = session.dataTask(with: request) { data, response, error in
+      let completion: (Data?, URLResponse?, Error?) -> Void = { data, response, error in
         Self.releaseTask(requestId: requestId)
 
         if let error = error as NSError? {
@@ -548,6 +553,28 @@ X3Lzm0UE40jWh56ZL+VDzSbZQsxBuweMAM4lZfo=
         ]
         resolve(result)
       }
+
+      if url.scheme?.lowercased() == "https",
+         Self.kPathsWithReadable403.contains(where: url.path.hasSuffix) {
+        guard let direct = MtlsDirectRequest(
+          request: request,
+          identity: identity,
+          timeout: Self.kRequestTimeoutSeconds,
+          completion: completion
+        ) else {
+          reject("MTLS_ERROR", "Could not prepare the request", nil)
+          return
+        }
+        guard Self.registerTaskUnlessCancelled(direct, requestId: requestId) else {
+          reject("MTLS_CANCELLED", "Request was cancelled", nil)
+          return
+        }
+        direct.start()
+        return
+      }
+
+      let session = Self.mtlsSession(identity: identity, certificate: certificate)
+      let task = session.dataTask(with: request, completionHandler: completion)
 
       // Building the request above does three keychain lookups and can take a while,
       // so a cancel very plausibly lands in that window. Registration consumes it.
@@ -1153,6 +1180,201 @@ X3Lzm0UE40jWh56ZL+VDzSbZQsxBuweMAM4lZfo=
     let envDict = ProcessInfo.processInfo.environment
     let rawEnv = envDict["APP_ENV"] ?? ""
     return rawEnv.lowercased()
+  }
+}
+
+// MARK: - mTLS request without URLSession
+
+private protocol MtlsCancellable {
+  func cancel()
+}
+
+extension URLSessionTask: MtlsCancellable {}
+
+/// One HTTPS request over Network.framework, answered like a URLSession data task.
+///
+/// On a connection that asked for a client certificate, URLSession turns every 403 into
+/// NSURLErrorClientCertificateRequired, even when the certificate was sent, and drops the
+/// response (see kPathsWithReadable403). The server is trusted as the system trusts it, for
+/// the host in the URL; redirects are not followed.
+private final class MtlsDirectRequest: MtlsCancellable {
+  private static let maxResponseBytes = 1024 * 1024
+
+  private let url: URL
+  private let payload: Data
+  private let connection: NWConnection
+  private let timeout: TimeInterval
+  private let queue = DispatchQueue(label: "net.juspay.xyne.mtls-direct-request")
+  // Only touched on `queue`.
+  private var completion: ((Data?, URLResponse?, Error?) -> Void)?
+  private var received = Data()
+
+  init?(
+    request: URLRequest,
+    identity: SecIdentity,
+    timeout: TimeInterval,
+    completion: @escaping (Data?, URLResponse?, Error?) -> Void
+  ) {
+    guard let url = request.url,
+          let host = url.host,
+          let port = NWEndpoint.Port(rawValue: UInt16(exactly: url.port ?? 443) ?? 0),
+          port.rawValue != 0,
+          let secIdentity = sec_identity_create(identity),
+          let payload = Self.serialize(request, url: url, host: host) else {
+      return nil
+    }
+
+    let tls = NWProtocolTLS.Options()
+    sec_protocol_options_set_local_identity(tls.securityProtocolOptions, secIdentity)
+    sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
+    sec_protocol_options_add_tls_application_protocol(tls.securityProtocolOptions, "http/1.1")
+
+    self.url = url
+    self.payload = payload
+    self.timeout = timeout
+    self.completion = completion
+    connection = NWConnection(host: NWEndpoint.Host(host), port: port, using: NWParameters(tls: tls))
+  }
+
+  /// The connection's handlers keep this alive until finish() clears them.
+  func start() {
+    queue.async {
+      guard self.completion != nil else { return }
+      self.connection.stateUpdateHandler = { state in
+        switch state {
+        case .ready:
+          self.connection.send(content: self.payload, completion: .contentProcessed { error in
+            if let error { self.finish(error: error) }
+          })
+          self.receive()
+        // A refused connection waits for a better network; the caller retries instead.
+        case .waiting(let error), .failed(let error):
+          self.finish(error: error)
+        default:
+          break
+        }
+      }
+      self.connection.start(queue: self.queue)
+      self.queue.asyncAfter(deadline: .now() + self.timeout) {
+        self.finish(error: URLError(.timedOut))
+      }
+    }
+  }
+
+  func cancel() {
+    queue.async { self.finish(error: URLError(.cancelled)) }
+  }
+
+  private func receive() {
+    connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { data, _, isComplete, error in
+      guard self.completion != nil else { return }
+      if let data { self.received.append(data) }
+      if self.received.count > Self.maxResponseBytes {
+        self.finish(error: URLError(.dataLengthExceedsMaximum))
+        return
+      }
+      let ended = isComplete || error != nil
+      if let (response, body) = Self.parse(self.received, url: self.url, ended: ended) {
+        self.finish(data: body, response: response)
+      } else if ended {
+        self.finish(error: error ?? URLError(.networkConnectionLost))
+      } else {
+        self.receive()
+      }
+    }
+  }
+
+  private func finish(data: Data? = nil, response: URLResponse? = nil, error: Error? = nil) {
+    guard let completion else { return }
+    self.completion = nil
+    connection.stateUpdateHandler = nil
+    connection.cancel()
+    completion(data, response, error)
+  }
+
+  private static func serialize(_ request: URLRequest, url: URL, host: String) -> Data? {
+    let message = CFHTTPMessageCreateRequest(
+      nil, (request.httpMethod ?? "GET") as CFString, url as CFURL, kCFHTTPVersion1_1
+    ).takeRetainedValue()
+    let body = request.httpBody ?? Data()
+    let bundle = Bundle.main.infoDictionary
+    let app = bundle?["CFBundleExecutable"] as? String ?? "XyneSpaces"
+    let version = bundle?["CFBundleVersion"] as? String ?? "1"
+
+    // As the shared session does: its cookie store, unless the caller set the header.
+    var headers = ["Accept": "*/*", "User-Agent": "\(app)/\(version) iOS"]
+    HTTPCookie.requestHeaderFields(with: HTTPCookieStorage.shared.cookies(for: url) ?? [])
+      .forEach { headers[$0.key] = $0.value }
+    request.allHTTPHeaderFields?.forEach { headers[$0.key] = $0.value }
+    headers["Host"] = url.port.map { "\(host):\($0)" } ?? host
+    headers["Content-Length"] = String(body.count)
+    headers["Connection"] = "close"
+    for (name, value) in headers {
+      // A line break would end the header and start another.
+      guard !(name + value).unicodeScalars.contains(where: { $0 == "\r" || $0 == "\n" }) else { return nil }
+      CFHTTPMessageSetHeaderFieldValue(message, name as CFString, value as CFString)
+    }
+    CFHTTPMessageSetBody(message, body as CFData)
+    return CFHTTPMessageCopySerializedMessage(message)?.takeRetainedValue() as Data?
+  }
+
+  /// The whole response, or nil while some of it is missing.
+  private static func parse(_ data: Data, url: URL, ended: Bool) -> (HTTPURLResponse, Data)? {
+    let message = CFHTTPMessageCreateEmpty(nil, false).takeRetainedValue()
+    guard data.withUnsafeBytes({ bytes in
+      bytes.bindMemory(to: UInt8.self).baseAddress.map {
+        CFHTTPMessageAppendBytes(message, $0, bytes.count)
+      } ?? false
+    }), CFHTTPMessageIsHeaderComplete(message) else {
+      return nil
+    }
+
+    let headers = CFHTTPMessageCopyAllHeaderFields(message)?.takeRetainedValue() as? [String: String] ?? [:]
+    let raw = CFHTTPMessageCopyBody(message)?.takeRetainedValue() as Data? ?? Data()
+    func header(_ name: String) -> String? {
+      headers.first { $0.key.caseInsensitiveCompare(name) == .orderedSame }?.value
+    }
+
+    let body: Data
+    if header("Transfer-Encoding")?.lowercased().contains("chunked") == true {
+      guard let decoded = decodeChunks(raw) else { return nil }
+      body = decoded
+    } else if let length = header("Content-Length").flatMap({ Int($0) }), length >= 0 {
+      guard raw.count >= length else { return nil }
+      body = Data(raw.prefix(length))
+    } else {
+      guard ended else { return nil }
+      body = raw
+    }
+
+    guard let response = HTTPURLResponse(
+      url: url,
+      statusCode: CFHTTPMessageGetResponseStatusCode(message),
+      httpVersion: "HTTP/1.1",
+      headerFields: headers
+    ) else {
+      return nil
+    }
+    return (response, body)
+  }
+
+  /// A chunked body, or nil until its last chunk has arrived.
+  private static func decodeChunks(_ data: Data) -> Data? {
+    let lineBreak = Data("\r\n".utf8)
+    var body = Data()
+    var rest = data[...]
+    while let line = rest.range(of: lineBreak) {
+      let size = String(decoding: rest[rest.startIndex..<line.lowerBound], as: UTF8.self)
+        .split(separator: ";").first
+        .flatMap { Int($0.trimmingCharacters(in: .whitespaces), radix: 16) }
+      guard let size, size >= 0, size <= maxResponseBytes else { return nil }
+      if size == 0 { return body }
+      rest = rest[line.upperBound...]
+      guard rest.count >= size + lineBreak.count else { return nil }
+      body.append(rest.prefix(size))
+      rest = rest.dropFirst(size + lineBreak.count)
+    }
+    return nil
   }
 }
 

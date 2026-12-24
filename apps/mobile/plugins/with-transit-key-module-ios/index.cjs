@@ -10,8 +10,8 @@ const { getPrebuildVariant } = require('../../config/variants.cjs');
 /**
  * Adds the transit key module (plugins/ios-modules/TransitKeyModule.*): the ECDH keys in the
  * Secure Enclave, one per workspace, that the encryption transit layer uses. Its Keychain items live in an
- * access group of their own, given to the main app only, so the extensions that share the auth
- * token's group cannot reach them.
+ * access group of their own, given to the main app and the notification extension, which opens
+ * encrypted message previews (TransitPreview.swift). No other extension can reach them.
  */
 const PLUGIN_NAME = 'with-transit-key-module-ios';
 
@@ -87,7 +87,7 @@ const withTransitKeyXcode = config => {
 };
 
 /**
- * The main app's own Keychain group for the transit key; no extension gets it. iOS puts items
+ * The transit keys' Keychain group (withNotificationServiceIOS gives it to that extension). iOS puts items
  * saved without a group (SecureStore's, the mTLS key) in the first listed group, so the app's
  * default group stays first whatever order the plugins run in, and this one goes after it.
  */

@@ -5,7 +5,21 @@
  * Uses mtlsFetch for direct mTLS communication without proxy.
  */
 
-import { getResponseText, mtlsFetch } from './mtlsHttpClient';
+import * as FileSystem from 'expo-file-system/legacy';
+import {
+  encodeFileHeader,
+  FILE_ENCRYPTION_HEADER,
+  FILE_ENCRYPTION_HEADER_VALUE,
+  FILE_ID_LENGTH,
+  isClientEncryptedFileRoute,
+  isValidFileChunkSize,
+  toBase64,
+} from '@xyne/shared';
+import { v4 as uuidv4 } from 'uuid';
+
+import { LotusTransitKey } from '@/src/modules/transit-key/NativeTransitKeyModule';
+import { getActiveFileChunkSize, getActiveKeyring } from '@/src/services/encryption/activeKeyring';
+import { fileUriToNativePath, getResponseText, mtlsFetch } from './mtlsHttpClient';
 
 export interface MultipartFile {
   uri: string;
@@ -82,12 +96,79 @@ function buildFormData(
   return formData;
 }
 
+type FileEncryptor = <File extends { uri: string }>(file: File) => Promise<File>;
+
 /**
- * Perform a multipart/form-data upload over mTLS.
+ * Encrypts an upload's files into `directory` as transit containers, as the dashboard does. Null
+ * when they go as they are: encryption is off, the server reads this route's files itself, or
+ * the binary was built before `encryptFile`.
+ */
+function fileEncryptorFor(url: string, directory: string): FileEncryptor | null {
+  const keyring = getActiveKeyring();
+  const chunkSize = getActiveFileChunkSize();
+  const path = url.replace(/^https?:\/\/[^/]+/, '');
+  if (
+    !keyring ||
+    !isValidFileChunkSize(chunkSize) ||
+    !isClientEncryptedFileRoute('POST', path) ||
+    !LotusTransitKey?.encryptFile
+  ) {
+    return null;
+  }
+  const encryptFile = LotusTransitKey.encryptFile.bind(LotusTransitKey);
+  return async file => {
+    // An empty thumbnail placeholder.
+    if (!file.uri) return file;
+    const { key, keyId } = await keyring.current();
+    const fileId = crypto.getRandomValues(new Uint8Array(FILE_ID_LENGTH));
+    const uri = `${directory}${uuidv4()}`;
+    // Native: AES in JS would block the app for seconds on a photo.
+    await encryptFile(
+      fileUriToNativePath(file.uri),
+      fileUriToNativePath(uri),
+      toBase64(key as Uint8Array),
+      toBase64(encodeFileHeader(keyId, chunkSize, fileId).bytes),
+      chunkSize,
+    );
+    return { ...file, uri };
+  };
+}
+
+/** One at a time, so a group of videos does not fill the native threads. */
+async function encryptAll<File extends { uri: string }>(
+  files: File[],
+  encrypt: FileEncryptor,
+): Promise<File[]> {
+  const encrypted: File[] = [];
+  for (const file of files) encrypted.push(await encrypt(file));
+  return encrypted;
+}
+
+/**
+ * Perform a multipart/form-data upload over mTLS, with the files encrypted when encryption is on.
  *
  * Uses mtlsFetch for direct mTLS communication, eliminating the need for a proxy.
  */
 export async function mtlsMultipartUpload(
+  options: MtlsMultipartUploadOptions,
+): Promise<MtlsUploadResponse> {
+  const directory = `${FileSystem.cacheDirectory}encrypted-uploads/${uuidv4()}/`;
+  const encrypt = fileEncryptorFor(options.url, directory);
+  if (!encrypt) return sendMultipartUpload(options);
+  try {
+    await FileSystem.makeDirectoryAsync(directory, { intermediates: true });
+    return await sendMultipartUpload({
+      ...options,
+      files: await encryptAll(options.files, encrypt),
+      ...(options.thumbnails && { thumbnails: await encryptAll(options.thumbnails, encrypt) }),
+      headers: { ...options.headers, [FILE_ENCRYPTION_HEADER]: FILE_ENCRYPTION_HEADER_VALUE },
+    });
+  } finally {
+    await FileSystem.deleteAsync(directory, { idempotent: true }).catch(() => undefined);
+  }
+}
+
+async function sendMultipartUpload(
   options: MtlsMultipartUploadOptions,
 ): Promise<MtlsUploadResponse> {
   const { url, fields = {}, files, thumbnails, headers = {}, allowRepeatedFields } = options;

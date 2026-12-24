@@ -15,9 +15,18 @@ jest.mock('@xyne/shared', () => ({
   },
 }));
 
+class MockMtlsRequestError extends Error {
+  constructor(
+    readonly statusCode: number,
+    readonly responseBody: string,
+  ) {
+    super(`HTTP ${statusCode}`);
+  }
+}
+
 jest.mock('@/src/services/MtlsApiService', () => ({
   mtlsRequestJson: (path: string, options?: unknown) => mockRequestJson(path, options),
-  isMtlsRequestError: () => false,
+  isMtlsRequestError: (error: unknown) => error instanceof MockMtlsRequestError,
 }));
 
 const subtle = webcrypto.subtle;
@@ -75,5 +84,31 @@ describe('mobile transit http', () => {
 
     const options = mockRequestJson.mock.calls[0]?.[1] as { headers?: Record<string, string> };
     expect(options.headers?.['Authorization']).toBeUndefined();
+  });
+
+  it('passes a JSON error body through, so a 403 code challenge reaches the caller', async () => {
+    const challenge = {
+      code: 'TRANSIT_KEY_VERIFICATION_REQUIRED',
+      challengeId: 'c1',
+      maskedEmail: 'k***@example.com',
+      expiresAt: 1_700_000_000_000,
+      fingerprint: 'AB12-CD34',
+    };
+    mockRequestJson.mockRejectedValue(new MockMtlsRequestError(403, JSON.stringify(challenge)));
+
+    const response = await installed!.http.request('/transit/register', { method: 'POST', body: {} });
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual(challenge);
+  });
+
+  it('reads an HTML or empty error body as no body', async () => {
+    mockRequestJson.mockRejectedValueOnce(new MockMtlsRequestError(403, '<!doctype html>403 Forbidden'));
+    const html = await installed!.http.request('/transit/register', { method: 'POST', body: {} });
+    await expect(html.json()).resolves.toBeUndefined();
+
+    mockRequestJson.mockRejectedValueOnce(new MockMtlsRequestError(500, ''));
+    const empty = await installed!.http.request('/transit/register', { method: 'POST', body: {} });
+    await expect(empty.json()).resolves.toBeUndefined();
   });
 });

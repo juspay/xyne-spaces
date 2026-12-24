@@ -10,6 +10,7 @@ import {
   startPersistentAttachmentDownload,
 } from '@/src/modules/downloads/NativeAttachmentDownload';
 import { cacheMtlsAttachmentFile } from '@/src/hooks/useMtlsAttachmentFile';
+import { getActiveKeyring } from '@/src/services/encryption/activeKeyring';
 import { shareOrSaveAttachment } from '@/src/components/attachments-viewer/utils/saveAttachment';
 
 export function usePersistentAttachmentDownload() {
@@ -20,7 +21,8 @@ export function usePersistentAttachmentDownload() {
       if (isStarting) return;
       setIsStarting(true);
       try {
-        if (isPersistentAttachmentDownloadAvailable()) {
+        // The background job cannot decrypt, so encrypted files go through the shared download.
+        if (isPersistentAttachmentDownloadAvailable() && !getActiveKeyring()) {
           if (Number(Platform.Version) >= 33) {
             await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
           }

@@ -205,7 +205,9 @@ class CallRuntimeNativeService {
       await this.startCallService('join');
       // The key must be in the provider before the first frame goes out or comes in.
       if (params.encryption) {
-        await applyRoomEncryption(room, params.encryption);
+        await applyRoomEncryption(room, params.encryption, params.callId);
+        // Opening the key can wait for the transit key: don't join a call left meanwhile.
+        if (this.room !== room) throw new Error('Call ended before it connected');
       }
       await room.connect(params.serverUrl, params.token, { autoSubscribe: true });
       // eslint-disable-next-line no-console
@@ -219,6 +221,8 @@ class CallRuntimeNativeService {
       this.notify();
       void this.enableLocalTracks(room, initialMediaSettings);
     } catch (error) {
+      // Left, or replaced by another call: whoever did that has cleaned up, so touch nothing.
+      if (this.room !== room) throw error;
       this.connectionState = 'error';
       this.error = error instanceof Error ? error.message : 'Connection failed';
       // eslint-disable-next-line no-console

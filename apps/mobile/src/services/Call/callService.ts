@@ -216,15 +216,12 @@ function extractCredentials(
   if (!response.token || !response.livekitUrl || !response.externalId) {
     throw new ApiError(errorFallback, 500, 'INVALID_RESPONSE');
   }
-  const encryption =
-    response.encryption && typeof response.encryption.key === 'string'
-      ? response.encryption
-      : undefined;
   return {
     token: response.token,
     livekitUrl: response.livekitUrl,
     externalId: response.externalId,
-    ...(encryption ? { encryption } : {}),
+    // Whatever key it carries: dropping one would join an encrypted call in the clear.
+    ...(response.encryption ? { encryption: response.encryption } : {}),
     ...(response.roomLink !== undefined
       ? {
           roomLink: canonicalizePublicDeepLink(

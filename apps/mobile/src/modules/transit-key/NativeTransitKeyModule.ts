@@ -39,6 +39,25 @@ export interface LotusTransitKeyModule extends Partial<ScopedTransitKeyMethods> 
   deriveSharedSecret(serverPoint: string): Promise<string>;
 }
 
+export interface FileCryptoMethods {
+  /** Decrypts a file container; paths, not file:// URIs. Missing on binaries built before it. */
+  decryptFile?(
+    containerPath: string,
+    destinationPath: string,
+    key: string,
+    headerLength: number,
+    chunkSize: number,
+  ): Promise<void>;
+  /** Encrypts a file into a container starting with `header` (base64). Missing on older binaries. */
+  encryptFile?(
+    sourcePath: string,
+    destinationPath: string,
+    key: string,
+    header: string,
+    chunkSize: number,
+  ): Promise<void>;
+}
+
 /** Missing on platforms without the module and on binaries built before it (OTA bundles). */
 export const LotusTransitKey = NativeModules['LotusTransitKey'] as
-  LotusTransitKeyModule | undefined;
+  (LotusTransitKeyModule & FileCryptoMethods) | undefined;

@@ -99,16 +99,20 @@ function copySource(
   );
 }
 
+/** Adds the app's group first and keeps the others: the transit key's group is listed there too. */
 function ensureExtensionKeychainEntitlement(entitlementsPath) {
   const contents = readFileIfExists(entitlementsPath);
   if (contents === null) return;
-  const entitlement = `$(AppIdentifierPrefix)${getPrebuildVariant().iosBundleIdentifier}`;
-  const group = `\t<key>keychain-access-groups</key>\n\t<array>\n\t\t<string>${entitlement}</string>\n\t</array>\n`;
-  const keychainGroups = /\t?<key>keychain-access-groups<\/key>\s*<array>[\s\S]*?<\/array>/;
-  const updated = keychainGroups.test(contents)
-    ? contents.replace(keychainGroups, group.trimEnd())
-    : contents.replace(/\n<\/dict>/, `\n${group}</dict>`);
-  if (updated !== contents) fs.writeFileSync(entitlementsPath, updated, 'utf8');
+  const entry = `<string>$(AppIdentifierPrefix)${getPrebuildVariant().iosBundleIdentifier}</string>`;
+  if (contents.includes(entry)) return;
+  const groupsStart = /<key>keychain-access-groups<\/key>\s*<array>/;
+  const updated = groupsStart.test(contents)
+    ? contents.replace(groupsStart, match => `${match}\n\t\t${entry}`)
+    : contents.replace(
+        /\n<\/dict>/,
+        () => `\n\t<key>keychain-access-groups</key>\n\t<array>\n\t\t${entry}\n\t</array>\n</dict>`,
+      );
+  fs.writeFileSync(entitlementsPath, updated, 'utf8');
 }
 
 const withSharedAuthTokenFiles = config =>

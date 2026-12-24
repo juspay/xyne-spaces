@@ -33,6 +33,10 @@ import {
   MENTION_USER_SCHEME,
 } from './mentionSchemes';
 import { decodeBasicEntities, stripHtmlTags } from '@/src/utils/htmlText';
+import {
+  isUndecryptableMessage,
+  UNDECRYPTABLE_MESSAGE_TEXT,
+} from '@/src/utils/undecryptableMessage';
 
 /**
  * Sentinel placeholder for inline custom emoji `<img data-emoji-id="..." alt=":name:">`.
@@ -196,6 +200,9 @@ type HtmlToMDResult = {
 const htmlToMDInternal = (html: string, selfUserId?: string): HtmlToMDResult => {
   if (typeof html !== 'string' || html.trim() === '') {
     return { markdown: '', hasSelfMention: false };
+  }
+  if (isUndecryptableMessage(html)) {
+    return { markdown: `*${UNDECRYPTABLE_MESSAGE_TEXT}*`, hasSelfMention: false };
   }
   // Flow-JSON blocks must be removed before the generic tag-stripper sees their
   // attribute value, because that value contains the message's raw <mention>

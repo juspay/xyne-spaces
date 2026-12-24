@@ -1,5 +1,6 @@
 import type { ChannelScopeType } from '@xyne/shared';
 import { decodeBasicEntitiesExact, HTML_TAG_OR_EMPTY, stripHtmlTags } from '@/src/utils/htmlText';
+import { previewableMessage } from '@/src/utils/undecryptableMessage';
 
 const REMINDER_PREVIEW_MAX_LENGTH = 140;
 
@@ -106,7 +107,7 @@ export const buildReminderMessagePreview = (
 ): string => {
   const text = decodeBasicEntitiesExact(
     stripHtmlTags(
-      (content ?? '')
+      previewableMessage(content)
         .replace(/<br\s*\/?>/gi, '\n')
         .replace(/<\/(p|div|h[1-6]|li)>/gi, '\n')
         .replace(/<img[^>]*data-emoji="true"[^>]*alt="([^"]*)"[^>]*>/gi, '$1'),

@@ -21,6 +21,16 @@ const toResponse = (status: number, data?: unknown): TransitResponse => ({
   json: async () => data,
 });
 
+/** JSON error bodies only; a proxy's HTML page or an empty body reads as no body. */
+function parseBody(text: string): unknown {
+  if (!text) return undefined;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Transit and manifest calls over the app's mTLS client; the session cookie authenticates them. */
 const mobileTransitHttp: TransitHttp = {
   async request(path, { method = 'GET', body } = {}): Promise<TransitResponse> {
@@ -31,7 +41,8 @@ const mobileTransitHttp: TransitHttp = {
       });
       return toResponse(200, data);
     } catch (error) {
-      if (isMtlsRequestError(error)) return toResponse(error.statusCode);
+      // Keep the error body: a 403 asking for the emailed code carries the challenge in it.
+      if (isMtlsRequestError(error)) return toResponse(error.statusCode, parseBody(error.responseBody));
       throw error;
     }
   },

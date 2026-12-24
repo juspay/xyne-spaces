@@ -57,11 +57,11 @@ const VARIANTS = {
     iosBundleIdentifier: 'net.juspay.xynespaces',
     displayName: 'Xyne Spaces',
     googleSignInIosUrlScheme:
-      'com.googleusercontent.apps.244924431232-gr3qaadt651729c1d2gg1n527j53ef8s',
+      'com.googleusercontent.apps.497828747961-ulcluqe4l3g5kphgbjvui3nrof8hbfsb',
     googleSignInIosClientId:
-      '244924431232-gr3qaadt651729c1d2gg1n527j53ef8s.apps.googleusercontent.com',
+      '497828747961-ulcluqe4l3g5kphgbjvui3nrof8hbfsb.apps.googleusercontent.com',
     googleSignInWebClientId:
-      '244924431232-5og3nosfdr8bl2huvrqg9hfrvveva9ea.apps.googleusercontent.com',
+      '497828747961-5rlfgq6tjqidn9oritgmgdo4b8hs0rdb.apps.googleusercontent.com',
     googleServicesRelDir: 'assets/configs/prod',
     usesCleartextTraffic: false,
     androidReleaseStoreFile: '../../assets/secrets/xynespaces-prod.keystore',

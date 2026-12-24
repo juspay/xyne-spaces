@@ -1,6 +1,7 @@
 import { RNE2EEManager, RNKeyProvider } from '@livekit/react-native';
 import type { E2EEOptions, Room } from 'livekit-client';
-import type { CallEncryptionCredentials } from '@xyne/shared';
+import { decryptField, isCiphertextValue, type CallEncryptionCredentials } from '@xyne/shared';
+import { waitForActiveKeyring } from '../services/encryption/activeKeyring';
 
 /**
  * End-to-end encryption for calls on mobile.
@@ -28,19 +29,54 @@ export function attachRoomEncryption(room: Room, options: E2EEOptions): void {
   if (keyProvider) roomKeyProviders.set(room, keyProvider);
 }
 
-/** Load the call key and turn encryption on. Must complete before `room.connect`. */
+/** How long joining waits for the transit key when the app has just started. */
+const KEYRING_TIMEOUT_MS = 10_000;
+
+/**
+ * The media key of a call. A derived key comes as is. A key from the encryption service is
+ * `{"callId","key"}` encrypted for this phone's transit key, which the API client has already
+ * decrypted if the keyring was ready; it is rejected unless it was issued for `roomName`, so a
+ * relayed key for another call can't be swapped in (as the dashboard's openCallKey).
+ */
+async function openCallKey(
+  credentials: CallEncryptionCredentials,
+  roomName: string,
+): Promise<string> {
+  let issued = credentials.encryptedKey;
+  if (issued === undefined) {
+    if (!credentials.key) throw new Error('Call key missing');
+    return credentials.key;
+  }
+  if (isCiphertextValue(issued)) {
+    const keyring = await waitForActiveKeyring(KEYRING_TIMEOUT_MS);
+    if (!keyring) throw new Error('Transit key is not ready to open the call key');
+    issued = await decryptField(issued, keyring);
+  }
+  let payload: { callId?: unknown; key?: unknown };
+  try {
+    payload = JSON.parse(issued) as { callId?: unknown; key?: unknown };
+  } catch {
+    throw new Error('Call key was not decrypted');
+  }
+  if (payload.callId !== roomName) throw new Error('Call key was issued for another call');
+  if (typeof payload.key !== 'string' || !payload.key) throw new Error('Call key missing');
+  return payload.key;
+}
+
+/**
+ * Load the call key and turn encryption on. Must complete before `room.connect`.
+ * `roomName` is the call being joined (its external id).
+ */
 export async function applyRoomEncryption(
   room: Room,
   credentials: CallEncryptionCredentials,
+  roomName: string,
 ): Promise<void> {
   const keyProvider = roomKeyProviders.get(room);
   if (!keyProvider) {
     throw new Error('Room was created without encryption options');
   }
-  // Mobile has no transit key pair yet, so it can't open a key issued by the encryption service.
-  if (!credentials.key)
-    throw new Error('Call key from the encryption service is not supported on mobile yet');
   // Same string as web: both sides must run PBKDF2 over identical input to get one key.
-  await keyProvider.setSharedKey(credentials.key);
+  await keyProvider.setSharedKey(await openCallKey(credentials, roomName));
   await room.setE2EEEnabled(true);
 }

@@ -69,8 +69,9 @@ export function EncryptionBootstrapProvider({ children }: { children: ReactNode 
   // the dashboard does; the cookie is for Zero, which encrypts whenever there is a keyring.
   const { keyring, config } = state;
   const apiEncryption = config?.apiClientEncryptionEnabled === true;
+  const fileChunkSize = config?.fileChunkSize;
   useEffect(() => {
-    setActiveKeyring(apiEncryption ? keyring : null);
+    setActiveKeyring(apiEncryption ? keyring : null, fileChunkSize);
     if (keyring) {
       let cancelled = false;
       setSyncProxyTransitKey(keyring.clientPublicKey)
@@ -96,7 +97,7 @@ export function EncryptionBootstrapProvider({ children }: { children: ReactNode 
       };
     }
     return (): void => setActiveKeyring(null);
-  }, [keyring, apiEncryption]);
+  }, [keyring, apiEncryption, fileChunkSize]);
 
   // Ready only once the cookie is set: the sync proxy reads the key from it once, when the Zero
   // websocket connects, so a Zero opened before it would get every encrypted field withheld.
