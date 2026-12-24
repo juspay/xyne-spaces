@@ -52,6 +52,7 @@ import {
   type PermissionsApiResponse,
 } from './initialStateLoaderUtils';
 import { useStartupZeroConnection } from './useStartupZeroConnection';
+import { usePendingResend } from './usePendingResend';
 import { UserGroupsProvider } from './UserGroupsProvider';
 import { FlowNormalizationOptionsProvider } from './FlowNormalizationOptionsProvider';
 import { deferToNextTask } from '@/src/utils/deferToNextTask';
@@ -156,6 +157,7 @@ function InitialStateDataLoader({ children }: InitialStateLoaderProps): ReactEle
   const zeroMatchesActiveWorkspace =
     Boolean(activeWorkspaceId) && zero.context.workspaceId === activeWorkspaceId;
   useStartupZeroConnection({ activeWorkspaceId, applyRefreshedToken, signOut });
+  usePendingResend();
   usePendingQueue();
   const {
     hasFirstFramePainted,
