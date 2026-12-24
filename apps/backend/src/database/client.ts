@@ -135,14 +135,6 @@ export class DatabaseClient {
     if (config.enc.enableDbEncryption && !(await getEncryptionProvider().getClientConfig()).apiClientEncryptionEnabled) {
       throw new Error('ENABLE_DB_ENCRYPTION is on, but the encryption service gives clients no transit keys (TRANSIT_SERVER_KEYS, or its ENABLE_DB_ENCRYPTION)');
     }
-
-    // DISABLED for now: the boot check that every column the encryption service encrypts, and
-    // every one the Zero mutators treat as unreadable, is sealed for `db` too
-    // (unreadableColumnsProblems in ./sealedColumns). Re-enable by restoring:
-    //   const problems = unreadableColumnsProblems(encryptedFields).filter((problem) => !problem.includes('form_entity_values.textValue'));
-    //   if (problems.length > 0) {
-    //     throw new Error(`SEALED_COLUMNS (src/database/sealedColumns.ts) is missing columns:\n${problems.join('\n')}`);
-    //   }
   }
 
   static async disconnect(): Promise<void> {

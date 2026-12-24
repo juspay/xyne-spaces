@@ -74,6 +74,10 @@ secretEnv:
   LITELLM_API_KEY:
     name: xyne-claw-secrets
     key: LITELLM_API_KEY
+  REDIS_PASSWORD:
+    name: xyne-claw-secrets
+    key: REDIS_PASSWORD
+    optional: true
   AWS_ACCESS_KEY_ID:
     name: xyne-claw-secrets
     key: AWS_ACCESS_KEY_ID

@@ -70,9 +70,8 @@ function extractToolsFromConfig(config: Record<string, unknown> | undefined | nu
   const t = ((config ?? {}) as { tools?: Partial<AgentToolSelection> }).tools ?? {};
   return {
     subagents: t.subagents ?? [],
-    direct:    t.direct ?? [],
+    direct:    t.direct?.filter((key) => !key.startsWith("gateway:")) ?? [],
     custom:    t.custom ?? [],
-    gateway:   t.gateway ?? [],
     callableAgents: t.callableAgents ?? [],
     // Anything unrecognised reads as off — a stray value must not widen a
     // boundary, and the backend's parser makes the same call.
@@ -163,7 +162,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
   const [draftName, setDraftName] = useState("");
   const [draftDescription, setDraftDescription] = useState("");
   const [prompt, setPrompt] = useState("");
-  const [draftTools, setDraftTools] = useState<AgentToolSelection>({ subagents: [], direct: [], custom: [], gateway: [], callableAgents: [] });
+  const [draftTools, setDraftTools] = useState<AgentToolSelection>({ subagents: [], direct: [], custom: [], callableAgents: [] });
   const [draftSkillIds, setDraftSkillIds] = useState<string[]>([]);
   const [draftKbResources, setDraftKbResources] = useState<import("./KnowledgeBasePicker").KbSelection[]>([]);
   const [draftKbScope, setDraftKbScope] = useState<"COLLECTIONS" | "USER">("COLLECTIONS");
@@ -488,7 +487,6 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
       !sameSet(draftTools.subagents, baseTools.subagents) ||
       !sameSet(draftTools.direct, baseTools.direct) ||
       !sameSet(draftTools.custom, baseTools.custom) ||
-      !sameSet(draftTools.gateway, baseTools.gateway) ||
       !sameSet(draftTools.callableAgents, baseTools.callableAgents) ||
       draftTools.openPalette !== baseTools.openPalette ||
       !sameSet(draftSkillIds, baseSkills) ||
@@ -569,7 +567,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
       // and no explicit grants loses `config.tools` — and the flag — on every save.
       if (
         draftTools.subagents.length || draftTools.direct.length || draftTools.custom.length ||
-        draftTools.gateway.length || draftTools.callableAgents.length || draftTools.openPalette
+        draftTools.callableAgents.length || draftTools.openPalette
       ) {
         nextConfig.tools = draftTools;
       } else {
@@ -785,7 +783,6 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
       nextTools.subagents.length ||
       nextTools.direct.length ||
       nextTools.custom.length ||
-      nextTools.gateway.length ||
       nextTools.callableAgents.length
     ) {
       nextConfig.tools = nextTools;

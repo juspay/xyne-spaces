@@ -2,7 +2,7 @@ import { CONFIG } from "../../config.js";
 import { createLogger } from "../../logger.js";
 import { decryptSurfaceSecret } from "../../lib/surface-resolver.js";
 import { postExternalCallback } from "./api.js";
-import { assertSafeOutboundUrl } from "../../mcpgateway/services/http-client.js";
+import { assertSafeOutboundUrl } from "../../lib/safe-fetch.js";
 import {
   RETRY_DELAYS_MS,
   MAX_DELIVERY_ATTEMPTS,
@@ -149,7 +149,7 @@ export async function sendExternalResultCallback(
   }
 
   try {
-    await assertSafeOutboundUrl(callback.url);
+    await assertSafeOutboundUrl(callback.url, { allowLoopbackInDev: true });
   } catch {
     log.warn(`[external-callback] refused callback target resolving to a blocked address session=${payload.sessionId}`);
     return "refused";

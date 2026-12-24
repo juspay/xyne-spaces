@@ -287,11 +287,11 @@ describe("deviceClient: what needs a passkey", () => {
   const vouch = vi.fn(async (_challenge: string, _passkey: string) => "vouch");
   const client = () => deviceClient("https://claw.test/devices", vouch);
 
-  it("a scheduled job: its agent, task and an end 90 days from now", async () => {
+  it("a scheduled job: its agent, task, workspace and an end 90 days from now", async () => {
     const now = Math.floor(Date.now() / 1000);
-    await client().delegate(user, { agentId: "agent-1", jobId: "job-1", task: "digest" });
+    await client().delegate(user, { agentId: "agent-1", jobId: "job-1", task: "digest", workspaceId: "ws1" });
     const [body] = sent("delegate") as [{ delegation: Record<string, number>; challenge: string; deviceSignature?: string }];
-    expect(body.delegation).toMatchObject({ agent: "agent-1", job: "job-1", task: await sha256Hex("digest") });
+    expect(body.delegation).toMatchObject({ agent: "agent-1", job: "job-1", task: await sha256Hex("digest"), workspace: "ws1" });
     expect(body.delegation["until"]).toBeGreaterThanOrEqual(now + DELEGATION_SECONDS);
     expect(body.delegation["until"]).toBeLessThanOrEqual(now + DELEGATION_SECONDS + 5);
     expect(DELEGATION_SECONDS).toBeLessThan(90 * 24 * 3600);

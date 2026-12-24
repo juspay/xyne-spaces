@@ -134,7 +134,8 @@ export interface RouterJob {
 /** One thing the runtime sent into a sandbox: a command it ran, or a file it wrote (content decoded). */
 export type SentToSandbox =
   | { kind: "command"; sandbox: string; command: string }
-  | { kind: "file"; sandbox: string; path: string; content: string };
+  | { kind: "file"; sandbox: string; path: string; content: string }
+  | { kind: "sealed"; sandbox: string; call: string };
 
 export interface FakeRouter {
   url: string;
@@ -156,13 +157,15 @@ export interface FakeRouter {
   jobStatus: ((job: RouterJob) => { done: boolean; exitCode: number | null } | undefined) | null;
   /** When set and it returns a result, a command is REALLY run by the test (stdout, stderr, exit code). */
   execute: ((sandbox: string, command: string) => { stdout: string; stderr: string; exit_code: number } | undefined) | null;
+  /** The text files in a sandbox, by path. */
+  files: Record<string, string>;
   close(): Promise<void>;
 }
 
 export async function startFakeRouter(): Promise<FakeRouter> {
   const jobs: RouterJob[] = [];
   const sent: SentToSandbox[] = [];
-  const router: FakeRouter = { url: "", jobs, refuseFetch: null, sharedRepoState: null, sharedRepoFailReason: "", jobStatus: null, execute: null, sent, stdoutFor: null, close: async () => undefined };
+  const router: FakeRouter = { url: "", jobs, refuseFetch: null, sharedRepoState: null, sharedRepoFailReason: "", jobStatus: null, execute: null, files: {}, sent, stdoutFor: null, close: async () => undefined };
   const server = createServer(async (req, res) => {
     const raw = await readBody(req);
     const path = req.url ?? "";
@@ -172,11 +175,19 @@ export async function startFakeRouter(): Promise<FakeRouter> {
       res.end(JSON.stringify(body));
     };
     if (req.method === "GET" && path === "/") return send({ ok: true });
+    if (req.method === "GET" && path.startsWith("/read?")) {
+      const content = router.files[new URL(req.url ?? "", "http://sandbox.test").searchParams.get("path") ?? ""];
+      if (content !== undefined) return send({ content: Buffer.from(content).toString("base64"), encoding: "base64" });
+    }
     if (req.method === "POST" && path === "/write") {
       const file = JSON.parse(raw) as { path: string; content: string; encoding?: string };
       const content = file.encoding === "base64" ? Buffer.from(file.content, "base64").toString("utf8") : file.content;
       sent.push({ kind: "file", sandbox, path: file.path, content });
       return send({ ok: true });
+    }
+    if (req.method === "POST" && path === "/sealed/tool") {
+      sent.push({ kind: "sealed", sandbox, call: (JSON.parse(raw) as { call: string }).call });
+      return send({ answer: "sealed answer" });
     }
     if (req.method === "POST" && path === "/execute") {
       const { command } = JSON.parse(raw) as { command: string };
@@ -227,7 +238,7 @@ export interface FakeSigner {
   requests: SealForClaimRequest[];
   /** "sign" signs the request; "other-claim" signs a list for a different claim; an Error is what the call fails with. */
   mode: "sign" | "other-claim" | Error;
-  /** The vault's repositories of each built-in; a request that has `repos` gets those, fetch only. */
+  /** The vault's own copy of each built-in's repositories; any other profile is refused, as the vault does. */
   reposFor: Record<string, GitScopeRepo[]>;
   /** The run's push answer by session id; a no signs every repository fetch only. null: may-push fails. */
   pushAnswer: ((sessionId: string) => { mayPush: boolean; reason?: string }) | null;
@@ -256,8 +267,9 @@ export function fakeSigner(): FakeSigner {
       sealForClaim: async (request) => {
         signer.requests.push(request);
         if (signer.mode instanceof Error) throw signer.mode;
-        const push = request.repos && !isSharedSandboxProfileKey(request.profileKey) ? { mayPush: false, reason: "custom-profile" } : (signer.pushAnswer?.(sessionId) ?? { mayPush: false });
-        const repos: GitScopeRepo[] = request.repos?.map((repo) => ({ repo, access: "rw" as const })) ?? signer.reposFor[request.profileKey] ?? [];
+        const repos = signer.reposFor[request.profileKey];
+        if (!repos) throw new Error(`data plane /v1/sandbox/seal-for-claim: 403 not-built-in: the vault has no profile "${request.profileKey}"`);
+        const push = signer.pushAnswer?.(sessionId) ?? { mayPush: false };
         const token = signGitScope(
           {
             v: 1,
@@ -267,7 +279,7 @@ export function fakeSigner(): FakeSigner {
             profile: request.profileKey,
             iat: Math.floor(Date.now() / 1000),
             exp: request.exp,
-            repos: push.mayPush && !request.repos ? repos : repos.map(({ repo }) => ({ repo, access: "r" as const })),
+            repos: push.mayPush && !isSharedSandboxProfileKey(request.profileKey) ? repos : repos.map(({ repo }) => ({ repo, access: "r" as const })),
           },
           privatePem,
           signer.kid,

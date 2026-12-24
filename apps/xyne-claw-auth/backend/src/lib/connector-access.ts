@@ -2,7 +2,6 @@ import { SUBAGENT_DEFINITIONS, type AgentToolsConfig } from "xyne-claw-shared";
 import { KNOWLEDGE_BASE_SERVER_TYPE } from "xyne-claw-shared/mcp/spaces-tools/knowledge-base/launch";
 import { WEBFETCH_SERVER_TYPE } from "xyne-claw-shared/mcp/webfetch-tools";
 import { prisma } from "../db.js";
-import { parseGatewayToolSelectionKey } from "../mcpgateway/key-format.js";
 import { connectorAccessSelect, isUsableInOrg, userOrgId } from "./connector-visibility.js";
 
 /**
@@ -73,7 +72,7 @@ function normKey(value: string): string {
  * MCP connectors the agent's stored selection grants, keyed by server type.
  * Subagent picks grant a whole server; direct picks grant single tools
  * (`grafana__query_prometheus`, or a bare name resolved through the index).
- * Gateway picks and custom (in-process) tools are not connectors and are skipped.
+ * Custom (in-process) tools are not connectors and are skipped.
  */
 async function configuredServers(
   config: AgentToolsConfig,
@@ -108,7 +107,6 @@ async function configuredServers(
   const bare: string[] = [];
   for (const entry of config.direct ?? []) {
     if (typeof entry !== "string" || !entry) continue;
-    if (parseGatewayToolSelectionKey(entry)) continue;
     const sep = entry.indexOf("__");
     if (sep > 0) {
       const connector = byKey.get(normKey(entry.slice(0, sep)));

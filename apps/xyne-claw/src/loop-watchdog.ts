@@ -1,10 +1,10 @@
-import { onRedisToken, redisOptionsFromEnv } from "xyne-claw-shared/redis-login";
 import { Worker } from "node:worker_threads";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { PATHS } from "./config.js";
 import { metric } from "./metrics.js";
 import { createLogger } from "./logger.js";
+import { redisConnectionOptions } from "./redis.js";
 import {
   OWNERSHIP_REFRESH_INTERVAL_MS,
   OWNERSHIP_REFRESH_SCRIPT,
@@ -136,6 +136,15 @@ function connectRedis() {
   try {
     const mod = require(redis.modulePath);
     const Ctor = mod.Redis || mod.default || mod;
+    if (redis.iam) {
+      // Valkey IAM auth: the same hook the main thread installs (@xyne/redis-iam).
+      require(redis.iam.modulePath).installRedisIamAuth(Ctor, {
+        tlsCa: redis.iam.tlsCa,
+        onTokenError: (err) => {
+          try { console.error("[loop-watchdog] failed to fetch IAM access token: " + String(err && err.message)); } catch {}
+        },
+      });
+    }
     const client = new Ctor(redis.options);
     client.on("error", () => {});
     return client;
@@ -187,8 +196,7 @@ function startRedisDuties() {
   if (parentPort) {
     parentPort.on("message", (msg) => {
       if (!msg || typeof msg !== "object") return;
-      if (msg.type === "redis-token" && msg.token) redisClient.options.password = msg.token; // read at the next connect
-      else if (msg.type === "own" && msg.sessionId && msg.ownerToken) owned.set(msg.sessionId, msg.ownerToken);
+      if (msg.type === "own" && msg.sessionId && msg.ownerToken) owned.set(msg.sessionId, msg.ownerToken);
       else if (msg.type === "release" && msg.sessionId) owned.delete(msg.sessionId);
     });
     try { parentPort.postMessage({ type: "ownership-ready" }); } catch {}
@@ -365,6 +373,7 @@ setInterval(() => {
 
 export interface WatchdogRedisConfig {
   modulePath: string;
+  iam?: { modulePath: string; tlsCa: string | undefined } | undefined;
   options: Record<string, unknown>;
   podAliveKey: string;
   podAliveTtlSeconds: number;
@@ -376,18 +385,26 @@ export interface WatchdogRedisConfig {
 }
 
 export function redisWorkerConfig(env: NodeJS.ProcessEnv = process.env): WatchdogRedisConfig | null {
-  const options = redisOptionsFromEnv(env);
-  if (!options) return null;
+  const connection = redisConnectionOptions(env);
+  if (!connection) return null;
   let modulePath: string;
+  let iam: WatchdogRedisConfig["iam"];
   try {
     modulePath = createRequire(import.meta.url).resolve("ioredis");
+    if (env["REDIS_IAM_AUTH"] === "true") {
+      iam = {
+        modulePath: createRequire(import.meta.url).resolve("@xyne/redis-iam"),
+        tlsCa: env["REDIS_TLS_CA"],
+      };
+    }
   } catch {
     return null;
   }
   return {
     modulePath,
+    iam,
     options: {
-      ...options,
+      ...connection,
       connectTimeout: 3_000,
       maxRetriesPerRequest: 1,
     },
@@ -450,7 +467,6 @@ export function startLoopWatchdog(): void {
       },
     });
     const spawned = worker;
-    onRedisToken((token) => spawned.postMessage({ type: "redis-token", token }));
     spawned.on("message", (msg: unknown) => {
       if (!msg || typeof msg !== "object") return;
       const m = msg as { type?: string; sessionId?: string; ownerToken?: string };

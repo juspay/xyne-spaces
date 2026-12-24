@@ -3,6 +3,7 @@ import { toDisplayFilename } from '@/utils/filename';
 import { storageService, getStorageService, uploadSealedFile, type SealedFileSource } from './storage/index';
 import { decryptStream } from '../migration/self-serve/migrationCrypto';
 import { logger } from '../utils/logger';
+import { logSourceName } from '../utils/redact';
 import { ExternalSourceRepository } from '../database/repositories/externalSourceRepository';
 import { decrypt } from './encryptionService';
 import { safeWebhookFetch } from '@/utils/ssrfGuard';
@@ -223,7 +224,7 @@ export class ExternalAttachmentService {
           authHeaders = authHandler.getHeaders(credentials);
         }
       } catch (error) {
-        logger.error(`Failed to decrypt credentials for source: ${sourceName}`, error);
+        logger.error(`Failed to decrypt credentials for source: ${logSourceName(sourceName)}`, error);
         throw new Error(`Invalid credentials for source: ${sourceName}`);
       }
     }

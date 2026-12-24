@@ -7,10 +7,13 @@
  *   MCP_ALLOWED_CALLERS         optional comma list of accepted callers
  *   MCP_ALLOWED_HTTP_HOSTS      hosts http launches may reach, internal ones included
  *   MCP_HTTP_ONLY_LISTED        "true": http launches only to MCP_ALLOWED_HTTP_HOSTS
- *   REDIS_HOST and the other REDIS_* settings (xyne-claw-shared/redis-login)
+ *   REDIS_HOST / REDIS_PORT / REDIS_USERNAME / REDIS_PASSWORD / REDIS_TLS
  *                               what the pods share (shared-state.ts); needed for more than one pod.
  *                               Its user needs only `~claw-mcp:* &claw-mcp:* +set +get +publish +subscribe
  *                               +unsubscribe +ping +info +client +select`
+ *   REDIS_IAM_AUTH              "true": Valkey; log in with the pod's Google access token
+ *                               as its service account (the server's ACL policy limits it to those keys),
+ *                               over TLS checked against REDIS_TLS_CA (base64 PEM)
  *   MCP_MAX_SESSIONS            optional cap on live sessions
  *   MCP_NPM_DIR / MCP_PY_DIR    installed npm / Python MCP servers
  *   XYNE_CLAW_AUTH_URL          claw-auth, for the Spaces tools' attachment ingest relay
@@ -23,7 +26,6 @@ import { createLogger } from "xyne-claw-shared";
 import { callEnv } from "xyne-claw-shared/mcp/call-env";
 import { SPACES_HOST_RELAY_PATH, SPACES_HOST_TOKEN_HEADER } from "xyne-claw-shared/mcp/protocol";
 import { configuredFetch } from "xyne-claw-shared/mcp/safe-fetch";
-import { startRedisLogin } from "xyne-claw-shared/redis-login";
 import { setMcpServersHost } from "xyne-claw-shared/mcp/spaces-tools/host";
 import { clawAuthUrl } from "xyne-claw-shared/tools/claw-auth-url";
 import { AssertionVerifier, callerKeysFromEnv } from "./auth.js";
@@ -38,7 +40,6 @@ const log = createLogger("mcp-service");
 // Identify this process in structured logs (overridden by deployment env).
 process.env["SERVICE_NAME"] ||= "xyne-claw-mcp-service";
 
-await startRedisLogin();
 const shared = sharedStateFromEnv();
 const verifier = new AssertionVerifier(callerKeysFromEnv(), shared.claimOnce);
 if (!verifier.configured) {

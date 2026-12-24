@@ -1,0 +1,35 @@
+{
+  "name": "@xyne/redis-iam",
+  "version": "0.1.0",
+  "description": "Valkey IAM auth for ioredis clients in Xyne Node.js services",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "prepare": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc && node --test \"test/*.test.mjs\""
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "dependencies": {
+    "google-auth-library": "10.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.43",
+    "ioredis": "5.11.1",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,5 +1,6 @@
 // First, so every outbound fetch goes through the egress proxy where one is set.
 import "./boot/egress-proxy.js";
+import { registerQueueMetrics } from "./otel/queue-metrics.js";
 import { createLogger } from "./logger.js";
 const log = createLogger("main");
 
@@ -7,7 +8,6 @@ const log = createLogger("main");
 process.env.SERVICE_NAME ||= "xyne-claw-auth";
 
 import express from "express";
-import { startRedisLogin } from "xyne-claw-shared/redis-login";
 import { CONFIG, encryptionKeys } from "./config.js";
 import { installParsers } from "./http/parsers.js";
 import { mountRoutes } from "./http/routes.js";
@@ -27,8 +27,6 @@ encryptionKeys();
 // Canvas hits in Vespa search carry chunks sealed to each canvas's key; open them here (Spaces tools, evals).
 setCanvasChunkOpener((res, workspaceId) => openCanvasChunks(res, workspaceId));
 
-await startRedisLogin();
-
 const app = express();
 // How many reverse proxies sit in front of this process. Without it Express
 // reads `req.ip` from the socket, which behind a load balancer is the balancer
@@ -41,6 +39,7 @@ mountRoutes(app);
 
 initializeOpenTelemetry();
 registerDailyBriefGauges();
+registerQueueMetrics();
 
 startEventLoopMonitor();
 

@@ -205,7 +205,7 @@ importers:
         version: 0.54.0(@lezer/common@1.5.2)(@lezer/highlight@1.2.3)(@types/hast@3.0.5)(highlight.js@11.11.1)(lowlight@3.3.0)(refractor@5.0.0)(y-prosemirror@1.3.7(prosemirror-model@1.25.11)(prosemirror-state@1.4.4)(prosemirror-view@1.42.3)(y-protocols@1.0.7(yjs@13.6.31))(yjs@13.6.31))(y-protocols@1.0.7(yjs@13.6.31))(yjs@13.6.31)
       '@blocknote/server-util':
         specifier: 0.54.0
-        version: 0.54.0(@lezer/common@1.5.2)(@lezer/highlight@1.2.3)(@types/hast@3.0.5)(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(highlight.js@11.11.1)(lowlight@3.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(refractor@5.0.0)(y-prosemirror@1.3.7(prosemirror-model@1.25.11)(prosemirror-state@1.4.4)(prosemirror-view@1.42.3)(y-protocols@1.0.7(yjs@13.6.31))(yjs@13.6.31))(y-protocols@1.0.7(yjs@13.6.31))
+        version: 0.54.0(@lezer/common@1.5.2)(@lezer/highlight@1.2.3)(@noble/hashes@2.2.0)(@types/hast@3.0.5)(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(highlight.js@11.11.1)(lowlight@3.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(refractor@5.0.0)(y-prosemirror@1.3.7(prosemirror-model@1.25.11)(prosemirror-state@1.4.4)(prosemirror-view@1.42.3)(y-protocols@1.0.7(yjs@13.6.31))(yjs@13.6.31))(y-protocols@1.0.7(yjs@13.6.31))
       '@clearfeed-ai/slack-to-html':
         specifier: 1.2.7
         version: 1.2.7
@@ -308,6 +308,9 @@ importers:
       '@xyne/connector-sdk':
         specifier: 0.1.6
         version: 0.1.6(@xyne/workflow-sdk@4.0.9(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.23.0)(zod@4.6.6))(typebox@1.3.27))
+      '@xyne/crypto':
+        specifier: workspace:*
+        version: link:../../packages/crypto
       '@xyne/file-extract':
         specifier: workspace:*
         version: link:../../packages/file-extract
@@ -317,6 +320,9 @@ importers:
       '@xyne/orchestrator':
         specifier: workspace:*
         version: link:../../packages/orchestrator
+      '@xyne/redis-iam':
+        specifier: workspace:*
+        version: link:../../packages/redis-iam
       '@xyne/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -412,7 +418,7 @@ importers:
         version: 5.11.1
       isomorphic-dompurify:
         specifier: 2.36.0
-        version: 2.36.0
+        version: 2.36.0(@noble/hashes@2.2.0)
       joi:
         specifier: 17.13.9
         version: 17.13.9
@@ -998,6 +1004,9 @@ importers:
       '@xyflow/react':
         specifier: 12.11.2
         version: 12.11.2(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(immer@11.1.15)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
+      '@xyne/crypto':
+        specifier: workspace:*
+        version: link:../../packages/crypto
       '@xyne/icons':
         specifier: workspace:*
         version: link:../../packages/icons
@@ -1787,6 +1796,9 @@ importers:
       '@xyne/litellm-client':
         specifier: workspace:*
         version: link:../../packages/litellm-client
+      '@xyne/redis-iam':
+        specifier: workspace:*
+        version: link:../../packages/redis-iam
       '@xyne/storage':
         specifier: workspace:*
         version: link:../../packages/storage
@@ -1811,9 +1823,6 @@ importers:
       mammoth:
         specifier: 1.12.0
         version: 1.12.0
-      pdf-lib:
-        specifier: 1.17.1
-        version: 1.17.1
       tsx:
         specifier: 4.23.1
         version: 4.23.1
@@ -1890,9 +1899,15 @@ importers:
       '@whiskeysockets/baileys':
         specifier: 6.7.24
         version: 6.7.24(sharp@0.35.5(@types/node@22.20.1))
+      '@xyne/crypto':
+        specifier: workspace:*
+        version: link:../../../packages/crypto
       '@xyne/icons':
         specifier: workspace:*
         version: link:../../../packages/icons
+      '@xyne/redis-iam':
+        specifier: workspace:*
+        version: link:../../../packages/redis-iam
       '@xyne/shared':
         specifier: workspace:*
         version: link:../../../packages/shared
@@ -1932,9 +1947,6 @@ importers:
       multer:
         specifier: 2.5.0
         version: 2.5.0
-      pdf-lib:
-        specifier: 1.17.1
-        version: 1.17.1
       pdfkit:
         specifier: 0.18.0
         version: 0.18.0
@@ -2105,6 +2117,9 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: 1.32.0
         version: 1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6)
+      '@xyne/redis-iam':
+        specifier: workspace:*
+        version: link:../../packages/redis-iam
       express:
         specifier: 4.22.2
         version: 4.22.2
@@ -2155,6 +2170,34 @@ importers:
       typescript:
         specifier: 5.9.3
         version: 5.9.3
+
+  packages/crypto:
+    dependencies:
+      '@rocicorp/zero':
+        specifier: 1.9.0
+        version: 1.9.0(@opentelemetry/core@2.8.0(@opentelemetry/api@1.9.1))
+      '@xyne/spec':
+        specifier: workspace:*
+        version: link:../spec
+      '@xyne/transform':
+        specifier: workspace:*
+        version: link:../transform
+    devDependencies:
+      '@typescript-eslint/eslint-plugin':
+        specifier: 7.18.0
+        version: 7.18.0(@typescript-eslint/parser@7.18.0(eslint@8.57.1)(typescript@5.9.3))(eslint@8.57.1)(typescript@5.9.3)
+      '@typescript-eslint/parser':
+        specifier: 7.18.0
+        version: 7.18.0(eslint@8.57.1)(typescript@5.9.3)
+      eslint:
+        specifier: 8.57.1
+        version: 8.57.1
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+      yjs:
+        specifier: 13.6.31
+        version: 13.6.31
 
   packages/file-extract:
     dependencies:
@@ -2238,6 +2281,22 @@ importers:
         specifier: 3.2.7
         version: 3.2.7(@types/debug@4.1.13)(@types/node@20.19.43)(jiti@2.7.0)(jsdom@29.1.1(@noble/hashes@2.2.0))(lightningcss@1.32.0)(tsx@4.23.1)(yaml@2.9.0)
 
+  packages/redis-iam:
+    dependencies:
+      google-auth-library:
+        specifier: 10.9.1
+        version: 10.9.1
+    devDependencies:
+      '@types/node':
+        specifier: 20.19.43
+        version: 20.19.43
+      ioredis:
+        specifier: 5.11.1
+        version: 5.11.1
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+
   packages/shared:
     dependencies:
       '@clearfeed-ai/slack-to-html':
@@ -2252,6 +2311,9 @@ importers:
       '@standard-schema/spec':
         specifier: 1.1.0
         version: 1.1.0
+      '@xyne/crypto':
+        specifier: workspace:*
+        version: link:../crypto
       '@xyne/spec':
         specifier: workspace:*
         version: link:../spec
@@ -2485,12 +2547,6 @@ importers:
       exceljs:
         specifier: 4.4.0
         version: 4.4.0
-      google-auth-library:
-        specifier: 10.9.1
-        version: 10.9.1
-      ioredis:
-        specifier: 5.11.1
-        version: 5.11.1
       jszip:
         specifier: 3.10.1
         version: 3.10.1
@@ -2506,9 +2562,6 @@ importers:
       mermaid:
         specifier: 11.16.1
         version: 11.16.1
-      pdf-lib:
-        specifier: 1.17.1
-        version: 1.17.1
       pdf-parse:
         specifier: 2.4.5
         version: 2.4.5
@@ -21832,12 +21885,12 @@ snapshots:
       - y-prosemirror
       - y-protocols
 
-  '@blocknote/server-util@0.54.0(@lezer/common@1.5.2)(@lezer/highlight@1.2.3)(@types/hast@3.0.5)(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(highlight.js@11.11.1)(lowlight@3.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(refractor@5.0.0)(y-prosemirror@1.3.7(prosemirror-model@1.25.11)(prosemirror-state@1.4.4)(prosemirror-view@1.42.3)(y-protocols@1.0.7(yjs@13.6.31))(yjs@13.6.31))(y-protocols@1.0.7(yjs@13.6.31))':
+  '@blocknote/server-util@0.54.0(@lezer/common@1.5.2)(@lezer/highlight@1.2.3)(@noble/hashes@2.2.0)(@types/hast@3.0.5)(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(highlight.js@11.11.1)(lowlight@3.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(refractor@5.0.0)(y-prosemirror@1.3.7(prosemirror-model@1.25.11)(prosemirror-state@1.4.4)(prosemirror-view@1.42.3)(y-protocols@1.0.7(yjs@13.6.31))(yjs@13.6.31))(y-protocols@1.0.7(yjs@13.6.31))':
     dependencies:
       '@blocknote/core': 0.54.0(@lezer/common@1.5.2)(@lezer/highlight@1.2.3)(@types/hast@3.0.5)(highlight.js@11.11.1)(lowlight@3.3.0)(refractor@5.0.0)(y-prosemirror@1.3.7(prosemirror-model@1.25.11)(prosemirror-state@1.4.4)(prosemirror-view@1.42.3)(y-protocols@1.0.7(yjs@13.6.31))(yjs@13.6.31))(y-protocols@1.0.7(yjs@13.6.31))(yjs@13.6.31)
       '@blocknote/react': 0.54.0(@lezer/common@1.5.2)(@lezer/highlight@1.2.3)(@types/hast@3.0.5)(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(highlight.js@11.11.1)(lowlight@3.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(refractor@5.0.0)(y-prosemirror@1.3.7(prosemirror-model@1.25.11)(prosemirror-state@1.4.4)(prosemirror-view@1.42.3)(y-protocols@1.0.7(yjs@13.6.31))(yjs@13.6.31))(y-protocols@1.0.7(yjs@13.6.31))(yjs@13.6.31)
       '@tiptap/pm': 3.30.6
-      jsdom: 29.1.1
+      jsdom: 29.1.1(@noble/hashes@2.2.0)
       react: 19.2.8
       react-dom: 19.2.8(react@19.2.8)
       yjs: 13.6.31
@@ -23221,7 +23274,6 @@ snapshots:
   '@exodus/bytes@1.15.1(@noble/hashes@2.2.0)':
     optionalDependencies:
       '@noble/hashes': 2.2.0
-    optional: true
 
   '@fast-csv/format@4.3.5':
     dependencies:
@@ -32875,13 +32927,6 @@ snapshots:
 
   data-uri-to-buffer@4.0.1: {}
 
-  data-urls@7.0.0:
-    dependencies:
-      whatwg-mimetype: 5.0.0
-      whatwg-url: 16.0.1(@noble/hashes@1.8.0)
-    transitivePeerDependencies:
-      - '@noble/hashes'
-
   data-urls@7.0.0(@noble/hashes@1.8.0):
     dependencies:
       whatwg-mimetype: 5.0.0
@@ -32895,7 +32940,6 @@ snapshots:
       whatwg-url: 16.0.1(@noble/hashes@2.2.0)
     transitivePeerDependencies:
       - '@noble/hashes'
-    optional: true
 
   data-view-buffer@1.0.2:
     dependencies:
@@ -35622,7 +35666,6 @@ snapshots:
       '@exodus/bytes': 1.15.1(@noble/hashes@2.2.0)
     transitivePeerDependencies:
       - '@noble/hashes'
-    optional: true
 
   html-entities@2.6.0: {}
 
@@ -36201,19 +36244,19 @@ snapshots:
 
   isexe@4.0.0: {}
 
-  isomorphic-dompurify@2.36.0:
+  isomorphic-dompurify@2.36.0(@noble/hashes@1.8.0):
     dependencies:
       dompurify: 3.5.0
-      jsdom: 28.1.0
+      jsdom: 28.1.0(@noble/hashes@1.8.0)
     transitivePeerDependencies:
       - '@noble/hashes'
       - canvas
       - supports-color
 
-  isomorphic-dompurify@2.36.0(@noble/hashes@1.8.0):
+  isomorphic-dompurify@2.36.0(@noble/hashes@2.2.0):
     dependencies:
       dompurify: 3.5.0
-      jsdom: 28.1.0(@noble/hashes@1.8.0)
+      jsdom: 28.1.0(@noble/hashes@2.2.0)
     transitivePeerDependencies:
       - '@noble/hashes'
       - canvas
@@ -36699,33 +36742,6 @@ snapshots:
     dependencies:
       argparse: 3.0.4
 
-  jsdom@28.1.0:
-    dependencies:
-      '@acemir/cssom': 0.9.31
-      '@asamuzakjp/dom-selector': 6.8.1
-      '@bramus/specificity': 2.4.2
-      '@exodus/bytes': 1.15.1(@noble/hashes@1.8.0)
-      cssstyle: 6.2.0
-      data-urls: 7.0.0
-      decimal.js: 10.6.0
-      html-encoding-sniffer: 6.0.0(@noble/hashes@1.8.0)
-      http-proxy-agent: 7.0.2
-      https-proxy-agent: 7.0.6
-      is-potential-custom-element-name: 1.0.1
-      parse5: 8.0.1
-      saxes: 6.0.0
-      symbol-tree: 3.2.4
-      tough-cookie: 6.0.2
-      undici: 7.30.1
-      w3c-xmlserializer: 5.0.0
-      webidl-conversions: 8.0.1
-      whatwg-mimetype: 5.0.0
-      whatwg-url: 16.0.1(@noble/hashes@1.8.0)
-      xml-name-validator: 5.0.0
-    transitivePeerDependencies:
-      - '@noble/hashes'
-      - supports-color
-
   jsdom@28.1.0(@noble/hashes@1.8.0):
     dependencies:
       '@acemir/cssom': 0.9.31
@@ -36753,19 +36769,19 @@ snapshots:
       - '@noble/hashes'
       - supports-color
 
-  jsdom@29.1.1:
+  jsdom@28.1.0(@noble/hashes@2.2.0):
     dependencies:
-      '@asamuzakjp/css-color': 5.1.11
-      '@asamuzakjp/dom-selector': 7.1.1
+      '@acemir/cssom': 0.9.31
+      '@asamuzakjp/dom-selector': 6.8.1
       '@bramus/specificity': 2.4.2
-      '@csstools/css-syntax-patches-for-csstree': 1.1.7(css-tree@3.2.1)
-      '@exodus/bytes': 1.15.1(@noble/hashes@1.8.0)
-      css-tree: 3.2.1
-      data-urls: 7.0.0
+      '@exodus/bytes': 1.15.1(@noble/hashes@2.2.0)
+      cssstyle: 6.2.0
+      data-urls: 7.0.0(@noble/hashes@2.2.0)
       decimal.js: 10.6.0
-      html-encoding-sniffer: 6.0.0(@noble/hashes@1.8.0)
+      html-encoding-sniffer: 6.0.0(@noble/hashes@2.2.0)
+      http-proxy-agent: 7.0.2
+      https-proxy-agent: 7.0.6
       is-potential-custom-element-name: 1.0.1
-      lru-cache: 11.5.2
       parse5: 8.0.1
       saxes: 6.0.0
       symbol-tree: 3.2.4
@@ -36774,10 +36790,11 @@ snapshots:
       w3c-xmlserializer: 5.0.0
       webidl-conversions: 8.0.1
       whatwg-mimetype: 5.0.0
-      whatwg-url: 16.0.1(@noble/hashes@1.8.0)
+      whatwg-url: 16.0.1(@noble/hashes@2.2.0)
       xml-name-validator: 5.0.0
     transitivePeerDependencies:
       - '@noble/hashes'
+      - supports-color
 
   jsdom@29.1.1(@noble/hashes@1.8.0):
     dependencies:
@@ -36830,7 +36847,6 @@ snapshots:
       xml-name-validator: 5.0.0
     transitivePeerDependencies:
       - '@noble/hashes'
-    optional: true
 
   jsep@1.4.0: {}
 
@@ -43195,7 +43211,6 @@ snapshots:
       webidl-conversions: 8.0.1
     transitivePeerDependencies:
       - '@noble/hashes'
-    optional: true
 
   whatwg-url@5.0.0:
     dependencies:

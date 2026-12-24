@@ -6,8 +6,6 @@ export interface McpToolInfo {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: Record<string, unknown>;
-  readonly serviceName?: string;
-  readonly backendId?: string;
   readonly selectionKey?: string;
   /**
    * The tool DECLARES that it never mutates anything.

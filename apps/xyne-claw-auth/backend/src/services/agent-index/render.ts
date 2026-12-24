@@ -1,3 +1,4 @@
+import { parseToolsConfig } from "xyne-claw-shared";
 import { createHash } from "node:crypto";
 import type { IndexBlob, IndexKind } from "./types.js";
 
@@ -84,9 +85,9 @@ function readTag(tags: string[] | undefined, prefix: string): string | null {
 
 /** Flattens `config.tools` into one list of granted tool names. */
 export function configToolNames(config: unknown): string[] {
-  const tools = (config as { tools?: Record<string, unknown> } | null)?.tools;
+  const tools = parseToolsConfig(config as Record<string, unknown> | null) as Record<string, unknown> | undefined;
   if (!tools) return [];
-  return ["direct", "custom", "gateway", "subagents"]
+  return ["direct", "custom", "subagents"]
     .flatMap((k) => (Array.isArray(tools[k]) ? (tools[k] as unknown[]) : []))
     .filter((t): t is string => typeof t === "string");
 }

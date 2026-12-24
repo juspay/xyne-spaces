@@ -20,9 +20,9 @@
  * Fail-open everywhere: a control-plane outage must never throw into a route.
  */
 
-import type { Redis } from "ioredis";
-import { connectRedis, redisOptionsFromEnv } from "xyne-claw-shared/redis-login";
+import { Redis } from "ioredis";
 import { createLogger } from "./logger.js";
+import { redisConnectionOptions } from "./redis.js";
 import { metric } from "./metrics.js";
 import { ownershipClient, podName } from "./run-ownership.js";
 
@@ -161,13 +161,13 @@ let subscriber: Redis | null = null;
 
 export function startRunControlSubscriber(): Redis | null {
   if (subscriber) return subscriber;
-  const options = redisOptionsFromEnv();
-  if (!options) {
+  const connection = redisConnectionOptions();
+  if (!connection) {
     clog.warn("[run-control] REDIS_HOST not set — cross-pod run control disabled");
     return null;
   }
-  const conn = connectRedis({
-    ...options,
+  const conn = new Redis({
+    ...connection,
     connectTimeout: 3_000,
     maxRetriesPerRequest: null,
   });

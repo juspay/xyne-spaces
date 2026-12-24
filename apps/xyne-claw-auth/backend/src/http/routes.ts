@@ -27,8 +27,6 @@ import { toolsRouter } from "../routes/tools.js";
 import { researchAgentRouter } from "../routes/research-agent.js";
 import { skillsInternalRouter, skillsRouter } from "../routes/skills.js";
 import { textsRouter } from "../routes/texts.js";
-// gateway: off until its JWT key and service URLs move behind the data plane.
-// import { gatewayRegistryUiRouter } from "../routes/gateway-registry-ui.js";
 import { knowledgeBaseRouter } from "../routes/knowledge-base.js";
 import subagentsRouter from "../routes/subagents.js";
 import loopCommandsRouter from "../routes/loop-commands.js";
@@ -91,13 +89,12 @@ import { twinReplyMetricsRouter } from "../routes/control-center-twin-metrics.js
 import { searchEvalsRouter } from "../routes/search-evals/index.js";
 // import { entityExtractionRouter } from "../routes/entity-extraction.js"; // disabled below: not org-scoped
 import { slackRouter } from "../surfaces/slack/routes/index.js";
-// gateway: off until its JWT key and service URLs move behind the data plane.
-// import { mcpGatewayRouter } from "../mcpgateway/index.js";
 import { requireAgentRun, requireAuth, requireSpacesUser, requireUserAuth } from "../middleware/require-auth.js";
 import { requireOrgAdmin, requireSearchEvalAccess } from "../middleware/agent-acl.js";
 import { apiLimiter, oauthLimiter, sampleClientIp, isUnlimitedSpacesCall } from "../middleware/rate-limiters.js";
 import { requireAnyService, requireRuntime, requireSpacesService } from "../lib/service-assertion.js";
 import { guard } from "../acl/guard.js";
+import { keepRequestBotNote } from "../lib/bot-notes.js";
 
 const SIGNED_INGRESS_PREFIXES = ["/webhook"] as const;
 
@@ -124,6 +121,7 @@ function mountRequestContext(app: Express): void {
   });
 
   app.use(BASE, limitApi);
+  app.use(BASE, keepRequestBotNote);
 }
 
 /** The API rate limit, except for signed ingress and Spaces' unlimited calls. */
@@ -177,11 +175,6 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/tools`, requireAuth, toolsRouter);
   app.use(`${BASE}/skills`, requireAuth, skillsRouter);
   app.use(`${BASE}/texts`, requireAuth, textsRouter); // stored texts: intake, open, versions (routes/texts.ts)
-  // Session-authed UI surface over the MCP Gateway registry (the gateway's own
-  // registration key stays server-side; see routes/gateway-registry-ui.ts). Distinct
-  // from the `${BASE}/gateway` router below, which external services call.
-  // gateway: off until its JWT key and service URLs move behind the data plane.
-  // app.use(`${BASE}/gateway-registry`, requireAuth, gatewayRegistryUiRouter);
   app.use(`${BASE}/knowledge-base`, requireAuth, knowledgeBaseRouter);
   app.use(`${BASE}/subagents`, requireAuth, subagentsRouter);
   app.use(`${BASE}/loop-commands`, requireAuth, loopCommandsRouter);
@@ -321,21 +314,11 @@ function mountWorkspace(app: Express): void {
   // app.use(`${BASE}/entity-extraction`, requireAuth, requireOrgAdmin, entityExtractionRouter);
 }
 
-function mountGatewayAndErrors(app: Express): void {
-  // MCP Gateway routes (for backend service registration)
-  // NOT behind requireAuth: gateway
-  // routes authenticate per-route with gatewayTenantAuth + gatewayRegistrationAuth
-  // (mcpgateway/middleware/gateway-auth.ts) against the registration API key.
-  // gateway: off until its JWT key and service URLs move behind the data plane.
-  // app.use(`${BASE}/gateway`, mcpGatewayRouter);
-  app.use(errorMiddleware);
-}
-
 export function mountRoutes(app: Express): void {
   mountRequestContext(app);
   mountCoreApi(app);
   mountOAuthProviders(app);
   mountRunAndWebhooks(app);
   mountWorkspace(app);
-  mountGatewayAndErrors(app);
+  app.use(errorMiddleware);
 }

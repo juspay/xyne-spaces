@@ -20,6 +20,7 @@
  */
 
 import { createHash, randomUUID } from 'crypto';
+import { UserType } from '@xyne/shared';
 import { config } from '@/config/env';
 import { findActiveAgentInstallRows } from '@/bypassAcl/workspace/claw';
 import { logger } from '@/utils/logger';
@@ -93,26 +94,21 @@ export function agentEventUrl(appId: string): string {
 }
 
 /**
- * The bot note (claw/botNote.ts) of an event that starts a run: a mention of the agent, a DM, or for
- * the Digital Twin a mention of a person. `{}` for any other event, which claw-auth only acknowledges.
+ * The bot note (claw/botNote.ts) of an event that starts a run: a mention of the agent, a DM, or a
+ * mention of a person (the Digital Twin's). `{}` for any other event, which claw-auth only acknowledges,
+ * and for an agent's own message: the run it starts uses the note the agent's run had.
  */
 async function eventNote(agent: AgentInstall, event: BaseAppEvent): Promise<Record<string, string>> {
   const payload = event.payload as unknown as Record<string, unknown>;
   const id = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
   const place = { kind: 'event' as const, channel: id(payload?.channelId), thread: id(payload?.conversationId), msg: id(payload?.messageId) };
-  if (event.eventType === AppEventType.APP_MENTION || event.eventType === AppEventType.DM) {
-    return botNoteHeader(agent, { ...place, person: id(payload?.userId) });
-  }
-  if (event.eventType !== AppEventType.USER_MENTIONED || !config.digitalTwinAppEmail) return {};
-  // A newer install's bot has the workspace id in its email (apps/core/appUtils.ts installApp).
-  const emails = [config.digitalTwinAppEmail, config.digitalTwinAppEmail.replace('@', `-${agent.workspaceId}@`)];
+  const toAgent = event.eventType === AppEventType.APP_MENTION || event.eventType === AppEventType.DM;
+  if (!toAgent && event.eventType !== AppEventType.USER_MENTIONED) return {};
+  const sender = id(payload?.userId);
   try {
-    const twin = await db.user.findFirst({
-      where: { id: agent.botUserId, OR: emails.map((email) => ({ email: { equals: email, mode: 'insensitive' as const } })) },
-      select: { id: true },
-    });
-    // The twin runs for each person mentioned, not for the sender: no one person to name.
-    return twin ? botNoteHeader(agent, place) : {};
+    if (sender && (await db.user.findFirst({ where: { id: sender, userType: UserType.AGENT }, select: { id: true } }))) return {};
+    // A mention of a person starts a run for each one mentioned, not for the sender: no one person to name.
+    return botNoteHeader(agent, toAgent ? { ...place, person: sender } : place);
   } catch (error) {
     // The event is delivered either way.
     logger.warn('[ClawAgents] no bot note for the event', { appId: agent.appId, error: error instanceof Error ? error.message : String(error) });
@@ -128,7 +124,10 @@ export async function dispatchAgentEvent(
   const payload = event.payload as unknown as Record<string, unknown>;
   const senderUserId = typeof payload?.userId === 'string' ? payload.userId : undefined;
   // The sender's approval for the run this event starts (claw/runApproval.ts), signed with the body.
-  const approval = senderUserId && typeof payload?.messageId === 'string' ? await runApprovalFor(payload.messageId, senderUserId) : undefined;
+  const [approval, note] = await Promise.all([
+    senderUserId && typeof payload?.messageId === 'string' ? runApprovalFor(payload.messageId, senderUserId) : undefined,
+    eventNote(agent, event),
+  ]);
   // Sealed fields (message content, file names) go as the values they hold, as app webhooks send
   // them (apps/core/eventSubscriptionUtils.ts): JSON.stringify throws on an UnreadableString.
   // With it, which agent the message went to: this one (mintRunAgentToken).
@@ -140,7 +139,6 @@ export async function dispatchAgentEvent(
   const token = mintEventToken({ agent, ...(senderUserId ? { senderUserId } : {}), eventType: String(event.eventType), body });
   if (!token) throw new Error('Spaces signing key not configured; cannot deliver agent events');
 
-  const note = await eventNote(agent, event);
   const response = await fetch(agentEventUrl(agent.appId), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', [CLAW_EVENT_HEADER]: token, ...note, 'X-Source': 'XyneSpaces' },

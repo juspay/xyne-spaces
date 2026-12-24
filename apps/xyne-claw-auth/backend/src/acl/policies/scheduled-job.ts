@@ -12,6 +12,9 @@
  *   userJobs    listing a person's jobs     that person, or an agent admin of their org
  *   agent       creating a job              a person who may run the agent; a run, for its own agent
  *
+ * A job an agent's own run set up has no person yet: whoever approves it on its card takes it over
+ * (`takeOver`, once routes/flow-action.ts has checked they may).
+ *
  * Only the owner changes what a job does: it runs as them, so anyone else could act in their name.
  * Rules that let someone reach another person's job also call addGrant, which opens those rows to this
  * request.
@@ -54,6 +57,11 @@ export async function control(p: Principal, id: string): Promise<boolean> {
   if (p.kind !== "user" || !p.orgId || !(await agentAdmin(p))) return false;
   addGrant("ScheduledJob", { id, orgId: p.orgId });
   return !!(await find(id, p.orgId));
+}
+
+/** Opens a job to the person approving or declining it on its card, which claw-auth sealed for this job. */
+export function takeOver(p: PersonInOrg, id: string): void {
+  addGrant("ScheduledJob", { id, orgId: p.orgId });
 }
 
 /** May `p` look at this job? */

@@ -82,6 +82,15 @@ secretEnv:
   CLAW_RUNTIME_PUBLIC_KEYS:
     name: xyne-claw-auth-secrets
     key: CLAW_RUNTIME_PUBLIC_KEYS
+  # The data plane's public keys: verify scheduled jobs' tickets.
+  CLAW_DATA_PLANE_PUBLIC_KEYS:
+    name: xyne-claw-auth-secrets
+    key: CLAW_DATA_PLANE_PUBLIC_KEYS
+    optional: true
+  REDIS_PASSWORD:
+    name: xyne-claw-auth-secrets
+    key: REDIS_PASSWORD
+    optional: true
   AWS_ACCESS_KEY_ID:
     name: xyne-claw-auth-secrets
     key: AWS_ACCESS_KEY_ID

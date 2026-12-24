@@ -44,6 +44,7 @@ beforeAll(async () => {
   REPO_CONFIGS["app"] = base;
   setRepoConfigLoader(async () => PROFILES);
   signer.reposFor["app"] = [{ repo: "example.test/acme/app", access: "rw" }];
+  signer.reposFor["no-repo"] = [];
 });
 afterAll(async () => {
   setRepoConfigLoader(null);
@@ -154,7 +155,7 @@ describe("one thread, two people", () => {
 
 describe("where the answer can't matter", () => {
   it("a profile with no repository, and no profile at all, are shared as before and nothing is asked", async () => {
-    for (const profile of ["no-repo", "custom-no-repo", ""]) {
+    for (const profile of ["no-repo", ""]) {
       n += 1;
       const first = await create(run("asha", true, profile));
       const second = await create(run("ben", false, profile));
@@ -200,32 +201,21 @@ describe("the answer", () => {
 });
 
 describe("a custom profile", () => {
-  it.each([["sandbox-create", create], ["sandbox-repo-setup", setup]])("%s: one fetch-only sandbox for everyone in the thread, and the run's own answer is left as it is", async (_tool, make) => {
-    const asha = run("asha", true, "custom");
-    const first = await make(asha);
-    expect(first.push).toMatch(/^Fetch only: This agent uses a custom sandbox profile/);
-    const again = await make(run("ben", false, "custom"));
-    expect(again).toMatchObject({ sessionId: first.sessionId, reused: true, push: first.push });
-    expect(await make(run("asha-again", true, "custom"))).toMatchObject({ sessionId: first.sessionId, reused: true });
-    expect(signer.requests.map((r) => r.repos)).toEqual([["example.test/acme/app"]]);
-    expect(await asha.push!.get()).toEqual({ mayPush: true });
+  it.each([["custom", "test-tpl"], ["custom-no-repo", "test-browser-tpl"]])("%s: no sandbox, no repository is sent, and the agent is told what an admin can do", async (profile, tpl) => {
+    const asha = run("asha", true, profile);
+    const claims = k8s.claims().length;
+    for (const tool of [sandboxCreate, sandboxRepoSetup, sandboxRun]) {
+      const out = await tool.execute({ write: true, branchName: "feat/x", cmd: "ls" }, asha);
+      expect(out, tool.slug).toContain(`403 not-built-in: the vault has no profile "${profile}"`);
+      expect(out, tool.slug).toContain("only built-in profiles get a sandbox. An admin has to set the agent to a built-in profile");
+    }
+    expect(k8s.claims()).toHaveLength(claims);
+    expect(signer.requests).toHaveLength(3);
+    for (const request of signer.requests) {
+      expect(Object.keys(request).sort()).toEqual(["claim", "exp", "ns", "profileKey", "tpl"]);
+      expect(request.tpl).toBe(tpl);
+    }
   }, 30_000);
-
-  it("setups at the same time by both kinds of run make one sandbox", async () => {
-    const [a, b] = await Promise.all([setup(run("asha", true, "custom")), setup(run("ben", false, "custom"))]);
-    expect(a.sessionId).toBe(b.sessionId);
-  }, 30_000);
-
-  it("on a template nothing is on record for: the refusal is passed on, with what an admin can do", async () => {
-    signer.mode = new Error('data plane /v1/sandbox/seal-for-claim: 403 template-disk: what the disk of template "test-tpl" holds is not on record');
-    const out = await sandboxCreate.execute({}, run("asha", true, "custom"));
-    expect(out).toContain('403 template-disk: what the disk of template "test-tpl"');
-    expect(out).toMatch(/An admin has to move the profile to a template that holds no code \(kata-workspace-template, .*built-in profile's template with all of that profile's repositories/);
-  });
-
-  it("a one-shot sandbox-run says it is fetch only", async () => {
-    expect(JSON.parse(await sandboxRun.execute({ cmd: "ls" }, run("asha", true, "custom")))).toMatchObject({ push: expect.stringContaining("custom sandbox profile") });
-  });
 });
 
 describe("a built-in the org edited", () => {

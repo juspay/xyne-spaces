@@ -39,6 +39,7 @@ import { runtimeKey } from "./providers.js";
 import { credentialClaim, credentialHandle, type CredentialScope } from "./provider-credential-scope.js";
 import { mintEncryptionScopeToken } from "./encryption-scope-token.js";
 import type { DispatchRequest } from "xyne-claw-shared/mcp/protocol";
+import { keepBotNote } from "./bot-notes.js";
 import { getAgentBotAuth } from "./spaces-bot.js";
 
 const log = createLogger("data-plane");
@@ -46,6 +47,8 @@ const log = createLogger("data-plane");
 const TIMEOUT_MS = 10_000;
 /** runs/start seals every attached file (vault, GCS, database) before it answers. */
 const START_TIMEOUT_MS = 60_000;
+/** A delivered file read whole. */
+const FILE_TIMEOUT_MS = 120_000;
 /** As long as the run's session token. */
 const RUN_KEY_TTL_SECONDS = 6 * 60 * 60;
 const runKey = (sessionId: string) => `claw:data-plane-run:${sessionId}`;
@@ -260,6 +263,9 @@ const transitRunKey = (runId: string) => `claw-dp:transit:${runId}`;
 /** A transit run's browser side, by run id: its user and the run key wrapped for their browser. */
 const TransitRunRecord = z.object({ userId: z.string(), streamKeys: z.array(z.unknown()) });
 
+/** Longer than bot-notes.ts leaves a Redis that didn't answer alone. */
+const JOB_TICKET_RETRY_MS = 15_000;
+
 const StartReply = z.object({
   runId: z.string().min(1),
   task: SealedText,
@@ -269,6 +275,8 @@ const StartReply = z.object({
   streamKeys: z.array(z.unknown()).optional(),
   /** Where the chat's title will be, when the run was asked for one. */
   title: z.object({ marker: z.string().min(1) }).optional(),
+  /** A scheduled job's run: the data plane's ticket for Spaces (lib/bot-notes.ts). */
+  jobTicket: z.string().min(1).optional(),
 });
 
 /** A transit run's wrapped run key, for `userIds` (the requester's ids) only; null otherwise. */
@@ -579,7 +587,7 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
   const spacesHistory = !continuation && input.spacesHistory ? await spacesHistoryFor(input.tokenScope.agentId, input.spacesHistory) : undefined;
   // Everything the run starts from is sealed at the data plane here: the task, the context
   // and what the user attached (run-files.ts). claw gets references and names.
-  const { runId, streamKeys, task, context: sealedContext, files, title } = await call(
+  const { runId, streamKeys, task, context: sealedContext, files, title, jobTicket } = await call(
     "/v1/runs/start",
     {
       ...(continuation || cardClick ? {} : input.sealedTask ? { sealedTask: input.sealedTask, ...(input.command ? { command: input.command } : {}), ...(input.makeTitle ? { title: true } : {}) } : { task: start.task }),
@@ -596,6 +604,9 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
     { [ENCRYPTION_SCOPE_TOKEN_HEADER]: input.scopeToken },
     START_TIMEOUT_MS,
   );
+  // Kept before the run can answer: its reply asks Spaces for the bot's token.
+  // It is given only once: when Redis isn't answering, one more try after bot-notes' pause.
+  if (jobTicket && !(await keepBotNote(jobTicket))) setTimeout(() => void keepBotNote(jobTicket), JOB_TICKET_RETRY_MS).unref();
   if (transit) {
     // The browser fetches the wrapped run key by run id (GET …/chat/stream-keys/:runId).
     if (!streamKeys?.length) throw new DataPlaneError(502, "data plane: no stream keys for a transit run");
@@ -674,6 +685,19 @@ export async function cancelDataPlaneRun(sessionId: string): Promise<boolean> {
 /** The texts of `refs` the model wrote in `runId` (lib/reveal-answer.ts); others are left out. */
 export async function revealRefs(runId: string, refs: string[]): Promise<Record<string, string>> {
   return (await call("/v1/refs/reveal", { runId, refs }, z.object({ texts: z.record(z.string(), z.string()) }))).texts;
+}
+
+/** A delivered file's bytes, at most `max` (lib/delivered-files.ts). */
+export async function fileBytes(file: { runId: string; ref: string }, max: number): Promise<Buffer> {
+  if (!CONFIG.clawDataPlaneUrl) throw new DataPlaneError(503, "CLAW_DATA_PLANE_URL not configured");
+  const path = "/v1/files/bytes";
+  const res = await internalFetch(
+    `${CONFIG.clawDataPlaneUrl}${path}`,
+    { method: "POST", headers: { "content-type": "application/json", ...serviceAuthHeaders("xyne-claw-data-plane", "POST", path) }, body: JSON.stringify(file) },
+    { timeoutMs: FILE_TIMEOUT_MS, maxResponseBytes: max },
+  );
+  if (!res.ok) throw new DataPlaneError(res.status, `data plane: ${path} ${res.status}`);
+  return Buffer.from(await res.arrayBuffer());
 }
 
 /** Why claw-auth seals text it holds (the data plane's PUT_REASONS). */
@@ -825,6 +849,8 @@ const SpacesBotReply = z.object({
 export type SpacesBotReply = z.infer<typeof SpacesBotReply>;
 /** The plane's whole op has a 70 s deadline (manifest and one retry included). */
 const SPACES_BOT_TIMEOUT_MS = 75_000;
+/** And 240 s when it sends a delivered file on. */
+export const SPACES_FILE_TIMEOUT_MS = 245_000;
 
 /**
  * A post, update or upload as `agentId`'s bot (POST /v1/spaces/bot): the data plane fills the

@@ -8,11 +8,10 @@ import { formatSandboxUnavailable, isSandboxUnavailableDeferEnabled } from "./un
 import { createLogger } from "../../logger.js";
 import { createReadStream } from "node:fs";
 import { resolve, join, sep } from "node:path";
-import { hasRange, sliceLines } from "./read-range.js";
+import { hasRange, positiveInt, sliceLines } from "./read-range.js";
 import { cleanRepoAddress, normalizeRepoUrl } from "./repo-url.js";
 // asks for a sandbox's signed repo list
-import { CUSTOM_PROFILE_ANSWER, fetchOnlyNote, requestGitScope, whyNoPush, type PushAnswer, type RunPush } from "./git-scope-signer.js";
-import { gitScopeReposForProfile } from "../../git-scope/repos.js";
+import { CUSTOM_PROFILE_NOTE, fetchOnlyNote, requestGitScope, whyNoPush, type PushAnswer, type RunPush } from "./git-scope-signer.js";
 import { readUnverifiedGitScope } from "../../git-scope/token.js";
 import { isSharedSandboxProfileKey } from "./shared-profile-keys.js";
 import { builtInTemplate, isBuiltInProfile } from "./repo-config-source.js";
@@ -20,12 +19,13 @@ import { isNoCodeTemplate, NO_CODE_TEMPLATES } from "../../git-scope/template-ru
 import {
   ensureSharedRepoReady,
   forgetSharedSandboxSession,
-  gitReadArgProblem,
+  gitReadArgProblem, gitReadRefProblem,
   pickSharedSandbox,
   sharedSandboxes,
   sharedSandboxResultMessage,
 } from "./shared-sandbox.js";
 import { serviceFetch } from "../../mcp/outbound.js";
+import { refIdOf } from "../../text-refs.js";
 
 const sandboxLog = createLogger("sandbox-tools");
 
@@ -121,8 +121,6 @@ interface SandboxScope {
   canPush: boolean;
   /** Fetch only because the run it was made for may not push, not because of its profile. */
   limited: boolean;
-  /** Made for a custom profile with repositories: fetch only for every run. */
-  custom?: true;
 }
 const SESSION_SCOPE = new Map<string, SandboxScope>();
 /** No signed list at all. */
@@ -157,9 +155,8 @@ export function isLimitedSandbox(session: Session): boolean {
   return SESSION_SCOPE.get(session.id)?.limited === true;
 }
 
-/** `push` for a tool's answer: says so when the sandbox is fetch only because of who started the run, or its custom profile. */
+/** `push` for a tool's answer: says so when the sandbox is fetch only because of who started the run. */
 async function pushNote(scope: SandboxScope | undefined, context: ToolExecutionContext): Promise<{ push?: string }> {
-  if (scope?.custom) return { push: fetchOnlyNote(CUSTOM_PROFILE_ANSWER) };
   if (!scope?.limited) return {};
   const answer = await mayPush(context);
   return answer.mayPush ? {} : { push: fetchOnlyNote(answer) };
@@ -186,45 +183,38 @@ const SHARED_SESSIONS = new Set<string>();
 // Session ids that are READ-ONLY (sbx-git). Any exec/write against them is
 // enforced here at execution time — not only by removing the tool from the
 // palette — so an explicit sessionId, a bypassed tool-strip, or a dev agent
-// reusing the shared session still cannot mutate it. sandbox-run only permits
-// the read-only command allowlist below; write/destroy are rejected outright.
+// reusing the shared session still cannot mutate it. The agent runs no command of its
+// own there: it reads with git-read and sandbox-read-file, inside /workspace.
 const READONLY_SESSIONS = new Set<string>();
 
-// Binaries that are read-only REGARDLESS of their arguments (no write/exec
-// capability; redirection + command-chaining are blocked separately below).
-// Deliberately EXCLUDES find/sed/awk/git/xargs/interpreters — agents use the
-// dedicated read/grep/find tools, and `git-read` for any git (its own allowlist).
-const READONLY_CMD_ALLOW = new Set([
-  "cat", "ls", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "nl", "tac",
-  "rev", "grep", "egrep", "fgrep", "rg", "diff", "comm", "column", "basename",
-  "dirname", "pwd", "echo", "printf", "file", "stat", "tree", "jq", "yq",
-  "readlink", "realpath",
-]);
-// Block redirection (`>`), pipes (`|`), chaining (`;`/`&&`), and subshells
-// (`$(`/backtick) so a single whitelisted binary can't be turned into a write.
-const READONLY_SHELL_META = /[;&|`$(){}<>\n\r]/;
-
-/** True only for a single whitelisted read-only command (no chaining/redirection). */
-function isReadOnlyCommand(cmd: string): boolean {
-  const t = (cmd ?? "").trim();
-  if (!t || READONLY_SHELL_META.test(t)) return false;
-  const bin = t.split(/\s+/)[0]?.replace(/^.*\//, ""); // basename of the binary
-  return !!bin && READONLY_CMD_ALLOW.has(bin);
-}
-
 const READONLY_REJECT_RUN =
-  "Error: This is the READ-ONLY git sandbox (sbx-git). `sandbox-run` only allows read-only commands here " +
-  `(${[...READONLY_CMD_ALLOW].slice(0, 12).join(", ")}, …) with no pipes/redirection/chaining. ` +
-  "Use the dedicated read/grep/find tools for inspection, and the `git-read` tool for any git " +
-  "(read a branch by ref — never checkout). To write or build, the run must use a per-project dev sandbox.";
+  "Error: this is the shared read-only git sandbox (sbx-git), which runs no commands. Use `git-read` " +
+  "(['grep', '<ref>', '<pattern>'] to search, ['ls-files'] or ['ls-tree', '-r', '--name-only', '<ref>'] to list files, " +
+  "['show', '<ref>:<path>'] to read any branch) and `sandbox-read-file`. To run, write or build, use a per-project dev sandbox.";
 
 /** Reject any mutating op against a read-only (sbx-git) session. Returns an error string, or null if allowed. */
-function readOnlyGuard(session: Session, opts: { command?: string; write?: boolean; destroy?: boolean }): string | null {
+function readOnlyGuard(session: Session, opts: { run?: boolean; write?: boolean; destroy?: boolean }): string | null {
   if (!READONLY_SESSIONS.has(session.id)) return null;
   if (opts.write) return "Error: cannot write files in the read-only sbx-git sandbox.";
   if (opts.destroy) return "Error: refusing to destroy the shared read-only sbx-git sandbox.";
-  if (opts.command !== undefined && !isReadOnlyCommand(opts.command)) return READONLY_REJECT_RUN;
+  if (opts.run) return READONLY_REJECT_RUN;
   return null;
+}
+
+/**
+ * The file `path` names, as the agent may read it: in the shared read-only sandbox only one in
+ * /workspace, where its links lead too. Throws, saying why, for another.
+ */
+async function readablePath(session: Session, path: string): Promise<string> {
+  if (!READONLY_SESSIONS.has(session.id)) return path;
+  const refused = `${path} is not in /workspace, the only folder that can be read in the shared read-only sandbox.`;
+  if (!path.startsWith("/workspace/") || path.split("/").includes("..")) throw new Error(refused);
+  const { stdout, exitCode } = await session.commands.run(`realpath -- '${path.replace(/'/g, "'\\''")}'`, 15_000);
+  const real = stdout.replace(/\n$/, "");
+  if (exitCode !== 0 || !real) throw new Error(`${path} was not found.`);
+  if (!real.startsWith("/workspace/")) throw new Error(refused);
+  if (isCredentialPath(real)) throw new Error("Refused: path looks like a credential file");
+  return real;
 }
 
 // Narrow set of destructive command patterns blocked on the sandbox shell path.
@@ -495,10 +485,7 @@ function refusalHint(profileKey: string, builtIn: boolean, template: string, ref
   if (refusal.includes("template-disk") && builtIn) {
     return `The built-in profile "${profileKey}" shares its template with another one whose repositories aren't on its list, so it gets no sandbox. An org's edit doesn't change that; use another profile.`;
   }
-  if (refusal.includes("template-disk")) {
-    return `An admin has to move the profile to a template that holds no code (${NO_CODE_TEMPLATES.join(", ")}), or to a built-in profile's template with all of that profile's repositories on its list.`;
-  }
-  return "";
+  return builtIn ? "" : CUSTOM_PROFILE_NOTE;
 }
 
 /**
@@ -506,9 +493,9 @@ function refusalHint(profileKey: string, builtIn: boolean, template: string, ref
  * signs it; the runtime asks the data plane, for the current run. `config` is the profile as the
  * run loaded it. `scope` is what the list allows, set once it is signed.
  *
- * A built-in the org edited is still a built-in (isBuiltInProfile): nothing of the edit is sent,
- * and the vault signs its own copy's repositories, for its own copy's template. Any other
- * profile's repositories go with the request, and so do a shared read-only sandbox's.
+ * No repository is ever sent: the vault signs its own copy's, for its own copy's template, and
+ * refuses a profile it has no copy of. A built-in the org edited is still a built-in
+ * (isBuiltInProfile): nothing of the edit is sent. A shared read-only sandbox needs a built-in too.
  */
 function gitScopeOptions(context: ToolExecutionContext, profileKey: string, config: RepoSetupConfig, use: { sharedSandbox?: true } = {}) {
   // A shared read-only sandbox's list (every repo of that sandbox) is asked for only by the code
@@ -516,7 +503,6 @@ function gitScopeOptions(context: ToolExecutionContext, profileKey: string, conf
   // that profile is refused, whatever led it here.
   if (isSharedSandboxProfileKey(profileKey) && !use.sharedSandbox) throw new Error(sharedSandboxProfileError(profileKey).replace(/^Error: /, ""));
   const scope: SandboxScope = { canPush: true, limited: false };
-  const builtIn = !use.sharedSandbox && isBuiltInProfile(config);
   return {
     scope,
     // kata-sdk calls this hook right before it creates the claim; if it throws, no claim is made
@@ -531,20 +517,14 @@ function gitScopeOptions(context: ToolExecutionContext, profileKey: string, conf
           // whole unix seconds; kata-sdk gives the claim's exact end time: round up, so the
           // list never ends before the sandbox does
           exp: Math.ceil(claim.endTime.getTime() / 1000),
-          // an address that can't be written as host/path fails here: a list never misses a repository
-          ...(builtIn ? {} : { repos: gitScopeReposForProfile({ ...config, slug: profileKey }) }),
         },
-        (refusal) => refusalHint(profileKey, builtIn, claim.template, refusal),
+        (refusal) => refusalHint(profileKey, isBuiltInProfile(config), claim.template, refusal),
       );
       const read = readUnverifiedGitScope(token);
       const repos = read.ok ? read.payload.repos : [];
       scope.canPush = !read.ok || repos.some((entry) => entry.access === "rw");
-      // a shared sandbox and a custom profile only fetch, whatever the run may do
+      // a shared sandbox only fetches, whatever the run may do
       if (use.sharedSandbox) return token;
-      if (!builtIn) {
-        if (repos.length > 0) scope.custom = true;
-        return token;
-      }
       context.push?.note(push);
       scope.limited = !push.mayPush && repos.length > 0;
       return token;
@@ -1185,6 +1165,61 @@ export const sandboxCreate: ToolDefinition = {
   },
 };
 
+/** For a sealed call that isn't a command: a file, a job's start or its state. */
+const SEALED_CALL_TIMEOUT_MS = 60_000;
+const DELIVER_TIMEOUT_MS = 120_000;
+
+/** The longest a sealed call runs (the data plane's MAX_COMMAND_SECONDS). */
+const MAX_SEALED_CALL_MS = 290_000;
+
+const commandTimedOut = (timeoutMs: number, longest = false): string =>
+  `Error: Command exceeded the ${timeoutMs}ms sandbox-run timeout and was abandoned (the VM is still alive; the command may still be running). Do NOT just retry the same command with sandbox-run — it will time out again. Re-run it with sandbox-run-detached and poll with sandbox-poll-job${longest ? " (no timeoutMs is longer than this)" : ", or pass a larger timeoutMs if you are sure it finishes sooner"}. DO NOT attempt to destroy the session.`;
+
+const sealedText = (value: unknown): boolean => typeof value === "string" && refIdOf(value.trim()) !== undefined;
+
+/**
+ * Make a call the runtime can't read: `args` holds the model's text as reference markers. The tool
+ * runs in the sandbox, whose workspace server replaces the secrets in its result, and the data
+ * plane applies the rules on commands and paths.
+ */
+async function callSealed(
+  session: Session,
+  context: ToolExecutionContext,
+  tool: string,
+  args: Record<string, unknown>,
+  wantedMs = SEALED_CALL_TIMEOUT_MS,
+): Promise<{ text: string; ok: boolean }> {
+  if (!context.sealedSandboxCall) return { text: "Error: this run can't make sealed sandbox calls.", ok: false };
+  const timeoutMs = Math.min(wantedMs, MAX_SEALED_CALL_MS);
+  const done = await context.sealedSandboxCall({
+    target: { sandboxId: session.id, namespace: session.namespace, readOnly: READONLY_SESSIONS.has(session.id), shared: SHARED_SESSIONS.has(session.id) },
+    tool,
+    args,
+    timeoutMs,
+    send: (call) => session.commands.runSealed(call, timeoutMs),
+    sendFile: (call, ms) => session.commands.streamSealed(call, ms),
+  });
+  if ("timedOut" in done) return { text: tool === "run" ? commandTimedOut(timeoutMs, timeoutMs === MAX_SEALED_CALL_MS) : "Error: the sandbox did not answer in time.", ok: false };
+  if ("refused" in done) return { text: done.refused, ok: false };
+  if (done.image) context.sealedFiles?.images.push(done.image);
+  if (done.attachment) context.sealedFiles?.attachments.push(done.attachment);
+  return { text: done.text, ok: !done.failed };
+}
+
+/** Run `cmd` in `session`, sealed when it is the model's; what the model is told. */
+async function runCommand(session: Session, cmd: string, timeoutMs: number, context: ToolExecutionContext, notes: { push?: string; note?: string } = {}): Promise<string> {
+  if (!sealedText(cmd)) {
+    const { stdout, stderr, exitCode } = await session.commands.run(cmd, timeoutMs);
+    return redactAndStringify({ stdout, stderr, exitCode, ...notes });
+  }
+  const ran = await callSealed(session, context, "run", { command: cmd.trim() }, timeoutMs).catch((err: unknown) => {
+    // The router didn't answer in time either: told here, with the limit a sealed call has.
+    if (!/aborted due to timeout|operation was aborted/i.test(err instanceof Error ? err.message : String(err))) throw err;
+    return { ok: false, text: commandTimedOut(Math.min(timeoutMs, MAX_SEALED_CALL_MS), timeoutMs >= MAX_SEALED_CALL_MS) };
+  });
+  return ran.ok ? [ran.text, ...Object.values(notes).map((note) => `Note: ${note}`)].join("\n\n") : ran.text;
+}
+
 /**
  * Run a command in a sandbox. Auto-detects session or runs one-shot.
  */
@@ -1252,7 +1287,7 @@ export const sandboxRun: ToolDefinition = {
       if (!session) return `Error: Session ${explicitSessionId} not found.`;
       const problem = await sessionProblem(session, explicitSessionId, context);
       if (problem) return problem;
-      const roExplicit = readOnlyGuard(session, { command: cmd });
+      const roExplicit = readOnlyGuard(session, { run: true });
       if (roExplicit) return roExplicit;
 
       if (waitReady) {
@@ -1263,8 +1298,7 @@ export const sandboxRun: ToolDefinition = {
         }
       }
       try {
-        const result = await session.commands.run(cmd, timeoutMs);
-        return redactAndStringify({ stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode });
+        return await runCommand(session, cmd, timeoutMs, context);
       } catch (err) {
         if (isStaleSessionError(err)) {
           evictSession(session);
@@ -1272,7 +1306,7 @@ export const sandboxRun: ToolDefinition = {
         } else {
           const msg = err instanceof Error ? err.message : String(err);
           if (/aborted due to timeout|operation was aborted/i.test(msg)) {
-            return `Error: Command exceeded the ${timeoutMs}ms sandbox-run timeout and was abandoned (the VM is still alive; the command may still be running). Do NOT just retry the same command with sandbox-run — it will time out again. Re-run it with sandbox-run-detached and poll with sandbox-poll-job, or pass a larger timeoutMs if you are sure it finishes sooner. DO NOT attempt to destroy the session.`;
+            return commandTimedOut(timeoutMs);
           }
           return `Error: ${redactSecrets(msg)}`;
         }
@@ -1288,7 +1322,7 @@ export const sandboxRun: ToolDefinition = {
       if (session) {
         const problem = await sessionProblem(session, slot, context);
         if (problem) return problem;
-        const roStore = readOnlyGuard(session, { command: cmd });
+        const roStore = readOnlyGuard(session, { run: true });
         if (roStore) return roStore;
         if (waitReady) {
           try {
@@ -1298,8 +1332,7 @@ export const sandboxRun: ToolDefinition = {
           }
         }
         try {
-          const result = await session.commands.run(cmd, timeoutMs);
-          return redactAndStringify({ stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode, ...(await otherSandboxNote(session, context)) });
+          return await runCommand(session, cmd, timeoutMs, context, await otherSandboxNote(session, context));
         } catch (err) {
           if (isStaleSessionError(err)) {
             evictSession(session, slot);
@@ -1307,7 +1340,7 @@ export const sandboxRun: ToolDefinition = {
           } else {
             const msg = err instanceof Error ? err.message : String(err);
             if (/aborted due to timeout|operation was aborted/i.test(msg)) {
-              return `Error: Command exceeded the ${timeoutMs}ms sandbox-run timeout and was abandoned (the VM is still alive; the command may still be running). Do NOT just retry the same command with sandbox-run — it will time out again. Re-run it with sandbox-run-detached and poll with sandbox-poll-job, or pass a larger timeoutMs if you are sure it finishes sooner. DO NOT attempt to destroy the session.`;
+              return commandTimedOut(timeoutMs);
             }
             return `Error: ${redactSecrets(msg)}`;
           }
@@ -1334,22 +1367,16 @@ export const sandboxRun: ToolDefinition = {
       const oneShotTemplate = pinnedTemplate ? rotateTemplate(pinnedTemplate) : pinnedTemplate;
       const client = makeClient(context, oneShotTemplate);
       const signed = byRepo ? gitScopeOptions(context, byRepo.key, byRepo.config) : undefined;
-      const result = await client.exec(cmd, {
+      const oneShot = {
         timeoutMs,
         // the one-shot sandbox gets its profile's signed list too
         ...(signed ? { gitScope: signed.gitScope } : {}),
-      });
-      return redactAndStringify({
-        stdout: result.stdout,
-        stderr: result.stderr,
-        exitCode: result.exitCode,
-        ...(await pushNote(signed?.scope, context)),
-        ...(replacedDeadSession
-          ? {
-              note: `Previous sandbox session ${replacedDeadSession} was dead (pod replaced); this command ran on a fresh one-shot VM from the pinned template. Repo state is the template baseline — if you need a specific branch or the services running, call sandbox-repo-setup once and reuse the session it returns.`,
-            }
-          : {}),
-      });
+      };
+      const note = replacedDeadSession
+        ? `Previous sandbox session ${replacedDeadSession} was dead (pod replaced); this command ran on a fresh one-shot VM from the pinned template. Repo state is the template baseline — if you need a specific branch or the services running, call sandbox-repo-setup once and reuse the session it returns.`
+        : undefined;
+      return await client.withSession(oneShot, async (session) =>
+        runCommand(session, cmd, timeoutMs, context, { ...(await pushNote(signed?.scope, context)), ...(note ? { note } : {}) }));
     } catch (err) {
       if (replacedDeadSession) {
         return `Error: Sandbox session ${replacedDeadSession} was dead (pod replaced) and the fallback one-shot VM also failed: ${sandboxErr(err)}`;
@@ -1405,7 +1432,7 @@ export const sandboxRunDetached: ToolDefinition = {
     if (!session) return `Error: Session ${sessionId} not found. Create one with sandbox-create first.`;
     const problem = await sessionProblem(session, sessionId, context);
     if (problem) return problem;
-    const roDetached = readOnlyGuard(session, { command: cmd });
+    const roDetached = readOnlyGuard(session, { run: true });
     if (roDetached) return roDetached;
 
     if (waitReady) {
@@ -1416,6 +1443,7 @@ export const sandboxRunDetached: ToolDefinition = {
       }
     }
     try {
+      if (sealedText(cmd)) return (await callSealed(session, context, "start", { command: cmd.trim() })).text;
       const jobId = await session.commands.runDetached(cmd);
       return JSON.stringify({ jobId });
     } catch (err) {
@@ -1461,8 +1489,11 @@ export const sandboxPollJob: ToolDefinition = {
     if (!session) return `Error: Session ${sessionId} not found.`;
     const problem = await sessionProblem(session, sessionId, context);
     if (problem) return problem;
+    const roPoll = readOnlyGuard(session, { run: true });
+    if (roPoll) return roPoll;
 
     try {
+      if (context.sealedSandboxCall) return (await callSealed(session, context, "job", { jobId })).text;
       const status = await session.commands.pollJob(jobId);
       // status shape varies by job state; redact across whatever string fields
       // it carries (stdout/stderr typically).
@@ -1525,6 +1556,7 @@ export const sandboxWriteFile: ToolDefinition = {
     if (roWrite) return roWrite;
 
     try {
+      if ([path, content].some(sealedText)) return (await callSealed(session, context, "write", { path, content, encoding })).text;
       const buf = encoding === "base64" ? Buffer.from(content, "base64") : Buffer.from(content, "utf8");
       await session.files.write(path, buf);
       return JSON.stringify({ path, written: true });
@@ -1598,6 +1630,7 @@ export const sandboxEditFile: ToolDefinition = {
     if (oldString === newString) return "Error: oldString and newString are identical.";
 
     try {
+      if ([path, oldString, newString].some(sealedText)) return (await callSealed(session, context, "edit", { path, oldString, newString, replaceAll })).text;
       const current = (await session.files.read(path)).toString("utf8");
       const count = current.split(oldString).length - 1;
       if (count === 0) {
@@ -1606,7 +1639,7 @@ export const sandboxEditFile: ToolDefinition = {
       if (count > 1 && !replaceAll) {
         return `Error: oldString matches ${count} times in ${path}. Add surrounding context to make it unique, or pass replaceAll: true.`;
       }
-      const next = replaceAll ? current.split(oldString).join(newString) : current.replace(oldString, newString);
+      const next = replaceAll ? current.split(oldString).join(newString) : current.replace(oldString, () => newString);
       await session.files.write(path, Buffer.from(next, "utf8"));
       return JSON.stringify({ path, replaced: replaceAll ? count : 1 });
     } catch (err) {
@@ -1905,7 +1938,11 @@ export const sandboxReadFile: ToolDefinition = {
     if (problem) return problem;
 
     try {
-      const buf = await session.files.read(path);
+      if (sealedText(path)) {
+        const [offset, limit] = [positiveInt(params["offset"]), positiveInt(params["limit"])];
+        return (await callSealed(session, context, "read", { path, ...(offset ? { offset } : {}), ...(limit ? { limit } : {}) })).text;
+      }
+      const buf = await session.files.read(await readablePath(session, path));
       const isText = !buf.slice(0, 512).some((b) => b === 0);
       if (isText) {
         // Redact known secret patterns in text-file reads. Catches the obvious
@@ -1988,12 +2025,37 @@ export const sandboxDeliverFiles: ToolDefinition = {
     const problem = await sessionProblem(session, sessionId, context);
     if (problem) return problem;
 
+    if (paths.some(sealedText)) {
+      const names: string[] = [];
+      const failed: string[] = [];
+      for (const path of paths) {
+        if (!sealedText(path)) {
+          failed.push("An empty path names no file.");
+          continue;
+        }
+        try {
+          const sent = await callSealed(session, context, "deliver", { path }, DELIVER_TIMEOUT_MS);
+          (sent.ok ? names : failed).push(sent.text);
+        } catch (err) {
+          if (isStaleSessionError(err)) {
+            evictSession(session);
+            failed.push(`Session ${sessionId} died (sandbox pod replaced), so the files after the delivered ones were not sent. Call sandbox-repo-setup to re-provision.`);
+            break;
+          }
+          failed.push(sandboxErr(err));
+        }
+      }
+      const note = failed.length > 0 ? `${paths.length - names.length} file(s) failed:\n${failed.join("\n")}` : "";
+      if (names.length === 0) return `Error: ${note}`;
+      return `Delivered ${names.length} file(s) to the user: ${names.join(", ")}${note ? `\n\nNote: ${note}` : ""}`;
+    }
+
     const blocks: string[] = [];
     const errors: string[] = [];
     const deliveredNames: string[] = [];
     for (const p of paths) {
       try {
-        const buf = await session.files.read(p);
+        const buf = await session.files.read(await readablePath(session, p));
         const fileName = p.split("/").pop() ?? "file";
         deliveredNames.push(fileName);
         const mimeType = sandboxContentType(fileName);
@@ -2858,7 +2920,7 @@ export const gitRead: ToolDefinition = {
     const repo = ((params["repo"] as string) || "").trim();
     const args = (params["args"] as string[]) || [];
     const timeoutMs = (params["timeoutMs"] as number | undefined) ?? 60_000;
-    if (!repo || !/^[\w.-]+$/.test(repo)) return "Error: invalid repo name.";
+    if (!repo || !/^[\w.-]+$/.test(repo) || /^\.+$/.test(repo)) return "Error: invalid repo name.";
     if (!Array.isArray(args) || args.length === 0) return "Error: args required.";
     const sub = String(args[0]);
     if (!GIT_READ_SUBCMDS.has(sub)) {
@@ -2875,6 +2937,8 @@ export const gitRead: ToolDefinition = {
       if (problem) return `Error: ${problem}, so it is not allowed in git-read.`;
       if (a === "--") afterSeparator = true;
     }
+    const refProblem = gitReadRefProblem(args);
+    if (refProblem) return `Error: ${refProblem}, so it is not allowed in git-read.`;
 
     const explicit = params["sessionId"] as string | undefined;
     const storeKey = storeKeyFromContext(context);

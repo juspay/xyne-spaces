@@ -1,13 +1,13 @@
 # Claw services and Redis
 
-The Claw services log in to Redis with Google IAM. Passwords aren't supported; without IAM they
-connect with no login, for a local server.
+With `REDIS_IAM_AUTH=true`, claw-auth, the runtime and the MCP service log in to Redis with Google IAM;
+otherwise they use `REDIS_PASSWORD`, if one is set. The rules below need IAM, which gives each service a user of its own.
 
 | | claw-auth, runtime, MCP service | Data plane |
 |---|---|---|
 | Server | `REDIS_HOST`, `REDIS_PORT` | `CLAW_DATA_PLANE_REDIS_URL` (`rediss://<host>:<port>`) |
-| Service account email | `REDIS_IAM_AUTH=true` and `REDIS_USERNAME` | `CLAW_DATA_PLANE_REDIS_IAM_USER` |
-| TLS and the server's CA | `REDIS_TLS=true` and `REDIS_TLS_CA` (PEM) | `CLAW_DATA_PLANE_REDIS_CA` (PEM) |
+| IAM login | `REDIS_IAM_AUTH=true`; the service account's email is looked up | `CLAW_DATA_PLANE_REDIS_IAM_USER` (the email) |
+| The server's CA; TLS is always on with IAM | `REDIS_TLS_CA` (base64 of the PEM) | `CLAW_DATA_PLANE_REDIS_CA` (PEM) |
 
 Each service has its own service account, which needs `roles/memorystore.dbConnectionUser` on this
 instance only. Its email is the ACL user's name. Give the server's `default` user no access: an
@@ -24,8 +24,8 @@ or channel goes in this list, and in the deployment's rules, in the same change.
 |---|---|
 | Queues, `bull:<name>:*` | `agent-memory-backfill`, `agent-run-recovery`, `agent-scheduled-jobs`, `daily-brief`, `digital-twin-backfill`, `entity-type-discovery`, `eval-generation`, `eval-import`, `eval-judge`, `proactive-inbox-ingest`, `proactive-inbox-tick`, `provider-capacity-retry`, `run-execution`, `search-eval-run`, `usage-pattern-sync` |
 | Keys, `claw:<name>:*` | `agent-conv`, `agent-runq`, `approved-run`, `busy`, `busymeta`, `channel`, `cron-leader`, `daily-brief`, `data-plane-run`, `data-plane-run-lock`, `design-share-msg`, `device-capabilities`, `mcp-tool-names`, `mq`, `oauth`, `oauth-refresh`, `page-panel`, `result-stream`, `run-user-token`, `schedjob`, `usage-patterns` |
-| Keys, `<name>:*` | `agent-chat`, `approval-retry`, `artifact-app-agents`, `artifact-app-storage`, `automation-run-dedup`, `automation-step-dedup`, `capacity-retry-cancel`, `capacity-retry-ctx`, `claw-session-lock`, `daily_brief`, `eval`, `eval-generation`, `eval-import`, `eval-judge`, `fast-mode`, `flow-action`, `gh-device`, `local-harness-deliver`, `local-harness-fallback`, `local-harness-interrupt`, `local-harness-no-fallback`, `metrics`, `pending-question`, `plan-active-card`, `plan-exec-meta`, `plan-last-todos`, `run-recordings`, `run-recovery`, `run-recovery-session`, `run-stream`, `sdlc-run`, `search-eval-run`, `service-assertion`, `session`, `session-by-conv`, `slack-oauth-state`, `spaces-delegation-replay`, `spaces-event-replay`, `spaces-sig-replay`, `ui-widget-delivery` |
-| Other keys | `twin-active-runs`, `run-recovery-running`, `mcp:auth_token:*`, `mcp:auth_token_index:*`, `claw-dp:transit:*`, `claw-dp:streaming:*`, `claw-dp:unfinished:*` |
+| Keys, `<name>:*` | `agent-chat`, `approval-retry`, `artifact-app-agents`, `artifact-app-storage`, `automation-run-dedup`, `automation-step-dedup`, `capacity-retry-cancel`, `capacity-retry-ctx`, `claw-session-lock`, `daily_brief`, `eval`, `eval-generation`, `eval-import`, `eval-judge`, `fast-mode`, `flow-action`, `gh-device`, `local-harness-deliver`, `local-harness-fallback`, `local-harness-interrupt`, `local-harness-no-fallback`, `metrics`, `pending-question`, `plan-active-card`, `plan-exec-meta`, `plan-last-todos`, `run-recordings`, `run-recovery`, `run-recovery-session`, `run-stream`, `sdlc-run`, `search-eval-run`, `service-assertion`, `session`, `session-by-conv`, `slack-oauth-state`, `spaces-bot-notes`, `spaces-delegation-replay`, `spaces-event-replay`, `spaces-sig-replay`, `ui-widget-delivery` |
+| Other keys | `twin-active-runs`, `run-recovery-running`, `claw-dp:transit:*`, `claw-dp:streaming:*`, `claw-dp:unfinished:*` |
 | Read only | `claw:run-owner:*` |
 | Channels | `agent-chat:events`, `run-stream:events`, `claw:channel:control`, `claw:mcp:*` |
 | Channels, also subscribed by pattern | `claw:agent-conv:*`, `claw:device-push:*`, `claw:live:*`, `claw:page-panel:*` |

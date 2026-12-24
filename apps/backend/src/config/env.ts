@@ -617,8 +617,9 @@ const envSchema = Joi.object({
   // claw-auth's public keys for its service assertions: JSON {"<kid>":"<SPKI PEM>"} (not secret).
   CLAW_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),
   CLAW_RUNTIME_PUBLIC_KEYS: Joi.string().allow('').default(''),
+  // Claw's data plane's public keys, for scheduled jobs' tickets (claw/botNote.ts).
+  CLAW_DATA_PLANE_PUBLIC_KEYS: Joi.string().allow('').default(''),
   // The /api/claw-agents/service routes answer only with a bot note (claw/botNote.ts).
-  CLAW_BOT_NOTES_REQUIRED: Joi.boolean().default(false),
   XYNE_CLAW_AUTH_URL: Joi.string().uri().default('http://localhost:3003'),
   XYNE_CLAW_WEBHOOK_URL: Joi.string().uri().default('http://localhost:3003/claw/api/v1/webhook'),
   XYNE_CLAW_AUTH_CALLBACK_URL_AUTOMATION: Joi.string()
@@ -796,6 +797,8 @@ const envSchema = Joi.object({
   REDIS_PORT: Joi.number().integer().min(1).max(65535).default(6379),
   REDIS_PASSWORD: Joi.string().allow('').default(''),
   REDIS_TLS: Joi.boolean().default(false),
+  REDIS_IAM_AUTH: Joi.boolean().default(false),
+  REDIS_TLS_CA: Joi.string().allow('').default(''),
   DATA_SOURCE_ALLOW_PRIVATE_HOSTS: Joi.boolean().default(false),
   // 'shadow' records what archive inspection would refuse without blocking it;
   // 'enforce' blocks it. Start in shadow, switch to enforce once the logs are clean.
@@ -1559,7 +1562,7 @@ export const config = {
     delegationPublicKeys: envVars.CLAW_DELEGATION_PUBLIC_KEYS as string,
     servicePublicKeys: envVars.CLAW_SERVICE_PUBLIC_KEYS as string,
     runtimePublicKeys: envVars.CLAW_RUNTIME_PUBLIC_KEYS as string,
-    botNotesRequired: envVars.CLAW_BOT_NOTES_REQUIRED as boolean,
+    dataPlanePublicKeys: envVars.CLAW_DATA_PLANE_PUBLIC_KEYS as string,
     authUrl: envVars.XYNE_CLAW_AUTH_URL as string,
     webhookUrl: envVars.XYNE_CLAW_WEBHOOK_URL as string,
     clawAuthCallbackUrlAutomation: envVars.XYNE_CLAW_AUTH_CALLBACK_URL_AUTOMATION as string,
@@ -1711,6 +1714,8 @@ export const config = {
     port: envVars.REDIS_PORT as number,
     password: envVars.REDIS_PASSWORD as string,
     tls: envVars.REDIS_TLS as boolean,
+    iamAuth: envVars.REDIS_IAM_AUTH as boolean,
+    tlsCa: envVars.REDIS_TLS_CA as string,
   },
   dataSource: {
     allowPrivateHosts: envVars.DATA_SOURCE_ALLOW_PRIVATE_HOSTS as boolean,
