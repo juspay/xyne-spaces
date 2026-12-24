@@ -16,6 +16,7 @@
  */
 import { UnreadableString, openForEgress } from '@xyne/spec';
 import { config } from '@/config/env';
+import { livekitDirect } from '@/services/encryption/livekitDirect';
 import { getEncryptionProvider } from '@/services/encryption/provider';
 import type { LivekitOperation, SealEventTarget } from '@/services/encryption/types';
 import { logger } from '@/utils/logger';
@@ -210,21 +211,29 @@ export async function sendExternal(request: ExternalRequest): Promise<ExternalRe
 }
 
 /**
- * A LiveKit operation, done by the egress gateway with our LiveKit API key pair, which this process
- * holds only as ciphertext. An `api` call's answer comes back as sendExternal's. Never sent direct:
- * without the gateway or the pair it fails.
+ * A LiveKit operation, done with our LiveKit API key pair. An `api` call's answer comes back as
+ * sendExternal's.
+ *
+ * - Gateway on: the gateway does it; this process holds the pair only as ciphertext.
+ * - Gateway off and encryption off (local, the public build): done here, with the plain pair.
+ * - Gateway off but encryption on: it fails. It never falls back to signing here.
  */
 export async function sendLivekit(
   operation: LivekitOperation,
   { body, workspaceId, timeoutMs }: { body?: unknown; workspaceId?: string; timeoutMs: number },
 ): Promise<ExternalResponse> {
   const name = operation.type === 'api' ? `livekit.${operation.service}.${operation.method}` : `livekit.${operation.type}`;
+  const viaGateway = isEgressGatewayOn();
   let ok = false;
   try {
-    if (!isEgressGatewayOn() || !config.livekit.apiKey || !config.livekit.apiSecret) {
-      throw new Error('LiveKit needs TRANSIT_PROXY_EGRESS_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET');
-    }
+    if (!config.livekit.apiKey || !config.livekit.apiSecret) throw new Error('LiveKit needs LIVEKIT_API_KEY and LIVEKIT_API_SECRET');
+    if (!viaGateway && config.enc.enableDbEncryption) throw new Error('LiveKit needs TRANSIT_PROXY_EGRESS_URL when encryption is on');
     const signal = AbortSignal.timeout(timeoutMs);
+    if (!viaGateway) {
+      const answer = await livekitDirect(operation, externalBody(body ?? {}), signal);
+      ok = answer.status < 400;
+      return { ...answer, viaGateway: false };
+    }
     const { sealed } = await getEncryptionProvider().sealEvent({
       proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
       target: { type: 'livekit', apiKey: config.livekit.apiKey, apiSecret: config.livekit.apiSecret, operation },
@@ -235,7 +244,7 @@ export async function sendLivekit(
     ok = response.status < 400;
     return response;
   } finally {
-    recordApiEgress({ operation: name, via: 'gateway', status: ok ? 'ok' : 'error' });
+    recordApiEgress({ operation: name, via: viaGateway ? 'gateway' : 'direct', status: ok ? 'ok' : 'error' });
   }
 }
 

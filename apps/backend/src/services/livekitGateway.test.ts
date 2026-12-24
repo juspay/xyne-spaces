@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { AgentDispatchClient, RoomServiceClient, TwirpError } from 'livekit-server-sdk';
+import { AccessToken, AgentDispatchClient, RoomServiceClient, TokenVerifier, TwirpError } from 'livekit-server-sdk';
 
 const LIVEKIT = 'wss://livekit.example.com';
 const mockConfig = {
+  enc: { enableDbEncryption: true },
   livekit: { url: LIVEKIT, apiKey: 'ck', apiSecret: 'cs' },
   internal: { transitProxyEgressUrl: 'http://egress:3021', transitProxyEgressKeyVersion: 3, transitProxyEgressTimeoutMs: 15000 },
 };
@@ -152,7 +153,7 @@ describe('createLiveKitClient', () => {
   it.each([
     ['the gateway', () => (mockConfig.internal.transitProxyEgressUrl = '')],
     ['the pair', () => (mockConfig.livekit.apiSecret = '')],
-  ])('fails without %s, and sends nothing', async (_case, arrange) => {
+  ])('with encryption on, fails without %s, and sends nothing', async (_case, arrange) => {
     arrange();
     await expect(rooms().listRooms()).rejects.toThrow(/LiveKit needs/);
     await expect(gatewayToken({ type: 'agent-token' })).rejects.toThrow(/LiveKit needs/);
@@ -234,5 +235,92 @@ describe('signing by the gateway', () => {
     fetchMock.mockRejectedValue(new Error('connect'));
     await expect(gatewayVerifiesWebhook(Buffer.from('{}'), 'jwt')).rejects.toThrow('connect');
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('with no gateway and encryption off', () => {
+  const realFetch = global.fetch;
+  const fetchMock = jest.fn();
+  const pair = { apiKey: 'localkey', apiSecret: 'a-local-secret-of-32-characters-x' };
+  const claimsOf = (token: string) => new TokenVerifier(pair.apiKey, pair.apiSecret).verify(token);
+  const bearer = () => (fetchMock.mock.calls[0][1].headers.Authorization as string).replace('Bearer ', '');
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    fetchMock.mockReset();
+    global.fetch = fetchMock;
+    mockConfig.enc.enableDbEncryption = false;
+    mockConfig.internal.transitProxyEgressUrl = '';
+    mockConfig.livekit = { url: 'ws://livekit:7880', ...pair };
+  });
+  afterAll(() => {
+    global.fetch = realFetch;
+    mockConfig.enc.enableDbEncryption = true;
+  });
+
+  it('signs a join token for one room', async () => {
+    const claims = await claimsOf(
+      await gatewayToken({ type: 'join-token', room: 'r', identity: 'u', name: 'N', ttlSecs: 600, canPublishSources: ['microphone', 'screen_share'] }),
+    );
+    expect(claims).toMatchObject({ sub: 'u', name: 'N' });
+    expect(claims.exp! - claims.nbf!).toBe(600);
+    expect(claims.video).toEqual({
+      roomJoin: true, room: 'r', canPublish: true, canSubscribe: true, canPublishData: true, canPublishSources: ['microphone', 'screen_share'],
+    });
+    const listener = await claimsOf(await gatewayToken({ type: 'join-token', room: 'r', identity: 'u', ttlSecs: 600, canPublishSources: [] }));
+    expect(listener.video).toMatchObject({ canPublish: false });
+    expect(mockSealEvent).not.toHaveBeenCalled();
+  });
+
+  it.each([{ room: '' }, { identity: '' }, { ttlSecs: 0 }, { ttlSecs: 86400 }, { canPublishSources: ['all'] }])('refuses a join token the gateway refuses: %j', async (bad) => {
+    await expect(gatewayToken({ type: 'join-token', room: 'r', identity: 'u', ttlSecs: 600, ...bad })).rejects.toThrow();
+  });
+
+  it('signs an agent token that only registers an agent', async () => {
+    expect((await claimsOf(await gatewayToken({ type: 'agent-token' }))).video).toEqual({ agent: true });
+  });
+
+  it("calls LiveKit's API directly, with only the permission the method needs", async () => {
+    fetchMock.mockImplementation(async () => new Response('{}'));
+    await rooms().removeParticipant('room-1', 'user-1');
+    expect(fetchMock.mock.calls[0][0]).toBe('http://livekit:7880/twirp/livekit.RoomService/RemoveParticipant');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ room: 'room-1', identity: 'user-1' });
+    expect((await claimsOf(bearer())).video).toEqual({ roomAdmin: true, room: 'room-1' });
+    expect(mockSealEvent).not.toHaveBeenCalled();
+  });
+
+  it('reads the answer as not from the gateway, and keeps an error status', async () => {
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify({ rooms: [{ name: 'room-1', num_participants: 2 }] })));
+    mockGatewayAnswerFacts.mockResolvedValue({ 'rooms[0].name': { externalId: 'room-1' } });
+    expect(await rooms().listRooms()).toMatchObject([{ name: 'room-1', numParticipants: 2 }]);
+    expect(mockGatewayAnswerFacts.mock.calls[0][1]).toMatchObject({ status: 200, viaGateway: false });
+
+    fetchMock.mockImplementation(async () => new Response('<html>', { status: 502 }));
+    await expect(rooms().listRooms()).rejects.toMatchObject({ status: 502 });
+  });
+
+  it('refuses a method the gateway does not call', async () => {
+    await expect(rooms().sendData('room-1', new Uint8Array(), 0)).rejects.toThrow(/Not a LiveKit method/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('accepts only a webhook LiveKit signed over this body', async () => {
+    const body = Buffer.from('{"event":"room_started"}');
+    const signed = async (secret: string) => {
+      const token = new AccessToken(pair.apiKey, secret);
+      token.sha256 = createHash('sha256').update(body).digest('base64');
+      return token.toJwt();
+    };
+    await expect(gatewayVerifiesWebhook(body, await signed(pair.apiSecret))).resolves.toBe(true);
+    await expect(gatewayVerifiesWebhook(Buffer.from('{}'), await signed(pair.apiSecret))).resolves.toBe(false);
+    await expect(gatewayVerifiesWebhook(body, await signed('another-secret'))).resolves.toBe(false);
+    await expect(gatewayVerifiesWebhook(body, 'not a token')).resolves.toBe(false);
+  });
+
+  it('uses the gateway when there is one', async () => {
+    mockConfig.internal.transitProxyEgressUrl = 'http://egress:3021';
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify({ status: 200, body: { token: 'signed' } })));
+    await expect(gatewayToken({ type: 'agent-token' })).resolves.toBe('signed');
+    expect(mockSealEvent).toHaveBeenCalledTimes(1);
   });
 });

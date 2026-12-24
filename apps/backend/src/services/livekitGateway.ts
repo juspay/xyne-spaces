@@ -20,8 +20,9 @@ interface LiveKitRpc {
 type Facts = Record<string, FieldFacts>;
 type Raw = Record<string, unknown>;
 
-// Everything LiveKit goes through the egress gateway: it signs our API calls and tokens and checks
-// webhooks. This process has no usable key pair, so there is no other way.
+// Everything LiveKit goes through sendLivekit. With the egress gateway on, the gateway signs our API
+// calls and tokens and checks webhooks, and this process has no usable key pair. With no gateway and
+// no encryption, sendLivekit does the same work itself.
 
 /** For a token or a webhook's check, which the gateway answers itself. */
 const SIGNING_TIMEOUT_MS = 5_000;

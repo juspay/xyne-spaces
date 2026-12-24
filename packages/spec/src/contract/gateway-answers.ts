@@ -778,7 +778,7 @@ export const GATEWAY_ANSWERS = {
     path: '/internal/gateway-answers/livekit-room-metadata',
     contract: defineRequestContract({
       schema: z.object({ rooms: z.array(z.object({ name: unreadableString().optional(), metadata: unreadableString().optional() })).optional() }),
-      sourceToDerived: { 'rooms[].name': { externalId: derive.externalId } },
+      sourceToDerived: { 'rooms[].name': { externalId: derive.externalId }, 'rooms[].metadata': {} },
     }),
   },
   /** RoomService ListParticipants: identity (user, agent or bot id), kind, and each track's sid, source and mute (a boolean). */
