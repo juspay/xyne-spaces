@@ -669,7 +669,7 @@ function longestBacktickRun(text: string): number {
   return longest;
 }
 
-export function approvalPreview(text: string, limit = MAX_APPROVAL_VALUE_CHARS): string {
+function approvalPreview(text: string, limit = MAX_APPROVAL_VALUE_CHARS): string {
   return text.length > limit ? `${text.slice(0, limit)}… (${text.length} characters)` : text;
 }
 
