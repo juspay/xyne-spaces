@@ -185,17 +185,24 @@ e
   }, [filter, hasLoadError, isEmpty, isLoading]);
 
   /**
-   * Below the last row: placeholders while the next page loads, and once
-   * there is nothing left to load, a quiet note pointing at the new-DM button
-   * instead of the list just stopping.
+   * Below the last row: placeholders for as long as there are more pages, and
+   * once there is nothing left to load, a quiet note pointing at the new-DM
+   * button instead of the list just stopping.
+   *
+   * The placeholders stay between pages rather than showing only while one
+   * loads. Taking them away as the new rows arrive makes the list shorter for a
+   * moment, which pulls the scroll position back and stops a fling. A list too
+   * short to scroll never asks for the next page, so it shows them only while
+   * one is loading.
    */
   const footer = useMemo(() => {
     if (order.length === 0) return null;
-    if (isLoadingMore) {
+    if (isLoadingMore || (hasMore && order.length >= INITIAL_SKELETON_ROWS)) {
       return (
         <DmListSkeleton
           rows={LOAD_MORE_SKELETON_ROWS}
           accessibilityLabel='Loading more conversations'
+          isPulsing={isLoadingMore}
         />
       );
     }
