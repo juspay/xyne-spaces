@@ -24,7 +24,7 @@ jest.mock('./runApproval', () => ({ runApprovalFor: jest.fn(async () => undefine
 import { UnreadableString } from '@xyne/spec';
 import { signEs256, signSpacesJwt, spacesPublicKey, verifyEs256 } from './jwt';
 import { personBotNote, readBotNote } from './botNote';
-import { agentEventUrl, agentFlowActionUrl, bodyHash, dispatchAgentEvent, mintEventToken, postAgentFlowAction } from './events';
+import { agentEventUrl, agentFlowActionUrl, bodyHash, dispatchAgentEvent, mintEventToken, mintOwnRunToken, postAgentFlowAction } from './events';
 
 const agent = { appId: 'app1', installedAppId: 'iid1', botUserId: 'bot1', workspaceId: 'ws1' };
 
@@ -45,6 +45,18 @@ describe('claw events', () => {
   it('a system event with no sender is attributed to the agent bot', () => {
     const p = decode(mintEventToken({ agent, eventType: 'X', body: '{}' })!);
     expect(p.sub).toBe('bot1');
+  });
+
+  it("the note for an agent's own run names its app and workspace, for a day, and is new each time", () => {
+    const read = (token: string) => {
+      const v = verifyEs256(token, spacesPublicKey, { issuer: 'xyne-spaces', audience: 'xyne-claw-data-plane', typ: 'claw-own-run+jwt', maxLifetimeSeconds: 86_400 });
+      if (typeof v === 'string') throw new Error(v);
+      return v.payload;
+    };
+    const [a, b] = [read(mintOwnRunToken(agent)!), read(mintOwnRunToken(agent)!)];
+    expect(a).toMatchObject({ app: 'app1', ws: 'ws1' });
+    expect(Number(a.exp) - Number(a.iat)).toBe(86_400);
+    expect(a.jti).not.toBe(b.jti);
   });
 
   it('targets the fixed claw-auth agent endpoint', () => {

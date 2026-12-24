@@ -435,6 +435,14 @@ describe("run approvals", () => {
     }
   });
 
+  it("a run the agent owns starts with Spaces' note for it", async () => {
+    fakePlane();
+    await prepareDataPlaneRun({
+      sessionId: "s-own", scopeToken: "t", tokenScope: convScope(), task: "triage", context: undefined, providerConfigs: undefined, approval: { spacesAgent: "spaces-note" },
+    });
+    expect(calls[0]!.body).toEqual({ task: "triage", spacesAgent: "spaces-note" });
+  });
+
   it("a thread message's run names the message", async () => {
     fakePlane();
     await prepareDataPlaneRun({

@@ -5,7 +5,7 @@ import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { sendExternal } from '@/services/encryption/egress';
 import { logger } from '@/utils/logger';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
-import { agentRunNote } from '@/services/clawAgentService';
+import { ownRunNotes } from '@/services/clawAgentService';
 import type { AgentCard, DraftContext, Snapshot } from './types';
 
 export interface DraftRequest {
@@ -92,8 +92,11 @@ export async function requestDraft(request: DraftRequest): Promise<{ sessionId: 
     `${encodeURIComponent(request.episodeId)}/${encodeURIComponent(request.agent.slug)}` +
     `?context=${encodeDraftContext(request.context)}`;
   try {
-    const task = await buildTask(request);
     const draftPath = '/claw/api/v1/proactivity/draft';
+    const [task, notes] = await Promise.all([
+      buildTask(request),
+      ownRunNotes(request.workspaceId, request.agent.slug, { channel: request.channelId, thread: request.conversationId }),
+    ]);
     const draftBody = {
       agentSlug: request.agent.slug,
       agentUserId: request.agent.userId,
@@ -107,10 +110,11 @@ export async function requestDraft(request: DraftRequest): Promise<{ sessionId: 
       onlyAdd: request.onlyAdd === true,
       why: request.why,
       callbackUrl,
+      ...notes.body,
     };
     const headers = {
       ...serviceAuthHeaders('xyne-claw-auth', 'POST', `${config.xyneClaw.authUrl}${draftPath}`),
-      ...(await agentRunNote(request.workspaceId, request.agent.slug, { kind: 'automation', channel: request.channelId, thread: request.conversationId })),
+      ...notes.headers,
     };
     // Through the egress gateway (claw-spaces target) when it is on: a sealed task is opened only there.
     const { status, body: reply } = await sendExternal({

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Queue, Worker, type Job } from "bullmq";
 import { errMsg } from "../lib/errors.js";
+import { OWN_RUN_NOTE_REFUSED } from "../lib/approval-retry.js";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
 import { postAgentMessage } from "../surfaces/spaces/post-message.js";
@@ -633,6 +634,7 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
       ...(runApproval
         ? { browser: { deviceSignature: runApproval, ...(runMessage ? { signed: { message: runMessage, ...(runCard ? { card: runCard } : {}), ...(spacesAgent ? { spacesAgent } : {}) } } : {}) } }
         : {}),
+      spacesAgent,
       // The retry's row holds its own run's marker, not the copied one (its conversation may differ).
       ...(retryRow ? { onTask: async (marker: string) => void (await agentRunRepository.setTask(retry.sessionId, marker)) } : {}),
     });
@@ -669,7 +671,7 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
         await removeWatchdog(state.rootSessionId, state.activeSessionId).catch(() => {});
         return;
       }
-      if (state.retriesUsed >= state.maxRetries) {
+      if (state.retriesUsed >= state.maxRetries || err === OWN_RUN_NOTE_REFUSED) {
         await markExhausted(state, `retry dispatch failed: ${err}`);
         return;
       }

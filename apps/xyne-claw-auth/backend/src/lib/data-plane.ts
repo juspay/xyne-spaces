@@ -127,6 +127,8 @@ const RunApproval = z.union([
   z.object({ deviceSignature: z.string(), message: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/).optional(), card: CardClick.optional(), spacesAgent: z.string().optional() }),
   z.object({ delegation: z.object({ job: z.string() }) }),
   GoalTurn.extend({ continues: z.string() }),
+  // A run the agent owns: Spaces' word that one of its events started it.
+  z.object({ spacesAgent: z.string() }),
 ]);
 export type RunApproval = z.infer<typeof RunApproval>;
 
@@ -616,7 +618,7 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
       ...(transit ? { transitKeys: [transit.key] } : {}),
       ...(input.client ? { client: input.client } : {}),
       ...(input.attached?.length && input.approval && "deviceSignature" in input.approval && !input.approval.message ? { attached: input.attached } : {}),
-      // None for a run the agent owns (lib/agent-owned-run.ts): no person to approve it.
+      // For a run the agent owns (lib/agent-owned-run.ts), Spaces' note: no person approves it.
       ...(input.approval ?? {}),
     },
     StartReply,

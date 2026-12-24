@@ -37,9 +37,12 @@ export interface AutomationDispatchOutcome {
 export type AutomationRunDispatcher = (run: QueuedAutomationRun) => Promise<AutomationDispatchOutcome>;
 
 let dispatcher: AutomationRunDispatcher | null = null;
+let onDropped: ((run: QueuedAutomationRun, error: string) => Promise<void>) | null = null;
 
-export function setAutomationRunDispatcher(fn: AutomationRunDispatcher | null): void {
+/** `dropped`: told of a queued run that will never start, whose caller waits for a result. */
+export function setAutomationRunDispatcher(fn: AutomationRunDispatcher, dropped: NonNullable<typeof onDropped>): void {
   dispatcher = fn;
+  onDropped = dropped;
 }
 
 export function agentRunQueueKey(orgId: string | null | undefined, agentSlug: string): string {
@@ -200,9 +203,12 @@ async function releaseSettled(agentKey: string): Promise<void> {
 
 function classifyDispatch(outcome: AutomationDispatchOutcome): "dispatched" | "handed_off" | "failed" {
   if (outcome.status < 200 || outcome.status >= 300) return "failed";
-  const body = typeof outcome.body === "string" ? safeJson(outcome.body) : outcome.body;
-  const queued = Boolean(body && typeof body === "object" && (body as { queued?: unknown }).queued === true);
-  return queued ? "handed_off" : "dispatched";
+  return replyOf(outcome).queued === true ? "handed_off" : "dispatched";
+}
+
+function replyOf({ body }: AutomationDispatchOutcome): { queued?: unknown; error?: unknown } {
+  const reply = typeof body === "string" ? safeJson(body) : body;
+  return reply && typeof reply === "object" ? reply : {};
 }
 
 function safeJson(text: string): unknown {
@@ -264,6 +270,11 @@ async function dispatchNext(agentKey: string): Promise<boolean> {
   }
   log.error(
     `dropped queued run agent=${agentKey} session=${run.sessionId} status=${outcome.status} body=${JSON.stringify(outcome.body).slice(0, 200)}`,
+  );
+  const { error } = replyOf(outcome);
+  // Not waited for: a slow callback would hold back the agent's other queued runs.
+  void onDropped?.(run, typeof error === "string" ? error : "the run could not be started").catch((err: unknown) =>
+    log.error(`could not report dropped run agent=${agentKey} session=${run.sessionId}: ${errMsg(err)}`),
   );
   return true;
 }

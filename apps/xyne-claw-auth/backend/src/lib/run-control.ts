@@ -55,11 +55,13 @@ export interface RunFor {
    * approver's signed click.
    */
   ownerCardApproved?: boolean | undefined;
+  /** Spaces' note for a run the agent owns, read for no other run (StartRunInput.spacesAgent). */
+  spacesAgent?: string | undefined;
   /** Started outside any request (a worker, a socket listener): may act as `userId` with no principal (lib/act-as.ts asPerson). */
   background?: boolean | undefined;
 }
 
-function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, browser, goalTurn, continuesRun, taskCommand, onTask, makeTitle, canvasConversationId }: RunFor, wantsSse: boolean): StartRunInput {
+function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, browser, goalTurn, continuesRun, taskCommand, onTask, makeTitle, canvasConversationId, spacesAgent }: RunFor, wantsSse: boolean): StartRunInput {
   const user = userId?.trim() || undefined;
   return {
     // Through JSON, as the body used to travel: undefined fields are dropped.
@@ -75,6 +77,7 @@ function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, br
     ...(onTask ? { onTask } : {}),
     ...(makeTitle ? { makeTitle } : {}),
     ...(canvasConversationId ? { canvasConversationId } : {}),
+    ...(spacesAgent ? { spacesAgent } : {}),
   };
 }
 

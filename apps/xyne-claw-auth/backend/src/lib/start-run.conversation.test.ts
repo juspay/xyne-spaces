@@ -2,7 +2,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
 const SIGNED = "stop here: the token is all this test is about";
-const m = vi.hoisted(() => ({ mint: vi.fn(), prepareDataPlaneRun: vi.fn(), cancel: vi.fn() }));
+const m = vi.hoisted(() => ({ mint: vi.fn(), prepareDataPlaneRun: vi.fn(), cancel: vi.fn(), dispatch: vi.fn() }));
 vi.mock("./session-tokens.js", () => ({ mintSessionToken: m.mint }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../config.js", () => ({ CONFIG: { internalUrl: "http://auth.local", defaultAgentSlug: "assistant" } }));
@@ -21,9 +21,10 @@ vi.mock("./session-context.js", () => ({ getSessionByConv: async () => null }));
 vi.mock("./fast-mode.js", () => ({ resolveFastMode: async () => false }));
 vi.mock("./spaces-db.js", () => ({ getWorkspaceIdForUser: async () => null, getDmChannelForUserAndAgent: async () => null }));
 vi.mock("./data-plane.js", async (original) => ({ ...(await original<typeof import("./data-plane.js")>()), prepareDataPlaneRun: m.prepareDataPlaneRun, cancelDataPlaneRun: m.cancel }));
+vi.mock("./dispatch-run.js", () => ({ dispatchRun: m.dispatch }));
 vi.mock("../middleware/agent-acl.js", () => ({ isAgentAdmin: async () => false }));
 
-const { prepareRun } = await import("./start-run.js");
+const { prepareRun, startRun } = await import("./start-run.js");
 
 beforeEach(() => {
   m.mint.mockReset().mockImplementation(() => { throw new Error(SIGNED); });
@@ -73,4 +74,35 @@ it("gives a plain signed turn's rows the data plane's marker before it runs, and
   onTask.mockRejectedValueOnce(new Error("no row"));
   expect(await start()).toMatchObject({ ok: false, status: 500 });
   expect(m.cancel).toHaveBeenCalledTimes(1);
+});
+
+it("starts an agent's own run with Spaces' note, and says when that note is refused", async () => {
+  m.mint.mockReset().mockReturnValue("token");
+  const start = (note?: string) => prepareRun({
+    body: { userId: "agent", task: "triage", agentSlug: "helper", orgId: "org-1", conversationId: "automation-1", providerConfigs: {} }, isInternalRun: true, wantsSse: false,
+    ...(note ? { spacesAgent: note } : {}),
+  } as never);
+  m.prepareDataPlaneRun.mockRejectedValue(new Error("data plane /v1/runs/start 403: own-run-note-required"));
+  const refused = { ok: false, status: 403, error: "Spaces' note for this agent run is missing or no longer valid" };
+  expect(await start("spaces-note")).toEqual(refused);
+  expect(m.prepareDataPlaneRun.mock.lastCall![0]).toMatchObject({ approval: { spacesAgent: "spaces-note" } });
+  expect(await start()).toEqual(refused);
+  expect(m.prepareDataPlaneRun.mock.lastCall![0]).not.toHaveProperty("approval");
+  // The run before it is still working: a retry may start later.
+  m.prepareDataPlaneRun.mockRejectedValue(new Error("data plane /v1/runs/start 403: own-run-busy"));
+  expect(await start("spaces-note")).toMatchObject({ ok: false, status: 503 });
+});
+
+it("ends an agent's own run that couldn't be queued, so its retry can start", async () => {
+  m.mint.mockReset().mockReturnValue("token");
+  m.prepareDataPlaneRun.mockResolvedValue({ runId: "run-1", task: { ref: "r_1", marker: `⟦ref:r_${"a".repeat(24)}⟧` }, taskMeta: {}, platformCredentialRef: "p", classifierCredentialRef: "c" });
+  m.dispatch.mockRejectedValue(new Error("redis down"));
+  const start = (userId: string) => startRun({
+    body: { sessionId: "sess-1", userId, task: "triage", agentSlug: "helper", orgId: "org-1", conversationId: "automation-1", providerConfigs: {} }, isInternalRun: true, wantsSse: false,
+  } as never);
+  m.cancel.mockClear();
+  expect(await start("agent")).toMatchObject({ ok: false, status: 502 });
+  expect(m.cancel).toHaveBeenCalledExactlyOnceWith("sess-1");
+  await start("u1");
+  expect(m.cancel).toHaveBeenCalledOnce();
 });

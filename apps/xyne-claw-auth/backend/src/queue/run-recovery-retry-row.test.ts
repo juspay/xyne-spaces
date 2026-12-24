@@ -11,6 +11,7 @@ const m = vi.hoisted(() => ({
   failed: [] as Array<[string, string]>,
   dispatched: [] as Array<Record<string, unknown>>,
   browsers: [] as unknown[],
+  notes: [] as unknown[],
 }));
 
 vi.mock("bullmq", () => ({
@@ -37,7 +38,7 @@ vi.mock("../lib/data-plane.js", () => plane);
 vi.mock("./run-execution-queue.js", () => ({ isRunWaitingInQueue: vi.fn(async () => false) }));
 vi.mock("../services/storageService.js", () => ({ gcsService: { getFileBuffer: async () => { throw new Error("404"); } } }));
 vi.mock("../lib/run-control.js", () => ({
-  runFor: vi.fn(async (body: Record<string, unknown>, who: { browser?: unknown }) => (m.dispatched.push(body), m.browsers.push(who.browser), m.started)),
+  runFor: vi.fn(async (body: Record<string, unknown>, who: { browser?: unknown; spacesAgent?: unknown }) => (m.dispatched.push(body), m.browsers.push(who.browser), m.notes.push(who.spacesAgent), m.started)),
 }));
 vi.mock("../repositories/index.js", () => ({
   agentRunRepository: {
@@ -53,6 +54,7 @@ beforeEach(() => {
   m.failed = [];
   m.dispatched = [];
   m.browsers = [];
+  m.notes = [];
   m.redis = new Map([["run-recovery:root-1", JSON.stringify({
     rootSessionId: "root-1", activeSessionId: "root-1", status: "running", retriesUsed: 0, maxRetries: 3,
     timeoutMs: 60_000, retryBackoffMs: 1_000, lastHeartbeatAt: 0, retryScheduled: true, lastError: null,
@@ -89,6 +91,19 @@ describe("a recovery retry of a run a person approved", () => {
     m.redis.set("run-recovery:root-1", plain);
     await m.processor!({ data: { type: "dispatch", rootSessionId: "root-1", reason: "no heartbeat" } });
     expect(m.browsers).toEqual([{ deviceSignature: "approval", signed: { message: "msg-1", card, spacesAgent: "agent-word" } }, undefined]);
+  });
+});
+
+describe("a recovery retry of a run the agent owns", () => {
+  it("is started with Spaces' note for it", async () => {
+    m.started = { ok: true, sessionId: "started" };
+    const state = JSON.parse(m.redis.get("run-recovery:root-1")!);
+    state.dispatchPayload.userId = "agent";
+    state.sessionContext.spacesAgent = "spaces-note";
+    m.redis.set("run-recovery:root-1", JSON.stringify(state));
+    await m.processor!({ data: { type: "dispatch", rootSessionId: "root-1", reason: "no heartbeat" } });
+    expect(m.notes).toEqual(["spaces-note"]);
+    expect(m.browsers).toEqual([undefined]);
   });
 });
 
