@@ -644,9 +644,6 @@ const envSchema = Joi.object({
   // `<version>:<64 hex Ed25519 seed>`: signs workspace scope tokens on internal service calls. Set on the
   // backend (API) deployment only: workers carry the token their job was queued with and never get it.
   ENC_SCOPE_SIGNING_KEY: Joi.string().allow('').pattern(/^[1-9][0-9]*:[0-9a-fA-F]{64}$/).default(''),
-  // Worker deployment only: sent, with the job's queue name, by calls made from jobs that carry no
-  // scope token (repeatable and poll jobs).
-  ENC_LEGACY_S2S_KEY: Joi.string().allow('').default(''),
   // Queued jobs without a scope token (queues/jobScopeHooks.ts), while ENABLE_DB_ENCRYPTION is on: `log` lets them
   // through and logs each queue once an hour; `enforce` refuses them, except on the queues listed there.
   ENC_SCOPE_JOB_TOKENS: Joi.string().valid('off', 'log', 'enforce').default('log'),
@@ -1620,7 +1617,6 @@ export const config = {
   internal: {
     encryptionS2sKey: envVars.ENC_S2S_KEY as string,
     encryptionScopeSigningKey: envVars.ENC_SCOPE_SIGNING_KEY as string,
-    legacyS2sKey: envVars.ENC_LEGACY_S2S_KEY as string, // gitleaks:allow (an env var name, not a value)
     scopeJobTokens: envVars.ENC_SCOPE_JOB_TOKENS as 'off' | 'log' | 'enforce',
     encryptionServiceUrl: envVars.ENCRYPTION_SERVICE_URL as string,
     transitProxyEnabled: envVars.TRANSIT_PROXY_ENABLED as boolean,

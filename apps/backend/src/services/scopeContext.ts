@@ -4,7 +4,7 @@
  * `runWithJobScope`, so internal service calls send that token without any call site passing it.
  *
  * A job queued with no token (a repeatable cron job, a poll loop, or one queued by a worker with a delay)
- * runs with only its queue's name, which its calls send with the legacy key.
+ * runs with only its queue's name, which its calls send in place of a token.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 

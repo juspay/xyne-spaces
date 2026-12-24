@@ -1,6 +1,6 @@
 const mockConfig = {
   enc: { enableDbEncryption: true },
-  internal: { encryptionScopeSigningKey: '', legacyS2sKey: '', scopeJobTokens: 'log' as 'off' | 'log' | 'enforce' },
+  internal: { encryptionScopeSigningKey: '', scopeJobTokens: 'log' as 'off' | 'log' | 'enforce' },
 };
 const context: { workspaceId: string | null } = { workspaceId: null };
 

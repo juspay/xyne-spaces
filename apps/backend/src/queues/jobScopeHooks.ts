@@ -11,7 +11,7 @@
  * Every job is meant to carry a token. While ENABLE_DB_ENCRYPTION is on, ENC_SCOPE_JOB_TOKENS decides what
  * happens to one that has none: `log` lets it through and logs it (once an hour per queue and place), `enforce`
  * refuses it, both when it is queued and when it is run. Queues in TOKENLESS_QUEUES, and jobs queued by a job
- * of theirs, are let through with a log line: they run on the legacy path (see scopeHeaders.ts) until their
+ * of theirs, are let through with a log line: their calls send the job's name (see scopeHeaders.ts) until their
  * trigger moves to the backend.
  */
 import Bull from 'bull';

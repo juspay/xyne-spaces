@@ -4,7 +4,7 @@ import { createPublicKey, verify } from 'node:crypto';
 const SEED = '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60';
 const PUBLIC = 'd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a';
 
-const mockConfig = { internal: { encryptionScopeSigningKey: '', legacyS2sKey: '' } };
+const mockConfig = { internal: { encryptionScopeSigningKey: '' } };
 const context: { workspaceId: string | null; userId?: string } = { workspaceId: null };
 
 jest.mock('@/config/env', () => ({ config: mockConfig }));
@@ -15,7 +15,7 @@ jest.mock('@/database/tenant/context', () => ({
 
 import { canMintScopeTokens, mintScopeToken, SCOPE_TOKEN_HEADER, scopeTokenWorkspace, ScopeTokenError } from './scopeToken';
 import { runWithJobScope } from '@/services/scopeContext';
-import { LEGACY_JOB_HEADER, LEGACY_KEY_HEADER, scopeHeadersFor } from '@/services/scopeHeaders';
+import { JOB_NAME_HEADER, scopeHeadersFor } from '@/services/scopeHeaders';
 
 const publicKey = createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(PUBLIC, 'hex')]), format: 'der', type: 'spki' });
 
@@ -27,7 +27,6 @@ function open(token: string) {
 
 beforeEach(() => {
   mockConfig.internal.encryptionScopeSigningKey = `1:${SEED}`;
-  mockConfig.internal.legacyS2sKey = '';
   context.workspaceId = null;
   context.userId = undefined;
 });
@@ -76,13 +75,12 @@ describe('scopeHeadersFor', () => {
     expect(open(org).claims).toMatchObject({ oid: 'o1' });
   });
 
-  it('in a worker: the job token, or the legacy pair for a job with none', () => {
+  it('in a worker: the job token, or the job name for a job with none', () => {
     const token = mintScopeToken({ wid: 'ws1', sub: 'job:q' });
     mockConfig.internal.encryptionScopeSigningKey = '';
     expect(runWithJobScope({ token, queue: 'q' }, () => scopeHeadersFor({ workspaceId: 'ws1' }))).toEqual({ [SCOPE_TOKEN_HEADER]: token });
     expect(() => runWithJobScope({ token, queue: 'q' }, () => scopeHeadersFor({ workspaceId: 'ws2' }))).toThrow(ScopeTokenError);
-    expect(runWithJobScope({ queue: 'cron' }, () => scopeHeadersFor({ workspaceId: 'ws1' }))).toEqual({});
-    mockConfig.internal.legacyS2sKey = 'k';
-    expect(runWithJobScope({ queue: 'cron' }, () => scopeHeadersFor({ workspaceId: 'ws1' }))).toEqual({ [LEGACY_JOB_HEADER]: 'cron', [LEGACY_KEY_HEADER]: 'k' });
+    expect(runWithJobScope({ queue: 'cron' }, () => scopeHeadersFor({ workspaceId: 'ws1' }))).toEqual({ [JOB_NAME_HEADER]: 'cron' });
+    expect(scopeHeadersFor({ workspaceId: 'ws1' })).toEqual({ [JOB_NAME_HEADER]: 'no-job' });
   });
 });

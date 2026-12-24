@@ -6,15 +6,14 @@
  * - Otherwise, a deployment that can sign (the backend) signs a fresh token for the current workspace context;
  *   `target.workspaceId` (what the call site names) is only used when there is no context, and naming a
  *   different workspace than the context is a bug, so it throws.
- * - A job with no token (repeatable and poll jobs) sends its queue's name and the legacy key instead.
+ * - A job with no token (repeatable and poll jobs) sends its queue's name instead; the caller's own
+ *   service key goes with it as on every internal call.
  */
-import { config } from '@/config/env';
 import { currentWorkspaceId, getContextOrNull } from '@/database/tenant/context';
 import { canMintScopeTokens, mintScopeToken, SCOPE_TOKEN_HEADER, scopeTokenWorkspace, ScopeTokenError } from '@/services/encryption/scopeToken';
 import { currentJobQueue, currentJobScopeToken } from '@/services/scopeContext';
 
-export const LEGACY_JOB_HEADER = 'x-enc-legacy';
-export const LEGACY_KEY_HEADER = 'x-enc-legacy-key';
+export const JOB_NAME_HEADER = 'x-enc-job';
 
 export type ScopeTarget = {
   workspaceId?: string;
@@ -55,7 +54,5 @@ export function scopeHeadersFor(target: ScopeTarget): Record<string, string> {
   const token = scopeTokenFor(target);
   if (token) return { [SCOPE_TOKEN_HEADER]: token };
   if (canMintScopeTokens()) throw new ScopeTokenError('No workspace or org to scope the call to');
-  const legacyKey = config.internal.legacyS2sKey;
-  if (!legacyKey) return {};
-  return { [LEGACY_JOB_HEADER]: currentJobQueue() ?? 'no-job', [LEGACY_KEY_HEADER]: legacyKey };
+  return { [JOB_NAME_HEADER]: currentJobQueue() ?? 'no-job' };
 }
