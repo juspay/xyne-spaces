@@ -221,8 +221,9 @@ const envSchema = Joi.object({
   // The development key pair ships in LiveKit's own published sample config, so a
   // deployment that keeps it signs room tokens anyone can mint. Empty stays valid:
   // deployments without calls do not configure LiveKit at all.
-  // The pair is KMS ciphertext that the encryption service alone can open: the egress gateway does
-  // everything that needs it, and nothing here signs or calls LiveKit itself.
+  // With the egress gateway (TRANSIT_PROXY_EGRESS_URL) the pair is KMS ciphertext that the encryption
+  // service alone can open, and the gateway does everything that needs it. With no gateway and
+  // ENABLE_DB_ENCRYPTION off it is the plain pair, and the backend signs with it (sendLivekit).
   LIVEKIT_API_KEY: Joi.string().allow('').invalid('devkey').default('').messages({
     'any.invalid': 'LIVEKIT_API_KEY must not be the published development key',
   }),
@@ -1250,7 +1251,7 @@ export const config = {
     apiKey: envVars.SAM_API_KEY,
   },
   livekit: {
-    // Ciphertext, only passed on (sendLivekit): not usable as a key pair.
+    // Ciphertext, only passed on, with the egress gateway; the plain pair without it (sendLivekit).
     apiKey: envVars.LIVEKIT_API_KEY,
     apiSecret: envVars.LIVEKIT_API_SECRET,
     url: envVars.LIVEKIT_URL,
