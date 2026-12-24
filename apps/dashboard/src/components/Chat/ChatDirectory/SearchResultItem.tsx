@@ -386,11 +386,12 @@ const SearchResultItemContent = ({
   const handleMouseEnter = onItemMouseEnter ? () => onItemMouseEnter(result) : undefined;
   const handleMouseLeave = onItemMouseLeave || undefined;
 
-  // Plain-text title for the Cmd+K data-item-label. A regex, not a DOM parser, since it runs per
-  // result row per keystroke: tags go first (the `<hi>` match marks), then any angle bracket
-  // left over, so no tag can be put back together from what remains.
+  // Plain-text title for the Cmd+K data-item-label. No DOM parser, since it runs per result row
+  // per keystroke. A search title carries only `<hi>` match marks: those are cut out as fixed
+  // strings, then every angle bracket that is left goes, one character at a time, so nothing
+  // tag-shaped can survive or form again.
   const itemLabel = stripDlpTokens(
-    (result.title || '').replace(/<[^>]*>/g, '').replace(/[<>]/g, ''),
+    (result.title || '').split('<hi>').join('').split('</hi>').join('').replace(/[<>]/g, ''),
   );
 
   switch (result.type) {
