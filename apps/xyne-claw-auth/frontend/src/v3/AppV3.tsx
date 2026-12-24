@@ -23,7 +23,6 @@ import { FastSubagentsOpsPage } from "./components/FastSubagentsOpsPage";
 import { LoopCommandsPage } from "./components/LoopCommandsPage";
 import { LoopGraphEditor } from "./components/loops/LoopGraphEditor";
 import { SkillsPageV3 } from "./components/SkillsPageV3";
-import { McpGatewayRegistryPageV3 } from "./components/McpGatewayRegistryPageV3";
 import { SettingsPageV3 } from "./components/SettingsPageV3";
 import { AccessRequestsPage } from "./components/AccessRequestsPage";
 import { OrganizationsPageV3 } from "./components/OrganizationsPageV3";
@@ -198,11 +197,6 @@ export function AppV3() {
                 <SkillsPageV3 isAgentAdmin={isAgentAdmin} />
               </div>
             } />
-            <Route path="/v3/gateway-registry" element={
-              <div className="flex flex-1 flex-col overflow-hidden rounded-xl bg-xyne-surface shadow-sm">
-                <McpGatewayRegistryPageV3 isAgentAdmin={isAgentAdmin} />
-              </div>
-            } />
             <Route path="/v3/settings" element={
               <div className="flex flex-1 flex-col overflow-hidden rounded-xl bg-xyne-surface shadow-sm">
                 <SettingsPageV3 />
@@ -277,6 +271,7 @@ export function AppV3() {
               </div>
             } />
             <Route path="/v3/approval" element={<Navigate to="/v3/dashboard" replace />} />
+            <Route path="/v3/gateway-registry" element={<Navigate to="/v3/mcp" replace />} />
 
             <Route
               path="/v3/admin"

@@ -69,10 +69,6 @@ describe("classifyToolError (XYNE-66467)", () => {
     );
   });
 
-  it("prefers an out-of-band status (gateway backendStatus) over text", () => {
-    expect(classifyToolError(new Error("HTTP 500"), { tool: "x", status: 409 }).code).toBe("CONFLICT");
-  });
-
   it("passes a readable validation message through for INVALID_INPUT, but never raw JSON", () => {
     const readable = classifyToolError(
       new SpacesApiError(400, 'Spaces API 400: {"error":"title is required"}'),

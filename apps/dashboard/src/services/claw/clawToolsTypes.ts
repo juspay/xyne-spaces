@@ -12,10 +12,8 @@ export interface IntegrationToolEntry {
 export interface Integration {
   slug: string;
   label: string;
-  kind: 'mcp' | 'builtin' | 'custom' | 'gateway';
+  kind: 'mcp' | 'builtin' | 'custom';
   connected: boolean;
-  /** Only populated for kind==="gateway". Lists every backendId registered under this serviceName. */
-  backendIds?: string[];
   readTools: IntegrationToolEntry[];
   writeTools: IntegrationToolEntry[];
   /** How many agents select tools from this integration (popularity). */
@@ -54,7 +52,6 @@ export interface ToolboxSelection {
   subagents: string[];
   direct: string[];
   custom: string[];
-  gateway?: string[];
 }
 
 /**

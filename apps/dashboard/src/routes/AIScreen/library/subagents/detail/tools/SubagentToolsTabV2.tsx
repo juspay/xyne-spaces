@@ -63,7 +63,7 @@ export function SubagentToolsTabV2({
   const custom = useMemo(() => subagent.tools?.custom ?? [], [subagent.tools?.custom]);
 
   const committed = useMemo<SubagentSelection>(
-    () => normalizeSelection({ subagents: [], direct, custom, gateway: [] }),
+    () => normalizeSelection({ subagents: [], direct, custom }),
     [direct, custom],
   );
   const selection = useOptimisticSave<SubagentSelection>(committed);

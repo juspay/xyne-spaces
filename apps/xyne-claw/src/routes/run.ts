@@ -2355,16 +2355,13 @@ async function processBoundTask(
       const allowedSubagents = new Set(cfg.subagents ?? []);
       const allowedDirect = cfg.direct ?? [];
       const allowedCustom = expandCustomSelection(cfg.custom);
-      const allowedGatewayServices = new Set(cfg.gateway ?? []);
       return tools.filter((t) => {
         if (sets.subagentTools.some((s) => s.name === t.name)) {
           return allowedSubagents.has(t.name);
         }
         if (sets.directTools.some((d) => d.name === t.name)) {
-          const serviceName = (t as { serviceName?: string }).serviceName;
           const selectionKey = (t as { selectionKey?: string }).selectionKey;
           return selectedAsDirect(t, allowedDirect) ||
-            (serviceName ? allowedGatewayServices.has(serviceName) : false) ||
             (selectionKey ? allowedCustom.has(selectionKey) : false);
         }
         if (sets.customTools.some((c) => c.name === t.name)) {
@@ -2775,8 +2772,6 @@ async function processBoundTask(
       const allowedSubagents = new Set(toolsConfigEarly.subagents ?? []);
       const allowedDirect = toolsConfigEarly.direct ?? [];
       const allowedCustom = expandCustomSelection(toolsConfigEarly.custom);
-      const allowedGatewayServices = new Set(toolsConfigEarly.gateway ?? []);
-
 
       const grantedByConfig = (t: (typeof allTools)[number]): boolean => {
         if (subagentTools.some((s) => s.name === t.name))
@@ -2795,11 +2790,6 @@ async function processBoundTask(
           // accidentally grant tools from server B that share a bare name.
           const toolSelectionKey = (t as { selectionKey?: string }).selectionKey;
           const isDirectPick = matchesDirectPick(t, allowedDirect);
-          // Gateway tools are exposed as direct tools; keep them when their
-          // service name (e.g. "mettle") is selected in tools.gateway.
-          // Use stable serviceName metadata instead of mutable display label.
-          const toolServiceName = (t as { serviceName?: string }).serviceName;
-          const isGatewayPick = toolServiceName ? allowedGatewayServices.has(toolServiceName) : false;
           // Some claw-auth-executed direct tools are catalogued under "System
           // Tools" (source custom:*), so the user selects them by slug into
           // tools.custom rather than by name into tools.direct (e.g. webfetch).
@@ -2807,7 +2797,7 @@ async function processBoundTask(
           // in the MCP service through the data plane while the picker shows it
           // as a System Tool. See xyne-claw-shared mcp/webfetch-tools.ts.
           const isCustomPick = toolSelectionKey ? allowedCustom.has(toolSelectionKey) : false;
-          return isDirectPick || isGatewayPick || isCustomPick;
+          return isDirectPick || isCustomPick;
         }
         if (customToolDefs.some((c) => c.name === t.name)) {
           // Slash-command contracts own their minimum palette. Keep these

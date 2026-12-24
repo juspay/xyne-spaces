@@ -2,11 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { AgentToolsConfig } from "xyne-claw-shared";
 import type { McpServerTools } from "../mcp/types.js";
 import {
-  gatewayCatalogSource,
-  gatewayToolSelectionKey,
-  parseGatewayCatalogSource,
-} from "../mcpgateway/key-format.js";
-import {
   buildSubagentToolRefs,
   filterMcpServerToolsForAgentConfig,
   isMcpToolAllowedByAgentConfig,
@@ -15,21 +10,13 @@ import {
   subagentReferencingTool,
 } from "./mcp-agent-tools.js";
 
-function parseGatewayServerType(serverType: string): { serviceName: string; backendId?: string } | null {
-  const parsed = parseGatewayCatalogSource(serverType);
-  if (parsed) return { serviceName: parsed.serviceName, backendId: parsed.backendId };
-  if (!serverType.startsWith("gateway:")) return null;
-  const serviceName = serverType.slice("gateway:".length).trim();
-  return serviceName && !serviceName.includes(":") ? { serviceName } : null;
-}
-
 function allowed(
   config: AgentToolsConfig | undefined,
   serverType: string,
   serverName: string,
   tool: string | { name: string; selectionKey?: string },
 ): boolean {
-  return isMcpToolAllowedByAgentConfig(config, serverType, serverName, tool, parseGatewayServerType);
+  return isMcpToolAllowedByAgentConfig(config, serverType, serverName, tool);
 }
 
 function serverTools(serverType: string, serverName: string, toolNames: string[]): McpServerTools {
@@ -60,22 +47,6 @@ describe("MCP agent tool allow-set matcher", () => {
     expect(allowed(config, "slack", "Slack", "search")).toBe(false);
   });
 
-  it("allows a persisted gateway tool selection key only for that gateway tool", () => {
-    const key = gatewayToolSelectionKey("jira", "primary", "search");
-    const config = { direct: [key] };
-    expect(allowed(config, gatewayCatalogSource("jira", "primary"), "jira/primary", "search")).toBe(true);
-    expect(allowed(config, "github", "GitHub", "search")).toBe(false);
-  });
-
-  it("allows a persisted gateway catalog source for every tool on that backend", () => {
-    const source = gatewayCatalogSource("jira", "primary");
-    expect(allowed({ gateway: [source] }, source, "jira/primary", "create_issue")).toBe(true);
-  });
-
-  it("allows a persisted gateway service name across that service", () => {
-    expect(allowed({ gateway: ["jira"] }, gatewayCatalogSource("jira", "primary"), "jira/primary", "create_issue")).toBe(true);
-  });
-
   it("allows persisted custom/System tool slugs through selectionKey", () => {
     expect(allowed({ custom: ["webfetch"] }, "mcp-builtin", "Built-in", { name: "webfetch", selectionKey: "webfetch" })).toBe(true);
   });
@@ -89,7 +60,6 @@ describe("MCP agent tool allow-set matcher", () => {
     const listed = filterMcpServerToolsForAgentConfig(
       serverTools("github", "Friendly GitHub", ["search_code", "create_issue"]),
       config,
-      parseGatewayServerType,
     );
     expect(listed?.tools.map((tool) => tool.name)).toEqual(["search_code"]);
     expect(allowed(config, "github", "Friendly GitHub", "search_code")).toBe(true);
@@ -98,12 +68,12 @@ describe("MCP agent tool allow-set matcher", () => {
   it("exempts knowledge-base from strict agent tool filtering", () => {
     const kb = serverTools("knowledge-base", "Knowledge Base", ["kb-search"]);
     expect(shouldBypassMcpToolAgentFilter(kb.serverType)).toBe(true);
-    expect(filterMcpServerToolsForAgentConfig(kb, { direct: ["unrelated"] }, parseGatewayServerType)).toBe(kb);
+    expect(filterMcpServerToolsForAgentConfig(kb, { direct: ["unrelated"] })).toBe(kb);
   });
 
   it("does not filter when strict mode is off and no config is supplied to the matcher", () => {
     const all = serverTools("github", "GitHub", ["search", "create_issue"]);
-    expect(filterMcpServerToolsForAgentConfig(all, undefined, parseGatewayServerType)).toBe(all);
+    expect(filterMcpServerToolsForAgentConfig(all, undefined)).toBe(all);
   });
 
   it("allows calls when there is no agent tools config", () => {
@@ -116,7 +86,7 @@ describe("agent metrics System Tools (claw-builtin)", () => {
     serverType: "claw-builtin", serverName: "Built-in", writeTools: [],
     tools: ["webfetch", "get_agent_metrics", "find_metric_sessions"].map((name) => ({ name, description: "", inputSchema: {}, selectionKey: name, readOnly: true })),
   });
-  const names = (config: object) => filterMcpServerToolsForAgentConfig(builtin(), config as AgentToolsConfig, parseGatewayServerType)?.tools.map((t) => t.name);
+  const names = (config: object) => filterMcpServerToolsForAgentConfig(builtin(), config as AgentToolsConfig)?.tools.map((t) => t.name);
 
   it("a grant allows only its tool, in either spelling", () => {
     expect(allowed({ custom: ["get-agent-metrics"] }, "claw-builtin", "Built-in", { name: "get_agent_metrics", selectionKey: "get_agent_metrics" })).toBe(true);
@@ -146,7 +116,6 @@ describe("custom subagent tool references surviving enforcement", () => {
     const result = filterMcpServerToolsForAgentConfig(
       grafanaServer(),
       config,
-      parseGatewayServerType,
       grafanaSubagentRefs(),
       retained,
     );
@@ -159,7 +128,6 @@ describe("custom subagent tool references surviving enforcement", () => {
     const result = filterMcpServerToolsForAgentConfig(
       serverTools("figma", "Figma", ["get_file", "get_comments"]),
       config,
-      parseGatewayServerType,
       grafanaSubagentRefs(),
     );
     expect(result).toBeNull();
@@ -185,13 +153,11 @@ describe("custom subagent tool references surviving enforcement", () => {
     const withRefs = filterMcpServerToolsForAgentConfig(
       serverTools("github", "GitHub", ["search_code", "create_issue"]),
       config,
-      parseGatewayServerType,
       [],
     );
     const withoutRefs = filterMcpServerToolsForAgentConfig(
       serverTools("github", "GitHub", ["search_code", "create_issue"]),
       config,
-      parseGatewayServerType,
     );
     expect(withRefs?.tools.map((t) => t.name)).toEqual(["search_code"]);
     expect(withoutRefs?.tools.map((t) => t.name)).toEqual(["search_code"]);
@@ -207,7 +173,7 @@ describe("custom subagent tool references surviving enforcement", () => {
 });
 
 describe("mcpServerMayServeAgentConfig", () => {
-  const base = { serverName: "Server", parseGatewayServerType };
+  const base = { serverName: "Server" };
 
   it("keeps every server when the agent has no tools config", () => {
     expect(mcpServerMayServeAgentConfig({ ...base, config: undefined, serverType: "port", knownTools: [{ name: "x" }] })).toBe(true);

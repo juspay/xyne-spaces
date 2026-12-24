@@ -7,7 +7,7 @@
  * so a plain permission problem looked like a platform outage. The HTTP status
  * of the upstream call is the single best signal of what went wrong, so we keep
  * it (from `SpacesApiError.status`, the MCP `_meta.httpStatus` the runner lifts
- * onto the thrown error, the gateway's `backendStatus`, or — as a last resort —
+ * onto the thrown error, or — as a last resort —
  * the historical `Spaces API <status>:` message prefix) and map it to a stable
  * code from `@xyne/shared`.
  *
@@ -31,8 +31,6 @@ export interface FlowActionErrorResponse {
 export interface ClassifyToolErrorContext {
   /** Tool name, e.g. `spaces-edit-canvas` — used to pick resource-specific copy. */
   tool: string;
-  /** HTTP status known out-of-band (e.g. the MCP gateway's `backendStatus`). */
-  status?: number;
 }
 
 const SPACES_STATUS_RE = /Spaces (?:app )?API (\d{3})\b/i;
@@ -151,7 +149,7 @@ export function classifyToolError(err: unknown, ctx: ClassifyToolErrorContext): 
     return flowActionError("PERMISSION_DENIED", "The bot isn't part of that channel. Add it to the channel, then try again.");
   }
   const raw = errMsg(err);
-  const status = ctx.status ?? extractErrorStatus(err);
+  const status = extractErrorStatus(err);
   let code: FlowActionErrorCode;
   if (status !== undefined && status !== 0) {
     code = flowActionErrorCodeFromStatus(status);

@@ -10,13 +10,13 @@
  * describes the created agent are built from the same shape.
  *
  * Capability resolution is deliberately CONSERVATIVE. A token is accepted only
- * as an exact match on a catalog subagent name, custom tool slug, MCP tool
- * selection key, or gateway integration slug. Near-misses are reported on the
- * card instead of being silently guessed into the wrong bucket.
+ * as an exact match on a catalog subagent name, custom tool slug, or MCP tool
+ * selection key. Near-misses are reported on the card instead of being silently guessed into the wrong bucket.
  */
 
 import {
   agentIdentity,
+  parseToolsConfig,
   type AgentCapability,
   type AgentIdentity,
   type AgentKnowledge,
@@ -63,8 +63,6 @@ export interface ResolvedCapabilities {
   subagents: string[];
   /** config.tools.direct — matched MCP tool selection keys. */
   direct: string[];
-  /** config.tools.gateway — matched gateway service/source selection keys. */
-  gateway: string[];
   /** config.tools.custom — matched custom tool slugs. */
   custom: string[];
   /** config.tools.callableAgents — matched agent slugs this agent may call. */
@@ -104,12 +102,6 @@ export async function resolveAgentCapabilities(
       if (tool.name && !directBySlug.has(tool.name)) directBySlug.set(tool.name, { integration, tool });
     }
   }
-  const gatewayBySlug = new Map(
-    catalog.integrations
-      .filter((integration) => integration.kind === "gateway")
-      .map((integration) => [integration.slug, integration] as const),
-  );
-
   const parentOf = (slug: string): { parentId: string; parentLabel: string } | undefined => {
     const integration = directBySlug.get(slug)?.integration;
     if (!integration) return undefined;
@@ -118,7 +110,6 @@ export async function resolveAgentCapabilities(
 
   const subagents: string[] = [];
   const direct: string[] = [];
-  const gateway: string[] = [];
   const custom: string[] = [];
   const callableAgents: string[] = [];
   const unknown: string[] = [];
@@ -131,7 +122,6 @@ export async function resolveAgentCapabilities(
     if (subagentByName.has(token)) subagents.push(token);
     else if (customBySlug.has(token)) custom.push(token);
     else if (directBySlug.has(token)) direct.push(token);
-    else if (gatewayBySlug.has(token)) gateway.push(token);
     else if (agentBySlug.has(token)) callableAgents.push(token);
     else unknown.push(token);
   }
@@ -190,12 +180,6 @@ export async function resolveAgentCapabilities(
         ...(parentOf(slug) ?? {}),
       };
     }),
-    ...gateway.map((slug) => ({
-      id: slug,
-      label: gatewayBySlug.get(slug)?.label ?? slug,
-      kind: "tool" as const,
-      group: "mcp" as const,
-    })),
     ...custom.map((slug) => ({
       id: slug,
       label: customBySlug.get(slug)?.name ?? slug,
@@ -215,18 +199,16 @@ export async function resolveAgentCapabilities(
     }),
   ];
 
-  return { capabilities, subagents, direct, gateway, custom, callableAgents, unknown };
+  return { capabilities, subagents, direct, custom, callableAgents, unknown };
 }
 
 /**
  * Flatten a persisted agent's `config.tools` back into the flat identifier list
- * `resolveAgentCapabilities` takes. Only the two buckets the resolver owns are
- * read; gateway/direct selections are a different addressing scheme and are not
- * capabilities in this card's sense.
+ * `resolveAgentCapabilities` takes.
  */
 export function toolIdsFromConfig(config: unknown): string[] {
   const record = (config ?? {}) as Record<string, unknown>;
-  const tools = (record["tools"] ?? {}) as Record<string, unknown>;
+  const tools = (parseToolsConfig(record) ?? {}) as Record<string, unknown>;
   const read = (key: string): string[] =>
     Array.isArray(tools[key])
       ? (tools[key] as unknown[]).filter((v): v is string => typeof v === "string")
@@ -234,7 +216,6 @@ export function toolIdsFromConfig(config: unknown): string[] {
   return [
     ...read("subagents"),
     ...read("direct"),
-    ...read("gateway"),
     ...read("custom"),
     ...read("callableAgents"),
   ];
@@ -244,19 +225,17 @@ export function toolIdsFromConfig(config: unknown): string[] {
 export function toConfigTools(
   resolved: Pick<
     ResolvedCapabilities,
-    "subagents" | "direct" | "gateway" | "custom" | "callableAgents"
+    "subagents" | "direct" | "custom" | "callableAgents"
   >,
 ): {
   subagents?: string[];
   direct?: string[];
-  gateway?: string[];
   custom?: string[];
   callableAgents?: string[];
 } {
   return {
     ...(resolved.subagents.length > 0 ? { subagents: resolved.subagents } : {}),
     ...(resolved.direct.length > 0 ? { direct: resolved.direct } : {}),
-    ...(resolved.gateway.length > 0 ? { gateway: resolved.gateway } : {}),
     ...(resolved.custom.length > 0 ? { custom: resolved.custom } : {}),
     ...(resolved.callableAgents.length > 0 ? { callableAgents: resolved.callableAgents } : {}),
   };
@@ -276,7 +255,7 @@ export function expandMcpRequests(
 
   const byKey = new Map<string, Integration>();
   for (const integration of catalog.integrations) {
-    if (integration.kind !== "mcp" && integration.kind !== "gateway") continue;
+    if (integration.kind !== "mcp") continue;
     byKey.set(integration.slug.toLowerCase(), integration);
     byKey.set(integration.label.toLowerCase(), integration);
   }
@@ -292,10 +271,6 @@ export function expandMcpRequests(
     }
     if (seenIntegration.has(integration.slug)) continue;
     seenIntegration.add(integration.slug);
-    if (integration.kind === "gateway") {
-      tokens.push(integration.slug);
-      continue;
-    }
     for (const tool of [...integration.readTools, ...integration.writeTools]) {
       tokens.push(tool.name || tool.slug);
     }
@@ -546,7 +521,6 @@ export interface AgentDraftEdits {
   toolSelection?: {
     subagents?: string[];
     direct?: string[];
-    gateway?: string[];
     custom?: string[];
     callableAgents?: string[];
   };
@@ -582,7 +556,6 @@ export function parseAgentDraftEdits(raw: unknown): AgentDraftEdits | undefined 
     edits.toolSelection = {
       subagents: bucket("subagents"),
       direct: bucket("direct"),
-      gateway: bucket("gateway"),
       custom: bucket("custom"),
       callableAgents: bucket("callableAgents"),
     };
@@ -637,7 +610,6 @@ export function flattenToolSelection(selection: AgentDraftEdits["toolSelection"]
   return [
     ...(selection.subagents ?? []),
     ...(selection.direct ?? []),
-    ...(selection.gateway ?? []),
     ...(selection.custom ?? []),
     ...(selection.callableAgents ?? []),
   ];
@@ -1030,7 +1002,7 @@ export async function resolveAgentDraft(
 /** Catalog fetch isolated so the resolver stays testable and the import stays lazy. */
 async function buildCatalogFor(orgId: string): Promise<AvailableToolsCatalog> {
   const { buildAvailableToolsCatalog } = await import("../routes/tools.js");
-  return buildAvailableToolsCatalog(undefined, orgId);
+  return buildAvailableToolsCatalog(orgId);
 }
 
 export async function listCallableAgentOptions(
