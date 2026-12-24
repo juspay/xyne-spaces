@@ -6,7 +6,7 @@ import { logger } from '@/utils/logger';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { fileSchema, messageSchema, ticketSchema, SubApp } from '@/vespa/src/types';
 import { NAMESPACE } from '@/vespa/vespaConfig';
-import { isSupportedMimeType } from '@/services/fileProcessor';
+import { isSupportedMimeType } from '@xyne/transform/file-processor';
 import { currentWorkspaceId } from '@/database/tenant/context';
 import { VespaInsertionStatus, VespaOperationType } from '@xyne/shared';
 

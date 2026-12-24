@@ -68,7 +68,7 @@ export function createApp(): Application {
   // Open a request-backed tenant scope for every route, once, here. Auth-agnostic:
   // resolves req.user lazily at DB-call time so the workspaceId stamper can read it.
   app.use(tenantScopeMiddleware);
-  // Marks requests whose files travel as transit containers (every route but PLAINTEXT_FILE_ROUTES).
+  // Marks downloads whose files travel as transit containers (uploads: their contract, framework/api.ts).
   app.use(clientFileEncryption);
 
   // 3. Typed routes.

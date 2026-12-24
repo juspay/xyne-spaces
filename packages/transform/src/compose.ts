@@ -492,6 +492,12 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     });
   },
   mailMime: (inputs) => {
+    const mailAttachmentContent = (content: NonNullable<typeof inputs.attachments>[number]['content']) => {
+      if ('base64' in content) return { base64: content.base64 };
+      if ('text' in content) return { text: joinMailText(content.text) };
+      // The encryption service opens a stored file before the template runs; one left unopened is a bug.
+      throw new Error('mailMime: a stored file attachment reached the transformer unopened');
+    };
     const raw = buildMailMime({
       from: inputs.from,
       to: inputs.to,
@@ -506,7 +512,7 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
         name: joinMailText(attachment.name),
         contentType: attachment.contentType,
         ...(attachment.cid !== undefined && { cid: attachment.cid }),
-        content: 'base64' in attachment.content ? { base64: attachment.content.base64 } : { text: joinMailText(attachment.content.text) },
+        content: mailAttachmentContent(attachment.content),
       })),
       boundaryKey: inputs.boundaryKey,
       messageId: inputs.messageId,

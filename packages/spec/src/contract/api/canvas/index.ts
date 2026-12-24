@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { claw } from './claw/index.js';
 import { unreadableString } from '../../../core/unreadable-string.js';
 import { canvasStoredContentSchema } from '../../mutators.js';
+import { unreadableFile } from '../../../core/unreadable-file.js';
 
 // ─── Canvases (/canvas/...): dashboard login. ────────────────────────────────────────────
 // Opening a canvas (its socket ticket and key), a canvas's labels, @mention notifications, a canvas made from markdown, and a file uploaded
@@ -200,6 +201,8 @@ export const canvas = route('/canvas', {
     method: 'POST',
     path: '/upload',
     body: z.object({
+      // Shown through the API client (resolveFileUrl), which opens it like any encrypted download.
+      file: unreadableFile(),
       canvasId: z.unknown().optional(),
       width: z.unknown().optional(),
       height: z.unknown().optional(),

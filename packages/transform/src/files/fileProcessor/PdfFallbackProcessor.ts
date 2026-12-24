@@ -4,7 +4,7 @@ export {
   PdfProcessor as PdfFallbackProcessor,
   PdfPageCountExceededError,
   PDF_PROCESSING_METHOD,
-} from '@/common/pdf/pdfProcessor'
+} from './pdf/pdfProcessor.js'
 export type {
   PdfProcessingMethod,
   DoclingStagedPart,
@@ -12,4 +12,4 @@ export type {
   DoclingPageChunk,
   DoclingPageChunkResult,
   LoadedPdfDocument,
-} from '@/common/pdf/pdfProcessor'
+} from './pdf/pdfProcessor.js'

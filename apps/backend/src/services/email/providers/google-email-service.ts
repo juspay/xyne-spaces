@@ -2,7 +2,7 @@ import { google } from 'googleapis';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { BaseEmailService, EmailResult, SendEmailParams } from '../base-email-service';
-import { buildGmailRaw, sendUnreadableGmailRaw } from '../unreadableMail';
+import { buildGmailRaw, hasStoredMailFile, sendUnreadableGmailRaw } from '../unreadableMail';
 
 // Timeout for token refresh and send, so failures don't hang the request.
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -114,7 +114,7 @@ export class GoogleEmailService extends BaseEmailService {
       // id is read as a fact.
       const token = (await this.oauth2Client?.getAccessToken())?.token;
       if (!token) throw new Error('No access token returned');
-      const messageId = (await sendUnreadableGmailRaw({ raw, accessToken: token, workspaceId: params.workspaceId })).id;
+      const messageId = (await sendUnreadableGmailRaw({ raw, accessToken: token, workspaceId: params.workspaceId, fileRequest: hasStoredMailFile(attachments) })).id;
 
       logger.info(`[GoogleEmailService] Email sent: ${messageId}`);
       return { success: true, messageId };

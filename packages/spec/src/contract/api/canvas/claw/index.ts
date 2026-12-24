@@ -1,5 +1,6 @@
 import { route } from '../../../../core/api-route.js';
 import { unreadableString } from '../../../../core/unreadable-string.js';
+// import { unreadableFile } from '../../../../core/unreadable-file.js'; (POST /canvas/claw/upload is commented out)
 import { z } from 'zod';
 import { clawPage, commaList, queryFlag } from '../../claw-query.js';
 import { CanvasVisibility } from '../../../enums.js';
@@ -113,26 +114,27 @@ export const claw = route('/claw', {
       viewAccessId: z.string(),
     }),
   },
-  /**
-   * Multipart: one file `file`, and the text fields `canvasId` (required by the backend, which
-   * answers its own 400) and `width` / `height` (an image's or a video's size).
-   */
-  upload: {
-    method: 'POST',
-    path: '/upload',
-    body: z.object({
-      canvasId: z.unknown().optional(),
-      width: z.unknown().optional(),
-      height: z.unknown().optional(),
-    }),
-    response: z.object({
-      attachmentId: z.string(),
-      fileName: z.string(),
-      fileSize: z.number(),
-      mimeType: z.string(),
-      thumbnailUrl: z.string().nullable(),
-    }),
-  },
+  // /**
+   // * Multipart: one file `file`, and the text fields `canvasId` (required by the backend, which
+   // * answers its own 400) and `width` / `height` (an image's or a video's size).
+   // */
+  // upload: {
+    // method: 'POST',
+    // path: '/upload',
+    // body: z.object({
+      // file: unreadableFile(),
+      // canvasId: z.unknown().optional(),
+      // width: z.unknown().optional(),
+      // height: z.unknown().optional(),
+    // }),
+    // response: z.object({
+      // attachmentId: z.string(),
+      // fileName: z.string(),
+      // fileSize: z.number(),
+      // mimeType: z.string(),
+      // thumbnailUrl: z.string().nullable(),
+    // }),
+  // },
   /** The workspace's label names, `query` a prefix; `offset` and `limit` (at most 100, default 50) are read leniently. */
   labelSuggestions: {
     method: 'GET',

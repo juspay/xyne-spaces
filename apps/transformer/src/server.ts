@@ -1,10 +1,10 @@
 // The transformer: runs `runExtractors` (facts) and `runComposeTemplate` (values the backend stores
-// but cannot build) from @xyne/transform on plaintext the encryption service has just decrypted
+// but cannot build) and `runFileTransform` (a file's plaintext, streamed) from @xyne/transform on plaintext the encryption service has just decrypted
 // (its TRANSFORMER_URL), and extracts a decrypted file's text chunks for indexing (@xyne/file-extract:
 // the pure parsers only, no OCR). No DB, no outbound calls, no persistence, and request text is never logged.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { timingSafeEqual, createHash } from 'node:crypto';
-import { forgetParsedGmailMessage, runComposeTemplate, runExtractors } from '@xyne/transform';
+import { FileTransformRejected, forgetParsedGmailMessage, runComposeTemplate, runExtractors, runFileTransform } from '@xyne/transform';
 import { EXTRACTORS, isComposeTemplateName, type ExtractorName, type ExtractorParams } from '@xyne/spec';
 import { extractFile } from '@xyne/file-extract';
 import type { KmsSecrets } from './kmsSecrets.js';
@@ -13,10 +13,18 @@ export type TransformerConfig = {
   port: number;
   /** Every request but /health must send it as `x-s2s-key`: the encryption service's TRANSFORMER_S2S_KEY. */
   s2sKey: string;
+  /**
+   * JSON limit of the file routes, in bytes (`FILE_JSON_LIMIT_MB`, default 64, at least 10): the
+   * /compose-batch body (a mail carries its attachments as base64, so a 25 MB attachment needs
+   * about 34 MB) and /transform-file's inputs frame. The encryption service uses the same env.
+   */
+  fileJsonLimit?: number;
 };
 
 /** Same 10 MB cap as the encryption service's JSON bodies. */
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
+/** Default FILE_JSON_LIMIT_MB. */
+const DEFAULT_FILE_JSON_MB = 64;
 /** A file sent to /extract-file: above the encryption service's 100 MB indexing limit. */
 const MAX_FILE_BYTES = 128 * 1024 * 1024;
 /** `x-extract-profile: text` chunks a file as plain text whatever its type (transcripts, canvases). */
@@ -31,7 +39,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, secrets: KmsSec
   }
   const s2sKey = secrets.TRANSFORMER_S2S_KEY ?? env.TRANSFORMER_S2S_KEY ?? '';
   if (!s2sKey) throw new Error('TRANSFORMER_S2S_KEY is required');
-  return { port, s2sKey };
+  const rawLimit = env.FILE_JSON_LIMIT_MB ?? String(DEFAULT_FILE_JSON_MB);
+  const limitMb = Number(rawLimit);
+  if (!Number.isInteger(limitMb) || limitMb < 10) {
+    throw new Error(`FILE_JSON_LIMIT_MB must be an integer of at least 10, got "${rawLimit}"`);
+  }
+  return { port, s2sKey, fileJsonLimit: limitMb * 1024 * 1024 };
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -50,8 +63,8 @@ function constantTimeEquals(value: string, expected: string): boolean {
   return timingSafeEqual(a, b);
 }
 
-function readBody(req: IncomingMessage): Promise<string> {
-  return readBytes(req, MAX_BODY_BYTES).then((bytes) => bytes.toString('utf8'));
+function readBody(req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<string> {
+  return readBytes(req, limit).then((bytes) => bytes.toString('utf8'));
 }
 
 function readBytes(req: IncomingMessage, limit: number): Promise<Buffer> {
@@ -161,7 +174,7 @@ async function handle(config: TransformerConfig, req: IncomingMessage, res: Serv
   if (path === '/compose-batch' && req.method === 'POST') {
     let raw: string;
     try {
-      raw = await readBody(req);
+      raw = await readBody(req, config.fileJsonLimit ?? DEFAULT_FILE_JSON_MB * 1024 * 1024);
     } catch {
       sendJson(res, 413, { error: 'Payload too large' });
       res.on('finish', () => req.destroy());
@@ -227,7 +240,105 @@ async function handle(config: TransformerConfig, req: IncomingMessage, res: Serv
     return;
   }
 
+  if (path === '/transform-file' && req.method === 'POST') {
+    await transformFile(config, req, res);
+    return;
+  }
+
   sendJson(res, 404, { error: 'Not found' });
+}
+
+/** A header's single string value; anything else is absent. */
+function headerString(value: string | string[] | undefined): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+/**
+ * The inputs frame at the start of a /transform-file body (a 4-byte big-endian length, then that
+ * many bytes of JSON), and the rest of the body: the file's plaintext, still streamed.
+ */
+async function splitInputsFrame(
+  req: IncomingMessage,
+  limit: number,
+): Promise<{ inputs: unknown; rest: AsyncIterable<Uint8Array> } | 'too-large' | 'missing'> {
+  const source = (req as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]();
+  let buf = Buffer.alloc(0);
+  const fill = async (n: number): Promise<boolean> => {
+    while (buf.length < n) {
+      const next = await source.next();
+      if (next.done) return false;
+      buf = Buffer.concat([buf, Buffer.from(next.value)]);
+    }
+    return true;
+  };
+  if (!(await fill(4))) return 'missing';
+  const length = buf.readUInt32BE(0);
+  if (length > limit) return 'too-large';
+  if (!(await fill(4 + length))) return 'missing';
+  const inputs: unknown = JSON.parse(buf.subarray(4, 4 + length).toString('utf8'));
+  const head = buf.subarray(4 + length);
+  const rest = (async function* () {
+    if (head.length > 0) yield new Uint8Array(head);
+    for (;;) {
+      const next = await source.next();
+      if (next.done) return;
+      yield next.value;
+    }
+  })();
+  return { inputs, rest };
+}
+
+/**
+ * POST /transform-file: `x-transform` the transform's name; the body is its inputs frame (a 4-byte
+ * big-endian length, then a JSON object, at most FILE_JSON_LIMIT_MB) followed by the file's
+ * decrypted plaintext (streamed, never held whole). The inputs are in the body, not a header, so
+ * they can be of any size.
+ * Answers the transform's JSON, or its bytes under its own Content-Type. A refused transform
+ * (unknown name, bad inputs) is a 400 naming no content.
+ */
+async function transformFile(config: TransformerConfig, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const name = headerString(req.headers['x-transform']);
+  if (!name) {
+    badRequest(res, 'x-transform is required');
+    return;
+  }
+  let split: Awaited<ReturnType<typeof splitInputsFrame>>;
+  try {
+    split = await splitInputsFrame(req, config.fileJsonLimit ?? DEFAULT_FILE_JSON_MB * 1024 * 1024);
+  } catch {
+    badRequest(res, 'transform inputs must be JSON (an object)');
+    return;
+  }
+  if (split === 'too-large') {
+    sendJson(res, 413, { error: 'Payload too large' });
+    res.on('finish', () => req.destroy());
+    return;
+  }
+  if (split === 'missing') {
+    badRequest(res, 'transform inputs are missing');
+    return;
+  }
+  const { inputs, rest } = split;
+  if (typeof inputs !== 'object' || inputs === null || Array.isArray(inputs)) {
+    badRequest(res, 'transform inputs must be JSON (an object)');
+    return;
+  }
+  let answer: Awaited<ReturnType<typeof runFileTransform>>;
+  try {
+    answer = await runFileTransform(name, rest, inputs as Record<string, unknown>);
+  } catch (error) {
+    if (error instanceof FileTransformRejected) {
+      badRequest(res, error.message);
+      return;
+    }
+    throw error;
+  }
+  if ('json' in answer) {
+    sendJson(res, 200, answer.json);
+    return;
+  }
+  res.writeHead(200, { 'content-type': answer.contentType, 'content-length': answer.bytes.byteLength });
+  res.end(answer.bytes);
 }
 
 export function createTransformerServer(config: TransformerConfig): Server {

@@ -774,7 +774,23 @@ export const mailMimeTemplate = declareComposeTemplate({
           name: mailTextSchema,
           contentType: z.string(),
           cid: z.string().optional(),
-          content: z.union([z.object({ base64: z.string() }), z.object({ text: mailTextSchema })]),
+          content: z.union([
+            z.object({ base64: z.string() }),
+            z.object({ text: mailTextSchema }),
+            // A stored file by reference (its header and chunk records, as stored): the encryption
+            // service opens it into `{ base64 }` before the template runs, so the backend never reads
+            // it. The transformer refuses one that reaches it unopened.
+            z.object({
+              storedFile: z.object({
+                header: z.string(),
+                firstIndex: z.number(),
+                totalChunks: z.number(),
+                chunks: z.string(),
+                start: z.number().optional(),
+                end: z.number().optional(),
+              }),
+            }),
+          ]),
         }),
       )
       .optional(),

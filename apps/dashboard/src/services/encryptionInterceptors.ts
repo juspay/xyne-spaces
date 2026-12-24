@@ -12,6 +12,7 @@ import {
 } from '@xyne/shared';
 import type { ClientManifestRule } from '@xyne/shared';
 import { getEncryptionState, isEncryptionReady } from '../machines/encryptionMachine';
+import { fileEncryptionActive, uploadFileContainer } from './fileEncryptionInterceptors';
 import { logger } from '../utils/logger';
 
 /** Per-request state for the stale-manifest retry. */
@@ -99,7 +100,9 @@ async function encryptWithRule(
 
   if (config.data instanceof FormData) {
     const formData = cloneFormData(config.data);
-    const { unknownKeys } = await encryptFormDataWithRule(formData, rule, encrypt);
+    // Files of the fields the rule encrypts go as transit containers (a route with no rule never gets here).
+    const encryptFile = fileEncryptionActive() ? uploadFileContainer : undefined;
+    const { unknownKeys } = await encryptFormDataWithRule(formData, rule, encrypt, encryptFile);
     warnUnknownKeys(rule, unknownKeys);
     config.data = formData;
   } else {

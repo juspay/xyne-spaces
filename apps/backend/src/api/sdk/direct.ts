@@ -13,13 +13,14 @@
 
 import { type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { z, ZodError, type ZodTypeAny } from 'zod';
-import { AccessType, BoardType, isPlaintextFileRoute, NotificationStatus } from '@xyne/shared';
+import { AccessType, BoardType, NotificationStatus } from '@xyne/shared';
 import { api, routeNames, sdkApi, sdkRouteNames, type AnyRouteContract } from '@xyne/spec';
 import { searchQuerySchema, searchSchemaQuerySchema } from './schemas/search';
 import { db } from '@/database/client';
 import { mountSdkApi, mountSdkCopy, type ImplementedApi } from '@/framework/api';
 import { repositories } from '@/database/repositories/index';
 import { authorize } from '@/middleware/authorize';
+import { storesFilesUnencrypted } from '@/middleware/clientFileEncryption';
 import { canReadTicket } from '@/services/subTicketLinkService';
 import { SdkApiError } from './errors';
 import { controllerError } from './controllerError';
@@ -846,7 +847,7 @@ export interface SdkRequestRule {
   readonly name: string;
   /** The rule's route, as the client manifest names it (`POST /tickets/:ticketId`), relative to /api. */
   readonly route: string;
-  /** The route stores files as sent (PLAINTEXT_FILE_ROUTES): they are not sent encrypted. */
+  /** The route stores files as sent (UNENCRYPTED_FILE_WRITES): they are not sent encrypted. */
   readonly plaintextFiles?: true;
 }
 
@@ -862,7 +863,7 @@ export function sdkRequestRules(): Record<string, SdkRequestRule> {
     rules[`${route.method.toUpperCase()} ${route.path}`] = {
       name,
       route: ruleRoute,
-      ...(!sdkName && isPlaintextFileRoute(contract.method, contract.path) ? { plaintextFiles: true as const } : {}),
+      ...(!sdkName && storesFilesUnencrypted(contract.method, contract.path) ? { plaintextFiles: true as const } : {}),
     };
   }
   return rules;

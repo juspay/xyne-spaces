@@ -1,5 +1,6 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
+import { unreadableFile } from '../../../core/unreadable-file.js';
 import { claw } from './claw/index.js';
 
 // Automations (dashboard login). Every answer is `Cache-Control: no-store, max-age=0`. The bodies are
@@ -83,7 +84,7 @@ export const automations = route('/automations', {
   uploadAttachment: {
     method: 'POST',
     path: '/attachments',
-    body: z.object({ stepId: z.unknown().optional() }),
+    body: z.object({ stepId: z.unknown().optional(), files: unreadableFile() }),
     response: answer(
       z.array(
         z.object({

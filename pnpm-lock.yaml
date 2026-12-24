@@ -2430,6 +2430,9 @@ importers:
       '@noble/hashes':
         specifier: 1.8.0
         version: 1.8.0
+      '@xyne/file-extract':
+        specifier: workspace:*
+        version: link:../file-extract
       '@xyne/spec':
         specifier: workspace:*
         version: link:../spec
@@ -2448,9 +2451,21 @@ importers:
       js-yaml:
         specifier: 4.3.2
         version: 4.3.2
+      jszip:
+        specifier: 3.10.1
+        version: 3.10.1
       node-html-parser:
         specifier: 6.1.13
         version: 6.1.13
+      p-limit:
+        specifier: 3.1.0
+        version: 3.1.0
+      pdf-lib:
+        specifier: 1.17.1
+        version: 1.17.1
+      pdfjs-dist:
+        specifier: 6.2.108
+        version: 6.2.108
       remark-frontmatter:
         specifier: 5.0.0
         version: 5.0.0
@@ -2460,9 +2475,15 @@ importers:
       unified:
         specifier: 11.0.5
         version: 11.0.5
+      unzipper:
+        specifier: 0.12.5
+        version: 0.12.5
       uuid:
         specifier: 11.1.1
         version: 11.1.1
+      xlsx:
+        specifier: npm:@e965/xlsx@0.20.3
+        version: '@e965/xlsx@0.20.3'
       yjs:
         specifier: 13.6.31
         version: 13.6.31
@@ -2476,6 +2497,12 @@ importers:
       '@types/js-yaml':
         specifier: 4.0.9
         version: 4.0.9
+      '@types/node':
+        specifier: 20.19.43
+        version: 20.19.43
+      '@types/unzipper':
+        specifier: 0.10.11
+        version: 0.10.11
       typescript:
         specifier: 5.9.3
         version: 5.9.3

@@ -17,6 +17,16 @@
       "import": "./dist/utils/slack/index.js",
       "default": "./dist/utils/slack/index.js"
     },
+    "./upload-screen": {
+      "types": "./dist/files/uploadScreen.d.ts",
+      "import": "./dist/files/uploadScreen.js",
+      "default": "./dist/files/uploadScreen.js"
+    },
+    "./file-processor": {
+      "types": "./dist/files/fileProcessor/index.d.ts",
+      "import": "./dist/files/fileProcessor/index.js",
+      "default": "./dist/files/fileProcessor/index.js"
+    },
     "./utils/*": {
       "types": "./dist/utils/*.d.ts",
       "import": "./dist/utils/*.js",
@@ -37,6 +47,8 @@
   "devDependencies": {
     "@types/html-to-text": "9.0.4",
     "@types/js-yaml": "4.0.9",
+    "@types/node": "20.19.43",
+    "@types/unzipper": "0.10.11",
     "typescript": "5.9.3"
   },
   "dependencies": {
@@ -44,6 +56,7 @@
     "@blocknote/server-util": "0.54.0",
     "@clearfeed-ai/slack-to-html": "1.2.7",
     "@noble/hashes": "1.8.0",
+    "@xyne/file-extract": "workspace:*",
     "@xyne/spec": "workspace:*",
     "blocknote-layout-server-utils": "4.2.0",
     "fast-xml-parser": "5.10.1",
@@ -51,10 +64,16 @@
     "isomorphic-dompurify": "2.36.0",
     "js-yaml": "4.3.2",
     "node-html-parser": "6.1.13",
+    "jszip": "3.10.1",
+    "p-limit": "3.1.0",
+    "pdf-lib": "1.17.1",
+    "pdfjs-dist": "6.2.108",
     "remark-frontmatter": "5.0.0",
     "remark-parse": "11.0.0",
     "unified": "11.0.5",
+    "unzipper": "0.12.5",
     "uuid": "11.1.1",
+    "xlsx": "npm:@e965/xlsx@0.20.3",
     "yjs": "13.6.31",
     "zod": "4.6.6"
   },

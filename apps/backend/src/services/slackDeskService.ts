@@ -189,7 +189,7 @@ export class SlackDeskService {
     let stagedAttachmentRowIds: string[] = [];
     if (attachmentIds.length > 0) {
       try {
-        const { attachments, stagedRowIds } = await new ExternalAttachmentService().prepareOutboundAttachments({ attachmentIds });
+        const { attachments, stagedRowIds } = await new ExternalAttachmentService().prepareOutboundAttachments({ attachmentIds, stored: false });
         stagedAttachmentRowIds = stagedRowIds;
         await this.uploadAttachmentsToSlack(creds.botOauthToken, slackChannelId, threadTs, attachments, conversation.workspaceId);
       } catch (err) {
