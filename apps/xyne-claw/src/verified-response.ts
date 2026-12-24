@@ -111,7 +111,8 @@ export function buildVerifiedResponseTool(opts: VerifiedResponseToolOpts): ToolD
   });
   // The answer reaches claw as a reference, like the model's text: the
   // data plane seals `message` (sealArgs), the verifier and the format check run there.
-  sealArgsFor(SUBMIT_RESPONSE_TOOL_NAME, parameters);
+  // As the reply, claw-auth may reveal it to post it, as it does the model's text.
+  sealArgsFor(SUBMIT_RESPONSE_TOOL_NAME, parameters, { reply: true });
 
   return {
     name: SUBMIT_RESPONSE_TOOL_NAME,

@@ -40,6 +40,7 @@ import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { Menu, MenuItem } from "./ui/Menu";
 import { useSnackbar } from "./ui/Snackbar";
 import { extensionAdminTabs } from "./extensionAdminTabs";
+import { SealedText } from "./DevicesCard";
 
 import {
   listAdminRoles,
@@ -88,7 +89,7 @@ import {
   type AdminMcpGlobalCredsDetail,
   type SlackAgentStatus,
 } from "../../lib/api";
-import type { Agent, AgentLight, McpServer, CredentialField } from "../../lib/types";
+import { runTaskText, type Agent, type AgentLight, type McpServer, type CredentialField } from "../../lib/types";
 
 /* ── Types ─────────────────────────────────────────────────────────── */
 
@@ -1527,7 +1528,7 @@ export function AdminPageV3({ userId }: Props) {
         title="Cancel scheduled job"
         description={
           cancelJobTarget
-            ? `Cancel "${cancelJobTarget.label ?? cancelJobTarget.id}" for ${cancelJobTarget.user?.email ?? cancelJobTarget.userId}?`
+            ? `Cancel "${runTaskText(cancelJobTarget.label) ?? cancelJobTarget.id}" for ${cancelJobTarget.user?.email ?? cancelJobTarget.userId}?`
             : ""
         }
         confirmLabel="Cancel job"
@@ -2976,7 +2977,7 @@ function ScheduledTab({
                           : "—"}
                       {j.label && (
                         <div className="mt-0.5 font-sans text-[11px] text-xyne-fg-tertiary">
-                          {j.label}
+                          {runTaskText(j.label)}
                         </div>
                       )}
                     </td>
@@ -3276,7 +3277,7 @@ function ViewAgentBody({ agent }: { agent: Agent }) {
             System Prompt
           </p>
           <pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap rounded-lg border border-xyne-border bg-xyne-surface-subtle p-3 text-[11px] text-xyne-fg-secondary">
-            {agent.systemPrompt}
+            <SealedText value={agent.systemPrompt}>{agent.systemPrompt}</SealedText>
           </pre>
         </div>
       )}

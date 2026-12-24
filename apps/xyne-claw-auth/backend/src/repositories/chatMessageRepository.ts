@@ -1,12 +1,44 @@
 import { Prisma } from "@prisma/client";
-import { isRefsOnly, sliceOutsideMarkers } from "xyne-claw-shared/text-refs";
-import { heldOwnerOfRun, sealHeld } from "../lib/data-plane.js";
+import { sliceOutsideMarkers } from "xyne-claw-shared/text-refs";
+import { heldOwnerOfRun, sealHeld, sealHeldJson } from "../lib/data-plane.js";
+import { isLocalFolderContextItem, PLAIN_CONTEXT_KEYS } from "../lib/local-folder-context.js";
+import { flowTokenIds, isAgentCardFlow } from "../lib/transit.js";
 import type { AssistantPart } from "../lib/chat-run-record.js";
 import { prisma } from "../db.js";
 import { userIdFilter } from "./userIdFilter.js";
 
+type HeldRow = { orgId: string; userId: string; agentSlug: string; conversationId: string };
+
+/**
+ * Attached context with each item's labels sealed in place for the row's owner (a string becomes
+ * its marker, any other value a `{ sealedJson }`), in one seal. A local folder stays plain: its
+ * path is device metadata the sticky folder reads back (latestLocalFolderContext).
+ */
+async function sealedContext(row: HeldRow, items: unknown): Promise<unknown> {
+  if (!Array.isArray(items)) return items;
+  const fields: Array<{ item: Record<string, unknown>; key: string; value: unknown }> = [];
+  const out = items.map((raw: unknown) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw) || isLocalFolderContextItem(raw)) return raw;
+    const item = { ...(raw as Record<string, unknown>) };
+    for (const [key, value] of Object.entries(item)) if (!PLAIN_CONTEXT_KEYS.has(key) && value != null) fields.push({ item, key, value });
+    return item;
+  });
+  if (!fields.length) return items;
+  const sealed = await sealHeld(await heldOwnerOfRun(row), fields.map((f) => (typeof f.value === "string" ? f.value : JSON.stringify(f.value))), "inbound");
+  fields.forEach((f, i) => { f.item[f.key] = typeof f.value === "string" ? sealed[i] : { sealedJson: sealed[i] }; });
+  return out;
+}
+
+/** A card as message `id` stores it: sealed for the row's owner as `{ screenId, sealedJson }` with its token ids, an agent card as is. */
+async function storedFlow(id: string, screenId: string, flow: unknown): Promise<unknown> {
+  if (isAgentCardFlow(screenId)) return flow;
+  const row = await prisma.chatMessage.findUnique({ where: { id }, select: { orgId: true, userId: true, agentSlug: true, conversationId: true } });
+  const ids = flowTokenIds(flow);
+  return row ? { screenId, ...(ids && { data: ids }), ...(await sealHeldJson(await heldOwnerOfRun(row), flow, "flow")) } : null;
+}
+
 export const chatMessageRepository = {
-  create: (data: {
+  create: async (data: {
     pendingActions?: unknown;
     runProvider?: string | null;
     conversationId: string;
@@ -32,7 +64,7 @@ export const chatMessageRepository = {
         ...rest,
         ...(parts ? { parts: parts as unknown as Prisma.InputJsonValue } : {}),
         ...(attachedContext !== undefined
-          ? { attachedContext: attachedContext as Prisma.InputJsonValue }
+          ? { attachedContext: (await sealedContext(data, attachedContext)) as Prisma.InputJsonValue }
           : {}),
         ...(pendingActions !== undefined
           ? { pendingActions: pendingActions as Prisma.InputJsonValue }
@@ -76,10 +108,8 @@ export const chatMessageRepository = {
     parentId: string | null;
     turns: Array<{ request: string; reply: string }>;
   }) => {
-    const plain = data.turns.flatMap((t) => [t.request, t.reply]).map((t) => (isRefsOnly(t) ? "" : t));
-    const sealed = await sealHeld(await heldOwnerOfRun(data), plain, "note");
-    const text = (t: string, i: number) => (plain[i] === "" ? t : sealed[i]!);
-    const turns = data.turns.map((t, i) => ({ request: text(t.request, 2 * i), reply: text(t.reply, 2 * i + 1) }));
+    const sealed = await sealHeld(await heldOwnerOfRun(data), data.turns.flatMap((t) => [t.request, t.reply]), "note");
+    const turns = data.turns.map((_, i) => ({ request: sealed[2 * i]!, reply: sealed[2 * i + 1]! }));
     return prisma.$transaction(async (tx) => {
       const { turns: _plain, parentId: firstParentId, ...owner } = data;
       const start = Date.now();
@@ -148,6 +178,8 @@ export const chatMessageRepository = {
 
   /** Append a FlowUI artifact card, deduped by screenId. */
   appendUiFlow: async (id: string, flow: { screenId: string }): Promise<void> => {
+    const stored = await storedFlow(id, flow.screenId, flow);
+    if (!stored) return;
     await prisma.$transaction(async (tx) => {
       const row = await tx.chatMessage.findUnique({ where: { id }, select: { uiFlows: true } });
       if (!row) return;
@@ -157,7 +189,7 @@ export const chatMessageRepository = {
       if (existing.some((entry) => entry?.["screenId"] === flow.screenId)) return;
       await tx.chatMessage.update({
         where: { id },
-        data: { uiFlows: [...existing, flow] as unknown as Prisma.InputJsonValue },
+        data: { uiFlows: [...existing, stored] as unknown as Prisma.InputJsonValue },
       });
     });
   },
@@ -165,12 +197,14 @@ export const chatMessageRepository = {
   /** Swap a stored card for a new version of itself (pending → answered /
    *  declined). Returns false when the message or screenId is gone. */
   replaceUiFlow: async (id: string, screenId: string, flow: unknown): Promise<boolean> => {
+    const stored = await storedFlow(id, screenId, flow);
+    if (!stored) return false;
     return prisma.$transaction(async (tx) => {
       const row = await tx.chatMessage.findUnique({ where: { id }, select: { uiFlows: true } });
       if (!row || !Array.isArray(row.uiFlows)) return false;
       const existing = row.uiFlows as Array<Record<string, unknown>>;
       if (!existing.some((entry) => entry?.["screenId"] === screenId)) return false;
-      const next = existing.map((entry) => (entry?.["screenId"] === screenId ? flow : entry));
+      const next = existing.map((entry) => (entry?.["screenId"] === screenId ? stored : entry));
       await tx.chatMessage.update({
         where: { id },
         data: { uiFlows: next as unknown as Prisma.InputJsonValue },
@@ -179,8 +213,8 @@ export const chatMessageRepository = {
     });
   },
 
-  /** Give a sealed question of `userId`'s that was never sent (lib/chat-run-record.ts
-   *  recordSealedTask) its marker. No-op on any other message, another person's included. */
+  /** Give a question of `userId`'s that was never sent (lib/chat-run-record.ts
+   *  recordRunTask) its marker. No-op on any other message, another person's included. */
   setUnsentText: (id: string, userId: string, content: string) =>
     prisma.chatMessage.updateMany({
       where: { id, userId, role: "user", status: "failed", content: "" },

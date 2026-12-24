@@ -43,6 +43,7 @@ import { useAuth } from "../hooks/useAuth";
 import { useTheme } from "./hooks/useTheme";
 import { Avatar } from "./components/ui/Avatar";
 import { Badge } from "./components/ui/Badge";
+import { ApproveBrowserBanner } from "./components/DevicesCard";
 
 /* ── Types ─────────────────────────────────────────────────────────── */
 
@@ -422,6 +423,8 @@ export function ShellV3({ children, isAgentAdmin = false, hasSearchEvalAccess = 
             ))}
           </nav>
         </header>
+
+        {user && <ApproveBrowserBanner />}
 
         {/* ═══════════════ ZONE 2 — SIDEBAR + MAIN ═══════════════ */}
         <div className="flex flex-1 overflow-hidden">

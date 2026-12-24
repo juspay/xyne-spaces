@@ -22,6 +22,10 @@ vi.mock("../queue/run-recovery-worker.js", () => ({ handleRunCompletion: mocks.h
 vi.mock("../lib/session-context.js", () => ({ deleteSession: mocks.deleteSession }));
 vi.mock("../lib/service-assertion.js", () => ({ serviceAuthHeaders: () => ({ "x-service-assertion": "test" }) }));
 vi.mock("./twinResponseFeedback.js", () => ({ recordTwinApprovalPending: mocks.recordPending }));
+vi.mock("../lib/data-plane.js", () => ({
+  heldOwnerOfRun: async (row: { orgId: string; userId: string; conversationId: string }) => row,
+  sealHeld: async (_owner: unknown, texts: string[], reason: string) => texts.map((t) => (t ? `sealed:${reason}(${t})` : t)),
+}));
 vi.mock("../logger.js", () => ({
   createLogger: () => ({
     info: mocks.logInfo,
@@ -33,7 +37,7 @@ vi.mock("../logger.js", () => ({
 
 import type { SessionContext } from "../lib/session-context.js";
 import {
-  handleTwinApprovalResult,
+  handleTwinApprovalResult as handleTwinResult,
   mergeInvocationsForCitations,
   twinOutcomeText,
   withTwinSuffix,
@@ -52,6 +56,9 @@ vi.mock("../lib/safe-fetch.js", async (importOriginal) => {
 });
 
 const DRAFT_URL_SUFFIX = "/api/internal/twin-reply-draft";
+/** A result whose stored and delivered copies are the same body. */
+const handleTwinApprovalResult = (ctx: SessionContext, payload: Parameters<typeof handleTwinResult>[1], sessionId: string) =>
+  handleTwinResult(ctx, payload, payload, sessionId);
 
 function makeCtx(over: Partial<SessionContext> = {}): SessionContext {
   return {
@@ -202,7 +209,7 @@ describe("handleTwinApprovalResult", () => {
       expect(fetchMock).not.toHaveBeenCalled();
       expect(mocks.recordPending).not.toHaveBeenCalled();
       expect(mocks.chatCreate).toHaveBeenCalledWith(
-        expect.objectContaining({ content: "_Stayed silent — not confident enough to reply._" }),
+        expect.objectContaining({ content: "sealed:held(_Stayed silent — not confident enough to reply._)" }),
       );
       expect(mocks.logInfo).toHaveBeenCalledWith(
         "[webhook/result] Digital Twin stayed silent — no twin_deliver delivery (fail-closed), session sess-1",
@@ -216,7 +223,7 @@ describe("handleTwinApprovalResult", () => {
 
       expect(fetchMock).not.toHaveBeenCalled();
       expect(mocks.chatCreate).toHaveBeenCalledWith(
-        expect.objectContaining({ content: "_Stayed silent — not confident enough to reply._" }),
+        expect.objectContaining({ content: "sealed:held(_Stayed silent — not confident enough to reply._)" }),
       );
       expect(mocks.deleteSession).toHaveBeenCalledTimes(1);
     });
@@ -226,7 +233,7 @@ describe("handleTwinApprovalResult", () => {
 
       expect(fetchMock).not.toHaveBeenCalled();
       expect(mocks.recordPending).not.toHaveBeenCalled();
-      expect(mocks.chatCreate).toHaveBeenCalledWith(expect.objectContaining({ content: "_Chose not to reply to this._" }));
+      expect(mocks.chatCreate).toHaveBeenCalledWith(expect.objectContaining({ content: "sealed:held(_Chose not to reply to this._)" }));
       expect(mocks.logInfo).toHaveBeenCalledWith(
         "[webhook/result] Digital Twin chose to ignore — dropping, no DM/post, session sess-1",
       );
@@ -273,13 +280,13 @@ describe("handleTwinApprovalResult", () => {
         userId: "owner-1",
         orgId: "org-1",
         role: "assistant",
-        content: "on it",
+        content: "sealed:held(on it)",
         status: "completed",
         reasoning: "because",
       });
       expect(mocks.finalize).toHaveBeenCalledWith("sess-1", {
         status: "completed",
-        result: "on it",
+        result: "sealed:held(on it)",
         error: null,
         chatMessageId: "chat-msg-1",
         provider: "litellm",
@@ -292,6 +299,19 @@ describe("handleTwinApprovalResult", () => {
         fastMode: false,
       });
       expect(mocks.handleRunCompletion).toHaveBeenCalledWith("sess-1", "completed");
+    });
+
+    it("stores the run as it came and drafts from the delivered copy", async () => {
+      fetchMock.mockResolvedValue(okResponse());
+      const sealed = [{ toolCallId: "t1", citations: { sealedJson: "⟦ref:r_1⟧" } }];
+      await handleTwinResult(
+        makeCtx(),
+        { twinDelivery: { action: "reply", message: "on it" }, reasoning: "⟦ref:r_2⟧", toolInvocations: sealed },
+        { twinDelivery: { action: "reply", message: "on it" }, reasoning: "⟦ref:r_2⟧", toolInvocations: [{ toolCallId: "t1", citations: [] }] },
+        "sess-1",
+      );
+      expect(mocks.finalize).toHaveBeenCalledWith("sess-1", expect.objectContaining({ toolInvocations: sealed, reasoning: "⟦ref:r_2⟧" }));
+      expect(JSON.parse((fetchMock.mock.calls[0]?.[1] as { body: string }).body).message).toBe("on it");
     });
 
     it("omits the optional finalize fields the payload did not carry", async () => {
@@ -400,6 +420,7 @@ describe("handleTwinApprovalResult", () => {
         channelName: "general",
         sourceMessageId: "msg-1",
         incomingTask: "what is the ETA?",
+        agentSlug: "digital-twin",
         delivery: { action: "reply", message: "on it", reasoning: "because" },
       });
       expect(mocks.deleteSession).toHaveBeenCalledTimes(1);

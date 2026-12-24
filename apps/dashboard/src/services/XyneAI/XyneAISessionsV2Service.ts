@@ -18,6 +18,7 @@ import {
   TransitReader,
 } from '../../../../../packages/xyne-claw-shared/browser/transit';
 import { isSealedText } from '../../../../../packages/xyne-claw-shared/browser/device';
+import { hasAnyMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
 import type {
   ConversationHistory as ConversationHistoryType,
   Message,
@@ -237,6 +238,19 @@ const ClawTransitHistory = TransitHistory.extend({
   data: z.array(TransitMessage.extend({ agentSlug: z.string().nullish() })),
 });
 
+/** An opened card takes the action token the Spaces proxy minted on its sealed copy. */
+function withFlowTokens(
+  opened: ClawChatMessage,
+  sealed: ClawChatMessage | undefined,
+): ClawChatMessage {
+  if (!opened.uiFlows) return opened;
+  const uiFlows = opened.uiFlows.map((flow, i) => {
+    const token = sealed?.uiFlows?.[i]?.data?.['__xyneFlowToken'];
+    return token ? { ...flow, data: { ...flow.data, ['__xyneFlowToken']: token } } : flow;
+  });
+  return { ...opened, uiFlows };
+}
+
 /**
  * Claw transit runs (packages/xyne-claw-shared/browser/transit.ts) store answers and tool cards
  * as markers. Open them per agent (each agent's references are its own), then check each
@@ -247,11 +261,13 @@ async function openTransitHistory(
   history: ClawMessagesResponse,
   defaultAgentSlug: string,
 ): Promise<ClawMessagesResponse> {
+  // A rating's comment is a stored text of its own, not the chat's.
+  const ratings = await openClawTexts({ ...(history.ratingByMsgId ?? {}) });
   if (
     !JSON.stringify(history).includes('⟦ref:') ||
     !ClawTransitHistory.safeParse(history).success
   ) {
-    return history;
+    return { ...history, ratingByMsgId: ratings };
   }
   const messages = new Map(history.data.map(m => [m.id, m]));
   const invocations: Record<string, unknown[]> = { ...(history.invocationsByMsgId ?? {}) };
@@ -271,7 +287,7 @@ async function openTransitHistory(
     );
     try {
       const opened = await reader.openMarkers(conversationId, part);
-      for (const m of opened.messages) messages.set(m.id, m);
+      for (const m of opened.messages) messages.set(m.id, withFlowTokens(m, messages.get(m.id)));
       Object.assign(invocations, opened.invocations);
     } catch (err) {
       locked = true;
@@ -295,6 +311,7 @@ async function openTransitHistory(
       return content === undefined ? m : { ...m, content };
     }),
     ...(history.invocationsByMsgId ? { invocationsByMsgId: invocations } : {}),
+    ...(history.ratingByMsgId ? { ratingByMsgId: ratings } : {}),
     ...(locked ? { historyLocked: true } : {}),
   };
 }
@@ -504,6 +521,9 @@ export async function fetchV2ConversationMessages(
           ? 'Message not sent'
           : undefined;
 
+    // A card this browser couldn't open is still { screenId, sealedJson }: it has nothing to draw.
+    const uiFlows = msg.uiFlows?.filter(flow => !hasAnyMarker(flow));
+
     const mappedMessage: Message = {
       id: msg.id,
       type: isUser ? ('user' as const) : ('bot' as const),
@@ -533,7 +553,7 @@ export async function fetchV2ConversationMessages(
         : {}),
       // Read-only context pills for a user turn (persisted per message in claw-auth).
       ...(isUser && msg.attachedContext?.length ? { attachedContext: msg.attachedContext } : {}),
-      ...(!isUser && msg.uiFlows?.length ? { uiFlows: msg.uiFlows } : {}),
+      ...(!isUser && uiFlows?.length ? { uiFlows } : {}),
     };
 
     // Map attachments from claw format to frontend format

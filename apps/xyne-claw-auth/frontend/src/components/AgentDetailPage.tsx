@@ -9,7 +9,7 @@ import { CollapsibleSection } from "./CollapsibleSection";
 import { MemoryTab } from "../v2/components/MemoryTab";
 import { AgentMcpTabV3 } from "../v3/components/agent-detail/tabs/AgentMcpTabV3";
 import { KnowledgeBasePicker } from "../v3/components/KnowledgeBasePicker";
-import { RUN_TEXT_HIDDEN, type Agent, type AgentLight, type AgentSkill, type ScheduledJob, type ScheduledJobRun } from "../lib/types";
+import { RUN_TEXT_HIDDEN, runErrorText, runResultText, runTaskText, type Agent, type AgentLight, type AgentSkill, type ScheduledJob, type ScheduledJobRun } from "../lib/types";
 
 interface Props {
   userId: string;
@@ -1263,7 +1263,7 @@ function JobCard({ job, deleting, onDelete, onUpdate }: { job: ScheduledJob; del
       <div className="flex items-start justify-between">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <span className="font-medium">{job.label || job.task?.slice(0, 60) || RUN_TEXT_HIDDEN}</span>
+            <span className="font-medium">{runTaskText(job.label || job.task)?.slice(0, 60) || RUN_TEXT_HIDDEN}</span>
             <StatusBadge status={job.status} />
           </div>
           <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-500">
@@ -1374,7 +1374,7 @@ function JobCard({ job, deleting, onDelete, onUpdate }: { job: ScheduledJob; del
             <span>created: {timeAgo(job.createdAt)}</span>
           </div>
           {job.label && (
-            <p className="mt-1 truncate text-xs text-zinc-600">{job.task}</p>
+            <p className="mt-1 truncate text-xs text-zinc-600">{runTaskText(job.task)}</p>
           )}
           {/* Output target — where the agent's result is posted when the job fires.
               "thread" = reply in the original conversation thread (default).
@@ -1475,7 +1475,7 @@ function JobCard({ job, deleting, onDelete, onUpdate }: { job: ScheduledJob; del
 }
 
 function RunCard({ run, expanded, onToggle }: { run: ScheduledJobRun; expanded: boolean; onToggle: () => void }) {
-  const jobLabel = run.scheduledJob?.label || run.scheduledJob?.task?.slice(0, 40) || run.scheduledJobId;
+  const jobLabel = runTaskText(run.scheduledJob?.label || run.scheduledJob?.task)?.slice(0, 40) || run.scheduledJobId;
   const hasContent = !!(run.result || run.error);
 
   return (
@@ -1503,10 +1503,10 @@ function RunCard({ run, expanded, onToggle }: { run: ScheduledJobRun; expanded: 
       {expanded && hasContent && (
         <div className="border-t border-zinc-800 p-4">
           {run.error && (
-            <pre className="mb-2 whitespace-pre-wrap rounded bg-red-950/50 p-3 text-xs text-red-300">{run.error}</pre>
+            <pre className="mb-2 whitespace-pre-wrap rounded bg-red-950/50 p-3 text-xs text-red-300">{runErrorText(run.error)}</pre>
           )}
           {run.result && (
-            <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded bg-zinc-950 p-3 text-xs text-zinc-300">{run.result}</pre>
+            <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded bg-zinc-950 p-3 text-xs text-zinc-300">{runResultText(run.result)}</pre>
           )}
         </div>
       )}

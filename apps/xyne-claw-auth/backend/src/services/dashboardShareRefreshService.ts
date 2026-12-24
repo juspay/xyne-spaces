@@ -5,12 +5,13 @@ import {
 } from "./chatAttachmentService.js";
 import { upsertDesignShare } from "../routes/design-shares.js";
 
-export function isDashboardTask(task: string): boolean {
-  return /^\s*\/dashboard(?:\s|$)/i.test(task);
+/** The command a run's task starts with (its AgentRun's `metadata.command`): the stored task is a marker. */
+export function isDashboardCommand(command: string | null | undefined): boolean {
+  return command === "/dashboard";
 }
 
 export async function refreshScheduledDashboardShare(params: {
-  task: string;
+  command: string | null | undefined;
   chatMessageId: string;
   ownerUserId: string;
   orgId: string;
@@ -21,7 +22,7 @@ export async function refreshScheduledDashboardShare(params: {
   share: { id: string; sharePath: string; linkChanged: boolean } | null;
   reason: "not_dashboard" | "missing_conversation" | "missing_html" | "refreshed";
 }> {
-  if (!isDashboardTask(params.task)) {
+  if (!isDashboardCommand(params.command)) {
     return { persistedAttachments: [], share: null, reason: "not_dashboard" };
   }
 

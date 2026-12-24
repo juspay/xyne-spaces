@@ -33,6 +33,21 @@ export const clawDevicesKey = (userId: string | undefined): [string, string | un
   userId,
 ];
 
+/**
+ * Whether this browser holds an approved Claw device key; undefined while it is read. Read
+ * locally, so a revoke made elsewhere shows only once Claw refuses the key.
+ */
+export const useClawBrowserApproved = (): boolean | undefined => {
+  const { user } = useAuth();
+  const { data } = useQuery({
+    // Under the devices key, so a revoke or an approval refreshes it too.
+    queryKey: [...clawDevicesKey(user?.id), 'this-browser'],
+    queryFn: async () => (await currentClawDeviceId()) !== undefined,
+    staleTime: 60_000,
+  });
+  return data;
+};
+
 /** The user's approved browsers, passkeys and scheduled jobs (Claw settings → Devices). */
 export const useClawDevices = (): ClawDevicesResult => {
   const { user } = useAuth();

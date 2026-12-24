@@ -30,7 +30,7 @@ export async function markReplyStreaming(runId: string): Promise<void> {
   await redisService.getConnection().setex(streamingKey(runId), STREAMING_TTL_SECONDS, "1");
 }
 
-/** A reply's stream ended; keep the parts it never finished (the data plane streamed them but never sealed them) for the run's stored answer. */
+/** A reply's stream ended; keep the parts it never finished (the data plane sealed them as markers when the reply stopped) for the run's stored answer. */
 export async function endReplyStream(runId: string, unfinished: ReplyDelta[]): Promise<void> {
   const redis = redisService.getConnection();
   if (unfinished.length > 0) {
@@ -49,7 +49,8 @@ export async function endReplyStream(runId: string, unfinished: ReplyDelta[]): P
 /**
  * The parts the session's run streamed but never finished (a stopped or broken reply), once
  * its stream has ended: the data plane's last post can land just after the runtime's result,
- * so this waits for it a moment. Taken once.
+ * so this waits for it a moment. Left to expire, not deleted: a result retried after a failed
+ * reveal gets them again.
  */
 export async function takeUnfinished(sessionId: string): Promise<ReplyDelta[]> {
   const runId = await dataPlaneRunFor(sessionId).catch(() => null);
@@ -58,10 +59,7 @@ export async function takeUnfinished(sessionId: string): Promise<ReplyDelta[]> {
   for (let waited = 0; waited < UNFINISHED_WAIT_MS && (await redis.get(streamingKey(runId))); waited += 100) {
     await new Promise((r) => setTimeout(r, 100));
   }
-  const raw = await redis.get(unfinishedKey(runId));
-  if (!raw) return [];
-  await redis.del(unfinishedKey(runId));
-  return fromJson(ReplyDeltas, raw) ?? [];
+  return fromJson(ReplyDeltas, await redis.get(unfinishedKey(runId))) ?? [];
 }
 
 const PROGRESS_TIMEOUT_MS = 15_000;

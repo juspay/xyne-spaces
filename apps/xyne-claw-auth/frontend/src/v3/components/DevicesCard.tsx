@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
+import { LockSimpleIcon, XIcon } from "@phosphor-icons/react";
 import { Button } from "./ui/Button";
 import { addPasskey, approveThisBrowser, listAgents, listDevices, removePasskey, revokeDevice, type DeviceList } from "../../lib/api";
 import type { AgentLight } from "../../lib/types";
-import { passkeyFailureText } from "../../lib/chatFailure";
-import { currentDevice, forgetDevice } from "../../lib/device";
+import { PASSKEYS_UNSUPPORTED, passkeyFailureText } from "../../lib/chatFailure";
+import { currentDevice, forgetDevice, hasPasskeys } from "../../lib/device";
+import { hasAnyMarker } from "../../lib/transit";
+import { useAuth } from "../../hooks/useAuth";
 
 const date = (s: number) => new Date(s * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
@@ -156,5 +160,103 @@ export function DevicesCard({ userId }: { userId: string }) {
         </div>
       )}
     </section>
+  );
+}
+
+/** Whether this browser holds an approved device key; undefined until read. Read again when the tab comes back. */
+function useBrowserApproved(): boolean | undefined {
+  const [approved, setApproved] = useState<boolean>();
+  useEffect(() => {
+    const read = () => void currentDevice().then((d) => setApproved(!!d));
+    read();
+    document.addEventListener("visibilitychange", read);
+    return () => document.removeEventListener("visibilitychange", read);
+  }, []);
+  return approved;
+}
+
+/** Approves this browser with the user's passkey, then reloads: texts open inside each page's fetches. */
+function ApproveBrowserButton() {
+  const auth = useAuth();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (auth.status !== "authenticated") return null;
+  const approve = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await approveThisBrowser(auth.user.id);
+      location.reload();
+    } catch (err) {
+      setError(passkeyFailureText(err, "Couldn't approve this browser."));
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Button variant="secondary" size="sm" disabled={busy} onClick={() => void approve()}>
+        {busy ? "Approving…" : "Approve this browser"}
+      </Button>
+      {error && <span className="text-[12px] text-xyne-error-fg">{error}</span>}
+    </>
+  );
+}
+
+/**
+ * `children` once `value` holds no marker left unopened (lib/transit.ts); until then a sealed line in
+ * their place. Inline, so it fits in a bubble or a `<pre>`.
+ */
+export function SealedText({ value, children, className = "" }: { value: unknown; children?: ReactNode; className?: string }) {
+  return hasAnyMarker(value) ? <SealedNote className={className} /> : <>{children}</>;
+}
+
+/** The sealed line; apart from SealedText so that only a sealed value reads the device. */
+function SealedNote({ className }: { className: string }) {
+  const approved = useBrowserApproved();
+  if (approved === undefined) return null;
+  return (
+    <span className={`flex flex-wrap items-center gap-2 font-sans text-[12px] text-xyne-fg-muted ${className}`}>
+      <LockSimpleIcon size={13} className="shrink-0" />
+      {approved ? (
+        "Sealed. This browser can't open it."
+      ) : !hasPasskeys() ? (
+        PASSKEYS_UNSUPPORTED
+      ) : (
+        <>
+          Sealed. Approve this browser to view.
+          <ApproveBrowserButton />
+          <Link to="/v3/settings" className="underline hover:text-xyne-fg-primary">
+            Devices
+          </Link>
+        </>
+      )}
+    </span>
+  );
+}
+
+const BANNER_DISMISSED = "claw-approve-browser-dismissed";
+
+/** Under the shell's header while this browser isn't approved; dismissed for the browser session. */
+export function ApproveBrowserBanner() {
+  const approved = useBrowserApproved();
+  const [dismissed, setDismissed] = useState(() => sessionStorage.getItem(BANNER_DISMISSED) === "1");
+  if (approved !== false || dismissed || !hasPasskeys()) return null;
+  return (
+    <div data-id="approve-browser-banner" className="flex shrink-0 items-center gap-3 border-b border-xyne-border-subtle bg-xyne-surface px-[24px] py-2 text-[12px] text-xyne-fg-muted">
+      <LockSimpleIcon size={14} className="shrink-0" />
+      <span className="min-w-0 flex-1">This browser isn't approved for Claw, so your agents' texts and chat history stay sealed.</span>
+      <ApproveBrowserButton />
+      <button
+        type="button"
+        aria-label="Dismiss"
+        onClick={() => {
+          sessionStorage.setItem(BANNER_DISMISSED, "1");
+          setDismissed(true);
+        }}
+        className="text-xyne-fg-muted hover:text-xyne-fg-primary"
+      >
+        <XIcon size={14} />
+      </button>
+    </div>
   );
 }

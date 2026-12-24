@@ -5349,7 +5349,6 @@ router.post("/chain-judge", requireClawAuthService, reportUndeclaredBodyKeys(cha
     sourceAgent,
     targetAgent,
     taskTemplate,
-    userQuery,
     judgeContext,
     toolInvocations,
   } = req.body as ChainJudgeBody;
@@ -5359,7 +5358,6 @@ router.post("/chain-judge", requireClawAuthService, reportUndeclaredBodyKeys(cha
     sourceAgent,
     targetAgent,
     taskTemplate,
-    userQuery,
     judgeContext,
     // Same values, two dialects: zod renders optionals as `T | undefined`,
     // which exactOptionalPropertyTypes refuses against ChainJudgeToolInvocation.

@@ -1,20 +1,17 @@
 /**
- * The run's answer and tool cards, filled in where claw-auth receives them.
+ * The run's answer, as claw-auth stores it and as it delivers it.
  *
  * The runtime never sees the model's text: its result (a callback body or the SSE `done`
- * frame) and its tool cards (progress posts, SSE `invocation` frames) carry `⟦ref:r_…⟧`
- * markers. claw-auth fills them from the data plane (POST /v1/refs/reveal) before anything
- * stores or forwards them. The data plane opens only the model's answer text, and only in a run
- * with no browser key; never its reasoning, its tool-call arguments or a tool's result. A marker
- * it won't open is taken out of the answer's text (unless that would leave it empty) and kept on
- * tool cards, where a browser with the run's key can still open it.
+ * frame) and its tool cards carry `⟦ref:r_…⟧` markers, and an MCP result's metadata (citation
+ * records, a write waiting for approval, generated files, debug) comes sealed as JSON,
+ * `{ sealedJson: marker }`. claw-auth stores them so (storedAnswer): a browser with the run's key
+ * opens them. Tool cards are stored and forwarded as they came.
  *
- * An MCP result's metadata (citation records, a write waiting for approval, generated files,
- * debug) reaches the runtime sealed as JSON, `{ sealedJson: marker }`: it only carries them. They
- * are opened here too, in every run, one encrypted to the browser included: claw-auth acts on
- * them (approval cards, files, the tool card's sources), as it did when they came plain.
- *
- * One writer: the result is still the runtime's, sent once; this only replaces markers in it.
+ * Only the copy claw-auth delivers before it acks the result (revealForDelivery: a post to
+ * Spaces, an SSE `done`, files to upload) is filled from the data plane (POST /v1/refs/reveal),
+ * in memory. The data plane opens the model's answer text only in a run with no browser key, and
+ * never its reasoning, its tool-call arguments or a tool's result. A marker it won't open is
+ * taken out of the delivered answer's text (unless that would leave it empty).
  */
 
 import type { NextFunction, Request, Response } from "express";
@@ -24,7 +21,7 @@ import { REF_MARKER_RE, REF_MARKER_START, collectRefMarkers, fillRefMarkers, fil
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 import { dataPlaneRunFor, isTransitRun, revealRefs } from "./data-plane.js";
-import { answerWithFiles, namesFile, noteFiles, ownFiles } from "./delivered-files.js";
+import { answerWithFiles, noteFiles, ownFiles } from "./delivered-files.js";
 import { takeUnfinished, type ReplyDelta } from "./data-plane-reply.js";
 
 const log = createLogger("reveal-answer");
@@ -58,6 +55,18 @@ function stampIconKeys(v: unknown): void {
     }
   }
   Object.values(v).forEach(stampIconKeys);
+}
+
+/**
+ * `value` with its reference markers filled from the data-plane run `runId`, in memory: a plan
+ * card repainted from the markers an earlier run left. Undefined when any marker stays closed
+ * (the run's window has passed) or the data plane can't answer.
+ */
+export async function revealForRun<T>(runId: string, value: T): Promise<T | undefined> {
+  const ids = collectRefMarkers(value);
+  if (!ids.length) return value;
+  const texts = await revealRefs(runId, ids).catch(() => null);
+  return texts && Object.keys(texts).length === ids.length ? fillRefMarkers(value, new Map(Object.entries(texts))) : undefined;
 }
 
 /**
@@ -128,7 +137,7 @@ const Answer = z.looseObject({ result: z.string().optional().catch(undefined), p
 /**
  * The answer's text with the markers the data plane wouldn't open taken out: a tool result the
  * model quoted (never revealable) must not be posted as a raw marker. Tool cards keep theirs.
- * Only after the data plane answered (finishAnswer), and never down to an empty answer.
+ * Only after the data plane answered (revealForDelivery), and never down to an empty answer.
  */
 function dropUnrevealed<T>(payload: T): T {
   const p = Answer.safeParse(payload);
@@ -141,6 +150,19 @@ function dropUnrevealed<T>(payload: T): T {
     ...(p.data.result !== undefined ? { result: drop(p.data.result) } : {}),
     ...(p.data.parts ? { parts: p.data.parts.map((part) => { const text = TextPart.safeParse(part); return text.success ? { ...text.data, text: drop(text.data.text) } : part; }) } : {}),
   } as T;
+}
+
+const Responses = z.looseObject({ pendingResponses: z.array(z.looseObject({ message: z.string() })) });
+
+/** Delivered for a copilot reply that quoted a reference: the data plane never reveals one. */
+export const SEALED_REPLY = "This reply quotes text that can only be opened in Claw.";
+
+/** The copilot replies (submit-response) with the markers the data plane wouldn't open taken out; never a marker, never empty. */
+function shownResponses<T>(payload: T): T {
+  const p = Responses.safeParse(payload);
+  if (!p.success || !p.data.pendingResponses.some((r) => r.message.includes(REF_MARKER_START))) return payload;
+  const shown = (message: string) => (message.includes(REF_MARKER_START) ? message.replace(REF_MARKER_RE, "").trim() || SEALED_REPLY : message);
+  return { ...p.data, pendingResponses: p.data.pendingResponses.map((r) => ({ ...r, message: shown(r.message) })) } as T;
 }
 
 const WithFiles = z.looseObject({ attachments: z.array(z.unknown()) });
@@ -176,30 +198,36 @@ function withUnfinished<T>(payload: T, unfinished: ReplyDelta[]): T {
   } as T;
 }
 
+/** The run's result as it is stored: as it came, with a stopped run's unfinished blocks (markers) added. */
+export async function storedAnswer<T>(sessionId: string | undefined, payload: T): Promise<T> {
+  if (!sessionId || !Stopped.safeParse(payload).success) return payload;
+  return withUnfinished(payload, await takeUnfinished(sessionId).catch(() => []));
+}
+
 /**
- * The run's result as it is stored and forwarded: stopped words added, markers filled, citations
- * checked, large files opened. `keepFiles`: those stay named, for a result that goes to Spaces.
+ * The stored result as it is delivered, in memory only: sealed MCP metadata opened (pending
+ * actions, files, sources), and outside a transit run its markers filled and citations checked.
+ * Large files are opened, or with `keepFiles` stay named, for a result that goes to Spaces.
+ * Throws when the data plane can't answer, so a callback can be retried.
  */
-export async function finishAnswer<T>(sessionId: string | undefined, payload: T, { keepFiles = false } = {}): Promise<T> {
-  // Sealed MCP metadata opens in every run (pending actions, files, sources).
+export async function revealForDelivery<T>(sessionId: string | undefined, payload: T, { keepFiles = false } = {}): Promise<T> {
   let out = await ownFiles(sessionId, dropUnopenedFiles(await openSealedJson(sessionId, payload)));
   if (!keepFiles) out = await answerWithFiles(out);
-  // The data plane sends a stopped block's words as markers: add them before filling.
-  if (sessionId && Stopped.safeParse(out).success) {
-    out = withUnfinished(out, await takeUnfinished(sessionId).catch(() => []));
-  }
   // A transit run's answer stays markers: the browser opens it (lib/transit.ts).
   if (sessionId && (await isTransitRun(sessionId))) return out;
   const revealed = await revealAnswer(sessionId, out);
   // Markers left are ones the data plane wouldn't open, if it was asked (a run of the session).
   const asked = !!sessionId && !!(await dataPlaneRunFor(sessionId));
-  return sanitizeAnswer(asked ? dropUnrevealed(revealed) : revealed);
+  return sanitizeAnswer(asked ? shownResponses(dropUnrevealed(revealed)) : revealed);
 }
 
-/** A runtime post (a result, a progress update): the session it names, its tool card and file. */
-const RuntimePost = z.object({ sessionId: z.string().optional().catch(undefined), toolInvocation: z.unknown().optional(), attachment: z.unknown().optional() });
+/** A runtime post (a result): the session it names. */
+const RuntimePost = z.object({ sessionId: z.string().optional().catch(undefined) });
 
-/** For a result route: fill the body's markers before the handler reads it; 503 so the runtime retries. */
+/**
+ * For a result route: `req.body` becomes the stored copy and `res.locals.delivered` the delivered
+ * one, both before the handler acks; 503 so the runtime retries.
+ */
 export const revealAnswerBody = (req: Request, res: Response, next: NextFunction): Promise<void> => revealBody(req, res, next, false);
 
 /** revealAnswerBody for a result that goes to Spaces: its large files stay named (delivered-files.ts). */
@@ -208,57 +236,11 @@ export const revealAnswerKeepFiles = (req: Request, res: Response, next: NextFun
 async function revealBody(req: Request, res: Response, next: NextFunction, keepFiles: boolean): Promise<void> {
   const sessionId = RuntimePost.safeParse(req.body).data?.sessionId;
   try {
-    req.body = await finishAnswer(sessionId, req.body as unknown, { keepFiles });
+    req.body = await storedAnswer(sessionId, req.body as unknown);
+    res.locals["delivered"] = await revealForDelivery(sessionId, req.body as unknown, { keepFiles });
     next();
   } catch (err) {
     log.error(`[reveal-answer] session=${sessionId ?? "?"}: ${errMsg(err)}`);
     res.status(503).json({ success: false, error: "Could not read the answer from the data plane" });
-  }
-}
-
-/**
- * A tool card or a file: its sealed metadata opened and, outside a transit run, its markers
- * filled when the data plane answers; else kept as it came. Never throws.
- */
-export async function revealProgress<T>(sessionId: string | undefined, payload: T): Promise<T> {
-  try {
-    const opened = await openSealedJson(sessionId, payload);
-    if (sessionId && (await isTransitRun(sessionId))) return opened;
-    return await revealAnswer(sessionId, opened);
-  } catch (err) {
-    log.warn(`[reveal-answer] tool card not revealed session=${sessionId ?? "?"}: ${errMsg(err)}`);
-    return payload;
-  }
-}
-
-/** For a progress route: fill the tool card and open the file in the body; progress is never held up by it. */
-export async function revealProgressBody(req: Request, _res: Response, next: NextFunction): Promise<void> {
-  await revealProgressPost(req.body);
-  next();
-}
-
-/** A progress post's tool card and file, filled and opened in place (revealProgressBody). */
-export async function revealProgressPost(body: unknown): Promise<void> {
-  const post = RuntimePost.safeParse(body).data;
-  if (post?.toolInvocation !== undefined) {
-    (body as { toolInvocation: unknown }).toolInvocation = await revealProgress(post.sessionId, post.toolInvocation);
-  }
-  if (post?.attachment !== undefined) {
-    const attachment = await revealProgress(post.sessionId, post.attachment);
-    // A large file comes with the answer.
-    if (namesFile(attachment)) delete (body as { attachment?: unknown }).attachment;
-    else (body as { attachment: unknown }).attachment = attachment;
-  }
-}
-
-/** For a route that stores what the runtime reports and reads no answer (a delegated run's finish): open its sealed metadata. */
-export async function openSealedBody(req: Request, res: Response, next: NextFunction): Promise<void> {
-  const sessionId = RuntimePost.safeParse(req.body).data?.sessionId;
-  try {
-    req.body = await openSealedJson(sessionId, req.body as unknown);
-    next();
-  } catch (err) {
-    log.error(`[reveal-answer] sealed metadata not opened session=${sessionId ?? "?"}: ${errMsg(err)}`);
-    res.status(503).json({ success: false, error: "Could not read the run from the data plane" });
   }
 }

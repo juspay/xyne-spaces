@@ -20,9 +20,12 @@ import { agentPrincipal } from "../acl/identity.js";
 import { AGENT_RUN_USER, agentConversationId } from "./agent-owned-run.js";
 import { resolveAgentProviderConfigs } from "./agent-provider-config.js";
 import { consumeAlreadyOpenStream } from "./consume-claw-stream.js";
+import { PLATFORM_TEXT } from "./transit.js";
+import { revealForDelivery, storedAnswer } from "./reveal-answer.js";
 import { errMsg } from "./errors.js";
 import { attachSlotSession, getSlotOwner, refreshSlot, releaseSlot, tryAcquireSlot } from "./message-queue.js";
 import { cancelRun, interruptRun, openRunStream, type RunControlResult } from "./run-control.js";
+import { sealHeld } from "./data-plane.js";
 import { setSession } from "./session-context.js";
 import { findAgentInstall, type SpacesAgentInstall } from "./spaces-agent-client.js";
 
@@ -210,6 +213,8 @@ export async function handleAgentConversationTurn(req: Request, res: Response): 
         res.status(503).json({ error: "redis unavailable" });
         return;
       }
+      // The message is held text of this conversation: the session, the run and the queues carry its marker, which the data plane fills for the run.
+      const [task] = await sealHeld({ orgId: agent.orgId, userId: AGENT_RUN_USER, agentId: agent.id, conversationId }, [message], "held");
       // Before dispatch: the MCP listing reads it to serve Spaces as the agent's bot (routes/mcp.ts resolveAppModeSwap).
       const bot = { clawAgentId: agent.id, workspaceId };
       await setSession(sessionId, {
@@ -220,7 +225,7 @@ export async function handleAgentConversationTurn(req: Request, res: Response): 
         channelName: "",
         conversationId,
         workspaceId,
-        task: message,
+        task: task!,
         agentId: agent.id,
         agentOrgId: agent.orgId,
         agentSlug: agent.slug,
@@ -239,7 +244,7 @@ export async function handleAgentConversationTurn(req: Request, res: Response): 
           sessionId,
           agentSlug: agent.slug,
           orgId: agent.orgId,
-          task: message,
+          task: task!,
           eventType: AGENT_CONVERSATION_EVENT,
           conversationId,
           workspaceId,
@@ -261,7 +266,7 @@ export async function handleAgentConversationTurn(req: Request, res: Response): 
       if (await cancelledSince(conversationId, agent.slug, arrivedAt)) void cancelRun(sessionId, AGENT_RUN_USER).catch(() => {});
       // The turn's user row is written here (not by start-run) so the answer can be parented to it, as dailyBrief does.
       const userMessage = await chatMessageRepository
-        .create({ conversationId, agentSlug: agent.slug, userId: AGENT_RUN_USER, role: "user", content: message, status: "completed", orgId: agent.orgId })
+        .create({ conversationId, agentSlug: agent.slug, userId: AGENT_RUN_USER, role: "user", content: opened.task, status: "completed", orgId: agent.orgId })
         .catch(() => null);
 
       res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "X-Accel-Buffering": "no" });
@@ -283,22 +288,29 @@ export async function handleAgentConversationTurn(req: Request, res: Response): 
           if (tool.success) send("tool", { name: tool.data.toolName, status: tool.data.status, ...(tool.data.isError ? { isError: true } : {}) });
         },
       });
-      const done = out.result;
+      const done = out.result && (await storedAnswer(sessionId, out.result));
       if (!done) {
         // run-control already failed the run row (postBrokenSseTerminalCallback).
         log.warn(`[agent-conversation] stream ended without done session=${sessionId}: ${out.errorReason ?? "-"}`);
         send("error", { message: "the run ended without a result" });
         return;
       }
+      const shown = await revealForDelivery(sessionId, done).catch((err: unknown) => {
+        log.warn(`[agent-conversation] answer reveal failed session=${sessionId}: ${errMsg(err)}`);
+        return null;
+      });
       const text = typeof done["result"] === "string" ? done["result"] : undefined;
+      const shownText = typeof shown?.["result"] === "string" ? shown["result"] : undefined;
       const error = done.status === "completed" ? undefined : typeof done["error"] === "string" ? done["error"] : done.status;
-      send("done", { status: done.status, ...(text ? { text } : {}), ...(error ? { error } : {}) });
+      // Never the stored markers as the reply: the run is still stored and closed below.
+      if (shown) send("done", { status: done.status, ...(shownText ? { text: shownText } : {}), ...(error ? { error } : {}) });
+      else send("error", { message: "the answer could not be opened" });
       settled = true;
       open = false;
       res.end();
       // Nothing else finalizes an SSE run: close it as services/dailyBrief.ts does.
       const answer = await chatMessageRepository
-        .create({ conversationId, agentSlug: agent.slug, userId: AGENT_RUN_USER, role: "assistant", content: text ?? error ?? "", status: done.status, orgId: agent.orgId, parentId: userMessage?.id ?? null })
+        .create({ conversationId, agentSlug: agent.slug, userId: AGENT_RUN_USER, role: "assistant", content: text ?? (error ? PLATFORM_TEXT.runFailed : ""), status: done.status, orgId: agent.orgId, parentId: userMessage?.id ?? null })
         .catch(() => null);
       await agentRunRepository
         .finalize(sessionId, {

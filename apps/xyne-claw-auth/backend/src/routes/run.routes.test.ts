@@ -28,7 +28,7 @@ vi.mock("../services/storageService.js", () => ({ gcsService: {} }));
 vi.mock("../surfaces/spaces/user-auth.js", () => ({ resolveAgentSpacesAuth: vi.fn() }));
 vi.mock("../lib/start-run.js", () => ({ RECORDING_REF_PREFIX: "rec:", RECORDING_MAX_BYTES: 1 }));
 vi.mock("../lib/run-control.js", () => ({ cancelRun: vi.fn() }));
-vi.mock("../lib/reveal-answer.js", () => ({ revealAnswerBody: vi.fn(), openSealedBody: vi.fn() }));
+vi.mock("../lib/reveal-answer.js", () => ({ revealAnswerBody: vi.fn() }));
 vi.mock("../lib/run-bridge.js", () => ({ isSpacesWebhookProgressUrl: vi.fn() }));
 vi.mock("../lib/callable-agent-resolver.js", () => ({ resolveCallableAgentSpecForOrchestratorCall: m.resolve }));
 vi.mock("../lib/session-tokens.js", () => ({ mintSessionToken: m.mint, verifySessionToken: vi.fn() }));
@@ -57,7 +57,8 @@ const routeOf = (router: unknown, path: string) =>
 async function call(router: unknown, path: string, req: Record<string, unknown>) {
   const json = vi.fn();
   const status = vi.fn();
-  const res = { json, status } as unknown as Response;
+  // revealAnswerBody's delivered copy: the body itself (no markers here).
+  const res = { json, status, locals: { delivered: req["body"] } } as unknown as Response;
   status.mockReturnValue(res);
   await routeOf(router, path).stack.at(-1)!.handle({ query: {}, params: {}, body: {}, ...req } as unknown as Request, res, vi.fn());
   return { status: status.mock.calls[0]?.[0] ?? 200, body: json.mock.calls[0]?.[0] as Record<string, any> };

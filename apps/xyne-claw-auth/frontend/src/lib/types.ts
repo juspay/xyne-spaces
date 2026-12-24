@@ -1,4 +1,4 @@
-import { isSealedText } from "./device";
+import { hasAnyMarker } from "../../../../../packages/xyne-claw-shared/src/text-refs";
 export interface User {
   readonly id: string;
   readonly email: string;
@@ -158,8 +158,49 @@ export interface Agent extends AgentLight {
 /** Shown where the server left out run text (task, result, transcript): it is the person's own. */
 export const RUN_TEXT_HIDDEN = "Only visible to the person who ran it";
 
-/** A run's task as shown: a task sealed for Claw's data plane is stored as a reference. */
-export const runTaskText = <T extends string | null | undefined>(task: T): T | string => (isSealedText(task) ? "Encrypted task" : task);
+/** A run's task as shown: one this browser didn't open still holds a marker. */
+export const runTaskText = <T extends string | null | undefined>(task: T): T | string => (hasAnyMarker(task) ? "Encrypted task" : task);
+
+/** Same for a result in a list cell; the detail views show the sealed placeholder instead. */
+export const runResultText = <T extends string | null | undefined>(result: T): T | string => (hasAnyMarker(result) ? "Encrypted result" : result);
+
+const RUN_ERROR_LABELS: Readonly<Record<string, string>> = {
+  "session-lock": "Another run held the conversation",
+  "no-result": "Ended without a result",
+  "model-stall": "The model stopped responding",
+  "tool-call-format": "Malformed tool call",
+  "unknown-tool": "Called a tool it doesn't have",
+  "bad-arguments": "Bad tool arguments",
+  "missing-connection": "Integration not connected",
+  credentials: "Integration credentials rejected",
+  permissions: "Permission denied",
+  "wrong-path": "Path or page not found",
+  "upstream-down": "Upstream service down",
+  timeout: "A call timed out",
+  "rate-limit": "Rate limited",
+  connection: "Connection dropped",
+  "upstream-error": "Upstream error",
+  "blocked-by-policy": "Blocked by policy",
+  "tool-crash": "A tool crashed",
+  "empty-result": "A tool returned nothing",
+  "output-recorded-as-error": "Answer recorded as an error",
+  "user-cancel": "Cancelled",
+  "run-timeout": "Ran out of time",
+  "empty-output": "Finished without output",
+  "model-refused": "The model provider refused the request",
+  "context-unavailable": "Earlier conversation no longer available",
+  "shutdown-drain": "Interrupted by a deploy",
+  "run-interrupted": "Cut off during a tool call",
+  "sandbox-unavailable": "No sandbox available",
+  lost: "Lost: nothing reported back",
+  orphaned: "Orphaned and cleaned up",
+  "not-started": "Never started",
+  "conversation-held": "Conversation held by another user",
+  other: "Failed",
+};
+
+/** A run's error class (or retry reason) in words; an older row's raw text stays as it is. */
+export const runErrorText = (error: string): string => RUN_ERROR_LABELS[error] ?? error;
 
 export interface ScheduledJob {
   readonly id: string;

@@ -15,6 +15,8 @@
 
 import { activeGoalRepository } from "../repositories/activeGoalRepository.js";
 import type { Prisma } from "@prisma/client";
+import { G4_PAUSED } from "../lib/http.js";
+import { GOAL_PAUSED_NOTICE } from "../loop-graph/specs/goal.js";
 
 export const GOAL_CONDITION_MAX_LENGTH = 2_000;
 
@@ -91,6 +93,7 @@ export async function handleSlashCommandBeforeRun(args: {
   // Non-goal commands (/clear, /compact) are handled by the caller, not here —
   // narrow the union so the goalStart access below typechecks.
   if (command.kind !== "goalStart") return { kind: "passthrough" };
+  if (G4_PAUSED) return { kind: "goalStatusReply", replyToUser: GOAL_PAUSED_NOTICE };
 
   // goalStart — the caller still has to record the row with the run-dispatch
   // payload (only they assemble it). The first turn is the user's own /goal
@@ -121,4 +124,4 @@ export async function persistGoalStart(args: {
   await activeGoalRepository.startOrReplace(args);
 }
 
-export { isGoalTurn, recordTurnAndDecide, type RelooperDecision } from "../loop-graph/specs/goal.js";
+export { GOAL_PAUSED_NOTICE, isGoalTurn, recordTurnAndDecide, type RelooperDecision } from "../loop-graph/specs/goal.js";

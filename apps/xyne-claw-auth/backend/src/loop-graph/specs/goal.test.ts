@@ -4,6 +4,7 @@ const state = vi.hoisted(() => ({
   goal: null as Record<string, unknown> | null,
   verdict: { done: false, reason: "keep going" },
   calls: [] as string[],
+  paused: false,
 }));
 
 vi.mock("../../repositories/activeGoalRepository.js", () => ({
@@ -20,6 +21,7 @@ vi.mock("../../repositories/activeGoalRepository.js", () => ({
 vi.mock("../../services/goalJudgeClient.js", () => ({
   judgeGoalViaClaw: vi.fn(async () => { state.calls.push("judge"); return state.verdict; }),
 }));
+vi.mock("../../lib/http.js", () => ({ get G4_PAUSED() { return state.paused; } }));
 vi.mock("../../logger.js", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
@@ -49,6 +51,7 @@ beforeEach(() => {
   state.goal = goal();
   state.verdict = { done: false, reason: "keep going" };
   state.calls = [];
+  state.paused = false;
 });
 
 describe("goal loop spec", () => {
@@ -67,6 +70,12 @@ describe("recordTurnAndDecide", () => {
     expect(await decide("B's answer", "b")).toEqual({ kind: "noActiveGoal" });
     expect(await decide("other agent", "a", "other")).toEqual({ kind: "noActiveGoal" });
     expect(state.calls).toEqual([]);
+  });
+
+  it("while /goal is paused, ends the goal with the notice: no turn recorded, no judge", async () => {
+    state.paused = true;
+    expect(await decide()).toMatchObject({ kind: "terminated", reason: "paused", replyToUser: expect.stringContaining("/goal is paused") });
+    expect(state.calls).toEqual(["terminate:cancelled:paused"]);
   });
 
   it("continues with the next turn while the judge says not met", async () => {

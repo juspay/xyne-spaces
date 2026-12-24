@@ -6,6 +6,7 @@ import { agentRequestRepository } from "../repositories/agentRequestRepository.j
 import { chatMessageRepository } from "../repositories/chatMessageRepository.js";
 import { buildAvailableToolsCatalog } from "../routes/tools.js";
 import { errMsg } from "./errors.js";
+import { AGENT_CARD_TEXT_OPENERS, PLATFORM_TEXT } from "./transit.js";
 import { putText, textTarget } from "./data-plane.js";
 import {
   draftNote,
@@ -215,13 +216,9 @@ export type AgentDraftCardResult =
   | { ok: false; reason: "invalid-slug" | "duplicate"; message: string }
   | { ok: true; flow: FlowDefinition; identity: AgentIdentity; requestId: string; leadIn: string };
 
-/** The neutral lead-in used when the drafting agent wrote no `summary`. */
-export const DEFAULT_AGENT_DRAFT_LEAD_IN =
-  "I've drafted an agent for this — have a look and approve it below if it's right.";
-
 /** Lead-in shown above a draft card: the agent's own summary when present. */
 export function agentDraftLeadIn(spec: Pick<DraftAgentSpec, "summary">): string {
-  return spec.summary?.trim() || DEFAULT_AGENT_DRAFT_LEAD_IN;
+  return spec.summary?.trim() || PLATFORM_TEXT.agentDraftLeadIn;
 }
 
 /**
@@ -278,7 +275,7 @@ export async function prepareAgentDraftCard(
     return {
       ok: false,
       reason: "invalid-slug",
-      message: `I drafted an agent but \`${spec.slug}\` isn't a usable identifier. Ask me again with a simple name like "ticket triage".`,
+      message: `${AGENT_CARD_TEXT_OPENERS[1]}${spec.slug}\` isn't a usable identifier. Ask me again with a simple name like "ticket triage".`,
     };
   }
 
@@ -288,7 +285,7 @@ export async function prepareAgentDraftCard(
     return {
       ok: false,
       reason: "duplicate",
-      message: `An agent called **${existing.name}** (\`${spec.slug}\`) already exists here, so I didn't create a draft. Ask me again with a different name, or edit the existing agent.`,
+      message: `${AGENT_CARD_TEXT_OPENERS[2]}${existing.name}** (\`${spec.slug}\`) already exists here, so I didn't create a draft. Ask me again with a different name, or edit the existing agent.`,
     };
   }
 
@@ -343,5 +340,5 @@ export function agentDraftTranscript(identity: AgentIdentity): string {
   const capabilityLine = identity.capabilities?.length
     ? `\n\n**Capabilities:** ${identity.capabilities.map((c) => c.label).join(", ")}`
     : "";
-  return `**🤖 Drafted an agent — ${identity.name}** (\`${identity.slug}\`)\n\n${identity.description ?? ""}${capabilityLine}\n\n_Approve the card to create it._`;
+  return `${AGENT_CARD_TEXT_OPENERS[0]}${identity.name}** (\`${identity.slug}\`)\n\n${identity.description ?? ""}${capabilityLine}\n\n_Approve the card to create it._`;
 }

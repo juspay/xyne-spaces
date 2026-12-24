@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { ThumbsUpIcon, ThumbsDownIcon } from "@phosphor-icons/react";
 import { rateRun } from "../lib/api";
+import { hasAnyMarker } from "../lib/transit";
+import { SealedText } from "../v3/components/DevicesCard";
 
 type Rating = "up" | "down";
 
@@ -86,7 +88,9 @@ export function MessageRatingButtons({
       >
         <ThumbsDownIcon size={12} weight={isDown ? "fill" : "regular"} />
       </button>
-      {showComment && isDown && (
+      {/* A sealed comment can't be edited or saved: it would go back as typed text. */}
+      {showComment && isDown && <SealedText value={comment} className="ml-1" />}
+      {showComment && isDown && !hasAnyMarker(comment) && (
         <span className="ml-1 inline-flex items-center gap-1">
           <input
             value={comment}
