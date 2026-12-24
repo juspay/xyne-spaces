@@ -5,7 +5,7 @@ import {
   TwirpError,
   type ParticipantInfo,
 } from 'livekit-server-sdk';
-import { createLiveKitClient, gatewayToken, mergeRoomMetadataSealed } from './livekitGateway';
+import { createLiveKitClient, gatewayToken, livekitThroughGateway, mergeRoomMetadataSealed } from './livekitGateway';
 import { isHumanParticipant, isTranscriptionAgentParticipant } from './livekitParticipants';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
@@ -157,6 +157,22 @@ export function getHostControls(call: { metadata: unknown } | null): HostControl
       : undefined;
 
   return normalizeHostControls(stored) ?? DEFAULT_HOST_CONTROLS;
+}
+
+function parseRoomMetadata(roomName: string, rawMetadata: string | undefined): Record<string, unknown> {
+  if (!rawMetadata) return {};
+
+  try {
+    const parsed = JSON.parse(rawMetadata) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+    logger.warn(`[LiveKit] Ignoring non-object room metadata | room=${roomName}`);
+  } catch (error) {
+    logger.warn(`[LiveKit] Failed to parse room metadata | room=${roomName}, error=${error}`);
+  }
+
+  return {};
 }
 
 export class LiveKitService {
@@ -769,11 +785,18 @@ export class LiveKitService {
   }
 
   /**
-   * Sets the backend's own keys over the room's metadata; false when the room does not exist. The
-   * metadata is never read here: it comes back sealed for the call's workspace and is merged by
-   * compose (mergeRoomMetadataSealed).
+   * Sets the backend's own keys over the room's metadata; false when the room does not exist. Through
+   * the gateway the metadata is never read here: it comes back sealed for the call's workspace and is
+   * merged by compose (mergeRoomMetadataSealed). Without it (nothing is encrypted) it is read and merged here.
    */
   private async mergeRoomMetadata(roomName: string, patch: Record<string, unknown>): Promise<boolean> {
+    if (!livekitThroughGateway()) {
+      const rooms = await this.roomService.listRooms([roomName]);
+      if (!rooms || rooms.length === 0) return false;
+      const existing = parseRoomMetadata(roomName, rooms[0].metadata);
+      await this.roomService.updateRoomMetadata(roomName, JSON.stringify({ ...existing, ...patch }));
+      return true;
+    }
     const workspaceId = (await repositories.calls.findByExternalId(roomName))?.workspaceId;
     if (!workspaceId) throw new Error(`No call workspace for room ${roomName}`);
     return mergeRoomMetadataSealed(roomName, workspaceId, patch);

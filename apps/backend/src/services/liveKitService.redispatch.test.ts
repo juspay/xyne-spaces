@@ -4,7 +4,7 @@ jest.mock('@/utils/logger', () => ({ logger: mockLogger }));
 jest.mock('@/services/redisService', () => ({ redisService: {} }));
 jest.mock('@/database/repositories', () => ({ repositories: {} }));
 jest.mock('@/services/superpositionClient', () => ({ superpositionClient: {} }));
-jest.mock('./livekitGateway', () => ({ createLiveKitClient: () => ({}), mergeRoomMetadataSealed: jest.fn() }));
+jest.mock('./livekitGateway', () => ({ createLiveKitClient: () => ({}), livekitThroughGateway: () => true, mergeRoomMetadataSealed: jest.fn() }));
 jest.mock('@xyne/shared', () => ({ CallStatus: {}, DEFAULT_HOST_CONTROLS: {}, normalizeHostControls: (controls: unknown) => controls }));
 
 import { livekitService } from './liveKitService';

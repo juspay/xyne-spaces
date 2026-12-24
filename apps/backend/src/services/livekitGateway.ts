@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { TwirpError } from 'livekit-server-sdk';
+import { AccessToken, TrackSource, TwirpError, WebhookReceiver } from 'livekit-server-sdk';
 import { jsonMergeTemplate, type FieldFacts, type GatewayAnswerName } from '@xyne/spec';
 import { config } from '@/config/env';
-import { sendLivekit, type ExternalResponse } from '@/services/encryption/egress';
+import { isEgressGatewayOn, sendLivekit, type ExternalResponse } from '@/services/encryption/egress';
 import { answerFact, gatewayAnswerFacts, gatewayAnswerUnreadable } from '@/services/callAi/gatewayLlm';
 import type { LivekitOperation } from '@/services/encryption/types';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
@@ -20,8 +20,44 @@ interface LiveKitRpc {
 type Facts = Record<string, FieldFacts>;
 type Raw = Record<string, unknown>;
 
-// Everything LiveKit goes through the egress gateway: it signs our API calls and tokens and checks
-// webhooks. This process has no usable key pair, so there is no other way.
+// With the egress gateway on, everything LiveKit goes through it: it signs our API calls and tokens and
+// checks webhooks, and this process holds the key pair only as ciphertext. With it off (local and the
+// public build, where nothing is encrypted) the pair is plain and this process signs, as every other
+// egress target goes direct then.
+
+/** Whether LiveKit is reached through the egress gateway; off, the backend signs with the plain pair. */
+export function livekitThroughGateway(): boolean {
+  return isEgressGatewayOn();
+}
+
+function plainPair(): { apiKey: string; apiSecret: string } {
+  const { apiKey, apiSecret } = config.livekit;
+  if (!apiKey || !apiSecret) throw new Error('LiveKit needs LIVEKIT_API_KEY and LIVEKIT_API_SECRET');
+  return { apiKey, apiSecret };
+}
+
+/** The token the gateway would sign, signed here with the plain pair. */
+async function signedHere(operation: Extract<LivekitOperation, { type: 'join-token' | 'agent-token' }>): Promise<string> {
+  const { apiKey, apiSecret } = plainPair();
+  if (operation.type === 'agent-token') {
+    const token = new AccessToken(apiKey, apiSecret);
+    token.addGrant({ agent: true });
+    return token.toJwt();
+  }
+  const { room, identity, name, metadata, ttlSecs, canPublishSources } = operation;
+  const token = new AccessToken(apiKey, apiSecret, { identity, name, metadata, ttl: ttlSecs });
+  token.addGrant({
+    roomJoin: true,
+    room,
+    canPublish: canPublishSources === undefined || canPublishSources.length > 0,
+    canSubscribe: true,
+    canPublishData: true,
+    ...(canPublishSources && {
+      canPublishSources: canPublishSources.map((source) => TrackSource[source.toUpperCase() as keyof typeof TrackSource]),
+    }),
+  });
+  return token.toJwt();
+}
 
 /** For a token or a webhook's check, which the gateway answers itself. */
 const SIGNING_TIMEOUT_MS = 5_000;
@@ -32,8 +68,9 @@ async function livekitAnswer(operation: LivekitOperation): Promise<Raw> {
   return rawOf(answer.body);
 }
 
-/** A LiveKit token signed by the gateway, which decides its permissions. */
+/** A LiveKit token signed by the gateway, which decides its permissions (signed here when it is off). */
 export async function gatewayToken(operation: Extract<LivekitOperation, { type: 'join-token' | 'agent-token' }>): Promise<string> {
+  if (!livekitThroughGateway()) return signedHere(operation);
   const { token } = await livekitAnswer(operation);
   if (typeof token !== 'string' || !token) throw new Error(`Egress gateway answered no ${operation.type}`);
   return token;
@@ -44,6 +81,11 @@ export async function gatewayToken(operation: Extract<LivekitOperation, { type: 
  * can't be asked, after a few tries: the event is then neither valid nor forged.
  */
 export async function gatewayVerifiesWebhook(body: Buffer, token: string): Promise<boolean> {
+  if (!livekitThroughGateway()) {
+    const { apiKey, apiSecret } = plainPair();
+    // Checks the token's signature and that its hash is this body's.
+    return new WebhookReceiver(apiKey, apiSecret).receive(body.toString('utf8'), token).then(() => true, () => false);
+  }
   const operation = { type: 'verify-webhook', token, bodySha256: createHash('sha256').update(body).digest('base64') } as const;
   for (let attempt = 1; ; attempt++) {
     try {
@@ -185,12 +227,13 @@ export async function mergeRoomMetadataSealed(roomName: string, workspaceId: str
 }
 
 /**
- * A livekit-server-sdk client (RoomServiceClient, AgentDispatchClient) for our LiveKit,
- * with its calls sent through the egress gateway.
+ * A livekit-server-sdk client (RoomServiceClient, AgentDispatchClient) for our LiveKit, with its calls
+ * sent through the egress gateway when it is on; off, the SDK signs them with the plain pair.
  */
 export function createLiveKitClient<T extends object>(Client: new (host: string, apiKey: string, secret: string) => T): T {
   const { url, apiKey, apiSecret } = config.livekit;
   const client = new Client(url, apiKey, apiSecret);
+  if (!livekitThroughGateway()) return client;
   // The SDK takes no transport of its own, so its private one is replaced.
   if (!('rpc' in client)) throw new Error('livekit-server-sdk client has no rpc transport to replace');
   (client as { rpc: LiveKitRpc }).rpc = new GatewayRpc();

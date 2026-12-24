@@ -60,7 +60,7 @@ export class LiveKitWebhookController {
   }
 
   constructor() {
-    // Only reads events: the gateway checks their signatures (processWebhook).
+    // Only reads events: their signatures are checked by gatewayVerifiesWebhook (processWebhook).
     this.receiver = new WebhookReceiver(
       config.livekit.apiKey,
       config.livekit.apiSecret
@@ -100,7 +100,7 @@ export class LiveKitWebhookController {
 
     logger.info('[LiveKit Webhook] webhook_received', { body_bytes: body.length });
 
-    // The gateway checks the signature. An event nobody could check is refused as unavailable, not as
+    // gatewayVerifiesWebhook checks the signature. An event nobody could check is refused as unavailable, not as
     // forged, and never handled.
     let signed = false;
     if (authorization) {

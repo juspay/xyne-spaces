@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { AgentDispatchClient, RoomServiceClient, TwirpError } from 'livekit-server-sdk';
+import { AgentDispatchClient, RoomServiceClient, TokenVerifier, TwirpError } from 'livekit-server-sdk';
 
 const LIVEKIT = 'wss://livekit.example.com';
 const mockConfig = {
@@ -149,11 +149,8 @@ describe('createLiveKitClient', () => {
     expect(mockComposeSafe).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ['the gateway', () => (mockConfig.internal.transitProxyEgressUrl = '')],
-    ['the pair', () => (mockConfig.livekit.apiSecret = '')],
-  ])('fails without %s, and sends nothing', async (_case, arrange) => {
-    arrange();
+  it('fails without the pair, and sends nothing', async () => {
+    mockConfig.livekit.apiSecret = '';
     await expect(rooms().listRooms()).rejects.toThrow(/LiveKit needs/);
     await expect(gatewayToken({ type: 'agent-token' })).rejects.toThrow(/LiveKit needs/);
     expect(mockSealEvent).not.toHaveBeenCalled();
@@ -234,5 +231,66 @@ describe('signing by the gateway', () => {
     fetchMock.mockRejectedValue(new Error('connect'));
     await expect(gatewayVerifiesWebhook(Buffer.from('{}'), 'jwt')).rejects.toThrow('connect');
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('without the gateway (nothing is encrypted)', () => {
+  const realFetch = global.fetch;
+  const fetchMock = jest.fn();
+  const verify = (token: string) => new TokenVerifier('localkey', 'localsecret-at-least-32-characters-long').verify(token);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    fetchMock.mockReset();
+    global.fetch = fetchMock;
+    mockConfig.internal.transitProxyEgressUrl = '';
+    mockConfig.livekit = { url: 'ws://livekit:7880', apiKey: 'localkey', apiSecret: 'localsecret-at-least-32-characters-long' };
+  });
+  afterAll(() => {
+    global.fetch = realFetch;
+  });
+
+  it('signs a join token with the plain pair, with the publish sources it was given', async () => {
+    const token = await gatewayToken({ type: 'join-token', room: 'room-1', identity: 'user-1', name: 'Ada', ttlSecs: 600, canPublishSources: ['microphone', 'screen_share'] });
+    const claims = await verify(token);
+    expect(claims).toMatchObject({ sub: 'user-1', name: 'Ada', video: { roomJoin: true, room: 'room-1', canPublish: true, canSubscribe: true } });
+    expect(claims.video?.canPublishSources).toEqual(['microphone', 'screen_share']);
+    expect(mockSealEvent).not.toHaveBeenCalled();
+  });
+
+  it('lets a join token with no publish sources publish nothing', async () => {
+    const claims = await verify(await gatewayToken({ type: 'join-token', room: 'room-1', identity: 'user-1', ttlSecs: 600, canPublishSources: [] }));
+    expect(claims.video?.canPublish).toBe(false);
+  });
+
+  it('signs the call agent its worker token', async () => {
+    expect((await verify(await gatewayToken({ type: 'agent-token' }))).video).toMatchObject({ agent: true });
+  });
+
+  it('fails without the pair', async () => {
+    mockConfig.livekit.apiSecret = '';
+    await expect(gatewayToken({ type: 'agent-token' })).rejects.toThrow(/LiveKit needs/);
+    await expect(gatewayVerifiesWebhook(Buffer.from('{}'), 'jwt')).rejects.toThrow(/LiveKit needs/);
+  });
+
+  it('checks a webhook with the plain pair: signed over this body, or not', async () => {
+    const body = '{"event":"room_started"}';
+    const { AccessToken } = jest.requireActual<typeof import('livekit-server-sdk')>('livekit-server-sdk');
+    const signer = new AccessToken('localkey', 'localsecret-at-least-32-characters-long');
+    signer.sha256 = createHash('sha256').update(body).digest('base64');
+    const token = await signer.toJwt();
+    await expect(gatewayVerifiesWebhook(Buffer.from(body), token)).resolves.toBe(true);
+    await expect(gatewayVerifiesWebhook(Buffer.from('{"event":"room_finished"}'), token)).resolves.toBe(false);
+    await expect(gatewayVerifiesWebhook(Buffer.from(body), 'forged')).resolves.toBe(false);
+    expect(mockSealEvent).not.toHaveBeenCalled();
+  });
+
+  it('leaves the SDK client signing and sending its own calls', async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }));
+    await rooms().deleteRoom('room-1');
+    const [url, init] = fetchMock.mock.calls[0] as [URL | string, RequestInit];
+    expect(String(url)).toBe('http://livekit:7880/twirp/livekit.RoomService/DeleteRoom');
+    expect((init.headers as Record<string, string>).Authorization).toMatch(/^Bearer /);
+    expect(mockSealEvent).not.toHaveBeenCalled();
   });
 });
