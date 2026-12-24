@@ -268,7 +268,7 @@ Set `XYNE_SKIP_BASELINE_BOOTSTRAP=true` to disable bootstrap for fail-fast verif
 
 ## User catalog
 
-`fixtures/catalog.json` defines available test users. Currently: `admin-1` through `admin-3`, `user-1` through `user-88`. The chat permission specs (`05_messaging/15_`–`17_`) own `user-6` through `user-13` and `admin-3`; the canvas specs (`07_canvas/06_` onward) own `user-14` through `user-18`; the call specs (`08_calls/`) own `user-19` through `user-88`, one set per scenario, because a user is in one call at a time and a channel's live call is joined rather than duplicated; don't reuse them elsewhere.
+`fixtures/catalog.json` defines available test users. Currently: `admin-1` through `admin-3`, `user-1` through `user-96`. The chat permission specs (`05_messaging/15_`–`17_`) own `user-6` through `user-13` and `admin-3`; the canvas specs (`07_canvas/06_` onward) own `user-14` through `user-18`; the call specs (`08_calls/`) own `user-19` through `user-88`, one set per scenario, because a user is in one call at a time and a channel's live call is joined rather than duplicated; the Cmd+K specs (`10_command-menu`) own `user-89` through `user-96`; don't reuse them elsewhere.
 
 A catalog entry with `"workspace": "secondary"` (currently `user-10` and `user-18`) logs into a second test workspace ("Test Workspace 2", same test org) via `POST /api/test/auth/login?workspace=secondary`. Use it only for cross-workspace isolation tests.
 
@@ -436,6 +436,7 @@ A scenario tagged `tags: quarantine` (line under its heading) is skipped by `scr
 | `tests/03_e2e/03_project/project.cpt` | `Creating project <projectAlias> for user <userAlias>` |
 | `tests/03_e2e/04_channel/channel.cpt` | `Navigating to channel <channelAlias> for user <userAlias>`, `Creating channel <channelAlias> for user <userAlias>` |
 | `tests/03_e2e/05_messaging/messaging.cpt` | `Creating DM with user <userAlias>`, `Creating group DM with users <userAlias1> and <userAlias2>`, `Sending stored message <messageAlias> in dm <dmAlias> for user <userAlias>`, `Verifying stored message ... in dm/channel ... is visible in current conversation`, `Sending stored message <messageAlias> in channel <channelAlias> for user <userAlias>`, `Navigating to chat`, `Opening DM from user <userAlias>` |
+| `tests/03_e2e/10_command-menu/command-menu.cpt` | `Opening command menu` (from the Calls page, via Cmd/Ctrl+K), `Typing <text> in command menu`, `Picking <text> in command menu` (a row by its `data-item-label`), `Sending command menu message` (the `/chat` composer), `Picking the first group DM in command menu` |
 
 ## Step definition file map
 
@@ -449,7 +450,7 @@ A scenario tagged `tags: quarantine` (line under its heading) is skipped by `scr
 | `tests/01_api/api-common.steps.ts` | API | API context setup, GET requests, response status/body assertions |
 | `tests/03_e2e/e2e-common.steps.ts` | E2E | Ensure not logged in, verify redirect path (supports wildcard `/*` matching) |
 | `tests/03_e2e/03_project/project.steps.ts` | E2E/Project | Login and store user, ensure/generate project and channel fixtures, capture created channel details, create a channel via API |
-| `tests/shared/browser.steps.ts` (editor helpers) | Shared | `typing <text> with the keyboard` (types at the current focus), `hovering over <selector>`, `clicking on / hovering over <selector> filled with <text>` (`{}` in the selector is replaced by resolved text, e.g. a row's `More actions for {}`), `dragging <source> onto <target>`, `scrolling <selector> until text <text> appears` (virtualised lists), `choosing fixture file <fileName> in the file picker opened by pressing <key>` |
+| `tests/shared/browser.steps.ts` (editor helpers) | Shared | `typing <text> with the keyboard` (types at the current focus), `hovering over <selector>`, `clicking on / hovering over <selector> filled with <text>` (`{}` in the selector is replaced by resolved text, e.g. a row's `More actions for {}`), `dragging <source> onto <target>`, `clicking outside <selector>` (a mouse click on the page just outside it, e.g. to dismiss a dialog), `scrolling <selector> until text <text> appears` (virtualised lists), `choosing fixture file <fileName> in the file picker opened by pressing <key>` |
 | `tests/03_e2e/07_canvas/canvas.steps.ts` | E2E/Canvas | `creating canvas <canvasAlias> via API for user <userAlias>` (standalone: private to its creator), `... in channel <channelAlias>` / `... in dm <dmAlias>` (that conversation's members can view), `creating <count> canvases via API ...`, `sharing canvas ... with user ... as <OWNER\|EDITOR\|VIEWER>`, `opening canvas <canvasAlias> of user <userAlias> [as <channel tab\|new window\|side panel>]`, session/markdown/label/upload requests as the active user. Canvases are stored at `user:<owner>.canvases.<canvasAlias>.<id\|title\|url>`; titles are unique per run. |
 | `tests/03_e2e/05_messaging/messaging.steps.ts` | E2E/Messaging | Generate message fixtures with unique suffix in DM and channel contexts; navigate to baseline DM via stored URL (`opening baseline DM for user <userAlias>`) |
 
