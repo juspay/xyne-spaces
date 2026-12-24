@@ -930,7 +930,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     if (isBuiltInAgent(existing.slug)) {
       const saved = await prisma.agent.update({
         where: { id: existing.id },
-        data: { ...(modelId !== undefined ? { modelId } : {}), ...(normalizedConfig ? { config: builtInAgentConfig(normalizedConfig) } : {}) },
+        data: { ...(modelId !== undefined ? { modelId } : {}), ...(config ? { config: builtInAgentConfig(config) } : {}) },
       });
       ok(res, sanitizeAgent(saved as unknown as Record<string, unknown>));
       return;
