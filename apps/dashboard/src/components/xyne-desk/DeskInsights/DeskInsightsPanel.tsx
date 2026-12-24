@@ -1,6 +1,6 @@
 import React, { ReactNode } from 'react';
 import { BarchartDefault, FileText, GridDashboard01, SparkleAi02 } from '@xyne/icons';
-import { Dialog, type DialogProps } from '../../ui/Dialog/Dialog';
+import { SideSheet, type SideSheetProps } from '../../ui/SideSheet/SideSheet';
 import { cn } from '../../../utils/classNames';
 import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
@@ -22,12 +22,17 @@ const SECTIONS = [
   { id: 'report', label: 'Desk Report', description: 'Generated desk summary', Icon: FileText },
 ] as const;
 
-/** A desk insight panel's own dialog, or just its content when embedded in the Insights panel. */
+/** A desk insight panel's own side sheet, or just its content when embedded in the Insights panel. */
 export const DeskInsightsShell = ({
   embedded,
   ...dialogProps
-}: DialogProps & { embedded?: boolean | undefined }): React.ReactElement =>
-  embedded ? <>{dialogProps.children}</> : <Dialog {...dialogProps} />;
+}: SideSheetProps & { embedded?: boolean | undefined }): React.ReactElement =>
+  embedded ? (
+    <>{dialogProps.children}</>
+  ) : (
+    // A bottom drawer on a phone, as these panels were under ui/Dialog.
+    <SideSheet {...dialogProps} mobileVariant='drawer' claimKeyboard />
+  );
 
 export interface DeskInsightsPanelProps {
   onClose: () => void;
@@ -45,17 +50,16 @@ export const DeskInsightsPanel = ({
   onSectionChange,
   children,
 }: DeskInsightsPanelProps): React.ReactElement => (
-  <Dialog
+  <SideSheet
     open
+    mobileVariant='drawer'
+    claimKeyboard
     onOpenChange={next => {
       if (!next) onClose();
     }}
     title='Insights'
-    className={cn(
-      'left-auto right-0 top-0 bottom-0 h-screen w-[85vw] max-h-none max-w-none translate-x-0 translate-y-0 rounded-l-[16px] rounded-r-none bg-transparent shadow-none',
-      'data-[state=open]:zoom-in-100! data-[state=open]:slide-in-from-top-[0%]! data-[state=open]:slide-in-from-right-full!',
-      'data-[state=closed]:zoom-out-100! data-[state=closed]:slide-out-to-top-[0%]! data-[state=closed]:slide-out-to-right-full!',
-    )}
+    width='85vw'
+    className='bg-transparent data-[swipe-direction=right]:rounded-l-[16px] data-[swipe-direction=right]:border-l-0'
   >
     <div className='flex h-full w-full'>
       {/* The active panel's card overlaps the sidebar's right edge (pr-5 / -ml-4). */}
@@ -116,5 +120,5 @@ export const DeskInsightsPanel = ({
       </nav>
       <div className='relative -ml-4 min-w-0 flex-1'>{children}</div>
     </div>
-  </Dialog>
+  </SideSheet>
 );

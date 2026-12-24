@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Dialog } from '../../ui/Dialog/Dialog';
+import { SideSheet } from '../../ui/SideSheet/SideSheet';
 import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
-import { cn } from '../../../utils/classNames';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { queries } from '../../../zero/queries';
 import { useDeskSettingsForm } from './useDeskSettingsForm';
@@ -134,15 +134,14 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
   };
 
   return (
-    <Dialog
+    <SideSheet
       open={open}
       onOpenChange={handleOpenChange}
+      mobileVariant='drawer'
+      claimKeyboard
       title='Desk Settings'
-      className={cn(
-        'left-auto right-0 top-0 bottom-0 translate-x-0 translate-y-0 h-screen w-[80vw] max-w-none max-h-none rounded-l-[16px] rounded-r-none bg-transparent shadow-none',
-        'data-[state=open]:zoom-in-100! data-[state=open]:slide-in-from-top-[0%]! data-[state=open]:slide-in-from-right-full!',
-        'data-[state=closed]:zoom-out-100! data-[state=closed]:slide-out-to-top-[0%]! data-[state=closed]:slide-out-to-right-full!',
-      )}
+      width='80vw'
+      className='bg-transparent data-[swipe-direction=right]:rounded-l-[16px] data-[swipe-direction=right]:border-l-0'
     >
       {!channelId ? null : (
         <div className='relative h-full w-full'>
@@ -316,6 +315,6 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
           </div>
         </div>
       </Dialog>
-    </Dialog>
+    </SideSheet>
   );
 };

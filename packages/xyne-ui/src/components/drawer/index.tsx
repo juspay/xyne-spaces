@@ -99,6 +99,7 @@ function DrawerContent({
   className,
   children,
   overlayProps,
+  viewportClassName,
   ...props
 }: DrawerPrimitive.Popup.Props & {
   /**
@@ -107,6 +108,11 @@ function DrawerContent({
    * set the viewport lets presses through so they land on the backdrop and carry these props.
    */
   overlayProps?: DrawerPrimitive.Backdrop.Props;
+  /**
+   * Merged onto the full-screen viewport that holds the sheet, after its `z-50`. A sheet that must
+   * stack above another overlay passes a z class here and the same one in `overlayProps.className`.
+   */
+  viewportClassName?: string;
 }) {
   const { hasSnapPoints, modal, showSwipeHandle, swipeDirection } = useDrawer();
   const swipeAxis =
@@ -128,6 +134,7 @@ function DrawerContent({
           overlayProps
             ? "data-[modal=true]:pointer-events-none"
             : "data-[modal=true]:pointer-events-auto",
+          viewportClassName,
         )}
       >
         <DrawerPrimitive.Popup

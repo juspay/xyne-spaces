@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { createPortal } from 'react-dom';
+import { MotionConfig } from 'framer-motion';
+import { SideSheet } from '../../ui/SideSheet';
 import { fetchTranscriptCached } from './transcriptCache';
 import { TranscriptSidePanel, type TranscriptTargetHighlight } from './TranscriptSidePanel';
 
@@ -114,48 +115,48 @@ export function TranscriptCitationModal(): ReactElement | null {
     };
   }, [isOpen, ref?.callId]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') transcriptCitationStore.close();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen]);
-
-  if (!isOpen || !ref) return null;
+  if (!ref) return null;
 
   const close = (): void => transcriptCitationStore.close();
 
-  return createPortal(
-    <div className='fixed inset-0 z-70' role='dialog' aria-modal='true' aria-label='Transcript'>
-      <button
-        type='button'
-        aria-label='Close transcript'
-        className='absolute inset-0 cursor-default bg-black/25 backdrop-blur-[1px]'
-        onClick={close}
-        data-track-category='TranscriptPanel'
-        data-track-name='close_transcript_backdrop'
-      />
-      <TranscriptSidePanel
-        transcript={text ?? ''}
-        target={{
-          ...(ref.timestamp ? { timestamp: ref.timestamp } : {}),
-          ...(ref.speaker ? { speaker: ref.speaker } : {}),
-          ...(ref.segment ? { segment: ref.segment } : {}),
-          ...(ref.timestampSeconds !== undefined ? { timestampSeconds: ref.timestampSeconds } : {}),
-          ...(ref.highlight ? { highlight: ref.highlight } : {}),
-        }}
-        {...(ref.markedTimestampsSeconds
-          ? { markedTimestampsSeconds: ref.markedTimestampsSeconds }
-          : {})}
-        openNonce={nonce}
-        isLoading={loading}
-        error={error}
-        onClose={close}
-        className='absolute inset-y-0 right-0 z-10 w-full md:w-[560px]'
-      />
-    </div>,
-    document.body,
+  // The sheet slides itself in; the panel's own slide would play a second time inside it.
+  return (
+    <SideSheet
+      open={isOpen}
+      onOpenChange={next => {
+        if (!next) close();
+      }}
+      title='Transcript'
+      width='min(100%, 560px)'
+      zIndexClassName='z-70'
+      overlayProps={{
+        'aria-label': 'Close transcript',
+        'data-track-category': 'TranscriptPanel',
+        'data-track-name': 'close_transcript_backdrop',
+      }}
+      className='data-[swipe-direction=right]:rounded-none data-[swipe-direction=right]:border-l-0 data-[swipe-direction=right]:bg-background'
+    >
+      <MotionConfig reducedMotion='always'>
+        <TranscriptSidePanel
+          transcript={text ?? ''}
+          target={{
+            ...(ref.timestamp ? { timestamp: ref.timestamp } : {}),
+            ...(ref.speaker ? { speaker: ref.speaker } : {}),
+            ...(ref.segment ? { segment: ref.segment } : {}),
+            ...(ref.timestampSeconds !== undefined
+              ? { timestampSeconds: ref.timestampSeconds }
+              : {}),
+            ...(ref.highlight ? { highlight: ref.highlight } : {}),
+          }}
+          {...(ref.markedTimestampsSeconds
+            ? { markedTimestampsSeconds: ref.markedTimestampsSeconds }
+            : {})}
+          openNonce={nonce}
+          isLoading={loading}
+          error={error}
+          onClose={close}
+        />
+      </MotionConfig>
+    </SideSheet>
   );
 }

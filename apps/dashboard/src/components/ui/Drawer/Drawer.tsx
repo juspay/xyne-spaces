@@ -10,8 +10,11 @@ import { cn } from '../../../utils/classNames';
 import { useNativeDrawerBridge } from '../../../hooks/useNativeDrawerBridge';
 import { popupWasOpen, tooltipWasOpen } from '../overlayGuard';
 
-/** `data-*` attributes for the area around an overlay, e.g. `data-track-name` for click analytics. */
-export type OverlayDataProps = Record<`data-${string}`, string>;
+/**
+ * `data-*` attributes for the area around an overlay, e.g. `data-track-name` for click analytics, and an
+ * `aria-label` (the click tracker reads it as the event label, since the backdrop has no text of its own).
+ */
+export type OverlayDataProps = Record<`data-${string}`, string> & { 'aria-label'?: string };
 
 export interface DrawerChangeDetails {
   reason: string;

@@ -106,8 +106,33 @@ describe('overlayProps: click-tracking attributes on the area outside a sheet or
         'Body',
       ),
     );
+    // A sheet that mounts open renders closed for two frames first (so it can slide in).
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    });
     expect(
       document.querySelector('[data-slot="drawer-overlay"]')?.getAttribute('data-track-name'),
     ).toBe('CLOSE_TEST_BACKDROP');
+  });
+
+  it('an aria-label on the backdrop reaches it (the click tracker reads it as the event label)', async () => {
+    await mount(
+      createElement(
+        SideSheet,
+        {
+          open: true,
+          onOpenChange: vi.fn(),
+          title: 'Sheet',
+          overlayProps: { ...track, 'aria-label': 'Close transcript' },
+        },
+        'Body',
+      ),
+    );
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    });
+    const backdrop = document.querySelector('[data-slot="drawer-overlay"]');
+    expect(backdrop?.getAttribute('aria-label')).toBe('Close transcript');
+    expect(backdrop?.getAttribute('data-track-name')).toBe('CLOSE_TEST_BACKDROP');
   });
 });

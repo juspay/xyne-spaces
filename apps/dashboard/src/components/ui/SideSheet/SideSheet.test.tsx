@@ -25,6 +25,28 @@ vi.mock('@xyne/ui/components/drawer', () => ({
   },
   DrawerDescription: () => null,
   DrawerTitle: () => null,
+  DrawerTrigger: () => null,
+}));
+
+const overlayCalls: boolean[] = [];
+const scopeCalls: boolean[] = [];
+vi.mock('../../../machines/stateMachine', () => ({
+  useOverlayEffect: (on: boolean): void => {
+    overlayCalls.push(on);
+  },
+}));
+vi.mock('../../../shortcuts', () => ({
+  useScope: (_scope: string, on: boolean): void => {
+    scopeCalls.push(on);
+  },
+}));
+// ui/Drawer (the phone bottom drawer) is replaced by a stand-in that records what the sheet hands it.
+const phoneDrawer: { current: Record<string, unknown> | undefined } = { current: undefined };
+vi.mock('../Drawer/Drawer', () => ({
+  Drawer: (props: Record<string, unknown> & { children?: ReactNode }) => {
+    phoneDrawer.current = props;
+    return props.children;
+  },
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -34,7 +56,13 @@ let host: HTMLDivElement | undefined;
 
 const mount = (
   onOpenChange: (open: boolean, details?: SideSheetChangeDetails) => void,
-  extra: { width?: string } = {},
+  extra: {
+    width?: string;
+    zIndexClassName?: string;
+    overlayProps?: Record<`data-${string}`, string>;
+    mobileVariant?: 'drawer' | 'sheet';
+    claimKeyboard?: boolean;
+  } = {},
   open = true,
 ): void => {
   host = document.createElement('div');
@@ -83,7 +111,10 @@ afterEach(() => {
 
 describe('SideSheet', () => {
   it('is a modal sheet that slides from the right and follows `open`', () => {
+    vi.useFakeTimers();
     mount(vi.fn());
+    act(() => void vi.advanceTimersByTime(100)); // a sheet mounted open opens after two frames
+    vi.useRealTimers();
     expect(xProps.current).toMatchObject({ open: true, modal: true, swipeDirection: 'right' });
     act(() => root?.unmount());
     root = undefined;
@@ -95,6 +126,26 @@ describe('SideSheet', () => {
   it('hands `width` to the popup as its width variable', () => {
     mount(vi.fn(), { width: 'min(100%, 32rem)' });
     expect(contentProps.current?.style).toEqual({ '--drawer-content-width': 'min(100%, 32rem)' });
+  });
+
+  it('puts a layer class on the viewport and the backdrop, and none by default', () => {
+    mount(vi.fn(), { zIndexClassName: 'z-70' });
+    expect(contentProps.current?.viewportClassName).toBe('z-70');
+    expect(contentProps.current?.overlayProps).toEqual({ className: 'z-70' });
+    act(() => root?.unmount());
+    root = undefined;
+    host?.remove();
+    mount(vi.fn());
+    expect(contentProps.current).not.toHaveProperty('viewportClassName');
+    expect(contentProps.current).not.toHaveProperty('overlayProps');
+  });
+
+  it('keeps the data attributes a site passes next to the layer class', () => {
+    mount(vi.fn(), { zIndexClassName: 'z-70', overlayProps: { 'data-track-name': 'x' } });
+    expect(contentProps.current?.overlayProps).toEqual({
+      'data-track-name': 'x',
+      className: 'z-70',
+    });
   });
 
   it('reports a close from the close button, a swipe or code, even with a popup open', () => {
@@ -164,5 +215,88 @@ describe('SideSheet', () => {
     const d = details('trigger-press');
     xProps.current?.onOpenChange?.(true, d);
     expect(onOpenChange).toHaveBeenCalledWith(true, d);
+  });
+
+  describe('mobileVariant', () => {
+    const setWidth = (value: number): (() => void) => {
+      const width = window.innerWidth;
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value });
+      return () =>
+        Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    };
+
+    it("defaults to 'sheet': a phone still gets the side sheet", () => {
+      const restore = setWidth(390);
+      phoneDrawer.current = undefined;
+      mount(vi.fn());
+      expect(xProps.current?.swipeDirection).toBe('right');
+      expect(phoneDrawer.current).toBeUndefined();
+      restore();
+    });
+
+    it("'drawer' on a phone hands the content to ui/Drawer, the bottom drawer", () => {
+      const restore = setWidth(390);
+      phoneDrawer.current = undefined;
+      const onOpenChange = vi.fn();
+      mount(onOpenChange, { mobileVariant: 'drawer' });
+      expect(phoneDrawer.current).toMatchObject({ open: true, title: 'Sheet', onOpenChange });
+      expect(document.body.textContent).toContain('Inside');
+      restore();
+    });
+
+    it("'drawer' from 600px up is still the side sheet", () => {
+      const restore = setWidth(1280);
+      phoneDrawer.current = undefined;
+      mount(vi.fn(), { mobileVariant: 'drawer' });
+      expect(xProps.current?.swipeDirection).toBe('right');
+      expect(phoneDrawer.current).toBeUndefined();
+      restore();
+    });
+  });
+
+  describe('claimKeyboard', () => {
+    it('is off by default and claims the keyboard only when asked, only while open', () => {
+      overlayCalls.length = 0;
+      scopeCalls.length = 0;
+      mount(vi.fn());
+      expect(overlayCalls.every(on => on === false)).toBe(true);
+      expect(scopeCalls.every(on => on === false)).toBe(true);
+      act(() => root?.unmount());
+      host?.remove();
+      overlayCalls.length = 0;
+      scopeCalls.length = 0;
+      mount(vi.fn(), { claimKeyboard: true });
+      expect(overlayCalls).toContain(true);
+      expect(scopeCalls).toContain(true);
+    });
+  });
+
+  describe('enter transition', () => {
+    const frames = (n: number): void => {
+      for (let i = 0; i < n; i++) act(() => void vi.advanceTimersByTime(20));
+    };
+
+    it('a sheet that mounts already open renders closed first, then opens (so it can slide in)', () => {
+      vi.useFakeTimers();
+      xProps.current = undefined;
+      mount(vi.fn(), {}, true);
+      expect(xProps.current?.open).toBe(false);
+      frames(6);
+      expect(xProps.current?.open).toBe(true);
+      vi.useRealTimers();
+    });
+
+    it('a sheet that mounts closed opens at once when asked, as before', () => {
+      vi.useFakeTimers();
+      mount(vi.fn(), {}, false);
+      expect(xProps.current?.open).toBe(false);
+      act(() => {
+        root?.render(
+          createElement(SideSheet, { open: true, onOpenChange: vi.fn(), title: 'Sheet' }, 'x'),
+        );
+      });
+      expect(xProps.current?.open).toBe(true);
+      vi.useRealTimers();
+    });
   });
 });

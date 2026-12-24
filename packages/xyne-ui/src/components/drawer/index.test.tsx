@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { cn } from "cn";
 import { Drawer, DrawerContent, DrawerTrigger } from ".";
 
 // drawer/index.tsx is shadcn's generated Base UI Drawer with two documented edits: the 50% scrim
@@ -47,5 +48,12 @@ describe("Drawer (shadcn base-nova)", () => {
     expect(source).toMatch(/\{\.\.\.overlayProps\}/);
     expect(source).toContain('"data-[modal=true]:pointer-events-none"');
     expect(source).toContain('"data-[modal=true]:pointer-events-auto"');
+  });
+  it("takes viewportClassName on the viewport, after z-50, so a z class replaces it", () => {
+    expect(source).toMatch(/viewportClassName,\s*\n\s*\)\}/);
+    expect(source).toMatch(/viewportClassName\?: string/);
+    expect(
+      cn("pointer-events-none fixed inset-0 z-50 select-none", "z-70"),
+    ).toBe("pointer-events-none fixed inset-0 select-none z-70");
   });
 });
