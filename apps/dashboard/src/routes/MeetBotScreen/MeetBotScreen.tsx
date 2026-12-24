@@ -1,13 +1,7 @@
 import { Suspense, useRef, useState, type ComponentType, type ReactElement } from 'react';
-import { useLocation, useNavigate, useOutlet } from 'react-router-dom';
+import { useNavigate, useOutlet } from 'react-router-dom';
 import { useSelector } from '@xstate/react';
-import {
-  CalendarEvent,
-  ChatPlus,
-  ListAiGenerated,
-  SidebarMenu,
-  type PikaIconProps,
-} from '@xyne/icons';
+import { CalendarEvent, ChatPlus, SidebarMenu, type PikaIconProps } from '@xyne/icons';
 import { isAIOnboardingActive } from '../../contexts/AIOnboardingContext';
 import { xyneCalendarActor } from '../../machines/xyneCalendarMachine';
 import {
@@ -108,8 +102,6 @@ const MeetBotSidebar = ({
   onNewChat: () => void;
 }): ReactElement => {
   const { isMobile } = usePlatform();
-  const navigate = useNavigate();
-  const { pathname } = useLocation();
   const notetakerEnabled = useMeetNotetakerEnabled();
   const calendarOpen = useSelector(xyneCalendarActor, state => state.matches('open'));
   const toggleCalendar = (): void => {
@@ -149,13 +141,6 @@ const MeetBotSidebar = ({
             pressed={calendarOpen}
             onClick={toggleCalendar}
             trackName='TOGGLE_CALENDAR_SIDEBAR'
-          />
-          <SidebarAction
-            icon={ListAiGenerated}
-            label='Follow-ups'
-            pressed={/\/meet-bot\/tasks\/?$/.test(pathname)}
-            onClick={() => void navigate('tasks')}
-            trackName='open-tasks'
           />
           {notetakerEnabled && <AddToMeeting />}
         </nav>
@@ -215,10 +200,7 @@ export default function MeetBotScreen(): ReactElement {
           </Separator>
 
           <Panel defaultSize='80%' minSize='30%' id='main'>
-            <main
-              data-sidebar-collapsed={collapsed || undefined}
-              className='group/main relative flex h-full flex-1 flex-col overflow-hidden rounded-2xl border border-border bg-background'
-            >
+            <main className='relative flex h-full flex-1 flex-col overflow-hidden rounded-2xl border border-border bg-background'>
               {collapsed && (
                 <div className='absolute left-3 top-3 z-10 hidden gap-1 sm:left-4 md:flex'>
                   <IconButton
@@ -238,12 +220,8 @@ export default function MeetBotScreen(): ReactElement {
                   />
                 </div>
               )}
-              <div
-                className={cn(
-                  'flex min-h-0 flex-1 flex-col',
-                  collapsed && 'md:pl-18 md:has-[[data-page-toolbar]]:pl-0',
-                )}
-              >
+              {/* Beside the two floating buttons, not under them, so a page's header shares their row. */}
+              <div className={cn('flex min-h-0 flex-1 flex-col', collapsed && 'md:pl-18')}>
                 {/* Local Suspense so loading the code-split page doesn't blank the sidebar. */}
                 <Suspense fallback={null}>{outlet}</Suspense>
               </div>

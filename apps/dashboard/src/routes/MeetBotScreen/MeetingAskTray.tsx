@@ -11,7 +11,6 @@ const STAR =
   'M12 2C12.6 7.6 16.4 11.4 22 12C16.4 12.6 12.6 16.4 12 22C11.4 16.4 7.6 12.6 2 12C7.6 11.4 11.4 7.6 12 2Z';
 
 // Turns 90° per loop while thinking; a 4-point star looks the same every 90°, so no seam.
-// Meet Bot's mark: also heads the Follow-ups page.
 export function SparkleMark({
   thinking = false,
   className,
