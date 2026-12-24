@@ -55,14 +55,14 @@ export const transcriptionAgent = route('/transcription-agent', {
       sttTarget: z.string(),
       grant: z.string(),
       /**
-       * Sent as `x-enc-scope` with the agent's caption, state and transcript requests for this call.
+       * Sent as `x-scope-token` with the agent's caption, state and transcript requests for this call.
        * Valid for about fifteen minutes: refresh it with `scopeToken`.
        */
       scopeToken: z.string(),
     }),
   },
   /**
-   * A fresh `x-enc-scope` token for the agent's caption, state and transcript requests for this call,
+   * A fresh `x-scope-token` token for the agent's caption, state and transcript requests for this call,
    * valid for about fifteen minutes. Allowed after the call ends (the agent stores the transcript
    * then); the agent session bounds it. `no-store`.
    */

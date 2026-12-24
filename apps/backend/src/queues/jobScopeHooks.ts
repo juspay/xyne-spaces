@@ -4,7 +4,8 @@
  * - Queuing (`add` / `addBulk`): in a deployment that can sign (the backend), a job queued inside a
  *   workspace context gets a token for that workspace, valid around the job's run time (now + `delay`).
  *   Inside a running job, an immediate child job gets a copy of that job's token; a delayed one gets none,
- *   since the parent's window would be over by the time it runs.
+ *   since the parent's window would be over by the time it runs. A job never carries a user's access token
+ *   (see queuedScopeToken).
  * - Running (`process`): the job's token is taken out of its data and the handler runs inside
  *   `runWithJobScope`, so internal service calls made by the job send it.
  *
@@ -16,9 +17,9 @@
  */
 import Bull from 'bull';
 import { config } from '@/config/env';
-import { currentWorkspaceId } from '@/database/tenant/context';
-import { canMintScopeTokens, mintScopeToken } from '@/services/encryption/scopeToken';
-import { currentJobQueue, currentJobScopeToken, runWithJobScope } from '@/services/scopeContext';
+import { canMintScopeTokens } from '@/services/encryption/scopeToken';
+import { queuedScopeToken } from '@/services/scopeHeaders';
+import { currentJobQueue, runWithJobScope } from '@/services/scopeContext';
 import { logger } from '@/utils/logger';
 
 /** Where a job's token travels in its data. */
@@ -76,15 +77,8 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v ===
 export function scopeTokenForJob(queue: string, opts: JobOptions, now: number = Date.now()): string | undefined {
   if (opts?.repeat) return undefined;
   const delay = typeof opts?.delay === 'number' && opts.delay > 0 ? opts.delay : 0;
-  const running = currentJobScopeToken();
-  if (running && delay === 0) return running;
-  if (canMintScopeTokens()) {
-    const wid = currentWorkspaceId();
-    if (!wid) return undefined;
-    const ids = opts?.jobId != null ? [String(opts.jobId)] : undefined;
-    return mintScopeToken({ wid, sub: `job:${queue}`, ids, runAt: now + delay }, now);
-  }
-  return undefined;
+  const ids = opts?.jobId != null ? [String(opts.jobId)] : undefined;
+  return queuedScopeToken(`job:${queue}`, { delay, ids, now });
 }
 
 function mode(): 'off' | 'log' | 'enforce' {

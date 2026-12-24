@@ -88,15 +88,15 @@ const provider: EncryptionProvider = {
     return unsupported('registerTransitKey');
   },
 
-  async verifyTransitKey(_input: { authToken: string; challengeId: string; sealedCode: string }): Promise<VerifyTransitKeyResult> {
+  async verifyTransitKey(_input: { challengeId: string; sealedCode: string }): Promise<VerifyTransitKeyResult> {
     return unsupported('verifyTransitKey');
   },
 
-  async resendTransitKeyCode(_input: { authToken: string; challengeId: string }): Promise<ResendTransitKeyCodeResult> {
+  async resendTransitKeyCode(_input: { challengeId: string }): Promise<ResendTransitKeyCodeResult> {
     return unsupported('resendTransitKeyCode');
   },
 
-  async discardTransitKeyChallenge(_input: { authToken: string; challengeId: string }): Promise<void> {
+  async discardTransitKeyChallenge(_input: { challengeId: string }): Promise<void> {
     return unsupported('discardTransitKeyChallenge');
   },
 

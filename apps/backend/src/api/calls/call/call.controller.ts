@@ -864,8 +864,8 @@ function sealedTranscriptCaller(): TransitCaller | null {
   if (caller) return caller;
   const req = currentRequest();
   if (!req || req.headers[FILE_ENCRYPTION_HEADER] !== FILE_ENCRYPTION_HEADER_VALUE) return null;
-  const fromRequest = transitCaller(req);
-  return fromRequest.authToken && !fromRequest.proxyClient ? fromRequest : null;
+  // The browser session's own login: its access token goes with the call as x-scope-token.
+  return !req.proxyClient && req.authToken ? transitCaller(req) : null;
 }
 
 /** `stream` once its first bytes arrived (an error before then is thrown here), as a stream again. */

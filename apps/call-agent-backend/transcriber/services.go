@@ -28,7 +28,7 @@ type services struct {
 	backend, media, gateway, encryption service
 }
 
-// session and scope, when set, go as `x-agent-session` and `x-enc-scope`.
+// session and scope, when set, go as `x-agent-session` and `x-scope-token`.
 type service struct{ url, header, secret, session, scope string }
 
 func newServices(backend, media, gateway, encryption service) *services {
@@ -312,7 +312,7 @@ func (s *services) once(ctx context.Context, to service, path string, timeout ti
 		req.Header.Set("x-agent-session", to.session)
 	}
 	if to.scope != "" {
-		req.Header.Set("x-enc-scope", to.scope)
+		req.Header.Set("x-scope-token", to.scope)
 	}
 	resp, err := s.http.Do(req)
 	if err != nil {

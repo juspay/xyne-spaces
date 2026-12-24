@@ -20,7 +20,7 @@ LiveKit ── encrypted audio ──► call-agent-backend ── encrypted cap
 - **Session.** `POST /internal/transcription-agent/:callId/session` answers this agent's dispatches
   with the call key for the media service, the recogniser for the gateway and a grant for the
   encryption service. It also gives a token for this call, which `transcript-ready` must carry
-  (`x-agent-session`), and a scope token sent as `x-enc-scope` with its caption, state and transcript
+  (`x-agent-session`), and a scope token sent as `x-scope-token` with its caption, state and transcript
   requests for this call. The scope token lasts about fifteen minutes: after ten, or when one is refused
   (403, then the request is sent once more), a fresh one comes from `POST /internal/transcription-agent/:callId/scope-token`
   (with `x-agent-session`). Deploy the backend first, so sessions carry the scope token. This needs `CALL_E2EE_KEY_SOURCE=encryption-service` and

@@ -1,5 +1,10 @@
 jest.mock('@/config/env', () => ({
-  config: { env: 'test', session: { expiryDays: 30 }, jwt: { secret: 'x'.repeat(32), expirationSeconds: 900 } },
+  config: {
+    env: 'test',
+    session: { expiryDays: 30 },
+    jwt: { secret: 'x'.repeat(32), expirationSeconds: 900 },
+    internal: { tokenSignKey: '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60' },
+  },
 }));
 // Both pull in @xyne/shared's sync client, which jest cannot parse.
 jest.mock('./authSessionService', () => ({
@@ -8,8 +13,13 @@ jest.mock('./authSessionService', () => ({
 jest.mock('@/claw/sessionToken', () => ({ CLAW_SESSION_HEADER: 'x-xyne-claw-session', mintClawSessionToken: () => undefined }));
 jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), error: jest.fn() } }));
 
+import jwt from 'jsonwebtoken';
 import { clearAccessCookies, mintAccessToken, setAccessCookies } from './accessTokenService';
 import { jwtService } from './jwtService';
+import { ed25519KeyFromSeed, signEdJws, verifyEdJws } from './edJws';
+
+const SEED = '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60';
+const partsOf = (token: string) => token.split('.').slice(0, 2).map((p) => JSON.parse(Buffer.from(p, 'base64url').toString()));
 
 const user = { id: 'u-1', email: 'a@b.c', name: 'A', workspaceId: 'ws-1', orgMemberId: 'm-1' };
 
@@ -29,6 +39,48 @@ describe('mintAccessToken', () => {
     const payload = jwtService.verifyToken(token);
     expect(payload.sid).toBeUndefined();
     expect(payload.wsa).toBeUndefined();
+  });
+});
+
+describe('access tokens signed with the access-token key', () => {
+  const claims = { sub: 'u-1', email: 'a@b.c', name: 'A', workspaceId: 'ws-1', memberId: 'm-1', sid: 's-1', wsa: 'wa-1' };
+  const now = () => Math.floor(Date.now() / 1000);
+
+  it('are EdDSA, typ xyne-access, and verify with the public half of the key', () => {
+    const token = jwtService.generateToken(claims, 600);
+    const [header, payload] = partsOf(token);
+    expect(header).toEqual({ alg: 'EdDSA', typ: 'xyne-access' });
+    expect(payload).toMatchObject({ ...claims, aud: 'xyne-user', iss: 'xyne' });
+    expect(payload.exp - payload.iat).toBe(600);
+    expect(verifyEdJws(token, 'xyne-access', ed25519KeyFromSeed(SEED))).toMatchObject(claims);
+    expect(jwtService.isLegacyAccessToken(token)).toBe(false);
+    expect(jwtService.verifyToken(token)).toMatchObject(claims);
+  });
+
+  it.each([
+    ['another key', () => signEdJws('xyne-access', { ...claims, aud: 'xyne-user', iss: 'xyne', exp: now() + 60 }, ed25519KeyFromSeed('4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb'))],
+    ['another type', () => signEdJws('xyne-claw-user', { ...claims, aud: 'xyne-user', iss: 'xyne', exp: now() + 60 }, ed25519KeyFromSeed(SEED))],
+    ['another audience', () => signEdJws('xyne-access', { ...claims, aud: 'claw-user', iss: 'xyne', exp: now() + 60 }, ed25519KeyFromSeed(SEED))],
+    ['an HS256 token signed with another secret', () => jwt.sign(claims, 'y'.repeat(32), { algorithm: 'HS256', audience: 'xyne-user', issuer: 'xyne', expiresIn: 60 })],
+  ])('refuses %s', (_name, token) => {
+    expect(() => jwtService.verifyToken(token())).toThrow('Invalid JWT token');
+  });
+
+  it('refuses an expired token as expired', () => {
+    const token = signEdJws('xyne-access', { ...claims, aud: 'xyne-user', iss: 'xyne', exp: now() - 1 }, ed25519KeyFromSeed(SEED));
+    expect(() => jwtService.verifyToken(token)).toThrow('JWT token has expired');
+  });
+
+  it('still takes an HS256 token from before the switch, and reissues it signed with the key, expiring when it does', () => {
+    const legacy = jwt.sign(claims, 'x'.repeat(32), { algorithm: 'HS256', audience: 'xyne-user', issuer: 'xyne', expiresIn: 300 });
+    expect(jwtService.isLegacyAccessToken(legacy)).toBe(true);
+    const payload = jwtService.verifyToken(legacy);
+    const reissued = jwtService.reissueLegacyToken(payload);
+    const [header, body] = partsOf(reissued);
+    expect(header.alg).toBe('EdDSA');
+    expect(body).toMatchObject({ ...claims, aud: 'xyne-user', iss: 'xyne' });
+    expect(Math.abs(body.exp - payload.exp!)).toBeLessThanOrEqual(1);
+    expect(jwtService.verifyToken(reissued)).toMatchObject(claims);
   });
 });
 

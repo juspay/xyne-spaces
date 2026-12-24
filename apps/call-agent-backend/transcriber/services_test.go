@@ -101,7 +101,7 @@ func (f *scoped) services(t *testing.T) *services {
 		defer f.mu.Unlock()
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		token := r.Header.Get("x-enc-scope")
+		token := r.Header.Get("x-scope-token")
 		f.got = append(f.got, r.URL.Path+" "+token)
 		if !f.valid[token] || body["grant"] != "grant" {
 			w.WriteHeader(http.StatusForbidden)

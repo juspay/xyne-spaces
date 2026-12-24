@@ -56,11 +56,6 @@ interface AuthenticatedSocket extends Socket {
   workspaceId?: string;
   workspaceName?: string;
   /**
-   * The access token the socket authenticated with: pushes are encrypted for the transit key
-   * its session registered, which the encryption service looks up from the token's `sid`.
-   */
-  authToken?: string;
-  /**
    * auth_sessions.id of the device (the handshake JWT's `sid`); a token refresh keeps it.
    * Notifications reach the socket only for workspaces this session has entered. Absent on
    * tokens without a session (SDK device-flow tokens).
@@ -68,7 +63,7 @@ interface AuthenticatedSocket extends Socket {
   authSessionId?: string;
 }
 
-type TransitKeyedSocket = Socket & { authToken?: string; workspaceId?: string; userId?: string };
+type TransitKeyedSocket = Socket & { authSessionId?: string; workspaceId?: string; userId?: string };
 
 // interface JoinSessionData {
 //   sessionId: string; // This will be channelId or conversationId
@@ -240,7 +235,6 @@ class WebSocketService {
             (socket as any).userEmail = req.user.email;
             (socket as any).userName = req.user.displayName || req.user.name;
             (socket as any).user = req.user;
-            (socket as any).authToken = req.authToken;
             (socket as any).authSessionId = req.user.sid;
             // The token's workspace: socket handlers run with no request context, so every DB check
             // they make is scoped to it (see bypassAcl/websocketServices).
@@ -1679,10 +1673,10 @@ class WebSocketService {
 
   /**
    * Storage ciphertext to transit ciphertext per recipient socket, for the transit key its
-   * session registered. One encryption-service call per recipient, run concurrently, so a busy
-   * room costs N calls per message. A socket with no key, or whose transform fails, gets
-   * nothing: sending the payload as-is would leak storage ciphertext it cannot (and must
-   * not) decrypt.
+   * workspace login registered (the socket's auth session in the socket's workspace, read once per
+   * event as for notifications). One encryption-service call per recipient, run concurrently, so a
+   * busy room costs N calls per message. A socket with no login, or whose transform fails, gets
+   * nothing: sending the payload as-is would leak storage ciphertext it cannot (and must not) decrypt.
    */
   private async emitPerRecipient<T>(
     socketIds: string[],
@@ -1690,25 +1684,25 @@ class WebSocketService {
     data: T,
     wrap: (recipientData: T) => unknown,
   ): Promise<void> {
+    const sockets = socketIds.flatMap((socketId) => {
+      const socket = this.io?.sockets.sockets.get(socketId) as TransitKeyedSocket | undefined;
+      // Not connected to this pod any more; a plain emit would be a no-op too.
+      return socket ? [{ socketId, socket }] : [];
+    });
+    const logins = await this.socketWorkspaceLogins(sockets.map(({ socket }) => socket));
     await Promise.all(
-      socketIds.map(async (socketId) => {
-        const socket = this.io?.sockets.sockets.get(socketId) as TransitKeyedSocket | undefined;
-        // Not connected to this pod any more; a plain emit would be a no-op too.
-        if (!socket) return;
-
+      sockets.map(async ({ socketId, socket }) => {
         try {
-          // The handshake token outlives its expiry on an open socket (nothing re-authenticates
-          // it), so the encryption service checks its signature only: the socket keeps
-          // receiving pushes as it did before, for the session it authenticated as.
-          const caller: TransitCaller = socket.authToken ? { authToken: socket.authToken, allowExpiredAuthToken: true } : {};
-          if (!caller.authToken) {
-            logger.warn(`[WS-ENC] Socket ${socketId} has no transit key; not sending ${event} with storage ciphertext`);
-            return;
-          }
           if (!socket.workspaceId) {
             logger.warn(`[WS-ENC] Socket ${socketId} has no workspace; not sending ${event} with storage ciphertext`);
             return;
           }
+          const workspaceAccessId = socket.authSessionId ? logins.get(`${socket.workspaceId}:${socket.authSessionId}`) : undefined;
+          if (!workspaceAccessId) {
+            logger.warn(`[WS-ENC] Socket ${socketId} has no workspace login; not sending ${event} with storage ciphertext`);
+            return;
+          }
+          const caller: TransitCaller = { recipient: { workspaceAccessId } };
           const { body } = await transformPushForSocket({ userId: socket.userId ?? socketId, workspaceId: socket.workspaceId }, data, caller);
           socket.emit(event, wrap(body));
         } catch (error) {
@@ -1718,6 +1712,35 @@ class WebSocketService {
         }
       }),
     );
+  }
+
+  /**
+   * The live workspace login of each socket's auth session in the socket's workspace, keyed
+   * `<workspaceId>:<authSessionId>`: one lookup per workspace. A lookup that fails leaves its sockets out.
+   */
+  private async socketWorkspaceLogins(sockets: TransitKeyedSocket[]): Promise<Map<string, string>> {
+    const sessionsByWorkspace = new Map<string, string[]>();
+    for (const socket of sockets) {
+      if (!socket.workspaceId || !socket.authSessionId) continue;
+      const sessions = sessionsByWorkspace.get(socket.workspaceId) ?? [];
+      sessions.push(socket.authSessionId);
+      sessionsByWorkspace.set(socket.workspaceId, sessions);
+    }
+    const logins = new Map<string, string>();
+    await Promise.all(
+      [...sessionsByWorkspace].map(async ([workspaceId, sessionIds]) => {
+        try {
+          for (const [sessionId, loginId] of await authSessionService.workspaceLogins(sessionIds, workspaceId)) {
+            logins.set(`${workspaceId}:${sessionId}`, loginId);
+          }
+        } catch (error) {
+          logger.warn(`[WS-ENC] Workspace logins lookup failed for workspace ${workspaceId}`, {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }),
+    );
+    return logins;
   }
 
   /**

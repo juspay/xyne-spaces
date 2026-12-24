@@ -50,10 +50,9 @@ export type TransitKeyDevice = { platform?: string; userAgent?: string; ip?: str
 /**
  * `POST /internal/transit/register-key`: the encryption service checks the client's proof of
  * possession and, unless the key is already the workspace login's (`wsa`, else the session), emails a code (TRANSIT_KEY_OTP_MODE).
- * The session, member and the address the code goes to come from `authToken`.
+ * The session, member and the address the code goes to come from the request's access token (`x-scope-token`).
  */
 export type RegisterTransitKeyInput = {
-  authToken: string;
   /** Base64 P-256 point being registered. */
   clientKey: string;
   /** Proof of possession, opaque here. */
@@ -362,25 +361,24 @@ export type TransitKeyOwner =
   // Legacy (token without wsa): remove once every access token carries it.
   | { sessionId: string };
 
-/** Whom a transit operation is for: `authToken` names the auth session whose registered key the encryption service uses. */
+/**
+ * Whom a transit operation is for. By default the user of the request it is made in: their access token goes
+ * in `x-scope-token` (services/scopeHeaders.ts), and names the login whose registered key is used.
+ */
 export type TransitCaller = {
   /**
    * A pinned client: the ingress or egress proxy (Xyne Apps traffic), the Xyne egress recording
-   * a call (PROXY_RECORDING_CLIENT_KEYS), the transcription agent (PROXY_TRANSCRIPTION_CLIENT_KEYS),
-   * the voice agent, Xyne Colleague (PROXY_VOICE_AGENT_CLIENT_KEYS), Claw's data plane for a
+   * a call, the transcription agent, the voice agent, Xyne Colleague, Claw's data plane for a
    * Claw agent's token that asks (claw/agentApps.ts), or the Vespa encryption gateway as the
-   * recipient of index documents (PROXY_VESPA_GATEWAY_CLIENT_KEYS; `transformResponse`, and
-   * `transformRequest` with operation vespaGateway.twins for the twins it seals back).
-   * The encryption service then uses its apps server keys and the key pinned for this role and
-   * version, and refuses an `authToken` alongside it.
+   * recipient of index documents (`transformResponse`, and `transformRequest` with operation
+   * vespaGateway.twins for the twins it seals back). Its pinned key is used instead of a login's.
    */
   proxyClient?: { role: 'ingress' | 'egress' | 'recording' | 'transcription' | 'voice-agent' | 'meet-bot' | 'claw' | 'vespa-gateway'; version: number };
-  authToken?: string;
   /**
-   * Accept `authToken` past its expiry (signature still checked): a websocket's handshake
-   * token, which the socket keeps using after the token's lifetime.
+   * The answer is for another login than the request's user, e.g. a websocket push to one socket's
+   * login: it goes in the scope token signed for the call (`wsa`), never in the body.
    */
-  allowExpiredAuthToken?: boolean;
+  recipient?: { workspaceAccessId: string };
 };
 
 /**
@@ -404,7 +402,7 @@ export type GenerateKeyInput = {
  */
 export type WrappedKey = { wrappedKey: string };
 
-/** CanvasContentKey `{"canvasId","key"}` transit-encrypted to the `authToken` session's key; `null`: the canvas has none. */
+/** CanvasContentKey `{"canvasId","key"}` transit-encrypted to the request user's login key; `null`: the canvas has none. */
 export type OpenCanvasContentKeyResult = { wrappedKey: string | null };
 
 export type GrantCanvasKeyToIngressInput = { workspaceId: string; canvasId: string; version: number };
@@ -418,7 +416,6 @@ export type OpenCanvasContentKeyInput = {
   create: boolean;
   /** With `create`: the workspace's org, so Enc can make the workspace canvas DEK when it is missing. */
   orgId?: string;
-  authToken: string;
 };
 
 /** envelope of a canvas content blob (a version is a copy of one), sealed with CanvasContentKey. */
@@ -661,11 +658,11 @@ export interface EncryptionProvider {
   /** Registration with proof of possession; a key not yet the workspace login's needs an emailed code. */
   registerTransitKey(input: RegisterTransitKeyInput): Promise<RegisterTransitKeyResult>;
   /** The code for a challenge, sealed by the client with the key being verified. */
-  verifyTransitKey(input: { authToken: string; challengeId: string; sealedCode: string }): Promise<VerifyTransitKeyResult>;
-  /** A new code for a challenge, to the token's address; the old one stops working. */
-  resendTransitKeyCode(input: { authToken: string; challengeId: string; device?: TransitKeyDevice }): Promise<ResendTransitKeyCodeResult>;
+  verifyTransitKey(input: { challengeId: string; sealedCode: string }): Promise<VerifyTransitKeyResult>;
+  /** A new code for a challenge, to the caller's address; the old one stops working. */
+  resendTransitKeyCode(input: { challengeId: string; device?: TransitKeyDevice }): Promise<ResendTransitKeyCodeResult>;
   /** Drops a challenge whose email could not be delivered. */
-  discardTransitKeyChallenge(input: { authToken: string; challengeId: string }): Promise<void>;
+  discardTransitKeyChallenge(input: { challengeId: string }): Promise<void>;
   /** The transit public key registered for `owner`; `undefined` when none. */
   transitClientKey(owner: TransitKeyOwner): Promise<string | undefined>;
   /** Forget the transit keys registered for these workspace logins and auth sessions (they were revoked). */
@@ -779,8 +776,8 @@ export interface EncryptionProvider {
    */
   generateKey(input: GenerateKeyInput): Promise<WrappedKey>;
   /**
-   * the canvas's CanvasContentKey, transit-encrypted to the browser session of
-   * `authToken`. The backend can't open it.
+   * the canvas's CanvasContentKey, transit-encrypted to the browser session of the
+   * request's user. The backend can't open it.
    */
   openCanvasContentKey(input: OpenCanvasContentKeyInput): Promise<OpenCanvasContentKeyResult>;
   /** The ingress proxy's `canvas/service-key` grant, sent with `canvasRefs` in a reply; `null`: the canvas has no key. */

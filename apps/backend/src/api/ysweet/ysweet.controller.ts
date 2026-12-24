@@ -14,7 +14,6 @@ import { canvasKeyOrgId, keyNewCanvas, readCanvasRowForWrite } from '@/utils/can
 import type { CanvasMigratingMarker } from '@xyne/shared/crypto/canvasBlob';
 import { deleteCreatedCanvas, isCanvasRevConflict, writeCanvasRowContent } from '@/bypassAcl/ysweetServices';
 import { canvasContentRev, isCanvasMigrating } from '@xyne/shared/zero/mutators';
-import { LAST_WORKSPACE_COOKIE, workspaceTokenCookieName } from '@/services/accessTokenService';
 import { DatabaseClient } from '@/database/client';
 import { validateYSweetAccess, validateYSweetAccessForNamedUser } from '@/bypassAcl/apiRouteServices';
 
@@ -128,13 +127,6 @@ function processClientTokenUrls(
 
 type CanvasCaller = UrlRequest & { user: AuthenticatedUser | undefined; cookies: Readonly<Record<string, string | undefined>> };
 
-/** The session's access token, as the session login read it: Enc transit-encrypts the canvas key to it. */
-function sessionToken({ headers, cookies }: Pick<CanvasCaller, 'headers' | 'cookies'>): string {
-  const header = headers['x-workspace-id'];
-  const workspaceId = (typeof header === 'string' ? header : undefined) || cookies[LAST_WORKSPACE_COOKIE];
-  return (workspaceId ? cookies[workspaceTokenCookieName(workspaceId)] : undefined) ?? '';
-}
-
 /**
  * Whether a canvas is keyed (encrypted, or migrating), by JSON path filters so only a migrating
  * canvas loads its content (for `legacySv`). Plain queries under the caller's Canvas ACL: both
@@ -227,7 +219,7 @@ async function openCanvas(body: OpenBody, caller: CanvasCaller) {
     const authorization = canvasAuthService.getYSweetAuthorizationLevel(canEdit);
     let canvasContentKey: string | null;
     try {
-      canvasContentKey = await openKey(caller, canonicalDocId, created || migrating);
+      canvasContentKey = await openKey(canonicalDocId, created || migrating);
     } catch (error) {
       // a new canvas without its key would open as plaintext.
       if (created) await deleteCreatedCanvas(canonicalDocId);
@@ -239,7 +231,7 @@ async function openCanvas(body: OpenBody, caller: CanvasCaller) {
       if (isCanvasMigrating(row?.content)) {
         marker = row;
         migrating = true;
-        canvasContentKey = await openKey(caller, canonicalDocId, true);
+        canvasContentKey = await openKey(canonicalDocId, true);
       }
     }
     // plain sockets of the doc close; every reconnect gets a ticket with the key.
@@ -281,14 +273,17 @@ async function readCanvasContentKey(docId: string, caller: CanvasCaller): Promis
     if (!auth.canvas || !auth.hasAccess) {
       throw new ContractError(403, { error: 'Forbidden', message: 'Access denied' });
     }
-    return { canvasContentKey: await openKey(caller, auth.canvas.id, false) };
+    return { canvasContentKey: await openKey(auth.canvas.id, false) };
   } catch (error) {
     throw keyError(error, 'canvasContentKey');
   }
 }
 
-/** `create` only when the flag is on: a new canvas, or a lazy migration. */
-async function openKey(caller: CanvasCaller, canvasId: string, wantCreate: boolean): Promise<string | null> {
+/**
+ * `create` only when the flag is on: a new canvas, or a lazy migration. The key comes back encrypted to the
+ * login of the request's access token, which the call carries as x-scope-token.
+ */
+async function openKey(canvasId: string, wantCreate: boolean): Promise<string | null> {
   const row = await readCanvasKeyState(canvasId);
   if (!row) throw new Error(`Canvas ${canvasId} has no row`);
   const { keyed } = row;
@@ -303,7 +298,6 @@ async function openKey(caller: CanvasCaller, canvasId: string, wantCreate: boole
       canvasId,
       create,
       ...(create ? { orgId: await canvasKeyOrgId(row.workspaceId) } : {}),
-      authToken: sessionToken(caller),
     }));
   } catch (error) {
     // a legacy canvas still opens plain; a keyed canvas or a new key fails closed.

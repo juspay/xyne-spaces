@@ -124,7 +124,7 @@ export class App {
       // The backend signs the scope token every encryption-service call carries (workers carry their
       // jobs' tokens and hold no key, so only this deployment needs it).
       if (config.enc.enableDbEncryption && !scopeSigningKey()) {
-        throw new Error('ENABLE_DB_ENCRYPTION is on, but ENC_SCOPE_SIGNING_KEY is not set');
+        throw new Error('ENABLE_DB_ENCRYPTION is on, but TOKEN_SIGN_KEY is not set');
       }
       // Every mounted typed route has its client manifest rule (loaded by connect): logs the list of
       // routes the manifest misses; boot goes on and only those routes are refused.

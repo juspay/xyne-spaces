@@ -4,6 +4,7 @@ import { config } from '@/config/env';
 import { ContractError, controller, rateLimitRefusal } from '@/framework/api';
 import { resolveDevicePlatform } from '@/services/authSessionService';
 import { getEncryptionProvider, type TransitCaller, type TransitKeyDevice } from '@/services/encryption';
+import { hasRequestUserToken } from '@/middleware/decryptionMiddleware';
 import { deliverSealedEmail } from '@/services/transitKeyEmailDelivery';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
@@ -60,21 +61,20 @@ const codeCooldown = { error: 'Wait a few seconds before requesting another code
 type TransitInput = CookieRequest & {
   user: AuthenticatedUser | undefined;
   ip: string | undefined;
-  /** The access token the login verified (`req.authToken`), or the proxy; set by the framework. */
+  /** The proxy, or (`{}`) the request's user; set by the framework. */
   transitCaller: TransitCaller;
 };
 
 /**
- * The caller's access token: the one the login verified (the framework's `transitCaller`), never
- * picked again from the headers or cookies, so the key is bound to the login that was
- * authenticated. The encryption service reads the session, workspace login, member and email
- * from it. Refuses without a session.
+ * The requesting device. The key is bound to the login that was authenticated: the access token the
+ * login verified (`req.authToken`) goes with each call as x-scope-token, never picked again from the
+ * headers or cookies, and the session, workspace login, member and email are read from it. Refuses
+ * without a session.
  */
-function transitCaller(input: TransitInput): { authToken: string; device: TransitKeyDevice } {
-  const authToken = input.transitCaller.authToken;
-  if (!input.user?.sid || !authToken) throw new ContractError(401, { error: 'Unauthorized' });
+function transitCaller(input: TransitInput): { device: TransitKeyDevice } {
+  if (!input.user?.sid || input.transitCaller.proxyClient || !hasRequestUserToken()) throw new ContractError(401, { error: 'Unauthorized' });
   const userAgent = input.headers['user-agent'];
-  return { authToken, device: { platform: resolveDevicePlatform(input), userAgent, ip: input.ip } };
+  return { device: { platform: resolveDevicePlatform(input), userAgent, ip: input.ip } };
 }
 
 /** An encryption service failure: its 401 (a token it does not accept) as is, else 502. */
@@ -85,10 +85,10 @@ function serviceFailure(what: string, input: TransitInput, err: unknown): Contra
 }
 
 /** Sends the sealed code email; on failure the challenge is dropped (the next attempt issues a new code) and false is returned. */
-async function deliverOrDiscard(authToken: string, challengeId: string, sealedEmail: string | undefined): Promise<boolean> {
+async function deliverOrDiscard(challengeId: string, sealedEmail: string | undefined): Promise<boolean> {
   if ((await deliverSealedEmail(sealedEmail)) !== 'failed') return true;
   await getEncryptionProvider()
-    .discardTransitKeyChallenge({ authToken, challengeId })
+    .discardTransitKeyChallenge({ challengeId })
     .catch((err: unknown) => logger.error('Transit key challenge discard failed', { error: err instanceof Error ? err.message : String(err) }));
   return false;
 }
@@ -148,7 +148,7 @@ export const transitRegister = controller(
       case 'registered':
         return result.serverKeys;
       case 'verification_required':
-        if (!(await deliverOrDiscard(ctx.authToken, result.challengeId, result.sealedEmail))) throw new ContractError(502, emailFailed);
+        if (!(await deliverOrDiscard(result.challengeId, result.sealedEmail))) throw new ContractError(502, emailFailed);
         throw new ContractError(403, {
           error: 'This device must be verified before it can access encrypted data. Enter the 6-digit code sent to your email.',
           code: 'TRANSIT_KEY_VERIFICATION_REQUIRED',
@@ -176,12 +176,12 @@ export const transitRegisterVerify = controller(
   api.transit.registerVerify,
   { rateLimit: verificationLimiter, invalidRequest: badChallenge },
   async (input) => {
-    const { authToken } = transitCaller(input);
+    transitCaller(input);
     const { challengeId, sealedCode } = input.body;
 
     let result;
     try {
-      result = await getEncryptionProvider().verifyTransitKey({ authToken, challengeId, sealedCode });
+      result = await getEncryptionProvider().verifyTransitKey({ challengeId, sealedCode });
     } catch (err) {
       throw serviceFailure('key verification', input, err);
     }
@@ -217,7 +217,7 @@ export const transitRegisterResend = controller(
     }
     switch (result.status) {
       case 'sent':
-        if (!(await deliverOrDiscard(ctx.authToken, result.challengeId, result.sealedEmail))) throw new ContractError(502, emailFailed);
+        if (!(await deliverOrDiscard(result.challengeId, result.sealedEmail))) throw new ContractError(502, emailFailed);
         return { challengeId: result.challengeId, expiresAt: result.expiresAt };
       case 'expired':
         throw new ContractError(410, challengeExpired);

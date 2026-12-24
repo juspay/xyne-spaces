@@ -36,7 +36,8 @@ import { indexDeleteSkipReason } from '@/bypassAcl/indexDeleteServices';
 import { processIndexJobInWorkspace, setIndexJobStatusInWorkspace } from '@/bypassAcl/indexingOrchestratorServices';
 import { documentBuildDeps } from './documentBuild';
 import vespaClient from '@/vespa/client';
-import { currentJobScopeToken, runWithJobScope } from '@/services/scopeContext';
+import { runWithJobScope } from '@/services/scopeContext';
+import { queuedScopeToken } from '@/services/scopeHeaders';
 import { buildInOrchestrator, buildsInOrchestrator, orchestratorWrites } from './orchestratorClient';
 
 /** The schemas the orchestrator indexes; jobs for every other schema stay with the Vespa worker's mapper. */
@@ -282,8 +283,8 @@ export async function handOffToOrchestrator(job: Bull.Job<VespaJob>): Promise<vo
   if (isBackfillQueue(job.queue.name)) {
     indexJob.backfill = true;
   }
-  // The lanes are queues of their own: the Vespa job's token goes with it.
-  const scope = currentJobScopeToken();
+  // The lanes are queues of their own: the Vespa job's token goes with it (never a user's access token).
+  const scope = queuedScopeToken('job:orchestrator-lane');
   if (scope) {
     indexJob.scope = scope;
   }
