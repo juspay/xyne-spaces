@@ -1,8 +1,12 @@
 # Group Calls E2E Flow
 > Initiate and join calls from a group conversation. Each scenario owns its three users
 > (user-31 to user-36), so its group DM and call are its own.
+> Quarantined (`tags: quarantine`): since #4424 the backend gets LiveKit join tokens only through the
+> egress gateway, which the public test stack does not run, so no call window opens. Remove the tags once
+> the backend can sign without the gateway again, or the stack runs one.
 
 ## User starts call from group chat
+tags: quarantine
 * Using browser
 * Logging in user "user-32" on temp browser "member-browser-1"
 * Logging in user "user-33" on temp browser "member-browser-2"
@@ -14,6 +18,7 @@
 * Verifying participant count is "1"
 
 ## User joins ongoing group call
+tags: quarantine
 * Using browser
 * Logging in user "user-34" on temp browser "caller-browser-1"
 * Logging in user "user-36" on temp browser "member-browser-3"

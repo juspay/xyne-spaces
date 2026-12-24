@@ -5,8 +5,12 @@
 > The join button only renders once LiveKit's participant_joined webhook has created
 > the call row and channel message on the backend — in the Docker test stack the
 > backend container answers to host.docker.internal for this (docker-compose.test.yml).
+> Quarantined (`tags: quarantine`): since #4424 the backend gets LiveKit join tokens only through the
+> egress gateway, which the public test stack does not run, so no call window opens. Remove the tags once
+> the backend can sign without the gateway again, or the stack runs one.
 
 ## CL-01 Member starts a call from a channel
+tags: quarantine
 * Using browser
 * Logging in user "user-20" on temp browser "member-browser-1"
 * Ensuring user "user-19" is logged in
@@ -15,6 +19,7 @@
 * Verifying participant count is "1"
 
 ## CL-02 Channel member sees the live call in chat
+tags: quarantine
 * Using browser
 * Logging in user "user-22" on temp browser "member-browser-2"
 * Ensuring user "user-21" is logged in
@@ -26,6 +31,7 @@
 * verifying text "A call is going on" is visible in "[data-testid='virtuoso-item-list']"
 
 ## CL-03 Channel member joins the live call
+tags: quarantine
 * Using browser
 * Logging in user "user-24" on temp browser "member-browser-3"
 * Ensuring user "user-23" is logged in

@@ -2,8 +2,12 @@
 > CL-40 and CL-42 in docs/test-plans/calls.md. Each scenario makes its own channel and owns its
 > users (user-71 to user-74). The mic button's `aria-pressed` is true while muted, and a user
 > joins with the mic on.
+> Quarantined (`tags: quarantine`): since #4424 the backend gets LiveKit join tokens only through the
+> egress gateway, which the public test stack does not run, so no call window opens. Remove the tags once
+> the backend can sign without the gateway again, or the stack runs one.
 
 ## CL-40 Participant mutes and unmutes their own mic
+tags: quarantine
 * Using browser
 * Logging in user "user-72" on temp browser "member-browser-1"
 * Ensuring user "user-71" is logged in
@@ -16,6 +20,7 @@
 * Verifying own mic is on
 
 ## CL-42 Participants panel lists everyone in the call
+tags: quarantine
 * Using browser
 * Logging in user "user-74" on temp browser "member-browser-2"
 * Ensuring user "user-73" is logged in
