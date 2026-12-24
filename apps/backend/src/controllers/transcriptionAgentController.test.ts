@@ -105,11 +105,15 @@ describe('POST /transcription-agent/:callId/session for the keyless Xyne Colleag
     openColleagueSession.mockResolvedValue(sealed);
   });
 
-  it('relays what the other services open, with a token for this call and no key of its own', async () => {
+  it('relays what the other services open, with no key of its own and no session token', async () => {
     const res = await session(colleague);
-    expect(res).toEqual({ status: 200, body: { success: true, encrypted: true, sessionToken: expect.any(String), ...sealed } });
-    expect(isAgentSessionFor(res.body.sessionToken, 'room-1')).toBe(true);
+    // No token: the transcriber's routes would take it, and the colleague calls none of them.
+    expect(res).toEqual({ status: 200, body: { success: true, encrypted: true, ...sealed } });
     expect(internalApi.transcriptionAgent.session.response.parse(res.body)).toEqual(res.body);
+    // The answer is one kind or the other, whole.
+    const { response } = internalApi.transcriptionAgent.session;
+    expect(response.safeParse({ ...res.body, mediaKey: 'm' }).success).toBe(false);
+    expect(response.safeParse({ success: true, encrypted: true, sessionToken: 't', sttTarget: 's', grant: 'g' }).success).toBe(false);
     expect(openColleagueSession).toHaveBeenCalledWith({
       workspaceId: 'ws-1',
       callId: 'room-1',

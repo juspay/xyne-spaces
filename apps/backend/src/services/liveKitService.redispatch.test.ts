@@ -62,10 +62,10 @@ describe('a second call agent (the keyless Xyne Colleague)', () => {
     (livekitService as unknown as { agentDispatch: unknown }).agentDispatch = {
       listDispatch: async () => [jobs('xyne-transcriber', 'agent-AJ_1'), jobs('xyne-keyless-colleague', 'agent-voice-colleague-AJ_2')],
     };
-    const present = async (agentName: string, kind?: 'colleague') =>
-      [...(await (livekitService as unknown as { roomAgentDispatches: (r: string, a: string, k?: string) => Promise<{ identities: Set<string> }> }).roomAgentDispatches('room-3', agentName, kind)).identities];
+    const present = async (agentName: string, kind: 'transcription' | 'colleague') =>
+      [...(await (livekitService as unknown as { roomAgentDispatches: (r: string, a: string, k: string) => Promise<{ identities: Set<string> }> }).roomAgentDispatches('room-3', agentName, kind)).identities];
 
-    expect(await present('xyne-transcriber')).toEqual(['agent-AJ_1']);
+    expect(await present('xyne-transcriber', 'transcription')).toEqual(['agent-AJ_1']);
     expect(await present('xyne-keyless-colleague', 'colleague')).toEqual(['agent-voice-colleague-AJ_2']);
   });
 

@@ -26,7 +26,7 @@ type service = agent.Service
 // session is what the backend and the encryption service give for one call.
 type session struct {
 	CallKeyForMedia string `json:"callKeyForMedia"` // the call key, for the media service
-	Grant           string `json:"colleagueGrant"`  // for the encryption service's control, status and renew
+	Grant           string `json:"colleagueGrant"`  // for the encryption service's status and renew
 	voice
 }
 

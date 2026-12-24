@@ -5,7 +5,7 @@ jest.mock('@/automations/services/claw-client', () => ({ clawClient: { getXyneCo
 jest.mock('@/config/env', () => ({ config: mockConfig }));
 jest.mock('@/utils/logger', () => ({ logger: { warn: jest.fn() } }));
 
-import { colleagueVoicePrompt, DEFAULT_COLLEAGUE_VOICE_PROMPT } from './xyneColleagueVoice';
+import { colleagueVoicePrompt, DEFAULT_COLLEAGUE_VOICE_PROMPT, MAX_COLLEAGUE_VOICE_PROMPT_CHARS } from './xyneColleagueVoice';
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -27,5 +27,12 @@ describe('colleagueVoicePrompt', () => {
     getXyneColleagueVoicePrompt.mockClear();
     expect(await colleagueVoicePrompt()).toBe(DEFAULT_COLLEAGUE_VOICE_PROMPT);
     expect(getXyneColleagueVoicePrompt).not.toHaveBeenCalled();
+  });
+
+  it('is the built-in one when the saved one is longer than the encryption service seals', async () => {
+    getXyneColleagueVoicePrompt.mockResolvedValue('a'.repeat(MAX_COLLEAGUE_VOICE_PROMPT_CHARS));
+    expect(await colleagueVoicePrompt()).toHaveLength(MAX_COLLEAGUE_VOICE_PROMPT_CHARS);
+    getXyneColleagueVoicePrompt.mockResolvedValue('a'.repeat(MAX_COLLEAGUE_VOICE_PROMPT_CHARS + 1));
+    expect(await colleagueVoicePrompt()).toBe(DEFAULT_COLLEAGUE_VOICE_PROMPT);
   });
 });

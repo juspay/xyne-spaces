@@ -2778,7 +2778,7 @@ export const roomMachine = setup({
         // Sends Xyne AI's control messages, naming the voice agent they're for.
         VOICE_AGENT_COMMAND: {
           actions: [
-            ({ context, event }): void => {
+            ({ context, event, self }): void => {
               const me = context.room?.localParticipant;
               if (!me) return;
               const request = context.voiceAgents[event.agent]?.request;
@@ -2819,20 +2819,32 @@ export const roomMachine = setup({
               // (callId is only set by joining).
               const callId = context.externalId ?? context.callId;
               if (!callId || event.command === 'deny') return;
+              const { agent, command } = event;
               callService
                 .sendColleagueControl(callId, {
-                  agent: event.agent,
-                  command: event.command,
-                  ...(event.command === 'approve' &&
-                    request && { newControllerId: request.requesterId }),
+                  agent,
+                  command,
+                  ...(command === 'approve' && request && { newControllerId: request.requesterId }),
                 })
-                .catch((error: unknown) =>
+                .catch((error: unknown) => {
                   logger.error(Event.LIVEKIT_ROOM_EVENT, {
                     eventName: 'colleague_control_failed',
-                    command: event.command,
+                    command,
                     error: error instanceof Error ? error.message : String(error),
-                  }),
-                );
+                  });
+                  // The colleague didn't get it: say so, and keep the request to approve again.
+                  toast.error(
+                    {
+                      talk: 'Could not hand Xyne Colleague control',
+                      stop: 'Could not stop Xyne Colleague: it may still be listening',
+                      ask: 'Could not ask for control of Xyne Colleague',
+                      approve: 'Could not hand over control of Xyne Colleague',
+                    }[command],
+                  );
+                  if (command === 'approve' && request) {
+                    self.send({ type: 'VOICE_AGENT_REQUEST', agent, request });
+                  }
+                });
             },
             assign({
               voiceAgents: ({ context, event }) => {

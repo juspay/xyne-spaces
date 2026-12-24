@@ -15,6 +15,9 @@ export const DEFAULT_COLLEAGUE_VOICE_PROMPT = `You are Xyne Colleague, a teammat
 - You can't look things up or do work outside the call yet. When asked to, say so in a few words.
 - Only say words meant for the call. English only.`;
 
+/** The longest prompt claw-auth saves (MAX_PROMPT_CHARS) and the encryption service seals. */
+export const MAX_COLLEAGUE_VOICE_PROMPT_CHARS = 40_000;
+
 /**
  * Xyne Colleague's voice prompt: as a claw admin set it in claw-auth, else the built-in one. The
  * encryption service seals it into the Ming ticket (colleague/session), so the colleague never holds it.
@@ -22,7 +25,12 @@ export const DEFAULT_COLLEAGUE_VOICE_PROMPT = `You are Xyne Colleague, a teammat
 export async function colleagueVoicePrompt(): Promise<string> {
   if (!config.xyneClaw.enabled) return DEFAULT_COLLEAGUE_VOICE_PROMPT;
   try {
-    return (await clawClient.getXyneColleagueVoicePrompt())?.trim() || DEFAULT_COLLEAGUE_VOICE_PROMPT;
+    const prompt = (await clawClient.getXyneColleagueVoicePrompt())?.trim();
+    if (prompt && [...prompt].length > MAX_COLLEAGUE_VOICE_PROMPT_CHARS) {
+      logger.warn(`[xyneColleague] voice prompt: over ${MAX_COLLEAGUE_VOICE_PROMPT_CHARS} characters, using the built-in one`);
+      return DEFAULT_COLLEAGUE_VOICE_PROMPT;
+    }
+    return prompt || DEFAULT_COLLEAGUE_VOICE_PROMPT;
   } catch (error) {
     logger.warn('[xyneColleague] voice prompt: claw-auth failed, using the built-in one', error);
     return DEFAULT_COLLEAGUE_VOICE_PROMPT;

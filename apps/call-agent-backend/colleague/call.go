@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math/rand/v2"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,8 +31,15 @@ const (
 	maxKeptLines = 40
 	// The grant lasts 4 hours: the colleague leaves before, and the backend dispatches another.
 	leaveAfter = 4*time.Hour - 10*time.Minute
-	// After a failed try for a new Ming session, how long before the next.
-	retryAfter = 5 * time.Second
+	// After a failed try for a Ming session, the wait before the next: doubling up to the max, with jitter.
+	retryAfter    = 5 * time.Second
+	maxRetryAfter = 2 * time.Minute
+	// The media service closes a socket quiet for 30 s: an empty hear keeps it open.
+	keepAliveEvery = 10 * time.Second
+	// A reply asked for and not started by then is lost with its session.
+	replyTimeout = 15 * time.Second
+	// Status packets waiting to be sealed and sent; more are dropped.
+	maxOutbox = 64
 )
 
 // Events from LiveKit and the gateway, handled in the call's loop one at a time.
@@ -56,6 +65,15 @@ type (
 	}
 )
 
+func (o connected) close() {
+	if o.gateway != nil {
+		o.gateway.close()
+	}
+	if o.media != nil {
+		o.media.close()
+	}
+}
+
 // call is one call the colleague is in. Only run's goroutine touches what is not under a lock.
 type call struct {
 	id, identity string
@@ -65,17 +83,31 @@ type call struct {
 	ctx          context.Context
 	events       chan any
 
+	mu     sync.Mutex // over: the call has ended, and nothing more is handed to its loop
+	over   bool
+	outbox chan func()
+	later  sync.Once
+
 	brain   brain
 	mic     *mic
 	speaker *speaker
 
 	media   *mediaConn
 	gateway *gatewayConn
-	gen     int       // the gateway session's: frames of an older one are ignored
-	broken  bool      // the media service or Ming session is lost (or due): a new one is opened
-	opening bool      // a new one is being opened, in the background
-	retryAt time.Time // not before this after a failed try
-	reset   bool      // the next audio heard is someone else's, or starts again
+	gen     int           // the gateway session's: frames of an older one are ignored
+	broken  bool          // the media service or Ming session is lost (or due): a new one is opened
+	opening bool          // a new one is being opened, in the background
+	first   *voice        // the session's own Ming session, until it is first tried
+	parked  *connected    // a renewed session, taken up once nobody speaks and no reply is on
+	delay   time.Duration // the last wait after a failed try
+	retryAt time.Time     // not before this after a failed try
+	reset   bool          // the next audio heard is someone else's, or starts again
+	heardAt time.Time     // the media service's last message
+
+	requested     time.Time // a reply was asked for (commit, greet) and has not started
+	cancelOnStart bool      // that reply is stopped as it starts
+	held          bool      // the turn in hand goes once that reply is done
+	greetLater    *greet    // someone took control before Ming's session was open
 
 	speaking  bool            // the person in control was speaking at the last answer
 	turn      []chunk         // the turn in hand, sealed for the gateway
@@ -89,8 +121,10 @@ type call struct {
 func (co *Colleague) Run(shutdown context.Context, url, token string, job *livekit.Job, ended <-chan struct{}) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// The room's name is the call's id: a line of its own in every log.
+	id := strings.ReplaceAll(strings.ReplaceAll(job.Room.GetName(), "\n", ""), "\r", "")
 	c := &call{
-		id: job.Room.GetName(), identity: Identity(job.Id), s: co.services, ctx: ctx,
+		id: id, identity: Identity(job.Id), s: co.services, ctx: ctx,
 		events: make(chan any, 256), mic: &mic{}, cancelled: map[string]bool{}, pending: map[string][]string{},
 	}
 	var err error
@@ -145,10 +179,9 @@ func (co *Colleague) Run(shutdown context.Context, url, token string, job *livek
 		return err
 	}
 	go c.speaker.run(ctx)
-	// Ming's session opens in the background: control works without it.
-	c.broken = true
-	c.open(&c.sess.voice)
-	defer c.hangUp()
+	// Ming's session opens when someone first takes control, in the background.
+	c.broken, c.first = true, &c.sess.voice
+	defer c.close(cancel)
 	slog.Info("call_joined", "call_id", c.id, "job_id", job.Id)
 	c.announce(nil, nil)
 
@@ -174,10 +207,34 @@ func (co *Colleague) Run(shutdown context.Context, url, token string, job *livek
 	}
 }
 
-func (c *call) post(e any) {
+func (c *call) post(e any) bool {
 	select {
 	case c.events <- e:
+		return true
 	case <-c.ctx.Done():
+		return false
+	}
+}
+
+// close ends the call's sessions: the current one, a parked one, and one still being opened.
+func (c *call) close(cancel context.CancelFunc) {
+	cancel()
+	c.mu.Lock()
+	c.over = true
+	c.mu.Unlock()
+	c.hangUp()
+	if c.parked != nil {
+		c.parked.close()
+	}
+	for {
+		select {
+		case e := <-c.events:
+			if o, ok := e.(connected); ok {
+				o.close()
+			}
+		default:
+			return
+		}
 	}
 }
 
@@ -199,7 +256,11 @@ func (c *call) open(v *voice) {
 		if out.err == nil {
 			out.gateway, out.media, out.err = c.dial(*v)
 		}
-		c.post(out)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.over || !c.post(out) {
+			out.close()
+		}
 	}()
 }
 
@@ -217,16 +278,36 @@ func (c *call) dial(v voice) (*gatewayConn, *mediaConn, error) {
 	return gateway, media, nil
 }
 
-// adopt makes an opened Ming session and media service the call's.
+// adopt makes an opened Ming session and media service the call's, and tells Ming who is talking.
 func (c *call) adopt(gateway *gatewayConn, media *mediaConn) {
 	c.hangUp()
 	c.gen++
 	c.gateway, c.media, c.reset, c.speaking, c.turn, c.replying, c.broken = gateway, media, true, false, nil, "", false
+	c.requested, c.cancelOnStart, c.held, c.heardAt = time.Time{}, false, false, time.Now()
 	c.brain.turns, c.brain.replying = 0, ""
 	go func(g *gatewayConn, gen int) {
 		err := g.read(func(f fromGateway) { c.post(gatewayEvt{gen, f}) })
 		c.post(gatewayGone{gen, err})
 	}(gateway, c.gen)
+	if g := c.greetLater; g != nil {
+		c.do([]any{*g})
+	} else if p := c.brain.controller; p != nil {
+		c.send(map[string]any{"type": "present", "name": p.Name})
+	}
+}
+
+// quiet reports whether a renewed session can take over: nobody speaking, no reply asked for or on.
+func (c *call) quiet() bool {
+	return !c.speaking && c.replying == "" && c.requested.IsZero() && len(c.turn) == 0 && !c.speaker.busy()
+}
+
+// connect opens and adopts `v` at once (tests).
+func (c *call) connect(v voice) error {
+	gateway, media, err := c.dial(v)
+	if err == nil {
+		c.adopt(gateway, media)
+	}
+	return err
 }
 
 func (c *call) hangUp() {
@@ -272,8 +353,15 @@ func (c *call) handle(e any) {
 	case connected:
 		c.opening = false
 		if e.err != nil {
-			slog.Warn("voice_not_ready", "call_id", c.id, "error", e.err)
-			c.broken, c.retryAt = true, time.Now().Add(retryAfter)
+			c.delay = min(max(2*c.delay, retryAfter), maxRetryAfter)
+			wait := c.delay*4/5 + rand.N(c.delay*2/5)
+			slog.Warn("voice_not_ready", "call_id", c.id, "error", e.err, "retry_in", wait)
+			c.broken, c.retryAt = true, time.Now().Add(wait)
+			return
+		}
+		c.delay = 0
+		if c.gateway != nil && !c.broken && !c.quiet() {
+			c.parked = &e
 			return
 		}
 		c.adopt(e.gateway, e.media)
@@ -316,6 +404,13 @@ func (c *call) nameOf(id string) string {
 func (c *call) fromGateway(f fromGateway) {
 	switch f.Type {
 	case "response_started":
+		c.requested = time.Time{}
+		// Asked for before someone spoke again or let go: not theirs to hear now.
+		if c.cancelOnStart || c.brain.controller == nil || c.speaking {
+			c.cancelOnStart, c.cancelled[f.ResponseID] = false, true
+			c.send(map[string]any{"type": "cancel"})
+			return
+		}
 		c.replying = f.ResponseID
 		c.do(c.brain.on(replyStarted{f.ResponseID}))
 	case "audio":
@@ -337,9 +432,15 @@ func (c *call) fromGateway(f fromGateway) {
 		}
 		c.do(c.brain.on(replyDone{f.ResponseID, cancelled}))
 		delete(c.pending, f.ResponseID)
+		if c.held && c.requested.IsZero() && c.replying == "" {
+			c.held = false
+			c.sendTurn(true)
+		}
 	case "error":
 		slog.Warn("ming_error", "call_id", c.id, "code", f.Code)
 		if f.Code == "session_full" {
+			// No more audio here: the session in hand is lost, and the next taken up at once.
+			c.broken = true
 			c.do(c.brain.on(sessionFull{}))
 		}
 	}
@@ -356,14 +457,25 @@ func (c *call) play(out frames, err error) {
 
 // tick sends the person in control's new audio to the media service, and tells the brain what it heard.
 func (c *call) tick() {
+	if c.parked != nil && (c.broken || c.quiet()) {
+		p := *c.parked
+		c.parked = nil
+		c.adopt(p.gateway, p.media)
+	}
 	if c.broken {
-		if !c.opening && time.Now().After(c.retryAt) {
-			c.renew()
+		if c.brain.controller != nil && !c.opening && time.Now().After(c.retryAt) {
+			c.open(c.first)
+			c.first = nil
 		}
 		return
 	}
+	if !c.requested.IsZero() && time.Since(c.requested) > replyTimeout {
+		slog.Warn("reply_not_started", "call_id", c.id)
+		c.broken = true
+		return
+	}
 	fs, end := c.mic.take()
-	if len(fs) == 0 && !end && !c.reset {
+	if len(fs) == 0 && !end && !c.reset && time.Since(c.heardAt) < keepAliveEvery {
 		return
 	}
 	h, err := c.media.hear(fs, end, c.reset)
@@ -372,14 +484,14 @@ func (c *call) tick() {
 		c.broken = true
 		return
 	}
-	c.reset = false
+	c.reset, c.heardAt = false, time.Now()
 	if h.Speaking && !c.speaking {
 		c.do(c.brain.on(speechStarted{c.speaker.busy()}))
 	}
 	c.speaking = h.Speaking
 	for _, t := range h.Turns {
 		slog.Info("colleague_turn", "call_id", c.id, "ms", t.Ms)
-		c.turn = t.Chunks
+		c.turn = append(c.turn, t.Chunks...)
 		c.do(c.brain.on(turnEnded{c.speaker.busy()}))
 	}
 }
@@ -390,15 +502,23 @@ func (c *call) do(actions []any) {
 		switch a := a.(type) {
 		case listen:
 			c.mic.follow(a.To)
-			c.reset, c.turn = true, nil
+			c.sendTurn(false)
+			c.reset, c.held = true, false
 			c.subscribe()
 		case announce:
 			c.announce(a.Controller, nil)
 		case greet:
-			c.send(map[string]any{"type": "greet", "name": a.Name, "previous": nonEmpty(a.Previous)})
+			if c.gateway == nil || c.broken {
+				c.greetLater = &a
+				continue
+			}
+			c.greetLater = nil
+			c.ask(map[string]any{"type": "greet", "name": a.Name, "previous": nonEmpty(a.Previous)})
 		case release:
+			c.greetLater = nil
 			c.send(map[string]any{"type": "left", "name": a.Name})
 		case stop:
+			c.cancelOnStart = !c.requested.IsZero()
 			if c.replying != "" {
 				c.cancelled[c.replying] = true
 				c.send(map[string]any{"type": "cancel"})
@@ -411,13 +531,14 @@ func (c *call) do(actions []any) {
 			}
 			c.speaker.clear()
 		case sendTurn:
-			for _, ch := range c.turn {
-				c.send(map[string]any{"type": "audio", "seq": ch.Seq, "data": ch.Data})
+			// A reply asked for and not started: it is stopped as it starts, and this turn goes after it.
+			if !c.requested.IsZero() {
+				c.cancelOnStart, c.held = true, true
+				continue
 			}
-			c.send(map[string]any{"type": "commit"})
-			c.turn = nil
+			c.sendTurn(true)
 		case dropTurn:
-			c.turn = nil
+			c.sendTurn(false)
 		case keepLine:
 			c.kept = append(c.kept, c.pending[a.ID]...)
 			if len(c.kept) > maxKeptLines {
@@ -434,6 +555,29 @@ func nonEmpty(s string) any {
 		return nil
 	}
 	return s
+}
+
+// sendTurn sends the turn in hand: committed (Ming answers it) or discarded. Either way every chunk
+// goes, as the gateway takes them only in order.
+func (c *call) sendTurn(commit bool) {
+	if len(c.turn) == 0 {
+		return
+	}
+	for _, ch := range c.turn {
+		c.send(map[string]any{"type": "audio", "seq": ch.Seq, "data": ch.Data})
+	}
+	c.turn = nil
+	if commit {
+		c.ask(map[string]any{"type": "commit"})
+	} else {
+		c.send(map[string]any{"type": "discard"})
+	}
+}
+
+// ask sends what makes Ming reply.
+func (c *call) ask(v any) {
+	c.send(v)
+	c.requested = time.Now()
 }
 
 // send writes to the Ming session; a failed write loses it.
@@ -464,20 +608,38 @@ func (c *call) subscribe() {
 	}
 }
 
-// announce tells the room (or `to`) who has control, as packets the encryption service encrypted.
+// announce tells the room (or `to`) who has control, as a packet the encryption service encrypted.
+// In order, off the call's loop: a slow encryption service holds up nothing else.
 func (c *call) announce(controller *person, to []string) {
 	controlled := map[string]any{"type": "ai_controller_changed"}
 	if controller != nil {
 		controlled["controller"], controlled["controllerName"] = controller.ID, controller.Name
 	}
-	status := map[string]any{"type": "colleague_status", "working": false, "ready": false}
-	for _, s := range []map[string]any{controlled, status} {
-		p, err := c.s.status(c.ctx, c.sess.Grant, s)
+	c.later.Do(func() {
+		c.outbox = make(chan func(), maxOutbox)
+		go func(out chan func()) {
+			for {
+				select {
+				case f := <-out:
+					f()
+				case <-c.ctx.Done():
+					return
+				}
+			}
+		}(c.outbox)
+	})
+	send := func() {
+		p, err := c.s.status(c.ctx, c.sess.Grant, controlled)
 		if err != nil {
 			slog.Warn("status_not_sent", "call_id", c.id, "error", err)
-			continue
+			return
 		}
 		c.publish(p, to)
+	}
+	select {
+	case c.outbox <- send:
+	default:
+		slog.Warn("status_dropped", "call_id", c.id)
 	}
 }
 

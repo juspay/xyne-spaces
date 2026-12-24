@@ -610,8 +610,11 @@ const envSchema = Joi.object({
   // transcriber, through the same path (liveKitService, kind `colleague`). Set: one agent, the LiveKit
   // agent name its workers register under (`xyne-keyless-colleague`), as TRANSCRIPTION_AGENT_NAME is for
   // the transcriber. Unset: Superposition's `colleague_agent_role` / `colleague_agent_roles` decide.
-  // Needs CALL_E2EE_KEY_SOURCE=encryption-service.
-  XYNE_COLLEAGUE_AGENT_NAME: Joi.string().allow('').default(''),
+  // Needs CALL_E2EE_KEY_SOURCE=encryption-service: refused at boot without it.
+  XYNE_COLLEAGUE_AGENT_NAME: Joi.string().allow('').default('').when('CALL_E2EE_KEY_SOURCE', {
+    not: 'encryption-service',
+    then: Joi.valid('').messages({ 'any.only': 'XYNE_COLLEAGUE_AGENT_NAME needs CALL_E2EE_KEY_SOURCE=encryption-service' }),
+  }),
   // Its workers' /health (the call agent's PORT), checked before each dispatch like the transcriber's.
   // Unset: no pre-check; the claim check after dispatch still applies.
   XYNE_COLLEAGUE_AGENT_URL: Joi.string().allow('').default(''),

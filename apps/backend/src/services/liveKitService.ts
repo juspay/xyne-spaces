@@ -309,7 +309,7 @@ export class LiveKitService {
    * A deployment without Superposition sets TRANSCRIPTION_AGENT_NAME instead: one agent, as
    * the 'default' role, health-checked at the agent's own PYTHON_AGENT_URL.
    */
-  private async getConfiguredAgentRoles(kind: AgentDispatchRole = 'transcription'): Promise<Record<string, ConfiguredTranscriptionAgent>> {
+  private async getConfiguredAgentRoles(kind: AgentDispatchRole): Promise<Record<string, ConfiguredTranscriptionAgent>> {
     const spec = CALL_AGENTS[kind];
     if (spec.envAgentName()) {
       return {
@@ -396,7 +396,7 @@ export class LiveKitService {
   }
 
   /** Bare explicit-dispatch call — best-effort, never throws. Returns null on failure. */
-  private async dispatchTranscriptionAgent(roomName: string, agentName: string, kind: AgentDispatchRole = 'transcription') {
+  private async dispatchTranscriptionAgent(roomName: string, agentName: string, kind: AgentDispatchRole) {
     try {
       const dispatch = await this.agentDispatch.createDispatch(roomName, agentName);
       logger.info(`[${roomName}] transcription_agent_dispatched | kind=${kind}, dispatch_id=${dispatch.id}, agent=${agentName}`);
@@ -442,7 +442,7 @@ export class LiveKitService {
     return { dispatchId: dispatch.id };
   }
 
-  private scheduleClaimCheck(roomName: string, dispatchId: string, agentName: string, options: { allowFallback: boolean }, kind: AgentDispatchRole = 'transcription'): void {
+  private scheduleClaimCheck(roomName: string, dispatchId: string, agentName: string, options: { allowFallback: boolean }, kind: AgentDispatchRole): void {
     const timer = setTimeout(() => {
       this.checkDispatchClaimed(roomName, dispatchId, agentName, options.allowFallback, kind).catch((error) => {
         logger.warn(`[${roomName}] dispatch_claim_check_failed | dispatch_id=${dispatchId}, error=${error}`);
@@ -485,7 +485,7 @@ export class LiveKitService {
    * under an in-progress call is a bigger, more disruptive change (would need a
    * user-visible signal / manual control, not an automatic silent swap).
    */
-  private async checkDispatchClaimed(roomName: string, dispatchId: string, agentName: string, allowFallback: boolean, kind: AgentDispatchRole = 'transcription'): Promise<void> {
+  private async checkDispatchClaimed(roomName: string, dispatchId: string, agentName: string, allowFallback: boolean, kind: AgentDispatchRole): Promise<void> {
     const claimed = await this.isDispatchClaimed(roomName, dispatchId);
     if (claimed) return;
 
@@ -519,7 +519,7 @@ export class LiveKitService {
   }
 
   /** Null when there's nothing to fall back to (default IS the agent that just failed, or isn't configured). */
-  private async resolveFallbackAgentName(failedAgentName: string, kind: AgentDispatchRole = 'transcription'): Promise<string | null> {
+  private async resolveFallbackAgentName(failedAgentName: string, kind: AgentDispatchRole): Promise<string | null> {
     const roles = await this.getConfiguredAgentRoles(kind);
     const fallback = roles[DEFAULT_TRANSCRIPTION_AGENT_ROLE];
     if (!fallback || fallback.agentName === failedAgentName) return null;
@@ -532,7 +532,7 @@ export class LiveKitService {
    * nothing left to substitute, so that path drops into the ordinary unbounded
    * crash-redispatch loop like any other "agent missing" case).
    */
-  private async dispatchFallbackAgent(roomName: string, fallbackAgentName: string, kind: AgentDispatchRole = 'transcription'): Promise<void> {
+  private async dispatchFallbackAgent(roomName: string, fallbackAgentName: string, kind: AgentDispatchRole): Promise<void> {
     const dispatch = await this.dispatchTranscriptionAgent(roomName, fallbackAgentName, kind);
 
     const call = await repositories.calls.findByExternalId(roomName);
@@ -587,7 +587,7 @@ export class LiveKitService {
   private async roomAgentDispatches(
     roomName: string,
     agentName: string,
-    kind: AgentDispatchRole = 'transcription',
+    kind: AgentDispatchRole,
   ): Promise<{ identities: Set<string>; unclaimed: string[] } | null> {
     try {
       const dispatches = await this.agentDispatch.listDispatch(roomName);
@@ -677,7 +677,7 @@ export class LiveKitService {
   }
 
   /** Backoff loop — retries until the agent rejoins, the call ends, everyone leaves, or MAX_REDISPATCH_ATTEMPTS rounds. */
-  private scheduleRedispatchWatch(roomName: string, agentName: string, excludeIdentity?: string, retryIndex = 0, kind: AgentDispatchRole = 'transcription'): void {
+  private scheduleRedispatchWatch(roomName: string, agentName: string, excludeIdentity: string | undefined, retryIndex: number, kind: AgentDispatchRole): void {
     const key = agentKey(kind, roomName);
     if (this.redispatchWatchers.has(key)) return;
     if (retryIndex >= MAX_REDISPATCH_ATTEMPTS) {
@@ -732,7 +732,7 @@ export class LiveKitService {
   }
 
   /** Fails OPEN: if Redis is down the feature must not silently switch off. */
-  private async acquireRedispatchCooldown(roomName: string, kind: AgentDispatchRole = 'transcription'): Promise<boolean> {
+  private async acquireRedispatchCooldown(roomName: string, kind: AgentDispatchRole): Promise<boolean> {
     try {
       return await redisService.set(redispatchCooldownKey(agentKey(kind, roomName)), String(Date.now()), REDISPATCH_COOLDOWN_SECONDS, true);
     } catch (error) {
@@ -821,19 +821,6 @@ export class LiveKitService {
     const participants = await this.roomService.listParticipants(roomName);
     logger.info(`Listed ${participants.length} participants in room ${roomName}`);
     return participants;
-  }
-
-  /**
-   * The participant in the room, or null when it is not there (or the room is gone). Through
-   * ListParticipants: the methods the gateway signs for the backend do not include GetParticipant.
-   */
-  async findParticipant(roomName: string, identity: string): Promise<ParticipantInfo | null> {
-    try {
-      return (await this.roomService.listParticipants(roomName)).find((p) => p.identity === identity) ?? null;
-    } catch (error) {
-      if (isLiveKitNotFoundError(error)) return null;
-      throw error;
-    }
   }
 
   /**

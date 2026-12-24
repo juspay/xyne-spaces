@@ -1,7 +1,7 @@
 import { isVoiceAgentIdentity } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
-import { livekitService } from '@/services/liveKitService';
+import { isLiveKitNotFoundError, livekitService } from '@/services/liveKitService';
 import { isHumanParticipant } from '@/services/livekitParticipants';
 import { logger } from '@/utils/logger';
 
@@ -26,9 +26,15 @@ export const sendColleagueControl = controller(
     }
 
     try {
-      const me = await livekitService.findParticipant(callId, user!.id);
+      // One look at the room (none when it is gone): every check sees the same participants.
+      const listed = await livekitService.listParticipantsOrThrow(callId).catch((error: unknown) => {
+        if (isLiveKitNotFoundError(error)) return [];
+        throw error;
+      });
+      const inRoom = new Map(listed.map((p) => [p.identity, p]));
+      const me = inRoom.get(user!.id);
       if (!me || !isHumanParticipant(me)) throw new ContractError(403, { success: false, error: 'You are not in this call' });
-      if (!(await livekitService.findParticipant(callId, agent))) {
+      if (!inRoom.has(agent)) {
         throw new ContractError(404, { success: false, error: 'The agent is not in this call' });
       }
       const from = { id: me.identity };
@@ -44,7 +50,7 @@ export const sendColleagueControl = controller(
           message = { type: 'ai_control_request', requester_id: from.id };
           break;
         case 'approve': {
-          const to = await livekitService.findParticipant(callId, newControllerId!);
+          const to = inRoom.get(newControllerId!);
           if (!to || !isHumanParticipant(to)) {
             throw new ContractError(409, { success: false, error: 'Who would get control is not in this call' });
           }

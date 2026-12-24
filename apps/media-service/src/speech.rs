@@ -101,9 +101,9 @@ impl State {
         self.position
     }
 
-    /// Speech is going on now (it may still turn out too short to count).
+    /// Speech is going on now, long enough to be sent: a click or a cough isn't speaking.
     pub fn speaking(&self) -> bool {
-        self.speech.is_some()
+        self.speaking_since().is_some()
     }
 
     /// Where the speech in progress starts, once it is long enough to be sent.

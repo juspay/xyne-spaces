@@ -200,8 +200,6 @@ services:
     environment:
       - AGENT_NAME=xyne-transcriber
       - LIVEKIT_URL=ws://livekit:7880
-      - LIVEKIT_API_KEY=localdevkey
-      - LIVEKIT_API_SECRET=localdevsecret
       - BACKEND_URL=http://host.containers.internal:3001
       - MEDIA_SERVICE_URL=http://media-service:8090
       - STORAGE_EMULATOR_HOST=http://fake-gcs:4443
@@ -225,8 +223,6 @@ services:
     environment:
       - AGENT_NAME=xyne-keyless-colleague
       - LIVEKIT_URL=ws://livekit:7880
-      - LIVEKIT_API_KEY=localdevkey
-      - LIVEKIT_API_SECRET=localdevsecret
       - BACKEND_URL=http://host.containers.internal:3001
       - MEDIA_SERVICE_URL=http://media-service:8090
       - GATEWAY_URL=${GATEWAY_URL:-}

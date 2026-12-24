@@ -1,6 +1,6 @@
 // call-agent-backend runs a LiveKit agent: it registers with LiveKit, accepts the calls the agent is
 // dispatched to and hands each to the agent's own package: transcriber, or colleague (the keyless
-// Xyne Colleague) when AGENT_NAME is xyne-keyless-colleague. See README.md.
+// Xyne Colleague) when AGENT_NAME is xyne-keyless-colleague.
 package main
 
 import (

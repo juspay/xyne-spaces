@@ -47,24 +47,29 @@ export const transcriptionAgent = route('/transcription-agent', {
     path: '/:callId/session',
     params: callId,
     body: z.unknown(),
-    response: z.object({
-      success: z.literal(true),
-      encrypted: z.boolean(),
-      /** Sent back as `x-agent-session` with every later request for this call; without it they are 403. */
-      sessionToken: z.string(),
-      /** xyne-transcriber's dispatches. */
-      mediaKey: z.string().optional(),
-      sttTarget: z.string().optional(),
-      grant: z.string().optional(),
+    response: z.union([
+      z.object({
+        success: z.literal(true),
+        encrypted: z.boolean(),
+        /** Sent back as `x-agent-session` with every later request for this call; without it they are 403. */
+        sessionToken: z.string(),
+        mediaKey: z.string(),
+        sttTarget: z.string(),
+        grant: z.string(),
+      }).strict(),
       /**
-       * The keyless Xyne Colleague's dispatches: the call key for the media service, the encryption
-       * service's own grant, and one Ming session (its ticket for the egress proxy, its audio key
-       * for the media service).
+       * The keyless Xyne Colleague's: the call key for the media service, the encryption service's own
+       * grant, and one Ming session (its ticket for the egress proxy, its audio key for the media
+       * service). No session token: it calls none of the transcriber's routes.
        */
-      callKeyForMedia: z.string().optional(),
-      colleagueGrant: z.string().optional(),
-      gatewayTicket: z.string().optional(),
-      mediaVoiceKey: z.string().optional(),
-    }),
+      z.object({
+        success: z.literal(true),
+        encrypted: z.boolean(),
+        callKeyForMedia: z.string(),
+        colleagueGrant: z.string(),
+        gatewayTicket: z.string(),
+        mediaVoiceKey: z.string(),
+      }).strict(),
+    ]),
   },
 });

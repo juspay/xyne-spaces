@@ -235,7 +235,7 @@ class TranscriptionAgentController {
         proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
       });
       logger.info(`[${callId}] agent_call_session_issued | recipient=colleague, dispatch_id=${dispatchId}`);
-      return { status: 200, body: { success: true, encrypted: true, sessionToken: signAgentSession({ callId, dispatchId }), ...session } };
+      return { status: 200, body: { success: true, encrypted: true, ...session } };
     } catch (error) {
       logger.error(`[${callId}] agent_call_session_failed | reason=colleague_session, dispatch_id=${dispatchId}`, error);
       return { status: 503, body: { success: false, error: 'Colleague session unavailable' } };

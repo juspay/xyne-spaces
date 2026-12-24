@@ -50,6 +50,16 @@ fn a_click_is_not_speech_and_a_monologue_is_cut() {
 }
 
 #[test]
+fn only_speech_long_enough_to_send_is_speaking() {
+    // Talking over the colleague stops it: a sound too short to be a turn must not.
+    let mut state = State::with(&TURN, 0);
+    hear(&mut state, &[(0.1, WINDOWS_PER_SECOND), (0.9, 3)]);
+    assert!(!state.speaking());
+    hear(&mut state, &[(0.9, WINDOWS_PER_SECOND)]);
+    assert!(state.speaking());
+}
+
+#[test]
 fn what_is_kept_covers_the_speech_in_progress() {
     let mut state = State::with(&TRANSCRIBE, 0);
     hear(&mut state, &[(0.1, 100)]);
