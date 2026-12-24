@@ -783,10 +783,12 @@ import {
   appsSentinelWebhook,
   appsSnsWebhook,
   appsWorkflowAnswerWait,
+  appsWorkflowAnswerWaitSealed,
   appsWorkflowConverse,
   appsWorkflowEndConversation,
   appsWorkflowGetConversation,
   appsWorkflowTrigger,
+  appsWorkflowTriggerSealed,
   createTicket,
   createEmailTicket,
   appDeskInbound,
@@ -902,6 +904,8 @@ import {
   workflowsCredentialsCreate,
   workflowsCredentialsReplace,
   workflowsCredentialsRevoke,
+  workflowsBackfillCredentials,
+  workflowsBackfillRuns,
   workflowsWebhookHandshake,
   workflowsWebhookReceive,
 } from './controllers';
@@ -1017,7 +1021,9 @@ export const routes = implement(api, {
     },
     workflows: {
       trigger: appsWorkflowTrigger,
+      triggerSealed: appsWorkflowTriggerSealed,
       wait: appsWorkflowAnswerWait,
+      waitSealed: appsWorkflowAnswerWaitSealed,
       converse: appsWorkflowConverse,
       get: appsWorkflowGetConversation,
       end: appsWorkflowEndConversation,
@@ -2296,6 +2302,10 @@ export const routes = implement(api, {
       create: workflowsCredentialsCreate,
       replace: workflowsCredentialsReplace,
       revoke: workflowsCredentialsRevoke,
+    },
+    maintenance: {
+      backfillCredentials: workflowsBackfillCredentials,
+      backfillRuns: workflowsBackfillRuns,
     },
     webhooks: {
       handshake: workflowsWebhookHandshake,

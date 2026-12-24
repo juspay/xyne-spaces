@@ -147,6 +147,10 @@ const provider: EncryptionProvider = {
     return unsupported('notificationPreviewForLogin');
   },
 
+  async splitWorkflowForm(_input: { entityId: string; value: string }): Promise<Record<string, unknown>> {
+    return unsupported('splitWorkflowForm');
+  },
+
   async transformResponse<T>(body: T, _caller: TransitCaller, _workspaceId: string | undefined): Promise<TransitEncryptResult<T>> {
     if (!config.enc.enableDbEncryption) return { body };
     return unsupported('transformResponse');

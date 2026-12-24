@@ -884,19 +884,20 @@ const workflowAttachmentStorage: multer.StorageEngine = {
           : `upload-${Date.now()}`;
       const mimeType = file.mimetype || 'application/octet-stream';
 
-      // Screened in flight, as collection uploads are.
-      const attachment = await uploadScreened(
-        file.stream,
-        originalName,
-        file.mimetype,
-        async (screened) => {
-          const ref = await workflowStorage.put(
-            { workspaceId } as never,
-            { name: originalName, mimeType, stream: screened },
-          );
-          return { ...ref, path: ref.handle };
-        },
-      );
+      const store = async (body: Readable) => {
+        const ref = await workflowStorage.put(
+          { workspaceId } as never,
+          { name: originalName, mimeType, stream: body },
+        );
+        return { ...ref, path: ref.handle };
+      };
+      // A client-encrypted file is the client's transit container (a bot's, through the transit
+      // proxy): its bytes cannot be read here, so it is stored as it is, re-encrypted under the
+      // workspace's key by the storage, unscreened as on the other upload paths. Any other file is
+      // screened in flight, as collection uploads are.
+      const attachment = isClientFileEncryption(req)
+        ? await store(file.stream)
+        : await uploadScreened(file.stream, originalName, file.mimetype, store);
 
       cb(null, {
         path: attachment.handle,
@@ -939,12 +940,14 @@ const workflowAttachmentStorage: multer.StorageEngine = {
  * What a workflow attachment may weigh — a build log, a test report, a document
  * to mount. Streaming makes this about storage cost rather than survival, but
  * unbounded is still an invitation, so it sits below the gigabyte the shared
- * `uploadConfig` allows without cutting into what a real report weighs.
+ * `uploadConfig` allows without cutting into what a real report weighs. A client-encrypted file is
+ * weighed as its container, a little larger than the file it holds.
  */
 const WORKFLOW_ATTACHMENT_MAX_BYTES = 300 * 1024 * 1024;
 
 export const workflowAttachmentUpload = multer({
-  storage: workflowAttachmentStorage,
+  // In the request's context, so the storage knows a client-encrypted request's caller.
+  storage: inRequestContext(workflowAttachmentStorage),
   fileFilter: uploadFileFilter,
   limits: { fileSize: WORKFLOW_ATTACHMENT_MAX_BYTES, files: 10 },
 });
