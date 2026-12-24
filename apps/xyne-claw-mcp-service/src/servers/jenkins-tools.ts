@@ -11,7 +11,6 @@
  */
 
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { BUILTIN_TOOL_DESCRIPTIONS } from "xyne-claw-shared/mcp/builtin-tool-descriptions";
 import { errMsg } from "xyne-claw-shared/mcp/errors";
 import { safeFetch } from "xyne-claw-shared/mcp/safe-fetch";
 
@@ -233,7 +232,9 @@ function text(body: string, isError = false): CallToolResult {
 export const tools: JenkinsTool[] = [
   {
     name: "jenkins_check_connection",
-    description: BUILTIN_TOOL_DESCRIPTIONS["jenkins"].jenkins_check_connection,
+    description:
+      "Verify the configured Jenkins credentials and base URL work end-to-end. " +
+      "Used as the connection health check; also callable to confirm connectivity.",
     inputSchema: { type: "object", properties: {}, required: [] },
     async handler(_args, { config }) {
       try {
@@ -257,7 +258,8 @@ export const tools: JenkinsTool[] = [
   },
   {
     name: "jenkins_trigger_build",
-    description: BUILTIN_TOOL_DESCRIPTIONS["jenkins"].jenkins_trigger_build,
+    description:
+      "Trigger a Jenkins build for a specific branch. Optionally pass build parameters.",
     inputSchema: {
       type: "object",
       properties: {
@@ -285,7 +287,9 @@ export const tools: JenkinsTool[] = [
   },
   {
     name: "jenkins_get_build_status",
-    description: BUILTIN_TOOL_DESCRIPTIONS["jenkins"].jenkins_get_build_status,
+    description:
+      "Get build status and pipeline stages. Use without buildNumber to get the latest build. " +
+      "Returns result, stages, and duration.",
     inputSchema: {
       type: "object",
       properties: {
@@ -313,7 +317,7 @@ export const tools: JenkinsTool[] = [
   },
   {
     name: "jenkins_list_builds",
-    description: BUILTIN_TOOL_DESCRIPTIONS["jenkins"].jenkins_list_builds,
+    description: "List recent builds for a branch. Shows build number, status, and timestamp.",
     inputSchema: {
       type: "object",
       properties: {
@@ -333,7 +337,9 @@ export const tools: JenkinsTool[] = [
   },
   {
     name: "jenkins_get_build_logs",
-    description: BUILTIN_TOOL_DESCRIPTIONS["jenkins"].jenkins_get_build_logs,
+    description:
+      "Get console logs for a build. Use to investigate failures. " +
+      "Returns the last 500 lines if logs are very long. Specify stageName for stage-specific logs.",
     inputSchema: {
       type: "object",
       properties: {

@@ -5,7 +5,6 @@
  * POST /webhook/result — callback from xyne-claw, sends result to mentioned user's DM with approve/decline
  */
 
-import { sessionRun } from "../lib/run-context.js";
 import { answerWithFiles, inlineBytes, MAX_CALLBACK_BYTES, MAX_OPENED_BYTES, openFiles, type RunAttachment } from "../lib/delivered-files.js";
 import { sealCard } from "../lib/card-signing.js";
 import { AGENT_RUN_USER, agentRunConversationId, isAgentRunUser, retrySession } from "../lib/agent-owned-run.js";
@@ -3252,20 +3251,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
   let dedupReleaseConversationId = "";
   let dedupReleaseAgentSlug = "";
   try {
-    const resolved = await resolveResultContext(sessionId, (check) => {
-      clog.warn(`[webhook/result] ${check} mismatch session=${sessionId}`);
-    }).catch(async (error) => {
-      void releaseTwinSlot(sessionId);
-      const registered = (await getSession(sessionId).catch(() => null))
-        ?? (await getRecoveryContextForSession(sessionId).catch(() => null));
-      const run = registered ? null : await sessionRun(sessionId).catch(() => null);
-      resultConversationId = registered?.conversationId ?? run?.conversationId ?? "";
-      resultAgentSlug = registered?.agentSlug ?? run?.agentSlug ?? "";
-      if (resultAgentSlug === "digital-twin") resultUserScope = registered?.mentionedUserId ?? run?.userId ?? "";
-      throw error;
-    });
-    if (resolved === null) return;
-    void releaseTwinSlot(sessionId);
+    if (sessionId) void releaseTwinSlot(sessionId);
     if (sessionId && payload.status === "failed" && payload.error === "sse stream broken") {
       const existingRun = await agentRunRepository.findBySessionId(sessionId).catch(() => null);
       if (existingRun && existingRun.status !== "running") {
@@ -3275,7 +3261,17 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
       }
     }
 
-    const ctx = await ensureSessionContextOrg(resolved ?? null, sessionId);
+    const resolved = await resolveResultContext(sessionId).catch(async (error) => {
+      const run = await prisma.agentRun.findUnique({
+        where: { sessionId },
+        select: { conversationId: true, agentSlug: true, userId: true },
+      }).catch(() => null);
+      resultConversationId = run?.conversationId ?? "";
+      resultAgentSlug = run?.agentSlug ?? "";
+      if (resultAgentSlug === "digital-twin") resultUserScope = run?.userId ?? "";
+      throw error;
+    });
+    const ctx = await ensureSessionContextOrg(resolved, sessionId);
     resultConversationId = ctx?.conversationId ?? "";
     resultAgentSlug = ctx?.agentSlug ?? "";
     // Twin runs are drained per-owner (mentionedUserId = the twin owner). Only

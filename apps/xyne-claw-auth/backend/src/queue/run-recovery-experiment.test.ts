@@ -35,14 +35,6 @@ describe("experiment context survives recovery", () => {
     expect(iface).toContain("mode?:");
   });
 
-  it("re-dispatch spreads the whole stored payload (so `experiment` rides along)", () => {
-    const src = read("./run-recovery-worker.ts");
-    // Both re-dispatch sites must spread, not hand-rebuild — a field-by-field
-    // rebuild is what silently dropped the context on the queue path.
-    const spreads = src.match(/\.\.\.state\.dispatchPayload/g) ?? [];
-    expect(spreads.length).toBeGreaterThanOrEqual(2);
-  });
-
   it("the lock-contention queue hop forwards `experiment` in both directions", () => {
     // enqueue side: recovery → QueuedMessage
     expect(read("./run-recovery-worker.ts")).toContain("experiment: dispatchPayload.experiment");

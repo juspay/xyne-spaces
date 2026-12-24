@@ -20,7 +20,6 @@
  */
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { BUILTIN_TOOL_DESCRIPTIONS } from "xyne-claw-shared/mcp/builtin-tool-descriptions";
 import { errMsg } from "xyne-claw-shared/mcp/errors";
 import { safeFetch } from "xyne-claw-shared/mcp/safe-fetch";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -59,7 +58,7 @@ async function redditGet(path: string, params: Record<string, string | number | 
 const TOOLS: Tool[] = [
   {
     name: "search_reddit",
-    description: BUILTIN_TOOL_DESCRIPTIONS["reddit"].search_reddit,
+    description: "Search Reddit posts (public, read-only). Optionally restrict to a subreddit.",
     inputSchema: {
       type: "object",
       properties: {
@@ -73,7 +72,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "get_subreddit_posts",
-    description: BUILTIN_TOOL_DESCRIPTIONS["reddit"].get_subreddit_posts,
+    description: "Browse a subreddit's posts by sort order (public, read-only).",
     inputSchema: {
       type: "object",
       properties: {

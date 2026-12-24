@@ -66,14 +66,11 @@ export function takeEventClawUserToken(event: unknown, spacesUserId: string): st
   return mention && clawUserClaims(token)?.sub === spacesUserId ? (token as string) : undefined;
 }
 
-const runTokenMac = (runId: string, token: string) =>
-  createHmac("sha256", CONFIG.actionSigningKey).update("claw-run-user-token.v1.").update(JSON.stringify([runId, token])).digest("base64url");
-
 /** Keeps `token` for run `runId`'s Spaces calls: in Redis, for the run's life. */
 export async function rememberRunClawUserToken(runId: string, token: string | undefined): Promise<void> {
   if (!runId || !token || !clawUserClaims(token)) return;
   try {
-    await redisService.getConnection().set(runTokenKey(runId), `${runTokenMac(runId, token)}.${token}`, "EX", CLAW_USER_TOKEN_TTL_SECONDS);
+    await redisService.getConnection().set(runTokenKey(runId), token, "EX", CLAW_USER_TOKEN_TTL_SECONDS);
   } catch {
     log.warn(`[spaces-request-auth] could not keep the Claw user token for run ${runId}`);
   }
@@ -81,22 +78,15 @@ export async function rememberRunClawUserToken(runId: string, token: string | un
 
 /** Run `runId`'s Claw user token when it is for `spacesUserId` in `workspaceId`; undefined otherwise. */
 export async function runClawUserToken(runId: string, spacesUserId: string, workspaceId: string): Promise<string | undefined> {
-  let stored: string | null;
+  let token: string | null = null;
   try {
-    stored = await redisService.getConnection().get(runTokenKey(runId));
+    token = await redisService.getConnection().get(runTokenKey(runId));
   } catch {
     log.warn(`[spaces-request-auth] could not read run ${runId}'s Claw user token (Redis)`);
     return undefined;
   }
-  if (!stored) return undefined;
-  const separator = stored.indexOf(".");
-  if (separator < 1) return undefined;
-  const token = stored.slice(separator + 1);
-  const given = Buffer.from(stored.slice(0, separator));
-  const want = Buffer.from(runTokenMac(runId, token));
-  if (given.length !== want.length || !timingSafeEqual(given, want)) return undefined;
   const claims = clawUserClaims(token);
-  return claims && claims.sub === spacesUserId && claims.workspaceId === workspaceId ? token : undefined;
+  return claims && claims.sub === spacesUserId && claims.workspaceId === workspaceId ? (token as string) : undefined;
 }
 
 const HOST_TOKEN_TTL_SECONDS = 900;

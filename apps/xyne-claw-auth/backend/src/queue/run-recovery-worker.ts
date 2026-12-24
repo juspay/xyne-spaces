@@ -1,5 +1,6 @@
 import { Queue, Worker, type Job } from "bullmq";
 import { errMsg } from "../lib/errors.js";
+import { readNote, signNote } from "../lib/session-note.js";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
 import { postAgentMessage } from "../surfaces/spaces/post-message.js";
@@ -409,20 +410,23 @@ function getQueue(): Queue<RunRecoveryJobData> {
 }
 
 async function loadState(rootSessionId: string): Promise<RunRecoveryState | null> {
-  const raw = await redisService.getConnection().get(stateKey(rootSessionId));
-  return raw ? JSON.parse(raw) as RunRecoveryState : null;
+  const key = stateKey(rootSessionId);
+  return readNote<RunRecoveryState>(key, await redisService.getConnection().get(key));
 }
 
 async function saveState(state: RunRecoveryState): Promise<void> {
-  await redisService.getConnection().set(stateKey(state.rootSessionId), JSON.stringify(state), "EX", RECOVERY_TTL_SECONDS);
+  const key = stateKey(state.rootSessionId);
+  await redisService.getConnection().set(key, signNote(key, state), "EX", RECOVERY_TTL_SECONDS);
 }
 
 async function mapSessionToRoot(sessionId: string, rootSessionId: string): Promise<void> {
-  await redisService.getConnection().set(sessionMapKey(sessionId), rootSessionId, "EX", RECOVERY_TTL_SECONDS);
+  const key = sessionMapKey(sessionId);
+  await redisService.getConnection().set(key, signNote(key, rootSessionId), "EX", RECOVERY_TTL_SECONDS);
 }
 
 export async function getRecoveryRootSessionId(sessionId: string): Promise<string | null> {
-  const mapped = await redisService.getConnection().get(sessionMapKey(sessionId));
+  const key = sessionMapKey(sessionId);
+  const mapped = readNote<string>(key, await redisService.getConnection().get(key));
   if (mapped) return mapped;
   const fallback = await loadState(sessionId);
   return fallback ? sessionId : null;

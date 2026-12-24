@@ -9,7 +9,6 @@ const m = vi.hoisted(() => ({
   redis: new Map<string, string>(),
   queue: [] as Array<Record<string, unknown>>,
   released: 0,
-  warn: vi.fn(),
   findRun: vi.fn(),
   finalize: vi.fn(async () => undefined),
   posted: [] as Array<{ markdownText: string; metadata?: Record<string, any> }>,
@@ -33,13 +32,14 @@ vi.mock("../config.js", () => ({
     spacesInternalUrl: "http://spaces.example.internal",
     frontendUrl: "https://auth.example.internal/",
     encryptionKey: randomBytes(16).toString("hex"),
+    actionSigningKey: randomBytes(32),
     sessionSigningKey: randomBytes(32).toString("hex"),
     spacesDelegationPublicKeys: {},
     runRecoveryMaxRetries: 0,
   },
 }));
 vi.mock("../logger.js", () => ({
-  createLogger: () => ({ error: vi.fn(), warn: m.warn, info: vi.fn(), debug: vi.fn() }),
+  createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }),
   createTraceId: () => "trace",
 }));
 vi.mock("../redis.js", () => ({
@@ -150,60 +150,55 @@ beforeEach(() => {
   Object.assign(m, { redis: new Map(), queue: [], released: 0, posted: [], forwarded: [], dispatched: [], as: [], startAnswer: null });
 });
 
-it("settles and drains only a matching result context", async () => {
-  m.redis.set("session:s-a", JSON.stringify({ agentSlug: "helper", conversationId: THREAD, senderId: "user-b", responseMode: "conversation" }));
-  m.queue = [mention()];
-  await runAs({ kind: "run", userId: "user-a", ids: ["user-a"], orgId: "org-1", sessionId: "s-a", agentSlug: "helper" },
-    () => handleRunResult({ sessionId: "s-a", status: "completed", conversationId: THREAD, agentSlug: "helper" }));
-  expect(m.warn).toHaveBeenCalledWith(expect.stringContaining("session owner mismatch session=s-a"));
-  expect(m.finalize).not.toHaveBeenCalled();
-  expect(m.queue).toHaveLength(1);
-  expect(m.released).toBe(0);
-});
-
 const finish = () => runAs(
   { kind: "run", userId: "user-a", ids: ["user-a"], orgId: "org-1", sessionId: "s-a", agentSlug: "helper" },
   () => handleRunResult({ sessionId: "s-a", status: "completed", result: "done" }),
 );
-const session = { agentSlug: "helper", agentOrgId: "org-1", conversationId: THREAD, senderId: "user-a", responseMode: "conversation" };
+const session = {
+  mentionedUserId: "user-a", senderName: "Alice", channelId: "room", channelName: "Room",
+  task: "go", bot: { clawAgentId: "agent" }, spacesAppId: "", spacesAppUserId: "",
+  agentSlug: "helper", agentOrgId: "org-1", conversationId: THREAD, senderId: "user-a", responseMode: "conversation" as const,
+};
 
-const { resolveSessionContext, convKey, planContextForOwner } = await import("../lib/session-context.js");
+const { getSession, setSession, resolveSessionContext, convKey, planContextForOwner } = await import("../lib/session-context.js");
 const index = convKey(THREAD, "helper");
 const row = { conversationId: THREAD, userId: "user-a", orgId: "org-1", agentSlug: "helper", task: "go" };
 
 it("continues a plan with its owner’s context", async () => {
   const prior = { ...session, senderName: "Alice", senderSpacesUserId: "spaces-a", runApproval: "approval" };
-  m.redis.set("session:s-a", JSON.stringify(prior));
+  await setSession("s-a", prior);
   const ctx = await resolveSessionContext("s-a");
   expect(planContextForOwner(ctx, "user-a")).toEqual(prior);
   expect(planContextForOwner(ctx, "user-b")).toBeNull();
 });
 
-it("uses the run context until the session is registered", async () => {
-  const prior = JSON.stringify({ ...session, senderId: "user-b", planMessageId: "plan" });
-  m.redis.set(index, prior);
-  m.findRun.mockResolvedValueOnce(row);
-  const ctx = await resolveSessionContext("s-a", THREAD, "helper");
-  expect(ctx).toMatchObject({ senderId: "user-a", targetUserId: "user-a", task: "go" });
-  expect(ctx?.planMessageId).toBeUndefined();
-  expect(m.redis.get(index)).toBe(prior);
-  expect(m.redis.has("session:s-a")).toBe(false);
-  m.redis.set("session:s-a", JSON.stringify(session));
-  expect(await resolveSessionContext("s-a")).toEqual(session);
+it("treats unsigned, changed and moved session notes as missing", async () => {
+  await setSession("s-a", session);
+  const raw = m.redis.get("session:s-a")!;
+  for (const value of [JSON.stringify(session), raw.replace("room", "other"), m.redis.get(index)!]) {
+    m.redis.set("session:s-a", value);
+    expect(await getSession("s-a")).toBeNull();
+  }
+  m.redis.set("session:s-b", raw);
+  expect(await getSession("s-b")).toBeNull();
 });
 
-it("keeps the owner's plan and delivery", async () => {
-  const prior = { ...session, planMessageId: "plan", channelDelivery: { chatId: "room" } };
-  m.redis.set(index, JSON.stringify(prior));
-  m.findRun.mockResolvedValueOnce(row);
+it("backfills a refire from the conversation without looking up a run", async () => {
+  const prior = { ...session, planMessageId: "plan", resultForwardUrl: "https://example.org/result" };
+  await setSession("original", prior);
   expect(await resolveSessionContext("s-a", THREAD, "helper")).toEqual(prior);
-  expect(m.redis.get("session:s-a")).toBe(JSON.stringify(prior));
+  expect(await getSession("s-a")).toEqual(prior);
+  expect(await resolveSessionContext("missing", "other", "helper")).toBeNull();
+  expect(m.findRun).not.toHaveBeenCalled();
 });
 
-it("waits for the run before backfilling", async () => {
-  m.redis.set(index, JSON.stringify(session));
-  expect(await resolveSessionContext("s-a", THREAD, "helper")).toBeNull();
-  expect(m.redis.has("session:s-a")).toBe(false);
+it.each(["automation", "proactivity"] as const)("forwards the stored %s result", async (triggerSource) => {
+  await setSession("s-a", {
+    ...session, triggerSource, resultForwardUrl: CALLBACK,
+    suppressThreadReply: triggerSource === "proactivity",
+  });
+  await finish();
+  expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ status: "completed" }) }]);
 });
 
 it("drains the run queue on a Redis read error", async () => {
@@ -218,18 +213,11 @@ it("drains the run queue on a Redis read error", async () => {
 });
 
 it("settles and drains a matching result", async () => {
-  m.redis.set("session:s-a", JSON.stringify(session));
+  await setSession("s-a", session);
   m.queue = [mention()];
   await finish();
   expect(m.finalize).toHaveBeenCalledWith("s-a", expect.objectContaining({ status: "completed" }));
   expect(m.dispatched).toHaveLength(1);
-});
-
-it("releases the slot on a lookup error", async () => {
-  m.redis.set("session:s-a", JSON.stringify(session));
-  m.findRun.mockRejectedValueOnce(new Error("lookup"));
-  await expect(finish()).rejects.toThrow("lookup");
-  expect(m.released).toBe(1);
 });
 
 describe("a mention that waited", () => {

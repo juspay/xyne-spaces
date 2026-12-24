@@ -54,11 +54,11 @@ describe("callbackFetch", () => {
     "http://xyne-backend-02.xyne-apps.svc.cluster.local:3001",
     "http://xyne-backend.xyne-apps.svc:3001",
     "http://runtime.xyne-apps.svc:3002",
-  ])("delivers to %s and stops at a redirect", async (origin) => {
-    const fetchMock = vi.fn(async () => Response.redirect("http://other.xyne-apps.svc/", 302));
+  ])("delivers to %s", async (origin) => {
+    const fetchMock = vi.fn(async () => new Response("ok"));
     vi.stubGlobal("fetch", fetchMock);
     expect(serviceForUrl(origin)).toBe(origin.includes("runtime") ? "xyne-claw" : "xyne-spaces");
-    expect((await callbackFetch(origin + "/result", { method: "POST" })).status).toBe(302);
+    expect((await callbackFetch(origin + "/result", { method: "POST" })).status).toBe(200);
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
@@ -77,11 +77,10 @@ describe("callbackFetch", () => {
     "http://xyne-backend.other.svc:3001",
     "http://xyne-backend.xyne-apps.svc:4000",
     "http://xyne-backend-copy.xyne-apps.svc:3001",
-  ])("requires a callback service at %s", async (origin) => {
-    const fetchMock = vi.fn();
+  ])("delivers to a cluster service without signing at %s", async (origin) => {
+    const fetchMock = vi.fn(async () => new Response("ok"));
     vi.stubGlobal("fetch", fetchMock);
     expect(serviceForUrl(origin)).toBeUndefined();
-    await expect(callbackFetch(origin + "/result")).rejects.toMatchObject({ code: "not-config-origin" });
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect((await callbackFetch(origin + "/result")).ok).toBe(true);
   });
 });

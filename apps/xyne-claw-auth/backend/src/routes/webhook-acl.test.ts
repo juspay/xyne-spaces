@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { agentRunConversationId } from "../lib/agent-owned-run.js";
 import { runAs, type Principal } from "../acl/principal.js";
 
 /**
@@ -9,7 +8,6 @@ import { runAs, type Principal } from "../acl/principal.js";
  */
 
 const state = vi.hoisted(() => ({
-  recovery: new Map<string, unknown>(),
   sessions: new Map<string, unknown>(),
   runs: new Map<string, Record<string, unknown>>(),
   conversations: new Map<string, { ownerUserId: string; orgId: string; kind?: string }>(),
@@ -24,7 +22,7 @@ vi.mock("../lib/session-context.js", () => ({
   getSession: vi.fn(async (sid: string) => state.sessions.get(sid) ?? null),
   setSession: vi.fn(async (sid: string) => { state.setSession.push(sid); }),
 }));
-vi.mock("../queue/run-recovery-worker.js", () => ({ getRecoveryContextForSession: vi.fn(async (sid: string) => state.recovery.get(sid) ?? null) }));
+vi.mock("../queue/run-recovery-worker.js", () => ({ getRecoveryContextForSession: vi.fn(async () => null) }));
 vi.mock("../lib/conversation-access.js", () => ({
   baseConversationId: (id: string) => id.split("__branch__")[0] || undefined,
   checkConversationAccess: vi.fn(async (conv: string, userId: string) => (state.spacesOk.has(`${conv}|${userId}`) ? "ok" : "denied")),
@@ -50,7 +48,6 @@ vi.mock("../db.js", () => ({
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => held(where)),
     },
     user: { findUnique: vi.fn(async ({ where }: { where: { id: string } }) => (state.users.has(where.id) ? { orgId: state.users.get(where.id) } : null)) },
-    scheduledJob: { findUnique: vi.fn(async () => ({ conversationId: "thread" })) },
     agentRun: { findUnique: vi.fn(async ({ where }: { where: { sessionId: string } }) => state.runs.get(where.sessionId) ?? null) },
     agent: { findUnique: vi.fn(async () => ({ id: "ag-1", spacesAppId: "app-1", spacesAppUserId: "bot-1" })) },
   },
@@ -63,7 +60,6 @@ const ctxFor = (owner: string, conversationId: string) => ({ conversationId, age
 
 beforeEach(() => {
   state.sessions.clear();
-  state.recovery.clear();
   state.runs = new Map([["sess-new", { userId: "alice", orgId: "org-a", agentSlug: "helper", conversationId: "chat-a", channelId: "chan-a", workspaceId: null, task: "t" }]]);
   state.conversations.clear();
   state.setSession = [];
@@ -92,94 +88,6 @@ describe("/webhook/result for a session that was never registered", () => {
     state.sessions.set("sess-known", ctxFor("alice", "chat-b"));
     const ctx = await runAs(runOf("alice", "org-a", "sess-known"), () => resolveResultContext("sess-known"));
     expect(ctx).toMatchObject({ conversationId: "chat-b" });
-  });
-});
-
-describe("/webhook/result session bindings", () => {
-  const resolve = (p = runOf("alice", "org-a")) => runAs(p, () => resolveResultContext("sess-new"));
-  const ctx = ctxFor("alice", "chat-a");
-
-  it("checks the run principal even before the row is written", async () => {
-    state.runs.clear();
-    state.sessions.set("sess-new", { ...ctx, agentOrgId: "org-a" });
-    expect(await resolve()).toMatchObject(ctx);
-    expect(await resolve(runOf("bob", "org-a"))).toBeNull();
-    expect(await resolve(runOf("alice", "org-c"))).toBeNull();
-    expect(await resolve(runOf("alice", "org-a", "other"))).toBeNull();
-    expect(await resolveResultContext("sess-new")).toBeNull();
-  });
-
-  it("checks the session and recovery context against the run", async () => {
-    state.recovery.set("sess-new", ctx);
-    expect(await resolve()).toEqual(ctx);
-    for (const change of [{ senderId: "bob" }, { targetUserId: "bob" }, { agentSlug: "other" }, { agentId: "other" },
-      { agentOrgId: "org-c" }, { conversationId: "chat-b" }, { conversationId: "chat-b", resultForwardUrl: "https://example.org" }]) {
-      state.sessions.set("sess-new", { ...ctx, ...change });
-      expect(await resolve()).toBeNull();
-    }
-    state.sessions.clear();
-    state.recovery.set("sess-new", { ...ctx, conversationId: "chat-b" });
-    expect(await resolve()).toBeNull();
-    expect(state.setSession).toEqual([]);
-  });
-
-  it("matches the row's person, org and agent for registered runs and continuations", async () => {
-    const row = state.runs.get("sess-new");
-    for (const change of [{ userId: "bob" }, { orgId: "org-c" }, { agentSlug: "other" }]) {
-      state.runs.set("sess-new", { ...row, ...change });
-      state.sessions.set("sess-new", ctx);
-      expect(await resolve()).toBeNull();
-      state.sessions.clear();
-      expect(await resolve()).toBeNull();
-    }
-  });
-
-  it("uses the twin owner's verified ids for approval and recovery", async () => {
-    const twin = { ...ctx, senderId: "bob", responseMode: "approval", mentionedUserId: "alias" };
-    const p = { ...runOf("alice", "org-a"), ids: ["alice", "alias"] };
-    state.recovery.set("sess-new", twin);
-    expect(await resolve(p)).toEqual(twin);
-    state.sessions.set("sess-new", { ...twin, targetUserId: "alice" });
-    expect(await resolve(p)).toMatchObject(twin);
-    expect(await resolve()).toBeNull();
-  });
-
-  it("allows a verified run without a conversation to settle through its stored callback", async () => {
-    state.runs.get("sess-new")!["conversationId"] = null;
-    expect(await resolve()).toBeUndefined();
-    expect(await resolve(runOf("bob", "org-a"))).toBeNull();
-  });
-
-  it("matches the trace of a forwarded proactive draft", async () => {
-    const traceId = "proactivity_episode_helper";
-    state.runs.get("sess-new")!["conversationId"] = traceId;
-    state.sessions.set("sess-new", { ...ctx, triggerSource: "proactivity", traceId, resultForwardUrl: "https://example.org", suppressThreadReply: true });
-    expect(await resolve()).toMatchObject({ traceId });
-    state.runs.get("sess-new")!["conversationId"] = "proactivity_other_helper";
-    expect(await resolve()).toBeNull();
-  });
-
-  it("checks scheduled delivery against the job's thread", async () => {
-    Object.assign(state.runs.get("sess-new")!, { scheduledJobId: "job", conversationId: "scheduled_job_123" });
-    state.recovery.set("sess-new", ctxFor("alice", "thread"));
-    expect(await resolve()).toMatchObject({ conversationId: "thread" });
-    state.recovery.set("sess-new", ctx);
-    expect(await resolve()).toBeNull();
-  });
-
-  it("keeps a forward target for a new thread and an agent's own retry conversation", async () => {
-    const row = state.runs.get("sess-new")!;
-    Object.assign(row, { triggerSource: "automation", conversationId: null });
-    const forward = { ...ctxFor("alice", ""), resultForwardUrl: "https://example.org/result" };
-    state.recovery.set("sess-new", forward);
-    expect(await resolve()).toEqual(forward);
-    Object.assign(row, { userId: "agent", conversationId: agentRunConversationId("sess-new") });
-    const own = { ...forward, senderId: "agent", conversationId: "thread" };
-    state.recovery.set("sess-new", own);
-    const p = runOf("agent", "org-a");
-    expect(await resolve(p)).toEqual(own);
-    row["conversationId"] = agentRunConversationId("other");
-    expect(await resolve(p)).toBeNull();
   });
 });
 

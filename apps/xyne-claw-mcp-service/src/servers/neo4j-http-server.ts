@@ -27,7 +27,6 @@
  */
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { BUILTIN_TOOL_DESCRIPTIONS } from "xyne-claw-shared/mcp/builtin-tool-descriptions";
 import { errMsg } from "xyne-claw-shared/mcp/errors";
 import { safeFetch } from "xyne-claw-shared/mcp/safe-fetch";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -203,12 +202,14 @@ function paramsArg(args: Record<string, unknown>): Record<string, unknown> {
 const TOOLS: Tool[] = [
   {
     name: "get_neo4j_schema",
-    description: BUILTIN_TOOL_DESCRIPTIONS["neo4j-http"].get_neo4j_schema,
+    description:
+      "List the database schema: node labels with their property names/types and relationship types with their property names/types. Call this first to discover what's in the graph before writing cypher.",
     inputSchema: { type: "object", properties: {}, required: [] },
   },
   {
     name: "read_neo4j_cypher",
-    description: BUILTIN_TOOL_DESCRIPTIONS["neo4j-http"].read_neo4j_cypher,
+    description:
+      "Run a READ-ONLY cypher query against Neo4j and return the rows. Use parameters (the `params` object) instead of string-concatenating values. A query containing a write word (CREATE/MERGE/DELETE/SET/REMOVE/…) anywhere, even in quotes or a comment, is refused — use write_neo4j_cypher for writes.",
     inputSchema: {
       type: "object",
       properties: {
@@ -224,7 +225,8 @@ const TOOLS: Tool[] = [
   },
   {
     name: "write_neo4j_cypher",
-    description: BUILTIN_TOOL_DESCRIPTIONS["neo4j-http"].write_neo4j_cypher,
+    description:
+      "Run a WRITE cypher query (CREATE/MERGE/DELETE/SET/…) against Neo4j and return update counters. Disabled when the connector is configured read-only.",
     inputSchema: {
       type: "object",
       properties: {

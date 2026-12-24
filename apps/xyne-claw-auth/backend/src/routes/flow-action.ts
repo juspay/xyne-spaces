@@ -901,7 +901,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       const tool = data["tool"] as string;
       const paramsStr = data["params"] as string;
       const writeUserId = data["userId"] as string;
-      const signature = /^[0-9a-f]{64}$/i.exec(String(data["signature"]))?.[0].toLowerCase() ?? "";
+      const signature = /^[0-9a-f]{64}$/i.exec(String(data["signature"]))?.[0] ?? "";
       const agentSlug = data["agentSlug"] as string | undefined;
       const spacesAppId = data["spacesAppId"] as string | undefined;
       // Present when a subagent's own credential decided the call. Covered by

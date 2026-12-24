@@ -136,13 +136,13 @@ describe("write card signatures", () => {
   const card = { actionType: "write", userId: "user-a", serverType: "spaces", tool: "send", params: "{}" };
   const signature = randomBytes(32).toString("hex");
 
-  it("verifies and claims the same lowercase signature for either case", async () => {
+  it("verifies and claims the supplied signature in either case", async () => {
     for (const value of [signature, signature.toUpperCase()]) {
       m.verifyWrite.mockReturnValueOnce(false).mockReturnValueOnce(true).mockReturnValueOnce(true);
       expect((await click("user-a", { ...card, signature: value }, "decline-write")).status).toBe(409);
-      expect(m.claim).toHaveBeenLastCalledWith(`flow-action:write:msg-1:${signature}`, "1", "EX", expect.any(Number), "NX");
+      expect(m.claim).toHaveBeenLastCalledWith(`flow-action:write:msg-1:${value}`, "1", "EX", expect.any(Number), "NX");
+      expect(m.verifyWrite.mock.lastCall?.[1]).toBe(value);
     }
-    for (const [, verified] of m.verifyWrite.mock.calls) expect(verified).toBe(signature);
   });
 
   it("requires exactly 64 hex digits before verification", async () => {

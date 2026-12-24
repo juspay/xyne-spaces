@@ -2,13 +2,11 @@
  * Who routes/webhook.ts acts as: the person behind each Spaces event, and the session context a
  * run's /result may settle.
  */
-import { contextFromRun, sessionRun } from "../lib/run-context.js";
 import { createLogger } from "../logger.js";
 import type { SpacesEvent } from "../lib/spaces-delegation.js";
 import { ensureUserExists, orgIdForSpacesUser, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { agentPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
 import { prisma } from "../db.js";
-import { agentRunConversationId, isAgentRunUser } from "../lib/agent-owned-run.js";
 import { getSession, setSession, type SessionContext } from "../lib/session-context.js";
 import { getRecoveryContextForSession } from "../queue/run-recovery-worker.js";
 import type { Request, Response } from "express";
@@ -39,61 +37,47 @@ export async function automationPrincipal(body: Record<string, unknown>, agentSl
 }
 
 /**
- * Check the registered session or retry against the run principal and its row. A /goal
- * continuation with a fresh session gets its context from the row. Null refuses settlement.
- * Undefined lets a verified run with no conversation settle via its stored callback.
+ * The context a /result settles. The session the run token names first; when that session was
+ * never registered (a /goal refire mints a fresh sessionId), one built from that session's own
+ * AgentRun row: its person, agent, conversation and channel. No row, no context: a run token
+ * settles only its own run, never a conversation the body names.
  */
-export async function resolveResultContext(sessionId: string, onMismatch?: (check: string) => void): Promise<SessionContext | null | undefined> {
-  const mismatch = (check: string) => {
-    onMismatch?.(check);
-    return null;
-  };
+export async function resolveResultContext(sessionId: string): Promise<SessionContext | null> {
+  if (!sessionId) return null;
+  const registered = (await getSession(sessionId)) ?? (await getRecoveryContextForSession(sessionId));
+  if (registered) return registered;
   const p = currentPrincipal();
-  if (!sessionId || p?.kind !== "run" || p.sessionId !== sessionId || !p.orgId) return mismatch("principal");
-  const registered: SessionContext | null = (await getSession(sessionId)) ?? (await getRecoveryContextForSession(sessionId));
-  const agentSlug = p.agentSlug ?? "assistant";
-  if (registered) {
-    const owner = registered.responseMode === "approval" ? registered.mentionedUserId : registered.senderId;
-    if (!p.ids.includes(owner)) return mismatch("session owner");
-    if (registered.targetUserId != null && !p.ids.includes(registered.targetUserId)) return mismatch("session target");
-    if (registered.agentSlug !== agentSlug) return mismatch("session agent");
-    if (registered.agentOrgId != null && registered.agentOrgId !== p.orgId) return mismatch("session org");
+  if (p?.kind !== "run" || p.sessionId !== sessionId || !p.orgId) return null;
+  const run = await prisma.agentRun.findUnique({
+    where: { sessionId },
+    select: { userId: true, orgId: true, agentSlug: true, conversationId: true, channelId: true, workspaceId: true, task: true },
+  });
+  if (!run?.conversationId || run.orgId !== p.orgId || !p.ids.includes(run.userId)) {
+    log.warn(`[webhook/result] no context for session ${sessionId}: not registered and no run row of the token's run`);
+    return null;
   }
-
-  // Look up the token's session before applying the owner check. A callback can precede the row.
-  const run = await sessionRun(sessionId);
-  if (run && run.orgId !== p.orgId) return mismatch("run org");
-  if (run && !p.ids.includes(run.userId)) return mismatch("run owner");
-  if (run && run.agentSlug !== agentSlug) return mismatch("run agent");
-  if (!registered && !run) return mismatch("session and run missing");
   const agent = await prisma.agent.findUnique({
-    where: { orgId_slug: { orgId: p.orgId, slug: agentSlug } },
+    where: { orgId_slug: { orgId: run.orgId, slug: run.agentSlug } },
     select: { id: true, spacesAppId: true, spacesAppUserId: true },
   });
-  if (registered) {
-    if (registered.agentId && registered.agentId !== agent?.id) return mismatch("agent id");
-    if (registered.bot?.clawAgentId && registered.bot.clawAgentId !== agent?.id) return mismatch("bot id");
-    if (run && registered.conversationId !== (run.conversationId ?? "")) {
-      // Forwarded agent automations keep the delivery thread for the queue. Each attempt
-      // runs in its own session's conversation. A desk canvas also has a stored binding.
-      if (run.triggerSource === "automation" && isAgentRunUser(p.userId) && (registered.resultForwardUrl || registered.externalResultCallback)) {
-        if (run.conversationId !== agentRunConversationId(sessionId)) return mismatch("automation conversation");
-        if (run.canvasConversationId && registered.conversationId !== run.canvasConversationId) return mismatch("canvas conversation");
-      } else if (registered.triggerSource === "proactivity" && registered.resultForwardUrl && registered.suppressThreadReply) {
-        // Proactive drafts use the run conversation as their trace and keep the room for delivery.
-        if (!run.conversationId?.startsWith("proactivity_") || run.conversationId !== registered.traceId) return mismatch("proactivity trace");
-      } else if (run.scheduledJobId && run.conversationId?.startsWith(`scheduled_${run.scheduledJobId}_`)) {
-        // A scheduled fire has a one-shot conversation and may deliver to its job's thread.
-        const job = await prisma.scheduledJob.findUnique({ where: { id: run.scheduledJobId }, select: { conversationId: true } });
-        if (!job?.conversationId || registered.conversationId !== job.conversationId) return mismatch("scheduled conversation");
-      } else {
-        return mismatch("conversation");
-      }
-    }
-    return registered;
-  }
-  if (!run?.conversationId) return undefined;
-  const ctx = contextFromRun(run, agent);
+  const ctx: SessionContext = {
+    mentionedUserId: run.userId,
+    senderId: run.userId,
+    targetUserId: run.userId,
+    senderName: "",
+    channelId: run.channelId ?? "",
+    channelName: "",
+    conversationId: run.conversationId,
+    task: run.task,
+    agentSlug: run.agentSlug,
+    agentOrgId: run.orgId,
+    ...(agent ? { agentId: agent.id } : {}),
+    responseMode: "conversation",
+    bot: { clawAgentId: agent?.id ?? "", workspaceId: run.workspaceId },
+    spacesAppId: agent?.spacesAppId ?? "",
+    spacesAppUserId: agent?.spacesAppUserId ?? "",
+    ...(run.workspaceId ? { workspaceId: run.workspaceId } : {}),
+  };
   // Under its session only: it must not stand in for the conversation's live context.
   await setSession(sessionId, ctx, { skipConversationIndex: true });
   return ctx;

@@ -19,7 +19,6 @@
  */
 
 import { createHmac, randomBytes } from "node:crypto";
-import { BUILTIN_TOOL_DESCRIPTIONS } from "xyne-claw-shared/mcp/builtin-tool-descriptions";
 import { errMsg } from "xyne-claw-shared/mcp/errors";
 import { safeFetch } from "xyne-claw-shared/mcp/safe-fetch";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -111,7 +110,7 @@ async function searchTweets(query: string, count: number): Promise<unknown> {
 const TOOLS: Tool[] = [
   {
     name: "search_tweets",
-    description: BUILTIN_TOOL_DESCRIPTIONS["twitter"].search_tweets,
+    description: "Search recent tweets (last 7 days) matching a query.",
     inputSchema: {
       type: "object",
       properties: {

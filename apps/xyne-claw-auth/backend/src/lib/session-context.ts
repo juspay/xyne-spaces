@@ -7,7 +7,7 @@
  * routes/webhook.ts (2026-07-22 refactor session 1, commit 1) — this state is
  * surface-agnostic and must not live inside any one surface's route file.
  */
-import { contextFromRun, sessionRun } from "./run-context.js";
+import { readNote, signNote } from "./session-note.js";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
 import { getRecoveryContextForSession } from "../queue/run-recovery-worker.js";
@@ -374,18 +374,18 @@ export async function setSession(
   options: { skipConversationIndex?: boolean } = {},
 ): Promise<void> {
   const redis = redisService.getConnection();
-  const json = JSON.stringify(ctx);
-  await redis.set(`${SESSION_PREFIX}${sessionId}`, json, "EX", SESSION_TTL);
+  const key = `${SESSION_PREFIX}${sessionId}`;
+  await redis.set(key, signNote(key, ctx), "EX", SESSION_TTL);
   if (!options.skipConversationIndex && ctx.conversationId && ctx.agentSlug) {
-    await redis.set(convKey(ctx.conversationId, ctx.agentSlug, ctx.mentionedUserId), json, "EX", SESSION_TTL);
+    const index = convKey(ctx.conversationId, ctx.agentSlug, ctx.mentionedUserId);
+    await redis.set(index, signNote(index, ctx), "EX", SESSION_TTL);
   }
 }
 
 export async function getSession(sessionId: string): Promise<SessionContext | null> {
   const redis = redisService.getConnection();
-  const raw = await redis.get(`${SESSION_PREFIX}${sessionId}`);
-  if (!raw) return null;
-  return JSON.parse(raw) as SessionContext;
+  const key = `${SESSION_PREFIX}${sessionId}`;
+  return readNote<SessionContext>(key, await redis.get(key));
 }
 
 /**
@@ -399,9 +399,8 @@ export async function getSessionByConv(
   twinUserScopeId?: string,
 ): Promise<SessionContext | null> {
   const redis = redisService.getConnection();
-  const raw = await redis.get(convKey(conversationId, agentSlug, twinUserScopeId));
-  if (!raw) return null;
-  return JSON.parse(raw) as SessionContext;
+  const key = convKey(conversationId, agentSlug, twinUserScopeId);
+  return readNote<SessionContext>(key, await redis.get(key));
 }
 
 function matchesSessionOwner(ctx: SessionContext, userId: string): boolean {
@@ -413,6 +412,17 @@ export function planContextForOwner(ctx: SessionContext | null, userId: string):
   return ctx?.senderId === userId && matchesSessionOwner(ctx, userId) ? ctx : null;
 }
 
+/**
+ * Single source of truth for "given a callback, find the context that started
+ * the run." Tries, in order:
+ *   1. the sessionId index            — the normal hot path
+ *   2. the durable run-recovery row   — survives a claw-auth restart
+ *   3. the (conversationId, agentSlug) index — survives a claw refire that
+ *      minted a brand-new sessionId claw-auth never registered (goal turns,
+ *      chain hops, run-recovery, scheduled re-triggers)
+ * On a conv-index hit we backfill the sessionId index so subsequent callbacks
+ * for the same run resolve via the fast path.
+ */
 export async function resolveSessionContext(
   sessionId: string,
   conversationId?: string | null,
@@ -421,24 +431,10 @@ export async function resolveSessionContext(
 ): Promise<SessionContext | null> {
   let ctx = sessionId ? await getSession(sessionId) : null;
   if (!ctx && sessionId) ctx = await getRecoveryContextForSession(sessionId);
-  if (ctx || !sessionId) return ctx;
-
-  const run = await sessionRun(sessionId);
-  if (!run?.conversationId) return null;
-  if ((!conversationId || conversationId === run.conversationId) && (!agentSlug || agentSlug === run.agentSlug)) {
-    const indexed = await getSessionByConv(run.conversationId, run.agentSlug, twinUserScopeId ?? run.userId);
-    if (indexed && matchesSessionOwner(indexed, run.userId) && (!indexed.agentOrgId || indexed.agentOrgId === run.orgId)) {
-      ctx = indexed;
-    }
+  if (!ctx && conversationId && agentSlug) {
+    ctx = await getSessionByConv(conversationId, agentSlug, twinUserScopeId ?? undefined);
+    if (ctx && sessionId) await setSession(sessionId, ctx);
   }
-  if (!ctx) {
-    const agent = await prisma.agent.findUnique({
-      where: { orgId_slug: { orgId: run.orgId, slug: run.agentSlug } },
-      select: { id: true, spacesAppId: true, spacesAppUserId: true },
-    });
-    return contextFromRun(run, agent);
-  }
-  await setSession(sessionId, ctx, { skipConversationIndex: true });
   return ctx;
 }
 
@@ -456,17 +452,10 @@ export async function ensureSessionContextOrg(ctx: SessionContext | null, sessio
 export async function deleteSession(sessionId: string): Promise<void> {
   const redis = redisService.getConnection();
   // Read the row before deleting so we can also drop the conv index.
-  const raw = await redis.get(`${SESSION_PREFIX}${sessionId}`);
+  const ctx = await getSession(sessionId);
   await redis.del(`${SESSION_PREFIX}${sessionId}`);
-  if (raw) {
-    try {
-      const ctx = JSON.parse(raw) as SessionContext;
-      if (ctx.conversationId && ctx.agentSlug) {
-        // Use the SAME per-user key setSession wrote, so completing user A's
-        // twin run doesn't drop user B's conv index for the same thread.
-        await redis.del(convKey(ctx.conversationId, ctx.agentSlug, ctx.mentionedUserId));
-      }
-    } catch { /* malformed — nothing to clean up */ }
+  if (ctx?.conversationId && ctx.agentSlug) {
+    await redis.del(convKey(ctx.conversationId, ctx.agentSlug, ctx.mentionedUserId));
   }
 }
 
