@@ -23,6 +23,7 @@
  * bury the MCP path that the rest of it is about.
  */
 
+import { promptOnCard } from "xyne-claw-shared";
 import { prisma } from "../db.js";
 import { errMsg } from "./errors.js";
 import {
@@ -95,11 +96,12 @@ async function resolveTools(toolIds: string[], orgId: string, userId: string) {
 /**
  * The prompt an approved card replaces: a full replacement is put as approved text. Anchored
  * edits apply at the data plane on the approver's device signature (op text-edit), which a card
- * click doesn't carry, so they are approved in Claw on the web.
+ * click doesn't carry, so they are approved in Claw on the web. So is a prompt too long for the card.
  */
 function approvedPrompt(params: Record<string, unknown>): { text?: string } | { error: string } {
   if (params["promptEdits"] !== undefined) return { error: "Prompt edits are approved in Claw on the web: open the agent there to review and approve them." };
   const text = str(params["systemPrompt"]);
+  if (text && promptOnCard(text) === undefined) return { error: "This prompt is too long to approve on a card. Change it in Claw on the web." };
   return text ? { text } : {};
 }
 

@@ -105,6 +105,7 @@ The same image runs on every cloud. Inside, as uid 1000:
 |---|---|
 | 8888 | the workspace API claw drives: run commands, read and write files |
 | 9223 | a Chromium DevTools endpoint for browser automation |
+| 8931 | the Playwright MCP server behind claw's browser tools, on the same Chromium |
 
 To have each warm sandbox clone and prepare a repository before it is claimed:
 

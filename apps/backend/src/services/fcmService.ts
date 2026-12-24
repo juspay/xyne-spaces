@@ -213,10 +213,8 @@ type SessionPushTarget = {
 
 class FcmPushService {
   private accessTokenManager?: FcmAccessTokenManager;
-  private accessTokenManagerNew?: FcmAccessTokenManager;
   private redis?: Redis;
   private projectId?: string;
-  private projectIdNew?: string;
   private sendEnabled = false;
 
   constructor() {
@@ -238,17 +236,6 @@ class FcmPushService {
       redis: this.redis,
       serviceAccountJson: serviceAccount,
     });
-
-    this.projectIdNew = config.fcm.projectIdNew || undefined;
-    if (this.projectIdNew) {
-      const serviceAccountNew = this.loadServiceAccountNew();
-      if (serviceAccountNew) {
-        this.accessTokenManagerNew = new FcmAccessTokenManager({
-          redis: this.redis,
-          serviceAccountJson: serviceAccountNew,
-        });
-      }
-    }
 
     this.sendEnabled = true;
     logger.info('FCM push service initialized');
@@ -590,9 +577,8 @@ class FcmPushService {
       return;
     }
 
-    const useNew = platform && shouldUseNewFcmCredentials(platform, appVersion);
-    const manager = useNew ? this.accessTokenManagerNew : this.accessTokenManager;
-    const pid = useNew ? this.projectIdNew : this.projectId;
+    const manager = this.accessTokenManager;
+    const pid = this.projectId;
 
     if (!manager || !pid) {
       throw new Error('FCM access token manager not initialized');
@@ -989,20 +975,6 @@ class FcmPushService {
 
     return undefined;
   }
-
-  private loadServiceAccountNew(): Record<string, unknown> | undefined {
-    try {
-      const base64Json = config.fcm.serviceAccountBase64New;
-      if (base64Json) {
-        const decoded = Buffer.from(base64Json, 'base64').toString('utf8');
-        return JSON.parse(decoded);
-      }
-    } catch (error) {
-      logger.error('Failed to load FCM service account (new)', error);
-    }
-
-    return undefined;
-  }
 }
 
 // FCM/APNs hard ceiling for the `data` payload. We trim proactively at
@@ -1136,23 +1108,6 @@ export function fcmErrorCodeOf(facts: Record<string, { externalId?: string | nul
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function shouldUseNewFcmCredentials(platform: string, appVersion: string | undefined): boolean {
-  if (!appVersion) return false;
-  const target = platform === 'ios' ? '1.0.44' : platform === 'android' ? '1.0.37' : '';
-  if (!target) return false;
-  try {
-    const [major, minor, patch] = appVersion.split('.').map(Number);
-    const [tMajor, tMinor, tPatch] = target.split('.').map(Number);
-    if (major > tMajor) return true;
-    if (major < tMajor) return false;
-    if (minor > tMinor) return true;
-    if (minor < tMinor) return false;
-    return patch >= tPatch;
-  } catch {
-    return false;
-  }
 }
 
 export const fcmPushService = new FcmPushService();
