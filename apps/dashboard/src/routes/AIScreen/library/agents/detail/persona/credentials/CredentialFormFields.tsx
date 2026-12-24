@@ -5,7 +5,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/components/ui/Select/SelectLegacy';
+} from '@/components/ui/Select/Select';
 import {
   AUTH_TYPE_OPTIONS,
   baseUrlPlaceholder,
@@ -69,11 +69,11 @@ export function CredentialFormFields({
             onValueChange={next => set('authType', next as CredentialForm['authType'])}
           >
             <SelectTrigger
-              size='sm'
+              size='xl'
               aria-label='Auth type'
               data-track-category='Claw Agents'
               data-track-name='Agent detail v2: credential auth type'
-              className='h-11 w-full rounded-lg'
+              className='w-full rounded-lg'
             >
               <SelectValue />
             </SelectTrigger>
@@ -144,11 +144,11 @@ export function CredentialFormFields({
             }
           >
             <SelectTrigger
-              size='sm'
+              size='xl'
               aria-label='Reasoning effort'
               data-track-category='Claw Agents'
               data-track-name='Agent detail v2: credential reasoning effort'
-              className='h-11 w-full rounded-lg'
+              className='w-full rounded-lg'
             >
               <SelectValue />
             </SelectTrigger>

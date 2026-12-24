@@ -7,7 +7,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/components/ui/Select/SelectLegacy';
+} from '@/components/ui/Select/Select';
 import { DetailValue } from '../../../shared/primitives/DetailPrimitives';
 import { Button } from '@/components/ui/Button';
 import { Switch } from '@/components/ui/Switch';
@@ -97,11 +97,10 @@ export function BehaviourSelect({
   return (
     <Select value={value} onValueChange={onChange} disabled={disabled}>
       <SelectTrigger
-        size='sm'
         aria-label={label}
         data-track-category='Claw Agents'
         data-track-name={trackName}
-        className={cn('h-9 w-auto min-w-0 max-w-[240px] gap-2 rounded-[10px]', triggerClassName)}
+        className={cn('w-auto min-w-0 max-w-[240px] gap-2 rounded-[10px]', triggerClassName)}
       >
         <SelectValue>
           <span className='flex min-w-0 items-center gap-2'>

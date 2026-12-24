@@ -137,6 +137,30 @@ function SelectLabel({
   )
 }
 
+/**
+ * A bare text node in a flex box can't show an ellipsis, so wrap it in a truncating span. JSX such as
+ * `{name} · {type}` arrives as several adjacent strings; join them first so they stay one line of
+ * text instead of becoming separate flex items spaced by the row's gap.
+ */
+function wrapText(children: React.ReactNode): React.ReactNode[] {
+  const out: React.ReactNode[] = []
+  let text = ""
+  const flush = () => {
+    if (text !== "") out.push(<span key={`text-${out.length}`} className="truncate">{text}</span>)
+    text = ""
+  }
+  React.Children.toArray(children).forEach((child) => {
+    if (typeof child === "string" || typeof child === "number") {
+      text += child
+      return
+    }
+    flush()
+    out.push(child)
+  })
+  flush()
+  return out
+}
+
 function SelectItem({
   className,
   children,
@@ -152,13 +176,7 @@ function SelectItem({
       {...props}
     >
       <SelectPrimitive.ItemText className="flex min-w-0 flex-1 gap-2 whitespace-nowrap [&_span]:min-w-0 [&_span]:truncate">
-        {React.Children.map(children, (child) =>
-          typeof child === "string" || typeof child === "number" ? (
-            <span className="truncate">{child}</span>
-          ) : (
-            child
-          )
-        )}
+        {wrapText(children)}
       </SelectPrimitive.ItemText>
       <SelectPrimitive.ItemIndicator
         render={

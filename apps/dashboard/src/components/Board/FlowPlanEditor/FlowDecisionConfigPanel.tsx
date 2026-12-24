@@ -15,7 +15,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '../../ui/Select/SelectLegacy';
+} from '../../ui/Select/Select';
 import Input from '../../ui/Input/Input';
 
 const UNSELECTED_VALUE = '__unselected__';
@@ -186,7 +186,7 @@ export const FlowDecisionConfigPanel: React.FC<FlowDecisionConfigPanelProps> = (
                       }
                     >
                       <SelectTrigger
-                        size='sm'
+                        size='default'
                         data-track-category='flow_plan_editor'
                         data-track-name='select_decision_target'
                         className='w-full bg-background text-[11px]'

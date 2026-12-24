@@ -43,7 +43,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '../../../ui/Select/SelectLegacy';
+} from '../../../ui/Select/Select';
 import SignatureIcon from '../../../icons/SignatureIcon';
 import { Button } from '@/components/ui/Button';
 import Input from '@/components/ui/Input/Input';
@@ -693,7 +693,7 @@ export const InboxTab: React.FC<InboxTabProps> = ({ channelId, form, signatures 
                 disabled={!canManage || !duplicateDetectionEnabled}
               >
                 <SelectTrigger
-                  size='sm'
+                  size='default'
                   className='w-[180px]'
                   aria-label='Duplicate detection window'
                   data-track-category='DeskSettings'

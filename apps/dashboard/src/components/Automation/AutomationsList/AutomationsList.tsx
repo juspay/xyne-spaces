@@ -37,7 +37,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '../../ui/Select/SelectLegacy';
+} from '../../ui/Select/Select';
 import { Switch } from '../../ui/Switch';
 import { Tooltip } from '../../ui/Tooltip';
 import Avatar from '../../ui/Avatar/Avatar';
@@ -480,10 +480,10 @@ function SortDropdown({
       }}
     >
       <SelectTrigger
-        size='sm'
+        size='default'
         data-track-category='automations-list'
         data-track-name='open-sort-menu'
-        className='h-8 shrink-0 gap-1.5 text-xs'
+        className='shrink-0 gap-1.5 text-xs'
         aria-label='Sort automations'
       >
         <ChevronSortVertical className='size-3.5' aria-hidden='true' />
@@ -526,10 +526,10 @@ function PaginationBar({
         <span className='text-xs text-muted-foreground'>Rows per page</span>
         <Select value={String(pageSize)} onValueChange={v => onPageSizeChange(Number(v))}>
           <SelectTrigger
-            size='sm'
+            size='default'
             data-track-category='automations-list'
             data-track-name='open-page-size-menu'
-            className='h-8 w-[68px] text-xs'
+            className='w-[68px] text-xs'
             aria-label='Rows per page'
           >
             <SelectValue />

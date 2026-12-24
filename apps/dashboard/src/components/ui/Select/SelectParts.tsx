@@ -4,6 +4,7 @@ import { Select as BaseSelect } from '@base-ui/react/select';
 import { Select as UiSelect, SelectContent } from '@xyne/ui/components/select';
 import { useOverlayFocusHandoff } from '../dropdown-menu';
 import { useTrackedItem, useTrackedTrigger } from './selectTracking';
+import { useDistinctValueChange } from './selectValueGuard';
 
 /**
  * Radix-shaped parts (`Root`, `Trigger`, `Value`, `Icon`, `Portal`, `Content`, `Viewport`, `Item`,
@@ -79,6 +80,7 @@ export function Root({
 }: RootProps): React.ReactElement {
   const container = React.useRef<HTMLElement | null | undefined>(undefined);
   const handoff = useOverlayFocusHandoff();
+  const changed = useDistinctValueChange(value, defaultValue, onValueChange);
   const { onOpenChange: noteOpened } = handoff;
   React.useEffect(() => {
     if (open) noteOpened(true);
@@ -92,7 +94,7 @@ export function Root({
         {...(defaultValue !== undefined && {
           defaultValue: defaultValue === '' ? null : defaultValue,
         })}
-        onValueChange={next => onValueChange?.(typeof next === 'string' ? next : '')}
+        onValueChange={next => changed(typeof next === 'string' ? next : '')}
         {...(open !== undefined && { open })}
         {...(defaultOpen !== undefined && { defaultOpen })}
         onOpenChange={(next: boolean) => {

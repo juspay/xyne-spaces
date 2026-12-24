@@ -101,4 +101,29 @@ describe('ui/Select on @xyne/ui', () => {
     });
     expect(onValueChange).toHaveBeenCalledWith('b');
   });
+
+  it('skips onValueChange when the selected row is picked again, and reports a different row', async () => {
+    const onValueChange = vi.fn();
+    await mount(tree({ value: 'a', onValueChange }));
+    const open = async (): Promise<HTMLElement[]> => {
+      await act(async () => {
+        trigger().dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+        trigger().click();
+        await new Promise(resolve => setTimeout(resolve, 50));
+      });
+      return [...document.querySelectorAll('[role=option]')] as HTMLElement[];
+    };
+    const pick = async (label: string): Promise<void> => {
+      const options = await open();
+      await act(async () => {
+        options.find(o => o.textContent?.includes(label))?.click();
+        await new Promise(resolve => setTimeout(resolve, 50));
+      });
+    };
+    await pick('Alpha');
+    expect(onValueChange).not.toHaveBeenCalled();
+    await pick('Beta');
+    expect(onValueChange).toHaveBeenCalledTimes(1);
+    expect(onValueChange).toHaveBeenCalledWith('b');
+  });
 });

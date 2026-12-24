@@ -6,7 +6,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/components/ui/Select/SelectLegacy';
+} from '@/components/ui/Select/Select';
 import { validateBehaviour, type BehaviourDraft } from '@/services/claw/behaviourConfig';
 import { V2Dialog } from '../../../shared/primitives/V2Dialog';
 
@@ -101,11 +101,10 @@ export function StructuredOutputDialog({
           onValueChange={next => patch({ outputType: next === 'markdown' ? 'markdown' : 'json' })}
         >
           <SelectTrigger
-            size='sm'
             aria-label='Output format'
             data-track-category='Claw Agents'
             data-track-name='Agent detail v2: set output format'
-            className='h-9 w-full gap-2 rounded-[10px]'
+            className='w-full gap-2 rounded-[10px]'
           >
             <SelectValue />
           </SelectTrigger>

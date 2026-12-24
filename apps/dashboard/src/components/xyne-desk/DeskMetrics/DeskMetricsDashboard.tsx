@@ -36,7 +36,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '../../ui/Select/SelectLegacy';
+} from '../../ui/Select/Select';
 import { Checkbox } from '../../ui/Checkbox/Checkbox';
 import {
   AICategorySubmenu,
@@ -3192,9 +3192,10 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                             onValueChange={view => setChartView(view as ChartView)}
                           >
                             <SelectTrigger
+                              size='sm'
                               data-track-category='DeskMetrics'
                               data-track-name='ChartBreakdownBy'
-                              className='h-7 gap-1.5 text-xs'
+                              className='gap-1.5 text-xs'
                             >
                               <span className='text-muted-foreground'>Breakdown by</span>
                               <SelectValue />

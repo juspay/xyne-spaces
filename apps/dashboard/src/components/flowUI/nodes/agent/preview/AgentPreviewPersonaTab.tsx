@@ -6,7 +6,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/components/ui/Select/SelectLegacy';
+} from '@/components/ui/Select/Select';
 import {
   DetailCard,
   DetailEmpty,
@@ -159,11 +159,10 @@ export function AgentPreviewPersonaTab({ agent, editor }: AgentPreviewEditablePr
                 }
               >
                 <SelectTrigger
-                  size='sm'
                   aria-label='Model this agent runs on'
                   data-track-category='AGENT_ARTIFACT'
                   data-track-name='SET_DRAFT_MODEL'
-                  className='h-9 w-auto min-w-0 max-w-[260px] gap-2 rounded-[10px]'
+                  className='w-auto min-w-0 max-w-[260px] gap-2 rounded-[10px]'
                 >
                   <SelectValue />
                 </SelectTrigger>

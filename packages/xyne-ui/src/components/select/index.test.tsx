@@ -64,6 +64,12 @@ describe("Select (shadcn base-nova)", () => {
     expect(source).not.toMatch(/ItemText className="[^"]*shrink-0/)
   })
 
+  it("joins adjacent text pieces into one truncating span so `{a} · {b}` keeps its spacing", () => {
+    expect(source).toContain("function wrapText")
+    expect(source).toContain("React.Children.toArray(children).forEach")
+    expect(source).toContain("{wrapText(children)}")
+  })
+
   it("reads tokens through --theme(), never var(), so any host's token format works", () => {
     expect(classNames().filter((c) => c.includes("var(--") && !c.includes("var(--available-height)") && !c.includes("var(--available-width)"))).toEqual([])
     expect(source).toContain("data-[size=sm]:rounded-[min(--theme(--radius-md),10px)]")

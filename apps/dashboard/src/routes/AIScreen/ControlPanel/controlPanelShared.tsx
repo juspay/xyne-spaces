@@ -14,7 +14,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/components/ui/Select/SelectLegacy';
+} from '@/components/ui/Select/Select';
 import {
   REPORTING_PRESETS,
   matchPreset,
@@ -844,9 +844,9 @@ export function InlineSelect<T extends string>({
       <span aria-hidden>{label}</span>
       <Select value={value} onValueChange={v => onChange(v as T)}>
         <SelectTrigger
-          size='sm'
+          size='default'
           aria-label={label}
-          className='h-8 text-xs text-foreground'
+          className='text-xs text-foreground'
           data-track-category={TRACK}
           data-track-name={track}
         >

@@ -15,7 +15,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '../../ui/Select/SelectLegacy';
+} from '../../ui/Select/Select';
 import { MultiSelect } from '../../ui/MultiSelect';
 import { Tooltip } from '../../ui/Tooltip';
 import { Dialog } from '../../ui/Dialog/Dialog';

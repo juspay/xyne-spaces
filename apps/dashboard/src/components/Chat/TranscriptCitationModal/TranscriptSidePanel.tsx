@@ -23,7 +23,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '../../ui/Select/SelectLegacy';
+} from '../../ui/Select/Select';
 import { MarkedMomentDivider } from '../../Notetaker/MarkedMomentDivider';
 import { useTextSearch } from '../../../hooks/useTextSearch';
 import { HighlightedText } from '../../../routes/RecordingsScreen/components/HighlightedText';
@@ -311,7 +311,7 @@ export function TranscriptSidePanel({
             >
               <SelectTrigger
                 aria-label='Translate transcript'
-                className='h-9 shrink-0 gap-1.5 rounded-xl border border-border bg-background px-3 text-sm font-medium text-foreground shadow-none hover:bg-muted'
+                className='shrink-0 gap-1.5 rounded-xl border border-border bg-background px-3 text-sm font-medium text-foreground shadow-none hover:bg-muted'
                 data-track-category='TranscriptPanel'
                 data-track-name='translate_transcript'
               >

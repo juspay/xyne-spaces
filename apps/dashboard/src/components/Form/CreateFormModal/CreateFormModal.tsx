@@ -12,7 +12,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '../../ui/Select/SelectLegacy';
+} from '../../ui/Select/Select';
 import { Combobox } from '../../ui/Combobox/Combobox';
 import type { DropdownListItemType } from '../../ui/Combobox/Combobox.types';
 import { queries } from '../../../zero/queries';

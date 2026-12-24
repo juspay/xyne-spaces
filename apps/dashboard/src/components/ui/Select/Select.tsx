@@ -13,6 +13,7 @@ import {
 
 import { useOverlayFocusHandoff } from '../dropdown-menu';
 import { useTrackedItem, useTrackedTrigger } from './selectTracking';
+import { useDistinctValueChange } from './selectValueGuard';
 
 /**
  * The dashboard's Select, drawn with `@xyne/ui`'s Select (Base UI). The package carries the look; this
@@ -78,6 +79,7 @@ function Select({
   name,
 }: SelectProps) {
   const items = collectItems(children);
+  const changed = useDistinctValueChange(value, defaultValue, onValueChange);
   // Remembers which dialogs were up when the select opened, so SelectContent can leave focus with a
   // dialog the chosen item opened.
   const handoff = useOverlayFocusHandoff();
@@ -94,7 +96,7 @@ function Select({
         {...(defaultValue !== undefined && {
           defaultValue: defaultValue === '' ? null : defaultValue,
         })}
-        onValueChange={next => onValueChange?.(typeof next === 'string' ? next : '')}
+        onValueChange={next => changed(typeof next === 'string' ? next : '')}
         {...(open !== undefined && { open })}
         {...(defaultOpen !== undefined && { defaultOpen })}
         onOpenChange={(next: boolean) => {
