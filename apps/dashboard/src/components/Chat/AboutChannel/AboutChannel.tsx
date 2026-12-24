@@ -189,10 +189,7 @@ const AboutChannel = ({
         mutators.channel.renameChannel({
           channelId: channel.id,
           name: trimmed,
-          messageId: uuidv4(),
-          conversationId: uuidv4(),
           timestamp: Date.now(),
-          conversationParticipantId: uuidv4(),
         }),
       ).server;
       if (result.type === 'error') {
