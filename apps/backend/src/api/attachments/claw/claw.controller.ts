@@ -39,6 +39,15 @@ export const clawAttachments = controller(api.attachments.claw.list, { encryptAn
     throw new ContractError(400, { error: 'conversationId, entityId or ids is required' });
   }
   const entityIds = [...(query.entityId ?? [])];
+  // The messages among them that the caller can read.
+  const messageIds: string[] = [];
+  if (entityIds.length) {
+    const messages = await reader.db.message.findMany({
+      where: await reader.scope('message', { messageId: { in: entityIds } }),
+      select: { messageId: true },
+    });
+    messageIds.push(...messages.map((m) => m.messageId));
+  }
   if (conversationId) {
     // Not every message-create path stamps conversationId on the attachment row: its messages' ids
     // (entityId of a CHAT attachment) find the rest.
@@ -48,7 +57,9 @@ export const clawAttachments = controller(api.attachments.claw.list, { encryptAn
       orderBy: { createdAt: 'desc' },
       take: THREAD_MESSAGE_CAP,
     });
-    entityIds.push(...messages.map((m) => m.messageId));
+    const found = messages.map((m) => m.messageId);
+    entityIds.push(...found);
+    messageIds.push(...found);
   }
   const selectors: Prisma.MessageAttachmentWhereInput[] = [
     ...(conversationId ? [{ conversationId }] : []),
@@ -84,6 +95,7 @@ export const clawAttachments = controller(api.attachments.claw.list, { encryptAn
     : { workspaceId, OR: [{ visibility: 'PUBLIC', NOT: { scopeType: { in: ['DM', 'GROUP_DM'] } } }, participant] };
   const visible: Prisma.MessageAttachmentWhereInput[] = [
     { entityType: 'CHAT', conversation: { channel: chatChannel } },
+    { entityType: 'CHAT', conversationId: null, entityId: { in: messageIds } },
     { entityType: { in: unsent }, createdBy: userId },
     { entityType: { notIn: ['CHAT', ...unsent, ...entities] }, ...conversation },
   ];

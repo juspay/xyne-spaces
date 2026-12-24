@@ -84,6 +84,14 @@ describe("/webhook/result for a session that was never registered", () => {
     expect(state.setSession).toEqual([]);
   });
 
+  it("builds no context for a digital twin's run", async () => {
+    state.runs.set("sess-new", { ...state.runs.get("sess-new"), agentSlug: "digital-twin" });
+    await runAs(runOf("alice", "org-a"), async () => {
+      expect(await resolveResultContext("sess-new")).toBeNull();
+    });
+    expect(state.setSession).toEqual([]);
+  });
+
   it("uses the registered session as is", async () => {
     state.sessions.set("sess-known", ctxFor("alice", "chat-b"));
     const ctx = await runAs(runOf("alice", "org-a", "sess-known"), () => resolveResultContext("sess-known"));

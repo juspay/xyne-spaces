@@ -91,15 +91,16 @@ describe('Claw message attachment visibility', () => {
   const { clawReader } = jest.requireMock('@/api/clawReader');
   const { assertAttachmentAccess } = jest.requireMock('@/services/attachmentAccessService');
 
-  async function page(role: string, owners: object[] = []) {
+  async function page(role: string, owners: object[] = [], selector: object = { ids: ['file'] }, messages: object[] = []) {
     const groupBy = jest.fn().mockResolvedValue(owners);
     const findMany = jest.fn().mockResolvedValue([]);
     const count = jest.fn().mockResolvedValue(4);
     const scope = role === 'GUEST' ? { conversation: { channelId: { in: ['shared'] } } } : {};
-    clawReader.mockReturnValue({ db: { messageAttachment: { groupBy, findMany, count } }, scope: async () => scope });
+    const message = { findMany: jest.fn().mockResolvedValue(messages) };
+    clawReader.mockReturnValue({ db: { message, messageAttachment: { groupBy, findMany, count } }, scope: async () => scope });
     const result = await clawAttachments({
       user: { id: context.userID, workspaceId: context.workspaceId, role },
-      query: { ids: ['file'], sort: 'desc', limit: 2, offset: 4 },
+      query: { ...selector, sort: 'desc', limit: 2, offset: 4 },
     });
     expect(groupBy).toHaveBeenCalledWith(expect.objectContaining({ by: ['entityType', 'entityId'] }));
     expect(result).toEqual({ attachments: [], total: 4 });
@@ -117,9 +118,17 @@ describe('Claw message attachment visibility', () => {
     const rules = await page('MEMBER');
     expect(rules).toContainEqual({ entityType: 'CHAT', conversation: { channel: {
       workspaceId: context.workspaceId,
-      OR: [{ visibility: 'PUBLIC' }, { participants: { some: { userId: context.userID } } }],
+      OR: [
+        { visibility: 'PUBLIC', NOT: { scopeType: { in: ['DM', 'GROUP_DM'] } } },
+        { participants: { some: { userId: context.userID } } },
+      ],
     } } });
     expect(assertAttachmentAccess).not.toHaveBeenCalled();
+  });
+
+  it('includes files without a conversation on messages the caller can read', async () => {
+    const rules = await page('MEMBER', [], { entityId: ['read', 'other'] }, [{ messageId: 'read' }]);
+    expect(rules).toContainEqual({ entityType: 'CHAT', conversationId: null, entityId: { in: ['read'] } });
   });
 
   it('requires membership for conversation-linked ticket and email files', async () => {

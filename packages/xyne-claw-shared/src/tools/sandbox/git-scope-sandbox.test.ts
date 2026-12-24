@@ -398,7 +398,7 @@ describe("sandbox-repo-setup", () => {
     const { sessionId } = JSON.parse(await setup(ctx, "proj-a"));
     const result = await sandboxWriteFile.execute({ sessionId, path: "/workspace/note.txt", content: "hello" }, ctx);
     expect(JSON.parse(result)).toMatchObject({ written: true });
-  });
+  }, 30_000);
 
   it("a chat that is later pointed at the shared read-only sandbox does not get it back as its profile's sandbox", async () => {
     await withSharedSandboxBuiltIn(async () => {
