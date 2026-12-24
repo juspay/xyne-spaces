@@ -126,9 +126,10 @@ export const useMessageActions = ({
     removePending(pending.messageId);
     closeActionSheet();
   }, [closeActionSheet, pending]);
+  const isOwnPending = pending !== null && pending.senderId === zero.userID;
   // Anything but a send this run still has in flight.
   const canDeletePending =
-    pending !== null &&
+    isOwnPending &&
     (!pending.mutatorFired ||
       getStatus(pending) === 'failed' ||
       pending.sessionId !== getCurrentSessionId());
@@ -485,7 +486,7 @@ export const useMessageActions = ({
           icon: <RotateCcw size={20} color={foreground} />,
           label: 'Retry Send',
           onPress: handlePendingRetry,
-          visible: isFailed,
+          visible: isFailed && isOwnPending,
         },
         {
           id: 'pending-delete',
@@ -636,6 +637,7 @@ export const useMessageActions = ({
     visibility,
     pending,
     canDeletePending,
+    isOwnPending,
     handlePendingRetry,
     handlePendingDelete,
   ]);
