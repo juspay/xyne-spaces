@@ -7,7 +7,7 @@
 
 import { answerWithFiles, inlineBytes, MAX_CALLBACK_BYTES, MAX_OPENED_BYTES, openFiles, type RunAttachment } from "../lib/delivered-files.js";
 import { sealCard } from "../lib/card-signing.js";
-import { AGENT_RUN_USER, agentRunConversationId, isAgentRunUser } from "../lib/agent-owned-run.js";
+import { AGENT_RUN_USER, agentRunConversationId, isAgentRunUser, usesAgentAccess } from "../lib/agent-owned-run.js";
 import { agentAppId, findAgentInstall } from "../lib/spaces-agent-client.js";
 import { handleAgentConversationCancel, handleAgentConversationProgress, handleAgentConversationTurn } from "../lib/agent-conversation.js";
 import { Router, type Request, type Response } from "express";
@@ -47,7 +47,7 @@ import { type RunDispatchResult } from "../lib/dispatch-run.js";
 import { startRun, type StartRunResult } from "../lib/start-run.js";
 import { sliceOutsideMarkers } from "xyne-claw-shared/text-refs";
 import { dataPlaneRunFor, hasPasskey, heldOwnerOfRun, runInputMarkers, sealHeld } from "../lib/data-plane.js";
-import { rememberRunClawUserToken, takeEventClawUserToken } from "../lib/spaces-request-auth.js";
+import { personAfter, runIsPersonOnly, setRunPerson, takeEventClawUserToken, type RunPerson } from "../lib/spaces-request-auth.js";
 import { keepApprovalRetry, RUN_APPROVAL_REQUIRED, runApprovalNotice, type ApprovalRetry } from "../lib/approval-retry.js";
 import { runAttachmentRefsEnabled, uploadRunAttachment } from "../lib/run-attachment-store.js";
 import { twinGateAllowsDispatch } from "../services/twinMentionIntake.js";
@@ -259,6 +259,7 @@ async function scheduleCapacityRetryIfNeeded(
     ...(ctx.resultForwardUrl ? { resultForwardUrl: ctx.resultForwardUrl } : {}),
     ...(ctx.workspaceId ? { workspaceId: ctx.workspaceId } : {}),
     ...(payload.sessionId ? { fromSessionId: payload.sessionId } : {}),
+    ...(payload.sessionId && (!usesAgentAccess(ctx) || (await runIsPersonOnly(payload.sessionId))) ? { personFrom: payload.sessionId } : {}),
   };
 
   let card: { messageId: string; spacesAppId?: string } | undefined;
@@ -1114,6 +1115,12 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     log.info(`USER_MENTIONED Twin dispatch — running ${agent.slug}`);
   }
 
+  // Whose access the run uses in Spaces: the sender's. Without their token (another agent's mention
+  // carries none) it reads only what is public, and so does a twin, whose person didn't ask. Kept
+  // under a name of its own, before the message can be queued, for whichever run answers it.
+  const person: RunPerson = { ...(runAsTwin ? {} : { token: clawUserToken }), only: true };
+  const personFrom = `message:${crypto.randomUUID()}`;
+
   // Mid-run message-queue slot ownership token for this dispatch. Declared at
   // function scope so both the try body (acquire) and the catch (dispatch-error
   // drain) can release owner-checked. null until/unless we acquire the slot.
@@ -1122,6 +1129,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
   // Claim the conversation slot before slow provider/history/attachment setup.
   // Ack-only commands must not reserve a run slot.
   if (eventType !== "USER_MENTIONED" && payload.conversationId && task) {
+    await setRunPerson(personFrom, person);
     const gate = await claimOrQueue({
       message: {
         eventId: payload.messageId ?? traceId,
@@ -1138,6 +1146,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
         ...(clawRunApproval ? { runApproval: clawRunApproval } : {}),
         ...(clawRunAgent ? { spacesAgent: clawRunAgent } : {}),
         spacesUserId: payload.userId,
+        personFrom,
       },
       explicitQueueOnly,
     });
@@ -1574,9 +1583,14 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
 
     let body: RunDispatchResult;
     try {
+      // Whose access the run uses is kept under its id before it starts, so its first Spaces call
+      // already finds it, also when a run on the person's device goes on here.
+      const runSessionId = crypto.randomUUID();
+      await setRunPerson(runSessionId, person);
       if (localTarget) {
         const dispatched = await dispatchLocalHarnessRun({
           target: localTarget,
+          sessionId: runSessionId,
           userId: targetUserId,
           orgId: agent.orgId,
           conversationId: payload.conversationId,
@@ -1593,13 +1607,9 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
         });
         body = { success: true, sessionId: dispatched.sessionId, status: 200 };
       } else {
-        // The mention's token is kept under the run's id before the run starts, so its first
-        // Spaces call already finds it.
-        const runSessionId = clawUserToken ? crypto.randomUUID() : undefined;
-        if (runSessionId) await rememberRunClawUserToken(runSessionId, clawUserToken);
         const started = await startRun(
           {
-            body: { ...dispatchPayload, ...(runSessionId ? { sessionId: runSessionId } : {}) } as unknown as Record<string, unknown>,
+            body: { ...dispatchPayload, sessionId: runSessionId } as unknown as Record<string, unknown>,
             isInternalRun: true,
             wantsSse: false,
             ...(approval?.deviceSignature ? { browser: approval } : {}),
@@ -1746,6 +1756,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
           ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
           // What the sender's browser signs at the card (`message`): this message.
           ...(payload.messageId ? { message: payload.messageId } : {}),
+          personFrom,
           ...(resolvedParentProvider ? { provider: resolvedParentProvider } : {}),
         },
         spacesUserId: payload.userId,
@@ -2162,6 +2173,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
   }, {
     userId: msg.userId,
     ...(own && deskCanvasOf(msg.conversationId) ? { canvasConversationId: msg.conversationId } : {}),
+    ...(msg.personFrom ? { person: { from: msg.personFrom, only: true } } : {}),
     // The sender's approval for this message (it names the message, eventId, or the card it
     // clicked and the click); without it the data plane refuses the run, as it would have
     // refused the message itself.
@@ -2185,6 +2197,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
           channelId: msg.channelId,
           eventType: msg.eventType,
           message: msg.runMessage ?? msg.eventId,
+          ...(msg.personFrom ? { personFrom: msg.personFrom } : {}),
           ...(workspaceId ? { workspaceId } : {}),
         },
         spacesUserId: msg.spacesUserId,
@@ -2267,7 +2280,11 @@ export async function drainNextQueued(conversationId: string, agentSlug: string,
 async function redispatchStoredQueuedMessage(msg: QueuedMessage): Promise<void> {
   const traceId = createTraceId();
   const dispatch: Record<string, unknown> = { ...(msg.dispatchPayload as Record<string, unknown>), traceId };
-  const body = await runFor(dispatch, { userId: typeof dispatch["userId"] === "string" ? dispatch["userId"] : undefined });
+  const body = await runFor(dispatch, {
+    userId: typeof dispatch["userId"] === "string" ? dispatch["userId"] : undefined,
+    // A twin's run reads only what is public, as when it starts at once.
+    ...(msg.twinUserScopeId ? { person: { only: true } } : {}),
+  });
   if (!body.ok) {
     throw new Error(`run for queued twin message failed conv=${msg.conversationId} owner=${msg.twinUserScopeId ?? "?"}: ${body.error}`);
   }
@@ -3571,6 +3588,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
         ...(ctx.runMessage ? { runMessage: ctx.runMessage } : {}),
         ...(ctx.spacesAgent ? { spacesAgent: ctx.spacesAgent } : {}),
         ...(ctx.runMessage && ctx.senderSpacesUserId ? { spacesUserId: ctx.senderSpacesUserId } : {}),
+        ...(sessionId && (!usesAgentAccess(ctx) || (await runIsPersonOnly(sessionId))) ? { personFrom: sessionId } : {}),
         ...(ctx.resultForwardUrl ? { resultForwardUrl: ctx.resultForwardUrl } : {}),
         ...(ctx.resolveMentions ? { resolveMentions: ctx.resolveMentions } : {}),
         ts: Date.now(),
@@ -3916,7 +3934,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
             channelId: ctx.channelId,
             callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
             progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-          }, { userId: ctx.senderId });
+          }, { userId: ctx.senderId, person: personAfter(sessionId, ctx) });
           if (!run.ok) { clog.error(`[webhook/result] Failure chain trigger HTTP ${run.status}`); return; }
           const failureBot: BotRef | undefined = failureAgentRow ? { clawAgentId: failureAgentRow.id, workspaceId: ctx.workspaceId ?? null } : undefined;
           const failureBotUserId = failureBot ? await botUserIdFor(failureBot) : "";
@@ -4419,7 +4437,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
             ...(planRunId ? { runId: planRunId } : {}),
           }).catch(() => {});
         }
-        const run = await runFor(dispatchPayload, { userId: planRunOwnerId });
+        const run = await runFor(dispatchPayload, { userId: planRunOwnerId, person: personAfter(sessionId, ctx) });
         if (run.ok) {
           // Register Turn 2's session so its /result resolves agent context and
           // its todo-write updates the SAME plan card (carry planMessageId). The
@@ -4956,7 +4974,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
             ...(forwardedAttachments.length > 0 ? { attachments: forwardedAttachments } : {}),
             callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
             progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-          }, { userId: ctx.senderId });
+          }, { userId: ctx.senderId, person: personAfter(sessionId, ctx) });
 
           if (!run.ok) { log.error(`Chain trigger HTTP ${run.status}: ${run.error}`); return; }
 
@@ -5386,7 +5404,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
             // The goal keeps the thread's slot only once its next turn has started: else the finally
             // below frees it for whoever is waiting.
             const next = typeof refireUserId === "string" && refireUserId && refire["orgId"]
-              ? await runFor(refire, { userId: refireUserId, goalTurn: decision.nextTurn })
+              ? await runFor(refire, { userId: refireUserId, goalTurn: decision.nextTurn, person: personAfter(sessionId, ctx) })
                   .catch((err: unknown) => ({ ok: false as const, status: 0, error: errMsg(err) }))
               : { ok: false as const, status: 400, error: "the goal names no user or org" };
             if (next.ok) {
@@ -6762,8 +6780,8 @@ async function verifyAppEvent(req: Request, res: Response, next: () => void): Pr
     res.status(401).json({ success: false, error: "identity mismatch" });
     return;
   }
-  // A person's mention carries their Claw user token: off the payload before anything logs,
-  // stores or prompts it, kept only for the run's Spaces calls.
+  // A person's mention or direct message carries their Claw user token: off the payload before
+  // anything logs, stores or prompts it, kept only for the run's Spaces calls.
   const clawUserToken = takeEventClawUserToken(req.body, ev.spacesUserId);
 
   res.locals["clawAgentRow"] = agentRow;

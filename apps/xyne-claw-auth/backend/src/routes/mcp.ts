@@ -81,6 +81,7 @@ import { keywordQueryWords, listTools, searchToolsWithFallback } from "../servic
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { spacesBot } from "../surfaces/spaces/client.js";
 import { spacesDbAvailable } from "../lib/spaces-db.js";
+import { runIsPersonOnly } from "../lib/spaces-request-auth.js";
 import { guard } from "../acl/guard.js";
 import { ownSubagent } from "../acl/policies/runtime.js";
 
@@ -842,10 +843,10 @@ async function loadEffectiveCredentialsWithSpacesFallback(
     if (surface) return surface;
   }
 
-  // App-tools acts as the agent's bot in the run's own workspace, which an agent-owned call run
-  // (no user to resolve it from) knows only from its session.
+  // Spaces is used in the run's own workspace, known from its session: an agent-owned call run has
+  // no user to resolve it from, and a person may be in several.
   const workspaceHint =
-    serverType === "xyne-spaces-app-tools" && sessionId
+    (serverType === "xyne-spaces-app-tools" || serverType === "xyne-spaces") && sessionId
       ? (await (await import("./webhook.js")).getSession(sessionId).catch(() => null))?.bot?.workspaceId
       : undefined;
   const effective = await loadEffectiveCredentials(userId, serverType, agentSlug, undefined, agentOrgId, subagentId, workspaceHint);
@@ -966,7 +967,8 @@ async function resolveAppModeSwap(
     runCtx?.isAutomation === true ||
     runCtx?.resolveMentions === true ||
     !!runCtx?.externalResultCallback;
-  const useAppMode = isAutomationRun;
+  // A person's run uses Spaces as them (spaces-request-auth.ts RunPerson), never as the app.
+  const useAppMode = isAutomationRun && !(await runIsPersonOnly(sessionId));
   if (!useAppMode) {
     return { swap: false, useAppMode, appUserId: userId, hasAppCreds: false, hasAppToolsRow: false, runCtx };
   }
@@ -1842,6 +1844,16 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
     // The agent-config gates above saw the type the runner listed; from here on the call
     // runs against the server that serves it (app-tools for xyne-spaces under the swap).
     serverType = await backingServerType(serverType, userId, req.params.sessionId, spacesAppId);
+
+    // The listing hides these outside an automation (listSessionMcpTools); a call is refused too.
+    if (
+      serverType === "xyne-spaces-app-tools" &&
+      !APP_ONLY_TOOL_NAMES.has(tool) &&
+      !(await resolveAppModeSwap(userId, req.params.sessionId, spacesAppId)).swap
+    ) {
+      res.status(403).json({ success: false, error: "MCP tool is not enabled for this agent" });
+      return;
+    }
 
     if (!(await resolveConnectorDefinitionForUser(serverType, userId))) {
       res.status(400).json({ success: false, error: `No adapter for server type: ${serverType}` });

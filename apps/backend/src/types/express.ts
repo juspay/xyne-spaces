@@ -58,6 +58,8 @@ export interface AuthenticatedUser {
   wsa?: string;
   /** JWT `exp` in epoch ms; the dashboard refreshes shortly before it. */
   tokenExpiresAt?: number;
+  /** Set for a Claw agent's public-only token: reads only what is public (claw/publicOnly.ts). */
+  publicOnly?: true;
 }
 
 declare global {

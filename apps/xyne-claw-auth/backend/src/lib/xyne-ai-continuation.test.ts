@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   fetchBodies: [] as Array<Record<string, unknown>>,
+  who: [] as Array<Record<string, unknown>>,
   runResponse: { ok: true, body: { success: true, sessionId: "sess-1" } } as {
     ok: boolean;
     body: { success: boolean; sessionId?: string };
@@ -18,8 +19,9 @@ vi.mock("../config.js", () => ({
 }));
 
 vi.mock("./run-control.js", () => ({
-  runFor: vi.fn(async (body: Record<string, unknown>) => {
+  runFor: vi.fn(async (body: Record<string, unknown>, who: Record<string, unknown>) => {
     state.fetchBodies.push(body);
+    state.who.push(who);
     const res = state.runResponse;
     return res.ok && res.body.success && res.body.sessionId
       ? { ok: true, sessionId: res.body.sessionId, task: "⟦ref:r_000000000000000000000000⟧" }
@@ -85,6 +87,7 @@ const BASE = {
 
 beforeEach(() => {
   state.fetchBodies = [];
+  state.who = [];
   state.created = [];
   state.updates = [];
   state.tracked = [];
@@ -123,6 +126,12 @@ describe("dispatchXyneAiContinuationRun", () => {
       .resolves.toEqual({ started: true });
     expect(state.created[0]).toMatchObject({ userId: "user-1", orgId: "org-1" });
     expect(state.fetchBodies).toHaveLength(1);
+  });
+
+  it("uses Spaces with the access of the card's click", async () => {
+    const person = { token: "their-token", only: true };
+    await dispatch({ ...BASE, prompt: "p", idempotencyKey: "k", person });
+    expect(state.who[0]).toMatchObject({ userId: "user-1", person });
   });
 
   it("sends the caller's prompt and omits context when there is none (question card)", async () => {

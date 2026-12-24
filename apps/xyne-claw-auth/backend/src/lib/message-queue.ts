@@ -97,6 +97,9 @@ export interface QueuedMessage {
   spacesAgent?: string;
   /** A mention's sender, by their raw Spaces id: who may approve it again if `runApproval` ran out while it waited. */
   spacesUserId?: string;
+  /** The person's own message: where whose access its run uses in Spaces is kept (lib/spaces-request-auth.ts
+   *  setRunPerson). A name, never the token itself. */
+  personFrom?: string;
   context?: string;
   spacesHistory?: SpacesHistoryRequest;
   resultForwardUrl?: string;

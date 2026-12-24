@@ -103,7 +103,9 @@ import {
 } from "../services/agentChatContextService.js";
 import { collectCitationIconUrls } from "../lib/citations.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
-import { requestSpacesAuth } from "../lib/spaces-session.js";
+import { clawSessionToken, requestSpacesAuth } from "../lib/spaces-session.js";
+import { personClawUserToken } from "../lib/spaces-agent-client.js";
+import { setRunPerson } from "../lib/spaces-request-auth.js";
 import { requestSpacesAccess } from "../surfaces/spaces/user-auth.js";
 import { cancelRunSession } from "../lib/experiment.js";
 import { redisService } from "../redis.js";
@@ -1570,6 +1572,9 @@ router.post(
     // This stream's run, for its result and progress to prove theirs (lib/callback-binding.ts).
     const turnCommand = chatCommand(commandText);
     await bindRun(callbackId, { sid: runSessionId, userId, orgId: agent.orgId, conversationId, agentSlug: slug, assistantMessageId: assistantMsg.id, ...(turnCommand ? { command: turnCommand } : {}) });
+    // The run uses Spaces with the access of the person chatting; without it, it reads only what is public.
+    const clawSession = clawSessionToken(req);
+    await setRunPerson(runSessionId, { token: clawSession ? await personClawUserToken(clawSession) : undefined, only: true });
 
     // Create promise for final result
     const resultPromise = new Promise<{

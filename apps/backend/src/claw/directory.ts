@@ -52,6 +52,11 @@ export async function directoryUser(id: string): Promise<DirectoryUser | null> {
   };
 }
 
+/** A user's role in the bot's workspace, or null when they aren't in it. */
+export async function directoryUserRole(id: string): Promise<string | null> {
+  return (await db.user.findUnique({ where: { id }, select: { role: true } }))?.role ?? null;
+}
+
 /** Active humans whose name or display name is exactly `name` (case-insensitive). */
 export async function usersByName(name: string): Promise<UserHit[]> {
   const n = name.trim();

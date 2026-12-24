@@ -30,6 +30,8 @@ const bad = (message: string): never => {
 export interface Principal {
   userId: string;
   workspaceId: string;
+  /** Finds public content only (claw/publicOnly.ts). The caller must still check each hit in Postgres. */
+  publicOnly?: boolean;
 }
 
 // ── Search areas ──────────────────────────────────────────────────────────────
@@ -389,13 +391,28 @@ function aclConditionForSchema(schema: string | null, bindUser: () => string): s
   }
 }
 
+/** The public rows of an area, for a public-only caller; every other area is refused. */
+function publicConditionForSchema(schema: string | null): string {
+  switch (schema) {
+    case 'channel':
+    case 'message':
+      return '(isPrivate contains "false" and isIm contains "false" and isMpim contains "false")';
+    case 'ticket':
+      return 'isPrivate contains "false"';
+    default:
+      throw new ClawVespaError(403, 'Only public channels, messages and tickets can be searched without the access of the person who asked.');
+  }
+}
+
 /** The workspace clause, and the ACL clause when the area has one. */
 function guardClauses(params: VespaQueryParams, principal: Principal, aclKey: string | null): { workspace: string; acl: string | null } {
   if (!principal.workspaceId?.trim()) throw new ClawVespaError(403, 'Forbidden: workspace context required');
   if (!principal.userId?.trim()) throw new ClawVespaError(401, 'Unauthorized');
   return {
     workspace: `workspaceId contains ${params.bind('workspaceId', principal.workspaceId)}`,
-    acl: aclConditionForSchema(aclKey, () => params.bind('permissions', principal.userId)),
+    acl: principal.publicOnly
+      ? publicConditionForSchema(aclKey)
+      : aclConditionForSchema(aclKey, () => params.bind('permissions', principal.userId)),
   };
 }
 
@@ -617,6 +634,8 @@ export function buildAreaSearch(p: AreaSearchParams, principal: Principal, now =
   if (guards.acl) clauses.push(guards.acl);
 
   const hasGroupBy = p.groupBy != null && p.groupBy !== '';
+  // A group counts rows that nothing has checked in Postgres.
+  if (hasGroupBy && principal.publicOnly) throw new ClawVespaError(403, 'groupBy needs the access of the person who asked. Search without it.');
   if (hasGroupBy && hasSort) bad('groupBy and sort cannot be combined — Vespa grouping ignores order by. Use one or the other.');
 
   let yql = `select * from sources ${area.source} where ${clauses.join(' and ')}`;

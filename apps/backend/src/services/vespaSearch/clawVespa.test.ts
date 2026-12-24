@@ -50,6 +50,22 @@ describe('built queries', () => {
     if (_name === 'profile') expect(Object.values(payload)).toContain(EVIL);
   });
 
+  it('a public-only caller finds public channels, messages and tickets, and nothing else', () => {
+    const search = (searchArea: string, extra = {}) => buildAreaSearch({ searchArea, query: 'x', ...extra }, { ...P, publicOnly: true });
+    for (const area of ['channel', 'message']) {
+      expect(search(area).yql).toContain('and (isPrivate contains "false" and isIm contains "false" and isMpim contains "false")');
+    }
+    expect(search('ticket').yql).toContain('and isPrivate contains "false"');
+    for (const area of ['channel', 'message', 'ticket']) {
+      expect(search(area).yql).toContain('workspaceId contains @workspaceId_0');
+      expect(search(area).yql).not.toContain('permissions contains');
+      expect(() => search(area, { groupBy: 'channelId' })).toThrow(ClawVespaError);
+    }
+    for (const area of Object.keys(SEARCH_AREAS).filter((name) => !['channel', 'message', 'ticket'].includes(name))) {
+      expect(() => search(area)).toThrow(ClawVespaError);
+    }
+  });
+
   it('refuses a blank workspace or user', () => {
     expect(() => buildAreaSearch({ searchArea: 'ticket' }, { userId: 'U1', workspaceId: ' ' })).toThrow(ClawVespaError);
     expect(() => buildActivityProfile('U9', { userId: '', workspaceId: 'W1' })).toThrow(ClawVespaError);

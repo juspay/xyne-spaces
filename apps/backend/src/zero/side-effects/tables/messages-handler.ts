@@ -2331,12 +2331,14 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     };
 
     try {
-      // A Claw agent mentioned by a person gets the token it calls back with as that person; the
-      // user table says which recipients are agents (UserType.AGENT, set when the app is installed).
+      // A Claw agent mentioned or messaged by a person gets the token it calls back with as that
+      // person; the user table says which recipients are agents (UserType.AGENT, set when the app is
+      // installed).
       const person = sender?.orgMemberId && sender.userType !== UserType.APP && sender.userType !== UserType.AGENT && sender.userType !== UserType.BOT
         ? { workspaceId: sender.workspaceId, memberId: sender.orgMemberId }
         : undefined;
-      const agentIds = eventType === AppEventType.APP_MENTION && person && clawUserTokensEnabled()
+      const asksAgent = eventType === AppEventType.APP_MENTION || eventType === AppEventType.DM;
+      const agentIds = asksAgent && person && clawUserTokensEnabled()
         ? (await db.user.findMany({ where: { id: { in: userIds }, userType: UserType.AGENT }, select: { id: true } })).map(u => u.id)
         : [];
       const token = person && agentIds.length > 0

@@ -30,7 +30,7 @@ import { runFor } from "../lib/run-control.js";
 import { ActAsRefused } from "../lib/act-as.js";
 import { DeviceSignature, type BrowserRun } from "../lib/transit.js";
 import { EVENT_HEADER, FLOW_ACTION_PURPOSE, verifySpacesEvent } from "../lib/spaces-delegation.js";
-import { clawUserTokenFromRequest, rememberRunClawUserToken } from "../lib/spaces-request-auth.js";
+import { clawUserTokenFromRequest, rememberRunClawUserToken, type RunPerson } from "../lib/spaces-request-auth.js";
 import { claimEventJti } from "../lib/spaces-event-replay.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import type { FlowDefinition } from "xyne-claw-shared";
@@ -307,6 +307,12 @@ type AppActionResponse =
  * it unset, and posting then uses the agent's only workspace.
  */
 const flowWorkspace = new AsyncLocalStorage<string>();
+/** Who clicked an agent's card in Spaces: a run the click starts for them uses Spaces with their access. */
+const flowPerson = new AsyncLocalStorage<RunPerson>();
+const clickPerson = (): { person?: RunPerson } => {
+  const person = flowPerson.getStore();
+  return person ? { person } : {};
+};
 
 /** Posts as the agent's bot in the click's workspace (fresh token per call). */
 function flowBot(agentId: string): BotRef {
@@ -503,7 +509,8 @@ async function dispatchContinuationRun(opts: {
         callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
         progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
       },
-      { userId: writeUserId, browser: opts.browser, ...(opts.ownerCardApproved ? { ownerCardApproved: true } : {}) },
+      // An automation card's run is its owner's, whoever clicked.
+      { userId: writeUserId, browser: opts.browser, ...(opts.ownerCardApproved ? { ownerCardApproved: true } : clickPerson()) },
     );
     if (!run.ok) {
       log.warn(`[flow-action] continuation after ${opts.tool} not started: ${run.error}`);
@@ -572,7 +579,7 @@ async function dispatchXyneAiWriteContinuation(opts: {
     browser: opts.browser,
     idempotencyKey: `write_continue_${opts.card.screenId}`,
     chatMessageId: opts.card.chatMessageId,
-    ...(opts.ownerCardApproved ? { ownerCardApproved: true } : {}),
+    ...(opts.ownerCardApproved ? { ownerCardApproved: true } : clickPerson()),
   });
   return started.started ? undefined : started.error;
 }
@@ -1724,6 +1731,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
             ...(cardRun ? { browser: cardRun } : {}),
             idempotencyKey: `user_answer_${questionId}`,
             chatMessageId: answerChatMessageId,
+            ...clickPerson(),
           });
           // The card is already answered (and the response sent); the reason is only logged here.
           if (!continued.started) log.warn(`[flow-action] answer continuation not started conv=${answerConversationId}: ${continued.error}`);
@@ -1743,7 +1751,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           orgId: answerOrgId,
           callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
           progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-        }, { userId: answerUserId, ...(cardRun ? { browser: cardRun } : {}) });
+        }, { userId: answerUserId, ...clickPerson(), ...(cardRun ? { browser: cardRun } : {}) });
 
         const sessionId = run.ok ? run.sessionId : undefined;
         if (sessionId && agent) {
@@ -1938,7 +1946,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         fastMode: fastModeEnabled,
       };
 
-      const run = await runFor(dispatchPayload, { userId: callerUserId, ...(cardRun ? { browser: cardRun } : {}) });
+      const run = await runFor(dispatchPayload, { userId: callerUserId, ...clickPerson(), ...(cardRun ? { browser: cardRun } : {}) });
       if (!run.ok) {
         const { drainNextQueued } = await import("./webhook.js");
         await drainNextQueued(proposalConversationId, targetAgent.slug, slotToken).catch(() => {});
@@ -2475,7 +2483,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
             fastMode: fastModeEnabled,
           };
 
-          const run = await runFor(dispatchPayload, { userId: goalUserId, ...(cardRun ? { browser: cardRun } : {}) });
+          const run = await runFor(dispatchPayload, { userId: goalUserId, ...clickPerson(), ...(cardRun ? { browser: cardRun } : {}) });
 
           if (run.ok) {
             // Register session so /webhook/result can resolve agent context
@@ -2822,7 +2830,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
             ...(serverPlan.runId ? { runId: serverPlan.runId } : {}),
           }).catch(() => {});
 
-          const run = await runFor(dispatchPayload, { userId: planUserId, ...(cardRun ? { browser: cardRun } : {}) });
+          const run = await runFor(dispatchPayload, { userId: planUserId, ...clickPerson(), ...(cardRun ? { browser: cardRun } : {}) });
 
           if (run.ok) {
             // Light the "working" pill immediately. Turn 2 is dispatched DIRECT through
@@ -2923,7 +2931,9 @@ async function actAsClicker(req: Request, res: Response, next: NextFunction): Pr
   }
 }
 
-router.post("/action", pinAgentSlugFromHeader, verifySpacesSignature, actAsClicker, guard({ who: ["user"], check: member }), handleFlowAction);
+// Its clicks carry no Claw user token, so what they start reads only what is public.
+router.post("/action", pinAgentSlugFromHeader, verifySpacesSignature, actAsClicker, guard({ who: ["user"], check: member }), (req: Request, res: Response) =>
+  flowPerson.run({ only: true }, () => handleFlowAction(req, res)));
 
 // ── Claw agents: clicks on cards an agent posted ────────────────────────────
 // Spaces sends these straight here (not via the app webhook proxy) with an
@@ -2970,7 +2980,8 @@ async function verifyAgentFlowClick(req: Request, res: Response, next: NextFunct
 const agentRouter = Router();
 agentRouter.post("/:appId/action", verifyAgentFlowClick, actAsClicker, guard({ who: ["user"], check: member }), (req: Request, res: Response) =>
   // Posting during this click (and its follow-up work) uses the token's workspace.
-  flowWorkspace.run((res.locals["spacesEvent"] as { workspaceId: string }).workspaceId, () => handleFlowAction(req, res)),
+  flowWorkspace.run((res.locals["spacesEvent"] as { workspaceId: string }).workspaceId, () =>
+    flowPerson.run({ token: res.locals["clawUserToken"] as string | undefined, only: true }, () => handleFlowAction(req, res))),
 );
 
 export { router as flowActionRouter, agentRouter as agentFlowActionRouter };

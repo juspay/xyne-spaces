@@ -673,6 +673,7 @@ export const auth = defineAuth(api, {
     passkeyVouch: 'session',
     clawUserBinding: 'claw-session',
     botNote: 'claw-session',
+    userToken: 'claw-session',
   },
   internal: {
     // Each controller's access check is the login: claw-auth's service assertion (clawService).

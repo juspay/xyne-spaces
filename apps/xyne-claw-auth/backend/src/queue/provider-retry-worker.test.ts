@@ -135,6 +135,13 @@ describe("rerun", () => {
     expect(mocks.order).toEqual(["row", "dispatch"]);
   });
 
+  it("uses Spaces with the access of the person whose run it retries", async () => {
+    mocks.runFor.mockResolvedValue({ ok: true, sessionId: "s" });
+    await rerun({ ...redispatch, personFrom: "sess-failed" });
+    await rerun(redispatch);
+    expect(mocks.runFor.mock.calls.map((c) => (c[1] as { person?: unknown }).person)).toEqual([{ from: "sess-failed", only: true }, undefined]);
+  });
+
   it("marks the retry's row failed when its start is refused", async () => {
     mocks.startRetry.mockResolvedValue({ id: "row" });
     mocks.failIfRunning.mockClear();

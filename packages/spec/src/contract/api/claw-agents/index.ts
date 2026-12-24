@@ -41,7 +41,10 @@ export const clawAgents = route('/claw-agents', {
    * A 10-minute app token for the agent install `{ appId, workspaceId, botUserId }` (claw-auth), in the
    * workspace of its bot note or a scheduled job's ticket (`x-claw-bot-note`); the agent uses it on /api/apps.
    * 403 for another workspace than the note's, or a required note that is missing or invalid. 404 when the agent is not active in that workspace, 503
-   * when Spaces has no signing key.
+   * when Spaces has no signing key. With `read: 'public'` the token reads only what is public in the
+   * workspace, and the answer says so: a caller that asked and doesn't see it back got a full token.
+   * It names the person it is for (`forUser`, 400 when they aren't in the workspace): a guest reads
+   * only the public channels they were given.
    */
   appToken: {
     method: 'POST',
@@ -54,6 +57,7 @@ export const clawAgents = route('/claw-agents', {
       expiresAt: z.number(),
       botUserId: z.string(),
       installedAppId: z.string(),
+      read: z.literal('public').optional(),
     }),
   },
   /** Mention lookup: active users by exactly one of `name`, `email`, `handle` (at most 2). */
@@ -111,5 +115,14 @@ export const clawAgents = route('/claw-agents', {
     method: 'POST',
     path: '/bot-note',
     response: z.object({ success: z.literal(true), note: z.string() }),
+  },
+  /**
+   * The user's Claw user token, for a run they start on Claw's own chat page (claw-auth, for the user
+   * its Claw session token names). 503 when Claw user access is off.
+   */
+  userToken: {
+    method: 'POST',
+    path: '/user-token',
+    response: z.object({ success: z.literal(true), token: z.string() }),
   },
 });

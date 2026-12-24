@@ -369,7 +369,7 @@ export async function failOverToServerRun(run: LocalHarnessRun, reason: string):
   }
 
   try {
-    const started = await runFor(fallback.body, { userId: run.userId, browser: fallback.browser });
+    const started = await runFor(fallback.body, { userId: run.userId, browser: fallback.browser, person: { from: run.sessionId, only: true } });
     if (!started.ok) throw new Error(started.error);
 
     await redisService.getConnection().del(fallbackKey(run.id)).catch(() => {});

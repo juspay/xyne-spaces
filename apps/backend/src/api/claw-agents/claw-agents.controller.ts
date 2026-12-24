@@ -1,10 +1,11 @@
 import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { logger } from '@/utils/logger';
-import { agentBotDirectoryUser, agentBotFindUsers, agentBotGroupsByAlias, findAgentBotInstall } from '@/bypassAcl/workspace/claw';
+import { agentBotDirectoryUser, agentBotFindUsers, agentBotGroupsByAlias, agentBotUserRole, findAgentBotInstall } from '@/bypassAcl/workspace/claw';
 import { BindBody, bindClawUser, mintPasskeyVouch, VouchBody } from '@/claw/passkeyVouch';
 import { ClawAgentError, mintAgentAppToken } from '@/claw/agentApps';
 import { BOT_NOTE_HEADER, personBotNote, readBotNote } from '@/claw/botNote';
+import { mintClawUserToken } from '@/services/clawUserToken';
 
 /**
  * /api/claw-agents (claw/routes.ts before): Claw agents, which are Spaces apps with an AGENT bot
@@ -12,6 +13,7 @@ import { BOT_NOTE_HEADER, personBotNote, readBotNote } from '@/claw/botNote';
  *
  * Service routes (`claw-service` login: claw-auth's signed assertion, claw/serviceAuth.ts):
  *   POST /service/app-token { appId, workspaceId, botUserId }   a 10-minute token for that agent install
+ *                           (and `read: 'public', forUser`: a token for public content only, claw/publicOnly.ts)
  *   GET  /service/users/:id?appId=&workspaceId=&botUserId=      one user of that workspace (minimal fields)
  *   GET  /service/users?appId=&workspaceId=&botUserId=&name= | email= | handle=   mention lookup (≤ 2 active users)
  *   GET  /service/groups?appId=&workspaceId=&botUserId=&alias=  mention lookup (≤ 2 active groups)
@@ -28,6 +30,7 @@ import { BOT_NOTE_HEADER, personBotNote, readBotNote } from '@/claw/botNote';
  * claw-auth for a user (`claw-session` login: its assertion and that user's Claw session token):
  *   POST /claw-user-binding                          bind the user's Claw user id to them { clawUserId }
  *   POST /bot-note                                   a one-day bot note for the user's workspace
+ *   POST /user-token                                 a Claw user token for a run they start on Claw's chat page
  *
  * Adding an agent to a workspace uses the normal app routes (/api/app-management create,
  * permissions, install, upload-picture): installApp makes the bot AGENT when claw-auth says the
@@ -83,9 +86,15 @@ function found<T>(out: { value: T } | null): T {
 /** POST /api/claw-agents/service/app-token: a 10-minute app token for the agent's install. */
 export const clawAgentAppToken = controller(api.clawAgents.appToken, async ({ body, headers }) =>
   answering(async () => {
-    const install = await findAgentBotInstall(await installClaim(headers, (body ?? {}) as InstallNames));
+    const { read, forUser, ...names } = (body ?? {}) as InstallNames & { read?: unknown; forUser?: unknown };
+    if (read !== undefined && read !== 'public') throw new ClawAgentError("read must be 'public' when given", 400);
+    const claim = await installClaim(headers, names);
+    const install = await findAgentBotInstall(claim);
     if (!install) throw new ClawAgentError('agent not active in this workspace', 404);
-    const issued = mintAgentAppToken(install);
+    // The person whose run it is: a guest may read only the public channels they were given.
+    const role = read === 'public' ? found(await agentBotUserRole(claim, str(forUser))) : undefined;
+    if (role === null) throw new ClawAgentError('forUser must be a user of this workspace', 400);
+    const issued = mintAgentAppToken(install, { publicOnly: read === 'public', guest: role === 'GUEST' ? str(forUser) : undefined });
     if (!issued) throw new ClawAgentError('Spaces signing key not configured', 503);
     return {
       success: true as const,
@@ -93,6 +102,7 @@ export const clawAgentAppToken = controller(api.clawAgents.appToken, async ({ bo
       expiresAt: issued.expiresAt,
       botUserId: install.botUserId,
       installedAppId: install.installedAppId,
+      ...(read === 'public' ? { read: 'public' as const } : {}),
     };
   }),
 );
@@ -172,5 +182,20 @@ export const clawAgentPersonBotNote = controller(api.clawAgents.botNote, async (
     const note = personBotNote({ id: user!.id, workspaceId: user!.workspaceId });
     if (!note) throw new ClawAgentError('Spaces signing key not configured', 503);
     return { success: true as const, note };
+  }),
+);
+
+/**
+ * POST /api/claw-agents/user-token: the user's Claw user token (services/clawUserToken.ts), for a run
+ * they start on Claw's own chat page. claw-auth calls it for the user its Claw session token names, so
+ * a browser never gets one.
+ */
+export const clawAgentPersonUserToken = controller(api.clawAgents.userToken, async ({ user }) =>
+  answering(async () => {
+    const { id: sub, workspaceId, memberId } = user!;
+    if (!workspaceId || !memberId) throw new ClawAgentError('no workspace', 400);
+    const token = mintClawUserToken({ sub, workspaceId, memberId });
+    if (!token) throw new ClawAgentError('Claw user access is not set up', 503);
+    return { success: true as const, token };
   }),
 );

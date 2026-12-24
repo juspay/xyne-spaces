@@ -85,6 +85,8 @@ export interface RetryRedispatch {
   message?: string;
   /** Spaces' signed word for which agent that message went to (SessionContext.spacesAgent). */
   spacesAgent?: string;
+  /** A person's run: where whose access it uses in Spaces is kept (QueuedMessage.personFrom). */
+  personFrom?: string;
   /** The run being retried: its row's binding (job, desk canvas, workspace) is copied to the retry's. */
   fromSessionId?: string;
 }
@@ -292,6 +294,7 @@ export async function rerun(r: RetryRedispatch, deviceSignature = r.runApproval)
         userId: r.userId || undefined,
         // The retry's row holds its own run's marker, not the copied one (its conversation may differ).
         ...(row ? { onTask: async (marker: string) => void (await agentRunRepository.setTask(retry.sessionId, marker)) } : {}),
+        ...(r.personFrom ? { person: { from: r.personFrom, only: true } } : {}),
         ...(deviceSignature ? { browser: { deviceSignature, ...(r.message ? { signed: { message: r.message, ...(r.spacesAgent ? { spacesAgent: r.spacesAgent } : {}) } } : {}) } } : {}),
       },
     );

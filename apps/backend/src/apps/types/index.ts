@@ -104,6 +104,8 @@ export interface DMEventPayload {
     channelName?: string;
     attachments?: AppEventAttachment[];
     metadata?: Record<string, unknown>;
+    /** As AppMentionEventPayload.clawUserToken, for the user who sent the message. */
+    clawUserToken?: string;
 }
 
 /**

@@ -5,7 +5,7 @@ import { STATIC_ADAPTERS } from "./static-adapters.js";
 import { resolveConnectorDefinitionForUser, effectiveWriteTools } from "./connector-definitions.js";
 import { resolveAgentSpacesAuth } from "../surfaces/spaces/user-auth.js";
 import { spacesUserIdForClawUser } from "../lib/users-jit.js";
-import { mintSpacesHostToken, runClawUserToken } from "../lib/spaces-request-auth.js";
+import { mintSpacesHostToken, runClawUserToken, runIsPersonOnly } from "../lib/spaces-request-auth.js";
 import { SPACES_SESSION_CREDENTIAL_SERVER_TYPES } from "../lib/spaces-session-server-types.js";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
@@ -19,7 +19,7 @@ import { getAgentBotAuth, type AgentBotAuth } from "../lib/spaces-bot.js";
 import { EXTRA_CONNECTORS } from "./extra-connectors.js";
 import { mcpExecutor, mcpServiceConfigured } from "./executor.js";
 import { connectionActor, executeSpacesCall } from "../lib/data-plane.js";
-import { SPACES_USER_TOKEN_REQUIRED } from "../lib/flow-action-error.js";
+import { SPACES_PERSON_REQUIRED, SPACES_USER_TOKEN_REQUIRED } from "../lib/flow-action-error.js";
 import { canonicalJson } from "xyne-claw-shared/mcp/canonical-json";
 import type { DispatchFlags, DispatchRequest } from "xyne-claw-shared/mcp/protocol";
 import type { ConnectorSpec } from "xyne-claw-shared/mcp/connectors/launch";
@@ -224,15 +224,25 @@ async function resolveSession(
         // The person's own token, when Spaces gave this run one for this user and workspace:
         // the Spaces tools then call /internal/claw/user/... as them.
         const clawUserToken = userTokenKey ? await runClawUserToken(userTokenKey, spacesUserId, live.workspaceId) : undefined;
+        // A person's run without it reads what is public in the workspace, not what the agent's bot can see.
+        const publicOnly = !!userTokenKey && !clawUserToken && (await runIsPersonOnly(userTokenKey));
+        const agentAuth = publicOnly
+          ? await resolveAgentSpacesAuth({ clawAgentId, userId, workspaceId: live.workspaceId, caller: "mcp-runner", publicFor: spacesUserId })
+          : live;
+        if (!agentAuth) throw new Error(SPACES_PERSON_REQUIRED);
+        if (publicOnly) log.info(`[mcp/runner] public Spaces content only for run ${userTokenKey}: its person's token isn't there`);
         const { token: _t, sessionId: _s, ...rest } = credentials;
         credentials = {
           ...rest,
-          agentToken: live.agentToken,
+          agentToken: agentAuth.agentToken,
           agentAppId: live.appId,
           workspaceId: live.workspaceId,
           userId: spacesUserId,
           ...(clawUserToken ? { clawUserToken } : {}),
         };
+      } else if (userTokenKey && (await runIsPersonOnly(userTokenKey))) {
+        // The agent isn't in this workspace, and the ways below use what its bot can see.
+        throw new Error(SPACES_PERSON_REQUIRED);
       } else {
         // No person behind this userId: if it is the agent's own bot, run the
         // spaces tools in APP MODE on the bot API with a bot token.

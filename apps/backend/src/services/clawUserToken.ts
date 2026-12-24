@@ -4,9 +4,9 @@ import { config } from '@/config/env';
 /**
  * The token the backend gives a Claw agent run for its user: minted (HS256, CLAW_USER_JWT_SECRET)
  * when a user runs an agent (the Xyne AI page, the dashboard AI, the daily brief) or mentions one
- * in a channel. Its own secret and audience keep it off every other route. Claw's own calls as a
- * user (/internal/claw/user/...) carry a token inside the envelope only Claw can encrypt:
- * clawUserTokenClaims verifies it.
+ * in a channel or sends one a direct message. Its own secret and audience keep it off every other
+ * route. Claw's own calls as a user (/internal/claw/user/...) carry a token inside the envelope
+ * only Claw can encrypt: clawUserTokenClaims verifies it.
  */
 const AUDIENCE = 'claw-user';
 const ISSUER = 'xyne';

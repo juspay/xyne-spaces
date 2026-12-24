@@ -1,6 +1,8 @@
 import { api } from '@xyne/spec';
 import pLimit from 'p-limit';
 import type { z } from 'zod';
+import { clawReader } from '@/api/clawReader';
+import { isPublicReader } from '@/claw/publicOnly';
 import { config } from '@/config/env';
 import { ContractError, controller, type SealPath } from '@/framework/api';
 import { answerEncryptionOn } from '@/framework/answerEncryption';
@@ -8,6 +10,7 @@ import { hasTransitCaller } from '@/middleware/decryptionMiddleware';
 import type { TransitCaller } from '@/services/encryption/types';
 import { checkSearchFilters } from '@/middleware/validation';
 import { AppError } from '@/middleware/errorHandler';
+import type { AuthenticatedUser } from '@/types/express';
 import { cacContextOf } from '@/services/cacConfigService';
 import { classifyQueryIntent } from '@/services/queryIntent';
 import {
@@ -31,6 +34,7 @@ import {
   searchAnswerOf,
   validateCorpusScan,
   validateEvidencePack,
+  type ClawHit,
   type Principal,
   type VespaRequest,
 } from '@/services/vespaSearch/clawVespa';
@@ -150,10 +154,10 @@ export const clawVespaSchema = controller(api.vespaSearch.claw.schema, async ({ 
 const invalidVespaRequest = (issues: z.core.$ZodIssue[]) =>
   new ContractError(400, { error: `Invalid request: ${issues.map((i) => `${i.path.join('.')}: ${i.message}`).join(', ')}` });
 
-function principalOf(user: { id?: string; workspaceId?: string } | undefined): Principal {
+function principalOf(user: { id?: string; workspaceId?: string; publicOnly?: true } | undefined): Principal {
   if (!user?.id) throw new ContractError(401, { error: 'Unauthorized' });
   if (!user.workspaceId) throw new ContractError(403, { error: 'Forbidden: workspace context required' });
-  return { userId: user.id, workspaceId: user.workspaceId };
+  return { userId: user.id, workspaceId: user.workspaceId, ...(isPublicReader(user) ? { publicOnly: true } : {}) };
 }
 
 /** Builder refusals answer their status; any other failure is Vespa's. */
@@ -189,6 +193,30 @@ const policyFor = (source: string, principal: Principal, transitCaller: TransitC
 const logShape = (route: string, hits: number, shaper: { foreign: number; truncated: boolean }) =>
   logger.info(`[clawVespa] ${route}`, { hits, foreignDropped: shaper.foreign, truncated: shaper.truncated });
 
+/**
+ * The hits a public-only caller may see, by Postgres' public rows (claw/publicOnly.ts): the index
+ * doesn't say that a message is for one person, or that a ticket's channel is a DM.
+ */
+async function publicHits(source: string, hits: ClawHit[], user: AuthenticatedUser | undefined): Promise<ClawHit[]> {
+  const reader = clawReader(user);
+  const ids = hits.flatMap(({ fields }) => (typeof fields['docId'] === 'string' ? [fields['docId']] : []));
+  if (ids.length === 0) return [];
+  const read = async (): Promise<string[]> => {
+    switch (source) {
+      case 'chat_message':
+        return (await reader.db.message.findMany({ where: await reader.scope('message', { messageId: { in: ids }, isDeleted: false }), select: { messageId: true } })).map((m) => m.messageId);
+      case 'chat_container':
+        return (await reader.db.channel.findMany({ where: await reader.scope('channel', { id: { in: ids } }), select: { id: true } })).map((c) => c.id);
+      case 'ticket':
+        return (await reader.db.ticket.findMany({ where: await reader.scope('ticket', { id: { in: ids } }), select: { id: true } })).map((t) => t.id);
+      default:
+        return [];
+    }
+  };
+  const readable = new Set(await read());
+  return hits.filter(({ fields }) => readable.has(String(fields['docId'])));
+}
+
 /** POST /vespaSearch/claw/areas/search: one structured search over a search area. */
 export const clawAreaSearch = controller(
   api.vespaSearch.claw.areaSearch,
@@ -198,7 +226,9 @@ export const clawAreaSearch = controller(
       const principal = principalOf(user);
       const request = buildAreaSearch(body, principal);
       const shaper = answerShaper(policyFor(request.source, principal, transitCaller));
-      const answer = searchAnswerOf(await runVespa(request, principal.workspaceId), shaper);
+      const found = searchAnswerOf(await runVespa(request, principal.workspaceId), shaper);
+      // Without totalCount, which counts the dropped hits too.
+      const answer: typeof found = principal.publicOnly ? { hits: await publicHits(request.source, found.hits, user) } : found;
       logShape('areaSearch', answer.hits.length + (answer.groups?.length ?? 0), shaper);
       return { success: true as const, ...answer, ...(shaper.truncated ? { truncated: true } : {}), yql: request.yql };
     }),

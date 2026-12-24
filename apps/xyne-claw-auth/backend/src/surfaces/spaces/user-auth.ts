@@ -24,13 +24,14 @@ export interface UserSpacesAuth {
  *
  * The workspace is the one given, else the user's single workspace. Returns null when there is no
  * agent in scope, no workspace, or the agent isn't added there — callers treat it as "no Spaces
- * auth".
+ * auth". `publicFor`: a token that reads only what is public to that person (their Spaces user id).
  */
 export async function resolveAgentSpacesAuth(args: {
   clawAgentId: string | null | undefined;
   userId: string;
   workspaceId?: string | null | undefined;
   caller?: SpacesAuthCaller;
+  publicFor?: string | undefined;
 }): Promise<SpacesAgentAuth | null> {
   const caller = args.caller ?? "unknown";
   if (!args.clawAgentId || !args.userId) {
@@ -44,7 +45,7 @@ export async function resolveAgentSpacesAuth(args: {
       log.info(`No workspace for Spaces agent auth user=${args.userId} agent=${args.clawAgentId} (caller=${caller})`);
       return null;
     }
-    const auth = await getSpacesAuthForAgent({ clawAgentId: args.clawAgentId, workspaceId });
+    const auth = await getSpacesAuthForAgent({ clawAgentId: args.clawAgentId, workspaceId, publicFor: args.publicFor });
     if (!auth) log.info(`Agent ${args.clawAgentId} is not added to Spaces workspace ${workspaceId} (caller=${caller})`);
     return auth;
   } catch (err) {

@@ -26,6 +26,10 @@ describe("automation detection", () => {
     expect(gate).toContain("runCtx?.externalResultCallback");
   });
 
+  it("never swaps a person's run, whose session may carry an automation's context", () => {
+    expect(helper()).toContain("const useAppMode = isAutomationRun && !(await runIsPersonOnly(sessionId));");
+  });
+
   it("sets isAutomation on both automation dispatch contexts in webhook.ts", () => {
     // Site 1: the interpose SessionContext. Site 2: the recovery context —
     // which is the one the proxy MISSES for plain-callback automations
@@ -114,6 +118,11 @@ describe("non-automation runs", () => {
     );
     expect(filter).toContain("APP_ONLY_TOOL_NAMES.has(t.name)");
     expect(filter).not.toContain("userToolNames");
+  });
+
+  it("refuses a call to a tool the listing hides, once the server that serves it is known", () => {
+    const call = mcpSrc.slice(mcpSrc.indexOf("The listing hides these outside an automation"));
+    expect(call.slice(0, 500)).toMatch(/serverType === "xyne-spaces-app-tools" &&\s*!APP_ONLY_TOOL_NAMES\.has\(tool\) &&\s*!\(await resolveAppModeSwap\([^)]*\)\)\.swap\s*\) \{\s*res\.status\(403\)/);
   });
 });
 
