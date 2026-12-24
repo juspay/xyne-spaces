@@ -1011,8 +1011,12 @@ export async function obtainConnectorCredential(
 /** Longer than the data plane's own limits for a check (45 s for the tool, 45 s for a listing after it). */
 const CONNECT_TIMEOUT_MS = 120_000;
 
+export async function shredKey(scopeToken: string, deviceSignature: string): Promise<void> {
+  await call("/v1/shred", { deviceSignature }, z.object({ ok: z.literal(true) }), { [ENCRYPTION_SCOPE_TOKEN_HEADER]: scopeToken });
+}
+
 /** Start a connector's OAuth sign-in: the consent URL, and the flow that finishes it. */
-export async function startConnectorGrant(actor: ConnectionActor, credential: CredentialScope, input: { serverType: string; redirectUri: string; state: string }): Promise<{ flow: string; url: string }> {
+export async function startConnectorGrant(actor: ConnectionActor, credential: CredentialScope, input: { serverType: string; redirectUri: string; state: string; deviceSignature: string }): Promise<{ flow: string; url: string }> {
   return call("/v1/mcp/grant/start", { credential: credentialClaim(credential), ...input }, z.object({ flow: z.string().min(1), url: z.string().min(1) }), scoped(actor, [credential], ["encrypt"]), CONNECT_TIMEOUT_MS);
 }
 

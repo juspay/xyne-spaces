@@ -18,6 +18,7 @@ const typingFinished = vi.fn(async (..._args: unknown[]) => false);
 vi.mock("../../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../../lib/conversation-gate.js", () => ({ claimOrQueue }));
 vi.mock("../../lib/message-queue.js", () => ({ attachSlotSession, releaseSlot }));
+vi.mock("./commands.js", () => ({ rememberChatTarget: vi.fn() }));
 vi.mock("./dispatch.js", () => ({ buildChannelRun, postChannelRun }));
 vi.mock("./delivery.js", () => ({ enqueueOutbound, typingFinished }));
 vi.mock("../../routes/webhook.js", () => ({ drainNextQueued }));

@@ -6,7 +6,12 @@
 import { normalizeAssistantParts, type FlowDefinition } from '@xyne/shared';
 import { apiInstance } from '../clients/apiClient';
 import { CLAW_API_BASE, openClawRunText, openClawTexts } from '../claw/clawRequest';
-import { clawForkSignature, sealedClawCreate, withSealedClawTexts } from '../claw/clawDevice';
+import {
+  clawDeleteSignature,
+  clawForkSignature,
+  sealedClawCreate,
+  withSealedClawTexts,
+} from '../claw/clawDevice';
 import { logger, Event as LogEvent } from '../../utils/logger';
 import { z } from 'zod';
 import {
@@ -578,6 +583,7 @@ export async function deleteV2Conversation(
   const query = `?agentSlug=${encodeURIComponent(agentSlug ?? 'ask-ai')}`;
   await apiInstance.delete(
     `/xyne-ai/v2/conversations/${encodeURIComponent(conversationId)}${query}`,
+    { headers: { 'x-claw-device-signature': await clawDeleteSignature(conversationId) } },
   );
 }
 

@@ -32,7 +32,7 @@ vi.mock("../redis.js", () => ({
 }));
 vi.mock("../acl/policies/agent.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  see: async () => true,
+  see: async (_p: unknown, slug: string) => slug !== "gone",
   invoke: async () => ({ ok: true as const, value: { id: "ag-1", slug: "helper", orgId: "org-1", config: {} } }),
 }));
 vi.mock("../lib/data-plane.js", async (importOriginal) => ({
@@ -76,7 +76,7 @@ const A = { kind: "user" as const, userId: "user-a", ids: ["user-a"], orgId: "or
 function call(method: string, url: string, body: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
   return runAs(A, () => new Promise((resolve, reject) => {
     const parsed = new URL(url, "http://test");
-    const req = { method, url, originalUrl: url, path: parsed.pathname, headers: { "x-user-id": "user-a", "x-org-id": "org-1" }, body, query: Object.fromEntries(parsed.searchParams), on: vi.fn() } as unknown as Request;
+    const req = { method, url, originalUrl: url, path: parsed.pathname, headers: { "x-user-id": "user-a", "x-org-id": "org-1", ...(method === "DELETE" ? { "x-claw-device-signature": "dev.ok.sig" } : {}) }, body, query: Object.fromEntries(parsed.searchParams), on: vi.fn() } as unknown as Request;
     const res = {
       headersSent: false,
       locals: {},
@@ -105,6 +105,14 @@ beforeEach(() => {
   state.sealedTitle = undefined;
   state.tables = { Conversation: [{ id: "chat-a", ownerUserId: "user-a", orgId: "org-1", kind: "direct" }] };
   vi.spyOn(agentRepository, "findBySlugVisibleTo").mockResolvedValue({ id: "ag-1", slug: "helper", orgId: "org-1", config: {} } as never);
+});
+
+it("deletes the caller's messages when the route agent is missing", async () => {
+  const message = { conversationId: "chat-a", agentSlug: "gone", orgId: "org-1" };
+  const other = { ...message, id: "m2", userId: "user-b" };
+  state.tables["ChatMessage"] = [{ ...message, id: "m1", userId: "user-a" }, other];
+  expect(await call("DELETE", "/gone/chat/chat-a")).toEqual({ success: true, data: { deleted: 1 } });
+  expect(state.tables["ChatMessage"]).toEqual([other]);
 });
 
 describe("a sealed chat's title", () => {

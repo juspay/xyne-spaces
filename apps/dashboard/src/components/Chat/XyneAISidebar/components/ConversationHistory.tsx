@@ -1,4 +1,5 @@
 import { ReactElement, useState, useRef, useEffect } from 'react';
+import { toast } from 'sonner';
 import { X, Search, ArrowLeft, MoreVertical, Loader2 } from 'lucide-react';
 import { Popover } from '../../../ui/Popover';
 import { Drawer } from '../../../ui/Drawer/Drawer';
@@ -273,7 +274,9 @@ const ConversationSection = ({
           onLoad={() => onLoadConversation(conversation)}
           onDelete={() => {
             if (window.confirm('Delete this conversation?')) {
-              void onDeleteConversation(conversation);
+              void onDeleteConversation(conversation).catch(() => {
+                toast.error('Could not delete chat. Approve this browser and try again.');
+              });
             }
           }}
           setOpenDropdownId={setOpenDropdownId}

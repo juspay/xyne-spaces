@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import { resolveSdlcAgentRepositorySchema } from '@xyne/shared';
 import { api } from '@xyne/spec';
-import { ContractError, controller } from '@/framework/api';
+import { ContractError, controller, type CheckInput } from '@/framework/api';
+import { verifiedClawUser } from '@/framework/clawUser';
+import { CLAW_USER_TOKEN_HEADER } from '@/services/clawUserToken';
 import { AppError } from '@/middleware/errorHandler';
 import {
   getSdlcRepositoryContextForActor,
@@ -40,28 +42,24 @@ export const internalSdlcRepositoryContext = controller(api.internal.sdlc.agent.
   }),
 );
 
-const hubKnowledgeSchema = z.object({
-  channelId: z.string().min(1),
-  actorUserId: z.string().min(1),
-});
+async function hubActor({ headers }: CheckInput<unknown>) {
+  const token = headers[CLAW_USER_TOKEN_HEADER];
+  const verified = typeof token === 'string' && await verifiedClawUser(token);
+  if (!verified || typeof verified === 'string') throw new ContractError(401, { error: 'Unauthorized' });
+  return verified.claims.sub;
+}
 
-/** Claw-auth adds these to every run that starts in the hub. */
-export const internalSdlcHubKnowledge = controller(api.internal.sdlc.agent.hubKnowledge, clawOptions, async ({ body }) =>
+const hubOptions = { checks: { clawService, hubActor } };
+
+export const internalSdlcHubKnowledge = controller(api.internal.sdlc.agent.hubKnowledge, hubOptions, async ({ body, access }) =>
   asBefore(async () => {
-    const input = hubKnowledgeSchema.parse(body);
-    const knowledge = await readSdlcHubKnowledgeForActor(input.channelId, input.actorUserId);
+    const knowledge = await readSdlcHubKnowledgeForActor(body.channelId, access.hubActor);
     return { success: true as const, ...knowledge };
   }),
 );
 
-const hubSkillSchema = hubKnowledgeSchema.extend({ skillId: z.string().min(1).max(64) });
-
-/** Claw-auth calls this when a skill is created during a run, so a hub run's skill is linked to its hub. */
-export const internalSdlcHubSkill = controller(api.internal.sdlc.agent.hubSkill, clawOptions, async ({ body }) =>
-  asBefore(async () => {
-    const input = hubSkillSchema.parse(body);
-    return linkSdlcHubSkillForActor(input);
-  }),
+export const internalSdlcHubSkill = controller(api.internal.sdlc.agent.hubSkill, hubOptions, async ({ body, access }) =>
+  asBefore(() => linkSdlcHubSkillForActor({ ...body, actorUserId: access.hubActor })),
 );
 
 const agentRegisteredSchema = z.object({

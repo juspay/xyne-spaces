@@ -2,7 +2,8 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
 const SIGNED = "stop here: the token is all this test is about";
-const m = vi.hoisted(() => ({ mint: vi.fn(), prepareDataPlaneRun: vi.fn() }));
+const m = vi.hoisted(() => ({ token: vi.fn(), hub: vi.fn(), mint: vi.fn(), prepareDataPlaneRun: vi.fn() }));
+vi.mock("./spaces-request-auth.js", () => ({ runClawUserToken: m.token }));
 vi.mock("./session-tokens.js", () => ({ mintSessionToken: m.mint }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../config.js", () => ({ CONFIG: { internalUrl: "http://auth.local", defaultAgentSlug: "assistant" } }));
@@ -14,12 +15,12 @@ vi.mock("../db.js", () => {
 });
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({}) } }));
 vi.mock("../repositories/index.js", () => ({ userAgentInstructionRepository: { getEnabledText: async () => null } }));
-vi.mock("./users-jit.js", () => ({ resolveClawUserIdForSpacesIdentity: async (id: string) => id, resolveCanonicalUserIdOrSelf: async (id: string) => id, spacesUserIdForClawUser: async () => null }));
+vi.mock("./users-jit.js", () => ({ resolveClawUserIdForSpacesIdentity: async (id: string) => id, resolveCanonicalUserIdOrSelf: async (id: string) => id, spacesUserIdForClawUser: async () => "su-1" }));
 vi.mock("./project-context.js", () => ({ resolveProjectInstructions: async () => null }));
-vi.mock("./sdlc-repository-context.js", () => ({ resolveSdlcHubContextForUser: async () => undefined, loadHubRunContext: vi.fn() }));
+vi.mock("./sdlc-repository-context.js", () => ({ resolveSdlcHubContextForUser: async () => undefined, loadHubRunContext: m.hub }));
 vi.mock("./session-context.js", () => ({ getSessionByConv: async () => null }));
 vi.mock("./fast-mode.js", () => ({ resolveFastMode: async () => false }));
-vi.mock("./spaces-db.js", () => ({ getWorkspaceIdForUser: async () => null, getDmChannelForUserAndAgent: async () => null }));
+vi.mock("./spaces-db.js", () => ({ getWorkspaceIdForUser: async (_user: string, _caller: string, workspace?: string) => workspace ?? null, getDmChannelForUserAndAgent: async () => null }));
 vi.mock("./data-plane.js", async (original) => ({ ...(await original<typeof import("./data-plane.js")>()), prepareDataPlaneRun: m.prepareDataPlaneRun }));
 vi.mock("../middleware/agent-acl.js", () => ({ isAgentAdmin: async () => false }));
 
@@ -54,4 +55,17 @@ it("starts a sealed turn at the data plane with its box, command and title reque
   };
   expect(await start({ command: "/goal" }, true)).toMatchObject({ sealedTask, command: "/goal", makeTitle: true });
   expect((await start({})).makeTitle).toBeUndefined();
+});
+
+it("loads hub knowledge only for an interactive session with a matching user token", async () => {
+  const run = { sessionId: "run-1", channelId: "hub", workspaceId: "ws-1" };
+  m.token.mockResolvedValueOnce(undefined).mockResolvedValueOnce("token");
+  m.hub.mockResolvedValue({ skills: [] });
+  await signedConversation({ ...run, eventType: "scheduled_job" });
+  expect(m.token).not.toHaveBeenCalled();
+  await signedConversation(run);
+  expect(m.token).toHaveBeenCalledWith("run-1", "su-1", "ws-1");
+  expect(m.hub).not.toHaveBeenCalled();
+  await signedConversation(run);
+  expect(m.hub).toHaveBeenCalledWith("hub", "token", "org-1");
 });

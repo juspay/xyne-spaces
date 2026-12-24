@@ -52,6 +52,19 @@ function hasBody(req: Request): boolean {
 /** A route's door step: transform-request with the call's door (clawDoorTransform). */
 type DoorTransform = (req: Request, res: Response, next: NextFunction, door: string) => Promise<void>;
 
+export async function verifiedClawUser(jwt: string) {
+  const claims = clawUserTokenClaims(jwt);
+  if (!claims) return 'token claims invalid';
+  // The session login's checks (middleware/auth.ts), scoped to the token's workspace like its lookup.
+  const [user, orgMember] = await loadTokenUserAndOrgMemberData(claims.sub, claims.workspaceId, claims.memberId);
+  if (!user || !orgMember || user.workspaceId !== claims.workspaceId || user.orgMemberId !== claims.memberId) {
+    return 'user not found';
+  }
+  if (user.leftAt || user.status === UserStatus.INACTIVE || orgMember.leftAt) return 'user removed';
+  if (!isEmailDomainAllowed(user.email)) return 'email domain not allowed';
+  return { claims, user, orgMember };
+}
+
 /** The digest Claw signs into the door: base64url sha256 of `METHOD path\nbody`, the body as sent ("" for none). */
 export function clawCallDigest(method: string, path: string, body: Buffer | undefined): string {
   return createHash('sha256').update(`${method} ${path}\n`).update(body ?? Buffer.alloc(0)).digest('base64url');
@@ -87,16 +100,9 @@ export function clawUserLogin(transform: DoorTransform, rawBody: (req: Request) 
       }
       if (opened.digest !== clawCallDigest(req.method, req.originalUrl, rawBody(req))) return refuse(res, 'digest mismatch', req);
       // Claw's: the door opened with its pinned key; the token inside is checked here (signature, audience, issuer).
-      const claims = clawUserTokenClaims(opened.jwt);
-      if (!claims) return refuse(res, 'token claims invalid', req);
-      // The session login's checks (middleware/auth.ts), scoped to the token's workspace like its lookup.
-      const [user, orgMember] = await loadTokenUserAndOrgMemberData(claims.sub, claims.workspaceId, claims.memberId);
-      if (!user || !orgMember || user.workspaceId !== claims.workspaceId || user.orgMemberId !== claims.memberId) {
-        return refuse(res, 'user not found', req);
-      }
-      if (user.leftAt || user.status === UserStatus.INACTIVE || orgMember.leftAt) return refuse(res, 'user removed', req);
-      if (!isEmailDomainAllowed(user.email)) return refuse(res, 'email domain not allowed', req);
-
+      const verified = await verifiedClawUser(opened.jwt);
+      if (typeof verified === 'string') return refuse(res, verified, req);
+      const { claims, user, orgMember } = verified;
       req.user = {
         id: user.id,
         googleId: user.providerUserId,

@@ -23,6 +23,8 @@ import {
   deviceClient,
   forgetDevice,
   forkSignature,
+  deleteSignature,
+  oauthStartSignature,
   HttpError,
   jobSignature,
   PASSKEY_SETUP_FAILURES,
@@ -391,6 +393,14 @@ export function clawShareSignature(
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<string> {
   return signWithClawDevice(() => shareSignature(sign), user);
+}
+
+export function clawDeleteSignature(conversationId: string): Promise<string> {
+  return signWithClawDevice(() => deleteSignature(conversationId));
+}
+
+export function clawOAuthStartSignature(server: string, user: string): Promise<string> {
+  return signWithClawDevice(() => oauthStartSignature(server, user));
 }
 
 /** The device signature that forks `conversationId` into another of this user's conversations

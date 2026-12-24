@@ -377,14 +377,14 @@ export const chatMessageRepository = {
    *  in it. A chat the user switched agents in is one conversation: deleting
    *  only the requesting agent's rows would leave the other agents' turns
    *  hanging off parents that no longer exist. Same user scoping as above. */
-  deleteConversationAllAgents: (userIds: string | string[], conversationId: string) =>
+  deleteConversationAllAgents: (userIds: string | string[], conversationId: string, agentSlugs: string[]) =>
     prisma.$transaction(async (tx) => {
       const result = await tx.chatMessage.deleteMany({
-        where: { ...userIdFilter(userIds), conversationId },
+        where: { ...userIdFilter(userIds), conversationId, agentSlug: { in: agentSlugs } },
       });
       if (result.count > 0) {
         await tx.chatConversationMeta.deleteMany({
-          where: { conversationId, ...userIdFilter(userIds) },
+          where: { conversationId, agentSlug: { in: agentSlugs }, ...userIdFilter(userIds) },
         });
         await dropProjectMembershipIfChatGone(tx, userIds, conversationId);
       }

@@ -3,6 +3,8 @@ import { currentPasskeyAccount } from "./identity";
 import { checkCitations, checkedAnswers, LiveDeltaChunks, openRows, openStoredTexts, TransitAnswer, TransitReader, transitHeaders, type RunTextRow } from "./transit";
 import {
   connectionSignatureHeaders,
+  deleteSignature,
+  oauthStartSignature,
   credentialSignature,
   deviceClient,
   forgetTaskIntake,
@@ -1594,9 +1596,13 @@ export async function registerAgentApp(slug: string): Promise<void> {
 
 /** Start a connector's OAuth sign-in: the consent URL (https) to redirect the browser to. */
 export async function connectOAuth(userId: string, serverType: string): Promise<string> {
+  const me = await getClawIdentity();
+  if (!me?.userId) throw new Error("Sign in to connect this account.");
+  await devices.ensure(currentPasskeyAccount(userId));
+  const deviceSignature = await oauthStartSignature(serverType, me.userId);
   const data = await request<{ success: boolean; data: { authUrl: string } }>(
     `${AUTH_API_URL}/api/v1/users/${userId}/oauth/${encodeURIComponent(serverType)}/authorize`,
-    { method: "POST", body: JSON.stringify({}) },
+    { method: "POST", body: JSON.stringify({ deviceSignature }) },
   );
   if (!/^https:\/\//i.test(data.data.authUrl)) throw new Error("This connector's sign-in link isn't valid.");
   return data.data.authUrl;
@@ -3838,9 +3844,10 @@ export async function deleteChatConversation(
   userId: string,
   conversationId: string,
 ): Promise<number> {
+  await devices.ensure(currentPasskeyAccount(userId));
   const res = await fetch(
-    `${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat/${conversationId}?userId=${encodeURIComponent(userId)}`,
-    { method: "DELETE", credentials: "include", headers: { "x-user-id": userId } },
+    `${AUTH_API_URL}/api/v1/agent-chat/${encodeURIComponent(slug)}/chat/${encodeURIComponent(conversationId)}`,
+    { method: "DELETE", credentials: "include", headers: { "x-user-id": userId, "x-claw-device-signature": await deleteSignature(conversationId) } },
   );
   const json = (await res.json().catch(() => ({}))) as {
     success?: boolean;

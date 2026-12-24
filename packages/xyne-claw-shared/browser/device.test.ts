@@ -1,6 +1,8 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
   argsHash,
+  deleteSignature,
+  oauthStartSignature,
   boundChallenge,
   canonicalJson,
   intakeAad,
@@ -232,6 +234,8 @@ describe("agent texts", () => {
   });
 
   it.each([
+    ["delete", () => deleteSignature("chat"), async () => ({ conversation: "chat" })],
+    ["oauth-start", () => oauthStartSignature("google", "u1"), async () => ({ server: "google", user: "u1" })],
     ["text-open", () => textOpenSignature("k1.pt", ["t_a", "t_b@2"]), async () => ({ transitKey: "k1.pt", texts: await sha256Hex("t_a\nt_b@2") })],
     ["text-activate", () => textActivateSignature("t_a", 4, "activate"), async () => ({ id: "t_a", version: 4, action: "activate" })],
     ["text-activate", () => textActivateSignature("t_a", 5, "reject"), async () => ({ id: "t_a", version: 5, action: "reject" })],

@@ -8,6 +8,7 @@ import type {
 import { clawApiRequest } from './clawRequest';
 import {
   clawConnectionHeaders,
+  clawOAuthStartSignature,
   clawConnectorBox,
   signedInPasskeyUser,
   type CredentialIntake,
@@ -228,11 +229,17 @@ export async function checkAgentMcpHealth(
  * inventing a second one, so both UIs start the identical flow.
  */
 export async function startMcpOAuth(userId: string, serverType: string): Promise<string> {
+  const me = await clawApiRequest<{ userId: string }>('/users/me', { userId });
+  const deviceSignature = await clawOAuthStartSignature(serverType, me.userId);
   const data = await clawApiRequest<{ authUrl: string }>(
     `/users/${encodeURIComponent(userId)}/oauth/${encodeURIComponent(serverType)}/authorize`,
     {
       method: 'POST',
-      body: JSON.stringify({ returnTo: currentOAuthReturnTo(), app: await appHandback() }),
+      body: JSON.stringify({
+        deviceSignature,
+        returnTo: currentOAuthReturnTo(),
+        app: await appHandback(),
+      }),
       userId,
     },
   );

@@ -1,6 +1,7 @@
 import { conversationAgents, shredConversation } from "../lib/vault-shred.js";
 import { isBotSend } from "../lib/bot-send.js";
 import { listStoredModels } from "../lib/provider-credential-verify.js";
+import { clawUserTokenFromRequest } from "../lib/spaces-request-auth.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
 import type { DraftAgentSpec } from "../lib/agent-card.js";
@@ -3984,7 +3985,8 @@ router.get("/:slug/chat/:convId/debug", guard(READ_CHAT), async (req: Request<{ 
 // Guarded by conversation.read: a conversation the caller can't read is 404 (a Spaces thread
 // Spaces denies them included). Read, not write: the handler deletes only rows under the
 // caller's ids, so a reader who never wrote in it deletes nothing (count: 0).
-router.delete("/:slug/chat/:convId", guard(READ_CHAT), async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+// The slug only filters the caller's rows. An agent may no longer be available.
+router.delete("/:slug/chat/:convId", guard({ who: ["user"], params: { convId: conversation.read } }), async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   try {
     // For destructive operations always use the authenticated identity — never
     // accept a caller-supplied userId override (unlike read routes that follow
@@ -3998,18 +4000,28 @@ router.delete("/:slug/chat/:convId", guard(READ_CHAT), async (req: Request<{ slu
     // it, so deleting it from any agent's list removes every agent's turns.
     // For a chat that never switched this deletes exactly the same rows.
     const allAgents = isDirectChatConversation(req.params.convId);
-    const agents = allAgents ? await conversationAgents(userAliases, req.params.convId) : [req.params.slug];
-    const count = allAgents
-      ? await chatMessageRepository.deleteConversationAllAgents(userAliases, req.params.convId)
-      : await chatMessageRepository.deleteConversation(userAliases, req.params.slug, req.params.convId);
-    // Its keys go too (lib/vault-shred.ts), so the sealed history never opens again.
-    if (count > 0) {
-      void shredConversation(await resolveCanonicalUserIdOrSelf(userAliases[0]!), getOrgId(req), req.params.convId, agents);
+    const { deviceSignature } = browserRunFromRequest(req, { transit: false });
+    if (!deviceSignature) {
+      res.status(403).json({ success: false, error: "Delete this chat from an approved browser." });
+      return;
     }
+    const agents = (await conversationAgents(userAliases, req.params.convId)).filter((slug) => allAgents || slug === req.params.slug);
+    if (!agents.length) {
+      res.json({ success: true, data: { deleted: 0 } });
+      return;
+    }
+    await shredConversation(await resolveCanonicalUserIdOrSelf(userAliases[0]!), getOrgId(req), req.params.convId, agents, deviceSignature);
+    const count = allAgents
+      ? await chatMessageRepository.deleteConversationAllAgents(userAliases, req.params.convId, agents)
+      : await chatMessageRepository.deleteConversation(userAliases, req.params.slug, req.params.convId);
     res.json({ success: true, data: { deleted: count } });
   } catch (err) {
     log.error("[agent-chat] delete conversation error:", err);
-    res.status(500).json({ success: false, error: "Internal server error" });
+    if (err instanceof DataPlaneError && err.status === 403) {
+      res.status(403).json({ success: false, error: "Approve this browser and retry deletion." });
+      return;
+    }
+    res.status(503).json({ success: false, error: "Could not finish deleting this chat. Try again." });
   }
 });
 
@@ -4500,10 +4512,7 @@ router.post("/:slug/chat/approve-action", guard({ who: ["user"], params: { slug:
     if (result.createdSkillId && typeof hubChannelId === "string") {
       const { linkSdlcHubSkill } = await import("../lib/sdlc-repository-context.js");
       // Detached: the skill exists by now, so a failed link must not fail the approval.
-      // The session's own Spaces id names the right workspace for a user who is in two.
-      const spacesCallerId = req.headers["x-spaces-user-id"];
-      const linkUserId = typeof spacesCallerId === "string" && spacesCallerId ? spacesCallerId : callerUserId;
-      void linkSdlcHubSkill(hubChannelId, linkUserId, result.createdSkillId).catch((err: unknown) =>
+      void linkSdlcHubSkill(hubChannelId, clawUserTokenFromRequest(req), result.createdSkillId).catch((err: unknown) =>
         log.warn(`[agent-chat] create-skill hub link failed: ${errMsg(err)}`),
       );
     }

@@ -5214,6 +5214,8 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
     }
   });
   // Pending delete target — opens ConfirmDialog. Cleared on confirm/cancel.
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<ConversationWithAgent | null>(null);
 
   // Ref into the InputArea so we can focus the textarea on conv switch / mount.
@@ -5303,25 +5305,22 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
   );
 
   const handleConfirmDelete = useCallback(async () => {
-    if (!pendingDelete) return;
+    if (!pendingDelete || deleting) return;
+    setDeleting(true);
+    setDeleteError(false);
     const target = pendingDelete;
-    // Optimistic: drop it from the sidebar list immediately.
-    setConversations((prev) =>
-      prev.filter((c) => c.conversationId !== target.conversationId),
-    );
-    convMeta.remove(target.conversationId);
-    // If we're currently viewing it, clear the chat view back to empty.
-    if (conversationId === target.conversationId) clear();
     try {
       await deleteChatConversation(target.agentSlug, userId, target.conversationId);
-    } catch (err) {
-      console.error("[chat] delete failed:", err);
-      // Pull the fresh list so we re-show it if the delete actually failed.
-      reloadConversations().catch(() => {});
-    } finally {
+      setConversations((prev) => prev.filter((c) => c.conversationId !== target.conversationId));
+      convMeta.remove(target.conversationId);
+      if (conversationId === target.conversationId) clear();
       setPendingDelete(null);
+    } catch {
+      setDeleteError(true);
+    } finally {
+      setDeleting(false);
     }
-  }, [pendingDelete, userId, conversationId, clear, convMeta, reloadConversations]);
+  }, [pendingDelete, deleting, userId, conversationId, clear, convMeta]);
 
   const activeAgent = useMemo(
     () => agents.find((a) => a.slug === activeAgentSlug) ?? null,
@@ -6392,18 +6391,22 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
       <ConfirmDialog
         open={pendingDelete !== null}
         onOpenChange={(open) => {
-          if (!open) setPendingDelete(null);
+          if (!open && !deleting) {
+            setPendingDelete(null);
+            setDeleteError(false);
+          }
         }}
-        title="Delete conversation?"
+        title={deleteError ? "Could not delete. Approve this browser and retry." : "Delete conversation?"}
         description={
           pendingDelete
             ? `"${titleFor(pendingDelete)}" and all its messages will be permanently deleted. This can't be undone.`
             : undefined
         }
-        confirmLabel="Delete"
+        confirmLabel={deleting ? "Deleting…" : "Delete"}
+        pending={deleting}
         cancelLabel="Cancel"
         danger
-        onConfirm={() => { handleConfirmDelete().catch(() => {}); }}
+        onConfirm={handleConfirmDelete}
       />
     </>
   );
