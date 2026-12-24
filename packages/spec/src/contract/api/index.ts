@@ -63,6 +63,7 @@ import { collections } from './collections/index.js';
 import { calls } from './calls/index.js';
 import { meet } from './meet/index.js';
 import { attachments } from './attachments/index.js';
+import { oats } from './oats/index.js';
 import { voiceInput } from './voice-input/index.js';
 import { tts } from './tts/index.js';
 import { ticketReports } from './ticket-reports/index.js';
@@ -162,6 +163,7 @@ export const api = route('', {
   collections,
   calls,
   attachments,
+  oats,
   voiceInput,
   tts,
   ticketReports,
@@ -567,6 +569,14 @@ export const auth = defineAuth(api, {
     saveWhiteboard: 'session',
   },
   attachments: { claw: 'app', upload: 'session', stream: 'session', download: 'session', thumbnail: 'session' },
+  // The Xyne Oats app carries its user's session as a Bearer header; the consent page has the dashboard's.
+  oats: {
+    signIn: { authorize: 'public', token: 'public', request: 'session', decide: 'session' },
+    account: 'oats-app',
+    release: 'oats-app',
+    speech: 'oats-app',
+    telemetry: 'oats-app',
+  },
   voiceInput: 'session',
   tts: 'session',
   ticketReports: 'session',

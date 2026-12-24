@@ -15,6 +15,14 @@ export class CallRecordingRepository {
     return DatabaseClient.getInstance();
   }
 
+  /** A recording that starts now; `markUploaded` or `markUploadFailed` ends it. */
+  async create(input: { callId: string; workspaceId: string; recordingType: RecordingType; startedBy: string }): Promise<CallRecording> {
+    const now = new Date();
+    return this.db.callRecording.create({
+      data: { ...input, status: RecordingStatus.RECORDING_ACTIVE, startedAt: now, createdAt: now },
+    });
+  }
+
   async findById(id: string): Promise<CallRecording | null> {
     return this.db.callRecording.findUnique({ where: { id } });
   }

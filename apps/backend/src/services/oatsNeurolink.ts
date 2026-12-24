@@ -7,7 +7,7 @@ import { z } from 'zod';
 import type { DeepgramResult, DeepgramStream, DeepgramStreamHandlers } from './oatsDeepgramStream';
 
 // The NeuroLink voice server as the engine of an Oats recording (routes/oatsStream.ts), called
-// with a service token (NeuroLink's service-to-service API contract). Two parts, as in the Vaani app:
+// with a service token (NeuroLink's service-to-service API contract). Two parts:
 // - live: WS /v1/audio/transcriptions/stream. It does not tell speakers apart.
 // - after stop: the whole recording through POST /v1/audio/transcriptions with the diarizing
 //   engine, whose turns replace the live lines.
@@ -28,7 +28,7 @@ const PING_MS = 8_000;
 const DIARIZING_MODEL = 'spark-diarized';
 /** The server's proxy gives up on an upload's answer after 100 s. */
 const UPLOAD_TIMEOUT_MS = 120_000;
-/** One upload covers at most this much audio (Vaani's piece length). */
+/** One upload covers at most this much audio. */
 export const MAX_DIARIZED_SECONDS = 20 * 60;
 
 const seconds = z.number().optional();
@@ -91,7 +91,7 @@ export function openNeurolinkStream(
   }, PING_MS);
 
   socket.on('open', () => {
-    // The config Vaani sends for a meeting: punctuated and corrected, never rewritten.
+    // A meeting's config: punctuated and corrected, never rewritten.
     socket.send(
       JSON.stringify({
         provider: service.provider,
@@ -179,8 +179,8 @@ export function parseDiarizedTurns(body: unknown): SpeakerTurn[] {
 }
 
 /**
- * Who said what in a finished recording: `pcmPath` (PCM16 LE mono 16 kHz) is encoded to AAC, as
- * Vaani sends it, and uploaded to the diarizing engine. Throws on any failure; nothing it
+ * Who said what in a finished recording: `pcmPath` (PCM16 LE mono 16 kHz) is encoded to AAC and
+ * uploaded to the diarizing engine. Throws on any failure; nothing it
  * throws holds transcript text or the token.
  */
 export async function diarizeRecording(service: NeurolinkService, pcmPath: string, requestId: string): Promise<SpeakerTurn[]> {

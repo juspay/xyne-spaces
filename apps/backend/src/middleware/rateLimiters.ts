@@ -1,3 +1,5 @@
+import { createHash } from 'crypto';
+import type { Request } from 'express';
 import rateLimit, { ipKeyGenerator, RateLimitRequestHandler } from 'express-rate-limit';
 
 // General per-IP API rate limiting lives in infra (Cloud Armor), not in the app.
@@ -168,6 +170,32 @@ export const sdkSsoInitLimiter: RateLimitRequestHandler = rateLimit({
   }),
   standardHeaders: true,
   legacyHeaders: false,
+});
+
+/** The Xyne Oats app's own limits, per user, in the shape of its other errors. The app reads `X-RateLimit-Reset` and `Retry-After`, so the older headers stay on. */
+const oatsAppLimiter = (max: number, keyOf?: (req: Request) => string | undefined): RateLimitRequestHandler =>
+  rateLimit({
+    windowMs: 60 * 1000, // 1 minute
+    max,
+    keyGenerator: (req): string => keyOf?.(req) ?? req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
+    message: () => ({ error: { message: 'Too many requests. Please try again in a minute.', code: 'RATE_LIMITED' } }),
+    standardHeaders: true,
+    legacyHeaders: true,
+  });
+
+export const oatsAppSpeechLimiter = oatsAppLimiter(60);
+export const oatsAppNotesLimiter = oatsAppLimiter(10);
+export const oatsAppEventsLimiter = oatsAppLimiter(60);
+/** Its own, so that it takes nothing from the SDK's sign-ins. An office, or everyone behind a proxy, shares one address. */
+export const oatsAppSignInLimiter = oatsAppLimiter(120);
+/**
+ * Per code or refresh token, not per address: behind a proxy one stranger could otherwise use up
+ * everyone's refreshes. The tokens are 256 random bits, so there is nothing to guess.
+ */
+export const oatsAppTokenLimiter = oatsAppLimiter(20, (req) => {
+  const { refresh_token: refreshToken, code } = (req.body ?? {}) as { refresh_token?: unknown; code?: unknown };
+  const given = refreshToken || code;
+  return typeof given === 'string' ? `token:${createHash('sha256').update(given).digest('hex')}` : undefined;
 });
 
 /** Per-IP limiter for SDK SSO polling: the SDK polls every 2s, so this allows a few flows at once and stops a loop. */

@@ -19,7 +19,10 @@ import {
 } from '@/bypassAcl/oatsRecordingServices';
 import { transcriptReadyQueue } from '@/queues/transcriptReadyQueue';
 import { openDeepgramStream, type DeepgramStreamHandlers } from '@/services/oatsDeepgramStream';
+import { LivePace } from '@/services/audioQueue';
 import { diarizeRecording, MAX_DIARIZED_SECONDS, openNeurolinkStream } from '@/services/oatsNeurolink';
+import { diarizeWithSdk, openSdkStream } from '@/services/oatsSdkStream';
+import { oatsEngine, speechSettings, type SpeechSettings } from '@/services/speechFlags';
 import type { TranscriptEntry } from '@/services/transcriptService';
 import { encodeSpeechPcmToMp4 } from '@/utils/ffmpeg';
 import { authenticateUpgrade, isAllowedOrigin } from './voiceInputStream';
@@ -72,13 +75,16 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
   return { promise, resolve };
 }
 
-function runRecording(ws: WebSocket, recorder: OatsRecorder): void {
+type RecordingEngine = { name: 'deepgram' | 'neurolink' } | { name: 'neurolink-sdk'; settings: SpeechSettings };
+
+function runRecording(ws: WebSocket, recorder: OatsRecorder, engine: RecordingEngine): void {
   const externalId = randomUUID();
   const startedAt = new Date();
   const entries: TranscriptEntry[] = [];
   /** NeuroLink's lines by their number, for the corrected text that follows each. */
   const lines = new Map<number, TranscriptEntry>();
-  const neurolink = config.oats.sttEngine === 'neurolink' ? config.oats.neurolink : null;
+  /** Deepgram labels speakers live; NeuroLink, as a service or in this process, after stop. */
+  const liveSpeakers = engine.name === 'deepgram';
   // The audio is kept in one temporary file until stop: it becomes the recording played back
   // later, and NeuroLink labels speakers from it first.
   // ponytail: on this pod's disk, so a restart mid-recording loses it (as it loses the unsaved
@@ -135,9 +141,12 @@ function runRecording(ws: WebSocket, recorder: OatsRecorder): void {
       void finish();
     },
   };
-  const deepgram = neurolink
-    ? openNeurolinkStream(neurolink, externalId, handlers)
-    : openDeepgramStream(config.deepgram.apiKey, handlers);
+  const deepgram =
+    engine.name === 'deepgram'
+      ? openDeepgramStream(config.deepgram.apiKey, handlers)
+      : engine.name === 'neurolink-sdk'
+        ? openSdkStream(engine.settings, handlers)
+        : openNeurolinkStream(config.oats.neurolink, externalId, handlers);
 
   // The Call row and the Deepgram socket open side by side: the recorder waits for the slower one only.
   const created = createOatsRecording(recorder, externalId, startedAt);
@@ -145,7 +154,7 @@ function runRecording(ws: WebSocket, recorder: OatsRecorder): void {
     .then(([call]) => {
       logger.info(`${TAG} ready`, { externalId, readyMs: Date.now() - startedAt.getTime() });
       const notesCanvasId = (call.metadata as { notesCanvasId?: string } | null)?.notesCanvasId ?? null;
-      send({ type: 'ready', externalId, startedAt: startedAt.getTime(), notesCanvasId, liveSpeakers: !neurolink });
+      send({ type: 'ready', externalId, startedAt: startedAt.getTime(), notesCanvasId, liveSpeakers });
     })
     .catch((error: unknown) => {
       logger.error(`${TAG} start_failed`, { externalId, error });
@@ -201,11 +210,12 @@ function runRecording(ws: WebSocket, recorder: OatsRecorder): void {
       );
 
       // ponytail: one upload, so a longer recording keeps its live lines, without speakers.
-      // Send it in overlapping pieces and match voices across them (Vaani's Diarizer.stitch) when that matters.
-      if (neurolink && ended && stored && audioSeconds <= MAX_DIARIZED_SECONDS) {
+      // Send it in overlapping pieces and match voices across them when that matters.
+      if (!liveSpeakers && ended && stored && audioSeconds <= MAX_DIARIZED_SECONDS) {
         const labelStartedAt = Date.now();
         try {
-          const turns = await diarizeRecording(neurolink, audioPath, externalId);
+          const turns =
+            engine.name === 'neurolink-sdk' ? await diarizeWithSdk(engine.settings, audioPath) : await diarizeRecording(config.oats.neurolink, audioPath, externalId);
           if (turns.length > 0) {
             await storeOatsTranscript(
               recorder,
@@ -257,10 +267,12 @@ function runRecording(ws: WebSocket, recorder: OatsRecorder): void {
       }
     })());
 
+  const pace = engine.name === 'neurolink-sdk' ? new LivePace(ws, AUDIO_BYTES_PER_SECOND) : undefined;
   ws.on('message', (data, isBinary) => {
     if (isBinary) {
       // ws hands binary frames over as a Buffer (its default binaryType).
       deepgram.sendAudio(data as Buffer);
+      pace?.took(data as Buffer);
       audio.write(data as Buffer);
       return;
     }
@@ -270,7 +282,10 @@ function runRecording(ws: WebSocket, recorder: OatsRecorder): void {
       // Not a control message.
     }
   });
-  ws.on('close', () => void finish());
+  ws.on('close', () => {
+    pace?.stop();
+    void finish();
+  });
   ws.on('error', error => logger.error(`${TAG} socket_error`, { externalId, error: error.message }));
 }
 
@@ -284,8 +299,6 @@ export function attachOatsStreamHandler(httpServer: HttpServer): void {
       socket.write(`HTTP/1.1 ${status}\r\n\r\n`);
       socket.destroy();
     };
-    const engineKey = config.oats.sttEngine === 'neurolink' ? config.oats.neurolink.token : config.deepgram.apiKey;
-    if (!engineKey) return refuse('503 Service Unavailable');
     if (!isAllowedOrigin(req)) {
       logger.warn(`${TAG} Rejected upgrade from disallowed origin: ${req.headers.origin ?? '(none)'}`);
       return refuse('403 Forbidden');
@@ -295,11 +308,15 @@ export function attachOatsStreamHandler(httpServer: HttpServer): void {
       try {
         const recorder = await authenticateUpgrade(req);
         if (!recorder) return refuse('401 Unauthorized');
+        const flagUser = { id: recorder.userId, workspaceId: recorder.workspaceId };
+        const name = await oatsEngine(flagUser);
+        if (!name) return refuse('503 Service Unavailable');
+        const engine = name === 'neurolink-sdk' ? { name, settings: await speechSettings(flagUser) } : { name };
         if (recordingUsers.has(recorder.userId)) return refuse('429 Too Many Requests');
         wss.handleUpgrade(req, socket, head, ws => {
           recordingUsers.add(recorder.userId);
           ws.once('close', () => recordingUsers.delete(recorder.userId));
-          runRecording(ws, recorder);
+          runRecording(ws, recorder, engine);
         });
       } catch (error) {
         logger.error(`${TAG} Upgrade error:`, error);

@@ -111,8 +111,9 @@ export function storeOatsAudio(recorder: OatsRecorder, call: DbCall, audio: Buff
     recorder.userId,
     recorder.workspaceId,
     async () => {
-      const { recording } = await repositories.callRecordings.startActive({
+      const recording = await repositories.callRecordings.create({
         callId: call.id,
+        workspaceId: recorder.workspaceId,
         recordingType: RecordingType.AUDIO_ONLY,
         startedBy: recorder.userId,
       });

@@ -26,7 +26,7 @@
  * session is an `auth_sessions` row.
  */
 
-import { getSdkSsoRefreshUserData, getSdkSsoSignedInUserData } from '@/bypassAcl/sdkSsoServices';
+import { getSdkSsoLastAccessData, getSdkSsoRefreshUserData, getSdkSsoSignedInUserData, getSdkSsoTokenSessionData } from '@/bypassAcl/sdkSsoServices';
 import crypto from 'crypto';
 import { Platform, UserStatus } from '@xyne/shared';
 import { redisService } from './redisService';
@@ -158,6 +158,12 @@ export interface DeviceAuthOrigin {
   userAgent: string | null;
 }
 
+/** Which client a refresh session is for, kept with the session. The SDK's own when absent. */
+export interface RefreshSessionClient {
+  name: string;
+  deviceName: string | null;
+}
+
 /** Data stored for a device authorization request */
 export interface DeviceAuthRequest {
   userCode: string;
@@ -197,6 +203,15 @@ export function normalizeUserCode(raw: string): string | null {
     return null;
   }
   return `${chars.slice(0, 4)}-${chars.slice(4)}`;
+}
+
+/** What a session's row says of the client it was started from. */
+function deviceInfoOf(session: { deviceInfo: string | null } | null): { client?: unknown; deviceName?: unknown } {
+  try {
+    return (JSON.parse(session?.deviceInfo ?? '{}') ?? {}) as { client?: unknown; deviceName?: unknown };
+  } catch {
+    return {};
+  }
 }
 
 function hashRefreshToken(refreshToken: string): string {
@@ -412,8 +427,9 @@ class SdkSsoService {
    * for the new session is minted here, as a refresh would, and replaces it.
    */
   async startRefreshSession(
-    session: SdkSsoSession,
+    session: Pick<SdkSsoSession, 'userId' | 'workspaceId'>,
     origin: DeviceAuthOrigin,
+    client?: RefreshSessionClient,
   ): Promise<SdkSsoRefreshStart> {
     // A public route (/poll): no request user, so the lookup runs as system (bypassAcl).
     const user = await getSdkSsoSignedInUserData(session.userId);
@@ -433,7 +449,8 @@ class SdkSsoService {
       refreshTokenHash: storedRefreshToken(hashRefreshToken(refreshToken)),
       refreshTokenExpiry,
       deviceInfo: {
-        client: 'xyne-sso',
+        client: client?.name ?? 'xyne-sso',
+        ...(client && { deviceName: client.deviceName }),
         userAgent: origin.userAgent?.slice(0, MAX_USER_AGENT_LENGTH) ?? null,
         ip: origin.ip,
         timestamp: new Date().toISOString(),
@@ -456,6 +473,13 @@ class SdkSsoService {
     };
   }
 
+  /** The device a session was started from, as its client named it (see RefreshSessionClient). */
+  async deviceNameOf(sessionId: string): Promise<string | null> {
+    const session = await db.authSession.findUnique({ where: { id: sessionId }, select: { deviceInfo: true } });
+    const { deviceName } = deviceInfoOf(session);
+    return typeof deviceName === 'string' ? deviceName : null;
+  }
+
   /**
    * Trade a refresh token for a new session JWT and a new refresh token.
    *
@@ -467,19 +491,19 @@ class SdkSsoService {
    *   token answers with the pair it was rotated to, so local processes sharing
    *   one sign-in that refresh at the same moment all land on the same pair.
    *   Two refreshes racing on the same token are settled by a SET NX on the
-   *   grace key: one rotates, the other waits for its result.
+   *   grace key: one rotates, the other waits for its result. A client that retries
+   *   slowly when an answer is lost asks for a longer window (`graceSeconds`).
+   * - `client` names whose sessions this is for; another client's token is refused unspent.
    */
-  async refresh(refreshToken: string): Promise<SdkSsoRefreshResult> {
+  async refresh(refreshToken: string, { graceSeconds = ROTATION_GRACE_SECONDS, client }: { graceSeconds?: number; client?: string } = {}): Promise<SdkSsoRefreshResult> {
     const hash = hashRefreshToken(refreshToken);
     const rotatedKey = `${ROTATED_KEY_PREFIX}${hash}`;
 
     const settled = await this.awaitRotation(rotatedKey);
     if (settled) return settled;
 
-    const session = await db.authSession.findUnique({
-      where: { refreshToken: storedRefreshToken(hash) },
-      select: { id: true, orgMemberId: true, status: true, refreshTokenExpiry: true },
-    });
+    // A public route: the session lookups run as system (bypassAcl).
+    const session = await getSdkSsoTokenSessionData(storedRefreshToken(hash));
 
     if (!session) {
       // Checked again: a concurrent rotation may have claimed the token
@@ -499,10 +523,11 @@ class SdkSsoService {
 
     // Session live, member still in the org, and the user row the SDK session
     // was approved for (its workspace) still active.
+    if (client && deviceInfoOf(session).client !== client) return { status: 'invalid' };
     if (session.status !== AuthSessionStatus.ACTIVE || session.refreshTokenExpiry <= new Date()) {
       return { status: 'invalid' };
     }
-    const access = await authSessionService.lastWorkspaceAccess(session.id);
+    const access = await getSdkSsoLastAccessData(session.id);
     // A public route (/refresh): no request user, so the lookup runs as system (bypassAcl).
     const user = access ? await getSdkSsoRefreshUserData(session.orgMemberId, access.workspaceId) : null;
     if (
@@ -553,7 +578,7 @@ class SdkSsoService {
       refreshExpiresAt: session.refreshTokenExpiry.getTime(),
     };
 
-    await redisService.set(rotatedKey, JSON.stringify({ session: refreshed }), ROTATION_GRACE_SECONDS);
+    await redisService.set(rotatedKey, JSON.stringify({ session: refreshed }), graceSeconds);
     const remainingSeconds = Math.ceil((session.refreshTokenExpiry.getTime() - Date.now()) / 1000);
     if (remainingSeconds > 0) {
       await redisService.set(`${SPENT_KEY_PREFIX}${hash}`, session.id, remainingSeconds);
@@ -590,10 +615,7 @@ class SdkSsoService {
    */
   async revokeRefreshToken(refreshToken: string): Promise<void> {
     const hash = hashRefreshToken(refreshToken);
-    const session = await db.authSession.findUnique({
-      where: { refreshToken: storedRefreshToken(hash) },
-      select: { id: true },
-    });
+    const session = await getSdkSsoTokenSessionData(storedRefreshToken(hash));
     const sessionId = session?.id ?? (await redisService.get(`${SPENT_KEY_PREFIX}${hash}`));
     if (!sessionId) return;
     await authSessionService.revokeById(sessionId, AuthSessionRevokeReason.LOGOUT);

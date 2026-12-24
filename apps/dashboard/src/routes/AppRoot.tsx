@@ -147,6 +147,7 @@ const TermsOfServiceScreen = lazy(() => import('./TermsOfServiceScreen/TermsOfSe
 const PrivacyPolicyScreen = lazy(() => import('./PrivacyPolicyScreen/PrivacyPolicyScreen'));
 const WorkspaceSelectionScreen = lazy(() => import('./WorkspaceSelectionScreen'));
 const SdkSsoAuthorizeScreen = lazy(() => import('./SdkSsoAuthorizeScreen'));
+const AppSignInScreen = lazy(() => import('./AppSignInScreen'));
 const QuestionnaireScreen = lazy(() => import('./QuestionnaireScreen/QuestionnaireScreen'));
 const IntentPlaygroundScreen = lazy(() => import('./IntentPlaygroundScreen'));
 const ChatScreen = lazy(() => import('./ChatScreen/ChatScreen'));
@@ -2254,6 +2255,10 @@ export const router = createBrowserRouter([
       {
         path: '/sdk-sso/authorize',
         element: <SdkSsoAuthorizeScreen />,
+      },
+      {
+        path: '/sdk-sso/app',
+        element: <AppSignInScreen />,
       },
       {
         path: '/workspaces',
