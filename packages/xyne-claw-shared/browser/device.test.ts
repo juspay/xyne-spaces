@@ -324,7 +324,7 @@ describe("a device key approved elsewhere", () => {
     const stop = new AbortController();
     const stopped = expect((await client().approveElsewhere()).approved(stop.signal)).rejects.toThrow();
     stop.abort();
-    await vi.advanceTimersByTimeAsync(3_000);
+    await vi.advanceTimersByTimeAsync(5_000);
     await stopped;
     const late = expect((await client().approveElsewhere()).approved(new AbortController().signal)).rejects.toMatchObject({ reason: "approval-timeout" });
     await vi.advanceTimersByTimeAsync(16 * 60_000);

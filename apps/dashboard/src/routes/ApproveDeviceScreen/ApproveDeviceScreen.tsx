@@ -2,10 +2,15 @@ import { FormEvent, ReactElement, ReactNode, useEffect, useState } from 'react';
 import { useAuth } from '../../hooks/useAuth';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
-import { approveDesktopApp } from '../../services/claw/clawDevice';
+import { approveDesktopApp, type PasskeyFailure } from '../../services/claw/clawDevice';
 import { FAILURE_TEXT } from '../../components/ClawDeviceApproval/ClawDeviceApproval.utils';
 
-const WRONG_CODE = "That isn't the code your desktop app shows. Check it and try again.";
+/** Why the app wasn't approved, where this page says it differently from FAILURE_TEXT. */
+const PROBLEM: Partial<Record<PasskeyFailure | 'wrong-code', string>> = {
+  'passkey-cancelled': 'The passkey prompt was closed. Try again.',
+  failed: "Couldn't approve the app. Try again.",
+  'wrong-code': "That isn't the code your desktop app shows. Check it and try again.",
+};
 
 function Card({ title, children }: { title: string; children: ReactNode }): ReactElement {
   return (
@@ -44,13 +49,9 @@ export default function ApproveDeviceScreen(): ReactElement {
     e.preventDefault();
     setProblem(null);
     setState('approving');
-    const failed = await approveDesktopApp({ email: user?.email, name: user?.name }, key, code);
+    const failed = await approveDesktopApp(key, code);
     setState(failed ? 'asking' : 'approved');
-    if (failed === 'wrong-code') setProblem(WRONG_CODE);
-    else if (failed === 'passkey-cancelled')
-      setProblem('The passkey prompt was closed. Try again.');
-    else if (failed === 'failed') setProblem("Couldn't approve the app. Try again.");
-    else if (failed) setProblem(FAILURE_TEXT[failed].text);
+    if (failed) setProblem(PROBLEM[failed] ?? FAILURE_TEXT[failed as PasskeyFailure].text);
   };
 
   if (isLoading) return <Card title='One moment…'>{null}</Card>;

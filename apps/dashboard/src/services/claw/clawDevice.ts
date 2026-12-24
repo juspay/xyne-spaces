@@ -88,7 +88,10 @@ export type ClawApprovalFailure =
   | keyof typeof PASSKEY_SETUP_FAILURES
   | 'failed';
 
-const APPROVAL_FAILURES: readonly ClawApprovalFailure[] = [
+/** Those a browser approving a device can meet: all but the desktop app's own. */
+export type PasskeyFailure = Exclude<ClawApprovalFailure, 'app-not-approved'>;
+
+const APPROVAL_FAILURES: readonly PasskeyFailure[] = [
   'passkey-cancelled',
   'sign-in-again',
   'passkeys-unsupported',
@@ -108,13 +111,13 @@ export async function approveClawDevice(
     void queryClient.invalidateQueries({ queryKey: ['claw-devices'] });
     return null;
   } catch (err) {
-    // The desktop app can't ask for a passkey: it is approved in a browser (ClawDeviceApproval).
-    if (isElectronApp()) return 'app-not-approved';
-    return approvalFailure(err, 'approval from the turn card failed');
+    const failure = approvalFailure(err, 'approval from the turn card failed');
+    // The desktop app is approved in a browser instead (ClawDeviceApproval).
+    return failure === 'passkeys-unsupported' && isElectronApp() ? 'app-not-approved' : failure;
   }
 }
 
-function approvalFailure(err: unknown, what: string): ClawApprovalFailure {
+function approvalFailure(err: unknown, what: string): PasskeyFailure {
   const reason = err instanceof HttpError ? err.reason : '';
   logger.warn(LogEvent.FRONTEND_ERROR, {
     type: 'claw_device',
@@ -143,7 +146,10 @@ export async function startDesktopApproval(): Promise<DesktopApproval> {
   return {
     code,
     link: `${window.location.origin}${APPROVE_DEVICE_PATH}#${about.toString()}`,
-    approved,
+    approved: async signal => {
+      await approved(signal);
+      void queryClient.invalidateQueries({ queryKey: ['claw-devices'] });
+    },
   };
 }
 
@@ -152,12 +158,11 @@ export async function startDesktopApproval(): Promise<DesktopApproval> {
  * Resolves to null once approved, else to why it wasn't ("wrong-code": not the code that app shows).
  */
 export async function approveDesktopApp(
-  user: ClawPasskeyUser,
   publicKey: string,
   code: string,
-): Promise<ClawApprovalFailure | 'wrong-code' | null> {
+): Promise<PasskeyFailure | 'wrong-code' | null> {
   try {
-    await devices.approveOther(passkeyUser(user), publicKey, code);
+    await devices.approveOther(passkeyUser(signedInPasskeyUser()), publicKey, code);
     return null;
   } catch (err) {
     if (err instanceof HttpError && err.reason === 'wrong-code') return 'wrong-code';

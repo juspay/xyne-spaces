@@ -1,5 +1,9 @@
 import { PASSKEY_SETUP_FAILURES } from '../../../../../packages/xyne-claw-shared/browser/device';
-import type { ClawApprovalFailure } from '../../services/claw/clawDevice';
+import type { PasskeyFailure } from '../../services/claw/clawDevice';
+import { isElectronApp } from '../../utils/electronApp';
+
+/** What is being approved, in words. */
+export const THIS = isElectronApp() ? 'app' : 'browser';
 
 const setup = (reason: keyof typeof PASSKEY_SETUP_FAILURES): { text: string; canRetry: true } => ({
   text: PASSKEY_SETUP_FAILURES[reason],
@@ -8,7 +12,7 @@ const setup = (reason: keyof typeof PASSKEY_SETUP_FAILURES): { text: string; can
 
 /* eslint-disable @typescript-eslint/naming-convention -- keyed by the device client's reason codes */
 /** What to tell the user when approving this browser didn't work, and whether to offer it again. */
-export const FAILURE_TEXT: Record<ClawApprovalFailure, { text: string; canRetry: boolean }> = {
+export const FAILURE_TEXT: Record<PasskeyFailure, { text: string; canRetry: boolean }> = {
   'passkey-cancelled': {
     text: 'The passkey prompt was closed. Approve again to continue.',
     canRetry: true,
@@ -20,10 +24,6 @@ export const FAILURE_TEXT: Record<ClawApprovalFailure, { text: string; canRetry:
   'passkeys-unsupported': {
     text: "This app can't use passkeys yet. Open Ask AI in Chrome, Safari or Edge to use Claw.",
     canRetry: false,
-  },
-  'app-not-approved': {
-    text: "This app isn't approved for Claw yet.",
-    canRetry: true,
   },
   'code-expired': setup('code-expired'),
   'too-many-codes': setup('too-many-codes'),

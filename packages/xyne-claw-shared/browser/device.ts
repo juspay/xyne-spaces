@@ -255,40 +255,7 @@ async function newDeviceKey(): Promise<{ privateKey: CryptoKey; publicKey: strin
  * when they have none): the device's id and when it expires (30 days). Call from a click.
  */
 async function approveKey(api: DeviceApi, user: User, vouch: SpacesVouch, devicePublicKey: string, name: string): Promise<z.output<typeof Approved>> {
-  try {
-    // ask server for an "approve" challenge tied to this public key (+ a label like "Chrome on macOS" for Settings)
-    const ask = () => api("challenge", { purpose: "approve", devicePublicKey, label: name }, Challenge);
-    let c: z.output<typeof Challenge>;
-    try {
-      c = await ask();
-    } catch (err) {
-      if (!(err instanceof HttpError && err.reason === "no-passkey")) throw err;
-      await registerPasskey(api, user, vouch);
-      c = await ask();
-    }
-    // the user's passkey signs the challenge, which is this device's public key (ownChallenge)
-    const challenge = await ownChallenge(c, "approve", [devicePublicKey]);
-    const cred = (await navigator.credentials.get({
-      publicKey: {
-        challenge: unb64url(challenge),
-        rpId: location.hostname,
-        allowCredentials: c.credentialIds.map((id) => ({ type: "public-key" as const, id: unb64url(id) })),
-        userVerification: "required",
-        timeout: 120_000,
-      },
-    })) as PublicKeyCredential | null;
-    if (!cred) throw new HttpError(400, "passkey-cancelled");
-    const r = cred.response as AuthenticatorAssertionResponse;
-    // send the signed approval; the data plane checks it against the saved passkey
-    return await api("approve", {
-      challenge,
-      assertion: { id: cred.id, clientDataJSON: b64url(r.clientDataJSON), authenticatorData: b64url(r.authenticatorData), signature: b64url(r.signature) },
-    }, Approved);
-  } catch (err) {
-    // A cancelled prompt is NotAllowedError: the user said no.
-    if (err instanceof DOMException && err.name === "NotAllowedError") throw new HttpError(400, "passkey-cancelled");
-    throw err;
-  }
+  return api("approve", await passkeyProof(api, user, vouch, "approve", { devicePublicKey, label: name }, [devicePublicKey]), Approved);
 }
 
 /** No I, L, O or U: letters and digits people don't mix up. */
@@ -311,7 +278,7 @@ export function isDeviceKey(publicKey: string): boolean {
 }
 
 /** How often, and for how long, an app asks whether its key was approved. */
-const APPROVAL_POLL_MS = 3_000;
+const APPROVAL_POLL_MS = 5_000;
 const APPROVAL_WAIT_MS = 15 * 60 * 1000;
 
 /** This app's new device key, waiting to be approved in a browser. */
@@ -327,6 +294,7 @@ async function approveElsewhere(api: DeviceApi): Promise<PendingDevice> {
   const key = await sha256Hex(publicKey);
   const approved = async (signal: AbortSignal): Promise<void> => {
     for (const until = Date.now() + APPROVAL_WAIT_MS; Date.now() < until; ) {
+      await new Promise((r) => setTimeout(r, APPROVAL_POLL_MS));
       // A list that fails (offline for a moment) is asked for again.
       const device = (await api("list", {}, DeviceList).catch(() => null))?.devices.find((d) => d.key === key);
       signal.throwIfAborted();
@@ -335,8 +303,6 @@ async function approveElsewhere(api: DeviceApi): Promise<PendingDevice> {
         checkedAt = Date.now();
         return;
       }
-      await new Promise((r) => setTimeout(r, APPROVAL_POLL_MS));
-      signal.throwIfAborted();
     }
     throw new HttpError(408, "approval-timeout");
   };
@@ -402,7 +368,7 @@ type PasskeyProof = { challenge: string; assertion: { id: string; clientDataJSON
  * exactly `approved` (computed here first; Touch ID every time, the device key is not used).
  * Registers a first passkey when the user has none, unless `vouch` is null. Call from a click.
  */
-async function passkeyProof(api: DeviceApi, user: User, vouch: SpacesVouch | null, purpose: Exclude<BoundPurpose, "approve">, body: Record<string, unknown>, approved: string[]): Promise<PasskeyProof> {
+async function passkeyProof(api: DeviceApi, user: User, vouch: SpacesVouch | null, purpose: BoundPurpose, body: Record<string, unknown>, approved: string[]): Promise<PasskeyProof> {
   if (!hasPasskeys()) throw new HttpError(400, "passkeys-unsupported");
   const ask = () => api("challenge", { purpose, ...body }, Challenge);
   try {

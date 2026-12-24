@@ -2,10 +2,10 @@ import { ReactElement, useEffect, useRef, useState } from 'react';
 import { cn } from '@/utils/classNames';
 import { Button } from '@/components/ui/Button';
 import { startDesktopApproval, type DesktopApproval } from '@/services/claw/clawDevice';
-import { copyTextToClipboard } from '@/utils/clipboardUtils';
+import { useCopyButton } from '@/hooks/useCopyButton';
 import type { ClawDeviceApprovalProps } from './ClawDeviceApproval.types';
 
-type Step = 'idle' | 'starting' | 'waiting' | 'sending' | 'sent' | 'timed-out' | 'failed';
+type Step = 'idle' | 'busy' | 'waiting' | 'sent' | 'timed-out' | 'failed';
 
 const STOPPED: Partial<Record<Step, string>> = {
   'timed-out': "The app wasn't approved in time. Try again to get a new code.",
@@ -18,12 +18,13 @@ const STOPPED: Partial<Record<Step, string>> = {
  */
 export function ApproveInBrowser({
   onApproved,
-  label = 'Approve this app and send',
+  label,
   doneText,
   className,
 }: ClawDeviceApprovalProps): ReactElement {
   const [step, setStep] = useState<Step>('idle');
   const [approval, setApproval] = useState<DesktopApproval | null>(null);
+  const { copied, copy } = useCopyButton();
   const waiting = useRef<AbortController | null>(null);
 
   useEffect(() => (): void => waiting.current?.abort(), []);
@@ -33,7 +34,7 @@ export function ApproveInBrowser({
   const start = async (): Promise<void> => {
     waiting.current?.abort();
     const { signal } = (waiting.current = new AbortController());
-    setStep('starting');
+    setStep('busy');
     try {
       const pending = await startDesktopApproval();
       if (signal.aborted) return;
@@ -41,18 +42,13 @@ export function ApproveInBrowser({
       setStep('waiting');
       openPage(pending.link);
       await pending.approved(signal);
+      setStep('busy');
+      await onApproved();
+      setStep(doneText ? 'sent' : 'idle');
     } catch (err) {
       if (signal.aborted) return;
       const timedOut = (err as { reason?: unknown }).reason === 'approval-timeout';
       setStep(timedOut ? 'timed-out' : 'failed');
-      return;
-    }
-    setStep('sending');
-    try {
-      await onApproved();
-      setStep(doneText ? 'sent' : 'idle');
-    } catch {
-      setStep('failed');
     }
   };
 
@@ -80,11 +76,11 @@ export function ApproveInBrowser({
           <Button
             size='sm'
             variant='ghost'
-            onClick={() => void copyTextToClipboard(approval.link)}
+            onClick={() => copy(approval.link)}
             data-track-category='ask-ai'
             data-track-name='CLAW_APPROVE_APP_COPY_LINK'
           >
-            Copy link
+            {copied ? 'Copied' : 'Copy link'}
           </Button>
         </div>
         <p>Your passkey is in another browser? Copy the link and open it there.</p>
@@ -92,19 +88,18 @@ export function ApproveInBrowser({
     );
   }
 
-  const busy = step === 'starting' || step === 'sending';
   return (
     <div className={cn('mt-2 flex flex-col gap-2', className)}>
       {STOPPED[step] && <p className='text-xs text-muted-foreground'>{STOPPED[step]}</p>}
       <div>
         <Button
           size='sm'
-          disabled={busy}
+          disabled={step === 'busy'}
           onClick={() => void start()}
           data-track-category='ask-ai'
           data-track-name='CLAW_APPROVE_APP'
         >
-          {busy ? 'One moment…' : label.replace('this browser', 'this app')}
+          {step === 'busy' ? 'One moment…' : label}
         </Button>
       </div>
     </div>
