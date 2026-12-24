@@ -1509,6 +1509,19 @@ export default class BrowserSteps {
     await testContext.activePage.locator(selector).first().hover();
   }
 
+  // A real mouse click on the page, just outside the element's top-left corner, as a person
+  // clicking away from a dialog. A modal dialog makes the rest of the page ignore the pointer,
+  // so this clicks by position instead of on another element.
+  @Step('clicking outside <selector>')
+  public async clickOutside(selector: string): Promise<void> {
+    const page = testContext.activePage;
+    const box = await page.locator(selector).first().boundingBox();
+    assert.ok(box, `Element "${selector}" has no box on screen`);
+    const x = box.x > 20 ? box.x - 10 : box.x + box.width + 10;
+    const y = box.y > 20 ? box.y - 10 : box.y + box.height + 10;
+    await page.mouse.click(x, y);
+  }
+
   @Step('attaching fixture file <fileName> to <selector>')
   public async attachFixtureFile(fileName: string, selector: string): Promise<void> {
     const filePath = path.join(FIXTURE_FILES_DIR, fileName);
