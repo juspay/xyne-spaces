@@ -553,6 +553,16 @@ export class AuthSessionService {
       return false;
     }
   }
+
+  /**
+   * Which of these sids were logged out within the last access-token lifetime, in one read.
+   * Throws on Redis errors so the caller decides (the websocket gate then sends nothing).
+   */
+  async revokedSessions(sessionIds: string[]): Promise<Set<string>> {
+    if (sessionIds.length === 0) return new Set();
+    const values = await redisService.mget(sessionIds.map(sessionId => `${REVOKED_SESSION_KEY_PREFIX}${sessionId}`));
+    return new Set(sessionIds.filter((_, index) => values[index] !== null));
+  }
 }
 
 export const authSessionService = new AuthSessionService();

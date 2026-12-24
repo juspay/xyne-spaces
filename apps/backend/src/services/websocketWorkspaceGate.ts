@@ -10,6 +10,9 @@ export type GatedSocket = Socket & { workspaceId?: string; authSessionId?: strin
  */
 export type WorkspaceSessionLogins = ReadonlySet<string>;
 
+/** Which of these auth session ids were logged out or revoked (authSessionService.revokedSessions). */
+export type RevokedSessionsLookup = (authSessionIds: string[]) => Promise<ReadonlySet<string>>;
+
 /**
  * Events that carry no tenant data and go to every socket of the deployment. Adding one here
  * is a reviewed change; anything with a workspace in it goes through sendToRoom/sendToSocket.
@@ -23,9 +26,16 @@ export type DeploymentWideEvent = (typeof DEPLOYMENT_WIDE_EVENTS)[number];
  * gets it only if it is authenticated in that workspace: the workspace of its token, or one its
  * auth session has entered, when the caller passes those logins. Rooms are routing only: a socket
  * from another workspace that got into a room still receives nothing.
+ *
+ * The token is only verified at the handshake, so every send also checks the revoked-session list:
+ * a socket whose auth session was logged out or revoked since gets nothing and is disconnected.
+ * Sends never throw.
  */
 export class WebSocketWorkspaceGate {
-  constructor(private readonly getIo: () => SocketIOServer | null) {}
+  constructor(
+    private readonly getIo: () => SocketIOServer | null,
+    private readonly revokedSessions: RevokedSessionsLookup,
+  ) {}
 
   isAuthenticatedIn(
     socket: GatedSocket,
@@ -37,45 +47,57 @@ export class WebSocketWorkspaceGate {
     return !!socket.authSessionId && !!sessionLogins?.has(socket.authSessionId);
   }
 
-  sendToSocket(
+  async sendToSocket(
     socket: GatedSocket,
     workspaceId: string | null | undefined,
     event: string,
     data: unknown,
     sessionLogins?: WorkspaceSessionLogins,
-  ): boolean {
+  ): Promise<boolean> {
     if (!this.isAuthenticatedIn(socket, workspaceId, sessionLogins)) {
       logger.warn(`[WS-GATE] Not sending ${event} to socket ${socket.id}: not authenticated in workspace ${workspaceId ?? '(none)'}`);
       return false;
     }
-    socket.emit(event, data);
+    const [live] = await this.dropRevoked([socket], event);
+    if (!live) return false;
+    live.emit(event, data);
     return true;
   }
 
   /** A socket on this pod, by id; false when it is not connected here. */
-  sendToSocketId(
+  async sendToSocketId(
     socketId: string,
     workspaceId: string | null | undefined,
     event: string,
     data: unknown,
     sessionLogins?: WorkspaceSessionLogins,
-  ): boolean {
+  ): Promise<boolean> {
     const socket = this.getIo()?.sockets.sockets.get(socketId) as GatedSocket | undefined;
     if (!socket) return false;
     return this.sendToSocket(socket, workspaceId, event, data, sessionLogins);
   }
 
   /** This pod's members of `room` that are authenticated in `workspaceId`; returns how many got it. */
-  sendToRoom(
+  async sendToRoom(
     room: string,
     workspaceId: string | null | undefined,
     event: string,
     data: unknown,
     options: { exceptSocketId?: string } = {},
-  ): number {
+  ): Promise<number> {
     const io = this.getIo();
     if (!io) return 0;
-    const recipients = this.authorizedRoomMembers(room, workspaceId).filter((id) => id !== options.exceptSocketId);
+    const members = this.authorizedRoomMembers(room, workspaceId)
+      .filter((id) => id !== options.exceptSocketId)
+      .flatMap((id) => {
+        const socket = io.sockets.sockets.get(id) as GatedSocket | undefined;
+        return socket ? [socket] : [];
+      });
+    if (members.length === 0) return 0;
+    const recipients = (await this.dropRevoked(members, event))
+      // Disconnected while the revoked list was being read.
+      .filter((socket) => socket.connected)
+      .map((socket) => socket.id);
     if (recipients.length === 0) return 0;
     // One encode for the whole set; socket ids are rooms in Socket.IO.
     io.to(recipients).emit(event, data);
@@ -106,5 +128,31 @@ export class WebSocketWorkspaceGate {
 
   sendToEveryone(event: DeploymentWideEvent, data: unknown): void {
     this.getIo()?.emit(event, data);
+  }
+
+  /**
+   * The sockets whose auth session is still live, in one lookup; the rest are disconnected so
+   * they reconnect and meet the handshake's revocation check. A socket without an auth session
+   * (SDK device-flow) has nothing to look up. If the lookup fails nothing is sent.
+   */
+  private async dropRevoked(sockets: GatedSocket[], event: string): Promise<GatedSocket[]> {
+    const sessionIds = [...new Set(sockets.flatMap((socket) => (socket.authSessionId ? [socket.authSessionId] : [])))];
+    if (sessionIds.length === 0) return sockets;
+    let revoked: ReadonlySet<string>;
+    try {
+      revoked = await this.revokedSessions(sessionIds);
+    } catch (error) {
+      logger.error(`[WS-GATE] Not sending ${event}: could not read revoked sessions`, {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return [];
+    }
+    if (revoked.size === 0) return sockets;
+    return sockets.filter((socket) => {
+      if (!socket.authSessionId || !revoked.has(socket.authSessionId)) return true;
+      logger.warn(`[WS-GATE] Not sending ${event} to socket ${socket.id}: auth session ${socket.authSessionId} was revoked; disconnecting`);
+      socket.disconnect(true);
+      return false;
+    });
   }
 }
