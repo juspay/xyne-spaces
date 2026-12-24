@@ -3,7 +3,10 @@ import { GoogleAuth } from 'google-auth-library';
 export interface RedisIamAuthOptions {
   /** The server's own CA, as base64 of its PEM. The token is only sent to a server it signed. */
   tlsCa: string | undefined;
-  /** Called each time a token cannot be fetched; the client waits and tries again. */
+  /**
+   * Called each time a token cannot be fetched. The client waits and tries again; its waiting commands
+   * fail every `maxRetriesPerRequest` + 1 failures, as they do when ioredis cannot reach the server.
+   */
   onTokenError?: (error: Error) => void;
 }
 
@@ -17,9 +20,11 @@ interface RedisClient {
     username?: string | undefined;
     password?: string | undefined;
     connectTimeout?: number | undefined;
+    maxRetriesPerRequest?: number | null | undefined;
     tls?: object | undefined;
   };
   connect(): Promise<void>;
+  flushQueue(error: Error): void;
   on(event: 'connect', listener: () => void): unknown;
   once(event: 'end', listener: () => void): unknown;
   off(event: 'end', listener: () => void): unknown;
@@ -121,6 +126,8 @@ export function installRedisIamAuth(RedisClass: { prototype: object }, options: 
   proto.connect = function (this: RedisClient) {
     const inFlight = connecting.get(this);
     if (inFlight) return inFlight;
+    // Already open or opening: ioredis refuses the call. Going on would open a second connection.
+    if (OPEN_STATUSES.has(this.status)) return originalConnect.call(this);
 
     const attempt = connectWithToken(this).finally(() => connecting.delete(this));
     connecting.set(this, attempt);
@@ -144,6 +151,7 @@ export function installRedisIamAuth(RedisClass: { prototype: object }, options: 
         break;
       } catch (error) {
         options.onTokenError?.(toError(error));
+        failWaitingCommandsAtLimit(client, failures);
         await pause(client, retryDelay(failures));
       }
     }
@@ -174,6 +182,16 @@ export function installRedisIamAuth(RedisClass: { prototype: object }, options: 
   }
 
   return true;
+}
+
+const OPEN_STATUSES = new Set(['connecting', 'connect', 'ready']);
+
+function failWaitingCommandsAtLimit(client: RedisClient, failures: number): void {
+  const limit = client.options.maxRetriesPerRequest;
+  if (typeof limit !== 'number' || limit < 0 || failures % (limit + 1) !== 0) return;
+  const error = new Error(`Reached the max retries per request limit (which is ${limit}): no access token for Redis.`);
+  error.name = 'MaxRetriesPerRequestError';
+  client.flushQueue(error);
 }
 
 /** ioredis sets `condition` inside connect(); commands queued while the token loads read it. */

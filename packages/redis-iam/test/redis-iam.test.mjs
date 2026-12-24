@@ -136,6 +136,30 @@ test('a server that refuses the login is not flooded, and the client recovers', 
   assert.equal(await redis.ping(), 'PONG');
 });
 
+test('commands fail at the retry limit of their client while it keeps trying, then work again', async () => {
+  answer = 'error';
+  const redis = client(own.cert, { maxRetriesPerRequest: 1 });
+  const started = Date.now();
+  await assert.rejects(redis.ping(), /max retries per request limit/);
+  assert.ok(Date.now() - started < 3_000, `${Date.now() - started} ms`);
+  assert.equal(redis.status, 'wait');
+  assert.equal(sockets.size, 0);
+  answer = 'token';
+  assert.equal(await redis.ping(), 'PONG');
+});
+
+test('connect() on a connected client is refused and opens no second connection', async () => {
+  const redis = client();
+  await redis.ping();
+  await assert.rejects(redis.connect(), /already connecting\/connected/);
+  await sleep(300);
+  assert.equal(sockets.size, 1);
+  assert.equal(await redis.ping(), 'PONG');
+  redis.disconnect();
+  await sleep(200);
+  assert.deepEqual([...sockets].filter((socket) => !socket.destroyed), []);
+});
+
 test('a client closed while it waits to retry ends at once', async () => {
   const redis = client();
   await redis.ping();
