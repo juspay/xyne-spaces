@@ -28,7 +28,7 @@ function toOrigin(value: string | undefined): string | null {
   }
 }
 
-export function configOrigins(): string[] {
+function callbackUrls(): string[] {
   const extra = (process.env["CLUSTER_CALLBACK_ORIGINS"] ?? "")
     .split(",")
     .map((entry) => entry.trim())
@@ -39,6 +39,13 @@ export function configOrigins(): string[] {
     CONFIG.xyneClawUrl,
     CONFIG.spacesInternalUrl,
     CONFIG.spacesBackendUrl,
+    ...extra,
+  ];
+}
+
+export function configOrigins(): string[] {
+  return [
+    ...callbackUrls(),
     CONFIG.clawDataPlaneUrl,
     CONFIG.clawEncryptionUrl,
     // TODO(claw-enc): move to the claw encryption service
@@ -51,7 +58,6 @@ export function configOrigins(): string[] {
     CONFIG.bitbucketDashboardBaseUrl,
     // The python agent's /transcribe-audio (surfaces/messaging/transcribe.ts).
     CONFIG.pythonAgentUrl,
-    ...extra,
   ]
     .map(toOrigin)
     .filter((origin): origin is string => origin !== null);
@@ -97,27 +103,27 @@ export async function providerFetch(rawUrl: string, hosts: readonly string[], in
   if (!hosts.some((allowed) => host === allowed.toLowerCase())) {
     throw new SafeFetchError(`${host} is not one of the provider's hosts`, "blocked-address", rawUrl);
   }
-  return fetch(url, init);
+  return fetch(url, { ...init, redirect: "error" });
 }
 
-/**
- * A callback or progress URL a run named: a configured internal origin as it is, anything
- * else only when it resolves to a public address (safeFetch).
- */
-export function callbackFetch(rawUrl: string, init: RequestInit = {}, opts: SafeFetchOptions = {}): Promise<Response> {
-  if (isConfigOrigin(rawUrl)) return internalFetch(rawUrl, init, opts);
-  // A Kubernetes service name only resolves inside the cluster: Spaces' own callback
-  // targets under another service name (xyne-backend vs xyne-backend-02). Names only,
-  // never private IP literals (the metadata address is one).
-  if (isClusterServiceName(rawUrl)) return safeFetch(rawUrl, init, { ...opts, allowPrivate: true });
-  return safeFetch(rawUrl, init, opts);
+// Spaces advertises either backend service name in the same Kubernetes namespace.
+function spacesServiceOrigin(origin: string): string {
+  return origin.replace(/^(https?:\/\/xyne-backend)(?:-02)?(\.[\w-]+\.svc)(?:\.cluster\.local)?(:\d+)?$/, "$1$2$3");
 }
 
-function isClusterServiceName(rawUrl: string): boolean {
-  try {
-    const host = new URL(rawUrl).hostname.toLowerCase();
-    return host.endsWith(".svc") || host.endsWith(".svc.cluster.local") || host.endsWith(".cluster.local");
-  } catch {
-    return false;
+/** Run results go to configured callback services or to public destinations. */
+export async function callbackFetch(rawUrl: string, init: RequestInit = {}, opts: SafeFetchOptions = {}): Promise<Response> {
+  const origin = toOrigin(rawUrl);
+  const internal = origin !== null && callbackUrls().some((url) => {
+    const base = toOrigin(url);
+    if (base === origin) return true;
+    if (!base || (url !== CONFIG.spacesInternalUrl && url !== CONFIG.spacesBackendUrl)) return false;
+    return spacesServiceOrigin(base) === spacesServiceOrigin(origin);
+  });
+  // Private access is for the named destination only.
+  if (internal) return safeFetch(rawUrl, init, { ...opts, allowPrivate: true, maxRedirects: 0 });
+  if (origin && /\.(?:svc|cluster\.local)$/.test(new URL(rawUrl).hostname)) {
+    throw new SafeFetchError("Target is not a configured callback service", "not-config-origin", rawUrl);
   }
+  return safeFetch(rawUrl, init, { ...opts, allowPrivate: false });
 }

@@ -16,6 +16,8 @@ import {
   resolveSurfaceTenant,
   SurfaceResolverError,
 } from "../../../lib/surface-resolver.js";
+import { redisService } from "../../../redis.js";
+import { MAX_TIMESTAMP_SKEW_SECONDS } from "../const.js";
 import { postResponseUrl } from "../api.js";
 import { connectedSurfaceBotToken, postSlackMessage } from "../delivery.js";
 import { dispatchSlackRun, slackConversationId, type BoundSlackSurfaceAgent } from "../dispatch.js";
@@ -55,8 +57,17 @@ async function handleCommand(req: Request, res: Response): Promise<void> {
     let verified = false;
     const connectedSecret = getConnectedSurfaceSigningSecret(tenant.connectedSurface);
     if (connectedSecret) verified = adapter.verifySignature(rawBody, req.headers, connectedSecret);
-    if (!verified) {
+    const signature = req.headers["x-slack-signature"];
+    if (!verified || typeof signature !== "string") {
       res.status(401).json({ success: false, error: "Unauthorized" });
+      return;
+    }
+    // The signed timestamp can be ahead of us. Include its last accepted second.
+    const timestamp = Number(req.headers["x-slack-request-timestamp"]);
+    const ttl = Math.max(1, timestamp + MAX_TIMESTAMP_SKEW_SECONDS + 1 - Math.floor(Date.now() / 1000));
+    const claimed = await redisService.getConnection().set(`slack:command:${signature.toLowerCase()}`, "1", "EX", ttl, "NX");
+    if (claimed !== "OK") {
+      res.sendStatus(200);
       return;
     }
     const surfaceAgent = await findSurfaceAgentByCommand(

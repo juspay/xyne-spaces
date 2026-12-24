@@ -16,6 +16,8 @@ const m = vi.hoisted(() => {
   return {
     stub,
     key: null as Buffer | null,
+    verifyWrite: vi.fn((_actions: unknown[], _signature: string) => false),
+    claim: vi.fn(async () => null),
     job: null as Record<string, any> | null,
     inThread: true,
     delegate: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ delegationId: "d1" })),
@@ -57,7 +59,8 @@ vi.mock("../lib/users-jit.js", () => ({
 vi.mock("../middleware/verify-spaces-signature.js", () => ({ verifySpacesSignature: (_q: Request, _s: Response, next: NextFunction) => next() }));
 vi.mock("./mcp.js", () => ({
   verifyActionSignature: (payload: Record<string, unknown>, signature: string) => signature === `sig:${JSON.stringify(payload)}`,
-  verifyActionSignatureAny: () => false,
+  writeActionPayload: (action: object) => action,
+  verifyActionSignatureAny: m.verifyWrite,
 }));
 vi.mock("../services/goalRelooper.js", () => ({ normalizeGoalCondition: (c: unknown) => (typeof c === "string" && c.trim() ? c.trim() : null) }));
 const claimEventJti = vi.hoisted(() => vi.fn());
@@ -69,7 +72,7 @@ vi.mock("../lib/spaces-delegation.js", () => ({
 }));
 vi.mock("../lib/conversation-access.js", () => ({ checkConversationAccess: vi.fn(async () => (m.inThread ? "ok" : "denied")) }));
 vi.mock("../lib/data-plane.js", () => ({ DataPlaneError: class extends Error { status = 400; }, deviceCall: m.delegate }));
-vi.mock("../redis.js", () => ({ redisService: { getConnection: () => m.stub() } }));
+vi.mock("../redis.js", () => ({ redisService: { getConnection: () => m.stub({ set: m.claim }) } }));
 for (const path of [
   "../lib/safe-fetch.js", "../lib/run-control.js", "../lib/spaces-request-auth.js",
   "../lib/spaces-agent-client.js", "../repositories/index.js",
@@ -127,6 +130,29 @@ function click(clicker: string, data: Record<string, unknown>, actionId: string,
 
 beforeEach(() => {
   vi.clearAllMocks();
+});
+
+describe("write card signatures", () => {
+  const card = { actionType: "write", userId: "user-a", serverType: "spaces", tool: "send", params: "{}" };
+  const signature = randomBytes(32).toString("hex");
+
+  it("verifies and claims the same lowercase signature for either case", async () => {
+    for (const value of [signature, signature.toUpperCase()]) {
+      m.verifyWrite.mockReturnValueOnce(false).mockReturnValueOnce(true).mockReturnValueOnce(true);
+      expect((await click("user-a", { ...card, signature: value }, "decline-write")).status).toBe(409);
+      expect(m.claim).toHaveBeenLastCalledWith(`flow-action:write:msg-1:${signature}`, "1", "EX", expect.any(Number), "NX");
+    }
+    for (const [, verified] of m.verifyWrite.mock.calls) expect(verified).toBe(signature);
+  });
+
+  it("requires exactly 64 hex digits before verification", async () => {
+    for (const value of [undefined, "", 1, [signature], signature.slice(1), signature + "0", signature + " ", signature + "\\n", "z" + signature.slice(1)]) {
+      const result = await click("user-a", { ...card, signature: value }, "decline-write");
+      expect(result.body).toMatchObject({ code: "INTEGRITY_FAILED" });
+    }
+    expect(m.verifyWrite).not.toHaveBeenCalled();
+    expect(m.claim).not.toHaveBeenCalled();
+  });
 });
 
 describe("the click's principal", () => {

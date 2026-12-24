@@ -1,11 +1,13 @@
+import { randomBytes } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../../../lib/internal-call.js", () => ({ serviceCallsConfigured: () => true, runtimeAuthHeaders: () => ({}) }));
 import type { NextFunction, Request, Response } from "express";
 import { ORG_LEVEL_TENANT_ID } from "../store.js";
 
-vi.stubEnv("ENCRYPTION_KEY", "00".repeat(32));
+vi.stubEnv("ENCRYPTION_KEY", randomBytes(32).toString("hex"));
 
 const mocks = vi.hoisted(() => ({
+  commandClaim: vi.fn(),
   acceptedSecrets: new Set<string>(),
   connectedSigningSecret: null as string | null,
   parseInbound: vi.fn(() => null as Record<string, unknown> | null),
@@ -99,13 +101,20 @@ vi.mock("../../../lib/agent-provider-config.js", () => ({
 
 vi.mock("../../../lib/session-context.js", () => ({ setSession: mocks.setSession }));
 
-// Hermetic Redis: oauth-state stores pending install context here.
+// Redis stores install state and command signatures.
 vi.mock("../../../redis.js", () => {
   const store = new Map<string, string>();
   return {
     redisService: {
       getConnection: () => ({
-        set: async (key: string, value: string) => { store.set(key, value); return "OK"; },
+        set: async (key: string, value: string, ex: string, ttl: number, mode?: string) => {
+          if (mode === "NX") {
+            mocks.commandClaim(key, ex, ttl);
+            if (store.has(key)) return null;
+          }
+          store.set(key, value);
+          return "OK";
+        },
         get: async (key: string) => store.get(key) ?? null,
         del: async (key: string) => (store.delete(key) ? 1 : 0),
         multi() {
@@ -261,7 +270,7 @@ vi.mock("../../../db.js", () => ({
 async function request(
   method: "GET" | "POST",
   url: string,
-  options: { body?: Record<string, unknown>; userId?: string; orgId?: string } = {},
+  options: { body?: Record<string, unknown>; userId?: string; orgId?: string; signature?: string; timestamp?: number } = {},
 ): Promise<{ status: number; body: any; location?: string }> {
   const { slackRouter } = await import("./index.js");
   const parsed = new URL(url, "http://localhost");
@@ -274,8 +283,8 @@ async function request(
       url: `${parsed.pathname}${parsed.search}`,
       originalUrl: `${parsed.pathname}${parsed.search}`,
       headers: {
-        "x-slack-request-timestamp": String(Math.floor(Date.now() / 1000)),
-        "x-slack-signature": "v0=fake",
+        "x-slack-request-timestamp": String(options.timestamp ?? Math.floor(Date.now() / 1000)),
+        "x-slack-signature": options.signature ?? `v0=${randomBytes(32).toString("hex")}`,
         ...(options.userId ? { "x-user-id": options.userId } : {}),
         ...(options.orgId ? { "x-org-id": options.orgId } : {}),
       },
@@ -1285,7 +1294,25 @@ describe("Slack slash commands", () => {
     expect(response.status).toBe(400);
   });
 
-  it("dispatches a slash command through the run pipeline with the umbrella bot token", async () => {
+  it("reserves a verified command through the final accepted timestamp", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now * 1000);
+    try {
+      const signature = `v0=${randomBytes(32).toString("hex")}`;
+      const options = { signature, timestamp: now + 300, body: { team_id: "T123", command: "/helper" } };
+      mocks.commandClaim.mockClear();
+      mocks.connectedSigningSecret = randomBytes(32).toString("hex");
+      expect((await request("POST", "/commands", options)).status).toBe(401);
+      expect(mocks.commandClaim).not.toHaveBeenCalled();
+      mocks.acceptedSecrets.add(mocks.connectedSigningSecret);
+      expect((await request("POST", "/commands", options)).status).toBe(200);
+      expect(mocks.commandClaim).toHaveBeenCalledWith(`slack:command:${signature}`, "EX", 601);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("dispatches a slash command once with the umbrella bot token", async () => {
     mocks.connectedSigningSecret = "umbrella-secret";
     mocks.acceptedSecrets.add("umbrella-secret");
     mocks.orgConnection = { id: "team-row", accessToken: "encrypted:xoxb-umbrella", config: null };
@@ -1322,7 +1349,9 @@ describe("Slack slash commands", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const response = await request("POST", "/commands", {
+    const signature = `v0=${randomBytes(32).toString("hex")}`;
+    const options = {
+      signature,
       body: {
         team_id: "T123",
         command: "/helper",
@@ -1332,7 +1361,10 @@ describe("Slack slash commands", () => {
         response_url: "",
         trigger_id: "trig",
       },
-    });
+    };
+    const response = await request("POST", "/commands", options);
+    const duplicate = await request("POST", "/commands", { ...options, signature: signature.toUpperCase() });
+    expect(duplicate).toEqual({ status: 200, body: undefined });
 
     expect(response.status).toBe(200);
     expect(response.body.response_type).toBe("ephemeral");
@@ -1340,6 +1372,7 @@ describe("Slack slash commands", () => {
     const runCall = fetchMock.mock.calls.find((call) => String(call[0]).includes("/internal/run"));
     expect(runCall).toBeDefined();
     const runBody = JSON.parse((runCall as unknown as [string, { body: string }])[1].body);
+    expect(fetchMock.mock.calls.filter(([url]) => url.includes("/internal/run"))).toHaveLength(1);
     expect(runBody).toMatchObject({
       task: "summarise today",
       agentSlug: "helper",
