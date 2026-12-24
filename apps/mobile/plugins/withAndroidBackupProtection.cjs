@@ -24,6 +24,16 @@ const PROTECTED_SHARED_PREF_FILES = Object.freeze([
   'CallNotificationData.xml',
 ]);
 
+// Nothing the app stores is useful on another phone without the credentials above, and some of it
+// is private in plain text: saved chats (files/mmkv) and the WebView's session cookies
+// (app_webview, under root). Android walks each domain separately, so root does not cover the rest.
+const PROTECTED_DOMAINS = Object.freeze(['root', 'file', 'database', 'sharedpref', 'external']);
+
+const PROTECTED_EXCLUDES = Object.freeze([
+  ...PROTECTED_SHARED_PREF_FILES.map(createSharedPrefExclude),
+  ...PROTECTED_DOMAINS.map(domain => ({ $: { domain, path: '.' } })),
+]);
+
 const XML_PARSER_OPTIONS = Object.freeze({
   explicitArray: true,
   emptyTag: {},
@@ -47,7 +57,7 @@ function serializeBackupXml(parsed) {
 function buildLegacyBackupRules() {
   return serializeBackupXml({
     'full-backup-content': {
-      exclude: PROTECTED_SHARED_PREF_FILES.map(createSharedPrefExclude),
+      exclude: PROTECTED_EXCLUDES,
     },
   });
 }
@@ -55,8 +65,8 @@ function buildLegacyBackupRules() {
 function buildDataExtractionRules() {
   return serializeBackupXml({
     'data-extraction-rules': {
-      'cloud-backup': [{ exclude: PROTECTED_SHARED_PREF_FILES.map(createSharedPrefExclude) }],
-      'device-transfer': [{ exclude: PROTECTED_SHARED_PREF_FILES.map(createSharedPrefExclude) }],
+      'cloud-backup': [{ exclude: PROTECTED_EXCLUDES }],
+      'device-transfer': [{ exclude: PROTECTED_EXCLUDES }],
     },
   });
 }
@@ -148,11 +158,11 @@ function ensureSharedPrefExcludes(parent, kind) {
   }
   const excludes = asElementArray(parent.exclude, `${kind} exclude`);
   parent.exclude = excludes;
-  for (const fileName of PROTECTED_SHARED_PREF_FILES) {
-    if (excludes.some(element => isActiveSharedPrefExclude(element, fileName))) {
+  for (const { $: rule } of PROTECTED_EXCLUDES) {
+    if (excludes.some(({ $ }) => $?.domain === rule.domain && $.path === rule.path)) {
       continue;
     }
-    excludes.push(createSharedPrefExclude(fileName));
+    excludes.push({ $: rule });
   }
 }
 
