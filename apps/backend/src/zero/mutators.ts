@@ -407,6 +407,19 @@ function computeStageEtaDeadline(
     : now;
 }
 
+// A lobby decision: the target must be waiting in the lobby, and the caller must be in its call
+// right now. Anyone in the call may decide (design choice); a removed or departed user may not.
+async function assertLobbyDecision(tx: UnreadableTransaction, callerId: string, participantId: string): Promise<void> {
+  const target = await tx.run(zql.call_participants.where('id', participantId).one());
+  if (!target || target.response !== InvitationResponse.REQUESTED) {
+    throw new Error('No join request to decide');
+  }
+  const caller = await tx.run(zql.call_participants.where('callId', target.callId).where('userId', callerId).one());
+  if (caller?.response !== InvitationResponse.ACCEPTED || caller.leftAt !== null) {
+    throw new Error('Only people in the call can decide join requests');
+  }
+}
+
 // Authorize a stage-request review (APPROVE/REJECT): only listed approvers may act, which also
 // prevents self-approval. NON_LINEAR boards keep approvers on the transition edge; other boards
 // keep them on the target stage. A user is an approver if they are listed as a USER approver OR
@@ -5074,6 +5087,14 @@ export function createMutators(
             .where('userId', authData.sub)
             .one());
 
+          // Removed by the host: back in only once someone in the call admits a new request.
+          if (
+            (existingParticipant?.metadata as CallParticipantMetadata | null)?.removedByHost &&
+            existingParticipant?.response !== InvitationResponse.ACCEPTED
+          ) {
+            throw new Error('Removed from this call: ask to join');
+          }
+
           if (existingParticipant) {
             await tx.mutate.call_participants.update({
               id: existingParticipant.id,
@@ -5293,6 +5314,13 @@ export function createMutators(
           if (!call || call.status !== CallStatus.ACTIVE) {
             throw new Error('Call not found');
           }
+          // A removed, declined or departed user keeps a row, so the ACL's row check is not enough.
+          if (call.createdByUserId !== authData.sub) {
+            const caller = await tx.run(zql.call_participants.where('callId', call.id).where('userId', authData.sub).one());
+            if (caller?.response !== InvitationResponse.ACCEPTED || caller.leftAt !== null) {
+              throw new Error('Only people in the call can invite');
+            }
+          }
 
           const now = timestamp;
 
@@ -5386,6 +5414,7 @@ export function createMutators(
         async ({ tx, args: { callId, participantId } }) => {
           const call = await tx.run(zql.calls.where('id', callId).one());
           if (!call) throw new Error('Call not found');
+          await assertLobbyDecision(tx, authData.sub, participantId);
           await tx.mutate.call_participants.update({
             id: participantId,
             response: InvitationResponse.ACCEPTED,
@@ -5397,6 +5426,7 @@ export function createMutators(
         async ({ tx, args: { callId, participantId } }) => {
           const call = await tx.run(zql.calls.where('id', callId).one());
           if (!call) throw new Error('Call not found');
+          await assertLobbyDecision(tx, authData.sub, participantId);
           await tx.mutate.call_participants.update({
             id: participantId,
             response: InvitationResponse.DECLINED,
