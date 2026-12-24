@@ -36,8 +36,13 @@ import { DmsFilterBar } from './dms-filter-bar';
 /** Space between the header and the first row. */
 const LIST_TOP_GAP = 12;
 
-/** Half a viewport of lead time before `onEndReached`. */
-const END_REACHED_THRESHOLD = 0.5;
+/**
+ * How many viewports from the end the next page is asked for.
+ *
+ * A page is about a viewport and a half of rows, so anything less lets a fast
+ * fling reach the end of what is loaded and stop there.
+ */
+const END_REACHED_THRESHOLD = 2;
 
 /** Enough placeholder rows to fill a phone screen while page 1 loads. */
 const INITIAL_SKELETON_ROWS = 10;
