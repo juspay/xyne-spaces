@@ -134,7 +134,6 @@ const VESPA_SCHEMAS = [
   'ticket',
   'user',
   'file',
-  'sam_transcript',
   'mail',
   'mail_attachment',
   'project',

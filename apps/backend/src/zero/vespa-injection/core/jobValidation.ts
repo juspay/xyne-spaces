@@ -1,4 +1,4 @@
-import { fileSchema, samTranscriptSchema, SubApp, VESPA_SCHEMAS } from '@/vespa/src/types';
+import { fileSchema, SubApp, VESPA_SCHEMAS } from '@/vespa/src/types';
 import type { VespaJob, VespaJobType } from './types';
 
 const JOB_TYPES: readonly VespaJobType[] = ['feed', 'update', 'delete'];
@@ -23,9 +23,6 @@ export const validateVespaJob = (
   if (fields !== undefined && (!Array.isArray(fields) || fields.some((f) => typeof f !== 'string'))) {
     return 'invalid fields';
   }
-
-  // Nothing feeds this schema any more; a document already indexed can still be deleted.
-  if (schema === samTranscriptSchema && jobType !== 'delete') return 'SAM transcript documents are not indexed';
 
   return null;
 };

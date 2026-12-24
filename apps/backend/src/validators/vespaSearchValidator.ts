@@ -448,12 +448,12 @@ export const vespaSchemaQuerySchema = Joi.object({
   schema: Joi.string()
     .valid(
       'chat_message', 'chat_attachment', 'chat_container',
-      'ticket', 'user', 'file', 'sam_transcript',
+      'ticket', 'user', 'file',
       'mail', 'mail_attachment', 'project', 'memory', 'call',
     )
     .required()
     .messages({
-      'any.only': 'schema must be one of: chat_message, chat_attachment, chat_container, ticket, user, file, sam_transcript, mail, mail_attachment, project, memory, call',
+      'any.only': 'schema must be one of: chat_message, chat_attachment, chat_container, ticket, user, file, mail, mail_attachment, project, memory, call',
       'any.required': 'Query parameter "schema" is required',
     }),
 }).messages({
