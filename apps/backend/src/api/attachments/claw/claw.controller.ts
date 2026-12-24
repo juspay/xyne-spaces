@@ -1,14 +1,18 @@
 import type { Prisma } from '@prisma/client';
 import { api } from '@xyne/spec';
-import { clawReader } from '@/api/clawReader';
+import { clawReader, readEach } from '@/api/clawReader';
+import type { DbMessageAttachment } from '@/database/db';
 import { ContractError, controller } from '@/framework/api';
+import { assertAttachmentAccess } from '@/services/attachmentAccessService';
 
 // ─── Attachments for Claw (/attachments/claw/...): an attachment's details, not its bytes ──
 // `originalFilename` is sealed: through the transit proxy the answer is re-encrypted (encryptAnswer).
 
-/** The contract's fields, and only those. */
+/** The response fields and the two fields used only for authorization. */
 const attachmentFields = {
   id: true,
+  workspaceId: true,
+  createdBy: true,
   entityType: true,
   entityId: true,
   conversationId: true,
@@ -22,7 +26,10 @@ const attachmentFields = {
 /** How many of a thread's newest messages with files are searched for attachments that lack the conversation stamp. */
 const THREAD_MESSAGE_CAP = 1000;
 
-const answerAttachment = <A extends { createdAt: Date }>({ createdAt, ...rest }: A) => ({ ...rest, createdAt: createdAt.toISOString() });
+type AttachmentRow = DbMessageAttachment<{ select: typeof attachmentFields }>;
+
+const answerAttachment = ({ workspaceId: _workspaceId, createdBy: _createdBy, createdAt, ...rest }: AttachmentRow) =>
+  ({ ...rest, createdAt: createdAt.toISOString() });
 
 /** GET /attachments/claw: one page of the attachments matching any of the selectors. */
 export const clawAttachments = controller(api.attachments.claw.list, { encryptAnswer: true }, async ({ query, user }) => {
@@ -49,17 +56,29 @@ export const clawAttachments = controller(api.attachments.claw.list, { encryptAn
     ...(ids ? [{ id: { in: ids } }] : []),
   ];
   const where = await reader.scope('messageAttachment', { isDeleted: false, OR: selectors });
-  const [rows, total] = await Promise.all([
-    reader.db.messageAttachment.findMany({
+  // Apply offset, limit and total to the authorized rows in the requested order.
+  const attachments: ReturnType<typeof answerAttachment>[] = [];
+  let total = 0;
+  let cursor: string | undefined;
+  const batchSize = 100;
+  while (true) {
+    const rows: AttachmentRow[] = await reader.db.messageAttachment.findMany({
       where,
       select: attachmentFields,
       orderBy: [{ createdAt: sort }, { id: sort }],
-      take: limit,
-      skip: offset,
-    }),
-    reader.db.messageAttachment.count({ where }),
-  ]);
-  return { attachments: rows.map(answerAttachment), total };
+      take: batchSize,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    });
+    const access = await readEach(rows, (row) => assertAttachmentAccess(row, user!.id, user!.workspaceId));
+    for (const [index, row] of rows.entries()) {
+      if (!access[index].ok) continue;
+      if (total >= offset && attachments.length < limit) attachments.push(answerAttachment(row));
+      total++;
+    }
+    if (rows.length < batchSize) break;
+    cursor = rows[rows.length - 1].id;
+  }
+  return { attachments, total };
 });
 
 /** GET /attachments/claw/:attachmentId */
@@ -69,6 +88,8 @@ export const clawAttachment = controller(api.attachments.claw.get, { encryptAnsw
     where: await reader.scope('messageAttachment', { id: params.attachmentId, isDeleted: false }),
     select: attachmentFields,
   });
-  if (!row) throw new ContractError(404, { error: 'Attachment not found' });
+  if (!row || !(await assertAttachmentAccess(row, user!.id, user!.workspaceId)).ok) {
+    throw new ContractError(404, { error: 'Attachment not found' });
+  }
   return answerAttachment(row);
 });

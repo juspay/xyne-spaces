@@ -5,6 +5,7 @@ import type { z } from 'zod';
 import { clawReader, readEach, type ClawReader } from '@/api/clawReader';
 import { createTicketAnswer, updateTicketAnswer } from '@/api/tickets/tickets.controller';
 import { workflowMetricsAnswer } from '@/api/tickets/workflow-metrics/workflow-metrics.controller';
+import { appPermission } from '@/apps/access';
 import { DeskThreadCanvasController } from '@/controllers/deskThreadCanvasController';
 import { createFlowRunPdf } from '@/controllers/flowRunExportController';
 import { trackKanbanCounts } from '@/controllers/kanbanTicketController';
@@ -12,8 +13,8 @@ import { ReleaseReportController } from '@/controllers/releaseReportController';
 import { TicketController } from '@/controllers/ticketController';
 import type { DbTicket } from '@/database/db';
 import { findFormEntityValues } from '@/database/repositories/formEntityValueRepository';
-import { ContractError, controller, file } from '@/framework/api';
-import { analyticsWorkspace, resourceAccess } from '@/framework/dashboardAccess';
+import { type AccessCheck, ContractError, controller, file } from '@/framework/api';
+import { analyticsWorkspace, resourceAccess, routeAcl } from '@/framework/dashboardAccess';
 import { AppError } from '@/middleware/errorHandler';
 import { uploadMultiple } from '@/middleware/upload';
 import { backlogFlowGroup, skipFlowGroup } from '@/services/flowCascadeService';
@@ -22,9 +23,13 @@ import { sealedFieldText } from '@/utils/formEntityValueText';
 import { logger } from '@/utils/logger';
 
 // ─── Tickets for the Claw MCP (/tickets/claw/...) ───────────────────────────────
-// The same logic as the dashboard's /tickets routes (routes/tickets.ts), with the Claw login.
-// As on the Express Claw mount: no route ACL; the routes that took `authorize('TICKETS', WRITE)`
-// there take the same grant (resourceAccess), workflow-metrics the analytics workspace check.
+
+/** App calls use the workspace install's scopes. Claw user calls use the dashboard resource path. */
+export const clawTicketAccess: AccessCheck<void> = (input) => {
+  const { method } = input.route;
+  if (input.app) return appPermission(method === 'GET' || method === 'HEAD' ? 'tickets:read' : 'tickets:write')(input);
+  return routeAcl()({ ...input, route: { method, path: api.tickets.create.path } });
+};
 
 const tickets = new TicketController();
 const releaseReports = new ReleaseReportController();

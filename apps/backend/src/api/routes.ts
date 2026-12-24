@@ -157,6 +157,7 @@ import {
   clawUpdateTicket,
   clawCreateTicket,
   clawListTickets,
+  clawTicketAccess,
   clawTicketRefs,
   clawGetTicket,
   clawListProjects,
@@ -1919,8 +1920,7 @@ export const routes = implement(api, {
     list: listMerchants,
   },
   tickets: {
-    // As on the Express Claw mount: no route ACL; each route's own grant is in its controller.
-    claw: {
+    claw: group({ checks: { acl: clawTicketAccess } }, {
       create: clawCreateTicket,
       list: clawListTickets,
       refs: clawTicketRefs,
@@ -1941,7 +1941,7 @@ export const routes = implement(api, {
       canvasFromThread: clawCanvasFromThread,
       get: clawGetTicket,
       update: clawUpdateTicket,
-    },
+    }),
     // The route ACL (aclMiddleware.checkAccess, and the TICKETS write grant where authorize was) is
     // in each of these controllers, not a group (a group and a controller cannot set the same check).
     kanban: { counts: kanbanCounts, trackCounts: kanbanTrackCounts },

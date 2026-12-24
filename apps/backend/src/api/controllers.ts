@@ -155,7 +155,7 @@ export const testAuthController = new TestAuthController();
 export const testFixturesController = new TestFixturesController();
 export { listClawDesks, queryDeskMetrics } from '@/api/desk-metrics/claw/claw.controller';
 export { clawChannelInfo, clawListChannels } from '@/api/channels/claw/claw.controller';
-export { clawAttachmentsFromConversation, clawBoardFields, clawBulkTags, clawCanvasFromThread, clawFlowGroupBacklog, clawFlowGroupSkip, clawFlowRunExportPdf, clawKanbanCounts, clawKanbanTrackCounts, clawLatestEmailTags, clawMerge, clawMyBoardIds, clawReleaseReportPublish, clawUnmerge, clawUpdateTicket, clawWorkflowMetrics, clawCreateTicket, clawListTickets, clawTicketRefs, clawGetTicket } from '@/api/tickets/claw/claw.controller';
+export { clawTicketAccess, clawAttachmentsFromConversation, clawBoardFields, clawBulkTags, clawCanvasFromThread, clawFlowGroupBacklog, clawFlowGroupSkip, clawFlowRunExportPdf, clawKanbanCounts, clawKanbanTrackCounts, clawLatestEmailTags, clawMerge, clawMyBoardIds, clawReleaseReportPublish, clawUnmerge, clawUpdateTicket, clawWorkflowMetrics, clawCreateTicket, clawListTickets, clawTicketRefs, clawGetTicket } from '@/api/tickets/claw/claw.controller';
 export { ticketCreate, ticketUpdate } from '@/api/tickets/tickets.controller';
 export { clawActivityProfile, clawAreaSearch, clawBrainFolders, clawBrainPage, clawBrainSearch, clawBrainSource, clawBrainTitles, clawCorpusScan, clawEvidencePack, clawKbChunks, clawKbDocSearch, clawKbSearch, clawQueryIntent, clawSearch, clawVespaSchema } from '@/api/vespa-search/claw/claw.controller';
 export { clawAccessibleCollections, clawCollectionItems, clawDownloadCollectionItem } from '@/api/collections/claw/claw.controller';

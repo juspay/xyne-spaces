@@ -19,7 +19,10 @@ export class ConversationsACL extends BaseQueryACL<
       return {
         channel: {
           workspaceId: this.ctx.workspaceId ?? '',
-          id: { in: channelIds },
+          OR: [
+            { id: { in: channelIds }, NOT: { scopeType: { in: ['DM', 'GROUP_DM'] } } },
+            { participants: { some: { userId: ctx.userId } } },
+          ],
         },
       }
     }
@@ -30,7 +33,7 @@ export class ConversationsACL extends BaseQueryACL<
           { workspaceId: this.ctx.workspaceId },
           {
             OR: [
-              { visibility: 'PUBLIC' },
+              { visibility: 'PUBLIC', NOT: { scopeType: { in: ['DM', 'GROUP_DM'] } } },
               { participants: { some: { userId: this.ctx.userId } } },
             ],
           },
