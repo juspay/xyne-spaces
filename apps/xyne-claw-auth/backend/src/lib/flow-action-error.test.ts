@@ -31,8 +31,8 @@ describe("classifyToolError (XYNE-66467)", () => {
     [400, "INVALID_INPUT", false],
     [422, "INVALID_INPUT", false],
     [429, "RATE_LIMITED", true],
-    [500, "UPSTREAM_UNAVAILABLE", true],
-    [503, "UPSTREAM_UNAVAILABLE", true],
+    [500, "UPSTREAM_UNAVAILABLE", false],
+    [503, "UPSTREAM_UNAVAILABLE", false],
     [418, "INTERNAL", false],
   ] as const)("SpacesApiError %i → %s (retryable=%s)", (status, code, retryable) => {
     const out = classifyToolError(new SpacesApiError(status, `Spaces API ${status}: nope`), { tool: "spaces-create-ticket" });
@@ -40,14 +40,14 @@ describe("classifyToolError (XYNE-66467)", () => {
     expect(out.retryable).toBe(retryable);
   });
 
-  it("treats status 0 / network failures as retryable UPSTREAM_UNAVAILABLE", () => {
+  it("asks to check first when the write may have run, and offers a retry when it was never sent", () => {
     expect(classifyToolError(new SpacesApiError(0, "Spaces API network error: "), { tool: "x" }).code).toBe(
       "UPSTREAM_UNAVAILABLE",
     );
-    expect(classifyToolError(new Error("fetch failed: ECONNRESET"), { tool: "x" })).toMatchObject({
-      code: "UPSTREAM_UNAVAILABLE",
-      retryable: true,
-    });
+    for (const err of [new Error("fetch failed: ECONNRESET"), new Error("timed out"), new SpacesApiError(503, "Spaces API 503: {}")]) {
+      expect(classifyToolError(err, { tool: "x" })).toMatchObject({ code: "UPSTREAM_UNAVAILABLE", retryable: false, message: expect.stringContaining("Check before you try again") });
+    }
+    expect(classifyToolError(new Error("fetch failed: ECONNREFUSED"), { tool: "x" })).toMatchObject({ code: "UPSTREAM_UNAVAILABLE", retryable: true, message: expect.stringContaining("safe to try again") });
   });
 
   it("tells the person a Spaces write runs only as its approver, from the runner or the data plane", () => {

@@ -56,8 +56,9 @@ export const CATALOG_MODELS = {
   SubagentDefinition: { org: "orgId", services: { "xyne-claw-data-plane": "read" } },
   LoopCommandDefinition: { org: "orgId" },
   // Credentials an org shares. The data plane stores one it sealed again after a refresh
-  // (routes/model-credentials-internal.ts, routes/mcp-credentials-internal.ts).
-  SharedProviderCredential: { org: "orgId", services: { "xyne-claw-data-plane": "write" } },
+  // (routes/model-credentials-internal.ts, routes/mcp-credentials-internal.ts). The usage poller lists
+  // every org's shared logins on a timer: it holds the scheduler.
+  SharedProviderCredential: { org: "orgId", services: { "xyne-claw-data-plane": "write", scheduler: "read" } },
   GlobalMcpCredentials: { org: "orgId", services: { "xyne-claw-data-plane": "write" } },
   // What runs leave behind: goals, experiments, loop sequences, evals and LLM usage. The runtime
   // reports usage for many runs in one batch.

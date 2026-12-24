@@ -37,6 +37,8 @@ const SPACES_STATUS_RE = /Spaces (?:app )?API (\d{3})\b/i;
 const HTTP_STATUS_RE = /\bHTTP (\d{3})\b/;
 const NETWORK_RE =
   /Spaces (?:app )?API network error|timed? ?out|timeout|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|fetch failed|socket hang up|unreachable/i;
+/** The request never reached the service, so the action can't have run. */
+const NOT_SENT_RE = /ECONNREFUSED|EAI_AGAIN|ENOTFOUND/i;
 const CONNECTION_RE =
   /invalid_grant|unauthorized_client|token (?:has )?(?:expired|been revoked)|refresh token|no connection for user|reauth|re-auth|bad credentials|invalid (?:api key|access token|credentials)|\b401 unauthorized\b/i;
 const CONVERSATION_NOT_FOUND_RE = /conversation not found/i;
@@ -146,7 +148,10 @@ export class BotNotInChannelError extends Error {
   override name = "BotNotInChannelError";
 }
 
-/** Classify a thrown / returned tool failure into a typed, user-readable error. */
+/** The service failed or didn't answer after it got the request: the action may have run all the same. */
+const MAYBE_DONE = "The service reported a problem, but this may have gone through. Check before you try again, so it doesn't happen twice.";
+
+/** Classify a thrown / returned failure of an approved write into a typed, user-readable error. */
 export function classifyToolError(err: unknown, ctx: ClassifyToolErrorContext): FlowActionErrorResponse {
   if (isSpacesUserTokenRequired(err)) {
     return flowActionError("PERMISSION_DENIED", SPACES_USER_TOKEN_REQUIRED.message);
@@ -170,6 +175,9 @@ export function classifyToolError(err: unknown, ctx: ClassifyToolErrorContext): 
     code = "UPSTREAM_UNAVAILABLE";
   } else {
     code = "INTERNAL";
+  }
+  if (code === "UPSTREAM_UNAVAILABLE" && !NOT_SENT_RE.test(raw)) {
+    return { ...flowActionError(code, MAYBE_DONE), retryable: false };
   }
   return flowActionError(code, userMessageFor(code, ctx.tool, extractUpstreamMessage(err), raw));
 }
