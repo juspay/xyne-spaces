@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { CustomObjectsApi, KubeConfig } from "@kubernetes/client-node";
 import { DEFAULT_IDLE_TIMEOUT_MS, Session } from "./session.js";
-import type { CreateSessionOptions, ExecResult, FoundSession, KataClientOptions, SandboxCallSigner } from "./types.js";
+import type { CreateSessionOptions, ExecResult, FoundSession, KataClientOptions, SandboxCallSigner, SessionConstructorOptions } from "./types.js";
 
 const GROUP = "extensions.agents.x-k8s.io";
 const SANDBOXES_GROUP = "agents.x-k8s.io";
@@ -127,7 +127,8 @@ export class KataClient {
 
     // The claim's end time is worked out the same way with or without a list.
     // A claim without a list keeps exactly the body it always had.
-    const endTime = new Date(Date.now() + timeoutMs);
+    const createdAt = Date.now();
+    const endTime = new Date(createdAt + timeoutMs);
     const shutdownTime = endTime.toISOString();
     let annotations: Record<string, string> | undefined;
     if (options.gitScope) {
@@ -193,6 +194,41 @@ export class KataClient {
       ...(this.signCall && { signCall: this.signCall }),
       ...(options.idleTimeoutMs !== undefined && { idleTimeoutMs: options.idleTimeoutMs }),
       ...(options.owner && { kept: true }),
+      createdAt,
+      endsAt: endTime.getTime(),
+    });
+  }
+
+  /** The live sandboxes with an owner (`owner`, or any) that this process neither made nor found. */
+  private async otherSandboxes(owner?: string): Promise<{ claimName: string; labels: Record<string, string>; createdAt: number; claim: unknown; options: SessionConstructorOptions }[]> {
+    const namespace = this.namespace;
+    const list: unknown = await this.k8sClient.listNamespacedCustomObject({
+      group: GROUP,
+      version: VERSION,
+      namespace,
+      plural: SANDBOX_CLAIMS_PLURAL,
+      labelSelector: owner === undefined ? OWNER_LABEL : `${OWNER_LABEL}=${owner}`,
+    });
+    const items = isRecord(list) && Array.isArray(list["items"]) ? (list["items"] as unknown[]) : [];
+    return items.flatMap((claim) => {
+      const claimName = getNestedString(claim, ["metadata", "name"]);
+      const sandboxId = getNestedString(claim, ["status", "sandbox", "name"]);
+      const createdAt = Date.parse(getNestedString(claim, ["metadata", "creationTimestamp"]) ?? "");
+      const endsAt = Date.parse(getNestedString(claim, ["spec", "lifecycle", "shutdownTime"]) ?? "");
+      const labels = (claim as { metadata?: { labels?: Record<string, string> } }).metadata?.labels ?? {};
+      const idleTimeoutMs = Number(labels[IDLE_LABEL]);
+      if (!claimName || !sandboxId || !createdAt || !(endsAt > Date.now()) || !(idleTimeoutMs > 0)) return [];
+      if (ownedClaims.has(claimName) || getNestedString(claim, ["metadata", "deletionTimestamp"])) return [];
+      if (owner !== undefined && labels[OWNER_LABEL] !== owner) return [];
+      return [{
+        claimName, labels, createdAt, claim,
+        options: {
+          sandboxId, claimName, namespace, idleTimeoutMs, createdAt, endsAt, kept: true,
+          routerUrl: this.routerUrl,
+          k8sClient: this.k8sClient,
+          ...(this.signCall && { signCall: this.signCall }),
+        },
+      }];
     });
   }
 
@@ -201,47 +237,35 @@ export class KataClient {
    * stays as it was made: its claim, signed list and shutdownTime don't change.
    */
   async findSessions(owner: string): Promise<FoundSession[]> {
-    const namespace = this.namespace;
-    const list: unknown = await this.k8sClient.listNamespacedCustomObject({
-      group: GROUP,
-      version: VERSION,
-      namespace,
-      plural: SANDBOX_CLAIMS_PLURAL,
-      labelSelector: `${OWNER_LABEL}=${owner}`,
-    });
-    const items = isRecord(list) && Array.isArray(list["items"]) ? (list["items"] as unknown[]) : [];
-    const found = items.flatMap((claim): FoundSession[] => {
-      const claimName = getNestedString(claim, ["metadata", "name"]);
-      const sandboxId = getNestedString(claim, ["status", "sandbox", "name"]);
-      const template = getNestedString(claim, ["spec", "sandboxTemplateRef", "name"]);
-      const endsAt = Date.parse(getNestedString(claim, ["spec", "lifecycle", "shutdownTime"]) ?? "");
-      if (!claimName || !sandboxId || !template || !(endsAt > Date.now()) || ownedClaims.has(claimName)) return [];
-      if (getNestedString(claim, ["metadata", "deletionTimestamp"])) return [];
-      const metadata = (claim as { metadata: { labels?: Record<string, string> } }).metadata;
-      const labels = metadata.labels ?? {};
-      if (labels[OWNER_LABEL] !== owner) return [];
+    const found = (await this.otherSandboxes(owner)).map(({ claimName, labels, createdAt, claim, options }): FoundSession => {
       ownedClaims.add(claimName);
-      const idleTimeoutMs = Number(labels[IDLE_LABEL]);
       const gitScope = getNestedString(claim, ["metadata", "annotations", GIT_SCOPE_ANNOTATION]);
-      return [{
-        session: new Session({
-          sandboxId,
-          claimName,
-          namespace,
-          routerUrl: this.routerUrl,
-          k8sClient: this.k8sClient,
-          ...(this.signCall && { signCall: this.signCall }),
-          ...(idleTimeoutMs > 0 && { idleTimeoutMs }),
-          kept: true,
-          found: true,
-        }),
-        template,
+      return {
+        session: new Session(options),
+        template: getNestedString(claim, ["spec", "sandboxTemplateRef", "name"]) ?? "",
         ...(gitScope !== undefined && { gitScope }),
         labels,
-        createdAt: Date.parse(getNestedString(claim, ["metadata", "creationTimestamp"]) ?? "") || 0,
-      }];
+        createdAt,
+      };
     });
     return found.sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  /**
+   * Delete the sandboxes with an owner that no process has used for their idle timeout, such as
+   * those of a process that stopped. One whose last use can't be read now is left for the next time.
+   */
+  async removeIdleSessions(): Promise<string[]> {
+    const removed: string[] = [];
+    for (const { claimName, options } of await this.otherSandboxes()) {
+      const session = new Session({ ...options, untimed: true });
+      const leftMs = await session.idleLeftMs();
+      // taken up by this process while that was asked: its own timer looks after it
+      if (leftMs === undefined || leftMs > 0 || ownedClaims.has(claimName)) continue;
+      await session.destroy();
+      removed.push(claimName);
+    }
+    return removed;
   }
 
   async exec(cmd: string, options: CreateSessionOptions = {}): Promise<ExecResult> {

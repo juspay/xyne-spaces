@@ -1,12 +1,14 @@
 /**
  * A conversation's sandbox outlives the process that made it. A fresh copy of the tools' module
- * stands for the new process; the claims are in a fake Kubernetes API, as in git-scope-sandbox.test.ts.
+ * stands for the new process. Every KataClient here is given a client of the fake Kubernetes API, so
+ * none is built from the machine's own login.
  */
 import { execFileSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import type { KataClientOptions } from "@xyne/kata-sdk";
 import type { ToolExecutionContext } from "../types.js";
 import { setRepoConfigLoader } from "./repo-config-source.js";
 import type { RepoSetupConfig } from "./tools.js";
@@ -23,7 +25,6 @@ let conversation = 0;
 
 beforeAll(async () => {
   [k8s, router] = await Promise.all([startFakeK8s(), startFakeRouter()]);
-  k8s.useAsKubeconfig();
   signer.reposFor["app"] = [{ repo: "example.test/acme/app", access: "rw" }];
 });
 afterAll(async () => {
@@ -39,6 +40,18 @@ beforeEach(() => {
 
 async function newProcess() {
   vi.resetModules();
+  vi.doMock("@xyne/kata-sdk", async (importActual) => {
+    const sdk = await importActual<typeof import("@xyne/kata-sdk")>();
+    const k8sClient = k8s.client() as NonNullable<KataClientOptions["k8sClient"]>;
+    return {
+      ...sdk,
+      KataClient: class extends sdk.KataClient {
+        constructor(options: KataClientOptions) {
+          super({ ...options, k8sClient });
+        }
+      },
+    };
+  });
   (await import("./repo-config-source.js")).setRepoConfigLoader(async () => ({ app: PROFILE }));
   return import("./tools.js");
 }
@@ -61,11 +74,34 @@ it("a new process uses the same sandbox, by its id, by its conversation and in i
   expect(k8s.claimBodies.length).toBe(claims);
 });
 
-it.each([{ userId: "user-2" }, { conversationId: "another" }, { agentSlug: "agent-2" }])("isn't found by a run with %o", async (other) => {
+it("is shared as inside one process: by a thread's people, for the same agent", async () => {
   const { sessionId } = JSON.parse(await (await newProcess()).sandboxCreate.execute({}, chat()));
-  const said = await (await newProcess()).sandboxRun.execute({ sessionId, cmd: "ls" }, chat(other));
-  expect(said).toContain(`Session ${sessionId} not found`);
-  expect(said).toContain("uncommitted changes");
+  await (await newProcess()).sandboxRun.execute({ cmd: "ls" }, chat({ userId: "user-2" }));
+  expect(router.sent.at(-1)).toMatchObject({ sandbox: sessionId });
+  for (const other of [{ conversationId: "another" }, { agentSlug: "agent-2" }]) {
+    const said = await (await newProcess()).sandboxRun.execute({ sessionId, cmd: "ls" }, chat(other));
+    expect(said).toContain(`Session ${sessionId} not found`);
+    expect(said).toContain("uncommitted changes");
+  }
+});
+
+it("an agent that keeps people apart finds only the person's own", async () => {
+  const twin = { agentSlug: "digital-twin" };
+  const { sessionId } = JSON.parse(await (await newProcess()).sandboxCreate.execute({}, chat(twin)));
+  expect(await (await newProcess()).sandboxRun.execute({ sessionId, cmd: "ls" }, chat({ ...twin, userId: "user-2" }))).toContain("not found");
+  expect(await (await newProcess()).sandboxRun.execute({ sessionId, cmd: "ls" }, chat(twin))).toContain('"exitCode":0');
+});
+
+it("using an older sandbox by its id leaves the thread with the one it uses", async () => {
+  const [first, second] = [await newProcess(), await newProcess()];
+  const old = JSON.parse(await first.sandboxCreate.execute({}, chat())).sessionId;
+  k8s.hidden = true;
+  const current = JSON.parse(await second.sandboxCreate.execute({}, chat())).sessionId;
+  k8s.hidden = false;
+  await second.sandboxRun.execute({ sessionId: old, cmd: "ls" }, chat());
+  expect(router.sent.at(-1)).toMatchObject({ sandbox: old });
+  await second.sandboxRun.execute({ cmd: "ls" }, chat());
+  expect(router.sent.at(-1)).toMatchObject({ sandbox: current });
 });
 
 it("keeps what its git list allows: whether the run may push is asked again", async () => {
@@ -98,24 +134,112 @@ it("a sandbox made for one command says that nothing is kept", async () => {
   expect(k8s.claims().at(-1)!.metadata.labels).toBeUndefined();
 });
 
-it("setting up a sandbox again keeps the branch's commits that aren't on origin", async () => {
-  await (await newProcess()).sandboxCreate.execute({}, chat());
-  await (await newProcess()).sandboxRepoSetup.execute({ write: true, branchName: "feature" }, chat());
-  const checkout = router.jobs.filter((job) => job.command.includes("git fetch origin feature")).at(-1)!.command;
+/** What the sandbox says of its setup and of the work in it. */
+const sandboxSays = (ready: string, work: string) => {
+  router.stdoutFor = (command) => (command.startsWith('cat "$HOME/.sandbox-ready"') ? ready : command.includes("--porcelain") && command.endsWith("echo none") ? work : undefined);
+};
+const setUpAgain = async (tools: Awaited<ReturnType<typeof newProcess>>) => {
+  const before = router.jobs.length;
+  const said = JSON.parse(await tools.sandboxRepoSetup.execute({ write: true, branchName: "feature" }, chat())) as { sessionId: string; note?: string };
+  return { ...said, stepsStarted: router.jobs.slice(before).some((job) => job.sandbox === said.sessionId && job.command.includes("READY_FILE=")) };
+};
 
+it.each([
+  ["cut off, nothing in it", "missing", "none", true],
+  ["cut off, with work in it", "missing", "", true],
+  ["running in the background", "syncing", "none", false],
+  ["finished", "ready", "none", false],
+])("a setup that is %s: the same sandbox, and its steps start only when they never did", async (_name, ready, work, started) => {
+  const { sessionId } = JSON.parse(await (await newProcess()).sandboxCreate.execute({}, chat()));
+  sandboxSays(ready, work);
+  const before = router.jobs.length;
+  expect(await setUpAgain(await newProcess())).toMatchObject({ sessionId, stepsStarted: started });
+  // the first setup's reset only where there is nothing to lose
+  expect(router.jobs.slice(before).some((job) => job.command.includes("reset --hard"))).toBe(ready === "missing" && work === "none");
+}, 30_000);
+
+it.each([["none", false], ["", true]])("a sandbox with less time left than a long run is replaced when it holds no work (%o)", async (work, kept) => {
+  const { sessionId } = JSON.parse(await (await newProcess()).sandboxCreate.execute({}, chat()));
+  sandboxSays("ready", work);
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 60 * 60_000 });
+  try {
+    const again = await setUpAgain(await newProcess());
+    expect(again.sessionId === sessionId).toBe(kept);
+    if (kept) expect(again.note).toMatch(/ends at .* in 1(49|50) minutes.*push before then/);
+  } finally {
+    vi.useRealTimers();
+  }
+}, 30_000);
+
+/** A clone of a repository with branches main and dev, and what runs in them. */
+async function clone() {
+  const { checkoutAgainCommand, unpushedWorkCommand } = await newProcess();
   const dir = mkdtempSync(join(tmpdir(), "take-up-"));
   const sh = (cmd: string) => execFileSync("bash", ["-c", cmd], { cwd: dir, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-  const commit = (text: string) => `git -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m ${text}`;
-  sh(`git init -q -b main origin && cd origin && ${commit("one")} && cd .. && git clone -q origin app && cd app && git checkout -q -b feature && ${commit("mine")}`);
-  const setUp = () => sh(`${checkout.replaceAll("/workspace/app", `${dir}/app`)} >/dev/null; cd ${dir}/app && git branch --show-current && git log -1 --format=%s`);
-  // not on origin
-  expect(setUp()).toBe("feature\nmine");
-  // on origin, one commit behind
-  sh(`cd app && git push -q origin feature && ${commit("more")}`);
-  expect(setUp()).toBe("feature\nmore");
-  // origin is ahead
-  sh(`cd app && git push -q origin feature && cd ../origin && git checkout -q feature && ${commit("theirs")}`);
-  expect(setUp()).toBe("feature\ntheirs");
+  const commit = (where: string, text: string) => sh(`cd ${where} && git -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m ${text}`);
+  sh("git init -q --bare -b main origin.git && git init -q -b main other");
+  commit("other", "one");
+  sh("cd other && git remote add origin ../origin.git && git branch dev && git push -q origin main dev && cd .. && git clone -q --single-branch origin.git app");
+  return {
+    sh, commit,
+    checkout: (branch: string, base = "main") => sh(checkoutAgainCommand(`${dir}/app`, branch, base, "main")).split("\n").filter(Boolean),
+    log: (branch: string) => sh(`cd app && git log --format=%s ${branch}`).split("\n"),
+    work: () => { try { return sh(unpushedWorkCommand([`${dir}/app`])); } catch { return ""; } },
+  };
+}
+
+it("checking a branch out again keeps the sandbox's own commits, and takes origin's when it has none", async () => {
+  const { sh, commit, checkout, log } = await clone();
+  expect(checkout("feature")).toEqual([]);
+  commit("app", "mine");
+  expect(checkout("feature")).toEqual(["kept feature"]);
+  sh("cd app && git push -q origin feature");
+  commit("app", "more");
+  expect(checkout("feature")).toEqual(["kept feature"]);
+  expect(log("feature")).toEqual(["more", "mine", "one"]);
+}, 30_000);
+
+it("a branch rewritten on origin is taken, unless the sandbox added to it: then they are said to differ", async () => {
+  const { sh, commit, checkout, log } = await clone();
+  const rewrite = (text: string) => {
+    sh("cd other && git checkout -q -B feature main");
+    commit("other", text);
+    sh("cd other && git push -q -f origin feature");
+  };
+  rewrite("first");
+  checkout("feature");
+  rewrite("second");
+  expect(checkout("feature")).toEqual([]);
+  expect(log("feature")).toEqual(["second", "one"]);
+  commit("app", "mine");
+  rewrite("third");
+  expect(checkout("feature")).toEqual(["kept feature", "differs feature"]);
+  expect(log("feature")).toEqual(["mine", "second", "one"]);
+}, 30_000);
+
+it("a new branch is cut from the sandbox's own commits on its base, but from origin's default branch", async () => {
+  const { commit, checkout, log } = await clone();
+  checkout("dev");
+  commit("app", "mine");
+  checkout("feature", "dev");
+  expect(log("feature")).toEqual(["mine", "one"]);
+  checkout("main");
+  commit("app", "stray");
+  checkout("other-feature", "main");
+  expect(log("other-feature")).toEqual(["one"]);
+}, 30_000);
+
+it("knows whether a sandbox holds work that origin doesn't have", async () => {
+  const { sh, commit, checkout, work } = await clone();
+  checkout("feature");
+  expect(work()).toBe("none");
+  sh("touch app/new");
+  expect(work()).toBe("");
+  sh("rm app/new");
+  commit("app", "mine");
+  expect(work()).toBe("");
+  sh("cd app && git push -q origin feature");
+  expect(work()).toBe("none");
 }, 30_000);
 
 it("a new sandbox in place of a dead one says that the work in it is lost", async () => {

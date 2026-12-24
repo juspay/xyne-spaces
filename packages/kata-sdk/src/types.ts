@@ -101,6 +101,9 @@ export interface SessionConstructorOptions {
   idleTimeoutMs?: number;
   /** The sandbox has an owner: it stays when this process stops, and another one may use it too. */
   kept?: boolean;
-  /** Found, not made, by this process. */
-  found?: boolean;
+  /** When the claim was made and when its shutdownTime is (ms since epoch); now and never when left out. */
+  createdAt?: number;
+  endsAt?: number;
+  /** Only looked at: no idle timer. */
+  untimed?: boolean;
 }

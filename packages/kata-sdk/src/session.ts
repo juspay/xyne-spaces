@@ -13,6 +13,10 @@ export const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 /** In a kept sandbox: touched while it is used, by whichever process uses it. */
 const LAST_USED_FILE = "/tmp/.sandbox-last-used";
 const LAST_USED_EVERY_MS = 60_000;
+/** The longest a sandbox takes to start; its idle time counts from after that until it is first used. */
+const STARTING_MS = 20 * 60_000;
+/** When the last use couldn't be read, it is looked at again after this. */
+const LOOK_AGAIN_MS = 5 * 60_000;
 
 function sleep(delayMs: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, delayMs));
@@ -33,7 +37,10 @@ export class Session {
   private readonly idleTimeoutMs: number;
   private readonly exitHandler: () => void;
   private readonly kept: boolean;
-  private lastMarkedAt: number;
+  private lastMarkedAt = 0;
+  private readonly createdAt: number;
+  /** The claim's shutdownTime, in ms since epoch. */
+  readonly endsAt: number;
 
   constructor(options: SessionConstructorOptions) {
     this.id = options.sandboxId;
@@ -48,7 +55,8 @@ export class Session {
 
     this.exitHandler = () => { void this.destroy(); };
     this.kept = options.kept === true;
-    this.lastMarkedAt = options.found ? 0 : Date.now();
+    this.createdAt = options.createdAt ?? Date.now();
+    this.endsAt = options.endsAt ?? Infinity;
     // A kept sandbox stays when this process stops: the process that takes over finds it again
     // (KataClient.findSessions), and the claim's shutdownTime removes it if none does.
     if (!this.kept) {
@@ -65,7 +73,7 @@ export class Session {
     // happens via SIGTERM (pod shutdown) and the SandboxClaim's own
     // shutdownTime / idle timer.
 
-    this.resetIdleTimer();
+    if (!options.untimed) this.resetIdleTimer();
   }
 
   async waitUntilReady(timeoutMs = 120_000): Promise<void> {
@@ -169,20 +177,26 @@ export class Session {
 
   /** Not used by this process for the idle timeout. A kept sandbox goes only if no other process used it either. */
   private async idleTimeoutPassed(): Promise<void> {
-    if (this.kept) {
+    if (this.kept && Date.now() < this.endsAt) {
       const firedTimer = this.idleTimer;
-      const unusedMs = await this.unusedForMs().catch(() => Infinity);
+      const leftMs = (await this.idleLeftMs()) ?? LOOK_AGAIN_MS;
       // used here while that was asked: its timer was set again
       if (this.idleTimer !== firedTimer) return;
-      if (unusedMs < this.idleTimeoutMs) return this.resetIdleTimer(this.idleTimeoutMs - unusedMs);
+      if (leftMs > 0) return this.resetIdleTimer(leftMs);
     }
     await this.destroy();
   }
 
-  private async unusedForMs(): Promise<number> {
-    const response = await this.execute(`echo $(( $(date +%s) - $(stat -c %Y ${LAST_USED_FILE}) ))`);
-    const seconds = Number.parseInt(String(((await response.json()) as { stdout?: unknown }).stdout), 10);
-    return Number.isFinite(seconds) ? seconds * 1000 : Infinity;
+  /** How long until a kept sandbox has been unused, by any process, for its idle timeout; undefined when that can't be read now. */
+  async idleLeftMs(): Promise<number | undefined> {
+    try {
+      const response = await this.execute(`if [ -e ${LAST_USED_FILE} ]; then echo $(( $(date +%s) - $(stat -c %Y ${LAST_USED_FILE}) )); else echo unused; fi`);
+      const said = String(((await response.json()) as { stdout?: unknown }).stdout).trim();
+      if (said === "unused") return this.createdAt + STARTING_MS + this.idleTimeoutMs - Date.now();
+      return /^-?\d+$/.test(said) ? this.idleTimeoutMs - Math.max(0, Number(said)) * 1000 : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Note in a kept sandbox that it is in use, now and then. */
@@ -191,7 +205,7 @@ export class Session {
     const now = Date.now();
     if (now - this.lastMarkedAt < Math.min(LAST_USED_EVERY_MS, this.idleTimeoutMs / 4)) return;
     this.lastMarkedAt = now;
-    void this.execute(`touch ${LAST_USED_FILE}`).catch(() => undefined);
+    void this.execute(`touch ${LAST_USED_FILE}`).catch(() => { this.lastMarkedAt = 0; });
   }
 
   /** A command of the session's own, which doesn't count as use. */

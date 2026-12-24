@@ -4,7 +4,7 @@ import { Session } from "./session.js";
 import type { SandboxCallSigner } from "./types.js";
 
 /** A session, the claims it deleted, and what it does when the process is told to stop. */
-function watched(options: { kept?: boolean; idleTimeoutMs?: number } = {}) {
+function watched(options: { kept?: boolean; idleTimeoutMs?: number; endsAt?: number } = {}) {
   const deleted: string[] = [];
   const before = process.listeners("SIGTERM");
   const s = new Session({
@@ -98,11 +98,27 @@ it("notes in a kept sandbox that it is used, once a minute at most", async () =>
       return Response.json({});
     });
     const { s } = watched({ kept: true });
-    await vi.advanceTimersByTimeAsync(61_000);
     await s.request("/a", { method: "GET" });
     await s.request("/b", { method: "GET" });
     expect(commands).toEqual([expect.stringContaining("touch")]);
+    await vi.advanceTimersByTimeAsync(61_000);
+    await s.request("/c", { method: "GET" });
+    expect(commands).toHaveLength(2);
     await s.destroy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("a kept sandbox whose last use can't be read stays, until its claim's end", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.stubGlobal("fetch", async () => new Response("bad gateway", { status: 502 }));
+    const { deleted } = watched({ kept: true, idleTimeoutMs: 600_000, endsAt: Date.now() + 3_600_000 });
+    await vi.advanceTimersByTimeAsync(3_500_000);
+    expect(deleted).toEqual([]);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(deleted).toEqual(["claim-1"]);
   } finally {
     vi.useRealTimers();
   }

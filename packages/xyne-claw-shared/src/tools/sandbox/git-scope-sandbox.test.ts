@@ -321,7 +321,7 @@ describe("sandbox-repo-setup", () => {
     expect(k8s.claimBodies.length).toBe(before);
   });
 
-  // This PR does not change how repo setup treats a failed git fetch. These two pin that down.
+  // A failed git fetch never fails the setup.
   it("an extra repo whose fetch fails is still only a warning: setup finishes", async () => {
     const auxSetup = (ctx: ToolExecutionContext) =>
       sandboxRepoSetup.execute({ write: true, branchName: "feat/y" }, { ...ctx, meta: { ...ctx.meta!, sandboxRepo: "proj-aux" } });
@@ -333,14 +333,14 @@ describe("sandbox-repo-setup", () => {
     expect(out.log.join("\n")).toContain("Aux lib: WARN main checkout failed (exit 128); leaving on baked default.");
   }, 30_000);
 
-  it("a reused sandbox whose fetch fails is still returned, as before", async () => {
+  it("a reused sandbox whose fetch fails is still returned, and says so", async () => {
     const ctx = chat();
     const first = JSON.parse(await setup(ctx, "proj-a"));
     expect(first.sessionId).toBeTypeOf("string");
     router.refuseFetch = { exitCode: 1, stderr: "fatal: could not read from remote repository.\n" };
     const again = JSON.parse(await setup(ctx, "proj-a"));
     expect(again.sessionId).toBe(first.sessionId);
-    expect(again.log.join("\n")).toContain("Checked out feat/x on existing session.");
+    expect(again.log.join("\n")).toContain("WARN feat/x was not checked out (exit 1)");
   }, 30_000);
 
   it("sbx-git: with no profile of its own (one without a workspace owner), the shared read-only sandbox is not created, even when a workspace has a profile of that name", async () => {
