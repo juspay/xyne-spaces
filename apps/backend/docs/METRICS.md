@@ -105,7 +105,7 @@ with no list of names to maintain, and reads them from Redis on each export over
 |------------|------|-------------|--------|
 | `redis_queue_jobs` | Gauge | Jobs in a queue | queue, state (waiting, active, delayed, failed, completed) |
 | `redis_queue_oldest_waiting_seconds` | Gauge | Age of the next waiting job; 0 when none waits | queue |
-| `redis_queue_sample_failed` | Gauge | 1 when the pod could not read its queues from Redis on the last export | - |
+| `redis_queue_sample_failed` | Gauge | 1 when the pod could not read one or more of its queues from Redis on the last export; the log names them | - |
 
 Several pods report the same queue with the same value: use `max by (queue, state) (redis_queue_jobs)`, not `sum`.
 `completed` and `failed` count the finished jobs each queue still keeps, not all it ever ran.
