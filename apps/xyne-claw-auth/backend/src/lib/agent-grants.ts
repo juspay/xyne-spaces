@@ -50,17 +50,20 @@ export async function proposedGrants(orgId: string, agents: ReadonlyArray<{ id: 
   );
 }
 
-/** The org's own login for `server`: granted to every agent, or to `agents` (ids). */
-export type SharedLogin = { server: string; everyAgent: boolean; agents: string[] };
+/** The org's own login for `server`: granted to every agent, or to `agents` (ids). `saved`: there is one now. */
+export type SharedLogin = { server: string; saved: boolean; everyAgent: boolean; agents: string[] };
 
-/** The org's own logins, and any still granted whose login is gone, so an admin can remove it. */
-async function sharedLogins(orgId: string, grants: ReadonlyArray<AgentGrant & { agent: string }>): Promise<SharedLogin[]> {
+/**
+ * The org's own logins, and any still granted whose login is gone: the grant would hold for the next
+ * one saved, so an admin can remove it. A deleted agent's grants are left out.
+ */
+async function sharedLogins(orgId: string, agentIds: ReadonlySet<string>, grants: ReadonlyArray<AgentGrant & { agent: string }>): Promise<SharedLogin[]> {
   const rows = await prisma.globalMcpCredentials.findMany({ where: { orgId }, select: { mcpServer: { select: { type: true, isOauth: true } } } });
-  const given = grants.filter((g) => g.credential === "global");
-  const servers = new Set([...rows.filter((r) => orgCredentialsFallBack(r.mcpServer.type, r.mcpServer.isOauth)).map((r) => r.mcpServer.type), ...given.map((g) => g.server)]);
-  return [...servers].sort().map((server) => {
+  const saved = new Set(rows.filter((r) => orgCredentialsFallBack(r.mcpServer.type, r.mcpServer.isOauth)).map((r) => r.mcpServer.type));
+  const given = grants.filter((g) => g.credential === "global" && (g.agent === EVERY_AGENT || agentIds.has(g.agent)));
+  return [...new Set([...saved, ...given.map((g) => g.server)])].sort().map((server) => {
     const agents = given.filter((g) => g.server === server).map((g) => g.agent);
-    return { server, everyAgent: agents.includes(EVERY_AGENT), agents: agents.filter((a) => a !== EVERY_AGENT) };
+    return { server, saved: saved.has(server), everyAgent: agents.includes(EVERY_AGENT), agents: agents.filter((a) => a !== EVERY_AGENT) };
   });
 }
 
@@ -77,5 +80,8 @@ export async function grantRequests(admin: { orgId: string; userId: string }): P
   const requests = agents
     .map((a) => ({ agentId: a.id, slug: a.slug, name: a.name, grants: (proposed.get(a.id) ?? []).filter((g) => !has.has(`${a.id} ${g.server} ${g.credential}`)) }))
     .filter((r) => r.grants.length > 0);
-  return { requests, shared: await sharedLogins(admin.orgId, grants), names: Object.fromEntries(agents.map((a) => [a.id, a.name])) };
+  // Two agents may have one name: their slugs tell them apart.
+  const named = (a: { name: string }) => agents.filter((o) => o.name === a.name).length;
+  const names = Object.fromEntries(agents.map((a) => [a.id, named(a) > 1 ? `${a.name} (@${a.slug})` : a.name]));
+  return { requests, shared: await sharedLogins(admin.orgId, new Set(agents.map((a) => a.id)), grants), names };
 }

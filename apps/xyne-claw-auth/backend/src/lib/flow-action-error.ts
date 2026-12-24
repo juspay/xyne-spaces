@@ -135,6 +135,12 @@ export const SPACES_USER_TOKEN_REQUIRED = {
 export const isSpacesUserTokenRequired = (err: unknown): boolean =>
   (err as { reason?: unknown } | null)?.reason === SPACES_USER_TOKEN_REQUIRED.reason;
 
+/** The data plane's 403 for someone else's connection no org admin granted the agent (plane/grants.rs). */
+const NOT_GRANTED = {
+  reason: "credential-not-granted",
+  message: "This agent isn't allowed to use this connection yet. An org admin can allow it in Claw, under Access requests.",
+};
+
 /** The bot can't post in a channel it isn't in, and can't add itself (lib/bot-send.ts). */
 export class BotNotInChannelError extends Error {
   override name = "BotNotInChannelError";
@@ -144,6 +150,9 @@ export class BotNotInChannelError extends Error {
 export function classifyToolError(err: unknown, ctx: ClassifyToolErrorContext): FlowActionErrorResponse {
   if (isSpacesUserTokenRequired(err)) {
     return flowActionError("PERMISSION_DENIED", SPACES_USER_TOKEN_REQUIRED.message);
+  }
+  if ((err as { reason?: unknown } | null)?.reason === NOT_GRANTED.reason) {
+    return flowActionError("PERMISSION_DENIED", NOT_GRANTED.message);
   }
   if (err instanceof BotNotInChannelError) {
     return flowActionError("PERMISSION_DENIED", "The bot isn't part of that channel. Add it to the channel, then try again.");

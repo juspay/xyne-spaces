@@ -154,7 +154,7 @@ function browserOrRevoke(p: Principal, req: Request): boolean {
 }
 
 /** An agent of the caller's org, or every one of them (a grant of the org's own login). */
-const grantedAgent: Check = (p, id) => (id === EVERY_AGENT ? member(p) : orgAgent(p, id));
+const grantedAgent: Check = (p, id) => id === EVERY_AGENT || orgAgent(p, id);
 
 router.post("/:op", guard({ who: ["user"], body: { agent: grantedAgent }, check: browserOrRevoke }), async (req: Request<{ op: string }>, res: Response) => {
   const { op } = req.params;

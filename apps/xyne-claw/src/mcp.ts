@@ -268,6 +268,9 @@ function clawUserHeaders(clawUserId: string | undefined): Record<string, string>
   return clawUserId ? { [CLAW_USER_HEADER]: clawUserId } : {};
 }
 
+/** For the model to pass on: someone else's connection no org admin granted this agent. */
+const NOT_GRANTED = "This agent isn't allowed to use this connection yet (credential-not-granted). An org admin can allow it in Claw, under Access requests.";
+
 function isCredentialRejection(status: number): boolean {
   return status === 401 || status === 403;
 }
@@ -445,7 +448,7 @@ export async function loadMcpToolsForUser(
           } catch (err) {
             if (err instanceof ToolCallRefused) {
               if (isCredentialRejection(err.status)) onConnectorBlocked?.(server.serverType, err.status);
-              throw new McpAuthServiceError(err.message, err.status);
+              throw new McpAuthServiceError(err.message === "credential-not-granted" ? NOT_GRANTED : err.message, err.status);
             }
             throw err;
           }

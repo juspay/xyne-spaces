@@ -40,6 +40,7 @@ export function AccessRequestsPage({ userId }: { userId: string }) {
   }, [load]);
 
   const whose = (c: string) => {
+    if (c === "global") return "the org's";
     if (c.startsWith("subagent:")) return "a subagent's";
     const id = c.slice("agent:".length);
     return `${data?.names[id] ?? id}'s`;
@@ -159,7 +160,7 @@ export function AccessRequestsPage({ userId }: { userId: string }) {
 /** One of the org's shared logins: who may use it, and the admin's changes to that. */
 function SharedLoginCard({ login, names, busy, onChange }: { login: SharedLogin; names: Record<string, string>; busy: string | null; onChange: (change: "add" | "remove", agent: string) => void }) {
   const [agent, setAgent] = useState("");
-  const { server, everyAgent, agents } = login;
+  const { server, saved, everyAgent, agents } = login;
   const others = Object.entries(names)
     .filter(([id]) => !agents.includes(id))
     .sort((a, b) => a[1].localeCompare(b[1]));
@@ -174,28 +175,26 @@ function SharedLoginCard({ login, names, busy, onChange }: { login: SharedLogin;
         <div className="min-w-0">
           <h2 className="break-all text-[13px] font-semibold text-xyne-fg-primary">{server}: shared login</h2>
           <p className="mt-0.5 text-[12px] text-xyne-fg-muted">
-            {everyAgent
-              ? "Every agent in your org can use it, including ones people make themselves."
-              : agents.length > 0
-                ? "Only these agents can use it:"
-                : "No agent can use it yet. Allowing every agent includes ones people make themselves."}
+            {!saved && "This login was deleted, but it is still allowed: the next one saved would be used at once. "}
+            {everyAgent ? "Every agent in your org can use it" : agents.length > 0 ? "Only the agents below can use it" : "No agent can use it yet"}
+            {everyAgent ? ", including ones people make themselves, now and later." : saved ? ". Allowing every agent includes ones people make themselves, now and later." : "."}
           </p>
         </div>
-        {everyAgent ? button("remove", EVERY_AGENT, "Stop with passkey") : button("add", EVERY_AGENT, "Allow every agent", true)}
+        {everyAgent ? button("remove", EVERY_AGENT, "Stop with passkey") : saved && button("add", EVERY_AGENT, "Allow every agent", true)}
       </div>
       {agents.length > 0 && (
         <ul className="mt-2 space-y-1 text-[12px] text-xyne-fg-primary">
           {everyAgent && <li className="text-xyne-fg-muted">These keep it if you stop allowing every agent:</li>}
           {agents.map((id) => (
             <li key={id} className="flex items-center justify-between gap-3">
-              <span className="min-w-0 truncate">{names[id] ?? id}</span>
+              <span className="min-w-0 truncate" title={names[id] ?? id}>{names[id] ?? id}</span>
               {button("remove", id, "Remove")}
             </li>
           ))}
         </ul>
       )}
-      {!everyAgent && others.length > 0 && (
-        <div className="mt-2 flex items-center gap-2">
+      {!everyAgent && saved && others.length > 0 && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
           <select
             value={agent}
             onChange={(e) => setAgent(e.target.value)}
@@ -210,6 +209,7 @@ function SharedLoginCard({ login, names, busy, onChange }: { login: SharedLogin;
             ))}
           </select>
           {button("add", others.some(([id]) => id === agent) ? agent : "", "Allow this agent")}
+          <p className="w-full text-[12px] text-xyne-fg-muted">If one agent calls another, allow both.</p>
         </div>
       )}
     </section>
