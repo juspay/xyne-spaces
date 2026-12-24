@@ -8,6 +8,7 @@ import { formatSandboxUnavailable, isSandboxUnavailableDeferEnabled } from "./un
 import { createLogger } from "../../logger.js";
 import { createReadStream } from "node:fs";
 import { resolve, join, sep } from "node:path";
+import { gitReadProblem } from "./git-read-rules.js";
 import { hasRange, positiveInt, sliceLines } from "./read-range.js";
 import { cleanRepoAddress, normalizeRepoUrl } from "./repo-url.js";
 // asks for a sandbox's signed repo list
@@ -20,7 +21,6 @@ import { isNoCodeTemplate, NO_CODE_TEMPLATES } from "../../git-scope/template-ru
 import {
   ensureSharedRepoReady,
   forgetSharedSandboxSession,
-  gitReadArgProblem, gitReadRefProblem,
   pickSharedSandbox,
   sharedSandboxes,
   sharedSandboxResultMessage,
@@ -2882,19 +2882,11 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
 }
 
 // Read-only git for the shared sbx-git sandbox: read ANY branch by ref without
-// a checkout (so concurrent runs can read different branches safely). Allowed
-// subcommands never mutate the working tree, local branches, or the remote.
-// `fetch` is permitted because it only appends objects + remote-tracking refs.
-const GIT_READ_SUBCMDS = new Set([
-  "fetch", "show", "grep", "diff", "log", "ls-tree", "ls-files",
-  "blame", "branch", "rev-parse", "cat-file", "shortlog", "describe", "tag",
-]);
-// Flags that could mutate state even under an allowed subcommand (e.g. `branch -D`).
-const GIT_READ_DENY_FLAGS = new Set([
-  "-d", "-D", "--delete", "-m", "-M", "--move", "-f", "--force",
-  "--set-upstream", "--set-upstream-to", "-u", "--track",
-]);
-// Block shell chaining / injection — args are passed through a shell string.
+// a checkout (so concurrent runs can read different branches safely). What it may
+// ask of git is in git-read-rules.ts. `fetch` is permitted because it only appends
+// objects + remote-tracking refs.
+
+// Block shell chaining / injection — a plain call's args are passed through a shell string.
 const GIT_READ_SHELL_META = /[;&|`$(){}<>\n\r\\]/;
 
 /**
@@ -2936,23 +2928,13 @@ export const gitRead: ToolDefinition = {
     const timeoutMs = (params["timeoutMs"] as number | undefined) ?? 60_000;
     if (!repo || !/^[\w.-]+$/.test(repo) || /^\.+$/.test(repo)) return "Error: invalid repo name.";
     if (!Array.isArray(args) || args.length === 0) return "Error: args required.";
-    const sub = String(args[0]);
-    if (!GIT_READ_SUBCMDS.has(sub)) {
-      return `Error: '${sub}' is not a read-only git subcommand. Allowed: ${[...GIT_READ_SUBCMDS].join(", ")}.`;
+    // Text the runtime can't read: the sandbox's workspace server applies the rules.
+    const sealed = args.some(sealedText);
+    if (!sealed) {
+      const problem = gitReadProblem(args);
+      if (problem) return `Error: ${problem}`;
+      if (args.some((a) => GIT_READ_SHELL_META.test(a))) return "Error: shell metacharacters are not allowed in args.";
     }
-    let afterSeparator = false;
-    for (const [index, a] of args.entries()) {
-      if (typeof a !== "string") return "Error: all args must be strings.";
-      if (GIT_READ_SHELL_META.test(a)) return "Error: shell metacharacters are not allowed in args.";
-      if (GIT_READ_DENY_FLAGS.has(a)) return `Error: flag '${a}' can mutate state and is not allowed in git-read.`;
-      if (index === 0) continue;
-      // nothing that makes git run a program, read config or programs from somewhere else, or write a file
-      const problem = gitReadArgProblem(sub, a, afterSeparator);
-      if (problem) return `Error: ${problem}, so it is not allowed in git-read.`;
-      if (a === "--") afterSeparator = true;
-    }
-    const refProblem = gitReadRefProblem(args);
-    if (refProblem) return `Error: ${refProblem}, so it is not allowed in git-read.`;
 
     const explicit = params["sessionId"] as string | undefined;
     const storeKey = storeKeyFromContext(context);
@@ -2967,9 +2949,10 @@ export const gitRead: ToolDefinition = {
     const sharedKey = sessionProfile(session);
     const shared = sharedKey ? sharedSandboxes(await runRepoConfigs(context)).find((sandbox) => sandbox.profileKey === sharedKey) : undefined;
     const repoPath = shared?.repos.find((entry) => entry.name === repo)?.workDir ?? `/workspace/${repo}`;
-    const quoted = args.map((a) => `'${a.replace(/'/g, "'\\''")}'`).join(" ");
-    const cmd = `git -C '${repoPath.replace(/'/g, "'\\''")}' ${quoted}`;
     try {
+      if (sealed) return (await callSealed(session, context, "git", { folder: repoPath, args }, timeoutMs)).text;
+      const quoted = args.map((a) => `'${a.replace(/'/g, "'\\''")}'`).join(" ");
+      const cmd = `git -C '${repoPath.replace(/'/g, "'\\''")}' ${quoted}`;
       const result = await session.commands.run(cmd, timeoutMs);
       return redactAndStringify({ stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode });
     } catch (err) {

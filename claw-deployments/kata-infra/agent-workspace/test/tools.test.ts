@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -140,4 +140,25 @@ test("a call kept to one folder reads nothing outside it, through a link either"
     for (const tool of ["read", "deliver"]) assert.ok((await runTool(tool, { path, within }))!["error"], `${tool} ${path}`);
     assert.ok("error" in (await openFile({ path, within })), path);
   }
+});
+
+test("git reads one repository, without a shell, within its rules", async () => {
+  const folder = at("repo");
+  const git = (...args: string[]) => execFileSync("git", ["-C", folder, "-c", "user.name=Test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false", ...args], { stdio: "pipe" });
+  mkdirSync(folder);
+  git("init", "-q", "-b", "main");
+  writeFileSync(path.join(folder, "a.txt"), `$(touch ${at("ran")}); two\nMY_TOKEN=${token}\n`);
+  git("add", ".");
+  git("commit", "-q", "-m", "first");
+  const read = (...args: unknown[]) => runTool("git", { folder, args });
+  const shown = (await read("show", "HEAD:a.txt"))!;
+  assert.ok(shown["exitCode"] === 0 && (shown["stdout"] as string).startsWith("$(touch") && !JSON.stringify(shown).includes(token), JSON.stringify(shown));
+  assert.equal((await read("grep", "-F", `$(touch ${at("ran")}); two`, "HEAD"))!["exitCode"], 0);
+  assert.equal((await read("grep", "none of it"))!["exitCode"], 1);
+  assert.ok(!existsSync(at("ran")));
+  // One that reads its input ends.
+  assert.equal((await read("cat-file", "--batch"))!["exitCode"], 0);
+  for (const args of [["push"], ["branch", "new"], ["log", `--output=${at("ran")}`], ["diff", "/etc/hosts", "a.txt"], ["log", 1], []]) assert.equal(typeof (await read(...args))!["error"], "string", args.join(" "));
+  assert.ok(!existsSync(at("ran")));
+  assert.match((await runTool("git", { folder, args: "log" }))!["error"] as string, /list/);
 });

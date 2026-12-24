@@ -1,6 +1,6 @@
 /**
- * A sandbox tool call the runtime carries but can't read: how a run's command, job and file tools
- * (SEALED_ARGS) work. Repo setup, the browser and the runtime's own commands still go plain.
+ * A sandbox tool call the runtime carries but can't read: how a run's command, job, file and git-read
+ * tools (SEALED_ARGS) work. Repo setup, the browser and the runtime's own commands still go plain.
  *
  * What the model writes in these tools reaches the runtime as reference markers. The data plane
  * checks the call and seals it to the sandbox router; the runtime posts it to the router and gives
@@ -30,6 +30,7 @@ const SEALED_ARGS: Record<string, Record<string, unknown>> = {
   "sandbox-write-file": { path: text, content: text },
   "sandbox-edit-file": { path: text, oldString: text, newString: text },
   "sandbox-deliver-files": { paths: { type: "array", items: text } },
+  "git-read": { args: { type: "array", items: text } },
 };
 
 const REFUSED: Record<string, string> = {
@@ -98,7 +99,7 @@ export function sealedSandboxCalls(run: DataPlaneRun, slugs: string[]): SealedSa
         return { refused: "Error: the call could not be prepared, so nothing ran. Try again." };
       });
       if ("refused" in call) return { refused: call.refused };
-      sent = !["read", "deliver", "job"].includes(tool);
+      sent = !["read", "deliver", "job", "git"].includes(tool);
       const answer = await send(call.call);
       // The tool has run: asking for its result again doesn't run it again.
       const finish = () => finishSandboxCall(run, {

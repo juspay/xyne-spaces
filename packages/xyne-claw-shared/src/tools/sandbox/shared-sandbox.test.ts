@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { gitReadArgProblem, gitReadRefProblem } from "./git-read-rules.js";
 import {
   ensureSharedRepoReady,
   forgetSharedSandboxSession,
-  gitReadArgProblem, gitReadRefProblem,
   noSharedSandboxError,
   pickSharedSandbox,
   SHARED_REPO_LOOK_MS,

@@ -10,17 +10,19 @@
  * A tool answers with its result, or { error } with what the model is told.
  */
 
-import { exec, spawn } from "node:child_process";
+import { exec, execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { mkdir, open, realpath, stat, writeFile, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { promisify } from "node:util";
+import { gitReadProblem } from "./git-read-rules.js";
 import { hasRange, sliceLines } from "./read-range.js";
 import { outsideSecrets, redactSecrets } from "./redact.js";
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 export const WORKSPACE_ROOT = process.env["WORKSPACE_ROOT"] ?? "/workspace";
 export const MAX_COMMAND_BUFFER = 100 * 1024 * 1024;
@@ -114,15 +116,31 @@ function streams<T extends { stdout: string; stderr: string; truncated?: boolean
   return { ...result, stdout: cut(stdout), stderr: cut(stderr), truncated };
 }
 
-async function run(args: Args): Promise<Result> {
+/** What a command that ran gave, whatever its exit code. */
+async function outcome(command: Promise<{ stdout: string; stderr: string }>): Promise<Result> {
   try {
-    const { stdout, stderr } = await execAsync(text(args, "command"), { cwd: WORKSPACE_ROOT, encoding: "utf8", shell: "/bin/bash", maxBuffer: MAX_COMMAND_BUFFER });
+    const { stdout, stderr } = await command;
     return streams({ stdout, stderr, exitCode: 0 });
   } catch (err) {
     const { stdout, stderr, code } = err as { stdout?: unknown; stderr?: unknown; code?: unknown };
     if (typeof stdout !== "string" || typeof stderr !== "string") throw err;
     return streams({ stdout, stderr, exitCode: typeof code === "number" ? code : 1 });
   }
+}
+
+const run = (args: Args): Promise<Result> =>
+  outcome(execAsync(text(args, "command"), { cwd: WORKSPACE_ROOT, encoding: "utf8", shell: "/bin/bash", maxBuffer: MAX_COMMAND_BUFFER }));
+
+/** git-read: git in one repository's folder, started without a shell, within git-read-rules.ts. */
+async function git(args: Args): Promise<Result> {
+  const given: unknown = args["args"];
+  if (!Array.isArray(given)) throw new Error("args must be a list.");
+  const problem = gitReadProblem(given);
+  if (problem) return { error: redactSecrets(problem) };
+  const command = execFileAsync("git", ["-C", text(args, "folder"), ...(given as string[])], { cwd: WORKSPACE_ROOT, encoding: "utf8", maxBuffer: MAX_COMMAND_BUFFER });
+  // Nothing comes on its input: a git that reads it ends instead of waiting.
+  command.child.stdin?.end();
+  return outcome(command);
 }
 
 async function start(args: Args): Promise<Result> {
@@ -234,7 +252,7 @@ const told = (err: unknown, otherwise: string): { error: string } => ({ error: e
 
 const fileOf = (file: string, bytes: Buffer): Result => ({ name: path.basename(file), mimeType: mimeTypeOf(file), data: bytes.toString("base64") });
 
-const TOOLS: Record<string, (args: Args) => Promise<Result>> = { run, start, job, read, write, edit, deliver };
+const TOOLS: Record<string, (args: Args) => Promise<Result>> = { run, start, job, read, write, edit, deliver, git };
 
 /** Run `tool`; undefined when there is none by that name. */
 export async function runTool(tool: unknown, args: unknown): Promise<Result | undefined> {
