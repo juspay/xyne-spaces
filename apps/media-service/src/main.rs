@@ -225,14 +225,6 @@ async fn converse(app: Arc<App>, call_id: &str, mut socket: WebSocket) -> Result
                 };
                 match message {
                     voice::Message::Start { .. } => unreachable!("handled above"),
-                    voice::Message::VoiceKey { voice_key } => {
-                        v.set_stream(app.transit.open_voice_key(
-                            &call_id,
-                            &voice_key,
-                            now_ms(),
-                        )?)?;
-                        serde_json::json!({ "type": "ok" })
-                    }
                     voice::Message::Hear { frames, end, reset } => {
                         vad::with(&app.silero_model, |silero| {
                             v.hear(silero, frames, end, reset)

@@ -1,12 +1,8 @@
 package colleague
 
-// The brain decides what the colleague does from what happens in the call, told as intents: who
-// asked for control, that someone started speaking, that a turn ended, that a reply started or
-// finished. It never sees audio, text or a message's body; the relay (call.go) carries those, sealed,
-// and does what the brain answers.
+// The brain decides from intents (control, speech, turns, replies); it never sees audio or text.
 
-// MaxTurns is how many spoken turns one Ming session takes before a new one (Ming's own limit on
-// audio clips is near it).
+// MaxTurns is how many turns one Ming session takes before a new one (near Ming's audio limit).
 const MaxTurns = 8
 
 // person is a participant as LiveKit names them.
@@ -14,16 +10,14 @@ type person struct{ ID, Name string }
 
 // Intents: what the brain is told.
 type (
-	// control is a control message for this colleague: its kind (voice_on, voice_off, request,
-	// transfer), who sent it (LiveKit's word, not the message's) and, for a transfer, to whom.
+	// control: voice_on, voice_off, request or transfer, from whom and (transfer) to whom.
 	control struct {
 		Kind     string
 		From, To person
 	}
 	// left: a participant left the call.
 	left struct{ ID string }
-	// speechStarted: the person in control started speaking. `Audible`: the colleague's voice can
-	// still be heard (a reply in progress or still playing).
+	// speechStarted: the person in control started speaking; `Audible`: the colleague still is.
 	speechStarted struct{ Audible bool }
 	// turnEnded: the person in control finished a turn, its audio sealed in hand.
 	turnEnded    struct{ Audible bool }
@@ -113,8 +107,7 @@ func (b *brain) on(intent any) []any {
 	return nil
 }
 
-// control follows the dashboard's rules (python-agent colleague session.py): anyone may take
-// control when nobody has it; only the person in control lets go of it or hands it on.
+// control: anyone takes it when nobody has it; only the person in control lets go or hands it on.
 func (b *brain) control(c control) []any {
 	holds := b.controller != nil && b.controller.ID == c.From.ID
 	switch {

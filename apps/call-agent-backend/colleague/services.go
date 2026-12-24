@@ -15,8 +15,7 @@ import (
 // What one message may take, on either websocket.
 const socketTimeout = 10 * time.Second
 
-// services are the four services a call needs. What they exchange is sealed for one another: the
-// colleague carries it and opens none of it.
+// services are the four services a call needs; the colleague opens nothing they exchange.
 type services struct {
 	http                                *http.Client
 	backend, media, gateway, encryption service
@@ -40,9 +39,7 @@ type voice struct {
 // packet is a data packet encrypted with the call key, as LiveKit carries it.
 type packet = agent.Packet
 
-// session opens the call for this job. Like the transcriber's, each job claims its dispatch with a
-// key of its own, and nothing is encrypted to it; it also names its LiveKit identity, which the
-// call's control messages name. The dispatch's record may land after the job does: 403 is retried.
+// session claims this job's dispatch, as the transcriber's does (403 retried: the record may lag).
 func (s *services) session(ctx context.Context, callID, dispatchID, identity string) (out session, err error) {
 	claim := make([]byte, 32)
 	rand.Read(claim)
@@ -51,9 +48,7 @@ func (s *services) session(ctx context.Context, callID, dispatchID, identity str
 	return out, err
 }
 
-// message is a control message for a colleague, as the backend sends it (POST
-// /calls/:callId/colleague-control): `agent` is the colleague it is for, `from` who sent it.
-// Identities only: names come from the room.
+// message is the backend's control message: `agent` is the colleague it is for, `from` the sender.
 type message struct {
 	Type            string `json:"type"`
 	Enabled         bool   `json:"enabled"`
@@ -154,15 +149,9 @@ func (m *mediaConn) drop() error {
 	return m.ask(map[string]any{"type": "drop"}, &out)
 }
 
-func (m *mediaConn) voiceKey(key string) error {
-	var out struct{ Type string }
-	return m.ask(map[string]any{"type": "voice_key", "voiceKey": key}, &out)
-}
-
 func (m *mediaConn) close() { agent.CloseSocket(m.conn) }
 
-// gatewayConn is one Ming session through the gateway. Its frames come in on their own; it is
-// written from the call's loop only.
+// gatewayConn is one Ming session through the gateway, written from the call's loop only.
 type gatewayConn struct{ conn *websocket.Conn }
 
 // fromGateway is one frame the gateway sends: an event, or sealed audio and words.

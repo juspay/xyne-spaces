@@ -1,9 +1,5 @@
-// Package colleague is the keyless Xyne Colleague, the voice agent that talks with the person who
-// hands it control of a call. Like xyne-transcriber it decides what happens but can neither hear
-// nor read the call: the media service opens the person's audio and makes the colleague's voice,
-// the egress gateway talks to Ming, and the encryption service opens the call's control messages
-// and seals its status. The relay (call.go) carries what they seal for one another; the brain
-// (brain.go) decides from intents alone.
+// Package colleague is the keyless Xyne Colleague: it relays what the media service, the gateway and
+// the encryption service seal for one another (call.go), and decides from intents alone (brain.go).
 package colleague
 
 import (
@@ -11,8 +7,7 @@ import (
 	"time"
 )
 
-// Name is how it shows in the call; its identity starts with IdentityPrefix, as every voice
-// agent's does (packages/shared agentIdentity.ts), so the dashboard gives it a tile and controls.
+// Name is how it shows in the call; IdentityPrefix gives it the dashboard's voice-agent tile.
 const (
 	Name           = "Xyne Colleague"
 	IdentityPrefix = "agent-voice-colleague-"

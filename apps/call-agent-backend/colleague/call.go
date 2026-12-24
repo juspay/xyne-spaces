@@ -27,8 +27,7 @@ const (
 	maxControlPacket = 1024
 	// Lines of what Ming said, kept for its next session.
 	maxKeptLines = 40
-	// The grant lasts 4 hours (the encryption service's GRANT_TTL_MS): the colleague leaves before,
-	// and the backend dispatches another with a new session.
+	// The grant lasts 4 hours: the colleague leaves before, and the backend dispatches another.
 	leaveAfter = 4*time.Hour - 10*time.Minute
 	// After a failed try for a new Ming session, how long before the next.
 	retryAfter = 5 * time.Second
@@ -36,8 +35,7 @@ const (
 
 // Events from LiveKit and the gateway, handled in the call's loop one at a time.
 type (
-	// dataIn is a data message from the server: the backend's control for this colleague
-	// (POST /calls/:callId/colleague-control), for the person it signed in.
+	// dataIn is the backend's control for this colleague (POST /calls/:callId/colleague-control).
 	dataIn       struct{ payload []byte }
 	joinedEvt    struct{ id string }
 	leftEvt      struct{ id string }
@@ -87,8 +85,7 @@ type call struct {
 	kept      []string
 }
 
-// Run is the colleague in the job's call until the room is gone, the server ends the job (`ended`)
-// or the worker shuts down (`shutdown`).
+// Run is the colleague in the job's call until the room is gone, the job ends or the worker stops.
 func (co *Colleague) Run(shutdown context.Context, url, token string, job *livekit.Job, ended <-chan struct{}) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -104,8 +101,7 @@ func (co *Colleague) Run(shutdown context.Context, url, token string, job *livek
 	left := make(chan struct{}, 1)
 	cb := lksdk.NewRoomCallback()
 	cb.OnDataPacket = func(data lksdk.DataPacket, params lksdk.DataReceiveParams) {
-		// Control comes from the server only (no participant sent it). People's own data messages
-		// are end-to-end encrypted and this colleague holds no key: the SDK drops those.
+		// Control comes from the server only: people's own data messages are E2EE, and the SDK drops them.
 		user, ok := data.(*lksdk.UserDataPacket)
 		var ignored string
 		switch {
@@ -185,8 +181,7 @@ func (c *call) post(e any) {
 	}
 }
 
-// open has a Ming session (`v`, or a new one told what was said) and its media service opened in
-// the background; the call's loop takes them up when they are (`connected`).
+// open opens a Ming session (`v`, or a renewed one) and its media service in the background.
 func (c *call) open(v *voice) {
 	if c.opening {
 		return
@@ -295,8 +290,7 @@ func (c *call) handle(e any) {
 	}
 }
 
-// controlFor is a server data message as a control message for `identity`: not ok when it is not
-// one, or names another agent, or no sender.
+// controlFor reads a server data message as control for `identity`; not ok for anything else.
 func controlFor(payload []byte, identity string) (message, bool) {
 	var m message
 	if json.Unmarshal(payload, &m) != nil || m.Agent != identity || m.From.ID == "" {
@@ -309,8 +303,7 @@ func controlFor(payload []byte, identity string) (message, bool) {
 	return message{}, false
 }
 
-// intentOf is a control message as the brain takes it: who sent it is the backend's word (their
-// login), and each person's name is the room's (`nameOf`).
+// intentOf is a control message as the brain takes it, with each person's name from the room.
 func intentOf(m message, nameOf func(id string) string) control {
 	kind := map[string]string{"ai_control_request": "request", "ai_control_transfer": "transfer"}[m.Type]
 	if m.Type == "ai_voice_toggle" {
@@ -480,8 +473,7 @@ func (c *call) subscribe() {
 	}
 }
 
-// announce tells the room (or `to`) who has control, and the tile's status, as packets the
-// encryption service encrypted with the call key.
+// announce tells the room (or `to`) who has control, as packets the encryption service encrypted.
 func (c *call) announce(controller *person, to []string) {
 	controlled := map[string]any{"type": "ai_controller_changed"}
 	if controller != nil {
@@ -504,8 +496,7 @@ func (c *call) publish(p packet, to []string) {
 	}
 }
 
-// read collects the frames of the person in control's microphone until it is gone or someone else
-// has control.
+// read collects the person in control's microphone frames until it is gone or control moves.
 func (c *call) read(remote *webrtc.TrackRemote, gen int) {
 	sif := c.room.SifTrailer()
 	for {

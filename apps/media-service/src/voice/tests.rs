@@ -78,24 +78,6 @@ fn a_reply_becomes_the_call_s_frames() {
 }
 
 #[test]
-fn a_new_stream_counts_from_zero() {
-    let mut v = voice();
-    let stream = VoiceKey::new("room-1", "s1", &[9; 32]);
-    v.say(4, &b64(&seal_out(&stream, 4, &pcm_bytes(480))))
-        .unwrap();
-    v.set_stream(VoiceKey::new("room-1", "s2", &[8; 32]))
-        .unwrap();
-    let next = VoiceKey::new("room-1", "s2", &[8; 32]);
-    assert_eq!(
-        heard(
-            &v.say(0, &b64(&seal_out(&next, 0, &pcm_bytes(480))))
-                .unwrap()
-        ),
-        FRAME
-    );
-}
-
-#[test]
 fn upsampling_keeps_the_signal() {
     assert_eq!(
         upsample(&[0, 300, 600, 900]),

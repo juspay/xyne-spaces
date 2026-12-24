@@ -1,15 +1,6 @@
-//! Xyne Colleague's audio: the colleague (`apps/call-agent-backend/colleague`) holds no key, so this
-//! service opens what it hears and makes what it says. Over one WebSocket per call, GET
-//! /calls/{callId}/voice:
-//!
-//! - hearing: the person in control's encrypted frames come in; their turns go out as 24 kHz chunks
-//!   sealed for the egress gateway under the stream's `voice-in/v1` key, which the gateway gives to
-//!   Ming. Each answer says whether they are speaking now, so the colleague can stop talking.
-//! - speaking: Ming's reply comes in as chunks the gateway sealed under the `voice-out/v1` key; it
-//!   goes out as Opus frames encrypted with the call's key, which the colleague publishes as they are.
-//!
-//! K, the stream's key, is the encryption service's (`mediaVoiceKey`): a new one for each Ming
-//! session. Neither the turns nor the replies are ever readable to the colleague.
+//! Xyne Colleague's audio (GET /calls/{callId}/voice): turns of the person in control go out sealed
+//! under K (`voice-in/v1`) for the gateway; Ming's reply (`voice-out/v1`) comes back as Opus frames
+//! encrypted with the call key. The colleague holds no key, so it reads neither.
 
 use crate::audio::RATE;
 use crate::crypto::{CallKey, VoiceKey, b64, unb64};
@@ -36,11 +27,6 @@ pub enum Message {
     /// The first: the call key and the first stream's K, as the encryption service sealed them.
     Start {
         key: String,
-        #[serde(rename = "voiceKey")]
-        voice_key: String,
-    },
-    /// A new Ming session's K.
-    VoiceKey {
         #[serde(rename = "voiceKey")]
         voice_key: String,
     },
@@ -87,14 +73,6 @@ impl Voice {
             encoder: encoder()?,
             pending: Vec::new(),
         })
-    }
-
-    /// The next Ming session: its chunks are numbered from 0 again.
-    pub fn set_stream(&mut self, stream: VoiceKey) -> Result<()> {
-        self.stream = stream;
-        self.seq_in = 0;
-        self.last_out = None;
-        self.drop_reply()
     }
 
     /// `{type:"heard", speaking, turns: [{ms, chunks: [{seq, data}]}], keep}`.
