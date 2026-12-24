@@ -24,6 +24,7 @@ import {
   forgetDevice,
   forkSignature,
   HttpError,
+  jobSignature,
   PASSKEY_SETUP_FAILURES,
   toolSignature,
   type CardClick,
@@ -34,6 +35,7 @@ import {
   type ToolCall,
   withSealedTexts,
 } from '../../../../../packages/xyne-claw-shared/browser/device';
+import type { JobOnCard } from '../../../../../packages/xyne-claw-shared/src/flow/job-approval';
 import { apiInstance } from '../clients/apiClient';
 import { queryClient } from '../clients/queryClient';
 import { authActor } from '../../machines/authMachine';
@@ -218,6 +220,19 @@ export function clawToolSignature(
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<string> {
   return signWithClawDevice(() => toolSignature(call), user);
+}
+
+/**
+ * The device signature that approves a scheduled job from its card (`deviceSignature` in the flow
+ * action): exactly this task and context, posting in the workspace this browser is in.
+ */
+export function clawJobSignature(
+  job: JobOnCard,
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<string> {
+  const workspaceId = authActor.getSnapshot().context.user?.workspaceId;
+  if (!workspaceId) throw new Error('No workspace');
+  return signWithClawDevice(() => jobSignature({ ...job, workspaceId }), user);
 }
 
 /**

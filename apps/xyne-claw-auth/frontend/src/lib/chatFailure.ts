@@ -14,6 +14,9 @@ const REASONS: Record<string, string> = {
   "bound-to-another-person": "This Claw account is linked to a different Spaces person, so a passkey can't be added. Ask your admin.",
   "no-passkey": "You don't have a passkey yet. Send again to set one up.",
   "device-unknown": "This browser's approval has expired or was revoked. Send again to approve it with your passkey.",
+  "not-an-org-admin": "Only an org admin can do this. An existing one can add you on the Organization page.",
+  "too-many-entries": "The list is full (200 entries). Remove one first, or use *@domain for everyone there.",
+  "bad-entry": "That isn't an email address or *@domain.",
   "signature-expired": "The approval for this message expired. Send again.",
 };
 

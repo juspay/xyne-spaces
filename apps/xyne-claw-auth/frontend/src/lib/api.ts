@@ -2103,6 +2103,23 @@ export async function resetMemberPasskeys(userId: string, orgId: string, targetU
   await devices.resetPasskeys(currentPasskeyAccount(userId), orgId, targetUserId);
 }
 
+/** One entry of the org's push list: an address, or `*@domain`. */
+export interface PushAllowedEntry {
+  entry: string;
+  /** The Claw user id of the admin who added it. */
+  addedBy: string;
+}
+
+/** Whose runs may push from a sandbox in the user's org. */
+export async function listPushAllowed(): Promise<PushAllowedEntry[]> {
+  return (await devices.pushAllowed()).entries;
+}
+
+/** Add or remove one entry with the user's passkey (org admins only); returns the list after it. */
+export async function changePushAllowed(userId: string, orgId: string, change: "add" | "remove", entry: string): Promise<PushAllowedEntry[]> {
+  return (await devices.changePushAllowed(currentPasskeyAccount(userId), orgId, change, entry)).entries;
+}
+
 /** Make a member an agent admin, or stop them being one (org admins only). */
 export async function setOrgAgentAdmin(userId: string, orgId: string, targetUserId: string, agentAdmin: boolean): Promise<void> {
   await request(`${AUTH_API_URL}/api/v1/organizations/${orgId}/members/${targetUserId}/agent-admin`, {
@@ -3487,7 +3504,7 @@ export async function approveThisBrowser(userId: string): Promise<void> {
 
 /**
  * Let `job` run while the user is away: their passkey approves a delegation for exactly its agent,
- * task and context (lib/device.ts; asks for the passkey every time).
+ * task, context and workspace (lib/device.ts; asks for the passkey every time).
  * The data plane runs each fire only if they still match, so editing the task needs a new one.
  */
 export async function approveScheduledJob(userId: string, agentId: string, job: ScheduledJob): Promise<void> {
@@ -3497,7 +3514,7 @@ export async function approveScheduledJob(userId: string, agentId: string, job: 
   const context = job.context?.trim();
   await devices.delegate(
     currentPasskeyAccount(userId),
-    { agentId, jobId: job.id, task: job.task.trim(), ...(context ? { context } : {}), ...(job.label ? { label: job.label } : {}) },
+    { agentId, jobId: job.id, task: job.task.trim(), ...(context ? { context } : {}), ...(job.workspaceId ? { workspaceId: job.workspaceId } : {}), ...(job.label ? { label: job.label } : {}) },
   );
 }
 

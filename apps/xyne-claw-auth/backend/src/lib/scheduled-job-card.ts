@@ -1,4 +1,5 @@
 import { prisma } from "../db.js";
+import type { RunAttachment } from "./delivered-files.js";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
@@ -39,7 +40,7 @@ export interface JobRunSummary {
 }
 
 export type JobRunDelivery =
-  | { kind: "output"; markdownText: string; attachments?: Array<{ fileName: string; mimeType: string; data: string }> }
+  | { kind: "output"; markdownText: string; attachments?: RunAttachment[] }
   | { kind: "failure"; error: string | null | undefined };
 
 interface JobCardRef {

@@ -19,6 +19,7 @@ export const SPACES_ISSUER = 'xyne-spaces';
 export const CLAW_AUTH_AUDIENCE = 'xyne-claw-auth';
 /** Claw's data plane (xyne-claw-encryption): Spaces' vouches it checks itself, not claw-auth. */
 export const DATA_PLANE_AUDIENCE = 'xyne-claw-data-plane';
+export const DATA_PLANE_ISSUER = 'xyne-claw-data-plane';
 export const SPACES_API_AUDIENCE = 'xyne-spaces-api';
 export const CLAW_AUTH_ISSUER = 'xyne-claw-auth';
 /** An event delivered to an agent principal (events.ts); also proof of a live interaction. */
@@ -195,6 +196,11 @@ export function clawServicePublicKey(kid: string): KeyObject | undefined {
 /** Resolver for the xyne-claw runtime's service assertions: CLAW_RUNTIME_PUBLIC_KEYS. */
 export function clawRuntimePublicKey(kid: string): KeyObject | undefined {
   return keySet('CLAW_RUNTIME_PUBLIC_KEYS', config.xyneClaw.runtimePublicKeys || '').get(kid);
+}
+
+/** Resolver for what Claw's data plane signs for Spaces (job tickets, claw/botNote.ts): CLAW_DATA_PLANE_PUBLIC_KEYS. */
+export function dataPlanePublicKey(kid: string): KeyObject | undefined {
+  return keySet('CLAW_DATA_PLANE_PUBLIC_KEYS', config.xyneClaw.dataPlanePublicKeys || '').get(kid);
 }
 
 /** Resolver for y-sweet's service assertions: Y_SWEET_SERVICE_PUBLIC_KEYS. */

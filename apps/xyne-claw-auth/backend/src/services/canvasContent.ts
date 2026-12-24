@@ -2,14 +2,14 @@
 // Interim: claw-auth holds CanvasContentKey only as a grant wrapped to its pinned key (role `claw`).
 // It opens SDLC hub knowledge, twin memory and search hits; canvases are read and written through Spaces.
 import { createDecipheriv, createECDH, hkdfSync } from "node:crypto";
-import { openCanvasContentKeys, type CanvasContentKeys } from "@xyne/shared/crypto/canvasKeys";
+import { openCanvasContentKeys, type CanvasContentKeys } from "@xyne/crypto/canvasKeys";
 import {
   isCanvasChunk,
   openCanvasChunk,
   openCanvasContent,
   type CanvasBlob,
   type CanvasDbContent,
-} from "@xyne/shared/crypto/canvasBlob";
+} from "@xyne/crypto/canvasBlob";
 import { CONFIG } from "../config.js";
 import { HttpError } from "../lib/http.js";
 import { internalFetch } from "../lib/safe-fetch.js";

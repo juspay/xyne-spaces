@@ -9,7 +9,7 @@
  *                             target?, agent?, grants?, origin?, passkey?, delegation? }  ("admin":
  *                             lib/admin-passkey.ts; the admin route that needs it, not the browser,
  *                             confirms it. "org-admin" and "agent-grant": confirmed by admins-change
- *                             and agent-grants-change)
+ *                             (or push-allowed-change) and agent-grants-change)
  *   POST /devices/register  { challenge, credential, name?, spacesVouch | approval }: a first passkey
  *                             with Spaces' vouch → { emailCode: { id, sentTo } }, saved once its code
  *                             is confirmed; another with one the user has (`approval`: { challenge,
@@ -31,6 +31,12 @@
  *                             assertion } → { admins }: an admin adds or removes one admin of their
  *                             org with their passkey. The data plane keeps the list; claw-auth's
  *                             roles don't count.
+ *   POST /devices/push-allowed → { entries: [{ entry, addedBy, addedAt }] }: whose runs may push from a
+ *                             sandbox in the user's org, an entry being an address or "*@domain"
+ *   POST /devices/push-allowed-change { action: "push-allow" | "push-disallow", target, challenge,
+ *                             assertion } → { entries }: an org admin adds or removes one entry with
+ *                             their passkey ("org-admin" challenge); the data plane checks the entry
+ *                             and the admin
  *   POST /devices/llm-endpoints → { endpoints: [{ origin, approvedBy, approvedAt }] }: the custom LLM
  *                             endpoints the user's org's admins approved
  *   POST /devices/llm-endpoints-change { action: "llm-endpoint-add" | "llm-endpoint-remove", origin,
@@ -40,7 +46,7 @@
  *                             are only the request queue (lib/llm-endpoints.ts).
  *   POST /devices/revoke    { target | passkeyId, challenge, assertion } | { spacesRevoke }: with the
  *                             user's passkey, or everything on Spaces' signed word
- *   POST /devices/delegate  { delegation: { agent, job, task, context?, label?, until }, challenge,
+ *   POST /devices/delegate  { delegation: { agent, job, task, context?, workspace?, label?, until }, challenge,
  *                             assertion } → { delegationId }: one scheduled job
  *   POST /devices/delegate-connection         { delegation: { server, feature, until }, challenge,
  *        assertion }: a standing grant on one connection for one feature ("whatsapp" | "gmail-inbox"
@@ -125,6 +131,8 @@ const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
     challenge: b64,
     assertion: Assertion,
   }),
+  "push-allowed": z.object({}),
+  "push-allowed-change": z.object({ action: z.enum(["push-allow", "push-disallow"]), target: z.string().min(1).max(254), challenge: b64, assertion: Assertion }),
   revoke: z.union([
     z.object({ spacesRevoke: z.string().min(1).max(4096) }),
     z.object({ passkeyId: z.string().min(1).max(512), ...Proof }),

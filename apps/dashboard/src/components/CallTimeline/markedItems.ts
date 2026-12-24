@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import type { CanvasContentKeys } from '@xyne/shared/crypto/canvasKeys';
-import { canvasMarkedAad, isEncryptedBlob, openBlob } from '@xyne/shared/crypto/canvasBlob';
+import type { CanvasContentKeys } from '@xyne/crypto/canvasKeys';
+import { canvasMarkedAad, isEncryptedBlob, openBlob } from '@xyne/crypto/canvasBlob';
 import { canvasKeysFor } from '../../services/Canvas/contentCipherSocket';
 
 /**

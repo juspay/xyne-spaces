@@ -12,7 +12,8 @@
  *
  * claw-auth keeps its own list of installs (agent_spaces_installs, written when an agent is added),
  * so every Spaces call names the workspace and bot: Spaces reads as that bot, never across
- * workspaces. Tokens are cached in memory until a minute before expiry.
+ * workspaces. The call carries a bot note Spaces signed for that workspace (lib/bot-notes.ts).
+ * Tokens are cached in memory until a minute before expiry.
  */
 
 import { internalFetch } from "./safe-fetch.js";
@@ -22,6 +23,7 @@ import { runAs } from "../acl/principal.js";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { CLAW_SESSION_HEADER } from "./spaces-session.js";
+import { hasBotNote, keepBotNote, withBotNote } from "./bot-notes.js";
 import { SERVICE_ASSERTION_HEADER, ServiceAuthNotConfiguredError, serviceSigningConfigured, signServiceAssertion } from "./service-assertion.js";
 
 const log = createLogger("spaces-agent-client");
@@ -73,11 +75,12 @@ export function mintServiceAssertion(method: string, path: string): string {
 }
 
 /** A signed claw-auth → Spaces service call (throws SpacesAgentError on non-2xx). */
-export async function serviceCall<T>(method: "GET" | "POST", path: string, body?: unknown, timeoutMs = SERVICE_TIMEOUT_MS): Promise<T> {
+export async function serviceCall<T>(method: "GET" | "POST", path: string, body?: unknown, timeoutMs = SERVICE_TIMEOUT_MS, extraHeaders: Record<string, string> = {}): Promise<T> {
   const url = `${CONFIG.spacesInternalUrl.replace(/\/+$/, "")}${path}`;
   const res = await internalFetch(url, {
     method,
     headers: {
+      ...extraHeaders,
       [SERVICE_ASSERTION_HEADER]: mintServiceAssertion(method, path),
       ...(body !== undefined ? { "content-type": "application/json" } : {}),
     },
@@ -100,20 +103,50 @@ const BINDING_PATH = "/api/claw-agents/claw-user-binding";
  * SpacesAgentError: 403 "sign-in-again" (no fresh sign-in), 409 "bound-to-another-person".
  */
 export async function bindClawUserInSpaces(clawSession: string, clawUserId: string): Promise<void> {
-  const res = await internalFetch(`${CONFIG.spacesInternalUrl.replace(/\/+$/, "")}${BINDING_PATH}`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      [CLAW_SESSION_HEADER]: clawSession,
-      [SERVICE_ASSERTION_HEADER]: mintServiceAssertion("POST", BINDING_PATH),
-    },
-    body: JSON.stringify({ clawUserId }),
-    redirect: "manual",
-    signal: AbortSignal.timeout(SERVICE_TIMEOUT_MS),
-  });
-  if (res.ok) return;
-  const json = (await res.json().catch(() => ({}))) as { error?: string };
-  throw new SpacesAgentError(json.error ?? `Spaces claw-user-binding failed (${res.status})`, res.status);
+  await serviceCall("POST", BINDING_PATH, { clawUserId }, SERVICE_TIMEOUT_MS, { [CLAW_SESSION_HEADER]: clawSession });
+}
+
+// ── Bot notes ────────────────────────────────────────────────────────────────
+
+/** Spaces doesn't take the bot note (its claw-agents.controller.ts installClaim). */
+const noteRefused = (err: unknown): boolean => err instanceof SpacesAgentError && err.status === 403;
+
+/** A service call for an agent's install, with its workspace's bot note. */
+const installCall = <T>(install: SpacesAgentInstall, method: "GET" | "POST", path: string, body?: unknown): Promise<T> =>
+  (noteOnItsWay.get(install.workspaceId) ?? Promise.resolve()).then(() => withBotNote(install.workspaceId, noteRefused, (note) => serviceCall<T>(method, path, body, SERVICE_TIMEOUT_MS, note)));
+
+const PERSON_NOTE_PATH = "/api/claw-agents/bot-note";
+const PERSON_NOTE_TIMEOUT_MS = 3_000;
+/** How long a workspace isn't looked at again for a note: once it has one, and after a failure. */
+const NOTE_RECHECK_MS = 10 * 60_000;
+const NOTE_RETRY_MS = 30_000;
+const noteNextCheck = new Map<string, number>();
+/** Per workspace, the check for a person's note now running: a bot token asked for meanwhile waits for it. */
+const noteOnItsWay = new Map<string, Promise<void>>();
+
+/** Asks Spaces for a bot note from the person `clawSession` names, for that session's workspace, and keeps it. Never throws. */
+async function askPersonBotNote(clawSession: string): Promise<boolean> {
+  try {
+    const { note } = await serviceCall<{ note: string }>("POST", PERSON_NOTE_PATH, undefined, PERSON_NOTE_TIMEOUT_MS, { [CLAW_SESSION_HEADER]: clawSession });
+    return await keepBotNote(note);
+  } catch (err) {
+    log.warn(`[spaces-agent-client] no bot note from the person's session: ${err instanceof Error ? err.message : String(err)}`);
+    return false;
+  }
+}
+
+/** Keep a bot note from a signed-in person when their workspace has none, or one that ends soon. Never throws; callers don't wait for it. */
+export async function keepPersonBotNote(clawSession: string, workspaceId: string): Promise<void> {
+  if (Date.now() < (noteNextCheck.get(workspaceId) ?? 0)) return;
+  if (noteNextCheck.size > 5000) noteNextCheck.clear();
+  noteNextCheck.set(workspaceId, Date.now() + NOTE_RETRY_MS);
+  const check = (async () => {
+    const has = await hasBotNote(workspaceId).catch(() => null);
+    if (has === null) return;
+    if (has || (await askPersonBotNote(clawSession))) noteNextCheck.set(workspaceId, Date.now() + NOTE_RECHECK_MS);
+  })().finally(() => noteOnItsWay.delete(workspaceId));
+  noteOnItsWay.set(workspaceId, check);
+  await check;
 }
 
 // ── Agent apps ───────────────────────────────────────────────────────────────
@@ -169,7 +202,7 @@ export async function getAgentAuth(install: SpacesAgentInstall): Promise<SpacesA
   if (hit && hit.expiresAt - TOKEN_REFRESH_MARGIN_MS > Date.now()) return hit;
   let r: { token: string; expiresAt: number; botUserId: string };
   try {
-    r = await serviceCall<{ token: string; expiresAt: number; botUserId: string }>("POST", "/api/claw-agents/service/app-token", {
+    r = await installCall(install, "POST", "/api/claw-agents/service/app-token", {
       appId: install.appId,
       workspaceId: install.workspaceId,
       botUserId: install.botUserId,
@@ -223,7 +256,7 @@ export async function agentDirectoryGet<T>(auth: DirectoryAuth, path: string, qu
     const install = await findAgentInstall(auth.clawAgentId, auth.workspaceId);
     if (!install) return null;
     const params = new URLSearchParams({ ...query, appId: install.appId, workspaceId: install.workspaceId, botUserId: install.botUserId });
-    return await serviceCall<T>("GET", `/api/claw-agents/service${path}?${params.toString()}`);
+    return await installCall<T>(install, "GET", `/api/claw-agents/service${path}?${params.toString()}`);
   } catch (err) {
     if (!(err instanceof SpacesAgentError && err.status === 404)) {
       log.warn(`[spaces-agent-client] directory ${what} failed agent=${auth.clawAgentId}:`, err instanceof Error ? err.message : err);

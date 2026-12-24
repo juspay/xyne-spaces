@@ -305,17 +305,20 @@ export async function rerun(r: RetryRedispatch, deviceSignature = r.runApproval)
 
 /** Update the interactive card in place. No-op for automation / no card. */
 async function updateCard(job: ProviderRetryJob, phase: "retrying" | "exhausted" | "cancelled"): Promise<void> {
-  if (!job.card?.messageId) return;
+  const card = job.card;
+  if (!card?.messageId) return;
   const principal = await retryPrincipal(job.redispatch).catch(() => null);
   if (!principal) return;
-  const bot = await runAs(principal, async () => {
+  const found = await runAs(principal, async () => {
     const agent = await agentRepository.findBySlug(job.redispatch.agentSlug, job.redispatch.orgId);
-    return agent ? { agentId: agent.id, auth: await getAgentBotAuth(agent.id, job.redispatch.workspaceId) } : null;
+    const botAuth = agent ? await getAgentBotAuth(agent.id, job.redispatch.workspaceId) : null;
+    return agent && botAuth ? { agentId: agent.id, botAuth } : null;
   }).catch((err: unknown) => {
     log.warn(`[capacity-retry] no bot to update the card token=${job.retryToken}: ${errMsg(err)}`);
     return null;
   });
-  if (!bot?.auth) return;
+  if (!found) return;
+  const { agentId, botAuth } = found;
   const flow = sealCard(buildCapacityRetryFlow(job.provider, {
     agentSlug: job.redispatch.agentSlug,
     channelId: job.redispatch.channelId,
@@ -325,16 +328,17 @@ async function updateCard(job: ProviderRetryJob, phase: "retrying" | "exhausted"
     phase,
   }));
   try {
-    await spacesBot("chat/updateMessage", {
+    // As the same principal: the bot's token is looked up again through the agent's install.
+    await runAs(principal, () => spacesBot("chat/updateMessage", {
       body: {
-        messageId: job.card.messageId,
+        messageId: card.messageId,
         flowJSON: flow,
-        userId: bot.auth.botUserId,
-        ...(job.card.spacesAppId ? { appId: job.card.spacesAppId } : {}),
+        userId: botAuth.botUserId,
+        ...(card.spacesAppId ? { appId: card.spacesAppId } : {}),
         conversationId: job.redispatch.conversationId,
       },
       quick: true,
-    }, { clawAgentId: bot.agentId, workspaceId: null });
+    }, { clawAgentId: agentId, workspaceId: botAuth.workspaceId }));
   } catch (err) {
     log.warn(`[capacity-retry] card update failed token=${job.retryToken}: ${errMsg(err)}`);
   }

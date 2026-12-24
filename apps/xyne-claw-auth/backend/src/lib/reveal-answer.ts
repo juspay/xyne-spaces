@@ -21,18 +21,21 @@ import { REF_MARKER_RE, REF_MARKER_START, collectRefMarkers, fillRefMarkers, fil
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 import { dataPlaneRunFor, isTransitRun, revealRefs } from "./data-plane.js";
+import { answerWithFiles, noteFiles, ownFiles } from "./delivered-files.js";
 import { takeUnfinished, type ReplyDelta } from "./data-plane-reply.js";
 
 const log = createLogger("reveal-answer");
 
 const MAX_REFS = 500;
+/** Sealed files opened in one call: each is up to 7 MiB in base64, a reply at most 64 MiB. */
+const MAX_FILES = 5;
 
 /** The texts of `ids` in `sessionId`'s data-plane run; null when the session has none. */
-async function revealed(sessionId: string | undefined, ids: string[]): Promise<Map<string, string> | null> {
+async function revealed(sessionId: string | undefined, ids: string[], batch = MAX_REFS): Promise<Map<string, string> | null> {
   const runId = sessionId ? await dataPlaneRunFor(sessionId) : null;
   if (!runId) return null;
   const texts = new Map<string, string>();
-  for (let i = 0; i < ids.length; i += MAX_REFS) for (const [id, text] of Object.entries(await revealRefs(runId, ids.slice(i, i + MAX_REFS)))) texts.set(id, text);
+  for (let i = 0; i < ids.length; i += batch) for (const [id, text] of Object.entries(await revealRefs(runId, ids.slice(i, i + batch)))) texts.set(id, text);
   return texts;
 }
 
@@ -73,7 +76,9 @@ export async function revealForRun<T>(runId: string, value: T): Promise<T | unde
 export async function openSealedJson<T>(sessionId: string | undefined, payload: T): Promise<T> {
   const ids = [...sealedJsonIds(payload)];
   if (ids.length === 0) return payload;
-  const texts = await revealed(sessionId, ids);
+  const files = sealedJsonIds((payload as { attachments?: unknown } | null)?.attachments);
+  const texts = await revealed(sessionId, ids.filter((id) => !files.has(id)));
+  for (const [id, text] of (texts && (await revealed(sessionId, [...files], MAX_FILES))) ?? []) texts!.set(id, text);
   if (!texts) {
     log.warn(`[reveal-answer] ${ids.length} sealed item(s) but no data-plane run for session=${sessionId ?? "?"}`);
     return payload;
@@ -160,6 +165,16 @@ function shownResponses<T>(payload: T): T {
   return { ...p.data, pendingResponses: p.data.pendingResponses.map((r) => ({ ...r, message: shown(r.message) })) } as T;
 }
 
+const WithFiles = z.looseObject({ attachments: z.array(z.unknown()) });
+
+/** An answer without the files that did not open: one has no name or bytes, and would fail the upload of the rest. */
+function dropUnopenedFiles<T>(payload: T): T {
+  const p = WithFiles.safeParse(payload);
+  if (!p.success || !p.data.attachments.some(isSealedJson)) return payload;
+  const attachments = p.data.attachments.filter((a) => !isSealedJson(a));
+  return noteFiles({ ...p.data, attachments } as T, `_${p.data.attachments.length - attachments.length} file(s) could not be attached._`);
+}
+
 /** A run that stopped or failed: its answer may lack blocks the data plane holds. */
 const Stopped = z.object({ status: z.enum(["cancelled", "failed"]) });
 const StoppedAnswer = z.looseObject({
@@ -192,10 +207,12 @@ export async function storedAnswer<T>(sessionId: string | undefined, payload: T)
 /**
  * The stored result as it is delivered, in memory only: sealed MCP metadata opened (pending
  * actions, files, sources), and outside a transit run its markers filled and citations checked.
+ * Large files are opened, or with `keepFiles` stay named, for a result that goes to Spaces.
  * Throws when the data plane can't answer, so a callback can be retried.
  */
-export async function revealForDelivery<T>(sessionId: string | undefined, payload: T): Promise<T> {
-  const out = await openSealedJson(sessionId, payload);
+export async function revealForDelivery<T>(sessionId: string | undefined, payload: T, { keepFiles = false } = {}): Promise<T> {
+  let out = await ownFiles(sessionId, dropUnopenedFiles(await openSealedJson(sessionId, payload)));
+  if (!keepFiles) out = await answerWithFiles(out);
   // A transit run's answer stays markers: the browser opens it (lib/transit.ts).
   if (sessionId && (await isTransitRun(sessionId))) return out;
   const revealed = await revealAnswer(sessionId, out);
@@ -211,11 +228,16 @@ const RuntimePost = z.object({ sessionId: z.string().optional().catch(undefined)
  * For a result route: `req.body` becomes the stored copy and `res.locals.delivered` the delivered
  * one, both before the handler acks; 503 so the runtime retries.
  */
-export async function revealAnswerBody(req: Request, res: Response, next: NextFunction): Promise<void> {
+export const revealAnswerBody = (req: Request, res: Response, next: NextFunction): Promise<void> => revealBody(req, res, next, false);
+
+/** revealAnswerBody for a result that goes to Spaces: its large files stay named (delivered-files.ts). */
+export const revealAnswerKeepFiles = (req: Request, res: Response, next: NextFunction): Promise<void> => revealBody(req, res, next, true);
+
+async function revealBody(req: Request, res: Response, next: NextFunction, keepFiles: boolean): Promise<void> {
   const sessionId = RuntimePost.safeParse(req.body).data?.sessionId;
   try {
     req.body = await storedAnswer(sessionId, req.body as unknown);
-    res.locals["delivered"] = await revealForDelivery(sessionId, req.body as unknown);
+    res.locals["delivered"] = await revealForDelivery(sessionId, req.body as unknown, { keepFiles });
     next();
   } catch (err) {
     log.error(`[reveal-answer] session=${sessionId ?? "?"}: ${errMsg(err)}`);

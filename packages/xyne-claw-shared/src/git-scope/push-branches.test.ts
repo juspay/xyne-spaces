@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
 import {
+  branchPrefix,
   GitScopeError,
   gitScopePushEntriesForProfile,
   gitScopeReposForProfile,
@@ -25,6 +26,16 @@ const scopeOf = (repos: GitScopeRepo[]) => {
   if (!result.ok) throw new Error(result.reason);
   return result.scope;
 };
+
+describe("branchPrefix", () => {
+  // the same vectors as the vault's test: it signs this prefix, and the runtime tells the agent this one
+  it.each([
+    ["conv-1", "claw/bcfe7e7aa9/"],
+    ["5f0c1c1e-8d6a-4a53-9d2e-0a2b9b7f1c11", "claw/c6bb98ba91/"],
+  ])("of %s is %s", (conversation, prefix) => {
+    expect(branchPrefix(conversation)).toBe(prefix);
+  });
+});
 
 describe("mayPushRef", () => {
   it.each(["refs/heads/claw/x", "refs/heads/claw/run-1/fix_a.b"])("with no patterns allows %s", (ref) => {

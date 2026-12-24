@@ -1,12 +1,11 @@
-# Calls (LiveKit) and transcription
+# Calls (LiveKit)
 
-Audio and video calls run on LiveKit, and the transcription agent joins them to transcribe.
-LiveKit runs on virtual machines, not in the cluster.
+Audio and video calls run on LiveKit. This install has no transcription agent, so calls produce no
+transcript. LiveKit runs on virtual machines, not in the cluster.
 
 - [Why virtual machines](#why-virtual-machines)
 - [What gets deployed](#what-gets-deployed)
 - [Turn it on](#turn-it-on)
-- [Transcription](#transcription)
 - [TURN over TLS](#turn-over-tls)
 - [How the pieces talk](#how-the-pieces-talk)
 - [Check it works](#check-it-works)
@@ -53,53 +52,8 @@ certificate: automatic on GCP, automatic on AWS with `dns_zone` (otherwise
 `livekit_certificate_arn`), and prepared in Key Vault on Azure
 ([install/azure.md](../install/azure.md#certificates)).
 
-`02-platform.tfvars`, for transcription:
-
-```hcl
-apps = {
-  xyne-transcription-agent = { enabled = true }
-}
-```
-
 Run `deployment/scripts/setup.sh --env prod` (both stages: the VMs are `01-infra`, the keys reach
-the backend and the agent through `02-platform`).
-
-## Transcription
-
-The transcription agent (`xyne-transcription-agent`) joins calls through LiveKit and sends audio
-to a speech-to-text provider, which needs its key; without one, calls work but produce no
-transcript. Three variables pick the provider, and normally all three name the same one:
-`STT_MODEL` for live calls, `STT_PROVIDER` for recorded audio, and `VOICE_INPUT_STT_MODEL` for
-voice input in the app. All default to `azure`, except voice input, which defaults to `google`.
-
-```hcl
-extra_secret_data = {
-  xyne-transcription-agent-secrets = {
-    AZURE_OPENAI_STT_API_KEY = "…"
-  }
-}
-
-apps = {
-  xyne-transcription-agent = {
-    enabled = true
-    values  = <<-YAML
-      env:
-        STT_MODEL: azure
-        STT_PROVIDER: azure
-        VOICE_INPUT_STT_MODEL: azure
-        AZURE_OPENAI_STT_ENDPOINT: https://<resource>.openai.azure.com
-    YAML
-  }
-}
-```
-
-| Provider | Value of the three variables | Key in `xyne-transcription-agent-secrets` | Other settings |
-|---|---|---|---|
-| Azure OpenAI | `azure` | `AZURE_OPENAI_STT_API_KEY` | `AZURE_OPENAI_STT_ENDPOINT`, `AZURE_OPENAI_STT_MODEL` (`gpt-4o-transcribe`) |
-| Google Speech-to-Text | `google` | `GOOGLE_VOICE_CREDENTIALS_JSON` (a service-account key) | `GOOGLE_STT_MODEL` (`chirp_3`), `GOOGLE_STT_LANGUAGE` |
-| Deepgram | `deepgram` | `DEEPGRAM_API_KEY` | |
-
-Put keys in the secrets file (`02-platform.secrets.tfvars`), not in `02-platform.tfvars`.
+the backend through `02-platform`).
 
 ## TURN over TLS
 
@@ -119,12 +73,11 @@ bundle (the full chain, then the private key) in the cloud's secret store:
 |---|---|---|
 | browser | `wss://livekit.<domain>` | signalling |
 | browser | a server VM's public IP, UDP 50000 to 60000 (or TCP 7881, or TURN) | media |
-| backend | `https://livekit.<domain>` with `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` | create rooms, issue join tokens |
+| backend | the encryption service, then the egress gateway (`TRANSIT_PROXY_EGRESS_URL`), which signs and calls `https://livekit.<domain>` | create rooms, issue join tokens, check webhooks |
 | LiveKit servers | `https://<domain>/api/livekit/webhook` | room and participant events (a call starting and ending), signed with the API key |
-| transcription agent | LiveKit, then the STT provider | transcripts |
 | LiveKit servers | the install's Redis | shared room state |
 
-The keys reach the cluster in `xyne-backend-secrets` and `xyne-transcription-agent-secrets`.
+The keys reach the cluster in `xyne-backend-secrets`.
 
 ## Check it works
 

@@ -123,11 +123,11 @@ async function settle(label: string, fn: () => Promise<CallbackOutcome>): Promis
 }
 
 /** The body as stored and as delivered (revealAnswerBody), or undefined when the data plane can't. */
-async function revealedAnswer(body: Body): Promise<{ stored: Body; delivered: Body } | undefined> {
+async function revealedAnswer(body: Body, keepFiles = false): Promise<{ stored: Body; delivered: Body } | undefined> {
   const sessionId = typeof body["sessionId"] === "string" ? body["sessionId"] : undefined;
   try {
     const stored = await storedAnswer(sessionId, body);
-    return { stored, delivered: await revealForDelivery(sessionId, stored) };
+    return { stored, delivered: await revealForDelivery(sessionId, stored, { keepFiles }) };
   } catch (err) {
     log.error(`[reveal-answer] session=${sessionId ?? "?"}: ${errMsg(err)}`);
     return undefined;
@@ -137,7 +137,7 @@ async function revealedAnswer(body: Body): Promise<{ stored: Body; delivered: Bo
 /** POST /webhook/result. */
 export function runResult(run: CallbackRun, body: unknown): Promise<CallbackOutcome> {
   return asRun(run, body, namedSession, async (_claims, b) => {
-    const answer = await revealedAnswer(b);
+    const answer = await revealedAnswer(b, true);
     if (!answer) return UNREVEALED;
     const { handleRunResult } = await import("../routes/webhook.js");
     return { ...ACK, after: () => handleRunResult(answer.stored as RunResultPayload, answer.delivered as RunResultPayload) };
@@ -164,7 +164,7 @@ export function agentConversationProgress(run: CallbackRun, sessionId: string, b
 /** POST /scheduled-jobs/:id/result. */
 export function scheduledJobResult(run: CallbackRun, jobId: string, body: unknown): Promise<CallbackOutcome> {
   return asRun(run, body, namedSession, async (claims, b) => {
-    const answer = await revealedAnswer(b);
+    const answer = await revealedAnswer(b, true);
     if (!answer) return UNREVEALED;
     const { handleScheduledJobResult } = await import("../routes/scheduled-jobs.js");
     return handleScheduledJobResult(claims, jobId, answer.stored as ScheduledJobResultPayload, answer.delivered as ScheduledJobResultPayload);

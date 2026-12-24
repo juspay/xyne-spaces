@@ -8,7 +8,7 @@ import { logger } from '@/utils/logger';
 
 /**
  * Keys of the canvas docs y-sweet encrypts itself (its Y_SWEET_STORE_ENCRYPTION), while
- * ENABLE_STORAGE_ENCRYPTION is on. The backend sends a doc's key, sealed to y-sweet, on every call
+ * ENABLE_DB_ENCRYPTION is on. The backend sends a doc's key, sealed to y-sweet, on every call
  * that can load the doc (ticket, as-update, update); y-sweet never asks for one. Redis keeps the
  * sealed key so an open does not call the encryption service each time. An entry is useless
  * without y-sweet's private key.
@@ -78,9 +78,9 @@ function sealFromObject(workspaceId: string, docId: string, object: { keySha256?
   });
 }
 
-/** The doc's key sealed to y-sweet, for a call that can load the doc; null with storage encryption off. */
+/** The doc's key sealed to y-sweet, for a call that can load the doc; null with encryption off. */
 export async function prepareYSweetDocKey(docId: string): Promise<YSweetDocKey | null> {
-  if (!config.enc.enableStorageEncryption) {
+  if (!config.enc.enableDbEncryption) {
     return null;
   }
   const redisKey = docKeyRedisKey(docId);
@@ -104,7 +104,7 @@ export async function prepareYSweetDocKey(docId: string): Promise<YSweetDocKey |
  * On failure the next call takes the normal lookup.
  */
 export async function createYSweetDocKey(docId: string, knownWorkspaceId?: string): Promise<void> {
-  if (!config.enc.enableStorageEncryption) return;
+  if (!config.enc.enableDbEncryption) return;
   try {
     const workspaceId = knownWorkspaceId ?? (await resolveYSweetDocWorkspaceId(docId));
     if (!workspaceId) return;
@@ -122,7 +122,7 @@ export async function createYSweetDocKey(docId: string, knownWorkspaceId?: strin
  * (the old one kept as `<docId>_REDACTED`); a correct row is left as it is. TODO: remove with the fallback above.
  */
 export async function repairYSweetDocKeys(opts: { dryRun: boolean; cursor: string | null; limit: number; canvasIds?: string[] }) {
-  if (!config.enc.enableStorageEncryption) throw new Error('ENABLE_STORAGE_ENCRYPTION is off: y-sweet docs have no store keys');
+  if (!config.enc.enableDbEncryption) throw new Error('ENABLE_DB_ENCRYPTION is off: y-sweet docs have no store keys');
   const { rows: canvases, nextCursor } = await readCanvasDocIdPage(opts.cursor, opts.limit, { canvasIds: opts.canvasIds });
   const result = { docs: 0, withKeySha256: 0, alreadyCorrect: 0, repaired: [] as string[], failed: [] as { docId: string; error: string }[] };
   const one = async (workspaceId: string, docId: string) => {

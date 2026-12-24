@@ -5,7 +5,6 @@ import { asyncHandler, errorMiddleware } from "../lib/http.js";
 import { serversRouter } from "../routes/servers.js";
 import { connectionsRouter } from "../routes/connections.js";
 import { mcpRouter } from "../routes/mcp.js";
-import { gitScopeRouter } from "../routes/git-scope.js";
 import { runTokenRouter } from "../routes/run-token.js";
 import { agentProactivityRouter } from "../routes/agent-proactivity.js";
 import { internalRunRouter, runRouter } from "../routes/run.js";
@@ -99,6 +98,7 @@ import { requireOrgAdmin, requireSearchEvalAccess } from "../middleware/agent-ac
 import { apiLimiter, oauthLimiter, sampleClientIp, isUnlimitedSpacesCall } from "../middleware/rate-limiters.js";
 import { requireAnyService, requireRuntime, requireSpacesService } from "../lib/service-assertion.js";
 import { guard } from "../acl/guard.js";
+import { keepRequestBotNote } from "../lib/bot-notes.js";
 
 const SIGNED_INGRESS_PREFIXES = ["/webhook"] as const;
 
@@ -125,6 +125,7 @@ function mountRequestContext(app: Express): void {
   });
 
   app.use(BASE, limitApi);
+  app.use(BASE, keepRequestBotNote);
 }
 
 /** The API rate limit, except for signed ingress and Spaces' unlimited calls. */
@@ -161,7 +162,6 @@ function mountCoreApi(app: Express): void {
   // runtime service assertion + requireSessionToken (routes/mcp.ts) — the run's HMAC
   // session token is the credential, not a user identity. Add guards inside the router.
   app.use(`${BASE}/sessions`, mcpRouter);
-  app.use(`${BASE}/sessions`, gitScopeRouter); // sandbox git scope signer: runtime proof + session token, inside the router
   app.use(`${BASE}/sessions`, runTokenRouter); // a queued run's token, refreshed: runtime proof + the run's token, inside the router
   // Disabled: not org-scoped (one gateway registry, no org column, shared by every org). Re-enable per org or for platform operators.
   // app.use(`${BASE}/gateways`, requireAuth, requireOrgAdmin, gatewaysRouter);

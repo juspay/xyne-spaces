@@ -146,7 +146,7 @@ export const deleteRecording = controller(api.calls.recordings.delete, async ({ 
       throw new ContractError(400, { success: false, error: 'Only recordings can be deleted' });
     }
 
-    // Deleting mid-recording only removes the DB rows: the LiveKit room, egress and
+    // Deleting mid-recording only removes the DB rows: the LiveKit room and
     // transcription agent keep running, every later webhook 404s on "Call not found",
     // and the audio + transcript end up orphaned in storage. Refuse until it has ended.
     if (call.status === CallStatus.ACTIVE) {
