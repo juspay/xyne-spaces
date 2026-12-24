@@ -5094,6 +5094,9 @@ export function createMutators(
           ) {
             throw new Error('Removed from this call: ask to join');
           }
+          if (existingParticipant?.response === InvitationResponse.REQUESTED) {
+            throw new Error('Waiting to be admitted');
+          }
 
           if (existingParticipant) {
             await tx.mutate.call_participants.update({

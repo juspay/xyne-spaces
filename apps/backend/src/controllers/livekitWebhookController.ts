@@ -1,7 +1,7 @@
 import { WebhookReceiver, WebhookEvent } from 'livekit-server-sdk';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
-import { CallOrigin, CallStatus, CallType, InvitationResponse } from '@xyne/shared';
+import { CallOrigin, CallStatus, CallType, InvitationResponse, type CallParticipantMetadata } from '@xyne/shared';
 import { DatabaseClient, db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { handleLivekitWebhookEventInCallWorkspaceData } from '@/bypassAcl/appCoreServices';
@@ -469,6 +469,15 @@ export class LiveKitWebhookController {
             joinedAt: new Date()
           });
           logger.info(`[LiveKit Webhook] Created new participant record for ${participant.identity}`);
+        } else if (
+          (existingParticipant.metadata as CallParticipantMetadata | null)?.removedByHost &&
+          existingParticipant.response !== InvitationResponse.ACCEPTED
+        ) {
+          // Removed by the host and not re-admitted: a token issued before the removal still
+          // connects, so eject it and leave the row alone.
+          logger.warn(`[LiveKit Webhook] removed_participant_rejoin_ejected | call=${roomName}, user=${participant.identity}`);
+          await livekitService.removeParticipant(roomName, participant.identity).catch(() => undefined);
+          return;
         } else {
           // Update participant to ACCEPTED with joinedAt timestamp using repository method
           const now = new Date();
