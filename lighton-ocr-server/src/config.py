@@ -66,12 +66,7 @@ def _redis_url() -> str:
     password = _env("REDIS_PASSWORD")
     tls = _bool_env("REDIS_TLS", False)
     scheme = "rediss" if tls else "redis"
-    if _REDIS_IAM_AUTH:
-        auth = ""
-    elif password:
-        auth = f":{password}@"
-    else:
-        auth = ""
+    auth = f":{password}@" if password and not _REDIS_IAM_AUTH else ""
     return f"{scheme}://{auth}{host}:{port}/0"
 
 

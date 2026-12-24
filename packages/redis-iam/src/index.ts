@@ -1,10 +1,6 @@
 import { GoogleAuth } from 'google-auth-library';
 
-type GetToken = () => Promise<string | null | undefined>;
-
 export interface RedisIamAuthOptions {
-  /** Returns the access token to use as the password. Defaults to Application Default Credentials. */
-  getToken?: GetToken;
   /** Called when a token cannot be fetched; the connect goes ahead with the previous password. */
   onTokenError?: (error: Error) => void;
 }
@@ -85,7 +81,10 @@ export function installRedisIamAuth(RedisClass: { prototype: object }, options: 
   if (patchedClasses.has(proto)) return false;
   patchedClasses.add(proto);
 
-  const getToken = options.getToken ?? googleAccessToken();
+  // google-auth-library probes the metadata server once and remembers a failure for good, so a pod
+  // that starts before it answers would never get a token. A credentials file still comes first.
+  process.env['METADATA_SERVER_DETECTION'] ??= 'assume-present';
+  const auth = new GoogleAuth({ scopes: 'https://www.googleapis.com/auth/cloud-platform' });
   const originalConnect = proto.connect;
 
   // A client stays in status 'wait' while its token loads, so ioredis (on construction) and
@@ -103,6 +102,8 @@ export function installRedisIamAuth(RedisClass: { prototype: object }, options: 
 
   async function connectWithToken(client: RedisClient): Promise<void> {
     const endedBefore = client.status === 'end';
+    // Left over when a client was closed between reconnects; from here on it means closed during this attempt.
+    client.manuallyClosing = false;
     prepareOfflineQueue(client);
 
     try {
@@ -118,7 +119,7 @@ export function installRedisIamAuth(RedisClass: { prototype: object }, options: 
   }
 
   async function fetchToken(): Promise<string> {
-    const token = await getToken();
+    const token = await auth.getAccessToken();
     if (!token) throw new Error('empty access token');
     return token;
   }
@@ -129,11 +130,6 @@ export function installRedisIamAuth(RedisClass: { prototype: object }, options: 
 /** ioredis sets `condition` inside connect(); commands queued while the token loads read it. */
 function prepareOfflineQueue(client: RedisClient): void {
   client.condition ??= { select: client.options.db, subscriber: false };
-}
-
-function googleAccessToken(): GetToken {
-  const auth = new GoogleAuth({ scopes: 'https://www.googleapis.com/auth/cloud-platform' });
-  return () => auth.getAccessToken();
 }
 
 function toError(error: unknown): Error {
