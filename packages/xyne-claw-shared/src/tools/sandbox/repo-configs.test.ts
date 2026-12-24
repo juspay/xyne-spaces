@@ -19,10 +19,10 @@ it("classifies sandbox commands, changes and file delivery separately from reads
   expect(SBX_GIT.disabledTools).toEqual(expect.arrayContaining([
     "sandbox-create", "sandbox-destroy", "sandbox-run", "sandbox-run-detached", "write",
     "sandbox-write-file", "sandbox-edit-file", "sandbox-copy-in", "sandbox-deliver-files",
-    "sandbox-repo-setup", "postman-sbx-run-collection", "ui-test-variations",
+    "postman-sbx-run-collection", "ui-test-variations",
     "analyze-skill-recording", "create-video-explainer", "sandbox-pw-evaluate", "sandbox-pw-click",
   ]));
-  for (const name of ["sandbox-read-file", "git-read", "sandbox-poll-job", "visual-check", "sandbox-pw-snapshot"]) {
+  for (const name of ["sandbox-repo-setup", "sandbox-read-file", "git-read", "sandbox-poll-job", "visual-check", "sandbox-pw-snapshot"]) {
     expect(SBX_GIT.disabledTools).not.toContain(name);
   }
 });

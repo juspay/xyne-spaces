@@ -3211,8 +3211,6 @@ async function processBoundTask(
       if (isPlanMode || isDailyBrief || isProactivity) return new Set(SBX_GIT.disabledTools);
       if (!forceReadOnlySandbox && (!isReadOnlyJob || allowWriteInReadOnlyJob)) return new Set();
       const RO_DISABLED = new Set(SBX_GIT.disabledTools);
-      // Setup routes these runs to the shared read-only workspace or the pinned browser.
-      RO_DISABLED.delete("sandbox-repo-setup");
       const pinnedProfile = meta["sandboxRepo"]
         ? (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[meta["sandboxRepo"]]
         : undefined;

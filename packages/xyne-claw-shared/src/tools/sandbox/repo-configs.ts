@@ -185,7 +185,6 @@ export const SBX_GIT: SbxGitConfig = {
     "sandbox-edit-file",
     "sandbox-copy-in",
     "sandbox-deliver-files",
-    "sandbox-repo-setup",
     "sandbox-pw-navigate",
     "sandbox-pw-click",
     "sandbox-pw-type",
