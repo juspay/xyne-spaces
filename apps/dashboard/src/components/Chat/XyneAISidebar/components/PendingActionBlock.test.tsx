@@ -43,6 +43,8 @@ describe("the card for the agent's own message", () => {
     expect(recipient({ ...all, targetChannelId: 'ch-1' })).toBe('#standup');
     expect(recipient(all)).toBe('another thread');
     expect(recipient({ channelId: 'ch-1' })).toBe('#standup');
+    // Spaces takes a person's id as a channel too: their DM with the bot.
+    expect(recipient({ channelId: 'su-2' })).toBe('Mallory (mallory@example.test)');
   });
 
   it("says so when it can't name them", () => {

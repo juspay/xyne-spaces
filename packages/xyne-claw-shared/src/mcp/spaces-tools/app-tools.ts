@@ -68,16 +68,15 @@ const SEND_MESSAGE_TOOL = {
     "or targetUserId (open/find a bot DM with that user and post there) with content. " +
     "Use targetUserId for personal DMs; do not pass a human-human DM conversationId/channelId because the bot is not a participant there. " +
     "Cross-channel posting: provide targetChannelId to post in a different channel — the bot auto-joins PUBLIC channels " +
-    "and reports failure for PRIVATE channels. When targetChannelId is set, confirms the action in the source thread.",
+    "and reports failure for PRIVATE channels.",
   inputSchema: {
     type: "object" as const,
     properties: {
       content: { type: "string", description: "Message content to post (supports HTML for @mentions)" },
       conversationId: { type: "string", description: "Reply in this conversation thread (used when no targetChannelId)" },
       channelId: { type: "string", description: "Post in this channel (used when no targetChannelId and no conversationId)" },
-      targetChannelId: { type: "string", description: "Cross-channel posting: Channel ID to post in. Posts there and confirms in source thread." },
+      targetChannelId: { type: "string", description: "Cross-channel posting: Channel ID to post in." },
       targetUserId: { type: "string", description: "Personal DM posting: user ID to DM as the bot. Opens/finds a bot↔user DM before posting." },
-      sourceConversationId: { type: "string", description: "Source conversation/thread ID for the confirmation reply when using targetChannelId (auto-detected from session if omitted)" },
     },
     required: ["content"],
   },

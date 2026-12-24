@@ -634,7 +634,8 @@ async function pendingActionTargetValidation(
   bot: BotRef,
 ): Promise<{ error: string | null; channelName?: string; recipient?: string }> {
   if (isBotSend(String(action["serverType"]), String(action["tool"]))) {
-    return { error: null, recipient: await botSendRecipient(recordParam(action["params"]), bot, ctx.senderId) };
+    const recipient = await botSendRecipient(recordParam(action["params"]), bot, ctx.senderId);
+    return recipient ? { error: null, recipient } : { error: "nobody found to send it to" };
   }
   const conversationId = pendingActionTargetConversationId(action);
   const channelId = pendingActionTargetChannelId(action);

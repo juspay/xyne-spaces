@@ -52,11 +52,13 @@ function BotSendRecipient({ params }: { params: PendingAction['params'] }): Reac
     const value = params[key];
     return typeof value === 'string' ? value.trim() : '';
   };
-  const personId = id('targetUserId');
-  const inThread = !personId && !id('targetChannelId') && !!id('conversationId');
+  const inThread = !id('targetUserId') && !id('targetChannelId') && !!id('conversationId');
+  const channelId = id('targetUserId') || inThread ? '' : id('targetChannelId') || id('channelId');
   const { userID } = useAuthContextValues();
-  const person = useUser(personId);
-  const channel = useChannel(personId || inThread ? '' : id('targetChannelId') || id('channelId'));
+  const channel = useChannel(channelId);
+  // Spaces takes a person's id as a channel too: the bot's DM with them.
+  const person = useUser(id('targetUserId') || channelId);
+  const isPerson = !!id('targetUserId') || (!channel && !!person);
   const { displayName } = useChannelDisplayName(channel, userID);
   const isDm = !!channel && isDMChannel(channel.scopeType);
   const channelName = channel ? `${isDm ? '' : '#'}${displayName}` : "a channel you can't see";
@@ -67,7 +69,7 @@ function BotSendRecipient({ params }: { params: PendingAction['params'] }): Reac
     <div className='mb-2 text-[11px] text-muted-foreground' data-testid='bot-send-recipient'>
       To:{' '}
       <span className='text-foreground'>
-        {personId ? personName : inThread ? 'another thread' : channelName}
+        {isPerson ? personName : inThread ? 'another thread' : channelName}
       </span>
     </div>
   );

@@ -254,30 +254,26 @@ export function formatActionDescription(tool: string, params: Record<string, unk
   return [`**${tool}**`, ``, ...Object.entries(params).flatMap(([key, value]) => argumentLines(key, value))].join("\n");
 }
 
+/** `text` with nothing in it that a card (dashboard, mobile) reads as a code fence, mention or link: those hide what they hold. */
+const literal = (text: string): string => text.replace(/<|`(?=``)/g, "$&\u200b");
+
 function argumentLines(key: string, value: unknown): string[] {
   if (value == null) return [];
   const label = /^[\w.-]+$/.test(key) ? `**${key}:**` : `**\`${key.replace(/`/g, "'")}\`:**`;
   const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
-  if (typeof value === "string" && text.length <= 200 && !text.includes("\n") && !text.includes("`")) return [`${label} \`${text}\``];
+  if (typeof value === "string" && text.length <= 200 && !/^\s|[\n`]|\s$/.test(text)) return [`${label} \`${literal(text)}\``];
   const shown = text.length > MAX_APPROVAL_VALUE_CHARS ? text.slice(0, MAX_APPROVAL_VALUE_CHARS) : text;
-  const fence = "`".repeat(Math.max(3, longestBacktickRun(shown) + 1));
   return [
     label,
-    `${fence}${typeof value === "string" ? "" : "json"}`,
-    shown,
-    fence,
+    `\`\`\`${typeof value === "string" ? "" : "json"}`,
+    literal(shown),
+    "```",
     ...(shown.length < text.length ? [`_…${text.length - shown.length} more characters not shown_`] : []),
   ];
 }
 
 /** Per-argument cap on an approval card for a tool with no card of its own. */
 const MAX_APPROVAL_VALUE_CHARS = 20_000;
-
-function longestBacktickRun(text: string): number {
-  let longest = 0;
-  for (const run of text.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
-  return longest;
-}
 
 export function readPendingWriteAction(raw: unknown): PendingWriteAction | null {
   if (!raw || typeof raw !== "object") return null;
@@ -399,6 +395,7 @@ export async function renderXyneAiWriteApprovalCard(args: {
   const recipient = isBotSend(action.serverType, action.tool)
     ? await botSendRecipient(action.params, { clawAgentId: await clawAgentIdForSlug(action.queuedBy ?? target.agentSlug, target.orgId) }, target.userId)
     : undefined;
+  if (recipient === null) return null;
   const { flow } = await buildWriteApprovalCardFlow(
     cardAction,
     formatActionDescription(cardAction.tool, cardAction.params, recipient ? { recipient } : undefined),

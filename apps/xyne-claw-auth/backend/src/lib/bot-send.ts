@@ -44,27 +44,31 @@ export function botSendTarget(params: Record<string, unknown>): { personId: stri
   return channelId ? { channelId } : null;
 }
 
-/** Who a send reaches, for its approval card: the names Spaces has, never the agent's words. */
+/** Who a send reaches, for its approval card: the names Spaces has, never the agent's words. Null when
+ *  Spaces knows nobody there: such a send gets no card, so it can't be approved. */
 export async function botSendRecipient(
   params: Record<string, unknown>,
   agent: { clawAgentId?: string | null | undefined; workspaceId?: string | null | undefined },
   userId: string,
-): Promise<string> {
+): Promise<string | null> {
   const to = botSendTarget(params);
-  if (!to) return "nobody";
+  if (!to) return null;
   // A name is shown as code, so it can't render as a link or formatting.
   const code = (v: string): string => `\`${v.replace(/[`\s]+/g, " ").trim()}\``;
   const auth = await resolveAgentSpacesAuth({ ...agent, clawAgentId: agent.clawAgentId, userId, caller: "write-action" });
-  const spaces = auth && agentSpacesAuthContext(auth);
-  if ("personId" in to) {
-    const user = spaces && (await getUsersByIds([to.personId], spaces).catch(() => []))[0];
-    return user?.name ? `${code(`${user.name} (${user.email})`)} in a direct message` : `a person I couldn't look up: ${code(to.personId)}`;
-  }
-  const found = spaces && (await getSpacesPostTarget("channelId" in to ? { channelId: to.channelId } : to, spaces));
+  if (!auth) return null;
+  const spaces = agentSpacesAuthContext(auth);
+  const person = async (id: string): Promise<string | null> => {
+    const user = (await getUsersByIds([id], spaces).catch(() => []))[0];
+    return user?.name ? `${code(`${user.name} (${user.email})`)} in a direct message` : null;
+  };
+  if ("personId" in to) return person(to.personId);
+  const found = await getSpacesPostTarget("channelId" in to ? { channelId: to.channelId } : to, spaces);
   const kind = "channelId" in to ? "" : "a thread in ";
   if (found?.directMessage?.with.length) return `${kind}a direct message with ${code(found.directMessage.with.join(", "))}`;
   if (found?.channelName) return `${kind}${code(`#${found.channelName}`)}`;
-  return "channelId" in to ? `a channel I couldn't look up: ${code(to.channelId)}` : `a thread I couldn't look up: ${code(to.conversationId)}`;
+  // Spaces takes a person's id as a channel too: the bot's DM with them.
+  return "channelId" in to ? person(to.channelId) : null;
 }
 
 /** Spaces' refusals for a channel the bot isn't in; a private one is reported as not found. */
@@ -92,11 +96,6 @@ export async function sendAsBot(bot: BotRef, params: Record<string, unknown>): P
       throw NOT_IN_CHANNEL_RE.test(refusal) ? new BotNotInChannelError(refusal) : new Error(refusal);
     }
   };
-  const param = (name: string): string | undefined => {
-    const v = params[name];
-    return typeof v === "string" && v.trim() ? v.trim() : undefined;
-  };
-
   const text = expandSpacesMentions(String(params["content"] ?? ""));
   const to = botSendTarget(params);
 
@@ -118,12 +117,5 @@ export async function sendAsBot(bot: BotRef, params: Record<string, unknown>): P
     return {} as Record<string, unknown>;
   });
   await post("/chat/postMessage", { channelId: targetChannelId, text });
-  const sent = `Posted in #${typeof joined["channelName"] === "string" ? joined["channelName"] : targetChannelId}.`;
-  const source = param("sourceConversationId") ?? param("conversationId");
-  if (source) {
-    await post("/chat/postMessage", { conversationId: source, text: sent }).catch((err: unknown) => {
-      log.warn(`[bot-send] confirmation not posted: ${errMsg(err)}`);
-    });
-  }
-  return sent;
+  return `Posted in #${typeof joined["channelName"] === "string" ? joined["channelName"] : targetChannelId}.`;
 }
