@@ -179,7 +179,9 @@ export {
   clawCanvases,
   clawCanvasLabels,
   clawCanvasLabelSuggestions,
+  clawCanvasContent,
   clawCanvasMentions,
+  clawCanvasWrite,
   clawCanvasUpload,
   clawCreateCanvas,
   clawRemoveCanvasLabels,
@@ -189,16 +191,22 @@ export {
   sdlcClawCreateArtifact,
   sdlcClawCreateArtifactType,
   sdlcClawCreateLink,
+  sdlcClawCreatePullRequest,
   sdlcClawCreateTrack,
   sdlcClawCreateTrackFolder,
   sdlcClawEditArtifactSection,
+  sdlcClawListArtifacts,
   sdlcClawListArtifactTypes,
+  sdlcClawListArtifactVersions,
   sdlcClawListEntityLinks,
   sdlcClawListRepositories,
   sdlcClawListTracks,
+  sdlcClawListWikiPages,
   sdlcClawMoveArtifact,
+  sdlcClawReadArtifact,
   sdlcClawRenameArtifactType,
   sdlcClawUpdateArtifact,
+  sdlcClawWriteWikiPage,
 } from '@/api/sdlc/claw/claw.controller';
 export {
   clawBackgroundImage,
@@ -240,8 +248,7 @@ export { migrateToSharedSub, seedSyncCursors } from '@/api/integrations/google/g
 export { deskCallSettings, deskCallSettingsDelete, deskCallSettingsSet, telephonyConnection, telephonyConnectionCreate, telephonyConnectionDelete, telephonyConnections, telephonyConnectionUpdate, telephonyLinkCall, telephonyProviders, telephonyRoutingKeys, telephonySoftphone, telephonySubscribe } from '@/api/integrations/telephony/telephony.controller';
 export { memoryCleanupAll, memoryDelete, memoryDeleteSessions, memoryIndex, memoryReplaceSession, memorySearch, memorySessionHistory, memoryUpdate } from '@/api/memory/memory.controller';
 export { vespaSchema, vespaSearch, vespaSearchIntent } from '@/api/vespa-search/vespa-search.controller';
-export { internalSdlcAgentRegistered, internalSdlcArtifactsCurrentList, internalSdlcArtifactsCurrentRead, internalSdlcArtifactsList, internalSdlcHubKnowledge, internalSdlcHubSkill, internalSdlcPullRequests, internalSdlcRepositoryContext, internalSdlcWikiPagesList, internalSdlcWikiPagesWrite } from '@/api/internal/sdlc.controller';
-export { internalCanvasContent, internalCanvasRead, internalCanvasUpdate, internalCanvasWrite } from '@/api/internal/canvas.controller';
+export { internalSdlcAgentRegistered, internalSdlcHubKnowledge, internalSdlcHubSkill, internalSdlcRepositoryContext } from '@/api/internal/sdlc.controller';
 export { internalDeadTransitKeyOwners, internalTransitKeyOwnerInWorkspace } from '@/api/internal/transitKeyOwners.controller';
 export { internalAutodraftCallback, internalAutomationClawCallback, internalBrainBuildEnded, internalBrainRetryGivenUp, internalCallAiClawCallback, internalClawUserProfile, internalConversationAccess, internalDeskCanvasCallback, internalDeskReportCallback, internalTwinReplyDraft, internalWorkflowClawCallback } from '@/api/internal/s2s.controller';
 export { internalTransitProxyClientManifest, internalTransitProxyVerifyToken } from '@/api/internal/transitProxy.controller';
@@ -250,7 +257,6 @@ export { livekitWebhook } from '@/api/livekit/livekit.controller';
 export { googleCalendarWebhook, microsoftCalendarWebhook } from '@/api/calendar/webhooks/webhooks.controller';
 export { automationWebhookTrigger } from '@/api/automation-webhooks/automation-webhooks.controller';
 export { samTranscript } from '@/api/sam/sam.controller';
-export { egressCallKey, egressStorageKey, recorderEnded } from '@/api/recording-template/recording-template.controller';
 export { communityJoin, communityJoinRequests, communityReviewJoinRequest, listJoinRequests, requestJoinWorkspace, reviewJoinRequestRoute } from '@/api/join-requests/join-requests.controller';
 export { canvasContentKey, canvasOpen, ysweetValidateLegacy } from '@/api/ysweet/ysweet.controller';
 export { listFormFieldValues } from '@/api/form-field-values/form-field-values.controller';
@@ -258,7 +264,7 @@ export { convertOfficeToPdf } from '@/api/office-conversion/office-conversion.co
 export { executeFlowAction } from '@/apps/controllers/flowController';
 export { conversationController } from '@/controllers/conversationController';
 export { multiPullRequestController } from '@/controllers/multiPullRequestController';
-export { clawAgentAppToken, clawAgentDirectoryGroups, clawAgentDirectoryUser, clawAgentDirectoryUsers, clawAgentPasskeyVouch, clawAgentUserBinding } from '@/api/claw-agents/claw-agents.controller';
+export { clawAgentAppToken, clawAgentDirectoryGroups, clawAgentDirectoryUser, clawAgentDirectoryUsers, clawAgentPasskeyVouch, clawAgentPersonBotNote, clawAgentUserBinding } from '@/api/claw-agents/claw-agents.controller';
 export { initiateCall, joinCall, leaveCall } from '@/api/calls/calls.controller';
 export { callRoutingBackfillRun, callRoutingBackfillStatus } from '@/api/admin/call-routing-backfill.controller';
 export { activateWorkflow, approveWorkflow, createTriggerDraft, createWorkflow, createWorkflowFolder, deactivateWorkflow, deleteTriggerDraft, deleteWorkflow, deleteWorkflowFolder, getWorkflow, getWorkflowFolder, listMyTriggerDrafts, listPendingWorkflows, listTriggerDrafts, listWorkflowFolders, listWorkflows, moveWorkflowsBatch, rejectWorkflow, runTriggerDraft, triggerWorkflowManually, updateTriggerDraft, updateWorkflow, updateWorkflowFolder, validateWorkflow, workflowCapabilities, workflowCounts, workflowLastRuns } from '@/api/workflows-v2/workflows.controller';

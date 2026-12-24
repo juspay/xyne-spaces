@@ -1,4 +1,5 @@
 import { clawRequest } from './clawRequest';
+import { sealedClawCreate } from './clawDevice';
 import type { Agent } from './clawAuthAgentTypes';
 import type { KbSelection } from './clawKnowledgeBaseTypes';
 
@@ -33,7 +34,7 @@ export interface CreateAgentPayload {
 export async function createAgent(payload: CreateAgentPayload): Promise<Agent> {
   const data = await clawRequest<{ success: boolean; data: Agent }>('/api/v1/agents', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(await sealedClawCreate(payload, { systemPrompt: ['agent-prompt', {}] })),
   });
   return data.data;
 }

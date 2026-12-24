@@ -7,6 +7,7 @@
  * in xyne-claw-shared. They mirror @xyne/shared/types/flowUI exactly.
  */
 
+import { JOB_CONTEXT_ID, JOB_CARD_ID, JOB_TASK_ID } from './job-approval.js';
 import type { UserQuestion } from "../tools/types.js";
 import { normalizeUnifiedPatch } from "./unified-patch.js";
 
@@ -463,50 +464,55 @@ export function buildWriteResultFlow(opts: {
 }
 
 /**
- * Scheduled-job channel-post approval card.
- *
- * A scheduled job whose result is configured to post as a TOP-LEVEL message in a
- * channel (`replyMode === "channel"`) is a broadcast — it should never be armed
- * silently. claw-auth creates such a job in `pending_approval` and posts THIS
- * card to the thread the request came from. Only the creator may approve; on
- * Approve the flow-action handler flips the row to `active` and enqueues it in
- * BullMQ. Decline cancels the row. Nothing is scheduled until Approve.
+ * Approval card for a scheduled job an agent set up, or one that posts to a channel. claw-auth keeps
+ * the job `pending_approval` and posts THIS card; on Approve the clicking browser signs the job as
+ * shown here (job-approval.ts), and the flow-action handler stores that approval and starts the
+ * schedule. Decline cancels the job. Nothing is scheduled until Approve.
  */
 export interface ScheduledJobApprovalFlowParams {
   scheduledJobId: string;
+  /** Who may approve: the person it was set up for, or "agent" for a job of the agent's own run. */
   creatorUserId: string;
-  /** Human summary of the schedule, e.g. "Every weekday at 9:00 AM IST" or "Once, in ~2h". */
+  /** Human summary of the schedule. */
   scheduleSummary: string;
-  /** The task/prompt the job will run. */
+  /** The exact task and context the job runs with: shown whole, as they are what gets signed. */
   task: string;
-  /** Channel the result would post into (targetChannelId ?? channelId). */
-  targetChannelId: string;
-  /** Optional human channel name for display (falls back to the id). */
-  channelName?: string;
-  /** Optional job label. */
+  context?: string;
+  /** Where its results go, e.g. "replies in this thread". */
+  postsTo: string;
   label?: string;
-  agentSlug?: string;
+  agentId: string;
+  agentSlug: string;
+  /** The thread the card is in, when whoever can see it may approve (a job of the agent's own run). */
+  conversationId?: string;
 }
 
 export function buildScheduledJobApprovalFlow(params: ScheduledJobApprovalFlowParams): FlowDefinition {
-  const {
-    scheduledJobId, creatorUserId, scheduleSummary, task,
-    targetChannelId, channelName, label, agentSlug,
-  } = params;
+  const { scheduledJobId, creatorUserId, scheduleSummary, task, context, postsTo, label, agentId, agentSlug, conversationId } = params;
+  const name = label?.replace(/[\s*_~`<>|]+/g, ' ').trim();
+  // As they are, not converted to mrkdwn: the browser signs this text.
+  const exact = (id: string, content: string): FlowComponent => ({ id, type: 'text', props: { content } });
 
-  const channelLabel = channelName ? `#${channelName}` : targetChannelId;
-  const taskLine = task.length > 400 ? `${task.slice(0, 400)}…` : task;
-
-  const b = new FlowBuilder(`schedule-approval-${crypto.randomUUID()}`)
-    .setTitle('Scheduled post to a channel — approval needed')
-    .addText('intro', `This scheduled job is set to post its result as a **new message in ${channelLabel}**, visible to everyone in that channel. It will not run until you approve it.`, { variant: 'muted', size: 'sm' })
+  return new FlowBuilder(`schedule-approval-${crypto.randomUUID()}`)
+    .setTitle('Scheduled job: approval needed')
+    .addText(
+      'intro',
+      conversationId
+        ? 'The agent wants to schedule this. It will run as **whoever approves it**, with their connections, for up to 90 days.'
+        : 'This will run as **you**, with your connections, for up to 90 days. It does not run until you approve it.',
+      { variant: 'muted', size: 'sm' },
+    )
     .addDivider('d1')
     .addText('summary', [
-      label ? `*Job:* ${label}` : null,
+      name ? `*Job:* ${name}` : null,
       `*Schedule:* ${scheduleSummary}`,
-      `*Posts to:* ${channelLabel}`,
-      `*Task:* ${taskLine}`,
+      `*Posts:* ${postsTo}, in this workspace`,
     ].filter(Boolean).join('\n'))
+    .addCard(JOB_CARD_ID, [
+      FlowBuilder.text('task-label', '*Task:*'),
+      exact(JOB_TASK_ID, task),
+      ...(context ? [FlowBuilder.text('context-label', '*Context:*'), exact(JOB_CONTEXT_ID, context)] : []),
+    ], { maxHeight: '280px', overflowY: 'auto' })
     .addDivider('d2')
     .addRow('actions', [
       FlowBuilder.button('approve', '✓  Approve & schedule', { type: 'submit', actionId: 'schedule-approve', successMessage: 'Scheduled' }, { variant: 'primary' }),
@@ -516,12 +522,12 @@ export function buildScheduledJobApprovalFlow(params: ScheduledJobApprovalFlowPa
       actionType: 'schedule-approval',
       scheduledJobId,
       creatorUserId,
-      targetChannelId,
-      ...(channelName ? { channelName } : {}),
-      ...(agentSlug ? { agentSlug } : {}),
-    });
-
-  return b.build();
+      agentId,
+      agentSlug,
+      ...(label ? { label } : {}),
+      ...(conversationId ? { conversationId } : {}),
+    })
+    .build();
 }
 
 
@@ -1059,8 +1065,9 @@ function diffLineComponent(id: string, kind: 'ctx' | 'add' | 'del', text: string
 }
 
 /**
- * Skill-update approval — raised by the `update-skill` tool, DM'd to the
- * skill's owner. Git-style rendering (2026-07-15 redesign): header + stat
+ * Skill-update notice — raised by the `update-skill` tool, DM'd to the
+ * skill's owner. Only an admin approves (Claw's Requests tab); the skill keeps
+ * its current version until then. Git-style rendering (2026-07-15 redesign): header + stat
  * chips, one-line summary, per-hunk cards with green/red line highlighting,
  * an explicit SHRINK WARNING when the proposal deletes far more than it adds
  * (the guard that would have flagged the truncated-tool-args incident), and
@@ -1078,7 +1085,6 @@ export function buildSkillUpdateApprovalFlow(
     diff?: { hunks: Array<{ header: string; lines: Array<{ kind: 'ctx' | 'add' | 'del'; text: string }> }>; added: number; removed: number };
     /** Legacy fallback: preformatted fenced diff text. Used when `diff` absent. */
     diffText?: string;
-    summary?: string;
     agentSlug?: string;
     /** Unique app id — lets the /action handler resolve the agent token
      *  unambiguously (agentSlug alone is ambiguous for global/multi-org
@@ -1094,9 +1100,6 @@ export function buildSkillUpdateApprovalFlow(
   const stats = context.diff ? `  ·  *+${context.diff.added}* / *−${context.diff.removed}*  ·  ${context.diff.hunks.length} hunk${context.diff.hunks.length === 1 ? '' : 's'}` : '';
   b.addText('meta', `proposed by *${context.proposerName}* on \`${context.skillSlug}\`${stats}`, { variant: 'muted', size: 'sm' });
 
-  if (context.summary) {
-    b.addText('summary', `*Summary:* ${context.summary.length > 300 ? `${context.summary.slice(0, 300)}…` : context.summary}`);
-  }
 
   // Shrink warning — a proposal that deletes much more than it adds is the
   // signature of truncated tool arguments (a "full replacement" that lost its
@@ -1144,11 +1147,10 @@ export function buildSkillUpdateApprovalFlow(
     b.addText('diff', context.diffText);
   }
 
+  // The proposal is a stored text: only an admin's device can open and decide it (G4).
+  const reviewUrl = `${(context.spacesBaseUrl ?? '').replace(/\/$/, '')}/ai/admin?tab=requests`;
   b.addDivider('d2')
-    .addRow('actions', [
-      FlowBuilder.button('approve', '✓  Approve', { type: 'submit', actionId: 'skill-update-approve', successMessage: 'Approved' }, { variant: 'primary' }),
-      FlowBuilder.button('decline', '✕  Decline', { type: 'submit', actionId: 'skill-update-decline' }, { variant: 'destructive' }),
-    ])
+    .addText('review', `Only an admin can approve this update, in Claw: [open the requests](${reviewUrl}). The skill keeps its current version until then.`)
     .setData({
       actionType: 'skill-update',
       requestId: context.requestId,

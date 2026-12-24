@@ -21,11 +21,13 @@
 
 import { isAgentRunUser } from "./agent-owned-run.js";
 import { internalFetch } from "./safe-fetch.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
+import type { Prisma } from "@prisma/client";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
-import { prisma } from "../db.js";
+import { asSealedImport, prisma, type AppTransactionClient } from "../db.js";
+import { isTextMarker, parseTextMarker, textMarker } from "xyne-claw-shared/text-refs";
 import { CardClick, INTAKE_KEY_CHANGED, TASK_SEAL_REFUSED, TransitKey, type RunClient, type SealedTask } from "./transit.js";
 import { createLogger } from "../logger.js";
 import type { RunFile } from "./run-files.js";
@@ -37,12 +39,16 @@ import { runtimeKey } from "./providers.js";
 import { credentialClaim, credentialHandle, type CredentialScope } from "./provider-credential-scope.js";
 import { mintEncryptionScopeToken } from "./encryption-scope-token.js";
 import type { DispatchRequest } from "xyne-claw-shared/mcp/protocol";
+import { keepBotNote } from "./bot-notes.js";
+import { getAgentBotAuth } from "./spaces-bot.js";
 
 const log = createLogger("data-plane");
 
 const TIMEOUT_MS = 10_000;
 /** runs/start seals every attached file (vault, GCS, database) before it answers. */
 const START_TIMEOUT_MS = 60_000;
+/** A delivered file read whole. */
+const FILE_TIMEOUT_MS = 120_000;
 /** As long as the run's session token. */
 const RUN_KEY_TTL_SECONDS = 6 * 60 * 60;
 const runKey = (sessionId: string) => `claw:data-plane-run:${sessionId}`;
@@ -259,6 +265,9 @@ const transitRunKey = (runId: string) => `claw-dp:transit:${runId}`;
 /** A transit run's browser side, by run id: its user and the run key wrapped for their browser. */
 const TransitRunRecord = z.object({ userId: z.string(), streamKeys: z.array(z.unknown()) });
 
+/** Longer than bot-notes.ts leaves a Redis that didn't answer alone. */
+const JOB_TICKET_RETRY_MS = 15_000;
+
 const StartReply = z.object({
   runId: z.string().min(1),
   task: SealedText,
@@ -268,6 +277,8 @@ const StartReply = z.object({
   streamKeys: z.array(z.unknown()).optional(),
   /** Where the chat's title will be, when the run was asked for one. */
   title: z.object({ marker: z.string().min(1) }).optional(),
+  /** A scheduled job's run: the data plane's ticket for Spaces (lib/bot-notes.ts). */
+  jobTicket: z.string().min(1).optional(),
 });
 
 /** A transit run's wrapped run key, for `userIds` (the requester's ids) only; null otherwise. */
@@ -318,16 +329,19 @@ export const citationTokensOf = (metadata: unknown): string[] | undefined => Run
  * Texts for one browser key (history): `{ keyId, epk, items }`, references not found left out.
  * `deviceSignature`: the browser's signature over the conversation, key and references.
  */
-export async function openForBrowser(scopeToken: string, refs: string[], key: TransitKey, deviceSignature?: string): Promise<Record<string, unknown>> {
-  return call("/v1/refs/open-for", { refs, key, ...(deviceSignature ? { deviceSignature } : {}) }, AnyObject, { [ENCRYPTION_SCOPE_TOKEN_HEADER]: scopeToken });
+/** `editor`: for an agent-owned conversation, the agent editor whose device signed the open. */
+export async function openForBrowser(scopeToken: string, refs: string[], key: TransitKey, deviceSignature?: string, editor?: string): Promise<Record<string, unknown>> {
+  return call("/v1/refs/open-for", { refs, key, ...(deviceSignature ? { deviceSignature } : {}), ...(editor ? { editor } : {}) }, AnyObject, { [ENCRYPTION_SCOPE_TOKEN_HEADER]: scopeToken });
 }
 
 /**
  * The user's passkeys and devices, kept by the data plane (devices.rs). claw-auth names the
- * user; what the browser signed (a passkey, a device signature) is passed through unread.
+ * user; what the browser signed (with a passkey) is passed through unread.
  */
 export async function deviceCall(op: string, user: { orgId: string; userId: string }, body: Record<string, unknown>): Promise<Record<string, unknown>> {
-  return call(`/v1/devices/${op}`, { ...body, org: user.orgId, user: user.userId }, AnyObject);
+  // These two email the user before they answer.
+  const timeoutMs = op === "register" || op === "register-resend" ? START_TIMEOUT_MS : TIMEOUT_MS;
+  return call(`/v1/devices/${op}`, { ...body, org: user.orgId, user: user.userId }, AnyObject, {}, timeoutMs);
 }
 
 const PasskeyList = z.object({ passkeys: z.array(z.unknown()) });
@@ -477,8 +491,9 @@ async function withRunTokenLock<T>(sessionId: string, fn: () => Promise<T>): Pro
 interface DataPlaneRunInput {
   sessionId: string;
   scopeToken: string | undefined;
-  /** What `scopeToken` was minted from (runEncryptionScopeToken): kept for addRunCredentials. */
-  tokenScope: RunTokenScope;
+  /** What `scopeToken` was minted from (runEncryptionScopeToken): kept for addRunCredentials. The agent's
+   *  id is required: the data plane's run grant opens the agent's own stored texts by it. */
+  tokenScope: RunTokenScope & { agentId: string };
   task: string;
   context: string | undefined;
   providerConfigs: Record<string, ProviderConfig> | undefined;
@@ -507,6 +522,35 @@ interface DataPlaneRunInput {
    * signature over a task; the data plane refuses it otherwise.
    */
   attached?: AttachedRef[] | undefined;
+  /** The Spaces thread the run replies in: the data plane reads it as the run's agent's bot (spacesHistoryFor). */
+  spacesHistory?: SpacesHistoryRequest | undefined;
+}
+
+/** A run's Spaces thread, as a caller names it: never a bot, which is always the run's own agent's. */
+export const SpacesHistoryRequest = z.object({ conversationId: z.string().min(1).max(256), workspaceId: z.string().min(1).max(256).optional() }).strict();
+export type SpacesHistoryRequest = z.infer<typeof SpacesHistoryRequest>;
+/** Bot user ids labelled as other agents in the history; the rest read as people. */
+const HISTORY_AGENTS_MAX = 500;
+
+/**
+ * runs/start `spacesHistory`: the data plane reads and formats the thread as the run's context, so
+ * claw-auth never holds it. None when the agent can't act in that workspace (the run starts without it).
+ */
+async function spacesHistoryFor(agentId: string, req: SpacesHistoryRequest): Promise<Record<string, unknown> | undefined> {
+  const auth = await getAgentBotAuth(agentId, req.workspaceId);
+  if (!auth) return undefined;
+  const installs = await prisma.agentSpacesInstall.findMany({
+    where: { workspaceId: auth.workspaceId },
+    select: { botUserId: true, agent: { select: { slug: true } } },
+    take: HISTORY_AGENTS_MAX,
+  }).catch(() => []);
+  return {
+    botToken: auth.token,
+    conversationId: req.conversationId,
+    excludeUserId: auth.botUserId,
+    agents: Object.fromEntries(installs.filter((i) => i.botUserId !== auth.botUserId).map((i) => [i.botUserId, i.agent.slug])),
+    wordLimit: CONFIG.webhookHistoryWordLimit,
+  };
 }
 
 /** An attached item, as runs/start takes it. */
@@ -533,6 +577,7 @@ export interface DataPlaneRun {
  */
 export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<DataPlaneRun> {
   if (!input.scopeToken) throw new DataPlaneError(503, "no scope token for the run (CLAW_ENCRYPTION_URL and CLAW_SERVICE_PRIVATE_KEY are required)");
+  if (!input.tokenScope.agentId) throw new DataPlaneError(400, "a run's scope token must name its agent");
   const { transit } = input;
   // A /goal continuation and a card click carry no task: the data plane writes it (RunApproval).
   // A continuation carries no context or files either: it reads the conversation it continues.
@@ -541,13 +586,15 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
   const cardClick = !!input.approval && "card" in input.approval && !!input.approval.card;
   // A sealed task has no text here: its command is the one the browser sent beside it and signed.
   const start = input.sealedTask ? runStartText({ task: "", command: input.command }) : runStartText(input);
+  const spacesHistory = !continuation && input.spacesHistory ? await spacesHistoryFor(input.tokenScope.agentId, input.spacesHistory) : undefined;
   // Everything the run starts from is sealed at the data plane here: the task, the context
   // and what the user attached (run-files.ts). claw gets references and names.
-  const { runId, streamKeys, task, context: sealedContext, files, title } = await call(
+  const { runId, streamKeys, task, context: sealedContext, files, title, jobTicket } = await call(
     "/v1/runs/start",
     {
       ...(continuation || cardClick ? {} : input.sealedTask ? { sealedTask: input.sealedTask, ...(input.command ? { command: input.command } : {}), ...(input.makeTitle ? { title: true } : {}) } : { task: start.task }),
       ...(context ? { context } : {}),
+      ...(spacesHistory ? { spacesHistory } : {}),
       ...(!continuation && input.files?.length ? { files: input.files } : {}),
       ...(transit ? { transitKeys: [transit.key] } : {}),
       ...(input.client ? { client: input.client } : {}),
@@ -559,6 +606,9 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
     { [ENCRYPTION_SCOPE_TOKEN_HEADER]: input.scopeToken },
     START_TIMEOUT_MS,
   );
+  // Kept before the run can answer: its reply asks Spaces for the bot's token.
+  // It is given only once: when Redis isn't answering, one more try after bot-notes' pause.
+  if (jobTicket && !(await keepBotNote(jobTicket))) setTimeout(() => void keepBotNote(jobTicket), JOB_TICKET_RETRY_MS).unref();
   if (transit) {
     // The browser fetches the wrapped run key by run id (GET …/chat/stream-keys/:runId).
     if (!streamKeys?.length) throw new DataPlaneError(502, "data plane: no stream keys for a transit run");
@@ -637,6 +687,50 @@ export async function cancelDataPlaneRun(sessionId: string): Promise<boolean> {
 /** The texts of `refs` the model wrote in `runId` (lib/reveal-answer.ts); others are left out. */
 export async function revealRefs(runId: string, refs: string[]): Promise<Record<string, string>> {
   return (await call("/v1/refs/reveal", { runId, refs }, z.object({ texts: z.record(z.string(), z.string()) }))).texts;
+}
+
+/** A delivered file's bytes, at most `max` (lib/delivered-files.ts). */
+export async function fileBytes(file: { runId: string; ref: string }, max: number): Promise<Buffer> {
+  if (!CONFIG.clawDataPlaneUrl) throw new DataPlaneError(503, "CLAW_DATA_PLANE_URL not configured");
+  const path = "/v1/files/bytes";
+  const res = await internalFetch(
+    `${CONFIG.clawDataPlaneUrl}${path}`,
+    { method: "POST", headers: { "content-type": "application/json", ...serviceAuthHeaders("xyne-claw-data-plane", "POST", path) }, body: JSON.stringify(file) },
+    { timeoutMs: FILE_TIMEOUT_MS, maxResponseBytes: max },
+  );
+  if (!res.ok) throw new DataPlaneError(res.status, `data plane: ${path} ${res.status}`);
+  return Buffer.from(await res.arrayBuffer());
+}
+
+/** Why claw-auth seals text it holds (the data plane's PUT_REASONS). */
+export type HeldReason = "backfill" | "rating" | "title" | "note" | "goal" | "flow" | "brief" | "inbound" | "held";
+/** The row's owner: its user (AGENT_RUN_USER for an agent-owned row), agent and conversation. */
+export type HeldOwner = { orgId: string; userId: string; agentId?: string | undefined; conversationId?: string | undefined };
+
+/**
+ * Text claw-auth holds in plain, sealed for the row's owner before it stores the markers
+ * (POST /v1/refs/seal, its claw-auth arm: encrypt only, nothing filled). "" stays "".
+ */
+export async function sealHeld(owner: HeldOwner, texts: string[], reason: HeldReason): Promise<string[]> {
+  const items = texts.filter((t) => t !== "");
+  if (!items.length) return texts;
+  const token = mintEncryptionScopeToken({ sessionId: `held-${randomUUID()}`, ...owner, ops: ["encrypt"], ttlSeconds: 60 });
+  const reply = await call("/v1/refs/seal", { items: items.map((text) => ({ text })), reason }, z.object({ items: z.array(SealedText) }), { [ENCRYPTION_SCOPE_TOKEN_HEADER]: token });
+  if (reply.items.length !== items.length) throw new DataPlaneError(502, "data plane: bad /v1/refs/seal reply");
+  const markers = reply.items.map((i) => i.marker);
+  return texts.map((t) => (t === "" ? t : markers.shift()!));
+}
+
+/** A JSON value sealed as one text: `{ sealedJson: marker }`. */
+export async function sealHeldJson(owner: HeldOwner, value: unknown, reason: HeldReason): Promise<{ sealedJson: string }> {
+  const [sealedJson] = await sealHeld(owner, [JSON.stringify(value)], reason);
+  return { sealedJson: sealedJson! };
+}
+
+/** The owner of a run's held text: the run's user, agent and conversation. */
+export async function heldOwnerOfRun(run: { orgId: string; userId: string; agentSlug: string; conversationId?: string | null }): Promise<HeldOwner> {
+  const agent = await prisma.agent.findUnique({ where: { orgId_slug: { orgId: run.orgId, slug: run.agentSlug } }, select: { id: true } });
+  return { orgId: run.orgId, userId: run.userId, agentId: agent?.id, conversationId: run.conversationId ?? undefined };
 }
 
 // ── MCP connections ────────────────────────────────────────────────────────────
@@ -749,6 +843,57 @@ export async function executeSpacesCall(input: { actor: ConnectionActor; dispatc
   return (await call("/v1/mcp/execute", body, z.object({ result: SpacesCallResult }), headers, MCP_TIMEOUT_MS)).result;
 }
 
+const SpacesBotReply = z.object({
+  status: z.number().int(),
+  facts: z.record(z.string(), z.unknown()).optional(),
+  error: z.object({ code: z.string(), flowSchemaRejected: z.boolean().optional(), botNotInChannel: z.boolean().optional() }).optional(),
+});
+export type SpacesBotReply = z.infer<typeof SpacesBotReply>;
+/** The plane's whole op has a 70 s deadline (manifest and one retry included). */
+const SPACES_BOT_TIMEOUT_MS = 75_000;
+/** And 240 s when it sends a delivered file on. */
+export const SPACES_FILE_TIMEOUT_MS = 245_000;
+
+/**
+ * A post, update or upload as `agentId`'s bot (POST /v1/spaces/bot): the data plane fills the
+ * request's markers, seals it by `manifest` (the `claw` manifest, which only it opens), sends it
+ * on its Spaces lane and answers facts only, acting as the agent. `runId` goes only with markers,
+ * and only then may the token decrypt.
+ */
+export async function spacesBotCall(input: {
+  agentId: string;
+  token: string;
+  route: string;
+  body: Record<string, unknown>;
+  files?: unknown[] | undefined;
+  runId?: string | undefined;
+  manifest: string;
+  markers: boolean;
+  /** Shorter than the plane's own deadline when a caller can't wait for it. */
+  timeoutMs?: number | undefined;
+}): Promise<SpacesBotReply> {
+  if (!CONFIG.clawEncryptionUrl) throw new DataPlaneError(503, "CLAW_ENCRYPTION_URL not configured");
+  const agent = await prisma.agent.findUnique({ where: { id: input.agentId }, select: { orgId: true } });
+  if (!agent) throw new DataPlaneError(404, "no such agent");
+  const scopeToken = mintEncryptionScopeToken({
+    sessionId: `spaces-bot-${randomUUID()}`,
+    orgId: agent.orgId,
+    userId: "agent",
+    agentId: input.agentId,
+    ops: input.markers ? ["encrypt", "decrypt"] : ["encrypt"],
+    ttlSeconds: MCP_SCOPE_TOKEN_TTL_SECONDS,
+  });
+  const body = {
+    bot: { token: input.token },
+    route: input.route,
+    body: input.body,
+    manifest: input.manifest,
+    ...(input.files?.length ? { files: input.files } : {}),
+    ...(input.markers && input.runId ? { runId: input.runId } : {}),
+  };
+  return call("/v1/spaces/bot", body, SpacesBotReply, { [ENCRYPTION_SCOPE_TOKEN_HEADER]: scopeToken }, input.timeoutMs ?? SPACES_BOT_TIMEOUT_MS);
+}
+
 const ToolDescriptorShape = z.object({
   name: z.string(),
   description: z.string().catch(""),
@@ -848,28 +993,6 @@ export async function proxyConnection(input: {
   };
   const headers = { [ENCRYPTION_SCOPE_TOKEN_HEADER]: connectionScopeToken(input.actor, input.credential) };
   return call("/v1/connections/proxy", body, z.object({ status: z.number(), body: z.unknown() }), headers);
-}
-
-/** Store a person's signed connection delegation (devices.rs `delegate-connection`). */
-export async function delegateConnection(user: ConnectionActor, deviceSignature: string): Promise<Record<string, unknown>> {
-  return deviceCall("delegate-connection", user, { deviceSignature });
-}
-
-/** The person's connection delegations. */
-export async function listConnectionDelegations(user: ConnectionActor): Promise<Record<string, unknown>> {
-  return deviceCall("connection-delegations", user, {});
-}
-
-/** Remove one of the person's connection delegations; removing a grant needs no signature. */
-export async function revokeConnectionDelegation(
-  user: ConnectionActor,
-  grant: { server: string; feature: ConnectionFeature; deviceSignature?: string | undefined },
-): Promise<Record<string, unknown>> {
-  return deviceCall("revoke-connection-delegation", user, {
-    server: grant.server,
-    feature: grant.feature,
-    ...(grant.deviceSignature ? { deviceSignature: grant.deviceSignature } : {}),
-  });
 }
 
 // ── Connecting (the data plane's plane/connect.rs) ─────────────────────────────────────────────
@@ -981,4 +1104,447 @@ export async function finishCredentialGrant(
 /** A key copied to a shared row the acting person owns, on their signature (op "share"). */
 export async function copyCredential(actor: ConnectionActor, from: CredentialScope, to: CredentialScope, deviceSignature: string): Promise<SealedCredential> {
   return call("/v1/credentials/copy", { from: credentialClaim(from), to: credentialClaim(to), deviceSignature }, Sealed, scoped(actor, [from, to], ["encrypt", "decrypt"]));
+}
+
+// ── Stored agent texts (the data plane's plane/texts.rs) ─────────────────────────────────────
+// Prompts, notes, skill bodies and files, instructions, memory files and loop texts are sealed
+// at the data plane; claw-auth's columns hold a marker (xyne-claw-shared/text-refs, db.ts
+// SEALED_COLUMNS). The data plane decides who may read or write a text from claw-auth's rows
+// itself. claw-auth relays a browser's box and device signature unread; server code that holds
+// plaintext puts it with a reason. A token's `sub` is claw-auth's word for the acting person
+// wherever no device signature binds that person (a plain put, a server copy).
+
+export const TEXT_KINDS = [
+  "agent-prompt", "prompt-note", "subagent-prompt", "subagent-samples", "subagent-eval", "skill-body", "skill-file",
+  "user-instructions", "project-instructions", "memory-file", "loop-instruction", "loop-judge", "draft",
+] as const;
+export type TextKind = (typeof TEXT_KINDS)[number];
+
+/** The claw-auth row each kind of text fills. Person ids are canonical claw ids. */
+export interface TextRows {
+  "agent-prompt": { orgId: string; agentId: string };
+  "prompt-note": { orgId: string; agentId: string; version: number };
+  "subagent-prompt": { orgId: string; subagentId: string };
+  "subagent-samples": { orgId: string; subagentId: string };
+  "subagent-eval": { orgId: string; subagentId: string };
+  "skill-body": { orgId: string; skillId: string };
+  "skill-file": { orgId: string; skillId: string; relativePath: string };
+  /** `agentId`: the slug's agent in the org, when it has one (`daily-brief` has none). */
+  "user-instructions": { orgId: string; userId: string; agentSlug: string; agentId?: string | null };
+  "project-instructions": { orgId: string; projectId: string; ownerUserId: string };
+  /** `userId` null: a file the agent's users share, owned by the agent (`agentId` then required). */
+  "memory-file": { orgId: string; agentSlug: string; userId: string | null; name: string; agentId?: string | null };
+  "loop-instruction": { orgId: string; commandId: string };
+  "loop-judge": { orgId: string; commandId: string };
+  draft: { orgId: string; requestId: string; requesterId: string };
+}
+
+export type TextTarget = { kind: TextKind; slot: string; owner: { org: string; user: string; agent?: string } };
+
+/** The vault's owners that aren't a person; TEXT_AGENT is also a server write's actor with no person. */
+export const TEXT_AGENT = "agent";
+const TEXT_SUBAGENT = "subagent";
+const TEXT_ORG = "org";
+const isPersonOwner = (user: string) => user !== TEXT_AGENT && user !== TEXT_SUBAGENT && user !== TEXT_ORG;
+
+/** A slot part as the data plane takes it (scope.rs valid_id). */
+const SLOT_PART = /^[A-Za-z0-9._:@-]{1,128}$/;
+const posInt = (n: number, min: number) => {
+  if (!Number.isInteger(n) || n < min || n > 999_999_999) throw new Error("text slot: not a version or step number");
+  return String(n);
+};
+
+const SLOTS: { [K in TextKind]: (r: TextRows[K]) => [parts: string[], user: string, agent?: string | null | undefined] } = {
+  "agent-prompt": (r) => [["agents", r.agentId, "prompt"], TEXT_AGENT, r.agentId],
+  "prompt-note": (r) => [["agents", r.agentId, "note", posInt(r.version, 1)], TEXT_AGENT, r.agentId],
+  "subagent-prompt": (r) => [["subagent_definitions", r.subagentId, "prompt"], TEXT_SUBAGENT, r.subagentId],
+  "subagent-samples": (r) => [["subagent_definitions", r.subagentId, "samples"], TEXT_SUBAGENT, r.subagentId],
+  "subagent-eval": (r) => [["subagent_definitions", r.subagentId, "eval"], TEXT_SUBAGENT, r.subagentId],
+  "skill-body": (r) => [["skills", r.skillId, "body"], TEXT_ORG],
+  "skill-file": (r) => [["skills", r.skillId, "files", createHash("sha256").update(r.relativePath).digest("hex").slice(0, 32)], TEXT_ORG],
+  "user-instructions": (r) => [["user_agent_instructions", r.userId, r.agentSlug], r.userId, r.agentId],
+  "project-instructions": (r) => [["chat_projects", r.projectId], r.ownerUserId],
+  "memory-file": (r) => {
+    if (r.userId) return [["agent_memory_files", r.agentSlug, r.userId, r.name], r.userId];
+    if (!r.agentId) throw new Error("text slot: a shared memory file needs its agent's id");
+    return [["agent_memory_files", r.agentSlug, "-", r.name], TEXT_AGENT, r.agentId];
+  },
+  "loop-instruction": (r) => [["loop_command_definitions", r.commandId, "instruction"], TEXT_ORG],
+  "loop-judge": (r) => [["loop_command_definitions", r.commandId, "judge"], TEXT_ORG],
+  draft: (r) => [["agent_requests", r.requestId], r.requesterId],
+};
+
+/**
+ * The data plane's target for `kind`'s text of `row`: its slot (which claw-auth row it fills; it
+ * never changes for a text) and owner. The only place slots are built. Throws on an id that
+ * isn't a plain slot part, so no row's text can be addressed as another's.
+ */
+export function textTarget<K extends TextKind>(kind: K, row: TextRows[K]): TextTarget {
+  const build: (r: TextRows[K]) => [string[], string, (string | null | undefined)?] = SLOTS[kind];
+  const [parts, user, agent] = build(row);
+  const ids = [...parts, row.orgId, user, ...(agent ? [agent] : [])];
+  if (!ids.every((p) => SLOT_PART.test(p) && p !== "." && p !== "..")) throw new Error(`text slot for ${kind}: not a plain id`);
+  return { kind, slot: parts.join("/"), owner: { org: row.orgId, user, ...(agent ? { agent } : {}) } };
+}
+
+/** Who acts on a text: a person (canonical claw id), or TEXT_AGENT for a server write with none. */
+export interface TextActor {
+  orgId: string;
+  userId: string;
+}
+
+function textToken(actor: TextActor, ops: Array<"encrypt" | "decrypt">): string {
+  if (!CONFIG.clawEncryptionUrl) throw new DataPlaneError(503, "CLAW_ENCRYPTION_URL not configured");
+  return mintEncryptionScopeToken({ sessionId: `text-${randomUUID()}`, orgId: actor.orgId, userId: actor.userId, ops, ttlSeconds: MCP_SCOPE_TOKEN_TTL_SECONDS });
+}
+
+function textScope(actor: TextActor, ops: Array<"encrypt" | "decrypt">): Record<string, string> {
+  return { [ENCRYPTION_SCOPE_TOKEN_HEADER]: textToken(actor, ops) };
+}
+
+/** Why server code holds a text in plaintext (the data plane's SERVER_REASONS). */
+export type TextReason =
+  | "agent-create-api" | "agent-builder" | "agent-tool-approved" | "skill-import" | "skill-create-approved" | "seed"
+  | "provision" | "sdlc-sync" | "memory-seed" | "fork" | "clone" | "mobile";
+
+/** A text a browser sealed to the data plane's intake key (AAD: xyne-claw-shared/browser device.ts textAad). */
+export const TextBox = z.object({ keyId: z.string().min(1).max(64), epk: z.string().min(1).max(256), sealed: z.string().min(1).max(3 * 1024 * 1024) }).strict();
+export type TextBox = z.infer<typeof TextBox>;
+export type TextEdit = { oldText: string; newText: string };
+
+/** What a put carries: a browser's box, server plaintext with its reason, or anchored edits the approver signed. */
+export type TextSource = { box: TextBox; deviceSignature: string } | { plain: string; reason: TextReason } | { edits: TextEdit[]; deviceSignature: string };
+
+export interface PutTextInput {
+  target: TextTarget;
+  /** The text's id; absent for its slot's first text. */
+  id?: string | undefined;
+  source: TextSource;
+  /** The version the change was made on: refused (409 text-changed) unless it is still active. */
+  base?: number | undefined;
+  /** Default true. */
+  activate?: boolean | undefined;
+  status?: "saved" | "proposed" | undefined;
+  /** No new version when equal to the active one; only on a head a server wrote. */
+  ifChanged?: boolean | undefined;
+}
+
+const PutTextResult = z.object({
+  id: z.string(),
+  version: z.number().int(),
+  active: z.boolean(),
+  marker: z.string(),
+  versionMarker: z.string(),
+  facts: RefFacts,
+  changed: z.boolean(),
+  diff: z.object({ added: z.number(), removed: z.number() }).optional(),
+});
+export type PutTextResult = z.infer<typeof PutTextResult>;
+
+/** A new version of a text, or a slot's first (POST /v1/texts/put). */
+export async function putText(actor: TextActor, input: PutTextInput): Promise<PutTextResult> {
+  const { target, id, source, base, activate, status, ifChanged } = input;
+  const body = { target, id, ...source, base, activate, status, ifChanged: ifChanged || undefined };
+  return call("/v1/texts/put", body, PutTextResult, textScope(actor, "edits" in source || ifChanged ? ["encrypt", "decrypt"] : ["encrypt"]));
+}
+
+/** Texts (`t_…` or `t_…@n`) sealed to a browser key, for the person whose device signed: `{ keyId, epk, items, active, refused }`. */
+export async function openTextsForBrowser(actor: TextActor, texts: string[], key: TransitKey, deviceSignature: string): Promise<Record<string, unknown>> {
+  return call("/v1/texts/open-for", { texts, key, deviceSignature }, AnyObject, textScope(actor, ["decrypt"]));
+}
+
+const TextVersion = z.object({
+  version: z.number().int(),
+  status: z.string(),
+  active: z.boolean(),
+  chars: z.number(),
+  base: z.number().int().nullish(),
+  createdBy: z.string(),
+  createdAt: z.number(),
+});
+export type TextVersion = z.infer<typeof TextVersion>;
+
+/** A text's versions, metadata only. */
+export async function textVersions(actor: TextActor, id: string): Promise<TextVersion[]> {
+  return (await call("/v1/texts/versions", { id }, z.object({ versions: z.array(TextVersion) }), textScope(actor, ["decrypt"]))).versions;
+}
+
+/** Make a saved (or proposed, made on `base`) version the active one, on the person's device signature. */
+export async function activateText(actor: TextActor, input: { id: string; version: number; base?: number | undefined; deviceSignature: string }): Promise<{ id: string; version: number }> {
+  return call("/v1/texts/activate", input, z.object({ id: z.string(), version: z.number().int() }), textScope(actor, ["encrypt"]));
+}
+
+/** Mark a proposed version rejected, on the person's device signature. */
+export async function rejectText(actor: TextActor, input: { id: string; version: number; deviceSignature: string }): Promise<void> {
+  await call("/v1/texts/reject", input, z.object({ ok: z.boolean() }), textScope(actor, ["encrypt"]));
+}
+
+/** A text (`t_…` or `t_…@n`) copied, opened and sealed again at the data plane, as the first text of `to`'s slot. */
+export async function copyText(
+  actor: TextActor,
+  input: { from: string; to: TextTarget } & ({ deviceSignature: string } | { reason: "clone" | "fork" | "provision" | "adopt-draft"; fromToken?: string }),
+): Promise<PutTextResult> {
+  return call("/v1/texts/copy", input, PutTextResult, textScope(actor, ["encrypt", "decrypt"]));
+}
+
+/** Every version of these texts of the actor's org (their rows are going). */
+export async function deleteTexts(actor: TextActor, ids: string[]): Promise<number> {
+  if (!ids.length) return 0;
+  return (await call("/v1/texts/delete", { ids }, z.object({ deleted: z.number() }), textScope(actor, ["encrypt"]))).deleted;
+}
+
+/** The texts cleared or deleted columns named go with them (a slot keeps one text: a save after a clear would continue it). */
+export async function deleteNamedTexts(actor: TextActor, columns: unknown[]): Promise<void> {
+  await deleteTexts(actor, columns.flatMap((c) => parseTextMarker(c)?.id ?? []));
+}
+
+export type TextImportItem = { target: TextTarget; versions: Array<{ version: number; text: string; createdAt?: string | undefined }>; active: number };
+const ImportedText = z.object({ slot: z.string(), id: z.string(), marker: z.string(), versions: z.array(z.number().int()), existed: z.boolean() });
+export type ImportedText = z.infer<typeof ImportedText>;
+/** The data plane's MAX_IMPORT_ITEMS. */
+const IMPORT_BATCH = 50;
+
+/** Legacy texts with their version numbers, each as its slot's first text (a slot with a text answers with it, `existed`). */
+export async function importTexts(actor: TextActor, items: TextImportItem[]): Promise<ImportedText[]> {
+  const out: ImportedText[] = [];
+  for (let i = 0; i < items.length; i += IMPORT_BATCH) {
+    const reply = await call("/v1/texts/import", { items: items.slice(i, i + IMPORT_BATCH) }, z.object({ items: z.array(ImportedText) }), textScope(actor, ["encrypt"]), START_TIMEOUT_MS);
+    out.push(...reply.items);
+  }
+  if (out.length !== items.length) throw new DataPlaneError(502, "data plane: bad /v1/texts/import reply");
+  return out;
+}
+
+// ── Legacy rows: imported on first write ─────────────────────────────────────────────────────
+
+/** The text a column names: its id, and its active version when known. */
+export type TextRef = { id: string; version?: number };
+
+type LegacyItem = { target: TextTarget; versions: Array<{ version: number; text: string; createdAt?: Date }>; active: number };
+/**
+ * A row's legacy texts and how to store their markers in place, in one transaction: `store`
+ * throws RowChanged when the row no longer holds what was read. `want`: the index of the text
+ * asked for (undefined: it has none).
+ */
+type Legacy = { items: LegacyItem[]; want: number | undefined; store: (tx: AppTransactionClient, ids: string[]) => Promise<void> };
+type Loaded = { ref: TextRef | undefined } | Legacy;
+
+class RowChanged extends Error {}
+const cas = (n: { count: number }) => {
+  if (n.count !== 1) throw new RowChanged();
+};
+
+/** A column's value: what its marker names, nothing, or legacy plaintext (a Json column's: its JSON). */
+function legacyOf(value: unknown, json = false): { ref: TextRef | undefined } | { text: string } {
+  if (value === null || value === undefined || value === "") return { ref: undefined };
+  const ref = parseTextMarker(value);
+  if (ref) return { ref };
+  return { text: json ? JSON.stringify(value) : String(value) };
+}
+
+type ColumnKind = "subagent-prompt" | "subagent-samples" | "subagent-eval" | "skill-body" | "skill-file" | "user-instructions" | "project-instructions" | "memory-file";
+type Column<K extends ColumnKind> = { model: string; column: string; json?: true; where: (r: TextRows[K]) => Record<string, unknown> };
+const subagentRow = (r: { orgId: string; subagentId: string }) => ({ id: r.subagentId, orgId: r.orgId });
+const COLUMNS: { [K in ColumnKind]: Column<K> } = {
+  "subagent-prompt": { model: "subagentDefinition", column: "systemPrompt", where: subagentRow },
+  "subagent-samples": { model: "subagentDefinition", column: "samples", json: true, where: subagentRow },
+  "subagent-eval": { model: "subagentDefinition", column: "evalReport", json: true, where: subagentRow },
+  "skill-body": { model: "skill", column: "content", where: (r) => ({ id: r.skillId, orgId: r.orgId }) },
+  "skill-file": { model: "skillFile", column: "content", where: (r) => ({ skillId: r.skillId, relativePath: r.relativePath, skill: { orgId: r.orgId } }) },
+  "user-instructions": { model: "userAgentInstruction", column: "instructions", where: (r) => ({ userId: r.userId, orgId: r.orgId, agentSlug: r.agentSlug }) },
+  "project-instructions": { model: "chatProject", column: "instructions", where: (r) => ({ id: r.projectId, orgId: r.orgId }) },
+  "memory-file": { model: "agentMemoryFile", column: "content", where: (r) => ({ orgId: r.orgId, agentSlug: r.agentSlug, userId: r.userId, name: r.name }) },
+};
+type Delegate = { findFirst(a: object): Promise<Record<string, unknown> | null>; updateMany(a: object): Promise<{ count: number }> };
+const delegate = (db: unknown, model: string) => (db as Record<string, Delegate>)[model]!;
+
+async function loadColumn<K extends ColumnKind>(kind: K, row: TextRows[K]): Promise<Loaded> {
+  const c: Column<K> = COLUMNS[kind];
+  const found = await delegate(prisma, c.model).findFirst({ where: c.where(row), select: { id: true, [c.column]: true } });
+  const value = found?.[c.column];
+  const legacy = legacyOf(value, c.json);
+  if ("ref" in legacy) return legacy;
+  return {
+    items: [{ target: textTarget(kind, row), versions: [{ version: 1, text: legacy.text }], active: 1 }],
+    want: 0,
+    store: async (tx, [id]) =>
+      cas(await delegate(tx, c.model).updateMany({ where: { id: found!["id"], [c.column]: c.json ? { equals: value } : value }, data: { [c.column]: textMarker(id!) } })),
+  };
+}
+
+/** An agent's prompt with its versions (numbers kept) and their notes, one text per note. */
+async function loadAgentPrompt(row: TextRows["agent-prompt"], noteVersion: number | undefined): Promise<Loaded> {
+  const agent = await prisma.agent.findFirst({
+    where: { id: row.agentId, orgId: row.orgId },
+    select: { systemPrompt: true, activePromptVersion: true, promptVersions: { select: { id: true, version: true, systemPrompt: true, note: true, createdAt: true }, orderBy: { version: "asc" } } },
+  });
+  if (!agent) return { ref: undefined };
+  const prompt = legacyOf(agent.systemPrompt);
+  const versions = agent.promptVersions.filter((v) => v.systemPrompt && !isTextMarker(v.systemPrompt));
+  // A marker, or an empty prompt with no plain version left: nothing to import.
+  if ("ref" in prompt && (prompt.ref || !versions.length)) return noteVersion === undefined ? prompt : { ref: parseTextMarker(agent.promptVersions.find((v) => v.version === noteVersion)?.note) };
+  // Undefined: the prompt is empty but its history is still plain; the history alone is imported.
+  const text = "ref" in prompt ? undefined : prompt.text;
+  const head = versions.find((v) => v.version === agent.activePromptVersion && v.systemPrompt === text);
+  // A prompt no version row holds becomes the next version.
+  const active = text === undefined ? versions[versions.length - 1]!.version : (head?.version ?? Math.max(0, ...agent.promptVersions.map((v) => v.version)) + 1);
+  const noted = versions.filter((v) => v.note && !isTextMarker(v.note));
+  const items: LegacyItem[] = [
+    { target: textTarget("agent-prompt", row), versions: [...versions.map((v) => ({ version: v.version, text: v.systemPrompt, createdAt: v.createdAt })), ...(head || text === undefined ? [] : [{ version: active, text }])], active },
+    ...noted.map((v) => ({ target: textTarget("prompt-note", { ...row, version: v.version }), versions: [{ version: 1, text: v.note!, createdAt: v.createdAt }], active: 1 })),
+  ];
+  const noteAt = noted.findIndex((v) => v.version === noteVersion);
+  return {
+    items,
+    want: noteVersion === undefined ? (text === undefined ? undefined : 0) : noteAt < 0 ? undefined : noteAt + 1,
+    store: async (tx, [promptId, ...noteIds]) => {
+      const data = text === undefined ? {} : { systemPrompt: textMarker(promptId!), activePromptVersion: active, ...(head ? { activePromptVersionId: head.id } : {}) };
+      cas(await tx.agent.updateMany({ where: { id: row.agentId, systemPrompt: text ?? "" }, data }));
+      if (!head && text !== undefined) {
+        const created = await tx.agentPromptVersion.create({ data: { agentId: row.agentId, version: active, systemPrompt: textMarker(promptId!, active) } });
+        await tx.agent.update({ where: { id: row.agentId }, data: { activePromptVersionId: created.id } });
+      }
+      for (const v of versions) {
+        const n = noted.indexOf(v);
+        const note = n >= 0 ? { note: textMarker(noteIds[n]!) } : {};
+        cas(await tx.agentPromptVersion.updateMany({ where: { id: v.id, systemPrompt: v.systemPrompt }, data: { systemPrompt: textMarker(promptId!, v.version), ...note } }));
+      }
+    },
+  };
+}
+
+type LoopKind = "loop-instruction" | "loop-judge";
+const loopObject = (o: unknown): Record<string, unknown> => (o && typeof o === "object" && !Array.isArray(o) ? (o as Record<string, unknown>) : {});
+const plainText = (v: unknown): string | undefined => (typeof v === "string" && v && !isTextMarker(v) ? v : undefined);
+const LOOP_FIELDS = { "loop-instruction": "instruction", "loop-judge": "judgeQuestion" } as const;
+
+/**
+ * A loop command's texts (instruction, judge question) with their history: a field's versions
+ * are the command versions whose snapshot holds it. Imported together, as the snapshots hold
+ * both. Steps' args stay plain: the server parses them as flags (loop-sequence.ts).
+ */
+async function loadLoop(kind: LoopKind, row: { orgId: string; commandId: string }): Promise<Loaded> {
+  const def = await prisma.loopCommandDefinition.findFirst({ where: { id: row.commandId, orgId: row.orgId }, select: { instruction: true, judgeQuestion: true, version: true } });
+  if (!def) return { ref: undefined };
+  const ref = { ref: parseTextMarker(def[LOOP_FIELDS[kind]]) };
+  const plainNow = plainText(def.instruction) || plainText(def.judgeQuestion);
+  // Markers: imported already.
+  if (!plainNow && (isTextMarker(def.instruction) || isTextMarker(def.judgeQuestion))) return ref;
+  const snaps = await prisma.loopCommandVersion.findMany({ where: { commandId: row.commandId }, orderBy: { version: "asc" }, select: { id: true, version: true, snapshot: true, createdAt: true } });
+  // Empty texts whose history is still plain: the history alone is imported.
+  if (!plainNow && !snaps.some((s) => Object.values(LOOP_FIELDS).some((key) => plainText(loopObject(s.snapshot)[key])))) return ref;
+  const items: Array<LegacyItem & { field: LoopKind }> = [];
+  for (const field of ["loop-instruction", "loop-judge"] as const) {
+    const key = LOOP_FIELDS[field];
+    const head = plainText(def[key]);
+    const versions = snaps.flatMap((s) => {
+      const text = (s.version === def.version ? head : undefined) ?? plainText(loopObject(s.snapshot)[key]);
+      return text ? [{ version: s.version, text, createdAt: s.createdAt }] : [];
+    });
+    if (head && !versions.some((v) => v.version === def.version)) versions.push({ version: def.version, text: head, createdAt: new Date() });
+    if (!versions.length) continue;
+    items.push({ field, target: textTarget(field, row), versions, active: head ? def.version : versions[versions.length - 1]!.version });
+  }
+  const want = items.findIndex((i) => i.field === kind);
+  return {
+    items,
+    want: want < 0 ? undefined : want,
+    store: async (tx, ids) => {
+      const idOf = new Map(items.map((it, i) => [LOOP_FIELDS[it.field], ids[i]!]));
+      // `version` undefined: the definition's own, the active marker.
+      const rewrite = (o: unknown, version?: number) => {
+        const out = { ...loopObject(o) };
+        for (const [key, id] of idOf) if (plainText(out[key])) out[key] = textMarker(id, version);
+        return out;
+      };
+      const d = rewrite(def);
+      const data = { instruction: d["instruction"] as string, judgeQuestion: d["judgeQuestion"] as string | null };
+      cas(await tx.loopCommandDefinition.updateMany({ where: { id: row.commandId, version: def.version, instruction: def.instruction, judgeQuestion: def.judgeQuestion }, data }));
+      for (const s of snaps) cas(await tx.loopCommandVersion.updateMany({ where: { id: s.id }, data: { snapshot: rewrite(s.snapshot, s.version) as Prisma.InputJsonValue } }));
+    },
+  };
+}
+
+/** A drafted agent's prompt: the `systemPrompt` of the spec JSON its request holds (the rest of the spec stays plain). */
+async function loadDraft(row: TextRows["draft"]): Promise<Loaded> {
+  const request = await prisma.agentRequest.findFirst({ where: { id: row.requestId, orgId: row.orgId }, select: { proposedContent: true } });
+  const raw = request?.proposedContent ?? "";
+  let spec: Record<string, unknown>;
+  try {
+    spec = loopObject(JSON.parse(raw));
+  } catch {
+    return { ref: undefined };
+  }
+  const legacy = legacyOf(spec["systemPrompt"]);
+  if ("ref" in legacy) return legacy;
+  return {
+    items: [{ target: textTarget("draft", row), versions: [{ version: 1, text: legacy.text }], active: 1 }],
+    want: 0,
+    store: async (tx, [id]) =>
+      cas(await tx.agentRequest.updateMany({ where: { id: row.requestId, proposedContent: raw }, data: { proposedContent: JSON.stringify({ ...spec, systemPrompt: textMarker(id!) }) } })),
+  };
+}
+
+async function loadLegacy(kind: TextKind, row: TextRows[TextKind]): Promise<Loaded> {
+  if (kind === "draft") return loadDraft(row as TextRows["draft"]);
+  if (kind === "agent-prompt") return loadAgentPrompt(row as TextRows["agent-prompt"], undefined);
+  if (kind === "prompt-note") return loadAgentPrompt(row as TextRows["prompt-note"], (row as TextRows["prompt-note"]).version);
+  if (kind === "loop-instruction" || kind === "loop-judge") return loadLoop(kind, row as TextRows["loop-judge"]);
+  return loadColumn(kind, row as TextRows[ColumnKind]);
+}
+
+/**
+ * The text `kind`'s column of `row` names. A column still holding legacy plaintext is imported
+ * first, with its history (texts/import keeps the version numbers, so the next put is N+1; an
+ * agent's notes and a loop command's texts come along), and the markers are written back only if
+ * the row still holds what was read. Undefined when the column is empty or the row is gone: the
+ * writer puts a new text. Every writer calls it before putText or activateText.
+ */
+export async function ensureText<K extends TextKind>(kind: K, row: TextRows[K]): Promise<TextRef | undefined> {
+  for (let attempt = 0; ; attempt++) {
+    const loaded = await loadLegacy(kind, row);
+    if ("ref" in loaded) return loaded.ref;
+    const owner = loaded.items[0]!.target.owner;
+    // A person's text is imported under that person; the rest under the server.
+    const actor = { orgId: owner.org, userId: isPersonOwner(owner.user) ? owner.user : TEXT_AGENT };
+    const items = loaded.items.map((i) => ({ ...i, versions: i.versions.map((v) => ({ version: v.version, text: v.text, createdAt: v.createdAt?.toISOString() })) }));
+    const ids = (await importTexts(actor, items)).map((i) => i.id);
+    try {
+      await asSealedImport(() => prisma.$transaction((tx) => loaded.store(tx, ids)));
+    } catch (err) {
+      if (!(err instanceof RowChanged)) throw err;
+      if (attempt > 0) throw new DataPlaneError(409, "the row changed while its text was imported", "text-changed");
+      continue;
+    }
+    return loaded.want === undefined ? undefined : { id: ids[loaded.want]!, version: loaded.items[loaded.want]!.active };
+  }
+}
+
+/**
+ * Put `source` as `kind`'s text of `row`: a legacy column is imported first (ensureText), so
+ * the put is the next version of its history. The put's `marker` is what the column stores;
+ * `versionMarker` pins the version (a prompt version row).
+ */
+export async function storeText<K extends TextKind>(
+  actor: TextActor,
+  kind: K,
+  row: TextRows[K],
+  source: TextSource,
+  opts: { base?: number | undefined; ifChanged?: boolean } = {},
+): Promise<PutTextResult> {
+  const ref = await ensureText(kind, row);
+  return putText(actor, { target: textTarget(kind, row), id: ref?.id, source, base: opts.base, ...(opts.ifChanged ? { ifChanged: true } : {}) });
+}
+
+/**
+ * Copy `kind`'s text of `from` into `to`'s slot at the data plane (a legacy source is imported
+ * first) and return the copy's put, for `to`'s column; undefined when the source has none.
+ * A source in another org (a new org's default agent or skill, from the default org) is opened
+ * with that org's own token: the data plane takes it only from its template org's global texts.
+ */
+export async function copyStoredText<K extends TextKind>(kind: K, from: TextRows[K], to: TextRows[K], reason: "clone" | "fork" | "provision" | "adopt-draft", actor?: TextActor): Promise<PutTextResult | undefined> {
+  const ref = await ensureText(kind, from);
+  if (!ref) return undefined;
+  const fromToken = from.orgId === to.orgId ? {} : { fromToken: textToken({ orgId: from.orgId, userId: TEXT_AGENT }, ["decrypt"]) };
+  return copyText(actor ?? { orgId: to.orgId, userId: TEXT_AGENT }, { from: ref.id, to: textTarget(kind, to), reason, ...fromToken });
 }

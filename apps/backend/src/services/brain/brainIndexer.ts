@@ -151,7 +151,7 @@ export async function extractItem<P>(item: Pick<Item, 'id' | 'name'>, workspaceI
     return { chunks: chunks.map(box), plain: plain as P, sealed: boxAll(sealed) };
   }
   // With encryption on, a file that isn't sealed is a fault upstream: its text isn't read or indexed here.
-  if (config.enc.enableDbEncryption || config.enc.enableStorageEncryption) {
+  if (config.enc.enableDbEncryption) {
     throw new Error(`brain: the stored file of item ${item.id} is not encrypted; not indexed`);
   }
   const converted = toText(item.name, bytes);

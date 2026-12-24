@@ -25,7 +25,7 @@ import { outermostJsonObject } from './extract.js';
 import { buildMailMime, bytesToBase64, textToBase64, toBase64Url } from './utils/mailMime.js';
 import { UNKNOWN_GROUP_MARKER, replaceUnknownGroupMentions } from './utils/unknownGroupMentions.js';
 import { buildCallSummary } from './utils/callSummary.js';
-import { blocksToMarkdown, docOf, getServerEditor, rebuildDocDiff, replaceBodyDiff, YSWEET_XML_FRAGMENT } from './utils/canvas.js';
+import { blocksToMarkdown, docOf, getServerEditor, rebuildDocDiff, replaceBodyDiff, restoreCustomBlocks, withServerEditor, YSWEET_XML_FRAGMENT } from './utils/canvas.js';
 import { canonicalBlocks } from './utils/canonicalBlocks.js';
 import { extractLinksFromContent } from './indexing/messageLinks.js';
 import { extractPlainTextFromHtml, messagePlainText } from './indexing/messageText.js';
@@ -65,6 +65,13 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
   }),
   canvasSealedMarkdown: async ({ markdown, blocks, doc }) =>
     JSON.stringify({ update: bytesToBase64(replaceBodyDiff(stateOf(doc), blocks ?? (await parseMarkdown(markdown)))) }),
+  canvasMarkdownEdit: async ({ markdown, doc }) => {
+    const state = stateOf(doc);
+    const parsed = await withServerEditor(editor => editor.tryParseMarkdownToBlocks(markdown));
+    const blocks = restoreCustomBlocks(parsed as never, blocksOf(state) as never);
+    if (blocks.length === 0 && markdown.trim()) throw new Error('canvasMarkdownEdit: the markdown has no blocks');
+    return JSON.stringify({ ...(await withMarkdown(blocks)), update: bytesToBase64(replaceBodyDiff(state, blocks)) });
+  },
   canvasPlainYsweetDoc: async ({ doc, blocks }) => {
     const state = stateOf(doc);
     return JSON.stringify({ ...(await withMarkdown(blocks ?? blocksOf(state))), update: bytesToBase64(rebuildDocDiff(state, blocks)) });

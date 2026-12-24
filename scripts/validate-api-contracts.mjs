@@ -21,6 +21,10 @@
 // Literal paths start with `/`; any other path (a template, a constant) is listed by its source text.
 // and fails when it finds any: write it as a typed route instead.
 //
+// It also checks BROWSER_TOKEN_COOKIE_PATHS (services/accessTokenService.ts), the only paths a
+// browser sends the session JWT cookie on: a router mounted outside them fails, as users would be
+// signed out there, and so does a path in the list that reaches claw-auth (/claw/api).
+//
 // The script is owned in .github/CODEOWNERS. Runs in the backend prebuild (CI) and the pre-commit hook.
 import { createRequire } from 'node:module';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -165,9 +169,34 @@ function routesOf(path) {
   return routes;
 }
 
+const CLAW_AUTH_PATH = '/claw/api';
+const cookiePaths = /BROWSER_TOKEN_COOKIE_PATHS = \[([^\]]*)\]/
+  .exec(readFileSync(join(SRC, 'services/accessTokenService.ts'), 'utf8'))?.[1]
+  .match(/[^'",\s]+/g);
+/** Whether a cookie set on `cookiePath` is sent to `path`. */
+const covers = (cookiePath, path) => path === cookiePath || path.startsWith(cookiePath.endsWith('/') ? cookiePath : `${cookiePath}/`);
+
+/** The `.use('/path', ...)` mounts of `path` that the login cookie does not reach. */
+function mountsWithoutLogin(path) {
+  const text = readFileSync(path, 'utf8');
+  if (!text.includes('.use(')) return [];
+  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+  const mounts = [];
+  const visit = (node) => {
+    const mounted = ts.isCallExpression(node) && callOf(node)?.method === 'use' ? node.arguments[0] : undefined;
+    if (mounted && ts.isStringLiteralLike(mounted) && mounted.text.startsWith('/') && !cookiePaths.some((p) => covers(p, mounted.text))) {
+      mounts.push(`${relative(REPO_ROOT, path)} mounts ${mounted.text}, where a browser does not send the login cookie`);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return mounts;
+}
+
+const files = sourceFiles(SRC).filter((path) => !EXCLUDED.test(relative(SRC, path)));
 // Not deduplicated: a route registered twice is listed twice, so the startup check can match the
 // mounted routes one for one.
-const found = sourceFiles(SRC).filter((path) => !EXCLUDED.test(relative(SRC, path))).flatMap(routesOf).sort();
+const found = files.flatMap(routesOf).sort();
 
 if (found.length > 0) {
   console.error('❌ API contracts: Express routes with no contract (there must be none):');
@@ -177,4 +206,16 @@ if (found.length > 0) {
   process.exit(1);
 }
 
-console.log('✅ API contracts: no Express routes; every route is a typed route.');
+const cookieProblems = cookiePaths
+  ? [
+      ...cookiePaths.filter((p) => covers(p, CLAW_AUTH_PATH) || covers(CLAW_AUTH_PATH, p)).map((p) => `BROWSER_TOKEN_COOKIE_PATHS has ${p}, which reaches claw-auth`),
+      ...files.flatMap(mountsWithoutLogin),
+    ]
+  : ['BROWSER_TOKEN_COOKIE_PATHS is not an array of literals'];
+if (cookieProblems.length > 0) {
+  console.error('❌ Login cookie paths (BROWSER_TOKEN_COOKIE_PATHS in apps/backend/src/services/accessTokenService.ts):');
+  for (const problem of cookieProblems) console.error(`    ${problem}`);
+  process.exit(1);
+}
+
+console.log('✅ API contracts: no Express routes; every route is a typed route; the login cookie reaches each mount.');

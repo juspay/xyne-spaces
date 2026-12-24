@@ -1,4 +1,4 @@
-import { clawRequest } from './clawRequest';
+import { clawRequest, openClawRuns } from './clawRequest';
 
 export interface ScheduledJob {
   readonly id: string;
@@ -107,5 +107,5 @@ export async function listScheduledJobRuns(agentSlug: string): Promise<Scheduled
   const body = await clawRequest<SuccessEnvelope<ScheduledJobRun[]>>(
     `/api/v1/scheduled-jobs/runs?agentSlug=${encodeURIComponent(agentSlug)}`,
   );
-  return body.data;
+  return openClawRuns(body.data.map(run => ({ agentSlug, ...run })));
 }

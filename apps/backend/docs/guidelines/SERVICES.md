@@ -56,8 +56,6 @@ Services contain the core business logic. Located in `src/services/`.
 | `gcsServiceFactory.ts` | Factory for creating GCS service instances per bucket |
 | `fileUploadService.ts` | Handle file uploads with validation |
 | `fileValidationService.ts` | Validate file types, sizes, content |
-| `attachmentUploadService.ts` | Message attachment uploads |
-| `attachmentRetrievalService.ts` | Retrieve attachments with signed URLs |
 | `externalAttachmentService.ts` | Handle external platform attachments |
 
 ### Search & Query

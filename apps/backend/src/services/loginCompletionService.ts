@@ -71,6 +71,7 @@ export async function completeLogin(req: CookieRequest, res: CookieWriter, input
   });
 
   const accessToken = issueAccessCookies(
+    req,
     res,
     { user, sessionId: issued.sessionId, workspaceAccessId: issued.workspaceAccessId, refreshTokenExpiry: issued.refreshTokenExpiry },
     input.cookieOptions,

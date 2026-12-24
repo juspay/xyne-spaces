@@ -1,6 +1,6 @@
 import { detectStall, firstTokenLimitMs } from "./stall-check.js";
 import { hasMarker } from "./markers.js";
-import { checkReplyFormatAnywhere, extractToolCall, learnRefFacts, matchCounts, REPLY_STEP_HEADER, requireRun, sealToolResults, toolResultAsReturned } from "./data-plane.js";
+import { checkReplyFormatAnywhere, extractToolCall, learnRefFacts, matchCounts, REPLY_STEP_HEADER, putTexts, requireRun, sealToolResults, takeToolCard } from "./data-plane.js";
 import {
   createAgentSession,
   AuthStorage,
@@ -135,6 +135,8 @@ export interface ToolInvocation {
    *  actual Vespa query spaces emitted. Persists alongside args/result so
    *  turn debugging can see the YQL without re-running the search. */
   debug?: import("./citations.js").HeldDebug;
+  /** What claw-auth's stats and artifact rows read in place of the sealed result. */
+  facts?: import("xyne-claw-shared").ToolFacts;
   /** Background (run_in_background) subagent lifecycle. `background` marks a
    *  wrapper invocation whose subagent runs DETACHED; `backgroundState` tracks
    *  running → completed/error independently of `status` (the spawning tool call
@@ -2919,9 +2921,10 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       // their children (pushed with parentToolCallId) nest under a single
       // collapsible parent row instead of appearing flat at the top level
       // while the parent is still in flight.
+      // No args on the placeholder: the stored card's args are the sealed ones at the end (G4).
       const pendingInvocation: ToolInvocation = {
         toolName: event.toolName,
-        args: event.args,
+        args: {},
         result: "",
         isError: false,
         startedAt: new Date().toISOString(),
@@ -2966,10 +2969,14 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
         // already bounded by the in-execute spill (32KB bulk / 128KB retrieval),
         // and MAX_TOOL_INVOCATIONS in agentRunRepository bounds the row count, so
         // the full invocation set is persisted verbatim.
-        // The card shows the result as the tool returned it; the history has its markers.
-        const fullResult = coerceResult(toolResultAsReturned(event.toolCallId, event.result));
-        const citations = takeCitations(event.toolCallId);
-        const debug = takeDebug(event.toolCallId);
+        // The card is the sealed copy sealToolResults made at the tool's end: markers, sealed
+        // citations and debug, and facts. A tool it didn't wrap leaves only the history copy.
+        const card = takeToolCard(event.toolCallId);
+        const fullResult = coerceResult(card?.result ?? event.result);
+        takeCitations(event.toolCallId);
+        takeDebug(event.toolCallId);
+        const citations = card?.citations;
+        const debug = card?.debug;
         // A subagent spawned with run_in_background returned its "started" ack
         // synchronously; mark the wrapper row so the UI shows a non-blocking chip
         // (running) instead of a finished tool. The drain loop below flips
@@ -2977,7 +2984,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
         const bgTask = backgroundRegistry?.get(event.toolCallId);
         const inv: ToolInvocation = {
           toolName: event.toolName,
-          args: started.args,
+          args: card?.args ?? {},
           result: fullResult,
           isError: event.isError,
           startedAt: new Date(started.startedAt).toISOString(),
@@ -2987,6 +2994,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
           ...subagentMark(event.toolName),
           ...(citations ? { citations } : {}),
           ...(debug ? { debug } : {}),
+          ...(card ? { facts: card.facts } : {}),
           ...(bgTask ? { background: true, backgroundState: "running" as const, backgroundTaskId: bgTask.taskId } : {}),
         };
         toolInvocations.push(inv);
@@ -3548,9 +3556,11 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
           : "(timed out — this background task did not finish in time)";
         const durationMs = Date.now() - t.startedAt;
         const existing = toolInvocations.find((i) => i.toolCallId === t.taskId);
+        // The stored row holds markers only (G4): the question and the result are sealed.
+        const [question, sealedText] = await putTexts(requireRun(), [t.question || " ", text || " "]);
         const inv: ToolInvocation = existing ?? {
           toolName: t.name,
-          args: { question: t.question },
+          args: { question: question!.marker },
           result: "",
           isError: false,
           startedAt: new Date(t.startedAt).toISOString(),
@@ -3559,7 +3569,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
           toolCallId: t.taskId,
           subagentName: t.name,
         };
-        inv.result = text;
+        inv.result = sealedText!.marker;
         inv.durationMs = durationMs;
         inv.isError = t.status === "error";
         inv.background = true;

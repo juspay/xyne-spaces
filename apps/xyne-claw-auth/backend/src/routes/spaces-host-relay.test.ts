@@ -9,20 +9,16 @@ import { randomBytes } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SPACES_HOST_TOKEN_HEADER } from "xyne-claw-shared/mcp/protocol";
 
-const m = vi.hoisted(() => ({ read: vi.fn(), edit: vi.fn(), seen: [] as unknown[], stored: [] as string[] }));
+const m = vi.hoisted(() => ({ ingest: vi.fn(), seen: [] as unknown[], stored: [] as string[] }));
 
 vi.mock("../config.js", () => ({ CONFIG: { actionSigningKey: randomBytes(32).toString("hex") } }));
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({ get: async () => null, set: async () => "OK" }) } }));
 vi.mock("../lib/spaces-db.js", () => ({ getWorkspaceIdForUser: vi.fn(async () => null) }));
-vi.mock("../services/canvasContent.js", async () => {
+vi.mock("../services/canvasContent.js", () => ({ readCanvasMarkdown: vi.fn() }));
+vi.mock("./attachments.js", async () => {
   const { currentPrincipal } = await import("../acl/principal.js");
-  return {
-    CanvasFailure: class CanvasFailure extends Error {},
-    readCanvasMarkdown: (...args: unknown[]) => (m.seen.push(currentPrincipal()), m.read(...args)),
-    editCanvasMarkdown: (...args: unknown[]) => (m.seen.push(currentPrincipal()), m.edit(...args)),
-  };
+  return { forwardAttachmentIngest: (...args: unknown[]) => (m.seen.push(currentPrincipal()), m.ingest(...args)) };
 });
-vi.mock("./attachments.js", () => ({ forwardAttachmentIngest: vi.fn() }));
 vi.mock("../lib/users-jit.js", () => ({
   resolveClawUserIdForSpacesIdentity: vi.fn(async (spacesId: string) => (spacesId === "spaces-a" ? "user-a" : undefined)),
 }));
@@ -64,35 +60,34 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.seen = [];
   m.stored = [];
-  m.read.mockResolvedValue({ id: "cv-1", title: "t", markdown: "m", url: "u" });
-  m.edit.mockResolvedValue({ persisted: true, id: "cv-1" });
+  m.ingest.mockResolvedValue({ ok: true, status: 200, data: { files: [] } });
 });
 
 describe("Spaces host relay, real host tokens", () => {
   it("mints and verifies a token carrying its run", () => {
     const token = mintSpacesHostToken({ user: "spaces-a", ws: "ws-1", server: "xyne-spaces", run: "sess-1" });
-    expect(verifySpacesHostToken(token, "canvas-read")).toMatchObject({ user: "spaces-a", ws: "ws-1", run: "sess-1" });
-    expect(verifySpacesHostToken(`${token}x`, "canvas-read")).toBeUndefined();
+    expect(verifySpacesHostToken(token, "attachments-ingest")).toMatchObject({ user: "spaces-a", ws: "ws-1", run: "sess-1" });
+    expect(verifySpacesHostToken(`${token}x`, "attachments-ingest")).toBeUndefined();
   });
 
   it("acts as the run a token names", async () => {
     const token = mintSpacesHostToken({ user: "spaces-a", ws: "ws-1", server: "xyne-spaces", run: "sess-1" });
-    expect((await relay("/canvas/read", token, { canvasId: "cv-1", userId: "spaces-a" })).status).toBe(200);
+    expect((await relay("/attachments/ingest", token, { attachments: [] })).status).toBe(200);
     expect(m.stored).toEqual(["sess-1"]);
     expect(m.seen).toEqual([expect.objectContaining({ kind: "run", sessionId: "sess-1" })]);
   });
 
-  it("an approved Flow card's canvas write (a token with no run) runs as the token's person", async () => {
+  it("an approved Flow card's call (a token with no run) runs as the token's person", async () => {
     const token = mintSpacesHostToken({ user: "spaces-a", ws: "ws-1", server: "xyne-spaces" });
-    expect((await relay("/canvas/edit", token, { canvasId: "cv-1", userId: "spaces-a", markdown: "# done" })).status).toBe(200);
-    expect(m.edit).toHaveBeenCalledWith("cv-1", "spaces-a", expect.objectContaining({ markdown: "# done" }));
+    expect((await relay("/attachments/ingest", token, { attachments: [] })).status).toBe(200);
+    expect(m.ingest).toHaveBeenCalledWith({ attachments: [] });
     expect(m.stored).toEqual([]);
     expect(m.seen).toEqual([expect.objectContaining({ kind: "user", userId: "user-a" })]);
   });
 
   it("refuses a token whose run is no run's session (a Flow card's token key, say)", async () => {
     const token = mintSpacesHostToken({ user: "spaces-a", ws: "ws-1", server: "xyne-spaces", run: "flow-action:msg-1" });
-    expect((await relay("/canvas/edit", token, { canvasId: "cv-1", userId: "spaces-a", markdown: "x" })).status).toBe(403);
-    expect(m.edit).not.toHaveBeenCalled();
+    expect((await relay("/attachments/ingest", token, { attachments: [] })).status).toBe(403);
+    expect(m.ingest).not.toHaveBeenCalled();
   });
 });

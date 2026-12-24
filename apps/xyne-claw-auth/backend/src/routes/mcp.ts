@@ -7,9 +7,8 @@ import { sdlcRunChannelId, withSdlcRunTools } from "../lib/sdlc-run-tools.js";
 import crypto from "node:crypto";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
-import { internalFetch } from "../lib/safe-fetch.js";
 import { listStoredConnectionTools, listToolsForUser, prepareDispatch, type DispatchCredentials } from "../mcp/runner.js";
-import { listRunCredential, runTools } from "../lib/data-plane.js";
+import { dataPlaneRunFor, listRunCredential, runTools } from "../lib/data-plane.js";
 import { connectionTarget } from "../lib/mcp-connection-relay.js";
 import type { SealedMcpCredential } from "../lib/mcp-credential-vault.js";
 import { recordServerTools } from "../tool-sync.js";
@@ -87,7 +86,8 @@ import {
   type SubagentToolRefs,
 } from "./mcp-agent-tools.js";
 import { keywordQueryWords, listTools, searchToolsWithFallback } from "../services/tool-index/index.js";
-import { botBearer, getAgentBotAuth, spacesBotUrl, type BotRef } from "../lib/spaces-bot.js";
+import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
+import { spacesBot } from "../surfaces/spaces/client.js";
 import { spacesDbAvailable } from "../lib/spaces-db.js";
 import { guard } from "../acl/guard.js";
 import { ownSubagent } from "../acl/policies/runtime.js";
@@ -622,20 +622,18 @@ async function postAgentCallProposal(
   });
   flow.data = { ...(flow.data ?? {}), orgId: proposer.orgId, ...(proposer.spacesAppId ? { spacesAppId: proposer.spacesAppId } : {}) };
 
-  const postRes = await internalFetch(spacesBotUrl("/chat/postMessage"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${await botBearer(proposerBot)}` },
-    body: JSON.stringify({
-      channelId,
-      conversationId,
-      flow,
-      userId: proposerAuth.botUserId,
-    }),
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!postRes.ok) {
-    const body = await postRes.text().catch(() => "");
-    return `propose-agent-call failed: could not post proposal card (${postRes.status}: ${body.slice(0, 200)})`;
+  try {
+    await spacesBot("chat/postMessage", {
+      body: {
+        channelId,
+        conversationId,
+        flow,
+        userId: proposerAuth.botUserId,
+      },
+      runId: await dataPlaneRunFor(context.sessionId),
+    }, proposerBot);
+  } catch (err) {
+    return `propose-agent-call failed: could not post proposal card (${errMsg(err).slice(0, 200)})`;
   }
 
   return `Proposal card posted for ${target.name}. The user decides now; do NOT call propose-agent-call again for the same task.`;

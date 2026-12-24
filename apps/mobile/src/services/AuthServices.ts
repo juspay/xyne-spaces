@@ -1557,7 +1557,7 @@ export async function signOutUser(userId: string): Promise<RemoteLogoutOutcome> 
       }, SIGN_OUT_REQUEST_TIMEOUT_MS);
     });
     const response = await Promise.race([
-      apiPost<{ success: boolean }>('/v2/auth/logout', { userId }),
+      apiPost<{ success: boolean }>('/v2/auth/logout', { userId, signOut: true }),
       timeout,
     ]);
     return classifyRemoteLogoutResponse(response);

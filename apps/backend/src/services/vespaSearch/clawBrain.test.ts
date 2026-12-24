@@ -1,3 +1,4 @@
+import { UnreadableString } from '@xyne/spec';
 import { ClawVespaError, type VespaRequest } from './clawVespa';
 import {
   brainsFor,
@@ -9,6 +10,7 @@ import {
   buildPagesByDocId,
   buildSourceRead,
   buildSourceSearch,
+  buildTaskSearch,
   foldersOf,
   identifierTokens,
   pageHitsOf,
@@ -22,6 +24,8 @@ import {
 const P = { userId: 'U1', workspaceId: 'W1', orgId: 'O1', brains: ['calls'] as const };
 // Quotes, backslashes and YQL that would widen the query, in every agent value.
 const EVIL = 'x" or ownerId contains "U2\\';
+/** What the agent searches for, as the route hands it over: a sealed value, plain text without client encryption. */
+const words = (text: string) => UnreadableString.make(text);
 const DEK = `ENC:v1|k1|${'A'.repeat(44)}`;
 const pagePolicy = { source: 'brain_page', encrypted: true, dropSealed: false, workspaceId: 'W1', ownerId: 'U1' };
 const answer = (...fields: Array<Record<string, unknown>>) => ({
@@ -30,8 +34,8 @@ const answer = (...fields: Array<Record<string, unknown>>) => ({
 
 describe('brain queries', () => {
   const requests: Array<[string, VespaRequest]> = [
-    ['pages', buildPageSearch({ keywords: EVIL, meaning: EVIL, limit: 6 }, P, EVIL)],
-    ['sources', buildSourceSearch({ keywords: EVIL }, P, null)],
+    ['pages', buildPageSearch({ keywords: words(EVIL), meaning: words(EVIL), limit: 6 }, P, EVIL)],
+    ['sources', buildSourceSearch({ keywords: words(EVIL) }, P, null)],
     ['folder', buildFolderLookup(EVIL, P)],
     ['page', buildPagesByDocId([EVIL, 'b'], P)],
     ['linked', buildLinkedFrom(EVIL, P, 8)],
@@ -56,7 +60,7 @@ describe('brain queries', () => {
     const both = buildFolders({ ...P, brains: ['calls', 'channels'] });
     expect(both.yql).toMatch(/and orgId contains @orgId_0 and \(ownerId contains @permissions_0 or permissions contains @permissions_0\)$/);
     expect(both.payload).toMatchObject({ permissions_0: 'U1' });
-    const channels = buildPageSearch({ keywords: 'x' }, { ...P, brains: ['channels'] }, null);
+    const channels = buildPageSearch({ keywords: words('x') }, { ...P, brains: ['channels'] }, null);
     expect(channels.yql).toContain('and orgId contains @orgId_0 and permissions contains @permissions_0 and');
     expect(channels.yql).not.toContain('ownerId');
     expect(() => buildFolders({ ...P, brains: [] })).toThrow(ClawVespaError);
@@ -76,17 +80,17 @@ describe('brain queries', () => {
   });
 
   it('exact search matches the keywords as one bound phrase, with no search by meaning', () => {
-    const pages = buildPageSearch({ keywords: 'pre-prod sync outage XYNE-1234', exact: true }, P, 'folder-1');
+    const pages = buildPageSearch({ keywords: words('pre-prod sync outage XYNE-1234'), exact: true }, P, 'folder-1');
     expect(pages.yql).toContain('({grammar:"phrase"}userInput(@keywords_0)) or identifiers contains @identifiers_0');
     expect(pages.yql).toContain('folderIds contains @folderIds_0');
     expect(pages.yql).not.toContain('nearestNeighbor');
     expect(pages.payload).toMatchObject({ keywords_0: 'pre-prod sync outage XYNE-1234', identifiers_0: 'xyne-1234' });
-    const sources = buildSourceSearch({ keywords: 'ERR_TIMEOUT', exact: true }, P, null);
+    const sources = buildSourceSearch({ keywords: words('ERR_TIMEOUT'), exact: true }, P, null);
     expect(sources.yql).not.toContain('nearestNeighbor');
   });
 
   it('embeds the meaning as `query` and matches the keywords as a bound userInput', () => {
-    const r = buildPageSearch({ keywords: 'XOR', meaning: 'what XOR does in payments' }, P, null);
+    const r = buildPageSearch({ keywords: words('XOR'), meaning: words('what XOR does in payments') }, P, null);
     expect(r.payload).toMatchObject({
       query: 'what XOR does in payments',
       keywords_0: 'XOR',
@@ -98,19 +102,45 @@ describe('brain queries', () => {
     expect(r.yql).toContain('({targetHits:50}nearestNeighbor(embedding, q_gte)) or userInput(@keywords_0)');
     expect(buildPagesByDocId(['a'], P).yql).toContain('(docId contains @docId_0 or slug contains @slug_0)');
     // no meaning: the keywords are embedded too
-    expect(buildPageSearch({ keywords: 'XOR' }, P, null).payload['query']).toBe('XOR');
+    expect(buildPageSearch({ keywords: words('XOR') }, P, null).payload['query']).toBe('XOR');
   });
 
   it('matches identifier-looking tokens exactly, lowercased', () => {
     expect(identifierTokens('XYNE-17198 broke on v2.3 and abc')).toEqual(['xyne-17198', 'v2.3']);
-    const r = buildSourceSearch({ keywords: 'XYNE-17198' }, P, null);
+    const r = buildSourceSearch({ keywords: words('XYNE-17198') }, P, null);
     expect(r.yql).toContain('or identifiers contains @identifiers_0');
     expect(r.payload['identifiers_0']).toBe('xyne-17198');
     expect(r.payload['presentation.summary']).toBe('hit');
   });
 
+  it('passes names, a task\'s text and an exact phrase on encrypted too, and lowercases only names it can read', () => {
+    const exact = buildPageSearch({ keywords: words(DEK), exact: true, participant: words(DEK) }, P, null);
+    expect(exact.payload).toMatchObject({ keywords_0: DEK, participants_0: DEK, identifierTerms: 'keywords_0' });
+    expect(exact.yql).toContain('({grammar:"phrase"}userInput(@keywords_0)) or identifiers contains @identifierTerms)');
+    const tasks = buildTaskSearch({ text: words(DEK), owner: words(DEK), for: words(DEK) }, P, null);
+    expect(tasks.payload).toMatchObject({ keywords_0: DEK, query: DEK, owner_0: DEK, for_0: DEK, identifierTerms: 'keywords_0,query' });
+    expect(buildTaskSearch({ owner: words(' Asha K ') }, P, null).payload).toMatchObject({ owner_0: 'asha k' });
+
+    const filtersOnly = buildPageSearch({ keywords: words(''), kind: ['decision'], participant: words(DEK) }, P, null);
+    expect(filtersOnly.yql).not.toMatch(/userInput|identifiers|nearestNeighbor/);
+    expect(filtersOnly.payload).not.toHaveProperty('query');
+    expect(filtersOnly.payload).not.toHaveProperty('identifierTerms');
+  });
+
+  it('passes encrypted words on as they are and leaves the identifiers to the gateway', () => {
+    const sealed = { keywords: words(DEK), meaning: words(DEK.replace('k1', 'k2')) };
+    for (const r of [buildPageSearch(sealed, P, null), buildSourceSearch(sealed, P, null)]) {
+      expect(r.payload).toMatchObject({ keywords_0: DEK, query: DEK.replace('k1', 'k2'), identifierTerms: 'keywords_0,query' });
+      // the gateway writes this condition out, one per identifier it finds
+      expect(r.yql).toContain(' or userInput(@keywords_0) or identifiers contains @identifierTerms)');
+      expect(r.yql).not.toContain('ENC:');
+    }
+    expect(buildPageSearch({ keywords: words(DEK) }, P, null).payload['query']).toBe(DEK);
+    expect(buildPageSearch({ keywords: words('XYNE-17198') }, P, null).payload).not.toHaveProperty('identifierTerms');
+  });
+
   it('scopes to a folder and pages with targetHits covering the offset', () => {
-    const r = buildPageSearch({ keywords: 'x', limit: 20, offset: 100 }, P, 'fd_1');
+    const r = buildPageSearch({ keywords: words('x'), limit: 20, offset: 100 }, P, 'fd_1');
     expect(r.yql).toContain('folderIds contains @folderIds_0');
     expect(r.yql).toContain('{targetHits:120}');
     expect(r.payload).toMatchObject({ hits: 20, offset: 100, folderIds_0: 'fd_1' });

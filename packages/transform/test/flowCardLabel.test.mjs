@@ -191,3 +191,13 @@ test('visible text is capped', () => {
   assert.equal(out.length, 200);
   assert.ok(out.endsWith('…'));
 });
+
+test('a flow message keeps text that looks like HTML entities', async () => {
+  const { buildAppFlowMessage } = await import('../dist/utils/appFlowMessage.js');
+  const content = 'a & b &amp; &quot;c&quot; "d"';
+  const flow = JSON.stringify(card('text', { content }, { state: { values: {}, errors: {}, touched: {}, submitting: false, submitted: false, history: [], loadingComponentIds: [] } }));
+  const html = buildAppFlowMessage({ flow, appId: 'a', flowId: 'f', complete: true, idFromScreen: false, token: null, output: 'content' });
+  const attribute = /data-flow-json="([^"]*)"/.exec(html)[1];
+  assert.ok(!/&(?!quot;)/.test(attribute));
+  assert.equal(JSON.parse(attribute.replace(/&quot;/g, '"')).components[0].props.content, content);
+});

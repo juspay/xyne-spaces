@@ -1,3 +1,6 @@
+import { isCiphertextValue } from '@xyne/shared';
+import { hasText, type UnreadableString } from '@xyne/spec';
+import { textForIndex } from '@/vespa/indexText';
 import { VespaQueryParams } from '@/vespa/src/utils/YqlBuilder';
 import { ClawVespaError, guardString, type AnswerPolicy, type Principal, type VespaRequest } from './clawVespa';
 
@@ -19,6 +22,9 @@ import { ClawVespaError, guardString, type AnswerPolicy, type Principal, type Ve
  *    with the caller's workspace, org and access filter (see `callerFilter`).
  * 2. Every value the agent sends is a bound parameter (`@name_0`), never pasted into the YQL text.
  *    The encryption gateway hashes bound values the same way it hashed the stored text.
+ *
+ * What the agent searches for (`keywords`, `meaning`) arrives encrypted with client encryption on: it is
+ * passed on as it is, and only the gateway opens it, to hash and embed it (see `matchAny`).
  *
  * Behind the gateway, text fields come back encrypted (their `_enc` copies). So nothing here reads
  * text. Pages, chunks and line ranges are chosen from plain fields and rank scores only, and the MCP
@@ -106,6 +112,8 @@ interface RequestOptions {
   summary?: string;
   /** Set for searches: ranks with the `hybrid` profile and embeds `meaning`. */
   meaning?: string;
+  /** The parameters the gateway splits identifiers from (IDENTIFIER_TERMS), when the search's words are encrypted. */
+  identifierTerms?: string;
 }
 
 function vespaRequest(schema: string, where: string, params: VespaQueryParams, options: RequestOptions): VespaRequest {
@@ -130,6 +138,7 @@ function vespaRequest(schema: string, where: string, params: VespaQueryParams, o
     payload['ranking.profile'] = 'hybrid';
     payload['input.query(q_gte)'] = 'embed(brain-embedder, @query)';
   }
+  if (options.identifierTerms) payload[IDENTIFIER_TERMS] = options.identifierTerms;
 
   return { yql, source: schema, payload };
 }
@@ -150,9 +159,9 @@ const OVERVIEW_KINDS = new Set(['product', 'project']);
 
 export interface BrainSearchInput {
   /** Words to match exactly: names, ticket keys, error strings. */
-  keywords: string;
+  keywords: UnreadableString;
   /** One sentence of what is wanted, matched by meaning (vector search). Defaults to the keywords. */
-  meaning?: string;
+  meaning?: UnreadableString;
   /**
    * Exact search ("grep"): only pages and sources that contain `keywords` as an exact phrase (or one
    * of its identifiers), with no search by meaning.
@@ -164,8 +173,8 @@ export interface BrainSearchInput {
   after?: string;
   /** Events before this day, exclusive (YYYY-MM-DD, UTC). */
   before?: string;
-  /** A person's name as written in events: only events they took part in. */
-  participant?: string;
+  /** A person's name as written in events (lower case): only events they took part in. */
+  participant?: UnreadableString;
   /** "relevance" (default) or "newest" (by date). */
   order?: 'relevance' | 'newest';
   limit?: number;
@@ -203,8 +212,7 @@ function searchFilters(params: VespaQueryParams, input: BrainSearchInput, dateFi
   if (input.after) where += ` and ${dateField} >= ${dayToMs(input.after, 'after')}`;
   if (input.before) where += ` and ${dateField} < ${dayToMs(input.before, 'before')}`;
   if (input.participant) {
-    // Names are hashed the way ingest stored them: lower-cased and trimmed.
-    where += ` and participants contains ${params.bind('participants', input.participant.trim().toLowerCase())}`;
+    where += ` and participants contains ${params.bind('participants', nameTermOf(input.participant))}`;
   }
   return where;
 }
@@ -212,7 +220,8 @@ function searchFilters(params: VespaQueryParams, input: BrainSearchInput, dateFi
 /**
  * Words that look like identifiers (ticket keys, error codes: letters and digits, 4+ characters).
  * They get an exact match on `identifiers`, because word search would split "XYNE-17198" into
- * "xyne" and "17198". At most 8, lowercased.
+ * "xyne" and "17198". At most 8, lowercased. Encrypted words are split the same way by the gateway
+ * (vespa-encryption-gateway SealedSearch): keep in step.
  */
 export function identifierTokens(text: string): string[] {
   const words = text.match(/[A-Za-z0-9][A-Za-z0-9_.:-]*[A-Za-z0-9]/g) ?? [];
@@ -223,22 +232,57 @@ export function identifierTokens(text: string): string[] {
 }
 
 /**
+ * The request parameter that has the gateway split the identifiers, for words the backend cannot read. It names the
+ * parameters that hold them; `identifiers contains @identifierTerms` in the YQL becomes one condition per identifier.
+ */
+const IDENTIFIER_TERMS = 'identifierTerms';
+
+/** A search's words as the request carries them: plain text without client encryption, else ciphertext. */
+interface SearchWords {
+  keywords: string;
+  meaning: string;
+  encrypted: boolean;
+}
+
+/** Null for a search without words: its filters alone select. */
+function searchWordsOf(input: { keywords?: UnreadableString | undefined; meaning?: UnreadableString | undefined }): SearchWords | null {
+  if (!input.keywords || !hasText(input.keywords)) return null;
+  const keywords = textForIndex(input.keywords);
+  const meaning = input.meaning && hasText(input.meaning) ? textForIndex(input.meaning) : keywords;
+  return { keywords, meaning, encrypted: isCiphertextValue(keywords) || isCiphertextValue(meaning) };
+}
+
+/**
+ * A person's name as its hash was stored: lower-cased and trimmed. An encrypted one is already so (the Claw tools
+ * write it that way before it is sealed).
+ */
+function nameTermOf(name: UnreadableString): string {
+  const term = textForIndex(name);
+  const encrypted: boolean = isCiphertextValue(term);
+  return encrypted ? term : term.trim().toLowerCase();
+}
+
+/** One exact match per identifier in `text`; for encrypted words, the condition the gateway writes them into. */
+function identifierConditions(params: VespaQueryParams, words: SearchWords, text: string): string[] {
+  if (words.encrypted) return [`identifiers contains @${IDENTIFIER_TERMS}`];
+  return identifierTokens(text).map((identifier) => `identifiers contains ${params.bind('identifiers', identifier)}`);
+}
+
+/**
  * The matching part of a search: a document matches if any of these hold.
  *
  *   ({targetHits:N}nearestNeighbor(<vectorField>, q_gte))   close in meaning
  *   or userInput(@keywords_0)                               contains the keywords
  *   or identifiers contains @identifiers_0 ...              has an exact identifier
+ *
+ * The identifiers of encrypted words are the gateway's to find (IDENTIFIER_TERMS).
  */
-function matchAny(params: VespaQueryParams, input: BrainSearchInput, vectorField: string, targetHits: number): string {
-  if (input.exact) return matchExact(params, input);
-
+function matchAny(params: VespaQueryParams, words: SearchWords, vectorField: string, targetHits: number): string {
   const conditions = [
     `({targetHits:${targetHits}}nearestNeighbor(${vectorField}, q_gte))`,
-    `userInput(${params.bind('keywords', input.keywords)})`,
+    `userInput(${params.bind('keywords', words.keywords)})`,
+    ...identifierConditions(params, words, `${words.keywords} ${words.meaning}`),
   ];
-  for (const identifier of identifierTokens(`${input.keywords} ${input.meaning ?? ''}`)) {
-    conditions.push(`identifiers contains ${params.bind('identifiers', identifier)}`);
-  }
   return `(${conditions.join(' or ')})`;
 }
 
@@ -250,16 +294,14 @@ function matchAny(params: VespaQueryParams, input: BrainSearchInput, vectorField
  *   ({grammar:"phrase"}userInput(@keywords_0))   contains the exact phrase (case and word forms aside)
  *   or identifiers contains @identifiers_0 ...    has an exact identifier
  */
-function matchExact(params: VespaQueryParams, input: BrainSearchInput): string {
-  const conditions = [`({grammar:"phrase"}userInput(${params.bind('keywords', input.keywords)}))`];
-  for (const identifier of identifierTokens(input.keywords)) {
-    conditions.push(`identifiers contains ${params.bind('identifiers', identifier)}`);
-  }
+function matchExact(params: VespaQueryParams, words: SearchWords): string {
+  const conditions = [`({grammar:"phrase"}userInput(${params.bind('keywords', words.keywords)}))`, ...identifierConditions(params, words, words.keywords)];
   return `(${conditions.join(' or ')})`;
 }
 
-function meaningOf(input: BrainSearchInput): string {
-  return input.meaning?.trim() || input.keywords;
+/** The ranking part of a search: the meaning to embed, and for encrypted words where the identifiers are. */
+function rankBy(words: SearchWords, exact = false): Pick<RequestOptions, 'meaning' | 'identifierTerms'> {
+  return { meaning: words.meaning, ...(words.encrypted ? { identifierTerms: exact ? 'keywords_0' : 'keywords_0,query' } : {}) };
 }
 
 function folderFilter(params: VespaQueryParams, folderId: string | null): string {
@@ -277,6 +319,7 @@ export function buildFolderLookup(folder: string, principal: BrainPrincipal): Ve
 /** Pages, best first: `limit` (default 6, max 20) starting at `offset` (max 200). */
 export function buildPageSearch(input: BrainSearchInput, principal: BrainPrincipal, folderId: string | null): VespaRequest {
   const params = new VespaQueryParams();
+  const words = searchWordsOf(input);
   const limit = clampInt(input.limit, { min: 1, max: 20, fallback: SEARCH_LIMIT_DEFAULT });
   const offset = clampInt(input.offset, { min: 0, max: 200, fallback: 0 });
   // The vector search must find enough candidates to fill the requested page.
@@ -285,12 +328,11 @@ export function buildPageSearch(input: BrainSearchInput, principal: BrainPrincip
   let where = `${callerFilter(params, principal)}${pagesOnly(params)}${folderFilter(params, folderId)}`;
   where += searchFilters(params, input, 'date');
   // With filters, keywords are optional: the filters alone select ("my decisions this week").
-  if (input.keywords.trim()) where += ` and ${matchAny(params, input, 'embedding', targetHits)}`;
+  if (words) where += ` and ${input.exact ? matchExact(params, words) : matchAny(params, words, 'embedding', targetHits)}`;
   // Newest: events by when they happened, thing pages by their newest cited source.
   if (input.order === 'newest') where += ' order by date desc, lastSourceAt desc';
 
-  const meaning = input.keywords.trim() ? meaningOf(input) : undefined;
-  return vespaRequest(BRAIN_PAGE, where, params, { hits: limit, offset, summary: 'lean', ...(meaning ? { meaning } : {}) });
+  return vespaRequest(BRAIN_PAGE, where, params, { hits: limit, offset, summary: 'lean', ...(words ? rankBy(words, input.exact) : {}) });
 }
 
 /**
@@ -299,24 +341,25 @@ export function buildPageSearch(input: BrainSearchInput, principal: BrainPrincip
  */
 export function buildSourceSearch(input: BrainSearchInput, principal: BrainPrincipal, folderId: string | null): VespaRequest {
   const params = new VespaQueryParams();
+  const words = searchWordsOf(input);
   let where = `${callerFilter(params, principal)}${folderFilter(params, folderId)}`;
   // Sources have no kind or participants; a date range filters on when the call or thread happened.
   if (input.after) where += ` and occurredAt >= ${dayToMs(input.after, 'after')}`;
   if (input.before) where += ` and occurredAt < ${dayToMs(input.before, 'before')}`;
-  if (input.keywords.trim()) where += ` and ${matchAny(params, input, 'chunk_embeddings', 50)}`;
+  if (words) where += ` and ${input.exact ? matchExact(params, words) : matchAny(params, words, 'chunk_embeddings', 50)}`;
   if (input.order === 'newest') where += ' order by occurredAt desc';
 
-  const meaning = input.keywords.trim() ? meaningOf(input) : undefined;
-  return vespaRequest(BRAIN_SOURCE, where, params, { hits: SEARCH_SOURCES, summary: 'hit', ...(meaning ? { meaning } : {}) });
+  return vespaRequest(BRAIN_SOURCE, where, params, { hits: SEARCH_SOURCES, summary: 'hit', ...(words ? rankBy(words, input.exact) : {}) });
 }
 
 /** What find-task looks for (must-haves-spec.md §3). Open tasks unless `state` says otherwise. */
 export interface TaskSearchInput {
   /** One task by id, whatever its state. */
   taskId?: string;
-  text?: string;
-  owner?: string;
-  for?: string;
+  text?: UnreadableString;
+  /** Names as written in the tasks, in lower case. */
+  owner?: UnreadableString;
+  for?: UnreadableString;
   /** The track: its digest or docId. */
   track?: string;
   state?: string;
@@ -338,14 +381,13 @@ export function buildTaskSearch(input: TaskSearchInput, principal: BrainPrincipa
   } else {
     where += ` and (state contains ${params.bind('state', 'requested')} or state contains ${params.bind('state', 'committed')})`;
   }
-  // Names are hashed the way ingest stored them: lower-cased and trimmed.
-  if (input.owner) where += ` and owner contains ${params.bind('owner', input.owner.trim().toLowerCase())}`;
-  if (input.for) where += ` and for contains ${params.bind('for', input.for.trim().toLowerCase())}`;
+  if (input.owner) where += ` and owner contains ${params.bind('owner', nameTermOf(input.owner))}`;
+  if (input.for) where += ` and for contains ${params.bind('for', nameTermOf(input.for))}`;
   if (trackDocId) where += ` and partOf contains ${params.bind('partOf', trackDocId)}`;
 
-  const text = input.text?.trim() ?? '';
-  if (text) where += ` and ${matchAny(params, { keywords: text }, 'embedding', 50)}`;
-  return vespaRequest(BRAIN_PAGE, where, params, { hits: limit, ...(text ? { meaning: text } : {}) });
+  const words = searchWordsOf({ keywords: input.text });
+  if (words) where += ` and ${matchAny(params, words, 'embedding', 50)}`;
+  return vespaRequest(BRAIN_PAGE, where, params, { hits: limit, ...(words ? rankBy(words) : {}) });
 }
 
 /**

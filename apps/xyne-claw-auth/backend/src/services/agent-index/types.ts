@@ -64,7 +64,6 @@ export interface AgentIndexStatus {
   liveUpdatedAt: string;
   indexedUpdatedAt: string | null;
   promptVersion: number | null;
-  indexedPromptVersion: number | null;
   chars: number;
 }
 

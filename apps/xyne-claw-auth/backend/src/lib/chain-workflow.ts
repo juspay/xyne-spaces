@@ -271,6 +271,9 @@ export function chainCommandPatternMatches(pattern: string, commandText: string)
   return new RegExp(body, "i").test(input) ? "match" : "no-match";
 }
 
+/** Polling a job runs nothing: its command was the sandbox-run-detached call's. */
+const SEALED_CALL_RE = /^sandbox-(?!poll-job\s)\S+\s.*⟦ref:/s;
+
 export function evaluateChainCommandConditions(
   conditions:
     | { commandsMustMatch?: string[] | undefined; commandsMustNotMatch?: string[] | undefined }
@@ -298,6 +301,11 @@ export function evaluateChainCommandConditions(
   }
 
   if (conditions.commandsMustNotMatch?.length) {
+    // What the model writes in a sandbox tool arrives as a reference marker, which no pattern can be checked against.
+    if (commandTexts.some((text) => SEALED_CALL_RE.test(text))) {
+      log.warn("[chain-commands] mustNotMatch can't be checked on a sealed sandbox call — failing closed, not traversing");
+      return false;
+    }
     for (const pattern of conditions.commandsMustNotMatch) {
       for (const text of commandTexts) {
         const result = chainCommandPatternMatches(pattern, text);

@@ -1,12 +1,12 @@
 /**
  * Service-to-service authentication without a shared key.
  *
- * Each service (Spaces, claw-auth, the xyne-claw runtime) holds only its own
+ * Each service (Spaces, claw-auth, the xyne-claw runtime, y-sweet) holds only its own
  * ES256 private key and signs a short assertion per request; receivers hold the
  * senders' public keys, one set per sender, so one service's key can never
  * sign as another. Each assertion:
  *   - lives at most 120 s (senders use 60 s),
- *   - is single-use (its jti is recorded in Redis; refused if Redis is down),
+ *   - is single-use (its jti is recorded in Redis; refused if Redis is down), except on y-sweet's validate route,
  *   - is bound to one request: `htm` (method) and `htu` (path) must match.
  *
  * Header `x-service-assertion: <JWT>`, typ "xyne-service+jwt", ES256, kid.
@@ -22,9 +22,9 @@ import type { Request, Response, NextFunction } from 'express';
 import type { KeyObject } from 'crypto';
 import { redisService } from '@/services/redisService';
 import { logger } from '@/utils/logger';
-import { SPACES_ISSUER, clawRuntimePublicKey, clawServicePublicKey, signSpacesJwt, spacesPublicKey, verifyEs256 } from './jwt';
+import { SPACES_ISSUER, clawRuntimePublicKey, clawServicePublicKey, signSpacesJwt, signYSweetJwt, spacesPublicKey, verifyEs256, ysweetPublicKey } from './jwt';
 
-export type ServiceName = 'xyne-spaces' | 'xyne-claw-auth' | 'xyne-claw';
+export type ServiceName = 'xyne-spaces' | 'xyne-claw-auth' | 'xyne-claw' | 'xyne-ysweet';
 export const SERVICE_ASSERTION_HEADER = 'x-service-assertion';
 export const SERVICE_ASSERTION_TYP = 'xyne-service+jwt';
 const SELF: ServiceName = SPACES_ISSUER as ServiceName;
@@ -38,6 +38,7 @@ const ISSUER_KEYS: Partial<Record<ServiceName, (kid: string) => KeyObject | unde
   'xyne-claw': clawRuntimePublicKey,
   // Spaces calling its own internal callbacks (e.g. the PR-check button).
   'xyne-spaces': spacesPublicKey,
+  'xyne-ysweet': ysweetPublicKey,
 };
 
 declare global {
@@ -65,12 +66,16 @@ function unverifiedIssuer(raw: string): string | undefined {
 
 type AssertionResult = { ok: true; iss: ServiceName; kid: string; jti: string } | { ok: false; status: 401 | 503 };
 
-/** Checks a request's service assertion: one of `allow` signed it, for this method and path, once. */
+/**
+ * Checks a request's service assertion: one of `allow` signed it, for this method and path, once.
+ * `singleUse: false` makes no Redis claim, for a read-only route that is called often.
+ */
 export async function verifyServiceAssertion(
   header: string | string[] | undefined,
   method: string,
   path: string,
-  allow: ServiceName[]
+  allow: ServiceName[],
+  { singleUse = true }: { singleUse?: boolean } = {}
 ): Promise<AssertionResult> {
   const raw = (Array.isArray(header) ? header[0] : header) ?? '';
   // The issuer picks which key set to verify with; it is then checked as a signed claim.
@@ -96,6 +101,7 @@ export async function verifyServiceAssertion(
     logger.warn('[ServiceAuth] assertion not bound to this request', { iss, method, path });
     return { ok: false, status: 401 };
   }
+  if (!singleUse) return { ok: true, iss, kid: String(h.kid), jti };
 
   // Single use. If Redis can't answer we refuse rather than accept a possible replay.
   let fresh: boolean;
@@ -129,14 +135,15 @@ export function authenticateService(...allow: ServiceName[]) {
 export const authenticateClawService = authenticateService('xyne-claw-auth');
 
 /**
- * A one-shot assertion from Spaces to `aud`, or undefined when Spaces has no signing key. `path`
+ * A one-shot assertion from Spaces to `aud`, or undefined when Spaces has no signing key for it. `path`
  * may carry a query: it is bound by its hash (`qh`), the path without it (`htu`).
  */
 export function signServiceAssertion(aud: ServiceName, method: string, path: string): string | undefined {
   const now = Math.floor(Date.now() / 1000);
   const at = path.indexOf('?');
   const query = at === -1 ? '' : path.slice(at + 1);
-  return signSpacesJwt(
+  const signJwt = aud === 'xyne-ysweet' ? signYSweetJwt : signSpacesJwt;
+  return signJwt(
     {
       iss: SELF,
       aud,

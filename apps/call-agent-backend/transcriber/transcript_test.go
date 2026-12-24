@@ -115,7 +115,7 @@ func TestTwoAgentsOfOneCallKeepEachOthersLines(t *testing.T) {
 		t.Fatal(b.metadata)
 	}
 	report, _ := json.Marshal(next.report(nil))
-	if string(report) != `{"hasTranscript":true,"sealed":{"path":"transcriptions/call_1_x.sealed","stats":{"entryCount":4},"wrappedKey":"wk"}}` {
+	if string(report) != `{"hasTranscript":true,"sealed":{"path":"transcriptions/call_1_x.sealed","stats":{"entryCount":4}}}` {
 		t.Fatal(string(report))
 	}
 }

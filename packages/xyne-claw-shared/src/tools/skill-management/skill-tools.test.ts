@@ -100,4 +100,41 @@ describe("updateSkillTool.execute HTTP behavior", () => {
     const out = JSON.parse(await updateSkillTool.execute({ slug: "s", content: "x" }, { config: {}, meta: { userId: "u1" }, serviceAuth: () => ({}) }));
     expect(out.error).toMatch(/identical/i);
   });
+
+  describe("a stored skill text (in a data plane run)", () => {
+    const REF = "⟦ref:r_0123456789abcdef01234567⟧";
+    const auth = { serviceAuth: () => ({}) };
+    const reply = (prepare: Response) => vi.fn(async (_url: string, init: RequestInit) =>
+      JSON.parse(String(init.body)).prepare ? prepare : new Response(JSON.stringify({ success: true, data: { requestId: "req-1" } }), { status: 200 }));
+
+    it("the change is made at the data plane; claw-auth gets the version's marker and line counts, not the edits", async () => {
+      const fetchMock = reply(new Response(JSON.stringify({ success: true, data: { text: "t_0123456789abcdef01234567" } })));
+      vi.stubGlobal("fetch", fetchMock);
+      const proposeSkillText = vi.fn(async () => ({ versionMarker: "⟦text:t_0123456789abcdef01234567@9⟧", base: 8, diff: { added: 4, removed: 1 } }));
+      const out = JSON.parse(await updateSkillTool.execute(
+        { slug: "s", edits: [{ oldText: REF, newText: REF }], summary: "tidy" },
+        { config: {}, meta: { userId: "u1", agentSlug: "a1" }, ...auth, proposeSkillText },
+      ));
+      expect(out.status).toBe("proposed");
+      expect(proposeSkillText).toHaveBeenCalledWith("t_0123456789abcdef01234567", { edits: [{ oldText: REF, newText: REF }] }, "tidy");
+      const bodies = fetchMock.mock.calls.map((c) => JSON.parse(String(c[1].body)));
+      expect(bodies).toEqual([
+        { prepare: true },
+        { proposal: "⟦text:t_0123456789abcdef01234567@9⟧", base: 8, diff: { added: 4, removed: 1 }, agentSlug: "a1" },
+      ]);
+    });
+
+    it.each([
+      ["an unknown skill", new Response("{}", { status: 404 }), undefined, /not found/i],
+      ["a skill with no text", new Response(JSON.stringify({ success: true, data: { text: null } })), undefined, /no body/],
+      ["edits the data plane refuses", new Response(JSON.stringify({ success: true, data: { text: "t_0123456789abcdef01234567" } })), new Error("data plane /v1/texts/propose: 422 edits[0].oldText not found"), /not proposed: .*edits\[0\]/],
+    ])("proposes nothing for %s", async (_what, prepare, refused, said) => {
+      const fetchMock = reply(prepare);
+      vi.stubGlobal("fetch", fetchMock);
+      const proposeSkillText = vi.fn(async () => { if (refused) throw refused; return { versionMarker: "x", base: 1, diff: { added: 0, removed: 0 } }; });
+      const out = JSON.parse(await updateSkillTool.execute({ slug: "s", content: REF }, { config: {}, meta: { userId: "u1" }, ...auth, proposeSkillText }));
+      expect(out.error).toMatch(said);
+      expect(fetchMock).toHaveBeenCalledOnce();
+    });
+  });
 });

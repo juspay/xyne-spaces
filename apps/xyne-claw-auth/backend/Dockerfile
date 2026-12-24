@@ -24,6 +24,7 @@ COPY packages/storage/package.json            packages/storage/
 COPY packages/shared/package.json             packages/shared/
 COPY packages/spec/package.json          packages/spec/
 COPY packages/transform/package.json          packages/transform/
+COPY packages/crypto/package.json             packages/crypto/
 COPY packages/xyne-claw-shared/package.json   packages/xyne-claw-shared/
 COPY packages/brain-core/package.json          packages/brain-core/
 COPY apps/xyne-claw-auth/backend/package.json apps/xyne-claw-auth/backend/
@@ -39,6 +40,7 @@ COPY packages/storage          packages/storage
 COPY packages/shared           packages/shared
 COPY packages/spec        packages/spec
 COPY packages/transform        packages/transform
+COPY packages/crypto           packages/crypto
 COPY packages/xyne-claw-shared packages/xyne-claw-shared
 COPY packages/brain-core packages/brain-core
 COPY apps/xyne-claw-auth/backend/prisma        apps/xyne-claw-auth/backend/prisma
@@ -59,6 +61,7 @@ RUN pnpm --filter @xyne/storage run build
 RUN pnpm --filter @xyne/brain-core run build
 RUN pnpm --filter @xyne/spec run build
 RUN pnpm --filter @xyne/transform run build
+RUN pnpm --filter @xyne/crypto run build
 RUN pnpm --filter @xyne/shared run build
 RUN pnpm --filter @xyne/icons run build
 RUN npx tsc --noEmit

@@ -25,7 +25,7 @@ import { usePlatform } from '../../../hooks/usePlatform';
 import { useTheme } from '../../../hooks/useTheme';
 import { useNavigate } from '../../../hooks/useWorkspaceNavigate';
 import { useQuery } from '@tanstack/react-query';
-import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
+import { isEncryptedBlob } from '@xyne/crypto/canvasBlob';
 import { readCanvasBlocks } from '../../../utils/canvasVersioning';
 import { openCanvasInArtifactPanel } from '../../ArtifactPanel/artifactPanelStore';
 

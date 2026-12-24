@@ -20,7 +20,7 @@ export function getDailyBriefQueue(): Queue<DailyBriefJobData> {
         // still de-dupes a same-day re-enqueue (BullMQ only dedupes a jobId while
         // the job still exists in Redis).
         removeOnComplete: { age: 26 * 3600 },
-        removeOnFail: 500,
+        removeOnFail: { age: 86_400 },
       },
     });
   }

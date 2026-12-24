@@ -4,7 +4,8 @@
  *
  *   person (user or run)   reads, updates and deletes get the principal's scope ANDed into their
  *                          `where` (its own rows, or a grant a policy opened for this request);
- *                          a create must name the principal as owner and its org
+ *                          a create must name the principal as owner and its org, or, for a table
+ *                          that belongs to a parent row, a parent in the principal's scope
  *   service                only what acl/models.ts lists for that service, unscoped
  *   none                   refused
  *
@@ -43,28 +44,77 @@ export function ownAgentOf(p: PersonPrincipal): string | undefined | null {
   return p.kind === "run" ? p.agentSlug : undefined;
 }
 
+/** A filter on a column, or on a parent's: `agent.orgId` is `{ agent: { orgId: value } }`. */
+function at(path: string, value: unknown): Record<string, unknown> {
+  return path.split(".").reduceRight<unknown>((inner, key) => ({ [key]: inner }), value) as Record<string, unknown>;
+}
+
+/** What the rule asks of a row, field by field: the person's ids, their org, an agent-owned run's agent. */
+function conditions(p: PersonPrincipal, rule: ModelRule): Array<[path: string, value: unknown]> {
+  const out: Array<[string, unknown]> = [];
+  if (rule.owner) out.push([rule.owner, { in: [...p.ids] }]);
+  if (rule.org) out.push([rule.org, p.orgId ?? { in: [] }]);
+  const agent = rule.agent ? ownAgentOf(p) : null;
+  if (rule.agent && agent !== null) out.push([rule.agent, agent ?? { in: [] }]);
+  return out;
+}
+
 /** The rows of `model` the person may read (or, `write`, update and delete) in this request. */
 export function personScope(p: PersonPrincipal, model: string, rule: ModelRule, write = false): Record<string, unknown> {
-  const own: Record<string, unknown>[] = [];
-  if (rule.owner) own.push({ [rule.owner]: { in: [...p.ids] } });
-  if (rule.org) own.push({ [rule.org]: p.orgId ?? { in: [] } });
-  const agent = rule.agent ? ownAgentOf(p) : null;
-  if (rule.agent && agent !== null) own.push({ [rule.agent]: agent ?? { in: [] } });
+  const own = conditions(p, rule).map(([path, value]) => at(path, value));
   const grants = grantsFor(model, write ? "write" : "read");
   return grants.length ? { OR: [{ AND: own }, ...grants] } : { AND: own };
 }
 
+interface Relation {
+  /** The relation's field (`agent`), its foreign key (`agentId`) and the model it points to (`Agent`). */
+  name: string;
+  key: string;
+  parent: string;
+}
+let relations: Map<string, Relation[]> | undefined;
+
+/** The relations of `model` held by one foreign key of its own. */
+export function relationsOf(model: string): Relation[] {
+  relations ??= new Map((Prisma.dmmf?.datamodel.models ?? []).map((m) => [
+    m.name,
+    m.fields.flatMap((f) => (f.relationFromFields?.length === 1 ? [{ name: f.name, key: f.relationFromFields[0]!, parent: f.type }] : [])),
+  ]));
+  return relations.get(model) ?? [];
+}
+
+/**
+ * What a write sets `field` to: the column itself (`orgId: id`) or its relation
+ * (`org: { connect: { id } }`). Empty when it sets neither; any other write to the relation
+ * (create, disconnect, ...) counts as undefined, which matches no one.
+ */
+function valuesSet(model: string, field: string, data: Record<string, unknown>): unknown[] {
+  const values: unknown[] = field in data ? [data[field]] : [];
+  const relation = relationsOf(model).find((r) => r.key === field)?.name;
+  if (relation && data[relation] !== undefined) {
+    const write = data[relation] as { connect?: { id?: unknown } } | null;
+    const connect = write?.connect;
+    const byId = !!write && !!connect && Object.keys(write).length === 1 && Object.keys(connect).length === 1;
+    values.push(byId ? connect.id : undefined);
+  }
+  return values;
+}
+
 function ownedBy(p: PersonPrincipal, rule: ModelRule, row: unknown, model: string, op: string): void {
   if (!row || typeof row !== "object") return;
-  const r = row as Record<string, unknown>;
-  if (rule.owner && !p.ids.includes(r[rule.owner] as string)) {
+  const names = (field: string, ok: (value: unknown) => boolean): boolean => {
+    const values = valuesSet(model, field, row as Record<string, unknown>);
+    return values.length > 0 && values.every(ok);
+  };
+  // A field of a parent (`agent.orgId`) is checked on the parent's row: parentsNamed.
+  if (rule.owner && !rule.owner.includes(".") && !names(rule.owner, (v) => p.ids.includes(v as string))) {
     throw new AclBackstopError(`${model}.${op} must name the acting person as ${rule.owner}`);
   }
-  if (rule.org && (!p.orgId || r[rule.org] !== p.orgId)) {
+  if (rule.org && !rule.org.includes(".") && (!p.orgId || !names(rule.org, (v) => v === p.orgId))) {
     throw new AclBackstopError(`${model}.${op} must name the acting org as ${rule.org}`);
   }
   const agent = rule.agent ? ownAgentOf(p) : null;
-  if (rule.agent && agent !== null && (!agent || r[rule.agent] !== agent)) {
+  if (rule.agent && !rule.agent.includes(".") && agent !== null && (!agent || !names(rule.agent, (v) => v === agent))) {
     throw new AclBackstopError(`${model}.${op} must name the acting agent as ${rule.agent}`);
   }
 }
@@ -72,15 +122,15 @@ function ownedBy(p: PersonPrincipal, rule: ModelRule, row: unknown, model: strin
 /** An update may not move a row out of the person's scope. */
 function staysOwned(p: PersonPrincipal, rule: ModelRule, data: unknown, model: string, op: string): void {
   if (!data || typeof data !== "object") return;
-  const d = data as Record<string, unknown>;
-  if (rule.owner && rule.owner in d && !p.ids.includes(d[rule.owner] as string)) {
+  const keeps = (field: string, ok: (value: unknown) => boolean): boolean => valuesSet(model, field, data as Record<string, unknown>).every(ok);
+  if (rule.owner && !rule.owner.includes(".") && !keeps(rule.owner, (v) => p.ids.includes(v as string))) {
     throw new AclBackstopError(`${model}.${op} may not change ${rule.owner} to another person`);
   }
-  if (rule.org && rule.org in d && d[rule.org] !== p.orgId) {
+  if (rule.org && !rule.org.includes(".") && !keeps(rule.org, (v) => !!p.orgId && v === p.orgId)) {
     throw new AclBackstopError(`${model}.${op} may not change ${rule.org} to another org`);
   }
   const agent = rule.agent ? ownAgentOf(p) : null;
-  if (rule.agent && agent !== null && rule.agent in d && d[rule.agent] !== agent) {
+  if (rule.agent && !rule.agent.includes(".") && agent !== null && !keeps(rule.agent, (v) => !!agent && v === agent)) {
     throw new AclBackstopError(`${model}.${op} may not change ${rule.agent} to another agent`);
   }
 }
@@ -117,14 +167,78 @@ export function enforce(model: string, operation: string, args: Args): Args {
   return next;
 }
 
+/** A parent row a write puts its row under: it must be in the person's scope. */
+export interface ParentCheck {
+  model: string;
+  id: string;
+  scope: Record<string, unknown>;
+}
+
+/**
+ * The parents a write names, for a table whose rule is a field of its parent (`agent.orgId`). A
+ * create must name each one; an update only when it moves the row.
+ */
+export function parentsNamed(model: string, operation: string, args: Args): ParentCheck[] {
+  const rule = MODEL_RULES[model];
+  const p = currentPrincipal();
+  if (!rule || !p || p.kind === "service") return [];
+  const byRelation = new Map<string, Record<string, unknown>[]>();
+  for (const [path, value] of conditions(p, rule)) {
+    const dot = path.indexOf(".");
+    if (dot === -1) continue;
+    const name = path.slice(0, dot);
+    byRelation.set(name, [...(byRelation.get(name) ?? []), at(path.slice(dot + 1), value)]);
+  }
+  if (!byRelation.size) return [];
+  const list = (data: unknown): unknown[] => (Array.isArray(data) ? data : data ? [data] : []);
+  const created = CREATES.has(operation) ? list(args.data) : operation === "upsert" ? list(args.create) : [];
+  const updated = UPDATES.has(operation) ? list(args.data) : operation === "upsert" ? list(args.update) : [];
+  const checks = new Map<string, ParentCheck>();
+  for (const [name, scope] of byRelation) {
+    const relation = relationsOf(model).find((r) => r.name === name);
+    if (!relation) throw new AclBackstopError(`${model} has no relation ${name}`);
+    for (const row of [...created, ...updated]) {
+      const ids = valuesSet(model, relation.key, row as Record<string, unknown>);
+      if (!ids.length && updated.includes(row)) continue;
+      if (!ids.length || !ids.every((id) => typeof id === "string")) throw new AclBackstopError(`${model}.${operation} must name its ${name}`);
+      for (const id of ids as string[]) checks.set(`${name}:${id}`, { model: relation.parent, id, scope: { AND: scope } });
+    }
+  }
+  return [...checks.values()];
+}
+
+/** How many rows of `model` match (the client underneath, with no rules of its own). */
+export type CountRows = (model: string, where: Record<string, unknown>) => Promise<number>;
+
+/**
+ * Refuse a write under a parent outside the person's scope. A parent that isn't there yet passes: it
+ * is either made in this same transaction, by a create checked here, or the foreign key refuses it.
+ */
+export async function checkParents(model: string, operation: string, args: Args, count: CountRows): Promise<void> {
+  for (const parent of parentsNamed(model, operation, args)) {
+    if (await count(parent.model, { AND: [{ id: parent.id }, parent.scope] })) continue;
+    if (await count(parent.model, { id: parent.id })) {
+      throw new AclBackstopError(`${model}.${operation} names a ${parent.model} outside the acting person's scope`);
+    }
+  }
+}
+
 /** The Prisma client extension (db.ts). */
-export const aclExtension = Prisma.defineExtension({
-  name: "acl-backstop",
-  query: {
-    $allModels: {
-      $allOperations({ model, operation, args, query }) {
-        return query(enforce(model, operation, args as Args) as typeof args);
+export const aclExtension = Prisma.defineExtension((client) => {
+  const count: CountRows = (model, where) => {
+    const table = (client as unknown as Record<string, { count(args: object): Promise<number> }>)[model[0]!.toLowerCase() + model.slice(1)]!;
+    return table.count({ where });
+  };
+  return client.$extends({
+    name: "acl-backstop",
+    query: {
+      $allModels: {
+        async $allOperations({ model, operation, args, query }) {
+          const next = enforce(model, operation, args as Args) as typeof args;
+          await checkParents(model, operation, args as Args, count);
+          return query(next);
+        },
       },
     },
-  },
+  });
 });

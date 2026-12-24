@@ -11,7 +11,7 @@ import { getTrustedOriginalHost, type UrlRequest } from '@/utils/publicUrls';
 import * as Y from 'yjs';
 import { ysweetCloseSessions, ysweetGetAsUpdate, ysweetGetClientToken } from '@/utils/ysweetUtils';
 import { canvasKeyOrgId, keyNewCanvas, readCanvasRowForWrite } from '@/utils/canvasContentWriter';
-import type { CanvasMigratingMarker } from '@xyne/shared/crypto/canvasBlob';
+import type { CanvasMigratingMarker } from '@xyne/crypto/canvasBlob';
 import { deleteCreatedCanvas, isCanvasRevConflict, writeCanvasRowContent } from '@/bypassAcl/ysweetServices';
 import { canvasContentRev, isCanvasMigrating } from '@xyne/shared/zero/mutators';
 import { LAST_WORKSPACE_COOKIE, workspaceTokenCookieName } from '@/services/accessTokenService';
@@ -365,6 +365,6 @@ export const canvasContentKey = controller(api.canvas.key, async ({ body, user, 
 
 /** POST /api/ysweet/validate (legacy address of /internal/ysweet/validate), `ysweet-token` login. */
 export const ysweetValidateLegacy = controller(api.ysweet.validate, async ({ body }) => {
-  // Y-Sweet asks for the user it names (its server token is the auth); run in that user's workspace.
+  // Y-Sweet asks for the user it names (its signed service assertion is the auth); run in that user's workspace.
   return validateYSweetAccessForNamedUser(body);
 });

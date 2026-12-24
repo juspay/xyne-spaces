@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "start": "node --import tsx/esm src/main.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx/esm --test test/*.test.ts"
   },
   "dependencies": {
     "express": "4.22.3",

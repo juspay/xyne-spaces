@@ -141,7 +141,7 @@ describe("GET /internal/agents/installed", () => {
       ],
       Agent: [
         agent("alpha", "org-a"),
-        agent("personal", "org-a", { scope: "personal" }),
+        agent("personal", "org-a", { scope: "personal", slug: "my-helper" }),
         agent("paused", "org-a", { enabled: false }),
         agent("not-added", "org-a"),
         agent("beta", "org-b"),
@@ -190,6 +190,16 @@ describe("GET /internal/agents/installed", () => {
         proactivity: expect.any(Object), spacesAppId: "app-alpha-a", spacesAppUserId: "bot-alpha-a",
       }],
     });
+  });
+
+  it("with a slug, answers for that one agent added there, whatever its scope or enabled", async () => {
+    const slugs = async (workspaceId: string, slug: string) =>
+      ((await get(spaces, { workspaceId, slug })).body as { data: Array<{ slug: string }> }).data.map((a) => a.slug);
+    const { data } = (await get(spaces, { workspaceId: "ws-a", slug: "my-helper" })).body as { data: unknown[] };
+    expect(data).toEqual([expect.objectContaining({ id: "personal", slug: "my-helper", spacesAppId: "app-personal-a", spacesAppUserId: "bot-personal-a" })]);
+    expect(await slugs("ws-a", "paused")).toEqual(["paused"]);
+    expect(await slugs("ws-a", "not-added")).toEqual([]);
+    expect(await slugs("ws-a", "beta")).toEqual([]);
   });
 
   it("keeps each org to its own workspace", async () => {

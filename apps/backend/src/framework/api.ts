@@ -29,6 +29,7 @@ import {
   type RouteAuths,
   internalAuth,
   auth as apiAuth,
+  clawSessionRoutes,
   internalRouteNames,
   routeNames,
   sdkApiAuth,
@@ -188,7 +189,7 @@ function applyCookies(res: Response, contract: AnyRouteContract, cookies: readon
  *   (internalServiceAuth).
  * - `sam-service`: the SAM service's callbacks, `Authorization: Basic <SAM_API_KEY>`
  *   (verifySamCallback).
- * - `ysweet-token`: the y-sweet server, `Authorization: Bearer <Y_SWEET_SERVER_TOKEN>`
+ * - `ysweet-token`: the y-sweet server, its signed service assertion
  *   (requireYSweetServerToken; 401 `{ error: 'Unauthorized' }` without it).
  * - `claw-service`: claw-auth (xyne-claw-auth), its signed one-shot service assertion in
  *   `x-service-assertion`, bound to the request's method and path (authenticateClawService,
@@ -221,6 +222,11 @@ function guestGatewayCaller(req: Request, _res: Response, next: NextFunction): v
   next();
 }
 
+/** The `session` routes claw-auth may also call for a signed-in user (the spec's clawSessionRoutes). */
+const CLAW_SESSION_ROUTES: ReadonlySet<AnyRouteContract> = new Set<AnyRouteContract>(clawSessionRoutes);
+/** Their login: the session cookie, or claw-auth's assertion with the user's Claw session token. */
+const SESSION_OR_CLAW: RequestHandler[] = [authMiddleware.authenticateSessionOrClaw(authenticateClawService as RequestHandler)];
+
 const AUTH_STEPS: Record<RouteAuth, RequestHandler[]> = {
   session: [authMiddleware.authenticate as RequestHandler],
   app: [authenticateApp as RequestHandler],
@@ -231,6 +237,7 @@ const AUTH_STEPS: Record<RouteAuth, RequestHandler[]> = {
   'sam-service': [verifySamCallback as RequestHandler],
   'ysweet-token': [requireYSweetServerToken as RequestHandler],
   'claw-service': [authenticateClawService as RequestHandler],
+  'claw-session': [authenticateClawService as RequestHandler, authMiddleware.authenticateClawSession as RequestHandler],
   guest: [guestGatewayCaller],
   public: [] };
 
@@ -1251,7 +1258,9 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl, ruleNam
       ? clawUserLogin(clawDoorStep(contract, ruleName), (req) => rawBodies.get(req))
       : auth === 'sdk'
         ? [authenticateSdk as RequestHandler]
-        : AUTH_STEPS[auth]),
+        : auth === 'session' && CLAW_SESSION_ROUTES.has(contract)
+          ? SESSION_OR_CLAW
+          : AUTH_STEPS[auth]),
     ...(impl.rateLimit ? [impl.rateLimit] : []),
     ...(impl.workspaceScoped ? [typedRouteWorkspaceScope(contract.key)] : []),
     ...(impl.upload ? [impl.upload] : []),

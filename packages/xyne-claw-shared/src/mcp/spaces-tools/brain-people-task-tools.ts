@@ -236,7 +236,9 @@ export const spacesBrainFindTask: ToolDef = {
     const query: Record<string, string> = {};
     for (const key of ["text", "owner", "for", "track", "state"]) {
       const value = strArg(args[key]);
-      if (value) query[key] = key === "track" ? pageRef(value) : value;
+      if (!value) continue;
+      // Sealed after this, so no one later can: names are matched as they were stored, trimmed and in lower case.
+      query[key] = key === "track" ? pageRef(value) : key === "owner" || key === "for" ? value.toLowerCase() : value;
     }
     try {
       const found = await brainFetch<{ tasks: TaskHit[] }>("/tasks/search", query);

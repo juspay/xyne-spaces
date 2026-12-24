@@ -13,6 +13,10 @@ const state = vi.hoisted(() => ({
   agentAdmins: new Set<string>(),
   members: new Map<string, string[]>(),
   enqueued: [] as unknown[],
+  cards: [] as Array<Record<string, any>>,
+  cardFails: false,
+  homeWorkspace: null as string | null,
+  sessions: {} as Record<string, Record<string, unknown>>,
 }));
 
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
@@ -35,7 +39,7 @@ vi.mock("../lib/users-jit.js", () => ({
   spacesUserIdForClawUser: vi.fn(async (id: string) => id),
 }));
 vi.mock("../lib/spaces-db.js", () => ({
-  getWorkspaceIdForUser: vi.fn(async () => null),
+  getWorkspaceIdForUser: vi.fn(async () => state.homeWorkspace),
   requestWorkspaceHint: (req: Request) => req.headers["x-spaces-workspace-id"] as string | undefined,
 }));
 vi.mock("../lib/conversation-access.js", () => ({
@@ -56,7 +60,7 @@ vi.mock("../queue/scheduled-jobs-queue.js", () => ({
   cancelCronJob: vi.fn(async () => undefined),
 }));
 vi.mock("../queue/run-recovery-worker.js", () => ({ handleRunCompletion: vi.fn() }));
-vi.mock("../repositories/index.js", () => ({ agentRunRepository: {}, chatMessageRepository: {} }));
+vi.mock("../repositories/index.js", () => ({ agentRunRepository: { withOpenScope: async (rows: unknown) => rows }, chatMessageRepository: {} }));
 vi.mock("../repositories/agentRunRepository.js", () => ({ clawMetricsFields: () => ({}) }));
 vi.mock("../lib/spaces-api.js", () => ({ spacesAppFetch: vi.fn(), spacesAppFetchMultipart: vi.fn() }));
 // The channel check asks Spaces as the delivering agent's bot (acl/policies/spaces-target.ts).
@@ -72,10 +76,19 @@ vi.mock("../services/dashboardShareRefreshService.js", () => ({ isDashboardTask:
 vi.mock("./design-shares.js", () => ({ designShareUrl: vi.fn() }));
 vi.mock("../lib/scheduled-job-card.js", () => ({ deliverToJobThread: vi.fn() }));
 vi.mock("../surfaces/messaging/agent-tools.js", () => ({ notifyUser: vi.fn() }));
-vi.mock("../surfaces/messaging/ids.js", () => ({ channelOfConversationId: () => null }));
-vi.mock("../lib/spaces-bot.js", () => ({ getAgentBotAuth: vi.fn(async () => null) }));
+vi.mock("../surfaces/messaging/ids.js", () => ({ channelOfConversationId: (id?: string) => (id === "wa-conv" ? "whatsapp" : null) }));
+vi.mock("../lib/spaces-bot.js", () => ({ getAgentBotAuth: vi.fn(async () => ({ botUserId: "bot-1" })) }));
+vi.mock("../lib/session-context.js", () => ({ resolveSessionContext: vi.fn(async (id: string) => state.sessions[id] ?? null) }));
+vi.mock("../lib/card-signing.js", () => ({ sealCard: (flow: unknown) => flow }));
+vi.mock("../surfaces/spaces/client.js", () => ({
+  spacesAppFetch: vi.fn(async () => ({ channelId: "dm-1" })),
+  spacesBot: vi.fn(async (_path: string, { body }: { body: Record<string, any> }) => {
+    if (state.cardFails) throw new Error("Spaces is down");
+    state.cards.push(body);
+  }),
+}));
 vi.mock("../mcp/adapters/fleet-stats.js", () => ({ normalizeError: (e: string) => e }));
-vi.mock("../lib/reveal-answer.js", () => ({ revealAnswerBody: (_req: unknown, _res: unknown, next: () => void) => next() }));
+vi.mock("../lib/reveal-answer.js", () => ({ revealAnswerKeepFiles: (_req: unknown, _res: unknown, next: () => void) => next() }));
 // Agent visibility is acl/policies/agent.ts's (its relation filters are beyond the testkit).
 vi.mock("../acl/policies/agent.js", () => {
   const find = (p: { orgId?: string }, slug: string) => (state.tables["Agent"] ?? []).find((a) => a["orgId"] === p.orgId && a["slug"] === slug);
@@ -107,6 +120,7 @@ vi.mock("../db.js", async () => {
 });
 
 const { runAs } = await import("../acl/principal.js");
+const { scheduledJobOnCard } = await import("xyne-claw-shared");
 type Principal = import("../acl/principal.js").Principal;
 const { handleScheduledJobResult, scheduledJobsRouter } = await import("./scheduled-jobs.js");
 
@@ -160,6 +174,10 @@ beforeEach(() => {
   state.agentAdmins = new Set([`${ORG1}|user-m`]);
   state.members = new Map([["chan-a", ["spaces-a", "spaces-b"]]]);
   state.enqueued = [];
+  state.cards = [];
+  state.cardFails = false;
+  state.homeWorkspace = null;
+  state.sessions = {};
   state.tables = {
     User: [{ id: "user-a", orgId: ORG1 }, { id: "user-b", orgId: ORG1 }, { id: "user-c", orgId: ORG2 }],
     Agent: [
@@ -230,9 +248,12 @@ describe("POST /scheduled-jobs from a run", () => {
   });
 
   it("schedules into its own run's channel and conversation without a workspace", async () => {
+    state.homeWorkspace = "ws-home";
     const res = await call(runOf("sess-wa"), "POST", "/", create({ channelId: "wa-chat", conversationId: "wa-conv" }));
     expect(res.status).toBe(200);
-    expect(jobs()[1]).toMatchObject({ userId: "user-a", channelId: "wa-chat", conversationId: "wa-conv" });
+    expect(jobs()[1]).toMatchObject({ userId: "user-a", channelId: "wa-chat", conversationId: "wa-conv", workspaceId: "ws-home" });
+    // The card can't go to a phone chat: it is a Spaces DM.
+    expect(state.cards[0]).toMatchObject({ channelId: "dm-1" });
   });
 
   it("needs its recorded workspace and the Spaces check for any other channel", async () => {
@@ -240,6 +261,54 @@ describe("POST /scheduled-jobs from a run", () => {
     expect((await call(runOf("sess-ask", "ws-1"), "POST", "/", create({ channelId: "chan-x" }))).status).toBe(404);
     expect(jobs()).toHaveLength(1);
     expect((await call(runOf("sess-ask", "ws-1"), "POST", "/", create({ channelId: "chan-a" }))).status).toBe(200);
+  });
+
+  it("waits for its person: the card shows the exact task, and nothing is enqueued", async () => {
+    const res = await call(runOf("sess-ask", "ws-1"), "POST", "/", create({ task: "  *digest* of <x>  ", context: " ctx ", channelId: "chan-ask", conversationId: "chat-ask" }));
+    expect(res.body["data"]).toMatchObject({ status: "pending_approval" });
+    expect(jobs()[1]).toMatchObject({ status: "pending_approval", userId: "user-a", workspaceId: "ws-1", task: "*digest* of <x>", context: "ctx" });
+    expect(state.enqueued).toEqual([]);
+    const [card] = state.cards;
+    expect(card).toMatchObject({ channelId: "chan-ask", conversationId: "chat-ask", workspaceId: "ws-1" });
+    expect(card!["flow"].data).toMatchObject({ creatorUserId: "user-a", agentId: "ag-1" });
+    expect(card!["flow"].data.conversationId).toBeUndefined();
+    expect(scheduledJobOnCard(card!["flow"], "schedule-approve")).toEqual({ agentId: "ag-1", jobId: jobs()[1]!["id"], task: "*digest* of <x>", context: "ctx" });
+    expect((await call(A, "PATCH", `/${String(jobs()[1]!["id"])}`, { task: "other" })).status).toBe(400);
+    for (const p of [A, runOf("sess-ask", "ws-1")]) {
+      expect((await call(p, "POST", `/${String(jobs()[1]!["id"])}/update`, { label: "other" })).status).toBe(400);
+    }
+  });
+
+  it("a run renames an approved job but doesn't change its text", async () => {
+    for (const path of [["POST", "/job-a/update"], ["PATCH", "/job-a"]] as const) {
+      expect((await call(runOf("sess-ask", "ws-1"), path[0], path[1], { task: "other" })).status).toBe(400);
+    }
+    expect((await call(runOf("sess-ask", "ws-1"), "POST", "/job-a/update", { label: "new" })).status).toBe(200);
+    expect(jobs()[0]).toMatchObject({ task: "A's prompt", label: "new" });
+  });
+
+  it("a one-time job can't be further away than an approval lasts", async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const once = (delayMs: number) => create({ type: "once", delayMs, cronExpression: undefined });
+    expect((await call(runOf("sess-ask", "ws-1"), "POST", "/", once(90 * day))).status).toBe(400);
+    expect((await call(runOf("sess-ask", "ws-1"), "POST", "/", once(80 * day))).status).toBe(200);
+  });
+
+  it("an agent's own run puts the card in the Spaces thread it is about, else schedules nothing", async () => {
+    const agentRun: Principal = { kind: "run", userId: "agent", ids: ["agent"], orgId: ORG1, sessionId: "sess-auto", agentSlug: "helper", workspaceId: "ws-1" };
+    expect((await call(agentRun, "POST", "/", create())).status).toBe(400);
+    state.sessions["sess-auto"] = { channelId: "chan-a", conversationId: "thread-1", workspaceId: "ws-1" };
+    expect((await call(agentRun, "POST", "/", create())).status).toBe(200);
+    expect(jobs()).toHaveLength(2);
+    expect(jobs()[1]).toMatchObject({ userId: "agent", status: "pending_approval", channelId: "chan-a", conversationId: "thread-1" });
+    expect(state.cards[0]!["flow"].data).toMatchObject({ creatorUserId: "agent", conversationId: "thread-1" });
+    expect(state.enqueued).toEqual([]);
+  });
+
+  it("schedules nothing when the card can't be posted", async () => {
+    state.cardFails = true;
+    expect((await call(runOf("sess-ask", "ws-1"), "POST", "/", create())).status).toBe(502);
+    expect(jobs()[1]!["status"]).toBe("cancelled");
   });
 
   it("can't name another run's channel", async () => {
@@ -304,8 +373,8 @@ describe("a run listing jobs (GET / and /runs)", () => {
   beforeEach(() => {
     state.tables["ScheduledJob"]!.push(agentJob("job-g1", ORG1, "helper"), agentJob("job-g2", ORG1, "global-bot"), agentJob("job-g3", ORG2, "helper"));
     state.tables["ScheduledJobRun"] = [
-      { id: "r-1", scheduledJobId: "job-g1", createdAt: new Date(), scheduledJob: {} },
-      { id: "r-3", scheduledJobId: "job-g3", createdAt: new Date(), scheduledJob: {} },
+      { id: "r-1", scheduledJobId: "job-g1", createdAt: new Date(), scheduledJob: { orgId: ORG1 } },
+      { id: "r-3", scheduledJobId: "job-g3", createdAt: new Date(), scheduledJob: { orgId: ORG2 } },
     ];
   });
 

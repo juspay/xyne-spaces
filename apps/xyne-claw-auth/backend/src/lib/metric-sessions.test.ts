@@ -13,6 +13,7 @@ vi.mock("./tool-analytics.js", async (importOriginal) => {
 
 import { SIGNAL_CONDITIONS, TOOL_SIGNALS, decodeCursor, encodeCursor, fetchMetricSessions, normaliseSessionsRequest, sessionFilter, sessionPageSql, shapeSessionRow, withoutRunText } from "./metric-sessions.js";
 import type { AnalyticsWindow } from "./metrics-core.js";
+import { runAs } from "../acl/principal.js";
 const w: AnalyticsWindow = {
   windowStart: new Date("2026-09-15T00:00:00.000Z"), windowEnd: new Date("2026-10-15T00:00:00.000Z"), windowColumn: "completedAt",
   userFilter: Prisma.empty, orgFilter: Prisma.empty, orgId: "org1", allOrgs: false,
@@ -20,8 +21,9 @@ const w: AnalyticsWindow = {
 
 type Req = Omit<Parameters<typeof normaliseSessionsRequest>[0], "limit">;
 const norm = (req: Req) => normaliseSessionsRequest({ limit: 25, ...req });
-const page = (req: Req) => sessionPageSql(w, norm(req)).text;
-const filter = (req: Req) => sessionFilter(w, norm(req));
+const asAdmin = <T>(fn: () => T): T => runAs({ kind: "user", userId: "admin", ids: ["admin"], orgId: "org1" }, fn);
+const page = (req: Req) => asAdmin(() => sessionPageSql(w, norm(req)).text);
+const filter = (req: Req) => asAdmin(() => sessionFilter(w, norm(req)));
 
 describe("cursor codec", () => {
   it("round-trips, and rejects another ordering or garbage as a 400", () => {
@@ -51,7 +53,7 @@ describe("SQL", () => {
   });
 
   it("joins per-run stats only for model, which matches the run column OR the per-call series; slow orders by wall clock", () => {
-    expect(page({ kind: "model", model: "m" })).toContain('LEFT JOIN "agent_run_stats" xs');
+    expect(page({ kind: "model", model: "m" })).toMatch(/LEFT JOIN "agent_run_stats" xs ON xs\."runId" = x\.id AND \(xs\."orgId" = \$\d+\)/);
     expect(page({ kind: "slow" })).toContain('ORDER BY "totalMs" DESC, "tool" LIMIT 3');
     expect(filter({ kind: "model", model: "gpt-5", provider: "litellm" }).text).toMatch(/r\."model" =[\s\S]*jsonb_path_exists/);
   });
@@ -96,12 +98,12 @@ describe("shapeSessionRow access rules", () => {
 describe("withoutRunText", () => {
   it("keeps the shape and metadata, nulls text and tool args/results, reduces the error to its class", () => {
     const run = {
-      sessionId: "s1", userId: "u", task: "read my inbox", result: "3 mails", currentToolLabel: "Searching 'salary'", tokensIn: 5,
+      sessionId: "s1", userId: "u", task: "read my inbox", result: "3 mails", currentToolLabel: "Searching 'salary'", ratingComment: "wrong", tokensIn: 5,
       error: "Provider 429 after 3021ms",
       toolInvocations: [{ toolName: "gmail", toolCallId: "t1", args: { q: "salary" }, result: "mail body", isError: false, durationMs: 40 }],
     };
     expect(withoutRunText(run)).toEqual({
-      sessionId: "s1", userId: "u", task: null, result: null, currentToolLabel: null, tokensIn: 5,
+      sessionId: "s1", userId: "u", task: null, result: null, currentToolLabel: null, ratingComment: null, tokensIn: 5,
       error: "Provider <n> after <n>ms",
       toolInvocations: [{ toolName: "gmail", toolCallId: "t1", args: null, result: null, isError: false, durationMs: 40 }],
     });
@@ -113,7 +115,7 @@ describe("fetchMetricSessions", () => {
   it("runs under a forced custom plan with the 3 s ceiling, pages by keyset and caps the count", async () => {
     const rows = [300, 200, 100].map((k, i) => raw({ id: "abc"[i], sort_key: k }));
     runAnalytics.mockImplementation(async (sql: Prisma.Sql) => (sql.text.includes("count(*)::int AS n") ? [{ n: 1001 }] : rows));
-    const res = await fetchMetricSessions(w, { kind: "tool", tool: "kb", signal: "errors", limit: 2, count: true }, { requesterAliases: ["owner"], isAdmin: false });
+    const res = await asAdmin(() => fetchMetricSessions(w, { kind: "tool", tool: "kb", signal: "errors", limit: 2, count: true }, { requesterAliases: ["owner"], isAdmin: false }));
     for (const call of runAnalytics.mock.calls) expect(call[1]).toEqual({ customPlan: true, timeoutMs: 3000 });
     expect(res.rows).toHaveLength(2);
     expect(decodeCursor(res.page.nextCursor!, "completedAt")).toEqual({ w: "completedAt", k: 200, id: "b" });
@@ -122,7 +124,7 @@ describe("fetchMetricSessions", () => {
 
   it("issues a wall cursor for slow runs and no count without count=1", async () => {
     runAnalytics.mockResolvedValue([raw({ id: "a", sort_key: 9000.5 }), raw({ id: "b", sort_key: 8000 })]);
-    const res = await fetchMetricSessions(w, { kind: "slow", limit: 1 }, { requesterAliases: [], isAdmin: true });
+    const res = await asAdmin(() => fetchMetricSessions(w, { kind: "slow", limit: 1 }, { requesterAliases: [], isAdmin: true }));
     expect([decodeCursor(res.page.nextCursor!, "wall").k, res.total]).toEqual([9000.5, null]);
   });
 });

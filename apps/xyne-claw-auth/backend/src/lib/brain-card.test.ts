@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { SpacesApiError } from "xyne-claw-shared/mcp/xyne-spaces-client";
 
 const store = vi.hoisted(() => new Map<string, string>());
 const calls = vi.hoisted(() => [] as Array<{ path: string; body: Record<string, unknown> }>);
@@ -34,25 +35,18 @@ vi.mock("./spaces-bot.js", () => ({
   getAgentBotAuth: async () => (install.present ? { token: "t", botUserId: "bot-1", appId: "app-1", workspaceId: "ws-1" } : null),
 }));
 
-vi.mock("./spaces-api.js", () => {
-  class SpacesApiError extends Error {
-    constructor(readonly status: number, message: string) {
-      super(message);
+vi.mock("../surfaces/spaces/client.js", () => {
+  const answer = async (path: string, body: Record<string, unknown>) => {
+    calls.push({ path, body });
+    if (path === "/channel/openDm") return { channelId: "dm-1" };
+    if (path === "chat/postMessage") return { messageId: "msg-1", conversationId: "conv-1", channelId: "dm-1" };
+    if (path === "chat/updateMessage") {
+      if (spaces.updateStatus !== 200) throw new SpacesApiError(spaces.updateStatus, "nope");
+      return { messageId: body["messageId"] };
     }
-  }
-  return {
-    SpacesApiError,
-    spacesAppFetch: async (path: string, body: Record<string, unknown>) => {
-      calls.push({ path, body });
-      if (path === "/channel/openDm") return { channelId: "dm-1" };
-      if (path === "/chat/postMessage") return { messageId: "msg-1", conversationId: "conv-1", channelId: "dm-1" };
-      if (path === "/chat/updateMessage") {
-        if (spaces.updateStatus !== 200) throw new SpacesApiError(spaces.updateStatus, "nope");
-        return { messageId: body["messageId"] };
-      }
-      throw new Error(`unexpected ${path}`);
-    },
+    throw new Error(`unexpected ${path}`);
   };
+  return { spacesAppFetch: answer, spacesBot: (route: string, input: { body: Record<string, unknown> }) => answer(route, input.body) };
 });
 
 vi.mock("../routes/mcp.js", () => ({
@@ -80,7 +74,7 @@ describe("upsertBrainCard", () => {
   it("posts the first card in the person's DM, then signs it and adds Build all", async () => {
     const r = await upsertBrainCard({ ...person, calls: 3, files: 2, countedAt: 10 });
     expect(r).toEqual({ status: "posted", messageId: "msg-1" });
-    expect(calls.map((c) => c.path)).toEqual(["/channel/openDm", "/chat/postMessage", "/chat/updateMessage"]);
+    expect(calls.map((c) => c.path)).toEqual(["/channel/openDm", "chat/postMessage", "chat/updateMessage"]);
     expect(calls[0]!.body).toMatchObject({ targetUserId: "su-1", workspaceId: "ws-1" });
     const first = flowOf(calls[1]!.body);
     expect(hasButton(first)).toBe(false);
@@ -110,7 +104,7 @@ describe("upsertBrainCard", () => {
     calls.length = 0;
     const r = await upsertBrainCard({ ...person, calls: 0, files: 0, countedAt: 20 });
     expect(r).toEqual({ status: "updated", messageId: "msg-1" });
-    expect(calls.map((c) => c.path)).toEqual(["/chat/updateMessage"]);
+    expect(calls.map((c) => c.path)).toEqual(["chat/updateMessage"]);
     const flow = flowOf(calls[0]!.body);
     expect(hasButton(flow)).toBe(false);
     expect(text(flow)).toContain("Your brain is up to date");
@@ -129,7 +123,7 @@ describe("upsertBrainCard", () => {
     spaces.updateStatus = 404;
     const r = await upsertBrainCard({ ...person, calls: 2, files: 0 });
     expect(r.status).toBe("posted");
-    expect(calls.map((c) => c.path)).toEqual(["/chat/updateMessage", "/channel/openDm", "/chat/postMessage", "/chat/updateMessage"]);
+    expect(calls.map((c) => c.path)).toEqual(["chat/updateMessage", "/channel/openDm", "chat/postMessage", "chat/updateMessage"]);
   });
 
   it("posts nothing when there is no card and nothing waits", async () => {

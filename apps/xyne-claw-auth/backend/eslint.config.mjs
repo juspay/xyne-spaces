@@ -158,22 +158,21 @@ export default [
   {
     files: [
       // Reads ruled tables, each query with rawScope() (raw-sql-needs-scope checks it).
+      "src/repositories/agentRepository.ts",
       "src/repositories/agentRunRepository.ts",
+      "src/repositories/experimentRepository.ts",
+      "src/proactive/sweep.ts",
       "src/mcp/adapters/agent-introspect.ts",
       // Runs the metrics queries the next five files build.
       "src/lib/metrics-sql.ts",
       // Each query carries its window's filter (lib/metrics-core.ts). raw-sql-needs-scope checks it on
-      // ruled tables; the stats tables have no rule yet.
+      // ruled tables.
       "src/lib/metric-sessions.ts",
       "src/lib/tool-analytics.ts",
       "src/lib/llm-call-analytics.ts",
       "src/lib/run-analytics.ts",
-      // llm_call_usage has no rule yet: each query carries this file's filterSql.
+      // Each query carries this file's filterSql.
       "src/lib/llm-usage.ts",
-      // Only tables with no rule yet (acl/unruled.ts).
-      "src/proactive/sweep.ts",
-      "src/repositories/agentRepository.ts",
-      "src/repositories/experimentRepository.ts",
       // A lock, no table.
       "src/surfaces/slack/config-tokens.ts",
       // Hindsight's own database.
@@ -199,12 +198,17 @@ export default [
       "src/lib/run-ended.ts",
       // Workers that sweep rows across people, with the rights acl/models/* lists for "scheduler".
       "src/lib/agent-run-queue.ts",
+      "src/agent-proactivity/card.ts",
+      "src/otel/daily-brief-metrics.ts",
       "src/queue/fast-drift-sweeper.ts",
       "src/queue/scheduled-jobs-worker.ts",
       "src/services/digitalTwinDailyCron.ts",
+      "src/services/localHarnessExpiry.ts",
       "src/services/memoryCronService.ts",
       "src/services/usagePatternCron.ts",
-      // Slack events and commands, after Slack's signature is checked.
+      // An app event before its sender is known: the agent's install, as "run-lookup".
+      "src/routes/webhook-acl.ts",
+      // Slack events and commands: finding the signing secret, then the agent.
       "src/surfaces/slack/routes/commands.ts",
       "src/surfaces/slack/routes/events.ts",
     ],

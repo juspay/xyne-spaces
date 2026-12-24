@@ -1,4 +1,5 @@
 import { DelayedError, Worker, type Job } from "bullmq";
+import { toolErrorClass } from "xyne-claw-shared";
 import { executeRunFromPayload, type InternalRunPayload, type RunOutcome } from "./run-execution.js";
 import { abortRunForOwnershipLoss, getActiveRunCount, sendCallback } from "./routes/run.js";
 import { gcsDownloadResultMarker } from "./storage.js";
@@ -116,7 +117,7 @@ async function notifyTerminalFailure(job: Job<InternalRunPayload> | undefined, e
     status: "failed",
     error: stalled
       ? "run_interrupted: the run's executor was lost twice — please retry"
-      : `run_interrupted: ${err.message}`,
+      : `run_interrupted: ${toolErrorClass(err.message)}`,
   });
 }
 

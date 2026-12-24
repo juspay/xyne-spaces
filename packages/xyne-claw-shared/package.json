@@ -16,7 +16,8 @@
     "./mcp/*": "./src/mcp/*.ts",
     "./brain-builder": "./src/brain/brain-builder.ts",
     "./git-scope": "./src/git-scope/index.ts",
-    "./task-command-names": "./src/task-command-names.ts"
+    "./task-command-names": "./src/task-command-names.ts",
+    "./text-refs": "./src/text-refs.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

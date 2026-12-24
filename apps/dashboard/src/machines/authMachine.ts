@@ -1112,7 +1112,7 @@ export const authMachine = createMachine(
           try {
             const response = await axios.post(
               `${API_BASE_URL}/auth/logout`,
-              {},
+              { signOut: true },
               {
                 withCredentials: true,
                 headers: {

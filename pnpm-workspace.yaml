@@ -22,6 +22,7 @@ packages:
   - packages/shared
   - packages/spec
   - packages/transform
+  - packages/crypto
   - packages/storage
   - packages/icons
   - packages/framework

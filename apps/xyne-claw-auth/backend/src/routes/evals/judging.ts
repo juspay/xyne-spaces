@@ -4,7 +4,7 @@
 import { Router, type Request, type Response } from "express";
 import { evalRepository, userProviderCredentialsRepository, agentRepository } from "../../repositories/index.js";
 import { resolveEvalTargets } from "../../lib/eval-run.js";
-import { getRequesterId, getOrgId } from "../../middleware/agent-acl.js";
+import { getRequesterId, getOrgId, requireOrg } from "../../middleware/agent-acl.js";
 import { listEvalModels } from "../../services/evalJudgeClient.js";
 import { enqueueEvalJudge, getEvalJudgeStatus, cancelEvalJudge } from "../../queue/eval-judge-queue.js";
 
@@ -90,9 +90,9 @@ router.get("/agent-models/:slug", async (req: Request<{ slug: string }>, res: Re
 
 // ── Named judges (create-your-own) ──────────────────────────────────────────
 // GET /evals/judges — list judges (seeds a built-in "Default" on first access).
-router.get("/judges", async (_req: Request, res: Response) => {
+router.get("/judges", async (req: Request, res: Response) => {
   try {
-    const judges = await evalRepository.listJudges();
+    const judges = await evalRepository.listJudges(requireOrg(req));
     res.json({ success: true, judges });
   } catch (err) {
     log.error("[evals] listJudges error:", err);
@@ -110,6 +110,7 @@ router.post("/judges", async (req: Request, res: Response) => {
   try {
     const userId = getRequesterId(req);
     const judge = await evalRepository.createJudge({
+      orgId: requireOrg(req),
       name: name.trim(),
       prompt,
       model: model?.trim() || "",
@@ -173,19 +174,19 @@ router.post("/generations/:id/judge", async (req: Request<{ id: string }>, res: 
           .map((j) => ({ judgeId: j.judgeId as string, ...(j.model && typeof j.model === "string" && j.model.trim() ? { model: j.model.trim() } : {}) }))
       : [];
     if (specs.length === 0) {
-      specs = (await evalRepository.listJudges()).filter((j) => j.isDefault).map((j) => ({ judgeId: j.id }));
+      specs = (await evalRepository.listJudges(requireOrg(req))).filter((j) => j.isDefault).map((j) => ({ judgeId: j.id }));
     }
     if (specs.length === 0) {
       res.status(400).json({ success: false, error: "No judges selected" });
       return;
     }
-    const userId = getRequesterId(req);
+    const userId = getRequesterId(req)!;
     const jobId = await enqueueEvalJudge({
       runId: req.params.id,
       judges: specs,
       ...(Array.isArray(conversationIds) ? { conversationIds } : {}),
       ...(onlyUnscored ? { onlyUnscored: true } : {}),
-      ...(userId ? { userId } : {}),
+      userId,
     });
     res.json({ success: true, jobId });
   } catch (err) {
@@ -218,13 +219,13 @@ router.post("/comparisons/:comparisonId/judge", async (req: Request<{ comparison
           .map((j) => ({ judgeId: j.judgeId as string, ...(j.model && typeof j.model === "string" && j.model.trim() ? { model: j.model.trim() } : {}) }))
       : [];
     if (specs.length === 0) {
-      specs = (await evalRepository.listJudges()).filter((j) => j.isDefault).map((j) => ({ judgeId: j.id }));
+      specs = (await evalRepository.listJudges(requireOrg(req))).filter((j) => j.isDefault).map((j) => ({ judgeId: j.id }));
     }
     if (specs.length === 0) {
       res.status(400).json({ success: false, error: "No judges selected" });
       return;
     }
-    const userId = getRequesterId(req);
+    const userId = getRequesterId(req)!;
     const jobs: Array<{ runId: string; agentSlug: string; jobId: string }> = [];
     for (const run of runs) {
       const jobId = await enqueueEvalJudge({
@@ -232,7 +233,7 @@ router.post("/comparisons/:comparisonId/judge", async (req: Request<{ comparison
         judges: specs,
         ...(Array.isArray(conversationIds) ? { conversationIds } : {}),
         ...(onlyUnscored ? { onlyUnscored: true } : {}),
-        ...(userId ? { userId } : {}),
+        userId,
       });
       jobs.push({ runId: run.id, agentSlug: run.agentSlug, jobId });
     }

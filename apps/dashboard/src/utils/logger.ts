@@ -13,6 +13,7 @@ import {
   claimAxiosRetry,
   isBackendUrl,
   isRefreshSessionUrl,
+  isSessionUrl,
   isRefreshableAuthFailureResponse,
   refreshSessionOnce,
   resolveAxiosUrl,
@@ -621,7 +622,7 @@ setReactNativeBridgeLogger(logger);
 // by resolved URL prefix so third-party requests (presigned uploads, CDNs) never get it.
 //
 // The same two hooks also do the session refresh for those transports: a 401 from our
-// backend with a refreshable `code` (missing/expired JWT) → one shared /auth/refresh-session
+// backend or claw-auth with a refreshable `code` (missing/expired JWT) → one shared /auth/refresh-session
 // call → the request is sent again once. A final code (invalid token, revoked session,
 // removed user) is handed back untouched. The backend never refreshes on its own, so without
 // this every bare-axios / fetch call would fail after the JWT cookie expired. (apiInstance has
@@ -657,13 +658,15 @@ axios.interceptors.response.use(
 const nativeFetch = window.fetch.bind(window);
 window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const url = input instanceof Request ? input.url : String(input);
-  if (!isBackendUrl(url)) return nativeFetch(input, init);
+  if (!isSessionUrl(url)) return nativeFetch(input, init);
 
   const deviceKey = logger.clientSessionId;
   const headers = new Headers(
     init?.headers ?? (input instanceof Request ? input.headers : undefined),
   );
-  if (deviceKey && !headers.has(DEVICE_KEY_HEADER)) headers.set(DEVICE_KEY_HEADER, deviceKey);
+  if (deviceKey && isBackendUrl(url) && !headers.has(DEVICE_KEY_HEADER)) {
+    headers.set(DEVICE_KEY_HEADER, deviceKey);
+  }
 
   // A Request body can be read once; keep a clone so the request can be re-sent after a
   // refresh. (A ReadableStream body in `init` cannot be replayed; those requests get no retry.)

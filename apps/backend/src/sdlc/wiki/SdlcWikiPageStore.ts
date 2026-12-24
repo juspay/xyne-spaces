@@ -119,7 +119,7 @@ export class SdlcWikiPageStore {
     }
   }
 
-  /** `sdlc=wiki` (claw-auth section edits): the rule of `write`, then the page in that scope. */
+  /** A Wiki page's text edited as a canvas (/canvas/claw): the rule of `write`, then the page in that scope. */
   async requireWritablePage(input: WikiScopeInput & { generationCommit?: string }, canvasId: string) {
     await this.requireWriter(input);
     const scope = await this.scope(input);

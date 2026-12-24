@@ -46,6 +46,17 @@ describe("an ACTIVE org", () => {
   });
 });
 
+describe("a run's token names its org", () => {
+  beforeEach(() => orgIs("ACTIVE"));
+
+  it("gives the run that org, and none once its person or agent is in another", async () => {
+    for (const uid of ["u1", "agent"]) {
+      expect(await runPrincipal({ ...token(uid), org: "org-1" })).toMatchObject({ orgId: "org-1" });
+      expect(await runPrincipal({ ...token(uid), org: "org-2" })).toMatchObject({ orgId: undefined });
+    }
+  });
+});
+
 describe.each(["ARCHIVED", "DELETED"])("an org that is %s", (status) => {
   beforeEach(() => orgIs(status));
 

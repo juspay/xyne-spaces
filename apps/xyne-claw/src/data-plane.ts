@@ -22,6 +22,9 @@
  *   args   MCP tools register their free-text argument fields (sealArgsFor, mcp.ts); every
  *          model call of the run sends them as `sealArgs`, and the data plane seals what the
  *          model writes there. Those arguments reach claw as markers; `tool` fills them.
+ *   sign   before a sandbox claim is created, the run asks for its signed git list
+ *          (sealSandboxClaim, git-scope-signer.ts in xyne-claw-shared): the data plane says
+ *          whether the run may push and the vault signs. An agent the run called asks as the run.
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -34,8 +37,9 @@ import { LITELLM, litellmEndpoint, SERVER } from "./config.js";
 import { createLogger } from "./logger.js";
 import { clawAuthHeaders } from "./run-credentials.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
-import { forEachMarker, hasMarker, refOf } from "./markers.js";
-import { checkReplyFormat, type ReplyFormatCheck, type ResultSectionLimits } from "xyne-claw-shared";
+import { REF_MARKER_RE, TEXT_MARKER_RE, collectRefMarkers, collectTextMarkers, hasMarker, isTextId, refOf } from "./markers.js";
+import { artifactSignal, checkReplyFormat, isSealedJson, runPush, toolErrorClass, type ReplyFormatCheck, type ResultSectionLimits, type RunPush, type SealForClaimRequest, type ToolFacts } from "xyne-claw-shared";
+import { heldFor, type HeldCitation, type HeldDebug } from "./citations.js";
 import { internalFetch, registerInternalOrigin } from "./safe-fetch.js";
 
 const log = createLogger("data-plane");
@@ -188,15 +192,14 @@ export interface DataPlaneRun {
   facts: Map<string, RefFacts>;
   /** agentConfig.autoToolCitations: the data plane adds citation tokens to MCP results. */
   autoCite?: boolean;
-  /**
-   * Each tool result as the tool returned it, by tool call id, for the tool card and the
-   * subagent bookkeeping that read it after the call. Memory only, gone when the run ends.
-   */
-  toolResults: Map<string, unknown>;
+  /** Each finished tool call's sealed card, by tool call id, until its end event takes it. */
+  cards: Map<string, ToolCard>;
   /** Work that outlives the task but still needs the run (holdDataPlaneRun). */
   holds: Set<Promise<unknown>>;
   /** Per tool name, the JSON pointers of the argument strings the data plane seals. */
   sealArgs: Map<string, string[]>;
+  /** Whether the run may push from a sandbox (sandbox/may-push); asked at most once, when it first matters. */
+  push: RunPush;
 }
 
 const runsByHandle = new Map<string, DataPlaneRun>();
@@ -214,7 +217,7 @@ export function requireRun(): DataPlaneRun {
 }
 
 const b64url = (b: Buffer | string) => Buffer.from(b).toString("base64url");
-const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+export const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 function proof(runId: string, path: string, body: string): string {
   const now = Math.floor(Date.now() / 1000);
@@ -253,14 +256,18 @@ function post(path: string, body: string, run: DataPlaneRun | undefined, signal:
 async function postJson<T>(
   url: string,
   headers: Record<string, string>,
-  body: string,
+  body: string | ReadableStream<Uint8Array>,
   schema: z.ZodType<T>,
   what: string,
   signal: AbortSignal,
   refused?: (status: number, err: ErrorReply) => Error | undefined,
 ): Promise<T> {
-  const res = await internalFetch(url, { method: "POST", headers, body, signal });
-  const reply: unknown = await res.json().catch(() => ({}));
+  const res = await internalFetch(url, { method: "POST", headers, body, signal, ...(typeof body === "string" ? {} : { duplex: "half" }) } as RequestInit);
+  // A reply cut off on its way is no reply: read as an empty one it would pass for a call that did nothing.
+  const reply: unknown = await res.json().catch((err: unknown) => {
+    if (res.ok) throw new Error(`${what}: unreadable reply: ${errorText(err)}`);
+    return {};
+  });
   if (!res.ok) {
     const err = ErrorReply.parse(reply);
     throw refused?.(res.status, err) ?? new Error(`${what}: ${res.status} ${err.error ?? ""}`.trim());
@@ -342,19 +349,29 @@ async function claimDataPlaneRun(sessionId: string, sessionToken: string, stop?:
     classifierCredentialRef: classifierCredentialRef || undefined,
     task,
     facts: new Map(task ? [[task.ref, task.facts]] : []),
-    toolResults: new Map(),
+    cards: new Map(),
     holds: new Set(),
     sealArgs: new Map(),
+    push: runPush(sessionId, () => op(run, "/v1/sandbox/may-push", {}, z.unknown())),
   };
   runsByHandle.set(run.handle, run);
   log.info(`[data-plane] claimed run session=${sessionId}`);
   return run;
 }
 
+/**
+ * The signed git list for a sandbox claim `run` is about to create, by name, and whether the run may
+ * push: `{ token, mayPush, reason? }`, checked by the caller (requestGitScope). Rejects when the data
+ * plane or the vault refuses.
+ */
+export function sealSandboxClaim(run: DataPlaneRun, request: SealForClaimRequest): Promise<unknown> {
+  return op(run, "/v1/sandbox/seal-for-claim", request, z.unknown());
+}
+
 /** End the run at the data plane and forget it here (best effort: it also expires). */
 async function endDataPlaneRun(run: DataPlaneRun): Promise<void> {
   runsByHandle.delete(run.handle);
-  run.toolResults.clear();
+  run.cards.clear();
   await op(run, "/v1/runs/end", {}, z.unknown()).catch((err) => log.warn(`[data-plane] end session=${run.sessionId}: ${errorText(err)}`));
 }
 
@@ -392,64 +409,198 @@ export async function withDataPlaneRun<T>(sessionId: string, sessionToken: strin
  * Seal texts as references in the run's conversation (markers already in them are folded
  * in, so each new reference holds the whole text); returns their markers and facts.
  */
-export async function putTexts(run: DataPlaneRun, texts: string[]): Promise<Ref[]> {
-  const body = { items: texts.map((text) => ({ text, expand: true })) };
-  return (await op(run, "/v1/refs/seal", body, RefsReply, { timeoutMs: LONG_CALL_TIMEOUT_MS, learn: (o) => o.items })).items;
+export async function putTexts(run: DataPlaneRun, texts: string[], opts: { reply?: boolean } = {}): Promise<Ref[]> {
+  const out: Ref[] = [];
+  // In batches of the data plane's cap: a tool's end with more texts (args, citations) is still sealed.
+  for (let i = 0; i < texts.length; i += MEASURE_BATCH) {
+    // A reply item is the run's own text, revealable to claw-auth in a run with no browser key; it can't expand.
+    const body = { items: texts.slice(i, i + MEASURE_BATCH).map((text) => (opts.reply ? { text, reply: true } : { text, expand: true })) };
+    out.push(...(await op(run, "/v1/refs/seal", body, RefsReply, { timeoutMs: LONG_CALL_TIMEOUT_MS, learn: (o) => o.items })).items);
+  }
+  return out;
 }
 
 // ── Tool results ────────────────────────────────────────────────────────────
 
 type ToolExecute = (...args: never[]) => unknown;
 
+/** The free-text fields of a proposed plan and of pending questions (sealReplyTexts). */
+export const PLAN_TEXT_KEYS: ReadonlySet<string> = new Set(["title", "desc", "document"]);
+export const QUESTION_TEXT_KEYS: ReadonlySet<string> = new Set(["question", "label", "description", "placeholder", "options"]);
+
 /** A citation token as tools emit it (citation-sanitizer in xyne-claw-shared). */
 const CLF_TOKEN_RE = /\[clf-[^#\s[\]]+#\d+\]/gi;
 
+/** A tool call's card as claw-auth stores it: markers, sealed JSON and facts, never the plain result (G4). */
+export interface ToolCard {
+  args: unknown;
+  /** The sealed result: text blocks as markers, image blocks without their data, details only `clfTokens`. */
+  result: { content: unknown[]; details?: { clfTokens: string[] } };
+  citations?: HeldCitation[];
+  debug?: HeldDebug;
+  facts: ToolFacts;
+}
+
+const isTextBlock = (b: unknown): b is { type: "text"; text: string } => {
+  const block = b as { type?: unknown; text?: unknown } | null;
+  return block?.type === "text" && typeof block.text === "string";
+};
+
+/** JSON with sorted keys, so equal args hash alike. */
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+  if (v && typeof v === "object") return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`).join(",")}}`;
+  return JSON.stringify(v) ?? "null";
+}
+
 /**
- * Seal a tool result's text blocks as references (expanding any markers they quote) and
- * keep the original for the tool card. Images and `details` pass through.
+ * The string leaves of `args`, each with a setter on `out`, a copy of `args`. Every one is
+ * sealed on the card, so the stored args hold no text whatever the tool's schema says; numbers
+ * and booleans stay. A leaf that is already one marker (an MCP free-text arg) is skipped.
  */
-export async function sealToolResult(run: DataPlaneRun, toolCallId: string | undefined, result: unknown): Promise<unknown> {
+function stringLeaves<T>(args: T, keys?: ReadonlySet<string>): { out: T; leaves: Array<{ text: string; set: (v: string) => void }> } {
+  const out = structuredClone(args ?? ({} as T));
+  const leaves: Array<{ text: string; set: (v: string) => void }> = [];
+  const visit = (node: unknown, key: string, set: (v: string) => void): void => {
+    if (typeof node === "string") {
+      if (node.trim() !== "" && !refOf(node) && (!keys || keys.has(key))) leaves.push({ text: node, set });
+    } else if (Array.isArray(node)) node.forEach((v, i) => visit(v, key, (s) => { node[i] = s; }));
+    else if (node && typeof node === "object") {
+      for (const [k, v] of Object.entries(node)) visit(v, k, (s) => { (node as Record<string, unknown>)[k] = s; });
+    }
+  };
+  visit(out, "", () => {});
+  return { out, leaves };
+}
+
+/**
+ * `value` with its string leaves (those under `keys`, when given) sealed in one putTexts call as
+ * the run's reply text (`reply`): the plan, questions and follow-ups a result carries, which
+ * claw-auth reveals in memory for a Spaces card and stores as markers.
+ */
+export async function sealReplyTexts<T>(value: T, keys?: ReadonlySet<string>): Promise<T> {
+  const { out, leaves } = stringLeaves(value, keys);
+  if (leaves.length === 0) return value;
+  const sealed = await putTexts(requireRun(), leaves.map((l) => l.text), { reply: true });
+  leaves.forEach((l, i) => l.set(sealed[i]!.marker));
+  return out;
+}
+
+/**
+ * One seal per tool end: the result's open text blocks, the free-text args, the runtime's plain
+ * citations and debug, and the artifact titles go in one putTexts call. Returns the history
+ * copy (markers, images and details as the tool gave them) for pi, and the card claw-auth
+ * stores. The facts are computed on the plain result before it is sealed.
+ */
+export async function sealToolEnd(
+  run: DataPlaneRun,
+  tool: { name: string },
+  toolCallId: string | undefined,
+  args: unknown,
+  result: unknown,
+  isError = false,
+): Promise<{ history: unknown; card: ToolCard }> {
   const content = (result as { content?: unknown } | null)?.content;
-  // A block that is already one marker (an MCP result held at the data plane) stays as it is.
-  const open = (b: unknown): b is { type: "text"; text: string } => {
-    const block = b as { type?: unknown; text?: unknown } | null;
-    return block?.type === "text" && typeof block.text === "string" && !refOf(block.text);
-  };
-  if (!Array.isArray(content) || !content.some(open)) return result;
-  if (toolCallId) run.toolResults.set(toolCallId, result);
-  const texts = content.filter(open).map((b) => b.text);
-  const sealed = await putTexts(run, texts);
+  const blocks: unknown[] = Array.isArray(content) ? content : [];
+  const open = (b: unknown): b is { type: "text"; text: string } => isTextBlock(b) && !refOf(b.text);
+  const texts = blocks.filter(open).map((b) => b.text);
+  const chars = blocks.filter(isTextBlock).reduce((n, b) => n + (refOf(b.text) ? (run.facts.get(refOf(b.text)!)?.chars ?? 0) : b.text.length), 0);
+  const priorTokens = (result as { details?: { clfTokens?: unknown } } | null)?.details?.clfTokens;
+  const tokens = [...new Set([...texts.flatMap((t) => t.match(CLF_TOKEN_RE) ?? []), ...(Array.isArray(priorTokens) ? priorTokens.filter((t): t is string => typeof t === "string") : [])])];
+  const plainResult = texts.join("\n");
+  const artifact = isError ? null : artifactSignal(tool.name, result);
+  const { out: cardArgs, leaves } = stringLeaves(args);
+  const held = toolCallId ? heldFor(toolCallId) : {};
+  const plainCitations = (held.citations ?? []).map((c, i) => ({ c, i })).filter(({ c }) => !isSealedJson(c));
+  const plainDebug = held.debug && !isSealedJson(held.debug) ? (({ review: _review, ...rest }) => rest)(held.debug) : undefined;
+
+  const items = [
+    ...texts,
+    ...leaves.map((l) => l.text),
+    ...plainCitations.map(({ c }) => JSON.stringify(c)),
+    ...(plainDebug ? [JSON.stringify(plainDebug)] : []),
+    ...(artifact ? [artifact.title] : []),
+  ];
+  const sealed = items.length > 0 ? await putTexts(run, items) : [];
   let i = 0;
-  // The citation tokens stay readable in the result's details: the session's valid tokens are
-  // collected from the history (extractSessionClfTokens) and sent to claw-auth, which checks
-  // the answer's citations once it has filled the answer.
-  const tokens = [...new Set(texts.flatMap((t) => t.match(CLF_TOKEN_RE) ?? []))];
-  const details = (result as { details?: unknown }).details;
-  return {
-    ...(result as object),
-    content: content.map((b) => (open(b) ? { ...b, text: sealed[i++]!.marker } : b)),
-    ...(tokens.length > 0 ? { details: { ...(details && typeof details === "object" ? details : {}), clfTokens: tokens } } : {}),
+  const next = () => sealed[i++]!.marker;
+  const blockMarkers = texts.map(next);
+  for (const leaf of leaves) leaf.set(next());
+  const citations = held.citations?.slice();
+  for (const { i: at } of plainCitations) citations![at] = { sealedJson: next() };
+  const debug = plainDebug ? { sealedJson: next() } : held.debug && isSealedJson(held.debug) ? held.debug : undefined;
+  if (artifact) artifact.title = next();
+
+  let b = 0;
+  const sealedBlocks = blocks.map((block) => (open(block) ? { ...block, text: blockMarkers[b++]! } : block));
+  const details = (result as { details?: unknown } | null)?.details;
+  const history = blocks.some(open)
+    ? {
+        ...(result as object),
+        content: sealedBlocks,
+        // The citation tokens stay readable in the details: the session's valid tokens are
+        // collected from the history (extractSessionClfTokens) and checked by claw-auth.
+        ...(tokens.length > 0 ? { details: { ...(details && typeof details === "object" ? details : {}), clfTokens: tokens } } : {}),
+      }
+    : result;
+  const card: ToolCard = {
+    args: cardArgs,
+    result: {
+      content: sealedBlocks.map((block) => {
+        const { data: _data, ...rest } = (block ?? {}) as { type?: unknown; data?: unknown };
+        return rest.type === "image" ? rest : block;
+      }),
+      ...(tokens.length > 0 ? { details: { clfTokens: tokens } } : {}),
+    },
+    ...(citations?.length ? { citations } : {}),
+    ...(debug ? { debug } : {}),
+    facts: {
+      chars,
+      empty: chars === 0,
+      citeable: tokens.length > 0,
+      argsHash: createHash("sha256").update(canonical(args ?? {})).digest("hex"),
+      ...(isError ? (() => { const errorClass = toolErrorClass(plainResult); return { errorClass, notFound: errorClass === "not-found" }; })() : {}),
+      ...(artifact ? { artifacts: [artifact] } : {}),
+    },
   };
+  return { history, card };
 }
 
 /**
  * The outermost wrap on a session's tools: each result's text is sealed before pi puts it
- * into the history. Everything inside (spill, sift, citations) still sees the text.
+ * into the history, and its card kept for the tool's end event (takeToolCard). Everything
+ * inside (spill, sift, citations) still sees the text.
  */
-export function sealToolResults<T extends { execute: ToolExecute }>(tools: T[]): T[] {
+export function sealToolResults<T extends { execute: ToolExecute; name: string }>(tools: T[]): T[] {
   return tools.map((tool) => {
     const orig = tool.execute.bind(tool) as unknown as (...args: unknown[]) => Promise<unknown>;
     const execute = async (...args: unknown[]): Promise<unknown> => {
-      const result = await orig(...args);
-      return sealToolResult(requireRun(), typeof args[0] === "string" ? args[0] : undefined, result);
+      const run = requireRun();
+      const toolCallId = typeof args[0] === "string" ? args[0] : undefined;
+      let result: unknown;
+      try {
+        result = await orig(...args);
+      } catch (err) {
+        // A failed call's card carries its error sealed, with the class in the facts.
+        const failed = { content: [{ type: "text", text: errorText(err) }] };
+        const { card } = await sealToolEnd(run, tool, toolCallId, args[1], failed, true);
+        if (toolCallId) run.cards.set(toolCallId, card);
+        throw err;
+      }
+      const { history, card } = await sealToolEnd(run, tool, toolCallId, args[1], result);
+      if (toolCallId) run.cards.set(toolCallId, card);
+      return history;
     };
     return { ...tool, execute } as unknown as T;
   });
 }
 
-/** A tool call's result as the tool returned it (before sealing), else `sealed`. */
-export function toolResultAsReturned(toolCallId: string, sealed: unknown): unknown {
-  return requireRun().toolResults.get(toolCallId) ?? sealed;
+/** The sealed card of a finished tool call, once (sealToolResults). */
+export function takeToolCard(toolCallId: string): ToolCard | undefined {
+  const run = current.getStore();
+  const card = run?.cards.get(toolCallId);
+  run?.cards.delete(toolCallId);
+  return card;
 }
 
 // ── The shim ────────────────────────────────────────────────────────────────
@@ -734,6 +885,21 @@ export async function measure(run: DataPlaneRun, refs: string[]): Promise<RefFac
   return refs.map((r) => run.facts.get(r)!);
 }
 
+const TextMeasureReply = z.object({ texts: z.array(RefFactsSchema.nullable()) });
+/** `⟦text:t_…⟧`'s length: what a text the run may not open costs (its marker stays as it is). */
+const TEXT_MARKER_LENGTH = 33;
+
+/** Learn the facts of stored texts (`t_…`, their active version) at the data plane; known ones aren't asked again. */
+export async function measureTexts(run: DataPlaneRun, ids: string[]): Promise<void> {
+  const missing = [...new Set(ids.filter((id) => !run.facts.has(id)))];
+  for (let i = 0; i < missing.length; i += MEASURE_BATCH) {
+    const batch = missing.slice(i, i + MEASURE_BATCH);
+    const { texts } = await op(run, "/v1/measure", { texts: batch }, TextMeasureReply);
+    const refused = { chars: TEXT_MARKER_LENGTH, tokens: Math.ceil(TEXT_MARKER_LENGTH / 4), empty: false };
+    batch.forEach((id, j) => run.facts.set(id, texts[j] ?? refused));
+  }
+}
+
 /**
  * The chat-format check (xyne-claw-shared `checkReplyFormat`) for an answer that may hold
  * reference markers: the data plane counts its words and sections (`measure`, `format: true`),
@@ -797,11 +963,10 @@ const ExtractReply = z.object({
  */
 export async function extractToolCall(text: string, tool: string, fields: Readonly<Record<string, ExtractField>>): Promise<Record<string, string> | null> {
   const run = currentDataPlaneRun();
-  const refs: string[] = [];
-  forEachMarker(text, (ref) => void refs.push(ref));
+  const refs = collectRefMarkers(text);
   if (!run || refs.length === 0) return null;
   try {
-    const reply = await op(run, "/v1/extract", { refs: [...new Set(refs)].slice(0, 16), tool, fields }, ExtractReply);
+    const reply = await op(run, "/v1/extract", { refs: refs.slice(0, 16), tool, fields }, ExtractReply);
     if (!reply.found) return null;
     return Object.fromEntries(Object.entries(reply.fields).map(([k, v]) => [k, "value" in v ? v.value : v.marker]));
   } catch (err) {
@@ -818,23 +983,30 @@ export async function extractToolCall(text: string, tool: string, fields: Readon
 export function refTokenAdjustment(value: unknown): number {
   const run = requireRun();
   let extra = 0;
-  forEachMarker(value, (ref, marker) => {
+  const count = (ref: string, marker: string) => {
     const facts = run.facts.get(ref);
     if (facts) extra += facts.tokens - Math.ceil(marker.length / 4);
-  });
+  };
+  // Each occurrence counts. A stored text's marker of an active version (a prompt, a skill: the
+  // only ones a run's model calls fill) stands for its whole text too.
+  const json = JSON.stringify(value ?? null);
+  for (const m of json.matchAll(REF_MARKER_RE)) count(m[1]!, m[0]);
+  for (const m of json.matchAll(TEXT_MARKER_RE)) if (!m[2]) count(m[1]!, m[0]);
   return extra;
 }
 
 /**
  * Learn the facts of every reference in `value` this run doesn't know yet (a resumed
  * history), so token estimates count them. Never throws: unknown ones just count as their
- * marker.
+ * marker. An image's marker stands for its bytes, which are no text tokens: left out.
  */
-export async function learnRefFacts(value: unknown): Promise<void> {
+export async function learnRefFacts(all: unknown): Promise<void> {
   const run = requireRun();
-  const ids: string[] = [];
-  forEachMarker(value, (ref) => void ids.push(ref));
+  const value = JSON.stringify(all ?? null, (_key, v: unknown) => (v && typeof v === "object" && (v as { type?: unknown }).type === "image" ? null : v));
+  const ids = collectRefMarkers(value);
+  const texts = collectTextMarkers(value).filter(isTextId);
   await measure(run, ids).catch((err) => log.warn(`[data-plane] facts for some references unavailable: ${errorText(err)}`));
+  await measureTexts(run, texts).catch((err) => log.warn(`[data-plane] facts for some stored texts unavailable: ${errorText(err)}`));
 }
 
 // ── MCP tools and saved results ─────────────────────────────────────────────
@@ -870,6 +1042,59 @@ export async function callTool(
   });
 }
 
+const PrepareReply = z.union([z.strictObject({ refused: z.string() }), z.strictObject({ id: z.string(), call: z.string() })]);
+const FinishReply = z.strictObject({
+  error: z.enum(["timeout", "output-too-large", "sandbox-outdated", "sandbox-error"]).nullish(),
+  failed: z.boolean().nullish(),
+  inline: RefSchema.nullish(),
+  spilled: z.object({ full: RefSchema, preview: RefSchema }).nullish(),
+  chars: z.number().nullish(),
+  image: z.object({ ref: RefSchema, mimeType: z.string() }).nullish(),
+  attachment: SealedJsonSchema.nullish(),
+  stream: z.boolean().nullish(),
+});
+const sandboxCallRefused = (status: number, err: ErrorReply) => new ToolCallRefused(status, err.error ?? `sandbox call failed: HTTP ${status}`);
+
+/** The call that runs `tool` in a sandbox, sealed to the sandbox router, or why it may not be made. Texts in `args` are markers. */
+export function prepareSandboxCall(
+  run: DataPlaneRun,
+  req: { sandbox: string; namespace: string; tool: string; args: Record<string, unknown>; timeoutSeconds: number; readOnly: boolean; shared: boolean },
+) {
+  return op(run, "/v1/sandbox/prepare", req, PrepareReply, { refused: sandboxCallRefused });
+}
+
+/** The router's sealed answer to call `id`, as a tool result's references. */
+export function finishSandboxCall(
+  run: DataPlaneRun,
+  req: { sandbox: string; namespace: string; id: string; answer: string; cap: number; previewBytes: number },
+) {
+  return op(run, "/v1/sandbox/finish", req, FinishReply, {
+    timeoutMs: LONG_CALL_TIMEOUT_MS,
+    refused: sandboxCallRefused,
+    learn: (o) => [o.inline, o.spilled?.full, o.spilled?.preview],
+  });
+}
+
+const FILE_HEADER = "x-claw-sandbox-file";
+
+/**
+ * A file the router sends as sealed records, passed on to the data plane as it comes. The proof
+ * covers the header that names the call; the data plane checks each record itself.
+ */
+export async function receiveSandboxFile(
+  run: DataPlaneRun,
+  call: { sandbox: string; namespace: string; id: string; cap: number; previewBytes: number },
+  records: ReadableStream<Uint8Array>,
+  timeoutMs: number,
+) {
+  const path = "/v1/sandbox/file";
+  const named = Buffer.from(JSON.stringify(call)).toString("base64url");
+  const headers = { ...dataPlaneHeaders(path, named, run), "content-type": "application/octet-stream", [FILE_HEADER]: named };
+  const out = await postJson(`${SERVER.dataPlaneUrl}${path}`, headers, records, FinishReply, `data plane ${path}`, AbortSignal.timeout(timeoutMs), sandboxCallRefused);
+  for (const r of [out.inline, out.spilled?.full, out.spilled?.preview]) if (r) run.facts.set(r.ref, r.facts);
+  return out;
+}
+
 /** A saved result the data plane doesn't have, named for the model. */
 const notSaved = (what: string) => (status: number, err: ErrorReply) =>
   status === 422 && err.error === "file-unavailable" ? new Error(`No saved result named ${what} in this conversation`) : undefined;
@@ -903,4 +1128,39 @@ export function grepFiles(
 export async function splitRef(run: DataPlaneRun, ref: string, opts: { minItems: number; maxItems: number }) {
   const out = await op(run, "/v1/split", { ref, ...opts }, SplitReply, { timeoutMs: LONG_CALL_TIMEOUT_MS, learn: (o) => [...(o.items ?? []), o.head, o.tail] });
   return out.items ? { ...out, items: out.items } : null;
+}
+
+// ── Stored agent texts (the data plane's plane/texts.rs) ────────────────────
+// A run's prompts, skills and memory files arrive as `⟦text:t_…⟧` markers the data plane fills in
+// its model calls. The run writes memory files and proposes skill changes there; claw-auth then
+// stores only the marker it gets back.
+
+const WrittenText = z.object({ id: z.string(), version: z.number().int(), marker: z.string(), facts: RefFactsSchema, created: z.boolean() });
+export type WrittenText = z.infer<typeof WrittenText>;
+
+/** A memory file of the run's person (or with `shared`, its agent's): `content` may hold the model's references. */
+export async function writeMemoryText(
+  run: DataPlaneRun,
+  input: { agentSlug: string; name: string; mode: "append" | "replace"; content: string; shared?: boolean },
+): Promise<WrittenText> {
+  const out = await op(run, "/v1/texts/write", input, WrittenText);
+  run.facts.set(out.id, out.facts);
+  return out;
+}
+
+const ProposedText = z.object({ id: z.string(), version: z.number().int(), base: z.number().int(), versionMarker: z.string(), diff: z.object({ added: z.number(), removed: z.number() }) });
+export type ProposedText = z.infer<typeof ProposedText>;
+export type TextChange = { edits: Array<{ oldText: string; newText: string }> } | { content: string };
+
+/** A proposed version of skill body `skill` (a text id this run may open), made on its active version. */
+export async function proposeSkillText(run: DataPlaneRun, skill: string, change: TextChange, summary?: string): Promise<ProposedText> {
+  return op(run, "/v1/texts/propose", { skill, ...change, ...(summary ? { summary } : {}) }, ProposedText, { timeoutMs: LONG_CALL_TIMEOUT_MS });
+}
+
+const SkillBlob = z.object({ id: z.string(), version: z.number().int(), data: z.string() });
+
+/** A skill file's stored text as bytes, for the session's skills dir only (deleteSessionSkills removes them). */
+export async function skillFileBytes(run: DataPlaneRun, id: string): Promise<Buffer> {
+  const { data } = await op(run, "/v1/texts/blob", { id }, SkillBlob, { timeoutMs: LONG_CALL_TIMEOUT_MS });
+  return Buffer.from(data, "base64");
 }

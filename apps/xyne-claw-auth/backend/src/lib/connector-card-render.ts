@@ -76,10 +76,6 @@ export async function resolveSuggestedConnectors(args: {
   // Named connectors win over the roster — mirrors the suggest-connectors tool,
   // for payloads from older claw builds that sent both.
   const listAll = suggestions.listAll === true && suggestions.serverTypes.length === 0;
-  const totalCount = listAll
-    ? await prisma.mcpServer.count({ where: { enabled: true, type: { notIn: [...SPACES_SERVERS] } } })
-    : undefined;
-
   const candidates = listAll
     ? await prisma.mcpServer.findMany({
         where: { enabled: true },
@@ -93,6 +89,7 @@ export async function resolveSuggestedConnectors(args: {
   // The agent's org (else the person's): built-ins, and that org's approved custom connectors.
   const orgId = id.agentOrgId ?? (await userOrgId(id.userId));
   const visibleRows = candidates.filter((row) => isUsableInOrg(row, orgId) && !SPACES_SERVERS.has(row.type));
+  const totalCount = listAll ? visibleRows.length : undefined;
   const rows = listAll ? visibleRows.slice(0, MCP_SUGGEST_ROSTER_SAMPLE) : visibleRows;
   const byType = new Map(rows.map((row) => [row.type, row]));
 

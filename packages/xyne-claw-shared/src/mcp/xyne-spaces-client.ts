@@ -42,14 +42,17 @@ export interface SpacesAuthContext {
    * /api/agent-query and `/claw` path variants are not used.
    */
   agentToken?: string;
-  /** The signed-in user's own Spaces cookie, forwarded from their browser request. */
-  cookie?: string;
+  /**
+   * The signed-in user's Claw session token (claw-auth only, with `serviceSigner`): Spaces takes
+   * the pair on the routes it opens to claw-auth calling for a user.
+   */
+  clawSession?: string;
 }
 
 /**
  * Auth headers for one Spaces request, by mode (first match wins):
  *   agent token → Bearer only;  an app token (an agent's bot, isAppToken) → Bearer only;
- *   forwarded cookie → Cookie only;
+ *   Claw session token → that token, with the service signer's assertion;
  *   service signer → a per-request service assertion (no user token alongside it);
  *   legacy user session → token + session cookies (being removed).
  * In an MCP child (no `auth`), the same modes come from XYNE_SPACES_* env vars.
@@ -63,7 +66,7 @@ export function resolveSpacesAuth(auth?: SpacesAuthContext): { headers: Record<s
   // session cookie, and only the app-token routes accept it (appTokenPath).
   const appToken = auth?.token ?? callEnv("XYNE_SPACES_TOKEN") ?? "";
   if (appToken && isAppToken(appToken)) return { agent: true, app: true, headers: { Authorization: `Bearer ${appToken}`, ...ws } };
-  if (auth?.cookie) return { agent: false, app: false, headers: { Cookie: auth.cookie, ...ws } };
+  if (auth?.clawSession) return { agent: false, app: false, headers: { "x-xyne-claw-session": auth.clawSession, ...ws } };
   // Signed per attempt by the fetch functions (an assertion is single-use and path-bound).
   if (auth?.serviceSigner) return { agent: false, app: false, headers: { ...ws } };
 

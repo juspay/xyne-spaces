@@ -9,7 +9,7 @@ import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
 import { requireAgentRun } from "../middleware/require-auth.js";
 import { renderClaudeCodeJsonl, renderMarkdown, renderClaudeProjectZip, type SessionExportRun } from "../lib/session-export.js";
 import { prisma } from "../db.js";
-import { spacesAppFetch } from "../lib/spaces-api.js";
+import { spacesBot } from "../surfaces/spaces/client.js";
 import { getDmChannelForUserAndAgent } from "../lib/spaces-db.js";
 import { gcsService } from "../services/storageService.js";
 import { withoutRunText } from "../lib/metric-sessions.js";
@@ -24,6 +24,7 @@ import { agentView, orgView, own } from "../acl/policies/agent-run.js";
 import { read } from "../acl/policies/conversation.js";
 import { channel } from "../acl/policies/spaces-target.js";
 const log = createLogger("runs");
+const SEALED_IN_CLAW = "[sealed: open in Claw]";
 
 const router = Router();
 /** Routes a running agent calls for its user; mounted under /internal/runs. */
@@ -80,7 +81,7 @@ router.get("/", guard({ who: ["user"] }), asyncHandler(async (req: Request, res:
       ...(conversationId ? { conversationId } : {}),
       limit,
     });
-    ok(res, ownTextOnly(allRuns, aliases).map(withChatLink));
+    ok(res, (await agentRunRepository.withOpenScope(ownTextOnly(allRuns, aliases))).map(withChatLink));
     return;
   }
 
@@ -92,7 +93,7 @@ router.get("/", guard({ who: ["user"] }), asyncHandler(async (req: Request, res:
     ...(agentSlug ? { agentSlug } : {}),
     limit,
   });
-  ok(res, runs.map(withChatLink));
+  ok(res, (await agentRunRepository.withOpenScope(runs)).map(withChatLink));
 }));
 
 // GET /runs/light — minimal-payload variant for the v3 home page.
@@ -130,47 +131,6 @@ router.get("/light", guard({ who: ["user"] }), asyncHandler(async (req: Request,
   ok(res, runs.map(withChatLink));
 }));
 
-// GET /runs/search — content search over the requester's OWN runs.
-//
-// Case-insensitive substring match on the task text ("find the session where
-// I asked the architect to create memory" → one call instead of paging
-// /runs/light and grepping spill files). Scoped hard to the authenticated
-// user — searching other users' runs is deliberately not offered here.
-//
-// Query params:
-//   - q: required search text (min 2 chars)
-//   - agentSlug: optional agent filter
-//   - limit: 1-50, defaults 20
-//
-// Each row is the light projection plus a `snippet`: ±120 chars of task text
-// around the first match, so the client can show WHY it matched without
-// shipping multi-KB task bodies.
-//
-// Must be declared BEFORE /:sessionId so the literal path takes precedence.
-router.get("/search", guard({ who: ["user"] }), asyncHandler(async (req: Request, res: Response) => {
-  requireRequester(req);
-  const q = typeof req.query["q"] === "string" ? req.query["q"].trim() : "";
-  if (q.length < 2) throw badRequest("q (min 2 chars) is required");
-  const agentSlug = typeof req.query["agentSlug"] === "string" ? req.query["agentSlug"] : undefined;
-  const limit = typeof req.query["limit"] === "string"
-    ? Math.min(Math.max(parseInt(req.query["limit"], 10) || 20, 1), 50)
-    : 20;
-  const rows = await agentRunRepository.searchByUser(getRequesterAliases(req), q, {
-    ...(agentSlug ? { agentSlug } : {}),
-    limit,
-  });
-  const data = rows.map(({ task, ...rest }) => {
-    const at = task.toLowerCase().indexOf(q.toLowerCase());
-    const start = Math.max(0, at - 120);
-    const end = Math.min(task.length, at + q.length + 120);
-    return {
-      ...rest,
-      snippet: `${start > 0 ? "…" : ""}${task.slice(start, end)}${end < task.length ? "…" : ""}`,
-    };
-  });
-  ok(res, data);
-}));
-
 const RUN_PAGED_DAY_MS = 24 * 60 * 60 * 1000;
 const RUN_PAGED_STATUSES = ["running", "completed", "failed", "cancelled"];
 
@@ -206,8 +166,8 @@ function parseRunWindowParam(raw: unknown, fallbackMs: number, name: string): Da
 //
 // One endpoint, two surfaces: the agent Activity tab (scope=all + agentSlug)
 // and the admin cross-agent Runs page (scope=all, no agentSlug), plus any
-// user's own history (scope=own, the default). Purely ADDITIVE — GET /runs,
-// /runs/light and /runs/search keep their existing shapes, so ChatPageV3's
+// user's own history (scope=own, the default). Purely ADDITIVE — GET /runs
+// and /runs/light keep their existing shapes, so ChatPageV3's
 // listRuns is unaffected.
 //
 // Response is FLAT: ok(res, rows, extra) puts `total`/`limit`/`offset` as
@@ -279,7 +239,7 @@ router.get("/paged", guard({ who: ["user"] }), asyncHandler(async (req: Request,
 
   // R1 (scope=own) needs nothing further — the repository hard-scopes the
   // where clause to requesterId and adds no orgId predicate, matching
-  // listByUser / listByUserLight / searchByUser.
+  // listByUser / listByUserLight.
   let orgId: string | undefined;
   // Hoisted out of the R2 branch because listPagedFacets needs it: only an
   // admin's grant spans every agent, so only an admin may have `agentSlug`
@@ -349,7 +309,7 @@ router.get("/paged", guard({ who: ["user"] }), asyncHandler(async (req: Request,
     agentRunRepository.listPaged(filter, { limit, offset }),
     wantFacets ? agentRunRepository.listPagedFacets(filter) : Promise.resolve(null),
   ]);
-  ok(res, ownTextOnly(page.rows, filter.requesterIds).map(withChatLink), { total: page.total, limit, offset, ...(facets ? { facets } : {}) });
+  ok(res, (await agentRunRepository.withOpenScope(ownTextOnly(page.rows, filter.requesterIds))).map(withChatLink), { total: page.total, limit, offset, ...(facets ? { facets } : {}) });
 }));
 
 // GET /internal/runs/by-agent/:slug — cross-user run history for one agent.
@@ -487,33 +447,19 @@ router.get("/session/export", guard({ who: ["user"], query: { conversationId: re
         res.status(404).json({ success: false, error: "Agent not found" });
         return;
       }
+      // Prompt and skill bodies are sealed (G4): claw-auth can't put them in a zip.
       const skills = (agentRow.skills ?? []).map((as) => ({
         slug: as.skill.slug,
         name: as.skill.name,
         description: as.skill.description ?? "",
-        content: as.skill.content ?? "",
-        // Ship the skill's bundled files (scripts/, assets, …) too. Without
-        // this the SKILL.md loaded but its `scripts/` folder was silently
-        // dropped on the top-level /run path — only the subagent/callable
-        // resolvers included files — so a skill that shells out to its own
-        // scripts appeared "loaded" but its scripts never materialized in the
-        // session. Mirrors subagent-resolver.ts.
-        ...((as.skill.files?.length ?? 0) > 0
-          ? {
-              files: as.skill.files.map((f) => ({
-                relativePath: f.relativePath,
-                content: f.content,
-                contentType: f.contentType ?? undefined,
-              })),
-            }
-          : {}),
+        content: SEALED_IN_CLAW,
       }));
       const zipBuffer = await renderClaudeProjectZip({
         agent: {
           slug: agentRow.slug,
           name: agentRow.name,
           description: agentRow.description ?? "",
-          systemPrompt: agentRow.systemPrompt ?? "",
+          systemPrompt: SEALED_IN_CLAW,
         },
         skills,
         runs: exportRuns,
@@ -554,7 +500,7 @@ router.get("/:sessionId", guard({ who: ["user"], params: { sessionId: own } }), 
       res.status(403).json({ success: false, error: "Forbidden" });
       return;
     }
-    res.json({ success: true, data: withChatLink(run) });
+    res.json({ success: true, data: (await agentRunRepository.withOpenScope([run])).map(withChatLink)[0] });
   } catch (err) {
     log.error("[runs] get error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
@@ -581,7 +527,12 @@ router.post("/:sessionId/share", guard({ who: ["user"], params: { sessionId: own
       return;
     }
 
-    const body = (req.body ?? {}) as { channelId?: unknown; deliverTo?: unknown };
+    const body = (req.body ?? {}) as { channelId?: unknown; deliverTo?: unknown; task?: unknown; result?: unknown };
+    // The run's text is markers (G4): the sharer's browser opens it and sends it here.
+    if (typeof body.task !== "string" || (body.result !== undefined && typeof body.result !== "string")) {
+      res.status(400).json({ success: false, error: "Open the run in the browser and send its task and result", code: "share-from-browser" });
+      return;
+    }
     const channelId = typeof body.channelId === "string" && body.channelId.trim()
       ? body.channelId.trim()
       : undefined;
@@ -626,20 +577,20 @@ router.post("/:sessionId/share", guard({ who: ["user"], params: { sessionId: own
       }
     }
 
-    const result = truncateForShare(run.result ?? "(Session completed with no result.)", 4_000, "Result truncated for sharing");
-    const originalTask = truncateForShare(run.task, 500, "Original task truncated");
+    const result = truncateForShare(body.result || "(Session completed with no result.)", 4_000, "Result truncated for sharing");
+    const originalTask = truncateForShare(body.task, 500, "Original task truncated");
     const markdownText = [
       `Continuing a session started offline with ${agent.name}`,
       result,
       quoteMarkdown(`Original task\n${originalTask}`),
     ].join("\n\n");
 
-    const postResult = (await spacesAppFetch("/chat/postMessage", {
+    const postResult = await spacesBot("chat/postMessage", { body: {
       channelId: targetChannelId,
       markdownText,
       userId: botAuth.botUserId,
       metadata: { contentFormat: "markdown" },
-    }, bot)) as { conversationId?: string; messageId?: string };
+    } }, bot);
     const newConversationId = postResult.conversationId;
     const messageId = postResult.messageId;
     if (!newConversationId || !messageId) {

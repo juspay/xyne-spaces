@@ -1,4 +1,4 @@
-const mockConfig = { enc: { enableDbEncryption: false, enableStorageEncryption: false }, vespa: {} };
+const mockConfig = { enc: { enableDbEncryption: false }, vespa: {} };
 const mockRead = jest.fn();
 const mockExtract = jest.fn();
 
@@ -25,7 +25,7 @@ const read = () => extractItem({ id: 'i1', name: 'notes.md' }, 'ws-1', 'brain-so
 
 describe('a Brain file stored without encryption', () => {
   beforeEach(() => {
-    Object.assign(mockConfig.enc, { enableDbEncryption: false, enableStorageEncryption: false });
+    Object.assign(mockConfig.enc, { enableDbEncryption: false });
     mockRead.mockResolvedValue(Buffer.from('# Rollout\n\nWe ship on Friday.\n'));
   });
 
@@ -33,8 +33,8 @@ describe('a Brain file stored without encryption', () => {
     expect((await read()).chunks.length).toBeGreaterThan(0);
   });
 
-  it.each(['enableDbEncryption', 'enableStorageEncryption'] as const)('is refused, its text in no message, with %s on', async (flag) => {
-    mockConfig.enc[flag] = true;
+  it('is refused, its text in no message, with encryption on', async () => {
+    mockConfig.enc.enableDbEncryption = true;
     const error = await read().then(() => null, (e: Error) => e);
     expect(error?.message).toMatch(/item i1 is not encrypted/);
     expect(error?.message).not.toMatch(/Friday/);

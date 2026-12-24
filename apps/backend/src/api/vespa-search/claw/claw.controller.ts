@@ -1,4 +1,4 @@
-import { api } from '@xyne/spec';
+import { api, hasText } from '@xyne/spec';
 import { CLAW_USER_PREFIX } from '@/framework/clawUser';
 import {
   BrainWriteError,
@@ -201,7 +201,8 @@ async function vespaAnswer<T>(work: () => Promise<T>): Promise<T> {
  * gateway serves it from the encrypted twins (`encryptedSummaries`), which the answer step
  * re-encrypts for Claw. cmd+K's searches never set it, and keep hashed values.
  */
-const runVespa = (request: VespaRequest) => vespaClient.search<unknown>(request.payload, { privateQuery: true, encryptedSummaries: true });
+const runVespa = (request: VespaRequest, workspaceId: string) =>
+  vespaClient.search<unknown>(request.payload, { privateQuery: true, encryptedSummaries: true, workspaceId });
 
 /** What the answer may hold, from the deployment and the caller: see AnswerPolicy. */
 const policyFor = (source: string, principal: Principal, transitCaller: TransitCaller) => ({
@@ -227,7 +228,7 @@ export const clawAreaSearch = controller(
       const principal = principalOf(user);
       const request = buildAreaSearch(body, principal);
       const shaper = answerShaper(policyFor(request.source, principal, transitCaller));
-      const answer = searchAnswerOf(await runVespa(request), shaper);
+      const answer = searchAnswerOf(await runVespa(request, principal.workspaceId), shaper);
       logShape('areaSearch', answer.hits.length + (answer.groups?.length ?? 0), shaper);
       return { success: true as const, ...answer, ...(shaper.truncated ? { truncated: true } : {}), yql: request.yql };
     }),
@@ -244,7 +245,7 @@ export const clawCorpusScan = controller(
       const totals = buildScanCount(scan, principal, null);
       const termRequests = scan.terms.map(({ term }) => buildScanCount(scan, principal, term));
       const limit = pLimit(6);
-      const [totalsRaw, ...termRaws] = await Promise.all([totals, ...termRequests].map((r) => limit(() => runVespa(r))));
+      const [totalsRaw, ...termRaws] = await Promise.all([totals, ...termRequests].map((r) => limit(() => runVespa(r, principal.workspaceId))));
       logger.info('[clawVespa] corpusScan', { terms: scan.terms.length });
       const { after, before } = scan.scope;
       return {
@@ -270,7 +271,7 @@ export const clawEvidencePack = controller(
       const pack = validateEvidencePack(body);
       const limit = pLimit(6);
       const census = pack.scan.terms.map(({ term }) => buildScanCount(pack.scan, principal, term));
-      const censusRaws = await Promise.all(census.map((r) => limit(() => runVespa(r))));
+      const censusRaws = await Promise.all(census.map((r) => limit(() => runVespa(r, principal.workspaceId))));
       const terms = pack.scan.terms.map(({ index }, i) => ({
         index,
         buckets: bucketCountsOf(censusRaws[i]).filter((b) => b.count > 0),
@@ -278,7 +279,7 @@ export const clawEvidencePack = controller(
       const { fetchList, skipped } = planPackFetches(terms);
       const termAt = new Map(pack.scan.terms.map((t) => [t.index, t.term]));
       const fetchRequests = fetchList.map((f) => buildPackFetch(pack, principal, termAt.get(f.index)!, f.bucket));
-      const fetchRaws = await Promise.all(fetchRequests.map((r) => limit(() => runVespa(r))));
+      const fetchRaws = await Promise.all(fetchRequests.map((r) => limit(() => runVespa(r, principal.workspaceId))));
       const shaper = answerShaper(policyFor(pack.scan.area.source, principal, transitCaller));
       const fetches = fetchList.map((f, i) => ({ ...f, hits: flatHitsOf(fetchRaws[i], shaper, PACK_ARRAY_ITEMS) }));
       logShape('evidencePack', fetches.reduce((n, f) => n + f.hits.length, 0), shaper);
@@ -304,7 +305,7 @@ export const clawActivityProfile = controller(
     vespaAnswer(async () => {
       const principal = principalOf(user);
       const { encrypted, dropSealed, workspaceId } = policyFor('user', principal, transitCaller);
-      const profile = activityProfileOf(await runVespa(buildActivityProfile(query.userId, principal)), { encrypted, dropSealed, workspaceId });
+      const profile = activityProfileOf(await runVespa(buildActivityProfile(query.userId, principal), principal.workspaceId), { encrypted, dropSealed, workspaceId });
       logger.info('[clawVespa] activityProfile', { found: profile !== null });
       return { success: true as const, profile };
     }),
@@ -339,7 +340,7 @@ export const clawKbSearch = controller(
     vespaAnswer(async () => {
       const principal = principalOf(user);
       const policy = kbPolicyFor(principal, transitCaller);
-      const answer = kbSearchAnswerOf(await runVespa(buildKbSearch(body, principal)), policy);
+      const answer = kbSearchAnswerOf(await runVespa(buildKbSearch(body, principal), principal.workspaceId), policy);
       logger.info('[clawVespa] kbSearch', { hits: answer.hits.length });
       return { success: true as const, ...answer };
     }),
@@ -353,7 +354,7 @@ export const clawKbDocSearch = controller(
     vespaAnswer(async () => {
       const principal = principalOf(user);
       const policy = kbPolicyFor(principal, transitCaller);
-      const raw = await runVespa(buildKbDocSearch(body.docId, body.query, principal));
+      const raw = await runVespa(buildKbDocSearch(body.docId, body.query, principal), principal.workspaceId);
       const answer = kbDocSearchAnswerOf(raw, body.limit ?? 15, policy);
       logger.info('[clawVespa] kbDocSearch', { hits: answer.hits.length });
       return { success: true as const, ...answer };
@@ -369,7 +370,7 @@ export const clawKbChunks = controller(
       const principal = principalOf(user);
       const policy = kbPolicyFor(principal, transitCaller);
       const range = { start: query.start ?? 0, limit: query.limit ?? 15 };
-      const read = kbChunksOf(await runVespa(buildKbFileRead(query.docId, principal)), range, policy);
+      const read = kbChunksOf(await runVespa(buildKbFileRead(query.docId, principal), principal.workspaceId), range, policy);
       if (!read) throw new ContractError(404, { error: 'No such file in the knowledge base.' });
       logger.info('[clawVespa] kbChunks', { chunks: read.chunks.length });
       return { success: true as const, ...read };
@@ -449,14 +450,14 @@ function lookupIds(principal: BrainPrincipal, asked: string): string[] {
 /** A page with the docIds of the pages linking to it. */
 async function brainPageRead(docId: string, principal: BrainPrincipal, policy: ReturnType<typeof brainPolicyFor>, full: boolean) {
   const [pageRaw, linkedRaw] = await Promise.all([
-    runVespa(buildPagesByDocId(lookupIds(principal, docId), principal)),
-    runVespa(buildLinkedFrom(docId, principal, full ? LINKED_FROM_FULL : LINKED_FROM_SHOWN)),
+    runVespa(buildPagesByDocId(lookupIds(principal, docId), principal), principal.workspaceId),
+    runVespa(buildLinkedFrom(docId, principal, full ? LINKED_FROM_FULL : LINKED_FROM_SHOWN), principal.workspaceId),
   ]);
   const page = pageHitsOf(pageRaw, policy, true).pages[0];
   if (!page) return null;
   // Read by slug: what links to it is found by its docId (links hold docIds).
   const found = typeof page['docId'] === 'string' ? page['docId'] : docId;
-  const linkedAnswer = found === docId ? linkedRaw : await runVespa(buildLinkedFrom(found, principal, full ? LINKED_FROM_FULL : LINKED_FROM_SHOWN));
+  const linkedAnswer = found === docId ? linkedRaw : await runVespa(buildLinkedFrom(found, principal, full ? LINKED_FROM_FULL : LINKED_FROM_SHOWN), principal.workspaceId);
   const linked = pageHitsOf(linkedAnswer, policy);
   return {
     page,
@@ -498,20 +499,20 @@ export const clawBrainSearch = controller(
   { rateLimit: brainReadLimiter, encryptAnswer: true, invalidRequest: invalidVespaRequest },
   async ({ body, user, transitCaller }) =>
     vespaAnswer(async () => {
-      if (!body.keywords && !hasSearchFilters(body)) {
+      if (!hasText(body.keywords) && !hasSearchFilters(body)) {
         throw new ContractError(400, { error: 'Give keywords, or a filter (kind, after, before or participant).' });
       }
       const principal = await brainPrincipalOf(user, body.scope);
       const policy = brainPolicyFor('brain_page', principal, transitCaller);
       let folderId: string | null = null;
       if (body.folder) {
-        folderId = folderIdOf(await runVespa(buildFolderLookup(body.folder, principal)));
+        folderId = folderIdOf(await runVespa(buildFolderLookup(body.folder, principal), principal.workspaceId));
         if (!folderId) throw new ContractError(404, { error: 'No such folder in your brain. List them with spaces-brain-folders.' });
       }
       const offset = body.offset ?? 0;
       const [pagesRaw, sourcesRaw] = await Promise.all([
-        runVespa(buildPageSearch(body, principal, folderId)),
-        offset === 0 ? runVespa(buildSourceSearch(body, principal, folderId)) : Promise.resolve(null),
+        runVespa(buildPageSearch(body, principal, folderId), principal.workspaceId),
+        offset === 0 ? runVespa(buildSourceSearch(body, principal, folderId), principal.workspaceId) : Promise.resolve(null),
       ]);
       const { totalCount, pages } = pageHitsOf(pagesRaw, policy);
       const sources = sourcesRaw ? sourceHitsOf(sourcesRaw, { ...policy, source: 'brain_source' }) : [];
@@ -570,7 +571,7 @@ export const clawBrainTitles = controller(
     vespaAnswer(async () => {
       const principal = await brainPrincipalOf(user, body.scope);
       const docIds = [...new Set(body.docIds.flatMap((id) => lookupIds(principal, id)))].slice(0, TITLES_MAX * 2);
-      const { pages } = pageHitsOf(await runVespa(buildPageTitles(docIds, principal)), brainPolicyFor('brain_page', principal, transitCaller));
+      const { pages } = pageHitsOf(await runVespa(buildPageTitles(docIds, principal), principal.workspaceId), brainPolicyFor('brain_page', principal, transitCaller));
       return { success: true as const, pages: pages.map(pageRefOf) };
     }),
 );
@@ -583,7 +584,7 @@ export const clawBrainSource = controller(
     vespaAnswer(async () => {
       const principal = await brainPrincipalOf(user, query.scope);
       const read = sourceReadOf(
-        await runVespa(buildSourceRead(query.sourceId, principal)),
+        await runVespa(buildSourceRead(query.sourceId, principal), principal.workspaceId),
         { ...(query.from ? { from: query.from } : {}), ...(query.to ? { to: query.to } : {}) },
         brainPolicyFor('brain_source', principal, transitCaller),
       );
@@ -601,7 +602,7 @@ export const clawBrainFolders = controller(
     vespaAnswer(async () => {
       // No query string: no query object.
       const principal = await brainPrincipalOf(user, query?.scope);
-      const raw = await runVespa(buildFolders(principal));
+      const raw = await runVespa(buildFolders(principal), principal.workspaceId);
       return { success: true as const, folders: foldersOf(raw, brainPolicyFor('brain_folder', principal, transitCaller)) };
     }),
 );
@@ -672,7 +673,7 @@ export const clawBrainTaskSearch = controller(
       const principal = await brainPrincipalOf(user, 'calls');
       const policy = brainPolicyFor('brain_page', principal, transitCaller);
       const trackDocId = body.track ? askedPageId(principal.userId, body.track) : null;
-      const answer = await runVespa(buildTaskSearch(body, principal, trackDocId));
+      const answer = await runVespa(buildTaskSearch(body, principal, trackDocId), principal.workspaceId);
       const { pages } = pageHitsOf(answer, policy, true);
       return { success: true as const, tasks: pages };
     }),

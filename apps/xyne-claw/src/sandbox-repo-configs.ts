@@ -36,7 +36,7 @@ export function installSandboxRepoConfigLoader(): void {
       return await fetchRepoConfigs();
     } catch (err) {
       // once per run per retry window (repo-config-source.ts): its pinned profile may be missing until one succeeds
-      log.warn(`[sandbox-repo-configs] fetch failed run=${runOf() ?? "-"}, using cached/static configs: ${err instanceof Error ? err.message : String(err)}`);
+      log.warn(`[sandbox-repo-configs] fetch failed run=${runOf() ?? "-"}, using the last loaded ones, if any: ${err instanceof Error ? err.message : String(err)}`);
       throw err;
     }
   }, runOf);

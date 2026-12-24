@@ -28,7 +28,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { z } from "zod";
 import { openRecords, sealRecords } from "./encryption-client.js";
-import { forEachMarker } from "./markers.js";
+import { collectRefMarkers } from "./markers.js";
 import { createLogger } from "./logger.js";
 
 const log = createLogger("sealed-session");
@@ -61,9 +61,8 @@ function metaOf(entry: FileEntry): LineMeta {
   const meta: LineMeta = { i: e.id, t: e.type };
   if (e.parentId !== undefined) meta.p = e.parentId;
   if (typeof e.message?.role === "string") meta.r = e.message.role;
-  const refs = new Set<string>();
-  forEachMarker(entry, (id) => refs.add(id));
-  if (refs.size > 0) meta.f = [...refs];
+  const refs = collectRefMarkers(entry);
+  if (refs.length > 0) meta.f = refs;
   return meta;
 }
 

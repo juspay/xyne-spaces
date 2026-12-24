@@ -21,7 +21,8 @@ import { redisService } from "../redis.js";
 import { errMsg } from "./errors.js";
 import { internalFetch } from "./safe-fetch.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
-import { SpacesApiError, spacesAppFetch } from "./spaces-api.js";
+import { SpacesApiError } from "xyne-claw-shared/mcp/xyne-spaces-client";
+import { spacesAppFetch, spacesBot } from "../surfaces/spaces/client.js";
 import { getAgentBotAuth, type AgentBotAuth, type BotRef } from "./spaces-bot.js";
 import type { ApprovedRun } from "./data-plane.js";
 
@@ -138,9 +139,9 @@ async function signedFlow(binding: BrainCardBinding, state: BrainCardState): Pro
 /** Replace the card's flow; "gone" when Spaces no longer has the message. */
 async function updateCard(bot: BotRef, auth: AgentBotAuth, card: BrainCardRecord, flowJSON: FlowDefinition): Promise<"ok" | "gone"> {
   try {
-    await spacesAppFetch(
-      "/chat/updateMessage",
-      { messageId: card.messageId, flowJSON, userId: auth.botUserId, channelId: card.channelId },
+    await spacesBot(
+      "chat/updateMessage",
+      { body: { messageId: card.messageId, flowJSON, userId: auth.botUserId, channelId: card.channelId } },
       bot,
     );
     return "ok";
@@ -216,12 +217,12 @@ async function drawBrainCard(
     // conversation Spaces gave it and add **Build all**.
     const dm = (await spacesAppFetch("/channel/openDm", { targetUserId: spacesUserId, workspaceId }, bot)) as { channelId?: string };
     if (!dm?.channelId) throw new Error("Spaces opened no DM with the person");
-    const posted = (await spacesAppFetch(
-      "/chat/postMessage",
-      { channelId: dm.channelId, flow: buildBrainBuildFlow(state), userId: auth.botUserId, workspaceId },
+    const posted = await spacesBot(
+      "chat/postMessage",
+      { body: { channelId: dm.channelId, flow: buildBrainBuildFlow(state), userId: auth.botUserId, workspaceId } },
       bot,
-    )) as { messageId?: string; conversationId?: string; channelId?: string };
-    if (!posted?.messageId || !posted.conversationId) throw new Error("Spaces posted the brain card without a message or conversation id");
+    );
+    if (!posted.messageId || !posted.conversationId) throw new Error("Spaces posted the brain card without a message or conversation id");
     const newCard: BrainCardRecord = {
       messageId: posted.messageId,
       channelId: posted.channelId ?? dm.channelId,

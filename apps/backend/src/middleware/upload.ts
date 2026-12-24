@@ -965,7 +965,7 @@ const brainFiles = multer({
 
 /** Whether the app encrypts the files it uploads, by the same settings it reads (GET /transit/config; dashboard fileEncryptionActive). */
 async function appEncryptsFiles(): Promise<boolean> {
-  return config.enc.enableStorageEncryption && (await getEncryptionProvider().getClientConfig()).apiClientEncryptionEnabled;
+  return config.enc.enableDbEncryption && (await getEncryptionProvider().getClientConfig()).apiClientEncryptionEnabled;
 }
 
 /** Files into the caller's own Brain: whose Brain it is comes first, so nothing is read or stored for anyone else. */

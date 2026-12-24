@@ -1,9 +1,11 @@
 import { prisma } from "../db.js";
+import type { RunAttachment } from "./delivered-files.js";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
-import { SpacesApiError, spacesAppFetch, spacesAppFetchMultipart } from "./spaces-api.js";
+import { SpacesApiError, botFiles, spacesBot } from "../surfaces/spaces/client.js";
+import { postAgentMessage } from "../surfaces/spaces/post-message.js";
 import type { BotRef } from "./spaces-bot.js";
 
 const log = createLogger("scheduled-job-card");
@@ -38,7 +40,7 @@ export interface JobRunSummary {
 }
 
 export type JobRunDelivery =
-  | { kind: "output"; markdownText: string; attachments?: Array<{ fileName: string; mimeType: string; data: string }> }
+  | { kind: "output"; markdownText: string; attachments?: RunAttachment[] }
   | { kind: "failure"; error: string | null | undefined };
 
 interface JobCardRef {
@@ -166,31 +168,21 @@ async function loadHistory(jobId: string): Promise<JobRunSummary[]> {
 }
 
 async function postCard(target: JobCardTarget, markdownText: string): Promise<JobCardRef | null> {
-  const resp = (await spacesAppFetch(
-    "/chat/postMessage",
-    {
-      channelId: target.channelId,
-      markdownText,
-      userId: target.spacesAppUserId,
-      workspaceId: target.workspaceId,
-      metadata: { contentFormat: "markdown" },
-    },
-    target.bot,
-  )) as { messageId?: string; conversationId?: string } | null;
-  if (!resp?.messageId || !resp.conversationId) return null;
+  const resp = await postAgentMessage(target.bot, { channelId: target.channelId, markdownText, metadata: { contentFormat: "markdown" } });
+  if (!resp.messageId || !resp.conversationId) return null;
   return { channelId: target.channelId, conversationId: resp.conversationId, messageId: resp.messageId };
 }
 
 async function editCard(target: JobCardTarget, ref: JobCardRef, markdownText: string): Promise<void> {
-  await spacesAppFetch(
-    "/chat/updateMessage",
-    {
+  await spacesBot(
+    "chat/updateMessage",
+    { body: {
       messageId: ref.messageId,
       channelId: ref.channelId,
       markdownText,
       userId: target.spacesAppUserId,
       metadata: { contentFormat: "markdown" },
-    },
+    } },
     target.bot,
   );
 }
@@ -201,32 +193,26 @@ async function postReply(
   delivery: Extract<JobRunDelivery, { kind: "output" }>,
 ): Promise<string | undefined> {
   if (delivery.attachments?.length) {
-    const form = new FormData();
-    for (const att of delivery.attachments) {
-      form.append("files", new Blob([Buffer.from(att.data, "base64")], { type: att.mimeType }), att.fileName);
-    }
-    form.append("channelId", ref.channelId);
-    form.append("conversationId", ref.conversationId);
-    form.append("userId", target.spacesAppUserId);
-    form.append("workspaceId", target.workspaceId);
-    form.append("markdownText", delivery.markdownText);
-    form.append("metadata", JSON.stringify({ contentFormat: "markdown" }));
-    const resp = (await spacesAppFetchMultipart("/files/filesUpload", form, target.bot)) as { messageId?: string } | null;
-    return resp?.messageId;
+    const resp = await spacesBot("files/filesUpload", {
+      body: {
+        channelId: ref.channelId,
+        conversationId: ref.conversationId,
+        userId: target.spacesAppUserId,
+        workspaceId: target.workspaceId,
+        markdownText: delivery.markdownText,
+        metadata: { contentFormat: "markdown" },
+      },
+      files: botFiles(delivery.attachments),
+    }, target.bot);
+    return resp.messageId;
   }
-  const resp = (await spacesAppFetch(
-    "/chat/postMessage",
-    {
-      channelId: ref.channelId,
-      conversationId: ref.conversationId,
-      markdownText: delivery.markdownText,
-      userId: target.spacesAppUserId,
-      workspaceId: target.workspaceId,
-      metadata: { contentFormat: "markdown" },
-    },
-    target.bot,
-  )) as { messageId?: string } | null;
-  return resp?.messageId;
+  const resp = await postAgentMessage(target.bot, {
+    channelId: ref.channelId,
+    conversationId: ref.conversationId,
+    markdownText: delivery.markdownText,
+    metadata: { contentFormat: "markdown" },
+  });
+  return resp.messageId;
 }
 
 const threadGone = (err: unknown): boolean =>

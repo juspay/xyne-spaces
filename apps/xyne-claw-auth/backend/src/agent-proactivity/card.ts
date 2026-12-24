@@ -1,24 +1,22 @@
 /**
  * The generated routing card: what Spaces matches channel questions against to pick an
  * agent nobody tagged, unless the owner wrote their own text. xyne-claw writes it from
- * the agent's prompt and tools (routing-card.ts); this keeps it current.
+ * the agent's description, tools and skills (routing-card.ts); this keeps it current.
+ * The prompt is sealed (G4) and never sent; its version still marks the card stale. Run
+ * tasks and answers are markers (G4), so what people asked it is no longer evidence.
  *
- * Regenerated when the prompt or tools change, and weekly once people have asked it new
- * things, so the daily sweep costs an LLM call per changed agent, not per agent.
+ * Regenerated when the prompt or tools change, so the daily sweep costs an LLM call per
+ * changed agent, not per agent.
  */
 
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
-import { currentPrincipal, runAs } from "../acl/principal.js";
-import { userPrincipal } from "../acl/identity.js";
-import { agentView } from "../acl/policies/agent-run.js";
+import { runAs } from "../acl/principal.js";
+import { agentPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
 import { CONFIG } from "../config.js";
 import { runtimeAuthHeaders } from "../lib/internal-call.js";
 import { createLogger } from "../logger.js";
-import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
-import { publicChannels } from "./spaces-scope.js";
-import { parseSlashCommand } from "../lib/parseSlashCommand.js";
 import { isProactivityEnabled, readGeneratedCard, type GeneratedCard } from "./config.js";
 import { usageHeaders } from "../lib/http.js";
 import { internalFetch } from "../lib/safe-fetch.js";
@@ -27,17 +25,9 @@ const log = createLogger("agent-proactivity-card");
 
 const TOOL_KEYS = ["direct", "custom", "subagents", "callableAgents"] as const;
 
-/** Questions people tagged the agent with, as evidence of what it is asked in its own words. */
-const ASKED_MAX = 30;
-const ASKED_CHARS = 200;
-const ASKED_DAYS = 90;
-/** A card with newer questions waits this long before it is rewritten with them. */
-const ASKED_REFRESH_MS = 7 * 24 * 3600_000;
-
 interface CardSource {
   name: string;
   description: string;
-  systemPrompt: string;
   tools: string[];
   /** Attached skills as "name: description", which say what it knows how to do. */
   skills: string[];
@@ -46,7 +36,6 @@ interface CardSource {
 function cardSource(agent: {
   name: string;
   description: string;
-  systemPrompt: string;
   config: unknown;
   skills: Array<{ skill: { name: string; description: string; enabled: boolean } }>;
 }): CardSource {
@@ -57,7 +46,6 @@ function cardSource(agent: {
   return {
     name: agent.name,
     description: agent.description,
-    systemPrompt: agent.systemPrompt,
     tools: [...new Set(names)].sort(),
     skills: agent.skills
       .filter(({ skill }) => skill.enabled)
@@ -66,66 +54,8 @@ function cardSource(agent: {
   };
 }
 
-const hashOf = (source: CardSource): string => createHash("sha256").update(JSON.stringify(source)).digest("hex");
-
-/**
- * The question in a tagged run's task: `/goal <text>` and `/queue <text>` carry it, other
- * slash commands (`/stop`, `/status`…) ask nothing, and `/fast <text>` and the like are
- * the text after the command.
- */
-function questionIn(task: string): string | null {
-  const command = parseSlashCommand(task);
-  if (command?.kind === "goalStart") return command.condition;
-  if (command?.kind === "queueAdd") return command.message;
-  if (command) return null;
-  return task.trim().replace(/^\/\S+\s*/, "");
-}
-
-/** A question the agent was tagged with, and how its reply began: answered, or declined. */
-type Asked = { question: string; reply?: string };
-
-/**
- * What people asked the agent when they tagged it in a public channel and it answered,
- * newest first: the words routing has to match. Private channels and DMs stay out,
- * since the card is shown to anyone who can see the agent. Null when the acting principal
- * may not read them.
- */
-async function askedOf(slug: string, orgId: string, botUserId: string): Promise<{ asked: Asked[]; newest: Date | null } | null> {
-  // Other people's tagged runs: open only to an editor of the agent (agentView opens them).
-  const p = currentPrincipal();
-  if (!p || !(await agentView(p, slug))) return null;
-  const runs = await prisma.agentRun.findMany({
-    where: {
-      agentSlug: slug,
-      orgId,
-      triggerSource: "spaces",
-      status: "completed",
-      channelId: { not: null },
-      OR: [{ rating: null }, { rating: { not: "down" } }],
-      startedAt: { gte: new Date(Date.now() - ASKED_DAYS * 24 * 3600_000) },
-    },
-    orderBy: { startedAt: "desc" },
-    take: ASKED_MAX * 5,
-    select: { task: true, result: true, channelId: true, startedAt: true },
-  });
-  const workspaceId = runs.length > 0 ? await getWorkspaceIdForUser(botUserId, "proactivity") : null;
-  const open = workspaceId
-    ? await publicChannels({ userId: botUserId, workspaceId }, [...new Set(runs.map((run) => run.channelId!))])
-    : new Set<string>();
-  const asked = new Map<string, Asked>();
-  let newest: Date | null = null;
-  for (const run of runs) {
-    if (asked.size >= ASKED_MAX) break;
-    if (!open.has(run.channelId!)) continue;
-    const text = (questionIn(run.task) ?? "").replace(/\s+/g, " ").trim().slice(0, ASKED_CHARS);
-    const key = text.toLowerCase();
-    if (!text || asked.has(key)) continue;
-    const reply = (run.result ?? "").replace(/\s+/g, " ").trim().slice(0, ASKED_CHARS);
-    asked.set(key, { question: text, ...(reply ? { reply } : {}) });
-    newest ??= run.startedAt;
-  }
-  return { asked: [...asked.values()], newest };
-}
+const hashOf = (source: CardSource, promptVersion: number | null): string =>
+  createHash("sha256").update(JSON.stringify({ ...source, promptVersion })).digest("hex");
 
 /**
  * Regenerates the card when it is missing or stale, or always with `force`, which also
@@ -140,7 +70,7 @@ export async function refreshRoutingCard(agentId: string, opts: { force?: boolea
       orgId: true,
       name: true,
       description: true,
-      systemPrompt: true,
+      activePromptVersion: true,
       config: true,
       spacesAppUserId: true,
       skills: { select: { skill: { select: { name: true, description: true, enabled: true } } } },
@@ -151,18 +81,9 @@ export async function refreshRoutingCard(agentId: string, opts: { force?: boolea
   if (!opts.force && !isProactivityEnabled(agent.config)) return null;
 
   const source = cardSource(agent);
-  const sourceHash = hashOf(source);
+  const sourceHash = hashOf(source, agent.activePromptVersion);
   const current = readGeneratedCard(agent.config);
-  const seen = await askedOf(agent.slug, agent.orgId, agent.spacesAppUserId);
-  // Without the asked questions, don't overwrite a card that may have them.
-  if (!seen && current && !opts.force) {
-    log.warn(`[card] kept agent=${agent.slug}: its tagged questions aren't readable here`);
-    return current;
-  }
-  const { asked, newest } = seen ?? { asked: [], newest: null };
-  const generatedAt = current ? new Date(current.generatedAt).getTime() : 0;
-  const newQuestions = newest !== null && newest.getTime() > generatedAt && Date.now() - generatedAt > ASKED_REFRESH_MS;
-  if (!opts.force && current?.sourceHash === sourceHash && !newQuestions) return current;
+  if (!opts.force && current?.sourceHash === sourceHash) return current;
 
   const url = `${CONFIG.xyneClawUrl}/generate-routing-card`;
   const res = await internalFetch(url, {
@@ -172,7 +93,7 @@ export async function refreshRoutingCard(agentId: string, opts: { force?: boolea
       ...runtimeAuthHeaders("POST", url),
       ...usageHeaders({ agentSlug: agent.slug, orgId: agent.orgId }),
     },
-    body: JSON.stringify({ ...source, asked }),
+    body: JSON.stringify({ ...source, asked: [] }),
     signal: AbortSignal.timeout(240_000),
   });
   const body = (await res.json().catch(() => null)) as { success?: boolean; data?: { card?: string }; error?: string } | null;
@@ -181,7 +102,7 @@ export async function refreshRoutingCard(agentId: string, opts: { force?: boolea
 
   const card: GeneratedCard = { text, sourceHash, generatedAt: new Date().toISOString() };
   await saveCard(agentId, card);
-  log.info(`[card] generated agent=${agent.slug} chars=${text.length} asked=${asked.length}`);
+  log.info(`[card] generated agent=${agent.slug} chars=${text.length}`);
   return card;
 }
 
@@ -207,18 +128,19 @@ async function saveCard(agentId: string, card: GeneratedCard): Promise<void> {
 
 /**
  * Every agent with a Spaces bot whose card is missing or stale. One at a time: it's an LLM call
- * each. Each runs as the agent's owner in its org, the editor who may read the questions the
- * agent was tagged with (askedOf); an agent with no owner keeps its card unless it has none.
+ * each. Each runs as the agent's owner in its org, or as the agent when it has none.
  */
 export async function refreshStaleRoutingCards(): Promise<{ checked: number; failed: number }> {
-  const agents = await prisma.agent.findMany({
+  const agents = await runAs(servicePrincipal("scheduler"), () => prisma.agent.findMany({
     where: { enabled: true, spacesAppUserId: { not: null } },
     select: { id: true, slug: true, orgId: true, ownerUserId: true },
-  });
+  }));
   let failed = 0;
   for (const agent of agents) {
-    const refresh = async () =>
-      agent.ownerUserId ? runAs(await userPrincipal(agent.ownerUserId, agent.orgId), () => refreshRoutingCard(agent.id)) : refreshRoutingCard(agent.id);
+    const refresh = async () => {
+      const editor = agent.ownerUserId ? await userPrincipal(agent.ownerUserId, agent.orgId) : agentPrincipal(agent.orgId, agent.slug);
+      return runAs(editor, () => refreshRoutingCard(agent.id));
+    };
     await refresh().catch((err: unknown) => {
       failed += 1;
       log.warn(`[card] refresh failed agent=${agent.slug}: ${err instanceof Error ? err.message : err}`);

@@ -96,9 +96,13 @@ const IDENTITY_HEADERS = new Set(["x-user-id", "x-spaces-user-id", "x-org-id", "
 const RAW_SQL = /^\$(query|execute)Raw(Unsafe|Typed)?$/;
 
 /** What limits a raw read of a ruled table: rawScope() for its model, or the metrics' own filters. */
+const RUN_FILTER = /\b(windowPredicate|statsWindowPredicate|sessionFilter|filteredSource)\(/;
 const METRICS_FILTERS = {
-  agent_runs: /\b(windowPredicate|statsWindowPredicate|sessionFilter|filteredSource)\(/,
+  agent_runs: RUN_FILTER,
+  agent_run_stats: RUN_FILTER,
+  agent_run_tool_stats: RUN_FILTER,
   memory_recall_hits: /\brecallScope\(/,
+  llm_call_usage: /\b(filterSql|usageScope)\(/,
 };
 
 function hasFilter(source, table, model) {
@@ -143,7 +147,8 @@ function checkScope(context, arg) {
   if (!node) return;
   const source = context.sourceCode.getText(node);
   const sql = node.type === "TemplateLiteral" ? node.quasis.map((q) => q.value.raw).join(" ? ") : source;
-  const words = new Set(sql.toLowerCase().match(/\w+/g));
+  // A column named like a table (`COUNT(*) AS "agents"`) reads no table.
+  const words = new Set(sql.toLowerCase().replace(/\bas\s+"?\w+"?/g, " ").match(/\w+/g));
   for (const [table, model] of ruledTables()) {
     if (words.has(table) && !hasFilter(source, table, model)) context.report({ node: arg, messageId: "refused", data: { table, model } });
   }

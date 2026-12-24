@@ -101,6 +101,7 @@ internalRouter.get("/callable-agent-spec", requireAgentRun, guard({ who: ["run"]
           userId,
           agentSlug: resolvedSpec.spec.slug,
           ...(resolvedSpec.spec.spacesAppId ? { spacesAppId: resolvedSpec.spec.spacesAppId } : {}),
+          orgId: resolvedSpec.callerOrgId,
           callee: true,
           runIssuedAt: req.session?.runIssuedAt,
           ttlSeconds: 6 * 60 * 60,
@@ -484,6 +485,11 @@ router.post(
   requireRuntime,
   requireResultToken((req) => req.params["id"]),
   guard({ who: ["run"], params: { id: session.own } }),
+  // The answer is opened from the run the path names.
+  (req, _res, next) => {
+    if (req.body && typeof req.body === "object") (req.body as Record<string, unknown>)["sessionId"] = req.params["id"];
+    next();
+  },
   revealAnswerBody,
   async (req: Request<{ id: string }>, res: Response) => {
     const { id } = req.params;

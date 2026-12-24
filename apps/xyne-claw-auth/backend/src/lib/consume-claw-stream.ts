@@ -19,6 +19,7 @@
 import { Agent } from "undici";
 import { errMsg } from "./errors.js";
 import { finishAnswer, revealProgress, sanitizeAnswer } from "./reveal-answer.js";
+import { namesFile } from "./delivered-files.js";
 import { ClawSseParser, type ClawStreamEvent, type ClawDoneStatus, type Todo, type UiWidget } from "xyne-claw-shared";
 import { ingestArtifactSignals } from "./conversation-artifact-signals.js";
 import { internalServiceHeaders } from "./internal-service-auth.js";
@@ -163,6 +164,8 @@ export async function consumeAlreadyOpenStream(
         if (event.event === "invocation") event.toolInvocation = await revealProgress(event.sessionId, event.toolInvocation);
         // An MCP tool's file arrives sealed; open it before any handler forwards it.
         if (event.event === "attachment") event.attachment = await revealProgress(event.sessionId, event.attachment);
+        // A large file comes with the answer.
+        if (event.event === "attachment" && namesFile(event.attachment)) continue;
         try { handlers.onAny?.(event); } catch (err) { logHandlerError("onAny", err); }
         await dispatch(event, handlers);
         if (artifactContext) scheduleIngest(event, artifactContext, ingestGate);
@@ -258,10 +261,9 @@ function scheduleIngest(event: ClawStreamEvent, ctx: StreamArtifactContext, gate
 async function ingestFrame(event: ClawStreamEvent, ctx: StreamArtifactContext): Promise<void> {
   try {
     if (event.event !== "invocation") return;
-    const inv = event.toolInvocation as { toolName?: unknown; result?: unknown; isError?: unknown } | null;
+    const inv = event.toolInvocation as { isError?: unknown; facts?: { artifacts?: unknown } } | null;
     if (!inv || typeof inv !== "object" || inv.isError === true) return;
-    if (typeof inv.toolName !== "string") return;
-    await ingestArtifactSignals({ ...ctx, toolName: inv.toolName, toolResult: inv.result });
+    await ingestArtifactSignals({ ...ctx, artifacts: inv.facts?.artifacts });
   } catch (err) {
     logHandlerError(`${event.event}:artifact-ingest`, err);
   }

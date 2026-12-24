@@ -3,6 +3,9 @@ import { BRAIN_BUILDER_AGENT_SLUG, brainBuilderAgentDefinition } from "xyne-claw
 import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
+import { getDefaultOrgId } from "./users-jit.js";
+import { copyStoredText } from "./data-plane.js";
+import { agentRepository } from "../repositories/index.js";
 
 const log = createLogger("provision-org-agents");
 
@@ -10,8 +13,9 @@ const DEFAULT_AGENT_SLUGS = ["ask-ai", "xyne-spaces-architect", "call-intelligen
 
 /**
  * Idempotent: copies `ask-ai`, `xyne-spaces-architect` and `call-intelligence`
- * into `orgId` from the oldest org that already has them. Safe to call multiple
- * times — skips slugs that already exist, and exits immediately when all are present.
+ * into `orgId` from the default org's global agents and skills. Safe to call multiple
+ * times — skips slugs that already exist with a prompt (one left without, its copy having
+ * failed, is done again), and exits immediately when all are present.
  *
  * Copies: agent row, skills (with content), AgentSkill links, AgentTool links.
  * Does NOT copy: AgentProviderCredentials, spacesAppId/Token, signingSecret,
@@ -24,7 +28,7 @@ export async function provisionDefaultAgents(orgId: string): Promise<void> {
     );
   }
   const existing = await prisma.agent.findMany({
-    where: { orgId, slug: { in: [...DEFAULT_AGENT_SLUGS] } },
+    where: { orgId, slug: { in: [...DEFAULT_AGENT_SLUGS] }, systemPrompt: { not: "" } },
     select: { slug: true },
   });
 
@@ -32,12 +36,15 @@ export async function provisionDefaultAgents(orgId: string): Promise<void> {
   const toProvision = DEFAULT_AGENT_SLUGS.filter((s) => !existingSlugs.has(s));
   if (toProvision.length === 0) return;
 
+  const defaultOrgId = await getDefaultOrgId();
+  if (!defaultOrgId || defaultOrgId === orgId) return;
+
   for (const slug of toProvision) {
     const source = await prisma.agent.findFirst({
-      where: { slug, orgId: { not: orgId } },
-      orderBy: { createdAt: "asc" },
+      where: { slug, orgId: defaultOrgId, scope: "global" },
       include: {
         skills: {
+          where: { skill: { scope: "global" } },
           include: { skill: true },
         },
         tools: true,
@@ -45,7 +52,7 @@ export async function provisionDefaultAgents(orgId: string): Promise<void> {
     });
 
     if (!source) {
-      log.warn(`[provision-org-agents] no source agent for slug=${slug} — skipping (no org has it yet)`);
+      log.warn(`[provision-org-agents] the default org has no global agent slug=${slug} — skipping`);
       continue;
     }
 
@@ -56,7 +63,8 @@ export async function provisionDefaultAgents(orgId: string): Promise<void> {
         orgId,
         name: source.name,
         description: source.description,
-        systemPrompt: source.systemPrompt,
+        // The copy of the source's text, below: a new agent's prompt starts at the data plane.
+        systemPrompt: "",
         scope: source.scope,
         color: source.color,
         config: (source.config ?? {}) as Prisma.InputJsonValue,
@@ -66,6 +74,10 @@ export async function provisionDefaultAgents(orgId: string): Promise<void> {
       },
       update: {},
     });
+    if (newAgent.systemPrompt === "") {
+      const put = await copyStoredText("agent-prompt", { orgId: source.orgId, agentId: source.id }, { orgId, agentId: newAgent.id }, "provision");
+      if (put) await agentRepository.createAndActivatePromptVersion({ agentId: newAgent.id, put });
+    }
 
     for (const agentSkill of source.skills) {
       const sk = agentSkill.skill;
@@ -76,13 +88,17 @@ export async function provisionDefaultAgents(orgId: string): Promise<void> {
           orgId,
           name: sk.name,
           description: sk.description,
-          content: sk.content,
+          content: "",
           source: sk.source,
           scope: sk.scope,
           enabled: sk.enabled,
         },
         update: {},
       });
+      if (newSkill.content === "") {
+        const put = await copyStoredText("skill-body", { orgId: sk.orgId, skillId: sk.id }, { orgId, skillId: newSkill.id }, "provision");
+        if (put) await prisma.skill.update({ where: { id: newSkill.id }, data: { content: put.marker } });
+      }
       await prisma.agentSkill.upsert({
         where: { agentId_skillId: { agentId: newAgent.id, skillId: newSkill.id } },
         create: { agentId: newAgent.id, skillId: newSkill.id },

@@ -96,6 +96,17 @@ export const clawVespaHitFields = z
   })
   .partial();
 
+/** Text searched for, `min` to `max` characters when readable; sealed, its ciphertext (up to 3 bytes a character, in base64). */
+const searchWords = (max: number, min = 0) =>
+  unreadableString(
+    z
+      .string()
+      .trim()
+      .min(min)
+      .max(max * 6 + 100)
+      .refine((value) => value.startsWith('ENC:') || value.length <= max, `at most ${max} characters`),
+  );
+
 const clawVespaHit = z.object({ relevance: z.number(), fields: clawVespaHitFields });
 const countBucket = z.object({ key: z.number(), count: z.number() });
 // Terms are answered by their position in the request: an answer never repeats a string the
@@ -372,10 +383,13 @@ export const claw = route('/claw', {
     method: 'POST',
     path: '/brain/search',
     body: z.object({
-      /** May be empty when `kind`, `after`/`before` or `participant` is given: the filters alone select. */
-      keywords: z.string().trim().max(500),
-      /** One sentence of what is wanted, embedded for the vector half; the keywords when absent. */
-      meaning: z.string().trim().max(2000).optional(),
+      /**
+       * The words searched for: Claw's data plane seals them, and only the Vespa gateway opens them. May be empty when `kind`,
+       * `after`/`before` or `participant` is given: the filters alone select.
+       */
+      keywords: searchWords(500),
+      /** One sentence of what is wanted, embedded for the vector half; the keywords when absent. Sealed as they are. */
+      meaning: searchWords(2000).optional(),
       /** A folder's docId or path: only pages and sources in it or its subfolders. */
       folder: z.string().trim().min(1).max(500).optional(),
       /** Exact search ("grep"): only results containing `keywords` as an exact phrase; no search by meaning. */
@@ -386,8 +400,8 @@ export const claw = route('/claw', {
       after: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
       /** Events before this date, exclusive, YYYY-MM-DD (UTC). */
       before: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-      /** A person's name as written in events: only events they took part in. */
-      participant: z.string().trim().min(1).max(200).optional(),
+      /** A person's name as written in events, in lower case: only events they took part in. Sealed as the words are. */
+      participant: searchWords(200, 1).optional(),
       /** "relevance" (default) or "newest" (by event date). */
       order: z.enum(['relevance', 'newest']).optional(),
       limit: z.number().int().min(1).max(20).optional(),
@@ -398,6 +412,7 @@ export const claw = route('/claw', {
       seen: z.array(brainDocId).max(100).optional(),
       scope: brainScope.optional(),
     }),
+    sourceToDerived: { keywords: {}, meaning: {}, participant: {} },
     response: z.object({
       success: z.literal(true),
       /** The folder searched, by docId; null for the whole brain. */
@@ -512,14 +527,16 @@ export const claw = route('/claw', {
     body: z.object({
       /** One task by id, whatever its state. */
       taskId: z.string().regex(/^t_[0-9a-f]{12}$/).optional(),
-      text: z.string().trim().max(500).optional(),
-      owner: z.string().trim().min(1).max(200).optional(),
-      for: z.string().trim().min(1).max(200).optional(),
+      /** What the task says, and the names on it in lower case: sealed, as a search's words are. */
+      text: searchWords(500).optional(),
+      owner: searchWords(200, 1).optional(),
+      for: searchWords(200, 1).optional(),
       /** The page the task belongs to: its digest, or its id. */
       track: z.string().regex(/^([0-9a-f]{64}|p_[0-9a-f]{20})$/).optional(),
       state: z.enum(['requested', 'committed', 'done', 'dropped', 'moved-to-ticket']).optional(),
       limit: z.number().int().min(1).max(20).optional(),
     }),
+    sourceToDerived: { text: {}, owner: {}, for: {} },
     response: z.object({ success: z.literal(true), tasks: z.array(z.record(z.string(), z.unknown())) }),
   },
   /** One task file, written into Brain/tasks/<taskId>.md. `file` arrives sealed and is stored without being read. */

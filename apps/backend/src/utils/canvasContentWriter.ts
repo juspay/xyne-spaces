@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import { isEncryptedBlob, stateHash, type CanvasBlob, type CanvasStoredContent } from '@xyne/shared/crypto/canvasBlob';
+import { isEncryptedBlob, stateHash, type CanvasBlob, type CanvasStoredContent } from '@xyne/crypto/canvasBlob';
 import type { ReadonlyJSONValue } from '@rocicorp/zero';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';

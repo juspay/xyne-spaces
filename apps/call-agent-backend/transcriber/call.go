@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,6 +22,18 @@ const (
 	handOffWithin = 40 * time.Second
 )
 
+// hotWords are the domain terms the recogniser is told to expect, as the Python agent did. Never
+// people's names: biased towards a name, it hears one in a breath or a click.
+var hotWords = []string{
+	"Xyne Calls", "Juspay Euler", "Namma Cloud", "Xyne Chats",
+	"Xyne Tickets", "Juspay Hyperswitch", "Xyne Support",
+	"Namma Yatri", "Xyne Spaces", "Juspay", "Xyne Code",
+	"Xyne Training", "Namma Bengaluru", "Xyne Automatic",
+	"Juspay Payments Operating System", "Xyne AI",
+	"Xyne Assistant", "Namma Shuttle", "Xyne Agent",
+	"Xyne Bot", "Juspay Technologies", "Namma Switch",
+}
+
 // call is one call being transcribed.
 type call struct {
 	id         string
@@ -32,6 +43,7 @@ type call struct {
 	room       *lksdk.Room
 	sif        []byte // ends the frames the server injects
 	enabled    atomic.Bool
+	streaming  bool // speech is transcribed as it goes, not once it ends
 
 	ctx     context.Context // until the work in hand must be done
 	working sync.WaitGroup  // tracks being streamed and utterances being transcribed
@@ -47,7 +59,7 @@ type call struct {
 func (t *Transcriber) Run(shutdown context.Context, url, token string, job *livekit.Job, ended <-chan struct{}) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	c := &call{id: job.Room.GetName(), services: t.services, ctx: ctx, tracks: map[string]func(){}}
+	c := &call{id: job.Room.GetName(), services: t.services, streaming: t.streaming, ctx: ctx, tracks: map[string]func(){}}
 	var err error
 	if c.session, err = t.services.session(ctx, c.id, job.DispatchId); err != nil {
 		return err
@@ -154,7 +166,7 @@ func (c *call) finish(over bool, cancel func()) error {
 	// Even after a failed save: the lines stored before it are a transcript too.
 	ctx, stop := context.WithTimeout(context.Background(), time.Minute)
 	defer stop()
-	return c.services.transcriptReady(ctx, c.id, c.transcript.report(err))
+	return c.services.transcriptReady(ctx, c.id, c.session.Token, c.transcript.report(err))
 }
 
 func (c *call) follow(sid string, remote *webrtc.TrackRemote, rp *lksdk.RemoteParticipant) {
@@ -165,7 +177,7 @@ func (c *call) follow(sid string, remote *webrtc.TrackRemote, rp *lksdk.RemotePa
 	}
 	gone := make(chan struct{})
 	c.tracks[sid] = sync.OnceFunc(func() { close(gone) })
-	t := &track{call: c, quiet: true, names: c.names, speaker: func() speakerRef { return speakerRef{Name: rp.Name(), Identity: rp.Identity()} }}
+	t := &track{call: c, quiet: true, speaker: func() speakerRef { return speakerRef{Name: rp.Name(), Identity: rp.Identity()} }}
 	slog.Info("track_followed", "call_id", c.id, "participant", rp.Identity())
 	go t.read(remote)
 	c.working.Go(func() { t.listen(c.ctx, gone) })
@@ -193,7 +205,7 @@ func (c *call) transcribe(speaker speakerRef, u utterance, at time.Time) {
 }
 
 func (c *call) caption(speaker speakerRef, u utterance, at float64) error {
-	text, err := c.services.transcribe(c.ctx, c.session.STTTarget, u.Sealed)
+	text, err := c.services.transcribe(c.ctx, c.session.STTTarget, u)
 	if err != nil {
 		return err
 	}
@@ -204,18 +216,6 @@ func (c *call) caption(speaker speakerRef, u utterance, at float64) error {
 	c.transcript.add(caption.Entry)
 	c.publish(*caption.Packet)
 	return nil
-}
-
-// names are the people in the call, whom the recogniser should expect to hear named.
-func (c *call) names() []string {
-	names := []string{}
-	for _, p := range c.room.GetRemoteParticipants() {
-		if p.Kind() == lksdk.ParticipantStandard && p.Name() != "" {
-			names = append(names, p.Name())
-		}
-	}
-	slices.Sort(names)
-	return names
 }
 
 // announce tells the room whether it is being transcribed.

@@ -1,6 +1,9 @@
-import { Prisma } from "@prisma/client";
-import { prisma } from "../src/db.js";
+import { Prisma, PrismaClient } from "@prisma/client";
+import { hasAnyMarker } from "xyne-claw-shared/text-refs";
 import { parseToolsConfig, SUBAGENT_DEFINITIONS } from "xyne-claw-shared";
+
+// Works across orgs, for no one person: a plain client, as the other scripts use.
+const prisma = new PrismaClient();
 
 const SOURCE_AGENT_INCLUDE = {
   tools: { include: { tool: true } },
@@ -543,6 +546,8 @@ async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   try {
     const plan = await buildGraph(args);
+    // Stored texts (G4) live at the data plane: a row copy would carry markers another org can't open.
+    if (hasAnyMarker(plan)) throw new Error("The agent holds stored texts (⟦text:…⟧ markers); porting them is not supported.");
     printTree(plan);
     if (plan.targetAgentExists && !args.force) {
       console.log("Write guard: target agent exists; non-dry-run will refuse unless --force is provided.");

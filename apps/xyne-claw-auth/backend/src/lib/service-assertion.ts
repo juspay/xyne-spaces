@@ -144,7 +144,7 @@ const CALLER_KEYS: Record<CallerService, () => Record<string, string>> = {
 };
 
 /** Any other issuer (claw-auth itself, the MCP service) has no keys: its assertions verify nothing. */
-function issuerKey(iss: string, kid: string): KeyObject | null {
+export function issuerKey(iss: string, kid: string): KeyObject | null {
   const pem = (CALLER_KEYS as Partial<Record<string, () => Record<string, string>>>)[iss]?.()[kid];
   return pem ? toPublicKey(pem) : null;
 }

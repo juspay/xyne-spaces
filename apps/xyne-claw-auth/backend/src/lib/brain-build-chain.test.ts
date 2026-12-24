@@ -47,9 +47,9 @@ vi.mock("./spaces-bot.js", () => ({
     return { botUserId: "bot" };
   },
 }));
-vi.mock("./spaces-api.js", () => ({
-  SpacesApiError: class extends Error {},
-  spacesAppFetch: async (_path: string, body: { flowJSON?: { components: Array<{ props: { text?: string; content?: string } }> } }) => {
+vi.mock("../surfaces/spaces/client.js", () => ({
+  spacesAppFetch: async () => ({}),
+  spacesBot: async (_route: string, { body }: { body: { flowJSON?: { components: Array<{ props: { text?: string; content?: string } }> } } }) => {
     drawn.push(JSON.stringify(body.flowJSON ?? {}));
     return {};
   },

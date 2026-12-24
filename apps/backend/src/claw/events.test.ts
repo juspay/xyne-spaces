@@ -1,23 +1,29 @@
 import { generateKeyPairSync } from 'crypto';
 
 const spaces = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+const dataPlane = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 const mockConfig = {
   xyneClaw: {
     delegationPrivateKey: spaces.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
     delegationKeyId: 'spaces-1',
+    delegationPublicKeys: '',
     servicePublicKeys: '',
+    dataPlanePublicKeys: JSON.stringify({ 'data-plane-1': dataPlane.publicKey.export({ type: 'spki', format: 'pem' }).toString() }),
     authUrl: 'http://claw-auth.internal:3003/',
   },
+  digitalTwinAppEmail: 'twin@app.example',
 };
+const mockTwin = jest.fn(async (_args: unknown): Promise<{ id: string } | null> => null);
 jest.mock('@/config/env', () => ({ config: mockConfig }));
 jest.mock('@xyne/shared', () => ({ UserType: { AGENT: 'AGENT' }, UserStatus: { ACTIVE: 'ACTIVE', INACTIVE: 'INACTIVE' } }));
 jest.mock('@/utils/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn() } }));
-jest.mock('@/database/client', () => ({ db: {} }));
+jest.mock('@/database/client', () => ({ db: { user: { findFirst: (args: unknown) => mockTwin(args) } } }));
 jest.mock('@/database/tenant/context', () => ({ runAsSystem: (fn: () => unknown) => fn() }));
 jest.mock('./runApproval', () => ({ runApprovalFor: jest.fn(async () => undefined) }));
 
 import { UnreadableString } from '@xyne/spec';
-import { verifyEs256, spacesPublicKey } from './jwt';
+import { signEs256, signSpacesJwt, spacesPublicKey, verifyEs256 } from './jwt';
+import { personBotNote, readBotNote } from './botNote';
 import { agentEventUrl, agentFlowActionUrl, bodyHash, dispatchAgentEvent, mintEventToken, postAgentFlowAction } from './events';
 
 const agent = { appId: 'app1', installedAppId: 'iid1', botUserId: 'bot1', workspaceId: 'ws1' };
@@ -83,5 +89,91 @@ describe('claw events', () => {
     const p = decode((init!.headers as Record<string, string>)['x-spaces-event']!);
     expect(p).toMatchObject({ sub: 'alice', app: 'app1', ws: 'ws1', prp: 'event:flow_action', bh: bodyHash(body) });
     fetchMock.mockRestore();
+  });
+
+  const noteOf = async (payload: Record<string, unknown>, eventType = 'APP_MENTIONED') => {
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }));
+    await dispatchAgentEvent(agent, { eventType, payload, timestamp: 't' } as never);
+    const note = (fetchMock.mock.calls[0]![1]!.headers as Record<string, string>)['x-claw-bot-note']!;
+    fetchMock.mockRestore();
+    return { note, claims: note ? (JSON.parse(Buffer.from(note.split('.')[1]!, 'base64url').toString()) as Record<string, number | string>) : {} };
+  };
+  const mention = { userId: 'alice', workspaceId: 'ws1', channelId: 'c1', conversationId: 't1', messageId: 'm1' };
+
+  it('an event carries a bot note for its install, sender and thread, for a day', async () => {
+    const { note, claims } = await noteOf(mention);
+    expect(claims).toMatchObject({ app: 'app1', bot: 'bot1', ws: 'ws1', kind: 'event', person: 'alice', channel: 'c1', thread: 't1', msg: 'm1' });
+    expect(Number(claims.exp) - Number(claims.iat)).toBe(86_400);
+    expect(readBotNote(note)).toEqual({ workspaceId: 'ws1' });
+  });
+
+  it('a message an agent sent carries no note', async () => {
+    mockTwin.mockReset().mockResolvedValue({ id: 'bot2' });
+    for (const type of ['APP_MENTIONED', 'DIRECT_MESSAGE', 'USER_MENTIONED']) expect((await noteOf({ ...mention, userId: 'bot2' }, type)).note).toBeUndefined();
+    expect(mockTwin.mock.calls[0]![0]).toMatchObject({ where: { id: 'bot2', userType: 'AGENT' } });
+    mockTwin.mockReset().mockResolvedValue(null);
+  });
+
+  it('only an event that starts a run carries a note; a mention of a person names no one', async () => {
+    for (const type of ['EMAIL', 'ADDITIONAL_FORM_FIELD_UPDATED']) expect((await noteOf(mention, type)).note).toBeUndefined();
+    expect((await noteOf(mention, 'DIRECT_MESSAGE')).note).toBeDefined();
+    const { claims } = await noteOf(mention, 'USER_MENTIONED');
+    expect(claims).toMatchObject({ bot: 'bot1', thread: 't1' });
+    expect(claims.person).toBeUndefined();
+  });
+
+  it('an event is delivered without a note when the sender can not be looked up', async () => {
+    mockTwin.mockRejectedValueOnce(new Error('db down'));
+    expect((await noteOf(mention, 'USER_MENTIONED')).note).toBeUndefined();
+  });
+
+  it('a note signed with an earlier Spaces key is read while that key is listed', async () => {
+    const { note } = await noteOf(mention);
+    const next = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const before = { ...mockConfig.xyneClaw };
+    Object.assign(mockConfig.xyneClaw, { delegationPrivateKey: next.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(), delegationKeyId: 'spaces-2' });
+    expect(readBotNote(note)).toBeNull();
+    mockConfig.xyneClaw.delegationPublicKeys = JSON.stringify({ 'spaces-1': spaces.publicKey.export({ type: 'spki', format: 'pem' }).toString() });
+    expect(readBotNote(note)).toEqual({ workspaceId: 'ws1' });
+    Object.assign(mockConfig.xyneClaw, before);
+  });
+
+  it('a person\'s note names their workspace, for a day', () => {
+    const note = personBotNote({ id: 'alice', workspaceId: 'ws1' })!;
+    const { iat, exp } = JSON.parse(Buffer.from(note.split('.')[1]!, 'base64url').toString()) as { iat: number; exp: number };
+    expect(exp - iat).toBe(86_400);
+    expect(readBotNote(note)).toEqual({ workspaceId: 'ws1' });
+    const long = { iss: 'xyne-spaces', aud: 'xyne-spaces-api', ws: 'ws1', kind: 'person', person: 'alice', iat, exp: iat + 2 * 86_400 };
+    expect(readBotNote(signSpacesJwt(long, 'claw-bot-note+jwt'))).toBeNull();
+  });
+
+  it('a job ticket names the workspace and who approved the job, signed by the data plane only', () => {
+    const now = Math.floor(Date.now() / 1000);
+    const claims = { iss: 'xyne-claw-data-plane', aud: 'xyne-spaces-api', ws: 'ws1', om: 'om-1', job: 'job-1', iat: now, exp: now + 86_400 };
+    const ticket = (over: object, typ = 'claw-job-ticket+jwt', key = dataPlane.privateKey) => signEs256({ ...claims, ...over }, key, 'data-plane-1', typ);
+    expect(readBotNote(ticket({}))).toEqual({ workspaceId: 'ws1', orgMemberId: 'om-1' });
+    for (const bad of [
+      ticket({ exp: now + 2 * 86_400 }),
+      ticket({ iat: now - 200, exp: now - 100 }),
+      ticket({ aud: 'xyne-claw-auth' }),
+      ticket({ iss: 'xyne-spaces' }),
+      ticket({ om: undefined }),
+      ticket({}, 'claw-preview-ticket+jwt'),
+      ticket({ iss: 'xyne-spaces', kind: 'event' }, 'claw-bot-note+jwt'),
+      ticket({}, 'claw-job-ticket+jwt', spaces.privateKey),
+      signSpacesJwt(claims, 'claw-job-ticket+jwt'),
+    ]) expect(readBotNote(bad)).toBeNull();
+  });
+
+  it('only an unchanged bot note is read as one', async () => {
+    const { note } = await noteOf(mention);
+    const [h, p, sig] = note.split('.') as [string, string, string];
+    const other = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(p, 'base64url').toString()), app: 'app2' })).toString('base64url');
+    expect(readBotNote(`${h}.${other}.${sig}`)).toBeNull();
+    expect(readBotNote(mintEventToken({ agent, eventType: 'X', body: '{}' }))).toBeNull();
+    // The same claims as another kind of token.
+    expect(readBotNote(signSpacesJwt(JSON.parse(Buffer.from(p, 'base64url').toString()), 'claw-app+jwt'))).toBeNull();
+    expect(readBotNote(undefined)).toBeNull();
+    expect(readBotNote('bnVsbA.bnVsbA.x')).toBeNull(); // null header and payload
   });
 });
