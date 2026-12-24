@@ -9,7 +9,7 @@
  * claw-auth signs its own service assertions with a key Spaces never holds
  * (CLAW_SERVICE_PUBLIC_KEYS here, private half in claw-auth). Calls to y-sweet have their own
  * pair (Y_SWEET_BACKEND_PRIVATE_KEY), and so do calls to the encryption service
- * (ENCRYPTION_BACKEND_PRIVATE_KEY).
+ * (ENCRYPTION_SIGNING_PRIVATE_KEY).
  */
 
 import { createHash, createPrivateKey, createPublicKey, sign, verify, type KeyObject } from 'crypto';
@@ -92,12 +92,12 @@ export function signYSweetJwt(payload: JwtPayload, typ: string): string | undefi
 
 /**
  * Sign a call to the encryption service with this pod's key used only for it, under its key id (each pod has
- * its own pair; the encryption service finds the key by `iss`, the pod's ENCRYPTION_BACKEND_SERVICE, and kid).
- * Returns undefined when either isn't configured.
+ * its own pair; the encryption service finds the key, and so the pod's service, by the kid alone). Returns
+ * undefined when either isn't configured.
  */
 export function signEncryptionJwt(payload: JwtPayload, typ: string): string | undefined {
-  const { key } = parseSigner('ENCRYPTION_BACKEND_PRIVATE_KEY', config.internal.encryptionBackendPrivateKey);
-  const kid = config.internal.encryptionBackendKeyId;
+  const { key } = parseSigner('ENCRYPTION_SIGNING_PRIVATE_KEY', config.internal.encryptionSigningPrivateKey);
+  const kid = config.internal.encryptionSigningKeyId;
   return key && kid ? signEs256(payload, key, kid, typ) : undefined;
 }
 

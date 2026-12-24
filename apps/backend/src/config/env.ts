@@ -642,16 +642,13 @@ const envSchema = Joi.object({
   LINK_PREVIEW_EGRESS_PROXY_URL: Joi.string().allow('').default(''),
   // This pod's own P-256 private key (PKCS#8 PEM) for its calls to the encryption service, used for
   // nothing else. Every pod running backend code (the API and each worker) has its own pair: its public
-  // half is this pod's row in the encryption service's service_keys (ENCRYPTION_BACKEND_SERVICE,
-  // ENCRYPTION_BACKEND_KEY_ID). All three are required, and the key checked, when ENABLE_DB_ENCRYPTION is
-  // on (checkEncryptionSigningKey).
-  ENCRYPTION_BACKEND_PRIVATE_KEY: Joi.string().allow('').default(''),
-  // This pod's name to the encryption service: the `iss` of its assertions and its row's `service`
-  // (e.g. backend, backend-02, worker-ingestion, worker-generic, worker-workflow, worker-conversation-flow).
-  // Never a pinned role's name (ingress, egress, media, ...): those rows are the keys data is encrypted to.
-  ENCRYPTION_BACKEND_SERVICE: Joi.string().allow('').default(''),
-  // The version of this pod's key: the `kid` of its assertions and of its row (1, then 2 after a key change).
-  ENCRYPTION_BACKEND_KEY_ID: Joi.string().allow('').default(''),
+  // half is this pod's row in the encryption service's service_keys, which also says which service the
+  // pod is (backend, backend-02, worker-ingestion, ...). Both are required, and the key checked, when
+  // ENABLE_DB_ENCRYPTION is on (checkEncryptionSigningKey).
+  ENCRYPTION_SIGNING_PRIVATE_KEY: Joi.string().allow('').default(''),
+  // That key's id (a UUID): the `kid` of this pod's assertions, unique in service_keys. The encryption
+  // service finds the key, and so this pod's service, by it alone.
+  ENCRYPTION_SIGNING_KEY_ID: Joi.string().allow('').default(''),
   // The encryption service's public keys for its signed calls here: JSON {"<kid>":"<SPKI PEM>"} (not secret).
   ENCRYPTION_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),
   ENCRYPTION_SERVICE_URL: Joi.string().uri().default('http://localhost:3012'),
@@ -955,29 +952,26 @@ if (error) {
 
 /**
  * With ENABLE_DB_ENCRYPTION on, every pod running backend code (the API and each worker) calls the encryption
- * service, signed with its own key, as its own service name and key id: a missing key, one that is not EC
- * P-256, or no name or key id stops the boot here, instead of failing every encryption call later.
+ * service, signed with its own key under its key id: a missing key, one that is not EC P-256, or no key id
+ * stops the boot here, instead of failing every encryption call later.
  */
 function checkEncryptionSigningKey(): void {
   if (envVars.ENABLE_DB_ENCRYPTION !== true) return;
-  const pem = String(envVars.ENCRYPTION_BACKEND_PRIVATE_KEY ?? '').replace(/\\n/g, '\n').trim();
+  const pem = String(envVars.ENCRYPTION_SIGNING_PRIVATE_KEY ?? '').replace(/\\n/g, '\n').trim();
   if (!pem) {
-    throw new Error('Config validation error: ENCRYPTION_BACKEND_PRIVATE_KEY is required when ENABLE_DB_ENCRYPTION is true (this pod signs its encryption service calls with it)');
+    throw new Error('Config validation error: ENCRYPTION_SIGNING_PRIVATE_KEY is required when ENABLE_DB_ENCRYPTION is true (this pod signs its encryption service calls with it)');
   }
   let key: ReturnType<typeof createPrivateKey>;
   try {
     key = createPrivateKey(pem);
   } catch {
-    throw new Error('Config validation error: ENCRYPTION_BACKEND_PRIVATE_KEY is not a PEM private key');
+    throw new Error('Config validation error: ENCRYPTION_SIGNING_PRIVATE_KEY is not a PEM private key');
   }
   if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
-    throw new Error('Config validation error: ENCRYPTION_BACKEND_PRIVATE_KEY must be an EC P-256 key');
+    throw new Error('Config validation error: ENCRYPTION_SIGNING_PRIVATE_KEY must be an EC P-256 key');
   }
-  if (!String(envVars.ENCRYPTION_BACKEND_SERVICE ?? '').trim()) {
-    throw new Error('Config validation error: ENCRYPTION_BACKEND_SERVICE is required when ENABLE_DB_ENCRYPTION is true (this pod\'s name in the encryption service)');
-  }
-  if (!String(envVars.ENCRYPTION_BACKEND_KEY_ID ?? '').trim()) {
-    throw new Error('Config validation error: ENCRYPTION_BACKEND_KEY_ID is required when ENABLE_DB_ENCRYPTION is true (the kid of this pod\'s key in the encryption service)');
+  if (!String(envVars.ENCRYPTION_SIGNING_KEY_ID ?? '').trim()) {
+    throw new Error('Config validation error: ENCRYPTION_SIGNING_KEY_ID is required when ENABLE_DB_ENCRYPTION is true (the kid of this pod\'s key in the encryption service)');
   }
 }
 checkEncryptionSigningKey();
@@ -1649,9 +1643,8 @@ export const config = {
     version: envVars.ASK_AI_VERSION as 'v1' | 'v2',
   },
   internal: {
-    encryptionBackendPrivateKey: envVars.ENCRYPTION_BACKEND_PRIVATE_KEY as string,
-    encryptionBackendService: (envVars.ENCRYPTION_BACKEND_SERVICE as string).trim(),
-    encryptionBackendKeyId: (envVars.ENCRYPTION_BACKEND_KEY_ID as string).trim(),
+    encryptionSigningPrivateKey: envVars.ENCRYPTION_SIGNING_PRIVATE_KEY as string,
+    encryptionSigningKeyId: (envVars.ENCRYPTION_SIGNING_KEY_ID as string).trim(),
     encryptionServicePublicKeys: envVars.ENCRYPTION_SERVICE_PUBLIC_KEYS as string,
     encryptionServiceUrl: envVars.ENCRYPTION_SERVICE_URL as string,
     transitProxyEnabled: envVars.TRANSIT_PROXY_ENABLED as boolean,
