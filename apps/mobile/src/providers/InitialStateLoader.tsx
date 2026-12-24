@@ -168,8 +168,6 @@ function InitialStateDataLoader({ children }: InitialStateLoaderProps): ReactEle
     setVisibleChannelsReady,
     setUserDirectoryReady,
   } = useStartupPhase();
-  const canRunPostSplashData =
-    hasFirstFramePainted || queryCacheFallbackReady || isWorkspaceSwitchStartup;
   const hasPersistedStartupContext = useMemo(() => {
     if (!userID || !schemaVersion) {
       return false;
@@ -186,6 +184,11 @@ function InitialStateDataLoader({ children }: InitialStateLoaderProps): ReactEle
     hasPersistedStartupContext,
     isWorkspaceSwitchStartup,
   );
+  const canRunPostSplashData =
+    canUseReturningSessionFastPathForStartup ||
+    hasFirstFramePainted ||
+    queryCacheFallbackReady ||
+    isWorkspaceSwitchStartup;
   const [isNotificationLaunch, setIsNotificationLaunch] = useState(() =>
     hasPendingChatNotificationIntent(),
   );

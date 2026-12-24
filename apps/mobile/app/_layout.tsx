@@ -100,6 +100,8 @@ console.log('[App] Boot — JS bundle loaded, splash visible');
 installTabShellResolver();
 
 void SplashScreen.preventAutoHideAsync();
+/** Without saved chats the loader takes over from the splash after this. */
+const SPLASH_TIMEOUT_MS = 2_000;
 SplashScreen.setOptions({
   duration: 0,
   fade: false,
@@ -195,6 +197,7 @@ function RootLayoutNav(): ReactElement {
   useNotificationNavigation();
   useTrackActivityOpen();
   const coldStartNavigatedRef = useRef(false);
+  const [hasSplashTimedOut, setHasSplashTimedOut] = useState(false);
   const splashHiddenRef = useRef(false);
   const segments = useSegments();
   const rootNavigationState = useRootNavigationState();
@@ -594,17 +597,27 @@ function RootLayoutNav(): ReactElement {
     };
   }, [hasFirstFramePainted, isSignedIn, isAuthLoading, isEnrollmentLoading, router]);
   useEffect(() => {
+    const timer = setTimeout(() => setHasSplashTimedOut(true), SPLASH_TIMEOUT_MS);
+    return (): void => clearTimeout(timer);
+  }, []);
+  useEffect(() => {
     if (splashHiddenRef.current) return;
     if (!rootNavigationState?.key) return;
     if (!isRootViewLaidOut) return;
     // Do not expose the login route while a returning session is still being
     // restored. The protected route will replace it in the same startup flow.
     if (isAuthLoading) return;
+    // The splash stays until the saved chats are in, so no loader shows in between.
+    if (isSignedIn && !isProtectedStartupReady && !hasSplashTimedOut) return;
     splashHiddenRef.current = true;
     void startupTimings.mark('splash_hidden');
 
     void (async () => {
       try {
+        // Two frames, so that the chats are drawn before the splash goes.
+        await new Promise<void>(resolve => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        });
         void startupTimings.mark('splash_hide_call');
         await SplashScreen.hideAsync();
         void startupTimings.mark('splash_hide_done');
@@ -620,8 +633,11 @@ function RootLayoutNav(): ReactElement {
       }
     })();
   }, [
+    hasSplashTimedOut,
     isAuthLoading,
+    isProtectedStartupReady,
     isRootViewLaidOut,
+    isSignedIn,
     markFirstFramePainted,
     markSplashHidden,
     rootNavigationState?.key,
