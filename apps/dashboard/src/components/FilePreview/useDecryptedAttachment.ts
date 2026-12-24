@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { createPreviewUrl } from '../../services/clients/fileFetchService';
 import {
-  fileEncryptionActive,
+  fileDecryptionActive,
   fileStreamWorkerReady,
 } from '../../services/fileEncryptionInterceptors';
 import type { PreviewFile } from './types';
@@ -28,7 +28,7 @@ export function useDecryptedAttachment(
 ): DecryptedAttachment {
   const id = file.id ?? '';
   const decrypting =
-    id !== '' && !file.streamUrl && fileEncryptionActive() && !fileStreamWorkerReady();
+    id !== '' && !file.streamUrl && fileDecryptionActive() && !fileStreamWorkerReady();
   const query = useQuery({
     queryKey: ['decrypted-attachment', id],
     queryFn: () => createPreviewUrl(id),
