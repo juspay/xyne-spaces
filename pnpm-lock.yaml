@@ -310,7 +310,7 @@ importers:
         version: link:../../packages/cache
       '@xyne/connector-sdk':
         specifier: 0.1.6
-        version: 0.1.6(@xyne/workflow-sdk@4.0.10(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.23.0)(zod@4.6.6))(typebox@1.3.27))
+        version: 0.1.6(@xyne/workflow-sdk@4.0.11(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.23.0)(zod@4.6.6))(typebox@1.3.27))
       '@xyne/crypto':
         specifier: workspace:*
         version: link:../../packages/crypto
@@ -342,8 +342,8 @@ importers:
         specifier: 1.6.0
         version: 1.6.0(typescript@5.9.3)
       '@xyne/workflow-sdk':
-        specifier: 4.0.10
-        version: 4.0.10(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.23.0)(zod@4.6.6))(typebox@1.3.27)
+        specifier: 4.0.11
+        version: 4.0.11(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.23.0)(zod@4.6.6))(typebox@1.3.27)
       '@y-sweet/sdk':
         specifier: 0.9.1
         version: 0.9.1
@@ -1017,11 +1017,11 @@ importers:
         specifier: workspace:*
         version: link:../../packages/shared
       '@xyne/workflow-sdk':
-        specifier: 4.0.10
-        version: 4.0.10(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.23.0)(zod@4.6.6))(typebox@1.3.27)
+        specifier: 4.0.11
+        version: 4.0.11(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.23.0)(zod@4.6.6))(typebox@1.3.27)
       '@xyne/workflow-ui':
-        specifier: 1.3.79
-        version: 1.3.79(9e27302438dc085c0263fc9abfd63d05)
+        specifier: 1.3.80
+        version: 1.3.80(c35bcb2d7bf6e3f7a286df84e3173f27)
       '@y-sweet/client':
         specifier: 0.9.1
         version: 0.9.1(patch_hash=e607b06401949c8110e8cc3ea56042c46bd5b8c23970d2b3c6c1b76d8f27c1e7)(yjs@13.6.31)
@@ -10647,8 +10647,8 @@ packages:
     peerDependencies:
       typescript: ^5
 
-  '@xyne/workflow-sdk@4.0.10':
-    resolution: {integrity: sha512-3mIRd1H3B8yZge8vfPN7Or6zfuECsUbrfJ2T1TqYrjmDbkQSnbyMh9+84Enc0maTxNo/aJdXBAn4qs696kLndQ==}
+  '@xyne/workflow-sdk@4.0.11':
+    resolution: {integrity: sha512-Z1ARtYXfa3Ai019ShE2gWhFrCQ7znwCVFJocl4SEO2Q7YeF9oogPqHKjWgN1XF24U2L81Muo9PsAdFHOPX9bgQ==}
     engines: {node: '>=20.0.0'}
     peerDependencies:
       '@earendil-works/pi-agent-core': '>=1.5.2'
@@ -10665,8 +10665,8 @@ packages:
       typebox:
         optional: true
 
-  '@xyne/workflow-ui@1.3.79':
-    resolution: {integrity: sha512-AGkBjnAA3kgSEB/bApwIeK7q/iU7x5VIJfssn2yYEWErFWJ4RYDVHlnZbEQsL2nYwtRL1Gnk+KV0i9he20ZzCw==}
+  '@xyne/workflow-ui@1.3.80':
+    resolution: {integrity: sha512-sbCou4StnjwchaaUFejHQHkL7juSyp3zL0e85oV13gjCm7n3w+WUQmGuVOL5aWyozDG/viiofpQtrAx2Cm+X8Q==}
     engines: {node: '>=20.0.0'}
     peerDependencies:
       '@codemirror/autocomplete': '>=6.20.0'
@@ -30954,9 +30954,9 @@ snapshots:
       d3-selection: 3.0.0
       d3-zoom: 3.0.0
 
-  '@xyne/connector-sdk@0.1.6(@xyne/workflow-sdk@4.0.10(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.23.0)(zod@4.6.6))(typebox@1.3.27))':
+  '@xyne/connector-sdk@0.1.6(@xyne/workflow-sdk@4.0.11(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.23.0)(zod@4.6.6))(typebox@1.3.27))':
     dependencies:
-      '@xyne/workflow-sdk': 4.0.10(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.23.0)(zod@4.6.6))(typebox@1.3.27)
+      '@xyne/workflow-sdk': 4.0.11(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.23.0)(zod@4.6.6))(typebox@1.3.27)
       zod: 4.6.6
 
   '@xyne/spaces-sdk@0.3.3': {}
@@ -30967,7 +30967,7 @@ snapshots:
       typescript: 5.9.3
       zod: 4.6.6
 
-  '@xyne/workflow-sdk@4.0.10(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.23.0)(zod@4.6.6))(typebox@1.3.27)':
+  '@xyne/workflow-sdk@4.0.11(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.23.0)(zod@4.6.6))(typebox@1.3.27)':
     dependencies:
       jsonata: 2.3.3
       undici: 7.30.1
@@ -30979,7 +30979,7 @@ snapshots:
       '@earendil-works/pi-coding-agent': 1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.23.0)(zod@4.6.6)
       typebox: 1.3.27
 
-  '@xyne/workflow-sdk@4.0.10(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.23.0)(zod@4.6.6))(typebox@1.3.27)':
+  '@xyne/workflow-sdk@4.0.11(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.23.0)(zod@4.6.6))(typebox@1.3.27)':
     dependencies:
       jsonata: 2.3.3
       undici: 7.30.1
@@ -30991,7 +30991,7 @@ snapshots:
       '@earendil-works/pi-coding-agent': 1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.23.0)(zod@4.6.6)
       typebox: 1.3.27
 
-  '@xyne/workflow-ui@1.3.79(9e27302438dc085c0263fc9abfd63d05)':
+  '@xyne/workflow-ui@1.3.80(c35bcb2d7bf6e3f7a286df84e3173f27)':
     dependencies:
       '@base-ui/react': 1.9.0(@date-fns/tz@1.5.0)(@types/react@19.2.17)(date-fns@4.4.0)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       '@codemirror/autocomplete': 6.20.3
@@ -31007,7 +31007,7 @@ snapshots:
       '@tiptap/starter-kit': 2.27.3
       '@uiw/react-codemirror': 4.25.11(@babel/runtime@7.29.7)(@codemirror/autocomplete@6.20.3)(@codemirror/language@6.12.4)(@codemirror/lint@6.9.7)(@codemirror/search@6.7.1)(@codemirror/state@6.7.1)(@codemirror/theme-one-dark@6.1.3)(@codemirror/view@6.43.7)(codemirror@6.0.2)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       '@xyflow/react': 12.11.2(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(immer@11.1.15)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
-      '@xyne/workflow-sdk': 4.0.10(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.23.0)(zod@4.6.6))(typebox@1.3.27)
+      '@xyne/workflow-sdk': 4.0.11(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@11.3.2)(ws@8.23.0)(zod@4.6.6))(typebox@1.3.27)
       clsx: 2.1.1
       docx-preview: 0.3.7
       lucide-react: 0.456.0(react@19.2.3)
