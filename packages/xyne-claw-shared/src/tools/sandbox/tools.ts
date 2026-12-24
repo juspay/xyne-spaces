@@ -2875,9 +2875,9 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
  * git-read — read-only git in the shared sbx-git sandbox. Lets an agent read a
  * specific branch by REF (never `git checkout`, which would corrupt the shared
  * working tree for other runs). Typical flow:
- *   git-read repo=xyne-spaces args=["fetch","--depth","1","origin","<branch>"]
- *   git-read repo=xyne-spaces args=["grep","origin/<branch>","<pattern>"]
- *   git-read repo=xyne-spaces args=["show","origin/<branch>:path/to/file"]
+ *   git-read repo=xyne-spaces args="fetch --depth 1 origin <branch>"
+ *   git-read repo=xyne-spaces args="grep -n '<pattern>' origin/<branch>"
+ *   git-read repo=xyne-spaces args="show origin/<branch>:path/to/file"
  */
 export const gitRead: ToolDefinition = {
   slug: "git-read",
@@ -2885,7 +2885,7 @@ export const gitRead: ToolDefinition = {
   description:
     "Read-only git in the shared read-only sandbox. Read ANY branch by ref WITHOUT checkout. " +
     "Allowed: fetch, show, grep, diff, log, ls-tree, ls-files, blame, branch, rev-parse, cat-file, shortlog, describe, tag. " +
-    "To read a branch: args=['fetch','--depth','1','origin','<branch>'] then args=['grep','origin/<branch>','<pattern>'] or args=['show','origin/<branch>:<path>']. " +
+    "To read a branch: args=\"fetch --depth 1 origin <branch>\" then args=\"grep -n '<pattern>' origin/<branch>\" or args=\"show origin/<branch>:<path>\". " +
     "Never checks out, writes, commits, or pushes.",
   source: "custom:sandbox",
   configSchema: SANDBOX_CONFIG_SCHEMA,
@@ -2894,9 +2894,8 @@ export const gitRead: ToolDefinition = {
     properties: {
       repo: { type: "string", description: "Repo dir under /workspace (e.g. 'xyne-spaces')." },
       args: {
-        type: "array",
-        items: { type: "string" },
-        description: "Git args. First element must be a read-only subcommand (e.g. ['grep','origin/main','pattern']).",
+        type: "string",
+        description: "What follows `git` on a command line, a read-only subcommand first (e.g. grep -n 'two words' origin/main -- src). Quote what has spaces. No shell reads it: no pipes, variables or globs.",
       },
       sessionId: { type: "string", description: "Optional; defaults to the shared sbx-git session for this conversation." },
       timeoutMs: { type: "number", description: "Command timeout ms (default 60000)." },
@@ -2906,10 +2905,10 @@ export const gitRead: ToolDefinition = {
   async execute(params, context) {
     if (!context) return "Error: No execution context available.";
     const repo = ((params["repo"] as string) || "").trim();
-    const args = (params["args"] as string[]) || [];
+    const args = ((params["args"] as string) || "").trim();
     const timeoutMs = (params["timeoutMs"] as number | undefined) ?? 60_000;
     if (!repo || !/^[\w.-]+$/.test(repo) || /^\.+$/.test(repo)) return "Error: invalid repo name.";
-    if (!Array.isArray(args) || args.length === 0) return "Error: args required.";
+    if (!args) return "Error: args required.";
     const explicit = params["sessionId"] as string | undefined;
     const storeKey = storeKeyFromContext(context);
     const session =
@@ -2924,7 +2923,7 @@ export const gitRead: ToolDefinition = {
     const shared = sharedKey ? sharedSandboxes(await runRepoConfigs(context)).find((sandbox) => sandbox.profileKey === sharedKey) : undefined;
     const repoPath = shared?.repos.find((entry) => entry.name === repo)?.workDir ?? `/workspace/${repo}`;
     try {
-      return (await callSealed(session, context, "git", { folder: repoPath, args }, timeoutMs)).text;
+      return (await callSealed(session, context, "git", { folder: repoPath.replace(/\/+$/, ""), args }, timeoutMs)).text;
     } catch (err) {
       if (isStaleSessionError(err)) {
         evictSession(session, storeKey);

@@ -28,7 +28,7 @@ it("has what the model writes in each sandbox tool sealed", () => {
     ["sandbox-run", ["/cmd"]],
     ["sandbox-edit-file", ["/path", "/oldString", "/newString"]],
     ["sandbox-deliver-files", ["/paths/*"]],
-    ["git-read", ["/args/*"]],
+    ["git-read", ["/args"]],
   ]);
   expect(sealedSandboxCalls({} as never, ["web-search"])).toBeUndefined();
 });

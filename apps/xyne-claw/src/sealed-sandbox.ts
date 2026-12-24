@@ -31,7 +31,7 @@ const SEALED_ARGS: Record<string, Record<string, unknown>> = {
   "sandbox-write-file": { path: text, content: text },
   "sandbox-edit-file": { path: text, oldString: text, newString: text },
   "sandbox-deliver-files": { paths: { type: "array", items: text } },
-  "git-read": { args: { type: "array", items: text } },
+  "git-read": { args: text },
 };
 
 const REFUSED: Record<string, string> = {

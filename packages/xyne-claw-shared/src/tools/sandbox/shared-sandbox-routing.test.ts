@@ -256,10 +256,10 @@ describe("git-read in a shared sandbox", () => {
       },
     };
     router.sent.length = 0;
-    expect(await gitRead.execute({ repo: "billing", args: ["marker 1", "marker 2"] }, sealed)).toBe("the result's marker");
-    expect(calls).toEqual([{ readOnly: true, shared: true, tool: "git", args: { folder: "/workspace/src/billing-service", args: ["marker 1", "marker 2"] }, timeoutMs: 60_000 }]);
+    expect(await gitRead.execute({ repo: "billing", args: "the marker" }, sealed)).toBe("the result's marker");
+    expect(calls).toEqual([{ readOnly: true, shared: true, tool: "git", args: { folder: "/workspace/src/billing-service", args: "the marker" }, timeoutMs: 60_000 }]);
     // never as a plain command
-    expect(await gitRead.execute({ repo: "billing", args: ["log"] }, ctx)).toMatch(/^Error: this run can't make sealed sandbox calls/);
+    expect(await gitRead.execute({ repo: "billing", args: "log" }, ctx)).toMatch(/^Error: this run can't make sealed sandbox calls/);
     expect(router.sent).toEqual([]);
   }, 30_000);
 });

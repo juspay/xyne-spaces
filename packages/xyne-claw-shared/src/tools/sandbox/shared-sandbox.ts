@@ -194,7 +194,7 @@ export function sharedSandboxResultMessage(args: {
     "",
     "READING A SPECIFIC BRANCH (do NOT `git checkout` — this sandbox is shared & read-only; checkout would corrupt other runs):",
     "• For a PR's diff / files on its source branch, use the Bitbucket tools (get_pull_request_diff, file-at-ref) — they serve any branch live, no local checkout.",
-    "• To grep a branch locally, read it by ref (never checkout): `git-read -C /workspace/<repo> fetch --depth 1 origin <branch>` then `git-read -C /workspace/<repo> grep origin/<branch> <pattern>` / `... show origin/<branch>:<path>`.",
+    "• To grep a branch locally, read it by ref (never checkout): `git-read` with args `fetch --depth 1 origin <branch>`, then `grep -n <pattern> origin/<branch>` or `show origin/<branch>:<path>`.",
     "• The local clones default to each repo's main branch (for broad code context).",
     "• This sandbox holds only the repositories listed above. A repository of the other shared sandbox is reached by asking for it with sandbox-repo-setup.",
     "",
