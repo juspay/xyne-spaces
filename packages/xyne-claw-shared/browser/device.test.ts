@@ -1,8 +1,11 @@
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   argsHash,
   boundChallenge,
   canonicalJson,
+  deviceClient,
+  deviceCode,
+  isDeviceKey,
   intakeAad,
   isSealedText,
   ownChallenge,
@@ -256,5 +259,76 @@ describe("agent texts", () => {
     held.value = undefined;
     await expect(textActivateSignature("t_a", 1, "activate")).rejects.toMatchObject({ status: 403, reason: "device-not-approved" });
     held.value = kept;
+  });
+});
+
+// An app that can't use passkeys has its device key approved in the user's browser.
+describe("a device key approved elsewhere", () => {
+  type Sent = { op: string; body: Record<string, unknown> };
+  let sent: Sent[];
+  let devices: Array<Record<string, unknown>>;
+  const client = () => deviceClient("https://spaces.test/devices", async () => "vouch");
+  const user = { name: "ana@example.test" };
+
+  beforeEach(() => {
+    [sent, devices, held.value] = [[], [], undefined];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: { body: string }) => {
+      const op = String(url).split("/").pop()!;
+      const body = JSON.parse(init.body) as Record<string, unknown>;
+      sent.push({ op, body });
+      const nonce = "n1";
+      const data =
+        op === "challenge" ? { nonce, challenge: await boundChallenge("approve", [body["devicePublicKey"] as string], nonce), credentialIds: ["AAAA"] }
+        : op === "approve" ? { deviceId: "dev_1", expiresAt: 4_000_000_000 }
+        : { passkeys: [], devices, delegations: [] };
+      return Response.json({ success: true, data });
+    }));
+    vi.stubGlobal("PublicKeyCredential", class {});
+    vi.stubGlobal("location", { hostname: "spaces.test" });
+    const four = new Uint8Array(4).buffer;
+    vi.stubGlobal("navigator", { userAgent: "Chrome/140", credentials: { get: vi.fn(async () => ({ id: "AAAA", response: { clientDataJSON: four, authenticatorData: four, signature: four } })) } });
+  });
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+  it("approves the key in the link only with the code that app shows", async () => {
+    const { publicKey, code } = await client().approveElsewhere();
+    expect([isDeviceKey(publicKey), code]).toEqual([true, expect.stringMatching(/^[0-9A-HJKMNP-TV-Z]{8}$/)]);
+    const other = await client().approveElsewhere();
+    for (const wrong of ["", "ABCD", other.code]) {
+      await expect(client().approveOther(user, publicKey, wrong)).rejects.toMatchObject({ reason: "wrong-code" });
+    }
+    await expect(client().approveOther(user, "not-a-key", await deviceCode("not-a-key"))).rejects.toMatchObject({ reason: "wrong-code" });
+    expect(sent).toEqual([]);
+
+    await client().approveOther(user, publicKey, ` ${code.slice(0, 4).toLowerCase()}-${code.slice(4)} `);
+    expect(sent.map((s) => s.op)).toEqual(["challenge", "approve"]);
+    expect(sent[0]!.body).toMatchObject({ purpose: "approve", devicePublicKey: publicKey });
+    expect(held.value).toBeUndefined(); // the approving browser keeps no key of it
+  });
+
+  it("waits until its own key is listed, then keeps it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    const { publicKey, approved } = await client().approveElsewhere();
+    devices = [{ id: "dev_9", label: "Chrome", createdAt: 1, expiresAt: 2, key: await sha256Hex("another") }, { id: "dev_8", label: "Old", createdAt: 1, expiresAt: 2 }];
+    const done = approved(new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect(held.value).toBeUndefined();
+    devices = [...devices, { id: "dev_1", label: "Xyne desktop app", createdAt: 1, expiresAt: 4_000_000_000, key: await sha256Hex(publicKey) }];
+    await vi.advanceTimersByTimeAsync(3_000);
+    await done;
+    expect(held.value).toMatchObject({ id: "dev_1", expiresAt: 4_000_000_000 });
+  });
+
+  it("stops when told to, and gives up in the end", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    const stop = new AbortController();
+    const stopped = expect((await client().approveElsewhere()).approved(stop.signal)).rejects.toThrow();
+    stop.abort();
+    await vi.advanceTimersByTimeAsync(3_000);
+    await stopped;
+    const late = expect((await client().approveElsewhere()).approved(new AbortController().signal)).rejects.toMatchObject({ reason: "approval-timeout" });
+    await vi.advanceTimersByTimeAsync(16 * 60_000);
+    await late;
+    expect(held.value).toBeUndefined();
   });
 });

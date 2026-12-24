@@ -21,6 +21,10 @@ export const FAILURE_TEXT: Record<ClawApprovalFailure, { text: string; canRetry:
     text: "This app can't use passkeys yet. Open Ask AI in Chrome, Safari or Edge to use Claw.",
     canRetry: false,
   },
+  'app-not-approved': {
+    text: "This app isn't approved for Claw yet.",
+    canRetry: true,
+  },
   'code-expired': setup('code-expired'),
   'too-many-codes': setup('too-many-codes'),
   'email-not-sent': setup('email-not-sent'),

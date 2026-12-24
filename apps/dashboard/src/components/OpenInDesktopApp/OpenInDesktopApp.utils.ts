@@ -11,6 +11,7 @@ const EXCLUDED_FIRST_SEGMENTS = new Set([
   'auth',
   'oauth',
   'sdk-sso',
+  'approve-device',
   'signup',
   'invite',
   'v2',

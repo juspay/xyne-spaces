@@ -24,6 +24,7 @@ import {
   forgetDevice,
   forkSignature,
   HttpError,
+  type PendingDevice,
   jobSignature,
   PASSKEY_SETUP_FAILURES,
   toolSignature,
@@ -40,6 +41,7 @@ import { apiInstance } from '../clients/apiClient';
 import { queryClient } from '../clients/queryClient';
 import { authActor } from '../../machines/authMachine';
 import { logger, Event as LogEvent } from '../../utils/logger';
+import { isElectronApp } from '../../utils/electronApp';
 import { CLAW_API_BASE, clawApiRequest } from './clawRequest';
 
 /** Spaces' vouch for the user's first passkey (asked of Spaces itself; claw-auth only carries it). */
@@ -82,6 +84,7 @@ export type ClawApprovalFailure =
   | 'passkey-cancelled'
   | 'sign-in-again'
   | 'passkeys-unsupported'
+  | 'app-not-approved'
   | keyof typeof PASSKEY_SETUP_FAILURES
   | 'failed';
 
@@ -105,13 +108,60 @@ export async function approveClawDevice(
     void queryClient.invalidateQueries({ queryKey: ['claw-devices'] });
     return null;
   } catch (err) {
-    const reason = err instanceof HttpError ? err.reason : '';
-    logger.warn(LogEvent.FRONTEND_ERROR, {
-      type: 'claw_device',
-      message: '[claw-device] approval from the turn card failed',
-      context: [String(err)],
-    });
-    return APPROVAL_FAILURES.find(f => f === reason) ?? 'failed';
+    // The desktop app can't ask for a passkey: it is approved in a browser (ClawDeviceApproval).
+    if (isElectronApp()) return 'app-not-approved';
+    return approvalFailure(err, 'approval from the turn card failed');
+  }
+}
+
+function approvalFailure(err: unknown, what: string): ClawApprovalFailure {
+  const reason = err instanceof HttpError ? err.reason : '';
+  logger.warn(LogEvent.FRONTEND_ERROR, {
+    type: 'claw_device',
+    message: `[claw-device] ${what}`,
+    context: [String(err)],
+  });
+  return APPROVAL_FAILURES.find(f => f === reason) ?? 'failed';
+}
+
+/** The page where a browser approves the desktop app (routes/ApproveDeviceScreen). */
+export const APPROVE_DEVICE_PATH = '/approve-device';
+
+/** The desktop app's new device key, waiting for the user to approve it in a browser. */
+export interface DesktopApproval {
+  /** What the app shows and the user types on the page. */
+  code: string;
+  /** The approval page for this key. The key is in the fragment, which no server is sent. */
+  link: string;
+  approved: PendingDevice['approved'];
+}
+
+export async function startDesktopApproval(): Promise<DesktopApproval> {
+  const { publicKey, code, approved } = await devices.approveElsewhere();
+  const user = authActor.getSnapshot().context.user;
+  const about = new URLSearchParams({ key: publicKey, member: user?.memberId ?? '' });
+  return {
+    code,
+    link: `${window.location.origin}${APPROVE_DEVICE_PATH}#${about.toString()}`,
+    approved,
+  };
+}
+
+/**
+ * Approve the desktop app whose device key is `publicKey`, from a click on the approval page.
+ * Resolves to null once approved, else to why it wasn't ("wrong-code": not the code that app shows).
+ */
+export async function approveDesktopApp(
+  user: ClawPasskeyUser,
+  publicKey: string,
+  code: string,
+): Promise<ClawApprovalFailure | 'wrong-code' | null> {
+  try {
+    await devices.approveOther(passkeyUser(user), publicKey, code);
+    return null;
+  } catch (err) {
+    if (err instanceof HttpError && err.reason === 'wrong-code') return 'wrong-code';
+    return approvalFailure(err, 'approving the desktop app failed');
   }
 }
 
@@ -163,7 +213,9 @@ const SIGNING_FAILURE_TEXT: Record<ClawApprovalFailure, string> = {
   'passkey-cancelled': 'The passkey prompt was closed. Approve this browser to continue.',
   'sign-in-again': 'Your Spaces session has ended. Sign out and back in to Spaces, then try again.',
   'passkeys-unsupported':
-    "This app can't use passkeys yet. Open Spaces in Chrome, Safari or Edge to approve this.",
+    "This needs your passkey, which this app can't use. Open Spaces in your browser to do it.",
+  'app-not-approved':
+    "This app isn't approved for Claw. Open Ask AI to approve it, then try again.",
   ...PASSKEY_SETUP_FAILURES,
   failed: "Couldn't approve this browser. Try again.",
 };

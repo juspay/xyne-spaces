@@ -11,13 +11,19 @@ import { hasPasskeys } from '../../../../../packages/xyne-claw-shared/browser/de
 import { hasAnyMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
 import type { ClawDeviceApprovalProps, ClawDeviceApprovalStatus } from './ClawDeviceApproval.types';
 import { FAILURE_TEXT } from './ClawDeviceApproval.utils';
+import { ApproveInBrowser } from './ApproveInBrowser';
+import { isElectronApp } from '@/utils/electronApp';
 
 /**
  * Inside a turn that failed because this browser isn't approved for Claw: approve it with the
  * passkey right here (the click is what lets the browser show the prompt), then send the message
- * again. Tells the user why when it can't.
+ * again. Tells the user why when it can't. The desktop app is approved in the user's browser.
  */
-export function ClawDeviceApproval({
+export function ClawDeviceApproval(props: ClawDeviceApprovalProps): ReactElement {
+  return isElectronApp() ? <ApproveInBrowser {...props} /> : <ApproveHere {...props} />;
+}
+
+function ApproveHere({
   onApproved,
   label = 'Approve this browser and send',
   doneText,
@@ -73,6 +79,9 @@ export function ClawDeviceApproval({
   );
 }
 
+/** What is being approved, in words. */
+const THIS = isElectronApp() ? 'app' : 'browser';
+
 /** Approved from a sealed text or the banner: reload, since texts open as the screen loads them. */
 function reloadPage(): Promise<void> {
   window.location.reload();
@@ -81,21 +90,21 @@ function reloadPage(): Promise<void> {
 
 function SealedNote({ className }: { className?: string | undefined }): ReactElement {
   const approved = useClawBrowserApproved();
-  const passkeys = hasPasskeys();
+  const canApprove = hasPasskeys() || isElectronApp();
   return (
     <div className={cn('flex flex-col gap-1 text-xs text-muted-foreground', className)}>
       <p className='flex items-center gap-1.5'>
         <LockClose className='size-3.5 shrink-0' aria-hidden />
         {approved
-          ? "Sealed. This browser can't open it."
-          : passkeys
-            ? 'Sealed. Approve this browser to view.'
+          ? `Sealed. This ${THIS} can't open it.`
+          : canApprove
+            ? `Sealed. Approve this ${THIS} to view.`
             : `Sealed. ${FAILURE_TEXT['passkeys-unsupported'].text}`}
       </p>
-      {approved === false && passkeys && (
+      {approved === false && canApprove && (
         <div className='flex flex-wrap items-center gap-3'>
           <ClawDeviceApproval
-            label='Approve this browser'
+            label={`Approve this ${THIS}`}
             onApproved={reloadPage}
             className='mt-0'
           />
@@ -132,16 +141,16 @@ export function ClawApproveBrowserBanner(): ReactElement | null {
   const [dismissed, setDismissed] = useState(
     () => sessionStorage.getItem(BANNER_DISMISSED_KEY) === 'true',
   );
-  if (approved !== false || dismissed || !hasPasskeys()) return null;
+  if (approved !== false || dismissed || !(hasPasskeys() || isElectronApp())) return null;
   return (
     // Right padding keeps it clear of AIShell's floating "Workspace" button.
     <div className='flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-muted/40 py-2 pl-4 pr-32 text-xs text-muted-foreground'>
       <LockClose className='size-3.5 shrink-0' aria-hidden />
       <span>
-        This browser isn&apos;t approved for Claw, so your agents&apos; texts and chat history stay
+        This {THIS} isn&apos;t approved for Claw, so your agents&apos; texts and chat history stay
         sealed.
       </span>
-      <ClawDeviceApproval label='Approve this browser' onApproved={reloadPage} className='mt-0' />
+      <ClawDeviceApproval label={`Approve this ${THIS}`} onApproved={reloadPage} className='mt-0' />
       <button
         type='button'
         aria-label='Dismiss'
