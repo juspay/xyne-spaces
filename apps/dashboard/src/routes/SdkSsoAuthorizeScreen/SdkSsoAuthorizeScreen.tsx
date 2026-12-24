@@ -63,8 +63,8 @@ export default function SdkSsoAuthorizeScreen(): ReactElement {
     }
 
     if (!isAuthenticated) {
-      // Store user_code in localStorage before OAuth redirect (OAuth loses URL params)
-      storePendingSdkSso(userCode);
+      // Remember this page before the OAuth redirect (OAuth loses URL params)
+      storePendingSdkSso(`/sdk-sso/authorize?user_code=${encodeURIComponent(userCode)}`);
       void navigate('/auth', { replace: true });
       return;
     }

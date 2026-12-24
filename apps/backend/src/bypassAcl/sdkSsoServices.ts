@@ -1,4 +1,5 @@
 import { db as prisma } from '@/database/client';
+import { authSessionService } from '@/services/authSessionService';
 import { asSystem } from './base';
 
 /**
@@ -65,5 +66,46 @@ export function getSdkSsoRefreshUserData(orgMemberId: string, workspaceId: strin
           orgMember: { select: { leftAt: true } },
         },
       }),
+  );
+}
+
+/** The auth session a refresh token renews, by the token's stored hash. */
+export interface SdkSsoTokenSession {
+  id: string;
+  orgMemberId: string;
+  status: string;
+  refreshTokenExpiry: Date;
+  deviceInfo: string | null;
+}
+
+/** `/refresh` and `/logout`: the session of a refresh token. The token is the credential, so no tenant is known yet. */
+export function getSdkSsoTokenSessionData(storedRefreshToken: string): Promise<SdkSsoTokenSession | null> {
+  return asSystem(
+    ['AuthSession'],
+    'SDK SSO refresh: the session keyed by its secret refresh token; no ambient tenant context on a public auth route',
+    async () =>
+      await prisma.authSession.findUnique({
+        where: { refreshToken: storedRefreshToken },
+        select: { id: true, orgMemberId: true, status: true, refreshTokenExpiry: true, deviceInfo: true },
+      }),
+  );
+}
+
+/** Whether the sign-in behind an open socket still stands. One that names no session cannot be ended before it expires. */
+export function isLoginLive({ wsa, workspaceId }: { wsa?: string; workspaceId: string }): Promise<boolean> {
+  if (!wsa) return Promise.resolve(true);
+  return asSystem(
+    ['AuthSessionWorkspaceAccess', 'AuthSession'],
+    'Open socket: whether the verified session it was opened with is still active; a timer has no ambient tenant context',
+    async () => await authSessionService.isLiveWorkspaceLogin(wsa, workspaceId),
+  );
+}
+
+/** `/refresh`: the workspace the refresh token's session last used. */
+export function getSdkSsoLastAccessData(sessionId: string): Promise<{ id: string; workspaceId: string } | null> {
+  return asSystem(
+    ['AuthSessionWorkspaceAccess'],
+    'SDK SSO refresh: the most recently used workspace of a verified session; no ambient tenant context on a public auth route',
+    async () => await authSessionService.lastWorkspaceAccess(sessionId),
   );
 }

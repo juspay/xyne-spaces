@@ -170,3 +170,20 @@ export async function transcodeToCompatMp4(
     timeoutMs,
   });
 }
+
+/**
+ * Raw speech (PCM16 LE mono 16 kHz, what the Oats socket receives) to the audio-only MP4 a
+ * LiveKit audio recording ends up as: AAC at 32 kbps, about 15 MB an hour against 115 MB raw.
+ * `+faststart` puts the index first, so the player can seek before the whole file has arrived.
+ */
+export async function encodeSpeechPcmToMp4(pcmPath: string, outputPath: string, timeoutMs = 10 * 60_000): Promise<void> {
+  await runMediaBinary(
+    'ffmpeg',
+    [
+      '-y', '-loglevel', 'error',
+      '-f', 's16le', '-ar', '16000', '-ac', '1', '-i', pcmPath,
+      '-c:a', 'aac', '-b:a', '32k', '-movflags', '+faststart', '-f', 'mp4', outputPath,
+    ],
+    { timeoutMs },
+  );
+}

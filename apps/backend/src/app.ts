@@ -22,6 +22,8 @@ import { initializeOpenTelemetry, shutdownOpenTelemetry } from '@/services/otel'
 // import { slackMigrationWorker } from '@/workers/slackMigrationWorker';
 import { registerAllExternalSources } from '@/integrations/core/externalSourceRegistry';
 import { attachVoiceInputStreamHandler } from '@/routes/voiceInputStream';
+import { attachOatsStreamHandler } from '@/routes/oatsStream';
+import { attachOatsAppStreamHandler } from '@/routes/oatsAppStream';
 import { notificationService } from '@/notification-service';
 import { scheduledCallNotificationService } from '@/services/scheduledCallNotificationService';
 import { bookmarkReminderService } from '@/services/bookmarkReminderService';
@@ -295,6 +297,8 @@ export class App {
     logger.info('Initializing WebSocket server...');
     websocketService.initialize(this.httpServer);
     attachVoiceInputStreamHandler(this.httpServer);
+    attachOatsStreamHandler(this.httpServer);
+    attachOatsAppStreamHandler(this.httpServer);
 
     // Initialize notification service
     logger.info('Initializing notification service...');

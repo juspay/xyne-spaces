@@ -443,7 +443,7 @@ export function route<const Pre extends string, const T extends RouteEntries>(
  * session token the user's browser gave it), a guest without an account who comes through the
  * ingress transit proxy, or none.
  */
-export type RouteAuth = 'session' | 'app' | 'slack-app' | 's2s' | 'transcription-agent' | 'internal-service' | 'sam-service' | 'ysweet-token' | 'claw-service' | 'claw-session' | 'guest' | 'public';
+export type RouteAuth = 'session' | 'app' | 'slack-app' | 's2s' | 'transcription-agent' | 'internal-service' | 'sam-service' | 'ysweet-token' | 'claw-service' | 'claw-session' | 'oats-app' | 'guest' | 'public';
 
 /**
  * One login per route of `T`, in the shape of the API tree: a route's own login, or one login for

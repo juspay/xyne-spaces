@@ -25,6 +25,7 @@ export { activityPayloadSchema } from './contract/api/activity/index.js';
 export { authUser } from './contract/api/auth/index.js';
 export { deskMetricsQuery, deskMetricsResponse } from './contract/api/desk-metrics/index.js';
 export { TagMethodSchema, CreateTagBodySchema, UpdateTagBodySchema, DeleteTagBodySchema, SetManualTagsBodySchema, CreateTagsConfigBodySchema, UpdateTagsConfigBodySchema } from './contract/api/tags/index.js';
+export { oatsAppStreamConfigSchema, oatsAppStreamControlSchema } from './contract/api/oats/index.js';
 export * from './contract/enums.js';
 export * from './contract/types.js';
 

@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { refreshOatsRecordings } from './usePaginatedOatsRecordings';
 import { getRecordingContext, sendRecordingEvent } from './useRecordingStore';
 import { recordingService } from '../services/Recording/recordingService';
+import { isOatsRecording } from '../stores/recordingStore';
 import {
   calculateRecordingElapsedMs,
   logRecordingError,
@@ -18,18 +19,20 @@ export function useStopRecording(): () => void {
     const { startTime, pauseStartedAt, accumulatedPausedMs, externalId, title, transcripts } =
       getRecordingContext();
     const isViewingThisRecording =
-      Boolean(externalId) && pathname.replace(/\/+$/, '').endsWith(`/recordings/${externalId}`);
+      Boolean(externalId) && pathname.replace(/\/+$/, '').endsWith(`/${externalId}`);
     const stoppedRecordingId = externalId;
     const capturedNothing = transcripts.length === 0;
     const alreadyTitled = Boolean(title?.trim());
     const durationMs = calculateRecordingElapsedMs(startTime, pauseStartedAt, accumulatedPausedMs);
     const endedAtMs = Date.now();
+    // Read before stopping: the stop clears it.
+    const basePath = isOatsRecording() ? '/oats' : '/recordings';
 
     sendRecordingEvent({ type: 'stopRecording' });
 
     // The recording just transitioned to ENDED — land the user on its detail
     if (stoppedRecordingId && !isViewingThisRecording) {
-      void navigate(`/recordings/${stoppedRecordingId}`, {
+      void navigate(`${basePath}/${stoppedRecordingId}`, {
         state: { justStopped: true, durationMs, endedAtMs, hasTranscript: !capturedNothing },
       });
     }

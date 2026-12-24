@@ -4955,6 +4955,9 @@
   .recording-summary-content.bot-markdown-content-call-summary strong {
     color: hsl(var(--foreground)) !important;
   }
+  :is(.recording-notes-canvas-editor, .detailed-summary-canvas-editor) .canvas-width-handles {
+    display: none;
+  }
 
   .recording-notes-canvas-editor .thin-scrollbar {
     padding-top: 0 !important;

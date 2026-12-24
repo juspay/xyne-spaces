@@ -59,6 +59,7 @@ import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
 import { clawUserLogin, clawUserPath } from './clawUser';
 import { API_PREFIX, INTERNAL_API_PREFIX, ROUTER_OPTIONS, SDK_API_PREFIX, findContract, productRouteOf, registerContract, registerCopyOf } from './contractGate';
+import { authenticateOatsApp, requireOatsAppEnabled, requireOatsAppToken } from '@/middleware/oatsAuth';
 import { isAllowedRedirect } from './redirectTargets';
 import { openResponseFields, UnreadableResponseError } from './unreadableResponse';
 import { answerForCaller } from './answerEncryption';
@@ -238,6 +239,7 @@ const AUTH_STEPS: Record<RouteAuth, RequestHandler[]> = {
   'ysweet-token': [requireYSweetServerToken as RequestHandler],
   'claw-service': [authenticateClawService as RequestHandler],
   'claw-session': [authenticateClawService as RequestHandler, authMiddleware.authenticateClawSession as RequestHandler],
+  'oats-app': [authenticateOatsApp as RequestHandler, requireOatsAppEnabled as RequestHandler],
   guest: [guestGatewayCaller],
   public: [] };
 
@@ -1244,6 +1246,7 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl, ruleNam
     (_req, _res, next) => runWithRoute(contract.key, () => next()),
     throughGate(contract),
     ...(behindTransitProxy(contract.path, auth) ? [requireTransitProxyIngress] : []),
+    ...(auth === 'oats-app' ? [requireOatsAppToken] : []),
     ...(impl.rawBody
       ? rawBodyParser(impl.rawBody.limit ?? '10mb')
       : impl.keepRawBody || auth === 'claw-user'

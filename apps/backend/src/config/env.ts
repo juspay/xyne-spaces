@@ -5,6 +5,7 @@ dotenv.config();
 
 import { envDefaultOverrides } from '@/config/env-override';
 import { getKmsSecrets } from '@/config/kmsSecrets';
+import { speechEngines } from '@/config/sttEndpoints';
 import { parseInternalAppHostMap } from '@/utils/internalHostMap';
 
 const envSchema = Joi.object({
@@ -412,6 +413,24 @@ const envSchema = Joi.object({
   // Decision evaluation: every decision is also queued for the other engines, to compare them.
   DECISION_EVAL_ENABLED: Joi.boolean().default(false),
   DECISION_EVAL_CONCURRENCY: Joi.number().integer().min(1).default(4),
+  DEEPGRAM_API_KEY: Joi.string().allow('').default(''),
+  OATS_STT_ENGINE: Joi.string().valid('deepgram', 'neurolink', 'neurolink-sdk').default('neurolink'),
+  NEUROLINK_SERVICE_URL: Joi.string().uri({ scheme: 'https' }).default('https://neurolink.breezehq.dev'),
+  NEUROLINK_SERVICE_TOKEN: Joi.string().allow('').default(''),
+  NEUROLINK_STREAM_PROVIDER: Joi.string().default('bodhan-latin'),
+  // Speech in this process (services/neurolinkSpeech.ts): engines by name, as JSON.
+  NEUROLINK_STT_ENDPOINTS: Joi.string().allow('').default(''),
+  NEUROLINK_STT_PROVIDER: Joi.string().trim().lowercase().allow('').default(''),
+  NEUROLINK_STT_DIARIZE_PROVIDER: Joi.string().trim().lowercase().allow('').default(''),
+  NEUROLINK_STT_FALLBACK_PROVIDER: Joi.string().trim().lowercase().allow('').default(''),
+  NEUROLINK_STT_DICTATION_PROVIDER: Joi.string().trim().lowercase().allow('').default(''),
+  NEUROLINK_REWRITE_MODEL: Joi.string().allow('').default(''),
+  // The Xyne Oats app's API (/api/oats). Off: none of its addresses exist.
+  OATS_APP_ENABLED: Joi.boolean().default(false),
+  OATS_NOTES_MODEL: Joi.string().allow('').default(''),
+  OATS_OTLP_LOGS_URL: Joi.string().uri({ scheme: ['http', 'https'] }).allow('').default(''),
+  OATS_VOICE_ID_URL: Joi.string().uri({ scheme: ['http', 'https'] }).allow('').default(''),
+  OATS_VOICE_ID_API_KEY: Joi.string().allow('').default(''),
   ELEVENLABS_API_KEY: Joi.string().allow('').default(''),
   ELEVENLABS_API_URL: Joi.string().uri().default('https://api.elevenlabs.io'),
   ELEVENLABS_STT_MODEL: Joi.string().default('scribe_v2_realtime'),
@@ -1318,6 +1337,37 @@ export const config = {
   decisionEval: {
     enabled: envVars.DECISION_EVAL_ENABLED,
     concurrency: envVars.DECISION_EVAL_CONCURRENCY as number,
+  },
+  deepgram: {
+    apiKey: envVars.DEEPGRAM_API_KEY as string,
+  },
+  oats: {
+    sttEngine: envVars.OATS_STT_ENGINE as 'deepgram' | 'neurolink' | 'neurolink-sdk',
+    neurolink: {
+      url: (envVars.NEUROLINK_SERVICE_URL as string).replace(/\/+$/, ''),
+      token: envVars.NEUROLINK_SERVICE_TOKEN as string,
+      provider: envVars.NEUROLINK_STREAM_PROVIDER as string,
+    },
+  },
+  neurolinkSpeech: {
+    ...speechEngines({
+      endpoints: envVars.NEUROLINK_STT_ENDPOINTS as string,
+      provider: envVars.NEUROLINK_STT_PROVIDER as string,
+      diarizeProvider: envVars.NEUROLINK_STT_DIARIZE_PROVIDER as string,
+      fallbackProvider: envVars.NEUROLINK_STT_FALLBACK_PROVIDER as string,
+      dictationProvider: envVars.NEUROLINK_STT_DICTATION_PROVIDER as string,
+      neededBy: [
+        ...(envVars.OATS_APP_ENABLED ? ['OATS_APP_ENABLED'] : []),
+        ...(envVars.OATS_STT_ENGINE === 'neurolink-sdk' ? ['OATS_STT_ENGINE=neurolink-sdk'] : []),
+      ],
+    }),
+    rewriteModel: (envVars.NEUROLINK_REWRITE_MODEL || envVars.LITELLM_FAST_MODEL || '') as string,
+  },
+  oatsApp: {
+    enabled: envVars.OATS_APP_ENABLED as boolean,
+    notesModel: (envVars.OATS_NOTES_MODEL || envVars.CALL_RECORDING_FAST_LITELLM_MODEL || envVars.CALL_LITELLM_MODEL || '') as string,
+    otlpLogsUrl: envVars.OATS_OTLP_LOGS_URL as string,
+    voiceId: { url: envVars.OATS_VOICE_ID_URL as string, apiKey: envVars.OATS_VOICE_ID_API_KEY as string },
   },
   elevenLabs: {
     apiKey: envVars.ELEVENLABS_API_KEY as string,

@@ -147,6 +147,7 @@ const TermsOfServiceScreen = lazy(() => import('./TermsOfServiceScreen/TermsOfSe
 const PrivacyPolicyScreen = lazy(() => import('./PrivacyPolicyScreen/PrivacyPolicyScreen'));
 const WorkspaceSelectionScreen = lazy(() => import('./WorkspaceSelectionScreen'));
 const SdkSsoAuthorizeScreen = lazy(() => import('./SdkSsoAuthorizeScreen'));
+const AppSignInScreen = lazy(() => import('./AppSignInScreen'));
 const QuestionnaireScreen = lazy(() => import('./QuestionnaireScreen/QuestionnaireScreen'));
 const IntentPlaygroundScreen = lazy(() => import('./IntentPlaygroundScreen'));
 const ChatScreen = lazy(() => import('./ChatScreen/ChatScreen'));
@@ -216,6 +217,9 @@ const NotFoundScreen = lazy(() => import('./NotFoundScreen/NotFoundScreen'));
 const CallsRoute = lazy(() => import('./CallsRoute/CallsRoute'));
 const CallsAdminScreen = lazy(() => import('./CallsAdminScreen/CallsAdminScreen'));
 const CallDetailScreen = lazy(() => import('./CallDetailScreen/CallDetailScreen'));
+const OatsScreen = lazy(() => import('./OatsScreen/OatsScreen'));
+const OatsHome = lazy(() => import('./OatsScreen/OatsHome'));
+const OatsRecordingDetail = lazy(() => import('./OatsScreen/OatsRecordingDetail'));
 const RecordingsRoute = lazy(() => import('./RecordingsRoute/RecordingsRoute'));
 const RecordingDetailRoute = lazy(() => import('./RecordingDetailRoute/RecordingDetailRoute'));
 const FormScreen = lazy(() => import('./FormScreen/FormScreen'));
@@ -1824,6 +1828,18 @@ export const router = createBrowserRouter([
                 element: <RecordingDetailRoute />,
               },
               {
+                path: 'oats',
+                element: (
+                  <ToolbarProtectedRoute path='/oats'>
+                    <OatsScreen />
+                  </ToolbarProtectedRoute>
+                ),
+                children: [
+                  { index: true, element: <OatsHome /> },
+                  { path: ':recordingId', element: <OatsRecordingDetail /> },
+                ],
+              },
+              {
                 path: 'user-groups/:userGroupId/assignment-config',
                 element: <LegacyOrganisationsRedirect section='user-groups' />,
               },
@@ -2239,6 +2255,10 @@ export const router = createBrowserRouter([
       {
         path: '/sdk-sso/authorize',
         element: <SdkSsoAuthorizeScreen />,
+      },
+      {
+        path: '/sdk-sso/app',
+        element: <AppSignInScreen />,
       },
       {
         path: '/workspaces',

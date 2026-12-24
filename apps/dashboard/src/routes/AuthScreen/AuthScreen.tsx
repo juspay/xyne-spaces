@@ -325,16 +325,11 @@ const AuthScreen = (): ReactElement | null => {
     }
   };
 
-  // SDK SSO flow - back to the authorize page after login (before the workspace redirect)
-  const pendingSdkSsoUserCode = getPendingSdkSso();
-  if (isAuthenticated && pendingSdkSsoUserCode) {
+  // SDK SSO flow - back to the consent page after login (before the workspace redirect)
+  const pendingConsentPath = getPendingSdkSso();
+  if (isAuthenticated && pendingConsentPath) {
     clearPendingSdkSso();
-    return (
-      <Navigate
-        to={`/sdk-sso/authorize?user_code=${encodeURIComponent(pendingSdkSsoUserCode)}`}
-        replace={true}
-      />
-    );
+    return <Navigate to={pendingConsentPath} replace={true} />;
   }
 
   if (isAuthenticated) {

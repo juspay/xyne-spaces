@@ -409,11 +409,11 @@ export const authMachine = createMachine(
         },
       },
       redirectingToSdkSso: {
-        // Entry action that redirects to SDK SSO authorize page
+        // Entry action that returns to the consent page the login interrupted
         entry: () => {
-          const pendingUserCode = takePendingSdkSso();
-          if (pendingUserCode) {
-            window.location.href = `/sdk-sso/authorize?user_code=${encodeURIComponent(pendingUserCode)}`;
+          const pendingConsentPath = takePendingSdkSso();
+          if (pendingConsentPath) {
+            window.location.href = pendingConsentPath;
           }
         },
       },
