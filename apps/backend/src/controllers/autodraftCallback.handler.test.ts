@@ -134,7 +134,7 @@ describe('registerAutoDraftRun', () => {
     const path = await registerAutoDraftRun('conv-1', 'chan-1');
     const runId = new URL(path, 'http://spaces').searchParams.get('runId') ?? '';
     for (const url of [path, path.replace('?', '?a=1&')]) {
-      expect(redactSensitiveUrl(url)).toContain('runId=[REDACTED]');
+      expect(redactSensitiveUrl(url)).toBe(path.split('?')[0]);
       expect(redactSensitiveUrl(url)).not.toContain(runId);
     }
   });

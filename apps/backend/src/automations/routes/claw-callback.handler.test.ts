@@ -108,5 +108,5 @@ it('answers 500 and records nothing when the run cannot be checked', async () =>
 
 it('keeps the run id out of logged URLs', async () => {
   const path = await registerAgentRun(step.executionId, step.stepName);
-  expect(redactSensitiveUrl(path)).toBe('/api/internal/automations/claw-callback/exec-1/step_0?runId=[REDACTED]');
+  expect(redactSensitiveUrl(path)).toBe('/api/internal/automations/claw-callback/exec-1/step_0');
 });

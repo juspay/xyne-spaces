@@ -61,7 +61,7 @@ import { requireSessionToken } from "../middleware/require-session-token.js";
 import { callerService, requireRuntime, requireService } from "../lib/service-assertion.js";
 import { validateWriteAction, validatorCredentials } from "../mcp/validators.js";
 import { KB_TOOLS, KB_TOOL_NAMES } from "xyne-claw-shared/mcp/spaces-tools/knowledge-base/tools";
-import { createLogger } from "../logger.js";
+import { createLogger, loggedUrl } from "../logger.js";
 // gateway: off until its JWT key and service URLs move behind the data plane.
 // import { executeTool as executeGatewayTool } from "../mcpgateway/services/execution.js";
 import { GATEWAY_KEY_PREFIX, gatewayToolSelectionKey, parseGatewayCatalogSource } from "../mcpgateway/key-format.js";
@@ -1102,7 +1102,7 @@ function mcpCallerGate(req: Request, res: Response, next: NextFunction): void {
     next();
     return;
   }
-  log.warn(`[mcp] ${caller ?? "unknown"} may not call ${req.method} ${req.originalUrl ?? req.path}`);
+  log.warn(`[mcp] ${caller ?? "unknown"} may not call ${req.method} ${loggedUrl(req)}`);
   res.status(403).json({ success: false, error: isCall ? "MCP tool calls go through the data plane" : "Not allowed for this caller" });
 }
 

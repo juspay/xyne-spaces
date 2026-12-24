@@ -18,3 +18,8 @@ export {
   setLogContext,
 } from "xyne-claw-shared";
 export type { LogContext, Logger } from "xyne-claw-shared";
+
+/** A request's URL as it is logged: the path only, without the query string. */
+export function loggedUrl(req: { originalUrl?: string; url?: string }): string {
+  return (req.originalUrl ?? req.url ?? "").split(/[?#]/, 1)[0] ?? "";
+}

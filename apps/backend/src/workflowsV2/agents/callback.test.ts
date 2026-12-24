@@ -73,5 +73,5 @@ it.each([
 
 it('keeps the run id out of logged URLs', () => {
   const url = '/api/internal/workflows-v2/claw-callback/exec-1';
-  expect(redactSensitiveUrl(`${url}?runId=abc&nodePath=x`)).toBe(`${url}?runId=[REDACTED]&nodePath=x`);
+  expect(redactSensitiveUrl(`${url}?runId=abc&nodePath=x`)).toBe(url);
 });

@@ -1,6 +1,6 @@
 import { mintUsageScope } from "./session-tokens.js";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
-import { createLogger } from "../logger.js";
+import { createLogger, loggedUrl } from "../logger.js";
 import { errMsg } from "./errors.js";
 
 export { errMsg };
@@ -84,7 +84,7 @@ export function errorMiddleware(err: unknown, req: Request, res: Response, next:
     res.status(status).json({ success: false, error: code, code });
     return;
   }
-  log.error(`[unhandled] ${req.method} ${req.originalUrl}: ${errMsg(err)}`, err instanceof Error ? err.stack : undefined);
+  log.error(`[unhandled] ${req.method} ${loggedUrl(req)}: ${errMsg(err)}`, err instanceof Error ? err.stack : undefined);
   res.status(500).json({ success: false, error: "Internal server error" });
 }
 
