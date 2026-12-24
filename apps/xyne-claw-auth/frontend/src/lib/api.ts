@@ -204,8 +204,8 @@ export async function upsertUser(user: User): Promise<void> {
 }
 
 export function getLoginUrl(): string {
+  const redirectTo = window.location.href;
   if (import.meta.env.DEV) {
-    const redirectTo = `${window.location.origin}/claw/`;
     // Same pattern as the Spaces dashboard at localhost:5173 — navigate directly
     // to the Spaces backend on localhost:3001. Cookie lands on origin :3001;
     // subsequent fetches must also hit :3001 directly (set VITE_XYNE_BACKEND_URL=
@@ -214,7 +214,7 @@ export function getLoginUrl(): string {
     // http://localhost:5174.
     return `http://localhost:3001/api/auth/login?redirect_to=${encodeURIComponent(redirectTo)}`;
   }
-  return `${BACKEND_URL}/api/auth/login`;
+  return `${BACKEND_URL}/api/auth/login?redirect_to=${encodeURIComponent(redirectTo)}`;
 }
 
 export async function getCredentialFields(): Promise<Record<string, CredentialField[]>> {
