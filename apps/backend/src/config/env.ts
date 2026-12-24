@@ -642,7 +642,6 @@ const envSchema = Joi.object({
   // The backend's own P-256 private key (PKCS#8 PEM) for its calls to the encryption service, used
   // for nothing else; its public half is the encryption service's `xyne-spaces` sign row (service_keys).
   ENCRYPTION_BACKEND_PRIVATE_KEY: Joi.string().allow('').default(''),
-  ENCRYPTION_BACKEND_KEY_ID: Joi.string().allow('').default('spaces-encryption-1'),
   // The encryption service's public keys for its signed calls here: JSON {"<kid>":"<SPKI PEM>"} (not secret).
   ENCRYPTION_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),
   ENCRYPTION_SERVICE_URL: Joi.string().uri().default('http://localhost:3012'),
@@ -1612,7 +1611,6 @@ export const config = {
   },
   internal: {
     encryptionBackendPrivateKey: envVars.ENCRYPTION_BACKEND_PRIVATE_KEY as string,
-    encryptionBackendKeyId: envVars.ENCRYPTION_BACKEND_KEY_ID as string,
     encryptionServicePublicKeys: envVars.ENCRYPTION_SERVICE_PUBLIC_KEYS as string,
     encryptionServiceUrl: envVars.ENCRYPTION_SERVICE_URL as string,
     transitProxyEnabled: envVars.TRANSIT_PROXY_ENABLED as boolean,

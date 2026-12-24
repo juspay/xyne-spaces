@@ -90,10 +90,14 @@ export function signYSweetJwt(payload: JwtPayload, typ: string): string | undefi
   return key ? signEs256(payload, key, config.ysweet.backendKeyId || 'spaces-ysweet-1', typ) : undefined;
 }
 
-/** Sign a call to the encryption service with the key used only for it. Returns undefined when it isn't configured. */
+/**
+ * Sign a call to the encryption service with the key used only for it. Returns undefined when it isn't
+ * configured. The kid is fixed: the encryption service holds one key per caller (service_keys) and finds
+ * it by `iss`, not by kid.
+ */
 export function signEncryptionJwt(payload: JwtPayload, typ: string): string | undefined {
   const { key } = parseSigner('ENCRYPTION_BACKEND_PRIVATE_KEY', config.internal.encryptionBackendPrivateKey);
-  return key ? signEs256(payload, key, config.internal.encryptionBackendKeyId || 'spaces-encryption-1', typ) : undefined;
+  return key ? signEs256(payload, key, 'spaces-encryption', typ) : undefined;
 }
 
 /** A signed body's hash (`bh`): SHA-256 of its exact bytes, hex. */
