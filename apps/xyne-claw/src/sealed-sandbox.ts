@@ -5,7 +5,8 @@
  * What the model writes in these tools reaches the runtime as reference markers. The data plane
  * checks the call and seals it to the sandbox router; the runtime posts it to the router and gives
  * the sealed answer back to the data plane, which returns the result as references. The tool itself
- * runs in the sandbox (claw-deployments/kata-infra/agent-workspace/src/tools.ts).
+ * runs in the sandbox (claw-deployments/kata-infra/agent-workspace/src/tools.ts); for git-read, that
+ * is its `run` with the git command the data plane wrote.
  *
  * The data plane needs the router's public key, and the router its private key and the data
  * plane's public one.

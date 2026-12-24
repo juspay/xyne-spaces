@@ -1,6 +1,4 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { gitReadProblem } from "./git-read-rules.js";
 import {
   ensureSharedRepoReady,
   forgetSharedSandboxSession,
@@ -316,20 +314,3 @@ describe("waiting for a repository in a shared sandbox", () => {
 });
 
 // ── read-only git ─────────────────────────────────────────────────────────────
-
-describe("git-read's rules", () => {
-  // "yes" or "no", then the arguments; the data plane's copy of the rules is tested on the same file.
-  const cases = readFileSync(new URL("../../../../../claw-deployments/kata-infra/agent-workspace/test/git-read-cases.txt", import.meta.url), "utf8").trimEnd().split("\n");
-  it.each(cases)("%s", (line) => {
-    const [allowed, ...rest] = line.split(" ");
-    expect(gitReadProblem(rest.join(" ").split("·")) === null ? "yes" : "no").toBe(allowed);
-  });
-
-  it("an argument that is no text is refused, and a message has none of the text", () => {
-    expect(gitReadProblem([])).toBeTypeOf("string");
-    expect(gitReadProblem(["log", 1])).toBeTypeOf("string");
-    for (const args of [["secret-name"], ["log", "--secret-name"], ["branch", "secret-name"], ["fetch", "secret-name:x"], ["diff", "/secret-name"]]) {
-      expect(gitReadProblem(args)).not.toContain("secret-name");
-    }
-  });
-});
