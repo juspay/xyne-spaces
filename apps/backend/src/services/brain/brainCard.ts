@@ -11,6 +11,7 @@
  * is logged, never thrown into the inbox change.
  */
 import { config } from '@/config/env';
+import { BOT_NOTE_HEADER, personBotNote } from '@/claw/botNote';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import { spacesCanSign } from '@/claw/jwt';
 import { logger } from '@/utils/logger';
@@ -37,9 +38,11 @@ export async function sendBrainCard(ownerUserId: string, workspaceId: string): P
     const countedAt = Date.now();
     const status = await brainCardStatus(ownerUserId, workspaceId);
     const url = brainCardUrl();
+    // Spaces lets the Brain agent post only with its note; claw-auth keeps this one for the card's later redraws.
+    const note = personBotNote({ id: ownerUserId, workspaceId });
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...serviceAuthHeaders('xyne-claw-auth', 'POST', url) },
+      headers: { 'Content-Type': 'application/json', ...serviceAuthHeaders('xyne-claw-auth', 'POST', url), ...(note ? { [BOT_NOTE_HEADER]: note } : {}) },
       body: JSON.stringify({ spacesUserId: ownerUserId, workspaceId, countedAt, ...status }),
       signal: AbortSignal.timeout(CARD_TIMEOUT_MS),
     });
