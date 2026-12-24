@@ -8167,6 +8167,7 @@ export function createMutators(
             reassignOnUnavailable,
             maxWorkload,
             capOverflowPriority,
+            easeInNewMembers,
             userResponsibilityUpdates,
             userRoleUpdates,
             timestamp,
@@ -8208,8 +8209,12 @@ export function createMutators(
             ...(description !== undefined && { description }),
             ...(reassignOnUnavailable !== undefined && { reassignOnUnavailable }),
             ...(maxWorkload !== undefined && { maxWorkload }),
-            ...(capOverflowPriority !== undefined && {
-              metadata: { ...((userGroup.metadata as Record<string, unknown> | undefined) ?? {}), capOverflowPriority },
+            ...((capOverflowPriority !== undefined || easeInNewMembers !== undefined) && {
+              metadata: {
+                ...((userGroup.metadata as Record<string, unknown> | undefined) ?? {}),
+                ...(capOverflowPriority !== undefined && { capOverflowPriority }),
+                ...(easeInNewMembers !== undefined && { easeInNewMembers }),
+              },
             }),
             updatedAt: timestamp,
           });
@@ -10851,7 +10856,7 @@ export function createMutators(
         },
       ),
       updateMetadata: defineContractMutator('bookmark.updateMetadata',
-        async ({ tx, args: { entityId, entityType, metadata } }) => {
+        async ({ tx, args: { entityId, entityType, metadata, timestamp } }) => {
           const bookmark = await getActiveBookmark(tx, entityId, entityType);
 
           if (!bookmark) {
@@ -10861,7 +10866,7 @@ export function createMutators(
           await tx.mutate.bookmarks.update({
             id: bookmark.id,
             metadata: metadata,
-            updatedAt: Date.now(),
+            updatedAt: timestamp,
           });
 
           enqueueBookmarkReminderSync({
@@ -13345,7 +13350,7 @@ export function createMutators(
     },
     query: {
       upsert: defineContractMutator('query.upsert',
-        async ({ tx, args: { id, title, queryJson, entityType, targetEntity, visualType, dashboardId, createdBy, timestamp, mappingId } }) => {
+        async ({ tx, args: { id, title, queryJson, entityType, targetEntity, visualType, position, dashboardId, createdBy, timestamp, mappingId } }) => {
           const now = timestamp;
 
           const existingQuery = await tx.run(zql.queries.where('id', id).one())
@@ -13358,6 +13363,7 @@ export function createMutators(
             entityType: entityType ?? null,
             targetEntity: targetEntity ?? null,
             visualType: visualType ? (visualType as QueryVisualizationType) : null,
+            ...(position !== undefined && { position }),
             createdBy: existingQuery?.createdBy ?? createdBy,
             updatedAt: now,
             createdAt: existingQuery?.createdAt ?? now,

@@ -98,6 +98,7 @@ export class TicketService {
       if (ticket.board?.boardType === BoardType.NON_LINEAR) {
         const result = await ticketStageTransitionService.transitionTicket(ticketId, userId, stage, {
           isAutomation: true,
+          activitySource: source,
         });
         if (!result.success) {
           logger.warn(

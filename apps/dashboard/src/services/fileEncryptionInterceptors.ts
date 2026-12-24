@@ -20,11 +20,20 @@ function pathOf(config: InternalAxiosRequestConfig): string {
   return new URL(config.url ?? '', 'http://localhost').pathname;
 }
 
-/** Whether files on the client-encrypted routes are encrypted and decrypted here. */
-export function fileEncryptionActive(): boolean {
+/**
+ * Whether downloads on the client-encrypted routes are asked for as containers and decrypted
+ * here. Needs no chunk size: files stored encrypted stay encrypted after storage encryption is
+ * turned off (the server then sends a chunk size of 0), and only a client can read them.
+ */
+export function fileDecryptionActive(): boolean {
   if (!isEncryptionReady()) return false;
-  const { keyring, apiClientEncryptionEnabled, fileChunkSize } = getEncryptionState();
-  return keyring !== null && apiClientEncryptionEnabled && isValidFileChunkSize(fileChunkSize);
+  const { keyring, apiClientEncryptionEnabled } = getEncryptionState();
+  return keyring !== null && apiClientEncryptionEnabled;
+}
+
+/** Whether uploads on the client-encrypted routes are encrypted here. */
+export function fileEncryptionActive(): boolean {
+  return fileDecryptionActive() && isValidFileChunkSize(getEncryptionState().fileChunkSize);
 }
 
 /** Whether `data` is a multipart body holding at least one file. */
@@ -61,11 +70,12 @@ async function encryptFormDataFiles(source: FormData): Promise<FormData> {
 export async function fileEncryptionRequestInterceptor(
   config: InternalAxiosRequestConfig,
 ): Promise<InternalAxiosRequestConfig> {
-  if (!fileEncryptionActive()) return config;
+  if (!fileDecryptionActive()) return config;
   const method = config.method?.toLowerCase();
   const path = pathOf(config);
 
   if (
+    fileEncryptionActive() &&
     (method === 'post' || method === 'put' || method === 'patch') &&
     config.data instanceof FormData &&
     hasFiles(config.data) &&
@@ -133,12 +143,12 @@ export function answerFileStreamWorker(): void {
     const data = event.data as { type?: unknown; keyId?: unknown } | null;
     if (!port || !data) return;
     if (data.type === 'file-encryption-state') {
-      port.postMessage({ active: fileEncryptionActive() });
+      port.postMessage({ active: fileDecryptionActive() });
       return;
     }
     if (data.type === 'file-encryption-key' && typeof data.keyId === 'string') {
       const { keyring } = getEncryptionState();
-      if (!fileEncryptionActive() || !keyring) {
+      if (!fileDecryptionActive() || !keyring) {
         port.postMessage({ key: null });
         return;
       }

@@ -1,7 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import {
-  ActivityType,
   BoardType,
   FormContextType,
   FormEntityType,
@@ -164,15 +163,6 @@ export async function moveTicketToStage(args: StageMoveArgs): Promise<StageMoveR
       }
       throw new Error(result.message ?? 'Stage transition failed');
     }
-    prisma.ticketActivity.create({
-      data: {
-        ticketId,
-        updatedBy,
-        workspaceId: context.automation.workspaceId,
-        activityType: ActivityType.STAGE_NAME,
-        value: { field: 'stageName', oldValue: ticket.stageName ?? null, newValue: stageName, source: ActivitySource.AUTOMATION, isAutomation: true },
-      },
-    }).catch(err => logger.warn(`[automations] ${stepType} stage audit write failed ticketId=${ticketId}:`, err));
 
     if (form && result.newVisitIndex !== undefined) {
       await emitFormSideEffects(ticketId, changedFields(form.values, before, result.newVisitIndex), updatedBy);

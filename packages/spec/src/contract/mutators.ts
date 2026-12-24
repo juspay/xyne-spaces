@@ -387,6 +387,7 @@ export const mutatorContracts = {
       entityId: z.string(),
       entityType: z.nativeEnum(BookmarkEntityType),
       metadata: z.any(),
+      timestamp: z.number(),
     }),
   }),
 
@@ -1275,6 +1276,8 @@ export const mutatorContracts = {
       channelId: z.string(),
       conversationId: z.string().optional(),
       timestamp: z.number(),
+      claimedAttachmentIds: z.array(z.string()).optional(),
+      messageId: z.string().optional(),
     }),
   }),
 
@@ -1983,6 +1986,7 @@ export const mutatorContracts = {
       entityType: z.nativeEnum(FormEntityType).optional(),
       targetEntity: z.string().optional(),
       visualType: z.string().optional(),
+      position: z.string().optional(),
       dashboardId: z.string().optional(),
       createdBy: z.string(),
       timestamp: z.number(),
@@ -2603,6 +2607,7 @@ export const mutatorContracts = {
       reassignOnUnavailable: z.boolean().optional(),
       maxWorkload: z.number().int().positive().nullable().optional(),
       capOverflowPriority: z.enum([TicketPriority.CRITICAL, TicketPriority.HIGH]).nullable().optional(),
+      easeInNewMembers: z.boolean().optional(),
       userResponsibilityUpdates: z
         .record(z.string(), z.nativeEnum(UserResponsibility))
         .optional(),

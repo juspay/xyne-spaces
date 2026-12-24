@@ -13,7 +13,7 @@ import {
   isDeskChannelType,
   ChannelScopeType,
   NotificationDeliveryMethod,
-  NotificationType, ActivityClassification, TicketStatusV2 } from '@xyne/shared';
+  NotificationType, ActivityClassification, TicketStatusV2, isAssignmentOfflineUntil } from '@xyne/shared';
 import { activityService } from '@/services/activity/activityService';
 import { config as appConfig } from '@/config/env';
 
@@ -1814,14 +1814,15 @@ class NotificationService {
     if (recipientUserIds.length === 0) return;
 
     try {
-      const availableAt = new Date(unavailableUntil).toLocaleString(undefined, {
-        month: 'short',
-        day: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-      });
       const title = 'Ticket assignment paused';
-      const message = `${pausedUserName} paused from ticket assignment until ${availableAt}.`;
+      const message = isAssignmentOfflineUntil(unavailableUntil)
+        ? `${pausedUserName} went offline for ticket assignment.`
+        : `${pausedUserName} paused from ticket assignment until ${new Date(unavailableUntil).toLocaleString(undefined, {
+            month: 'short',
+            day: 'numeric',
+            hour: 'numeric',
+            minute: '2-digit',
+          })}.`;
 
       const { desktopUsers, mobileUsers } = await notificationFilterService.filterGlobalUsers(
         recipientUserIds,

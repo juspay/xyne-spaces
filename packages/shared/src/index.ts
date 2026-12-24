@@ -46,6 +46,7 @@ export * from './utils/mentionShorthand';
 export * from './utils/flowCardLabel';
 export * from './utils/ticketMetadata';
 export * from './utils/ticketDescription';
+export * from './utils/assignmentAvailability';
 export * from './utils/fileTypes';
 export * from './utils/heic';
 export * from './utils/channel';
