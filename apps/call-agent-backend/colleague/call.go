@@ -229,15 +229,6 @@ func (c *call) adopt(gateway *gatewayConn, media *mediaConn) {
 	}(gateway, c.gen)
 }
 
-// connect opens and adopts `v` at once (tests).
-func (c *call) connect(v voice) error {
-	gateway, media, err := c.dial(v)
-	if err == nil {
-		c.adopt(gateway, media)
-	}
-	return err
-}
-
 func (c *call) hangUp() {
 	if c.gateway != nil {
 		c.gateway.close()

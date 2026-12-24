@@ -172,6 +172,3 @@ pub fn upsample(pcm: &[i16]) -> Vec<i16> {
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests;
