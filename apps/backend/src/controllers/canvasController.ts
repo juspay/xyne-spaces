@@ -8,7 +8,7 @@ import { api, type UnreadableString } from '@xyne/spec';
 // import { createCanvasFromMarkdown, uploadCanvasFile } from '@/api/canvas/canvas.controller';
 import { readCanvasContent, withCanvasWriteLock, writeCanvasContent } from '@/utils/canvasContentWriter';
 import { canvasContentRev, checkCanvasContentWrite, isCanvasContentKeyed, isCanvasMigrating } from '@xyne/shared/zero/mutators';
-import { isEncryptedBlob, type CanvasBlob } from '@xyne/shared/crypto/canvasBlob';
+import { isEncryptedBlob, type CanvasBlob } from '@xyne/crypto/canvasBlob';
 import { getEncryptionProvider } from '@/services/encryption';
 import { ysweetGetAsUpdate, ysweetUpdateDoc } from '@/utils/ysweetUtils';
 import { isCanvasRevConflict, writeCanvasEdit } from '@/bypassAcl/ysweetServices';

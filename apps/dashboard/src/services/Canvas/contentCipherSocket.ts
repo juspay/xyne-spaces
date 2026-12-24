@@ -6,8 +6,8 @@ import {
   rememberCanvasCipher,
   rewriteSyncMessage,
   type CanvasContentCipher,
-} from '@xyne/shared/crypto/canvasContentCipher';
-import { unwrapCanvasContentKey, type CanvasContentKeys } from '@xyne/shared/crypto/canvasKeys';
+} from '@xyne/crypto/canvasContentCipher';
+import { unwrapCanvasContentKey, type CanvasContentKeys } from '@xyne/crypto/canvasKeys';
 import { fromBase64 } from '@xyne/shared';
 import { encryptionActor, getEncryptionState } from '../../machines/encryptionMachine';
 import { canvasService, type CanvasOpenRequest, type YSweetAuthToken } from './canvasService';

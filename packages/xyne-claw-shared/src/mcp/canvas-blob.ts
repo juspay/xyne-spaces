@@ -1,6 +1,6 @@
 /**
  * The shape check the Spaces tools need on canvas search results. A mirror of
- * @xyne/shared/crypto/canvasBlob, so xyne-claw-shared doesn't depend on @xyne/shared
+ * @xyne/crypto/canvasBlob, so xyne-claw-shared doesn't depend on @xyne/shared
  * (and, through it, @xyne/spec and @xyne/transform).
  */
 
