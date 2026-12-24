@@ -9,6 +9,8 @@
 import { type ReactElement } from 'react';
 import { LiveTranscriptList } from '../../../components/Notetaker/LiveTranscriptList';
 import { useRecordingStore } from '../../../hooks/useRecordingStore';
+import { EarthGlobe } from '@xyne/icons';
+import { isOatsRecording, oatsSpeakersComeLater } from '../../../stores/recordingStore';
 
 const TRACK_CATEGORY = 'RecordingDetailV2';
 
@@ -34,12 +36,28 @@ export const LiveTranscriptSection = ({
 
   return (
     <section className='mb-8'>
+      {oatsSpeakersComeLater() && (
+        <p
+          className='mb-4 flex items-center gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs'
+          role='status'
+        >
+          <EarthGlobe
+            size={14}
+            variant='Stroke'
+            className='shrink-0 text-warning'
+            aria-hidden='true'
+          />
+          <span className='font-medium text-foreground'>No speaker labels yet</span>
+          <span className='text-muted-foreground'>· added when you stop recording</span>
+        </p>
+      )}
       <LiveTranscriptList
         variant='page'
         transcripts={transcripts}
         markedMoments={markedMoments}
         isPaused={status === 'paused'}
         trackCategory={TRACK_CATEGORY}
+        speakerTurns={isOatsRecording() && !oatsSpeakersComeLater()}
       />
     </section>
   );

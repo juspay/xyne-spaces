@@ -25,6 +25,8 @@ export interface LiveTranscriptListProps {
   trackCategory: string;
   /** Renders a speaker name + clock time above each line (in-call transcript panel). */
   showSpeaker?: boolean;
+  /** The speaker row for an Oats recording, in place of `showSpeaker`'s: a colour dot per speaker */
+  speakerTurns?: boolean;
   className?: string;
 }
 

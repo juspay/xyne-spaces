@@ -13,6 +13,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import { ChevronDown, ChevronUp, MultipleCrossCancelDefault, SearchBig } from '@xyne/icons';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { getAvatarColorClassNames } from '../../ui/Avatar/Avatar';
 import { Button } from '../../ui/Button/Button';
 import Input from '../../ui/Input';
 import { useTextSearch } from '../../../hooks/useTextSearch';
@@ -36,6 +37,7 @@ export const LiveTranscriptList = ({
   isScrollSuspended = false,
   trackCategory,
   showSpeaker = false,
+  speakerTurns = false,
   className,
 }: LiveTranscriptListProps): ReactElement => {
   const styles = VARIANT_STYLES[variant];
@@ -54,6 +56,14 @@ export const LiveTranscriptList = ({
     transcripts,
   );
   const firstSpokenAt = transcripts[0]?.spokenAt;
+  /** A turn starts when the speaker changes, and again after a marked moment. */
+  const startsSpeakerTurn = (index: number): boolean => {
+    const entry = transcripts[index];
+    return (
+      entry?.speaker !== transcripts[index - 1]?.speaker ||
+      (entry !== undefined && markedTranscriptIds.has(entry.id))
+    );
+  };
 
   const getViewport = useCallback(
     (): HTMLElement | null => (isPanel ? viewportRef.current : pageViewportRef.current),
@@ -108,17 +118,46 @@ export const LiveTranscriptList = ({
           {transcripts.map((entry, index) => (
             <Fragment key={entry.id}>
               {markedTranscriptIds.has(entry.id) && <MarkedMomentDivider />}
-              <div className='group relative'>
+              <div
+                className={cn(
+                  'group relative',
+                  speakerTurns && index > 0 && startsSpeakerTurn(index) && 'pt-2',
+                )}
+              >
                 {/* Sits in the gap above the block so revealing it shifts nothing. */}
                 {!isPanel && firstSpokenAt !== undefined && (
                   <span className='pointer-events-none absolute -top-4 left-0 font-mono text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-50'>
                     {formatElapsedTime(Math.max(0, entry.spokenAt - firstSpokenAt))}
                   </span>
                 )}
-                {showSpeaker && (
+                {showSpeaker && !speakerTurns && (
                   <div className='mb-0.5 flex items-baseline gap-2'>
                     <span className='truncate font-medium text-foreground'>{entry.speaker}</span>
                     <span className='shrink-0 font-mono text-xs text-muted-foreground'>
+                      {formatTimeAmPm(entry.timestamp)}
+                    </span>
+                  </div>
+                )}
+                {speakerTurns && (
+                  <div className='mb-0.5 flex items-center gap-1.5 text-xs leading-4'>
+                    <span
+                      className={cn(
+                        'size-1.5 shrink-0 rounded-full',
+                        getAvatarColorClassNames(entry.speaker).bg,
+                      )}
+                      aria-hidden='true'
+                    />
+                    <span
+                      className={cn(
+                        'truncate',
+                        startsSpeakerTurn(index)
+                          ? 'font-semibold text-foreground'
+                          : 'font-medium text-muted-foreground',
+                      )}
+                    >
+                      {entry.speaker}
+                    </span>
+                    <span className='shrink-0 tabular-nums text-muted-foreground/70'>
                       {formatTimeAmPm(entry.timestamp)}
                     </span>
                   </div>

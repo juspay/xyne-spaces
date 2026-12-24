@@ -273,6 +273,10 @@ export const STT_MODELS = ['google', 'azure', 'deepgram'] as const;
 
 export type SttModel = (typeof STT_MODELS)[number];
 
+/** Whether a call row was recorded on the Oats socket (`metadata.transport`, set by the backend). */
+export const isOatsRecordingRow = (metadata: unknown): boolean =>
+  (metadata as Record<string, unknown> | null)?.['transport'] === 'websocket';
+
 /**
  * Pull a recording's two document ids out of `Call.metadata`.
  *
