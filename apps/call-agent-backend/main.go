@@ -46,11 +46,7 @@ func main() {
 	}
 	// The agent's own key for its calls to the encryption service; its public half is the
 	// `xyne-call-agent` row in that service's service_keys, under this kid.
-	kid := os.Getenv("CALL_AGENT_SIGNING_KEY_ID")
-	if kid == "" {
-		kid = "call-agent-1"
-	}
-	signer, err := transcriber.NewSigner(need("CALL_AGENT_SIGNING_KEY"), kid)
+	signer, err := transcriber.NewSigner(need("CALL_AGENT_SIGNING_KEY"), need("CALL_AGENT_SIGNING_KEY_ID"))
 	if err != nil {
 		slog.Error("signing_key_invalid", "name", "CALL_AGENT_SIGNING_KEY", "error", err)
 		os.Exit(1)
