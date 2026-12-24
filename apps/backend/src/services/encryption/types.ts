@@ -226,9 +226,9 @@ export type SealEventTarget =
   /**
    * LiveKit work with our LiveKit API key pair, given as KMS ciphertext (base64) that only the encryption
    * service opens. It signs what the transformer's livekitClaims allows; the pair is in no seal. An `api`
-   * operation is sealed (sealEvent), with `body` as its request; any other is answered (answerLivekit).
+   * operation is sealed (sealEvent) for `url` (LiveKit's origin), with `body` as its request; any other is answered (answerLivekit).
    */
-  | { type: 'livekit'; apiKey: string; apiSecret: string; operation: LivekitOperation }
+  | { type: 'livekit'; url: string; apiKey: string; apiSecret: string; operation: LivekitOperation }
   /**
    * Any request the backend makes: its own https URL, method and headers (keys included). The
    * encryption service opens the workspace's sealed values inside the seal; every string of the

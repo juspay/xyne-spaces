@@ -17,7 +17,7 @@
 import { UnreadableString, openForEgress } from '@xyne/spec';
 import { config } from '@/config/env';
 import { isKmsEnabled } from '@/config/kmsSecrets';
-import { livekitDirect } from '@/services/encryption/livekitDirect';
+import { livekitDirect, livekitOrigin } from '@/services/encryption/livekitDirect';
 import { getEncryptionProvider } from '@/services/encryption/provider';
 import type { LivekitOperation, SealEventInput, SealEventTarget } from '@/services/encryption/types';
 import { logger } from '@/utils/logger';
@@ -242,7 +242,7 @@ export async function sendLivekit(
     }
     const event: SealEventInput = {
       proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
-      target: { type: 'livekit', apiKey: config.livekit.apiKey, apiSecret: config.livekit.apiSecret, operation },
+      target: { type: 'livekit', url: livekitOrigin(), apiKey: config.livekit.apiKey, apiSecret: config.livekit.apiSecret, operation },
       body: externalBody(body ?? {}),
       ...(workspaceId ? { workspaceId } : {}),
     };

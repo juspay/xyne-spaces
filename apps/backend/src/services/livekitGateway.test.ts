@@ -197,6 +197,7 @@ describe('signing by the encryption service', () => {
         proxyClient: { role: 'egress', version: 3 },
         target: {
           type: 'livekit',
+          url: 'https://livekit.example.com',
           apiKey: 'ck',
           apiSecret: 'cs',
           operation: { type: 'api', service: 'RoomService', method: 'RemoveParticipant', timeoutSecs: expect.any(Number) },
@@ -218,7 +219,7 @@ describe('signing by the encryption service', () => {
     await expect(gatewayToken({ type: 'agent-token' })).resolves.toBe('signed');
     expect(mockAnswerLivekit).toHaveBeenCalledWith({
       proxyClient: { role: 'egress', version: 3 },
-      target: { type: 'livekit', apiKey: 'ck', apiSecret: 'cs', operation: { type: 'agent-token' } },
+      target: { type: 'livekit', url: 'https://livekit.example.com', apiKey: 'ck', apiSecret: 'cs', operation: { type: 'agent-token' } },
       body: '{}',
     });
     mockAnswerLivekit.mockResolvedValueOnce({});

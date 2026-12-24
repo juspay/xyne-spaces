@@ -15,6 +15,11 @@ export interface LivekitDirectAnswer {
   body: unknown;
 }
 
+/** Where LiveKit's API is: ws:// and wss:// are its signalling URLs, the API is at the same host over http(s). */
+export function livekitOrigin(): string {
+  return config.livekit.url.replace(/^ws/, 'http').replace(/\/+$/, '');
+}
+
 /** Does the operation; `body` is an `api` call's JSON. */
 export async function livekitDirect(operation: LivekitOperation, body: string, signal: AbortSignal): Promise<LivekitDirectAnswer> {
   if (operation.type === 'verify-webhook') return { status: 200, body: { signedBodySha256: await signedBodySha256(operation.token) } satisfies LivekitAnswer };
@@ -34,9 +39,7 @@ async function signedBodySha256(token: string): Promise<string | null> {
 }
 
 async function callApi(path: string, token: string, body: string, signal: AbortSignal): Promise<LivekitDirectAnswer> {
-  // ws:// and wss:// are LiveKit's signalling URLs; its API is at the same host over http(s).
-  const origin = config.livekit.url.replace(/^ws/, 'http').replace(/\/+$/, '');
-  const response = await fetch(`${origin}${path}`, {
+  const response = await fetch(`${livekitOrigin()}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body,
