@@ -49,14 +49,16 @@ export function clientFileEncryption(req: Request, res: Response, next: NextFunc
     next();
     return;
   }
-  if (!config.enc.enableStorageEncryption && !config.enc.enableStorageDecryption) {
-    // Nothing is stored encrypted: a download is served as is. An upload's container could
-    // not be stored readable, so it is refused with a code the transit proxy answers by
-    // resending the files plain (the dashboard does not encrypt while this is off).
-    if (req.method === 'GET') {
-      next();
-      return;
-    }
+  // Nothing is read encrypted: a download is served as is.
+  if (req.method === 'GET' && !config.enc.enableStorageEncryption && !config.enc.enableStorageDecryption) {
+    next();
+    return;
+  }
+  // Nothing is stored encrypted, though files stored encrypted earlier may still be read: an
+  // upload's container would be stored as it came, readable by no one, so it is refused with a
+  // code the transit proxy answers by resending the files plain (the dashboard does not encrypt
+  // while this is off).
+  if (req.method !== 'GET' && !config.enc.enableStorageEncryption) {
     res.status(400).json({ error: 'Bad request', message: 'File encryption is not enabled', code: FILE_ENCRYPTION_DISABLED_CODE });
     return;
   }
