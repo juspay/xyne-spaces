@@ -149,13 +149,15 @@ export interface DesktopApproval {
 export async function startDesktopApproval(): Promise<DesktopApproval | null> {
   const member = authActor.getSnapshot().context.user?.memberId;
   if (!member) throw new Error('no signed-in member to approve the app for');
+  // The website, not this app's own host: passkeys are used only there.
+  const { data } = await apiInstance.get<{ origin: string }>('/claw-agents/web-origin');
   const pending = await devices.approveElsewhere();
   if (!pending) return null;
   const { publicKey, code, approved } = pending;
   const about = new URLSearchParams({ key: publicKey, member });
   return {
     code,
-    link: `${window.location.origin}${APPROVE_DEVICE_PATH}#${about.toString()}`,
+    link: `${data.origin}${APPROVE_DEVICE_PATH}#${about.toString()}`,
     approved: async signal => {
       await approved(signal);
       void queryClient.invalidateQueries({ queryKey: ['claw-devices'] });
