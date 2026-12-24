@@ -4,6 +4,7 @@ import { recordChatCompletion, withUsageScope } from "../llm-usage.js";
 import { platformProviderConfig, holdDataPlaneRun, requireRun, sealReplyTexts, PLAN_TEXT_KEYS, QUESTION_TEXT_KEYS, withDataPlaneRun } from "../data-plane.js";
 import { SAVED_RESULT_GREP, SAVED_RESULT_READ } from "../saved-result-tools.js";
 import { z } from "zod";
+import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Router, type NextFunction, type Request, type Response } from "express";
@@ -255,6 +256,9 @@ const XYNE_CLAW_PACKAGE_DIR = fileURLToPath(new URL("../../", import.meta.url));
 export const PROVIDER_REFUSAL_REPLY =
   "Claude declined to answer in this conversation: its safety filter stopped the reply. Asking again in this thread will be declined the same way, so please start a new thread and rephrase the request.";
 
+/** Ends the reply of a run that was stopped by the end of the drain. */
+const DRAIN_CUT_NOTE = "_The service restarted before I finished this. Ask me to continue and I'll pick it up from here._";
+
 const router = Router();
 
 export interface ActiveRunControl {
@@ -279,6 +283,10 @@ export interface ActiveRunControl {
   sseClientAttached?: boolean;
   sseReconnectGraceTimer?: ReturnType<typeof setTimeout>;
   sseEmitter?: SseProgressEmitter;
+  /** Its queue job can go back for another pod (run-queue-worker.ts). A run without one stays here to the end of the drain. */
+  canHandOver?: boolean;
+  /** True while the run holds something only its own final callback delivers. */
+  mustFinish?: () => boolean;
   handoffRequested?: boolean;
   handoffCapFired?: boolean;
   handoffLastTurn?: number;
@@ -465,8 +473,8 @@ export function requestActiveRunHandoffs(capMs: number): number {
   const boundedCapMs = Number.isFinite(capMs) && capMs > 0 ? Math.floor(capMs) : 120_000;
   for (const [sessionId, active] of activeRuns.entries()) {
     if (active.handoffRequested) continue;
-    if (!active.hasCallbackUrl) {
-      clog.warn(`[run] handoff skipped for active run without callback/recovery path sessionId=${sessionId} agent=${active.agentSlug ?? "unknown"} user=${active.userId}`);
+    if (!active.canHandOver) {
+      clog.warn(`[run] handoff skipped for a run that isn't from the queue sessionId=${sessionId} agent=${active.agentSlug ?? "unknown"} user=${active.userId}`);
       continue;
     }
     active.handoffRequested = true;
@@ -476,7 +484,7 @@ export function requestActiveRunHandoffs(capMs: number): number {
     clog.warn(`[run] handoff requested for active run sessionId=${sessionId} agent=${active.agentSlug ?? "unknown"} user=${active.userId} ageS=${ageS} capMs=${boundedCapMs}`);
     active.handoffCapTimer = setTimeout(() => {
       const current = activeRuns.get(sessionId);
-      if (current !== active || !current.handoffRequested || current.abortController.signal.aborted) return;
+      if (current !== active || !current.handoffRequested || current.abortController.signal.aborted || current.mustFinish?.()) return;
       current.handoffCapFired = true;
       clog.warn(`[run] handoff cap fired — aborting in-flight turn sessionId=${sessionId} agent=${current.agentSlug ?? "unknown"} user=${current.userId} capMs=${boundedCapMs}`);
       metric.count("handoff_turn_aborted", { agent: current.agentSlug ?? "unknown", session: sessionId });
@@ -1558,8 +1566,9 @@ async function processBoundTask(
   const logErr = (msg: string, err?: unknown) =>
     clog.error(`[run] [${tid}] ${msg}`, err ?? "");
   const fastModeForCallback = effectiveFastMode(fastMode, agentConfig);
+  const runMark = { run: idempotencyKey ?? sessionId, start: randomUUID() };
   const handoffControl = {
-    isRequested: () => activeRuns.get(sessionId)?.handoffRequested === true,
+    isRequested: () => activeRuns.get(sessionId)?.handoffRequested === true && !mustFinish(),
     isCapAborted: () => activeRuns.get(sessionId)?.handoffCapFired === true,
     isUserCancelled: () => activeRuns.get(sessionId)?.userCancelled === true,
     onTurnBoundary: (lastTurn: number) => {
@@ -1622,7 +1631,25 @@ async function processBoundTask(
   const suggestProvidersRef: SuggestProvidersRef = {};
   const blockedConnectors = new Set<string>();
   const emitBriefRef: EmitBriefRef = {};
+  const structuredOutputRef: StructuredOutputRef = {};
+  const twinDeliverRef: TwinDeliverRef = {};
   let experimentEnded = false;
+  // Kept in this process only, until the final callback carries it: such a run ends here, not on another pod.
+  const mustFinish = () =>
+    experimentEnded ||
+    !!pendingGoalSuggestion ||
+    [proposePlanRef, proposeAgentRef, describeAgentRef, suggestConnectorsRef, suggestProvidersRef, emitBriefRef, structuredOutputRef, twinDeliverRef].some((ref) => ref.value !== undefined) ||
+    [
+      customToolsResult?.getPendingResponses(),
+      customToolsResult?.getPendingActions(),
+      customToolsResult?.getPendingQuestions(),
+      customToolsResult?.getAttachments(),
+      mcpGetPendingActions?.(),
+      mcpGetAttachments?.(),
+      delegatedPendingActions(),
+    ].some((held) => held && held.length > 0);
+  const activeRun = activeRuns.get(sessionId);
+  if (activeRun) activeRun.mustFinish = mustFinish;
   let callbackProvider = provider ?? "spaces";
   // Seed from THIS run's provider — a hardcoded default made every early
   // failure report the wrong model (740 codex / 461 claude rows, 2026-08-29).
@@ -3029,7 +3056,6 @@ async function processBoundTask(
         ? { ...(agentConfig ?? {}), ...taskCommand.agentConfigOverlay }
         : agentConfig,
     );
-    const structuredOutputRef: StructuredOutputRef = {};
     const structuredOutputActive = !!outputFormat && !isPlanMode && !isDailyBrief;
     requiresStructuredDelivery = structuredOutputActive;
     if (structuredOutputActive && outputFormat) {
@@ -3061,7 +3087,6 @@ async function processBoundTask(
     // normally and are untouched. verifyResponses is forced off here so we never
     // stack two terminal delivery tools. (isTwinMentionFlow is computed with the
     // plan-tools gate above.)
-    const twinDeliverRef: TwinDeliverRef = {};
     if (isTwinMentionFlow && agentSlug) {
       // No candidate list injected: the Twin discovers channel/thread/user ids
       // itself via its Spaces tools (Vespa search + psql) and passes them to
@@ -4130,6 +4155,8 @@ async function processBoundTask(
         ...(catalogActive ? { fastToolController } : {}),
         ...(catalogActive ? { fastMaxActiveTools: fastModeLoadedToolBudget } : {}),
         ...(resumedFromHandoff === true ? { resumedFromHandoff: true } : {}),
+        stoppedTasks: execution?.stoppedTasks,
+        runMark,
         handoff: handoffControl,
         gracefulInterrupt: {
           isRequested: () => activeRuns.get(sessionId)?.gracefulInterruptRequested === true,
@@ -4791,7 +4818,7 @@ async function processBoundTask(
   } catch (err) {
     if (err instanceof RunHandoffError) {
       if (execution?.hooks?.onDrainRequested) {
-        const decision = await execution.hooks.onDrainRequested(err.begun);
+        const decision = await execution.hooks.onDrainRequested(err.begun, err.stoppedTasks);
         if (decision === "reschedule") {
           execution.outcome = "rescheduled";
           const active = activeRuns.get(sessionId);
@@ -5071,6 +5098,39 @@ async function processBoundTask(
           fastMode: fastModeForCallback,
           status: "completed",
           result: interruptSummary,
+          ...abortFields,
+          provider: callbackProvider,
+          model: callbackModel,
+        });
+        return;
+      }
+      const stoppedRun = activeRuns.get(sessionId);
+      if (stoppedRun?.drainCancelled && !stoppedRun.abandoned && !isUserCancel) {
+        // Cut at the end of the drain. What it holds is delivered with a note; otherwise it failed,
+        // which recovery may start again and the user is told of.
+        log(`Session stopped by the drain: ${sessionId}`);
+        const deliver = !requiresStructuredDelivery && mustFinish();
+        const card = describeAgentCardForReply(describeAgentRef.value, dedupedPendingActionsAtError);
+        const questions = customToolsResult?.getPendingQuestions() ?? [];
+        await sendCallback(callbackUrl, sessionToken, {
+          sessionId,
+          userId,
+          conversationId: conversationId ?? null,
+          agentSlug: agentSlug ?? null,
+          fastMode: fastModeForCallback,
+          ...(deliver
+            ? {
+                status: "completed",
+                result: [partialResult, DRAIN_CUT_NOTE].filter(Boolean).join("\n\n"),
+                ...(dedupedPendingActionsAtError.length > 0 ? { pendingActions: dedupedPendingActionsAtError } : {}),
+                ...(attachmentsAtError.length > 0 ? { attachments: attachmentsAtError } : {}),
+                ...(questions.length > 0 ? { pendingQuestions: await sealReplyTexts(questions, QUESTION_TEXT_KEYS) } : {}),
+                ...(card ? { pendingAgentCard: card } : {}),
+                ...(suggestConnectorsRef.value ? { pendingConnectorSuggestions: suggestConnectorsRef.value } : {}),
+                ...(suggestProvidersRef.value ? { pendingProviderSuggestions: suggestProvidersRef.value } : {}),
+                ...(pendingGoalSuggestion ? { pendingGoalSuggestion } : {}),
+              }
+            : { status: "failed", error: "run_interrupted: the service restarted before the run finished — please retry" }),
           ...abortFields,
           provider: callbackProvider,
           model: callbackModel,

@@ -1,7 +1,7 @@
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, it } from "vitest";
-import { finishCalls } from "./finish-calls.js";
+import { finishCalls, within } from "./finish-calls.js";
 
 /** A server whose calls wait until `answer` is used; one call is in progress. */
 async function busyServer() {
@@ -23,6 +23,10 @@ it("waits for the call in progress, takes no new one, and doesn't wait for its i
   answer();
   expect(await reply).toBe("done");
   await waiting;
+});
+
+it("waits a limited time for sessions that don't close", async () => {
+  await within(new Promise(() => {}), 20);
 });
 
 it("gives up on a call that outlasts the grace", async () => {

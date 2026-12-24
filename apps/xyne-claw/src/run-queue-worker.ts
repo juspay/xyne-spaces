@@ -18,6 +18,7 @@ import {
 import { startRunControlSubscriber } from "./run-control.js";
 import { RUN_TIMED_OUT, maxRunMs, raceRunDeadline } from "./run-deadline.js";
 import { createLogger } from "./logger.js";
+import { isDraining } from "./drain.js";
 import { redisConnectionOptions, type RedisConnectionOptions } from "./redis.js";
 import { metric } from "./metrics.js";
 import { isAllowedCallbackUrl } from "./config.js";
@@ -168,6 +169,13 @@ async function runClaimedJob(
   // Enough token for the whole run however long it was queued, plus its result's way back.
   const payload = await withRunTokens(job.data, limitMs / 1000 + 600);
   await postProgressLabel(payload, "Working on it...").catch(() => {});
+  // Checked right before the run registers (nothing awaited in between): from then on the drain hands it over.
+  if (isDraining()) {
+    await releaseOwnership(sessionId, ownerToken).catch(() => false);
+    metric.count("run_queue_drain_returned", { agent, session: sessionId });
+    await job.moveToDelayed(Date.now() + 1_000, token);
+    throw new DelayedError();
+  }
   let fencedOut = false;
   registerOwnedSession(sessionId, ownerToken, () => {
     if (fencedOut) return;
@@ -179,12 +187,14 @@ async function runClaimedJob(
   });
   let outcome: RunOutcome;
   let begun = false;
+  let stoppedTasks: string[] = [];
   let timedOut = false;
   try {
     const result = await raceRunDeadline(
       executeRunFromPayload(payload, {
-        onDrainRequested: async (b) => {
+        onDrainRequested: async (b, stopped) => {
           begun = b;
+          stoppedTasks = stopped;
           return "reschedule";
         },
         isFencedOut: () => fencedOut,
@@ -217,7 +227,7 @@ async function runClaimedJob(
     await postProgressLabel(payload, "🕒 Re-queued — will resume shortly").catch(() => {});
     // The next pod tells the agent it was interrupted, instead of sending the task again.
     if (begun) {
-      await job.updateData({ ...job.data, resumedFromHandoff: true }).catch((err: Error) => {
+      await job.updateData({ ...job.data, resumedFromHandoff: true, stoppedTasks }).catch((err: Error) => {
         clog.warn(`[run-queue] resume not marked session=${sessionId}: ${err.message}`);
       });
     }

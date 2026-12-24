@@ -5,11 +5,12 @@ import { useRuntimeTestKey } from "./runtime-test-key.js";
 useRuntimeTestKey();
 process.env["REDIS_HOST"] = "127.0.0.1";
 
-type Hooks = { onDrainRequested: (begun: boolean) => Promise<string> };
+type Hooks = { onDrainRequested: (begun: boolean, stoppedTasks: string[]) => Promise<string> };
 const m = vi.hoisted(() => ({
   process: undefined as undefined | ((job: unknown, token?: string) => Promise<void>),
   active: {} as Record<string, unknown>,
   processTask: vi.fn(),
+  draining: false,
   sendCallback: vi.fn(async () => true),
 }));
 vi.mock("bullmq", () => ({
@@ -29,6 +30,7 @@ vi.mock("../src/routes/run.js", () => ({
   processTask: m.processTask,
   sendCallback: m.sendCallback,
 }));
+vi.mock("../src/drain.js", () => ({ isDraining: () => m.draining }));
 vi.mock("../src/storage.js", () => ({ gcsDownloadResultMarker: vi.fn(async () => null) }));
 vi.mock("../src/run-ownership.js", () => ({
   claimOwnership: async () => true, createOwnerToken: () => "pod:1", currentOwnerPod: async () => null, fenceSession: vi.fn(),
@@ -59,22 +61,31 @@ async function runJob() {
 /** What processTask does when the pod drains during the run. */
 const drained = (begun: boolean) => async (...args: unknown[]) => {
   const execution = args.at(-1) as { hooks: Hooks; outcome?: string };
-  if ((await execution.hooks.onDrainRequested(begun)) === "reschedule") execution.outcome = "rescheduled";
+  if ((await execution.hooks.onDrainRequested(begun, ["research"])) === "reschedule") execution.outcome = "rescheduled";
 };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.draining = false;
   m.active = { abortController: new AbortController(), userId: "u" };
 });
 
 describe("a run put back in the queue", () => {
   it("is resumed by the next pod when its task had reached the session", async () => {
     m.processTask.mockImplementationOnce(drained(true));
-    expect(await runJob()).toMatchObject({ delay: 1, data: { task: "t", resumedFromHandoff: true } });
+    expect(await runJob()).toMatchObject({ delay: 1, data: { task: "t", resumedFromHandoff: true, stoppedTasks: ["research"] } });
     m.processTask.mockImplementationOnce(drained(false));
     const fresh = await runJob();
     expect(fresh.delay).toBe(1);
     expect(fresh.data).not.toHaveProperty("resumedFromHandoff");
+  });
+
+  it("goes back before it starts when the pod is already draining", async () => {
+    m.draining = true;
+    const { delay, data } = await runJob();
+    expect(delay).toBe(1);
+    expect(data).not.toHaveProperty("resumedFromHandoff");
+    expect(m.processTask).not.toHaveBeenCalled();
   });
 
   it("stays stopped when its user stopped it meanwhile", async () => {

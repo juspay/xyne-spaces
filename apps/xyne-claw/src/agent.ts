@@ -20,6 +20,7 @@ import { checkTwinDelivery } from "./twin-delivery-check.js";
 import { installMidTurnCompaction, forceCompaction } from "./mid-turn-compaction.js";
 import { promoteIfOversized } from "./tool-output.js";
 import { openSealedSession, type SealedTranscript } from "./sealed-session.js";
+import { begunBefore, lastLlmCall, markRunBegun, resumeNote, stopChildTasks, type RunMark } from "./handover.js";
 import { createReadSkillTool, READ_SKILL } from "./read-skill-tool.js";
 import { createSavedResultTools, SAVED_RESULT_TOOL_NAMES } from "./saved-result-tools.js";
 import { metric } from "./metrics.js";
@@ -334,13 +335,16 @@ export class RunHandoffError extends Error {
   readonly aborted: boolean;
   /** The task had reached the session: the next pod continues it instead of sending it again. */
   readonly begun: boolean;
+  /** The background tasks stopped with it, by name. */
+  readonly stoppedTasks: string[];
 
-  constructor(payload: { lastTurn: number; aborted?: boolean; begun?: boolean }) {
+  constructor(payload: { lastTurn: number; aborted?: boolean; begun?: boolean; stoppedTasks?: string[] }) {
     super(payload.aborted ? "Run handoff requested after aborting in-flight turn" : "Run handoff requested at turn boundary");
     this.name = "RunHandoffError";
     this.lastTurn = payload.lastTurn;
     this.aborted = payload.aborted === true;
     this.begun = payload.begun === true;
+    this.stoppedTasks = payload.stoppedTasks ?? [];
   }
 }
 
@@ -1767,7 +1771,12 @@ export interface RunTaskOptions {
   fastToolController?: FastToolRuntimeController | undefined;
   fastMaxActiveTools?: number | undefined;
   resumedFromHandoff?: boolean | undefined;
+  /** The background tasks stopped when the run was handed over (RunHandoffError.stoppedTasks). */
+  stoppedTasks?: string[] | undefined;
+  /** Names the run in its session, so a later start of it knows the task was sent. */
+  runMark?: RunMark | undefined;
   handoff?: {
+    /** False while the run holds something only its own end delivers. */
     isRequested: () => boolean;
     isCapAborted: () => boolean;
     isUserCancelled: () => boolean;
@@ -1908,8 +1917,11 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     handoff?.onTurnBoundary(lastHandoffTurn);
   };
   let begun = false;
-  const buildHandoffError = (): RunHandoffError =>
-    new RunHandoffError({ lastTurn: lastHandoffTurn, aborted: handoff?.isCapAborted() === true, begun });
+  const stoppedTasks: string[] = [];
+  const buildHandoffError = (): RunHandoffError => {
+    stoppedTasks.push(...stopChildTasks(backgroundRegistry));
+    return new RunHandoffError({ lastTurn: lastHandoffTurn, aborted: handoff?.isCapAborted() === true, begun, stoppedTasks });
+  };
   let waitForCapAbortIdle: (() => Promise<void>) | undefined;
   let sessionReadyForFinalArchive = false;
   // Set when the transcript is sealed (encryption on): flushed before the final archive.
@@ -2392,7 +2404,8 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   let recorder: Recorder | null = null;
   let capture: CaptureHandles | null = null;
   let debugRunStore: RunStore | null = null;
-  let llmCallSeq = 0;
+  const resumed = resumedFromHandoff === true || begunBefore(sessionManager.getEntries(), opts.runMark);
+  let llmCallSeq = resumed ? lastLlmCall(sessionManager.getEntries()) : 0;
   // The data plane streams this run's reply to the user, by model call: tell it which call
   // this is, so its part ids match the ones in this run's tool and timeline events. A callee
   // run in this process shares the parent's data-plane run and streams nothing.
@@ -3394,7 +3407,11 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       userSig?.addEventListener("abort", onUserAbort, { once: true });
       stallSig.addEventListener("abort", onStallAbort, { once: true });
       promise.then(
-        (value) => { cleanup(); resolve(value); },
+        (value) => {
+          cleanup();
+          if (handoffStopIssued) reject(buildHandoffError());
+          else resolve(value);
+        },
         (error) => {
           cleanup();
           if (handoffStopIssued) {
@@ -3412,7 +3429,9 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       emitCancelDebugOnce(`signal-already-aborted:${resolveAbortReason()}`);
       throw buildCancelledError();
     }
-    if (handoff?.isRequested() === true && handoff?.isUserCancelled() !== true) throw buildHandoffError();
+    // Once the task's own turns have ended here, what follows (nudges, background results) ends the run here too.
+    if (!begun && handoff?.isRequested() === true && handoff?.isUserCancelled() !== true) throw buildHandoffError();
+    if (!begun && opts.runMark) markRunBegun(sessionManager, opts.runMark);
     begun = true;
     await withAbort(makePrompt());
   };
@@ -3461,21 +3480,15 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   const contextBlock = mergedContext ? `\n\n## Additional Context\n${mergedContext}` : "";
 
   if (isResume) {
-    if (resumedFromHandoff) {
+    if (resumed) {
       metric.count("handoff_resume_ok", { provider: provider ?? "spaces", agentSlug: progressMeta?.agentSlug ?? "unknown" });
-      const repairedToolUses = repairDanglingToolUses("interrupted mid-execution by a deployment — result unknown; re-verify the effect before assuming it ran");
+      const repairedToolUses = repairDanglingToolUses("interrupted mid-execution — result unknown; re-verify the effect before assuming it ran");
       if (repairedToolUses > 0) {
         log.info(`[agent] Handoff resume repaired ${repairedToolUses} dangling tool_use block(s) before prompting`);
       }
-      const resumeNote = [
-        "This run was interrupted by a deployment and resumed on a new instance.",
-        "Continue from where the transcript leaves off; do not restart the task.",
-        "Re-verify the effect of your last tool call before repeating it.",
-        "",
-        `Original task: ${task}`,
-      ].join("\n");
-      recordPrompt(resumeNote, "resume", images?.length ?? 0);
-      await promptWithAbort(() => session.prompt(`<system>${resumeNote}</system>`, images?.length ? { images } : undefined));
+      const note = resumeNote(task, opts.stoppedTasks);
+      recordPrompt(note, "resume", images?.length ?? 0);
+      await promptWithAbort(() => session.prompt(`<system>${note}</system>`, images?.length ? { images } : undefined));
     } else {
       // Normal resume — send the new user message as a follow-up.
       //
@@ -3525,9 +3538,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   if (sq._agentEventQueue) {
     await withAbort(sq._agentEventQueue);
   }
-  if (handoff?.isRequested() === true) {
-    throw buildHandoffError();
-  }
 
   // ── Background subagents (run_in_background). The parent's model loop has
   // settled; deliver any subagents the model spawned in the background back into
@@ -3563,7 +3573,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
             timeout,
           ]));
         } catch (err) {
-          if (abortSignal?.aborted) break;
+          if (abortSignal?.aborted && !(err instanceof RunHandoffError)) break;
           throw err;
         }
       }

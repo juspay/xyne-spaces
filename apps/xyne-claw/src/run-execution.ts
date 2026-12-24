@@ -126,6 +126,8 @@ export interface InternalRunPayload {
   detached?: boolean;
   fastMode?: boolean;
   resumedFromHandoff?: boolean;
+  /** Names of the background tasks stopped at the last handover (run-queue-worker.ts). */
+  stoppedTasks?: string[];
   optimizations?: unknown;
   memoryBankId?: string;
   /** Digital Twin mention flow: who @mentioned the user, and the channel name.
@@ -173,8 +175,8 @@ export interface AgentHandoffNote {
 export type RunOutcome = "completed" | "failed" | "cancelled" | "rescheduled" | "held";
 
 export interface RunExecutionHooks {
-  /** `begun`: the task had reached the session, so the next pod resumes it. */
-  onDrainRequested?: (begun: boolean) => Promise<"reschedule" | "continue">;
+  /** `begun`: the task had reached the session, so the next pod resumes it. `stoppedTasks`: its background tasks that were stopped. */
+  onDrainRequested?: (begun: boolean, stoppedTasks: string[]) => Promise<"reschedule" | "continue">;
   /** Run-queue ownership fencing: true once this pod has lost the run-owner
    *  key to a stalled-job takeover. Output channels enforce it via the fenced
    *  session set in run-ownership.ts. */
@@ -183,6 +185,8 @@ export interface RunExecutionHooks {
 
 export interface RunExecutionState {
   hooks?: RunExecutionHooks;
+  /** InternalRunPayload.stoppedTasks. */
+  stoppedTasks?: string[] | undefined;
   outcome?: RunOutcome;
 }
 
@@ -280,7 +284,8 @@ export async function executeRunFromPayload(
   const effectiveMode = resolveTaskCommandMode(payload.dataPlane?.task?.command, mode);
   const experiment = normalizeExperimentContext(rawExperiment);
   const activeRun = ensureActiveRun(sessionId, payload);
-  const state: RunExecutionState = hooks ? { hooks } : {};
+  activeRun.canHandOver = !!hooks?.onDrainRequested;
+  const state: RunExecutionState = { ...(hooks ? { hooks } : {}), stoppedTasks: payload.stoppedTasks };
 
   beginJudgeRun();
   pinRunOptimizations(optimizations, agentConfig?.["optimizations"], tierOptimizationDefaults(delegationMode));
