@@ -59,6 +59,7 @@ pub mod pg_text;
 pub mod plan;
 pub mod protocol;
 pub mod sampler;
+pub mod revalidate;
 pub mod schema;
 mod setup;
 pub mod transform;

@@ -243,8 +243,16 @@ The server sends the client's requests to your application server:
   `userID` and every connection is then refused. The connection is refused
   with `Unauthorized` unless that `userID` is the one the client connected
   with, and a client group belongs to the user of its first connection: no
-  other user's connection can join it. The check is made once, when the
-  connection opens.
+  other user's connection can join it.
+- **Whether it still is.** The same call is made again for every open
+  connection each `STREAMGRES_REVALIDATE_INTERVAL_MS`, with the credentials
+  the connection opened with, as zero-cache does it. A `401` or `403`, or
+  another `userID`, sends the client an auth error, on which a Zero client
+  asks for new credentials, and closes the connection; so a logout or a
+  removed user takes effect within an interval, and a client whose token has
+  expired reconnects with a fresh one. Any other answer, or none, says
+  nothing and is asked again at the next check; a connection with no verdict
+  for `STREAMGRES_REVALIDATE_GRACE_MS` is closed.
 - **Queries.** A client asks for queries by name and arguments. The server
   posts them to `STREAMGRES_QUERY_URL`, forwarding the connection's cookies
   unless `STREAMGRES_FORWARD_COOKIES=false`, and receives query ASTs back.
@@ -315,6 +323,7 @@ depend on what the defaults happen to be:
 | `STREAMGRES_SNAPSHOT_ROTATION_MS` | `1000` | how often a fresh read snapshot is created |
 | `STREAMGRES_SLOT_CLEANUP_AGE_MS` | `0` (off) | at startup, drop inactive slots of ended processes older than this (PostgreSQL 17+) |
 | `STREAMGRES_READ_TIMEOUT_MS` | `10000` | longest a database read may take before it is cancelled and its query refused. `0` means no limit |
+| `STREAMGRES_REVALIDATE_INTERVAL_MS`, `STREAMGRES_REVALIDATE_GRACE_MS` | `300000`, `600000` | how often the query endpoint is asked again whether each open connection's credentials still hold (`0` asks only when it opens), and how long one stays open without a verdict (`0` means no limit) |
 | `STREAMGRES_BACKEND_TIMEOUT_MS` | `30000` | longest a call to the application server may take. `0` means no limit |
 | `STREAMGRES_PG_KEEPALIVE_IDLE_MS`, `_INTERVAL_MS`, `_RETRIES` | `30000`, `10000`, `3` | TCP keepalive on database connections. `0` idle time turns it off |
 | `STREAMGRES_JOIN_PREFERRED_SIDE` | `parent` | which side drives a join when both plans cost the same |

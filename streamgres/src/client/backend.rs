@@ -218,7 +218,7 @@ impl Backend {
 
     /// Ask the query endpoint whose credentials `identity` holds, with no
     /// query to transform: the call a connection is checked by before it
-    /// is sent anything. `Err` is the endpoint refusing or not answering.
+    /// is sent anything, and again while it is open. `Err` is the endpoint refusing or not answering.
     pub async fn vouch(&self, identity: &Identity) -> Result<Vouched, (Option<u16>, String)> {
         match self.transform(identity, Vec::new()).await {
             TransformOutcome::Queries { user, .. } => Ok(user),

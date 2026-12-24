@@ -41,6 +41,7 @@ use super::plan::{self, PlanCache};
 use super::protocol::{
     self, DeleteClients, InitConnection, PROTOCOL_VERSION, QueryPatchOp, Upstream,
 };
+use super::revalidate::{self, Ended, Pace};
 use super::schema;
 use super::transform::TransformCache;
 use super::warm::WarmStart;
@@ -535,7 +536,35 @@ async fn handle(
             authenticated = conn.identity.token.is_some() || conn.identity.cookie.is_some(),
             origin = conn.identity.origin.as_deref().unwrap_or("")
         );
-        let reason = conn.read_loop(stream).await;
+        let identity = conn.identity.clone();
+        let claimed = conn.params.user_id.clone();
+        let pace = Pace {
+            interval: state.config.revalidate_interval,
+            grace: state.config.revalidate_grace,
+        };
+        let revalidated = revalidate::ended(
+            &state.backend,
+            &state.stats,
+            &identity,
+            claimed.as_deref(),
+            &wsid,
+            pace,
+        );
+        let reason = tokio::select! {
+            reason = conn.read_loop(stream) => reason,
+            ended = revalidated => {
+                match ended {
+                    Ended::Refused { status, message } => {
+                        send(&out, protocol::transform_failed(&[], Some(status), &message));
+                    }
+                    Ended::NotVouched { reason } => {
+                        send(&out, protocol::error(UNAUTHORIZED, reason));
+                    }
+                    Ended::Unverified => {}
+                }
+                "revalidation"
+            }
+        };
         conn.state
             .stats
             .connections_open
@@ -543,6 +572,7 @@ async fn handle(
         match reason {
             "client" => &conn.state.stats.connections_closed_by_client,
             "error" => &conn.state.stats.connections_closed_by_error,
+            "revalidation" => &conn.state.stats.connections_closed_by_revalidation,
             _ => &conn.state.stats.connections_closed_by_server,
         }
         .fetch_add(1, Ordering::Relaxed);
@@ -608,7 +638,10 @@ const UNAUTHORIZED: &str = "Unauthorized";
 /// connection served without a user). A server that names no user is not
 /// taken to agree: the claim would then decide whose client group a
 /// connection may join, and a claim is anyone's to make.
-fn vouched(claimed: Option<&str>, vouched: Vouched) -> Result<Option<String>, &'static str> {
+pub(super) fn vouched(
+    claimed: Option<&str>,
+    vouched: Vouched,
+) -> Result<Option<String>, &'static str> {
     match vouched {
         Vouched::Silent => Err(
             "Connection userID was not validated by the API server. The API server must \
