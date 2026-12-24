@@ -151,6 +151,10 @@ const provider: EncryptionProvider = {
     return unsupported('splitWorkflowForm');
   },
 
+  async sealWorkflowCredential(_input: { entityId: string; hosts: readonly string[]; values: readonly string[] }): Promise<{ hosts: string[]; values: string[] }> {
+    return unsupported('sealWorkflowCredential');
+  },
+
   async transformResponse<T>(body: T, _caller: TransitCaller, _workspaceId: string | undefined): Promise<TransitEncryptResult<T>> {
     if (!config.enc.enableDbEncryption) return { body };
     return unsupported('transformResponse');

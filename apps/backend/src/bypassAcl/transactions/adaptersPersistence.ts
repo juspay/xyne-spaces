@@ -1,5 +1,11 @@
+import type { Prisma } from '@prisma/client';
+import { UserType } from '@xyne/shared';
 import { transaction } from '../base';
 import { db } from '@/database/client';
+import type { DbTx } from '@/database/db';
+import { logger } from '@/utils/logger';
+import { APPROVAL_STEP, gateKey } from '@/workflowsV2/permissions';
+import type { StepAssigneeMap } from '@/workflowsV2/stepAssignees';
 import { WORKFLOWS_TYPE } from '@/workflowsV2/constants';
 import type { ExecutionOrigin, ResourceAttributes } from '@xyne/workflow-sdk';
 
@@ -30,6 +36,183 @@ export function createExecutionTx(workspaceId: string, data: { workflowId: strin
       },
     });
 
+    return created;
+  });
+}
+
+/**
+ * A new SDK workflow and its creator's owner row commit together, so a workflow never exists
+ * without the grant that lets its creator see it. With no creator to name, the workflow is made
+ * public instead of becoming invisible to everyone.
+ */
+export function createWorkflowWithOwnerTx(
+  workspaceId: string,
+  ownerUserId: string | undefined,
+  data: Omit<Prisma.WorkflowUncheckedCreateInput, 'workspaceId' | 'isPublic'>,
+  assignees: StepAssigneeMap | null,
+) {
+  return transaction(['Workflow', 'WorkflowResourcePermission', 'User'], 'createWorkflow: workflow row, its owner grant and its step approvers must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
+    const created = await tx.workflow.create({
+      data: { ...data, workspaceId, isPublic: ownerUserId === undefined },
+      select: { id: true },
+    });
+    if (ownerUserId !== undefined) {
+      await tx.workflowResourcePermission.create({
+        data: { workspaceId, userId: ownerUserId, resourceType: 'workflow', resourceId: created.id, role: 'owner' },
+      });
+    }
+    await syncStepAssigneesTx(tx, workspaceId, created.id, assignees);
+    return created;
+  });
+}
+
+/**
+ * A workflow's definition and its step approvers change together, so the stored approvers are
+ * always the ones the saved definition names. Only for a write that carries a definition: a
+ * rename or a folder move leaves approvers alone. `assignees` null (an unreadable definition)
+ * leaves them as they are.
+ */
+export function updateWorkflowWithAssigneesTx(
+  id: string,
+  where: Prisma.WorkflowWhereInput,
+  patch: Prisma.WorkflowUpdateManyMutationInput,
+  assignees: StepAssigneeMap | null,
+) {
+  return transaction(['Workflow', 'WorkflowResourcePermission', 'User'], 'updateWorkflow: a definition and the step approvers it names must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
+    const row = await tx.workflow.findFirst({ where: { ...where, id }, select: { workspaceId: true } });
+    if (!row) return;
+    await tx.workflow.updateMany({ where: { ...where, id, workspaceId: row.workspaceId }, data: patch });
+    await syncStepAssigneesTx(tx, row.workspaceId, id, assignees);
+  });
+}
+
+/**
+ * Make a workflow's approver rows match what its definition names, exactly: replace-all, so a
+ * cleared or deleted step loses its rows. An email that is not a person in this workspace is
+ * skipped and logged, never fatal. As xyne-search's syncAssigneesFromConfig.
+ */
+async function syncStepAssigneesTx(
+  tx: DbTx,
+  workspaceId: string,
+  workflowId: string,
+  assignees: StepAssigneeMap | null,
+): Promise<void> {
+  if (assignees === null) return;
+
+  await tx.workflowResourcePermission.deleteMany({
+    where: { workspaceId, resourceType: APPROVAL_STEP, resourceId: { startsWith: `${workflowId}:` } },
+  });
+  if (assignees.size === 0) return;
+
+  const everyEmail = [...new Set([...assignees.values()].flat())];
+  const people = await tx.user.findMany({
+    where: {
+      workspaceId,
+      userType: UserType.USER,
+      OR: everyEmail.map((email) => ({ email: { equals: email, mode: 'insensitive' as const } })),
+    },
+    select: { id: true, email: true },
+  });
+  const idByEmail = new Map(people.map((person) => [person.email.toLowerCase(), person.id]));
+
+  const unresolved = everyEmail.filter((email) => !idByEmail.has(email));
+  if (unresolved.length > 0) {
+    logger.warn(
+      `[workflows] workflow ${workflowId}: ${unresolved.length} step approver(s) are not people in this workspace and were skipped`,
+    );
+  }
+
+  const rows = [...assignees].flatMap(([stepId, emails]) =>
+    emails.flatMap((email) => {
+      const userId = idByEmail.get(email);
+      return userId
+        ? [{ workspaceId, userId, resourceType: APPROVAL_STEP, resourceId: gateKey(workflowId, stepId), role: 'editor' }]
+        : [];
+    }),
+  );
+  if (rows.length > 0) {
+    await tx.workflowResourcePermission.createMany({ data: rows, skipDuplicates: true });
+  }
+}
+
+/** The rows of a credential's workflow allow-list, for a nested create. */
+const accessRows = (workspaceId: string, workflowIds: readonly string[], at: Date) =>
+  workflowIds.map((workflowId) => ({ workspaceId, workflowId, createdAt: at }));
+
+/**
+ * As {@link createWorkflowWithOwnerTx}, for a credential: its row, its creator's owner grant
+ * (resourceId `<workspaceId>:<name>`, permissions.credentialPermissionId) and its workflow
+ * allow-list commit together. Without a list no workflow may use it until one is set.
+ */
+export function createCredentialWithOwnerTx<S extends Prisma.WorkflowCredentialSelect>(
+  workspaceId: string,
+  ownerUserId: string | undefined,
+  data: Omit<Prisma.WorkflowCredentialUncheckedCreateInput, 'workspaceId' | 'isPublic' | 'workflowAccess'>,
+  allowedWorkflowIds: readonly string[],
+  select: S
+): Promise<Prisma.WorkflowCredentialGetPayload<{ select: S }>> {
+  return transaction(['WorkflowCredential', 'WorkflowResourcePermission', 'WorkflowCredentialAccess'], 'createCredential: credential row, its owner grant and its workflow allow-list must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
+    const created = (await tx.workflowCredential.create({
+      data: {
+        ...data,
+        workspaceId,
+        isPublic: ownerUserId === undefined,
+        workflowAccess: { create: accessRows(workspaceId, allowedWorkflowIds, new Date(data.createdAt)) },
+      },
+      select,
+    })) as Prisma.WorkflowCredentialGetPayload<{ select: S }>;
+    if (ownerUserId !== undefined) {
+      await tx.workflowResourcePermission.create({
+        data: {
+          workspaceId,
+          userId: ownerUserId,
+          resourceType: 'credential',
+          resourceId: `${workspaceId}:${data.name}`,
+          role: 'owner',
+        },
+      });
+    }
+    return created;
+  });
+}
+
+/** Replace a credential's workflow allow-list: from now on only these workflows may use it, none when empty. */
+export function replaceCredentialAccessTx<S extends Prisma.WorkflowCredentialSelect>(
+  workspaceId: string,
+  credentialId: string,
+  workflowIds: readonly string[],
+  select: S
+): Promise<Prisma.WorkflowCredentialGetPayload<{ select: S }>> {
+  return transaction(['WorkflowCredential', 'WorkflowCredentialAccess'], 'updateCredentialAccess: the old allow-list goes and the new one comes in together; tx is not ACL-wrapped', db, async (tx) => {
+    const now = new Date();
+    await tx.workflowCredentialAccess.deleteMany({ where: { workspaceId, credentialId } });
+    return (await tx.workflowCredential.update({
+      where: { id: credentialId },
+      data: {
+        updatedAt: now,
+        workflowAccess: { create: accessRows(workspaceId, workflowIds, now) },
+      },
+      select,
+    })) as Prisma.WorkflowCredentialGetPayload<{ select: S }>;
+  });
+}
+
+/** As {@link createWorkflowWithOwnerTx}, for a folder. */
+export function createFolderWithOwnerTx(
+  workspaceId: string,
+  ownerUserId: string | undefined,
+  data: Omit<Prisma.WorkflowFolderUncheckedCreateInput, 'workspaceId' | 'isPublic'>,
+) {
+  return transaction(['WorkflowFolder', 'WorkflowResourcePermission'], 'createFolder: folder row and its owner grant must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
+    const created = await tx.workflowFolder.create({
+      data: { ...data, workspaceId, isPublic: ownerUserId === undefined },
+      select: { id: true },
+    });
+    if (ownerUserId !== undefined) {
+      await tx.workflowResourcePermission.create({
+        data: { workspaceId, userId: ownerUserId, resourceType: 'folder', resourceId: created.id, role: 'owner' },
+      });
+    }
     return created;
   });
 }

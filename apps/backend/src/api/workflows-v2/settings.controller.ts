@@ -120,6 +120,7 @@ const KEYS = {
   credentialsCreate: 'POST /credentials',
   credentialsReplace: 'PUT /credentials/:name',
   credentialsRevoke: 'POST /credentials/:name/revoke',
+  credentialsUpdateAccess: 'POST /credentials/:name/workflows',
 } as const;
 type Key = (typeof KEYS)[keyof typeof KEYS];
 const routes = Object.fromEntries(Object.values(KEYS).map((key) => [key, packageRoute(key)])) as Record<Key, RouteDefinition<XyneCtx>>;
@@ -294,6 +295,11 @@ export const workflowsCredentialsCreate = controller(contracts.credentials.creat
 /** PUT /workflows-v2/credentials/:name: replace a credential's values; its summary. */
 export const workflowsCredentialsReplace = controller(contracts.credentials.replace, { ...options }, async ({ params, body, headers, user }, reply) =>
   answer<Out<typeof contracts.credentials.replace.response>>(KEYS.credentialsReplace, await run(KEYS.credentialsReplace, { params, body: { values: storedValues(body.values) }, headers, user }), reply),
+);
+
+/** POST /workflows-v2/credentials/:name/workflows: replace the workflows allowed to use a credential; its summary. */
+export const workflowsCredentialsUpdateAccess = controller(contracts.credentials.updateAccess, { ...options }, async ({ params, body, headers, user }, reply) =>
+  answer<Out<typeof contracts.credentials.updateAccess.response>>(KEYS.credentialsUpdateAccess, await run(KEYS.credentialsUpdateAccess, { params, body, headers, user }), reply),
 );
 
 /** POST /workflows-v2/credentials/:name/revoke: revoke a credential; its summary. */

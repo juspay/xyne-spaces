@@ -36,7 +36,7 @@ import { BullQueueAdapter } from './adapters/queue';
 import { checkRunJsonSteps, runDataEncrypted, sealStepOutputs } from './encryption/storedRunJson';
 import { sealedEvaluation } from './encryption/sealedEvaluation';
 import { SpacesApiAdapter, prepareSealedHttpRequests } from './adapters/api';
-import { prepareSealedCredentials, prepareSealedTriggerSecrets } from './encryption/sealedCredential';
+import { prepareSealedTriggerSecrets } from './encryption/sealedCredential';
 import { preparePlainInputs } from './encryption/sealedInput';
 import { SealedVariableResolver } from './encryption/embeddedSealed';
 import { BullSchedulerAdapter } from './adapters/scheduler';
@@ -145,7 +145,6 @@ if (config.xyneClaw.authUrl && signServiceAssertion('xyne-claw-auth', 'POST', '/
 checkRunJsonSteps(connectors.listSteps().map(({ step }) => step));
 // An HTTP step's request with sealed values: a header's text becomes one sealed value, and a sealed value in the address is refused.
 prepareSealedHttpRequests(connectors.listSteps().map(({ step }) => step));
-prepareSealedCredentials(connectors.listSteps().map(({ step }) => step));
 // This backend's own steps refuse sealed text in a field that takes plain values only.
 preparePlainInputs(ownConnectors.flatMap((connector) => connector.steps));
 prepareSealedTriggerSecrets(connectors.listTriggers().map(({ trigger }) => trigger));
@@ -153,9 +152,31 @@ prepareSealedTriggerSecrets(connectors.listTriggers().map(({ trigger }) => trigg
 sealStepOutputs(connectors.listSteps().map(({ step }) => step));
 if (runDataEncrypted()) logger.info("[workflows] run data is stored encrypted, by the client manifest's workflowRun rule");
 
+/**
+ * Go-live approval: a workflow using any of these steps waits for someone with WORKFLOWS ADMIN
+ * (authorizer.ts) before it goes live, unless that person turns it on themselves. These are the
+ * steps that reach outside the workspace (every GitHub and Bitbucket step, read or write), or
+ * run arbitrary code.
+ * While such a workflow is live, the SDK refuses edits to it: it is switched off, edited, and
+ * approved again. Everything else still goes live on save.
+ */
+const REVIEWED = ApprovalRequirement.REQUIRED;
 const APPROVAL_POLICY = {
   default: ApprovalRequirement.NOT_REQUIRED,
-  steps: {},
+  steps: {
+    HTTP_REQUEST: REVIEWED,
+    CODE: REVIEWED,
+    RUN_AGENT: REVIEWED,
+    'github.create_issue': REVIEWED,
+    'github.create_comment': REVIEWED,
+    'github.get_pull_request': REVIEWED,
+    'github.list_commits_in_range': REVIEWED,
+    'github.list_changed_files': REVIEWED,
+    'bitbucket.create_pull_request_comment': REVIEWED,
+    'bitbucket.get_pull_request': REVIEWED,
+    'bitbucket.list_commits_in_range': REVIEWED,
+    'bitbucket.list_changed_files': REVIEWED,
+  },
   triggers: {},
 } as const satisfies ApprovalConfig;
 

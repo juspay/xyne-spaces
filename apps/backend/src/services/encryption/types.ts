@@ -254,8 +254,15 @@ export type SealEventTarget =
       type: 'request';
       url: string;
       method?: string;
-      /** `Authorization` may be parts (stored values: a sealed token among them), opened inside the seal. */
-      headers?: Record<string, string | readonly string[]>;
+      /**
+       * `Authorization` may be parts (stored values: a sealed token among them), opened inside the
+       * seal, or `{ basic }`: built there as `Basic base64(username:password)`, the password sealed.
+       * A workflow credential's secret opens only for one of its hosts.
+       */
+      headers?: Record<
+        string,
+        string | readonly string[] | { basic: { username: string; password: string } }
+      >;
       timeoutSecs?: number;
       /** The answer comes back as one encrypted string, even when it is JSON. */
       replyAsText?: boolean;
@@ -787,6 +794,18 @@ export interface EncryptionProvider {
    * Refused for a value not stored as a workflow form.
    */
   splitWorkflowForm(input: { entityId: string; value: string }): Promise<Record<string, unknown>>;
+  /**
+   * A workflow credential's secret values sealed with the hosts they may be sent to
+   * (`POST /internal/encryption/server/seal-workflow-credential`): each value stored under the
+   * workspace's key, or a credential sealed before, comes back sealed with `hosts`, in order. Only
+   * seal-event opens one, for a request's header to one of those hosts. `hosts` comes back as
+   * stored (lowercased, without repeats); a value already sealed with them comes back as it is.
+   */
+  sealWorkflowCredential(input: {
+    entityId: string;
+    hosts: readonly string[];
+    values: readonly string[];
+  }): Promise<{ hosts: string[]; values: string[] }>;
   /**
    * Storage ciphertext (ENC:v1|<dekId>|…) in `body` comes back as transit ciphertext
    * (ENC:v1|tk-…|…) for the client of `caller`, and plaintext configured fields are
