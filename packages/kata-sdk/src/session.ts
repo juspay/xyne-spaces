@@ -82,7 +82,7 @@ export class Session {
 
     while (Date.now() < deadline) {
       try {
-        const response = await this.request("/", { method: "GET" });
+        const response = await this.request("/", { method: "GET", signal: AbortSignal.timeout(10_000) });
         if (response.ok) {
           return;
         }

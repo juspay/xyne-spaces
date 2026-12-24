@@ -52,6 +52,7 @@ export function resumeNote(task: string, stoppedTasks: readonly string[] = []): 
     "This run was interrupted and resumed on a new instance.",
     "Continue from where the transcript leaves off; do not restart the task.",
     "Re-verify the effect of your last tool call before repeating it.",
+    "Approval cards, questions and files from before the interruption that the user hasn't received are gone: make them again if they are still needed.",
     stoppedTasks.length > 0
       ? `These background tasks were stopped and their results will not be delivered: ${stoppedTasks.join(", ")}. Part of their work may already have been done: check before starting any of them again.`
       : "The result of a background task that hasn't been delivered yet will not come: part of its work may already have been done, so check before starting it again.",
