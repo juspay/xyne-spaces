@@ -1013,6 +1013,9 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
       logger.warn(Event.LOTUS_AUTH_CHECK, { stage: 'session_ended_after_refresh' });
       const cleanupGeneration = beginAuthSession();
       void clearStoredAuthRef.current({
+        // Only the server's explicit session-ended codes get here, never a network error.
+        // This drops cached server data; unsent messages and drafts are stored elsewhere.
+        dropUserDatabases: true,
         generation: cleanupGeneration,
         operation: getAuthOperation(),
         waitForOperations: false,
