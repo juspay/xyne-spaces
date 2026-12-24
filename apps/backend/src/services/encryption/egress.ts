@@ -16,6 +16,7 @@
  */
 import { UnreadableString, openForEgress } from '@xyne/spec';
 import { config } from '@/config/env';
+import { isKmsEnabled } from '@/config/kmsSecrets';
 import { livekitDirect } from '@/services/encryption/livekitDirect';
 import { getEncryptionProvider } from '@/services/encryption/provider';
 import type { LivekitOperation, SealEventTarget } from '@/services/encryption/types';
@@ -216,7 +217,8 @@ export async function sendExternal(request: ExternalRequest): Promise<ExternalRe
  *
  * - Gateway on: the gateway does it; this process holds the pair only as ciphertext.
  * - Gateway off and encryption off (local, the public build): done here, with the plain pair.
- * - Gateway off but encryption on: it fails. It never falls back to signing here.
+ * - Gateway off but encryption on, or the pair is KMS ciphertext: it fails. It never falls back to
+ *   signing here.
  */
 export async function sendLivekit(
   operation: LivekitOperation,
@@ -228,6 +230,8 @@ export async function sendLivekit(
   try {
     if (!config.livekit.apiKey || !config.livekit.apiSecret) throw new Error('LiveKit needs LIVEKIT_API_KEY and LIVEKIT_API_SECRET');
     if (!viaGateway && config.enc.enableDbEncryption) throw new Error('LiveKit needs TRANSIT_PROXY_EGRESS_URL when encryption is on');
+    // Under KMS the pair is left as ciphertext (kmsSecrets.ts), so signing with it would only get 401s.
+    if (!viaGateway && isKmsEnabled()) throw new Error('LiveKit needs TRANSIT_PROXY_EGRESS_URL when SECRETS_KMS_KEY_NAME is set: the key pair is KMS ciphertext');
     const signal = AbortSignal.timeout(timeoutMs);
     if (!viaGateway) {
       const answer = await livekitDirect(operation, externalBody(body ?? {}), signal);

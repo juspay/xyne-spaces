@@ -256,6 +256,21 @@ describe('with no gateway and encryption off', () => {
   afterAll(() => {
     global.fetch = realFetch;
     mockConfig.enc.enableDbEncryption = true;
+    mockConfig.internal.transitProxyEgressUrl = 'http://egress:3021';
+    mockConfig.livekit = { url: LIVEKIT, apiKey: 'ck', apiSecret: 'cs' };
+  });
+
+  it('fails with a clear error when the pair is KMS ciphertext, and sends nothing', async () => {
+    const before = process.env.SECRETS_KMS_KEY_NAME;
+    process.env.SECRETS_KMS_KEY_NAME = 'projects/p/key';
+    try {
+      await expect(rooms().listRooms()).rejects.toThrow(/TRANSIT_PROXY_EGRESS_URL when SECRETS_KMS_KEY_NAME is set/);
+      await expect(gatewayToken({ type: 'agent-token' })).rejects.toThrow(/TRANSIT_PROXY_EGRESS_URL when SECRETS_KMS_KEY_NAME is set/);
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      if (before === undefined) delete process.env.SECRETS_KMS_KEY_NAME;
+      else process.env.SECRETS_KMS_KEY_NAME = before;
+    }
   });
 
   it('signs a join token for one room', async () => {
