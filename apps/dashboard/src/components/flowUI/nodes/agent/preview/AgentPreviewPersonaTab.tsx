@@ -32,6 +32,7 @@ import { AgentKeysDialog } from '../../../../../routes/AIScreen/library/agents/d
 import { userCredentialScope } from '../../../../../routes/AIScreen/library/agents/detail/persona/credentials/credentialScope';
 import { useCredentialHealth } from '../../../../../routes/AIScreen/library/agents/detail/persona/credentials/useCredentialHealth';
 import { useFlow } from '../../../FlowContext';
+import { hasAnyMarker } from '../../../../../../../../packages/xyne-claw-shared/src/text-refs';
 import type { AgentPreviewEditableProps } from './AgentPreviewTabs.types';
 import { connectedProviderCount, providerLine } from './AgentPreviewTabs.utils';
 import {
@@ -49,6 +50,8 @@ export function AgentPreviewPersonaTab({ agent, editor }: AgentPreviewEditablePr
   const [connectOpen, setConnectOpen] = useState(false);
   const editable = editor?.editable ?? false;
   const editingIdentity = editor?.editingIdentity ? editor : null;
+  // A prompt this browser couldn't open stays read-only, so a save never sends its marker as text.
+  const promptSealed = hasAnyMarker(agent.systemPrompt);
   const caret = useCaretHandoff();
 
   const attachDescription = useCallback(
@@ -229,7 +232,7 @@ export function AgentPreviewPersonaTab({ agent, editor }: AgentPreviewEditablePr
       </DetailSection>
 
       <DetailSection label='System Prompt' info='The instructions this agent runs with'>
-        {editingIdentity ? (
+        {editingIdentity && !promptSealed ? (
           <textarea
             value={editingIdentity.identityDraft.systemPrompt}
             onChange={event => editingIdentity.setIdentityField('systemPrompt', event.target.value)}
@@ -243,7 +246,7 @@ export function AgentPreviewPersonaTab({ agent, editor }: AgentPreviewEditablePr
           />
         ) : (
           <ClickToEdit
-            enabled={editable}
+            enabled={editable && !promptSealed}
             label='Edit system prompt'
             trackName='EDIT_DRAFT_SYSTEM_PROMPT_BOX'
             onEdit={startWithCaret('systemPrompt')}

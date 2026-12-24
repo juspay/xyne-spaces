@@ -18,7 +18,6 @@
 
 import { Agent } from "undici";
 import { errMsg } from "./errors.js";
-import { finishAnswer, revealProgress, sanitizeAnswer } from "./reveal-answer.js";
 import { ClawSseParser, type ClawStreamEvent, type ClawDoneStatus, type Todo, type UiWidget } from "xyne-claw-shared";
 import { ingestArtifactSignals } from "./conversation-artifact-signals.js";
 import { internalServiceHeaders } from "./internal-service-auth.js";
@@ -159,19 +158,12 @@ export async function consumeAlreadyOpenStream(
           expectedSeq = event.seq + 1;
         }
         lastEventName = event.event;
-        // A tool card arrives with markers; fill it before any handler stores or forwards it.
-        if (event.event === "invocation") event.toolInvocation = await revealProgress(event.sessionId, event.toolInvocation);
-        // An MCP tool's file arrives sealed; open it before any handler forwards it.
-        if (event.event === "attachment") event.attachment = await revealProgress(event.sessionId, event.attachment);
         try { handlers.onAny?.(event); } catch (err) { logHandlerError("onAny", err); }
         await dispatch(event, handlers);
         if (artifactContext) scheduleIngest(event, artifactContext, ingestGate);
         if (event.event === "done") {
-          // The answer arrives as markers; fill it before any consumer stores or forwards it.
-          result = await finishAnswer(event.sessionId, event.result).catch((err) => {
-            console.error(`[consume-claw-stream] answer not revealed (session=${event.sessionId}): ${errMsg(err)}`);
-            return sanitizeAnswer(event.result);
-          });
+          // As the runtime sent it (markers): the consumer stores it so and reveals what it delivers (lib/reveal-answer.ts).
+          result = event.result;
         } else if (event.event === "error") {
           errorReason = event.error;
         }

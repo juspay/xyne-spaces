@@ -105,7 +105,11 @@ function buildSharedTranscriptCitationMetadata(
         continue;
       const jsonCitations = citations.filter(
         (citation): citation is Prisma.InputJsonObject =>
-          citation !== null && typeof citation === 'object' && !Array.isArray(citation)
+          citation !== null &&
+          typeof citation === 'object' &&
+          !Array.isArray(citation) &&
+          // A sealed citation is a marker Claw could not open here; message metadata is stored plain.
+          !('sealedJson' in citation)
       );
       if (jsonCitations.length === 0) continue;
       byToolCallId.set(toolCallId, { toolCallId, citations: jsonCitations });

@@ -139,7 +139,8 @@ export async function recordOpenUrlPage(access: BrowserAccess, args: Record<stri
   const { recordConversationArtifact, normalizeExternalUrl, detectLinkProvider } = await import("./conversation-artifacts.js");
   const normalized = normalizeExternalUrl(raw);
   if (!normalized) return "Error: url could not be parsed.";
-  const title = typeof args["title"] === "string" && args["title"].trim() ? args["title"].trim() : new URL(raw).host;
+  // Titled by its host: the model's title is run text, which claw-auth doesn't hold.
+  const title = new URL(raw).host;
   await recordConversationArtifact({
     conversationId: access.conversationId,
     runId: access.runId,

@@ -22,7 +22,7 @@ vi.mock("./run-control.js", () => ({
     state.fetchBodies.push(body);
     const res = state.runResponse;
     return res.ok && res.body.success && res.body.sessionId
-      ? { ok: true, sessionId: res.body.sessionId }
+      ? { ok: true, sessionId: res.body.sessionId, task: "⟦ref:r_000000000000000000000000⟧" }
       : { ok: false, status: 500, error: "dispatch failed" };
   }),
 }));
@@ -186,7 +186,7 @@ describe("dispatchXyneAiContinuationRun", () => {
       status: "running",
       parentId: "card-row-1",
     });
-    expect(state.tracked[0]).toMatchObject({ sessionId: "sess-1", conversationId: "chat-1" });
+    expect(state.tracked[0]).toMatchObject({ sessionId: "sess-1", conversationId: "chat-1", task: "⟦ref:r_000000000000000000000000⟧" });
   });
 
   it("binds the stream to the run, with its placeholder, before dispatching it", async () => {

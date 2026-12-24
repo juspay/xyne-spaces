@@ -16,6 +16,8 @@ import type { ChannelDeliveryTarget, MessagingChannelKey } from "../surfaces/mes
 import type { RootAttachmentRef } from "./workflow-handoff.js";
 import { twinScopedKey } from "./twin-scope.js";
 import type { BotRef } from "./spaces-bot.js";
+import { runInputMarkers } from "./data-plane.js";
+import { isRefsOnly } from "xyne-claw-shared/text-refs";
 
 
 export interface SessionContext {
@@ -230,6 +232,8 @@ export interface ActivePlanCard {
   desc?: string;
   /** Detailed markdown plan — preserved so a superseded card keeps its document. */
   document?: string;
+  /** The run whose plan texts these markers are; the data plane fills them for it until the run expires. */
+  runId?: string;
 }
 
 function planCardKey(conversationId: string, agentSlug: string): string {
@@ -293,6 +297,8 @@ export interface PlanExecMeta {
   /** The detailed markdown plan, so Turn 2's live renders keep the expanded-view
    *  document (authored once at propose time). */
   document?: string;
+  /** The run that proposed the plan: the markers above are its replies. */
+  runId?: string;
 }
 
 function planExecMetaKey(conversationId: string, agentSlug: string): string {
@@ -351,6 +357,18 @@ export async function clearPlanExecMeta(conversationId: string, agentSlug: strin
 }
 
 /**
+ * `ctx` with its `task` and `rootTask` as markers: a plain one becomes the run's own task marker.
+ * Throws when it is plain and the session has no stored run to take a marker from.
+ */
+export async function withRunMarkers<T extends { task?: string | undefined; rootTask?: string | undefined }>(sessionId: string, ctx: T): Promise<T> {
+  const plain = (t: string | undefined) => t !== undefined && !isRefsOnly(t);
+  if (!plain(ctx.task) && !plain(ctx.rootTask)) return ctx;
+  const task = (await runInputMarkers(sessionId))?.task;
+  if (!task) throw new Error(`session ${sessionId} has plain task text and no stored run to take its marker from`);
+  return { ...ctx, ...(plain(ctx.task) ? { task } : {}), ...(plain(ctx.rootTask) ? { rootTask: task } : {}) };
+}
+
+/**
  * Persist the session context under TWO Redis keys:
  *   1. `session:<sessionId>` — the original per-run key. Hot path; expires
  *      naturally with the run.
@@ -373,6 +391,7 @@ export async function setSession(
   options: { skipConversationIndex?: boolean } = {},
 ): Promise<void> {
   const redis = redisService.getConnection();
+  ctx = await withRunMarkers(sessionId, ctx);
   const json = JSON.stringify(ctx);
   await redis.set(`${SESSION_PREFIX}${sessionId}`, json, "EX", SESSION_TTL);
   if (!options.skipConversationIndex && ctx.conversationId && ctx.agentSlug) {

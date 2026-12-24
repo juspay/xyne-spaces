@@ -12,7 +12,12 @@ import {
   getAgentRun,
   getAgentRunHealth,
 } from '@/services/claw/clawRunsService';
-import { RUN_TEXT_HIDDEN, runTaskText, type AgentRunHealth } from '@/services/claw/clawRunsTypes';
+import {
+  RUN_TEXT_HIDDEN,
+  runErrorLabel,
+  runTaskText,
+  type AgentRunHealth,
+} from '@/services/claw/clawRunsTypes';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { TablePagination } from '@/components/ui/Table/TablePagination';
@@ -225,7 +230,7 @@ function AgentHealthStrip({
               className='flex items-center gap-2 text-left text-xs text-muted-foreground transition-colors hover:text-foreground'
             >
               <span className='shrink-0 tabular-nums'>{reason.count}x</span>
-              <span className='truncate'>{reason.error}</span>
+              <span className='truncate'>{runErrorLabel(reason.error)}</span>
             </button>
           ))}
         </div>
@@ -332,7 +337,7 @@ export function AgentActivityTabV2({
 
   const scheduleBusy = jobMutations.pause.isPending || jobMutations.resume.isPending;
   const scheduleItems: DetailListItem[] = scheduleJobs.map(job => {
-    const name = job.label || job.task || RUN_TEXT_HIDDEN;
+    const name = runTaskText(job.label || job.task) || RUN_TEXT_HIDDEN;
     // Only the job's owner gets its task back, and only they can edit it.
     const editable: EditableScheduledJob | null =
       job.task === null ? null : { ...job, task: job.task };

@@ -12,6 +12,7 @@
  */
 
 import { AGENT_INTROSPECT_TOOL_DEFS } from "xyne-claw-shared";
+import { hasAnyMarker } from "xyne-claw-shared/text-refs";
 import { prisma } from "../../db.js";
 import { currentPrincipal, isPerson } from "../../acl/principal.js";
 import { see } from "../../acl/policies/agent.js";
@@ -145,7 +146,8 @@ export const pct1 = (num: number, den: number): number | null => (den > 0 ? roun
 const ratioPct = (r: number | null): number | null => (r === null ? null : round1(r * 100));
 const secs = (ms: number | null): number | null => (ms === null ? null : round1(ms / 1000));
 const cut = (s: string | null | undefined, n: number): string | null => {
-  if (s == null) return null;
+  // A sealed text comes as a marker the model can't read: left out.
+  if (s == null || hasAnyMarker(s)) return null;
   const flat = s.replace(/\s+/g, " ").trim();
   return flat.length > n ? `${flat.slice(0, n - 1)}…` : flat;
 };

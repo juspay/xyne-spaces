@@ -19,6 +19,8 @@ import { PromptVersionHistory } from "../../../components/PromptVersionHistory";
 import type { AgentPermissions } from "../../lib/agentPermissions";
 import type { AgentDelegationGrant, ClaudeModelInfo, AvailableTools, DelegationIdentityMode, Skill, ProviderCredential, SandboxRepoOption, SbxGitRepoOption, ResearchAgentOption } from "../../../lib/api";
 import { generateOutputFormat } from "../../../lib/api";
+import { hasAnyMarker } from "../../../lib/transit";
+import { SealedText } from "../DevicesCard";
 import type { AgentProvider } from "../../hooks/useAgents";
 import type { AgentToolSelection } from "../ToolPickerDialog";
 import { useSnackbar } from "../ui/Snackbar";
@@ -939,14 +941,15 @@ export function AgentDetailLeftColumn({
           </span>
         </div>
 
+        <SealedText value={prompt} />
         {/* flex-1 + min-h-0 lets this textarea consume the rest of the
               vertical space. `resize-none` because manual resize would
               fight the flex-grow behavior. */}
         <textarea
-          value={prompt}
+          value={hasAnyMarker(prompt) ? "" : prompt}
           onChange={(e) => onPromptChange(e.target.value)}
           placeholder="You are an agent that…"
-          readOnly={!canEdit}
+          readOnly={!canEdit || hasAnyMarker(prompt)}
           className="min-h-[420px] w-full resize-y rounded-lg border border-xyne-border bg-xyne-surface-sunken px-3 py-2.5 font-mono text-[12px] leading-relaxed text-xyne-fg-primary placeholder:text-xyne-fg-placeholder focus:border-xyne-border-focus focus:outline-none disabled:opacity-60"
         />
         {/* Update with AI — single compact row */}

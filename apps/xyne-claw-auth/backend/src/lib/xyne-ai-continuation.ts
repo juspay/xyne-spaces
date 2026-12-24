@@ -191,7 +191,7 @@ async function dispatchAsUser(input: ContinuationInput): Promise<void> {
         agentSlug: input.agentSlug,
         orgId: input.orgId,
         triggerSource: "chat",
-        task: input.prompt,
+        task: started.task,
         conversationId: input.conversationId,
       })
       .catch((err: unknown) => log.warn(`[continuation] xyne-ai run not tracked: ${errMsg(err)}`));

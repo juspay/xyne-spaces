@@ -8,6 +8,7 @@ const m = vi.hoisted(() => ({
   internalFetch: vi.fn(),
   cancelDataPlaneRun: vi.fn(async () => undefined),
   findFirst: vi.fn(),
+  claim: vi.fn(async (_c: unknown) => true),
   armHeadlessFinalizeCheck: vi.fn(),
   postBrokenSseTerminalCallback: vi.fn(async () => undefined),
 }));
@@ -19,6 +20,7 @@ vi.mock("../db.js", () => ({ prisma: { agentRun: { findFirst: m.findFirst } } })
 vi.mock("../acl/identity.js", () => ({
   userPrincipal: async (userId: string) => ({ kind: "user", userId, ids: [userId], orgId: "org-1" }),
 }));
+vi.mock("../acl/policies/conversation.js", () => ({ claimAtCreation: m.claim, ownerOf: (p: { userId: string; ids: string[]; orgId: string; agentSlug?: string }) => ({ userId: p.userId, ids: p.ids, orgId: p.orgId, agentSlug: p.agentSlug }) }));
 vi.mock("./start-run.js", () => ({ startRun: m.startRun, prepareRun: m.prepareRun, persistRunStart: m.persistRunStart }));
 vi.mock("./claw-fetch.js", () => ({ fetchClawRunWithRetry: m.fetchClawRunWithRetry }));
 vi.mock("./safe-fetch.js", () => ({ internalFetch: m.internalFetch }));
@@ -73,12 +75,18 @@ describe("run-control", () => {
     m.startRun.mockImplementation(async () => ({ ok: true, sessionId: (currentPrincipal() as { agentSlug?: string }).agentSlug ?? "?" }));
     const helperRun = { kind: "run" as const, userId: "agent", ids: ["agent"], orgId: "org-1", sessionId: "s-h", agentSlug: "helper" };
     await expect(runAs(helperRun, () => runFor({ task: "hi", agentSlug: "helper" }, { userId: "agent" }))).resolves.toEqual({ ok: true, sessionId: "helper" });
+    // Its own conversation gets the agent as its owner; one someone else holds starts nothing.
+    const own = () => runAs(helperRun, () => runFor({ task: "hi", agentSlug: "helper", conversationId: "automation-1" }, { userId: "agent" }));
+    await own();
+    expect(m.claim).toHaveBeenCalledWith({ userId: "agent", ids: ["agent"], orgId: "org-1", agentSlug: "helper", id: "automation-1", kind: "automation" });
+    m.claim.mockResolvedValueOnce(false);
+    await expect(own()).rejects.toThrow(/not this agent's/);
     // Another agent's slug, a person, or a worker with no principal: never a person principal named "agent".
     await expect(runAs(helperRun, () => runFor({ task: "hi", agentSlug: "other" }, { userId: "agent" }))).rejects.toThrow(/agent's own run/);
     const person = { kind: "user" as const, userId: "u1", ids: ["u1"], orgId: "org-1" };
     await expect(runAs(person, () => runFor({ task: "hi", agentSlug: "helper" }, { userId: "agent" }))).rejects.toThrow(/agent's own run/);
     await expect(runFor({ task: "hi", agentSlug: "helper" }, { userId: "agent" })).rejects.toThrow(/agent's own run/);
-    expect(m.startRun).toHaveBeenCalledTimes(1);
+    expect(m.startRun).toHaveBeenCalledTimes(2);
   });
 
   it("another member's approval runs the card owner's continuation as the owner, only on their signed click, in their org", async () => {

@@ -10,7 +10,11 @@ import {
   clawRequest,
   openClawTexts,
 } from './clawRequest';
-import { clawAdminPasskeyHeaders, clawTextActivateSignature } from './clawDevice';
+import {
+  clawAdminPasskeyHeaders,
+  clawTextActivateSignature,
+  withSealedClawTexts,
+} from './clawDevice';
 import type {
   AdminAccessFlags,
   AdminDateRange,
@@ -105,6 +109,12 @@ export async function resolveSkillUpdateRequest(
   );
 }
 
+/** The reject body: the reviewer's note sealed here for the request, so claw-auth stores only its marker. */
+const sealedNote = (requestId: string, note: string | undefined): Promise<{ note?: string }> =>
+  withSealedClawTexts<{ note?: string }>(note ? { note } : {}, {
+    note: ['request-note', { requestId }],
+  });
+
 export async function rejectAgentRequest(
   userId: string,
   requestId: string,
@@ -113,7 +123,7 @@ export async function rejectAgentRequest(
   await clawApiRequest<unknown>(`/agents/requests/${encodeURIComponent(requestId)}/reject`, {
     userId,
     method: 'POST',
-    body: JSON.stringify(note ? { note } : {}),
+    body: JSON.stringify(await sealedNote(requestId, note)),
   });
 }
 

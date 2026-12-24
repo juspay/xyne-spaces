@@ -16,6 +16,8 @@ import { prisma } from "../db.js";
 import { errMsg } from "../lib/errors.js";
 import { createLogger } from "../logger.js";
 import { asPerson } from "../lib/act-as.js";
+import { heldOwnerOfRun, sealHeld } from "../lib/data-plane.js";
+import { currentPrincipal, isPersonInOrg } from "../acl/principal.js";
 import type { TwinResponseFeedback } from "@prisma/client";
 import { twinDeliveryParts, type UserMemoryRecord, type TwinDelivery } from "xyne-claw-shared";
 
@@ -33,6 +35,15 @@ type TwinApprovalDecision = "accepted" | "accepted_edited" | "declined";
 /** `value` clipped to `max` chars when it is a string, else null. */
 const clip = (value: unknown, max: number): string | null => (typeof value === "string" ? value.slice(0, max) : null);
 
+/** The row's texts sealed for the twin's owner (the acting person), its agent and the conversation; null stays null. */
+async function sealedTexts(userId: string, agentSlug: string | undefined, conversationId: string, texts: Array<string | null>): Promise<Array<string | null>> {
+  const p = currentPrincipal();
+  if (!isPersonInOrg(p)) throw new Error("twin-feedback: no org to seal the texts for");
+  const owner = agentSlug ? await heldOwnerOfRun({ orgId: p.orgId, userId, agentSlug, conversationId }) : { orgId: p.orgId, userId, conversationId };
+  const sealed = await sealHeld(owner, texts.map((t) => t ?? ""), "held");
+  return texts.map((t, i) => (t === null ? null : sealed[i]!));
+}
+
 /**
  * Write the `pending` row when the reply draft is created. Create-only: a retry
  * (same sourceMessageId) must not clobber a row the user already decided.
@@ -46,29 +57,36 @@ export async function recordTwinApprovalPending(row: {
   channelName?: string;
   sourceMessageId?: string;
   incomingTask?: string;
+  agentSlug?: string;
   delivery: TwinDelivery;
 }): Promise<void> {
   if (!row.userId || !row.sourceMessageId) return;
   const { userId, sourceMessageId } = row;
   try {
     // As the twin's owner: their run, or the webhook's signed event for them.
-    await asPerson(userId, undefined, () => prisma.twinResponseFeedback.upsert({
-      where: { userId_sourceMessageId: { userId, sourceMessageId } },
-      update: {}, // never overwrite an existing (possibly already-decided) row
-      create: {
-        userId,
-        conversationId: row.conversationId,
-        channelId: row.channelId ?? null,
-        channelName: row.channelName ?? null,
-        sourceMessageId,
-        incomingTask: row.incomingTask ? row.incomingTask.slice(0, 2000) : null,
-        deliveryAction: row.delivery.action,
-        deliveryEmoji: row.delivery.emoji ?? null,
-        destinationKind: row.delivery.destination?.kind ?? "origin_thread",
-        draftMessage: row.delivery.message ? row.delivery.message.slice(0, 4000) : null,
-        status: "pending",
-      },
-    }));
+    await asPerson(userId, undefined, async () => {
+      const [incomingTask, draftMessage] = await sealedTexts(userId, row.agentSlug, row.conversationId, [
+        row.incomingTask ? row.incomingTask.slice(0, 2000) : null,
+        row.delivery.message ? row.delivery.message.slice(0, 4000) : null,
+      ]);
+      await prisma.twinResponseFeedback.upsert({
+        where: { userId_sourceMessageId: { userId, sourceMessageId } },
+        update: {}, // never overwrite an existing (possibly already-decided) row
+        create: {
+          userId,
+          conversationId: row.conversationId,
+          channelId: row.channelId ?? null,
+          channelName: row.channelName ?? null,
+          sourceMessageId,
+          incomingTask: incomingTask ?? null,
+          deliveryAction: row.delivery.action,
+          deliveryEmoji: row.delivery.emoji ?? null,
+          destinationKind: row.delivery.destination?.kind ?? "origin_thread",
+          draftMessage: draftMessage ?? null,
+          status: "pending",
+        },
+      });
+    });
   } catch (err) {
     log.warn("[twin-feedback] pending write failed", {
       userId: row.userId,
@@ -91,22 +109,21 @@ export async function recordTwinApprovalOutcome(
   const userId = text("mentionedUserId");
   if (!userId) return;
   const sourceMessageId = text("sourceMessageId");
-  const decided = {
-    status,
-    decidedAt: new Date(),
-    ...(finalMessage ? { finalMessage: finalMessage.slice(0, 4000) } : {}),
-  };
-  // Fields present on every row, with or without a sourceMessageId.
-  const core = {
-    userId,
-    conversationId: text("targetConversationId"),
-    deliveryAction: (data["deliveryAction"] as string | undefined) ?? "reply",
-    draftMessage: clip(data["messageContent"], 4000),
-    ...decided,
-  };
+  const conversationId = text("targetConversationId");
+  const texts = [finalMessage ? finalMessage.slice(0, 4000) : null, clip(data["messageContent"], 4000), clip(data["incomingTask"], 2000)];
   try {
     // As the twin's owner: the signed callback must be acting for them.
     await asPerson(userId, undefined, async () => {
+      const [final, draftMessage, incomingTask] = await sealedTexts(userId, text("agentSlug") || undefined, conversationId, texts);
+      const decided = { status, decidedAt: new Date(), ...(final ? { finalMessage: final } : {}) };
+      // Fields present on every row, with or without a sourceMessageId.
+      const core = {
+        userId,
+        conversationId,
+        deliveryAction: (data["deliveryAction"] as string | undefined) ?? "reply",
+        draftMessage: draftMessage ?? null,
+        ...decided,
+      };
       if (sourceMessageId) {
         await prisma.twinResponseFeedback.upsert({
           where: { userId_sourceMessageId: { userId, sourceMessageId } },
@@ -116,7 +133,7 @@ export async function recordTwinApprovalOutcome(
             channelId: (data["targetChannelId"] as string | undefined) ?? null,
             channelName: (data["channelName"] as string | undefined) ?? null,
             sourceMessageId,
-            incomingTask: clip(data["incomingTask"], 2000),
+            incomingTask: incomingTask ?? null,
             deliveryEmoji: (data["deliveryEmoji"] as string | undefined) ?? null,
             destinationKind: (data["destinationKind"] as string | undefined) ?? null,
           },

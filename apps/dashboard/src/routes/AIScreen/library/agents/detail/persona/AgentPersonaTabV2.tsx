@@ -6,6 +6,7 @@ import { ModelCard } from './model/ModelCard';
 import { PersonalHarnessSection } from './model/PersonalHarnessSection';
 import type { Agent } from '@/services/claw/clawAuthAgentTypes';
 import type { AgentDraft } from '../useAgentDraft';
+import { hasAnyMarker } from '../../../../../../../../../packages/xyne-claw-shared/src/text-refs';
 import {
   DetailCard,
   DetailEmpty,
@@ -59,6 +60,8 @@ export function AgentPersonaTabV2({
     };
 
   const editing = canEdit && draft.editing;
+  // A prompt this browser couldn't open stays read-only, so a save never sends its marker as text.
+  const promptSealed = hasAnyMarker(draft.systemPrompt);
 
   return (
     <div className='flex w-full flex-col gap-8'>
@@ -98,7 +101,7 @@ export function AgentPersonaTabV2({
         </DetailSection>
 
         <DetailSection label='System Prompt' info='The instructions this agent runs with'>
-          {editing ? (
+          {editing && !promptSealed ? (
             <textarea
               value={draft.systemPrompt}
               onChange={event => draft.setSystemPrompt(event.target.value)}
@@ -112,7 +115,7 @@ export function AgentPersonaTabV2({
             />
           ) : (
             <ClickToEdit
-              enabled={canEdit}
+              enabled={canEdit && !promptSealed}
               label='Edit system prompt'
               trackName='Agent detail v2: edit system prompt'
               onEdit={startWithCaret('systemPrompt')}

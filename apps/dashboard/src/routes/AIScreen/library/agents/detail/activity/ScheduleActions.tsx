@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react';
 import { Pause, Pencil, Play } from 'lucide-react';
+import { runTaskText } from '@/services/claw/clawRunsTypes';
 import {
   canEditJob,
   canPauseJob,
@@ -23,7 +24,7 @@ export function ScheduleActions({
   onPause: () => void;
   onResume: () => void;
 }): ReactElement {
-  const name = job.label || job.task;
+  const name = runTaskText(job.label || job.task);
   return (
     <span className='flex shrink-0 items-center gap-0.5'>
       {canEditJob(job) && (

@@ -10,6 +10,7 @@ import {
   type ArtifactAppRef,
 } from '../../../services/claw/artifactAppAgentsService';
 import { consumeConversationLiveStream } from '../../../services/XyneAI/liveConversationStream';
+import { hasAnyMarker } from '../../../../../../packages/xyne-claw-shared/src/text-refs';
 import {
   ARTIFACT_DATA_PROTOCOL_VERSION,
   MAX_AGENT_INVOCATIONS,
@@ -487,10 +488,16 @@ function capInvocations(invocations: unknown[]): unknown[] {
     .filter(isRenderableInvocation)
     .slice(0, MAX_AGENT_INVOCATIONS)
     .map(invocation => {
-      const record = invocation as Record<string, unknown>;
+      // Sealed arguments, results and citations are markers the app can't open: it gets the call without them.
+      const record = Object.fromEntries(
+        Object.entries(invocation as Record<string, unknown>).map(([k, v]) => [
+          k,
+          hasAnyMarker(v) ? null : v,
+        ]),
+      );
       const result = record['result'];
       if (typeof result !== 'string' || result.length <= MAX_AGENT_INVOCATION_RESULT_CHARS) {
-        return invocation;
+        return record;
       }
       return {
         ...record,

@@ -16,6 +16,7 @@ import {
   type ScheduledJobPatch,
 } from '@/services/claw/clawScheduledJobsService';
 import { clawErrorText } from '@/services/claw/clawRequest';
+import { runTaskText } from '@/services/claw/clawRunsTypes';
 import type { AdminOrgScope, AdminScheduledJob } from '@/services/claw/clawAdminTypes';
 import { TabMessage } from './components/TabMessage';
 import { AdminPager, AdminTable, OrgBadge } from './components/AdminTable';
@@ -272,7 +273,7 @@ export function ScheduledTab({
               <div className='flex flex-col gap-1'>
                 {job.label && (
                   <span className='wrap-break-word text-foreground'>
-                    <HighlightMatch text={job.label} query={query} />
+                    <HighlightMatch text={runTaskText(job.label)} query={query} />
                   </span>
                 )}
                 {job.type === 'cron' && job.cronExpression && (
@@ -363,7 +364,7 @@ export function ScheduledTab({
         title='Cancel scheduled job?'
         description={
           cancelTarget
-            ? `${cancelTarget.agentSlug} — ${cancelTarget.task}. This removes the job; it cannot be resumed.`
+            ? `${cancelTarget.agentSlug} — ${runTaskText(cancelTarget.task)}. This removes the job; it cannot be resumed.`
             : undefined
         }
         confirmLabel='Cancel job'

@@ -35,6 +35,7 @@ import {
   withSealedTexts,
 } from '../../../../../packages/xyne-claw-shared/browser/device';
 import { apiInstance } from '../clients/apiClient';
+import { queryClient } from '../clients/queryClient';
 import { authActor } from '../../machines/authMachine';
 import { logger, Event as LogEvent } from '../../utils/logger';
 import { CLAW_API_BASE, clawApiRequest } from './clawRequest';
@@ -99,6 +100,7 @@ export async function approveClawDevice(
   try {
     // Recheck: Claw has just refused this browser, so what it remembers may be out of date.
     await devices.ensure(passkeyUser(user), { recheck: true });
+    void queryClient.invalidateQueries({ queryKey: ['claw-devices'] });
     return null;
   } catch (err) {
     const reason = err instanceof HttpError ? err.reason : '';

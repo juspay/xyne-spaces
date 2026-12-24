@@ -8,7 +8,7 @@
 
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { getAllCustomTools, parseToolsConfig, openPaletteModeFromTools, PLATFORM_ONLY_CONFIG_KEYS, type ToolExecutionContext, type PendingQuestion, type PendingResponse } from "xyne-claw-shared";
+import { getAllCustomTools, parseToolsConfig, openPaletteModeFromTools, PLATFORM_ONLY_CONFIG_KEYS, type ToolExecutionContext, type PendingQuestion, type PendingResponse, type UserQuestion } from "xyne-claw-shared";
 import { SERVER, PATHS } from "./config.js";
 import { join } from "node:path";
 
@@ -19,7 +19,7 @@ import { clawAuthHeaders } from "./run-credentials.js";
 import { signerFor, signSandboxCall } from "./service-assertion.js";
 import { judgeWebEgress } from "./xor-decide.js";
 import { callbackFetch, internalFetch } from "./safe-fetch.js";
-import { currentDataPlaneRun, proposeSkillText, sealArgsFor, type TextChange } from "./data-plane.js";
+import { currentDataPlaneRun, proposeSkillText, sealArgsFor, sealPendingAction, sealReplyTexts, QUESTION_TEXT_KEYS, type TextChange } from "./data-plane.js";
 const log = createLogger("custom-tools");
 
 interface Attachment {
@@ -328,6 +328,7 @@ export function loadCustomTools(
       ...(sessionToken ? { sessionToken } : {}),
       judgeWebEgress,
       ...(run ? { proposeSkillText: (skill: string, change: TextChange, summary?: string) => proposeSkillText(run, skill, change, summary) } : {}),
+      ...(run ? { sealQuestions: (questions: UserQuestion[]) => sealReplyTexts(questions, QUESTION_TEXT_KEYS) } : {}),
     };
 
     return {
@@ -381,7 +382,7 @@ export function loadCustomTools(
             }
             const serverType = ct.source.replace("custom:", "");
             const signedAction = await signWriteAction(sessionId, sessionToken, serverType, ct.slug, params as Record<string, unknown>);
-            allPendingActions.push(signedAction);
+            allPendingActions.push(await sealPendingAction(signedAction));
             log.info(`[custom-tool] ${ct.slug} is a write tool — queued for approval`);
             return {
               content: [{ type: "text" as const, text: writeToolQueuedText(ct) + droppedToolsNote }],

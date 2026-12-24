@@ -22,6 +22,7 @@ import {
   type AgentKnowledge,
   type AgentSkill,
 } from "xyne-claw-shared";
+import { isTextMarker } from "xyne-claw-shared/text-refs";
 import { errMsg } from "./errors.js";
 import { copyText, deleteTexts, ensureText, storeText, textTarget, type PutTextResult } from "./data-plane.js";
 import type { AvailableToolsCatalog, Integration, IntegrationToolEntry } from "../routes/tools.js";
@@ -35,6 +36,9 @@ import { createLogger } from "../logger.js";
 const log = createLogger("agent-card");
 
 const trimToken = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+
+/** A reviewer's note is a sealed text, which a card posted to Spaces may not carry: only the platform's own wording goes on it. */
+export const postableNote = (note: string | null | undefined) => (note && !isTextMarker(note) ? { note } : {});
 
 /** Slug rule enforced everywhere an agent slug is accepted (tool → card → create). */
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -858,7 +862,7 @@ export async function resolveAgentDraft(
       identity,
       toolSelection: toConfigTools(resolved),
       alreadyResolved: true,
-      ...(request.reviewNote ? { note: request.reviewNote } : {}),
+      ...postableNote(request.reviewNote),
     };
   }
 
@@ -876,7 +880,7 @@ export async function resolveAgentDraft(
       identity,
       toolSelection: toConfigTools(resolved),
       alreadyResolved: true,
-      ...(fresh?.reviewNote ? { note: fresh.reviewNote } : {}),
+      ...postableNote(fresh?.reviewNote),
     };
   }
 

@@ -73,9 +73,15 @@ export const askUserQuestion: ToolDefinition = {
       if (!question || !validTypes.includes(type)) return `Error: question ${index + 1} needs a prompt and a valid type.`;
       if (type !== "open_ended" && (!options || options.length < 2 || options.length > 8)) return `Error: ${type} question ${index + 1} needs 2-8 options.`;
       if (type === "open_ended" && options?.length) return `Error: open_ended question ${index + 1} must not include options.`;
-      questions.push({ id: typeof raw["id"] === "string" && raw["id"].trim() ? raw["id"].trim() : `q${index + 1}`, ...(typeof raw["label"] === "string" && raw["label"].trim() ? { label: raw["label"].trim() } : {}), question, type, ...(options ? { options: options.some(option => userQuestionOptionLabel(option) === SKIP_QUESTION_OPTION) ? options : [...options, SKIP_QUESTION_OPTION] } : {}), ...(typeof raw["required"] === "boolean" ? { required: raw["required"] } : {}), ...(type === "open_ended" && typeof raw["placeholder"] === "string" ? { placeholder: raw["placeholder"] } : {}) });
+      // The id stays plain beside the sealed text, so only a short token of the model's is kept.
+      questions.push({ id: typeof raw["id"] === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(raw["id"].trim()) ? raw["id"].trim() : `q${index + 1}`, ...(typeof raw["label"] === "string" && raw["label"].trim() ? { label: raw["label"].trim() } : {}), question, type, ...(options ? { options: options.some(option => userQuestionOptionLabel(option) === SKIP_QUESTION_OPTION) ? options : [...options, SKIP_QUESTION_OPTION] } : {}), ...(typeof raw["required"] === "boolean" ? { required: raw["required"] } : {}), ...(type === "open_ended" && typeof raw["placeholder"] === "string" ? { placeholder: raw["placeholder"] } : {}) });
     }
     if (new Set(questions.map(question => question.id)).size !== questions.length) return "Error: each question id must be unique.";
+    // Sealed once: claw-auth stores, delivers and gets back in the run result the same markers.
+    // The options stay plain: flow-action checks a chosen label against the stored ones.
+    const posted = context.sealQuestions
+      ? (await context.sealQuestions(questions.map(({ options: _options, ...prompt }) => prompt))).map((prompt, i) => ({ ...prompt, ...(questions[i]!.options ? { options: questions[i]!.options } : {}) }))
+      : questions;
 
     const meta = context.meta ?? {};
     // XYNE_CLAW_AUTH_URL is the name every deployment actually exports (and what
@@ -108,7 +114,7 @@ export const askUserQuestion: ToolDefinition = {
           agentSlug: meta["agentSlug"],
           channelId: meta["channelId"],
           conversationId: meta["conversationId"],
-          questions,
+          questions: posted,
         }),
         signal: AbortSignal.timeout(10_000),
       });
@@ -132,7 +138,7 @@ export const askUserQuestion: ToolDefinition = {
     }
 
     // Push to pendingQuestions collector so it's included in callback
-    context.pendingQuestions?.push({ questionId, questions });
+    context.pendingQuestions?.push({ questionId, questions: posted });
 
     // Publish immediately when the run has a live widget transport. The final
     // callback retains pendingQuestions as a retry path; claw-auth deduplicates
@@ -142,7 +148,7 @@ export const askUserQuestion: ToolDefinition = {
         id: `question:${questionId}`,
         type: "question",
         operation: "create",
-        payload: { questionId, questions },
+        payload: { questionId, questions: posted },
       });
     } catch {
       // The final callback remains the durable fallback for questions.

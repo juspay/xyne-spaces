@@ -2,6 +2,7 @@ import { clearQueue, peekQueue, queueDepth } from "../message-queue.js";
 import { refreshQueueNotice } from "../queue-notice.js";
 import type { WebhookCommandCtx } from "./context.js";
 import { notice, pluralize, systemNote } from "../notice-format.js";
+import { hasAnyMarker } from "xyne-claw-shared/text-refs";
 
 // ── /queue ── show messages waiting behind the active run, then stop.
 export async function handleQueueShow(ctx: WebhookCommandCtx): Promise<void> {
@@ -16,6 +17,8 @@ export async function handleQueueShow(ctx: WebhookCommandCtx): Promise<void> {
           notice("Message queue.", `${pluralize(depth, "message")} waiting behind the active run.`),
           "",
           ...waiting.map((m, i) => {
+            // A queued run's task (an automation's, a recovered run's) is a marker: it has no preview.
+            if (hasAnyMarker(m.task)) return `${i + 1}. (queued task)`;
             const preview = m.task.replace(/\s+/g, " ").slice(0, 80);
             return `${i + 1}. ${preview}${m.task.length > 80 ? "…" : ""}`;
           }),

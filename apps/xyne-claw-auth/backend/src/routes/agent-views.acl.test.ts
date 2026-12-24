@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   posted: [] as unknown[],
   usagePatterns: vi.fn(async () => ({ content: "patterns" })),
   detail: vi.fn(async () => ({ status: { agentId: "ag-1" } })),
+  via: "session",
 }));
 
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }), createTraceId: () => "trace" }));
@@ -28,7 +29,13 @@ vi.mock("../middleware/agent-acl.js", () => ({
   getAgentEditAccess: vi.fn(async () => null),
   requireRequester: (req: Request) => req.headers["x-user-id"] as string,
 }));
-vi.mock("../middleware/require-auth.js", () => ({ requireAgentRun: (_q: unknown, _s: unknown, next: () => void) => next() }));
+vi.mock("../middleware/require-auth.js", () => ({ requireAgentRun: (_q: unknown, _s: unknown, next: () => void) => next(), verifiedUser: () => ({ via: state.via }) }));
+vi.mock("../lib/reveal-answer.js", () => ({
+  revealForDelivery: async (_sid: string, p: { result: string }) => {
+    if (p.result.includes("r_gone")) throw new Error("plane down");
+    return { ...p, result: p.result.replace("⟦ref:r_out⟧", "Shipped on Friday") };
+  },
+}));
 vi.mock("../lib/users-jit.js", () => ({ userIdAliasesFor: vi.fn(async (id: string) => [id]) }));
 vi.mock("../lib/conversation-access.js", () => ({ baseConversationId: (id: string) => id, checkConversationAccess: vi.fn(async () => "unknown") }));
 // Spaces answers /api/channels/claw to the delivering agent's bot only (acl/policies/spaces-target.ts).
@@ -67,7 +74,8 @@ vi.mock("../lib/session-export.js", () => ({
 vi.mock("../repositories/index.js", () => ({
   agentRunRepository: {
     listByUser: vi.fn(async (ids: string[]) => (state.tables["AgentRun"] ?? []).filter((r) => ids.includes(r["userId"]))),
-    findBySessionId: vi.fn(async () => null),
+    findBySessionId: vi.fn(async (sid: string) => (state.tables["AgentRun"] ?? []).find((r) => r["sessionId"] === sid) ?? null),
+    withOpenScope: async (rows: unknown[]) => rows,
   },
   agentRepository: {
     findBySlugWithRelations: vi.fn(async (slug: string, orgId: string) =>
@@ -215,15 +223,23 @@ describe("GET /runs/session/export (runs.ts:417)", () => {
   });
 });
 
-describe("POST /runs/:sessionId/share (runs.ts:550)", () => {
-  it("posts only into a channel the owner is in, and only their own run", async () => {
-    const session = { cookie: "spaces=1", "x-spaces-user-id": "spaces-a" };
-    expect((await call(runsRouter, A, "POST", "/sess-a/share", { channelId: "chan-x" }, session)).status).toBe(404);
-    expect((await call(runsRouter, A, "POST", "/sess-a/share", { channelId: "chan-a" })).status).toBe(404);
-    expect((await call(runsRouter, B, "POST", "/sess-a/share", { channelId: "chan-a" }, session)).status).toBe(404);
-    expect(state.posted).toEqual([]);
-    expect((await call(runsRouter, A, "POST", "/sess-a/share", { channelId: "chan-a", task: "the task", result: "done" }, session)).status).toBe(200);
-    expect(state.posted).toHaveLength(1);
+describe("GET /runs/:sessionId (runs.ts:488)", () => {
+  it("reveals the answer only for Spaces, by its delegation token, and never the task", async () => {
+    Object.assign(state.tables["AgentRun"]![0]!, { task: "⟦ref:r_task⟧", result: "⟦ref:r_out⟧" });
+    state.via = "delegation";
+    expect((await call(runsRouter, A, "GET", "/sess-a")).body["data"]).toMatchObject({ task: "⟦ref:r_task⟧", result: "Shipped on Friday" });
+    state.via = "session";
+    expect((await call(runsRouter, A, "GET", "/sess-a")).body["data"]).toMatchObject({ result: "⟦ref:r_out⟧" });
+    expect(state.tables["AgentRun"]![0]!["result"]).toBe("⟦ref:r_out⟧");
+  });
+
+  it("answers Spaces 503, not the marker, when the reveal fails", async () => {
+    Object.assign(state.tables["AgentRun"]![0]!, { result: "⟦ref:r_gone⟧" });
+    state.via = "delegation";
+    const res = await call(runsRouter, A, "GET", "/sess-a");
+    state.via = "session";
+    expect(res.status).toBe(503);
+    expect(JSON.stringify(res.body)).not.toContain("r_gone");
   });
 });
 

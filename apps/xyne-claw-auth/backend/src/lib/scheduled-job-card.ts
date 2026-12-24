@@ -6,6 +6,7 @@ import { errMsg } from "./errors.js";
 import { SpacesApiError, botFiles, spacesBot } from "../surfaces/spaces/client.js";
 import { postAgentMessage } from "../surfaces/spaces/post-message.js";
 import type { BotRef } from "./spaces-bot.js";
+import { isTextMarker } from "xyne-claw-shared/text-refs";
 
 const log = createLogger("scheduled-job-card");
 
@@ -28,7 +29,6 @@ export interface JobCardTarget {
 
 export interface JobCardJob {
   label: string | null;
-  task: string;
   nextRunAt: Date | null;
 }
 
@@ -76,8 +76,15 @@ function oneLine(text: string, max: number): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
-export function jobCardName(job: Pick<JobCardJob, "label" | "task">): string {
-  return oneLine(job.label?.trim() || job.task, 80);
+/** The label as a bot may post it: a sealed label's marker is refused, so the card names the job by a constant. */
+export function postableLabel(label: string | null | undefined): string | undefined {
+  const text = label?.trim();
+  return text && !isTextMarker(text) ? text : undefined;
+}
+
+export function jobCardName(job: Pick<JobCardJob, "label">): string {
+  const label = postableLabel(job.label);
+  return label ? oneLine(label, 80) : "Scheduled job";
 }
 
 export function jobThreadMessageUrl(channelId: string, conversationId: string, messageId: string): string | null {

@@ -183,7 +183,11 @@ export async function rejectCloneRequest(
   await clawApiRequest<unknown>(`/agents/clone-requests/${encodeURIComponent(requestId)}/reject`, {
     method: 'POST',
     userId,
-    body: JSON.stringify(note ? { note } : {}),
+    body: JSON.stringify(
+      await withSealedClawTexts<{ note?: string }>(note ? { note } : {}, {
+        note: ['request-note', { requestId }],
+      }),
+    ),
   });
 }
 

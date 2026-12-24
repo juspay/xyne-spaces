@@ -6,6 +6,11 @@ const enqueueOutbound = vi.fn();
 
 vi.mock("../../repositories/index.js", () => ({ chatMessageRepository: { create: created } }));
 vi.mock("../../lib/approved-write.js", () => ({ executeApprovedWrite }));
+// The transcript note is held text: sealed for the card's person before it is stored.
+vi.mock("../../lib/data-plane.js", () => ({
+  heldOwnerOfRun: async (row: { orgId: string; userId: string }) => ({ orgId: row.orgId, userId: row.userId }),
+  sealHeld: async (_owner: unknown, texts: string[], reason: string) => texts.map((t) => `sealed:${reason}(${t})`),
+}));
 vi.mock("./delivery.js", () => ({ enqueueOutbound }));
 vi.mock("./identity.js", () => ({ resolveIdentity: async () => null }));
 vi.mock("./cards.js", () => ({ newCardToken: () => "t", parkOptions: vi.fn() }));
@@ -61,9 +66,9 @@ describe("redeemApproval", () => {
       conversationId: base.conversationId,
       orgId: "org1",
       role: "user",
-      content: "Approved: spaces-create-ticket",
+      content: "sealed:held(Approved: spaces-create-ticket)",
     });
-    expect(created.mock.calls[1]?.[0]).toMatchObject({ role: "assistant", content: "Created ticket ENG-42" });
+    expect(created.mock.calls[1]?.[0]).toMatchObject({ role: "assistant", content: "sealed:held(Created ticket ENG-42)" });
   });
 
   it("records a decline too", async () => {
@@ -73,7 +78,7 @@ describe("redeemApproval", () => {
       senderId: base.senderId,
       chatId: base.chatId,
     });
-    expect(created.mock.calls[0]?.[0]).toMatchObject({ content: "Declined: spaces-create-ticket" });
+    expect(created.mock.calls[0]?.[0]).toMatchObject({ content: "sealed:held(Declined: spaces-create-ticket)" });
     expect(executeApprovedWrite).not.toHaveBeenCalled();
   });
 

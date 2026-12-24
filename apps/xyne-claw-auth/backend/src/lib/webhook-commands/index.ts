@@ -16,6 +16,7 @@ import { handleStop } from "./stop.js";
 import { announceGoalStart, replyGoalControl, runGoalIntercept } from "./goal.js";
 import { stripLeadingAgentMention } from "../strip-agent-mention.js";
 import { preDispatchSessionKey } from "../../surfaces/spaces/agent-progress.js";
+import { G4_PAUSED } from "../http.js";
 import type { CommandOutcome, PendingGoalStart, WebhookCommandCtx } from "./context.js";
 
 export type {
@@ -81,10 +82,14 @@ export async function handleWebhookCommands(ctx: WebhookCommandCtx): Promise<Com
   const rawSlash = parseSlashCommand(ctx.userText);
   const slash =
     rawSlash ??
-    (ctx.autoGoalEnabled && !ctx.immediateTaskCommand ? parseSlashCommand(`/goal ${ctx.userText}`) : null);
+    // While /goal is paused an autoGoal agent's message is an ordinary turn.
+    (ctx.autoGoalEnabled && !G4_PAUSED && !ctx.immediateTaskCommand ? parseSlashCommand(`/goal ${ctx.userText}`) : null);
   const resolved = await resolveCustomLoopCommand(ctx);
+  // Off with /experiment: a step is a person's run with a task built here, which the data plane
+  // starts only for a task their device signed.
   if (resolved && "sequence" in resolved) {
-    await startSequenceFromThread(ctx, resolved.sequence);
+    void startSequenceFromThread;
+    ctx.log.info("sequences are turned off");
     return { kind: "handled" };
   }
   const custom = resolved;

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Queue, Worker, type Job } from "bullmq";
 import { errMsg } from "../lib/errors.js";
 import { CONFIG } from "../config.js";
@@ -9,12 +10,14 @@ import { systemNote } from "../lib/notice-format.js";
 import { createLogger } from "../logger.js";
 import { isRunWaitingInQueue } from "./run-execution-queue.js";
 import type { BotRef } from "../lib/spaces-bot.js";
-import type { SpacesHistoryRequest } from "../lib/data-plane.js";
+import { runInputMarkers, type SpacesHistoryRequest } from "../lib/data-plane.js";
+import { isRefsOnly } from "xyne-claw-shared/text-refs";
 import { runFor } from "../lib/run-control.js";
-import { isAgentRunUser, retrySession } from "../lib/agent-owned-run.js";
+import { isAgentRunUser } from "../lib/agent-owned-run.js";
 import { runAs, type Principal } from "../acl/principal.js";
 import { agentPrincipal, userPrincipal } from "../acl/identity.js";
 import { agentRunRepository } from "../repositories/index.js";
+import { runErrorClass } from "../lib/run-error-class.js";
 const log = createLogger("run-recovery-worker");
 
 const RECOVERY_PREFIX = "run-recovery:";
@@ -89,8 +92,6 @@ interface RecoveryDispatchPayload {
   workspaceId?: string;
   resultForwardUrl?: string;
   resolveMentions?: boolean;
-  /** An agent's own run (lib/agent-owned-run.ts): each retry runs in its new session's conversation. */
-  agentOwned?: boolean;
 }
 
 export interface RecoverySessionContext {
@@ -369,6 +370,7 @@ async function enqueueLockContentionRun(state: RunRecoveryState): Promise<boolea
     ...(workspaceId ? { workspaceId } : {}),
     task: dispatchPayload.task,
     eventType: dispatchPayload.eventType,
+    ...(isAgentRunUser(dispatchPayload.userId) ? { runConversationId: dispatchPayload.conversationId } : {}),
     ...(dispatchPayload.context ? { context: dispatchPayload.context } : {}),
     ...(dispatchPayload.spacesHistory ? { spacesHistory: dispatchPayload.spacesHistory } : {}),
     ...(sessionContext.resultForwardUrl ? { resultForwardUrl: sessionContext.resultForwardUrl } : {}),
@@ -414,7 +416,9 @@ async function loadState(rootSessionId: string): Promise<RunRecoveryState | null
 }
 
 async function saveState(state: RunRecoveryState): Promise<void> {
-  await redisService.getConnection().set(stateKey(state.rootSessionId), JSON.stringify(state), "EX", RECOVERY_TTL_SECONDS);
+  // The error is stored as its class; the branches here read the raw text from memory.
+  const stored = { ...state, lastError: state.lastError && runErrorClass(state.lastError) };
+  await redisService.getConnection().set(stateKey(state.rootSessionId), JSON.stringify(stored), "EX", RECOVERY_TTL_SECONDS);
 }
 
 async function mapSessionToRoot(sessionId: string, rootSessionId: string): Promise<void> {
@@ -501,14 +505,14 @@ async function removeWatchdog(rootSessionId: string, sessionId: string): Promise
 async function scheduleDispatch(rootSessionId: string, reason: string, delayMs: number): Promise<void> {
   await getQueue().add(
     "dispatch",
-    { type: "dispatch", rootSessionId, reason },
+    { type: "dispatch", rootSessionId, reason: runErrorClass(reason) },
     { delay: Math.max(0, delayMs), jobId: dispatchJobId(rootSessionId) },
   );
 }
 
 async function notifyExhausted(state: RunRecoveryState): Promise<void> {
   if (state.sessionContext.responseMode !== "conversation") return;
-  const tail = isSessionLockedFailure(state.lastError)
+  const tail = runErrorClass(state.lastError ?? "") === "session-lock"
     ? "Another task was already running in this thread, so this request could not start. Please re-send your message after the current task finishes."
     : "Some application issue is happening while running this query. Admins will get back to you.";
   // "I retried **0/2** times … but it still failed" reads absurd and alarms
@@ -551,7 +555,7 @@ async function markExhausted(state: RunRecoveryState, reason: string): Promise<v
   // its output sits above it. Record it, don't announce it.
   if (await anyAttemptDelivered(state)) {
     log.info(
-      `[run-recovery] exhausted but an attempt delivered root=${state.rootSessionId} reason="${reason}" — suppressing user-facing notice`,
+      `[run-recovery] exhausted but an attempt delivered root=${state.rootSessionId} reason="${runErrorClass(reason)}" — suppressing user-facing notice`,
     );
     return;
   }
@@ -600,8 +604,8 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
     // retried tag doesn't duplicate the user's turn (and spawn a branch) in chat.
     // The retry's session is chosen, tied to its root (recovery's state) and given its row (the
     // root's binding: its job, desk canvas and workspace) before dispatch. No link, no run.
-    const { agentOwned, ...dispatchPayload } = state.dispatchPayload;
-    const retry = retrySession(agentOwned, dispatchPayload.conversationId);
+    const { dispatchPayload } = state;
+    const retry = { sessionId: randomUUID(), conversationId: dispatchPayload.conversationId };
     await mapSessionToRoot(retry.sessionId, state.rootSessionId);
     if (await agentRunRepository.startRetry(state.rootSessionId, retry.sessionId, retry.conversationId)) retryRow = retry.sessionId;
     const redispatchBody = {
@@ -612,6 +616,8 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
     };
     const started = await runFor(redispatchBody, {
       userId: redispatchBody.userId ? String(redispatchBody.userId) : undefined,
+      // The retry's row holds its own run's marker, not the copied one (its conversation may differ).
+      ...(retryRow ? { onTask: async (marker: string) => void (await agentRunRepository.setTask(retry.sessionId, marker)) } : {}),
     });
 
     if (!started.ok) {
@@ -883,6 +889,23 @@ export async function closeRunRecoveryWorker(): Promise<void> {
   }
 }
 
+async function withRunMarkers(
+  sessionId: string,
+  dispatchPayload: RecoveryDispatchPayload,
+  sessionContext: RecoverySessionContext,
+): Promise<{ dispatchPayload: RecoveryDispatchPayload; sessionContext: RecoverySessionContext }> {
+  const plain = (t: string | undefined) => t !== undefined && !isRefsOnly(t);
+  if (![dispatchPayload.task, dispatchPayload.context, sessionContext.task].some(plain)) return { dispatchPayload, sessionContext };
+  const markers = await runInputMarkers(sessionId);
+  if (!markers) throw new Error(`session ${sessionId} has plain text and no stored run to take its markers from`);
+  const { context, ...rest } = dispatchPayload;
+  const marked = plain(context) ? markers.context : context;
+  return {
+    dispatchPayload: { ...rest, task: plain(rest.task) ? markers.task : rest.task, ...(marked ? { context: marked } : {}) },
+    sessionContext: { ...sessionContext, task: plain(sessionContext.task) ? markers.task : sessionContext.task },
+  };
+}
+
 export async function registerRunRecovery(params: {
   rootSessionId: string;
   maxRetries: number;
@@ -891,6 +914,8 @@ export async function registerRunRecovery(params: {
   dispatchPayload: RecoveryDispatchPayload;
   sessionContext: RecoverySessionContext;
 }): Promise<void> {
+  // Redis holds the run's own markers, never its text: a retry starts again with them.
+  const { dispatchPayload, sessionContext } = await withRunMarkers(params.rootSessionId, params.dispatchPayload, params.sessionContext);
   const state: RunRecoveryState = {
     rootSessionId: params.rootSessionId,
     activeSessionId: params.rootSessionId,
@@ -904,8 +929,8 @@ export async function registerRunRecovery(params: {
     lastError: null,
     // Stamp one stable idempotency key onto every retry dispatch so xyne-claw
     // skips re-execution if the original run already completed.
-    dispatchPayload: { ...params.dispatchPayload, idempotencyKey: params.dispatchPayload.idempotencyKey ?? params.rootSessionId },
-    sessionContext: params.sessionContext,
+    dispatchPayload: { ...dispatchPayload, idempotencyKey: dispatchPayload.idempotencyKey ?? params.rootSessionId },
+    sessionContext,
     sessionHistory: [params.rootSessionId],
   };
 

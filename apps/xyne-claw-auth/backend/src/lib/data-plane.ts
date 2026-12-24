@@ -27,7 +27,7 @@ import type { Prisma } from "@prisma/client";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
 import { asSealedImport, prisma, type AppTransactionClient } from "../db.js";
-import { isTextMarker, parseTextMarker, textMarker } from "xyne-claw-shared/text-refs";
+import { isRefsOnly, isTextMarker, parseTextMarker, REF_MARKER_START, textMarker } from "xyne-claw-shared/text-refs";
 import { CardClick, INTAKE_KEY_CHANGED, TASK_SEAL_REFUSED, TransitKey, type RunClient, type SealedTask } from "./transit.js";
 import { createLogger } from "../logger.js";
 import type { RunFile } from "./run-files.js";
@@ -130,6 +130,8 @@ const StoredRun = z.object({
   progress: ProgressTarget.optional(),
   token: RunTokenScope.optional(),
   task: TaskMeta.optional(),
+  /** The marker of the run's context, when it had one. */
+  context: z.string().optional(),
   /** The marker of the chat's title, when the run was asked for one (sealedTitleOf). */
   title: z.string().optional(),
 });
@@ -255,6 +257,13 @@ async function storedRun(sessionId: string): Promise<StoredRun | undefined> {
   return fromJson(StoredRun, await redisService.getConnection().get(runKey(sessionId)));
 }
 
+/** The markers the session's run holds its task and context under, and its command. Undefined when the run isn't stored. */
+export async function runInputMarkers(sessionId: string): Promise<{ task: string; context?: string; command?: string } | undefined> {
+  const run = await storedRun(sessionId);
+  if (!run?.task) return undefined;
+  return { task: `${REF_MARKER_START}${run.task.ref}⟧`, ...(run.context ? { context: run.context } : {}), ...(run.task.command ? { command: run.task.command } : {}) };
+}
+
 const transitRunKey = (runId: string) => `claw-dp:transit:${runId}`;
 
 /** A transit run's browser side, by run id: its user and the run key wrapped for their browser. */
@@ -262,7 +271,8 @@ const TransitRunRecord = z.object({ userId: z.string(), streamKeys: z.array(z.un
 
 const StartReply = z.object({
   runId: z.string().min(1),
-  task: SealedText,
+  /** `facts.command`: the leading /command of the task the data plane filled (a job's or an agent's has no text here). */
+  task: SealedText.extend({ facts: RefFacts.extend({ command: z.string().optional() }) }),
   context: SealedText.optional(),
   /** The names the run's files were saved under (a taken name gets a suffix). */
   files: z.array(z.string()).optional(),
@@ -496,7 +506,7 @@ interface DataPlaneRunInput {
   signedTask?: string | undefined;
   /** The task as the browser sealed it (lib/transit.ts), sent in place of any text. */
   sealedTask?: SealedTask | undefined;
-  /** Ask for the chat's title, made from the sealed task at the data plane. */
+  /** Ask for the chat's title, made from the task at the data plane. */
   makeTitle?: boolean | undefined;
   /** The command the runtime expands for this run, when claw-auth names it (runStartText). */
   command?: string | undefined;
@@ -582,7 +592,8 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
   const { runId, streamKeys, task, context: sealedContext, files, title } = await call(
     "/v1/runs/start",
     {
-      ...(continuation || cardClick ? {} : input.sealedTask ? { sealedTask: input.sealedTask, ...(input.command ? { command: input.command } : {}), ...(input.makeTitle ? { title: true } : {}) } : { task: start.task }),
+      ...(continuation || cardClick ? {} : input.sealedTask ? { sealedTask: input.sealedTask, ...(input.command ? { command: input.command } : {}) } : { task: start.task }),
+      ...(input.makeTitle && !continuation && !cardClick ? { title: true } : {}),
       ...(context ? { context } : {}),
       ...(spacesHistory ? { spacesHistory } : {}),
       ...(!continuation && input.files?.length ? { files: input.files } : {}),
@@ -612,14 +623,16 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
       .catch((err: unknown) => log.warn(`approved run not kept run=${runId}: ${errMsg(err)}`));
   }
   const providerConfigs = handOutProviderConfigs(input.providerConfigs, input.tokenScope.creds);
-  const command = continuation || cardClick ? undefined : start.command;
+  const { command: filledCommand, ...facts } = task.facts;
+  const command = continuation || cardClick ? undefined : (filledCommand ?? start.command);
   const message = continuation || cardClick ? undefined : input.message;
-  const taskMeta: TaskMeta = { ref: task.ref, facts: task.facts, ...(command ? { command } : {}), ...(message ? { message } : {}) };
+  const taskMeta: TaskMeta = { ref: task.ref, facts, ...(command ? { command } : {}), ...(message ? { message } : {}) };
   await storeRun(input.sessionId, {
     runId,
     ...(input.progress ? { progress: input.progress } : {}),
     token: input.tokenScope,
     task: taskMeta,
+    ...(sealedContext ? { context: sealedContext.marker } : {}),
     ...(title ? { title: title.marker } : {}),
   });
   return {
@@ -683,16 +696,18 @@ export type HeldOwner = { orgId: string; userId: string; agentId?: string | unde
 
 /**
  * Text claw-auth holds in plain, sealed for the row's owner before it stores the markers
- * (POST /v1/refs/seal, its claw-auth arm: encrypt only, nothing filled). "" stays "".
+ * (POST /v1/refs/seal, its claw-auth arm: encrypt only, nothing filled). "" and a text that is
+ * only markers stay as they are.
  */
 export async function sealHeld(owner: HeldOwner, texts: string[], reason: HeldReason): Promise<string[]> {
-  const items = texts.filter((t) => t !== "");
+  const held = (t: string) => t !== "" && !isRefsOnly(t);
+  const items = texts.filter(held);
   if (!items.length) return texts;
   const token = mintEncryptionScopeToken({ sessionId: `held-${randomUUID()}`, ...owner, ops: ["encrypt"], ttlSeconds: 60 });
   const reply = await call("/v1/refs/seal", { items: items.map((text) => ({ text })), reason }, z.object({ items: z.array(SealedText) }), { [ENCRYPTION_SCOPE_TOKEN_HEADER]: token });
   if (reply.items.length !== items.length) throw new DataPlaneError(502, "data plane: bad /v1/refs/seal reply");
   const markers = reply.items.map((i) => i.marker);
-  return texts.map((t) => (t === "" ? t : markers.shift()!));
+  return texts.map((t) => (held(t) ? markers.shift()! : t));
 }
 
 /** A JSON value sealed as one text: `{ sealedJson: marker }`. */
@@ -1079,7 +1094,7 @@ export async function copyCredential(actor: ConnectionActor, from: CredentialSco
 }
 
 // ── Stored agent texts (the data plane's plane/texts.rs) ─────────────────────────────────────
-// Prompts, notes, skill bodies and files, instructions, memory files and loop texts are sealed
+// Prompts, notes, skill bodies and files, instructions, memory files, loop texts, request notes and schedule texts are sealed
 // at the data plane; claw-auth's columns hold a marker (xyne-claw-shared/text-refs, db.ts
 // SEALED_COLUMNS). The data plane decides who may read or write a text from claw-auth's rows
 // itself. claw-auth relays a browser's box and device signature unread; server code that holds
@@ -1088,7 +1103,8 @@ export async function copyCredential(actor: ConnectionActor, from: CredentialSco
 
 export const TEXT_KINDS = [
   "agent-prompt", "prompt-note", "subagent-prompt", "subagent-samples", "subagent-eval", "skill-body", "skill-file",
-  "user-instructions", "project-instructions", "memory-file", "loop-instruction", "loop-judge", "draft",
+  "user-instructions", "project-instructions", "memory-file", "loop-instruction", "loop-judge", "draft", "request-note",
+  "schedule-task", "schedule-context", "schedule-label", "rating-comment",
 ] as const;
 export type TextKind = (typeof TEXT_KINDS)[number];
 
@@ -1109,6 +1125,14 @@ export interface TextRows {
   "loop-instruction": { orgId: string; commandId: string };
   "loop-judge": { orgId: string; commandId: string };
   draft: { orgId: string; requestId: string; requesterId: string };
+  /** A reviewer's note on a request: no one person's, so the org's. */
+  "request-note": { orgId: string; requestId: string };
+  /** A job's person owns it: a job of the agent's own run (`agent`) has no text. */
+  "schedule-task": { orgId: string; jobId: string; userId: string };
+  "schedule-context": { orgId: string; jobId: string; userId: string };
+  "schedule-label": { orgId: string; jobId: string; userId: string };
+  /** What `userId` said of their run (its row's id): theirs and the agent's editors' to read. */
+  "rating-comment": { orgId: string; agentId: string; userId: string; runId: string };
 }
 
 export type TextTarget = { kind: TextKind; slot: string; owner: { org: string; user: string; agent?: string } };
@@ -1144,6 +1168,11 @@ const SLOTS: { [K in TextKind]: (r: TextRows[K]) => [parts: string[], user: stri
   "loop-instruction": (r) => [["loop_command_definitions", r.commandId, "instruction"], TEXT_ORG],
   "loop-judge": (r) => [["loop_command_definitions", r.commandId, "judge"], TEXT_ORG],
   draft: (r) => [["agent_requests", r.requestId], r.requesterId],
+  "request-note": (r) => [["agent_requests", r.requestId, "note"], TEXT_ORG],
+  "schedule-task": (r) => [["scheduled_jobs", r.jobId, "task"], r.userId],
+  "schedule-context": (r) => [["scheduled_jobs", r.jobId, "context"], r.userId],
+  "schedule-label": (r) => [["scheduled_jobs", r.jobId, "label"], r.userId],
+  "rating-comment": (r) => [["agents", r.agentId, "rating", r.userId, r.runId], TEXT_AGENT, r.agentId],
 };
 
 /**
@@ -1177,7 +1206,7 @@ function textScope(actor: TextActor, ops: Array<"encrypt" | "decrypt">): Record<
 /** Why server code holds a text in plaintext (the data plane's SERVER_REASONS). */
 export type TextReason =
   | "agent-create-api" | "agent-builder" | "agent-tool-approved" | "skill-import" | "skill-create-approved" | "seed"
-  | "provision" | "sdlc-sync" | "memory-seed" | "fork" | "clone" | "mobile";
+  | "provision" | "sdlc-sync" | "memory-seed" | "fork" | "clone" | "mobile" | "agent-schedule" | "rating";
 
 /** A text a browser sealed to the data plane's intake key (AAD: xyne-claw-shared/browser device.ts textAad). */
 export const TextBox = z.object({ keyId: z.string().min(1).max(64), epk: z.string().min(1).max(256), sealed: z.string().min(1).max(3 * 1024 * 1024) }).strict();
@@ -1314,9 +1343,12 @@ function legacyOf(value: unknown, json = false): { ref: TextRef | undefined } | 
   return { text: json ? JSON.stringify(value) : String(value) };
 }
 
-type ColumnKind = "subagent-prompt" | "subagent-samples" | "subagent-eval" | "skill-body" | "skill-file" | "user-instructions" | "project-instructions" | "memory-file";
+type ColumnKind =
+  | "subagent-prompt" | "subagent-samples" | "subagent-eval" | "skill-body" | "skill-file" | "user-instructions" | "project-instructions" | "memory-file"
+  | "request-note" | "schedule-task" | "schedule-context" | "schedule-label" | "rating-comment";
 type Column<K extends ColumnKind> = { model: string; column: string; json?: true; where: (r: TextRows[K]) => Record<string, unknown> };
 const subagentRow = (r: { orgId: string; subagentId: string }) => ({ id: r.subagentId, orgId: r.orgId });
+const jobRow = (r: { orgId: string; jobId: string }) => ({ id: r.jobId, orgId: r.orgId });
 const COLUMNS: { [K in ColumnKind]: Column<K> } = {
   "subagent-prompt": { model: "subagentDefinition", column: "systemPrompt", where: subagentRow },
   "subagent-samples": { model: "subagentDefinition", column: "samples", json: true, where: subagentRow },
@@ -1326,6 +1358,11 @@ const COLUMNS: { [K in ColumnKind]: Column<K> } = {
   "user-instructions": { model: "userAgentInstruction", column: "instructions", where: (r) => ({ userId: r.userId, orgId: r.orgId, agentSlug: r.agentSlug }) },
   "project-instructions": { model: "chatProject", column: "instructions", where: (r) => ({ id: r.projectId, orgId: r.orgId }) },
   "memory-file": { model: "agentMemoryFile", column: "content", where: (r) => ({ orgId: r.orgId, agentSlug: r.agentSlug, userId: r.userId, name: r.name }) },
+  "request-note": { model: "agentRequest", column: "reviewNote", where: (r) => ({ id: r.requestId, orgId: r.orgId }) },
+  "schedule-task": { model: "scheduledJob", column: "task", where: jobRow },
+  "schedule-context": { model: "scheduledJob", column: "context", where: jobRow },
+  "schedule-label": { model: "scheduledJob", column: "label", where: jobRow },
+  "rating-comment": { model: "agentRun", column: "ratingComment", where: (r) => ({ id: r.runId, orgId: r.orgId }) },
 };
 type Delegate = { findFirst(a: object): Promise<Record<string, unknown> | null>; updateMany(a: object): Promise<{ count: number }> };
 const delegate = (db: unknown, model: string) => (db as Record<string, Delegate>)[model]!;

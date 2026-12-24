@@ -270,7 +270,7 @@ describe("browser panel calls for Xyne AI screen runs", () => {
       runId: id,
       kind: "PAGE",
       url: "https://docs.google.com/",
-      title: "Google Docs",
+      title: "docs.google.com",
       createdByUserId: "u1",
     });
   });

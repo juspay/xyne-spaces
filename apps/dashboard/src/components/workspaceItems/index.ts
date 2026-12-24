@@ -36,6 +36,7 @@ export {
   commentStoreFor,
   findAnchor,
   sortComments,
+  commentText,
   type ItemComment,
   type NewItemComment,
   type CommentAnchor,
