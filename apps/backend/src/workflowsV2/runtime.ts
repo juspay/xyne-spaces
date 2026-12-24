@@ -16,6 +16,8 @@ import { logger } from '@/utils/logger';
 import { workflowsQueue } from '@/queues/workflowsQueue';
 import { workflowsCronQueue } from '@/queues/workflowsCronQueue';
 import { conversationalFlowQueue } from '@/queues/conversationalFlowQueue';
+import { workflowChatRunListener } from '@/services/workflowChat/core/runObserver';
+import { spacesChatAdapter } from '@/services/workflowChat/adapters/spaces/spacesChatAdapter';
 import { BitbucketConnector } from '@xyne/connector-sdk/bitbucket';
 import { GitHubConnector } from '@xyne/connector-sdk/github';
 import { XyneSpacesConnector } from './connectors/xyne-spaces';
@@ -44,7 +46,7 @@ const sdkLogger: ExecutorLogger = {
 
 const BASE_URL = config.workflows.baseUrl;
 
-export const persistence = new PrismaPersistenceAdapter();
+export const persistence = new PrismaPersistenceAdapter(workflowChatRunListener([spacesChatAdapter]));
 export const eventBus = new RedisEventBus();
 
 const storage = workflowStorage;

@@ -41,6 +41,7 @@ import type {
   FolderRecord,
   LastRun,
   Paged,
+  PauseState,
   PendingApprovalFacets,
   PendingApprovalQuery,
   PendingApprovalRow,
@@ -48,13 +49,14 @@ import type {
   ResolvedCredential,
   ResourceAttributes,
   ScreenAnsweredData,
+  ScreenAnsweredEntry,
   StepRecord,
   TriggerDraftRecord,
   TriggerDraftWithWorkflow,
   WorkflowContext,
   WorkflowRecord,
 } from '@xyne/workflow-sdk';
-import { GateCategory } from '@xyne/workflow-sdk';
+import { ExecutionStatus, GateCategory } from '@xyne/workflow-sdk';
 import { validateCredentialAuth, validateCredentialValues, WorkflowStatus } from '@xyne/workflow-sdk';
 import type { ApprovalAnalyticsResult } from '@xyne/workflow-sdk/client';
 import type { ResumePayload } from '@xyne/workflow-sdk/common';
@@ -173,7 +175,31 @@ const pendingApprovalWhere = (
   ...(workflowIds && workflowIds.length > 0 ? { workflowId: { in: [...workflowIds] } } : {}),
 });
 
+/** The waits a person answers. Every other category waits on a system: a webhook, a timer. */
+const WAITS_ON_A_PERSON: ReadonlySet<string> = new Set([
+  GateCategory.WaitingOnApprover,
+  GateCategory.WaitingOnConsumer,
+]);
+
+/** The step a failed run stopped at, and that step's error. */
+export interface FailedStep {
+  stepName: string;
+  error?: string;
+}
+
+export interface RunListener {
+  personAsked(executionId: string, nodePath: string, question: PauseState): Promise<void>;
+  personAnswered(answer: ScreenAnsweredEntry, question: PauseState): Promise<void>;
+  runFailed(executionId: string, reason?: string, failedStep?: FailedStep): Promise<void>;
+}
+
+function questionOf(stepData: string | null | undefined): PauseState | undefined {
+  return stepData ? (JSON.parse(stepData) as { pauseState?: PauseState }).pauseState : undefined;
+}
+
 export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> {
+  constructor(private readonly listener?: RunListener) {}
+
   // ── Workflow definitions ───────────────────────────────────────────────────
 
   async getWorkflow(id: string): Promise<WorkflowRecord | null> {
@@ -719,11 +745,27 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
       where: { id: executionId, ...WORKFLOWS_SCOPE },
       data: { status },
     });
-    if (reason === undefined || updated.count === 0) return;
-    await db.workflowExecutionState.updateMany({
-      where: { workflowExecutionId: executionId },
-      data: { endReason: reason },
-    });
+    if (updated.count === 0) return;
+    if (reason !== undefined) {
+      await db.workflowExecutionState.updateMany({
+        where: { workflowExecutionId: executionId },
+        data: { endReason: reason },
+      });
+    }
+    if (this.listener && status === ExecutionStatus.FAILED) {
+      const failedStep = await this.findFailedStep(executionId);
+      await this.listener.runFailed(executionId, reason ?? failedStep?.error, failedStep);
+    }
+  }
+
+  async findFailedStep(executionId: string): Promise<FailedStep | undefined> {
+    const isTopLevel = (stepName: string): boolean => leafStepId(stepName) === stepName;
+    const step = (await this.getStepRows(executionId)).find(
+      ({ status, stepName }) => status === ExecutionStatus.FAILED && isTopLevel(stepName),
+    );
+    if (!step) return undefined;
+    const error = step.data ? (JSON.parse(step.data) as { error?: string }).error : undefined;
+    return { stepName: step.stepName, ...(error ? { error } : {}) };
   }
 
   /**
@@ -865,6 +907,14 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
       data: data.data ?? null,
       ...(data.category !== undefined ? { stepSubType: data.category } : {}),
     };
+    const waitsOnPerson =
+      data.status === ExecutionStatus.EXTERNAL_WAIT &&
+      data.category !== undefined &&
+      WAITS_ON_A_PERSON.has(data.category);
+    const question = this.listener && waitsOnPerson ? questionOf(data.data) : undefined;
+    const alreadyAsked =
+      question !== undefined &&
+      (await this.getStep(executionId, stepName))?.status === ExecutionStatus.EXTERNAL_WAIT;
     await db.workflowStep.upsert({
       where: { workflowExecutionId_stepName: { workflowExecutionId: executionId, stepName } },
       create: {
@@ -875,6 +925,9 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
       },
       update: shared,
     });
+    if (question && !alreadyAsked) {
+      await this.listener?.personAsked(executionId, stepName, question);
+    }
   }
 
   async getStepRows(executionId: string): Promise<StepRecord[]> {
@@ -1160,6 +1213,13 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
       ],
       skipDuplicates: true,
     });
+    if (this.listener && entry.kind === 'screen_answered') {
+      const step = await this.getStep(entry.executionId, entry.data.nodePath);
+      const question = questionOf(step?.data);
+      if (question && step?.category && WAITS_ON_A_PERSON.has(step.category)) {
+        await this.listener.personAnswered(entry, question);
+      }
+    }
   }
 
   /** Oldest first. The runtime has already checked the caller may read the run. */

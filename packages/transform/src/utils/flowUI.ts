@@ -62,6 +62,10 @@ export interface FlowComponentStyle {
   borderRadius?: string;
   border?: string;
   borderLeft?: string;
+  /** How a row or column lays out its children. */
+  flexWrap?: 'wrap' | 'nowrap';
+  justifyContent?: 'flex-start' | 'center' | 'flex-end' | 'space-between';
+  alignItems?: 'flex-start' | 'center' | 'flex-end' | 'stretch';
 }
 
 // Plan artifact types (ProposedTodo, ExecTodo, PlanProps, PlanPhase) are defined

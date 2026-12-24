@@ -77,6 +77,11 @@ export const flowComponentStyleSchema = z.object({
   borderRadius: z.string().optional(),
   border: z.string().optional(),
   borderLeft: z.string().optional(),
+  // How a row or column lays out its children: wrapping onto more lines, spreading them apart,
+  // lining them up across.
+  flexWrap: z.enum(['wrap', 'nowrap']).optional(),
+  justifyContent: z.enum(['flex-start', 'center', 'flex-end', 'space-between']).optional(),
+  alignItems: z.enum(['flex-start', 'center', 'flex-end', 'stretch']).optional(),
 });
 
 // ============================================================================

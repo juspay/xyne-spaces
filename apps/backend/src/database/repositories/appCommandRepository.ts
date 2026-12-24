@@ -327,6 +327,7 @@ export class AppCommandRepository {
 
     return {
       appId: installation.appId,
+      installedAppId: installation.id,
       appUserId: installation.userId,
       webhookUrl: installation.webhookUrl ?? null,
       command,
