@@ -4,6 +4,7 @@
  * sandbox router, list requests to a fake data plane that signs with a test key.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { gitScopeReposForProfile } from "../../git-scope/repos.js";
 import { verifyGitScope } from "../../git-scope/token.js";
 import type { ToolExecutionContext } from "../types.js";
 import { setRepoConfigLoader } from "./repo-config-source.js";
@@ -51,6 +52,9 @@ beforeAll(async () => {
   [k8s, router] = await Promise.all([startFakeK8s(), startFakeRouter()]);
   k8s.useAsKubeconfig();
   setRepoConfigLoader(async () => PROFILES);
+  // the vault has its own copy of every profile here
+  for (const [key, config] of Object.entries(PROFILES)) signer.reposFor[key] = gitScopeReposForProfile(config).map((repo) => ({ repo, access: "rw" }));
+  signer.reposFor[SHARED_SANDBOX_PROFILE_KEY] = [{ repo: "example.test/acme/app", access: "r" }];
 });
 afterAll(async () => {
   setRepoConfigLoader(null);
@@ -357,7 +361,7 @@ describe("sandbox-repo-setup", () => {
     }
   });
 
-  it("sbx-git: with its own profile (no workspace owner, and none in code), the shared read-only sandbox gets that profile's list", async () => {
+  it("sbx-git: with a profile that has no workspace owner, the shared read-only sandbox gets the vault's list for it", async () => {
     await withSharedSandboxBuiltIn(async () => {
       const before = k8s.claimBodies.length;
       const out = await sandboxRepoSetup.execute({ repoName: "proj-a" }, chat({ eventType: "automation" }));

@@ -28,10 +28,11 @@ export default defineConfig(({ command, mode }) => {
   const devPort = Number(env.VITE_DEV_PORT) || 5173;
 
   const sharedSrc = path.resolve(__dirname, '../../packages/shared/src');
-  // @xyne/shared imports @xyne/spec (enums, schemas) and @xyne/transform/formats/* (stored
-  // formats): served from source too.
+  // @xyne/shared imports @xyne/spec (enums, schemas), @xyne/transform/formats/* (stored
+  // formats) and @xyne/crypto: served from source too.
   const specSrc = path.resolve(__dirname, '../../packages/spec/src');
   const transformSrc = path.resolve(__dirname, '../../packages/transform/src');
+  const cryptoSrc = path.resolve(__dirname, '../../packages/crypto/src');
   const isDev = command === 'serve';
 
   return {
@@ -46,7 +47,7 @@ export default defineConfig(({ command, mode }) => {
                 if (!importer || !source.startsWith('.') || !source.endsWith('.js')) {
                   return null;
                 }
-                if (![sharedSrc, specSrc, transformSrc].some(src => importer.startsWith(src))) return null;
+                if (![sharedSrc, specSrc, transformSrc, cryptoSrc].some(src => importer.startsWith(src))) return null;
                 const base = path.resolve(path.dirname(importer), source.slice(0, -3));
                 for (const candidate of [`${base}.ts`, `${base}.tsx`, `${base}/index.ts`]) {
                   if (existsSync(candidate)) return candidate;
@@ -203,7 +204,7 @@ export default defineConfig(({ command, mode }) => {
     },
     resolve: {
       alias: {
-        ...(isDev ? { '@xyne/shared': sharedSrc, '@xyne/spec': specSrc, '@xyne/transform': transformSrc } : {}),
+        ...(isDev ? { '@xyne/shared': sharedSrc, '@xyne/spec': specSrc, '@xyne/transform': transformSrc, '@xyne/crypto': cryptoSrc } : {}),
         '@': path.resolve(__dirname, './src'),
         // The shared Claw browser code (packages/xyne-claw-shared/browser) uses this app's zod.
         zod: path.resolve(__dirname, 'node_modules/zod'),

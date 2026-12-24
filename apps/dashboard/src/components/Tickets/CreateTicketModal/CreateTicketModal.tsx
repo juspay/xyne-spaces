@@ -118,6 +118,7 @@ import {
 } from '../../../utils/board/resolveDisplayFormFields';
 import { BoardFieldsPanel, orderFieldsRequiredFirst } from './BoardFieldsPanel';
 import { FieldError } from '../../ui/Field/Field';
+import { NO_BOARDS_MESSAGE } from './constants';
 import { useTicketNoun } from '../../../contexts/TicketNounContext';
 
 interface CreateTicketModalProps {
@@ -346,6 +347,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
   const seedSnapshotRef = useRef<TicketFormSnapshot | null>(null);
   const baselineAttachmentCountRef = useRef<number | null>(null);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
+  const [showContextError, setShowContextError] = useState(false);
 
   const markAutoApplied = useCallback((patch: Partial<TicketFormSnapshot>): void => {
     if (!seedSnapshotRef.current) return;
@@ -542,7 +544,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
   // Boards for ticket creation are the boards LINKED to the selected channel
   // (channel_board_mappings), which may span projects. A channel with no linked
   // boards yields none, and the board field renders an empty state instead.
-  const { boards } = useChannelBoards(effectiveChannelId);
+  const { boards, isSynced: boardsSynced } = useChannelBoards(effectiveChannelId);
 
   // Read by the open-reset effect without adding `boards` to its deps.
   const boardsRef = useRef(boards);
@@ -990,6 +992,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
       hasPopulatedDeployedCommitId.current = false;
       seedSnapshotRef.current = null;
       setShowDiscardConfirm(false);
+      setShowContextError(false);
       setSubTickets(normalizeSubTicketDrafts(initialSubTickets));
       setEditingSubTicketIndex(null);
       setEditingSubTicketTitle('');
@@ -2097,6 +2100,15 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
     [taskBoards],
   );
 
+  const contextRowRef = useRef<HTMLDivElement>(null);
+  const hasNoBoards = !!effectiveChannelId && boardsSynced && boardOptions.length === 0;
+  const contextError = ((): string | undefined => {
+    if (ticketKind === 'release') return undefined;
+    if (canSelectChannel && !effectiveChannelId) return 'Select a channel';
+    if (hasNoBoards) return NO_BOARDS_MESSAGE;
+    return selectedBoard ? undefined : 'Select a board';
+  })();
+
   const boardTouchedRef = useRef(false);
   const ticketTypeTouchedRef = useRef(false);
   // The description box writes to the form only on submit, so suggestions read it here.
@@ -2387,6 +2399,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
       if (empty) missing[field.fieldName] = `Required to create this ${noun.singular}`;
     }
     setDynamicFieldErrors(missing);
+    setShowContextError(true);
 
     if (!values.title?.trim()) {
       void form.validateAllFields('submit');
@@ -2396,6 +2409,11 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
     if (!currentDescription || currentDescription.trim().length < 5) {
       void form.validateAllFields('submit');
       descriptionTextareaRef.current?.focus();
+      return;
+    }
+    if (contextError) {
+      const pickers = contextRowRef.current?.querySelectorAll<HTMLElement>('button');
+      pickers?.[contextError === 'Select a board' ? pickers.length - 1 : 0]?.focus();
       return;
     }
 
@@ -2417,12 +2435,19 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
       getMandatoryFieldMessage({ ...values, description: currentDescription }) ??
       releaseGateMessage;
     if (gateMessage) {
-      toast.error(gateMessage);
+      toast.error(gateMessage, { id: 'create-ticket-gate' });
       return;
     }
 
     void form.handleSubmit();
-  }, [form, visibleDynamicFields, getMandatoryFieldMessage, releaseGateMessage, noun]);
+  }, [
+    form,
+    visibleDynamicFields,
+    getMandatoryFieldMessage,
+    releaseGateMessage,
+    noun,
+    contextError,
+  ]);
 
   // Field error
 
@@ -2575,7 +2600,8 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                       <Input
                         ref={titleInputRef}
                         value={field.state.value}
-                        required={true}
+                        aria-required='true'
+                        aria-invalid={field.state.meta.errors.length > 0}
                         onChange={e => {
                           // If user starts typing, cancel the ongoing generation
                           if (isTitleGenerating) {
@@ -2659,7 +2685,6 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                   <Textarea
                     ref={descriptionTextareaRef}
                     rows={2}
-                    required={true}
                     aria-required='true'
                     id='ticket-description'
                     defaultValue={field.state.value || ''}
@@ -2703,7 +2728,6 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                         : 'border-transparent!',
                       'resize-none overflow-y-auto',
                       'placeholder:text-muted-foreground/50 text-foreground',
-                      field.state.meta.errors.length > 0 && 'text-red-600',
                     )}
                   />
                   <FieldError error={field.state.meta.errors[0]} />
@@ -2815,6 +2839,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
 
             {/* Channel and Board Selection */}
             <div
+              ref={contextRowRef}
               data-ticket-context-row
               className={cn(
                 'mt-auto flex shrink-0 items-center gap-2.5 pb-2 pt-3',
@@ -2835,16 +2860,17 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                 >
                   {field => (
                     <EntitySelector
-                      variant='inline'
                       options={releaseOnly ? releaseChannelOptions : channelOptions}
                       selectedValue={field.state.value || ''}
                       onSelect={(value: string | null) => {
                         field.handleChange(value as CreateTicketFormData['channelId']);
                         if (allowChannelSelection) form.setFieldValue('boardId', '');
                       }}
-                      searchPlaceholder={releaseOnly ? 'release channel' : 'channel'}
-                      placeholder={releaseOnly ? 'Select release channel' : 'channel'}
+                      allowDeselect={false}
+                      searchPlaceholder='Search channels'
+                      placeholder={releaseOnly ? 'Select release channel' : 'Select a channel'}
                       inputIcon={<Hash className='size-3.5' strokeWidth={2.33} />}
+                      inputClassName='h-8! rounded-lg'
                     />
                   )}
                 </form.Field>
@@ -2867,12 +2893,11 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                   // picker and only explain itself via "Board is required" on submit.
                   // Guarded on a channel actually being chosen — in the pick-a-channel
                   // variant there is none yet, and the boards are empty for that reason.
-                  if (effectiveChannelId && boardOptions.length === 0) {
-                    return (
-                      <p className='text-xs text-muted-foreground'>
-                        No boards are configured for this channel. Link a board to it before
-                        creating tickets.
-                      </p>
+                  if (hasNoBoards) {
+                    return showContextError ? (
+                      <FieldError error={NO_BOARDS_MESSAGE} className='mt-0' />
+                    ) : (
+                      <p className='text-xs text-muted-foreground'>{NO_BOARDS_MESSAGE}</p>
                     );
                   }
                   return (
@@ -2884,6 +2909,13 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                         field.handleChange(value as CreateTicketFormData['boardId']);
                         setBoardSelectorOpen(false);
                       }}
+                      showSearch={!!effectiveChannelId}
+                      isLoading={!boardsSynced && boardOptions.length === 0}
+                      emptyMessage={
+                        effectiveChannelId
+                          ? undefined
+                          : 'No channel selected. Select a channel first.'
+                      }
                       searchPlaceholder='Search boards'
                       placeholder='Select a board'
                       inputIcon={<SquareKanban className='size-3.5' strokeWidth={2.33} />}
@@ -2897,6 +2929,10 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                 }}
               </form.Field>
             </div>
+            <FieldError
+              error={showContextError && boardsSynced && !hasNoBoards ? contextError : undefined}
+              className='mb-2 mt-0'
+            />
 
             {isReleaseLine && (
               <ReleaseRepositoriesSection
@@ -3097,8 +3133,8 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                     onSelect={(value: string | null) =>
                       field.handleChange(value as CreateTicketFormData['status'])
                     }
-                    searchPlaceholder={`status${mandatoryTodo ? ' *' : ''}`}
-                    placeholder={`status${mandatoryTodo ? ' *' : ''}`}
+                    searchPlaceholder={`Status${mandatoryTodo ? ' *' : ''}`}
+                    placeholder={`Status${mandatoryTodo ? ' *' : ''}`}
                     inputIcon={<Ellipsis className='size-3.5' strokeWidth={2.33} />}
                     inputClassName='rounded-md h-7'
                     showClearButton={true}
@@ -3139,8 +3175,8 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                       onSelect={(value: string | null) =>
                         field.handleChange(value as CreateTicketFormData['priority'])
                       }
-                      searchPlaceholder='priority'
-                      placeholder='priority'
+                      searchPlaceholder='Priority'
+                      placeholder='Priority'
                       inputIcon={<Ellipsis className='size-3.5' strokeWidth={2.33} />}
                       inputClassName='rounded-md h-7'
                       showClearButton={true}
@@ -3209,8 +3245,8 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                         ticketTypeTouchedRef.current = true;
                         field.handleChange(value as CreateTicketFormData['ticketType']);
                       }}
-                      searchPlaceholder={`${noun.singular} type`}
-                      placeholder={`${noun.singular} type${mandatoryTicketType ? ' *' : ''}`}
+                      searchPlaceholder={`${noun.singularTitle} Type`}
+                      placeholder={`${noun.singularTitle} Type${mandatoryTicketType ? ' *' : ''}`}
                       inputIcon={<Ticket className='size-3.5' strokeWidth={2.33} />}
                       inputClassName='rounded-md h-7'
                       showClearButton={!isFlowRootTicket}

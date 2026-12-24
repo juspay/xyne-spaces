@@ -53,7 +53,7 @@ const setupStepSchema = z.discriminatedUnion("type", [
   }),
 ]);
 
-/** Branches a sandbox may push, by repo (host/path). Checked when saved; a sandbox gets those of the vault's own copy of a built-in (a custom profile only fetches). */
+/** Branches a sandbox may push, by repo (host/path). Checked when saved; a sandbox gets those of the vault's own copy of a built-in (a custom profile gets no sandbox). */
 const pushBranchesSchema = z.record(z.string(), z.array(z.string().refine(isPushBranchPattern, `must be ${PUSH_BRANCH_PATTERN_HELP}`)).min(1));
 
 const auxRepoSchema = z.looseObject({

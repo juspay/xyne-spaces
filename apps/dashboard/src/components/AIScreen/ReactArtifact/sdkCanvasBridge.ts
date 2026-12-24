@@ -1,11 +1,11 @@
-import { unwrapCanvasContentKey, type CanvasContentKeys } from '@xyne/shared/crypto/canvasKeys';
+import { unwrapCanvasContentKey, type CanvasContentKeys } from '@xyne/crypto/canvasKeys';
 import {
   canvasContentAad,
   isEncryptedBlob,
   openBlob,
   sealBlob,
   type CanvasBlob,
-} from '@xyne/shared/crypto/canvasBlob';
+} from '@xyne/crypto/canvasBlob';
 import { getEncryptionState, isEncryptionReady } from '../../../machines/encryptionMachine';
 import { decryptResponseText } from '../../../services/encryptionInterceptors';
 import { encryptSdkMutation, SDK_MUTATE_PATH } from './sdkMutationEncryption';

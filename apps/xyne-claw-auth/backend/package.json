@@ -28,6 +28,7 @@
     "@sinclair/typebox": "0.34.52",
     "@slack/web-api": "8.0.0",
     "@types/pdfkit": "0.17.6",
+    "@xyne/crypto": "workspace:*",
     "@xyne/icons": "workspace:*",
     "@whiskeysockets/baileys": "6.7.24",
     "@xyne/shared": "workspace:*",

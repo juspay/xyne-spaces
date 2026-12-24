@@ -54,6 +54,7 @@ export function ReleaseRepositoriesSection({
         </span>
         {selectedCount > 0 && (
           <Button
+            type='button'
             variant='ghost'
             size='sm'
             onClick={onClear}
@@ -122,6 +123,7 @@ export function ReleaseRepositoriesSection({
                 )}
                 {repo.selected && !repo.primary && (
                   <Button
+                    type='button'
                     variant='ghost'
                     size='sm'
                     onClick={() => onMakePrimary(repo.id)}

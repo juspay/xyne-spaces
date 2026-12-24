@@ -10,6 +10,7 @@ COPY patches ./patches
 COPY packages/shared/package.json           packages/shared/
 COPY packages/spec/package.json        packages/spec/
 COPY packages/transform/package.json        packages/transform/
+COPY packages/crypto/package.json           packages/crypto/
 COPY packages/icons/package.json            packages/icons/
 COPY apps/dashboard/package.json            apps/dashboard/
 COPY apps/backend/package.json              apps/backend/
@@ -27,10 +28,11 @@ RUN pnpm install --frozen-lockfile --prod=false --ignore-scripts \
 COPY packages/shared packages/shared
 COPY packages/spec packages/spec
 COPY packages/transform packages/transform
+COPY packages/crypto    packages/crypto
 COPY packages/icons  packages/icons
 
 # dashboard consumes both from their built dist/
-RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/shared --filter @xyne/icons run build
+RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/crypto --filter @xyne/shared --filter @xyne/icons run build
 
 # Prisma client (schema only — cheap layer, changes rarely)
 COPY apps/backend/prisma apps/backend/prisma
@@ -43,8 +45,10 @@ COPY packages/xyne-claw-shared/src/citation-sanitizer.ts packages/xyne-claw-shar
 COPY packages/xyne-claw-shared/src/mcp/canonical-json.ts packages/xyne-claw-shared/src/mcp/canonical-json.ts
 COPY packages/xyne-claw-shared/src/task-command-names.ts packages/xyne-claw-shared/src/task-command-names.ts
 COPY packages/xyne-claw-shared/src/text-refs.ts packages/xyne-claw-shared/src/text-refs.ts
-# Card-click run rule, imported by relative path from flowActionService.
+# Card-click run rule and scheduled job approval, imported by relative path from flowActionService
+# and FlowRenderer.
 COPY packages/xyne-claw-shared/src/flow/card-runs.ts packages/xyne-claw-shared/src/flow/card-runs.ts
+COPY packages/xyne-claw-shared/src/flow/job-approval.ts packages/xyne-claw-shared/src/flow/job-approval.ts
 
 # Copy source code LAST to maximize caching
 COPY apps/dashboard apps/dashboard

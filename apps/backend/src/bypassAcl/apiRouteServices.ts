@@ -71,6 +71,7 @@ import {
 import { decrypt, encrypt } from '@/services/encryptionService';
 import { emailFetchQueue } from '@/queues/emailFetchQueue';
 import { logger } from '@/utils/logger';
+import { fieldNames } from '@/utils/redact';
 import { getBackendUrl, getFrontendUrl, type UrlRequest } from '@/utils/publicUrls';
 import { appendQueryToReturnPath, buildReturnPathOrSupportPath, buildSupportPath, postOAuthRedirect } from '@/integrations/routes/urlHelpers';
 import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
@@ -180,7 +181,7 @@ export function answerAppIncomingWebhook(kind: AppIncomingWebhookKind, label: st
         return;
       }
       case 'incoming':
-        logger.info('[INCOMING-WEBHOOK] BODY', { body: context.body });
+        logger.info('[INCOMING-WEBHOOK] BODY', { fields: fieldNames(context.body) });
         await processSlackIncoming(context, res);
         return;
     }

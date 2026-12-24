@@ -19,7 +19,7 @@ import {
   isEncryptedBlob,
   openCanvasContent,
   sealCanvasContent,
-} from '@xyne/shared/crypto/canvasBlob';
+} from '@xyne/crypto/canvasBlob';
 import { canvasContentRev, isCanvasMigrating } from '@xyne/shared/zero/mutators';
 import { canvasKeysFor, openCanvasSession } from '../services/Canvas/contentCipherSocket';
 import { canvasSchema } from '../components/Canvas/canvasSchema';

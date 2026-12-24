@@ -1,5 +1,5 @@
 import { ReadonlyJSONValue, Transaction, defineMutators, defineMutator } from '@rocicorp/zero';
-import type { CanvasBlob, CanvasMigratingMarker, CanvasStoredContent } from '../crypto/canvasBlob.js';
+import type { CanvasBlob, CanvasMigratingMarker, CanvasStoredContent } from '@xyne/crypto/canvasBlob';
 import { canvasStoredContentSchema as canvasStoredContentShape } from '@xyne/spec';
 import {
   ChannelRole,

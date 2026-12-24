@@ -5,7 +5,8 @@
  * a sandbox has no git keys. all its git traffic goes through git-gateway, and
  * git-gateway only lets it fetch/push the repos on the sandbox's signed list.
  * this file gets that signed list for one sandbox, before the sandbox is created.
- * the vault signs it; the runtime asks the data plane for it, with the run's proof
+ * the vault makes and signs it from its own copy of the profile, so the runtime never names a
+ * repository; the runtime asks the data plane for it, with the run's proof
  * (apps/xyne-claw/src/data-plane.ts).
  *
  * checkGitScopeToken -> looks inside the token that came back and makes sure it is
@@ -40,8 +41,6 @@ export interface SealForClaimRequest {
   tpl: string;
   /** Unix seconds: the claim's shutdownTime, rounded up to a whole second. This becomes the list's end time. */
   exp: number;
-  /** A custom profile's or a shared read-only sandbox's repositories (canonical `host/path`). Left out for a built-in: the vault has its own copy. */
-  repos?: string[];
 }
 
 /** Asks the data plane for the current run; resolves with its answer, rejects when it refuses or can't be reached. */
@@ -83,8 +82,9 @@ export interface PushAnswer {
   reason?: string;
 }
 
-/** The answer for any sandbox of a custom profile, whoever started the run. */
-export const CUSTOM_PROFILE_ANSWER: PushAnswer = { mayPush: false, reason: "custom-profile" };
+/** What the agent is told about a custom profile: the vault signs lists for the built-in ones only. */
+export const CUSTOM_PROFILE_NOTE =
+  "This agent uses a custom sandbox profile, and only built-in profiles get a sandbox. An admin has to set the agent to a built-in profile; tell the user this if the task needs a sandbox.";
 
 function readPushAnswer(body: unknown): PushAnswer | undefined {
   if (!isRecord(body) || typeof body["mayPush"] !== "boolean") return undefined;
@@ -136,14 +136,12 @@ export function whyNoPush(answer: PushAnswer): string {
       return "The person who started this run has no confirmed email, so the organization's push list can't match them. An org admin resets their passkeys on the Organization page and they set one up again.";
     case "not-signed":
       return "Scheduled and automated runs only fetch, as does any run its person didn't approve on their own device.";
-    case "custom-profile":
-      return "This agent uses a custom sandbox profile, and those only fetch, whoever starts the run. An agent on a built-in profile can push.";
     default:
       return "It couldn't be confirmed that the person who started this run may push. Org admins keep the push list on the Organization page. If it should be allowed, try again in a moment.";
   }
 }
 
-/** What the agent is told about a sandbox that is fetch only because of who started the run, or its custom profile. */
+/** What the agent is told about a sandbox that is fetch only because of who started the run. */
 export function fetchOnlyNote(answer: PushAnswer): string {
   return (
     `Fetch only: ${whyNoPush(answer)} Fetching, editing, building, testing and committing work as usual, but \`git push\` is refused. ` +
