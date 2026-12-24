@@ -6,7 +6,7 @@ import { cleanDocumentFields } from '../../../utils/vespaTextValidation';
 import type { InsertDocument, VespaSchema } from '../types';
 import { config as appConfig } from '@/config/env';
 import { gatewayTwinsToDek, sealForVespaGateway } from '@/services/encryption/transformForRecipient';
-import { isCanvasChunk } from '@xyne/shared/crypto/canvasBlob';
+import { isCanvasChunk } from '@xyne/crypto/canvasBlob';
 import { currentWorkspaceId } from '@/database/tenant/context';
 
 /** Canvas chunks come sealed under the canvas key, which only claw-auth holds: drop them so a canvas hit shows no text. */

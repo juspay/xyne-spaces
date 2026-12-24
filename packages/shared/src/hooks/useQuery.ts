@@ -17,11 +17,9 @@ import { useInstrumentation } from './useZero.js';
 import { useZeroFallbackConfig } from './ZeroFallbackContext.js';
 import { useFallbackQuery } from './useFallbackQuery.js';
 import { useEncryptionConfig } from './useEncryptionConfig.js';
-import { decryptionCache } from '../crypto/decryption-cache.js';
-import { isTransitCiphertextValue } from '../crypto/field-decrypt.js';
-import { mapUnreadable, nestedPathsOf } from '../crypto/sync-decrypt.js';
+import { decryptionCache, isTransitCiphertextValue, mapUnreadable, nestedPathsOf } from '../crypto.js';
 import type { EncryptedTableConfig } from '../zero/query-validation.js';
-import type { TransitKeyring } from '../crypto/keyring.js';
+import type { TransitKeyring } from '../crypto.js';
 import { wasInterrupted } from './metricValidity.js';
 import type { MetricsRecorder } from '../logger/index.js';
 
