@@ -48,7 +48,7 @@
  *                             user's passkey, or everything on Spaces' signed word
  *   POST /devices/delegate  { delegation: { agent, job, task, context?, workspace?, label?, until }, challenge,
  *                             assertion } → { delegationId }: one scheduled job
- *   POST /devices/delegate-connection         { delegation: { server, feature, tools, until }, challenge,
+ *   POST /devices/delegate-connection         { delegation: { server, feature, until }, challenge,
  *        assertion }: a standing grant on one connection for one feature ("whatsapp" | "gmail-inbox"
  *        | "app-connectors" | "automation-approve"). Both end at most 90 days ahead.
  *   POST /devices/connection-delegations      → the user's connection grants
@@ -94,12 +94,6 @@ const Origin = z.string().min(1).max(256);
 // What the passkey approves for a scheduled job or a connection (devices.rs `delegation_hash`): relayed
 // whole, so a field added there isn't dropped here and the approval still matches.
 const Delegation = z.record(z.string().max(32), z.union([z.string().max(256), z.number()]));
-const ConnectionDelegation = z.object({
-  server: z.string().min(1).max(128),
-  feature: z.string().min(1).max(64),
-  tools: z.array(z.string().min(1).max(256)).min(1),
-  until: z.number().int(),
-}).strict();
 const Proof = { challenge: b64, assertion: Assertion };
 const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
   challenge: z.object({
@@ -112,7 +106,7 @@ const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
     grants: Grants.optional(),
     origin: Origin.optional(),
     passkey: b64.max(1024).optional(),
-    delegation: z.union([Delegation, ConnectionDelegation]).optional(),
+    delegation: Delegation.optional(),
   }),
   register: z.object({
     challenge: b64,
@@ -145,7 +139,7 @@ const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
     z.object({ target: z.string().min(1).max(256), ...Proof }),
   ]),
   delegate: z.object({ delegation: Delegation, ...Proof }),
-  "delegate-connection": z.object({ delegation: ConnectionDelegation, ...Proof }),
+  "delegate-connection": z.object({ delegation: Delegation, ...Proof }),
   "connection-delegations": z.object({}),
 };
 

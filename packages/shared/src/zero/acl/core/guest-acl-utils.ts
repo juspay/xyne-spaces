@@ -1,6 +1,6 @@
 import type { Query } from '@rocicorp/zero';
 import type { Context, Schema } from '../../schema';
-import { ChannelScopeType, FormContextType, GuestEntity, WorkspaceRole } from '../../types.js';
+import { ChannelScopeType, FormContextType, GuestEntity, WorkspaceRole } from '../../schema';
 
 type GuestPredicate = (helpers: any) => any;
 
@@ -46,16 +46,6 @@ export const guestChannelAccessWhere = (ctx: Context): GuestPredicate => ({
       ),
       exists('participants', (participant: any) => participant.where('userId', '=', ctx.userID)),
     ),
-  );
-
-export const guestConversationChannelAccessWhere = (ctx: Context): GuestPredicate => ({ or, and, cmp, exists }) =>
-  or(
-    and(
-      cmp('scopeType', '!=', ChannelScopeType.DM),
-      cmp('scopeType', '!=', ChannelScopeType.GROUP_DM),
-      directGuestAccessExists(ctx, GuestEntity.CHANNEL)(exists),
-    ),
-    exists('participants', (participant: any) => participant.where('userId', '=', ctx.userID)),
   );
 
 export const guestProjectAccessWhere = (ctx: Context): GuestPredicate => ({ or, exists }: any) =>

@@ -242,10 +242,9 @@ export function clawCardRunSignature(
   conversationId: string,
   messageId: string,
   click: CardClick,
-  agent: string,
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<string> {
-  return signWithClawDevice(() => cardRunSignature(conversationId, messageId, click, agent), user);
+  return signWithClawDevice(() => cardRunSignature(conversationId, messageId, click), user);
 }
 
 /**
@@ -407,7 +406,6 @@ export function isClawDeviceNotApproved(err: unknown): boolean {
   return notApproved(err);
 }
 
-export { connectionApproval } from '../../../../../packages/xyne-claw-shared/browser/device';
 export type {
   ConnectionDelegation as ClawConnectionDelegation,
   ConnectionFeature as ClawConnectionFeature,
@@ -420,7 +418,7 @@ export function listClawConnectionDelegations(): Promise<ConnectionDelegation[]>
 
 /** Allow (for 90 days) or stop `feature` using the `server` connection, with the passkey, from a click. */
 export async function setClawConnectionDelegation(
-  grant: { server: string; feature: ConnectionFeature; tools: string[] },
+  grant: { server: string; feature: ConnectionFeature },
   allowed: boolean,
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<void> {

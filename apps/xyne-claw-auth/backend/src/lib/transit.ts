@@ -121,8 +121,8 @@ export function sealedTaskFromBody(
  * (`sealedTask`; the signature names the box and the intake key), or the Spaces message the run
  * answers (a thread or DM message; the data plane builds the instruction from it), with `card`
  * when the run is a click on that message's card (the data plane builds the instruction from
- * the click). `spacesAgent` carries the optional Spaces agent token. The data plane checks
- * the run's agent against the agents the browser signed for.
+ * the click), and `spacesAgent`: Spaces' signed word for which agent the message went to (its
+ * claw/events.ts mintRunAgentToken), which the data plane checks the run's agent against.
  */
 export const RunSigned = z.union([
   z.object({ task: z.string() }),

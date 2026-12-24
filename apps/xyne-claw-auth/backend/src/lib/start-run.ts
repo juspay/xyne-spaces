@@ -1619,7 +1619,7 @@ export function runApprovalFor(a: {
         ...(message ? { message: message.message } : {}),
         // A card click: the data plane words the run from it (no task is sent).
         ...(message?.card ? { card: message.card } : {}),
-        // Forward the optional Spaces token. The data plane checks the agents named in the browser signature.
+        // Spaces' word for the message's agent: the data plane starts the run only for it.
         ...(message?.spacesAgent ? { spacesAgent: message.spacesAgent } : {}),
       },
     };

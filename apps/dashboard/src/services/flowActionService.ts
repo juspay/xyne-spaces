@@ -110,7 +110,6 @@ export interface CardRun {
   conversation: string;
   /** The card's message. */
   message: string;
-  agent: string;
   action: string;
 }
 
@@ -133,15 +132,5 @@ export function signedCardRun(
     data['actionType'] !== 'write' && typeof cardConversation === 'string' && cardConversation
       ? cardConversation
       : conversationId;
-  // A proposal runs the target. Other clicks continue with the card's agent.
-  const agent =
-    data['actionType'] === 'agent-call'
-      ? data['targetAgentSlug']
-      : data['agentSlug'] || data['spacesAppId'];
-  return {
-    conversation,
-    message: messageId,
-    action: actionId,
-    agent: typeof agent === 'string' ? agent : '',
-  };
+  return { conversation, message: messageId, action: actionId };
 }

@@ -19,10 +19,7 @@ export class ConversationsACL extends BaseQueryACL<
       return {
         channel: {
           workspaceId: this.ctx.workspaceId ?? '',
-          OR: [
-            { id: { in: channelIds }, NOT: { scopeType: { in: ['DM', 'GROUP_DM'] } } },
-            { participants: { some: { userId: ctx.userId } } },
-          ],
+          id: { in: channelIds },
         },
       }
     }

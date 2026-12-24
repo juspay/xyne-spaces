@@ -17,7 +17,7 @@ vi.mock("./util", async (importOriginal) => ({
   }),
 }));
 
-const { connectionApproval, cardRunSignature, cardValuesHash, DELEGATION_SECONDS, deviceClient, boundChallenge, canonicalJson, forgetTaskIntake, messageRunSignature, prepareChatTurn, runSignature, runSignatureHeaders, sealedRunSignatureHeaders, sha256Hex } =
+const { cardRunSignature, cardValuesHash, DELEGATION_SECONDS, deviceClient, boundChallenge, canonicalJson, forgetTaskIntake, messageRunSignature, prepareChatTurn, runSignature, runSignatureHeaders, sealedRunSignatureHeaders, sha256Hex } =
   await import("./device");
 
 let publicKey: CryptoKey;
@@ -199,25 +199,6 @@ describe("prepareChatTurn", () => {
   });
 });
 
-it("shows approved tools separately from new tools and asks for empty grants again", () => {
-  const catalog = [
-    { name: "read", riskLevel: "write", needsApproval: false },
-    { name: "create", riskLevel: "read", needsApproval: true },
-    { name: "list", riskLevel: "read", needsApproval: false },
-  ];
-  const incomplete = [...catalog, { name: "other", riskLevel: "read" }];
-  for (const feature of ["app-connectors", "automation-approve"] as const) {
-    expect(connectionApproval(feature, incomplete)).toEqual({ active: false, tools: [], label: "No tools available." });
-  }
-  const grant = { server: "github", feature: "app-connectors", tools: ["read"] };
-  expect(connectionApproval("app-connectors", catalog, grant)).toEqual({
-    active: true, tools: ["list", "read"], label: "Allowed tools: read. Turn off and on again to allow new tools: list.",
-  });
-  expect(connectionApproval("automation-approve", catalog, { ...grant, tools: [] })).toEqual({
-    active: false, tools: ["create"], label: "Tools to allow: create. Allow again to approve these tools.",
-  });
-});
-
 describe("messageRunSignature", () => {
   it("names the agent when given one (the approve-and-run button)", async () => {
     const payload = await opened(await messageRunSignature("conv", "msg", "app-1"));
@@ -225,9 +206,9 @@ describe("messageRunSignature", () => {
   });
 
   it("names the conversation and the message, never a task", async () => {
-    const payload = await opened(await messageRunSignature("09a87298-conv", "6f1d-msg", ["app-1", "app-2"]));
+    const payload = await opened(await messageRunSignature("09a87298-conv", "6f1d-msg"));
     expect(payload).toMatchObject({ op: "run", conversation: "09a87298-conv", message: "6f1d-msg", v: 1 });
-    expect(payload["agents"]).toEqual(["app-1", "app-2"]);
+    expect(payload).not.toHaveProperty("agent");
     expect(payload).not.toHaveProperty("task");
     expect(payload).not.toHaveProperty("transitKey");
   });
@@ -236,12 +217,11 @@ describe("messageRunSignature", () => {
 describe("cardRunSignature", () => {
   it("names the conversation, the card's message, the action and the hash of the values", async () => {
     const values = { answers: { q1: "Yes" }, notes: {} };
-    const payload = await opened(await cardRunSignature("conv-1", "msg-7", { action: "submit-answers", values }, "helper"));
+    const payload = await opened(await cardRunSignature("conv-1", "msg-7", { action: "submit-answers", values }));
     expect(payload).toMatchObject({
       op: "run",
       conversation: "conv-1",
       message: "msg-7",
-      agent: "helper",
       card: { action: "submit-answers", values: await cardValuesHash(values) },
       v: 1,
     });
@@ -250,8 +230,8 @@ describe("cardRunSignature", () => {
   });
 
   it("hashes the values independent of key order", async () => {
-    const a = await opened(await cardRunSignature("c", "m", { action: "x", values: { a: 1, b: [2] } }, "helper"));
-    const b = await opened(await cardRunSignature("c", "m", { action: "x", values: { b: [2], a: 1 } }, "helper"));
+    const a = await opened(await cardRunSignature("c", "m", { action: "x", values: { a: 1, b: [2] } }));
+    const b = await opened(await cardRunSignature("c", "m", { action: "x", values: { b: [2], a: 1 } }));
     expect(a["card"]).toEqual(b["card"]);
   });
 });
@@ -319,11 +299,9 @@ describe("deviceClient: what needs a passkey", () => {
     expect(signed).toEqual([await boundChallenge("delegate", [await sha256Hex(canonicalJson(body.delegation))], "n")]);
   });
 
-  it("binds the connection tools and end time to the passkey approval", async () => {
-    await client().delegateConnection(user, { server: "github", feature: "app-connectors", tools: ["issue_read"] });
-    const [body] = sent("delegate-connection") as [{ delegation: Record<string, unknown> }];
-    expect(body.delegation).toMatchObject({ server: "github", feature: "app-connectors", tools: ["issue_read"], until: expect.any(Number) });
-    expect(signed).toEqual([await boundChallenge("delegate-connection", [await sha256Hex(canonicalJson(body.delegation))], "n")]);
+  it("a connection, which ends too", async () => {
+    await client().delegateConnection(user, { server: "github", feature: "app-connectors" });
+    expect(sent("delegate-connection")[0]).toMatchObject({ delegation: { server: "github", feature: "app-connectors", until: expect.any(Number) }, challenge: signed[0] });
   });
 
   it("another passkey, by the hash of its attestation, skipping those the user has", async () => {
@@ -373,7 +351,7 @@ describe("deviceClient: what needs a passkey", () => {
       await p.confirm("123456");
       passkeys = ["bmV3"];
     });
-    await client().delegateConnection(user, { server: "github", feature: "app-connectors", tools: ["issue_read"] });
+    await client().delegateConnection(user, { server: "github", feature: "app-connectors" });
     const hash = Buffer.from(await crypto.subtle.digest("SHA-256", attestation)).toString("hex");
     expect(vouch).toHaveBeenCalledWith("cmVnaXN0ZXI", hash);
     expect(calls.map((c) => c.op)).toEqual(["challenge", "challenge", "register", "register-resend", "register-confirm", "challenge", "delegate-connection"]);

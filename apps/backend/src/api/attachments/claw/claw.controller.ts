@@ -55,30 +55,60 @@ export const clawAttachments = controller(api.attachments.claw.list, { encryptAn
     ...(entityIds.length ? [{ entityId: { in: entityIds } }] : []),
     ...(ids ? [{ id: { in: ids } }] : []),
   ];
-  const where = await reader.scope('messageAttachment', { isDeleted: false, OR: selectors });
-  // Apply offset, limit and total to the authorized rows in the requested order.
-  const attachments: ReturnType<typeof answerAttachment>[] = [];
-  let total = 0;
-  let cursor: string | undefined;
-  const batchSize = 100;
-  while (true) {
-    const rows: AttachmentRow[] = await reader.db.messageAttachment.findMany({
+  const { id: userId, workspaceId, role } = user!;
+  const match = { workspaceId, isDeleted: false, OR: selectors };
+  const scope = await reader.scope('messageAttachment', {});
+  const participant = { participants: { some: { userId } } };
+  const conversation = { OR: [{ conversationId: null }, { conversation: { channel: participant } }] };
+  const unsent = ['DRAFT', 'DELAYED_MESSAGE'];
+  const ticketEntities = ['IMPACT', 'FORM_ENTITY_VALUE'];
+  const entities = ['CANVAS', 'SDLC_HUB', 'RECORDING', ...ticketEntities];
+
+  // These files use their owning entity's access rules. Check each owner once.
+  const owners = await reader.db.messageAttachment.groupBy({
+    by: ['entityType', 'entityId'],
+    where: { AND: [match, scope, { entityType: { in: entities } }] },
+    _min: { id: true, createdBy: true },
+  });
+  const allowed = await readEach(owners, async ({ entityType, entityId, _min }) => {
+    // Conversation membership is checked separately in the page filter.
+    const access = await assertAttachmentAccess({
+      id: _min.id!, createdBy: _min.createdBy!, workspaceId, entityType, entityId, conversationId: null,
+    }, userId, workspaceId);
+    return access.ok ? { entityType, entityId } : null;
+  });
+
+  // Live sync includes the creator's own chat files even without a conversation.
+  const chatChannel: Prisma.ChannelWhereInput = role === 'GUEST'
+    ? { workspaceId }
+    : { workspaceId, OR: [{ visibility: 'PUBLIC', NOT: { scopeType: { in: ['DM', 'GROUP_DM'] } } }, participant] };
+  const visible: Prisma.MessageAttachmentWhereInput[] = [
+    { entityType: 'CHAT', conversation: { channel: chatChannel } },
+    { entityType: { in: unsent }, createdBy: userId },
+    { entityType: { notIn: ['CHAT', ...unsent, ...entities] }, ...conversation },
+  ];
+  for (const owner of allowed) {
+    if (!owner) continue;
+    visible.push(ticketEntities.includes(owner.entityType) ? { ...owner, ...conversation } : owner);
+  }
+  const where: Prisma.MessageAttachmentWhereInput = {
+    ...match,
+    AND: [{ OR: [
+      { entityType: 'CHAT', createdBy: userId },
+      { AND: [scope, { OR: visible }] },
+    ] }],
+  };
+  const [rows, total] = await Promise.all([
+    reader.db.messageAttachment.findMany({
       where,
       select: attachmentFields,
       orderBy: [{ createdAt: sort }, { id: sort }],
-      take: batchSize,
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-    });
-    const access = await readEach(rows, (row) => assertAttachmentAccess(row, user!.id, user!.workspaceId));
-    for (const [index, row] of rows.entries()) {
-      if (!access[index].ok) continue;
-      if (total >= offset && attachments.length < limit) attachments.push(answerAttachment(row));
-      total++;
-    }
-    if (rows.length < batchSize) break;
-    cursor = rows[rows.length - 1].id;
-  }
-  return { attachments, total };
+      take: limit,
+      skip: offset,
+    }),
+    reader.db.messageAttachment.count({ where }),
+  ]);
+  return { attachments: rows.map(answerAttachment), total };
 });
 
 /** GET /attachments/claw/:attachmentId */

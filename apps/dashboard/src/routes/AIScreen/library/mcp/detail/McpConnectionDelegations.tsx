@@ -6,7 +6,6 @@ import { formatDay } from '@/components/ClawDevices/ClawDevices.utils';
 import { useAuth } from '@/hooks/useAuth';
 import {
   ClawDeviceSigningError,
-  connectionApproval,
   listClawConnectionDelegations,
   setClawConnectionDelegation,
   type ClawConnectionDelegation,
@@ -47,13 +46,7 @@ const TOGGLES: readonly Toggle[] = [
  * Where this connection may be used without this browser (apps, automation approvals by
  * others). Turning one on (for 90 days) or off asks for the passkey.
  */
-export function McpConnectionDelegations({
-  serverType,
-  catalog,
-}: {
-  serverType: string;
-  catalog: readonly { name: string; needsApproval?: boolean }[];
-}): ReactElement {
+export function McpConnectionDelegations({ serverType }: { serverType: string }): ReactElement {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const queryKey = ['claw-connection-delegations', user?.id];
@@ -68,14 +61,10 @@ export function McpConnectionDelegations({
   const granted = (feature: ClawConnectionFeature): ClawConnectionDelegation | undefined =>
     delegations.data?.find(d => d.server === serverType && d.feature === feature);
 
-  const toggle = async (
-    feature: ClawConnectionFeature,
-    tools: string[],
-    next: boolean,
-  ): Promise<void> => {
+  const toggle = async (feature: ClawConnectionFeature, next: boolean): Promise<void> => {
     setBusy(feature);
     try {
-      await setClawConnectionDelegation({ server: serverType, feature, tools }, next);
+      await setClawConnectionDelegation({ server: serverType, feature }, next);
       await queryClient.invalidateQueries({ queryKey });
     } catch (err) {
       const said = err instanceof ClawDeviceSigningError;
@@ -99,9 +88,7 @@ export function McpConnectionDelegations({
         <span className='text-xs text-destructive'>Couldn&apos;t load these settings.</span>
       ) : (
         TOGGLES.map(t => {
-          const grant = granted(t.feature);
-          const { active, tools, label } = connectionApproval(t.feature, catalog, grant);
-          const until = active && grant?.until;
+          const until = granted(t.feature)?.until;
           return (
             <div key={t.feature} className='flex items-center justify-between gap-4'>
               <div className='flex min-w-0 flex-col gap-0.5'>
@@ -110,12 +97,11 @@ export function McpConnectionDelegations({
                   {t.hint}
                   {until ? ` On until ${formatDay(until)}.` : ''}
                 </span>
-                <span className='break-words text-xs text-muted-foreground'>{label}</span>
               </div>
               <Switch
-                checked={active}
-                onCheckedChange={(next): void => void toggle(t.feature, tools, next)}
-                disabled={delegations.isLoading || busy !== null || (!active && !tools.length)}
+                checked={!!granted(t.feature)}
+                onCheckedChange={(next): void => void toggle(t.feature, next)}
+                disabled={delegations.isLoading || busy !== null}
                 aria-label={t.label}
                 data-track-category='Claw MCP'
                 data-track-name={`McpDelegation:${t.feature}`}

@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { asyncHandler, ok, badRequest } from "../lib/http.js";
 import { prisma } from "../db.js";
-import { isWriteTool, resolveConnectorDefinition } from "../mcp/connector-definitions.js";
+import { resolveConnectorDefinition } from "../mcp/connector-definitions.js";
 import { guard } from "../acl/guard.js";
 import { isPerson, isPersonInOrg, principalOf } from "../acl/principal.js";
 import * as org from "../acl/policies/org.js";
@@ -86,7 +86,6 @@ export type IntegrationToolEntry = {
   slug: string;
   name: string;
   description: string;
-  needsApproval?: boolean;
   riskLevel: "read" | "write" | "destructive";
 };
 
@@ -194,13 +193,17 @@ export async function buildAvailableToolsCatalog(orgId: string): Promise<Availab
 
     // Direct tools = tools marked as write tools in adapters
     const writeTools: Array<{ name: string; source: string }> = [];
-    const definitions = new Map<string, Awaited<ReturnType<typeof resolveConnectorDefinition>>>();
+    // Per-server write-tool sets for quick lookup when classifying risk and
+    // building integration cards below.
+    const writeToolsByType = new Map<string, Set<string>>();
     for (const server of servers) {
       const definition = await resolveConnectorDefinition(server.type, orgId);
-      definitions.set(server.type, definition);
+      const set = new Set<string>();
       for (const toolName of definition?.writeTools ?? []) {
         writeTools.push({ name: toolName, source: server.type });
+        set.add(toolName);
       }
+      writeToolsByType.set(server.type, set);
     }
 
     // Custom tool sources (google, research-agent, sandbox, etc.)
@@ -228,7 +231,7 @@ export async function buildAvailableToolsCatalog(orgId: string): Promise<Availab
     // tools — see types.ts comments.
     for (const server of servers) {
       const type = server.type;
-      const definition = definitions.get(type);
+      const definition = await resolveConnectorDefinition(type, orgId);
       const list = serverTools[type] ?? [];
       for (const toolName of [...(definition?.writeTools ?? []), ...(definition?.staticTools ?? [])]) {
         if (!list.some((t) => t.name === toolName)) list.push({ slug: toolName, name: toolName });
@@ -258,15 +261,13 @@ export async function buildAvailableToolsCatalog(orgId: string): Promise<Availab
     //    the server row exists; per-user OAuth state lives elsewhere.
     for (const server of servers) {
       const type = server.type;
-      const definition = definitions.get(type);
+      const writeSet = writeToolsByType.get(type) ?? new Set<string>();
       const entries = (serverTools[type] ?? []).map((t) => {
-        const isWrite = definition?.writeTools.includes(t.name) ?? false;
+        const isWrite = writeSet.has(t.name);
         return {
           slug: t.slug,
           name: t.name,
           description: descriptionByName.get(t.name) ?? "",
-          // The data plane asks for every tool of an org's own connector (one with a write policy).
-          needsApproval: !!definition?.writePolicy || isWriteTool(definition, t.name),
           riskLevel: classifyRisk(t.name, isWrite),
         } satisfies IntegrationToolEntry;
       });

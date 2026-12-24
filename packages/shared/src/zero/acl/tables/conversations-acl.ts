@@ -1,9 +1,10 @@
 import type { Query } from '@rocicorp/zero';
 import type { Schema, Context } from '../../schema';
+import { ChannelVisibility } from '../../schema';
 import { BaseQueryACL } from '../core/base-acl';
 import type { SelectArgs } from '../core/types';
 import { SCALAR, channelAccessArgs, channelAccessWhere, scalarChannelBody } from '../core/channel-access';
-import { guestConversationChannelAccessWhere, isGuestContext } from '../core/guest-acl-utils';
+import { guestChannelAccessWhere, isGuestContext } from '../core/guest-acl-utils';
 
 export class ConversationsACL extends BaseQueryACL<'conversations'> {
   constructor(ctx: Context) {
@@ -15,7 +16,7 @@ export class ConversationsACL extends BaseQueryACL<'conversations'> {
       return query.whereExists('channel', (ch) =>
         ch
           .where('workspaceId', '=', this.ctx.workspaceId)
-          .where(guestConversationChannelAccessWhere(this.ctx)),
+          .where(guestChannelAccessWhere(this.ctx)),
       );
     }
 

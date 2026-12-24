@@ -587,7 +587,6 @@ export interface IntegrationToolEntry {
   slug: string;
   name: string;
   description: string;
-  needsApproval?: boolean;
   riskLevel: "read" | "write" | "destructive";
 }
 
@@ -3413,7 +3412,6 @@ async function connectionHeaders(
   return connectionSignatureHeaders(connection);
 }
 
-export { connectionApproval } from "./device";
 export type { ConnectionDelegation, ConnectionFeature };
 
 /** Where the user lets their connections be used without a browser (WhatsApp, Gmail inbox, apps…). */
@@ -3425,7 +3423,7 @@ export const listConnectionDelegations = devices.connectionDelegations;
  */
 export async function setConnectionDelegation(
   userId: string,
-  grant: { server: string; feature: ConnectionFeature; tools: string[] },
+  grant: { server: string; feature: ConnectionFeature },
   allowed: boolean,
 ): Promise<void> {
   if (allowed) await devices.delegateConnection(currentPasskeyAccount(userId), grant);

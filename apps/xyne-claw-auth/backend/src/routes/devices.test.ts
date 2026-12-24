@@ -154,17 +154,10 @@ describe("devices router callers", () => {
 
   it("relays connection delegations: create (with a passkey) and list, for the session's user", async () => {
     const user: VerifiedUser = { userId: "user-1", orgId: "org-1", via: "session" };
-    const grant = { delegation: { server: "google", feature: "app-connectors", tools: ["list_files"], until: 1800000000 }, challenge: "Y2g", assertion: { id: "aWQ", clientDataJSON: "Y2Q", authenticatorData: "YWQ", signature: "c2ln" } };
-    const challenge = { purpose: "delegate-connection", delegation: grant.delegation };
-    expect((await call("challenge", challenge, user)).status).toBe(200);
-    expect(mocks.deviceCall).toHaveBeenLastCalledWith("challenge", { orgId: "org-1", userId: "user-1" }, challenge);
+    const grant = { delegation: { server: "google", feature: "app-connectors", until: 1800000000 }, challenge: "Y2g", assertion: { id: "aWQ", clientDataJSON: "Y2Q", authenticatorData: "YWQ", signature: "c2ln" } };
     expect((await call("delegate-connection", { ...grant, server: "evil" }, user)).status).toBe(200);
     expect(mocks.deviceCall).toHaveBeenLastCalledWith("delegate-connection", { orgId: "org-1", userId: "user-1" }, grant);
     expect((await call("connection-delegations", {}, user)).status).toBe(200);
-    for (const tools of [undefined, [], [""]]) {
-      const body = { ...grant, delegation: { ...grant.delegation, tools } };
-      expect((await call("delegate-connection", body, user)).status).toBe(400);
-    }
     expect((await call("delegate-connection", {}, user)).status).toBe(400);
   });
 

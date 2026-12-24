@@ -110,35 +110,10 @@ export type ConnectionFeature = "whatsapp" | "gmail-inbox" | "app-connectors" | 
 const ConnectionDelegation = z.object({
   server: z.string(),
   feature: z.string(),
-  tools: z.array(z.string()),
   createdAt: z.number().optional(),
   until: z.number().optional(),
 });
 export type ConnectionDelegation = z.infer<typeof ConnectionDelegation>;
-
-/** The tools shown beside a feature's switch and signed when it is turned on. */
-export function connectionApproval(
-  feature: ConnectionFeature,
-  catalog: readonly { name: string; needsApproval?: boolean }[],
-  grant?: ConnectionDelegation,
-) {
-  const eligible = catalog.every((t) => typeof t.needsApproval === "boolean")
-    ? catalog.filter((t) => t.needsApproval === (feature !== "app-connectors"))
-    : [];
-  const tools = [...new Set(eligible.map((t) => t.name))].sort();
-  const approved = grant?.tools ?? [];
-  const active = approved.length > 0;
-  const added = tools.filter((name) => !approved.includes(name));
-  const notice = active
-    ? added.length ? ` Turn off and on again to allow new tools: ${added.join(", ")}.` : ""
-    : grant ? " Allow again to approve these tools." : "";
-  const names = active ? approved : tools;
-  const label = names.length
-    ? `${active ? "Allowed tools" : "Tools to allow"}: ${names.join(", ")}.${notice}`
-    : "No tools available.";
-  return { active, tools, label };
-}
-
 /** The data plane's list, as an array or `{ delegations }`. */
 const ConnectionDelegationList = z
   .union([z.array(ConnectionDelegation), z.object({ delegations: z.array(ConnectionDelegation) })])
@@ -544,9 +519,8 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
      * Gmail inbox, apps, others approving automation writes), approved with the user's passkey,
      * for 90 days or until revoked.
      */
-    delegateConnection: async (user: User, { server, feature, tools }: { server: string; feature: ConnectionFeature; tools: string[] }) => {
-      if (!tools.length) throw new Error("Select tools to allow.");
-      await delegateWith("delegate-connection", user, { server, feature, tools, until: nowSeconds() + DELEGATION_SECONDS });
+    delegateConnection: async (user: User, { server, feature }: { server: string; feature: ConnectionFeature }) => {
+      await delegateWith("delegate-connection", user, { server, feature, until: nowSeconds() + DELEGATION_SECONDS });
     },
     connectionDelegations: () => api("connection-delegations", {}, ConnectionDelegationList),
   };
@@ -581,7 +555,8 @@ export async function cardValuesHash(values: Record<string, unknown>): Promise<s
  * instruction from it), or a `click` on the card in that message. The reply goes to `transitKey`
  * (the `x-claw-transit-key` value). The data plane starts the run only for that agent, and every
  * later call in it reads the agent from the run's record (plane/devices.rs check_run_agent). A
- * message to several agents names their Spaces app ids in `agents`. With a `task`, what the user `attached` (the
+ * Spaces message or card click names no agent: Spaces itself says which agent it delivered the
+ * message to (its claw/events.ts mintRunAgentToken). With a `task`, what the user `attached` (the
  * items sent with it) is signed too: the data plane scopes the run's Spaces calls to it.
  *
  * A task this browser sealed (`sealTask`) is named instead by `sealedTask`, the box's `sealed`
@@ -592,7 +567,7 @@ export async function cardValuesHash(values: Record<string, unknown>): Promise<s
 export type RunStart = { conversation: string; agent?: string | undefined; transitKey?: string | undefined } & (
   | { task: string; attached?: AttachedItem[] | undefined }
   | { sealedTask: string; intakeKey: string; command?: string | undefined; attached?: AttachedItem[] | undefined }
-  | { message: string; agent: string; click?: CardClick | undefined }
+  | { message: string; click?: CardClick | undefined }
 );
 
 /** An attached item as the run's request sends it; only `type`, `id` and `threadId` are signed. */
@@ -650,18 +625,22 @@ export async function sealedRunSignature(conversationId: string, agent: string, 
   return runStartSignature({ conversation: conversationId, agent, sealedTask, intakeKey, command, transitKey, attached: attached ? [...attached] : undefined });
 }
 
-/** A message names each recipient by its Spaces app id. */
-export async function messageRunSignature(conversationId: string, messageId: string, agent: string | readonly string[]): Promise<string> {
-  const agents = typeof agent === "string" ? [agent] : agent;
-  if (!agents.length || agents.some(a => !a)) throw new Error("A message run needs an agent");
-  if (agents.length > 1) return deviceSignature({ op: "run", conversation: conversationId, message: messageId, agents });
-  return runStartSignature({ conversation: conversationId, message: messageId, agent: agents[0]! });
+/**
+ * The run answering the Spaces message `messageId` in `conversationId` (runStartSignature). Spaces
+ * names the agent it went to; `agent` only when Spaces doesn't send it along (the "approve and run"
+ * button on the agent's reply).
+ */
+export async function messageRunSignature(conversationId: string, messageId: string, agent?: string): Promise<string> {
+  return runStartSignature({ conversation: conversationId, message: messageId, agent });
 }
 
-/** The run one card click starts for `agent`, with exactly the action and values sent. */
-export async function cardRunSignature(conversationId: string, messageId: string, click: CardClick, agent: string, transitKey?: string): Promise<string> {
-  if (!agent) throw new Error("A card run needs an agent");
-  return runStartSignature({ conversation: conversationId, message: messageId, agent, click, transitKey });
+/**
+ * The run one card click starts: `click.action` on the card in message `messageId` (a write
+ * approved and continued, questions answered, a plan approved, a proposed agent run, a /goal
+ * started), with exactly `click.values` (runStartSignature). Spaces names the agent.
+ */
+export async function cardRunSignature(conversationId: string, messageId: string, click: CardClick, transitKey?: string): Promise<string> {
+  return runStartSignature({ conversation: conversationId, message: messageId, click, transitKey });
 }
 
 /** The header that approves a run in `conversationId` for `agent` with `task` and what was `attached` (runSignature). */
