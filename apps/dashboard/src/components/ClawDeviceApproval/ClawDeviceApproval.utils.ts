@@ -10,7 +10,7 @@ const setup = (reason: keyof typeof PASSKEY_SETUP_FAILURES): { text: string; can
 /** What to tell the user when approving this browser didn't work, and whether to offer it again. */
 export const FAILURE_TEXT: Record<ClawApprovalFailure, { text: string; canRetry: boolean }> = {
   'passkey-cancelled': {
-    text: 'The passkey prompt was closed. Approve again to send your message.',
+    text: 'The passkey prompt was closed. Approve again to continue.',
     canRetry: true,
   },
   'sign-in-again': {

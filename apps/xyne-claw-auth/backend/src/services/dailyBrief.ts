@@ -39,6 +39,9 @@ import {
   type DailyBriefTrigger,
 } from "../otel/daily-brief-metrics.js";
 import { consumeRunStream } from "../lib/run-control.js";
+import { revealForDelivery } from "../lib/reveal-answer.js";
+import { heldOwnerOfRun, sealHeld } from "../lib/data-plane.js";
+import { PLATFORM_TEXT } from "../lib/transit.js";
 
 const log = createLogger("daily-brief");
 
@@ -51,7 +54,6 @@ const log = createLogger("daily-brief");
  * injection which is skipped for daily_brief runs).
  */
 export const DAILY_BRIEF_SLUG = "daily-brief";
-const BRIEF_TASK = "Generate my daily brief for today.";
 
 /**
  * Resolve which agent EXECUTES the brief for an org: the org's configured override
@@ -196,7 +198,7 @@ async function generateBriefAsUser(userId: string, opts: GenerateBriefOptions): 
       agentSlug,
       userId,
       role: "user",
-      content: BRIEF_TASK,
+      content: PLATFORM_TEXT.briefTask,
       status: "completed",
       orgId,
     });
@@ -214,12 +216,14 @@ async function generateBriefAsUser(userId: string, opts: GenerateBriefOptions): 
    * never fires. Without this the conversation holds only the user message and
    * the run sits at "running" forever.
    *
-   * `donePayload` is the stream's `done` frame (claw's terminal callback body).
+   * `donePayload` is the stream's `done` frame (claw's terminal callback body); `error` the run's
+   * error, when it is not the turn's text.
    */
   const closeBriefTurn = async (
     status: "completed" | "failed",
     content: string,
     donePayload?: Record<string, unknown>,
+    error = content,
   ): Promise<void> => {
     let assistantMessageId: string | undefined;
     try {
@@ -241,7 +245,7 @@ async function generateBriefAsUser(userId: string, opts: GenerateBriefOptions): 
     try {
       await agentRunRepository.finalize(sessionId, {
         status,
-        ...(status === "completed" ? { result: content } : { error: content }),
+        ...(status === "completed" ? { result: content } : { error }),
         ...(donePayload ? clawMetricsFields(donePayload) : {}),
         ...(assistantMessageId ? { chatMessageId: assistantMessageId } : {}),
       });
@@ -253,7 +257,7 @@ async function generateBriefAsUser(userId: string, opts: GenerateBriefOptions): 
   try {
     const streamResult = await consumeRunStream(
       {
-        task: BRIEF_TASK,
+        task: PLATFORM_TEXT.briefTask,
         agentSlug,
         mode: "daily_brief",
         eventType: "daily_brief",
@@ -287,7 +291,10 @@ async function generateBriefAsUser(userId: string, opts: GenerateBriefOptions): 
     // The terminal `done` payload carries the structured brief as `dailyBrief`
     // (see xyne-claw run.ts). ClawDoneStatus doesn't type our new field, so read
     // it off loosely.
-    const done = streamResult.result as unknown as
+    // Revealed for the brief and its citations; the run row keeps the frame as it came. A failed
+    // reveal fails the brief (below), never builds one from markers.
+    const stored = streamResult.result;
+    const done = (stored && (await revealForDelivery(sessionId, stored))) as unknown as
       | { dailyBrief?: DailyBriefPayload; toolInvocations?: unknown }
       | undefined;
     const brief = done?.dailyBrief;
@@ -296,11 +303,7 @@ async function generateBriefAsUser(userId: string, opts: GenerateBriefOptions): 
         `[daily-brief] run for ${userId} finished without a dailyBrief payload (lastEvent=${streamResult.lastEventName}, error=${streamResult.errorReason ?? "none"})`,
       );
       await generatedContentRepository.markFailed(userId, DAILY_BRIEF_KIND, dateBucket);
-      await closeBriefTurn(
-        "failed",
-        "The brief run finished without producing a brief. Please try regenerating it.",
-        done,
-      );
+      await closeBriefTurn("failed", PLATFORM_TEXT.runFailed, stored, "The brief run finished without producing a brief");
       recordDailyBriefGenerated(trigger, "failed", Date.now() - startedAt, attempt);
       return null;
     }
@@ -308,21 +311,25 @@ async function generateBriefAsUser(userId: string, opts: GenerateBriefOptions): 
     const content = renderBriefMarkdown(brief);
     const citationMeta = buildThreadCitationMeta(done?.toolInvocations, content);
     const generatedAt = new Date();
+    // Stored sealed for the brief's person, agent and conversation (the run's open scope); the
+    // caller gets the plain brief in memory.
+    const [sealedContent, sealedData] = await sealHeld(
+      await heldOwnerOfRun({ orgId, userId, agentSlug, conversationId }),
+      [content, JSON.stringify({ ...brief, ...(citationMeta ?? {}) })],
+      "brief",
+    );
     await generatedContentRepository.saveReady({
       userId,
       orgId,
       kind: DAILY_BRIEF_KIND,
       dateBucket,
       agentSlug,
-      content,
-      data: {
-        ...brief,
-        ...(citationMeta ?? {}),
-      } as unknown as import("@prisma/client").Prisma.InputJsonValue,
+      content: sealedContent!,
+      data: { sealedJson: sealedData! },
       sessionId: sessionId ?? null,
       generatedAt,
     });
-    await closeBriefTurn("completed", content, done);
+    await closeBriefTurn("completed", sealedContent!, stored);
     log.info(`[daily-brief] generated + persisted for ${userId} (session=${sessionId ?? "?"})`);
     recordDailyBriefGenerated(trigger, "ready", Date.now() - startedAt, attempt);
     if (trigger === "scheduled") recordScheduledDeliveryDelay(dateBucket, generatedAt);
@@ -330,7 +337,7 @@ async function generateBriefAsUser(userId: string, opts: GenerateBriefOptions): 
   } catch (err) {
     log.error(`[daily-brief] generation failed for ${userId}:`, errMsg(err));
     await generatedContentRepository.markFailed(userId, DAILY_BRIEF_KIND, dateBucket).catch(() => {});
-    await closeBriefTurn("failed", `The brief could not be generated: ${errMsg(err)}`).catch(() => {});
+    await closeBriefTurn("failed", PLATFORM_TEXT.runFailed, undefined, errMsg(err)).catch(() => {});
     recordDailyBriefGenerated(trigger, "failed", Date.now() - startedAt, attempt);
     return null;
   }

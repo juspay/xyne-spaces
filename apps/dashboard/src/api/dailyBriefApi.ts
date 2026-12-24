@@ -1,5 +1,5 @@
 import { apiInstance, BASE_URL } from '../services/clients/apiClient';
-import { openClawTexts } from '../services/claw/clawRequest';
+import { openClawRuns, openClawTexts } from '../services/claw/clawRequest';
 import { withSealedClawTexts } from '../services/claw/clawDevice';
 
 /**
@@ -53,6 +53,8 @@ export interface DailyBriefLatest {
   generatedAt?: string | null;
   /** True when `date` is today's bucket. */
   isToday?: boolean;
+  /** Where its sealed `content` and `data` open: the brief run's agent and conversation. */
+  open?: { agentSlug: string; conversationId: string | null } | null;
 }
 
 /** One entry in the history list (GET /daily-brief/history). */
@@ -63,6 +65,7 @@ export interface DailyBriefHistoryItem {
   data?: DailyBriefPayload | null;
   agentSlug?: string | null;
   generatedAt?: string | null;
+  open?: { agentSlug: string; conversationId: string | null } | null;
 }
 
 /** One day the user has a brief for (GET /daily-brief/dates) — no content. */
@@ -125,7 +128,7 @@ export const dailyBriefApi = {
   /** Today's stored brief (falls back to the most recent one). */
   getLatest: async (): Promise<DailyBriefLatest> => {
     const res = await apiInstance.get<DailyBriefLatest>('/daily-brief/latest');
-    return res.data;
+    return (await openClawRuns([res.data]))[0]!;
   },
 
   /** Recent briefs, newest first. */
@@ -133,7 +136,7 @@ export const dailyBriefApi = {
     const res = await apiInstance.get<DailyBriefHistoryItem[]>('/daily-brief/history', {
       params: { limit },
     });
-    return Array.isArray(res.data) ? res.data : [];
+    return Array.isArray(res.data) ? openClawRuns(res.data) : [];
   },
 
   /** Every day the user has a brief for, newest first — the date picker's calendar. */
@@ -149,7 +152,7 @@ export const dailyBriefApi = {
     const res = await apiInstance.get<DailyBriefLatest>(
       `/daily-brief/by-date/${encodeURIComponent(date)}`,
     );
-    return res.data;
+    return (await openClawRuns([res.data]))[0]!;
   },
 
   /**

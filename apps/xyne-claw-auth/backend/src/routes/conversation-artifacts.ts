@@ -6,7 +6,9 @@ import { principalOf, isPerson, isSelf, peek, personInOrg, type PersonInOrg } fr
 import * as artifactAcl from "../acl/policies/conversation-artifact.js";
 import { canOpenApp } from "../lib/artifact-app-access.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
+import { heldOwnerOfRun, sealHeld } from "../lib/data-plane.js";
 import {
+  artifactAgentSlugs,
   findArtifactsByRef,
   getConversationArtifact,
   isArtifactRefService,
@@ -36,11 +38,16 @@ export interface ClawFileDetails {
   hasThumbnail: boolean;
 }
 
-function serialize(artifact: NonNullable<ArtifactRow>, file?: ClawFileDetails): Record<string, unknown> {
-  if (!file) return { ...artifact, openRef: toOpenRef(artifact) };
+/** `agentSlug`: the agent its title opens with when the title is sealed (the browser's `/:slug/chat/:convId/open`). */
+function serialize(
+  artifact: NonNullable<ArtifactRow>,
+  agentSlug: string | undefined,
+  file: ClawFileDetails | undefined,
+): Record<string, unknown> {
+  const base = { ...artifact, openRef: toOpenRef(artifact), agentSlug: agentSlug ?? null };
+  if (!file) return base;
   return {
-    ...artifact,
-    openRef: toOpenRef(artifact),
+    ...base,
     mimeType: file.mimeType,
     size: file.size,
     hasThumbnail: file.hasThumbnail,
@@ -116,6 +123,14 @@ async function clawFileDetails(
   );
 }
 
+async function serializeAll(
+  rows: Array<NonNullable<ArtifactRow>>,
+  files?: ReadonlyMap<string, ClawFileDetails>,
+): Promise<Array<Record<string, unknown>>> {
+  const slugs = await artifactAgentSlugs(rows);
+  return rows.map((row) => serialize(row, slugs.get(row.id), isClawFile(row) ? files?.get(row.refId) : undefined));
+}
+
 /** The person the guard admitted, in their org. */
 function caller(req: Request): PersonInOrg {
   const p = personInOrg(req);
@@ -148,7 +163,7 @@ conversationArtifactsRouter.get(
       );
       res.json({
         success: true,
-        artifacts: rows.map((row) => serialize(row, isClawFile(row) ? files.get(row.refId) : undefined)),
+        artifacts: await serializeAll(rows, files),
         ...(visibleCommands.length > 0 ? { commands: visibleCommands } : {}),
         ...(preference ? { preference } : {}),
       });
@@ -176,7 +191,7 @@ conversationArtifactsRouter.get("/by-ref", guard({ who: ["user"] }), async (req:
     const verdicts = await Promise.all(others.map((id) => artifactAcl.participant(p, id)));
     const joined = new Set(others.filter((_, i) => verdicts[i]));
     const visible = rows.filter((row) => isSelf(p, row.createdByUserId) || joined.has(row.conversationId));
-    res.json({ success: true, artifacts: visible.map((row) => serialize(row)) });
+    res.json({ success: true, artifacts: await serializeAll(visible) });
   } catch (err) {
     log.error("by-ref failed", err);
     res.status(500).json({ success: false, error: "Failed to look up artifacts" });
@@ -193,7 +208,7 @@ conversationArtifactsRouter.get(
         res.status(404).json({ success: false, error: "Artifact not found" });
         return;
       }
-      res.json({ success: true, artifact: serialize(artifact) });
+      res.json({ success: true, artifact: (await serializeAll([artifact]))[0] });
     } catch (err) {
       log.error("get failed", err);
       res.status(500).json({ success: false, error: "Failed to load artifact" });
@@ -224,12 +239,28 @@ conversationArtifactsRouter.patch(
         return;
       }
 
+      // A rename is stored sealed for the artifact's creator, agent and conversation; with no agent to
+      // seal it for, it is refused.
+      let sealedTitle: string | undefined;
+      if (title !== undefined) {
+        const artifact = await getConversationArtifact(req.params.id);
+        const agentSlug = artifact ? (await artifactAgentSlugs([artifact])).get(artifact.id) : undefined;
+        const owner = artifact && agentSlug
+          ? await heldOwnerOfRun({ orgId: artifact.orgId, userId: artifact.createdByUserId, agentSlug, conversationId: artifact.conversationId })
+          : undefined;
+        if (!owner?.agentId) {
+          res.status(409).json({ success: false, error: "This artifact can't be renamed" });
+          return;
+        }
+        [sealedTitle] = await sealHeld(owner, [title], "title");
+      }
+
       const updated = await updateConversationArtifact(req.params.id, {
-        ...(title !== undefined ? { title } : {}),
+        ...(sealedTitle !== undefined ? { title: sealedTitle } : {}),
         ...(pinned !== undefined ? { pinned } : {}),
         ...(status !== undefined && isArtifactStatus(status) ? { status } : {}),
       });
-      res.json({ success: true, artifact: serialize(updated) });
+      res.json({ success: true, artifact: (await serializeAll([updated]))[0] });
     } catch (err) {
       log.error("patch failed", err);
       res.status(500).json({ success: false, error: "Failed to update artifact" });
@@ -252,19 +283,23 @@ function readAnchor(value: unknown): Record<string, unknown> | null {
   };
 }
 
+/** `agentSlug` and `conversationId` are where the browser opens the comment's markers (the open scope of a listed row). */
 function serializeComment(row: {
   id: string;
   artifactId: string;
+  conversationId: string;
   body: string;
   userId: string;
   createdAt: Date;
   anchor: unknown;
   resolved: boolean;
   byAgent: boolean;
-}, names?: Map<string, string>): Record<string, unknown> {
+}, names: Map<string, string> | undefined, agentSlug: string | undefined): Record<string, unknown> {
   return {
     id: row.id,
     itemId: row.artifactId,
+    agentSlug: agentSlug ?? null,
+    conversationId: row.conversationId,
     body: row.body,
     author: { id: row.userId, name: names?.get(row.userId) ?? "" },
     createdAt: row.createdAt.toISOString(),
@@ -303,7 +338,8 @@ conversationArtifactsRouter.get("/:id/comments", guard({ who: ["user"], params: 
       orderBy: { createdAt: "asc" },
     });
     const names = await commentAuthorNames(rows.map((row) => row.userId));
-    res.json({ success: true, comments: rows.map((row) => serializeComment(row, names)) });
+    const agentSlug = (await artifactAgentSlugs([artifact])).get(artifact.id);
+    res.json({ success: true, comments: rows.map((row) => serializeComment(row, names, agentSlug)) });
   } catch (err) {
     log.error("comment list failed", err);
     res.status(500).json({ success: false, error: "Failed to list comments" });
@@ -327,18 +363,27 @@ conversationArtifactsRouter.post("/:id/comments", guard({ who: ["user"], params:
     }
     const anchor = readAnchor((req.body as { anchor?: unknown })?.anchor);
 
+    // The comment and the passage it quotes are sealed for its author, the artifact's agent and the conversation.
+    const agentSlug = (await artifactAgentSlugs([artifact])).get(artifact.id);
+    if (!agentSlug) {
+      res.status(409).json({ success: false, error: "This artifact can't be commented on" });
+      return;
+    }
+    const owner = await heldOwnerOfRun({ orgId: artifact.orgId, userId: requesterId, agentSlug, conversationId: artifact.conversationId });
+    const [sealedBody, sealedQuote] = await sealHeld(owner, [body, String(anchor?.["quote"] ?? "")], "held");
+
     const row = await prisma.artifactComment.create({
       data: {
         conversationId: artifact.conversationId,
         artifactId: artifact.id,
         orgId: artifact.orgId,
         userId: requesterId,
-        body,
-        ...(anchor ? { anchor } : {}),
+        body: sealedBody!,
+        ...(anchor ? { anchor: { ...anchor, quote: sealedQuote } } : {}),
       },
     });
     const names = await commentAuthorNames([row.userId]);
-    res.status(201).json({ success: true, comment: serializeComment(row, names) });
+    res.status(201).json({ success: true, comment: serializeComment(row, names, agentSlug) });
   } catch (err) {
     log.error("comment create failed", err);
     res.status(500).json({ success: false, error: "Failed to add the comment" });

@@ -31,6 +31,8 @@ vi.mock("../config.js", () => ({ CONFIG: { internalUrl: "http://claw.invalid" } 
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../lib/spaces-api.js", () => ({ spacesAppFetch: vi.fn() }));
 vi.mock("../lib/message-queue.js", () => ({ enqueueMessage: vi.fn() }));
+const plane = vi.hoisted(() => ({ runInputMarkers: vi.fn() }));
+vi.mock("../lib/data-plane.js", () => plane);
 vi.mock("./run-execution-queue.js", () => ({ isRunWaitingInQueue: vi.fn(async () => false) }));
 vi.mock("../services/storageService.js", () => ({ gcsService: { getFileBuffer: async () => { throw new Error("404"); } } }));
 vi.mock("../lib/run-control.js", () => ({
@@ -43,7 +45,7 @@ vi.mock("../repositories/index.js", () => ({
   },
 }));
 
-const { initRunRecoveryWorker } = await import("./run-recovery-worker.js");
+const { initRunRecoveryWorker, registerRunRecovery } = await import("./run-recovery-worker.js");
 initRunRecoveryWorker();
 
 beforeEach(() => {
@@ -63,11 +65,33 @@ describe("a recovery retry the run start refuses", () => {
     await m.processor!({ data: { type: "dispatch", rootSessionId: "root-1", reason: "no heartbeat" } });
     expect(m.dispatched).toHaveLength(1);
     expect(m.failed).toEqual([[m.dispatched[0]!["sessionId"], "start refused"]]);
+    expect(JSON.parse(m.redis.get("run-recovery:root-1")!).lastError).toBe("not-started");
   });
 
   it("leaves a started retry's row alone", async () => {
     m.started = { ok: true, sessionId: "started" };
     await m.processor!({ data: { type: "dispatch", rootSessionId: "root-1", reason: "no heartbeat" } });
     expect(m.failed).toEqual([]);
+  });
+});
+
+describe("registerRunRecovery", () => {
+  const register = (task: string) => registerRunRecovery({
+    rootSessionId: "root-2", maxRetries: 1, timeoutMs: 60_000, retryBackoffMs: 1_000,
+    dispatchPayload: { userId: "agent", task, context: "plain context", conversationId: "run-conv", agentSlug: "helper", orgId: "org-1" },
+    sessionContext: { task, responseMode: "conversation" },
+  } as never);
+  const saved = () => JSON.parse(m.redis.get("run-recovery:root-2")!);
+
+  it("keeps the run's markers, never its text, and the run's own conversation", async () => {
+    plane.runInputMarkers.mockResolvedValue({ task: "⟦ref:r_000000000000000000000001⟧", context: "⟦ref:r_000000000000000000000002⟧" });
+    await register("plain task");
+    expect(saved().dispatchPayload).toMatchObject({ task: "⟦ref:r_000000000000000000000001⟧", context: "⟦ref:r_000000000000000000000002⟧", conversationId: "run-conv" });
+    expect(saved().sessionContext.task).toBe("⟦ref:r_000000000000000000000001⟧");
+  });
+
+  it("refuses plain text when the run has no stored markers", async () => {
+    plane.runInputMarkers.mockResolvedValue(undefined);
+    await expect(register("plain task")).rejects.toThrow(/no stored run/);
   });
 });

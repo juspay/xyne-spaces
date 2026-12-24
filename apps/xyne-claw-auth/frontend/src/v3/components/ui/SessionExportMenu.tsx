@@ -12,6 +12,7 @@
 import { useEffect, useRef, useState } from "react";
 import { DownloadSimpleIcon } from "@phosphor-icons/react";
 import { exportSessionFile } from "../../../lib/api";
+import { useSnackbar } from "./Snackbar";
 
 interface Props {
   conversationId: string | null | undefined;
@@ -31,6 +32,7 @@ export function SessionExportMenu({
   triggerClassName,
   iconSize,
 }: Props) {
+  const { show: showSnackbar } = useSnackbar();
   const [menuOpen, setMenuOpen] = useState(false);
   const [instructions, setInstructions] = useState<"claude-code" | "claude-project" | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -54,6 +56,7 @@ export function SessionExportMenu({
     setMenuOpen(false);
     const file = await exportSessionFile(conversationId, agentSlug, format).catch((err: unknown) => {
       console.warn(`[export] ${String(err)}`);
+      showSnackbar({ variant: "error", title: "Couldn't export", description: err instanceof Error ? err.message : undefined });
       return null;
     });
     if (!file) return;

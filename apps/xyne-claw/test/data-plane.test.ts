@@ -500,6 +500,13 @@ describe("MCP results held at the data plane", () => {
     });
     expect(JSON.parse(seen.find((x) => x.path === "/v1/tool")!.body)).toMatchObject({ sessionToken: "session-token", toolCallId: "call_1", call: { serverType: "jira", tool: "search" } });
   });
+
+  it("a custom write tool's action is sealed as an action like an MCP one, its ids plain", async () => {
+    const action = { serverType: "skills", tool: "create-skill", params: { body: "# My skill" }, userId: "u1", queuedBy: "helper", signature: "s1" };
+    const sealed = await dp.withDataPlaneRun("sess-17", "tok", () => dp.sealPendingAction(action));
+    expect(sealed).toEqual({ sealedJson: "⟦ref:r_eeeeeeeeeeeeeeeeeeeeeee0⟧", tool: "create-skill", signature: "s1", userId: "u1", queuedBy: "helper" });
+    expect(JSON.parse(seen.find((x) => x.path === "/v1/refs/seal")!.body)).toEqual({ items: [{ text: JSON.stringify(action), action: true }] });
+  });
 });
 
 describe("follow-up suggestions", () => {
@@ -594,10 +601,12 @@ describe("tool arguments", () => {
       const run = dp.currentDataPlaneRun()!;
       dp.sealArgsFor("jira__search", { type: "object", properties: { query: { type: "string" }, limit: { type: "integer" } } });
       dp.sealArgsFor("calc__add", { type: "object", properties: { a: { type: "number" } } });
+      dp.sealArgsFor("submit-response", { type: "object", properties: { message: { type: "string" } } }, { reply: true });
       await completeSimple(model("openai-completions", run.baseUrl), { messages: [{ role: "user", content: "hi", timestamp: 0 }] }, { apiKey: "r_platform" });
     });
     const llm = JSON.parse(seen.find((s) => s.path === "/v1/llm")!.body);
-    expect(llm.sealArgs).toEqual({ "jira__search": ["/query"] });
+    expect(llm.sealArgs).toEqual({ "jira__search": ["/query"], "submit-response": ["/message"] });
+    expect(llm.replyArgs).toEqual(["submit-response"]);
   });
 });
 
@@ -617,6 +626,50 @@ describe("citation tokens", () => {
       const { extractSessionClfTokens } = await import("xyne-claw-shared");
       expect(extractSessionClfTokens([{ role: "toolResult", content: sealed.content, details: sealed.details }])).toEqual(["[clf-call_9#1]", "[clf-call_9#2]"]);
     });
+  });
+
+  it("the runtime's own citations are sealed as reply text, beside the result's seal; an MCP one's stays as it came", async () => {
+    const { recordCitations, recordDebug } = await import("../src/citations.js");
+    const cite = { kind: "ticket" as const, ticketId: "PROJ-2", label: "Ticket PROJ-2" };
+    recordCitations("call_c", [cite, { sealedJson: "⟦ref:r_0000000000000000000000c2⟧" }]);
+    recordDebug("call_c", { yql: "select" });
+    const card = await dp.withDataPlaneRun("sess-18", "tok", async () => (await dp.sealToolEnd(dp.currentDataPlaneRun()!, { name: "kb" }, "call_c", {}, { content: [{ type: "text", text: "found" }] })).card);
+    expect(card.citations).toEqual([{ sealedJson: "⟦ref:r_eeeeeeeeeeeeeeeeeeeeeee0⟧" }, { sealedJson: "⟦ref:r_0000000000000000000000c2⟧" }]);
+    const puts = seen.filter((x) => x.path === "/v1/refs/seal").map((x) => JSON.parse(x.body).items);
+    expect(puts).toHaveLength(2);
+    expect(puts).toContainEqual([{ text: JSON.stringify(cite), reply: true }]);
+    expect(puts).toContainEqual([{ text: "found", expand: true }, { text: JSON.stringify({ yql: "select" }), expand: true }]);
+  });
+
+  it("a card-less end is filled in by the time the run's holds settle", async () => {
+    const inv = { result: "" };
+    await dp.withDataPlaneRun("sess-20", "tok", async () => {
+      void dp.sealCardlessEnd("bash", "call_x", {}, { content: [{ type: "text", text: "aborted" }] }, true).then((card) => { inv.result = JSON.stringify(card.result); });
+      await Promise.allSettled([...dp.currentDataPlaneRun()!.holds]);
+      expect(inv.result).toContain("⟦ref:");
+    });
+  });
+});
+
+describe("ask-user-question", () => {
+  it("posts claw-auth its questions with their free text sealed as reply text, ids, types and options plain", async () => {
+    const { getAllCustomTools } = await import("xyne-claw-shared");
+    const ask = getAllCustomTools().find((t) => t.slug === "ask-user-question")!;
+    const pendingQuestions: import("xyne-claw-shared").PendingQuestion[] = [];
+    const questions = [
+      { id: "scope", label: "Scope", question: "Which version?", type: "single_choice", options: [{ label: "v1", description: "the old one" }, "v2"] },
+      { id: "the secret plan text", question: "Why?", type: "open_ended" },
+    ];
+    await dp.withDataPlaneRun("sess-19", "tok", () =>
+      ask.execute({ questions }, { config: { XYNE_CLAW_AUTH_URL: process.env["XYNE_CLAW_AUTH_URL"]! }, pendingQuestions, sealQuestions: (q) => dp.sealReplyTexts(q, dp.QUESTION_TEXT_KEYS) }),
+    );
+    const m = (i: number) => `⟦ref:r_${String(i).padStart(24, "e")}⟧`;
+    const posted = JSON.parse(seen.find((x) => x.path === "/claw/api/v1/pending-questions")!.body);
+    // A model id that isn't a short token would be plain text beside the markers: replaced.
+    // Options stay plain: flow-action checks the chosen label against them.
+    expect(posted.questions).toEqual([{ id: "scope", label: m(0), question: m(1), type: "single_choice", options: [{ label: "v1", description: "the old one" }, "v2", "Skip this question"] }, { id: "q2", question: m(2), type: "open_ended" }]);
+    expect(JSON.parse(seen.find((x) => x.path === "/v1/refs/seal")!.body).items.map((it: { text: string; reply?: boolean }) => it.reply)).toEqual(Array(3).fill(true));
+    expect(pendingQuestions[0]!.questions).toEqual(posted.questions);
   });
 });
 

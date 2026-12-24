@@ -1,4 +1,6 @@
+import { hasAnyMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
 import { apiInstance } from '../clients/apiClient';
+import { openClawRuns } from '../claw/clawRequest';
 
 export type ConversationArtifactKind =
   | 'CANVAS'
@@ -47,7 +49,10 @@ export interface ConversationArtifact {
   size?: number | null;
   hasThumbnail?: boolean;
   favicon?: string | null;
+  /** A canvas or link title is sealed: opened with `agentSlug`, or still a marker when it can't be. */
   title: string;
+  /** The agent its sealed title opens with; null when this user can't open it. */
+  agentSlug?: string | null;
   status: ConversationArtifactStatus;
   pinned: boolean;
   createdAt: string;
@@ -166,13 +171,23 @@ interface SingleResponse {
   artifact: ConversationArtifact;
 }
 
+/** An artifact's title as shown: one this browser couldn't open stays a marker. */
+export const artifactTitle = (artifact: Pick<ConversationArtifact, 'title'>): string =>
+  hasAnyMarker(artifact.title) ? 'Encrypted title' : artifact.title;
+
+async function openedArtifact(
+  artifact: ConversationArtifact | undefined,
+): Promise<ConversationArtifact | null> {
+  return artifact ? (await openClawRuns([artifact]))[0]! : null;
+}
+
 export async function listConversationArtifacts(
   conversationId: string,
 ): Promise<ConversationArtifactsList> {
   const response = await apiInstance.get<ListResponse>(
     `/xyne-ai/v2/conversations/${encodeURIComponent(conversationId)}/artifacts`,
   );
-  const artifacts = response.data?.artifacts ?? [];
+  const artifacts = await openClawRuns(response.data?.artifacts ?? []);
   return {
     artifacts,
     commands: panelFocusCommands(artifacts, response.data?.commands),
@@ -186,7 +201,7 @@ export async function getConversationArtifact(
   const response = await apiInstance.get<SingleResponse>(
     `/xyne-ai/v2/artifacts/${encodeURIComponent(artifactId)}`,
   );
-  return response.data?.artifact ?? null;
+  return openedArtifact(response.data?.artifact);
 }
 
 export async function patchConversationArtifact(
@@ -197,7 +212,7 @@ export async function patchConversationArtifact(
     `/xyne-ai/v2/artifacts/${encodeURIComponent(artifactId)}`,
     patch,
   );
-  return response.data?.artifact ?? null;
+  return openedArtifact(response.data?.artifact);
 }
 
 export const conversationArtifactsQueryKey = (conversationId: string): [string, string] => [
@@ -221,13 +236,16 @@ export interface ArtifactCommentRow {
   anchor?: ArtifactCommentAnchor;
   resolved?: boolean;
   byAgent?: boolean;
+  /** Where the sealed body and quote open: the artifact's agent and conversation. */
+  agentSlug?: string | null;
+  conversationId?: string;
 }
 
 export async function listArtifactComments(artifactId: string): Promise<ArtifactCommentRow[]> {
   const response = await apiInstance.get<{ comments?: ArtifactCommentRow[] }>(
     `/xyne-ai/v2/artifacts/${encodeURIComponent(artifactId)}/comments`,
   );
-  return response.data?.comments ?? [];
+  return openClawRuns(response.data?.comments ?? []);
 }
 
 export async function addArtifactComment(
@@ -238,7 +256,8 @@ export async function addArtifactComment(
     `/xyne-ai/v2/artifacts/${encodeURIComponent(artifactId)}/comments`,
     payload,
   );
-  return response.data?.comment ?? null;
+  const comment = response.data?.comment;
+  return comment ? (await openClawRuns([comment]))[0]! : null;
 }
 
 export async function resolveArtifactComment(

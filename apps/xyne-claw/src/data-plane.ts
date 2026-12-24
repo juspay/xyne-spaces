@@ -107,8 +107,15 @@ const AttachmentSchema = z.object({ fileName: z.string(), mimeType: z.string(), 
 
 /** MCP metadata the data plane sealed as JSON: carried as is, opened by claw-auth. */
 const SealedJsonSchema = z.strictObject({ sealedJson: z.string() });
-/** A pending write action: sealed, with the ids claw dedupes and routes on. */
-const SealedActionSchema = z.strictObject({ sealedJson: z.string(), tool: z.string().optional(), signature: z.string().optional() });
+/** A pending write action: sealed, with the ids claw dedupes and routes on and the approval falls back to. */
+const SealedActionSchema = z.strictObject({
+  sealedJson: z.string(),
+  tool: z.string().optional(),
+  signature: z.string().optional(),
+  userId: z.string().optional(),
+  subagentId: z.string().optional(),
+  queuedBy: z.string().optional(),
+});
 
 /**
  * An MCP call's result as the data plane returns it: references, sealed metadata and counts, no
@@ -198,6 +205,8 @@ export interface DataPlaneRun {
   holds: Set<Promise<unknown>>;
   /** Per tool name, the JSON pointers of the argument strings the data plane seals. */
   sealArgs: Map<string, string[]>;
+  /** The tools whose sealed arguments are the run's reply (submit-response): revealable as its answer text. */
+  replyArgs: Set<string>;
   /** Whether the run may push from a sandbox (sandbox/may-push); asked at most once, when it first matters. */
   push: RunPush;
 }
@@ -352,6 +361,7 @@ async function claimDataPlaneRun(sessionId: string, sessionToken: string, stop?:
     cards: new Map(),
     holds: new Set(),
     sealArgs: new Map(),
+    replyArgs: new Set(),
     push: runPush(sessionId, () => op(run, "/v1/sandbox/may-push", {}, z.unknown())),
   };
   runsByHandle.set(run.handle, run);
@@ -409,12 +419,14 @@ export async function withDataPlaneRun<T>(sessionId: string, sessionToken: strin
  * Seal texts as references in the run's conversation (markers already in them are folded
  * in, so each new reference holds the whole text); returns their markers and facts.
  */
-export async function putTexts(run: DataPlaneRun, texts: string[], opts: { reply?: boolean } = {}): Promise<Ref[]> {
+export async function putTexts(run: DataPlaneRun, texts: string[], opts: { reply?: boolean; action?: boolean } = {}): Promise<Ref[]> {
   const out: Ref[] = [];
   // In batches of the data plane's cap: a tool's end with more texts (args, citations) is still sealed.
   for (let i = 0; i < texts.length; i += MEASURE_BATCH) {
-    // A reply item is the run's own text, revealable to claw-auth in a run with no browser key; it can't expand.
-    const body = { items: texts.slice(i, i + MEASURE_BATCH).map((text) => (opts.reply ? { text, reply: true } : { text, expand: true })) };
+    // A reply item is the run's own text, revealable to claw-auth in a run with no browser key; an
+    // action one is a queued write, revealable in any run (claw-auth runs it). Neither expands.
+    const flag = opts.reply ? { reply: true } : opts.action ? { action: true } : { expand: true };
+    const body = { items: texts.slice(i, i + MEASURE_BATCH).map((text) => ({ text, ...flag })) };
     out.push(...(await op(run, "/v1/refs/seal", body, RefsReply, { timeoutMs: LONG_CALL_TIMEOUT_MS, learn: (o) => o.items })).items);
   }
   return out;
@@ -487,8 +499,20 @@ export async function sealReplyTexts<T>(value: T, keys?: ReadonlySet<string>): P
 }
 
 /**
- * One seal per tool end: the result's open text blocks, the free-text args, the runtime's plain
- * citations and debug, and the artifact titles go in one putTexts call. Returns the history
+ * A write action the runtime queued (custom write tools), sealed as the data plane seals an MCP
+ * one (plane/tool.rs): its ids plain beside it, revealable to claw-auth for the approval and draft
+ * cards also in a browser's run.
+ */
+export async function sealPendingAction(action: Record<string, unknown>): Promise<z.infer<typeof SealedActionSchema>> {
+  const [sealed] = await putTexts(requireRun(), [JSON.stringify(action)], { action: true });
+  const ids = Object.keys(SealedActionSchema.shape).filter((k) => k !== "sealedJson" && typeof action[k] === "string");
+  return SealedActionSchema.parse({ sealedJson: sealed!.marker, ...Object.fromEntries(ids.map((k) => [k, action[k]])) });
+}
+
+/**
+ * A tool end's seals: the result's open text blocks, the free-text args, the runtime's plain
+ * debug and the artifact titles in one putTexts call; its plain citations in a reply one beside
+ * it, which claw-auth may reveal for a thread post in a run with no browser key. Returns the history
  * copy (markers, images and details as the tool gave them) for pi, and the card claw-auth
  * stores. The facts are computed on the plain result before it is sealed.
  */
@@ -517,17 +541,20 @@ export async function sealToolEnd(
   const items = [
     ...texts,
     ...leaves.map((l) => l.text),
-    ...plainCitations.map(({ c }) => JSON.stringify(c)),
     ...(plainDebug ? [JSON.stringify(plainDebug)] : []),
     ...(artifact ? [artifact.title] : []),
   ];
-  const sealed = items.length > 0 ? await putTexts(run, items) : [];
+  const citationTexts = plainCitations.map(({ c }) => JSON.stringify(c));
+  const [sealed, sealedCitations] = await Promise.all([
+    items.length > 0 ? putTexts(run, items) : [],
+    citationTexts.length > 0 ? putTexts(run, citationTexts, { reply: true }) : [],
+  ]);
   let i = 0;
   const next = () => sealed[i++]!.marker;
   const blockMarkers = texts.map(next);
   for (const leaf of leaves) leaf.set(next());
   const citations = held.citations?.slice();
-  for (const { i: at } of plainCitations) citations![at] = { sealedJson: next() };
+  plainCitations.forEach(({ i: at }, k) => { citations![at] = { sealedJson: sealedCitations[k]!.marker }; });
   const debug = plainDebug ? { sealedJson: next() } : held.debug && isSealedJson(held.debug) ? held.debug : undefined;
   if (artifact) artifact.title = next();
 
@@ -600,6 +627,18 @@ export function takeToolCard(toolCallId: string): ToolCard | undefined {
   const run = current.getStore();
   const card = run?.cards.get(toolCallId);
   run?.cards.delete(toolCallId);
+  return card;
+}
+
+/**
+ * The card of a call that has none: one pi answered itself (an unknown tool, a blocked call, an
+ * abort, or arguments that failed validation, whose error quotes them). Its result is sealed
+ * here, and the run held until it is. The promise held is the one returned, so a caller's
+ * fill-in runs before anyone waiting on the run's holds (agent.ts, before the run's result).
+ */
+export function sealCardlessEnd(tool: string, toolCallId: string, args: unknown, result: unknown, isError: boolean): Promise<ToolCard> {
+  const card = sealToolEnd(requireRun(), { name: tool }, toolCallId, args, result, isError).then((s) => s.card);
+  holdDataPlaneRun(card);
   return card;
 }
 
@@ -728,6 +767,7 @@ async function handleShim(req: IncomingMessage, res: ServerResponse): Promise<vo
     headers,
     ...(step !== undefined ? { reply: { step } } : {}),
     ...(run.sealArgs.size > 0 ? { sealArgs: Object.fromEntries(run.sealArgs) } : {}),
+    ...(run.replyArgs.size > 0 ? { replyArgs: [...run.replyArgs] } : {}),
   });
   // pi gone: the data plane call (and the provider's) stops too.
   const abort = new AbortController();
@@ -836,11 +876,15 @@ export function freeTextPointers(schema: unknown, at = "", depth = 0): string[] 
   return [...out];
 }
 
-/** Have the data plane seal what the model writes in `tool`'s free-text arguments, for this run. */
-export function sealArgsFor(tool: string, schema: unknown): void {
+/**
+ * Have the data plane seal what the model writes in `tool`'s free-text arguments, for this run.
+ * `reply`: they are the run's reply, which claw-auth may reveal to post it.
+ */
+export function sealArgsFor(tool: string, schema: unknown, opts: { reply?: boolean } = {}): void {
   const run = requireRun();
   const pointers = freeTextPointers(schema).slice(0, 64);
   if (pointers.length > 0) run.sealArgs.set(tool, pointers);
+  if (pointers.length > 0 && opts.reply) run.replyArgs.add(tool);
 }
 
 // ── Classifier, facts, format ───────────────────────────────────────────────

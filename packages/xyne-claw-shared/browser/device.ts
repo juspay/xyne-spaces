@@ -233,7 +233,7 @@ async function registerPasskey(api: DeviceApi, user: User, vouch: SpacesVouch): 
 }
 
 /** Whether this browser can use passkeys. Electron can't (no WebAuthn origin) until it has native device keys. */
-function hasPasskeys(): boolean {
+export function hasPasskeys(): boolean {
   if (typeof PublicKeyCredential === "undefined" || typeof navigator === "undefined" || !navigator.credentials) return false;
   return !/\bElectron\//.test(navigator.userAgent);
 }

@@ -36,6 +36,7 @@ import {
 import { getClawAgentDetail } from '@/services/claw/clawAuthAgentsService';
 import { PromptDiff } from '@/components/flowUI/nodes/agent/UpdateAgentCard';
 import { hasAnyMarker } from '../../../../../../../packages/xyne-claw-shared/src/text-refs';
+import { ClawSealedText } from '@/components/ClawDeviceApproval/ClawDeviceApproval';
 import type {
   AdminOrgScope,
   AgentRequestItem,
@@ -195,9 +196,11 @@ const DetailPanel = ({
     {systemPrompt && (
       <div className='flex flex-col gap-0.5'>
         <span className='text-xs font-medium text-foreground'>System prompt</span>
-        <pre className='max-h-72 overflow-auto whitespace-pre-wrap wrap-break-word text-xs text-muted-foreground'>
-          {systemPrompt}
-        </pre>
+        <ClawSealedText value={systemPrompt}>
+          <pre className='max-h-72 overflow-auto whitespace-pre-wrap wrap-break-word text-xs text-muted-foreground'>
+            {systemPrompt}
+          </pre>
+        </ClawSealedText>
       </div>
     )}
   </DetailShell>
@@ -231,10 +234,8 @@ const SkillUpdateDetail = ({
   proposed: string;
 }): ReactElement => (
   <DetailShell>
-    {hasAnyMarker(proposed) || (base && hasAnyMarker(base)) ? (
-      <span className='text-xs text-muted-foreground'>
-        Sealed. Approve this browser to see the change.
-      </span>
+    {hasAnyMarker([proposed, base]) ? (
+      <ClawSealedText value={[proposed, base]} />
     ) : base ? (
       <>
         <PromptDiff before={base} after={proposed} />

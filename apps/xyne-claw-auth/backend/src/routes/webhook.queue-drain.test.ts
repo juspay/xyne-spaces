@@ -134,7 +134,8 @@ const mention = (over: Record<string, unknown> = {}) => ({
 });
 const automation = (over: Record<string, unknown> = {}) => ({
   eventId: "auto-1", conversationId: THREAD, channelId: "chan", userId: "agent", agentSlug: "helper", orgId: "org-1", workspaceId: "ws-1",
-  task: "report", eventType: "automation", ts: 1, resultForwardUrl: CALLBACK, ...over,
+  task: "⟦ref:r_000000000000000000000002⟧", eventType: "automation", ts: 1, resultForwardUrl: CALLBACK,
+  runConversationId: agentRunConversationId("auto-sess"), ...over,
 });
 /** As the finishing run's callback does it: inside another person's run. */
 const drain = () =>
@@ -142,6 +143,8 @@ const drain = () =>
 
 beforeEach(() => {
   Object.assign(m, { redis: new Map(), queue: [], released: 0, posted: [], forwarded: [], dispatched: [], as: [], startAnswer: null });
+  // The started run, whose marker the session keeps as its task.
+  m.redis.set("claw:data-plane-run:sess-new", JSON.stringify({ runId: "run_1", task: { ref: "r_000000000000000000000001", facts: { chars: 1, tokens: 1, empty: false } } }));
 });
 
 describe("a mention that waited", () => {
@@ -152,6 +155,8 @@ describe("a mention that waited", () => {
     expect(m.dispatched[0]!.body).toMatchObject({ conversationId: THREAD, workspaceId: "ws-1" });
     expect(m.dispatched[0]!.who["browser"]).toEqual({ deviceSignature: "dev.p.s", signed: { message: "msg-1", spacesAgent: "spaces-says-helper" } });
     expect(m.released).toBe(0);
+    // Redis keeps the run's marker for the task, never a text.
+    expect(JSON.parse(m.redis.get("session:sess-new")!).task).toBe("⟦ref:r_000000000000000000000001⟧");
   });
 
   it("asks its sender to approve it again when the approval ran out, and starts the next one", async () => {
@@ -176,13 +181,18 @@ describe("a mention that waited", () => {
 });
 
 describe("an agent's own automation that waited", () => {
-  it("starts as the agent, in a conversation of its own and its workspace", async () => {
+  it("starts as the agent, in the conversation its text is sealed in and its workspace", async () => {
     m.queue = [automation()];
     await drain();
     expect(m.as).toEqual([expect.objectContaining({ kind: "run", userId: "agent", agentSlug: "helper", workspaceId: "ws-1" })]);
-    const { body } = m.dispatched[0]!;
-    expect(body["conversationId"]).toBe(agentRunConversationId(String(body["sessionId"])));
-    expect(body).toMatchObject({ workspaceId: "ws-1", eventType: "automation" });
+    expect(m.dispatched[0]!.body).toMatchObject({ conversationId: agentRunConversationId("auto-sess"), task: "⟦ref:r_000000000000000000000002⟧", workspaceId: "ws-1", eventType: "automation" });
+  });
+
+  it("is told to its workflow as failed, not started in the thread, when it names no conversation of its own", async () => {
+    m.queue = [automation({ runConversationId: undefined })];
+    await drain();
+    expect(m.dispatched).toEqual([]);
+    expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ status: "failed" }) }]);
   });
 
   it("tells its workflow when it can't start", async () => {

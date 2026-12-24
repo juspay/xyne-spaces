@@ -2,11 +2,13 @@
 import { HttpError, PASSKEY_SETUP_FAILURES } from "./device";
 import type { ChatReply } from "./api";
 
+export const PASSKEYS_UNSUPPORTED = "This browser can't use passkeys, which Claw needs. Use Chrome, Safari or Edge with Touch ID, Windows Hello or a security key.";
+
 /** Device and passkey refusals (lib/device.ts, claw-auth /devices, the data plane), in words. */
 const REASONS: Record<string, string> = {
   ...PASSKEY_SETUP_FAILURES,
   "passkey-cancelled": "The passkey prompt was cancelled or timed out. Send again to retry.",
-  "passkeys-unsupported": "This browser can't use passkeys, which Claw needs. Use Chrome, Safari or Edge with Touch ID, Windows Hello or a security key.",
+  "passkeys-unsupported": PASSKEYS_UNSUPPORTED,
   "sign-in-again": "Sign in to Spaces again to set up your passkey, then try again.",
   "device-not-approved": "This browser isn't approved yet. Send again to approve it with your passkey.",
   "bound-to-another-person": "This Claw account is linked to a different Spaces person, so a passkey can't be added. Ask your admin.",

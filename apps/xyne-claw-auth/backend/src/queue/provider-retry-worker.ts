@@ -27,7 +27,7 @@ import { createLogger } from "../logger.js";
 import { getAgentBotAuth } from "../lib/spaces-bot.js";
 import { spacesBot } from "../surfaces/spaces/client.js";
 import { runFor } from "../lib/run-control.js";
-import { isAgentRunUser, retrySession } from "../lib/agent-owned-run.js";
+import { isAgentRunUser } from "../lib/agent-owned-run.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
 import { internalFetch } from "../lib/safe-fetch.js";
 import { sealCard } from "../lib/card-signing.js";
@@ -85,9 +85,6 @@ export interface RetryRedispatch {
   message?: string;
   /** Spaces' signed word for which agent that message went to (SessionContext.spacesAgent). */
   spacesAgent?: string;
-  /** An agent's own run (lib/agent-owned-run.ts): the retry runs in its new session's conversation,
-   *  not `conversationId` (the Spaces thread the card is posted in). */
-  agentOwned?: boolean;
   /** The run being retried: its row's binding (job, desk canvas, workspace) is copied to the retry's. */
   fromSessionId?: string;
 }
@@ -266,7 +263,7 @@ async function redispatch(job: ProviderRetryJob): Promise<RetryStart> {
  * It names `r.message` when the run answers a Spaces message.
  */
 export async function rerun(r: RetryRedispatch, deviceSignature = r.runApproval): ReturnType<typeof runFor> {
-  const retry = retrySession(r.agentOwned, r.conversationId);
+  const retry = { sessionId: randomUUID(), conversationId: r.conversationId };
   // Its row, before it is dispatched: a callback that depends on the binding finds it.
   const row = r.fromSessionId ? await agentRunRepository.startRetry(r.fromSessionId, retry.sessionId, retry.conversationId) : null;
   // A start that is refused leaves no retry row running.
@@ -293,6 +290,8 @@ export async function rerun(r: RetryRedispatch, deviceSignature = r.runApproval)
       },
       {
         userId: r.userId || undefined,
+        // The retry's row holds its own run's marker, not the copied one (its conversation may differ).
+        ...(row ? { onTask: async (marker: string) => void (await agentRunRepository.setTask(retry.sessionId, marker)) } : {}),
         ...(deviceSignature ? { browser: { deviceSignature, ...(r.message ? { signed: { message: r.message, ...(r.spacesAgent ? { spacesAgent: r.spacesAgent } : {}) } } : {}) } } : {}),
       },
     );

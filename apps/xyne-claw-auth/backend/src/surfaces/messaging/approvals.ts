@@ -17,6 +17,7 @@ import { asPerson } from "../../lib/act-as.js";
 import { createLogger } from "../../logger.js";
 import { errMsg } from "../../lib/errors.js";
 import { executeApprovedWrite, type SignedWriteAction } from "../../lib/approved-write.js";
+import { heldOwnerOfRun, sealHeld } from "../../lib/data-plane.js";
 import { newCardToken, parkOptions, type ParkedOption } from "./cards.js";
 import { enqueueOutbound } from "./delivery.js";
 import { chatMessageRepository } from "../../repositories/index.js";
@@ -402,8 +403,9 @@ async function recordOutcome(
   try {
     // The card's person, from the server's own parked record (no request principal here).
     await asPerson(option.userId, orgId, async () => {
-      await chatMessageRepository.create({ ...common, role: "user", content: decision });
-      await chatMessageRepository.create({ ...common, role: "assistant", content: outcome, status: "completed" });
+      const [user, assistant] = await sealHeld(await heldOwnerOfRun(common), [decision, outcome], "held");
+      await chatMessageRepository.create({ ...common, role: "user", content: user! });
+      await chatMessageRepository.create({ ...common, role: "assistant", content: assistant!, status: "completed" });
     }, { background: true });
   } catch (err) {
     log.warn(`[approvals] could not record outcome in ${option.conversationId}: ${errMsg(err)}`);

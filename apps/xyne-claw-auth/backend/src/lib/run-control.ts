@@ -20,7 +20,9 @@ import { internalFetch } from "./safe-fetch.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
 import { ActAsRefused, asOwnerOnApproval, asPerson } from "./act-as.js";
 import { AGENT_RUN_USER } from "./agent-owned-run.js";
-import { currentPrincipal } from "../acl/principal.js";
+import { claimAtCreation, ownerOf } from "../acl/policies/conversation.js";
+import { currentPrincipal, isPersonInOrg } from "../acl/principal.js";
+import { conversationKind } from "./conversation-kind.js";
 import { persistRunStart, prepareRun, startRun, type StartRunInput, type StartRunResult } from "./start-run.js";
 import type { BrowserRun } from "./transit.js";
 
@@ -38,8 +40,8 @@ export interface RunFor {
   goalTurn?: StartRunInput["goalTurn"];
   /** The command the runtime expands (StartRunInput.taskCommand). */
   taskCommand?: string | undefined;
-  /** Writes a sealed turn's marker before the run is dispatched (StartRunInput.onTaskSealed). */
-  onTaskSealed?: StartRunInput["onTaskSealed"];
+  /** Writes the run's marker into the caller's rows before the run is dispatched (StartRunInput.onTask). */
+  onTask?: StartRunInput["onTask"];
   /** Asks the data plane for the chat's title (StartRunInput.makeTitle). */
   makeTitle?: StartRunInput["makeTitle"];
   /** The desk canvas the run generates (StartRunInput.canvasConversationId). */
@@ -54,7 +56,7 @@ export interface RunFor {
   background?: boolean | undefined;
 }
 
-function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, browser, goalTurn, taskCommand, onTaskSealed, makeTitle, canvasConversationId }: RunFor, wantsSse: boolean): StartRunInput {
+function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, browser, goalTurn, taskCommand, onTask, makeTitle, canvasConversationId }: RunFor, wantsSse: boolean): StartRunInput {
   const user = userId?.trim() || undefined;
   return {
     // Through JSON, as the body used to travel: undefined fields are dropped.
@@ -66,7 +68,7 @@ function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, br
     ...(browser ? { browser } : {}),
     ...(goalTurn ? { goalTurn } : {}),
     ...(taskCommand ? { taskCommand } : {}),
-    ...(onTaskSealed ? { onTaskSealed } : {}),
+    ...(onTask ? { onTask } : {}),
     ...(makeTitle ? { makeTitle } : {}),
     ...(canvasConversationId ? { canvasConversationId } : {}),
   };
@@ -91,6 +93,12 @@ async function asRunUser<T>(body: Record<string, unknown>, who: RunFor, fn: () =
     if (p?.kind !== "run" || p.userId !== AGENT_RUN_USER || !p.agentSlug || p.agentSlug !== body["agentSlug"]) {
       throw new ActAsRefused("an agent-owned run starts only as that agent's own run");
     }
+    // Its own conversation gets its owner row here: the agent's editors open the run's texts by it.
+    const id = typeof body["conversationId"] === "string" ? body["conversationId"] : "";
+    const kind = conversationKind(id);
+    if ((kind === "automation" || kind === "agent") && !(isPersonInOrg(p) && (await claimAtCreation({ ...ownerOf(p), id, kind })))) {
+      throw new ActAsRefused("the conversation is not this agent's");
+    }
     return fn();
   }
   if (who.ownerCardApproved) return asOwnerOnApproval(userId, who.browser, fn);
@@ -98,7 +106,7 @@ async function asRunUser<T>(body: Record<string, unknown>, who: RunFor, fn: () =
 }
 
 export type RunStream =
-  | { ok: true; sessionId: string; stream: ReadableStream<Uint8Array> }
+  | { ok: true; sessionId: string; task: string; stream: ReadableStream<Uint8Array> }
   | { ok: false; status: number; error: string };
 
 /**
@@ -207,7 +215,7 @@ async function openRunStreamAsUser(body: Record<string, unknown>, who: RunFor): 
     },
   });
 
-  return { ok: true, sessionId, stream };
+  return { ok: true, sessionId, task: prepared.task, stream };
 }
 
 /** Start a run and read its stream to the end with `opts.handlers`; throws if the start is refused. */

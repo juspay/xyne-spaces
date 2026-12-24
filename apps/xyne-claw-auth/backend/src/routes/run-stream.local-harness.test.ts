@@ -298,13 +298,13 @@ describe("run/stream local harness", () => {
     }));
   });
 
-  it("tells the chat's title which run ended, and whether it was stopped or failed", async () => {
+  it("tells the chat's title which run ended, however it ended", async () => {
     const { persistRunStreamResult } = await import("./run-stream.js");
     const ended = { conversationId: "chat-conv-1", agentSlug: "assistant", userId: "user-1", orgId: "org-1", content: "hi", assistantMessageId: "assistant-1" };
     state.titled = [];
     await persistRunStreamResult({ ...ended, sessionId: "s1", status: "completed" });
     await persistRunStreamResult({ ...ended, sessionId: "s2", status: "cancelled" });
-    expect(state.titled).toEqual([expect.objectContaining({ sessionId: "s1", unfinished: false }), expect.objectContaining({ sessionId: "s2", unfinished: true })]);
+    expect(state.titled).toEqual([expect.objectContaining({ sessionId: "s1" }), expect.objectContaining({ sessionId: "s2" })]);
   });
 
   it("leaves the server path untouched when no harness target resolves", async () => {
@@ -540,7 +540,7 @@ describe("run/stream local harness", () => {
     const done = capture.frames.find((f) => f.event === "done")!;
     expect(done.data["status"]).toBe("failed");
     expect(done.data["content"]).toBe(
-      "This conversation is attached to a local folder (app), which needs the Xyne desktop app with a paired Codex or Claude CLI online.",
+      "This conversation is attached to a local folder, which needs the Xyne desktop app with a paired Codex or Claude CLI online.",
     );
     expect(state.messageUpdates.some((u) => u["status"] === "failed")).toBe(true);
   });
