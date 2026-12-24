@@ -6,6 +6,7 @@
  * same operations as plain calls: the caller already knows the user, so it
  * passes the id, and nothing has to prove it.
  */
+import { randomUUID } from "node:crypto";
 import { ClawSseParser } from "xyne-claw-shared";
 import { z } from "zod";
 import { CONFIG } from "../config.js";
@@ -24,6 +25,7 @@ import { claimAtCreation, ownerOf } from "../acl/policies/conversation.js";
 import { currentPrincipal, isPersonInOrg } from "../acl/principal.js";
 import { conversationKind } from "./conversation-kind.js";
 import { persistRunStart, prepareRun, startRun, type StartRunInput, type StartRunResult } from "./start-run.js";
+import { setRunPerson, type RunPerson } from "./spaces-request-auth.js";
 import type { BrowserRun } from "./transit.js";
 
 const log = createLogger("run-control");
@@ -36,6 +38,8 @@ export interface RunFor {
   resolveSpacesAuth?: StartRunInput["resolveSpacesAuth"];
   /** The browser's transit key and device signature, when the turn came from a chat route (transit.ts). */
   browser?: BrowserRun | undefined;
+  /** Whose access the run uses in Spaces, recorded under its session before it starts. */
+  person?: RunPerson | undefined;
   /** A /goal loop turn after the first (StartRunInput.goalTurn). */
   goalTurn?: StartRunInput["goalTurn"];
   /** The command the runtime expands (StartRunInput.taskCommand). */
@@ -76,7 +80,13 @@ function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, br
 
 /** Start a run and return once it is dispatched (or queued). */
 export async function runFor(body: Record<string, unknown>, who: RunFor = {}): Promise<StartRunResult> {
-  return asRunUser(body, who, () => startRun(inputFor(body, who, false)));
+  return asRunUser(body, who, async () => {
+    const { person } = who;
+    if (!person) return startRun(inputFor(body, who, false));
+    const sessionId = typeof body["sessionId"] === "string" && body["sessionId"] ? body["sessionId"] : randomUUID();
+    await setRunPerson(sessionId, person);
+    return startRun(inputFor({ ...body, sessionId }, who, false));
+  });
 }
 
 /**

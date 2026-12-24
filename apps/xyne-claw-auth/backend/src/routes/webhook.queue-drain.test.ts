@@ -159,6 +159,15 @@ describe("a mention that waited", () => {
     expect(JSON.parse(m.redis.get("session:sess-new")!).task).toBe("⟦ref:r_000000000000000000000001⟧");
   });
 
+  it("uses Spaces with its sender's access, also when they have to approve it again", async () => {
+    m.queue = [mention({ personFrom: "message:1" }), mention({ personFrom: "message:2" })];
+    m.startAnswer = { ok: false, status: 403, error: "approval-required" };
+    await drain();
+    expect(m.dispatched.map((d) => d.who["person"])).toEqual([{ from: "message:1", only: true }, { from: "message:2", only: true }]);
+    const kept = JSON.parse(m.redis.get(`approval-retry:${m.posted[0]!.metadata!["clawApproval"].retryToken}`)!);
+    expect(kept.retry).toMatchObject({ personFrom: "message:1" });
+  });
+
   it("asks its sender to approve it again when the approval ran out, and starts the next one", async () => {
     m.queue = [mention(), mention({ eventId: "msg-2", userId: "user-c" })];
     m.startAnswer = { ok: false, status: 403, error: "approval-required" };
@@ -186,6 +195,7 @@ describe("an agent's own automation that waited", () => {
     await drain();
     expect(m.as).toEqual([expect.objectContaining({ kind: "run", userId: "agent", agentSlug: "helper", workspaceId: "ws-1" })]);
     expect(m.dispatched[0]!.body).toMatchObject({ conversationId: agentRunConversationId("auto-sess"), task: "⟦ref:r_000000000000000000000002⟧", workspaceId: "ws-1", eventType: "automation" });
+    expect(m.dispatched[0]!.who).not.toHaveProperty("person");
   });
 
   it("is told to its workflow as failed, not started in the thread, when it names no conversation of its own", async () => {

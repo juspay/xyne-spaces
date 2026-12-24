@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({
   startRun: vi.fn(),
+  setRunPerson: vi.fn(async (_runId: string, _person: unknown) => undefined),
   prepareRun: vi.fn(),
   persistRunStart: vi.fn(async () => undefined),
   fetchClawRunWithRetry: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock("./claw-fetch.js", () => ({ fetchClawRunWithRetry: m.fetchClawRunWithRet
 vi.mock("./safe-fetch.js", () => ({ internalFetch: m.internalFetch }));
 vi.mock("./service-assertion.js", () => ({ serviceAuthHeaders: () => ({ "x-service-assertion": "a" }) }));
 vi.mock("./data-plane.js", () => ({ cancelDataPlaneRun: m.cancelDataPlaneRun }));
+vi.mock("./spaces-request-auth.js", () => ({ setRunPerson: m.setRunPerson }));
 vi.mock("./run-bridge.js", () => ({
   armHeadlessFinalizeCheck: m.armHeadlessFinalizeCheck,
   isScheduledOrAutomationEvent: (t?: string) => t === "scheduled",
@@ -107,6 +109,22 @@ describe("run-control", () => {
     const run = { kind: "run" as const, userId: "dave", ids: ["dave"], orgId: "org-1", sessionId: "s", agentSlug: "x" };
     await expect(runAs(run, () => runFor({ task: "continue" }, { userId: "carol", browser: click, ownerCardApproved: true }))).rejects.toThrow(/signed-in person/);
     expect(m.startRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("runFor records whose access the run uses before it starts, under the session it starts with", async () => {
+    m.startRun.mockImplementation(async ({ body }: { body: { sessionId: string } }) => {
+      expect(m.setRunPerson).toHaveBeenCalledWith(body.sessionId, { from: "run-0", only: true });
+      return { ok: true, sessionId: body.sessionId };
+    });
+    const person = { from: "run-0", only: true };
+    const fresh = await runFor({ task: "hi" }, { userId: "u1", background: true, person });
+    expect(fresh).toMatchObject({ ok: true, sessionId: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+    // A session the caller chose is kept.
+    await expect(runFor({ task: "hi", sessionId: "s-9" }, { userId: "u1", background: true, person })).resolves.toEqual({ ok: true, sessionId: "s-9" });
+    // Not recorded, not started.
+    m.setRunPerson.mockRejectedValueOnce(new Error("redis down"));
+    await expect(runFor({ task: "hi" }, { userId: "u1", background: true, person })).rejects.toThrow("redis down");
+    expect(m.startRun).toHaveBeenCalledTimes(2);
   });
 
   it("runFor passes the browser's key and signature beside the body, never inside it", async () => {

@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   // The run's kept Claw user token (lib/spaces-request-auth.ts), and who asked for it.
   userToken: undefined as string | undefined,
   tokenLookups: [] as unknown[][],
+  personOnly: new Set<string>(),
   // What the data plane is asked to run, and its answer.
   executed: [] as Array<{ actor: unknown; dispatch: Record<string, unknown>; argsJson: string }>,
   reply: { facts: { id: "t1" } } as Record<string, unknown>,
@@ -63,6 +64,7 @@ vi.mock("../lib/spaces-request-auth.js", () => ({
     state.tokenLookups.push(args);
     return state.userToken;
   }),
+  runIsPersonOnly: vi.fn(async (runId: string) => state.personOnly.has(runId)),
   mintSpacesHostToken: (scope: Record<string, string>) => `host:${scope["user"]}:${scope["ws"]}:${scope["server"]}${scope["run"] ? `:${scope["run"]}` : ""}`,
 }));
 vi.mock("../db.js", () => ({
@@ -89,6 +91,7 @@ describe("xyne-spaces per-call auth", () => {
     state.bot = null;
     state.userToken = undefined;
     state.tokenLookups = [];
+    state.personOnly.clear();
     state.executed = [];
     state.reply = { facts: { id: "t1" } };
   });
@@ -146,6 +149,26 @@ describe("xyne-spaces per-call auth", () => {
     state.bot = { token: "app-tok", botUserId: `u-${run}`, workspaceId: "ws-1" };
     const bot = await prepareDispatch(`u-${run}`, "xyne-spaces", { credentials: CREDS }, "spaces-search", {}, undefined, undefined, {}, {}, "run-1");
     expect(bot.meta).toEqual({ xyneSpacesAuth: { token: "app-tok" } });
+  });
+
+  it("refuses a person's run without their token, instead of using the agent's access", async () => {
+    state.personOnly.add("run-1");
+    const dispatch = (runId: string) => prepareDispatch(`u-${run}`, "xyne-spaces", { credentials: CREDS }, "spaces-search", {}, undefined, undefined, {}, {}, runId);
+    await expect(dispatch("run-1")).rejects.toThrow(/access of the person who asked/);
+    // With their token it runs as them; a run that isn't a person's still uses the agent's access.
+    expect((await dispatch("run-2")).meta).toEqual({ xyneSpacesAuth: { agentToken: "tok-1" } });
+    state.userToken = "user-jwt";
+    expect((await dispatch("run-1")).meta).toEqual({ xyneSpacesAuth: { agentToken: "tok-1", clawUserToken: "user-jwt" } });
+  });
+
+  it("refuses a person's run the app's credentials, which an agent not added to the workspace falls back to", async () => {
+    state.personOnly.add("run-1");
+    state.live = null;
+    state.userToken = "user-jwt";
+    const app = { url: "https://spaces.example", token: "app-tok", authMode: "app", userId: "bot-1", workspaceId: "ws-1" };
+    const dispatch = (runId: string) => prepareDispatch(`u-${run}`, "xyne-spaces", { credentials: app }, "spaces-search", {}, undefined, undefined, {}, {}, runId);
+    await expect(dispatch("run-1")).rejects.toThrow(/access of the person who asked/);
+    expect((await dispatch("run-2")).meta).toEqual({ xyneSpacesAuth: { token: "app-tok" } });
   });
 
   it("does not attach Spaces auth to other servers", async () => {

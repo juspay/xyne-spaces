@@ -26,6 +26,10 @@ describe("automation detection", () => {
     expect(gate).toContain("runCtx?.externalResultCallback");
   });
 
+  it("never swaps a person's run, whose session may carry an automation's context", () => {
+    expect(helper()).toContain("const useAppMode = isAutomationRun && !(await runIsPersonOnly(sessionId));");
+  });
+
   it("sets isAutomation on both automation dispatch contexts in webhook.ts", () => {
     // Site 1: the interpose SessionContext. Site 2: the recovery context —
     // which is the one the proxy MISSES for plain-callback automations

@@ -1,6 +1,7 @@
 /**
  * A recovery retry (run-recovery-worker.ts dispatchRetry) writes its row before dispatch; when the
  * run start refuses it, that row is marked failed instead of staying "running".
+ * It uses Spaces with the access of the run it retries.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -10,6 +11,8 @@ const m = vi.hoisted(() => ({
   started: { ok: false, status: 403, error: "start refused" } as { ok: boolean; status?: number; error?: string; sessionId?: string },
   failed: [] as Array<[string, string]>,
   dispatched: [] as Array<Record<string, unknown>>,
+  who: [] as Array<Record<string, unknown>>,
+  queued: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("bullmq", () => ({
@@ -30,13 +33,13 @@ vi.mock("../redis.js", () => ({
 vi.mock("../config.js", () => ({ CONFIG: { internalUrl: "http://claw.invalid" } }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../lib/spaces-api.js", () => ({ spacesAppFetch: vi.fn() }));
-vi.mock("../lib/message-queue.js", () => ({ enqueueMessage: vi.fn() }));
+vi.mock("../lib/message-queue.js", () => ({ enqueueMessage: vi.fn(async (msg: Record<string, unknown>) => (m.queued.push(msg), { enqueued: true })) }));
 const plane = vi.hoisted(() => ({ runInputMarkers: vi.fn() }));
 vi.mock("../lib/data-plane.js", () => plane);
 vi.mock("./run-execution-queue.js", () => ({ isRunWaitingInQueue: vi.fn(async () => false) }));
 vi.mock("../services/storageService.js", () => ({ gcsService: { getFileBuffer: async () => { throw new Error("404"); } } }));
 vi.mock("../lib/run-control.js", () => ({
-  runFor: vi.fn(async (body: Record<string, unknown>) => (m.dispatched.push(body), m.started)),
+  runFor: vi.fn(async (body: Record<string, unknown>, who: Record<string, unknown>) => (m.dispatched.push(body), m.who.push(who), m.started)),
 }));
 vi.mock("../repositories/index.js", () => ({
   agentRunRepository: {
@@ -51,6 +54,8 @@ initRunRecoveryWorker();
 beforeEach(() => {
   m.failed = [];
   m.dispatched = [];
+  m.who = [];
+  m.queued = [];
   m.redis = new Map([["run-recovery:root-1", JSON.stringify({
     rootSessionId: "root-1", activeSessionId: "root-1", status: "running", retriesUsed: 0, maxRetries: 3,
     timeoutMs: 60_000, retryBackoffMs: 1_000, lastHeartbeatAt: 0, retryScheduled: true, lastError: null,
@@ -93,5 +98,26 @@ describe("registerRunRecovery", () => {
   it("refuses plain text when the run has no stored markers", async () => {
     plane.runInputMarkers.mockResolvedValue(undefined);
     await expect(register("plain task")).rejects.toThrow(/no stored run/);
+  });
+});
+
+describe("whose access a recovery retry uses in Spaces", () => {
+  const retry = () => m.processor!({ data: { type: "dispatch", rootSessionId: "root-1", reason: "no heartbeat" } });
+
+  it("is that of the run it retries", async () => {
+    m.started = { ok: true, sessionId: "started" };
+    await retry();
+    expect(m.who[0]).toMatchObject({ person: { from: "root-1" } });
+  });
+
+  it("goes with a person's run that is queued behind another one, and only with a person's", async () => {
+    m.started = { ok: false, status: 409, error: "session_locked" };
+    const state = m.redis.get("run-recovery:root-1")!;
+    await retry();
+    expect(m.queued[0]).not.toHaveProperty("personFrom");
+    m.redis.set("run-recovery:root-1", state);
+    m.redis.set("claw:run-person-only:root-1", "1");
+    await retry();
+    expect(m.queued[1]).toMatchObject({ personFrom: "root-1" });
   });
 });

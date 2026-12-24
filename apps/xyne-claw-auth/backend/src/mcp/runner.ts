@@ -5,7 +5,7 @@ import { STATIC_ADAPTERS } from "./static-adapters.js";
 import { resolveConnectorDefinitionForUser, effectiveWriteTools } from "./connector-definitions.js";
 import { resolveAgentSpacesAuth } from "../surfaces/spaces/user-auth.js";
 import { spacesUserIdForClawUser } from "../lib/users-jit.js";
-import { mintSpacesHostToken, runClawUserToken } from "../lib/spaces-request-auth.js";
+import { mintSpacesHostToken, runClawUserToken, runIsPersonOnly } from "../lib/spaces-request-auth.js";
 import { SPACES_SESSION_CREDENTIAL_SERVER_TYPES } from "../lib/spaces-session-server-types.js";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
@@ -19,7 +19,7 @@ import { getAgentBotAuth, type AgentBotAuth } from "../lib/spaces-bot.js";
 import { EXTRA_CONNECTORS } from "./extra-connectors.js";
 import { mcpExecutor, mcpServiceConfigured } from "./executor.js";
 import { connectionActor, executeSpacesCall } from "../lib/data-plane.js";
-import { SPACES_USER_TOKEN_REQUIRED } from "../lib/flow-action-error.js";
+import { SPACES_PERSON_REQUIRED, SPACES_USER_TOKEN_REQUIRED } from "../lib/flow-action-error.js";
 import { canonicalJson } from "xyne-claw-shared/mcp/canonical-json";
 import type { DispatchFlags, DispatchRequest } from "xyne-claw-shared/mcp/protocol";
 import type { ConnectorSpec } from "xyne-claw-shared/mcp/connectors/launch";
@@ -248,6 +248,9 @@ async function resolveSession(
           credentials = { ...credentials, userId: spacesUserId };
         }
       }
+      // A person's run uses Spaces with their token or not at all, whichever way the credentials
+      // above were resolved: never with what the agent's bot can see.
+      if (userTokenKey && !credentials["clawUserToken"] && (await runIsPersonOnly(userTokenKey))) throw new Error(SPACES_PERSON_REQUIRED);
     }
   }
 

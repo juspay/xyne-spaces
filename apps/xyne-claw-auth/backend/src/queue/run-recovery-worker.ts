@@ -14,6 +14,7 @@ import type { SpacesHistoryRequest } from "../lib/data-plane.js";
 import { withRunMarkers } from "../lib/session-context.js";
 import { runFor } from "../lib/run-control.js";
 import { isAgentRunUser } from "../lib/agent-owned-run.js";
+import { runIsPersonOnly } from "../lib/spaces-request-auth.js";
 import { runAs, type Principal } from "../acl/principal.js";
 import { agentPrincipal, userPrincipal } from "../acl/identity.js";
 import { agentRunRepository } from "../repositories/index.js";
@@ -379,6 +380,7 @@ async function enqueueLockContentionRun(state: RunRecoveryState): Promise<boolea
     ...(sessionContext.runMessage ? { runMessage: sessionContext.runMessage } : {}),
     ...(sessionContext.spacesAgent ? { spacesAgent: sessionContext.spacesAgent } : {}),
     ...(sessionContext.runMessage && sessionContext.senderSpacesUserId ? { spacesUserId: sessionContext.senderSpacesUserId } : {}),
+    ...((await runIsPersonOnly(state.activeSessionId)) ? { personFrom: state.activeSessionId } : {}),
     // Keep the experiment context across the queue hop, or the drained run comes
     // back without its ledger tools (see RecoveryDispatchPayload.experiment).
     ...(dispatchPayload.experiment ? { experiment: dispatchPayload.experiment } : {}),
@@ -618,6 +620,7 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
       userId: redispatchBody.userId ? String(redispatchBody.userId) : undefined,
       // The retry's row holds its own run's marker, not the copied one (its conversation may differ).
       ...(retryRow ? { onTask: async (marker: string) => void (await agentRunRepository.setTask(retry.sessionId, marker)) } : {}),
+      person: { from: state.activeSessionId },
     });
 
     if (!started.ok) {

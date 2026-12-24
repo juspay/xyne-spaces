@@ -12,7 +12,7 @@ vi.mock("../redis.js", () => ({
 vi.mock("./spaces-db.js", () => ({ getWorkspaceIdForUser: async () => null }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ warn: () => {}, info: () => {}, error: () => {} }) }));
 
-const { CLAW_USER_TOKEN_HEADER, clawUserTokenFromRequest, takeEventClawUserToken, rememberRunClawUserToken, runClawUserToken } =
+const { CLAW_USER_TOKEN_HEADER, clawUserTokenFromRequest, takeEventClawUserToken, rememberRunClawUserToken, runClawUserToken, runIsPersonOnly, setRunPerson } =
   await import("./spaces-request-auth.js");
 
 const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
@@ -37,14 +37,15 @@ describe("a run's token on Spaces' request", () => {
   });
 });
 
-describe("a mention's token", () => {
-  it("always leaves the event's payload, and is kept only for a mention by the event's sender", () => {
+describe("a mention's or direct message's token", () => {
+  it("always leaves the event's payload, and is kept only for one by the event's sender", () => {
     const token = userToken("su-1");
     const event = (eventType: string) => ({ eventType, payload: { userId: "su-1", cleanContent: "hi", clawUserToken: token } });
-    const mention = event("APP_MENTIONED");
-    expect(takeEventClawUserToken(mention, "su-1")).toBe(token);
-    expect(mention.payload).toEqual({ userId: "su-1", cleanContent: "hi" });
-    for (const [other, sender] of [[event("DIRECT_MESSAGE"), "su-1"], [event("APP_MENTIONED"), "su-2"]] as const) {
+    for (const asked of [event("APP_MENTIONED"), event("DIRECT_MESSAGE")]) {
+      expect(takeEventClawUserToken(asked, "su-1")).toBe(token);
+      expect(asked.payload).toEqual({ userId: "su-1", cleanContent: "hi" });
+    }
+    for (const [other, sender] of [[event("USER_MENTIONED"), "su-1"], [event("APP_MENTIONED"), "su-2"], [event("DIRECT_MESSAGE"), "su-2"]] as const) {
       expect(takeEventClawUserToken(other, sender)).toBeUndefined();
       expect(other.payload).not.toHaveProperty("clawUserToken");
     }
@@ -69,5 +70,34 @@ describe("a run's kept token", () => {
     await rememberRunClawUserToken("run-2", undefined);
     await rememberRunClawUserToken("run-3", "garbage");
     expect([...store.keys()]).toEqual(["claw:run-user-token:run-1"]);
+  });
+});
+
+describe("whose access a run uses in Spaces", () => {
+  it("is the person's for every run that continues theirs", async () => {
+    const token = userToken("su-1");
+    await setRunPerson("message:1", { token, only: true });
+    await setRunPerson("run-1", { from: "message:1", only: true });
+    await setRunPerson("run-2", { from: "run-1" });
+    for (const run of ["run-1", "run-2"]) {
+      expect(await runClawUserToken(run, "su-1", "ws-1")).toBe(token);
+      expect(await runIsPersonOnly(run)).toBe(true);
+    }
+  });
+
+  it("stays the person's when their token is gone or never came", async () => {
+    await setRunPerson("run-1", { token: undefined, only: true });
+    // What it continues has expired altogether.
+    await setRunPerson("run-2", { from: "message:gone", only: true });
+    for (const run of ["run-1", "run-2"]) {
+      expect(await runClawUserToken(run, "su-1", "ws-1")).toBeUndefined();
+      expect(await runIsPersonOnly(run)).toBe(true);
+    }
+  });
+
+  it("leaves a run that continues an agent's own run as it was", async () => {
+    await setRunPerson("run-2", { from: "automation-1" });
+    expect(await runIsPersonOnly("run-2")).toBe(false);
+    expect(store.size).toBe(0);
   });
 });

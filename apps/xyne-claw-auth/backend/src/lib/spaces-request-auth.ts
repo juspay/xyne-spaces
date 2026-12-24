@@ -1,7 +1,7 @@
 /**
- * The Claw user token Spaces gives a run it starts for a person (a header, or a mention
- * event's payload): kept by run id in Redis for that run's Spaces calls (mcp/runner.ts), never in
- * Postgres, logs, prompts or responses.
+ * The Claw user token Spaces gives a run it starts for a person (a header, or a mention or direct
+ * message event's payload): kept by run id in Redis for that run's Spaces calls (mcp/runner.ts),
+ * never in Postgres, logs, prompts or responses.
  */
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
@@ -24,6 +24,9 @@ export const CLAW_USER_TOKEN_HEADER = "x-xyne-claw-user-token";
  */
 const CLAW_USER_TOKEN_TTL_SECONDS = 6 * 60 * 60;
 const runTokenKey = (runId: string) => `claw:run-user-token:${runId}`;
+/** Longer than anything that starts a run from another one keeps it (run recovery: 24 hours). */
+const PERSON_ONLY_TTL_SECONDS = 48 * 60 * 60;
+const personOnlyKey = (runId: string) => `claw:run-person-only:${runId}`;
 
 const ClawUserClaims = z.object({ sub: z.string().min(1), workspaceId: z.string().min(1) });
 
@@ -53,17 +56,18 @@ export function clawUserTokenFromRequest(
 }
 
 /**
- * The token a person's mention of an agent carries (`payload.clawUserToken`), taken off the event
- * before anything logs, stores or prompts it; returned only for a mention by `spacesUserId`, the
- * sender the event token names.
+ * The token a person's mention of an agent, or direct message to one, carries
+ * (`payload.clawUserToken`), taken off the event before anything logs, stores or prompts it;
+ * returned only for one by `spacesUserId`, the sender the event token names.
  */
 export function takeEventClawUserToken(event: unknown, spacesUserId: string): string | undefined {
   const payload = (event as { payload?: unknown } | null)?.payload;
   if (!payload || typeof payload !== "object") return undefined;
   const token = (payload as Record<string, unknown>)["clawUserToken"];
   delete (payload as Record<string, unknown>)["clawUserToken"];
-  const mention = (event as { eventType?: unknown }).eventType === "APP_MENTIONED";
-  return mention && clawUserClaims(token)?.sub === spacesUserId ? (token as string) : undefined;
+  const { eventType } = event as { eventType?: unknown };
+  const asksAgent = eventType === "APP_MENTIONED" || eventType === "DIRECT_MESSAGE";
+  return asksAgent && clawUserClaims(token)?.sub === spacesUserId ? (token as string) : undefined;
 }
 
 /** Keeps `token` for run `runId`'s Spaces calls: in Redis, for the run's life. */
@@ -87,6 +91,34 @@ export async function runClawUserToken(runId: string, spacesUserId: string, work
   }
   const claims = clawUserClaims(token);
   return claims && claims.sub === spacesUserId && claims.workspaceId === workspaceId ? (token as string) : undefined;
+}
+
+/** Whose access a run uses in Spaces. */
+export interface RunPerson {
+  /** Their Claw user token, when the request or event that starts the run carried one. */
+  token?: string | undefined;
+  /** Else the run (or waiting message) this one continues: its token and its `only` carry over. */
+  from?: string | undefined;
+  /** The run uses Spaces only as the person: without their token its Spaces calls are refused. */
+  only?: boolean | undefined;
+}
+
+/**
+ * Records whose access run `runId` uses in Spaces, before it starts. `runId` may also name a
+ * message that waits for its run (lib/message-queue.ts QueuedMessage.personFrom).
+ */
+export async function setRunPerson(runId: string, person: RunPerson): Promise<void> {
+  const redis = redisService.getConnection();
+  if (person.only || (person.from && (await runIsPersonOnly(person.from)))) {
+    await redis.set(personOnlyKey(runId), "1", "EX", PERSON_ONLY_TTL_SECONDS);
+  }
+  const token = person.token ?? (person.from ? await redis.get(runTokenKey(person.from)) : undefined);
+  await rememberRunClawUserToken(runId, token ?? undefined);
+}
+
+/** Whether run `runId` uses Spaces only as its person (RunPerson.only). Throws when Redis can't say. */
+export async function runIsPersonOnly(runId: string): Promise<boolean> {
+  return (await redisService.getConnection().get(personOnlyKey(runId))) !== null;
 }
 
 const HOST_TOKEN_TTL_SECONDS = 900;
