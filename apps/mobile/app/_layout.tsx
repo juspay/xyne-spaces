@@ -49,7 +49,7 @@ import type { ColdStartCallInfo } from '@/src/services/ColdStartCallDetector';
 import { navigateToCallDeepLinkIfApplicable, parseCallDeepLink } from '@/src/utils/callDeepLink';
 import { parseMessageDeepLink } from '@/src/utils/messageDeepLink';
 import { parseRecordingDeepLink } from '@/src/utils/recordingDeepLink';
-import { sendRecordingAction } from '@/src/stores/recordingStore';
+import { getRecordingState, sendRecordingAction } from '@/src/stores/recordingStore';
 import { openTicketDeepLink, parseTicketDeepLink } from '@/src/utils/ticketDeepLink';
 import { registerDeepLinkQueue } from '@/src/utils/pendingDeepLink';
 import { useDeepLinkWorkspaceSwitch } from '@/src/hooks/useDeepLinkWorkspaceSwitch';
@@ -686,10 +686,18 @@ function RootLayoutNav(): ReactElement {
       // or the Android in-process broadcast's defensive fallback). Dispatch
       // first — recordingStore's state is synchronous and the recordings
       // screen reads it on mount via useSyncExternalStore, so no race.
-      // Start only opens the screen: this URL can come from any website or app,
-      // so turning the microphone on needs the user's own tap on Start.
-      if (recordingLink.action === 'stop') {
-        sendRecordingAction({ type: 'requestStop' });
+      // This URL can come from any website or app, so it never acts by itself:
+      // start only opens the screen, and stop asks first.
+      const { status } = getRecordingState();
+      if (recordingLink.action === 'stop' && (status === 'recording' || status === 'starting')) {
+        Alert.alert('Stop recording?', undefined, [
+          { text: 'Keep recording', style: 'cancel' },
+          {
+            text: 'Stop',
+            style: 'destructive',
+            onPress: (): void => sendRecordingAction({ type: 'requestStop' }),
+          },
+        ]);
       }
       router.push({ pathname: '/(protected)/(shortcuts)/recordings' as never });
       pendingDeepLinkRef.current = null;
