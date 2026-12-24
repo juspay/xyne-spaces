@@ -1,4 +1,4 @@
-import { agentIdentity, buildAgentUpdateApprovalFlow, type AgentChange, type FlowDefinition } from "xyne-claw-shared";
+import { agentIdentity, buildAgentUpdateApprovalFlow, promptOnCard, type AgentChange, type FlowDefinition } from "xyne-claw-shared";
 import { agentRepository } from "../repositories/index.js";
 import { buildAvailableToolsCatalog } from "../routes/tools.js";
 import {
@@ -81,13 +81,16 @@ export function describeAgentUpdate(
     changes.push({ field, label, ...(before ? { before } : {}), after });
   }
 
-  // The prompt is a stored text (G4): the card says that it changes, never what it says.
+  // The card shows the whole prompt that Apply stores. The current one is a stored text (G4) and
+  // stays off the card.
   const edits = Array.isArray(params["promptEdits"]) ? params["promptEdits"].length : 0;
   if (edits > 0) {
     changes.push({ field: "systemPrompt", label: "System prompt", after: `changed (${edits} edit${edits === 1 ? "" : "s"})` });
     notes.push("Prompt edits are approved in Claw on the web.");
   } else if (text(params["systemPrompt"])) {
-    changes.push({ field: "systemPrompt", label: "System prompt", after: `replaced (${text(params["systemPrompt"]).length} characters)` });
+    const prompt = promptOnCard(text(params["systemPrompt"]));
+    changes.push({ field: "systemPrompt", label: "New system prompt (replaces the current one)", after: prompt ?? "too long to show here" });
+    if (prompt === undefined) notes.push("This prompt is too long to approve here. Change it in Claw on the web.");
   }
 
   if (tools) {
