@@ -112,7 +112,7 @@ export async function approveClawDevice(
   } catch (err) {
     const failure = approvalFailure(err, 'approval from the turn card failed');
     // The desktop app is approved in a browser instead (ClawDeviceApproval).
-    return failure === 'passkeys-unsupported' && approvedInBrowser() ? 'app-not-approved' : failure;
+    return failure === 'passkeys-unsupported' && isDesktopApp() ? 'app-not-approved' : failure;
   }
 }
 
@@ -130,7 +130,7 @@ function approvalFailure(err: unknown, what: string): PasskeyFailure {
  * Whether this is the desktop app, which is approved in the user's browser. Its built-in browser
  * panel isn't: a page there can't open one.
  */
-export const approvedInBrowser = (): boolean =>
+export const isDesktopApp = (): boolean =>
   typeof window !== 'undefined' && typeof window.electronAPI?.openExternal === 'function';
 
 /** The page where a browser approves the desktop app (routes/ApproveDeviceScreen). */
