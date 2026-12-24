@@ -19,7 +19,7 @@ import { VESPA_SCHEMAS, type InsertDocument, type VespaSchema } from '@/vespa/sr
 import vespaSettings, { CLUSTER, NAMESPACE } from '@/vespa/vespaConfig';
 import { indexesBehindEncryption, sealForVespaGateway } from '@/services/encryption/transformForRecipient';
 import { documentBuildDeps } from './documentBuild';
-import { BRAIN_SCHEMAS } from './orchestratorClient';
+import { BRAIN_SCHEMAS } from './brainSchemas';
 import { decodeRow } from './wireRow';
 
 /**
