@@ -1,5 +1,5 @@
 import { ticketSchema, type VespaSearchResponse } from '../types';
-import { highlightText, calculatePrefixBoost } from './highlight';
+import { highlightText, calculatePrefixBoost } from '@xyne/shared/utils/searchHighlight';
 import type { ILogger } from '../services/searchService';
 
 interface ProcessResult {

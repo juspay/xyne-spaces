@@ -2,6 +2,7 @@ import { route } from '../../../../core/api-route.js';
 import { unreadableString } from '../../../../core/unreadable-string.js';
 import { z } from 'zod';
 import { searchAnswerSchema } from '../hits.js';
+import { searchWords } from '../words.js';
 
 // ── Claw's Vespa tools (/vespaSearch/claw/areas/..., /activity-profile) ──
 
@@ -34,17 +35,6 @@ export const clawVespaHitFields = z
     memberCount: z.number(), replyCount: z.number(), fileSize: z.number(),
   })
   .partial();
-
-/** Text searched for, `min` to `max` characters when readable; sealed, its ciphertext (up to 3 bytes a character, in base64). */
-const searchWords = (max: number, min = 0) =>
-  unreadableString(
-    z
-      .string()
-      .trim()
-      .min(min)
-      .max(max * 6 + 100)
-      .refine((value) => value.startsWith('ENC:') || value.length <= max, `at most ${max} characters`),
-  );
 
 const clawVespaHit = z.object({ relevance: z.number(), fields: clawVespaHitFields });
 const countBucket = z.object({ key: z.number(), count: z.number() });

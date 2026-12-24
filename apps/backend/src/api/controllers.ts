@@ -247,7 +247,7 @@ export { sdlcAddChannelRepositories, sdlcChannelContext, sdlcChannelNavTarget, s
 export { migrateToSharedSub, seedSyncCursors } from '@/api/integrations/google/google.controller';
 export { deskCallSettings, deskCallSettingsDelete, deskCallSettingsSet, telephonyConnection, telephonyConnectionCreate, telephonyConnectionDelete, telephonyConnections, telephonyConnectionUpdate, telephonyLinkCall, telephonyProviders, telephonyRoutingKeys, telephonySoftphone, telephonySubscribe } from '@/api/integrations/telephony/telephony.controller';
 export { memoryCleanupAll, memoryDelete, memoryDeleteSessions, memoryIndex, memoryReplaceSession, memorySearch, memorySessionHistory, memoryUpdate } from '@/api/memory/memory.controller';
-export { vespaSchema, vespaSearch, vespaSearchIntent } from '@/api/vespa-search/vespa-search.controller';
+export { vespaSchema, vespaSearch, vespaSearchIntent, vespaSearchText } from '@/api/vespa-search/vespa-search.controller';
 export { internalSdlcAgentRegistered, internalSdlcHubKnowledge, internalSdlcHubSkill, internalSdlcRepositoryContext } from '@/api/internal/sdlc.controller';
 export { internalDeadTransitKeyOwners, internalTransitKeyOwnerInWorkspace } from '@/api/internal/transitKeyOwners.controller';
 export { internalAutodraftCallback, internalAutomationClawCallback, internalCallAiClawCallback, internalClawUserProfile, internalConversationAccess, internalDeskCanvasCallback, internalDeskReportCallback, internalTwinReplyDraft, internalWorkflowClawCallback } from '@/api/internal/s2s.controller';

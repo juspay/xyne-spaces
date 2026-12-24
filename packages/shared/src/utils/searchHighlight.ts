@@ -20,6 +20,9 @@ const getLevenshteinDistance = (a: string, b: string): number => {
   return matrix[b.length][a.length];
 };
 
+/** A word in any script, with its accents and vowel signs; symbols separate words. */
+const WORD = /[\p{L}\p{M}\p{N}_]+/gu;
+
 /**
  * Check if two words match by dynamic prefix
  * Prefix length = Max(4, queryWordLength - 4)
@@ -40,19 +43,17 @@ const isPrefixMatch = (queryWord: string, documentWord: string): boolean => {
   return queryPrefix === docPrefix;
 };
 
-export const highlightFuzzyText = (text: string, query: string): string => {
+const highlightFuzzyText = (text: string, query: string): string => {
   if (!query || !text) return text;
 
   const queryWords = [...new Set(
-    query.toLowerCase()
-      .split(/\s+/)
+    (query.toLowerCase().match(WORD) ?? [])
       .filter(w => w.length > 2)
   )];
 
   if (queryWords.length === 0) return text;
 
-  return text.split(/(\b)/).map((token) => {
-    if (!/\w/.test(token)) return token;
+  return text.replace(WORD, (token) => {
 
     const lowerToken = token.toLowerCase();
 
@@ -76,7 +77,7 @@ export const highlightFuzzyText = (text: string, query: string): string => {
     });
 
     return isMatch ? `<hi>${token}</hi>` : token;
-  }).join('');
+  });
 };
 
 /** Apply a transform only to text outside existing <hi>...</hi> spans, so passes never nest tags. */
@@ -87,7 +88,7 @@ const outsideHi = (text: string, fn: (segment: string) => string): string =>
  * Bold known mention display name(s) as one contiguous phrase (Slack-style, verbatim not
  * per-token), pulling an optional leading @/# sigil inside the highlight.
  */
-export const highlightMentionNames = (text: string, names: string[]): string => {
+const highlightMentionNames = (text: string, names: string[]): string => {
   const uniq = [...new Set(names.map(n => n.trim()).filter(Boolean))].sort((a, b) => b.length - a.length);
   if (!text || !uniq.length) return text;
   // Word-boundary anchored so a name matches only as a whole token ("Test" must not bold

@@ -607,7 +607,7 @@ export const auth = defineAuth(api, {
     update: 'session',
     delete: 'session',
   },
-  vespaSearch: { claw: 'app', search: 'session', intent: 'session', schema: 'session' },
+  vespaSearch: { claw: 'app', searchText: 'session', search: 'session', intent: 'session', schema: 'session' },
   sdlc: 'session',
   canvas: {
     claw: 'app',

@@ -24,7 +24,7 @@ import { YqlBuilder, type SlackFilters, type TicketFilters, type FileFilters, ty
 import {
   filterByNativeRank,
 } from '../utils/responseProcessor';
-import { highlightText } from '../utils/highlight';
+import { escapeSearchText, highlightText, isCiphertextValue, isExactSearch, type SearchTextInfo } from '@xyne/shared';
 import { config as appConfig, superpositionDefault } from '@/config/env';
 import { superpositionClient } from '@/services/superpositionClient';
 import { sudoQueryService } from '@/services/hyperAnalytics/sudoQueryService';
@@ -38,37 +38,6 @@ import { escapeYqlString } from '@/utils/yqlEscape';
 const DEFAULT_PRESENTATION_SUMMARY = 'lean';
 // Gateway mode: `lean` without the hashed fields the backend refills from Postgres (vespa-core-1 document-summary hydrate).
 const HYDRATE_SUMMARY = 'hydrate';
-
-function escapeQueryForUserInput(query: string): string {
-  if (!query) return query;
-
-  // Strip leading/trailing whitespace
-  const trimmed = query.trim();
-
-  // If the entire query is only special characters with no alphanumeric content,
-  // return empty string to avoid Vespa parse errors
-  if (!/[a-zA-Z0-9]/.test(trimmed)) {
-    return '';
-  }
-
-  return trimmed
-    .replace(/\\/g, '\\\\')
-    .replace(/"/g, '\\"')
-    .replace(/!/g, '\\!')
-    .replace(/\(/g, '\\(')
-    .replace(/\)/g, '\\)')
-    .replace(/\[/g, '\\[')
-    .replace(/\]/g, '\\]')
-    .replace(/:/g, '\\:')
-    .replace(/\*/g, '\\*')
-    .replace(/\?/g, '\\?')
-    .replace(/\|/g, '\\|')
-    .replace(/&/g, '\\&')
-    .replace(/~/g, '\\~')
-    .replace(/\^/g, '\\^')
-    .replace(/\$/g, '\\$')
-    .replace(/'/g, "\\'");
-}
 
 /**
  * Optional debug hook: when supplied, searchVespa calls back with the actual
@@ -123,6 +92,11 @@ interface SearchOptions {
    * exact phrase. For prose, such as a draft, rather than a search someone typed.
    */
   literalQuery?: boolean;
+  /**
+   * The query was made ready by the client (prepareSearchText) and may be encrypted: it is passed on
+   * as it is, and what would have been read from it comes from here.
+   */
+  queryInfo?: SearchTextInfo;
 }
 
 export interface ILogger {
@@ -171,6 +145,7 @@ export class SearchService {
       orgId?: string;
       limit?: number;
       offset?: number;
+      queryInfo?: SearchTextInfo;
     },
   ): Promise<{
     results: Array<{
@@ -195,7 +170,7 @@ export class SearchService {
     const limit = opts.limit ?? 50;
     const offset = opts.offset ?? 0;
     const view = opts.view;
-    const searchQuery = escapeQueryForUserInput(query);
+    const searchQuery = opts.queryInfo ? query : escapeSearchText(query);
     if (!searchQuery) return { results: [], total: 0 };
 
     // Workspace-scoped installs (install user's workspaceId — same join as
@@ -228,7 +203,7 @@ export class SearchService {
       return { results: [], total: 0 };
     }
 
-    const useSemantic = query.trim().length > 3;
+    const useSemantic = opts.queryInfo ? opts.queryInfo.semantic : query.trim().length > 3;
 
     const { yql, params } = this.yqlBuilder.buildAppYql({
       view,
@@ -252,7 +227,7 @@ export class SearchService {
     };
 
     try {
-      const response = await this.vespa.search<VespaSearchResponse>(payload as any);
+      const response = await this.vespa.search<VespaSearchResponse>(payload as any, { privateQuery: !!opts.queryInfo });
       const root = (response?.root ?? {}) as any;
       const total = root?.fields?.totalCount ?? 0;
       const children = (root?.children ?? []) as Array<any>;
@@ -327,6 +302,7 @@ export class SearchService {
         captureDebug,
         privateQuery = false,
         literalQuery = false,
+        queryInfo,
       } = options;
       // alpha belongs to `tunable` alone; every other profile searches exactly as without it.
       const alpha = rankProfile === RankProfile.tunable ? requestedAlpha : undefined;
@@ -339,19 +315,13 @@ export class SearchService {
       // Exact-match mode: the user wrapped the whole query in double quotes (e.g. "quarterly
       // report") to match it as a strict adjacent-term phrase (grammar:"phrase" + rules.off),
       // with no fuzzy/semantic broadening. Detect on the raw query, before any keyword stripping.
-      const rawTrimmedQuery = query?.trim() ?? '';
-      const isExactMatch =
-        !literalQuery &&
-        rawTrimmedQuery.length >= 2 &&
-        rawTrimmedQuery.startsWith('"') &&
-        rawTrimmedQuery.endsWith('"') &&
-        rawTrimmedQuery.slice(1, -1).trim().length > 0;
+      const isExactMatch = queryInfo ? queryInfo.exactMatch : !literalQuery && isExactSearch(query ?? '');
 
       // Parse time keywords from query — skipped for exact match so a quoted word like
       // "yesterday" is searched literally instead of being consumed as a time filter.
-      const parsedQuery: ParsedTimeQuery = parseTimeKeywords(isExactMatch || literalQuery ? '' : query);
-      const searchQuery = isExactMatch
-        ? rawTrimmedQuery.slice(1, -1).trim()
+      const parsedQuery: ParsedTimeQuery = parseTimeKeywords(isExactMatch || literalQuery || queryInfo ? '' : query);
+      const searchQuery = isExactMatch && !queryInfo
+        ? query.trim().slice(1, -1).trim()
         : parsedQuery.cleanedQuery || query;
       const freshnessWeight = parsedQuery.config?.freshnessWeight ?? 0.0;
       const filteringWeight = parsedQuery.config?.filteringWeight ?? 0.0;
@@ -420,7 +390,7 @@ export class SearchService {
         }
       }
 
-      const queryWordCount = searchQuery?.trim().split(/\s+/).filter(Boolean).length || 0;
+      const queryWordCount = queryInfo?.wordCount ?? (searchQuery?.trim().split(/\s+/).filter(Boolean).length || 0);
       // Fetch personalization weights if using personalized rank profile
       let channelWeights = {};
       let userWeights = {};
@@ -463,7 +433,7 @@ export class SearchService {
       const summaryClass = appConfig.vespa.hydrateResultsFromDb && requestedSummary === DEFAULT_PRESENTATION_SUMMARY
         ? HYDRATE_SUMMARY : requestedSummary;
       const buildPayload = (useSemanticAnyway: boolean, wsId: string | undefined) => {
-        const escapedQuery = escapeQueryForUserInput(searchQuery);
+        const escapedQuery = queryInfo ? searchQuery : escapeSearchText(searchQuery ?? '');
         const effectiveQuery = escapedQuery || '*';
         const { yql, params: boundParams } = this.yqlBuilder.buildYql(
           effectiveQuery,
@@ -478,7 +448,7 @@ export class SearchService {
           userId,
           mail,
           call,
-          useSemanticAnyway,
+          useSemanticAnyway && (queryInfo?.semantic ?? true),
           wsId,
           sort,
           isExactMatch,
@@ -487,9 +457,8 @@ export class SearchService {
           alpha === 1,
         );
 
-        const hasQuery = !!(searchQuery && searchQuery.trim());
-        const queryLength = searchQuery?.trim().length || 0;
-        const shouldEmbed = hasQuery && queryLength > 3 && useSemanticAnyway;
+        const isSemantic = queryInfo ? queryInfo.semantic : (searchQuery?.trim().length || 0) > 3;
+        const shouldEmbed = isSemantic && useSemanticAnyway;
 
         return {
           yql,
@@ -580,7 +549,7 @@ export class SearchService {
       // Vespa may hold hashed values (encryption gateway): refill with plaintext before anything reads or highlights it.
       // Loaded lazily: a static import closes a cycle back to services/vespaSearch, which crashes the worker at startup.
       const { hydrateHitsFromDb } = await import('@/services/vespaSearch/hydrateHits');
-      await hydrateHitsFromDb(response, { query: searchQuery, mentionNames: mentionHighlights, addMissing: summaryClass === HYDRATE_SUMMARY });
+      await hydrateHitsFromDb(response, { query: searchQuery, readable: !isCiphertextValue(searchQuery), mentionNames: mentionHighlights, addMissing: summaryClass === HYDRATE_SUMMARY });
       const exactDuration = Date.now() - exactStartTime;
 
        // Filter by nativerank if enabled
@@ -668,7 +637,7 @@ export class SearchService {
         userId,
         apps: app.join(','),
         searchQuery: privateQuery ? '' : searchQuery || '',
-        queryLength: searchQuery?.trim()?.split(/\s+/)?.filter(Boolean)?.length || 0,
+        queryLength: queryWordCount,
         rankProfile,
         useSemanticAnyway,
         useFuzzy: false,
@@ -789,11 +758,12 @@ export class SearchService {
     const { yql, params } = built;
     const response = await this.vespa.search<VespaSearchResponse>({
       yql,
+      ...(isCiphertextValue(opts.query) ? { query: opts.query } : {}),
       ...params,
       hits: opts.limit ?? 20,
       'ranking.profile': 'unranked',
       timeout: '5s',
-    } as any, { workspaceId: opts.workspaceId });
+    } as any, { workspaceId: opts.workspaceId, privateQuery: true });
     const hits: any[] = (response?.root as any)?.children ?? [];
     return hits
       .map((hit) => hit?.fields?.docId)

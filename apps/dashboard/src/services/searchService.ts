@@ -8,7 +8,10 @@ import {
   VespaSearchFilters,
 } from '../types/search';
 import { buildVespaSearchCacheKey } from './vespaSearchCacheKey';
-import { toSearchQuery } from '../utils/exactSearch';
+import { toSearchQuery, unwrapExactSearchQuery } from '../utils/exactSearch';
+import { highlightSearchResults } from '../utils/highlightSearchResults';
+import { isSearchTextEncrypted, postSearch, postTextSearch } from './searchRequest';
+
 /**
  * Sanitizes search query by removing potentially harmful characters
  */
@@ -96,10 +99,8 @@ export class SearchService {
         return cachedVespaSearch.value;
       }
 
-      const response = await apiInstance.get<VespaSearchResponse>(this.vespaBaseUrl, {
-        params,
-        ...(signal ? { signal } : {}),
-      });
+      const { q, ...searchParams } = params;
+      const response = await postTextSearch<VespaSearchResponse>(q ?? '', searchParams, { signal });
 
       if (!response.data.success || !response.data.data) {
         throw new Error(response.data.error || 'Vespa search request failed');
@@ -139,6 +140,12 @@ export class SearchService {
         };
       }
 
+      vespaResult.results = highlightSearchResults(vespaResult.results, {
+        query: unwrapExactSearchQuery(sanitizedFilters.query),
+        mentionNames: filters.mentionHighlights ?? [],
+        markWords: isSearchTextEncrypted(),
+      });
+
       // Store on success only; a new text/toggle/tab/offset yields a new key and overwrites.
       if (cacheKey) {
         cachedVespaSearch = {
@@ -160,9 +167,11 @@ export class SearchService {
   /**
    * Classify a cmd+K query as a keyword lookup or a question that needs AI.
    * Separate from vespaSearch so a slow classifier never delays results.
-   * Null means "no verdict" (feature off, clearly lexical, or classifier down).
+   * Null means "no verdict" (feature off, clearly lexical, or classifier down). An encrypted
+   * query is not classified: the classifier would have to read it.
    */
   async getQueryIntent(query: string, signal?: AbortSignal): Promise<QueryIntent | null> {
+    if (isSearchTextEncrypted()) return null;
     // Kept with the handoff search (see cachedVespaSearch): the palette coming back from full page
     // asks again for the query it just classified.
     if (cachedQueryIntent?.query === query && cachedQueryIntent.expiresAt > Date.now()) {
@@ -260,11 +269,6 @@ export class SearchService {
 
     if (filters.groupMentions) {
       params['groupMentions'] = filters.groupMentions;
-    }
-
-    // Highlight-only display names; JSON-encoded since names can contain commas.
-    if (filters.mentionHighlights && filters.mentionHighlights.length > 0) {
-      params['mentionHighlights'] = JSON.stringify(filters.mentionHighlights);
     }
 
     if (filters.offset !== undefined) {
@@ -420,10 +424,6 @@ export class SearchService {
         type: 'ticket_tags',
       };
 
-      if (filters.query) {
-        params['q'] = sanitizeSearchQuery(filters.query);
-      }
-
       if (filters.projectId) {
         params['projectId'] = filters.projectId;
       }
@@ -436,19 +436,16 @@ export class SearchService {
         params['limit'] = filters.limit.toString();
       }
 
-      const response = await apiInstance.get<VespaTagSearchResponse>(this.vespaBaseUrl, {
-        params,
-        ...(signal ? { signal } : {}),
-      });
+      const response = await postSearch<VespaTagSearchResponse>(params, { signal });
 
       if (!response.data.success || !response.data.data) {
         throw new Error(response.data.error || 'Vespa tag search request failed');
       }
 
-      return {
-        tags: response.data.data.tags,
-        total: response.data.data.total,
-      };
+      // The backend answers every tag: what is typed stays here.
+      const typed = sanitizeSearchQuery(filters.query ?? '').toLowerCase();
+      const tags = response.data.data.tags.filter(tag => tag.toLowerCase().includes(typed));
+      return { tags, total: tags.length };
     } catch (error) {
       if (error instanceof Error) {
         throw error;
@@ -464,7 +461,6 @@ export class SearchService {
     const params: Record<string, string> = {
       type: 'match_ids',
       target: filters.target,
-      q: sanitizeSearchQuery(filters.query),
     };
     if (filters.fieldKey) params['fieldKey'] = filters.fieldKey;
     if (filters.ticketTypes?.length) params['ticketType'] = filters.ticketTypes.join(',');
@@ -472,9 +468,9 @@ export class SearchService {
       params['excludeTicketType'] = filters.excludeTicketTypes.join(',');
     if (filters.limit !== undefined) params['limit'] = filters.limit.toString();
 
-    const response = await apiInstance.get<MatchIdsSearchResponse>(this.vespaBaseUrl, {
-      params,
-      ...(signal ? { signal } : {}),
+    const response = await postSearch<MatchIdsSearchResponse>(params, {
+      text: sanitizeSearchQuery(filters.query),
+      signal,
     });
     if (!response.data.success || !response.data.data) {
       throw new Error(response.data.error || 'Match ids search request failed');

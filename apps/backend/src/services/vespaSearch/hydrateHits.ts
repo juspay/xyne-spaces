@@ -1,6 +1,6 @@
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
-import { highlightText } from '@/vespa/src/utils/highlight';
+import { highlightText } from '@xyne/shared/utils/searchHighlight';
 import { displayFieldLoader, resolvedChannelNames, type DisplayFields } from './displayFields';
 
 /**
@@ -83,9 +83,11 @@ function markLikeVespa(plain: string, hashed: string): string | null {
   return out + plain.slice(last);
 }
 
-const highlight = (plain: unknown, hashed: unknown, query: string, mentionNames: string[]): unknown => {
+/** `query` is null when the backend cannot read it: a text Vespa's marks do not fit is left for the client to highlight. */
+const highlight = (plain: unknown, hashed: unknown, query: string | null, mentionNames: string[]): unknown => {
   if (typeof plain === 'string')
-    return (typeof hashed === 'string' && markLikeVespa(plain, hashed)) || highlightText(plain, query, mentionNames);
+    return (typeof hashed === 'string' && markLikeVespa(plain, hashed))
+      || (query === null ? plain : highlightText(plain, query, mentionNames));
   if (Array.isArray(plain)) {
     // Lists of different lengths (a sealed form field is left out of `plain`) do not line up by position.
     const marks = Array.isArray(hashed) && hashed.length === plain.length ? hashed : [];
@@ -96,7 +98,7 @@ const highlight = (plain: unknown, hashed: unknown, query: string, mentionNames:
 
 export async function hydrateHitsFromDb(
   response: unknown,
-  options: { query?: string; mentionNames?: string[]; addMissing?: boolean } = {},
+  options: { query?: string; readable?: boolean; mentionNames?: string[]; addMissing?: boolean } = {},
 ): Promise<void> {
   const root = (response as { root?: Hit } | undefined)?.root;
   if (!config.vespa.hydrateResultsFromDb || !root?.children) return;
@@ -145,7 +147,7 @@ export async function hydrateHitsFromDb(
         if (value === undefined) continue;
         if (name in fields) {                                     // a field the hit came back with
           fields[name] = hasHighlight(fields[name]) && options.query
-            ? highlight(value, fields[name], options.query, options.mentionNames ?? [])
+            ? highlight(value, fields[name], options.readable === false ? null : options.query, options.mentionNames ?? [])
             : value;
         } else if (added.includes(name)) {                        // a field the slim summary left out
           fields[name] = value;

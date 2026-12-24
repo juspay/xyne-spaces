@@ -13,7 +13,7 @@ import {
   appSchema,
   callSchema,
 } from '../types';
-import { CallType } from '@xyne/shared';
+import { CallType, isCiphertextValue } from '@xyne/shared';
 import { parseDateToTimestamp, parseTimeKeyword } from './dateParser';
 
 type MatchTargetSpec = { schema: VespaSchema; field: string; order: string; keyed?: true; filters: Record<string, string> };
@@ -45,6 +45,12 @@ const userInputClause = (defaultIndex?: string, grammar = 'grammar:"tokenize"'):
 };
 
 /**
+ * The conditions on each word of an encrypted query: the Vespa gateway, which alone opens the query, writes them
+ * here as the clauses below would (vespa-encryption-gateway SearchWords): keep in step.
+ */
+const searchWords = (how: 'any' | 'every' | 'parts', fieldName: string): string => `searchWords(${how}, ${fieldName})`;
+
+/**
  * The lexical clause: an explicit weakAnd of one `contains` per whitespace token.
  *
  * Not userInput() -- its parser turns an all-digit token into an IntItem, so "0002" becomes the
@@ -57,6 +63,8 @@ const userInputClause = (defaultIndex?: string, grammar = 'grammar:"tokenize"'):
  */
 
 const lexicalClause = (query: string, params: VespaQueryParams): string => {
+  const encrypted: boolean = isCiphertextValue(query);
+  if (encrypted) return searchWords('any', 'default');
   // Deduped: bind() reuses one placeholder per (field, value), so a repeated token would
   // otherwise emit the same @placeholder twice and count twice in weakAnd's scoring.
   const tokens = [...new Set(query.trim().split(/\s+/).filter(Boolean))];
@@ -81,19 +89,21 @@ const scopedLexicalClause = (
 ): string => {
   // Split on every non-letter/non-digit, so "xyne-327" becomes ["xyne", "327"] and both
   // are required below. As one token Vespa splits it anyway and "xyne" alone matches.
-  const rawWords = query.trim().split(/[^\p{L}\p{N}]+/u);
+  const encrypted: boolean = isCiphertextValue(query);
+  const rawWords = encrypted ? [] : query.trim().split(/[^\p{L}\p{N}]+/u);
   const words: string[] = [];
   for (const word of rawWords) {
     if (word !== '' && !words.includes(word)) {
       words.push(word);
     }
   }
-  if (words.length === 0) {
+  if (words.length === 0 && !encrypted) {
     return userInputClause();
   }
 
   // `and`, not weakAnd: every word must match, which is queryCompleteness == 1.
   const mustContainEveryWord = (fieldName: string): string => {
+    if (encrypted) return searchWords('every', fieldName);
     const clauses: string[] = [];
     for (const word of words) {
       clauses.push(`${fieldName} contains ${params.bind('qtok', word)}`);
@@ -1456,11 +1466,15 @@ export class YqlBuilder {
     const params = new VespaQueryParams();
     const conditions: string[] = [];
     // Words as the gram splitter cuts them: letters (with their marks) and digits, anything else ends a word.
-    const words = opts.query.split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
-    if (!words.length) return null;
+    const encrypted: boolean = isCiphertextValue(opts.query);
+    const words = encrypted ? [] : opts.query.split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+    if (!words.length && !encrypted) return null;
     if (target.keyed) {
       if (!opts.fieldKey) throw new Error(`fieldKey is required for target ${opts.target}`);
+      if (encrypted) throw new Error(`target ${opts.target} cannot be searched with an encrypted query`);
       conditions.push(`${target.field} contains ${params.bind('word', `${opts.fieldKey}::${opts.query.trim()}`)}`);
+    } else if (encrypted) {
+      conditions.push(searchWords('parts', target.field));
     } else {
       // A 1-character word only matches a 1-character word (grams are 2 characters), so while a longer
       // word is there it is left out: "issue r" / "issue-r" mid-typing still finds "issue resolve".

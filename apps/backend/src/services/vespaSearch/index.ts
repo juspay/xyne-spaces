@@ -1,3 +1,4 @@
+import type { SearchTextInfo } from '@xyne/shared';
 import { createVespaService, type VespaDependencies } from 'vespa/src';
 import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
 import { logger } from '@/utils/logger';
@@ -208,6 +209,8 @@ export async function searchVespa(input: {
   query: Record<string, any>;
   user: { id?: string; email?: string; workspaceId?: string } | undefined;
   userAgent: string;
+  /** `query.q` was made ready by the client and may be encrypted (SearchOptions.queryInfo): it is never read here. */
+  queryInfo?: SearchTextInfo;
 }): Promise<{ status: number; body: any }> {
   try {
     const {
@@ -296,6 +299,9 @@ export async function searchVespa(input: {
     if (!workspaceId) {
       return { status: 403, body: { success: false, error: 'Forbidden: workspace context required' } };
     }
+
+    const { queryInfo } = input;
+    const searchedText = queryInfo ? { queryInfo, privateQuery: true } : {};
 
     // ── Chunk-level KB drill-in (additive, opt-in) ─────────────────────────
     //
@@ -465,6 +471,7 @@ export async function searchVespa(input: {
           },
           mail: { userEmail },
           workspaceId,
+          ...searchedText,
         };
         if (wantDebugInfo) {
           searchOpts.captureDebug = (info: {
@@ -609,7 +616,7 @@ export async function searchVespa(input: {
     }
 
     // Allow empty query if filterOnly is true
-    if (!q && filterOnly !== 'true') {
+    if (!q && !queryInfo?.wordCount && filterOnly !== 'true') {
       return { status: 400, body: { success: false, error: 'Query parameter "q" is required' } };
     }
 
@@ -636,6 +643,7 @@ export async function searchVespa(input: {
         orgId: callerOrgId,
         limit: limit ? Number(limit) : 50,
         offset: offset ? Number(offset) : 0,
+        queryInfo,
       });
       return { status: 200, body: { success: true, results, total } };
     }
@@ -704,6 +712,7 @@ export async function searchVespa(input: {
       call: {},
       filterOnly: filterOnly === 'true',
       workspaceId,
+      ...searchedText,
     };
 
     // When includeDebugInfo=true, capture every Vespa payload (exact + any

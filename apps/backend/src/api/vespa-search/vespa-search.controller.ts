@@ -8,6 +8,8 @@ import { searchVespa } from '@/services/vespaSearch';
 import { queryIntentFor } from '@/services/queryIntent/handler';
 import { fetchVespaSchema } from '@/services/vespaSearch/schemaHandler';
 import { queryIntentQuerySchema, vespaSchemaQuerySchema, vespaSearchQuerySchema } from '@/validators/vespaSearchValidator';
+import { textForIndex } from '@/vespa/indexText';
+import type { SearchTextInfo } from '@xyne/shared';
 import { boxHitText } from './hitText';
 
 /**
@@ -36,19 +38,33 @@ function answered(status: number, body: unknown): unknown {
   return body;
 }
 
-/** GET /vespaSearch: a filter that can match nothing answers empty results, as before. */
-export const vespaSearch = controller(api.vespaSearch.search, async ({ query, user, userAgent }) => {
-  const checked = checkQuery(vespaSearchQuerySchema, query);
+/** A checked search's answer: a filter that can match nothing answers empty results, as before. */
+async function searchAnswer(
+  checked: Record<string, unknown>,
+  user: Parameters<typeof searchVespa>[0]['user'],
+  userAgent: string | undefined,
+  queryInfo?: SearchTextInfo,
+): Promise<z.output<typeof api.vespaSearch.search.response>> {
   const filters = await checkSearchFilters(checked);
   if (filters.kind === 'answer') return boxHitText(filters.body) as z.output<typeof api.vespaSearch.search.response>;
   if (filters.kind === 'error') {
     if (filters.error instanceof AppError) throw appError(filters.error.statusCode, filters.error.message);
     throw filters.error;
   }
-  const { status, body } = await searchVespa({ query: checked, user, userAgent: userAgent ?? '' });
+  const { status, body } = await searchVespa({ query: checked, user, userAgent: userAgent ?? '', queryInfo });
   // Every answer of the search core is a JSON object (its shapes vary); hit text goes out as the contract marks it.
   return boxHitText(answered(status, body)) as z.output<typeof api.vespaSearch.search.response>;
+}
+
+/** POST /vespaSearch: the searched text is passed on as it came, encrypted, for the Vespa gateway to open. */
+export const vespaSearchText = controller(api.vespaSearch.searchText, async ({ body, user, userAgent }) => {
+  const checked = checkQuery(vespaSearchQuerySchema, { ...body.filters, q: '' });
+  return searchAnswer({ ...checked, q: textForIndex(body.q) ?? '' }, user, userAgent, body.queryInfo);
 });
+
+/** GET /vespaSearch: the same search with a readable text, for dashboards opened before the POST. */
+export const vespaSearch = controller(api.vespaSearch.search, async ({ query, user, userAgent }) =>
+  searchAnswer(checkQuery(vespaSearchQuerySchema, query), user, userAgent));
 
 /** GET /vespaSearch/intent?q= */
 export const vespaSearchIntent = controller(api.vespaSearch.intent, async ({ query, user, headers }) => {

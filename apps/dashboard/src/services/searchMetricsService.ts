@@ -5,6 +5,7 @@
  * Events are now sent directly to OTel metrics instead of batching to backend.
  */
 
+import { reportableSearchText } from './searchRequest';
 import type {
   SearchSessionStartEvent,
   SearchImpressionEvent,
@@ -90,7 +91,7 @@ class SearchMetricsService {
     const event: SearchImpressionEvent = {
       search_session_id: params.searchSessionId,
       user_id: params.userId,
-      query_text: params.queryText,
+      query_text: reportableSearchText(params.queryText),
       total_hits: params.totalHits,
       latency_ms: params.latencyMs,
       facet_counts: params.facetCounts,
@@ -147,7 +148,7 @@ class SearchMetricsService {
     const event: SearchClickEvent = {
       search_session_id: params.searchSessionId,
       user_id: params.userId,
-      query_text: params.queryText,
+      query_text: reportableSearchText(params.queryText),
       clicked_doc_id: params.clickedDocId,
       clicked_doc_type: params.clickedDocType,
       rank_position: params.rankPosition,
@@ -209,7 +210,7 @@ class SearchMetricsService {
     const event: SearchSessionEndEvent = {
       search_session_id: params.searchSessionId,
       user_id: params.userId,
-      query_text: params.queryText,
+      query_text: reportableSearchText(params.queryText),
       total_impressions: params.totalImpressions,
       dwell_time_ms: params.dwellTimeMs,
       end_reason: params.endReason,
@@ -297,7 +298,7 @@ class SearchMetricsService {
     const event: SearchShowResultsEvent = {
       search_session_id: params.searchSessionId,
       user_id: params.userId,
-      query_text: params.queryText,
+      query_text: reportableSearchText(params.queryText),
       query_text_length: countWords(params.queryText),
       tab: params.tab,
       trigger: params.trigger,

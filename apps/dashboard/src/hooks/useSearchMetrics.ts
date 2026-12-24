@@ -3,6 +3,7 @@ import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { searchMetricsService } from '../services/searchMetricsService';
 import { useAuthContextValues } from './useAuth';
 import { searchService, clearVespaSearchCache } from '../services/searchService';
+import { reportableSearchText } from '../services/searchRequest';
 import { DisplaySearchResult, QueryIntent, VespaSearchFilters } from '../types/search';
 import {
   TabType,
@@ -666,7 +667,7 @@ export function useSearchMetrics(options: UseSearchMetricsOptions = {}) {
         sudoQueryService.track('search_session_end', {
           searchSessionId,
           ...(surfaceRef.current && { surface: surfaceRef.current }),
-          queryText: queryTextForEnd || '',
+          queryText: reportableSearchText(queryTextForEnd || ''),
           totalImpressions: impressionCountRef.current,
           dwellTimeMs,
           endReason,
@@ -726,7 +727,7 @@ export function useSearchMetrics(options: UseSearchMetricsOptions = {}) {
       sudoQueryService.track('search_impression', {
         searchSessionId,
         ...(surfaceRef.current && { surface: surfaceRef.current }),
-        queryText: params.queryText,
+        queryText: reportableSearchText(params.queryText),
         totalHits: params.totalHits,
         latencyMs,
         ...Object.entries(params.facetCounts).reduce(
@@ -858,7 +859,7 @@ export function useSearchMetrics(options: UseSearchMetricsOptions = {}) {
       sudoQueryService.track('search_click', {
         searchSessionId,
         ...(surfaceRef.current && { surface: surfaceRef.current }),
-        queryText: params.queryText,
+        queryText: reportableSearchText(params.queryText),
         clickedDocId: params.clickedDocId,
         clickedDocType: params.clickedDocType,
         rankPosition: params.rankPosition,

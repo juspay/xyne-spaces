@@ -1,4 +1,5 @@
 import { apiInstance } from '../clients/apiClient';
+import { postTextSearch } from '../searchRequest';
 import { AppIncomingWebhookAction, CommandType, CommandAccessibility } from '@xyne/shared';
 
 export interface CreateAppRequest {
@@ -261,11 +262,11 @@ export class AppsService {
     limit = 50,
     offset = 0,
   ): Promise<{ results: AppSearchHit[]; total: number }> {
-    const response = await apiInstance.get<{
+    const response = await postTextSearch<{
       success: boolean;
       results: AppSearchHit[];
       total: number;
-    }>('/vespaSearch', { params: { q: query, apps: 'xyneapp', view, limit, offset } });
+    }>(query, { apps: 'xyneapp', view, limit, offset }, { phrases: false });
     return { results: response.data?.results ?? [], total: response.data?.total ?? 0 };
   }
 
