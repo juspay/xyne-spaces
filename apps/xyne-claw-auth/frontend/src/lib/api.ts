@@ -273,18 +273,6 @@ export async function listMcpPublishRequests(userId: string): Promise<McpServer[
   return data.data;
 }
 
-/** Approves the version the admin reviewed: `definitionUpdatedAt` from that catalog row (a later edit is a conflict). */
-export async function approveServerPublish(
-  serverId: string,
-  userId: string,
-  definitionUpdatedAt: string | undefined,
-): Promise<void> {
-  await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/servers/publish-requests/${serverId}/approve`,
-    { method: "POST", headers: { "x-user-id": userId }, body: JSON.stringify({ definitionUpdatedAt }) },
-  );
-}
-
 export async function rejectServerPublish(serverId: string, userId: string, note?: string): Promise<void> {
   await request<{ success: boolean }>(
     `${AUTH_API_URL}/api/v1/servers/publish-requests/${serverId}/reject`,
