@@ -158,7 +158,7 @@ const SIGNER_FOR: Partial<Record<ServiceName, (payload: JwtPayload, typ: string)
 };
 const SIGNING_KEY_NAME: Partial<Record<ServiceName, string>> = {
   'xyne-ysweet': 'Y_SWEET_BACKEND_PRIVATE_KEY',
-  'xyne-encryption': 'ENCRYPTION_BACKEND_PRIVATE_KEY',
+  'xyne-encryption': 'ENCRYPTION_BACKEND_PRIVATE_KEY / ENCRYPTION_BACKEND_KEY_ID',
 };
 
 /**

@@ -1,3 +1,4 @@
+import { createPrivateKey } from 'crypto';
 import dotenv from 'dotenv';
 import Joi from 'joi';
 
@@ -639,9 +640,14 @@ const envSchema = Joi.object({
   // Optional forward-proxy for the link-preview outbound fetch. When set, the preview
   // fetch is routed through it instead of connecting directly. Empty = direct (default).
   LINK_PREVIEW_EGRESS_PROXY_URL: Joi.string().allow('').default(''),
-  // The backend's own P-256 private key (PKCS#8 PEM) for its calls to the encryption service, used
-  // for nothing else; its public half is the encryption service's `xyne-spaces` row (service_keys, kid `spaces-encryption`).
+  // This pod's own P-256 private key (PKCS#8 PEM) for its calls to the encryption service, used for
+  // nothing else. Every pod running backend code (the API and each worker) has its own pair: its public
+  // half is a `xyne-spaces` row of the encryption service's service_keys, under ENCRYPTION_BACKEND_KEY_ID.
+  // Both are required, and the key checked, when ENABLE_DB_ENCRYPTION is on (checkEncryptionSigningKey).
   ENCRYPTION_BACKEND_PRIVATE_KEY: Joi.string().allow('').default(''),
+  // That key's id: the `kid` of this pod's assertions and of its service_keys row, one per pod
+  // (e.g. backend, worker-ingestion, worker-generic, worker-workflow, worker-conversation-flow).
+  ENCRYPTION_BACKEND_KEY_ID: Joi.string().allow('').default(''),
   // The encryption service's public keys for its signed calls here: JSON {"<kid>":"<SPKI PEM>"} (not secret).
   ENCRYPTION_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),
   ENCRYPTION_SERVICE_URL: Joi.string().uri().default('http://localhost:3012'),
@@ -942,6 +948,32 @@ const { error, value: envVars } = envSchema.validate({ ...process.env, ...getKms
 if (error) {
   throw new Error(`Config validation error: ${error.message}`);
 }
+
+/**
+ * With ENABLE_DB_ENCRYPTION on, every pod running backend code (the API and each worker) calls the encryption
+ * service, signed with its own key and key id: a missing key, one that is not EC P-256, or no key id stops the
+ * boot here, instead of failing every encryption call later.
+ */
+function checkEncryptionSigningKey(): void {
+  if (envVars.ENABLE_DB_ENCRYPTION !== true) return;
+  const pem = String(envVars.ENCRYPTION_BACKEND_PRIVATE_KEY ?? '').replace(/\\n/g, '\n').trim();
+  if (!pem) {
+    throw new Error('Config validation error: ENCRYPTION_BACKEND_PRIVATE_KEY is required when ENABLE_DB_ENCRYPTION is true (this pod signs its encryption service calls with it)');
+  }
+  let key: ReturnType<typeof createPrivateKey>;
+  try {
+    key = createPrivateKey(pem);
+  } catch {
+    throw new Error('Config validation error: ENCRYPTION_BACKEND_PRIVATE_KEY is not a PEM private key');
+  }
+  if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
+    throw new Error('Config validation error: ENCRYPTION_BACKEND_PRIVATE_KEY must be an EC P-256 key');
+  }
+  if (!String(envVars.ENCRYPTION_BACKEND_KEY_ID ?? '').trim()) {
+    throw new Error('Config validation error: ENCRYPTION_BACKEND_KEY_ID is required when ENABLE_DB_ENCRYPTION is true (the kid of this pod\'s key in the encryption service)');
+  }
+}
+checkEncryptionSigningKey();
 
 /** SUPERPOSITION_DEFAULTS as a key -> value map; a malformed value stops the boot. */
 function parseSuperpositionDefaults(raw: string): Readonly<Record<string, unknown>> {
@@ -1611,6 +1643,7 @@ export const config = {
   },
   internal: {
     encryptionBackendPrivateKey: envVars.ENCRYPTION_BACKEND_PRIVATE_KEY as string,
+    encryptionBackendKeyId: (envVars.ENCRYPTION_BACKEND_KEY_ID as string).trim(),
     encryptionServicePublicKeys: envVars.ENCRYPTION_SERVICE_PUBLIC_KEYS as string,
     encryptionServiceUrl: envVars.ENCRYPTION_SERVICE_URL as string,
     transitProxyEnabled: envVars.TRANSIT_PROXY_ENABLED as boolean,
