@@ -110,7 +110,10 @@ export function usePendingResend(): void {
         // The connection dropped: the cleanup has put the rest back in the queue.
         if (!isActive) return;
         queue.shift();
-        if (isDelivered === null) updatePending(entry.messageId, { sendFailed: true });
+        // Deleted by the user while it waited.
+        if (!getAllPending().some(({ messageId }) => messageId === entry.messageId)) continue;
+        if (isDelivered === null)
+          updatePending(entry.messageId, { mutatorFired: false, sendFailed: true });
         else if (isDelivered) removePending(entry.messageId);
         else firePendingMutator(zero, entry);
       }

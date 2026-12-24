@@ -127,12 +127,13 @@ export const useMessageActions = ({
     closeActionSheet();
   }, [closeActionSheet, pending]);
   const isOwnPending = pending !== null && pending.senderId === zero.userID;
-  // Anything but a send this run still has in flight.
+  // Not while Zero may still deliver it: a send fired while connected stays in its queue.
   const canDeletePending =
     isOwnPending &&
     (!pending.mutatorFired ||
-      getStatus(pending) === 'failed' ||
-      pending.sessionId !== getCurrentSessionId());
+      pending.mutatorAppError ||
+      pending.sessionId !== getCurrentSessionId() ||
+      ['disconnected', 'error', 'closed'].includes(pending.zeroStateAtSend));
 
   const flags = useMemo(() => {
     if (!message) return null;
