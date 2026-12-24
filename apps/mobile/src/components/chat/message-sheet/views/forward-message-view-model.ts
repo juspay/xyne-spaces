@@ -299,21 +299,8 @@ export function useForwardMessageViewModel({
         );
         const clientResult = await mutation.client;
         if (clientResult.type === 'error') {
-          const isTransient =
-            !!clientResult.error &&
-            typeof clientResult.error === 'object' &&
-            'type' in clientResult.error &&
-            clientResult.error.type === 'zero';
-          if (!isTransient) {
-            const message =
-              clientResult.error &&
-              typeof clientResult.error === 'object' &&
-              'message' in clientResult.error &&
-              typeof clientResult.error.message === 'string'
-                ? clientResult.error.message
-                : 'Please try again.';
-            throw new Error(message);
-          }
+          const { error } = clientResult;
+          throw new Error(error.type === 'zero' ? "You're offline." : error.message);
         }
         subscribeMutationRestore(mutation, () => {
           Alert.alert('Failed to forward message', 'Please try again.');
