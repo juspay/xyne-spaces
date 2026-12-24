@@ -52,6 +52,18 @@ export const internal = route('/internal', {
     body,
     response: z.object({ ok: z.literal(true) }),
   },
+  /**
+   * A canvas's CanvasContentKey for claw-auth, as a grant sealed to claw-auth's own key (role `claw-auth`
+   * in the encryption service's service_keys): the backend asks the encryption service and relays the
+   * grant, which it can't open. claw-auth never calls the encryption service itself. 404
+   * `CANVAS_KEY_NOT_FOUND`: the canvas has no key.
+   */
+  clawCanvasKey: {
+    method: 'POST',
+    path: '/claw-canvas-key',
+    body: z.object({ workspaceId: z.string().min(1), canvasId: z.string().min(1) }),
+    response: z.object({ grant: z.string(), keyVersion: z.number() }),
+  },
   /** Whether `conversationId` exists and `userId` may access it (Claw, before binding a session). */
   conversationAccess: {
     method: 'POST',

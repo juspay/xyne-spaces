@@ -673,8 +673,8 @@ const envSchema = Joi.object({
   // clawUserTokenClaims once the encryption service opens a call's envelope. It expires after
   // CLAW_USER_JWT_TTL_SECONDS and isn't refreshed: keep that above the 6 hours claw-auth uses a run's
   // token for (its CLAW_USER_TOKEN_TTL_SECONDS); the default adds 30 minutes for the run to start. Each call's
-  // envelope (encrypted to Claw's latest pinned key in the encryption service's
-  // `claw:<version>` row of service_keys) carries when it was made, and is refused once older
+  // envelope (encrypted to Claw's pinned key in the encryption service's
+  // `claw` row of service_keys) carries when it was made, and is refused once older
   // than CLAW_USER_REQUEST_MAX_AGE_SECONDS: Claw and the backend run in one cluster on synced clocks.
   CLAW_USER_JWT_SECRET: Joi.string().allow('').default(''),
   CLAW_USER_JWT_TTL_SECONDS: Joi.number().integer().min(60).default(6.5 * 60 * 60),

@@ -45,7 +45,7 @@ import type {
   SealRecordingStorageKeyInput,
   OpenCanvasContentKeyResult,
   OpenCanvasContentKeyInput,
-  GrantCanvasKeyToIngressInput,
+  GrantCanvasKeyInput,
   CanvasProxyGrant,
   ComposeCanvasAnswer,
   CanvasMarkdownForClawInput,
@@ -228,8 +228,8 @@ const provider: EncryptionProvider = {
     return unsupported('openCanvasContentKey');
   },
 
-  async grantCanvasKeyToIngress(_input: GrantCanvasKeyToIngressInput): Promise<CanvasProxyGrant | null> {
-    return unsupported('grantCanvasKeyToIngress');
+  async grantCanvasKey(_input: GrantCanvasKeyInput): Promise<CanvasProxyGrant | null> {
+    return unsupported('grantCanvasKey');
   },
 
   async composeCanvas<T extends ComposeCanvasItem>(_input: ComposeCanvasInput<T>): Promise<ComposeCanvasAnswer<T>> {

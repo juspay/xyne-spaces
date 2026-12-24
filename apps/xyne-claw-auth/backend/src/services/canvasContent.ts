@@ -1,6 +1,8 @@
 // TODO(claw-enc): move to the claw encryption service
-// Interim: claw-auth holds CanvasContentKey only as a grant wrapped to its pinned key (role `claw`).
-// It opens SDLC hub knowledge, twin memory and search hits; canvases are read and written through Spaces.
+// Interim: claw-auth holds CanvasContentKey only as a grant wrapped to its own pinned key (role `claw-auth` in the
+// encryption service), which it asks the backend for (/api/internal/claw-canvas-key): it never calls the
+// encryption service. It opens SDLC hub knowledge, twin memory and search hits; canvases are read and written
+// through Spaces.
 import { createDecipheriv, createECDH, hkdfSync } from "node:crypto";
 import { openCanvasContentKeys, type CanvasContentKeys } from "@xyne/shared/crypto/canvasKeys";
 import {
@@ -13,6 +15,7 @@ import {
 import { CONFIG } from "../config.js";
 import { HttpError } from "../lib/http.js";
 import { internalFetch } from "../lib/safe-fetch.js";
+import { SERVICE_ASSERTION_HEADER, signServiceAssertion } from "../lib/service-assertion.js";
 import { createLogger } from "../logger.js";
 
 // ── Pinned key and grant  ──
@@ -22,7 +25,7 @@ let pinned: PinnedKey | null | undefined;
 
 function pinnedKey(): PinnedKey | null {
   if (pinned !== undefined) return pinned;
-  if (!CONFIG.canvasClientKey || !CONFIG.encProxyServerKeys || !CONFIG.encryptionServiceUrl) return (pinned = null);
+  if (!CONFIG.canvasClientKey || !CONFIG.encProxyServerKeys) return (pinned = null);
   const [v, hex] = CONFIG.canvasClientKey.trim().split(":");
   if (!v || !/^\d+$/.test(v) || !hex || !/^[0-9a-fA-F]{64}$/.test(hex)) {
     throw new Error("CLAW_CANVAS_CLIENT_KEY must be <version>:<64 hex P-256 scalar>");
@@ -70,6 +73,9 @@ function openCanvasGrant(
   }
 }
 
+/** The backend route that hands claw-auth a canvas's key, sealed to its pinned key. */
+const CANVAS_KEY_PATH = "/api/internal/claw-canvas-key";
+
 /**
  * CanvasContentKey as non-extractable keys. null = no key:
  * a legacy plaintext canvas, or a deployment without claw canvas encryption.
@@ -77,19 +83,20 @@ function openCanvasGrant(
 export async function getCanvasContentKey(workspaceId: string, canvasId: string): Promise<CanvasContentKeys | null> {
   const pin = pinnedKey();
   if (!pin) return null;
+  // The backend asks the encryption service and relays the grant, sealed to this key: it can't open it.
   const res = await internalFetch(
-    `${CONFIG.encryptionServiceUrl}/internal/encryption/canvas/service-key`,
+    `${CONFIG.spacesInternalUrl}${CANVAS_KEY_PATH}`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ workspaceId, canvasId, proxyClient: { role: "claw", version: pin.version } }),
+      headers: { "Content-Type": "application/json", [SERVICE_ASSERTION_HEADER]: signServiceAssertion("xyne-spaces", "POST", CANVAS_KEY_PATH) },
+      body: JSON.stringify({ workspaceId, canvasId }),
     },
     { timeoutMs: 10_000 },
   );
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     if (res.status === 404 && text.includes("CANVAS_KEY_NOT_FOUND")) return null;
-    throw new HttpError(502, `Encryption service canvas/service-key answered ${res.status}`);
+    throw new HttpError(502, `Spaces claw-canvas-key answered ${res.status}`);
   }
   const { grant, keyVersion } = (await res.json()) as { grant: string; keyVersion: number };
   const serverPoint = pin.servers.get(keyVersion);

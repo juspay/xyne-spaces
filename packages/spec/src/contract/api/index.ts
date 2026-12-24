@@ -695,6 +695,7 @@ export const auth = defineAuth(api, {
     // The controllers' access checks: claw-auth's service assertion (clawService), or the encryption
     // service's (encryptionService) for the transit key routes.
     twinReplyDraft: 'public',
+    clawCanvasKey: 'public',
     conversationAccess: 'public',
     autodraftCallback: 'public',
     deskReportCallback: 'public',
