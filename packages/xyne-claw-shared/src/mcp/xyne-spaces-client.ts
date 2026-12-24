@@ -200,7 +200,6 @@ const APP_ROUTE_MOUNTS = [
   "/api/vespaSearch/claw",
   "/api/collections/claw",
   "/api/desk-metrics/claw",
-  "/api/memory/claw",
 ];
 
 /** A route that reads only a user's session, called with an app token. */
@@ -664,7 +663,7 @@ export async function spacesFetch(
   // We do NOT fall back on 400/401/403 — those are real request-level responses
   // (validation/auth) the original would return identically. Strips the `/claw`
   // segment wherever it sits, e.g. /api/vespaSearch/claw → /api/vespaSearch,
-  // /api/memory/claw/search → /api/memory/search.
+  // /api/collections/claw/search → /api/collections/search.
   // Not for the agent's own calls: the route without `/claw` reads only a user's session.
   const clawless = path.replace(/\/claw(?=\/|$)/, "");
   if (
@@ -795,10 +794,3 @@ export async function search(params: Record<string, string>, auth?: SpacesAuthCo
   return spacesFetch(`/api/vespaSearch/claw?${qs}`, undefined, auth);
 }
 
-export async function memorySearch(body: Record<string, unknown>, auth?: SpacesAuthContext): Promise<unknown> {
-  const payload = JSON.stringify(body);
-  return spacesFetch("/api/memory/claw/search", {
-    method: "POST",
-    body: payload,
-  }, auth);
-}

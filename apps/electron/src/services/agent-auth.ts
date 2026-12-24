@@ -64,12 +64,11 @@ const KNOWN_AGENT_EXECUTABLES: ReadonlySet<string> = new Set<string>([
 // the user understands the scope they are granting. Keep in step with the routes
 // handled in handleRequest().
 const AGENT_CAPABILITIES: readonly string[] = [
-  'Search your workspace data and memory',
+  'Search your workspace data',
   'Read your conversations and messages',
   'Download message attachments to your Desktop',
   'Post messages in your chats',
   'Create tickets and schedule calls',
-  'Read and write agent memory (facts & SOPs)',
   'Send AI queries on your behalf',
 ];
 
@@ -193,16 +192,6 @@ class AgentAuthService {
         await this.handleMcpIngestTurn(req, res, url);
       } else if (req.method === 'POST' && url.pathname === '/api/conversation-ingest/upload') {
         await this.handleMcpConversationIngestUpload(req, res);
-      } else if (req.method === 'POST' && url.pathname === '/memory/search') {
-        await this.handleMemorySearch(req, res);
-      } else if (req.method === 'POST' && url.pathname === '/memory/upload') {
-        await this.handleMemoryUpload(req, res);
-      } else if (req.method === 'GET' && url.pathname === '/memory/sessionHistory') {
-        await this.handleSessionHistory(req, res, url);
-      } else if (req.method === 'PATCH' && url.pathname.startsWith('/memory/')) {
-        await this.handleMemoryUpdate(req, res, url);
-      } else if (req.method === 'POST' && url.pathname === '/memory/replaceSession') {
-        await this.handleMemoryReplaceSession(req, res);
       } else if (req.method === 'POST' && url.pathname.startsWith('/chat/postMessage/')) {
         const conversationId = url.pathname.split('/chat/postMessage/')[1];
         await this.handleProxyPost(req, res, `/api/conversations/${conversationId}/messages`);
@@ -641,249 +630,7 @@ class AgentAuthService {
     }
   }
 
-  // ==================== Memory Proxy Handlers ====================
-
-  /**
-   * Handle POST /memory/search - Search documents
-   */
-  private async handleMemorySearch(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (!(await this.guardProxyRequest(req, res))) return;
-
-    const body = await this.parseBody(req);
-    log.info(`[AgentAuth] Memory search request: ${JSON.stringify(body)}`);
-    
-    if (!body || typeof body !== 'object') {
-      this.sendJson(res, 400, { error: 'Invalid request body' });
-      return;
-    }
-
-    try {
-      const cookies = await session.defaultSession.cookies.get({});
-      const cookieString = cookies.map(c => `${c.name}=${c.value}`).join('; ');
-
-      const backendUrl = `${config.BACKEND_URL}/api/memory/search`;
-      log.info(`[AgentAuth] Proxying POST memory/search request to ${backendUrl}`);
-
-      const backendResponse = await this.makeBackendRequest({
-        url: backendUrl,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Cookie': cookieString
-        },
-        data: body
-      });
-
-      res.writeHead(backendResponse.statusCode, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(backendResponse.data));
-    } catch (error: any) {
-      log.error('[AgentAuth] Memory search request failed:', error);
-      this.sendJson(res, 500, { error: 'Backend request failed', message: error.message });
-    }
-  }
-
-  /**
-   * Handle POST /memory/upload - Upload session turn
-  * Payload structure:
-    * {
-    *   sessionId: string;
-    *   repoUrl: string;
-    *   ticketId: string;
-    *   commitId: string;
-    *   agentUsed: string[];
-    *   modelUsed: string[];
-    *   messages: any[]; // AnyFrontendMessage[]
-    * }
-   */
-  private async handleMemoryUpload(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (!(await this.guardProxyRequest(req, res))) return;
-
-    const body = await this.parseBody(req);
-    if (!body || typeof body !== 'object') {
-      this.sendJson(res, 400, { error: 'Invalid request body' });
-      return;
-    }
-
-    log.info(`[AgentAuth] Buffering session ${body?.sessionId}`);
-
-    try {
-      const cookies = await session.defaultSession.cookies.get({});
-      const cookieString = cookies.map(c => `${c.name}=${c.value}`).join('; ');
-
-      const backendUrl = `${config.BACKEND_URL}/api/memory/turn`;
-      log.info(`[AgentAuth] Proxying POST memory/turn request to ${backendUrl}`);
-
-      const backendResponse = await this.makeBackendRequest({
-        url: backendUrl,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Cookie': cookieString
-        },
-        data: body
-      });
-
-      res.writeHead(backendResponse.statusCode, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(backendResponse.data));
-    } catch (error: any) {
-      log.error('[AgentAuth] Memory upload request failed:', error);
-      this.sendJson(res, 500, { error: 'Backend request failed', message: error.message });
-    }
-  }
-
-
-
-  /**
-   * Handle GET /memory/sessionHistory - Fetch normalized session history
-   * Query parameters:
-   * {
-   *   sessionId: string; // required
-   * }
-   */
-  private async handleSessionHistory(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
-    if (!(await this.guardProxyRequest(req, res))) return;
-
-    const sessionId = url.searchParams.get('sessionId');
-    if (!sessionId) {
-      this.sendJson(res, 400, { error: 'sessionId query parameter is required' });
-      return;
-    }
-
-    log.info(`[AgentAuth] Session history request: sessionId=${sessionId}`);
-
-    try {
-      const cookies = await session.defaultSession.cookies.get({});
-      const cookieString = cookies.map(c => `${c.name}=${c.value}`).join('; ');
-
-      const backendUrl = `${config.BACKEND_URL}/api/memory/sessionHistory?sessionId=${encodeURIComponent(sessionId)}`;
-      log.info(`[AgentAuth] Proxying GET memory/sessionHistory request to ${backendUrl}`);
-
-      const backendResponse = await this.makeBackendRequest({
-        url: backendUrl,
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-          'Cookie': cookieString
-        }
-      });
-
-      res.writeHead(backendResponse.statusCode, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(backendResponse.data));
-    } catch (error: any) {
-      log.error('[AgentAuth] Session history request failed:', error);
-      this.sendJson(res, 500, { error: 'Backend request failed', message: error.message });
-    }
-  }
-
-  /**
-   * Handle PATCH /memory/:docId - Partial update of a memory document
-   * Payload structure (at least one field required):
-   * {
-   *   userQuery?: string;
-   *   chatSummary?: string[];
-   *   rawContent?: string;
-   *   tags?: string[];
-   *   filePointers?: string[];
-   *   commitId?: string;
-   *   reviewStatus?: 'pending' | 'verified' | 'rejected';
-   * }
-   */
-  private async handleMemoryUpdate(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
-    if (!(await this.guardProxyRequest(req, res))) return;
-
-    const docId = url.pathname.replace('/memory/', '');
-    if (!docId) {
-      this.sendJson(res, 400, { error: 'docId is required' });
-      return;
-    }
-
-    const body = await this.parseBody(req);
-    if (!body || typeof body !== 'object') {
-      this.sendJson(res, 400, { error: 'Invalid request body' });
-      return;
-    }
-
-    log.info(`[AgentAuth] Memory update request: docId=${docId}`);
-
-    try {
-      const cookies = await session.defaultSession.cookies.get({});
-      const cookieString = cookies.map(c => `${c.name}=${c.value}`).join('; ');
-
-      const backendUrl = `${config.BACKEND_URL}/api/memory/${encodeURIComponent(docId)}`;
-      log.info(`[AgentAuth] Proxying PATCH memory/${docId} request to ${backendUrl}`);
-
-      const backendResponse = await this.makeBackendRequest({
-        url: backendUrl,
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          'Cookie': cookieString
-        },
-        data: body
-      });
-
-      res.writeHead(backendResponse.statusCode, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(backendResponse.data));
-    } catch (error: any) {
-      log.error('[AgentAuth] Memory update request failed:', error);
-      this.sendJson(res, 500, { error: 'Backend request failed', message: error.message });
-    }
-  }
-
-  /**
-   * Handle POST /memory/replaceSession - Atomically replace all SOPs/Facts for a session
-   * Payload structure:
-   * {
-   *   sessionId: string;
-   *   docs: Array<{
-   *     docType: 'fact' | 'sop';
-   *     rawContent: string;
-   *     userQuery?: string;
-   *     tags: string[];
-   *     filePointers: string[];
-   *   }>;
-   * }
-   */
-  private async handleMemoryReplaceSession(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (!(await this.guardProxyRequest(req, res))) return;
-
-    const body = await this.parseBody(req);
-    if (!body || typeof body !== 'object') {
-      this.sendJson(res, 400, { error: 'Invalid request body' });
-      return;
-    }
-
-    if (!body.sessionId || !Array.isArray(body.docs) || body.docs.length === 0) {
-      this.sendJson(res, 400, { error: 'sessionId and non-empty docs array are required' });
-      return;
-    }
-
-    log.info(`[AgentAuth] replaceSession request: sessionId=${body.sessionId} docs=${body.docs.length}`);
-
-    try {
-      const cookies = await session.defaultSession.cookies.get({});
-      const cookieString = cookies.map(c => `${c.name}=${c.value}`).join('; ');
-
-      const backendUrl = `${config.BACKEND_URL}/api/memory/replaceSession`;
-      log.info(`[AgentAuth] Proxying POST memory/replaceSession to ${backendUrl}`);
-
-      const backendResponse = await this.makeBackendRequest({
-        url: backendUrl,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Cookie': cookieString,
-        },
-        data: body,
-      });
-
-      res.writeHead(backendResponse.statusCode, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(backendResponse.data));
-    } catch (error: any) {
-      log.error('[AgentAuth] replaceSession request failed:', error);
-      this.sendJson(res, 500, { error: 'Backend request failed', message: error.message });
-    }
-  }
+  // ==================== Proxy Handlers ====================
 
   /**
    * Generic write proxy — validates the agent token, parses the JSON body,
@@ -1241,7 +988,7 @@ class AgentAuthService {
     });
   }
 
-  // ==================== End Memory Proxy Handlers ====================
+  // ==================== End Proxy Handlers ====================
 
   /**
    * Make HTTP/HTTPS request to backend using Electron's net module

@@ -587,10 +587,17 @@ const envSchema = Joi.object({
   // The orchestrator, the one way into Vespa when indexing runs in its own network: a process with ORCHESTRATOR_PORT
   // (src/orchestrator.ts) builds and writes the documents the worker sends (POST /index) and runs searches (POST /search).
   // A process with ORCHESTRATOR_URL sends its searches there, and its lanes send their rows there, at most
-  // ORCHESTRATOR_PUSH_WINDOW in flight. Both sides share ORCHESTRATOR_TOKEN. Unset: indexing and searches stay in process.
+  // ORCHESTRATOR_PUSH_WINDOW in flight. Unset: indexing and searches stay in process.
+  // A caller signs its requests: ORCHESTRATOR_CALLER is its name and ORCHESTRATOR_SIGNING_KEY its EC P-256 private key
+  // (PEM, or one line of base64 PKCS#8 DER). The orchestrator has ORCHESTRATOR_CALLERS, JSON of each caller's public
+  // key and routes: {"<caller>":{"key":"<PEM or base64 SPKI DER>","routes":["search","get","index"]}}.
+  // ORCHESTRATOR_TOKEN, shared by both sides, is still taken on every route while it is set.
   ORCHESTRATOR_PORT: Joi.number().port().empty(''),
   ORCHESTRATOR_URL: Joi.string().uri().empty(''),
   ORCHESTRATOR_TOKEN: Joi.string().min(32).allow('').default(''),
+  ORCHESTRATOR_CALLER: Joi.string().allow('').default(''),
+  ORCHESTRATOR_SIGNING_KEY: Joi.string().allow('').default(''),
+  ORCHESTRATOR_CALLERS: Joi.string().allow('').default(''),
   ORCHESTRATOR_PUSH_WINDOW: Joi.number().integer().min(1).empty('').default(10),
   // Files go to the orchestrator's POST /index-files with their own window, so slow builds never hold up the normal flow.
   ORCHESTRATOR_FILE_PUSH_WINDOW: Joi.number().integer().min(1).empty('').default(10),
@@ -1792,6 +1799,9 @@ export const config = {
     orchestratorPort: envVars.ORCHESTRATOR_PORT as number | undefined,
     orchestratorUrl: envVars.ORCHESTRATOR_URL as string | undefined,
     orchestratorToken: envVars.ORCHESTRATOR_TOKEN as string,
+    orchestratorCaller: envVars.ORCHESTRATOR_CALLER as string,
+    orchestratorSigningKey: envVars.ORCHESTRATOR_SIGNING_KEY as string,
+    orchestratorCallers: envVars.ORCHESTRATOR_CALLERS as string,
     orchestratorPushWindow: envVars.ORCHESTRATOR_PUSH_WINDOW as number,
     orchestratorFilePushWindow: envVars.ORCHESTRATOR_FILE_PUSH_WINDOW as number,
     configServerUrl: envVars.VESPA_CONFIG_SERVER_URL as string,

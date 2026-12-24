@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import type { IndexItem, IndexItemResult } from './types.js';
+import { createRequestVerifier, SIGNATURE_HEADER, type CallerEntry, type OrchestratorRoute, type SignatureClaim } from './signature.js';
 
 /**
  * One Vespa search request, as the backend builds it, and its answer as Vespa gives it. `encryptedSummaries`: the caller
@@ -17,8 +18,10 @@ export type GetFn = (schema: string, docId: string) => Promise<unknown>;
 
 export interface OrchestratorServerOptions {
   port: number;
-  /** Bearer token callers must send; the server refuses to start without one. */
-  token: string;
+  /** Bearer token taken on every route. The server refuses to start with neither it nor `callers`. */
+  token?: string;
+  /** The callers whose signed requests are taken, each with its public key and its routes (parseCallers). */
+  callers?: Map<string, CallerEntry>;
   search: SearchFn;
   /** Serves POST /index when given. */
   index?: IndexFn;
@@ -84,7 +87,10 @@ function sameToken(given: string, expected: string): boolean {
   return timingSafeEqual(givenBytes, expectedBytes);
 }
 
-function isAuthorized(req: IncomingMessage, token: string): boolean {
+function isAuthorized(req: IncomingMessage, token: string | undefined): boolean {
+  if (!token) {
+    return false;
+  }
   const header = req.headers.authorization ?? '';
   if (!header.startsWith(BEARER_PREFIX)) {
     return false;
@@ -147,10 +153,21 @@ function parseSearchRequest(raw: string): object {
  * answered with one result per item, and `POST /get` with `{ schema, docId }`, answered with `{ document }` (null when
  * missing). `GET /healthz` reports `{ ok, served, indexed, indexedFiles }`. Bodies are never logged: a query is plaintext,
  * and errors carry only a status and a fixed message.
+ *
+ * A request is taken when it is signed by a listed caller for a route that caller may use (signature.ts), or carries
+ * `token`.
  */
 export function serveOrchestrator(options: OrchestratorServerOptions): Server {
-  if (!options.token) {
-    throw new Error('the orchestrator needs a token');
+  if (!options.token && !options.callers) {
+    throw new Error('the orchestrator needs a token or a list of callers');
+  }
+  const verifier = options.callers ? createRequestVerifier(options.callers) : null;
+
+  /** Checks a signed request's body once it is read: a 401 unless it is the body the caller signed for. */
+  function checkSigned(claim: SignatureClaim | null, raw: string): void {
+    if (claim && !verifier!.accept(claim, raw)) {
+      throw new SearchError(401, 'unauthorized');
+    }
   }
   const limit = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   const indexLimit = options.maxIndexBodyBytes ?? DEFAULT_MAX_INDEX_BODY_BYTES;
@@ -158,9 +175,10 @@ export function serveOrchestrator(options: OrchestratorServerOptions): Server {
   let indexed = 0;
   let indexedFiles = 0;
 
-  async function handleSearch(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  async function handleSearch(req: IncomingMessage, res: ServerResponse, claim: SignatureClaim | null): Promise<void> {
     try {
       const raw = await readBody(req, limit);
+      checkSigned(claim, raw);
       const request = parseSearchRequest(raw);
       const encryptedSummaries = req.headers[SUMMARIES_HEADER] === ENCRYPTED_SUMMARIES;
       const workspaceHeader = req.headers[WORKSPACE_HEADER];
@@ -179,9 +197,10 @@ export function serveOrchestrator(options: OrchestratorServerOptions): Server {
     }
   }
 
-  async function handleIndex(req: IncomingMessage, res: ServerResponse, index: IndexFn, files: boolean): Promise<void> {
+  async function handleIndex(req: IncomingMessage, res: ServerResponse, index: IndexFn, files: boolean, claim: SignatureClaim | null): Promise<void> {
     try {
       const raw = await readBody(req, indexLimit);
+      checkSigned(claim, raw);
       const items = parseIndexRequest(raw);
       const results = await index(items);
       const written = results.filter(result => result.ok).length;
@@ -202,9 +221,10 @@ export function serveOrchestrator(options: OrchestratorServerOptions): Server {
     }
   }
 
-  async function handleGet(req: IncomingMessage, res: ServerResponse, get: GetFn): Promise<void> {
+  async function handleGet(req: IncomingMessage, res: ServerResponse, get: GetFn, claim: SignatureClaim | null): Promise<void> {
     try {
       const raw = await readBody(req, limit);
+      checkSigned(claim, raw);
       const { schema, docId } = parseGetRequest(raw);
       const document = await get(schema, docId);
       sendJson(res, 200, { document: document ?? null });
@@ -232,19 +252,32 @@ export function serveOrchestrator(options: OrchestratorServerOptions): Server {
       sendJson(res, 404, { error: 'not found' });
       return;
     }
+    let route: OrchestratorRoute = 'search';
+    if (isIndex) {
+      route = 'index';
+    } else if (isGet) {
+      route = 'get';
+    }
+    // A signed request's signature is checked here, before its body is read, and the body against it once read; one
+    // with the token needs no more.
+    let claim: SignatureClaim | null = null;
     if (!isAuthorized(req, options.token)) {
-      sendJson(res, 401, { error: 'unauthorized' });
-      return;
+      const header = req.headers[SIGNATURE_HEADER];
+      claim = verifier?.claim(typeof header === 'string' ? header : undefined, route, req.method ?? '', req.url ?? '') ?? null;
+      if (!claim) {
+        sendJson(res, 401, { error: 'unauthorized' });
+        return;
+      }
     }
     if (isIndex) {
-      await handleIndex(req, res, options.index!, req.url === FILE_INDEX_PATH);
+      await handleIndex(req, res, options.index!, req.url === FILE_INDEX_PATH, claim);
       return;
     }
     if (isGet) {
-      await handleGet(req, res, options.get!);
+      await handleGet(req, res, options.get!, claim);
       return;
     }
-    await handleSearch(req, res);
+    await handleSearch(req, res, claim);
   }
 
   const server = createServer(handleRequest);

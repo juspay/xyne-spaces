@@ -14,3 +14,5 @@ export type { GetFn, IndexFn, OrchestratorServerOptions, SearchFn } from './serv
 export { FILE_INDEX_PATH, INDEX_PATH, SearchError, serveOrchestrator } from './service.js';
 export type { OrchestratorClient, OrchestratorClientOptions } from './client.js';
 export { createOrchestratorClient } from './client.js';
+export type { CallerEntry, OrchestratorRoute, RequestSigner } from './signature.js';
+export { createRequestSigner, parseCallers, SIGNATURE_HEADER } from './signature.js';
