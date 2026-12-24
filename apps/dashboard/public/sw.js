@@ -253,7 +253,7 @@ async function handleQueuedNotificationActions() {
 // transit key, and replies to the player with exactly the requested plaintext bytes. The key
 // is asked of the page (a non-extractable CryptoKey over postMessage) and never leaves the
 // browser. Files that are not encrypted come back as an ordinary range response and pass
-// through untouched. The container layout is packages/shared/src/crypto/file-container.ts;
+// through untouched. The container layout is packages/crypto/src/file-container.ts;
 // keep the two in step.
 
 const ENCRYPTED_STREAM_PATH = /\/api\/attachments\/[^/]+\/stream$/;

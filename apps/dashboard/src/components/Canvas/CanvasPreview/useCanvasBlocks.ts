@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { PartialBlock } from '@blocknote/core';
-import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
+import { isEncryptedBlob } from '@xyne/crypto/canvasBlob';
 import { queries } from '../../../zero/queries';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { readCanvasBlocks } from '../../../utils/canvasVersioning';

@@ -198,7 +198,7 @@ const ArtifactSandpack = memo(
 
     // Runs the app's backend SDK / storage fetches as the current viewer: the
     // app tunnels them here (it has no cookie), the host performs the real
-    // same-origin fetch, allow-listed to /api/sdk and /claw.
+    // same-origin fetch, allow-listed to /api/sdk/v3.
     useArtifactRequestBridge({
       previewRef,
       ...(appId ? { appId } : {}),

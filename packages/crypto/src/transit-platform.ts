@@ -1,4 +1,3 @@
-import { API_BASE_URL } from '../config.js';
 import { webCryptoTransitCrypto, type TransitCrypto } from './transit-crypto.js';
 
 /** The parts of a response the transit and manifest calls read. */
@@ -19,10 +18,17 @@ export interface TransitPlatform {
   http: TransitHttp;
 }
 
+let apiBaseUrl = '';
+
+/** Sets the API origin the default (browser) transport prefixes to every path. */
+export function setTransitApiBaseUrl(url: string): void {
+  apiBaseUrl = url;
+}
+
 /** Browsers and desktop: WebCrypto, and the API with the session cookie. */
 const webTransitHttp: TransitHttp = {
   request: (path, { method = 'GET', body } = {}) =>
-    fetch(`${API_BASE_URL}${path}`, {
+    fetch(`${apiBaseUrl}${path}`, {
       method,
       credentials: 'include',
       ...(body === undefined

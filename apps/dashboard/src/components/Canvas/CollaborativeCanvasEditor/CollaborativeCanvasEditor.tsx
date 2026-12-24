@@ -47,7 +47,7 @@ import { useUserGroups } from '../../../hooks/useUserGroup';
 import { logger, Event } from '../../../utils/logger';
 import { useZero } from '../../../hooks/useZero';
 import type { ReadonlyJSONValue } from '@rocicorp/zero';
-import type { CanvasStoredContent } from '@xyne/shared/crypto/canvasBlob';
+import type { CanvasStoredContent } from '@xyne/crypto/canvasBlob';
 import { queries } from '../../../zero/queries';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { useCanvasConnectId } from '../../../hooks/useCanvasConnectId';
