@@ -1,18 +1,18 @@
 /**
- * A sandbox tool call the runtime carries but can't read: how a run's command, job, file and git-read
- * tools (SEALED_ARGS) work. Repo setup, the browser and the runtime's own commands still go plain.
+ * A sandbox tool call the runtime carries but can't read: how a run's command, job, file, git-read
+ * and browser tools (SEALED_ARGS) work. Repo setup and the runtime's own commands still go plain.
  *
  * What the model writes in these tools reaches the runtime as reference markers. The data plane
  * checks the call and seals it to the sandbox router; the runtime posts it to the router and gives
  * the sealed answer back to the data plane, which returns the result as references. The tool itself
- * runs in the sandbox (claw-deployments/kata-infra/agent-workspace/src/tools.ts); for git-read, that
- * is its `run` with the git command the data plane wrote.
+ * runs in the sandbox (claw-deployments/kata-infra/agent-workspace/src/tools.ts); for git-read
+ * and the browser, that is its `run` with a command the data plane wrote.
  *
  * The data plane needs the router's public key, and the router its private key and the data
  * plane's public one.
  */
 
-import type { SealedSandboxCall } from "xyne-claw-shared";
+import { SANDBOX_PW_TOOLS, type SealedSandboxCall } from "xyne-claw-shared";
 import { errorText, finishSandboxCall, prepareSandboxCall, receiveSandboxFile, sealArgsFor, ToolCallRefused, type DataPlaneRun } from "./data-plane.js";
 import { createLogger } from "./logger.js";
 import { dataPlaneResultText, TOOL_RESULT_INLINE_CAP_BYTES, TOOL_RESULT_PREVIEW_BYTES } from "./tool-output.js";
@@ -22,7 +22,7 @@ const log = createLogger("sealed-sandbox");
 const FILE_TIMEOUT_MS = 300_000;
 
 const text = { type: "string" };
-/** The arguments the model writes text in, by tool; the data plane's TOOLS names the same ones. */
+/** The arguments the model writes text in, by tool; the data plane's sandbox_tools.rs names the same ones. */
 const SEALED_ARGS: Record<string, Record<string, unknown>> = {
   "sandbox-run": { cmd: text },
   "sandbox-run-detached": { cmd: text },
@@ -32,7 +32,11 @@ const SEALED_ARGS: Record<string, Record<string, unknown>> = {
   "sandbox-edit-file": { path: text, oldString: text, newString: text },
   "sandbox-deliver-files": { paths: { type: "array", items: text } },
   "git-read": { args: text },
+  ...Object.fromEntries(SANDBOX_PW_TOOLS.map((tool) => [tool.slug, tool.inputSchema["properties"] as Record<string, unknown>])),
 };
+
+/** Calls that change nothing, so may be made again. */
+const ONLY_READS = new Set(["read", "deliver", "job", "git", "browser-snapshot", "browser-screenshot", "browser-console-messages", "browser-network-requests"]);
 
 const REFUSED: Record<string, string> = {
   ...Object.fromEntries(["file-incomplete", "file-stalled", "file-malformed", "file-does-not-open"].map((e) => [e, "the file could not be sent whole. Try again."])),
@@ -100,7 +104,7 @@ export function sealedSandboxCalls(run: DataPlaneRun, slugs: string[]): SealedSa
         return { refused: "Error: the call could not be prepared, so nothing ran. Try again." };
       });
       if ("refused" in call) return { refused: call.refused };
-      sent = !["read", "deliver", "job", "git"].includes(tool);
+      sent = !ONLY_READS.has(tool);
       const answer = await send(call.call);
       // The tool has run: asking for its result again doesn't run it again.
       const finish = () => finishSandboxCall(run, {

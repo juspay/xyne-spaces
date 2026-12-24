@@ -20,6 +20,7 @@ export {
   isLimitedSandbox,
   probeSession,
   buildSandboxStoreKey,
+  callSandboxTool,
   sandboxConversationIdFromMeta,
   type RepoSetupConfig,
   type SetupStep,

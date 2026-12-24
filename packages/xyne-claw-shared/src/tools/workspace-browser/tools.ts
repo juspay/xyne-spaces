@@ -1,22 +1,7 @@
 import type { ToolDefinition, ToolExecutionContext } from "../types.js";
-import { SANDBOX_PW_TOOLS } from "../sandbox-pw/tools.js";
-import { requestSurfaceCall, surfaceResultText } from "../surface-call.js";
+import { requestSurfaceCall, sandboxBrowserInstead, surfaceResultText } from "../surface-call.js";
 
 const SOURCE = "custom:workspace-browser";
-
-function sandboxTool(slug: string): ToolDefinition | undefined {
-  return SANDBOX_PW_TOOLS.find((tool) => tool.slug === slug);
-}
-
-async function viaSandbox(
-  slug: string,
-  params: Record<string, unknown>,
-  context: ToolExecutionContext | undefined,
-): Promise<string> {
-  const tool = sandboxTool(slug);
-  if (!tool) return `Error: the sandbox browser is not available for ${slug}.`;
-  return tool.execute(params, context);
-}
 
 async function viaDesktop(
   slug: string,
@@ -30,7 +15,7 @@ async function viaDesktop(
 }
 
 const ONLY_ON_DESKTOP =
-  " On the Xyne desktop app this acts on the page shown in the workspace panel beside the chat — or, given `tab`, on that tab's page; on a server run it acts on the sandbox browser.";
+  " On the Xyne desktop app this acts on the page shown in the workspace panel beside the chat — or, given `tab`, on that tab's page. The browser in a sandbox has its own tools, sandbox-pw-*.";
 
 /** Which of the workspace panel's tabs a page tool acts in; the shown one without it. */
 const TAB = {
@@ -46,19 +31,14 @@ export const pageTabs: ToolDefinition = {
   name: "Page Tabs",
   description:
     "List the tabs open in the workspace panel beside the chat: each tab's id, title and URL, and which one the user sees. " +
-    "Every tab stays loaded, so pass a tab's id as `tab` to the other page tools to work in it instead of opening its page again. " +
-    "On a server run there is one tab, the sandbox browser's.",
+    "Every tab stays loaded, so pass a tab's id as `tab` to the other page tools to work in it instead of opening its page again.",
   source: SOURCE,
   harness: "local",
   inputSchema: { type: "object", properties: {}, required: [] },
   async execute(params, context) {
     const desktop = await viaDesktop("page-tabs", params, context);
     if (desktop !== null) return desktop;
-    return viaSandbox(
-      "sandbox-pw-evaluate",
-      { function: "() => `One tab, shown: ${document.title || '(untitled)'} — ${location.href}`" },
-      context,
-    );
+    return sandboxBrowserInstead("sandbox-pw-snapshot");
   },
 };
 
@@ -74,19 +54,7 @@ export const pageRead: ToolDefinition = {
   async execute(params, context) {
     const desktop = await viaDesktop("page-read", params, context);
     if (desktop !== null) return desktop;
-    // Server-side fallback only — the desktop path runs READ_SCRIPT in the
-    // webview (dashboard executePageTool). This used to call
-    // `sandbox-pw-snapshot`, which returns the ARIA element tree, so a
-    // page-read on the fallback path silently answered with element refs
-    // instead of the page's title/URL/text this tool promises.
-    return viaSandbox(
-      "sandbox-pw-evaluate",
-      {
-        function:
-          "() => ({ title: document.title, url: location.href, text: document.body ? document.body.innerText : '' })",
-      },
-      context,
-    );
+    return sandboxBrowserInstead("sandbox-pw-snapshot");
   },
 };
 
@@ -102,7 +70,7 @@ export const pageSnapshot: ToolDefinition = {
   async execute(params, context) {
     const desktop = await viaDesktop("page-snapshot", params, context);
     if (desktop !== null) return desktop;
-    return viaSandbox("sandbox-pw-snapshot", {}, context);
+    return sandboxBrowserInstead("sandbox-pw-snapshot");
   },
 };
 
@@ -120,7 +88,7 @@ export const pageNavigate: ToolDefinition = {
   async execute(params, context) {
     const desktop = await viaDesktop("page-navigate", params, context);
     if (desktop !== null) return desktop;
-    return viaSandbox("sandbox-pw-navigate", { url: params["url"] }, context);
+    return sandboxBrowserInstead("sandbox-pw-navigate");
   },
 };
 
@@ -138,7 +106,7 @@ export const pageClick: ToolDefinition = {
   async execute(params, context) {
     const desktop = await viaDesktop("page-click", params, context);
     if (desktop !== null) return desktop;
-    return viaSandbox("sandbox-pw-click", { element: String(params["ref"] ?? ""), ref: params["ref"] }, context);
+    return sandboxBrowserInstead("sandbox-pw-click");
   },
 };
 
@@ -161,11 +129,7 @@ export const pageType: ToolDefinition = {
   async execute(params, context) {
     const desktop = await viaDesktop("page-type", params, context);
     if (desktop !== null) return desktop;
-    return viaSandbox(
-      "sandbox-pw-type",
-      { element: String(params["ref"] ?? ""), ref: params["ref"], text: params["text"], submit: params["submit"] === true },
-      context,
-    );
+    return sandboxBrowserInstead("sandbox-pw-type");
   },
 };
 
@@ -183,7 +147,7 @@ export const pagePress: ToolDefinition = {
   async execute(params, context) {
     const desktop = await viaDesktop("page-press", params, context);
     if (desktop !== null) return desktop;
-    return viaSandbox("sandbox-pw-press-key", { key: params["key"] }, context);
+    return sandboxBrowserInstead("sandbox-pw-press-key");
   },
 };
 
@@ -199,7 +163,7 @@ export const pageScreenshot: ToolDefinition = {
   async execute(params, context) {
     const desktop = await viaDesktop("page-screenshot", params, context);
     if (desktop !== null) return desktop;
-    return viaSandbox("sandbox-pw-screenshot", {}, context);
+    return sandboxBrowserInstead("sandbox-pw-screenshot");
   },
 };
 

@@ -60,3 +60,7 @@ export function surfaceResultText(result: SurfaceResult, toolName = "screenshot"
   }
   return result.content ?? "";
 }
+
+/** What the model is told when the user has no browser panel to act in. */
+export const sandboxBrowserInstead = (slug: string): string =>
+  `Error: the user has no Xyne AI browser panel open. If this run has a sandbox, use ${slug} for the browser in it.`;
