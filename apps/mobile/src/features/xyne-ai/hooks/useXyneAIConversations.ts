@@ -7,7 +7,6 @@ import {
 } from '@tanstack/react-query';
 
 import {
-  deleteConversation,
   fetchConversations,
   updateConversation,
   type ConversationPage,
@@ -24,7 +23,6 @@ export function useXyneAIConversations(): {
     Error,
     { conversation: ConversationSummary; patch: ConversationPatch }
   >;
-  remove: UseMutationResult<unknown, Error, ConversationSummary>;
 } {
   const queryClient = useQueryClient();
   const refresh = (): Promise<void> =>
@@ -42,6 +40,5 @@ export function useXyneAIConversations(): {
       mutationFn: ({ conversation, patch }) => updateConversation(conversation, patch),
       onSuccess: refresh,
     }),
-    remove: useMutation({ mutationFn: deleteConversation, onSuccess: refresh }),
   };
 }

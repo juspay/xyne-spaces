@@ -44,7 +44,7 @@ export type CardAction =
    *  a tap on an old card cannot answer the question asked after it. */
   | { kind: "answer"; questionId: string; index: number; value: string }
   /** "Connect this one" on a multi-connector list: answered with that
-   *  connector's own sign-in link (widgets.ts). */
+   *  connector's dashboard link (widgets.ts). */
   | { kind: "connect"; serverType: string };
 
 export interface ParkedOption {

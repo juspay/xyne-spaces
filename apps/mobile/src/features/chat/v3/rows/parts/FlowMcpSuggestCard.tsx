@@ -1,16 +1,13 @@
 import { memo, useCallback, useEffect, type ReactElement } from 'react';
-import { AppState, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Alert, AppState, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 
 import { DASHBOARD_ORIGIN } from '@/src/config';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useMcpCatalog } from '@/src/hooks/useMcpCatalog';
 import { useMcpCredentialFields } from '@/src/hooks/useMcpCredentialFields';
-import {
-  createMcpConnection,
-  mcpRequiresCredentials,
-  startMcpOAuth,
-} from '@/src/services/claw/clawMcpService';
+import { createMcpConnection, mcpRequiresCredentials } from '@/src/services/claw/clawMcpService';
+import { workspaceDashboardPath } from '@/src/utils/activeWorkspace';
 import type { FlowComponentLike } from '@/src/utils/flowJsonMarkdown';
 import { createMcpSuggestViewModel } from '@/src/utils/flowMcpSuggestUtils';
 
@@ -18,19 +15,6 @@ import { useChatRenderTokens } from '../../theme/ChatRenderProvider';
 import { useRecyclingState } from '../useRecyclingState';
 import { FlowCardBody } from './FlowCard';
 import { BrowseFooter, ConnectorRow } from './FlowMcpSuggestRows';
-
-WebBrowser.maybeCompleteAuthSession();
-
-const OAUTH_RETURN_TO = `${DASHBOARD_ORIGIN}/`;
-
-const urlHasConnectedFlag = (url: string): boolean => {
-  try {
-    const params = new URL(url).searchParams;
-    return [...params.keys()].some(key => key.endsWith('_connected') && params.get(key) === 'true');
-  } catch {
-    return false;
-  }
-};
 
 export const FlowMcpSuggestCard = memo(function FlowMcpSuggestCard({
   component,
@@ -68,7 +52,8 @@ export const FlowMcpSuggestCard = memo(function FlowMcpSuggestCard({
   const openLibraryUrl = useCallback(
     (path: string): void => {
       // iOS shows it inside the app, which never leaves the foreground: refetch once it closes.
-      void WebBrowser.openBrowserAsync(`${DASHBOARD_ORIGIN}${path}`)
+      const route = workspaceDashboardPath(path, '/claw/v3/mcp');
+      void WebBrowser.openBrowserAsync(`${DASHBOARD_ORIGIN}${route}`)
         .then(() => refetch())
         .catch(() => {});
     },
@@ -91,13 +76,18 @@ export const FlowMcpSuggestCard = memo(function FlowMcpSuggestCard({
         setBusyType(serverType);
         try {
           if (server.oauth || server.type === 'google' || server.type === 'microsoft') {
-            const authUrl = await startMcpOAuth(userId, server.type, OAUTH_RETURN_TO);
-            const result = await WebBrowser.openAuthSessionAsync(authUrl, OAUTH_RETURN_TO);
-            if (result.type === 'success' && urlHasConnectedFlag(result.url)) {
-              refetch();
-            } else if (result.type === 'success' || result.type === 'dismiss') {
-              refetch();
-            }
+            Alert.alert(
+              'Connect on the dashboard',
+              'Use an approved browser to connect this account.',
+              [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                  text: 'Open dashboard',
+                  onPress: () =>
+                    openLibraryUrl(`/ai/library/mcp/${encodeURIComponent(server.type)}`),
+                },
+              ],
+            );
             return;
           } else {
             await createMcpConnection(userId, server.id);

@@ -3984,7 +3984,8 @@ router.get("/:slug/chat/:convId/debug", guard(READ_CHAT), async (req: Request<{ 
 // Guarded by conversation.read: a conversation the caller can't read is 404 (a Spaces thread
 // Spaces denies them included). Read, not write: the handler deletes only rows under the
 // caller's ids, so a reader who never wrote in it deletes nothing (count: 0).
-router.delete("/:slug/chat/:convId", guard(READ_CHAT), async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+// The slug only filters the caller's rows. An agent may no longer be available.
+router.delete("/:slug/chat/:convId", guard({ who: ["user"], params: { convId: conversation.read } }), async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   try {
     // For destructive operations always use the authenticated identity — never
     // accept a caller-supplied userId override (unlike read routes that follow
@@ -3998,18 +3999,28 @@ router.delete("/:slug/chat/:convId", guard(READ_CHAT), async (req: Request<{ slu
     // it, so deleting it from any agent's list removes every agent's turns.
     // For a chat that never switched this deletes exactly the same rows.
     const allAgents = isDirectChatConversation(req.params.convId);
-    const agents = allAgents ? await conversationAgents(userAliases, req.params.convId) : [req.params.slug];
-    const count = allAgents
-      ? await chatMessageRepository.deleteConversationAllAgents(userAliases, req.params.convId)
-      : await chatMessageRepository.deleteConversation(userAliases, req.params.slug, req.params.convId);
-    // Its keys go too (lib/vault-shred.ts), so the sealed history never opens again.
-    if (count > 0) {
-      void shredConversation(await resolveCanonicalUserIdOrSelf(userAliases[0]!), getOrgId(req), req.params.convId, agents);
+    const { deviceSignature } = browserRunFromRequest(req, { transit: false });
+    if (!deviceSignature) {
+      res.status(403).json({ success: false, error: "Delete this chat from an approved browser." });
+      return;
     }
+    const agents = (await conversationAgents(userAliases, req.params.convId)).filter((slug) => allAgents || slug === req.params.slug);
+    if (!agents.length) {
+      res.json({ success: true, data: { deleted: 0 } });
+      return;
+    }
+    await shredConversation(await resolveCanonicalUserIdOrSelf(userAliases[0]!), getOrgId(req), req.params.convId, agents, deviceSignature);
+    const count = allAgents
+      ? await chatMessageRepository.deleteConversationAllAgents(userAliases, req.params.convId, agents)
+      : await chatMessageRepository.deleteConversation(userAliases, req.params.slug, req.params.convId);
     res.json({ success: true, data: { deleted: count } });
   } catch (err) {
     log.error("[agent-chat] delete conversation error:", err);
-    res.status(500).json({ success: false, error: "Internal server error" });
+    if (err instanceof DataPlaneError && err.status === 403) {
+      res.status(403).json({ success: false, error: "Approve this browser and retry deletion." });
+      return;
+    }
+    res.status(503).json({ success: false, error: "Could not finish deleting this chat. Try again." });
   }
 });
 

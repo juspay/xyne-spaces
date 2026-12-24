@@ -1452,6 +1452,7 @@ const XyneAISidebar = ({
         message: String('[XyneAISidebar] Failed to delete conversation:'),
         error: error,
       });
+      throw error;
     }
   };
 

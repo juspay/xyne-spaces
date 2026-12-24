@@ -926,6 +926,14 @@ export async function credentialSignature(c: { path: string; kind: string; agent
   return deviceSignature({ op: "credential", path: c.path, kind: c.kind, ...(c.agent ? { agent: c.agent } : {}), sealed });
 }
 
+export function deleteSignature(conversationId: string): Promise<string> {
+  return deviceSignature({ op: "delete", conversation: conversationId });
+}
+
+export function oauthStartSignature(server: string, user: string): Promise<string> {
+  return deviceSignature({ op: "oauth-start", server, user });
+}
+
 /** This device's signature for forking `conversationId` into another of this user's conversations
  *  with the same agent (op "refs-copy"): the data plane copies its history only with it. */
 export async function forkSignature(conversationId: string): Promise<string> {

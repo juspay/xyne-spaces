@@ -1671,7 +1671,7 @@ export async function streamClawConversationLive(
 }
 
 export async function deleteClawConversation(
-  req: { headers?: { cookie?: string }; userId: string },
+  req: { headers?: Record<string, string | string[] | undefined> & { cookie?: string }; userId: string },
   convId: string,
   agentSlug?: string
 ): Promise<{ success: boolean; data: { deleted: number } }> {
@@ -1682,6 +1682,7 @@ export async function deleteClawConversation(
     headers: {
       ...extractUserIdHeader(req.userId),
       ...extractCookieHeader(req),
+      ...browserRunHeaders(req.headers),
     },
   });
 

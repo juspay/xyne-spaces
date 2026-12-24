@@ -1,9 +1,11 @@
 import { useState, type ReactElement } from 'react';
-import { ActivityIndicator, Alert, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Pressable, Text, View } from 'react-native';
 import { BottomSheetFlatList, BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import { Pencil, Pin, PinOff, Trash2 } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
 
+import { DASHBOARD_ORIGIN } from '@/src/config';
+import { workspaceDashboardPath } from '@/src/utils/activeWorkspace';
 import { AppBottomSheet } from '@/src/components/ui/app-bottom-sheet';
 import { SearchBar } from '@/src/components/ui/search-bar';
 import { ListRow, ListRowDivider } from '@/src/components/ui/settings-list';
@@ -74,14 +76,12 @@ function ConversationHistoryBody({
   onOpenChange,
   onDismiss,
   onOpenConversation,
-  onDeleted,
   runningConversationId,
 }: SheetMountProps & {
   onOpenConversation: (conversation: ConversationSummary) => void;
-  onDeleted: (conversationId: string) => void;
   runningConversationId: string | undefined;
 }): ReactElement {
-  const { list, update, remove } = useXyneAIConversations();
+  const { list, update } = useXyneAIConversations();
   const [query, setQuery] = useState('');
   const [renamingId, setRenamingId] = useState<string>();
   // Kept after closing so the sheet's content stays put while it animates away.
@@ -95,16 +95,13 @@ function ConversationHistoryBody({
     ...group.conversations.map(conversation => ({ conversation })),
   ]);
 
-  const confirmDelete = (conversation: ConversationSummary): void =>
-    Alert.alert('Delete chat?', conversation.title, [
+  const confirmDelete = (): void =>
+    Alert.alert('Delete on the dashboard', 'Open this chat in an approved browser to delete it.', [
       { text: 'Cancel', style: 'cancel' },
       {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: (): void =>
-          remove.mutate(conversation, {
-            onSuccess: () => onDeleted(conversation.conversationId),
-          }),
+        text: 'Open dashboard',
+        onPress: () =>
+          void Linking.openURL(`${DASHBOARD_ORIGIN}${workspaceDashboardPath('/ai', '/')}`),
       },
     ]);
 
@@ -194,7 +191,7 @@ function ConversationHistoryBody({
               label='Delete'
               destructive
               onPress={(): void => {
-                actionsDismiss.afterDismiss(() => confirmDelete(actionsFor));
+                actionsDismiss.afterDismiss(confirmDelete);
                 setIsActionsOpen(false);
               }}
             />
@@ -209,13 +206,11 @@ export function ConversationHistorySheet({
   isOpen,
   onClose,
   onOpenConversation,
-  onDeleted,
   runningConversationId,
 }: {
   isOpen: boolean;
   onClose: () => void;
   onOpenConversation: (conversation: ConversationSummary) => void;
-  onDeleted: (conversationId: string) => void;
   /** The chat on screen while its answer is still being written. */
   runningConversationId: string | undefined;
 }): ReactElement | null {
@@ -224,7 +219,6 @@ export function ConversationHistorySheet({
     <ConversationHistoryBody
       {...sheetProps}
       onOpenConversation={onOpenConversation}
-      onDeleted={onDeleted}
       runningConversationId={runningConversationId}
     />
   ) : null;

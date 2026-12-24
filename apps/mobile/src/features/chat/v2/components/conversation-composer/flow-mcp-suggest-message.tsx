@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useState, type ReactElement } from 'react';
 import {
+  Alert,
   AppState,
   Pressable,
   StyleSheet,
@@ -16,11 +17,8 @@ import { DASHBOARD_ORIGIN } from '@/src/config';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useMcpCatalog } from '@/src/hooks/useMcpCatalog';
 import { useMcpCredentialFields } from '@/src/hooks/useMcpCredentialFields';
-import {
-  createMcpConnection,
-  mcpRequiresCredentials,
-  startMcpOAuth,
-} from '@/src/services/claw/clawMcpService';
+import { createMcpConnection, mcpRequiresCredentials } from '@/src/services/claw/clawMcpService';
+import { workspaceDashboardPath } from '@/src/utils/activeWorkspace';
 import type { FlowComponentLike } from '@/src/utils/flowJsonMarkdown';
 import {
   createMcpSuggestViewModel,
@@ -31,14 +29,10 @@ import {
 
 import { FlowCardBody } from './flow-card';
 
-WebBrowser.maybeCompleteAuthSession();
-
 type FlowMcpSuggestMessageProps = {
   component: FlowComponentLike;
   containerStyle?: StyleProp<ViewStyle>;
 };
-
-const OAUTH_RETURN_TO = `${DASHBOARD_ORIGIN}/`;
 
 const ConnectorLogo = ({
   name,
@@ -167,15 +161,6 @@ const BrowseFooter = ({
   </View>
 );
 
-const urlHasConnectedFlag = (url: string): boolean => {
-  try {
-    const params = new URL(url).searchParams;
-    return [...params.keys()].some(key => key.endsWith('_connected') && params.get(key) === 'true');
-  } catch {
-    return false;
-  }
-};
-
 const FlowMcpSuggestMessageComponent = ({
   component,
   containerStyle,
@@ -202,7 +187,8 @@ const FlowMcpSuggestMessageComponent = ({
   const openLibraryUrl = useCallback(
     (path: string): void => {
       // iOS shows it inside the app, which never leaves the foreground: refetch once it closes.
-      void WebBrowser.openBrowserAsync(`${DASHBOARD_ORIGIN}${path}`)
+      const route = workspaceDashboardPath(path, '/claw/v3/mcp');
+      void WebBrowser.openBrowserAsync(`${DASHBOARD_ORIGIN}${route}`)
         .then(() => refetch())
         .catch(() => {});
     },
@@ -224,14 +210,17 @@ const FlowMcpSuggestMessageComponent = ({
       setBusyType(serverType);
       try {
         if (server.oauth || server.type === 'google' || server.type === 'microsoft') {
-          const authUrl = await startMcpOAuth(userId, server.type, OAUTH_RETURN_TO);
-          const result = await WebBrowser.openAuthSessionAsync(authUrl, OAUTH_RETURN_TO);
-          if (result.type === 'success' && urlHasConnectedFlag(result.url)) {
-            refetch();
-          } else if (result.type === 'success' || result.type === 'dismiss') {
-            // Browser closed after consent; catalog may already be updated.
-            refetch();
-          }
+          Alert.alert(
+            'Connect on the dashboard',
+            'Use an approved browser to connect this account.',
+            [
+              { text: 'Cancel', style: 'cancel' },
+              {
+                text: 'Open dashboard',
+                onPress: () => openLibraryUrl(`/ai/library/mcp/${encodeURIComponent(server.type)}`),
+              },
+            ],
+          );
           return;
         } else {
           await createMcpConnection(userId, server.id);

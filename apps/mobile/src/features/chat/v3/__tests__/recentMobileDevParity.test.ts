@@ -40,11 +40,25 @@ describe('chat v3 parity with mobile-dev since 2026-09-17', (): void => {
     assert.match(card, /useRecyclingState/);
   });
 
-  it('connects MCP suggestions instead of rendering a static card', (): void => {
+  it('opens dashboard actions from the phone', (): void => {
+    const history = read('../../../xyne-ai/components/ConversationHistorySheet.tsx');
+    const suggestion = read(
+      '../../v2/components/conversation-composer/flow-mcp-suggest-message.tsx',
+    );
+    assert.match(history, /Delete on the dashboard/);
+    assert.ok(history.includes("workspaceDashboardPath('/ai', '/')"));
+    assert.match(suggestion, /Open dashboard/);
+    for (const source of [suggestion, read('../rows/parts/FlowMcpSuggestCard.tsx')]) {
+      assert.ok(source.includes("workspaceDashboardPath(path, '/claw/v3/mcp')"));
+      assert.ok(source.includes('/ai/library/mcp/${encodeURIComponent(server.type)}'));
+    }
+  });
+
+  it('connects MCP suggestions from the card', (): void => {
     const card = read('../rows/parts/FlowMcpSuggestCard.tsx');
     const rows = read('../rows/parts/FlowMcpSuggestRows.tsx');
     assert.match(card, /openLibraryUrl\(`\/ai\/library\/mcp/);
-    assert.match(card, /startMcpOAuth/);
+    assert.match(card, /Open dashboard/);
     assert.match(card, /createMcpConnection/);
     assert.match(rows, /Connect \$\{connector\.name\}/);
     assert.equal(/useMcpSuggestConnect|features\/chat\/v2/.test(card + rows), false);

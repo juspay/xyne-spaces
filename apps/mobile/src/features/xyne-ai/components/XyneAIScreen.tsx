@@ -113,7 +113,6 @@ export const XyneAIScreen = (): ReactElement => {
     send,
     open,
     refresh,
-    forget,
     regenerate,
     respondToAction,
     edit,
@@ -206,11 +205,6 @@ export const XyneAIScreen = (): ReactElement => {
     showConversation(conversation).catch(() =>
       Alert.alert('Could not open this chat', 'Please try again.'),
     );
-  };
-
-  const deleted = (conversationId: string): void => {
-    if (rememberedChat?.conversationId === conversationId) rememberedChat = undefined;
-    forget(conversationId);
   };
 
   useEffect(() => {
@@ -379,7 +373,6 @@ export const XyneAIScreen = (): ReactElement => {
         isOpen={isHistoryOpen}
         onClose={(): void => setIsHistoryOpen(false)}
         onOpenConversation={openConversation}
-        onDeleted={deleted}
         runningConversationId={isStreaming ? sessionId : undefined}
       />
     </SafeAreaView>

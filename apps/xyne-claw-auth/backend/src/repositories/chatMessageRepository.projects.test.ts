@@ -26,8 +26,10 @@ const matches = (filter: unknown, value: string): boolean => {
 const messageWhere = (where: Record<string, any> = {}) => (row: typeof state.messages[number]) =>
   matches(where["userId"], row.userId) &&
   matches(where["conversationId"], row.conversationId) &&
-  (where["agentSlug"] === undefined || where["agentSlug"] === row.agentSlug);
+  matches(where["agentSlug"], row.agentSlug);
 
+vi.mock("@prisma/client", () => ({ Prisma: {} }));
+vi.mock("../lib/data-plane.js", () => ({ heldOwnerOfRun: vi.fn(), sealHeld: vi.fn() }));
 vi.mock("../db.js", () => {
   const client = {
     chatMessage: {
@@ -158,8 +160,14 @@ describe("deleting a chat reclaims its project membership", () => {
     vi.clearAllMocks();
   });
 
+  it("keeps turns from agents added after the deletion started", async () => {
+    await chatMessageRepository.deleteConversationAllAgents(USER, "conv-a", ["alpha"]);
+    expect(state.messages.map((m) => m.agentSlug)).toEqual(["beta"]);
+    expect(state.items).toHaveLength(1);
+  });
+
   it("drops the membership once the last message is gone", async () => {
-    await chatMessageRepository.deleteConversationAllAgents(USER, "conv-a");
+    await chatMessageRepository.deleteConversationAllAgents(USER, "conv-a", ["alpha", "beta"]);
     expect(state.messages).toHaveLength(0);
     expect(state.items).toHaveLength(0);
   });
@@ -179,7 +187,7 @@ describe("deleting a chat reclaims its project membership", () => {
   });
 
   it("touches nothing when the caller owned no messages in the chat", async () => {
-    await chatMessageRepository.deleteConversationAllAgents("stranger", "conv-a");
+    await chatMessageRepository.deleteConversationAllAgents("stranger", "conv-a", ["alpha", "beta"]);
     expect(state.messages).toHaveLength(2);
     expect(state.items).toHaveLength(1);
     expect(prisma.chatProjectItem.deleteMany).not.toHaveBeenCalled();
@@ -187,7 +195,7 @@ describe("deleting a chat reclaims its project membership", () => {
 
   it("matches membership under either verified id", async () => {
     state.items = [{ conversationId: "conv-a", userId: ALIAS, projectId: "proj-1", orgId: "org-1" }];
-    await chatMessageRepository.deleteConversationAllAgents([USER, ALIAS], "conv-a");
+    await chatMessageRepository.deleteConversationAllAgents([USER, ALIAS], "conv-a", ["alpha", "beta"]);
     expect(state.items).toHaveLength(0);
   });
 });

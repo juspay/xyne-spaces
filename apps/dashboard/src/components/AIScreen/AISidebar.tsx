@@ -356,6 +356,8 @@ function SessionHistory({
     try {
       await onDelete(pendingSession);
       setPendingDeleteId(null);
+    } catch {
+      toast.error('Could not delete chat. Approve this browser and try again.');
     } finally {
       setIsDeleting(false);
     }

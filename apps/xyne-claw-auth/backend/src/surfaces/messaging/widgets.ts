@@ -11,7 +11,7 @@
  *    to read inline;
  *  - charts become a few lines of numbers;
  *  - questions become buttons, lists or a native form (questions.ts);
- *  - connector and provider suggestions become tappable sign-in links
+ *  - connector and provider suggestions become tappable dashboard links
  *    (connect.ts), so connecting works from the phone.
  * Plan cards have no messenger counterpart and stay in Spaces.
  *
@@ -178,14 +178,14 @@ interface ConnectorOffer {
   connected: boolean;
 }
 
-/** One connector: a single "Connect" button that opens its sign-in. */
+/** One connector: a single "Connect" button that opens its dashboard page. */
 export function connectorCtaCard(offer: { name: string; description?: string }, url: string, intro?: string): InteractiveCard {
   // The agent's own reason, when it gave one, says it better than the
   // catalogue's description of the connector.
   const body = intro?.trim()
     ? intro.trim()
     : [`Connect **${offer.name}** so I can use it for you.`, offer.description?.trim()].filter(Boolean).join("\n\n");
-  return { kind: "cta", header: offer.name, body, label: "Connect", url, footer: "Opens a secure sign-in" };
+  return { kind: "cta", header: offer.name, body, label: "Connect", url, footer: "Connect in an approved browser, then reply here." };
 }
 
 /**
@@ -201,7 +201,7 @@ export function connectorListCard(
   return {
     kind: "list",
     header: title?.trim() || "Connect an app",
-    body: "Pick one and I'll send you a sign-in link.",
+    body: "Pick one and I'll send you a dashboard link.",
     button: "Choose",
     sections: [
       {
@@ -219,24 +219,9 @@ export function connectorListCard(
   };
 }
 
-async function linkFor(input: {
-  target: ChannelDeliveryTarget;
-  userId: string;
-  agentSlug?: string | undefined;
-  offer: { serverType: string; name: string };
-}): Promise<string> {
-  return mintConnectLink({
-    userId: input.userId,
-    serverType: input.offer.serverType,
-    serverName: input.offer.name,
-    target: input.target,
-    ...(input.agentSlug ? { agentSlug: input.agentSlug } : {}),
-  });
-}
-
 /**
  * The connector card the agent's `suggest-connectors` call queued, as
- * sign-in links. Named suggestions drop what the user already has (unless it
+ * dashboard links. Named suggestions drop what the user already has (unless it
  * just failed with 401/403); a roster keeps everything and marks it.
  */
 export async function deliverChannelConnectorCards(input: {
@@ -263,7 +248,7 @@ export async function deliverChannelConnectorCards(input: {
   // One thing to connect: the button itself, no menu in front of it.
   if (actionable.length === 1 && !resolved.listAll && interactive?.cta) {
     const offer = actionable[0]!;
-    const url = await linkFor({ target, userId: input.userId, agentSlug: input.agentSlug, offer });
+    const url = await mintConnectLink({ target: { channel: target.channel }, userId: input.userId, serverType: offer.serverType });
     await enqueueOutbound(target.connectedSurfaceId, { kind: "card", chatId: target.chatId, card: connectorCtaCard(offer, url, title) });
     log.info(`[widgets] connector link sent type=${offer.serverType} account=${target.connectedSurfaceId}`);
     return true;
@@ -278,7 +263,6 @@ export async function deliverChannelConnectorCards(input: {
         chatId: target.chatId,
         senderId: target.senderId,
         userId: input.userId,
-        ...(input.agentSlug ? { agentSlug: input.agentSlug } : {}),
       } satisfies ParkedOption,
     }));
     await parkOptions(target.connectedSurfaceId, parked);
@@ -291,14 +275,15 @@ export async function deliverChannelConnectorCards(input: {
     return true;
   }
 
-  // No native cards: every link inline, so connecting is still one tap.
+  // Channels without native cards show the links inline.
   const lines = [title?.trim() ? `**${title.trim()}**` : "You can connect these:"];
+  lines.push("Connect in an approved browser, then reply here.");
   for (const offer of offers) {
     if (offer.connected) {
       lines.push(`- **${offer.name}** (connected)`);
       continue;
     }
-    const url = await linkFor({ target, userId: input.userId, agentSlug: input.agentSlug, offer });
+    const url = await mintConnectLink({ target: { channel: target.channel }, userId: input.userId, serverType: offer.serverType });
     lines.push(`- **${offer.name}**: ${url}`);
   }
   await enqueueOutbound(target.connectedSurfaceId, { kind: "text", chatId: target.chatId, text: lines.join("\n") });
@@ -310,11 +295,10 @@ export async function sendConnectorLink(input: {
   target: ChannelDeliveryTarget;
   userId: string;
   serverType: string;
-  agentSlug?: string | undefined;
 }): Promise<void> {
   const row = await prisma.mcpServer.findUnique({ where: { type: input.serverType }, select: { name: true, description: true } });
   const offer = { serverType: input.serverType, name: row?.name ?? input.serverType, ...(row?.description ? { description: row.description } : {}) };
-  const url = await linkFor({ target: input.target, userId: input.userId, agentSlug: input.agentSlug, offer });
+  const url = await mintConnectLink({ target: { channel: input.target.channel }, userId: input.userId, serverType: input.serverType });
   await enqueueOutbound(input.target.connectedSurfaceId, {
     kind: "card",
     chatId: input.target.chatId,

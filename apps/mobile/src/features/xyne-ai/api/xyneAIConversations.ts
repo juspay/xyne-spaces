@@ -84,8 +84,3 @@ export const updateConversation = (
     method: 'PATCH',
     body: patch,
   });
-
-export const deleteConversation = (conversation: ConversationSummary): Promise<unknown> =>
-  apiRequest(`${conversationPath(conversation)}?${agentQuery(conversation)}`, {
-    method: 'DELETE',
-  });

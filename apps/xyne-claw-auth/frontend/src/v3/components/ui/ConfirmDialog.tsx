@@ -9,6 +9,7 @@ interface ConfirmDialogProps {
   confirmLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
+  pending?: boolean;
   onConfirm: () => void;
 }
 
@@ -27,6 +28,7 @@ export function ConfirmDialog({
   confirmLabel = "Confirm",
   cancelLabel = "Cancel",
   danger = false,
+  pending,
   onConfirm,
 }: ConfirmDialogProps) {
   return (
@@ -38,6 +40,7 @@ export function ConfirmDialog({
       footer={
         <>
           <Button
+            disabled={pending}
             autoFocus
             variant="secondary"
             onClick={() => onOpenChange(false)}
@@ -45,10 +48,11 @@ export function ConfirmDialog({
             {cancelLabel}
           </Button>
           <Button
+            disabled={pending}
             variant={danger ? "destructive" : "primary"}
             onClick={() => {
               onConfirm();
-              onOpenChange(false);
+              if (pending === undefined) onOpenChange(false);
             }}
           >
             {confirmLabel}

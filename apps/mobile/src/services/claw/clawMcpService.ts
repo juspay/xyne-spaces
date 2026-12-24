@@ -1,5 +1,3 @@
-import { DASHBOARD_ORIGIN } from '@/src/config';
-
 import { clawApiRequest } from './clawRequest';
 import type { CredentialField, McpServer, UserConnection } from './clawMcpTypes';
 
@@ -18,26 +16,6 @@ export function listMcpConnections(userId: string): Promise<UserConnection[]> {
 /** Registry of credential fields keyed by server type. */
 export function getCredentialFields(): Promise<Record<string, CredentialField[]>> {
   return clawApiRequest<Record<string, CredentialField[]>>('/servers/credential-fields');
-}
-
-/**
- * Start an OAuth connect flow. Pass an https allowlisted `returnTo`
- * (Spaces / dashboard origin) — custom schemes are rejected by claw-auth.
- */
-export async function startMcpOAuth(
-  userId: string,
-  serverType: string,
-  returnTo: string = `${DASHBOARD_ORIGIN}/`,
-): Promise<string> {
-  const data = await clawApiRequest<{ authUrl: string }>(
-    `/users/${encodeURIComponent(userId)}/oauth/${encodeURIComponent(serverType)}/authorize`,
-    {
-      method: 'POST',
-      body: { returnTo },
-      userId,
-    },
-  );
-  return data.authUrl;
 }
 
 /**

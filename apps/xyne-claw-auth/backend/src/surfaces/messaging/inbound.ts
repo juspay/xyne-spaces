@@ -284,7 +284,6 @@ async function handleOne(ctx: InboundContext, msg: InboundMessage): Promise<void
         target: chatTarget(account, msg),
         userId: option.userId,
         serverType: option.action.serverType,
-        ...(option.agentSlug ? { agentSlug: option.agentSlug } : {}),
       });
       return;
     } else if (option.action.kind === "answer") {
