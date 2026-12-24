@@ -1205,6 +1205,31 @@ async function callSealed(
   return { text: done.text, ok: !done.failed };
 }
 
+/** callSealed in the sandbox kept at `storeKey`, and what the model is told when it is gone. */
+async function callSealedIn(session: Session, storeKey: string | undefined, context: ToolExecutionContext, tool: string, args: Record<string, unknown>, timeoutMs: number): Promise<string> {
+  try {
+    return (await callSealed(session, context, tool, args, timeoutMs)).text;
+  } catch (err) {
+    if (isStaleSessionError(err)) {
+      evictSession(session, storeKey);
+      return "Error: sandbox session died (pod replaced). Call sandbox-repo-setup to re-provision.";
+    }
+    return sandboxErr(err);
+  }
+}
+
+/**
+ * Use `tool` of the data plane's sandbox tools (sandbox_tools.rs in the private repo) in the
+ * conversation's sandbox. It writes the command; `args` holds the model's text as reference markers.
+ */
+export async function callSandboxTool(context: ToolExecutionContext | undefined, tool: string, args: Record<string, unknown>, timeoutMs: number): Promise<string> {
+  if (!context) return "Error: No execution context available.";
+  const storeKey = storeKeyFromContext(context);
+  const session = storeKey ? await getSandboxSession(storeKey, context) : undefined;
+  if (!session) return "Error: no sandbox session — call sandbox-repo-setup first.";
+  return (await sessionProblem(session, storeKey, context)) ?? callSealedIn(session, storeKey, context, tool, args, timeoutMs);
+}
+
 /** Run `cmd` in `session`, sealed when it is the model's; what the model is told. */
 async function runCommand(session: Session, cmd: string, timeoutMs: number, context: ToolExecutionContext, notes: { push?: string; note?: string } = {}): Promise<string> {
   if (!sealedText(cmd)) {
@@ -2922,15 +2947,7 @@ export const gitRead: ToolDefinition = {
     const sharedKey = sessionProfile(session);
     const shared = sharedKey ? sharedSandboxes(await runRepoConfigs(context)).find((sandbox) => sandbox.profileKey === sharedKey) : undefined;
     const repoPath = shared?.repos.find((entry) => entry.name === repo)?.workDir ?? `/workspace/${repo}`;
-    try {
-      return (await callSealed(session, context, "git", { folder: repoPath.replace(/\/+$/, ""), args }, timeoutMs)).text;
-    } catch (err) {
-      if (isStaleSessionError(err)) {
-        evictSession(session, storeKey);
-        return "Error: sandbox session died (pod replaced). Call sandbox-repo-setup to re-provision.";
-      }
-      return sandboxErr(err);
-    }
+    return callSealedIn(session, storeKey, context, "git", { folder: repoPath.replace(/\/+$/, ""), args }, timeoutMs);
   },
 };
 

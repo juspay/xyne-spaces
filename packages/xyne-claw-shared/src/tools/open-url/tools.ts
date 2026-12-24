@@ -1,15 +1,12 @@
 import type { ToolDefinition } from "../types.js";
-import { SANDBOX_PW_TOOLS } from "../sandbox-pw/tools.js";
-import { requestSurfaceCall, surfaceResultText } from "../surface-call.js";
-
-const navigate = SANDBOX_PW_TOOLS.find((tool) => tool.slug === "sandbox-pw-navigate");
+import { requestSurfaceCall, sandboxBrowserInstead, surfaceResultText } from "../surface-call.js";
 
 export const openUrl: ToolDefinition = {
   slug: "open-url",
   name: "Open URL",
   description:
     "Open a web page for the user. On the Xyne AI screen this shows the page in the workspace panel beside the chat; " +
-    "on a server run it opens the page in the sandbox browser and returns the page snapshot so you can keep working with it. " +
+    "where the user has no such screen open it says so: use sandbox-pw-navigate to open the page in your sandbox's browser. " +
     "Use it when the user asks to open, launch, visit, or go to a specific page or link. Pass the absolute http(s) URL in `url`.",
   source: "custom:open-url",
   harness: "local",
@@ -31,9 +28,6 @@ export const openUrl: ToolDefinition = {
       const outcome = await requestSurfaceCall("open-url", { url, ...(title ? { title } : {}) }, context);
       if (!("error" in outcome) && !outcome.result.unavailable) return surfaceResultText(outcome.result, "open-url");
     }
-    if (!navigate) return `Error: the sandbox browser is not available, so ${url} could not be opened.`;
-    const result = await navigate.execute({ url }, context);
-    if (result.startsWith("Error")) return result;
-    return `Opened ${url} in the sandbox browser.\n${result}`;
+    return sandboxBrowserInstead("sandbox-pw-navigate");
   },
 };

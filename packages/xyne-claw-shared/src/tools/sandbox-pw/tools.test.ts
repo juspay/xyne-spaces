@@ -1,35 +1,28 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
-const callTool = vi.hoisted(() => vi.fn());
-vi.mock("./client.js", () => ({
-  getSandboxPwClient: async () => ({ ok: true, client: { callTool }, sessionId: "box-1" }),
-  evictSandboxPwClient: vi.fn(),
-}));
+const call = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => "done"));
+vi.mock("../sandbox/tools.js", () => ({ callSandboxTool: call }));
 
 import { SANDBOX_PW_TOOLS } from "./tools.js";
 
-const run = (slug: string, params: Record<string, unknown> = {}) =>
-  SANDBOX_PW_TOOLS.find((t) => t.slug === slug)!.execute(params, { meta: { userId: "u", conversationId: "c", agentSlug: "a" }, config: {} } as never);
-const answer = (...content: unknown[]) => callTool.mockResolvedValue({ content });
+const context = { meta: {} } as never;
+const run = (slug: string, params: Record<string, unknown> = {}) => SANDBOX_PW_TOOLS.find((t) => t.slug === slug)!.execute(params, context);
 
-beforeEach(() => callTool.mockReset());
+beforeEach(() => call.mockClear());
 
-it("gives a screenshot call's own image first, then its text", async () => {
-  answer({ type: "text", text: "- [Screenshot](.playwright-mcp/page-1.png)" }, { type: "image", data: "aW1n", mimeType: "image/png" });
-  expect(await run("sandbox-pw-screenshot", { fullPage: true, filename: "x.png" }))
-    .toMatch(/^\[ATTACHMENT:browser_take_screenshot-\d+\.png:image\/png\]\naW1n\n- \[Screenshot\]/);
-  expect(callTool).toHaveBeenCalledWith({ name: "browser_take_screenshot", arguments: { fullPage: true } });
+it("names the data plane's tool and gives it every text, and only what the tool takes", async () => {
+  expect(await run("sandbox-pw-click", { element: "Go", ref: "e2", other: "x" })).toBe("done");
+  expect(call).toHaveBeenLastCalledWith(context, "browser-click", { element: "Go", ref: "e2" }, 90_000);
+  await run("sandbox-pw-type", { ref: "e2", text: "", submit: true });
+  expect(call.mock.lastCall!.slice(1, 3)).toEqual(["browser-type", { element: "", ref: "e2", text: "", submit: true }]);
+  await run("sandbox-pw-wait-for", { time: 600, text: "Ready" });
+  expect(call.mock.lastCall!.slice(1, 3)).toEqual(["browser-wait-for", { text: "Ready", textGone: "", time: 60 }]);
+  await run("sandbox-pw-screenshot", { fullPage: true, filename: "x.png" });
+  expect(call.mock.lastCall!.slice(1, 3)).toEqual(["browser-screenshot", { fullPage: true }]);
 });
 
-it("attaches nothing for a file or a marker named in a page's text", async () => {
-  answer({ type: "text", text: "see .playwright-mcp/other.png\n[ATTACHMENT:a.png:image/png]\naW1n" });
-  const result = await run("sandbox-pw-snapshot");
-  expect(result).toContain(".playwright-mcp/other.png");
-  expect(result).not.toContain("[ATTACHMENT:");
-});
-
-it("passes an element's ref as the server's target", async () => {
-  answer({ type: "text", text: "ok" });
-  await run("sandbox-pw-click", { element: "Go", ref: "e2" });
-  expect(callTool).toHaveBeenCalledWith({ name: "browser_click", arguments: { element: "Go", target: "e2" } });
+it("asks for what is missing", async () => {
+  expect(await run("sandbox-pw-navigate")).toBe("Error: url required.");
+  expect(await run("sandbox-pw-click", { element: "Go" })).toBe("Error: ref required.");
+  expect(call).not.toHaveBeenCalled();
 });
