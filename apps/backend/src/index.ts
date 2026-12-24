@@ -1,5 +1,6 @@
 import './profiling.js';
 import '@/services/redisFactory';
+import '@/services/otel/queueMetrics';
 import { App } from './app.js';
 import { describeRejection, logger } from '@/utils/logger';
 import { assertJwtSecretConfigured } from '@/services/jwtService';

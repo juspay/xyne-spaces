@@ -3,10 +3,7 @@ import { GoogleAuth } from 'google-auth-library';
 export interface RedisIamAuthOptions {
   /** The server's own CA, as base64 of its PEM. The token is only sent to a server it signed. */
   tlsCa: string | undefined;
-  /**
-   * Called each time a token cannot be fetched. The client waits and tries again; its waiting commands
-   * fail every `maxRetriesPerRequest` + 1 failures, as they do when ioredis cannot reach the server.
-   */
+  /** Called each time a token cannot be fetched; the client waits and tries again. */
   onTokenError?: (error: Error) => void;
 }
 
