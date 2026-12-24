@@ -149,6 +149,9 @@ async function drawAndroidGroup(input: AndroidGroupInput): Promise<void> {
       visibility: AndroidVisibility.PRIVATE,
       pressAction: { id: 'default' },
       actions: ANDROID_ACTIONS,
+      // The tray handler checks that this notification is still showing before it runs an
+      // action, then removes it. Auto-cancel removes it first, which drops the action.
+      autoCancel: false,
       ...(largeIcon ? { largeIcon } : {}),
       circularLargeIcon: true,
       timestamp: last?.timestamp ?? Date.now(),
