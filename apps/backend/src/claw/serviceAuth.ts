@@ -22,6 +22,7 @@
 import { createHash, randomUUID } from 'crypto';
 import type { Request, Response, NextFunction } from 'express';
 import type { KeyObject } from 'crypto';
+import { config } from '@/config/env';
 import { redisService } from '@/services/redisService';
 import { logger } from '@/utils/logger';
 import {
@@ -158,7 +159,7 @@ const SIGNER_FOR: Partial<Record<ServiceName, (payload: JwtPayload, typ: string)
 };
 const SIGNING_KEY_NAME: Partial<Record<ServiceName, string>> = {
   'xyne-ysweet': 'Y_SWEET_BACKEND_PRIVATE_KEY',
-  'xyne-encryption': 'ENCRYPTION_BACKEND_PRIVATE_KEY / ENCRYPTION_BACKEND_KEY_ID',
+  'xyne-encryption': 'ENCRYPTION_BACKEND_PRIVATE_KEY / ENCRYPTION_BACKEND_SERVICE / ENCRYPTION_BACKEND_KEY_ID',
 };
 
 /**
@@ -171,9 +172,12 @@ export function signServiceAssertion(aud: ServiceName, method: string, path: str
   const at = path.indexOf('?');
   const query = at === -1 ? '' : path.slice(at + 1);
   const signJwt = SIGNER_FOR[aud] ?? signSpacesJwt;
+  // To the encryption service each pod signs as itself (ENCRYPTION_BACKEND_SERVICE: backend, a worker, ...).
+  const iss = aud === 'xyne-encryption' ? config.internal.encryptionBackendService : SELF;
+  if (!iss) return undefined;
   return signJwt(
     {
-      iss: SELF,
+      iss,
       aud,
       iat: now,
       exp: now + LIFETIME_SECONDS,

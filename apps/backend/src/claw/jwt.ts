@@ -92,8 +92,8 @@ export function signYSweetJwt(payload: JwtPayload, typ: string): string | undefi
 
 /**
  * Sign a call to the encryption service with this pod's key used only for it, under its key id (each pod has
- * its own pair; the encryption service finds the key by `iss` and kid). Returns undefined when either isn't
- * configured.
+ * its own pair; the encryption service finds the key by `iss`, the pod's ENCRYPTION_BACKEND_SERVICE, and kid).
+ * Returns undefined when either isn't configured.
  */
 export function signEncryptionJwt(payload: JwtPayload, typ: string): string | undefined {
   const { key } = parseSigner('ENCRYPTION_BACKEND_PRIVATE_KEY', config.internal.encryptionBackendPrivateKey);
