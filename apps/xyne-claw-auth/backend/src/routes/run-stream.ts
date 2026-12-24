@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
+import { queueAgentFileThumbnail } from "../lib/agent-file-thumbnail.js";
 import { randomUUID } from "node:crypto";
 import { CONFIG } from "../config.js";
 import type { FlowDefinition } from "xyne-claw-shared";
@@ -500,6 +501,7 @@ export async function persistRunStreamResult(args: {
             ...(hasMetadata ? { metadata: attachmentMetadata as import("@prisma/client").Prisma.InputJsonValue } : {}),
           },
         });
+        queueAgentFileThumbnail(row, buffer);
         // Only `reactArtifact` goes back over the wire — the same allowlist the
         // message-history serializer applies, so `url` never reaches a client.
         // Read the STAMPED metadata, not att.metadata: the session ids were just

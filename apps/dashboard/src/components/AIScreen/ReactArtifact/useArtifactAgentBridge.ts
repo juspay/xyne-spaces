@@ -21,6 +21,7 @@ import {
 } from './artifactData.constants';
 import type { PreviewClientRef } from './useArtifactDataBridge';
 import { pollRunUntilSettled } from './pollRunUntilSettled';
+import { ACTION_GATE_MESSAGE, actionsAllowed, type ActionGateRef } from './artifactActionGate';
 
 interface AgentBridgeArgs {
   /** Which app this is. Both fields may be absent for a preview that has not
@@ -30,6 +31,7 @@ interface AgentBridgeArgs {
   /** Feature flag only. Authorization is the server's, per the caller's ACLs. */
   canInvokeAgents: boolean;
   previewRef: MutableRefObject<PreviewClientRef | null>;
+  actionGateRef?: ActionGateRef;
 }
 
 /** Live-stream event names carrying assistant text, per conversation-bus LiveEvent. */
@@ -59,6 +61,7 @@ export function useArtifactAgentBridge({
   attachmentId,
   canInvokeAgents,
   previewRef,
+  actionGateRef,
 }: AgentBridgeArgs): void {
   useEffect(() => {
     if (!canInvokeAgents) {
@@ -358,6 +361,10 @@ export function useArtifactAgentBridge({
 
     async function startRun(key: string, prompt: string, agentSlug?: string): Promise<void> {
       const state = stateFor(key);
+      if (!actionsAllowed(actionGateRef)) {
+        postEvent(key, { kind: 'error', error: ACTION_GATE_MESSAGE });
+        return;
+      }
       state.status = 'starting';
       state.output = '';
       state.reasoning = '';
@@ -390,7 +397,7 @@ export function useArtifactAgentBridge({
 
     async function cancelRun(key: string): Promise<void> {
       const state = stateFor(key);
-      if (!state.runId) return;
+      if (!state.runId || !actionsAllowed(actionGateRef)) return;
       try {
         await cancelArtifactAppAgentRun(state.runId);
       } catch {
@@ -433,7 +440,7 @@ export function useArtifactAgentBridge({
         state.watcher?.abort();
       });
     };
-  }, [appId, attachmentId, canInvokeAgents, previewRef]);
+  }, [appId, attachmentId, canInvokeAgents, previewRef, actionGateRef]);
 }
 
 /**

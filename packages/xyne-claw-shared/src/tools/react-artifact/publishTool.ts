@@ -23,7 +23,9 @@ export const publishArtifactAppTool: ToolDefinition = {
   isWriteTool: true,
   description:
     "Publish one of the user's apps so everyone in their workspace can open it. Publishes the " +
-    "app's current version; later updates do NOT reach viewers until it is published again.\n\n" +
+    "app's current version; later updates do NOT reach viewers until it is published again. " +
+    "A build made in a thread waits for the owner to accept it, and publishing is refused until " +
+    "they do.\n\n" +
     "Only call this when the user asks to publish or share the app. Only the app's owner can " +
     "publish it.",
   inputSchema: {

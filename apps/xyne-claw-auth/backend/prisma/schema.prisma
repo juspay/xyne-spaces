@@ -1496,6 +1496,7 @@ model ChatAttachment {
   width            Int?
   height           Int?
   metadata         Json?
+  postedToThreadAt DateTime?
   createdAt        DateTime @default(now())
 
   chatMessage  ChatMessage?          @relation(fields: [chatMessageId], references: [id], onDelete: Cascade)
@@ -1576,6 +1577,7 @@ model ArtifactApp {
   /// A pointer rather than a copy because @@unique([appId, contentHash]) makes
   /// re-inserting an old version impossible by design.
   headVersionId      String?
+  pendingVersionId   String?
   title              String
   description        String?
   /// Xyne icon id (kebab-case, e.g. "kanban-board") shown in the sidebar and

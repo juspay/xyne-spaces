@@ -148,7 +148,7 @@ export function HtmlDocView({
         srcDoc={source}
         sandbox='allow-scripts allow-popups'
         referrerPolicy='no-referrer'
-        className='h-full w-full border-0 bg-background'
+        className='h-full w-full border-0 bg-white'
       />
     </UnmountWhenCovered>
   );

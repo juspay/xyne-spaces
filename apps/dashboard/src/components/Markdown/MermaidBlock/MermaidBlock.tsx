@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, memo, type ReactElement } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, memo, type ReactElement } from 'react';
 import mermaid from 'mermaid';
 import {
   Code2,
@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Dialog } from '../../ui/Dialog/Dialog';
+import { diagramCardKey, openCardInThreadPanel } from '../../../utils/threadPanelCards';
 import { type MermaidBlockProps, type ViewMode } from './MermaidBlock.types';
 import {
   renderMermaidDiagram,
@@ -67,14 +68,59 @@ mermaid.initialize({
  * Uses IndexedDB caching for improved performance
  * Memoized to prevent re-renders when parent re-renders (e.g., typing in input)
  */
+const MermaidPanelView = ({
+  chart,
+  messageId,
+}: {
+  chart: string;
+  messageId: string;
+}): ReactElement => {
+  const isDark = useIsDarkTheme();
+  const [svg, setSvg] = useState<string>('');
+  const [error, setError] = useState<string>('');
+  const boxRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const svgElement = boxRef.current?.querySelector('svg');
+    const naturalWidth = svgElement ? parseFloat(svgElement.style.maxWidth) : NaN;
+    if (!svgElement || !Number.isFinite(naturalWidth)) return;
+    svgElement.setAttribute('width', String(naturalWidth));
+    svgElement.style.maxWidth = 'none';
+  }, [svg]);
+  useEffect(() => {
+    void renderMermaidDiagram({
+      chart,
+      messageId,
+      isDark,
+      lastRenderedChart: '',
+      onSuccess: renderedSvg => setSvg(renderedSvg),
+      onError: setError,
+      onLoading: () => undefined,
+    });
+  }, [chart, messageId, isDark]);
+  if (error) {
+    return <p className='text-sm text-muted-foreground'>Couldn&apos;t draw this diagram.</p>;
+  }
+  return (
+    <div
+      ref={boxRef}
+      className='mermaid-diagram overflow-x-auto rounded-xl border border-border bg-background p-4 [&_svg]:mx-auto [&_svg]:block [&_svg]:h-auto'
+      /* eslint-disable-next-line react/no-danger, @typescript-eslint/naming-convention */
+      dangerouslySetInnerHTML={{ __html: svg }}
+    />
+  );
+};
+
 const MermaidBlockComponent = ({
   chart,
   messageId,
+  conversationId,
   controlsOnHover = false,
   onEdit,
   onDelete,
   previewOnClick = true,
+  flushEdges = false,
 }: MermaidBlockProps): ReactElement => {
+  const edgeMargins = flushEdges ? ' first:mt-0 last:mb-0' : '';
   const isDark = useIsDarkTheme();
   const elementRef = useRef<HTMLDivElement>(null);
   const [svg, setSvg] = useState<string>('');
@@ -119,6 +165,19 @@ const MermaidBlockComponent = ({
     };
   }, [chart, messageId, isDark]);
 
+  const openPreview = (): void => {
+    const opened =
+      !!conversationId &&
+      !!messageId &&
+      openCardInThreadPanel(conversationId, {
+        key: diagramCardKey(messageId, chart),
+        kind: 'diagram',
+        title: 'Mermaid diagram',
+        render: () => <MermaidPanelView chart={chart} messageId={messageId} />,
+      });
+    if (!opened) setShowPreview(true);
+  };
+
   const handleCopyCode = async (): Promise<void> => {
     const success = await copyToClipboard(chart);
     if (success) {
@@ -152,7 +211,7 @@ const MermaidBlockComponent = ({
   // If we have SVG, show it
   if (svg) {
     return (
-      <div className='group/mermaid relative my-4'>
+      <div className={`group/mermaid relative my-4${edgeMargins}`}>
         {/* View Mode Toggle & Actions */}
         <div
           className={`absolute right-2 top-2 z-10 transition-opacity ${
@@ -223,7 +282,7 @@ const MermaidBlockComponent = ({
 
             {!previewOnClick && viewMode === 'diagram' && (
               <button
-                onClick={() => setShowPreview(true)}
+                onClick={openPreview}
                 className='flex items-center rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent'
                 title='Open preview'
                 aria-label='Open preview'
@@ -267,10 +326,10 @@ const MermaidBlockComponent = ({
           <>
             <div
               ref={elementRef}
-              className='mermaid-diagram flex justify-center rounded-lg border border-border bg-background p-4 transition-colors hover:bg-muted/30 cursor-pointer'
+              className='mermaid-diagram flex cursor-pointer justify-center rounded-xl border border-border bg-background p-4 transition-colors hover:bg-muted/30 [&>svg]:max-h-[360px]'
               /* eslint-disable-next-line react/no-danger, @typescript-eslint/naming-convention */
               dangerouslySetInnerHTML={{ __html: svg }}
-              onClick={previewOnClick ? () => setShowPreview(true) : undefined}
+              onClick={previewOnClick ? openPreview : undefined}
               role={previewOnClick ? 'button' : undefined}
               tabIndex={previewOnClick ? 0 : undefined}
               onKeyDown={
@@ -278,7 +337,7 @@ const MermaidBlockComponent = ({
                   ? (e): void => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        setShowPreview(true);
+                        openPreview();
                       }
                     }
                   : undefined
@@ -339,7 +398,7 @@ const MermaidBlockComponent = ({
   // No SVG yet - show loading state if we have valid syntax, otherwise show placeholder
   if (hasValidSyntaxRef.current || isRendering) {
     return (
-      <div className='my-4 p-4 bg-muted/50 border border-border rounded-lg'>
+      <div className={`my-4 p-4 bg-muted/50 border border-border rounded-lg${edgeMargins}`}>
         <div className='flex items-center justify-center gap-2'>
           <div className='animate-spin h-4 w-4 border-2 border-blue-500 border-t-transparent rounded-full' />
           <p className='text-sm text-muted-foreground'>Rendering diagram...</p>
@@ -361,7 +420,9 @@ export const MermaidBlock = memo(MermaidBlockComponent, (prevProps, nextProps): 
   return (
     prevProps.chart === nextProps.chart &&
     prevProps.messageId === nextProps.messageId &&
+    prevProps.conversationId === nextProps.conversationId &&
     prevProps.controlsOnHover === nextProps.controlsOnHover &&
+    prevProps.flushEdges === nextProps.flushEdges &&
     // Deliberately not comparing onEdit/onDelete: a block spec rebuilds them on
     // every render, so comparing identity would re-render every diagram on the
     // page for every keystroke anywhere in the document. What they do never

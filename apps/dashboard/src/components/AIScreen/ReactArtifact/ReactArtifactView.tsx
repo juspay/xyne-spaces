@@ -41,6 +41,7 @@ import { useArtifactContextBridge } from './useArtifactContextBridge';
 import { useArtifactSurfaceBridge } from './useArtifactSurfaceBridge';
 import { ArtifactSurfaceHealth, type ArtifactSurfaceHealthState } from './ArtifactSurfaceHealth';
 import type { XyneAppContext } from './artifactData.constants';
+import type { ActionGateRef } from './artifactActionGate';
 import { useColorScheme, useDocumentVisible } from '../../ArtifactSurfaces/environment';
 import { ArtifactSavedIndicator } from './ArtifactSavedIndicator';
 import { ArtifactBootOverlay } from './ArtifactBootOverlay';
@@ -62,7 +63,7 @@ import './sandpackOverrides.css';
  * with these rules every sp-* layer fills the host; without them the chain
  * collapses to the iframe's bundler-reported content height.
  */
-const SANDPACK_FILL_CSS = `
+export const SANDPACK_FILL_CSS = `
 .xyne-artifact-sandpack { position: relative; }
 .xyne-artifact-sandpack .sp-wrapper { position: absolute; inset: 0; }
 .xyne-artifact-sandpack .sp-layout,
@@ -135,6 +136,7 @@ const ArtifactSandpack = memo(
     surfaceMode,
     healthRef,
     isOverlayApp,
+    actionGateRef,
   }: {
     payload: ReactArtifactPayload;
     theme: 'light' | 'dark';
@@ -163,6 +165,7 @@ const ArtifactSandpack = memo(
     /** The build declares `overlay`: only such an app may ask to be previewed
      *  as the overlay. A plain boolean, so the memo still holds. */
     isOverlayApp: boolean;
+    actionGateRef?: ActionGateRef;
   }): ReactElement => {
     const previewRef = useRef<PreviewClientRef | null>(null);
 
@@ -175,6 +178,7 @@ const ArtifactSandpack = memo(
       ...(appId ? { appId } : {}),
       previewRef,
       refreshRef,
+      ...(actionGateRef ? { actionGateRef } : {}),
     });
 
     // Separate from the data bridge: agent runs outlive the app and must not be
@@ -184,6 +188,7 @@ const ArtifactSandpack = memo(
       ...(appId ? { appId } : {}),
       ...(attachmentId ? { attachmentId } : {}),
       previewRef,
+      ...(actionGateRef ? { actionGateRef } : {}),
     });
 
     // Ids are opaque and two of the naming rules are not guessable, so the host
@@ -194,7 +199,11 @@ const ArtifactSandpack = memo(
     // Runs the app's backend SDK / storage fetches as the current viewer: the
     // app tunnels them here (it has no cookie), the host performs the real
     // same-origin fetch, allow-listed to /api/sdk/v3.
-    useArtifactRequestBridge({ previewRef, ...(appId ? { appId } : {}) });
+    useArtifactRequestBridge({
+      previewRef,
+      ...(appId ? { appId } : {}),
+      ...(actionGateRef ? { actionGateRef } : {}),
+    });
 
     // Where the app is open. Answered on request and pushed on change, so an app
     // that stays alive across a channel switch follows the user.
@@ -207,6 +216,7 @@ const ArtifactSandpack = memo(
       contextRef,
       isOverlayApp,
       ...(appId ? { appId } : {}),
+      ...(actionGateRef ? { actionGateRef } : {}),
     });
 
     const files = useMemo(() => toSandpackFiles(payload), [payload]);
@@ -260,6 +270,8 @@ ArtifactSandpack.displayName = 'ArtifactSandpack';
  * allow that origin. The Electron shell injects its own CSP
  * (apps/electron/src/services/request-interceptor.ts) and must list it too.
  */
+const TAB_LABELS = { preview: 'Preview', code: 'Code', settings: 'Settings' } as const;
+
 export const ReactArtifactView = ({
   artifact,
   hostContext,
@@ -270,10 +282,12 @@ export const ReactArtifactView = ({
   titleSlot,
   hideTitle = false,
   settingsSlot,
+  headerActions,
   onSave,
   saveState = 'idle',
   surfaceMode,
   onSurfaceHealth,
+  actionGateRef,
 }: ReactArtifactViewProps): ReactElement => {
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [tab, setTab] = useState<'preview' | 'code' | 'settings'>('preview');
@@ -393,6 +407,7 @@ export const ReactArtifactView = ({
           surfaceMode={surfaceMode}
           healthRef={healthRef}
           isOverlayApp={isOverlayApp}
+          {...(actionGateRef ? { actionGateRef } : {})}
           {...(artifact.savedAppId ? { appId: artifact.savedAppId } : {})}
         />
       </div>
@@ -429,7 +444,7 @@ export const ReactArtifactView = ({
   return (
     <div className={shellClass} data-testid='react-artifact'>
       <div
-        className={`flex items-center justify-between gap-2 border-b px-3 ${
+        className={`@container/arthead flex min-w-0 items-center justify-between gap-2 border-b px-3 ${
           // Only when filling a panel does this sit on the same row as the
           // AppNavigator, so it has to match both its height and its seam
           // colour. Inline in a transcript it is a card header, not a top bar:
@@ -450,7 +465,12 @@ export const ReactArtifactView = ({
             // title is gone; without a left child they would centre themselves.
             <span aria-hidden='true' />
           ) : (
-            <span className='truncate text-sm font-medium text-foreground'>{payload.title}</span>
+            <span
+              className='min-w-0 truncate text-sm font-medium text-foreground'
+              title={payload.title}
+            >
+              {payload.title}
+            </span>
           ))}
 
         {/* One group, so the bar reads as title | actions. Without it,
@@ -472,7 +492,9 @@ export const ReactArtifactView = ({
                   key={value}
                   type='button'
                   onClick={() => setTab(value)}
-                  className={`flex items-center gap-1 rounded px-2 py-1 text-xs font-medium capitalize transition-colors ${
+                  aria-label={TAB_LABELS[value]}
+                  title={TAB_LABELS[value]}
+                  className={`flex min-h-6 items-center gap-1 rounded px-2 py-1 text-xs font-medium transition-colors @max-xl/arthead:px-1.5 ${
                     tab === value
                       ? 'bg-card text-foreground shadow-xs'
                       : 'text-muted-foreground hover:text-foreground'
@@ -482,7 +504,7 @@ export const ReactArtifactView = ({
                   data-track-metadata={JSON.stringify({ tab: value })}
                 >
                   <Icon className='h-3.5 w-3.5' aria-hidden='true' />
-                  {value}
+                  <span className='@max-xl/arthead:hidden'>{TAB_LABELS[value]}</span>
                 </button>
               ))}
             </div>
@@ -491,22 +513,26 @@ export const ReactArtifactView = ({
             <span
               className='flex shrink-0 items-center gap-1 rounded-full bg-violet-500/10 px-2 py-0.5 text-[11px] font-medium text-violet-600 dark:text-violet-400'
               title='This app can run an AI agent as you. Runs continue if you close the app.'
+              aria-label='Uses AI agents'
             >
               <Sparkles className='h-3 w-3' aria-hidden='true' />
-              Uses AI agents
+              <span className='@max-xl/arthead:hidden'>Uses AI agents</span>
             </span>
           )}
           {payload.writes && (
             <span
               className='flex shrink-0 items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400'
               title='This app can change data in your workspace. Changes are immediate and cannot be undone.'
+              aria-label='Can make changes'
             >
               <Pencil className='h-3 w-3' aria-hidden='true' />
-              Can make changes
+              <span className='@max-xl/arthead:hidden'>Can make changes</span>
             </span>
           )}
           {savedAppId && (
-            <ArtifactSavedIndicator appId={savedAppId} {...(versionId ? { versionId } : {})} />
+            <span className='flex shrink-0 @max-sm/arthead:hidden'>
+              <ArtifactSavedIndicator appId={savedAppId} {...(versionId ? { versionId } : {})} />
+            </span>
           )}
           {payload.dataRequirements?.some(r => r.source) && (
             <button
@@ -550,6 +576,7 @@ export const ReactArtifactView = ({
               )}
             </button>
           )}
+          {headerActions}
           {onExpand && (
             <button
               type='button'
@@ -604,6 +631,7 @@ export const ReactArtifactView = ({
             fill={fill}
             healthRef={healthRef}
             isOverlayApp={isOverlayApp}
+            {...(actionGateRef ? { actionGateRef } : {})}
             canWrite
             canInvokeAgents
             currentUserId={auth.userID ?? ''}

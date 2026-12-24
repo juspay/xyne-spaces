@@ -427,6 +427,13 @@ export const xyneAi = route('/xyne-ai', {
     file: true,
     response: z.never(),
   },
+  attachmentThumbnail: {
+    method: 'GET',
+    path: '/v2/attachments/:attachmentId/thumbnail',
+    params: z.object({ attachmentId: z.string() }),
+    file: true,
+    response: z.never(),
+  },
   // Chat projects (rate-limited: chatProjectsLimiter). `reorder` comes before `/:projectId`.
   // The bodies are forwarded to claw-auth, which validates them; reorder's is checked by the handler.
   chatProjects: {

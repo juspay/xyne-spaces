@@ -42,7 +42,7 @@ import {
   EMPTY_TABS,
   type TabState,
 } from '../../workspaceItems';
-import { artifactKindIcon } from './artifactKinds';
+import { artifactKindIcon, artifactWorkspaceTab } from './artifactKinds';
 import { isLocalDiffArtifact } from './LocalDiffView';
 import { attachedLocalFolder } from './localFolderContext';
 import { useDesignStudio } from './design/designStudioContext';
@@ -54,8 +54,6 @@ function ViewerActionSlot(): ReactElement | null {
   const node = useViewerActions();
   return node ? <>{node}</> : null;
 }
-
-const SOURCE_ARTIFACT_KINDS = new Set(['PAGE', 'LINK', 'UPLOAD']);
 
 const SHARED_ITEM_KINDS = new Set<WorkspaceItemKind>(['file', 'spec', 'html-doc', 'preview']);
 
@@ -387,7 +385,7 @@ function WorkspacePaneInner({
     if (!last) return;
     const row = artifacts.find(artifact => artifact.id === last);
     if (!row) return;
-    setTab(SOURCE_ARTIFACT_KINDS.has(row.kind) ? 'sources' : 'artifacts');
+    setTab(artifactWorkspaceTab(row.kind));
     setSelectedId(last);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversationId, isLoading, artifacts, setSelectedId]);
@@ -496,6 +494,7 @@ function WorkspacePaneInner({
 
   return (
     <div
+      data-maximized={maximized || undefined}
       className={cn(
         'flex min-w-0 flex-col border-l border-border bg-background',
         maximized ? 'fixed inset-0 z-50 h-screen w-screen border-l-0' : 'h-full w-full',

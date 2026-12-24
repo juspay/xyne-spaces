@@ -1,65 +1,158 @@
 import React from 'react';
-import { MaximizeFourArrow } from '@xyne/icons';
+import { ChevronDown, MaximizeFourArrow } from '@xyne/icons';
 import { cn } from '../../../utils/classNames';
-
-/**
- * Shell + chrome for the agent artifact, and for artifact cards added after it.
- *
- * The measurements and tokens deliberately match the plan card so the two read
- * as one visual system (same 450px shell, same chip treatment, same audit
- * footer). PlanNode keeps its own copy of these on purpose — it is live and
- * working, and rewiring it to a shared module would be a refactor of a shipped
- * artifact for a new one's benefit. If a third card arrives, folding PlanNode
- * in here is the natural moment; it is not this change's job.
- */
 
 export const CardShell: React.FC<{
   children: React.ReactNode;
   style?: React.CSSProperties | undefined;
-}> = ({ children, style }) => (
-  <div
-    // Same fixed 450px as the plan card (PlanNode's own CardShell), so the two
-    // artifacts sit at one width in the thread instead of the agent card running
-    // ~250px wider. `max-w-full` caps it on containers narrower than 450px
-    // (mobile). Height stays auto — it grows with content. Border, fill and
-    // radius already matched the plan card; now the width does too.
-    className='flex w-[450px] max-w-full flex-col overflow-hidden rounded-xl border border-border bg-muted/40'
+  className?: string;
+  testId?: string | undefined;
+}> = ({ children, style, className, testId }) => (
+  <section
+    data-testid={testId}
+    className={cn(
+      'flow-artifact-wide flex w-full max-w-chat-card flex-col overflow-hidden rounded-xl border border-border bg-background',
+      className,
+    )}
     style={style}
   >
+    {children}
+  </section>
+);
+
+export const CARD_ICON_BUTTON =
+  'shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground';
+
+export const CardTitleIcon: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <span className='flex size-4 shrink-0 items-center justify-center text-muted-foreground'>
+    {children}
+  </span>
+);
+
+export const CardHeader: React.FC<{
+  icon?: React.ReactNode;
+  title: React.ReactNode;
+  meta?: React.ReactNode;
+  actions?: React.ReactNode;
+  onExpand?: (() => void) | undefined;
+  expandAriaLabel?: string;
+  trackCategory?: string;
+  trackName?: string;
+  className?: string;
+}> = ({
+  icon,
+  title,
+  meta,
+  actions,
+  onExpand,
+  expandAriaLabel = 'Expand',
+  trackCategory = 'ARTIFACT_CARD',
+  trackName = 'EXPAND_ARTIFACT',
+  className,
+}) => {
+  const content = (
+    <>
+      {icon && <CardTitleIcon>{icon}</CardTitleIcon>}
+      <span className='min-w-0 truncate font-medium text-foreground'>{title}</span>
+      {meta && (
+        <span className='flex shrink-0 items-center gap-2 text-xs text-muted-foreground'>
+          {meta}
+        </span>
+      )}
+    </>
+  );
+
+  return (
+    <div className={cn('flex min-h-6 items-center gap-1', className)}>
+      {onExpand ? (
+        <button
+          type='button'
+          onClick={onExpand}
+          aria-label={expandAriaLabel}
+          className='group/card-header -mx-1 flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 text-left text-sm leading-5 outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
+          data-track-category={trackCategory}
+          data-track-name={trackName}
+        >
+          {content}
+          <span className='ml-auto flex shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/card-header:opacity-100 group-focus-visible/card-header:opacity-100 pointer-coarse:opacity-100'>
+            <MaximizeFourArrow size={16} className='shrink-0' />
+          </span>
+        </button>
+      ) : (
+        <div className='flex min-w-0 flex-1 items-center gap-2 text-sm leading-5'>{content}</div>
+      )}
+      {actions && <div className='flex shrink-0 items-center gap-1'>{actions}</div>}
+    </div>
+  );
+};
+
+export const CardFooter: React.FC<{ children: React.ReactNode; className?: string }> = ({
+  children,
+  className,
+}) => (
+  <div className={cn('flex items-center gap-2 border-t border-border px-4 py-2.5', className)}>
     {children}
   </div>
 );
 
-/** Card header: the artifact's kind on the left, optional chip, optional expand. */
-export const CardHeader: React.FC<{
-  label: string;
-  chip?: React.ReactNode;
-  onExpand?: (() => void) | undefined;
-  expandAriaLabel?: string;
-  trackCategory?: string;
-}> = ({ label, chip, onExpand, expandAriaLabel = 'Expand', trackCategory = 'ARTIFACT_CARD' }) => (
-  <div className='flex items-center justify-between'>
-    <div className='flex items-center gap-2'>
-      <span className='font-mono text-sm leading-[18px] tracking-[0.2px] text-muted-foreground'>
-        {label}
-      </span>
-      {chip}
-    </div>
-    {/* Omitted when the card is rendered inside its own preview panel — that
-        would stack a second full-screen preview on top of the first. */}
-    {onExpand && (
-      <button
-        type='button'
-        onClick={onExpand}
-        aria-label={expandAriaLabel}
-        className='shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
-        data-track-category={trackCategory}
-        data-track-name='EXPAND_ARTIFACT'
-      >
-        <MaximizeFourArrow size={16} className='shrink-0' />
-      </button>
-    )}
+export const CARD_PRIMARY_BUTTON =
+  'inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2 py-1.5 text-sm font-medium leading-[1.2] text-foreground transition-colors hover:bg-foreground/3 disabled:cursor-not-allowed disabled:opacity-60';
+
+export const CARD_SECONDARY_BUTTON =
+  'inline-flex items-center gap-1.5 rounded-lg border border-transparent px-2 py-1.5 text-sm font-medium leading-[1.2] text-muted-foreground transition-colors hover:bg-foreground/4 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60';
+
+export const CardActions: React.FC<{ children: React.ReactNode; className?: string }> = ({
+  children,
+  className,
+}) => (
+  <div className={cn('ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2', className)}>
+    {children}
   </div>
+);
+
+export const CardFoldToggle: React.FC<{
+  expanded: boolean;
+  onToggle: () => void;
+  collapsedLabel: string;
+  trackCategory: string;
+}> = ({ expanded, onToggle, collapsedLabel, trackCategory }) => (
+  <button
+    type='button'
+    onClick={onToggle}
+    aria-expanded={expanded}
+    className='flex w-full items-center justify-center gap-1 border-t border-border py-1.5 text-xs text-muted-foreground transition-colors hover:bg-foreground/3 hover:text-foreground'
+    data-track-category={trackCategory}
+    data-track-name={expanded ? 'COLLAPSE_CARD' : 'EXPAND_CARD_INLINE'}
+  >
+    {expanded ? 'Show less' : collapsedLabel}
+    <ChevronDown
+      size={14}
+      className={cn('shrink-0 transition-transform', expanded && 'rotate-180')}
+    />
+  </button>
+);
+
+export const CardFoldButton: React.FC<{
+  expanded: boolean;
+  onToggle: () => void;
+  label: string;
+  trackCategory: string;
+}> = ({ expanded, onToggle, label, trackCategory }) => (
+  <button
+    type='button'
+    onClick={onToggle}
+    aria-expanded={expanded}
+    aria-label={expanded ? `Hide ${label}` : `Show ${label}`}
+    title={expanded ? `Hide ${label}` : `Show ${label}`}
+    className='flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/4 hover:text-foreground focus:outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
+    data-track-category={trackCategory}
+    data-track-name={expanded ? 'COLLAPSE_CARD' : 'EXPAND_CARD_INLINE'}
+  >
+    <ChevronDown
+      size={16}
+      className={cn('shrink-0 transition-transform', expanded && 'rotate-180')}
+    />
+  </button>
 );
 
 export type StatusChipTone = 'approved' | 'muted' | 'rejected';
@@ -96,16 +189,6 @@ export const AuditLine: React.FC<{ children: React.ReactNode }> = ({ children })
 /** An `@handle` in the mention colour — the same treatment the agent's slug gets. */
 export const Mention: React.FC<{ handle: string }> = ({ handle }) => (
   <span className='text-blue-500 dark:text-blue-400'>@{handle.replace(/^@+/, '')}</span>
-);
-
-export const TitleBlock: React.FC<{ title: string; desc?: string | undefined }> = ({
-  title,
-  desc,
-}) => (
-  <div className='flex flex-col'>
-    <p className='text-lg font-medium leading-[1.2] text-foreground'>{title}</p>
-    {desc && <p className='text-sm leading-normal tracking-[-0.15px] text-foreground/80'>{desc}</p>}
-  </div>
 );
 
 /**

@@ -10,6 +10,7 @@ import { useDebugSettings } from './useDebugSettings';
 import { useEnterSendsMessage } from './useEnterSendsMessage';
 import { useDefaultFormattingToolbarOpen } from './useDefaultFormattingToolbarOpen';
 import { useShowThreadTags } from './useShowThreadTags';
+import { useShowChannelAgentThreads } from './useShowChannelAgentThreads';
 import { useStreamsVisibility } from './useStreamsVisibility';
 import { useSummaryModelPreference } from './useSummaryModelPreference';
 import { useRecordingDefaultSummaryTemplate } from './useRecordingDefaultSummaryTemplate';
@@ -54,6 +55,7 @@ export function usePreferencesState(enabled: boolean) {
   const { defaultFormattingToolbarOpen, setDefaultFormattingToolbarOpen } =
     useDefaultFormattingToolbarOpen();
   const { showThreadTags, setShowThreadTags } = useShowThreadTags();
+  const { showChannelAgentThreads, setShowChannelAgentThreads } = useShowChannelAgentThreads();
   const { showStreams, setShowStreams } = useStreamsVisibility();
   const { summaryModelPreference, setSummaryModelPreference } = useSummaryModelPreference();
   const { defaultSummaryTemplateId, setDefaultSummaryTemplateId } =
@@ -191,6 +193,8 @@ export function usePreferencesState(enabled: boolean) {
     defaultFormattingToolbarOpen,
     setDefaultFormattingToolbarOpen,
     showThreadTags,
+    showChannelAgentThreads,
+    setShowChannelAgentThreads,
     showStreams,
     setShowStreams,
     setShowThreadTags,

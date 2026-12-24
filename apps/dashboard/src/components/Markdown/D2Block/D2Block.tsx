@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, memo, type ReactElement, type CSSProperties } from 'react';
 import { Code2, Image as ImageIcon, Download, Copy, Check, X } from 'lucide-react';
 import { Dialog } from '../../ui/Dialog/Dialog';
+import { diagramCardKey, openCardInThreadPanel } from '../../../utils/threadPanelCards';
 import { type D2BlockProps, type ViewMode } from './D2Block.types';
 import {
   renderD2Diagram,
@@ -26,7 +27,32 @@ function useIsDarkTheme(): boolean {
   return isDark;
 }
 
-const D2BlockComponent = ({ source }: D2BlockProps): ReactElement => {
+const D2PanelView = ({ source }: { source: string }): ReactElement => {
+  const isDark = useIsDarkTheme();
+  const [svg, setSvg] = useState<string>('');
+  const [error, setError] = useState<string>('');
+  useEffect(() => {
+    void renderD2Diagram({
+      source,
+      isDark,
+      onSuccess: setSvg,
+      onError: setError,
+      onLoading: () => undefined,
+    });
+  }, [source, isDark]);
+  if (error) {
+    return <p className='text-sm text-muted-foreground'>Couldn&apos;t draw this diagram.</p>;
+  }
+  return (
+    <div
+      className='d2-diagram flex items-center justify-center rounded-xl border border-border bg-background p-4 [--d2-max-h:70vh] [--d2-max-w:100%]'
+      /* eslint-disable-next-line react/no-danger, @typescript-eslint/naming-convention */
+      dangerouslySetInnerHTML={{ __html: svg }}
+    />
+  );
+};
+
+const D2BlockComponent = ({ source, messageId, conversationId }: D2BlockProps): ReactElement => {
   const elementRef = useRef<HTMLDivElement>(null);
   const isDark = useIsDarkTheme();
   const [svg, setSvg] = useState<string>('');
@@ -68,6 +94,19 @@ const D2BlockComponent = ({ source }: D2BlockProps): ReactElement => {
     };
   }, [source, isDark]);
 
+  const openPreview = (): void => {
+    const opened =
+      !!conversationId &&
+      !!messageId &&
+      openCardInThreadPanel(conversationId, {
+        key: diagramCardKey(messageId, source),
+        kind: 'diagram',
+        title: 'D2 diagram',
+        render: () => <D2PanelView source={source} />,
+      });
+    if (!opened) setShowPreview(true);
+  };
+
   const handleCopyCode = async (): Promise<void> => {
     const success = await copyToClipboard(source);
     if (success) {
@@ -85,7 +124,7 @@ const D2BlockComponent = ({ source }: D2BlockProps): ReactElement => {
 
   if (error) {
     return (
-      <div className='my-4 rounded-2xl border border-red-200 bg-red-50 p-4'>
+      <div className='my-4 rounded-2xl border border-red-200 bg-red-50 p-4 first:mt-0 last:mb-0'>
         <p className='text-sm text-red-600'>Failed to render D2 diagram</p>
         <p className='mt-1 text-xs text-red-500'>{error}</p>
         <details className='mt-2'>
@@ -106,7 +145,7 @@ const D2BlockComponent = ({ source }: D2BlockProps): ReactElement => {
           : 'text-muted-foreground hover:text-foreground'
       }`;
     return (
-      <div className='group/d2 relative my-4 overflow-hidden rounded-xl border border-border/60 bg-muted/30'>
+      <div className='group/d2 relative my-4 overflow-hidden rounded-xl border border-border bg-background first:mt-0 last:mb-0'>
         <div className='absolute right-2 top-2 z-10 flex items-center gap-0.5 rounded-lg border border-border/60 bg-background/70 p-0.5 opacity-0 shadow-xs backdrop-blur-xs transition-opacity focus-within:opacity-100 group-hover/d2:opacity-100'>
           <button
             onClick={() => setViewMode('diagram')}
@@ -163,16 +202,16 @@ const D2BlockComponent = ({ source }: D2BlockProps): ReactElement => {
         {viewMode === 'diagram' ? (
           <div
             ref={elementRef}
-            className='d2-diagram flex cursor-zoom-in items-center justify-center p-4'
+            className='d2-diagram flex cursor-zoom-in items-center justify-center p-4 [--d2-max-h:360px]'
             /* eslint-disable-next-line react/no-danger, @typescript-eslint/naming-convention */
             dangerouslySetInnerHTML={{ __html: svg }}
-            onClick={() => setShowPreview(true)}
+            onClick={openPreview}
             role='button'
             tabIndex={0}
             onKeyDown={(e): void => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                setShowPreview(true);
+                openPreview();
               }
             }}
             title='Click to preview'
@@ -232,7 +271,7 @@ const D2BlockComponent = ({ source }: D2BlockProps): ReactElement => {
 
   if (isRendering || isLikelyCompleteD2(source)) {
     return (
-      <div className='my-4 rounded-xl border border-border/60 bg-muted/30 p-8'>
+      <div className='my-4 rounded-xl border border-border bg-background p-8 first:mt-0 last:mb-0'>
         <div className='flex items-center justify-center gap-2'>
           <div className='animate-spin h-4 w-4 border-2 border-blue-500 border-t-transparent rounded-full' />
           <p className='text-sm text-muted-foreground'>Rendering diagram...</p>
@@ -246,5 +285,8 @@ const D2BlockComponent = ({ source }: D2BlockProps): ReactElement => {
 
 export const D2Block = memo(
   D2BlockComponent,
-  (prev, next) => prev.source === next.source && prev.messageId === next.messageId,
+  (prev, next) =>
+    prev.source === next.source &&
+    prev.messageId === next.messageId &&
+    prev.conversationId === next.conversationId,
 );

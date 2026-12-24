@@ -4,6 +4,7 @@ import { isAgentRunUser } from "../lib/agent-owned-run.js";
 import { isBotSend } from "../lib/bot-send.js";
 import { errMsg } from "../lib/errors.js";
 import { sdlcRunChannelId, withSdlcRunTools } from "../lib/sdlc-run-tools.js";
+import { isArtifactAppAction, pinPublishVersion } from "../lib/artifact-app-apply.js";
 import crypto from "node:crypto";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
@@ -2164,6 +2165,14 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
         // Signed with the action, so the approval links the skill to the hub it was proposed in.
         const sdlcChannelId = await sdlcRunChannelId(req.params.sessionId);
         if (sdlcChannelId) actionParams = { ...actionParams, sdlcChannelId };
+      }
+      if (isArtifactAppAction(serverType, tool)) {
+        const pinned = await pinPublishVersion(actionParams, userId);
+        if (!pinned.ok) {
+          res.status(400).json({ success: false, error: pinned.error });
+          return;
+        }
+        actionParams = pinned.params;
       }
     } else {
       // Sign for the server that executes the action (app-tools for xyne-spaces under the

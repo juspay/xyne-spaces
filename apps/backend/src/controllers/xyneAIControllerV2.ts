@@ -32,6 +32,7 @@ import {
   approveClawAction,
   ClawActionRefusedError,
   downloadClawAttachment,
+  fetchClawAttachmentThumbnail,
   listAccessibleClawAgents,
   listClawAgentModels,
   warmClawAgent,
@@ -317,6 +318,7 @@ const FeedbackRequestSchema = z.object({
  * logs for a Spaces session that is perfectly valid.
  */
 const PASSTHROUGH_CLAW_STATUSES = new Set([400, 404, 409]);
+const SCRIPT_CAPABLE_TYPE = /html|svg|xml/i;
 
 const designShareBodySchema = z.object({
   attachmentId: z.string().trim().min(1).max(200),
@@ -1647,6 +1649,13 @@ export class XyneAIControllerV2 {
     try {
       const result = await downloadClawAttachment({ headers: input.headers, userId }, attachmentId);
       reply.header('Content-Type', result.contentType);
+      reply.header('X-Content-Type-Options', 'nosniff');
+      const policy =
+        result.contentSecurityPolicy ??
+        (SCRIPT_CAPABLE_TYPE.test(result.contentType) ? 'sandbox allow-same-origin' : null);
+      if (policy) {
+        reply.header('Content-Security-Policy', policy);
+      }
       if (result.contentDisposition) {
         reply.header('Content-Disposition', result.contentDisposition);
       }
@@ -1661,6 +1670,27 @@ export class XyneAIControllerV2 {
         error: error instanceof Error ? error.message : 'Unknown error occurred',
       });
     }
+  });
+
+  attachmentThumbnail = controller(api.xyneAi.attachmentThumbnail, async (input, reply) => {
+    const userId = input.user?.id;
+    if (!userId) {
+      throw new ContractError(401, { error: 'Authentication required' });
+    }
+
+    let thumbnail: Awaited<ReturnType<typeof fetchClawAttachmentThumbnail>>;
+    try {
+      thumbnail = await fetchClawAttachmentThumbnail({ headers: input.headers, userId }, input.params.attachmentId);
+    } catch (error) {
+      logger.error('Error in attachment thumbnail:', error);
+      throw new ContractError(502, { success: false, error: 'Thumbnail unavailable' });
+    }
+    if (!thumbnail) {
+      throw new ContractError(404, { success: false, error: 'No thumbnail' });
+    }
+    reply.header('Content-Type', thumbnail.contentType);
+    reply.header('Cache-Control', 'private, max-age=86400');
+    return file(thumbnail.buffer);
   });
 
   /**

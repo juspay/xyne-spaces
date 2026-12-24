@@ -70,7 +70,7 @@ export function InlineVideoPreview({
           }
         : {})}
       controls
-      className='mt-2 rounded-md max-w-sm w-full'
+      className='mt-1 rounded-md max-w-sm w-full'
       style={{ maxHeight: '240px' }}
     >
       <track kind='captions' />

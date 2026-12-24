@@ -10,12 +10,14 @@ import { sealCard } from "../lib/card-signing.js";
 import { AGENT_RUN_USER, agentRunConversationId, isAgentRunUser } from "../lib/agent-owned-run.js";
 import { agentAppId, findAgentInstall } from "../lib/spaces-agent-client.js";
 import { handleAgentConversationCancel, handleAgentConversationProgress, handleAgentConversationTurn } from "../lib/agent-conversation.js";
+import { recordThreadUploads } from "../lib/conversation-artifact-signals.js";
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import {
   deliveredDesignCommand,
   recordDeliveredArtifacts,
   type DeliveredDesignShare,
+  type DeliveredLiveArtifact,
 } from "../lib/delivered-artifacts.js";
 import { publishDesignShareMessage } from "../lib/design-share-message.js";
 import crypto from "node:crypto";
@@ -105,7 +107,12 @@ import {
   type ChainWorkflowEdge,
   type ChainWorkflowNode,
 } from "../lib/chain-workflow.js";
-import { persistBase64ChatAttachments } from "../services/chatAttachmentService.js";
+import {
+  persistBase64ChatAttachments,
+  type Base64Attachment,
+  type PersistedAttachmentRef,
+} from "../services/chatAttachmentService.js";
+import { postFilesToThread, type PersistedFile } from "../lib/thread-posted-files.js";
 import { getSpacesUserWorkspaceId, getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { ensureUserExists, resolveClawUserIdForSpacesIdentity, spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { finalizeOrphanedRun } from "../services/orphan-run-finalizer.js";
@@ -1453,6 +1460,12 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     };
 
     const rootAttachmentRefs = toRootAttachmentRefs(payload.attachments);
+    void recordThreadUploads({
+      conversationId: payload.conversationId,
+      userId: targetUserId,
+      orgId: agent.orgId ?? null,
+      uploads: payload.attachments,
+    });
     // progressMessageId is assigned post-placeholder below; everything else is final here.
     const sessionContext: SessionContext = {
       mentionedUserId: eventType === "USER_MENTIONED" ? targetUserId : agent.spacesAppUserId,
@@ -3052,9 +3065,10 @@ export async function forwardResult(
 async function persistCallbackAttachments(
   chatMessageId: string,
   uploaderUserId: string,
-  attachments: RunAttachment[] | undefined,
-): Promise<Array<{ id: string; originalFilename: string; mimeType: string }>> {
-  return persistBase64ChatAttachments(chatMessageId, uploaderUserId, attachments);
+  attachments: Base64Attachment[] | undefined,
+  conversationId: string | null | undefined,
+): Promise<PersistedAttachmentRef[]> {
+  return persistBase64ChatAttachments(chatMessageId, uploaderUserId, attachments, { conversationId });
 }
 
 /**
@@ -3069,10 +3083,12 @@ async function ingestDeliveredFiles(
   ctx: SessionContext,
   runOwnerId: string,
   chatMessageId: string,
-  created: Array<{ id: string; originalFilename: string; mimeType: string }>,
+  created: PersistedAttachmentRef[],
   command: string | null,
 ): Promise<DeliveredDesignShare> {
-  if (!ctx.conversationId || !runOwnerId || created.length === 0) return { designShareUrl: null, designShareId: null };
+  if (!ctx.conversationId || !runOwnerId || created.length === 0) {
+    return { designShareUrl: null, designShareId: null, liveArtifacts: [] };
+  }
   return recordDeliveredArtifacts({
     conversationId: ctx.conversationId,
     userId: runOwnerId,
@@ -3082,6 +3098,25 @@ async function ingestDeliveredFiles(
     attachments: created,
     allowDesignShare: ctx.responseMode === "conversation",
   });
+}
+
+const LIVE_ARTIFACT_WAIT_MS = 8000;
+
+async function liveArtifactsForPost(
+  pending: Promise<DeliveredLiveArtifact[]>,
+  postedFileNames: readonly string[],
+): Promise<DeliveredLiveArtifact[]> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<DeliveredLiveArtifact[]>((resolve) => {
+    timer = setTimeout(() => resolve([]), LIVE_ARTIFACT_WAIT_MS);
+  });
+  try {
+    const links = await Promise.race([pending, timeout]);
+    const posted = new Set(postedFileNames);
+    return links.filter((link) => posted.has(link.fileName));
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function publishThreadArtifactShare(
@@ -3108,6 +3143,13 @@ async function publishThreadArtifactShare(
   }
 }
 
+interface SavedTurn {
+  files: Promise<PersistedFile[]>;
+  liveArtifacts: Promise<DeliveredLiveArtifact[]>;
+}
+
+const NOTHING_SAVED: SavedTurn = { files: Promise.resolve([]), liveArtifacts: Promise.resolve([]) };
+
 /**
  * The run's answer as the conversation's next assistant message, chained so a chat follow-up resumes
  * this run's pi session, with the files it made (the chat reads chat_attachments). The write is not awaited.
@@ -3117,12 +3159,12 @@ async function saveAssistantTurn(
   sessionId: string,
   runOwnerId: string,
   stored: { result?: string | undefined; reasoning?: string | undefined },
-  attachments: RunAttachment[] | undefined,
-): Promise<void> {
+  attachments: Base64Attachment[] | undefined,
+): Promise<SavedTurn> {
   const { conversationId, agentSlug, agentOrgId } = ctx;
-  if (!stored.result?.trim() || !conversationId || !agentSlug || !agentOrgId) return;
+  if (!stored.result?.trim() || !conversationId || !agentSlug || !agentOrgId) return NOTHING_SAVED;
   const parentId = await chatMessageRepository.latestMessageId(conversationId, agentSlug).catch(() => null);
-  chatMessageRepository.create({
+  const saved = chatMessageRepository.create({
     conversationId,
     agentSlug,
     userId: runOwnerId,
@@ -3132,13 +3174,18 @@ async function saveAssistantTurn(
     content: stored.result,
     status: "completed",
     ...(stored.reasoning ? { reasoning: stored.reasoning } : {}),
-  })
-    .then(async (msg) => {
-      const created = await persistCallbackAttachments(msg.id, runOwnerId, attachments);
-      const command = (await runInputMarkers(sessionId))?.command ?? null;
-      await publishThreadArtifactShare(ctx, await ingestDeliveredFiles(ctx, runOwnerId, msg.id, created, command), command);
-    })
+  }).then(async (msg) => ({ msg, created: await persistCallbackAttachments(msg.id, runOwnerId, attachments, conversationId) }));
+  const delivered = saved.then(async ({ msg, created }) => {
+    const command = (await runInputMarkers(sessionId))?.command ?? null;
+    return { command, share: await ingestDeliveredFiles(ctx, runOwnerId, msg.id, created, command) };
+  });
+  void delivered
+    .then(({ command, share }) => publishThreadArtifactShare(ctx, share, command))
     .catch((e) => clog.warn("Failed to save assistant ChatMessage", { error: errMsg(e) }));
+  return {
+    files: saved.then(({ created }) => created, () => []),
+    liveArtifacts: delivered.then(({ share }) => share.liveArtifacts, () => []),
+  };
 }
 
 router.post("/result", requireRuntime, requireResultToken((req) => (req.body as { sessionId?: string })?.sessionId), guard(session.RUN_SESSION_BODY), revealAnswerKeepFiles, async (req: Request, res: Response) => {
@@ -3181,7 +3228,7 @@ export interface RunResultPayload {
   };
   /** Per-LLM-call series, stored verbatim (shape owned by xyne-claw's llm-turn-stats.ts). */
   llmCalls?: unknown;
-  attachments?: RunAttachment[];
+  attachments?: Base64Attachment[];
   pendingResponses?: Array<{ responseId: string; message: string }>;
   // Set when the worker called the suggest-goal tool. claw-auth renders a
   // one-click button below the agent's reply so the user can promote the
@@ -3741,7 +3788,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
         status: channelStatus === "completed" ? "completed" : "failed",
         ...(stored.reasoning ? { reasoning: stored.reasoning } : {}),
       })
-        .then((msg) => persistCallbackAttachments(msg.id, channelUserId, payload.attachments))
+        .then((msg) => persistCallbackAttachments(msg.id, channelUserId, payload.attachments, ctx.conversationId))
         .catch((e) => clog.warn(`[webhook/result] failed to save channel assistant ChatMessage session=${sessionId}: ${errMsg(e)}`));
     }
     // A silent run (an /experiment checker) records its result but never
@@ -4134,7 +4181,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
   }
 
   // Persist the assistant response as a ChatMessage (transcript) — fire-and-forget
-  await saveAssistantTurn(ctx, sessionId, runOwnerId, stored, payload.attachments);
+  const savedTurn = await saveAssistantTurn(ctx, sessionId, runOwnerId, stored, payload.attachments);
 
   // ── Plan mode Turn 1: post the plan card and short-circuit ──
   // claw's propose-plan terminal tool ends the turn with an EMPTY result plus a
@@ -5226,17 +5273,26 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       if (draftCardIsTheReply) {
         log.info(`Agent ${ctx.agentSlug}: reply dropped — the create-agent draft card carries it, thread ${ctx.conversationId}`);
       } else if (prepared.attachments.length > 0) {
+        const clawArtifacts = await liveArtifactsForPost(
+          savedTurn.liveArtifacts,
+          prepared.attachments.map((att) => att.fileName),
+        );
         try {
-          await spacesBot("files/filesUpload", {
-            body: {
-              channelId: ctx.channelId,
-              conversationId: ctx.conversationId,
-              userId: ctx.spacesAppUserId,
-              markdownText: prepared.text,
-              metadata: convMetadata,
-            },
-            files: botFiles(prepared.attachments),
-          }, token);
+          await postFilesToThread(
+            () => spacesBot("files/filesUpload", {
+              body: {
+                channelId: ctx.channelId,
+                conversationId: ctx.conversationId,
+                userId: ctx.spacesAppUserId,
+                markdownText: prepared.text,
+                metadata: clawArtifacts.length > 0 ? { ...convMetadata, clawArtifacts } : convMetadata,
+              },
+              files: botFiles(prepared.attachments),
+            }, token),
+            savedTurn.files,
+            prepared.attachments.map((att) => att.fileName),
+            (err) => log.warn("Failed to mark files posted to the thread", { error: errMsg(err) }),
+          );
           log.info(
             `Agent ${ctx.agentSlug}: replied with ${prepared.attachments.length} attachment(s)` +
             (agentResult.length > MAX_MESSAGE_CHARS ? ` (PDF fallback, original ${agentResult.length} chars)` : ""),

@@ -33,6 +33,7 @@ import { db } from '@/database/client';
 import { NAMESPACE } from '@/vespa/vespaConfig';
 import { v4 as uuidv4 } from 'uuid';
 import { logger } from '@/utils/logger';
+import { isAgentUser, isClawAgentApp, mayBeClawAgentApp } from '@/claw/agentSenders';
 import { messageMetadataService } from '@/services/messageMetadataService';
 import { replaceCustomEmojiShortcodesWithImg } from '@/utils/customEmojiUtils';
 import { isSupportedMimeType } from '@/services/fileProcessor';
@@ -456,6 +457,23 @@ export class ConversationService {
     return { content: stored.value, mentionedUserIds: facts?.spanMentionUserIds ?? [], meetLinks: facts?.meetLinks ?? [] };
   }
 
+  private recordClawAgentAppActivity(
+    conversationId: string,
+    sender: { id: string; userType: string; workspaceId: string } | null,
+    at: Date,
+  ): void {
+    if (!sender || !mayBeClawAgentApp(sender)) return;
+    void isClawAgentApp(sender)
+      .then((isAgent) => (isAgent ? this.conversationRepository.recordAgentActivity(conversationId, at) : undefined))
+      .catch((error) => {
+        logger.warn('[ConversationService] Could not record agent activity', {
+          conversationId,
+          senderId: sender.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+  }
+
   async createConversationWithMessage(params: CreateConversationWithMessageParams) {
     const {
       channelId,
@@ -599,10 +617,12 @@ export class ConversationService {
       metadata,
       pinned: pinned || false,
       ...(createdAt && { createdAt }),
+      ...(sender && isAgentUser(sender) && { lastAgentActivityAt: messageCreatedAt }),
     };
 
     const conversation = await this.conversationRepository.create(conversationData);
     const message = await this.messageRepository.create(messageData);
+    this.recordClawAgentAppActivity(conversation.conversationId, sender, messageCreatedAt);
 
     if (sender) {
       await this.conversationParticipantRepository.createOrUpdateConversationParticipant(
@@ -983,7 +1003,9 @@ export class ConversationService {
       lastActivityAt: lastActivityAt ?? replyAppliedAt,
       replyCreatedAt: createdAt === undefined ? replyAppliedAt : message.createdAt,
       markParticipantsRead,
+      agentActivityAt: sender && isAgentUser(sender) ? message.createdAt : undefined,
     });
+    this.recordClawAgentAppActivity(conversationId, sender, message.createdAt);
 
     // Update reply count for previous message's child conversation if it exists
     // This matches the mutator logic - get the most recent previous message and check if it has showInChannel

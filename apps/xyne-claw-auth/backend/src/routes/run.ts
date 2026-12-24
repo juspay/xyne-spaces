@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
+import { queueAgentFileThumbnail } from "../lib/agent-file-thumbnail.js";
 import { randomUUID } from "crypto";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -558,6 +559,7 @@ router.post(
                   size: buffer.length,
                 },
               });
+              queueAgentFileThumbnail(row, buffer);
 
               persistedAttachments.push({
                 id: row.id,

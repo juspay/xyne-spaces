@@ -125,11 +125,28 @@ const getFileTypeConfig = (mimeType: string, fileName: string): FileTypeConfig =
     };
   }
 
+  if (mimeType === 'text/csv' || /\.csv$/i.test(fileName)) {
+    return {
+      icon: FileBarGraph,
+      color: 'bg-green-600',
+      textColor: 'text-green-600',
+      label: 'CSV',
+    };
+  }
+
+  if (mimeType === 'text/html' || /\.html?$/i.test(fileName)) {
+    return {
+      icon: FileCode,
+      color: 'bg-blue-500',
+      textColor: 'text-blue-500',
+      label: 'HTML',
+    };
+  }
+
   // Excel
   if (
     mimeType === 'application/vnd.ms-excel' ||
-    mimeType === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
-    mimeType === 'text/csv'
+    mimeType === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
   ) {
     return {
       icon: FileBarGraph,
@@ -255,9 +272,8 @@ export const FilePill: React.FC<FilePillProps> = ({
   return (
     <div
       className={cn(
-        'group relative flex items-center gap-3 px-3 py-2.5 rounded-lg border border-border bg-card',
-        'hover:border-input hover:shadow-xs transition-all duration-200',
-        'min-w-[200px] max-w-[320px]',
+        'group/pill relative flex min-w-0 items-center gap-2.5 rounded-[10px] border border-border bg-background px-2.5 py-2',
+        'transition-colors duration-200 hover:border-input hover:bg-foreground/3',
         onClick && 'cursor-pointer',
         isUploading && 'opacity-70',
         className,
@@ -280,27 +296,21 @@ export const FilePill: React.FC<FilePillProps> = ({
     >
       {/* File Icon */}
       <div
-        className={cn(
-          'shrink-0 w-10 h-10 rounded-lg flex items-center justify-center',
-          config.color,
-        )}
+        className={cn('flex size-8 shrink-0 items-center justify-center rounded-md', config.color)}
       >
-        <Icon className='w-5 h-5 text-white' />
+        <Icon className='size-4 text-white' />
       </div>
 
       {/* File Info */}
-      <div className='flex-1 min-w-0 flex flex-col gap-0.5'>
-        <div className='text-sm font-medium text-foreground truncate' title={fileName}>
+      <div className='flex min-w-0 flex-1 flex-col'>
+        <div
+          className='truncate text-[13px] font-medium leading-[18px] text-foreground'
+          title={fileName}
+        >
           {fileName}
         </div>
-        <div className='text-xs text-muted-foreground flex items-center gap-1'>
-          <span>{typeLabel || config.label}</span>
-          {sizeDisplay && (
-            <>
-              <span className='text-border'>•</span>
-              <span>{sizeDisplay}</span>
-            </>
-          )}
+        <div className='truncate text-xs leading-4 text-muted-foreground'>
+          {[typeLabel || config.label, sizeDisplay].filter(Boolean).join(' · ')}
         </div>
       </div>
 
@@ -308,7 +318,7 @@ export const FilePill: React.FC<FilePillProps> = ({
       <div
         className={cn(
           'flex items-center gap-1 shrink-0',
-          !isMobile && 'opacity-0 group-hover:opacity-100 transition-opacity duration-200',
+          !isMobile && 'hidden group-focus-within/pill:flex group-hover/pill:flex',
         )}
       >
         {/* Download button */}

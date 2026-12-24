@@ -10,6 +10,14 @@ import {
   recordOpenUrlPage,
 } from "./page-panel-calls.js";
 import { deviceCapabilities, wakeDevice } from "./device-push.js";
+import {
+  OPEN_IN_PANEL_TOOL,
+  SHOW_AGENT_THREADS_TOOL,
+  WORKSPACE_PANEL_TOOL,
+  controlThreadPanel,
+  openInThreadPanel,
+  setThreadAgentThreadsPreference,
+} from "./panel-focus.js";
 
 const log = createLogger("surface-calls");
 
@@ -37,7 +45,13 @@ export interface SurfaceCallResult {
 }
 
 export function isSurfaceTool(toolName: string): boolean {
-  return SURFACE_TOOLS.has(toolName) || isPagePanelTool(toolName);
+  return (
+    SURFACE_TOOLS.has(toolName) ||
+    isPagePanelTool(toolName) ||
+    toolName === OPEN_IN_PANEL_TOOL ||
+    toolName === SHOW_AGENT_THREADS_TOOL ||
+    toolName === WORKSPACE_PANEL_TOOL
+  );
 }
 
 function deadlineFor(toolName: string): number {
@@ -92,6 +106,15 @@ export async function callSurfaceTool(input: {
   }
   if (tooBig(args)) {
     return { ok: false, content: "Arguments are too large for an app tool." };
+  }
+  if (toolName === OPEN_IN_PANEL_TOOL) {
+    return openInThreadPanel({ userId, sessionId: input.sessionId, args });
+  }
+  if (toolName === SHOW_AGENT_THREADS_TOOL) {
+    return setThreadAgentThreadsPreference({ userId, sessionId: input.sessionId, args });
+  }
+  if (toolName === WORKSPACE_PANEL_TOOL) {
+    return controlThreadPanel({ userId, sessionId: input.sessionId, args });
   }
   const browserTool = isPagePanelTool(toolName);
   const access = browserTool ? await browserAccessForRun(userId, input.sessionId) : null;

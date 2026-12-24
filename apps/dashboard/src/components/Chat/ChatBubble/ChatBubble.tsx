@@ -1085,6 +1085,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
     sender?.userType === UserType.AGENT ? clawApprovalFor(metadata, user?.id) : undefined;
   const clawApprovalButton = clawApproval ? (
     <ClawDeviceApproval
+      className='mt-1'
       label={clawApproval.passkey ? 'Approve and run' : 'Set up passkey and run'}
       doneText='Approved. The agent is picking up your message.'
       onApproved={() => startAfterApproval(clawApproval)}
@@ -1299,7 +1300,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
       data-hover-key={hoverToolbarKey}
       className={cn(
         isMobile && 'no-select-mobile',
-        'group/bubble relative transition-colors duration-200 ease-in-out',
+        'group/bubble relative flow-root transition-colors duration-200 ease-in-out',
         // Row highlight driven by the shared MessageHoverToolbar, which stamps
         // `data-hovered` on the [data-message-id] root. Applied at the root so
         // every sub-layout (message, link/canvas previews, reply layout) is
@@ -1442,6 +1443,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
             isFirstInThread={isFirstInThread}
             showLinkPreview={false}
             callLinkCardShown={shouldShowStandaloneLinkPreview}
+            canvasCardShown={variant !== 'pinned' && !!canvasId && showCanvasPreview}
             searchItemView={searchItemView}
             {...(onUserClick && { onUserClick })}
             {...(allThreadAttachments && { allThreadAttachments })}
@@ -1580,11 +1582,8 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
       {shouldShowStandaloneLinkPreview && (
         <div
           className={cn(
-            'pr-3 max-w-full ml-14 transition-colors rounded-r',
-            previewResult.type !== 'call_preview' &&
-              'pl-4 border-l-4 border-l-gray-300 dark:border-l-gray-600',
+            'mb-1 max-w-full pr-4 ml-14',
             message.senderId === user?.id && 'max-[500px]:mb-5',
-            'group-data-hovered/bubble:bg-accent/50',
           )}
         >
           {previewResult.type === 'message_preview' ? (
@@ -1608,12 +1607,15 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
       {variant !== 'pinned' && canvasId && showCanvasPreview && (
         <div
           className={cn(
-            'pr-3 max-w-full pl-4 ml-14 transition-colors rounded-r border-l-4 border-l-gray-300 dark:border-l-gray-600',
+            'mb-1 max-w-full pr-4 ml-14',
             message.senderId === user?.id && 'max-[500px]:mb-5',
-            'group-data-hovered/bubble:bg-accent/50',
           )}
         >
-          <CanvasPreview canvasId={canvasId} onClose={() => setShowCanvasPreview(false)} />
+          <CanvasPreview
+            canvasId={canvasId}
+            conversationId={message.conversationId}
+            onClose={() => setShowCanvasPreview(false)}
+          />
         </div>
       )}
       {replies && (

@@ -2,6 +2,7 @@ import { createBuilder, defineQueries, type Query } from '@rocicorp/zero';
 import { BaseTicketType, ChannelPublishedEntityType } from './types.js';
 import { flowStepVisibilitySchemaShape } from '../tickets/flow.js';
 import { defineQuery } from './acl/define-query.js';
+import { CHANNEL_AGENT_THREADS_LIMIT } from './agentThreads.js';
 import { getConnectQueryEnabledCanvas } from './connect-flags.js';
 import {
   AccessType,
@@ -2708,6 +2709,36 @@ export const queries = defineQueries({
     return zql.channel_participants.where('userId', ctx.userID).where('role', ChannelRole.ADMIN);
   }),
 
+  channelAgentThreads: defineQuery(
+    z.object({ channelId: z.string(), since: z.number() }),
+    ({ ctx, args: { channelId, since } }) => {
+      return zql.conversations
+        .where('channelId', channelId)
+        .where('lastAgentActivityAt', '>=', since)
+        .whereExists('participants', (participants) =>
+          participants.where('userId', ctx.userID).where('isSubscribed', true),
+        )
+        .orderBy('lastActivityAt', 'desc')
+        .orderBy('conversationId', 'desc')
+        .limit(CHANNEL_AGENT_THREADS_LIMIT)
+        .related('participants', (participants) => participants.where('userId', ctx.userID))
+        .related('initialMessage', (initialMessage) =>
+          initialMessage.related('attachments', (attachments) => attachments.limit(1)),
+        );
+    },
+  ),
+  myAgentThreadParticipations: defineQuery(
+    z.object({ since: z.number() }),
+    ({ ctx, args: { since } }) => {
+      return zql.conversation_participants
+        .where('userId', ctx.userID)
+        .where('isSubscribed', true)
+        .where('channelId', 'IS NOT', null)
+        .whereExists('conversation', (conversation) =>
+          conversation.where('lastAgentActivityAt', '>=', since),
+        );
+    },
+  ),
   userConversationsPaginatedV2: defineQuery(
     z.object({
       userId: z.string(),

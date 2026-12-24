@@ -1,5 +1,5 @@
 import React, { JSX, useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { Download, X, ChevronLeft, ChevronRight, PanelRightOpen } from 'lucide-react';
+import { Download, X, ChevronLeft, ChevronRight } from 'lucide-react';
 import { CopyCopied, CopyDefault } from '@xyne/icons';
 import { useClipboard } from '../../hooks/useClipboard';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -28,8 +28,6 @@ import { AttachmentRef, AttachmentViewerState } from '../../machines/attachmentV
 import { ZoomState } from './utils';
 import { FileSearchControls, FileSearchProvider, useFileSearchContext } from './search';
 import { useAttachmentViewer } from './attachmentViewerContext';
-import { openAttachmentsInArtifactPanel } from '../ArtifactPanel/artifactPanelStore';
-import { useArtifactPanelHostAvailable } from '../../utils/artifactOpenMode';
 
 export interface FileItem {
   fileName: string;
@@ -951,7 +949,6 @@ interface AttachmentGalleryInnerProps {
 
 const AttachmentGalleryModalInner: React.FC<AttachmentGalleryInnerProps> = ({ presentation }) => {
   const isPanel = presentation === 'panel';
-  const canUseSidePanel = useArtifactPanelHostAvailable();
   const viewer = useAttachmentViewer();
   const state = useSelector(viewer, (s: AttachmentViewerState) => s);
   const context = state.context;
@@ -1502,12 +1499,6 @@ const AttachmentGalleryModalInner: React.FC<AttachmentGalleryInnerProps> = ({ pr
     window.setTimeout(() => setCopiedGallery(false), 1200);
   };
 
-  const handleOpenInSidePanel = (): void => {
-    const { attachments: openAttachments, currentIndex: openIndex } = viewer.getSnapshot().context;
-    openAttachmentsInArtifactPanel(openAttachments, openIndex);
-    viewer.send({ type: 'CLOSE' });
-  };
-
   const fileSummary = `${formatFileSize(currentFileSize)}${fileType ? ` • ${fileType.displayName}` : ''}`;
   const fileMetaText = hasStackNavigation
     ? `${currentFileIndex + 1} of ${totalFiles} • ${fileSummary}`
@@ -1545,18 +1536,6 @@ const AttachmentGalleryModalInner: React.FC<AttachmentGalleryInnerProps> = ({ pr
               ) : (
                 <CopyDefault className='h-4 w-4' />
               )}
-            </button>
-          )}
-          {canUseSidePanel && (
-            <button
-              onClick={handleOpenInSidePanel}
-              data-track-category='FileViewer'
-              data-track-name='OpenInSidePanel'
-              title='Open in side panel'
-              aria-label='Open in side panel'
-              className='inline-flex items-center gap-2 justify-center w-9 h-9 text-sm font-medium text-white/90 hover:text-white hover:bg-white/10 rounded-md transition-colors'
-            >
-              <PanelRightOpen className='h-4 w-4' />
             </button>
           )}
           <button

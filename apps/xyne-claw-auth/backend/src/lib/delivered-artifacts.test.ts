@@ -120,4 +120,45 @@ describe("recordDeliveredArtifacts", () => {
     expect(result.designShareUrl).toBeNull();
     expect(state.warns.length).toBeGreaterThan(0);
   });
+
+  it("names the live artifact for each delivered html so the Spaces post can link it", async () => {
+    const lesson = await recordDeliveredArtifacts({ ...BASE, task: "/learn ssrf", attachments: [HTML, PDF] });
+    expect(lesson.liveArtifacts).toEqual([{ fileName: "landing.html", kind: "LESSON", refId: "att-html" }]);
+
+    const room = await recordDeliveredArtifacts({ ...BASE, task: "/review pass", attachments: [HTML] });
+    expect(room.liveArtifacts).toEqual([{ fileName: "landing.html", kind: "REVIEW_ROOM", refId: "att-html" }]);
+
+    const design = await recordDeliveredArtifacts({ ...BASE, task: "/design a page", attachments: [HTML] });
+    expect(design.liveArtifacts).toEqual([{ fileName: "landing.html", kind: "DESIGN_HTML", refId: "share-1" }]);
+  });
+
+  it("names no live artifact for plain files or a failed design share", async () => {
+    const plain = await recordDeliveredArtifacts({ ...BASE, task: "make me a report", attachments: [PDF] });
+    expect(plain.liveArtifacts).toEqual([]);
+
+    state.shareFails = true;
+    const design = await recordDeliveredArtifacts({ ...BASE, task: "/design a page", attachments: [HTML] });
+    expect(design.liveArtifacts).toEqual([]);
+  });
+
+  it("links an app build so the Spaces post can show it as an app", async () => {
+    const build = {
+      id: "att-app",
+      originalFilename: "artifact.json",
+      mimeType: "application/json",
+      app: { appId: "app-1", versionId: "ver-2", versionNumber: 2, title: "Tiny To-Do" },
+    };
+    const result = await recordDeliveredArtifacts({ ...BASE, task: "make me a todo app", attachments: [build, PDF] });
+    expect(result.liveArtifacts).toEqual([
+      {
+        fileName: "artifact.json",
+        kind: "REACT_APP",
+        refId: "app-1",
+        versionId: "ver-2",
+        versionNumber: 2,
+        title: "Tiny To-Do",
+      },
+    ]);
+    expect(state.ingested.map((row) => row.artifact["kind"])).toEqual(["FILE", "FILE"]);
+  });
 });

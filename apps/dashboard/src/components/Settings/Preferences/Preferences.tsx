@@ -61,11 +61,8 @@ import { cn } from '../../../utils/classNames';
 import { isElectronApp } from '../../../utils/electronApp';
 import { detectReactNativeWebView, reactNativeBridge } from '../../../utils/reactNativeBridge';
 import { linkOpenPrefIsRelevant } from '../../../utils/openLink';
-import {
-  artifactOpenModeIsRelevant,
-  setArtifactOpenMode,
-  useArtifactOpenMode,
-} from '../../../utils/artifactOpenMode';
+import { setAgentItemsOpenMode, useAgentItemsOpenMode } from '../../../utils/agentItemsOpenMode';
+import { setLiveAppPreviews, useLiveAppPreviews } from '../../../utils/liveAppPreviews';
 import { logger } from '../../../utils/logger';
 
 import { MeetingDetectionToggle } from '../MeetingDetectionToggle';
@@ -926,6 +923,7 @@ const MessagingSection: FC<{ state: PreferencesState }> = ({ state }) => (
       </div>
       <Switch
         id='default-formatting-toolbar-open'
+        aria-label='Open formatting by default'
         checked={state.defaultFormattingToolbarOpen}
         onCheckedChange={state.setDefaultFormattingToolbarOpen}
       />
@@ -941,8 +939,23 @@ const MessagingSection: FC<{ state: PreferencesState }> = ({ state }) => (
       </div>
       <Switch
         id='allow-thread-broadcast-mentions'
+        aria-label='Allow @channel/@here in thread replies'
         checked={state.allowThreadBroadcastMentions}
         onCheckedChange={state.setAllowThreadBroadcastMentions}
+      />
+    </div>
+    <div className='flex items-center justify-between gap-4 p-3 rounded-lg border border-border bg-muted/30'>
+      <div>
+        <p className='text-sm font-medium text-foreground'>Show agent threads in the sidebar</p>
+        <p className='text-xs text-muted-foreground mt-0.5'>
+          List your recent threads with agent activity under the channel you have open
+        </p>
+      </div>
+      <Switch
+        id='show-channel-agent-threads'
+        aria-label='Show agent threads in the sidebar'
+        checked={state.showChannelAgentThreads}
+        onCheckedChange={state.setShowChannelAgentThreads}
       />
     </div>
     {/* Disabled (LLM) */}
@@ -956,6 +969,7 @@ const MessagingSection: FC<{ state: PreferencesState }> = ({ state }) => (
       </div>
       <Switch
         id='show-thread-tags'
+        aria-label='Show thread tags'
         checked={state.showThreadTags}
         onCheckedChange={state.setShowThreadTags}
       />
@@ -973,34 +987,56 @@ const MessagingSection: FC<{ state: PreferencesState }> = ({ state }) => (
         </div>
         <Switch
           id='links-open-external-by-default'
+          aria-label='Open links in external browser'
           checked={state.linksOpenExternalByDefault}
           onCheckedChange={state.setLinksOpenExternalByDefault}
         />
       </div>
     )}
-    {artifactOpenModeIsRelevant() && <ArtifactOpenModePreference />}
+    <AgentItemsOpenModePreference />
+    <LiveAppPreviewsPreference />
     <RelatedContextPreference />
   </div>
 );
 
-const ArtifactOpenModePreference: FC = () => {
-  const mode = useArtifactOpenMode();
+const LiveAppPreviewsPreference: FC = () => {
+  const enabled = useLiveAppPreviews();
+  return (
+    <div className='flex items-center justify-between gap-4 p-3 rounded-lg border border-border bg-muted/30'>
+      <div>
+        <p className='text-sm font-medium text-foreground'>Live app previews</p>
+        <p className='text-xs text-muted-foreground mt-0.5'>
+          Run apps inside their cards in threads. Only the apps on screen run.
+        </p>
+      </div>
+      <Switch
+        id='live-app-previews'
+        aria-label='Live app previews'
+        checked={enabled}
+        onCheckedChange={setLiveAppPreviews}
+      />
+    </div>
+  );
+};
+
+const AgentItemsOpenModePreference: FC = () => {
+  const mode = useAgentItemsOpenMode();
   return (
     <div className='p-3 rounded-lg border border-border bg-muted/30 space-y-3'>
       <div>
-        <p className='text-sm font-medium text-foreground'>Open files and canvases in&hellip;</p>
+        <p className='text-sm font-medium text-foreground'>Open what agents share in&hellip;</p>
         <p className='text-xs text-muted-foreground mt-0.5'>
-          Applies to attachments and canvases shared in channels and DMs
+          Images, videos and anything people share always open in a dialog
         </p>
       </div>
       <RadioGroup
-        value={`artifact-open-${mode}`}
+        value={`agent-items-open-${mode}`}
         onChange={value =>
-          setArtifactOpenMode(value === 'artifact-open-side-panel' ? 'side-panel' : 'dialog')
+          setAgentItemsOpenMode(value === 'agent-items-open-dialog' ? 'dialog' : 'side-panel')
         }
       >
-        <Radio value='artifact-open-dialog'>A dialog over the conversation</Radio>
-        <Radio value='artifact-open-side-panel'>A side panel next to the conversation</Radio>
+        <Radio value='agent-items-open-dialog'>A dialog over the conversation</Radio>
+        <Radio value='agent-items-open-side-panel'>A side panel next to the conversation</Radio>
       </RadioGroup>
     </div>
   );
@@ -1041,6 +1077,7 @@ const RelatedContextPreference: FC = () => {
         </div>
         <Switch
           id='related-context-enabled'
+          aria-label='Suggest related conversations'
           checked={enabled}
           onCheckedChange={value => setUserPreference('relatedContextEnabled', value)}
         />

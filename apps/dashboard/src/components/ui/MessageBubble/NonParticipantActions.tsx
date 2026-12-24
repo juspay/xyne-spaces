@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Button } from '../Button/Button';
+import { CARD_PRIMARY_BUTTON, CARD_SECONDARY_BUTTON } from '../../flowUI/nodes/cardPrimitives';
 import { useZero } from '../../../hooks/useZero';
 import { mutators } from '../../../zero/mutators';
 import { ChannelScopeType, type HistoryScope } from '@xyne/shared';
@@ -170,31 +170,29 @@ export const NonParticipantActions: React.FC<NonParticipantActionsProps> = ({
         </div>
       )}
       {showButton && (
-        <div className='mt-3'>
-          <div className='flex gap-x-2'>
-            {canAddMembers && (
-              <Button
-                className='bg-secondary text-secondary-foreground hover:bg-accent'
-                size='sm'
-                onClick={() => void handleAddToChannel()}
-                data-track-category='MESSAGE'
-                data-track-name='ADD_USER_TO_CHANNEL'
-                disabled={isLoading}
-              >
-                {isLoading ? 'Adding...' : 'Add Them'}
-              </Button>
-            )}
-            <Button
-              className='bg-secondary text-secondary-foreground hover:bg-accent'
-              size='sm'
-              onClick={() => void handleIgnore()}
+        <div className='mt-3 flex items-center gap-2'>
+          <button
+            type='button'
+            className={canAddMembers ? CARD_SECONDARY_BUTTON : CARD_PRIMARY_BUTTON}
+            onClick={() => void handleIgnore()}
+            data-track-category='MESSAGE'
+            data-track-name='IGNORE_NON_PARTICIPANT'
+            disabled={isLoading}
+          >
+            {canAddMembers ? 'Do nothing' : 'Got it'}
+          </button>
+          {canAddMembers && (
+            <button
+              type='button'
+              className={CARD_PRIMARY_BUTTON}
+              onClick={() => void handleAddToChannel()}
               data-track-category='MESSAGE'
-              data-track-name='IGNORE_NON_PARTICIPANT'
+              data-track-name='ADD_USER_TO_CHANNEL'
               disabled={isLoading}
             >
-              {canAddMembers ? 'Do Nothing' : 'Got it'}
-            </Button>
-          </div>
+              {isLoading ? 'Adding…' : 'Add them'}
+            </button>
+          )}
         </div>
       )}
 

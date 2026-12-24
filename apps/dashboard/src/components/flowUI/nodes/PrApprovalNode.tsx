@@ -1,13 +1,18 @@
 import React, { useState } from 'react';
 import { ExternalLink, Spinner, CheckTickSingle, MultipleCrossCancelDefault } from '@xyne/icons';
 import { useFlow } from '../FlowContext';
+import {
+  CARD_PRIMARY_BUTTON,
+  CARD_SECONDARY_BUTTON,
+  CardActions,
+  CardShell,
+} from './cardPrimitives';
 import type {
   FlowComponent,
   PrApprovalProps,
   PrApprovalMeta,
   PrApprovalOutcome,
 } from '@xyne/shared';
-import { cn } from '../../../utils/classNames';
 
 /**
  * PR approval artifact — an interactive human-in-the-loop (HITL) gate.
@@ -88,18 +93,6 @@ export const PrApprovalNode: React.FC<PrApprovalNodeProps> = ({ node }) => {
   );
 };
 
-const CardShell: React.FC<{
-  children: React.ReactNode;
-  style?: React.CSSProperties | undefined;
-}> = ({ children, style }) => (
-  <div
-    className='flex w-full max-w-[450px] flex-col overflow-hidden rounded-xl border border-border bg-card'
-    style={style}
-  >
-    {children}
-  </div>
-);
-
 const TitleRow: React.FC<{ title: string; url?: string | undefined }> = ({ title, url }) => (
   <div className='flex items-center gap-[5px]'>
     <p className='min-w-0 flex-1 wrap-break-word text-sm font-semibold leading-[1.2] text-foreground'>
@@ -173,32 +166,12 @@ const Actions: React.FC = () => {
   };
 
   return (
-    <div className='flex items-center gap-1.5'>
-      <button
-        type='button'
-        disabled={state.submitting}
-        onClick={() => void run('approved', APPROVE_ACTION_ID)}
-        className={cn(
-          'inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5',
-          'text-sm font-medium leading-[1.2] text-foreground',
-          'disabled:cursor-not-allowed disabled:opacity-60',
-        )}
-        data-track-category='PR_APPROVAL_ARTIFACT'
-        data-track-name='CLICK_APPROVE'
-        data-ph-capture-attribute-track-id='pr_approval_approve'
-      >
-        {inFlight === 'approved' && <Spinner size={14} className='animate-spin' />}
-        Approve
-      </button>
+    <CardActions>
       <button
         type='button'
         disabled={state.submitting}
         onClick={() => void run('denied', DENY_ACTION_ID)}
-        className={cn(
-          'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5',
-          'text-sm font-medium leading-[1.2] text-foreground/80',
-          'disabled:cursor-not-allowed disabled:opacity-60',
-        )}
+        className={CARD_SECONDARY_BUTTON}
         data-track-category='PR_APPROVAL_ARTIFACT'
         data-track-name='CLICK_DENY'
         data-ph-capture-attribute-track-id='pr_approval_deny'
@@ -206,7 +179,19 @@ const Actions: React.FC = () => {
         {inFlight === 'denied' && <Spinner size={14} className='animate-spin' />}
         Deny
       </button>
-    </div>
+      <button
+        type='button'
+        disabled={state.submitting}
+        onClick={() => void run('approved', APPROVE_ACTION_ID)}
+        className={CARD_PRIMARY_BUTTON}
+        data-track-category='PR_APPROVAL_ARTIFACT'
+        data-track-name='CLICK_APPROVE'
+        data-ph-capture-attribute-track-id='pr_approval_approve'
+      >
+        {inFlight === 'approved' && <Spinner size={14} className='animate-spin' />}
+        Approve
+      </button>
+    </CardActions>
   );
 };
 

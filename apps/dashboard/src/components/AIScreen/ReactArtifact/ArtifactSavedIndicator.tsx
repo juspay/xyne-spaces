@@ -75,11 +75,14 @@ export const ArtifactSavedIndicator = ({
             ? `This app has moved on to version ${headNumber}. Open the current version.`
             : 'A newer version of this app exists. Open the current version.'
         }
+        aria-label={headNumber ? `Newer version (v${headNumber})` : 'Newer version'}
         data-track-category='AskAI'
         data-track-name='ReactArtifactOpenNewerVersion'
       >
         <History className='h-3 w-3' aria-hidden='true' />
-        {headNumber ? `Newer version (v${headNumber})` : 'Newer version'}
+        <span className='@max-xl/arthead:hidden'>
+          {headNumber ? `Newer version (v${headNumber})` : 'Newer version'}
+        </span>
       </Link>
     );
   }
@@ -89,11 +92,12 @@ export const ArtifactSavedIndicator = ({
       to={href}
       className='flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 transition-colors hover:bg-emerald-500/20 dark:text-emerald-400'
       title='Saved to your apps. Open it in the Library.'
+      aria-label='Saved'
       data-track-category='AskAI'
       data-track-name='ReactArtifactOpenSavedApp'
     >
       <Check className='h-3 w-3' aria-hidden='true' />
-      Saved
+      <span className='@max-xl/arthead:hidden'>Saved</span>
     </Link>
   );
 };

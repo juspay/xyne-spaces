@@ -2,8 +2,10 @@ import { Router, type Request, type Response } from "express";
 import { createLogger } from "../logger.js";
 import { prisma } from "../db.js";
 import { checked, guard } from "../acl/guard.js";
-import { principalOf, isPerson, isSelf, personInOrg, type PersonInOrg } from "../acl/principal.js";
+import { principalOf, isPerson, isSelf, peek, personInOrg, type PersonInOrg } from "../acl/principal.js";
 import * as artifactAcl from "../acl/policies/conversation-artifact.js";
+import { canOpenApp } from "../lib/artifact-app-access.js";
+import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
 import { heldOwnerOfRun, sealHeld } from "../lib/data-plane.js";
 import {
   artifactAgentSlugs,
@@ -15,6 +17,7 @@ import {
   toOpenRef,
   updateConversationArtifact,
 } from "../lib/conversation-artifacts.js";
+import { readPanelCommands, readThreadPreference } from "../lib/panel-focus.js";
 
 const log = createLogger("conversation-artifacts-routes");
 
@@ -22,14 +25,110 @@ export const conversationArtifactsRouter = Router();
 
 type ArtifactRow = Awaited<ReturnType<typeof getConversationArtifact>>;
 
-/** `agentSlug`: the agent its title opens with when the title is sealed (the browser's `/:slug/chat/:convId/open`). */
-function serialize(artifact: NonNullable<ArtifactRow>, agentSlug?: string): Record<string, unknown> {
-  return { ...artifact, openRef: toOpenRef(artifact), agentSlug: agentSlug ?? null };
+export interface ArtifactAppRef {
+  appId: string;
+  versionId: string | null;
+  title: string | null;
 }
 
-async function serializeAll(rows: Array<NonNullable<ArtifactRow>>): Promise<Array<Record<string, unknown>>> {
+export interface ClawFileDetails {
+  app: ArtifactAppRef | null;
+  mimeType: string;
+  size: number;
+  hasThumbnail: boolean;
+}
+
+/** `agentSlug`: the agent its title opens with when the title is sealed (the browser's `/:slug/chat/:convId/open`). */
+function serialize(
+  artifact: NonNullable<ArtifactRow>,
+  agentSlug: string | undefined,
+  file: ClawFileDetails | undefined,
+): Record<string, unknown> {
+  const base = { ...artifact, openRef: toOpenRef(artifact), agentSlug: agentSlug ?? null };
+  if (!file) return base;
+  return {
+    ...base,
+    mimeType: file.mimeType,
+    size: file.size,
+    hasThumbnail: file.hasThumbnail,
+    ...(file.app ? { app: file.app } : {}),
+  };
+}
+
+function stringField(source: Record<string, unknown>, key: string): string | null {
+  const value = source[key];
+  return typeof value === "string" && value.trim() ? value : null;
+}
+
+export function appRefOf(metadata: unknown): ArtifactAppRef | null {
+  if (!metadata || typeof metadata !== "object") return null;
+  const manifest = (metadata as Record<string, unknown>)["reactArtifact"];
+  if (!manifest || typeof manifest !== "object") return null;
+  const fields = manifest as Record<string, unknown>;
+  const appId = stringField(fields, "appId");
+  if (!appId) return null;
+  return { appId, versionId: stringField(fields, "versionId"), title: stringField(fields, "title") };
+}
+
+function isClawFile(row: NonNullable<ArtifactRow>): boolean {
+  return (row.kind === "FILE" || row.kind === "UPLOAD") && row.refService === "CLAW";
+}
+
+async function openableAppIds(appIds: readonly string[], req: Request): Promise<ReadonlySet<string>> {
+  const requesterId = personInOrg(req)?.userId;
+  if (!requesterId || appIds.length === 0) return new Set();
+  const apps = await prisma.artifactApp.findMany({
+    where: { id: { in: [...new Set(appIds)] } },
+    select: { id: true, ownerUserId: true, workspaceId: true, visibility: true, isArchived: true },
+  });
+  const workspaceId = apps.some((app) => app.ownerUserId !== requesterId)
+    ? await getWorkspaceIdForUser(requesterId, "artifact-apps", requestWorkspaceHint(req))
+    : null;
+  return new Set(apps.filter((app) => canOpenApp(app, requesterId, workspaceId)).map((app) => app.id));
+}
+
+async function clawFileDetails(
+  rows: ReadonlyArray<NonNullable<ArtifactRow>>,
+  req: Request,
+): Promise<Map<string, ClawFileDetails>> {
+  const attachmentIds = rows.filter(isClawFile).map((row) => row.refId);
+  if (attachmentIds.length === 0) return new Map();
+  const attachments = await peek("ChatAttachment", { id: { in: attachmentIds } }, () =>
+    prisma.chatAttachment.findMany({
+      where: { id: { in: attachmentIds } },
+      select: { id: true, metadata: true, mimeType: true, size: true, thumbnailUrl: true },
+    }),
+  );
+  const apps = new Map(attachments.map((attachment) => [attachment.id, appRefOf(attachment.metadata)]));
+  const openable = await openableAppIds(
+    [...apps.values()].flatMap((app) => (app ? [app.appId] : [])),
+    req,
+  ).catch((err: unknown): ReadonlySet<string> => {
+    log.warn("app access lookup failed", err);
+    return new Set();
+  });
+  return new Map(
+    attachments.map((attachment) => {
+      const app = apps.get(attachment.id) ?? null;
+      return [
+        attachment.id,
+        {
+          app: app && openable.has(app.appId) ? app : null,
+          mimeType: attachment.mimeType,
+          size: attachment.size,
+          hasThumbnail: Boolean(attachment.thumbnailUrl),
+        },
+      ];
+    }),
+  );
+}
+
+async function serializeAll(
+  rows: Array<NonNullable<ArtifactRow>>,
+  files?: ReadonlyMap<string, ClawFileDetails>,
+): Promise<Array<Record<string, unknown>>> {
   const slugs = await artifactAgentSlugs(rows);
-  return rows.map((row) => serialize(row, slugs.get(row.id)));
+  return rows.map((row) => serialize(row, slugs.get(row.id), isClawFile(row) ? files?.get(row.refId) : undefined));
 }
 
 /** The person the guard admitted, in their org. */
@@ -49,8 +148,25 @@ conversationArtifactsRouter.get(
     try {
       const conversationId = String(req.query["conversationId"]).trim();
       const p = caller(req);
-      const rows = await listConversationArtifacts(conversationId, p.orgId, p.ids, checked<boolean>(req, "conversationId"));
-      res.json({ success: true, artifacts: await serializeAll(rows) });
+      const canReadThread = checked<boolean>(req, "conversationId");
+      const rows = await listConversationArtifacts(conversationId, p.orgId, p.ids, canReadThread);
+      const [files, commands, preference] = await Promise.all([
+        clawFileDetails(rows, req).catch((err: unknown) => {
+          log.warn("file details lookup failed", err);
+          return new Map<string, ClawFileDetails>();
+        }),
+        canReadThread ? readPanelCommands(conversationId, p.ids).catch(() => []) : [],
+        canReadThread ? readThreadPreference(conversationId, p.ids).catch(() => null) : null,
+      ]);
+      const visibleCommands = commands.filter(
+        (command) => !("artifactId" in command) || rows.some((row) => row.id === command.artifactId),
+      );
+      res.json({
+        success: true,
+        artifacts: await serializeAll(rows, files),
+        ...(visibleCommands.length > 0 ? { commands: visibleCommands } : {}),
+        ...(preference ? { preference } : {}),
+      });
     } catch (err) {
       log.error("list failed", err);
       res.status(500).json({ success: false, error: "Failed to list conversation artifacts" });

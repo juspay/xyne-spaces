@@ -1,7 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, PencilLine } from 'lucide-react';
 import { toast } from 'sonner';
+import { QuestionMarkCircle } from '@xyne/icons';
 import { useFlow } from '../FlowContext';
+import {
+  AuditLine,
+  CARD_PRIMARY_BUTTON,
+  CARD_SECONDARY_BUTTON,
+  CardActions,
+  CardFooter,
+  CardHeader,
+  CardShell,
+  StatusChip,
+} from './cardPrimitives';
 import Avatar from '../../ui/Avatar/Avatar';
 import { useUser } from '../../../hooks/useUsers';
 import { cn } from '../../../utils/classNames';
@@ -21,21 +32,21 @@ const optionLabel = (option: UserQuestionOption): string =>
 const optionDescription = (option: UserQuestionOption): string | undefined =>
   typeof option === 'string' ? undefined : option.description;
 
-/** 14px square tick box — unchecked outline, or filled with the inverse check. */
 const OptionCheck: React.FC<{ checked: boolean }> = ({ checked }) => (
   <span className='flex size-5 shrink-0 items-center justify-center'>
     <span
       className={cn(
-        'flex size-3.5 items-center justify-center rounded',
-        checked
-          ? 'border-[0.875px] border-foreground/10 bg-foreground text-background'
-          : 'border-[1.2px] border-foreground/40',
+        'flex size-4 items-center justify-center rounded',
+        checked ? 'bg-foreground/80 text-background' : 'border-[1.6px] border-foreground/20',
       )}
     >
-      {checked && <Check className='size-3' strokeWidth={2.75} />}
+      {checked && <Check className='size-3' strokeWidth={3} />}
     </span>
   </span>
 );
+
+const OPTION_ROW =
+  '-mx-1.5 flex items-start gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-foreground/3 disabled:cursor-not-allowed disabled:opacity-60';
 
 /**
  * The thread counterpart to PlanNode: one self-contained FlowJSON artifact
@@ -182,176 +193,161 @@ export const UserQuestionNode: React.FC<UserQuestionNodeProps> = ({ node }) => {
   };
 
   if (terminal) {
+    const answered = phase === 'answered';
     return (
-      <section
-        className='flex w-[428px] max-w-full flex-col rounded-2xl bg-foreground/6'
-        style={node.style}
-      >
-        <div className='flex flex-col gap-4 rounded-2xl border border-foreground/6 bg-background px-4 py-3'>
-          {questions.map((question, index) => (
-            <React.Fragment key={question.id}>
-              {index > 0 && <div className='h-px w-full shrink-0 bg-foreground/10' />}
-              <div className='flex flex-col gap-2'>
-                <p className='text-sm font-medium leading-5 tracking-[-0.07px] text-foreground/80'>
-                  {question.question}
-                </p>
-                <p className='text-sm font-semibold leading-5 text-foreground'>
-                  {phase === 'answered' ? answerSummary(question) : 'Dismissed'}
-                </p>
-              </div>
-            </React.Fragment>
+      <CardShell style={node.style}>
+        <CardHeader
+          className='px-4 py-2.5'
+          icon={<QuestionMarkCircle size={16} />}
+          title='Question'
+          meta={
+            <StatusChip
+              label={answered ? 'Answered' : 'Dismissed'}
+              tone={answered ? 'approved' : 'muted'}
+            />
+          }
+        />
+        <div className='flex flex-col gap-3 px-4 pb-3'>
+          {questions.map(question => (
+            <div key={question.id} className='flex flex-col gap-0.5'>
+              <p className='text-xs leading-4 text-muted-foreground'>{question.question}</p>
+              <p className='text-[13px] leading-5 text-foreground/90'>
+                {answered ? answerSummary(question) : 'Dismissed'}
+              </p>
+            </div>
           ))}
         </div>
-        <div className='flex items-center gap-1.5 px-4 py-2'>
-          <span className='text-xs font-semibold leading-5 text-foreground/60'>
-            {phase === 'answered' ? 'Submitted by' : 'Dismissed by'}
-          </span>
-          <div className='flex items-center gap-1.5'>
+        <CardFooter>
+          <div className='flex min-w-0 items-center gap-1.5'>
             {submitterId && (
-              <Avatar userId={submitterId} size='xs' showActiveStatus={false} className='rounded' />
+              <Avatar userId={submitterId} size='xs' rounded showActiveStatus={false} />
             )}
-            <span className='text-xs font-semibold leading-5 text-foreground'>
-              {submitter?.name ?? 'You'}
-            </span>
+            <AuditLine>
+              {answered ? 'Submitted by ' : 'Dismissed by '}
+              <span className='text-foreground'>{submitter?.name ?? 'You'}</span>
+            </AuditLine>
           </div>
-        </div>
-      </section>
+        </CardFooter>
+      </CardShell>
     );
   }
 
   return (
-    <section
-      className='flex w-[428px] max-w-full flex-col rounded-2xl bg-foreground/6'
-      style={node.style}
-    >
-      <div className='flex items-start rounded-2xl border border-foreground/6 bg-background p-3'>
-        <div className='flex min-w-0 flex-1 flex-col gap-4'>
-          <div className='flex h-6 items-center pl-1'>
-            <div className='flex items-center gap-1 text-sm font-semibold leading-5 text-foreground/60'>
-              <span className='tracking-[-0.5px]'>Question</span>
-              {total > 1 && (
-                <span className='tabular-nums tracking-[-0.2px]'>
-                  {activeIndex + 1}/{total}
+    <CardShell style={node.style}>
+      <CardHeader
+        className='px-4 py-2.5'
+        icon={<QuestionMarkCircle size={16} />}
+        title='Question'
+        meta={
+          total > 1 ? (
+            <span className='tabular-nums'>
+              {activeIndex + 1} of {total}
+            </span>
+          ) : undefined
+        }
+      />
+
+      <div className='flex flex-col gap-2 px-4 pb-3'>
+        <p className='text-[13px] leading-5 text-foreground'>{activeQuestion.question}</p>
+
+        <div className='flex flex-col gap-0.5'>
+          {activeQuestion.type === 'open_ended' && (
+            <textarea
+              value={typeof selectedAnswer === 'string' ? selectedAnswer : ''}
+              data-track-category='USER_QUESTION_ARTIFACT'
+              data-track-name='EDIT_OPEN_ENDED_ANSWER'
+              onChange={event => updateAnswer(activeQuestion.id, event.target.value)}
+              placeholder={activeQuestion.placeholder ?? 'Type your answer…'}
+              disabled={disabled}
+              rows={3}
+              className='w-full resize-y rounded-lg border border-border bg-transparent px-3 py-2 text-sm leading-5 text-foreground outline-hidden placeholder:text-muted-foreground focus:border-input disabled:cursor-not-allowed disabled:opacity-60'
+            />
+          )}
+
+          {choices.map(option => {
+            const label = optionLabel(option);
+            const description = optionDescription(option);
+            const chosen = isChosen(label);
+            return (
+              <button
+                key={label}
+                type='button'
+                aria-pressed={chosen}
+                data-track-category='USER_QUESTION_ARTIFACT'
+                data-track-name='SELECT_QUESTION_OPTION'
+                onClick={() => chooseOption(label)}
+                disabled={disabled}
+                className={OPTION_ROW}
+              >
+                <OptionCheck checked={chosen} />
+                <span className='flex min-w-0 flex-1 flex-col'>
+                  <span className='text-[13px] leading-5 text-foreground/90'>{label}</span>
+                  {description && (
+                    <span className='text-xs leading-4 text-muted-foreground'>{description}</span>
+                  )}
                 </span>
-              )}
-            </div>
-          </div>
+              </button>
+            );
+          })}
 
-          <div className='flex flex-col gap-4'>
-            <p className='pl-1 text-sm font-medium leading-5 tracking-[-0.07px] text-foreground'>
-              {activeQuestion.question}
-            </p>
-
-            <div className='flex flex-col gap-2'>
-              {activeQuestion.type === 'open_ended' && (
+          {activeQuestion.type !== 'open_ended' &&
+            (customActive ? (
+              <div className='-mx-1.5 flex items-start gap-2 rounded-md px-1.5 py-1'>
+                <OptionCheck checked />
                 <textarea
-                  value={typeof selectedAnswer === 'string' ? selectedAnswer : ''}
+                  ref={customInputRef}
+                  value={customValue}
                   data-track-category='USER_QUESTION_ARTIFACT'
-                  data-track-name='EDIT_OPEN_ENDED_ANSWER'
-                  onChange={event => updateAnswer(activeQuestion.id, event.target.value)}
-                  placeholder={activeQuestion.placeholder ?? 'Type your answer…'}
+                  data-track-name='EDIT_CUSTOM_ANSWER'
+                  onChange={event => {
+                    event.target.style.height = 'auto';
+                    event.target.style.height = `${event.target.scrollHeight}px`;
+                    updateNote(activeQuestion.id, event.target.value);
+                  }}
+                  onBlur={() => {
+                    if (!customValue.trim()) {
+                      setCustomOpen({ ...customOpen, [activeQuestion.id]: false });
+                    }
+                  }}
+                  placeholder='Type your own answer…'
                   disabled={disabled}
-                  rows={3}
-                  className='w-full resize-y rounded-lg border border-foreground/10 bg-transparent px-1.5 py-1.5 text-sm font-medium leading-5 text-foreground outline-hidden placeholder:text-foreground/40 focus:border-foreground/20 disabled:cursor-not-allowed disabled:opacity-60'
+                  rows={1}
+                  className='min-w-0 flex-1 resize-none self-center bg-transparent text-sm leading-5 text-foreground outline-hidden placeholder:text-muted-foreground disabled:cursor-not-allowed'
                 />
-              )}
-
-              {choices.map(option => {
-                const label = optionLabel(option);
-                const description = optionDescription(option);
-                const chosen = isChosen(label);
-                return (
-                  <button
-                    key={label}
-                    type='button'
-                    data-track-category='USER_QUESTION_ARTIFACT'
-                    data-track-name='SELECT_QUESTION_OPTION'
-                    onClick={() => chooseOption(label)}
-                    disabled={disabled}
-                    className={cn(
-                      'flex w-full items-start gap-1.5 rounded-lg border p-1.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60',
-                      chosen
-                        ? 'border-foreground/10 bg-foreground/8'
-                        : 'border-foreground/10 hover:border-foreground/6 hover:bg-foreground/4',
-                    )}
-                  >
-                    <OptionCheck checked={chosen} />
-                    <span className='flex min-w-0 flex-1 flex-col gap-1'>
-                      <span className='text-sm font-semibold leading-5 text-foreground'>
-                        {label}
-                      </span>
-                      {description && (
-                        <span className='text-xs font-normal leading-5 text-foreground/60'>
-                          {description}
-                        </span>
-                      )}
-                    </span>
-                  </button>
-                );
-              })}
-
-              {activeQuestion.type !== 'open_ended' &&
-                (customActive ? (
-                  <div className='flex w-full items-start gap-1.5 rounded-lg border border-foreground/10 bg-foreground/8 p-1.5'>
-                    <OptionCheck checked />
-                    <textarea
-                      ref={customInputRef}
-                      value={customValue}
-                      data-track-category='USER_QUESTION_ARTIFACT'
-                      data-track-name='EDIT_CUSTOM_ANSWER'
-                      onChange={event => {
-                        event.target.style.height = 'auto';
-                        event.target.style.height = `${event.target.scrollHeight}px`;
-                        updateNote(activeQuestion.id, event.target.value);
-                      }}
-                      onBlur={() => {
-                        if (!customValue.trim()) {
-                          setCustomOpen({ ...customOpen, [activeQuestion.id]: false });
-                        }
-                      }}
-                      placeholder='Type your own answer…'
-                      disabled={disabled}
-                      rows={1}
-                      className='min-w-0 flex-1 resize-none self-center bg-transparent text-sm font-semibold leading-5 text-foreground outline-hidden placeholder:font-semibold placeholder:text-foreground/60 disabled:cursor-not-allowed'
-                    />
-                  </div>
-                ) : (
-                  <button
-                    type='button'
-                    data-track-category='USER_QUESTION_ARTIFACT'
-                    data-track-name='OPEN_CUSTOM_ANSWER'
-                    onClick={() => {
-                      setCustomOpen({ ...customOpen, [activeQuestion.id]: true });
-                      window.requestAnimationFrame(() => customInputRef.current?.focus());
-                    }}
-                    disabled={disabled}
-                    className='flex w-full items-start gap-1.5 rounded-lg border border-dashed border-foreground/10 px-1.5 py-2 text-left transition-colors hover:bg-foreground/4 disabled:cursor-not-allowed disabled:opacity-60'
-                  >
-                    <span className='flex size-5 shrink-0 items-center justify-center'>
-                      <PencilLine className='size-3.5 text-foreground/60' strokeWidth={2} />
-                    </span>
-                    <span className='text-sm font-semibold leading-5 text-foreground/60'>
-                      Something else...
-                    </span>
-                  </button>
-                ))}
-            </div>
-          </div>
+              </div>
+            ) : (
+              <button
+                type='button'
+                data-track-category='USER_QUESTION_ARTIFACT'
+                data-track-name='OPEN_CUSTOM_ANSWER'
+                onClick={() => {
+                  setCustomOpen({ ...customOpen, [activeQuestion.id]: true });
+                  window.requestAnimationFrame(() => customInputRef.current?.focus());
+                }}
+                disabled={disabled}
+                className={cn(OPTION_ROW, 'text-muted-foreground')}
+              >
+                <span className='flex size-5 shrink-0 items-center justify-center'>
+                  <PencilLine className='size-3.5' strokeWidth={2} />
+                </span>
+                <span className='text-sm leading-5'>Something else…</span>
+              </button>
+            ))}
         </div>
       </div>
 
-      <footer className='flex items-center justify-between px-3 py-2'>
-        <button
-          type='button'
-          data-track-category='USER_QUESTION_ARTIFACT'
-          data-track-name='SKIP_QUESTION'
-          onClick={skip}
-          disabled={disabled}
-          className='flex h-7 items-center rounded-[10px] px-1.5 text-sm font-semibold leading-5 text-foreground transition-colors hover:bg-foreground/6 disabled:cursor-not-allowed disabled:opacity-60'
-        >
-          <span className='px-1'>Skip</span>
-        </button>
-        <div className='flex items-center gap-2'>
+      <CardFooter>
+        <CardActions>
+          <button
+            type='button'
+            data-track-category='USER_QUESTION_ARTIFACT'
+            data-track-name='SKIP_QUESTION'
+            onClick={skip}
+            disabled={disabled}
+            className={CARD_SECONDARY_BUTTON}
+          >
+            Skip
+          </button>
           {activeIndex > 0 && (
             <button
               type='button'
@@ -359,9 +355,9 @@ export const UserQuestionNode: React.FC<UserQuestionNodeProps> = ({ node }) => {
               data-track-name='PREVIOUS_QUESTION'
               onClick={() => setActiveIndex(activeIndex - 1)}
               disabled={disabled}
-              className='flex h-7 items-center rounded-[10px] px-1.5 text-sm font-semibold leading-5 text-foreground transition-colors hover:bg-foreground/6 disabled:cursor-not-allowed disabled:opacity-60'
+              className={CARD_SECONDARY_BUTTON}
             >
-              <span className='px-1'>Back</span>
+              Back
             </button>
           )}
           <button
@@ -370,13 +366,13 @@ export const UserQuestionNode: React.FC<UserQuestionNodeProps> = ({ node }) => {
             data-track-name={isLast ? 'SUBMIT_ANSWERS' : 'NEXT_QUESTION'}
             onClick={advance}
             disabled={disabled}
-            className='flex h-7 items-center rounded-lg border border-foreground/10 bg-background px-1.5 text-sm font-semibold leading-5 text-foreground transition-colors hover:bg-foreground/4 disabled:cursor-not-allowed disabled:opacity-60'
+            className={CARD_PRIMARY_BUTTON}
             data-ph-capture-attribute-track-id='user_question_submit'
           >
-            <span className='px-1'>{isLast ? 'Submit' : 'Next'}</span>
+            {isLast ? 'Submit' : 'Next'}
           </button>
-        </div>
-      </footer>
-    </section>
+        </CardActions>
+      </CardFooter>
+    </CardShell>
   );
 };

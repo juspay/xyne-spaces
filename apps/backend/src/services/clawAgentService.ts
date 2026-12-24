@@ -2146,6 +2146,7 @@ export async function downloadClawAttachment(
   contentType: string;
   contentDisposition: string | null;
   contentLength: string | null;
+  contentSecurityPolicy: string | null;
 }> {
   const url = `${getClawBaseUrl()}/claw/api/v1/agent-chat/attachments/${attachmentId}/download`;
   logger.info(`[ClawAgentService] Downloading attachment: ${attachmentId}`);
@@ -2169,6 +2170,31 @@ export async function downloadClawAttachment(
     contentType: response.headers.get('content-type') || 'application/octet-stream',
     contentDisposition: response.headers.get('content-disposition'),
     contentLength: response.headers.get('content-length'),
+    contentSecurityPolicy: response.headers.get('content-security-policy'),
+  };
+}
+
+export async function fetchClawAttachmentThumbnail(
+  req: { headers?: { cookie?: string }; userId: string },
+  attachmentId: string
+): Promise<{ buffer: Buffer; contentType: string } | null> {
+  const url = `${getClawBaseUrl()}/claw/api/v1/agent-chat/attachments/${encodeURIComponent(attachmentId)}/thumbnail`;
+  const response = await clawFetch(url, {
+    headers: {
+      ...extractUserIdHeader(req.userId),
+      ...extractCookieHeader(req),
+    },
+  });
+  if (response.status === 403 || response.status === 404) {
+    await response.body?.cancel();
+    return null;
+  }
+  if (!response.ok) {
+    throw new Error(`Claw thumbnail request failed with status ${response.status}`);
+  }
+  return {
+    buffer: Buffer.from(await response.arrayBuffer()),
+    contentType: response.headers.get('content-type') || 'image/jpeg',
   };
 }
 

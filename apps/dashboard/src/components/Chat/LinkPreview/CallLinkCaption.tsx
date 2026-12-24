@@ -24,16 +24,20 @@ const decodeEntities = (value: string): string =>
 
 const normalizeUrl = (value: string): string => value.trim().replace(/\/+$/, '');
 
+export const getMessagePlainText = (content: string | null | undefined): string =>
+  content
+    ? decodeEntities(content.replace(/<[^>]*>/g, ' '))
+        .replace(/\s+/g, ' ')
+        .trim()
+    : '';
+
 /**
- * True when a message's whole visible text is the call link its preview card is for, so the
+ * True when a message's whole visible text is the link its preview card is for, so the
  * card can stand in for the text. A link with anything around it ("join here: …") is not.
  */
-export const isCallLinkOnlyMessage = (content: string | null | undefined, url: string): boolean => {
-  if (!content) return false;
-  const text = decodeEntities(content.replace(/<[^>]*>/g, ' '))
-    .replace(/\s+/g, ' ')
-    .trim();
-  return normalizeUrl(text) === normalizeUrl(url);
+export const isLinkOnlyMessage = (content: string | null | undefined, url: string): boolean => {
+  const text = getMessagePlainText(content);
+  return text !== '' && normalizeUrl(text) === normalizeUrl(url);
 };
 
 interface CallLinkCaptionProps {

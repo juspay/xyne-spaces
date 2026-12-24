@@ -203,6 +203,8 @@ export const SearchResultMessageCard = memo(function SearchResultMessageCard({
           parent_message_md: null,
           sub_tickets_md: null,
           doNotPostToChannel: null,
+          lastAgentActivityAt: null,
+          title: null,
         }
       : undefined;
 

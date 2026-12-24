@@ -1,12 +1,22 @@
 import React, { useContext, useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { MaximizeTwoArrow, Spinner } from '@xyne/icons';
+import { Bot, MaximizeTwoArrow, Spinner } from '@xyne/icons';
 import type { AgentDraftProps, FlowComponent } from '@xyne/shared';
 import { CLAW_AUTH_AGENTS_KEY } from '../../../../hooks/useClawAuthAgents';
 import { useFlow, useFlowDraftScope } from '../../FlowContext';
-import { cn } from '../../../../utils/classNames';
-import { AuditLine, CardShell, Mention, StatusChip } from '../cardPrimitives';
+import {
+  AuditLine,
+  CARD_ICON_BUTTON,
+  CARD_PRIMARY_BUTTON,
+  CARD_SECONDARY_BUTTON,
+  CardActions,
+  CardFooter,
+  CardHeader,
+  CardShell,
+  Mention,
+  StatusChip,
+} from '../cardPrimitives';
 import Avatar from '../../../ui/Avatar/Avatar';
 import { AgentPreview, InsideAgentPreviewContext } from './AgentPreview';
 import { ChatWithAgentButton } from './ChatWithAgentButton';
@@ -132,140 +142,88 @@ export const DraftAgentCard: React.FC<{ node: FlowComponent; props: AgentDraftPr
 
   // Footer button shapes from the frame: text-only for the secondary actions, a
   // bordered surface for the primary one.
-  const ghostButton = cn(
-    'inline-flex h-7 items-center gap-1.5 rounded-[10px] px-1.5',
-    'text-sm font-semibold leading-5 text-foreground',
-    'hover:bg-foreground/4 disabled:cursor-not-allowed disabled:opacity-60',
-  );
-  const primaryButton = cn(
-    'inline-flex h-7 items-center gap-1.5 rounded-lg border border-border bg-background px-1.5',
-    'text-sm font-semibold leading-5 text-foreground',
-    'hover:bg-foreground/4 disabled:cursor-not-allowed disabled:opacity-60',
+  const actionControls = (
+    <CardActions>
+      <button
+        type='button'
+        onClick={() => void submit('agent-draft-decline')}
+        disabled={locked}
+        className={CARD_SECONDARY_BUTTON}
+        data-track-category='AGENT_ARTIFACT'
+        data-track-name='CLICK_DECLINE'
+        data-ph-capture-attribute-track-id='agent_draft_decline'
+      >
+        {pending === 'reject' && <Spinner size={14} className='animate-spin' />}
+        {pending === 'reject' ? 'Declining…' : 'Decline'}
+      </button>
+      <button
+        type='button'
+        onClick={() => void submit('agent-draft-approve')}
+        disabled={locked}
+        className={CARD_PRIMARY_BUTTON}
+        data-track-category='AGENT_ARTIFACT'
+        data-track-name='CLICK_APPROVE'
+        data-ph-capture-attribute-track-id='agent_draft_approve'
+      >
+        {pending === 'approve' && <Spinner size={14} className='animate-spin' />}
+        {approveLabel}
+      </button>
+    </CardActions>
   );
 
-  // Decline / Edit / Create Agent — shared by the compact footer AND the
-  // expanded preview footer (submit() closes the preview on a decision).
-  const actionControls = (
-    <div className='flex w-full items-center justify-end gap-3'>
-      <div className='flex shrink-0 items-center gap-2'>
-        <button
-          type='button'
-          onClick={() => void submit('agent-draft-decline')}
-          disabled={locked}
-          className={cn(ghostButton, 'px-2.5')}
-          data-track-category='AGENT_ARTIFACT'
-          data-track-name='CLICK_DECLINE'
-          data-ph-capture-attribute-track-id='agent_draft_decline'
-        >
-          {pending === 'reject' && <Spinner size={14} className='animate-spin' />}
-          {pending === 'reject' ? 'Declining…' : 'Decline'}
-        </button>
-        <button
-          type='button'
-          onClick={() => void submit('agent-draft-approve')}
-          disabled={locked}
-          className={cn(primaryButton, 'px-2.5')}
-          data-track-category='AGENT_ARTIFACT'
-          data-track-name='CLICK_APPROVE'
-          data-ph-capture-attribute-track-id='agent_draft_approve'
-        >
-          {pending === 'approve' && <Spinner size={14} className='animate-spin' />}
-          {approveLabel}
-        </button>
-      </div>
-    </div>
+  const headerAction = insidePreview ? undefined : props.phase === 'created' && !inBuilder ? (
+    <Link
+      to={`/ai/library/agent/${encodeURIComponent(props.agent.slug)}?tab=persona`}
+      className='shrink-0 rounded-md px-1.5 py-0.5 text-[13px] leading-5 text-muted-foreground! no-underline! transition-colors hover:bg-accent hover:text-foreground!'
+      data-track-category='AGENT_ARTIFACT'
+      data-track-name='VIEW_AGENT_FROM_DRAFT_CARD'
+    >
+      View
+    </Link>
+  ) : (
+    <button
+      type='button'
+      onClick={(): void => setExpanded(true)}
+      aria-label='Expand agent'
+      className={CARD_ICON_BUTTON}
+      data-track-category='AGENT_ARTIFACT'
+      data-track-name='EXPAND_ARTIFACT'
+    >
+      <MaximizeTwoArrow size={16} className='shrink-0' />
+    </button>
   );
 
   return (
     <CardShell style={node.style}>
-      {/* Inset panel — the frame's white card sitting on the shell's fill.
-          Bottom edge only: the shell already draws the outline, so bordering all
-          four sides stacks two 1px strokes on every edge and reads as a heavy
-          double rule. What is left is a single hairline dividing the body from
-          the chin. Bottom radius stays 11px (the shell's 12px minus its 1px
-          border) so the panel's curve sits concentric with the shell's. */}
-      {/* Identical in every phase — the state reads from the chip and the chin
-          (footer) alone, so a declined agent is presented exactly as a pending
-          one rather than dimmed into a different-looking card. */}
-      <div className='flex flex-col gap-4 rounded-b-[11px] border-b border-border bg-card/80 p-3'>
-        <div className='flex h-6 items-center gap-1.5 pl-1'>
-          <div className='flex min-w-0 flex-1 items-center gap-1.5'>
-            <span className='text-sm font-semibold leading-5 tracking-[-0.5px] text-muted-foreground'>
-              Agent
-            </span>
+      <CardHeader
+        className='px-4 py-2.5'
+        icon={<Bot size={16} />}
+        title={agent.name}
+        meta={
+          <>
             {statePill}
-          </div>
-          {!insidePreview &&
-            (props.phase === 'created' && !inBuilder ? (
-              // The agent exists now, so its detail page shows everything the
-              // preview dialog only summarises. While still a draft there is no
-              // page to open, so the dialog stays the way to see the spec.
-              <Link
-                to={`/ai/library/agent/${encodeURIComponent(props.agent.slug)}?tab=persona`}
-                className='shrink-0 rounded-[10px] px-2 py-1 text-sm font-medium leading-5 text-muted-foreground! no-underline! transition-colors hover:bg-accent hover:text-foreground!'
-                data-track-category='AGENT_ARTIFACT'
-                data-track-name='VIEW_AGENT_FROM_DRAFT_CARD'
-              >
-                View
-              </Link>
-            ) : (
-              <button
-                type='button'
-                onClick={(): void => setExpanded(true)}
-                aria-label='Expand agent'
-                className='shrink-0 rounded-[10px] p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
-                data-track-category='AGENT_ARTIFACT'
-                data-track-name='EXPAND_ARTIFACT'
-              >
-                <MaximizeTwoArrow size={16} className='shrink-0' />
-              </button>
-            ))}
-        </div>
+            <span className='truncate'>@{agent.slug}</span>
+          </>
+        }
+        actions={headerAction}
+      />
 
-        <div className='flex flex-col gap-3'>
-          <div className='flex min-w-0 flex-col pl-1 gap-1'>
-            <p className='wrap-break-word text-sm font-semibold leading-5 text-foreground'>
-              {agent.name}
-            </p>
-            <span className='block truncate text-sm font-normal leading-5 tracking-[-0.07px] text-foreground'>
-              @{agent.slug}
-            </span>
-          </div>
-
-          {/* gap-1.5 is the frame's 6px. The body below is a <span>, not a second
-              <p>, for the same reason as the slug above: `.jp-message-html p + p`
-              (global.css) would add its own 8px on top of this gap and win, since
-              the card renders inside the message-content root. */}
+      {(agent.description || props.note) && (
+        <div className='flex min-w-0 flex-col gap-1 px-4 pb-3'>
           {agent.description && (
-            <div className='flex min-w-0 flex-col gap-1 px-1'>
-              <p className='truncate text-sm font-semibold leading-5 text-foreground'>
-                Description
-              </p>
-              <span className='block wrap-break-word text-sm font-normal leading-5 tracking-[-0.07px] text-foreground'>
-                {agent.description}
-              </span>
-            </div>
+            <span className='block wrap-break-word text-xs leading-4 text-muted-foreground'>
+              {agent.description}
+            </span>
           )}
-
           {props.note && (
-            <span className='block wrap-break-word px-1 text-xs leading-4 text-muted-foreground'>
+            <span className='block wrap-break-word text-xs leading-4 text-muted-foreground'>
               {props.note}
             </span>
           )}
         </div>
-      </div>
+      )}
 
-      {/* min-h pins the chin to its tallest state — the pending buttons (h-7 + the
-          16px of py-2). Without it the card contracts by ~12px the moment a
-          decision lands (an audit line is shorter than a button row, and shorter
-          again when there is no decider avatar), reflowing the thread under it. */}
-      <div className='flex min-h-[44px] items-center justify-between gap-3 px-3 py-2'>
-        {/* A decided card shows the audit line, plus the chat entry point once the
-            agent exists. No connect prompt in either phase — it belongs with the
-            capability chips, which this card no longer renders; the expanded
-            preview still surfaces both. */}
-        {decided ? decidedFooter : actionControls}
-      </div>
+      <CardFooter className='min-h-[45px]'>{decided ? decidedFooter : actionControls}</CardFooter>
 
       <AgentPreview
         open={expanded}

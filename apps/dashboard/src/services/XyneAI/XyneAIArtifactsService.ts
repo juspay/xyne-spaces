@@ -28,6 +28,12 @@ export interface ConversationArtifactOpenRef {
   versionRef?: string | null;
 }
 
+export interface ConversationArtifactApp {
+  appId: string;
+  versionId: string | null;
+  title: string | null;
+}
+
 export interface ConversationArtifact {
   id: string;
   conversationId: string;
@@ -41,6 +47,8 @@ export interface ConversationArtifact {
   latestVersionRef?: string | null;
   mimeType?: string | null;
   size?: number | null;
+  hasThumbnail?: boolean;
+  favicon?: string | null;
   /** A canvas or link title is sealed: opened with `agentSlug`, or still a marker when it can't be. */
   title: string;
   /** The agent its sealed title opens with; null when this user can't open it. */
@@ -50,6 +58,7 @@ export interface ConversationArtifact {
   createdAt: string;
   updatedAt: string;
   openRef: ConversationArtifactOpenRef;
+  app?: ConversationArtifactApp;
 }
 
 export interface ConversationArtifactPatch {
@@ -58,9 +67,103 @@ export interface ConversationArtifactPatch {
   status?: ConversationArtifactStatus;
 }
 
+export type PanelSection = 'changes' | 'previews' | 'artifacts' | 'files' | 'links';
+
+const PANEL_SECTIONS: readonly string[] = ['changes', 'previews', 'artifacts', 'files', 'links'];
+
+export type PanelTabCommand =
+  | { home: true }
+  | { newTab: true }
+  | { section: PanelSection }
+  | { closeTab: string };
+
+export type PanelCommand = (
+  | { artifactId: string }
+  | { browser: true }
+  | { panel: true }
+  | { closePanel: true }
+  | PanelTabCommand
+) & { id: string; at: number };
+
+export type PanelFocusTarget =
+  | { artifact: ConversationArtifact }
+  | { browser: true }
+  | { panel: true }
+  | { closePanel: true }
+  | PanelTabCommand;
+
+export interface ThreadPreference {
+  showChannelAgentThreads: boolean;
+  at: number;
+}
+
+export interface PanelFocusCommand {
+  id: string;
+  at: number;
+  target: PanelFocusTarget;
+}
+
+export interface ConversationArtifactsList {
+  artifacts: ConversationArtifact[];
+  commands: PanelFocusCommand[];
+  preference: ThreadPreference | null;
+}
+
 interface ListResponse {
   success: boolean;
   artifacts: ConversationArtifact[];
+  commands?: PanelCommand[];
+  preference?: ThreadPreference;
+}
+
+function threadPreferenceOf(preference: ThreadPreference | undefined): ThreadPreference | null {
+  if (
+    !preference ||
+    typeof preference.showChannelAgentThreads !== 'boolean' ||
+    typeof preference.at !== 'number'
+  ) {
+    return null;
+  }
+  return { showChannelAgentThreads: preference.showChannelAgentThreads, at: preference.at };
+}
+
+function panelFocusTarget(
+  artifacts: readonly ConversationArtifact[],
+  command: PanelCommand,
+): PanelFocusTarget | null {
+  if ('browser' in command) return command.browser === true ? { browser: true } : null;
+  if ('panel' in command) return command.panel === true ? { panel: true } : null;
+  if ('closePanel' in command) return command.closePanel === true ? { closePanel: true } : null;
+  if ('home' in command) return command.home === true ? { home: true } : null;
+  if ('newTab' in command) return command.newTab === true ? { newTab: true } : null;
+  if ('section' in command) {
+    return PANEL_SECTIONS.includes(command.section) ? { section: command.section } : null;
+  }
+  if ('closeTab' in command) {
+    return typeof command.closeTab === 'string' ? { closeTab: command.closeTab } : null;
+  }
+  const artifact = artifacts.find(item => item.id === command.artifactId);
+  return artifact ? { artifact } : null;
+}
+
+function panelFocusCommands(
+  artifacts: readonly ConversationArtifact[],
+  commands: PanelCommand[] | undefined,
+): PanelFocusCommand[] {
+  if (!Array.isArray(commands)) {
+    return [];
+  }
+  const focus: PanelFocusCommand[] = [];
+  for (const command of commands) {
+    if (!command || typeof command.id !== 'string' || typeof command.at !== 'number') {
+      continue;
+    }
+    const target = panelFocusTarget(artifacts, command);
+    if (target) {
+      focus.push({ id: command.id, at: command.at, target });
+    }
+  }
+  return focus;
 }
 
 interface SingleResponse {
@@ -80,11 +183,16 @@ async function openedArtifact(
 
 export async function listConversationArtifacts(
   conversationId: string,
-): Promise<ConversationArtifact[]> {
+): Promise<ConversationArtifactsList> {
   const response = await apiInstance.get<ListResponse>(
     `/xyne-ai/v2/conversations/${encodeURIComponent(conversationId)}/artifacts`,
   );
-  return openClawRuns(response.data?.artifacts ?? []);
+  const artifacts = await openClawRuns(response.data?.artifacts ?? []);
+  return {
+    artifacts,
+    commands: panelFocusCommands(artifacts, response.data?.commands),
+    preference: threadPreferenceOf(response.data?.preference),
+  };
 }
 
 export async function getConversationArtifact(

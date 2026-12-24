@@ -4,6 +4,7 @@ import {
 } from '../../services/XyneAI/XyneAIArtifactsService';
 import { browserAddressOf } from '../FilePreview/streamSource';
 import type { PreviewFile } from '../FilePreview/types';
+import { fileDownloadUrl } from '../AIScreen/Workspace/artifactDownloadUrl';
 
 export type WorkspaceItemKind =
   | 'canvas'
@@ -83,16 +84,10 @@ function isAgentOutput(url: string | undefined): boolean {
   }
 }
 
-function attachmentDownloadUrl(refId: string): string {
-  return `/xyne-ai/v2/attachments/${encodeURIComponent(refId)}/download`;
-}
-
 export function itemFromArtifact(artifact: ConversationArtifact): WorkspaceItem {
   const kind = ARTIFACT_KINDS[artifact.kind] ?? 'file';
   const url = artifact.openRef.url ?? artifact.url ?? undefined;
-  const contentUrl = DOCUMENT_KINDS.has(kind)
-    ? attachmentDownloadUrl(artifact.openRef.refId)
-    : undefined;
+  const contentUrl = DOCUMENT_KINDS.has(kind) ? fileDownloadUrl(artifact.openRef) : undefined;
   return {
     id: artifact.id,
     kind,

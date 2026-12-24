@@ -20,6 +20,7 @@ import {
 } from '../../../hooks/useStableRouter';
 import { usePlatform } from '../../../hooks/usePlatform';
 import { ThreadNavigationContext } from '../ThreadNavigationContext';
+import { openCanvasInThreadPanel } from '../../../utils/threadPanelCards';
 import {
   Check,
   Copy,
@@ -57,7 +58,6 @@ import { isUndecryptableMessage } from '../../../utils/undecryptableMessage';
 import { UndecryptableMessage } from '../UndecryptableMessage/UndecryptableMessage';
 import { isElectronApp, isElectronStandaloneWindow } from '../../../utils/electronApp';
 import { openLink } from '../../../utils/openLink';
-import { openCanvasInArtifactPanel } from '../../ArtifactPanel/artifactPanelStore';
 import { logger, Event } from '../../../utils/logger';
 import { useZero } from '../../../hooks/useZero';
 import { queries } from '../../../zero/queries';
@@ -135,8 +135,11 @@ export const InternalXyneLink = ({
   children,
   className,
   onClick,
+  panelConversationId,
   ...props
-}: React.AnchorHTMLAttributes<HTMLAnchorElement>): JSX.Element => {
+}: React.AnchorHTMLAttributes<HTMLAnchorElement> & {
+  panelConversationId?: string | undefined;
+}): JSX.Element => {
   const resolvedHref = href ?? '';
   const parsedLink = parseInternalXyneLink(resolvedHref);
   const workspaceId = useRouterSelector(snapshot => snapshot.params['workspaceId']);
@@ -233,7 +236,7 @@ export const InternalXyneLink = ({
   }
 
   const linkClassName = cn(
-    'inline-flex max-w-full items-center gap-1.5 rounded-md border border-border/80 bg-muted/40 px-2 py-0.5 text-primary no-underline transition-colors hover:bg-muted hover:no-underline in-message:text-(--link-color) in-message:hover:text-(--link-hover-color) in-message:underline',
+    'inline-flex max-w-full items-center gap-1 rounded-md bg-foreground/5 px-1.5 py-px align-baseline text-[13px] leading-5 text-foreground no-underline transition-colors hover:bg-foreground/8 hover:text-foreground hover:no-underline in-message:text-foreground in-message:no-underline in-message:hover:text-foreground',
     className,
   );
 
@@ -248,11 +251,13 @@ export const InternalXyneLink = ({
   );
 
   return (
-    <span className='group/internal-link inline-flex items-center gap-1.5 align-baseline max-w-full'>
+    <span className='group/internal-link inline-flex max-w-full items-center gap-1 align-baseline'>
       {parsedLink.kind === 'canvas' ? (
         <CanvasLink
           href={href}
           canvasId={parsedLink.canvasId}
+          canvasTitle={getOptionalStringProperty(canvas, 'title')}
+          panelConversationId={panelConversationId}
           linkWorkspaceId={parsedLink.workspaceId}
           className={linkClassName}
           onClick={onClick}
@@ -277,7 +282,7 @@ export const InternalXyneLink = ({
       <button
         type='button'
         onClick={handleCopy}
-        className='inline-flex h-5 w-5 shrink-0 items-center justify-center rounded opacity-0 transition-opacity hover:bg-muted group-hover/internal-link:opacity-100 focus-visible:opacity-100'
+        className='pointer-events-none inline-flex size-5 shrink-0 items-center justify-center rounded opacity-0 transition-opacity hover:bg-foreground/8 group-hover/internal-link:pointer-events-auto group-hover/internal-link:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100'
         aria-label='Copy original link'
         title='Copy original link'
         data-track-category='MESSAGE'
@@ -297,11 +302,15 @@ export const InternalXyneLink = ({
 const CanvasLink = ({
   href,
   canvasId,
+  canvasTitle,
+  panelConversationId,
   linkWorkspaceId,
   children,
   ...props
 }: React.AnchorHTMLAttributes<HTMLAnchorElement> & {
   canvasId?: string | undefined;
+  canvasTitle?: string | undefined;
+  panelConversationId?: string | undefined;
   linkWorkspaceId?: string | undefined;
 }): JSX.Element => {
   const resolvedHref = href ?? '';
@@ -335,13 +344,14 @@ const CanvasLink = ({
     if (url.origin === window.location.origin && isSameWorkspace) {
       event.preventDefault();
 
-      if (canvasId && openCanvasInArtifactPanel(canvasId)) {
-        props.onClick?.(event);
-        return;
-      }
-
       if (canvasId && openCanvas) {
         openCanvas(canvasId);
+      } else if (
+        canvasId &&
+        panelConversationId &&
+        openCanvasInThreadPanel(panelConversationId, canvasId, canvasTitle)
+      ) {
+        return;
       } else if (canvasId && channelId) {
         // Open as overlay in current channel
         void navigate(`${location.pathname}#canvas=${canvasId}`);
@@ -627,6 +637,11 @@ function CollapsibleConversationHistory({
 const CODE_BLOCK_COLLAPSE_THRESHOLD = 50;
 const CODE_BLOCK_PREVIEW_LINES = 20;
 const CODE_BLOCK_PREVIEW_MAX_HEIGHT = CODE_BLOCK_PREVIEW_LINES * 20 + 16;
+
+function UnfoldedFlowCard({ children }: { children: React.ReactNode }): React.ReactElement {
+  useReportExpandedToMessage(true);
+  return <>{children}</>;
+}
 
 function MessageCodeBlock({
   children,
@@ -976,7 +991,10 @@ const parseNode = (
         parts.push(
           <span
             key={`${keyPrefix}-url-${offset}`}
-            className={cn('text-primary hover:underline', breakLongLinks && 'break-all')}
+            className={cn(
+              'text-primary hover:underline in-message:text-(--link-color) in-message:hover:text-(--link-hover-color)',
+              breakLongLinks && 'break-all',
+            )}
           >
             {url}
           </span>,
@@ -989,8 +1007,12 @@ const parseNode = (
           <InternalXyneLink
             key={`${keyPrefix}-url-${offset}`}
             href={url}
+            panelConversationId={conversationId}
             {...linkProps}
-            className={cn('text-primary', breakLongLinks && 'break-all')}
+            className={cn(
+              'text-primary in-message:text-(--link-color) in-message:hover:text-(--link-hover-color)',
+              breakLongLinks && 'break-all',
+            )}
             data-track-category='MESSAGE'
             data-track-name={external ? 'ClickExternalLink' : 'ClickInternalLink'}
             data-track-metadata={JSON.stringify({ url, isExternal: external })}
@@ -1007,7 +1029,10 @@ const parseNode = (
             key={`${keyPrefix}-url-${offset}`}
             href={url}
             {...linkProps}
-            className={cn('text-primary hover:underline', breakLongLinks && 'break-all')}
+            className={cn(
+              'text-primary hover:underline in-message:text-(--link-color) in-message:hover:text-(--link-hover-color)',
+              breakLongLinks && 'break-all',
+            )}
             data-track-category='MESSAGE'
             data-track-name='ClickExternalLink'
             data-track-metadata={JSON.stringify({ url, isExternal: external })}
@@ -1170,15 +1195,20 @@ const parseNode = (
           context: [flowJSON.screenId],
         });
         return (
-          <div key={`${keyPrefix}-flow-${idx}-${flowJSON.screenId}`} className='mt-1.5'>
-            <FlowScreenManager
-              flow={flowJSON}
-              messageId={messageId ?? ''}
-              conversationId={conversationId ?? ''}
-              {...(slashCommandArtifactContext && {
-                messageContext: slashCommandArtifactContext,
-              })}
-            />
+          <div
+            key={`${keyPrefix}-flow-${idx}-${flowJSON.screenId}`}
+            className='mt-1 [&>.flow-ui-container]:gap-2'
+          >
+            <UnfoldedFlowCard>
+              <FlowScreenManager
+                flow={flowJSON}
+                messageId={messageId ?? ''}
+                conversationId={conversationId ?? ''}
+                {...(slashCommandArtifactContext && {
+                  messageContext: slashCommandArtifactContext,
+                })}
+              />
+            </UnfoldedFlowCard>
           </div>
         );
       } catch (e) {
@@ -1364,7 +1394,10 @@ const parseNode = (
 
   if (tag === 'a' && disableLinks) {
     return (
-      <span key={`${keyPrefix}-nolink-${idx}`} className='text-primary hover:underline'>
+      <span
+        key={`${keyPrefix}-nolink-${idx}`}
+        className='text-primary hover:underline in-message:text-(--link-color) in-message:hover:text-(--link-hover-color)'
+      >
         {children}
       </span>
     );
@@ -1387,6 +1420,7 @@ const parseNode = (
           <InternalXyneLink
             key={key as string}
             {...(linkProps as React.AnchorHTMLAttributes<HTMLAnchorElement>)}
+            panelConversationId={conversationId}
           >
             {children}
           </InternalXyneLink>

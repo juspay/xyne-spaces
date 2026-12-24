@@ -789,7 +789,7 @@ bridgeRouter.post("/runs/:runId/result", guard({ who: ["user"], params: { runId:
         {
           kind: "DIFF",
           refId: workspaceDiffRefId(conversationId),
-          title: `Changes on ${diff.branch} (${diff.changedFiles} ${diff.changedFiles === 1 ? "file" : "files"})`,
+          title: `Changes on ${diff.branch}`,
         },
       ).catch((err: unknown) => {
         log.warn(`[local-harness] workspace diff artifact ingest failed run=${run.id}: ${err instanceof Error ? err.message : String(err)}`);

@@ -12,6 +12,7 @@ import { QueryResultType } from '@rocicorp/zero';
 import { useAuthContext } from '../../../providers/AuthProvider';
 import { useLocation } from 'react-router-dom';
 import { ChatBubble } from '../ChatBubble/ChatBubble';
+import { MessageRenderBoundary } from '../MessageRenderBoundary/MessageRenderBoundary';
 import { PendingSendStatus } from '../PendingSendStatus/PendingSendStatus';
 import { messageInteractionModality } from '../ChatBubble/hoveredMessageRef';
 import { MessageHoverToolbar } from '../HoverActionsToolbar/MessageHoverToolbar';
@@ -24,7 +25,8 @@ import { ConversationWithTicket } from '../../ui/MessageBubble/MessageBubble.typ
 import { useMessageEdit, withEditSurface } from '../../../providers/EditProvider';
 import { useShortcutById } from '../../../shortcuts';
 import { findLastEditableMessage, isEventFromEmptyInput } from '../../../utils/chatUtils';
-import { ArrowDown, ArrowUp, ChevronUp } from 'lucide-react';
+import { ChevronUp } from 'lucide-react';
+import { ScrollJumpButtons } from '../ScrollJumpButtons/ScrollJumpButtons';
 import { AttachmentRef } from '../../../machines/attachmentViewerMachine';
 import { useThreadReadTracking } from '../../../hooks/useThreadReadTracking';
 
@@ -57,7 +59,7 @@ type ThreadListProps = {
     overlays the top edge of the composer. Mirrors the virtualizer `paddingEnd` in
     ChatListV4. Applied as padding-bottom on the scroll container, so scroll-to-bottom
     (`scrollHeight - clientHeight`) naturally lands with the last message clear of it. */
-const ACTIVITY_BAR_PADDING = 16;
+const ACTIVITY_BAR_PADDING = 24;
 
 /** Breathing room at both edges before a keyboard-selected row counts as visible. */
 const SELECTION_VIEWPORT_PADDING = 8;
@@ -678,26 +680,34 @@ const ThreadList = ({
 
               return (
                 <div key={threadMessage.messageId}>
-                  <div id={`thread-message-${conversationId}-${threadMessage.messageId}`}>
-                    <ChatBubble
-                      message={threadMessage}
-                      channelId={channelId}
-                      showAvatar={showAvatar}
-                      context='thread'
-                      showIntentSuggestion
-                      {...(onUserClick && { onUserClick })}
-                      {...(spawnedTicketMessageIds && { spawnedTicketMessageIds })}
-                      isFirstInThread={messageIndex === 0}
-                      isTicketThread={isTicketThread}
-                      channelScopeType={channelScopeType}
-                      allThreadAttachments={allThreadAttachments}
-                      isPrevActivity={isPrevRenderedItemAnActivity}
-                      isNextActivity={isNextRenderedItemAnActivity}
-                      {...(disableAskAI !== undefined && { disableAskAI })}
-                      {...(conversation && { conversation })}
-                      highlightMessageId={matchedMessageId ?? null}
-                      inspectedTag={inspectedTag}
-                    />
+                  <div
+                    id={`thread-message-${conversationId}-${threadMessage.messageId}`}
+                    className={showAvatar ? '[&>[data-message-id]]:pt-1' : undefined}
+                  >
+                    <MessageRenderBoundary
+                      key={threadMessage.messageId}
+                      messageId={threadMessage.messageId}
+                    >
+                      <ChatBubble
+                        message={threadMessage}
+                        channelId={channelId}
+                        showAvatar={showAvatar}
+                        context='thread'
+                        showIntentSuggestion
+                        {...(onUserClick && { onUserClick })}
+                        {...(spawnedTicketMessageIds && { spawnedTicketMessageIds })}
+                        isFirstInThread={messageIndex === 0}
+                        isTicketThread={isTicketThread}
+                        channelScopeType={channelScopeType}
+                        allThreadAttachments={allThreadAttachments}
+                        isPrevActivity={isPrevRenderedItemAnActivity}
+                        isNextActivity={isNextRenderedItemAnActivity}
+                        {...(disableAskAI !== undefined && { disableAskAI })}
+                        {...(conversation && { conversation })}
+                        highlightMessageId={matchedMessageId ?? null}
+                        inspectedTag={inspectedTag}
+                      />
+                    </MessageRenderBoundary>
                   </div>
                   {messageIndex === 0 && threadMessages.length > 1 && (
                     <div className='flex items-center my-3 pl-2 gap-2'>
@@ -713,28 +723,13 @@ const ThreadList = ({
             })}
           </div>
         </div>
-        {showFab && (
-          <button
-            onClick={handleJumpToLatest}
-            className='absolute bottom-6 right-6 bg-background border border-border rounded-full p-3 shadow-lg hover:shadow-xl transition-all duration-200 hover:bg-accent z-50'
-            aria-label='Scroll to bottom'
-            data-track-category='THREAD_PANEL'
-            data-track-name='THREAD_SCROLL_TO_BOTTOM'
-          >
-            <ArrowDown className='w-5 h-5 text-foreground' />
-          </button>
-        )}
-        {showScrollToTopFab && (
-          <button
-            onClick={handleScrollToTop}
-            className={`absolute ${showFab ? 'bottom-20' : 'bottom-6'} right-6 bg-background border border-border rounded-full p-3 shadow-lg hover:shadow-xl transition-all duration-200 hover:bg-accent z-50`}
-            aria-label='Scroll to top'
-            data-track-category='THREAD_PANEL'
-            data-track-name='THREAD_SCROLL_TO_TOP'
-          >
-            <ArrowUp className='w-5 h-5 text-foreground' />
-          </button>
-        )}
+        <ScrollJumpButtons
+          onScrollToTop={showScrollToTopFab ? handleScrollToTop : undefined}
+          onScrollToBottom={showFab ? handleJumpToLatest : undefined}
+          trackCategory='THREAD_PANEL'
+          topTrackName='THREAD_SCROLL_TO_TOP'
+          bottomTrackName='THREAD_SCROLL_TO_BOTTOM'
+        />
       </div>
     );
   }
@@ -786,24 +781,32 @@ const ThreadList = ({
                     </div>
                   </div>
                 )}
-                <div id={`thread-message-${conversationId}-${threadMessage.messageId}`}>
-                  <ChatBubble
-                    message={threadMessage}
-                    channelId={channelId}
-                    showAvatar={showAvatar}
-                    context='thread'
-                    showIntentSuggestion
-                    {...(onUserClick && { onUserClick })}
-                    {...(spawnedTicketMessageIds && { spawnedTicketMessageIds })}
-                    isFirstInThread={index === 0}
-                    isTicketThread={isTicketThread}
-                    channelScopeType={channelScopeType}
-                    allThreadAttachments={allThreadAttachments}
-                    {...(disableAskAI !== undefined && { disableAskAI })}
-                    {...(conversation && { conversation })}
-                    highlightMessageId={matchedMessageId ?? null}
-                    inspectedTag={inspectedTag}
-                  />
+                <div
+                  id={`thread-message-${conversationId}-${threadMessage.messageId}`}
+                  className={showAvatar ? '[&>[data-message-id]]:pt-1' : undefined}
+                >
+                  <MessageRenderBoundary
+                    key={threadMessage.messageId}
+                    messageId={threadMessage.messageId}
+                  >
+                    <ChatBubble
+                      message={threadMessage}
+                      channelId={channelId}
+                      showAvatar={showAvatar}
+                      context='thread'
+                      showIntentSuggestion
+                      {...(onUserClick && { onUserClick })}
+                      {...(spawnedTicketMessageIds && { spawnedTicketMessageIds })}
+                      isFirstInThread={index === 0}
+                      isTicketThread={isTicketThread}
+                      channelScopeType={channelScopeType}
+                      allThreadAttachments={allThreadAttachments}
+                      {...(disableAskAI !== undefined && { disableAskAI })}
+                      {...(conversation && { conversation })}
+                      highlightMessageId={matchedMessageId ?? null}
+                      inspectedTag={inspectedTag}
+                    />
+                  </MessageRenderBoundary>
                   <PendingSendStatus messageId={threadMessage.messageId} className='pl-10' />
                 </div>
                 {!enableCollapsing &&
@@ -855,28 +858,13 @@ const ThreadList = ({
           )}
         </div>
       </div>
-      {showFab && (
-        <button
-          onClick={handleJumpToLatest}
-          className='absolute bottom-6 right-6 bg-background border border-border rounded-full p-3 shadow-lg hover:shadow-xl transition-all duration-200 hover:bg-accent z-50'
-          aria-label='Scroll to bottom'
-          data-track-category='THREAD_PANEL'
-          data-track-name='THREAD_SCROLL_TO_BOTTOM'
-        >
-          <ArrowDown className='w-5 h-5 text-foreground' />
-        </button>
-      )}
-      {showScrollToTopFab && (
-        <button
-          onClick={handleScrollToTop}
-          className={`absolute ${showFab ? 'bottom-20' : 'bottom-6'} right-6 bg-background border border-border rounded-full p-3 shadow-lg hover:shadow-xl transition-all duration-200 hover:bg-accent z-50`}
-          aria-label='Scroll to top'
-          data-track-category='THREAD_PANEL'
-          data-track-name='THREAD_SCROLL_TO_TOP'
-        >
-          <ArrowUp className='w-5 h-5 text-foreground' />
-        </button>
-      )}
+      <ScrollJumpButtons
+        onScrollToTop={showScrollToTopFab ? handleScrollToTop : undefined}
+        onScrollToBottom={showFab ? handleJumpToLatest : undefined}
+        trackCategory='THREAD_PANEL'
+        topTrackName='THREAD_SCROLL_TO_TOP'
+        bottomTrackName='THREAD_SCROLL_TO_BOTTOM'
+      />
     </div>
   );
 };

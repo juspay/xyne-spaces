@@ -625,6 +625,7 @@ export const userPreferenceTable = table('user_preferences')
     channelWideMentionsEnabled: boolean(),      // Receive @channel and @here notifications
     notificationKeywords: string().optional(), // Stringified JSON array of keywords (max 50, each <= 80 chars)
     showThreadTags: boolean(), // Render thread classification chips in chat; opt-in
+    showChannelAgentThreads: boolean(),
     recordingDefaultSummaryTemplateId: string().optional(), // Recording summaries: used instead of the LLM pick ('default' = code-backed; null = auto-pick)
     createdAt: number(),
     updatedAt: number(),
@@ -896,6 +897,7 @@ export const conversationTable = table("conversations")
     workspaceId: string(),
     parentMessageId: string().optional(),
     lastActivityAt: number(),
+    lastAgentActivityAt: number().optional(),
     replyCount: number(),
     pinned: boolean(),
     ticketId: string().optional(),
@@ -909,6 +911,7 @@ export const conversationTable = table("conversations")
     doNotPostToChannel: boolean().optional(),
     createdAt: number(),
     threadType: string().optional(),
+    title: string().optional(),
   })
   .primaryKey("conversationId");
 

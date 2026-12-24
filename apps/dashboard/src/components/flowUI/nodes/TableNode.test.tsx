@@ -19,8 +19,15 @@ vi.mock('../../../utils/emojiLookup', () => ({
   preloadEmojiData: () => {},
 }));
 vi.mock('../../../utils/emojiSearch', () => ({ unifiedToNative: () => '' }));
+vi.mock('./WidgetPreview', async () => {
+  const { createContext } = await vi.importActual<typeof import('react')>('react');
+  return { InsideWidgetPreviewContext: createContext(false), WidgetPreview: () => null };
+});
+vi.mock('../../../hooks/useCopyButton', () => ({
+  useCopyButton: () => ({ copied: false, copy: () => {} }),
+}));
 
-import { TableNode } from './TableNode';
+import { TableNode, tableAsText } from './TableNode';
 import { TextNode } from './TextNode';
 
 describe('TableNode cell numbering', () => {
@@ -62,5 +69,41 @@ describe('TextNode ordered lists', () => {
     );
     expect(html).toContain('<ol class=');
     expect(html).not.toContain('start=');
+  });
+});
+
+describe('tableAsText', () => {
+  it('joins cells with tabs and rows with new lines so it pastes into a sheet', () => {
+    expect(
+      tableAsText([
+        ['Sprint', 'Owner'],
+        ['W49', 'Siraj\tS.'],
+        ['W50', 'Aryan\nP.'],
+      ]),
+    ).toBe('Sprint\tOwner\nW49\tSiraj S.\nW50\tAryan P.');
+  });
+});
+
+describe('TextNode status marks', () => {
+  const render = (content: string, variant: string): string =>
+    renderToStaticMarkup(
+      <TextNode node={{ id: 'x', type: 'text', props: { content, variant } }} />,
+    );
+
+  it('shows the icon in place of the mark when the text has several blocks', () => {
+    const html = render('❌ Deploy failed\n- step one\n- step two', 'danger');
+    expect(html).toContain('<svg');
+    expect(html).not.toContain('❌');
+    expect(html).toContain('<ul');
+  });
+
+  it('shows the success icon for a multi-block success text', () => {
+    const html = render('✅ Done\n\nAll checks passed', 'success');
+    expect(html).toContain('<svg');
+    expect(html).not.toContain('✅');
+  });
+
+  it('keeps the mark as text for a variant without an icon', () => {
+    expect(render('❌ Deploy failed\n- step one', 'default')).toContain('❌');
   });
 });

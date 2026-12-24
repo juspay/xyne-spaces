@@ -47,7 +47,7 @@ const PreviewCloseButton: React.FC<{ onClose?: () => void }> = ({ onClose }) => 
   return (
     <button
       type='button'
-      className='rounded-full p-0.5 opacity-0 transition-opacity hover:bg-secondary focus:outline-hidden focus-visible:opacity-100 group-hover:opacity-100'
+      className='rounded-md p-1 opacity-0 transition-opacity hover:bg-foreground/4 focus:outline-hidden focus-visible:opacity-100 group-hover:opacity-100'
       onClick={e => {
         e.stopPropagation();
         onClose();
@@ -68,7 +68,7 @@ const PreviewContainer: React.FC<{
 }> = ({ ariaLabel, onNavigate, children }) => {
   return (
     <div
-      className='internal-message-preview group relative flex w-full max-w-[460px] flex-col'
+      className='internal-message-preview group relative flex w-full max-w-chat-card cursor-pointer flex-col rounded-[10px] border border-border bg-background px-3 py-2 transition-colors hover:border-input'
       aria-label={ariaLabel}
       onClick={onNavigate}
       data-track-category='MESSAGE'
@@ -105,14 +105,11 @@ const AttachmentHeader: React.FC<{
   </div>
 );
 
-const MetadataFooter: React.FC<{
-  channelName: string;
-  isDM: boolean;
-}> = ({ channelName, isDM }) => (
-  <div className='mt-2 flex items-center gap-1.5 text-xs text-muted-foreground'>
+const ChannelLabel: React.FC<{ channelName: string; isDM: boolean }> = ({ channelName, isDM }) => (
+  <span className='flex min-w-0 items-center gap-0.5 truncate text-xs text-muted-foreground'>
     {isDM ? <Lock size={11} className='shrink-0' /> : <Hash size={11} className='shrink-0' />}
     <span className='truncate'>{isDM ? 'Direct message' : channelName}</span>
-  </div>
+  </span>
 );
 
 const NestedLinkCard: React.FC<{
@@ -307,6 +304,7 @@ const TextPreview: React.FC<{
             {senderName}
           </span>
           <span className='shrink-0 text-xs text-muted-foreground'>{formattedTime}</span>
+          <ChannelLabel channelName={channelName} isDM={isDM} />
           {onClose && (
             <div className='ml-auto'>
               <PreviewCloseButton onClose={onClose} />
@@ -334,8 +332,6 @@ const TextPreview: React.FC<{
       )}
 
       {!isDeleted && nestedLinkPreview && <NestedLinkCard nestedLinkPreview={nestedLinkPreview} />}
-
-      <MetadataFooter channelName={channelName} isDM={isDM} />
     </div>
   </PreviewContainer>
 );

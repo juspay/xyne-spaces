@@ -12,6 +12,7 @@ import { parseSlashCommand } from "../lib/parseSlashCommand.js";
 import { screenUploadFiles } from "../lib/upload-screening.js";
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
+import { queueAgentFileThumbnail } from "../lib/agent-file-thumbnail.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
 import { baseConversationId } from "../lib/conversation-access.js";
 import { refusalStatus } from "../lib/http.js";
@@ -310,6 +311,7 @@ import { browserRunFromRequest, DeviceSignature, isSealedText, PLAIN_TASK_REQUIR
 import { citationTokensOf, credentialIntakeKey, DataPlaneError, heldOwnerOfRun, openForBrowser, sealHeld, streamKeysForRun, transitCitationTokens } from "../lib/data-plane.js";
 import { encryptionTransferToken, runEncryptionScopeToken, runScopeOwner } from "../lib/encryption-scope-token.js";
 import { inRootContext } from "../lib/root-context.js";
+import { isStreamableType } from "../lib/attachment-stream.js";
 
 interface PersistedAttachment {
   id: string;
@@ -581,6 +583,7 @@ async function persistAssistantResult(args: {
             ...(attachmentMetadata ? { metadata: attachmentMetadata as import("@prisma/client").Prisma.InputJsonValue } : {}),
           },
         });
+        queueAgentFileThumbnail(row, buffer);
         const reactArtifactMeta =
           attachmentMetadata && typeof attachmentMetadata === "object"
             ? attachmentMetadata["reactArtifact"]
@@ -693,16 +696,16 @@ router.post(
 );
 
 // GET /agents/attachments/:id/download — stream the full file
-router.get("/attachments/:id/download", guard({ who: ["user"], params: { id: attachment.own } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+router.get("/attachments/:id/download", guard({ who: ["user"], params: { id: attachment.read } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id header is required" }); return; }
 
-    // Only the uploader's own (attachment.own, and the ChatAttachment rule).
     const att = await chatAttachmentRepository.findOwned(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
 
     res.setHeader("Content-Type", att.mimeType);
+    res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Content-Disposition", `inline; filename="${encodeURIComponent(att.originalFilename)}"`);
     if (att.size) res.setHeader("Content-Length", String(att.size));
     res.setHeader("Cache-Control", "private, max-age=3600");
@@ -733,12 +736,11 @@ router.get("/attachments/:id/download", guard({ who: ["user"], params: { id: att
 });
 
 // GET /agents/attachments/:id/slide-json — slide JSON for the PPT viewer
-router.get("/attachments/:id/slide-json", guard({ who: ["user"], params: { id: attachment.own } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+router.get("/attachments/:id/slide-json", guard({ who: ["user"], params: { id: attachment.read } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id header is required" }); return; }
 
-    // Only the uploader's own (attachment.own, and the ChatAttachment rule).
     const att = await chatAttachmentRepository.findOwned(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
 
@@ -756,12 +758,11 @@ router.get("/attachments/:id/slide-json", guard({ who: ["user"], params: { id: a
 });
 
 // GET /agents/attachments/:id/thumbnail — serve thumbnail if present
-router.get("/attachments/:id/thumbnail", guard({ who: ["user"], params: { id: attachment.own } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+router.get("/attachments/:id/thumbnail", guard({ who: ["user"], params: { id: attachment.read } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id header is required" }); return; }
 
-    // Only the uploader's own (attachment.own, and the ChatAttachment rule).
     const att = await chatAttachmentRepository.findOwned(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
 
@@ -779,14 +780,18 @@ router.get("/attachments/:id/thumbnail", guard({ who: ["user"], params: { id: at
 });
 
 // GET /agents/attachments/:id/stream — range-aware streaming for video/audio
-router.get("/attachments/:id/stream", guard({ who: ["user"], params: { id: attachment.own } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+router.get("/attachments/:id/stream", guard({ who: ["user"], params: { id: attachment.read } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id header is required" }); return; }
 
-    // Only the uploader's own (attachment.own, and the ChatAttachment rule).
     const att = await chatAttachmentRepository.findOwned(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
+    if (!isStreamableType(att.mimeType)) {
+      res.status(415).json({ success: false, error: "Only audio and video files can be streamed" });
+      return;
+    }
+    res.setHeader("X-Content-Type-Options", "nosniff");
 
     const total = att.size;
     const range = req.headers["range"];

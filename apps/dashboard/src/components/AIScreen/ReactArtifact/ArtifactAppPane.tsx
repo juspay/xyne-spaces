@@ -18,11 +18,13 @@
  * version dropdown swaps `versionId` on the same artifact ref.
  */
 
-import type { ReactElement } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
 import { RotateLeft } from '@xyne/icons';
 import { AppIcon } from '../../AppIcon/AppIcon';
 import { IconPicker } from '../../AppIcon/IconPicker';
+import { Button } from '../../ui/Button';
+import { ArtifactAppPublishButton } from '../../ArtifactApp/ArtifactAppPublishButton';
 import { ArtifactAppSettings } from './ArtifactAppSettings';
 import { ReactArtifactView } from './ReactArtifactView';
 import type { ReactArtifactRef } from './ReactArtifact.types';
@@ -54,6 +56,9 @@ export const ArtifactAppPane = ({ mode }: ArtifactAppPaneProps): ReactElement | 
     restoreError,
     exit,
   } = mode;
+  const [publishError, setPublishError] = useState<string | null>(null);
+  const viewingId = viewing?.id;
+  useEffect(() => setPublishError(null), [viewingId]);
 
   if (!appId || !viewing) return null;
 
@@ -65,22 +70,34 @@ export const ArtifactAppPane = ({ mode }: ArtifactAppPaneProps): ReactElement | 
   };
 
   const isHead = viewing.id === headVersionId;
+  const pendingId = mode.app?.pendingVersionId ?? null;
+  const pending =
+    isOwner && pendingId && pendingId !== headVersionId
+      ? (versions.find(v => v.id === pendingId) ?? null)
+      : null;
 
   const titleSlot = (
     <div className='flex min-w-0 items-center gap-2'>
       {/* The mark doubles as the picker for the owner. A viewer of someone
           else's published app just sees the icon. */}
       {isOwner ? (
-        <IconPicker value={icon} onChange={setIcon} size={16} className='-ml-1' />
+        <IconPicker
+          value={icon}
+          onChange={setIcon}
+          size={16}
+          className='-ml-1 @max-sm/arthead:hidden'
+        />
       ) : (
         <AppIcon
           name={icon}
           size={16}
-          className='shrink-0 text-muted-foreground'
+          className='shrink-0 text-muted-foreground @max-sm/arthead:hidden'
           aria-hidden='true'
         />
       )}
-      <span className='truncate text-sm font-medium text-foreground'>{title ?? 'App'}</span>
+      <span className='min-w-0 truncate text-sm font-medium text-foreground' title={title ?? 'App'}>
+        {title ?? 'App'}
+      </span>
 
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -143,9 +160,39 @@ export const ArtifactAppPane = ({ mode }: ArtifactAppPaneProps): ReactElement | 
 
   return (
     <div className='flex h-full min-h-0 flex-col'>
+      {pending && (
+        <div className='flex shrink-0 items-center gap-3 border-b border-border px-3 py-2'>
+          <p className='min-w-0 flex-1 text-xs text-muted-foreground'>
+            Version {pending.versionNumber} was built in a thread. It goes live only once you accept
+            it.
+          </p>
+          <Button
+            variant='outline'
+            size='sm'
+            disabled={viewing.id === pending.id}
+            onClick={() => viewVersion(pending.id)}
+            trackId='artifact_app_view_pending_version'
+          >
+            View
+          </Button>
+          <Button
+            size='sm'
+            disabled={restoring}
+            onClick={() => restoreVersion(pending.id)}
+            trackId='artifact_app_accept_pending_version'
+          >
+            Accept
+          </Button>
+        </div>
+      )}
       {restoreError && (
         <p className='shrink-0 border-b border-border bg-destructive/10 px-3 py-1.5 text-xs text-destructive'>
           Could not restore that version. {restoreError}
+        </p>
+      )}
+      {publishError && (
+        <p className='shrink-0 border-b border-border bg-destructive/10 px-3 py-1.5 text-xs text-destructive'>
+          {publishError}
         </p>
       )}
       <div className='min-h-0 flex-1'>
@@ -153,6 +200,17 @@ export const ArtifactAppPane = ({ mode }: ArtifactAppPaneProps): ReactElement | 
           artifact={artifact}
           fill
           titleSlot={titleSlot}
+          headerActions={
+            mode.app &&
+            viewing.id !== pending?.id && (
+              <ArtifactAppPublishButton
+                app={mode.app}
+                versionId={viewing.id}
+                compact
+                onError={setPublishError}
+              />
+            )
+          }
           settingsSlot={
             <ArtifactAppSettings
               app={mode.app}

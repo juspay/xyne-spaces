@@ -3,11 +3,16 @@ import { Link } from 'react-router-dom';
 import { cn } from '../../../utils/classNames';
 import type { FlowComponent } from '@xyne/shared';
 import { useAuth } from '../../../hooks/useAuth';
-import { Button, buttonVariants } from '../../ui/Button/Button';
 import { AgentKeysDialog } from '../../../routes/AIScreen/library/agents/detail/persona/credentials/AgentKeysDialog';
 import { userCredentialScope } from '../../../routes/AIScreen/library/agents/detail/persona/credentials/credentialScope';
 import { useUserProviderCredentials } from '../../../hooks/useUserProviderCredentials';
-import { CardShell } from './cardPrimitives';
+import { PluginAddonDefault } from '@xyne/icons';
+import {
+  CARD_PRIMARY_BUTTON,
+  CARD_SECONDARY_BUTTON,
+  CardShell,
+  CardTitleIcon,
+} from './cardPrimitives';
 
 /**
  * AI provider suggestions inside a conversation.
@@ -56,9 +61,12 @@ export const ProviderSuggestNode: React.FC<{ node: FlowComponent; children?: Rea
 
   return (
     <CardShell style={node.style}>
-      <div className='flex flex-col gap-4 rounded-b-[11px] border-b border-border bg-card/80 px-3 pb-4 pt-3'>
+      <div className='flex flex-col gap-2 px-3 pt-2.5 pb-2'>
         <div className='flex h-6 items-center gap-2 pl-1'>
-          <span className='min-w-0 truncate text-sm font-medium leading-5 tracking-[-0.5px] text-muted-foreground'>
+          <CardTitleIcon>
+            <PluginAddonDefault size={16} />
+          </CardTitleIcon>
+          <span className='min-w-0 truncate text-[13px] font-medium leading-5 text-foreground'>
             {props?.title ?? 'AI providers you can connect'}
           </span>
           {props?.browseAll && (
@@ -116,16 +124,15 @@ export const ProviderSuggestNode: React.FC<{ node: FlowComponent; children?: Rea
                     Connected
                   </span>
                 ) : (
-                  <Button
-                    size='sm'
-                    variant='outline'
-                    className='h-7 shrink-0 rounded-lg px-2.5 text-sm font-medium'
+                  <button
+                    type='button'
+                    className={cn(CARD_PRIMARY_BUTTON, 'shrink-0')}
                     onClick={(): void => setConnectFor(item.provider)}
                     data-track-category='Claw Provider'
                     data-track-name='ConnectSuggestedProvider'
                   >
                     Connect
-                  </Button>
+                  </button>
                 )}
               </div>
             );
@@ -134,7 +141,7 @@ export const ProviderSuggestNode: React.FC<{ node: FlowComponent; children?: Rea
       </div>
 
       {props?.browseAll && (
-        <div className='flex items-center justify-between gap-3 px-4 py-3'>
+        <div className='flex items-center justify-between gap-3 border-t border-border px-4 py-2.5'>
           <span className='min-w-0 truncate text-xs leading-5 text-muted-foreground'>
             {props.totalCount !== undefined
               ? `${props.totalCount} providers available`
@@ -142,11 +149,7 @@ export const ProviderSuggestNode: React.FC<{ node: FlowComponent; children?: Rea
           </span>
           <Link
             to='/ai/settings'
-            className={cn(
-              buttonVariants({ variant: 'ghost', size: 'sm' }),
-              'h-7 shrink-0 rounded-[10px] px-2.5 text-sm font-medium',
-              LINK_BUTTON,
-            )}
+            className={cn(CARD_SECONDARY_BUTTON, 'shrink-0', LINK_BUTTON)}
             data-track-category='Claw Provider'
             data-track-name='OpenProviderSettings'
           >

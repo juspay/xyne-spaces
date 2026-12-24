@@ -2,6 +2,15 @@ import React, { useEffect, useState } from 'react';
 import { format } from 'date-fns';
 import { CalendarFilled, ClockDefault, ChevronDown, CheckTickSingle, Spinner } from '@xyne/icons';
 import { useFlow } from '../FlowContext';
+import {
+  CARD_PRIMARY_BUTTON,
+  CARD_SECONDARY_BUTTON,
+  CardActions,
+  CardFooter,
+  CardHeader,
+  CardShell,
+  StatusChip,
+} from './cardPrimitives';
 import AvatarGroup from '../../ui/Avatar/AvatarGroup';
 import {
   DropdownMenu,
@@ -130,11 +139,8 @@ const ProposedCall: React.FC<{
 
   return (
     <CardShell style={node.style}>
-      <div className='flex flex-col gap-4 p-4'>
-        <Header title={props.title} attendees={props.attendees} />
-
-        <div className='h-px w-full bg-border' />
-
+      <Header title={props.title} attendees={props.attendees} />
+      <div className='flex flex-col gap-3 px-4 pb-3'>
         <div className='flex flex-col gap-3'>
           <div className='flex items-center gap-3'>
             <p className='flex-1 text-sm font-medium leading-[1.2] text-muted-foreground'>
@@ -162,33 +168,31 @@ const ProposedCall: React.FC<{
         </div>
       </div>
 
-      <div className='flex items-center gap-2 border-t border-border bg-foreground/3 px-4 py-3'>
-        <button
-          type='button'
-          disabled={state.submitting}
-          onClick={() => void approve()}
-          className={cn(
-            'inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5',
-            'text-sm font-medium leading-[1.2] text-foreground',
-            'disabled:cursor-not-allowed disabled:opacity-60',
-          )}
-          data-track-category='CALL_SCHEDULE_ARTIFACT'
-          data-track-name='CLICK_APPROVE'
-          data-ph-capture-attribute-track-id='call_schedule_approve'
-        >
-          {inFlight && <Spinner size={14} className='animate-spin' />}
-          Approve
-        </button>
-        {/* v1: inert placeholder — no backend manual-scheduler yet. */}
-        <button
-          type='button'
-          className='rounded-lg px-3 py-1.5 text-sm font-medium leading-[1.2] text-foreground/80'
-          data-track-category='CALL_SCHEDULE_ARTIFACT'
-          data-track-name='CLICK_SET_MANUALLY'
-        >
-          Set manually
-        </button>
-      </div>
+      <CardFooter>
+        <CardActions>
+          {/* v1: inert placeholder — no backend manual-scheduler yet. */}
+          <button
+            type='button'
+            className={CARD_SECONDARY_BUTTON}
+            data-track-category='CALL_SCHEDULE_ARTIFACT'
+            data-track-name='CLICK_SET_MANUALLY'
+          >
+            Set manually
+          </button>
+          <button
+            type='button'
+            disabled={state.submitting}
+            onClick={() => void approve()}
+            className={CARD_PRIMARY_BUTTON}
+            data-track-category='CALL_SCHEDULE_ARTIFACT'
+            data-track-name='CLICK_APPROVE'
+            data-ph-capture-attribute-track-id='call_schedule_approve'
+          >
+            {inFlight && <Spinner size={14} className='animate-spin' />}
+            Approve
+          </button>
+        </CardActions>
+      </CardFooter>
     </CardShell>
   );
 };
@@ -198,11 +202,12 @@ const ScheduledCall: React.FC<{
   props: Extract<CallScheduleProps, { phase: 'scheduled' }>;
 }> = ({ style, props }) => (
   <CardShell style={style}>
-    <div className='flex flex-col gap-4 p-4'>
-      <Header title={props.title} attendees={props.attendees} />
-
-      <div className='h-px w-full bg-border' />
-
+    <Header
+      title={props.title}
+      attendees={props.attendees}
+      meta={<StatusChip label='Scheduled' />}
+    />
+    <div className='px-4 pb-3'>
       <div className='flex items-center gap-2'>
         <span className='flex size-4 shrink-0 items-center justify-center rounded-full bg-foreground/80'>
           <CheckTickSingle
@@ -213,41 +218,27 @@ const ScheduledCall: React.FC<{
           />
         </span>
         <SlotLabel start={props.start} duration={props.duration} />
-        <ScheduledChip />
       </div>
     </div>
   </CardShell>
 );
 
-// Reuses the plan card's approved-chip tokens (green success pill).
-const ScheduledChip: React.FC = () => (
-  <span className='flex h-[18px] shrink-0 items-center'>
-    <span className='rounded px-1 py-px text-xs font-semibold leading-[18px] tracking-[0.2px] bg-(--plan-chip-approved-bg) text-(--plan-chip-approved-fg)'>
-      Scheduled
-    </span>
-  </span>
-);
-
-const CardShell: React.FC<{
-  children: React.ReactNode;
-  style?: React.CSSProperties | undefined;
-}> = ({ children, style }) => (
-  <div
-    className='flex w-full max-w-[450px] flex-col overflow-hidden rounded-xl border border-border bg-card'
-    style={style}
-  >
-    {children}
-  </div>
-);
-
-const Header: React.FC<{ title: string; attendees: string[] }> = ({ title, attendees }) => (
-  <div className='flex items-start gap-3'>
-    <CalendarFilled size={20} className='mt-px shrink-0 text-muted-foreground' />
-    <p className='min-w-0 flex-1 text-sm font-semibold leading-[1.3] text-foreground'>{title}</p>
-    {attendees.length > 0 && (
-      <AvatarGroup userIds={attendees} size='sm' count={3} className='shrink-0' />
-    )}
-  </div>
+const Header: React.FC<{ title: string; attendees: string[]; meta?: React.ReactNode }> = ({
+  title,
+  attendees,
+  meta,
+}) => (
+  <CardHeader
+    className='px-4 py-2.5'
+    icon={<CalendarFilled size={16} />}
+    title={title}
+    meta={meta}
+    actions={
+      attendees.length > 0 ? (
+        <AvatarGroup userIds={attendees} size='sm' count={3} className='shrink-0' />
+      ) : undefined
+    }
+  />
 );
 
 const DurationSwitcher: React.FC<{
