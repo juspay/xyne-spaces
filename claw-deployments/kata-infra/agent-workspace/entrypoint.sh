@@ -8,6 +8,7 @@ WORKSPACE_REPO_REF="${WORKSPACE_REPO_REF:-main}"
 WORKSPACE_SETUP_COMMAND="${WORKSPACE_SETUP_COMMAND:-}"
 CDP_PORT=9222
 CDP_EXTERNAL_PORT="${CDP_EXTERNAL_PORT:-9223}"
+PW_MCP_PORT="${PW_MCP_PORT:-8931}"
 
 mkdir -p "$SSH_DIR" "$WORKSPACE_ROOT"
 chmod 700 "$SSH_DIR"
@@ -91,6 +92,22 @@ EOF
   disown
 }
 
+# The Playwright MCP server behind the agent's browser tools, on the Chromium above. The claw
+# runtime calls it through the sandbox router. It is started again if it ends. Its files go to /tmp/.playwright-mcp.
+start_playwright_mcp() {
+  ( cd /tmp && while true; do
+      setsid -w playwright-mcp --headless --isolated \
+        --host 0.0.0.0 --port ${PW_MCP_PORT} \
+        --cdp-endpoint http://127.0.0.1:${CDP_PORT} </dev/null || true
+      sleep 1
+    done ) > /tmp/workspace-playwright-mcp.log 2>&1 &
+  disown
+
+  ( wait_for playwright-mcp /tmp/pw-mcp-up "curl -s -m 2 -o /dev/null http://127.0.0.1:${PW_MCP_PORT}/" \
+      && printf '%s' "${PW_MCP_PORT}" > /tmp/pw-mcp-port ) &
+  disown
+}
+
 prepare_repo() {
   local dir="$1"
   if [ ! -d "$dir/.git" ]; then
@@ -123,6 +140,7 @@ run_background() {
   touch /tmp/prebake-done
   log "workspace ready at $dir"
   start_browser
+  start_playwright_mcp
 }
 
 ( run_background > /tmp/workspace-main.log 2>&1 ) &

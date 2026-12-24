@@ -12,7 +12,7 @@ export const BUILTIN_TOOL_DESCRIPTIONS = {
   },
   "neo4j-http": {
     get_neo4j_schema: "List the database schema: node labels with their property names/types and relationship types with their property names/types. Call this first to discover what's in the graph before writing cypher.",
-    read_neo4j_cypher: "Run a READ-ONLY cypher query against Neo4j and return the rows. Use parameters (the `params` object) instead of string-concatenating values. Mutating clauses (CREATE/MERGE/DELETE/SET/REMOVE/…) are rejected here — use write_neo4j_cypher for those.",
+    read_neo4j_cypher: "Run a READ-ONLY cypher query against Neo4j and return the rows. Use parameters (the `params` object) instead of string-concatenating values. A query containing a write word (CREATE/MERGE/DELETE/SET/REMOVE/…) anywhere, even in quotes or a comment, is refused — use write_neo4j_cypher for writes.",
     write_neo4j_cypher: "Run a WRITE cypher query (CREATE/MERGE/DELETE/SET/…) against Neo4j and return update counters. Disabled when the connector is configured read-only.",
   },
   "rapidapi-linkedin": {
