@@ -14,6 +14,7 @@
  *   step_records     -> workflow.workflow_steps       (node-paths in `stepName`)
  *   folders          -> workflow.workflow_folders
  *   credentials      -> workflow.workflow_credentials
+ *   credential allow-list -> workflow.workflow_credential_access (one row per credential and workflow)
  *   trigger_drafts   -> workflow.workflow_trigger_drafts (owner-scoped by XyneFilter.userId)
  *
  * Tenant scoping is belt-and-braces. `db` already ANDs `{ workspaceId }` onto every
@@ -80,6 +81,7 @@ import {
 } from '../constants';
 import type { XyneFilter, XyneResourceAttrs } from '../types';
 import {
+  attrsOf,
   decodeCursor,
   decodeSeek,
   encodeCursor,
@@ -941,6 +943,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     const rows = await db.workflowCredential.findMany({
       where: {
         workspaceId: filter.workspaceId,
+        OR: [{ ownerId: filter.userId }, { ownerId: null }],
         ...(after !== undefined ? { name: { gt: after } } : {}),
       },
       select: CREDENTIAL_SUMMARY_SELECT,
@@ -951,7 +954,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     const hasMore = rows.length > page.limit;
     const items = (hasMore ? rows.slice(0, page.limit) : rows).map((row) => ({
       summary: toCredentialSummary(row),
-      attributes: { workspaceId: row.workspaceId } satisfies XyneResourceAttrs,
+      attributes: { workspaceId: row.workspaceId, createdByUserId: row.ownerId ?? undefined } satisfies XyneResourceAttrs,
     }));
     const last = hasMore ? rows[page.limit - 1] : undefined;
     return last ? { items, nextCursor: encodeSeek([last.name]) } : { items };
@@ -959,13 +962,13 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
 
   async getCredentialByName(filter: XyneFilter, name: string): Promise<CredentialListItem | null> {
     const row = await db.workflowCredential.findFirst({
-      where: { workspaceId: filter.workspaceId, name },
+      where: { workspaceId: filter.workspaceId, OR: [{ ownerId: filter.userId }, { ownerId: null }], name },
       select: CREDENTIAL_SUMMARY_SELECT,
     });
     return row
       ? {
           summary: toCredentialSummary(row),
-          attributes: { workspaceId: row.workspaceId } satisfies XyneResourceAttrs,
+          attributes: { workspaceId: row.workspaceId, createdByUserId: row.ownerId ?? undefined } satisfies XyneResourceAttrs,
         }
       : null;
   }
@@ -985,6 +988,12 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
       throw new Error(`Credential "${input.name}" already exists`);
     }
 
+    // From the session (the route injects it), never the request body.
+    const ownerId = attrsOf(attributes)?.createdByUserId;
+    if (!ownerId) throw new Error('createCredential called without attributes.createdByUserId');
+    // The cast goes once the pinned SDK has the field. The SDK has checked the caller may read each workflow.
+    const { allowedWorkflowIds = [] } = input as CreateCredentialInput & { allowedWorkflowIds?: readonly string[] };
+
     const now = new Date();
     const row = await db.workflowCredential.create({
       data: {
@@ -996,6 +1005,37 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
         status: CREDENTIAL_ACTIVE,
         createdAt: now,
         updatedAt: now,
+        ownerId,
+        access: { create: allowedWorkflowIds.map((workflowId) => ({ workspaceId, workflowId, createdAt: now })) },
+      },
+      select: CREDENTIAL_SUMMARY_SELECT,
+    });
+    return toCredentialSummary(row);
+  }
+
+  /** One nested write, so one transaction: the rows not listed go, the new ones are added. */
+  async updateCredentialAccess(
+    attributes: ResourceAttributes<'credential'>,
+    name: string,
+    workflowIds: readonly string[],
+  ): Promise<CredentialSummary | null> {
+    const workspaceId = requireWorkspaceId(attributes, 'updateCredentialAccess');
+    const where = { workspaceId_name: { workspaceId, name } };
+    const existing = await db.workflowCredential.findUnique({ where, select: { ownerId: true } });
+    if (!existing) return null;
+    // With no owner, no rows means any workflow: an empty list would open it, not close it.
+    if (existing.ownerId === null && workflowIds.length === 0) {
+      throw Object.assign(new Error('Pick at least one workflow, or revoke this credential'), { statusCode: 400 });
+    }
+    const now = new Date();
+    const row = await db.workflowCredential.update({
+      where,
+      data: {
+        updatedAt: now,
+        access: {
+          deleteMany: { workflowId: { notIn: [...workflowIds] } },
+          createMany: { data: workflowIds.map((workflowId) => ({ workspaceId, workflowId, createdAt: now })), skipDuplicates: true },
+        },
       },
       select: CREDENTIAL_SUMMARY_SELECT,
     });
@@ -1069,9 +1109,14 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
 
     const row = await db.workflowCredential.findUnique({
       where: { workspaceId_name: { workspaceId, name } },
-      select: { name: true, credType: true, authType: true, status: true, data: true },
+      select: { ...CREDENTIAL_SUMMARY_SELECT, data: true },
     });
     if (!row || row.status !== CREDENTIAL_ACTIVE) return null;
+
+    // Only for the workflows listed. One with no owner and no list predates allow-lists: any workflow.
+    const { workflowId } = attributes as { workflowId?: string };
+    const restricted = row.ownerId !== null || row.access.length > 0;
+    if (restricted && !row.access.some((a) => a.workflowId === workflowId)) return null;
 
     const values = JSON.parse(decrypt(row.data)) as unknown;
     const auth = validateCredentialAuth(row.authType as CredentialAuthType, values);

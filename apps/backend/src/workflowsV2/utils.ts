@@ -130,7 +130,8 @@ export const toWorkflowRecord = (row: Workflow): WorkflowRecord => ({
   folderId: row.folderId ?? DEFAULT_FOLDER_ID,
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
-  attributes: { workspaceId: row.workspaceId } satisfies XyneResourceAttrs,
+  // `workflowId` is for resolveCredential, which gets only these when no run is in progress.
+  attributes: { workspaceId: row.workspaceId, workflowId: row.id } as XyneResourceAttrs,
 });
 
 export const toFolderRecord = (row: WorkflowFolder): FolderRecord => ({
@@ -251,13 +252,17 @@ export const toCredentialSummary = (row: {
   status: string;
   createdAt: Date;
   updatedAt: Date;
-}): CredentialSummary => ({
+  ownerId: string | null;
+  access: Array<{ workflowId: string }>;
+}): CredentialSummary & { allowedWorkflowIds?: string[] } => ({
   name: row.name,
   credType: row.credType,
   authType: row.authType as CredentialAuthType,
   status: row.status as CredentialStatus,
   createdAt: row.createdAt.getTime(),
   updatedAt: row.updatedAt.getTime(),
+  // Absent = unrestricted: no owner and no list.
+  ...(row.ownerId !== null || row.access.length > 0 ? { allowedWorkflowIds: row.access.map((a) => a.workflowId) } : {}),
 });
 
 // ─── Guards ──────────────────────────────────────────────────────────────────

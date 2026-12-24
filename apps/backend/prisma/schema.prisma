@@ -10,7 +10,7 @@ generator client {
 
 generator zero {
   provider      = "prisma-generator-zero"
-  excludeTables = ["WorkspaceJoinRequest", "AiProvisioningStatus", "OrgLLMServiceAccountCredential", "OrganizationDomain", "QuestionnaireResponse", "ExternalSource", "WorkflowFolder", "WorkflowCredential", "WorkflowTriggerDraft", "WorkflowAuditEntry", "AgentConversationShare", "OrgMemberCredential"]
+  excludeTables = ["WorkspaceJoinRequest", "AiProvisioningStatus", "OrgLLMServiceAccountCredential", "OrganizationDomain", "QuestionnaireResponse", "ExternalSource", "WorkflowFolder", "WorkflowCredential", "WorkflowCredentialAccess", "WorkflowTriggerDraft", "WorkflowAuditEntry", "AgentConversationShare", "OrgMemberCredential"]
 }
 
 datasource db {
@@ -474,6 +474,7 @@ model Workflow {
   ticket             Ticket?             @relation(fields: [ticketId], references: [id])
   deskAutoLabelRuleReferences DeskAutoLabelRuleReference[]
   triggerDrafts      WorkflowTriggerDraft[]
+  credentialAccess   WorkflowCredentialAccess[]
 
   @@index([ticketId])
   @@index([ticketId, createdAt, id])
@@ -684,10 +685,29 @@ model WorkflowCredential {
   status      String // ACTIVE | REVOKED — set explicitly, see WorkflowFolder
   createdAt   DateTime
   updatedAt   DateTime
+  ownerId     String? // member who created it: only they see and manage it. Null on rows that predate ownership: the whole workspace
+
+  access WorkflowCredentialAccess[]
 
   @@unique([workspaceId, name])
   @@index([workspaceId])
   @@map("workflow_credentials")
+  @@schema("workflow")
+}
+
+/// One workflow allowed to use one credential. An owned credential with no rows is usable by no workflow.
+model WorkflowCredentialAccess {
+  workspaceId  String // denormalized tenant key (stamped on insert)
+  credentialId String
+  workflowId   String
+  createdAt    DateTime
+
+  credential WorkflowCredential @relation(fields: [credentialId], references: [id], onDelete: Cascade)
+  workflow   Workflow           @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@id([credentialId, workflowId])
+  @@index([workflowId])
+  @@map("workflow_credential_access")
   @@schema("workflow")
 }
 

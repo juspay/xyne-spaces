@@ -103,7 +103,9 @@ export class XyneWorkflowAuthorizer implements WorkflowAuthorizer<XyneCtx, XyneF
         return this.sameWorkspace(ctx, ref.record.attributes) ? FOLDER_FULL : DENIED;
 
       case 'credential':
-        return this.sameWorkspace(ctx, ref.record.attributes)
+        // Owner only; one with no owner predates ownership and is the workspace's.
+        return this.sameWorkspace(ctx, ref.record.attributes) &&
+          [undefined, ctx.userId].includes(attrsOf(ref.record.attributes)?.createdByUserId)
           ? CREDENTIAL_ACTIONS
           : DENIED;
 
