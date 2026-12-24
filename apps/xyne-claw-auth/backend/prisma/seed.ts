@@ -184,12 +184,12 @@ const SERVERS = [
   },
   {
     // In-tree stdio server (apps/xyne-claw-mcp-service/src/servers/x-news-server.ts). Reads public X
-    // posts via the TwitterAPI.io third-party data API — no X account / app,
-    // just a TwitterAPI.io key. Read-only.
+    // posts via the xdataapi.io third-party data API — no X account / app,
+    // just an xdataapi.io key. Read-only.
     type: "x-news",
     name: "X (AI accounts)",
     url: "",
-    description: "Read public X/Twitter posts (specific handles + search) via TwitterAPI.io — no X account needed. Read-only.",
+    description: "Read public X/Twitter posts (specific handles + search) via xdataapi.io — no X account needed. Read-only.",
     transport: "stdio",
   },
 ] as const;
