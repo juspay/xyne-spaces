@@ -565,7 +565,8 @@ export class SearchService {
         {}
       );
       const payload = buildPayload(useSemanticAnyway, enableWorkspaceFiltering ? effectiveWorkspaceId : undefined);
-      this.logger.info(`Payload: ${privateQuery ? '(private query, not logged)' : JSON.stringify(payload)}`);
+      // The payload holds what the user typed: its field names are logged, not their values.
+      this.logger.info(`Payload fields: ${Object.keys(payload).join(', ')}`);
       if (captureDebug) {
         captureDebug({
           stage: "exact",
