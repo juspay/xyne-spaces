@@ -196,7 +196,7 @@ describe("an automation that waited for the agent's other runs", () => {
       body: { sessionId: "auto-sess", runAs: "agent", task: "⟦ref:r_000000000000000000000002⟧", workspaceId: "ws-1", callbackUrl: CALLBACK, clawRunAgent: "spaces-note" },
     })];
     await drainAgentRunQueues();
-    expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ status: "failed", error: "refused" }) }]);
+    await vi.waitFor(() => expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ status: "failed", error: "refused" }) }]));
   });
 });
 

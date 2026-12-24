@@ -293,7 +293,7 @@ export async function rerun(r: RetryRedispatch, deviceSignature = r.runApproval)
         // The retry's row holds its own run's marker, not the copied one (its conversation may differ).
         ...(row ? { onTask: async (marker: string) => void (await agentRunRepository.setTask(retry.sessionId, marker)) } : {}),
         ...(deviceSignature ? { browser: { deviceSignature, ...(r.message ? { signed: { message: r.message, ...(r.spacesAgent ? { spacesAgent: r.spacesAgent } : {}) } } : {}) } } : {}),
-        ...(isAgentRunUser(r.userId) && r.spacesAgent ? { spacesAgent: r.spacesAgent } : {}),
+        spacesAgent: r.spacesAgent,
       },
     );
   } catch (err) {

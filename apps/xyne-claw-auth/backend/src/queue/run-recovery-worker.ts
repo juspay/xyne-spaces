@@ -634,7 +634,7 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
       ...(runApproval
         ? { browser: { deviceSignature: runApproval, ...(runMessage ? { signed: { message: runMessage, ...(runCard ? { card: runCard } : {}), ...(spacesAgent ? { spacesAgent } : {}) } } : {}) } }
         : {}),
-      ...(isAgentRunUser(redispatchBody.userId) && spacesAgent ? { spacesAgent } : {}),
+      spacesAgent,
       // The retry's row holds its own run's marker, not the copied one (its conversation may differ).
       ...(retryRow ? { onTask: async (marker: string) => void (await agentRunRepository.setTask(retry.sessionId, marker)) } : {}),
     });

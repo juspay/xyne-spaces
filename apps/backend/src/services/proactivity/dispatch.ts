@@ -92,9 +92,11 @@ export async function requestDraft(request: DraftRequest): Promise<{ sessionId: 
     `${encodeURIComponent(request.episodeId)}/${encodeURIComponent(request.agent.slug)}` +
     `?context=${encodeDraftContext(request.context)}`;
   try {
-    const task = await buildTask(request);
     const draftPath = '/claw/api/v1/proactivity/draft';
-    const notes = await ownRunNotes(request.workspaceId, request.agent.slug, { channel: request.channelId, thread: request.conversationId });
+    const [task, notes] = await Promise.all([
+      buildTask(request),
+      ownRunNotes(request.workspaceId, request.agent.slug, { channel: request.channelId, thread: request.conversationId }),
+    ]);
     const draftBody = {
       agentSlug: request.agent.slug,
       agentUserId: request.agent.userId,

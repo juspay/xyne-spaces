@@ -2164,7 +2164,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
     fastMode: fastModeEnabled,
   }, {
     userId: msg.userId,
-    ...(own && msg.spacesAgent ? { spacesAgent: msg.spacesAgent } : {}),
+    spacesAgent: msg.spacesAgent,
     ...(own && deskCanvasOf(msg.conversationId) ? { canvasConversationId: msg.conversationId } : {}),
     // The sender's approval for this message (it names the message, eventId, or the card it
     // clicked and the click); without it the data plane refuses the run, as it would have

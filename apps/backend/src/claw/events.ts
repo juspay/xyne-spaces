@@ -33,7 +33,7 @@ import { db } from '@/database/client';
 import { externalBody } from '@/services/encryption/egress';
 import { CLAW_AUTH_AUDIENCE, CLAW_EVENT_TYP, DATA_PLANE_AUDIENCE, SPACES_ISSUER, bodyHash, signSpacesJwt } from './jwt';
 import type { AgentInstall } from './agentApps';
-import { botNoteHeader } from './botNote';
+import { BOT_NOTE_LIFETIME_SECONDS, botNoteHeader } from './botNote';
 import { runApprovalFor } from './runApproval';
 
 export const CLAW_EVENT_HEADER = 'x-spaces-event';
@@ -67,18 +67,17 @@ export function mintRunAgentToken(appId: string, messageId: string): string | un
 }
 
 const CLAW_OWN_RUN_TYP = 'claw-own-run+jwt';
-/** The run may wait in claw-auth's queues and be retried: as long as its bot note. */
-const OWN_RUN_TOKEN_LIFETIME_SECONDS = 24 * 60 * 60;
 
 /**
  * Spaces' word to Claw's data plane that an event of its own starts one run of the agent installed as
- * `install` (plane/devices.rs check_own_run). One per run asked for. Undefined when Spaces has no
+ * `install` (plane/devices.rs check_own_run). One per run asked for, good as long as its bot note: the run
+ * may wait in claw-auth's queues and be retried. Undefined when Spaces has no
  * signing key.
  */
 export function mintOwnRunToken(install: Pick<AgentInstall, 'appId' | 'workspaceId'>): string | undefined {
   const now = Math.floor(Date.now() / 1000);
   return signSpacesJwt(
-    { iss: SPACES_ISSUER, aud: DATA_PLANE_AUDIENCE, app: install.appId, ws: install.workspaceId, iat: now, exp: now + OWN_RUN_TOKEN_LIFETIME_SECONDS, jti: randomUUID() },
+    { iss: SPACES_ISSUER, aud: DATA_PLANE_AUDIENCE, app: install.appId, ws: install.workspaceId, iat: now, exp: now + BOT_NOTE_LIFETIME_SECONDS, jti: randomUUID() },
     CLAW_OWN_RUN_TYP
   );
 }

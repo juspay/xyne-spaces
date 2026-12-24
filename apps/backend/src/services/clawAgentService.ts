@@ -2242,14 +2242,14 @@ async function agentInstallBySlug(workspaceId: string, slug: string): Promise<Bo
   let res: globalThis.Response;
   try {
     res = await clawFetch(url, { headers: clawServiceHeaders('GET', url), signal: AbortSignal.timeout(AGENT_INSTALL_TIMEOUT_MS) });
-    if (res.status >= 500) throw new Error(`HTTP ${res.status}`);
+    if (res.status >= 500) throw new ClawAgentsHttpError(res.status, `HTTP ${res.status}`);
   } catch (err) {
     // claw-auth can't answer now: the install it named last, if Spaces still has it.
     if (hit) return findAgentBotInstall(hit.install);
     throw err;
   }
   if (await isWorkspaceUnmapped(res)) return null;
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw new ClawAgentsHttpError(res.status, `HTTP ${res.status}`);
   const { data } = (await res.json()) as { data?: S2SClawAgent[] };
   const agent = data?.find((candidate) => candidate.slug === slug);
   if (!agent?.spacesAppId || !agent.spacesAppUserId) return null;
@@ -2264,10 +2264,9 @@ async function agentInstallBySlug(workspaceId: string, slug: string): Promise<Bo
 /**
  * The bot note header (claw/botNote.ts) for a run Spaces asks the agent `slug` of `workspaceId` for;
  * `{}` when the agent isn't added there or can't be looked up in time. The run starts either way.
- * A caller that has already found the agent gives its `appId`, which saves the lookup.
  */
-export async function agentRunNote(workspaceId: string, slug: string, place: BotNotePlace, appId?: string): Promise<Record<string, string>> {
-  const install = await runInstall(workspaceId, slug, appId).catch((error: unknown) => {
+export async function agentRunNote(workspaceId: string, slug: string, place: BotNotePlace): Promise<Record<string, string>> {
+  const install = await agentInstallBySlug(workspaceId, slug).catch((error: unknown) => {
     logger.warn('[ClawAgentService] no install found for the run', { slug, workspaceId, error: error instanceof Error ? error.message : String(error) });
     return null;
   });
@@ -2278,6 +2277,7 @@ export async function agentRunNote(workspaceId: string, slug: string, place: Bot
  * For a run Spaces starts itself, with no person in it: its bot note header, and the body field that
  * lets it start (`clawRunAgent`, claw/events.ts mintOwnRunToken). Empty when the agent isn't added to
  * the workspace: Claw then refuses the run. Throws when it can't be looked up, tried twice.
+ * A caller that has already found the agent gives its `appId`, which saves the lookup.
  */
 export async function ownRunNotes(
   workspaceId: string,
@@ -2285,8 +2285,13 @@ export async function ownRunNotes(
   place: Omit<BotNotePlace, 'kind' | 'person'>,
   appId?: string
 ): Promise<{ headers: Record<string, string>; body: { clawRunAgent?: string } }> {
-  const install = await runInstall(workspaceId, slug, appId)
-    .catch(() => runInstall(workspaceId, slug, appId))
+  const find = () => (appId ? findAgentInstall(appId, workspaceId) : agentInstallBySlug(workspaceId, slug));
+  const install = await find()
+    .catch((error: unknown) => {
+      // claw-auth's refusal stays the same.
+      if (error instanceof ClawAgentsHttpError && error.status < 500) throw error;
+      return find();
+    })
     .catch((error: unknown) => {
       throw new Error(`could not look up the agent "${slug}" to start its run: ${error instanceof Error ? error.message : String(error)}`);
     });
@@ -2297,10 +2302,6 @@ export async function ownRunNotes(
   const clawRunAgent = mintOwnRunToken(install);
   if (!clawRunAgent) logger.warn("[ClawAgentService] no signing key: the agent's own run goes without a note, and Claw refuses it", { slug, workspaceId });
   return { headers: botNoteHeader(install, { kind: 'automation', ...place }), body: clawRunAgent ? { clawRunAgent } : {} };
-}
-
-function runInstall(workspaceId: string, slug: string, appId?: string): Promise<BotNoteInstall | null> {
-  return appId ? findAgentInstall(appId, workspaceId) : agentInstallBySlug(workspaceId, slug);
 }
 
 /** claw-auth answered /installed with an error status. */
@@ -2564,8 +2565,10 @@ async function dispatchClawAgent(
   }
   const url = getS2SAutomationUrl();
   const sessionId = req.sessionId ?? randomUUID();
-  const task = await runTextValue(req.task, workspaceId, 'task');
-  const notes = await ownRunNotes(workspaceId, req.agentSlug, { channel: req.channelId }, spacesAppId);
+  const [task, notes] = await Promise.all([
+    runTextValue(req.task, workspaceId, 'task'),
+    ownRunNotes(workspaceId, req.agentSlug, { channel: req.channelId }, spacesAppId),
+  ]);
   const payload = {
     sessionId,
     agentSlug: req.agentSlug,

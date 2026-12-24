@@ -55,7 +55,7 @@ export interface RunFor {
    * approver's signed click.
    */
   ownerCardApproved?: boolean | undefined;
-  /** Spaces' note for a run the agent owns (StartRunInput.spacesAgent). */
+  /** Spaces' note for a run the agent owns, read for no other run (StartRunInput.spacesAgent). */
   spacesAgent?: string | undefined;
   /** Started outside any request (a worker, a socket listener): may act as `userId` with no principal (lib/act-as.ts asPerson). */
   background?: boolean | undefined;

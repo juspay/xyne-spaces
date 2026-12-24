@@ -24,7 +24,8 @@ import { DATA_PLANE_ISSUER, dataPlanePublicKey, SPACES_API_AUDIENCE, SPACES_ISSU
 export const BOT_NOTE_HEADER = 'x-claw-bot-note';
 const BOT_NOTE_TYP = 'claw-bot-note+jwt';
 const JOB_TICKET_TYP = 'claw-job-ticket+jwt';
-const DAY_SECONDS = 24 * 60 * 60;
+/** A run's notes last through its queues, its retries and its reply. */
+export const BOT_NOTE_LIFETIME_SECONDS = 24 * 60 * 60;
 
 const NoteClaims = z.object({
   app: z.string().min(1).optional(),
@@ -47,7 +48,7 @@ export type BotNoteInstall = Pick<AgentInstall, 'appId' | 'botUserId' | 'workspa
 
 function signNote(claims: NoteClaims): string | undefined {
   const now = Math.floor(Date.now() / 1000);
-  return signSpacesJwt({ ...claims, iss: SPACES_ISSUER, aud: SPACES_API_AUDIENCE, iat: now, exp: now + DAY_SECONDS, jti: randomUUID() }, BOT_NOTE_TYP);
+  return signSpacesJwt({ ...claims, iss: SPACES_ISSUER, aud: SPACES_API_AUDIENCE, iat: now, exp: now + BOT_NOTE_LIFETIME_SECONDS, jti: randomUUID() }, BOT_NOTE_TYP);
 }
 
 /** `{ 'x-claw-bot-note': <note> }` for the agent's install, or `{}` without a signing key. */
@@ -74,7 +75,7 @@ export function readBotNote(note: unknown): BotNote | null {
     issuer: SPACES_ISSUER,
     audience: SPACES_API_AUDIENCE,
     typ: BOT_NOTE_TYP,
-    maxLifetimeSeconds: DAY_SECONDS,
+    maxLifetimeSeconds: BOT_NOTE_LIFETIME_SECONDS,
   });
   if (typeof result === 'string') return readJobTicket(note);
   const claims = NoteClaims.safeParse(result.payload);
@@ -86,7 +87,7 @@ function readJobTicket(ticket: unknown): BotNote | null {
     issuer: DATA_PLANE_ISSUER,
     audience: SPACES_API_AUDIENCE,
     typ: JOB_TICKET_TYP,
-    maxLifetimeSeconds: DAY_SECONDS,
+    maxLifetimeSeconds: BOT_NOTE_LIFETIME_SECONDS,
   });
   if (typeof result === 'string') return null;
   const claims = TicketClaims.safeParse(result.payload);

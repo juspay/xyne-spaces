@@ -69,7 +69,7 @@ describe("Retry now", () => {
     expect(await retryNowByToken("tok", ["spaces-user-1", "claw-user-1"])).toBe("started");
     expect(mocks.runFor).toHaveBeenCalledWith(
       expect.objectContaining({ conversationId: "c-1", userId: "claw-user-1", workspaceId: "ws-1" }),
-      { userId: "claw-user-1", browser: { deviceSignature: "dev.payload.sig", signed: { message: "msg-1", spacesAgent: "word" } } },
+      { userId: "claw-user-1", spacesAgent: "word", browser: { deviceSignature: "dev.payload.sig", signed: { message: "msg-1", spacesAgent: "word" } } },
     );
     // Started once: a second click, or the poller, finds nothing to start.
     expect(await retryNowByToken("tok", ["claw-user-1"])).toBe("ended");
