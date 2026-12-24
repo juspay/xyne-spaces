@@ -1,11 +1,12 @@
 /**
- * A sandbox tool call the runtime carries but can't read: how a run's command, job and file tools
- * (SEALED_ARGS) work. Repo setup, the browser and the runtime's own commands still go plain.
+ * A sandbox tool call the runtime carries but can't read: how a run's command, job, file and git-read
+ * tools (SEALED_ARGS) work. Repo setup, the browser and the runtime's own commands still go plain.
  *
  * What the model writes in these tools reaches the runtime as reference markers. The data plane
  * checks the call and seals it to the sandbox router; the runtime posts it to the router and gives
  * the sealed answer back to the data plane, which returns the result as references. The tool itself
- * runs in the sandbox (claw-deployments/kata-infra/agent-workspace/src/tools.ts).
+ * runs in the sandbox (claw-deployments/kata-infra/agent-workspace/src/tools.ts); for git-read, that
+ * is its `run` with the git command the data plane wrote.
  *
  * The data plane needs the router's public key, and the router its private key and the data
  * plane's public one.
@@ -30,6 +31,7 @@ const SEALED_ARGS: Record<string, Record<string, unknown>> = {
   "sandbox-write-file": { path: text, content: text },
   "sandbox-edit-file": { path: text, oldString: text, newString: text },
   "sandbox-deliver-files": { paths: { type: "array", items: text } },
+  "git-read": { args: text },
 };
 
 const REFUSED: Record<string, string> = {
@@ -98,7 +100,7 @@ export function sealedSandboxCalls(run: DataPlaneRun, slugs: string[]): SealedSa
         return { refused: "Error: the call could not be prepared, so nothing ran. Try again." };
       });
       if ("refused" in call) return { refused: call.refused };
-      sent = !["read", "deliver", "job"].includes(tool);
+      sent = !["read", "deliver", "job", "git"].includes(tool);
       const answer = await send(call.call);
       // The tool has run: asking for its result again doesn't run it again.
       const finish = () => finishSandboxCall(run, {

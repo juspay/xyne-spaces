@@ -45,7 +45,7 @@ import {
   MEMORY_FILE_NAME_RE,
 } from "../services/agentMemoryFiles.js";
 import { ensureTwinBank, twinObservationScopes, VERBATIM_IMPORT_STRATEGY } from "../services/twinMemoryBank.js";
-import { ensureText } from "../lib/data-plane.js";
+import { ensureText, isTextOf, textTarget } from "../lib/data-plane.js";
 import { isTextMarker, parseTextMarker, textMarker } from "xyne-claw-shared/text-refs";
 
 /**
@@ -206,7 +206,8 @@ memoryInternalRouter.get("/agent-file", requireAgentRun, guard({ who: ["run"], q
  * POST /internal/memory/agent-file  { agentSlug, userId, name, prepare | ref, chars }
  * Internal (running agent): the mid-chat write-memory-file tool, whose text the data plane writes.
  * `{ …, prepare: true }` first moves a legacy file's text to the data plane (so the run's append
- * keeps it), then `{ …, ref, chars }` stores the marker texts/write returned. Provenance "agent".
+ * keeps it), then `{ …, ref, chars }` stores the marker texts/write returned, once the data plane
+ * says it is this file's text. Provenance "agent".
  */
 memoryInternalRouter.post("/agent-file", requireAgentRun, guard({ who: ["run"], body: { userId: isSelf, agentSlug: memoryBank.write }, required: ["userId"] }), async (req, res) => {
   try {
@@ -235,6 +236,11 @@ memoryInternalRouter.post("/agent-file", requireAgentRun, guard({ who: ["run"], 
     const ref = parseTextMarker(body.ref);
     if (!ref || ref.version !== undefined || typeof body.chars !== "number" || !Number.isInteger(body.chars) || body.chars < 0) {
       res.status(400).json({ success: false, error: "ref (a stored text's marker) and chars are required" });
+      return;
+    }
+    const { orgId } = caller(req);
+    if (!(await isTextOf({ orgId, userId }, ref.id, textTarget("memory-file", { orgId, agentSlug, userId, name })))) {
+      res.status(400).json({ success: false, error: "ref is not this file's text" });
       return;
     }
     const file = await upsertAgentFile({ agentSlug, owner: userId, name, content: { marker: textMarker(ref.id) }, updatedBy: "agent" });

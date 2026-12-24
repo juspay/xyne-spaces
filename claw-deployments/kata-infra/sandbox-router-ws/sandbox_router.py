@@ -41,8 +41,9 @@ TOKEN_TYP = "xyne-sandbox+jwt"
 TOKEN_ISSUER = "xyne-claw"
 TOKEN_AUDIENCE = "xyne-sandbox-router"
 CLOCK_SKEW_SECONDS = 30
-# A call to the workspace server is signed on its own. The browser client gets
-# its headers once and reconnects with them, so its port allows longer.
+# Each call is signed on its own. A runtime that connects to the browser itself
+# gets its headers once and reconnects with them, so that port allows longer.
+BROWSER_PORT = 9223
 MAX_CALL_SECONDS = 120
 MAX_BROWSER_SECONDS = 12 * 60 * 60
 # Chromium's /json/version and /json/list answers, which are read whole.
@@ -72,8 +73,8 @@ def _csv(name: str, default: str = "") -> set:
 PUBLIC_KEYS = _load_public_keys("CLAW_RUNTIME_PUBLIC_KEYS")
 SEALED_CALLS = SealedCalls(os.environ.get("SANDBOX_ROUTER_PRIVATE_KEY", ""), _load_public_keys("CLAW_DATA_PLANE_PUBLIC_KEYS"))
 MAX_SEALED_CALL_BYTES = 2 * 1024 * 1024
-# The workspace server and the browser's CDP forwarder.
-ALLOWED_PORTS = {int(p) for p in _csv("SANDBOX_PORTS", "8888,9223")}
+# The workspace server, the browser's CDP forwarder and the Playwright MCP server.
+ALLOWED_PORTS = {int(p) for p in _csv("SANDBOX_PORTS", "8888,9223,8931")}
 # The namespaces sandboxes run in. Empty: any namespace the runtime signed for.
 ALLOWED_NAMESPACES = _csv("SANDBOX_NAMESPACES")
 
@@ -111,7 +112,7 @@ def _check_token(token: str, sandbox_id: str, namespace: str, port: int) -> None
         raise _unauthorized(sandbox_id, type(e).__name__)
     if (claims.get("sbx"), claims.get("ns"), claims.get("port")) != (sandbox_id, namespace, port):
         raise _unauthorized(sandbox_id, "signed for another sandbox, namespace or port")
-    limit = MAX_CALL_SECONDS if port == DEFAULT_SANDBOX_PORT else MAX_BROWSER_SECONDS
+    limit = MAX_BROWSER_SECONDS if port == BROWSER_PORT else MAX_CALL_SECONDS
     if claims["exp"] - claims["iat"] > limit:
         raise _unauthorized(sandbox_id, "signed for too long")
 
