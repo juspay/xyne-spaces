@@ -4891,10 +4891,7 @@ async function resolveTicketForEmail(
   auth?: SpacesAuthContext,
 ): Promise<TicketEmailTarget | null> {
   if (args.conversationId) {
-    return (await resolveSpacesTicketRefs({ conversationIds: [args.conversationId] }, auth).catch((error) => {
-      if (error?.status === 403) return [];
-      throw error;
-    }))[0] ?? null;
+    return (await resolveSpacesTicketRefs({ conversationIds: [args.conversationId] }, auth))[0] ?? null;
   }
   const ticketId = args.ticketId;
   if (!ticketId) return null;
@@ -6897,10 +6894,7 @@ const spacesMyItems: ToolDef = {
         }
         const ticketIds = ids("TICKET");
         if (ticketIds.length > 0) {
-          const ts = await resolveSpacesTicketRefs({ ids: ticketIds }).catch((error) => {
-            if (error?.status === 403) return [];
-            throw error;
-          });
+          const ts = await resolveSpacesTicketRefs({ ids: ticketIds });
           for (const t of ts)
             if (t.id)
               target.set(`TICKET:${t.id}`, {

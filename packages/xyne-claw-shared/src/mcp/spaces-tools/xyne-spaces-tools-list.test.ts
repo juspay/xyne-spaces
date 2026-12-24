@@ -12,8 +12,6 @@ const mocks = vi.hoisted(() => ({
 // The typed Spaces reads the tools make (../spaces-api/*).
 const api = vi.hoisted(() => ({
   listClawAttachments: vi.fn(),
-  listMyBookmarks: vi.fn(),
-  getClawCanvasesByIds: vi.fn(),
   listSpacesProjects: vi.fn(),
   listSpacesBoards: vi.fn(),
   listSpacesTickets: vi.fn(),
@@ -1045,16 +1043,6 @@ describe("spaces-create-ticket custom fields", () => {
   });
 });
 
-it("lists other bookmarks alongside unresolved ticket ids on a 403", async () => {
-  api.listMyBookmarks.mockResolvedValue([{ entityType: "TICKET", entityId: "t1" }, { entityType: "CANVAS", entityId: "c1" }]);
-  api.resolveSpacesTicketRefs.mockRejectedValueOnce({ status: 403 });
-  api.getClawCanvasesByIds.mockResolvedValue([{ id: "c1", title: "Notes" }]);
-  const tool = await loadTool("spaces-my-items");
-  const result = await tool.handler({ type: "bookmarks" }, ctx);
-  expect(result.content[0]?.text).toContain("TICKET t1");
-  expect(result.content[0]?.text).toContain("Notes");
-});
-
 it("describes empty attachment results in terms of access", async () => {
   api.listClawAttachments.mockResolvedValue({ attachments: [], total: 0 });
   const tool = await loadTool("spaces-thread-attachments");
@@ -1073,14 +1061,6 @@ describe("spaces-send-ticket-email", () => {
     projectId: "proj-1",
   };
   const deskChannel = { id: "chan-1", name: "f2program-desk", scopeType: "DEFAULT", type: "EMAIL" };
-
-  it("uses the supplied conversation when ticket lookup is forbidden", async () => {
-    api.resolveSpacesTicketRefs.mockRejectedValueOnce({ status: 403 });
-    mocks.spacesFetch.mockResolvedValue({ emailId: "mail-1", threadId: "thread-1" });
-    const tool = await loadTool("spaces-send-ticket-email");
-    await tool.handler({ conversationId: "conv-1", body: "Hello", to: ["ops@example.com"] }, ctx);
-    expect(mocks.spacesFetch.mock.calls[0]?.[0]).toBe("/api/email/conv-1/reply");
-  });
 
   it("sends on the ticket's own thread, as HTML, and reports where it landed", async () => {
     api.resolveSpacesTicketRefs.mockResolvedValue([ticketRow]);
