@@ -99,7 +99,12 @@ describe('FlowJSON mobile normalization', () => {
     const code = [
       '`' + tokens + '` and ``a ` ' + tokens + '``',
       '```' + tokens + '```',
-      '````ts', '```', tokens, '````more', tokens, '  ````` ',
+      '````ts',
+      '```',
+      tokens,
+      '````more',
+      tokens,
+      '  ````` ',
     ].join('\n');
     const text = ':alert: ' + code + '\n:alert:';
     const expected = '⚠️ ' + code + '\n⚠️';
