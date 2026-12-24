@@ -283,3 +283,13 @@ describe("A2A background failures stay observable", () => {
     expect(task.error).toBe("callee exploded");
   });
 });
+
+it("filters called agent tools before building read-only subagents and palettes", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("../src/routes/run.ts", import.meta.url), "utf8");
+  expect(source.match(/calleeCustom\.tools/g)).toHaveLength(1);
+  expect(source).toContain("const calleeCustomTools = calleeCustom.tools.filter(sandboxToolAllowed)");
+  expect(source).toMatch(/buildSubagentTools\(\s*calleeGroups,\s*calleeCustomTools,/);
+  expect(source).toContain("calleeParentHoistedTools = calleeCustomTools.filter");
+  expect(source).toContain("customTools: calleeCustomTools");
+});

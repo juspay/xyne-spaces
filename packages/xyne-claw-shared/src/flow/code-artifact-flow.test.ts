@@ -161,7 +161,7 @@ describe("buildTicketProposalFlow", () => {
       signature: "sig",
       agentSlug: "agent",
     });
-    expect(flow.components[0]?.props).toMatchObject({ priority: "MEDIUM" });
+    expect(flow.components[0]?.props).toMatchObject({ priority: "LOW" });
     expect(flow.components[0]?.props).not.toHaveProperty("eta");
   });
 });

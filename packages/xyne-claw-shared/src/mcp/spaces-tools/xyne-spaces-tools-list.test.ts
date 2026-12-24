@@ -894,6 +894,17 @@ describe("spaces-automation-create / -update", () => {
     expect(mocks.spacesFetch).not.toHaveBeenCalled();
   });
 
+  it("reports the saved automation's id as a fact", async () => {
+    mocks.spacesFetch.mockResolvedValue({ data: { automation: { id: "auto-9", name: "X", status: "DRAFT" } } });
+    const create = await loadTool("spaces-automation-create");
+    const update = await loadTool("spaces-automation-update");
+    const results = [
+      await create.handler({ name: "X", config: { trigger: {}, steps: [] } }, ctx),
+      await update.handler({ automationId: "auto-1", name: "X" }, ctx),
+    ];
+    for (const result of results) expect(result._meta?.facts).toEqual({ id: "auto-9", kind: "automation" });
+  });
+
   it("distinguishes an in-place draft edit from a new version", async () => {
     mocks.spacesFetch.mockResolvedValueOnce({ data: { automation: { id: "auto-1", name: "R", status: "DRAFT" } } });
     const tool = await loadTool("spaces-automation-update");

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { mdToMrkdwn } from "xyne-claw-shared";
 import { formatActionDescription } from "./write-card-render.js";
 
 vi.mock("./agent-update-card.js", () => ({ buildAgentUpdateCardFlow: vi.fn() }));
@@ -30,5 +31,27 @@ describe("approval details", () => {
     const text = formatActionDescription("user-send-message", { content: "x".repeat(350), extra: "y".repeat(20_001) });
     expect(text).toContain("350 characters");
     expect(text).toContain("20001 characters");
+  });
+
+  it("closes a shortened message before the next field", () => {
+    const content = "```js\n" + "x".repeat(310) + "\n```";
+    const text = formatActionDescription("user-send-message", { content, extra: "next" });
+    expect(text).toContain("````\n" + content.slice(0, 300) + "\n````\n");
+    expect(mdToMrkdwn(text)).toContain("\n*extra:* `next`");
+  });
+
+  it("preserves a three-backtick line and subsequent literal text inside a longer fence", () => {
+    const body = "first\n```\n**literal**";
+    const text = formatActionDescription("spaces-send-ticket-email", { body, ticketId: "t1" });
+    expect(mdToMrkdwn(text)).toContain("````\n" + body + "\n````\n*ticketId:* `t1`");
+  });
+
+  it("labels bulk defaults and puts short lists and custom fields on individual lines", () => {
+    const text = formatActionDescription("spaces-create-bulk-tickets", {
+      defaultTags: ["a", "b"], tickets: [{ title: "One", dynamicFields: { Region: "East", Team: "QA" } }],
+    });
+    expect(text).toContain("Defaults for tickets that omit the corresponding field");
+    expect(text).toContain("**defaultTags:** `a, b`");
+    expect(text).toContain("**Region:** `East`\n**Team:** `QA`");
   });
 });

@@ -180,7 +180,7 @@ import {
   getRepoConfigs,
   getRepoConfigsFor,
   getSandboxSession,
-  SBX_GIT,
+  disabledSandboxTools,
   fetchOnlyNote,
   CUSTOM_PROFILE_ANSWER,
   DEFAULT_REPO_CONFIGS,
@@ -2026,7 +2026,12 @@ async function processBoundTask(
     const forceReadOnlySandbox = agentConfig?.["forceReadOnlySandbox"] === true;
 
     // Apply the same selection before building the catalog and subagent palettes (including UI tester).
-    const disabledSandbox = await disabledSandboxTools();
+    const restrictedMode = isPlanMode || isDailyBrief || isProactivity;
+    const readOnlyJob = isReadOnlyJob && !allowWriteInReadOnlyJob;
+    const pinnedProfile = !forceReadOnlySandbox && (restrictedMode || readOnlyJob) && meta["sandboxRepo"]
+      ? (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[meta["sandboxRepo"]]
+      : undefined;
+    const disabledSandbox = disabledSandboxTools({ restrictedMode, readOnlyJob, forceReadOnlySandbox }, pinnedProfile);
     const sandboxToolAllowed = (tool: ToolDefinition) => !disabledSandbox.has(tool.name);
     const customToolDefs = customToolsResult.tools.filter(sandboxToolAllowed);
 
@@ -2445,6 +2450,7 @@ async function processBoundTask(
           emitUiWidget: emitUiWidgetForCustom,
         });
         calleePendingActions.push(calleeCustom.getPendingActions);
+        const calleeCustomTools = calleeCustom.tools.filter(sandboxToolAllowed);
         const calleeGroupsWithoutKb = calleeMcp.groups.filter((g) => g.serverType !== "knowledge-base");
         const calleeKbTools = calleeMcp.groups.find((g) => g.serverType === "knowledge-base")?.tools ?? [];
         const calleeGroups = calleeGroupsWithoutKb;
@@ -2460,7 +2466,7 @@ async function processBoundTask(
         const calleeDebugHandle: import("../subagent-tools.js").ParentDebugHandle = {};
         const calleeSubagents = buildSubagentTools(
           calleeGroups,
-          calleeCustom.tools,
+          calleeCustomTools,
           undefined,
           undefined,
           {
@@ -2494,7 +2500,7 @@ async function processBoundTask(
           spec.customSubagents as import("../subagent-tools.js").CustomSubagentSpec[] | undefined,
           calleeDirectPickSuffixes,
         );
-        const calleeParentHoistedTools = calleeCustom.tools.filter((t) => {
+        const calleeParentHoistedTools = calleeCustomTools.filter((t) => {
           const src = (t as { source?: string }).source ?? "";
           return src === "custom:sandbox" && t.name !== "sandbox-destroy";
         });
@@ -2508,7 +2514,7 @@ async function processBoundTask(
         calleePalette = applyAgentToolFilter(calleePalette, calleeToolsConfig, {
           subagentTools: calleeSubagents.subagentTools,
           directTools: calleeSubagents.directTools,
-          customTools: calleeCustom.tools,
+          customTools: calleeCustomTools,
         });
         const beforeReadOnly = calleePalette.length;
         calleePalette = calleePalette.filter((tool) => !isWriteTool(tool, calleeGroups));
@@ -3207,25 +3213,6 @@ async function processBoundTask(
     // Default off. Read once here so the palette filter and the search tool's
     // wording stay in sync.
     const openPaletteEnabled = openPaletteMode(agentConfig) !== "off";
-    async function disabledSandboxTools(): Promise<Set<string>> {
-      if (isPlanMode || isDailyBrief || isProactivity) return new Set(SBX_GIT.disabledTools);
-      if (!forceReadOnlySandbox && (!isReadOnlyJob || allowWriteInReadOnlyJob)) return new Set();
-      const RO_DISABLED = new Set(SBX_GIT.disabledTools);
-      const pinnedProfile = meta["sandboxRepo"]
-        ? (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[meta["sandboxRepo"]]
-        : undefined;
-      if (!forceReadOnlySandbox && pinnedProfile && !pinnedProfile.repoUrl) {
-        RO_DISABLED.delete("sandbox-create");
-        RO_DISABLED.delete("sandbox-destroy");
-        RO_DISABLED.delete("sandbox-run");
-        RO_DISABLED.delete("sandbox-run-detached");
-        RO_DISABLED.delete("sandbox-write-file");
-        RO_DISABLED.delete("write");
-        for (const name of RO_DISABLED) if (name.startsWith("sandbox-pw-")) RO_DISABLED.delete(name);
-      }
-      return RO_DISABLED;
-    }
-
     if (disabledSandbox.size) {
       const before = allTools.length;
       allTools = allTools.filter(sandboxToolAllowed);

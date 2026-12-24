@@ -142,7 +142,7 @@ export function mdToMrkdwn(input: string): string {
   // (code-span shield below uses a control-char sentinel, not spaces)
   // Shield code spans / fences so we don't rewrite syntax inside them.
   const spans: string[] = [];
-  const guarded = input.replace(/```[\s\S]*?```|`[^`\n]+`/g, (m) => {
+  const guarded = input.replace(/^[ \t]*(`{3,})(?!`)[^`\n]*\n[\s\S]*?^[ \t]*\1`*[ \t]*\r?$|```[^`\n]+```|`[^`\n]+`/gm, (m) => {
     spans.push(m);
     return `\u0000${spans.length - 1}\u0000`;
   });
@@ -633,19 +633,28 @@ export function buildCapacityRetryFlow(
 }
 
 /** Format action parameters that the card has not already displayed. */
-export function approvalFields(params: Record<string, unknown>, displayed: readonly string[] = []): string[] {
+export function approvalFields(params: Record<string, unknown>, displayed: readonly string[] = [], limit = MAX_APPROVAL_VALUE_CHARS): string[] {
   const lines: string[] = [];
   for (const [key, value] of Object.entries(params)) {
     if (value === undefined || displayed.includes(key)) continue;
-    const label = /^[\w.-]+$/.test(key) ? `**${key}:**` : `**\`${key.replace(/`/g, "'")}\`:**`;
-    const text = typeof value === "string" && value ? value : JSON.stringify(value, null, 2);
-    if (typeof value === "string" && text.length <= 200 && !text.includes("\n") && !text.includes("`")) {
+    const label = /^[\w.-]+$/.test(key) ? `**${key}:**` : `**\`${key.replace(/[`\r\n]/g, "'")}\`:**`;
+    if (["defaultDynamicFields", "dynamicFields", "customFields", "defaultCustomFields"].includes(key)
+      && value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length) {
+      lines.push(label, ...approvalFields(value as Record<string, unknown>, [], limit));
+      continue;
+    }
+    const list = Array.isArray(value) && value.length > 0 && value.every(
+      (item) => typeof item === "string" && item.length <= 200 && !/[`\r\n]/.test(item),
+    );
+    const text = list ? value.join(", ") : typeof value === "string" && value ? value : JSON.stringify(value, null, 2);
+    const inline = list || (typeof value === "string" && text.length <= 200 && !/[`\r\n]/.test(text));
+    if (inline && text.length <= limit) {
       lines.push(`${label} \`${text}\``);
       continue;
     }
-    const shown = text.length > MAX_APPROVAL_VALUE_CHARS ? text.slice(0, MAX_APPROVAL_VALUE_CHARS) : text;
+    const shown = text.slice(0, limit);
     const fence = "`".repeat(Math.max(3, longestBacktickRun(shown) + 1));
-    lines.push(label, `${fence}${typeof value === "string" ? "" : "json"}`, shown, fence);
+    lines.push(label, `${fence}${list || typeof value === "string" ? "" : "json"}`, shown, fence);
     if (shown.length < text.length) lines.push(`(${text.length} characters) _…${text.length - shown.length} more characters not shown_`);
   }
   return lines;
@@ -1027,7 +1036,7 @@ export function buildTicketProposalFlow(
         phase: 'proposed',
         title: approvalPreview(ticket.title, 300),
         status: 'TODO',
-        priority: ticket.priority ?? 'MEDIUM',
+        priority: ticket.priority ?? 'LOW',
         ...(ticket.eta ? { eta: ticket.eta } : {}),
         ...(ticket.assigneeId ? { assigneeId: ticket.assigneeId } : {}),
         approveAction: { type: 'submit', actionId: 'approve-write', successMessage: 'Approved' },

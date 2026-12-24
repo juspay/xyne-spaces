@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { approvalFields, approvalPreview, buildTicketProposalFlow, buildWriteApprovalFlow, type FlowDefinition } from "xyne-claw-shared";
+import { approvalFields, buildTicketProposalFlow, buildWriteApprovalFlow, type FlowDefinition } from "xyne-claw-shared";
 import { createLogger } from "../logger.js";
 import { buildAgentUpdateCardFlow } from "./agent-update-card.js";
 import { isAgentRunUser } from "./agent-owned-run.js";
@@ -62,8 +62,7 @@ export function formatActionDescription(tool: string, params: Record<string, unk
   const finish = (lines: string[], displayed: string[]) => [...lines, ...approvalFields(params, displayed)].join("\n");
 
   if (tool === "user-send-message") {
-    const fullContent = mentionShorthandToText(params["content"] as string ?? "");
-    const content = approvalPreview(fullContent, 300);
+    const content = mentionShorthandToText(params["content"] as string ?? "");
     const conversationId = params["conversationId"] as string | undefined;
     const channelId = params["channelId"] as string | undefined;
     const lines = [`**Send Message as You**`, ``];
@@ -79,15 +78,15 @@ export function formatActionDescription(tool: string, params: Record<string, unk
     } else if (conversationId) {
       lines.push(`**Destination:** reply in an existing thread`);
     }
-    if (content) lines.push(``, `**Message:** ${content}`);
-    return finish(lines, content && fullContent === params["content"] ? ["content"] : []);
+    if (content) lines.push("", ...approvalFields({ Message: content }, [], 300));
+    return finish(lines, content && content === params["content"] ? ["content"] : []);
   }
 
   if (tool === "spaces-create-ticket") {
     const title = params["title"] as string ?? "";
     const desc = params["description"] as string ?? "";
-    const lines = [`**Create Ticket**`, ``, `**Title:** ${approvalPreview(title, 300)}`];
-    if (desc) lines.push(`**Description:** ${approvalPreview(desc, 300)}`);
+    const lines = ["**Create Ticket**", "", ...approvalFields({ Title: title }, [], 300)];
+    if (desc) lines.push(...approvalFields({ Description: desc }, [], 300));
     return finish(lines, desc ? ["title", "description"] : ["title"]);
   }
 
@@ -96,13 +95,11 @@ export function formatActionDescription(tool: string, params: Record<string, unk
     const cc = fieldList(params["cc"]);
     const bcc = fieldList(params["bcc"]);
     const subject = (params["subject"] as string) ?? "";
-    const fullBody = (params["body"] as string) ?? "";
-    const body = approvalPreview(fullBody, 1500);
-    const lines = [`**Send Email from Ticket**`, ``, `**To:** ${approvalPreview(to) || "(nobody)"}`];
-    if (cc) lines.push(`**Cc:** ${approvalPreview(cc)}`);
-    if (bcc) lines.push(`**Bcc:** ${approvalPreview(bcc)}`);
-    if (subject) lines.push(`**Subject:** ${approvalPreview(subject)}`);
-    lines.push(``, `**Message:**`, body);
+    const body = (params["body"] as string) ?? "";
+    const lines = ["**Send Email from Ticket**", "", ...approvalFields({
+      To: to || "(nobody)", Cc: cc || undefined, Bcc: bcc || undefined, Subject: subject || undefined,
+    })];
+    lines.push("", ...approvalFields({ Message: body }, [], 1500));
     return finish(lines, ["to", "cc", "bcc", "subject", "body"].filter((key) => fieldList(params[key])));
   }
 
@@ -111,15 +108,16 @@ export function formatActionDescription(tool: string, params: Record<string, unk
     const tickets = Array.isArray(params["tickets"]) ? params["tickets"] as Array<Record<string, unknown>> : [];
     const lines = [`**${create ? "Create" : "Update"} ${tickets.length} Tickets**`, ``];
     if (options?.channelName) lines.push(`**Channel:** #${options.channelName}`);
-    lines.push(...approvalFields(params, tickets.length ? ["tickets"] : []));
+    const defaults = approvalFields(params, tickets.length ? ["tickets"] : []);
+    if (defaults.length) lines.push("**Defaults for tickets that omit the corresponding field**", ...defaults);
     const heading = create ? "title" : "ticketId";
     tickets.forEach((ticket, index) => {
       const label = String(ticket[heading] ?? (create ? "(untitled)" : "(no id)"));
-      lines.push(``, `**${index + 1}. ${approvalPreview(label, 300)}**`);
+      lines.push("", ...approvalFields({ [`Ticket-${index + 1}`]: label }, [], 300));
       const desc = ticket["description"];
       const displayed: string[] = [heading];
       if (typeof desc === "string" && desc) {
-        lines.push(`**Description:** ${approvalPreview(desc, 200)}`);
+        lines.push(...approvalFields({ Description: desc }, [], 200));
         displayed.push("description");
       }
       lines.push(...approvalFields(ticket, displayed));
@@ -131,7 +129,7 @@ export function formatActionDescription(tool: string, params: Record<string, unk
     const title = params["title"] as string ?? "Call";
     const startsAt = params["startsAt"] as string ?? "";
     const endsAt = params["endsAt"] as string ?? "";
-    const lines = [`**Schedule Call**`, ``, `**Title:** ${approvalPreview(title, 300)}`];
+    const lines = ["**Schedule Call**", "", ...approvalFields({ Title: title }, [], 300)];
     if (startsAt) lines.push(`**Starts:** ${new Date(startsAt).toLocaleString()}`);
     if (endsAt) lines.push(`**Ends:** ${new Date(endsAt).toLocaleString()}`);
     return finish(lines, ["title"]);
@@ -141,9 +139,9 @@ export function formatActionDescription(tool: string, params: Record<string, unk
     const docType = (params["docType"] as string ?? "fact").toUpperCase();
     const query = params["query"] as string ?? "";
     const tags = params["tags"] as string[] ?? [];
-    const lines = [`**Save to Knowledge Base (${approvalPreview(docType)})**`];
-    if (query) lines.push(``, `**Summary:** ${approvalPreview(query)}`);
-    if (tags.length > 0) lines.push(`**Tags:** ${approvalPreview(tags.join(", "))}`);
+    const lines = ["**Save to Knowledge Base**", ...approvalFields({
+      Type: docType, Summary: query || undefined, Tags: tags.length ? tags : undefined,
+    })];
     lines.push(``, `_See attached file for full content._`);
     return finish(lines, ["docType", "query", "tags"].filter((key) => fieldList(params[key])));
   }
@@ -153,10 +151,10 @@ export function formatActionDescription(tool: string, params: Record<string, unk
     const slug = (params["slug"] as string) ?? "";
     const description = (params["description"] as string) ?? "";
     const content = (params["content"] as string) ?? "";
-    const lines = [`**Create Skill**`, ``, `**Name:** ${approvalPreview(name)}`];
-    if (slug) lines.push(`**Slug:** \`${approvalPreview(slug)}\``);
-    if (description) lines.push(`**Description:** ${approvalPreview(description)}`);
-    lines.push(``, `**Content (${content.length} chars):**`, "```md", content.slice(0, 1500) + (content.length > 1500 ? "\n…(truncated)" : ""), "```");
+    const lines = ["**Create Skill**", "", ...approvalFields({
+      Name: name, Slug: slug || undefined, Description: description || undefined,
+    })];
+    lines.push("", ...approvalFields({ Content: content }, [], 1500));
     return finish(lines, ["name", "slug", "description", "content"].filter((key) => fieldList(params[key])));
   }
 
