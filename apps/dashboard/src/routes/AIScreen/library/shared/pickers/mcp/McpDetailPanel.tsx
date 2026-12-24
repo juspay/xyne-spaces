@@ -71,6 +71,8 @@ const MetaValue = ({ children }: { children: ReactNode }): ReactElement => (
 );
 
 const CopyEndpointButton = ({ value }: { value: string }): ReactElement => {
+  const redacted = value.includes('[redacted]');
+  const label = redacted ? 'Endpoint contains redacted values' : 'Copy endpoint';
   const [copied, setCopied] = useState(false);
   const copy = async (): Promise<void> => {
     try {
@@ -85,11 +87,12 @@ const CopyEndpointButton = ({ value }: { value: string }): ReactElement => {
     <button
       type='button'
       onClick={() => void copy()}
-      aria-label='Copy endpoint'
-      title='Copy endpoint'
+      disabled={redacted}
+      aria-label={label}
+      title={label}
       data-track-category='Claw Agents'
       data-track-name='Create agent v2: copy MCP endpoint'
-      className='flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+      className='flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50'
     >
       {copied ? (
         <CopyCopied className='size-4' aria-hidden />

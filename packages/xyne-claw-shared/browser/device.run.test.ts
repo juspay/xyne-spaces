@@ -200,7 +200,15 @@ describe("prepareChatTurn", () => {
 });
 
 it("shows approved tools separately from new tools and asks for empty grants again", () => {
-  const catalog = [{ name: "read", riskLevel: "read" }, { name: "create", riskLevel: "write" }, { name: "list", riskLevel: "read" }];
+  const catalog = [
+    { name: "read", riskLevel: "write", needsApproval: false },
+    { name: "create", riskLevel: "read", needsApproval: true },
+    { name: "list", riskLevel: "read", needsApproval: false },
+  ];
+  const incomplete = [...catalog, { name: "other", riskLevel: "read" }];
+  for (const feature of ["app-connectors", "automation-approve"] as const) {
+    expect(connectionApproval(feature, incomplete)).toEqual({ active: false, tools: [], label: "No tools available." });
+  }
   const grant = { server: "github", feature: "app-connectors", tools: ["read"] };
   expect(connectionApproval("app-connectors", catalog, grant)).toEqual({
     active: true, tools: ["list", "read"], label: "Allowed tools: read. Turn off and on again to allow new tools: list.",

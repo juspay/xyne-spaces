@@ -5,15 +5,25 @@ const inlineTypes = new Set([
 
 export function openAttachmentBlob(blob: Blob, filename: string): void {
   const mime = blob.type.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-  if (/^(?:text\/html|image\/svg|.+[+/]xml)$/.test(mime) || /\.(?:html?|xhtml?|svgz?|xml|xsl|xslt)$/i.test(filename.trim())) {
+  const documentExtension = /\.(html?|xhtml?|svgz?|xml|xsl|xslt)$/i.exec(filename.trim());
+  if (/^(?:text\/(?:plain|markdown|csv|json)|application\/json)$/.test(mime)) {
+    blob = blob.slice(0, blob.size, "text/plain");
+  } else if (/^(?:text\/html|image\/svg|.+[+/]xml)$/.test(mime) || documentExtension) {
+    if (documentExtension && (!mime || mime === "application/octet-stream")) {
+      const type = /^\.svg/i.test(documentExtension[0]) ? "image/svg+xml"
+        : /^\.x?htm/i.test(documentExtension[0]) ? "text/html" : "application/xml";
+      blob = blob.slice(0, blob.size, type);
+    }
     openSandboxedPreview(blob, "Attachment");
-  } else if (inlineTypes.has(mime)) {
-    const url = URL.createObjectURL(blob);
-    window.open(url, "_blank", "noopener,noreferrer");
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  } else {
+    return;
+  } else if (!inlineTypes.has(mime)) {
     downloadBlob(blob, filename);
+    return;
   }
+
+  const url = URL.createObjectURL(blob);
+  window.open(url, "_blank", "noopener,noreferrer");
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 export function downloadBlob(blob: Blob, filename: string): void {

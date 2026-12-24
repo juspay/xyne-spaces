@@ -8,6 +8,7 @@ vi.mock("../config.js", () => ({
   },
 }));
 
+const { serviceForUrl } = await import("./internal-service-auth.js");
 const { providerFetch, callbackFetch, SafeFetchError } = await import("./safe-fetch.js");
 
 const MEDIA_HOSTS = ["graph.facebook.com", "lookaside.fbsbx.com"];
@@ -56,6 +57,7 @@ describe("callbackFetch", () => {
   ])("delivers to %s and stops at a redirect", async (origin) => {
     const fetchMock = vi.fn(async () => Response.redirect("http://other.xyne-apps.svc/", 302));
     vi.stubGlobal("fetch", fetchMock);
+    expect(serviceForUrl(origin)).toBe(origin.includes("runtime") ? "xyne-claw" : "xyne-spaces");
     expect((await callbackFetch(origin + "/result", { method: "POST" })).status).toBe(302);
     expect(fetchMock).toHaveBeenCalledOnce();
   });
@@ -78,6 +80,7 @@ describe("callbackFetch", () => {
   ])("requires a callback service at %s", async (origin) => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
+    expect(serviceForUrl(origin)).toBeUndefined();
     await expect(callbackFetch(origin + "/result")).rejects.toMatchObject({ code: "not-config-origin" });
     expect(fetchMock).not.toHaveBeenCalled();
   });

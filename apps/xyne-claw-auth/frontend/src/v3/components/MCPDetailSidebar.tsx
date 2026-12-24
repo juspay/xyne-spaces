@@ -351,6 +351,8 @@ export function MCPDetailSidebar({
     }
   };
 
+  const redacted = server.url?.includes("[redacted]");
+  const copyLabel = redacted ? "Endpoint contains redacted values" : "Copy URL";
   const [copied, setCopied] = useState(false);
 
   // Auto health-check when sidebar opens. The hook owns freshness (TTL):
@@ -664,9 +666,10 @@ export function MCPDetailSidebar({
                 <button
                   data-id="mcp-sidebar-copy-url-btn"
                   onClick={handleCopyUrl}
-                  className="shrink-0 text-xyne-fg-tertiary transition-colors hover:text-xyne-fg-primary"
-                  title="Copy URL"
-                  aria-label="Copy URL"
+                  className="shrink-0 text-xyne-fg-tertiary transition-colors hover:text-xyne-fg-primary disabled:opacity-50"
+                  disabled={redacted}
+                  title={copyLabel}
+                  aria-label={copyLabel}
                 >
                   {copied ? <CheckIcon size={14} weight="bold" /> : <CopyIcon size={14} />}
                 </button>

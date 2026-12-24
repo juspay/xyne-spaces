@@ -62,14 +62,6 @@ async function handleCommand(req: Request, res: Response): Promise<void> {
       res.status(401).json({ success: false, error: "Unauthorized" });
       return;
     }
-    // The signed timestamp can be ahead of us. Include its last accepted second.
-    const timestamp = Number(req.headers["x-slack-request-timestamp"]);
-    const ttl = Math.max(1, timestamp + MAX_TIMESTAMP_SKEW_SECONDS + 1 - Math.floor(Date.now() / 1000));
-    const claimed = await redisService.getConnection().set(`slack:command:${signature.toLowerCase()}`, "1", "EX", ttl, "NX");
-    if (claimed !== "OK") {
-      res.sendStatus(200);
-      return;
-    }
     const surfaceAgent = await findSurfaceAgentByCommand(
       tenant.surface.id,
       tenant.connectedSurface.orgId,
@@ -77,6 +69,22 @@ async function handleCommand(req: Request, res: Response): Promise<void> {
     );
     if (!surfaceAgent) {
       res.json({ response_type: "ephemeral", text: `No agent is registered for ${command} yet.` });
+      return;
+    }
+    // The signed timestamp can be ahead of us. Include its last accepted second.
+    const timestamp = Number(req.headers["x-slack-request-timestamp"]);
+    const ttl = Math.max(1, timestamp + MAX_TIMESTAMP_SKEW_SECONDS + 1 - Math.floor(Date.now() / 1000));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const claimed = await Promise.race([
+      redisService.getConnection().set(`slack:command:${signature.toLowerCase()}`, "1", "EX", ttl, "NX"),
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, 1000); }),
+    ]).finally(() => clearTimeout(timer));
+    if (claimed === undefined) {
+      res.sendStatus(503);
+      return;
+    }
+    if (claimed !== "OK") {
+      res.sendStatus(200);
       return;
     }
     // Slack's 3-second deadline: acknowledge ephemerally, then work async.

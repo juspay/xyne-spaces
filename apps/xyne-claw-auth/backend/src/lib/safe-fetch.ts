@@ -107,7 +107,7 @@ export async function providerFetch(rawUrl: string, hosts: readonly string[], in
 }
 
 // Spaces advertises either backend service name in the same Kubernetes namespace.
-function spacesServiceOrigin(origin: string): string {
+export function spacesServiceOrigin(origin: string): string {
   return origin.replace(/^(https?:\/\/xyne-backend)(?:-02)?(\.[\w-]+\.svc)(?:\.cluster\.local)?(:\d+)?$/, "$1$2$3");
 }
 

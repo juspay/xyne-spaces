@@ -4891,7 +4891,10 @@ async function resolveTicketForEmail(
   auth?: SpacesAuthContext,
 ): Promise<TicketEmailTarget | null> {
   if (args.conversationId) {
-    return (await resolveSpacesTicketRefs({ conversationIds: [args.conversationId] }, auth))[0] ?? null;
+    return (await resolveSpacesTicketRefs({ conversationIds: [args.conversationId] }, auth).catch((error) => {
+      if (error?.status === 403) return [];
+      throw error;
+    }))[0] ?? null;
   }
   const ticketId = args.ticketId;
   if (!ticketId) return null;
@@ -5042,7 +5045,7 @@ function normalizeEmailList(value: unknown): string[] {
 // only ships attachments from the @mention message itself; without these
 // tools, the agent has no way to reach files posted earlier in the
 // thread. Both tools read attachment details through /api/attachments/claw
-// (MessageAttachmentsACL, workspaceId scoped).
+// which checks the caller’s access to each attachment in the workspace.
 
 interface SignedAttachmentUrlResponse {
   url: string;
@@ -5221,7 +5224,7 @@ const spacesThreadAttachments: ToolDef = {
       );
 
       if (rows.length === 0) {
-        return ok(`No attachments in conversation ${conversationId}.`);
+        return ok(`No attachments you can open in conversation ${conversationId}.`);
       }
 
       const citations: Citation[] = [];
@@ -6894,7 +6897,10 @@ const spacesMyItems: ToolDef = {
         }
         const ticketIds = ids("TICKET");
         if (ticketIds.length > 0) {
-          const ts = await resolveSpacesTicketRefs({ ids: ticketIds });
+          const ts = await resolveSpacesTicketRefs({ ids: ticketIds }).catch((error) => {
+            if (error?.status === 403) return [];
+            throw error;
+          });
           for (const t of ts)
             if (t.id)
               target.set(`TICKET:${t.id}`, {

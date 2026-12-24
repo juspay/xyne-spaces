@@ -6,6 +6,7 @@ export interface IntegrationToolEntry {
   slug: string;
   name: string;
   description: string;
+  needsApproval?: boolean;
   riskLevel: 'read' | 'write' | 'destructive';
 }
 

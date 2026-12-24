@@ -52,7 +52,7 @@ export function McpConnectionDelegations({
   catalog,
 }: {
   serverType: string;
-  catalog: readonly { name: string; riskLevel: string }[];
+  catalog: readonly { name: string; needsApproval?: boolean }[];
 }): ReactElement {
   const { user } = useAuth();
   const queryClient = useQueryClient();

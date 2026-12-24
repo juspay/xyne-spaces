@@ -11,10 +11,8 @@
  * Header `x-spaces-event: <JWT>`, typ "claw-event+jwt",
  * claims { iss "xyne-spaces", aud "xyne-claw-auth", sub, ws, app, prp "event:<type>", bh, iat, exp (+5 min), jti }.
  *
- * A message, or a card click, that starts a run also carries Spaces' word for which agent it went
- * to, for Claw's data plane (`clawRunAgent`, mintRunAgentToken): typ "claw-run-agent+jwt", claims
- * { iss "xyne-spaces", aud "xyne-claw-data-plane", msg, app, iat, exp (+5 min), jti }. The person's
- * browser signs the message; this names the agent, so claw-auth can't start that run as another.
+ * Message and card events can carry a Spaces agent token (`clawRunAgent`).
+ * The data plane checks the run's agent against the agents named in the browser signature.
  *
  * An event that starts a run also carries a bot note (claw/botNote.ts) for the agent's replies.
  */
@@ -50,8 +48,7 @@ export async function agentInstallsForUsers(userIds: string[]): Promise<AgentIns
 const CLAW_RUN_AGENT_TYP = 'claw-run-agent+jwt';
 
 /**
- * Spaces' word to Claw's data plane that message `messageId` went to the agent with app `appId`
- * (plane/devices.rs check_run_agent): the run it starts is that agent's, whatever claw-auth says.
+ * Signs the message and app ids for the event's optional `clawRunAgent` field.
  * Undefined when Spaces has no signing key.
  */
 export function mintRunAgentToken(appId: string, messageId: string): string | undefined {

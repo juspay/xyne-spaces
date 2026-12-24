@@ -26,6 +26,26 @@ test("document types and filenames open inside an empty sandbox", async () => {
   }
 });
 
+test("text attachments open as plain text even with an HTML filename", async () => {
+  for (const type of ["text/plain; charset=utf-8", "text/markdown", "text/csv", "text/json", "application/json"]) {
+    openAttachmentBlob(new Blob(["<b>hello</b>"], { type }), "note.html");
+    const preview = opened.pop();
+    assert.equal(preview.type, "text/plain");
+    assert.equal(await preview.text(), "<b>hello</b>");
+  }
+});
+
+test("generic documents use their filename type inside the sandbox", async () => {
+  for (const [name, mime] of [["a.html", "text/html"], ["a.SVG", "image/svg+xml"], ["a.xml", "application/xml"]]) {
+    for (const type of ["", "application/octet-stream"]) {
+      openAttachmentBlob(new Blob(["hello"], { type }), name);
+      const html = await opened.pop().text();
+      const [, url] = html.match(/sandbox="" .*src="(blob:[^"]+)"/);
+      assert.equal(resolveObjectURL(url).type, mime);
+    }
+  }
+});
+
 test("designs allow scripts within the sandbox", async () => {
   openSandboxedPreview(new Blob(), "Design");
   assert.match(await opened[0].text(), /sandbox="allow-scripts allow-forms allow-modals"/);

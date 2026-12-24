@@ -1,11 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const listSpacesTickets = vi.fn();
+vi.mock("xyne-claw-shared/mcp/spaces-api/channels", () => ({
+  listChannels: async () => ({ channels: [{ id: "ch", name: "general" }] }),
+}));
 const getClawMessage = vi.fn();
 vi.mock("xyne-claw-shared/mcp/spaces-api/messages", () => ({
   getClawMessage: (...args: unknown[]) => getClawMessage(...args),
 }));
 const ENC = "ENC:v1|tk-1|c2VhbGVkIHRleHQ=";
 vi.mock("xyne-claw-shared/mcp/spaces-api/tickets", () => ({
+  listSpacesTickets,
   getSpacesTicket: async () => ({ id: "t1", xyneId: "PLAT-9", title: ENC, description: ENC, conversationId: "c3" }),
 }));
 vi.mock("xyne-claw-shared/mcp/spaces-api/canvases-calls", () => ({
@@ -18,12 +23,20 @@ vi.mock("xyne-claw-shared/mcp/xyne-spaces-client", () => ({
   spacesFetchBuffer: vi.fn(),
 }));
 
-const { buildAttachedContextPayload, normalizeAttachedContext } = await import(
+const { searchContextItems, buildAttachedContextPayload, normalizeAttachedContext } = await import(
   "./agentChatContextService.js"
 );
 
 describe("context picked from the composer's @ menu", () => {
   beforeEach(() => getClawMessage.mockReset());
+
+  it("keeps channel matches when ticket search is forbidden in all results", async () => {
+    listSpacesTickets.mockRejectedValue({ status: 403 });
+    await expect(searchContextItems("all", "gen", 10)).resolves.toMatchObject([{ id: "ch" }]);
+    await expect(searchContextItems("ticket", "gen", 10)).rejects.toMatchObject({ status: 403 });
+    listSpacesTickets.mockRejectedValueOnce({ status: 500 });
+    await expect(searchContextItems("all", "gen", 10)).rejects.toMatchObject({ status: 500 });
+  });
 
   it("accepts messages, people and shared files", () => {
     const { items, error } = normalizeAttachedContext([

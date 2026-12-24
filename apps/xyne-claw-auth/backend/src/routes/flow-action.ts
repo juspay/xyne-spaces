@@ -291,12 +291,11 @@ interface ActionRequest {
   deviceSignature?: string;
   /**
    * The clicking browser's signature for the run this click starts (devices.rs op "run": {
-   * conversation, message: context.messageId, card: { action: actionId, values: sha256(canonical
+   * conversation, agent, message: context.messageId, card: { action: actionId, values: sha256(canonical
    * values) } }), put here by Spaces from the click. Required for such a click (cardClickStartsRun).
    */
   runSignature?: string;
-  /** Spaces' signed word that the card's message is this agent's (its claw/events.ts
-   *  mintRunAgentToken), for the data plane to check the run's agent against. */
+  /** Optional Spaces agent token. The data plane checks the agent named in the browser's run signature. */
   clawRunAgent?: string;
 }
 

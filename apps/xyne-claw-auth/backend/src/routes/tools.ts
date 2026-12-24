@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { asyncHandler, ok, badRequest } from "../lib/http.js";
 import { prisma } from "../db.js";
-import { resolveConnectorDefinition } from "../mcp/connector-definitions.js";
+import { isWriteTool, resolveConnectorDefinition } from "../mcp/connector-definitions.js";
 import { guard } from "../acl/guard.js";
 import { isPerson, isPersonInOrg, principalOf } from "../acl/principal.js";
 import * as org from "../acl/policies/org.js";
@@ -92,6 +92,7 @@ export type IntegrationToolEntry = {
   slug: string;
   name: string;
   description: string;
+  needsApproval?: boolean;
   riskLevel: "read" | "write" | "destructive";
 };
 
@@ -236,17 +237,13 @@ export async function buildAvailableToolsCatalog(tenantUniqueId: string | undefi
 
     // Direct tools = tools marked as write tools in adapters
     const writeTools: Array<{ name: string; source: string }> = [];
-    // Per-server write-tool sets for quick lookup when classifying risk and
-    // building integration cards below.
-    const writeToolsByType = new Map<string, Set<string>>();
+    const definitions = new Map<string, Awaited<ReturnType<typeof resolveConnectorDefinition>>>();
     for (const server of servers) {
       const definition = await resolveConnectorDefinition(server.type, orgId);
-      const set = new Set<string>();
+      definitions.set(server.type, definition);
       for (const toolName of definition?.writeTools ?? []) {
         writeTools.push({ name: toolName, source: server.type });
-        set.add(toolName);
       }
-      writeToolsByType.set(server.type, set);
     }
 
     // Custom tool sources (google, research-agent, sandbox, etc.)
@@ -274,7 +271,7 @@ export async function buildAvailableToolsCatalog(tenantUniqueId: string | undefi
     // tools — see types.ts comments.
     for (const server of servers) {
       const type = server.type;
-      const definition = await resolveConnectorDefinition(type, orgId);
+      const definition = definitions.get(type);
       const list = serverTools[type] ?? [];
       for (const toolName of [...(definition?.writeTools ?? []), ...(definition?.staticTools ?? [])]) {
         if (!list.some((t) => t.name === toolName)) list.push({ slug: toolName, name: toolName });
@@ -305,13 +302,14 @@ export async function buildAvailableToolsCatalog(tenantUniqueId: string | undefi
     //    the server row exists; per-user OAuth state lives elsewhere.
     for (const server of servers) {
       const type = server.type;
-      const writeSet = writeToolsByType.get(type) ?? new Set<string>();
+      const definition = definitions.get(type);
       const entries = (serverTools[type] ?? []).map((t) => {
-        const isWrite = writeSet.has(t.name);
+        const isWrite = definition?.writeTools.includes(t.name) ?? false;
         return {
           slug: t.slug,
           name: t.name,
           description: descriptionByName.get(t.name) ?? "",
+          needsApproval: isWriteTool(definition, t.name),
           riskLevel: classifyRisk(t.name, isWrite),
         } satisfies IntegrationToolEntry;
       });

@@ -119,10 +119,12 @@ export type ConnectionDelegation = z.infer<typeof ConnectionDelegation>;
 /** The tools shown beside a feature's switch and signed when it is turned on. */
 export function connectionApproval(
   feature: ConnectionFeature,
-  catalog: readonly { name: string; riskLevel: string }[],
+  catalog: readonly { name: string; needsApproval?: boolean }[],
   grant?: ConnectionDelegation,
 ) {
-  const eligible = catalog.filter((t) => feature === "app-connectors" ? t.riskLevel === "read" : t.riskLevel !== "read");
+  const eligible = catalog.every((t) => typeof t.needsApproval === "boolean")
+    ? catalog.filter((t) => t.needsApproval === (feature !== "app-connectors"))
+    : [];
   const tools = [...new Set(eligible.map((t) => t.name))].sort();
   const approved = grant?.tools ?? [];
   const active = approved.length > 0;

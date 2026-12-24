@@ -179,7 +179,10 @@ export async function searchContextItems(
   if (type === "all") {
     const [channels, tickets, canvases, calls, apps] = await Promise.all([
       searchChannels(query, safeLimit, auth),
-      searchTickets(query, safeLimit, auth),
+      searchTickets(query, safeLimit, auth).catch((error) => {
+        if (error?.status === 403) return [];
+        throw error;
+      }),
       searchCanvases(query, safeLimit, auth),
       searchCalls(query, safeLimit, auth),
       requester ? searchApps(query, safeLimit, requester) : Promise.resolve([]),

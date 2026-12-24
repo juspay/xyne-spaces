@@ -463,6 +463,11 @@ const ClawMcpDetailV2 = (): ReactElement => {
                         action: (
                           <CopyButton
                             value={server.url}
+                            disabledReason={
+                              server.url.includes('[redacted]')
+                                ? 'Endpoint contains redacted values'
+                                : undefined
+                            }
                             label='Copy endpoint'
                             trackName='MCP detail v2: copy endpoint'
                           />
@@ -496,6 +501,11 @@ const ClawMcpDetailV2 = (): ReactElement => {
                 action={
                   <CopyButton
                     value={configJson}
+                    disabledReason={
+                      configJson.includes('[redacted]')
+                        ? 'Configuration contains redacted values'
+                        : undefined
+                    }
                     label='Copy configuration'
                     trackName='MCP detail v2: copy configuration'
                   />

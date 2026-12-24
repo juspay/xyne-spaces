@@ -109,7 +109,7 @@ vi.mock("../../../redis.js", () => {
       getConnection: () => ({
         set: async (key: string, value: string, ex: string, ttl: number, mode?: string) => {
           if (mode === "NX") {
-            mocks.commandClaim(key, ex, ttl);
+            await mocks.commandClaim(key, ex, ttl);
             if (store.has(key)) return null;
           }
           store.set(key, value);
@@ -1306,10 +1306,25 @@ describe("Slack slash commands", () => {
       expect(mocks.commandClaim).not.toHaveBeenCalled();
       mocks.acceptedSecrets.add(mocks.connectedSigningSecret);
       expect((await request("POST", "/commands", options)).status).toBe(200);
+      expect(mocks.commandClaim).not.toHaveBeenCalled();
+      mocks.surfaceAgent = { agent: { name: "Helper" } };
+      expect((await request("POST", "/commands", options)).status).toBe(200);
       expect(mocks.commandClaim).toHaveBeenCalledWith(`slack:command:${signature}`, "EX", 601);
     } finally {
       clock.mockRestore();
     }
+  });
+
+  it("returns 503 when recording a command takes over a second", async () => {
+    mocks.connectedSigningSecret = "umbrella-secret";
+    mocks.acceptedSecrets.add("umbrella-secret");
+    mocks.surfaceAgent = { agent: { name: "Helper" } };
+    mocks.commandClaim.mockImplementationOnce(() => new Promise(resolve => setTimeout(resolve, 1500)));
+    const response = await request("POST", "/commands", {
+      signature: `v0=${randomBytes(32).toString("hex")}`,
+      body: { team_id: "T123", command: "/helper" },
+    });
+    expect(response.status).toBe(503);
   });
 
   it("dispatches a slash command once with the umbrella bot token", async () => {
