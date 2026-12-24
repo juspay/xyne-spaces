@@ -5,15 +5,18 @@
  * server, with their passkey. claw-auth proposes; the data plane checks the admin and the passkey.
  *
  *   proposed   what each agent can use today that is someone else's: an agent it calls
- *              (`agent:<id>`, its connection), an org subagent's (`subagent:<id>`), the org's
- *              (`global`, the org's own row; never for a connector
- *              that uses each person's own login).
+ *              (`agent:<id>`, its connection), an org subagent's (`subagent:<id>`).
+ *   shared     the org's own logins (`global`; never for a connector that uses each person's own
+ *              login), granted once for every agent (EVERY_AGENT) or to chosen ones.
  *   requests   what an org admin has still to grant (`grantRequests`): proposed, not yet granted.
  */
 import { z } from "zod";
 import { prisma } from "../db.js";
 import { deviceCall } from "./data-plane.js";
 import { orgCredentialsFallBack } from "./connector-availability.js";
+
+/** The agent of a grant to every agent of the org; only a `global` one has it. */
+export const EVERY_AGENT = "*";
 
 /** Someone else's connection on a server, for an agent. */
 export type AgentGrant = { server: string; credential: string };
@@ -29,17 +32,13 @@ function calleeSlugs(config: unknown): string[] {
 /** For each of `agents` (in `orgId`), by id: the grants it needs to work as it can today. */
 export async function proposedGrants(orgId: string, agents: ReadonlyArray<{ id: string; config: unknown }>): Promise<Map<string, AgentGrant[]>> {
   const slugs = [...new Set(agents.flatMap((a) => calleeSlugs(a.config)))];
-  const [callees, subagents, globals] = await Promise.all([
+  const [callees, subagents] = await Promise.all([
     slugs.length === 0 ? [] : prisma.agent.findMany({ where: { orgId, slug: { in: slugs } }, select: { id: true, slug: true } }),
     prisma.subagentMcpConnection.findMany({ where: { subagent: { orgId } }, select: { subagentDefinitionId: true, mcpServer: { select: { type: true } } } }),
-    prisma.globalMcpCredentials.findMany({ where: { orgId }, select: { mcpServer: { select: { type: true, isOauth: true } } } }),
   ]);
   const calleeConnections =
     callees.length === 0 ? [] : await prisma.agentMcpConnection.findMany({ where: { agentId: { in: callees.map((c) => c.id) } }, select: { agentId: true, mcpServer: { select: { type: true } } } });
-  const orgWide = [
-    ...globals.filter((g) => orgCredentialsFallBack(g.mcpServer.type, g.mcpServer.isOauth)).map((g) => ({ server: g.mcpServer.type, credential: "global" })),
-    ...subagents.map((s) => ({ server: s.mcpServer.type, credential: `subagent:${s.subagentDefinitionId}` })),
-  ];
+  const orgWide = subagents.map((s) => ({ server: s.mcpServer.type, credential: `subagent:${s.subagentDefinitionId}` }));
   const key = (g: AgentGrant) => `${g.server} ${g.credential}`;
   return new Map(
     agents.map((agent) => {
@@ -51,18 +50,32 @@ export async function proposedGrants(orgId: string, agents: ReadonlyArray<{ id: 
   );
 }
 
+/** The org's own login for `server`: granted to every agent, or to `agents` (ids). */
+export type SharedLogin = { server: string; everyAgent: boolean; agents: string[] };
+
+/** The org's own logins, and any still granted whose login is gone, so an admin can remove it. */
+async function sharedLogins(orgId: string, grants: ReadonlyArray<AgentGrant & { agent: string }>): Promise<SharedLogin[]> {
+  const rows = await prisma.globalMcpCredentials.findMany({ where: { orgId }, select: { mcpServer: { select: { type: true, isOauth: true } } } });
+  const given = grants.filter((g) => g.credential === "global");
+  const servers = new Set([...rows.filter((r) => orgCredentialsFallBack(r.mcpServer.type, r.mcpServer.isOauth)).map((r) => r.mcpServer.type), ...given.map((g) => g.server)]);
+  return [...servers].sort().map((server) => {
+    const agents = given.filter((g) => g.server === server).map((g) => g.agent);
+    return { server, everyAgent: agents.includes(EVERY_AGENT), agents: agents.filter((a) => a !== EVERY_AGENT) };
+  });
+}
+
 export type GrantRequest = { agentId: string; slug: string; name: string; grants: AgentGrant[] };
 
 /**
  * The grants an org admin has still to give in their org: each agent's proposed grants it doesn't
- * have yet. `names`: the org's agents' names by id, for `agent:<id>` grants.
+ * have yet; and the org's own logins with who may use them. `names`: the org's agents' names by id.
  */
-export async function grantRequests(admin: { orgId: string; userId: string }): Promise<{ requests: GrantRequest[]; names: Record<string, string> }> {
+export async function grantRequests(admin: { orgId: string; userId: string }): Promise<{ requests: GrantRequest[]; shared: SharedLogin[]; names: Record<string, string> }> {
   const agents = await prisma.agent.findMany({ where: { orgId: admin.orgId }, select: { id: true, slug: true, name: true, config: true }, orderBy: { name: "asc" } });
   const [proposed, { grants }] = await Promise.all([proposedGrants(admin.orgId, agents), deviceCall("agent-grants", admin, {}).then((r) => GrantList.parse(r))]);
   const has = new Set(grants.map((g) => `${g.agent} ${g.server} ${g.credential}`));
   const requests = agents
     .map((a) => ({ agentId: a.id, slug: a.slug, name: a.name, grants: (proposed.get(a.id) ?? []).filter((g) => !has.has(`${a.id} ${g.server} ${g.credential}`)) }))
     .filter((r) => r.grants.length > 0);
-  return { requests, names: Object.fromEntries(agents.map((a) => [a.id, a.name])) };
+  return { requests, shared: await sharedLogins(admin.orgId, grants), names: Object.fromEntries(agents.map((a) => [a.id, a.name])) };
 }

@@ -3447,7 +3447,11 @@ export function proofErrorText(reason: string): string {
 export const listDevices = devices.list;
 
 export type AccessRequest = { agentId: string; slug: string; name: string; grants: AgentGrant[] };
-export type AccessRequests = { orgId: string | null; orgAdmin?: boolean; requests: AccessRequest[]; names: Record<string, string> };
+/** The org's own login for `server`: granted to every agent, or to `agents` (ids). */
+export type SharedLogin = { server: string; everyAgent: boolean; agents: string[] };
+/** The agent of a grant of the org's own login to every agent (backend lib/agent-grants.ts). */
+export const EVERY_AGENT = "*";
+export type AccessRequests = { orgId: string | null; orgAdmin?: boolean; requests: AccessRequest[]; shared: SharedLogin[]; names: Record<string, string> };
 
 /** Agents using others' connections not yet granted, for an org admin (backend agents /grant-requests). */
 export async function accessRequests(userId: string): Promise<AccessRequests> {
