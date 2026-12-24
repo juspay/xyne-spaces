@@ -63,6 +63,13 @@ describe("openChatTitles", () => {
     expect(sent[1]!.body.chats.map((c) => c.ref)).toEqual([ref(3)]);
   });
 
+  it("doesn't list a chat started by a Spaces message under the message's id", async () => {
+    const task = "Reply to message 2e191e4e-0000-4000-8000-000000000001 in this conversation.";
+    texts.set(ref(6), task);
+    await openChatTitles("/claw", [chat(6)]);
+    expect([chat(6).title, task, `${task} Thanks`].map(chatTitleText)).toEqual(["Conversation in Spaces", "Conversation in Spaces", `${task} Thanks`]);
+  });
+
   it("asks for at most 100 at a time, and for nothing when no title is sealed", async () => {
     await openChatTitles("/claw", Array.from({ length: 101 }, (_, n) => chat(1000 + n)));
     expect(sent.map((s) => s.body.chats.length)).toEqual([100, 1]);

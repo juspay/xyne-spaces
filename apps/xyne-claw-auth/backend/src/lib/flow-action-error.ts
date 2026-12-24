@@ -37,6 +37,8 @@ const SPACES_STATUS_RE = /Spaces (?:app )?API (\d{3})\b/i;
 const HTTP_STATUS_RE = /\bHTTP (\d{3})\b/;
 const NETWORK_RE =
   /Spaces (?:app )?API network error|timed? ?out|timeout|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|fetch failed|socket hang up|unreachable/i;
+/** A 5xx named only in the text: the bot's send (`Spaces 502: …`, lib/bot-send.ts) or a connector's own error. */
+const UPSTREAM_5XX_RE = /\bSpaces 5\d\d:|\bstatus code 5\d\d\b|\b5\d\d (?:Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)\b/i;
 const CONNECTION_RE =
   /invalid_grant|unauthorized_client|token (?:has )?(?:expired|been revoked)|refresh token|no connection for user|reauth|re-auth|bad credentials|invalid (?:api key|access token|credentials)|\b401 unauthorized\b/i;
 const CONVERSATION_NOT_FOUND_RE = /conversation not found/i;
@@ -146,7 +148,10 @@ export class BotNotInChannelError extends Error {
   override name = "BotNotInChannelError";
 }
 
-/** Classify a thrown / returned tool failure into a typed, user-readable error. */
+/** The service failed or didn't answer. The error can't show that nothing was written, so it never says a retry is safe. */
+const MAYBE_DONE = "The service reported a problem, but this may have gone through. Check before you try again, so it doesn't happen twice.";
+
+/** Classify a thrown / returned failure of an approved write into a typed, user-readable error. */
 export function classifyToolError(err: unknown, ctx: ClassifyToolErrorContext): FlowActionErrorResponse {
   if (isSpacesUserTokenRequired(err)) {
     return flowActionError("PERMISSION_DENIED", SPACES_USER_TOKEN_REQUIRED.message);
@@ -166,10 +171,13 @@ export function classifyToolError(err: unknown, ctx: ClassifyToolErrorContext): 
     code = "NOT_FOUND";
   } else if (CONNECTION_RE.test(raw)) {
     code = "CONNECTION_REQUIRED";
-  } else if (status === 0 || NETWORK_RE.test(raw)) {
+  } else if (status === 0 || NETWORK_RE.test(raw) || UPSTREAM_5XX_RE.test(raw)) {
     code = "UPSTREAM_UNAVAILABLE";
   } else {
     code = "INTERNAL";
+  }
+  if (code === "UPSTREAM_UNAVAILABLE") {
+    return { ...flowActionError(code, MAYBE_DONE), retryable: false };
   }
   return flowActionError(code, userMessageFor(code, ctx.tool, extractUpstreamMessage(err), raw));
 }
