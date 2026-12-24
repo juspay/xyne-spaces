@@ -1,5 +1,17 @@
-import { type ReactElement, useCallback, useEffect, useState } from 'react';
-import type { SpacesMcpStatus } from '@/types/electron';
+import { type ReactElement, useCallback, useEffect, useId, useState } from 'react';
+import {
+  CODE_LENGTH,
+  ENTER_FULL_CODE,
+  formatCountdown,
+  normalizeCode,
+  resendAvailableAt,
+} from '@xyne/shared/hooks';
+import { Input } from '@/components/ui/Input';
+import type {
+  SpacesMcpCodeRequest,
+  SpacesMcpSignInResult,
+  SpacesMcpStatus,
+} from '@/types/electron';
 import { cn } from '@/utils/classNames';
 import { spacesBaseUrl } from '../developerTools';
 import { Callout, CodeBlock, InlineCode, Text } from './docPrimitives';
@@ -16,6 +28,10 @@ function desktopBridge(): {
   signIn: NonNullable<NonNullable<Window['electronAPI']>['signInSpacesMcp']>;
   /** Absent in the first desktop builds with the bridge, which had no sign-out */
   signOut: NonNullable<Window['electronAPI']>['signOutSpacesMcp'];
+  /** Key verification: absent in desktop builds before it, which never report `unverified` */
+  verify: NonNullable<Window['electronAPI']>['verifySpacesMcpKey'];
+  submitCode: NonNullable<Window['electronAPI']>['submitSpacesMcpCode'];
+  resendCode: NonNullable<Window['electronAPI']>['resendSpacesMcpCode'];
 } | null {
   const api = window.electronAPI;
   if (typeof api?.getSpacesMcpStatus !== 'function' || typeof api.signInSpacesMcp !== 'function') {
@@ -25,6 +41,9 @@ function desktopBridge(): {
     getStatus: api.getSpacesMcpStatus,
     signIn: api.signInSpacesMcp,
     signOut: typeof api.signOutSpacesMcp === 'function' ? api.signOutSpacesMcp : undefined,
+    verify: api.verifySpacesMcpKey,
+    submitCode: api.submitSpacesMcpCode,
+    resendCode: api.resendSpacesMcpCode,
   };
 }
 
@@ -50,6 +69,11 @@ function TerminalSignIn({ baseUrl }: { baseUrl: string }): ReactElement {
         code={`XYNE_SPACES_BASE_URL=${baseUrl} npx -y ${MCP_PACKAGE} login`}
         trackName='Spaces MCP: copy login command'
       />
+      <Text>
+        Spaces may then email you a 6-digit code to verify this computer. Enter it in the terminal,
+        or, if your agent started the sign-in, on the page that opens in your browser. Never type it
+        into the chat.
+      </Text>
       <Callout tone='warning'>
         Never approve a sign-in link someone else sent you: approving gives whoever started it
         access to your account.
@@ -90,6 +114,130 @@ function ActionButton({
   );
 }
 
+/**
+ * Where the emailed code is entered, with the same rules as the app's own device verification
+ * (TransitKeyVerification): submitted once complete, resent at most once a minute.
+ */
+function CodeEntry({
+  code,
+  busy,
+  onSubmit,
+  onResend,
+}: {
+  code: SpacesMcpCodeRequest;
+  busy: boolean;
+  onSubmit: (value: string) => void;
+  onResend: () => void;
+}): ReactElement {
+  const inputId = useId();
+  const noticeId = useId();
+  const [value, setValue] = useState('');
+  const [incomplete, setIncomplete] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  const resendAt = resendAvailableAt(code.expiresAt);
+  const waiting = now < resendAt;
+
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return (): void => clearInterval(timer);
+  }, [waiting]);
+
+  // A new code replaces the one typed so far
+  useEffect(() => {
+    setValue('');
+    setIncomplete(false);
+    setNow(Date.now());
+  }, [code.expiresAt]);
+
+  const submit = (next: string): void => {
+    if (busy) return;
+    if (next.length !== CODE_LENGTH) {
+      setIncomplete(true);
+      return;
+    }
+    setIncomplete(false);
+    onSubmit(next);
+  };
+
+  const onChange = (raw: string): void => {
+    const next = normalizeCode(raw);
+    const completed = next.length === CODE_LENGTH && value.length < CODE_LENGTH;
+    setValue(next);
+    if (completed) submit(next);
+  };
+
+  const attempts = code.attemptsLeft;
+  const notice = incomplete
+    ? ENTER_FULL_CODE.text
+    : code.wrongCode
+      ? `That code isn't right.${
+          attempts === undefined ? '' : ` ${attempts} ${attempts === 1 ? 'try' : 'tries'} left.`
+        }`
+      : null;
+
+  return (
+    <form
+      className='flex flex-col gap-2'
+      onSubmit={e => {
+        e.preventDefault();
+        submit(value);
+      }}
+    >
+      <label htmlFor={inputId} className='text-sm leading-[22px] text-foreground/80'>
+        Enter the {CODE_LENGTH}-digit code sent to{' '}
+        <span className='font-medium text-foreground'>{code.maskedEmail}</span>. It works until{' '}
+        {formatTime(code.expiresAt)}.
+      </label>
+      <div className='flex flex-wrap items-center gap-2'>
+        <Input
+          id={inputId}
+          value={value}
+          onChange={e => onChange(e.target.value)}
+          disabled={busy}
+          autoFocus
+          autoComplete='one-time-code'
+          inputMode='numeric'
+          placeholder={`${CODE_LENGTH}-digit code`}
+          aria-invalid={notice !== null}
+          aria-describedby={noticeId}
+          className='h-8 w-40 text-center tracking-[0.3em]'
+          data-track-category='Developer tools'
+          data-track-name='Spaces MCP: verification code'
+        />
+        <button
+          type='submit'
+          disabled={busy}
+          data-track-category='Developer tools'
+          data-track-name='Spaces MCP: submit verification code'
+          className='flex h-8 w-fit items-center rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-60'
+        >
+          Verify
+        </button>
+        {waiting ? (
+          <span className='text-xs text-muted-foreground'>
+            Resend code in {formatCountdown(resendAt - now)}
+          </span>
+        ) : (
+          <button
+            type='button'
+            onClick={onResend}
+            disabled={busy}
+            data-track-category='Developer tools'
+            data-track-name='Spaces MCP: resend verification code'
+            className='text-xs font-medium text-primary hover:underline disabled:opacity-60'
+          >
+            Resend code
+          </button>
+        )}
+      </div>
+      <p id={noticeId} aria-live='polite' className='text-xs text-destructive'>
+        {notice}
+      </p>
+    </form>
+  );
+}
+
 /** What the saved session's state means, in a sentence. */
 function describeStatus(status: SpacesMcpStatus): {
   tone: 'ok' | 'warn' | 'neutral';
@@ -103,6 +251,13 @@ function describeStatus(status: SpacesMcpStatus): {
           `Signed in${status.user ? ` as ${status.user.name} (${status.user.email})` : ''} until ` +
           `${formatTime(status.until)}${status.renewsAutomatically ? ', renewed automatically' : ''}` +
           `${status.storedIn ? `. Kept in ${status.storedIn}` : ''}.`,
+      };
+    case 'unverified':
+      return {
+        tone: 'warn',
+        text: status.code
+          ? 'Signed in. Enter the emailed code to finish.'
+          : 'Signed in, but this computer is not verified yet, so your agents cannot use the sign-in.',
       };
     case 'signed_out':
       return { tone: 'neutral', text: 'Not signed in on this computer.' };
@@ -123,8 +278,8 @@ function describeStatus(status: SpacesMcpStatus): {
 }
 
 /**
- * Step 2 of the MCP page. In the desktop app: the saved session's status, and
- * one-click sign-in and sign-out. Elsewhere: how to sign in from the agent or a
+ * Step 2 of the MCP page. In the desktop app: the saved session's status,
+ * one-click sign-in and sign-out, and the emailed code. Elsewhere: how to sign in from the agent or a
  * terminal.
  */
 export function McpSignIn(): ReactElement {
@@ -132,7 +287,9 @@ export function McpSignIn(): ReactElement {
   // Read once: the bridge does not change while the page is open
   const [bridge] = useState(desktopBridge);
   const [status, setStatus] = useState<SpacesMcpStatus | null>(null);
-  const [busy, setBusy] = useState<'checking' | 'signing-in' | 'signing-out' | null>(null);
+  const [busy, setBusy] = useState<
+    'checking' | 'signing-in' | 'verifying' | 'sending' | 'signing-out' | null
+  >(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -154,20 +311,31 @@ export function McpSignIn(): ReactElement {
     void check();
   }, [check]);
 
-  const signIn = async (): Promise<void> => {
-    if (!bridge) return;
-    setBusy('signing-in');
+  /** A step of signing in: shows the status it leads to, and why it failed. Resolves with whether it worked. */
+  const run = async (
+    step: 'signing-in' | 'verifying' | 'sending',
+    call: (() => Promise<SpacesMcpSignInResult>) | undefined,
+  ): Promise<boolean> => {
+    if (!call) return false;
+    setBusy(step);
     setError(null);
     setNotice(null);
     try {
-      const result = await bridge.signIn();
-      if (result.ok) setStatus(result.status);
-      else setError(result.message);
+      const result = await call();
+      if (result.status) setStatus(result.status);
+      if (!result.ok) setError(result.message);
+      return result.ok;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      return false;
     } finally {
       setBusy(null);
     }
+  };
+
+  const resend = async (maskedEmail: string): Promise<void> => {
+    if (await run('sending', bridge?.resendCode))
+      setNotice(`A new code was sent to ${maskedEmail}.`);
   };
 
   const signOut = async (): Promise<void> => {
@@ -205,7 +373,10 @@ export function McpSignIn(): ReactElement {
   }
 
   const described = status ? describeStatus(status) : null;
-  const signedIn = status?.state === 'signed_in';
+  const unverified = status?.state === 'unverified';
+  const code = unverified ? status.code : undefined;
+  const { submitCode } = bridge;
+  const signedIn = status?.state === 'signed_in' || unverified;
   // Any saved session, working or not, can be signed out
   const hasSession = status !== null && status.state !== 'signed_out';
 
@@ -215,7 +386,8 @@ export function McpSignIn(): ReactElement {
         Signs the MCP in as you, on this computer, for every agent you have connected. The sign-in
         is kept in your computer&apos;s credential store (the macOS Keychain, Windows DPAPI or the
         Linux keyring), never in a file, and agents already running pick it up on their next
-        request. Signing in again or signing out ends the previous sign-in.
+        request. Spaces may email you a 6-digit code to verify this computer, once for each sign-in.
+        Signing in again or signing out ends the previous sign-in.
       </Text>
       <div className='flex w-full flex-col gap-3 rounded-2xl border border-border bg-card p-4'>
         <div className='flex items-start gap-2 text-sm leading-[22px]'>
@@ -235,15 +407,36 @@ export function McpSignIn(): ReactElement {
               ? 'Checking…'
               : busy === 'signing-in'
                 ? 'Signing in…'
-                : busy === 'signing-out'
-                  ? 'Signing out…'
-                  : (described?.text ?? 'Checking…')}
+                : busy === 'verifying'
+                  ? 'Verifying…'
+                  : busy === 'sending'
+                    ? 'Sending a new code…'
+                    : busy === 'signing-out'
+                      ? 'Signing out…'
+                      : (described?.text ?? 'Checking…')}
           </span>
         </div>
+        {code && (
+          <CodeEntry
+            code={code}
+            busy={busy !== null}
+            onSubmit={value => void run('verifying', submitCode && (() => submitCode(value)))}
+            onResend={() => void resend(code.maskedEmail)}
+          />
+        )}
         <div className='flex flex-wrap gap-2'>
+          {unverified && !code && (
+            <ActionButton
+              label='Verify this computer'
+              onClick={() => void run('verifying', bridge.verify)}
+              busy={busy !== null}
+              primary
+              trackName='Spaces MCP: verify key from desktop app'
+            />
+          )}
           <ActionButton
             label={signedIn ? 'Sign in again' : 'Sign in Spaces MCP'}
-            onClick={() => void signIn()}
+            onClick={() => void run('signing-in', bridge.signIn)}
             busy={busy !== null}
             primary={!signedIn}
             trackName='Spaces MCP: sign in from desktop app'
@@ -267,8 +460,8 @@ export function McpSignIn(): ReactElement {
       {error && <Callout tone='warning'>{error}</Callout>}
       {notice && <Callout>{notice}</Callout>}
       <Text>
-        A client that sets <InlineCode>XYNE_SPACES_COOKIE</InlineCode> in its own MCP config uses
-        that session instead, and this status does not cover it.
+        If a client&apos;s MCP config sets <InlineCode>XYNE_SPACES_COOKIE</InlineCode>, remove it:
+        the MCP no longer reads it.
       </Text>
     </>
   );
