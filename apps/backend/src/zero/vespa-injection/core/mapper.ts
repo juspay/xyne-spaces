@@ -1,5 +1,5 @@
 import { readCanvasContent } from '@/utils/canvasContentWriter';
-import type { CanvasBlob } from '@xyne/shared/crypto/canvasBlob';
+import type { CanvasBlob } from '@xyne/crypto/canvasBlob';
 import { extractMentionsFromContent } from '@/utils/mentionUtils';
 import { extractChannelMentions, extractGroupMentions } from '@/utils/mentionParser';
 import { appSchema, callSchema, channelSchema, InsertDocument, mailSchema, messageSchema, projectSchema, schemaToDocType, SubApp, ticketSchema, userSchema, VespaAppDocument, VespaCallDocument, VespaChatContainerDocument, VespaChatMessageDocument, VespaDocType, VespaFileDocument, VespaMailDocument, VespaProjectDocument, VespaSchema, VespaTicketDocument } from '@/vespa/src/types';

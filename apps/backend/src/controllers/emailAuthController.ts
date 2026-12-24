@@ -36,19 +36,19 @@ const workspaceOutcome = (count: number): string =>
   count === 0 ? 'no_workspace' : count === 1 ? 'single_workspace' : 'multi_workspace';
 
 interface ResetCodePayload {
-  /** HMAC of the code for this email; the code itself is only in the email sent to the user. */
   codeHash: string;
 }
-
-const resetCodeHash = (email: string, code: string): string =>
-  crypto.createHmac('sha256', config.jwt.secret).update(`pwdreset:${email}:${code}`).digest('hex');
 
 const PASSWORD_RESET_REQUEST_MESSAGE = 'If an account exists, a reset code has been sent.';
 const MAX_RESET_CODE_ATTEMPTS = 3;
 const MAX_RESET_CODES_PER_DAY = 5;
 
+/** Redis keeps only this keyed hash of a reset code, never the code: a 6-digit code's plain hash is guessed at once. */
+const resetCodeHash = (email: string, code: string): string =>
+  crypto.createHmac('sha256', config.jwt.secret).update(`pwdreset:${email}:${code}`).digest('hex');
+
 const resetCodeMatches = (email: string, expectedHash: unknown, presented: unknown): boolean => {
-  if (typeof presented !== 'string' || typeof expectedHash !== 'string') return false;
+  if (typeof expectedHash !== 'string' || typeof presented !== 'string') return false;
   const a = Buffer.from(expectedHash);
   const b = Buffer.from(resetCodeHash(email, presented));
   return a.length === b.length && crypto.timingSafeEqual(a, b);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { openCanvasContentKeys } from "@xyne/shared/crypto/canvasKeys";
-import { CANVAS_CHUNK_PREFIX } from "@xyne/shared/crypto/canvasBlob";
+import { openCanvasContentKeys } from "@xyne/crypto/canvasKeys";
+import { CANVAS_CHUNK_PREFIX } from "@xyne/crypto/canvasBlob";
 import { openCanvasChunks } from "./canvasContent.js";
 
 // The chunk case of encryption-rust tests/fixtures/canvas_vectors.json (the gateway seals chunks_enc this way).

@@ -38,8 +38,8 @@ export class MicrosoftAuthController {
   private msJwks!: ReturnType<typeof createRemoteJWKSet>;
 
   /**
-   * The pending login's one-time key in Redis (the cookie names it; it is deleted when the login completes).
-   * It holds no provider token, as for a Google sign-in.
+   * The pending login's one-time key in Redis (the cookie names it; it is deleted when the login completes, so a used
+   * or expired cookie cannot sign in again). It holds no provider token: a sign-in keeps none.
    */
   private async storePendingOAuthTokens(): Promise<string> {
     const tokenKey = randomUUID();
@@ -115,7 +115,6 @@ export class MicrosoftAuthController {
       'email',
       'profile',
       'User.Read',
-      'offline_access',
     ];
   }
 
@@ -445,8 +444,7 @@ export class MicrosoftAuthController {
 
         const isProduction = config.env === 'production';
 
-        // The pending login's one-time key is in Redis; the cookie contains identity
-        // plus only the short-lived Redis lookup key.
+        // The cookie carries the identity plus the short-lived Redis gate key; no provider token is kept.
         const cookieInvitationId = input.cookies?.pending_invitation_id as string | undefined;
         const pendingInvitationId = cookieInvitationId || peekedState?.invitationId;
         if (pendingInvitationId) {
@@ -882,7 +880,7 @@ export class MicrosoftAuthController {
           path: '/',
           maxAge: 10 * 60 * 1000,
         });
-        logger.info(`${tag()} xyne_pending_auth set for invitation (provider=microsoft, hasRefreshToken=${!!(token.refresh_token)}, sameSite=lax, maxAge=10min)`);
+        logger.info(`${tag()} xyne_pending_auth set for invitation (provider=microsoft, sameSite=lax, maxAge=10min)`);
         return {
           success: true,
           hasInvitation: true,
@@ -917,7 +915,6 @@ export class MicrosoftAuthController {
         logger.info(
           `${tag()} User resolved: ${user.email} (ID: ${user.id}, isNew: ${isNewUser})`
         );
-
 
         // Auth session (xs) + JWT cookies. The exchange comes from the Electron main process;
         // without x-device-id the auto-login is skipped and the renderer completes the login
@@ -1170,9 +1167,8 @@ export class MicrosoftAuthController {
         path: '/',
       };
 
-
-      // Always set the pending identity cookie (bridge for loginWorkspace / create-org). The
-      // cookie holds only the one-time key.
+      // Always set the pending identity cookie (bridge for loginWorkspace / create-org). It holds only the Redis gate
+      // key; no provider token is kept.
       const tokenKey = await this.storePendingOAuthTokens();
       reply.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
         providerUserId: profile.id,
